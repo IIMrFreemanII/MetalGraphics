@@ -306,7 +306,7 @@ export const components = [
   {
     name: "Tooltip",
     group: "Surfaces",
-    swift: "Tooltip(text, multiline:), .help(_:) (Presentation/Tooltip.swift)",
+    swift: "Tooltip(text, multiline:), .help(_:edge:) (Presentation/Tooltip.swift)",
     summary: "A short label on tooltip glass.",
     props: [
       ["multiline", "boolean", "A hover card: several lines, at most 420 wide, radius 8."],

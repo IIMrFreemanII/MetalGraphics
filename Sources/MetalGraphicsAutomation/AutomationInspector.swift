@@ -74,6 +74,9 @@ final class AutomationInspector: @unchecked Sendable {
 
   private static func label(_ element: UIElement) -> String? {
     if let row = element as? ListRow, let label = row.label { return label }
+    // An icon with a tooltip, such as a dock rail's tile, is named by its tooltip; content
+    // with text of its own keeps that text, so no label is found twice.
+    if let help = element as? HelpElement { return help.text.isEmpty || hasText(help) ? nil : help.text }
     if let text = element as? Text { return text.text }
     if let field = element as? TextField, !field.prompt.isEmpty { return field.prompt }
     guard element is FormControl || element is any Hittable else { return nil }
@@ -84,6 +87,17 @@ final class AutomationInspector: @unchecked Sendable {
     }
     element.automationForEachChild(visit)
     return texts.isEmpty ? nil : texts.joined(separator: " ")
+  }
+
+  private static func hasText(_ element: UIElement) -> Bool {
+    var found = false
+    func visit(_ e: UIElement) {
+      if found { return }
+      if let text = e as? Text, !text.text.isEmpty, !text.isHidden { found = true; return }
+      e.automationForEachChild(visit)
+    }
+    element.automationForEachChild(visit)
+    return found
   }
 
   static func visible(_ element: UIElement, size: float2) -> Bool {
@@ -112,7 +126,9 @@ final class AutomationInspector: @unchecked Sendable {
   private func record(_ element: UIElement, depth: Int, context: UIContext, size: float2) -> AutomationValue {
     let type = String(describing: Swift.type(of: element)).split(separator: "<").first.map(String.init) ?? "UIElement"
     var actions: [AutomationValue] = []
-    if element is FormControl || element is any Hittable { actions = ["click", "drag"] }
+    if element is FormControl || element is any Hittable || (element is HelpElement && Self.label(element) != nil) {
+      actions = ["click", "drag"]
+    }
     if element is TextField { actions.append("type") }
     if element is ScrollView { actions.append("scroll") }
     var focused = false
@@ -155,11 +171,11 @@ final class AutomationInspector: @unchecked Sendable {
     }
     guard let label = request["label"].string ?? selector else { throw AutomationError("invalid_argument", "Provide element, label, or point.") }
     var matches = nodes.filter { Self.label($0) == label && Self.visible($0, size: size) }
-    let controls = matches.filter { $0 is FormControl }
-    if !controls.isEmpty { matches = controls }
-    else {
-      let hits = matches.filter { $0 is any Hittable }
-      if !hits.isEmpty { matches = hits }
+    // The thing to act on before the text inside or beside it: a control, then something that
+    // takes a press (or an icon named by its tooltip), then a list row over its own label.
+    for tier in [{ $0 is FormControl }, { $0 is any Hittable || $0 is HelpElement }, { $0 is ListRow }] as [(UIElement) -> Bool] {
+      let preferred = matches.filter(tier)
+      if !preferred.isEmpty { matches = preferred; break }
     }
     if let type = request["type"].string { matches = matches.filter { String(describing: Swift.type(of: $0)) == type } }
     guard !matches.isEmpty else { throw AutomationError("element_not_found", "No visible element matches \"\(label)\".") }

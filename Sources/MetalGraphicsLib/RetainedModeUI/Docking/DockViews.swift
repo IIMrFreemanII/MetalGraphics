@@ -263,7 +263,8 @@ final class DockTabsView : MultiChildElement {
         let info = titles[panel]
         let kind = info.flatMap { self.area.space.kind($0.kind) }
         let icon = info?.icon ?? info.flatMap { kind?.tabIcon?($0.title)?.0 }
-        item.update(title: info?.title ?? "", icon: icon, selected: panel == tabs.shown, context)
+        // A folded rail shows no panel, so no tile is selected.
+        item.update(title: info?.title ?? "", icon: icon, selected: panel == tabs.shown && !tabs.collapsed, context)
         shown.append(item)
       }
       let keep = Set(tabs.panels)

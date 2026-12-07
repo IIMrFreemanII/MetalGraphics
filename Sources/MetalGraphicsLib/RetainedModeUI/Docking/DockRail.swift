@@ -27,7 +27,7 @@ enum RailMetrics {
 }
 
 /// One tab of a rail group: a 28 pt tile with the panel's icon, or the first letter of its title
-/// when it has none, and the title as a tooltip.
+/// when it has none, and the title as a tooltip on its right, clear of the tiles below.
 final class DockRailItem : SingleChildElement {
   let panel: String
   /// A press on the tile: its group picks the panel up, or takes the release as a click.
@@ -43,7 +43,7 @@ final class DockRailItem : SingleChildElement {
   init(panel: String) {
     self.panel = panel
     let tile = self.tile
-    self.help = HelpElement("") { tile }
+    self.help = HelpElement("", edge: .trailing) { tile }
     super.init()
     self.applyContent([self.help])
   }

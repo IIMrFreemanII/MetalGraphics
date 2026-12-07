@@ -171,6 +171,26 @@ private final class DragFixture: @unchecked Sendable {
     XCTAssertEqual(fixture.clicks, 1)
   }
 
+  func testAnIconIsLabelledByItsTooltipAndWinsOverTheSameText() async throws {
+    let fixture = Fixture()
+    let scene = RetainedScene("Icons", id: "icons", defaultSize: CGSize(width: 320, height: 120)) { _ in
+      VStack(spacing: 12) {
+        Text("Layers")
+        Image(icon: .layers).onTapGesture { fixture.clicks += 1 }.help("Layers")
+        // Content with text of its own keeps that text: the tooltip is no second label.
+        Button("Save") {}.help("Save the scene")
+      }
+    }
+    let app = HeadlessApp(scenes: [scene], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let backend = HeadlessAutomation(app: app)
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Layers"])
+    XCTAssertEqual(fixture.clicks, 1)
+    let saved = try await backend.execute(["op": "inspect", "label": "Save the scene"])
+    XCTAssertEqual(saved["total"], 0)
+  }
+
   func testTypingAndAssertionsUseRetainedState() async throws {
     let fixture = Fixture()
     let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)

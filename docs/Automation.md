@@ -112,6 +112,8 @@ An input response means input and layout were processed. `wait: "gpu"` or `captu
 
 Headless `act` defers drawing during its intermediate input frames. Every pointer/key transition, layout update, mailbox delivery, and fake-clock tick still runs; pending paint is retained until the action's normal settling phase. Explicit pixel reads force fresh rendering even during a deferred scope. `step` and ordinary `HeadlessApp` input helpers continue rendering each frame, so tests that need to observe intermediate animation frames can drive those directly. `wait: "gpu"` waits for the final rendered result without reading pixels back to the CPU; `capture` performs the readback when an image is requested.
 
+An icon with a tooltip and no text of its own (a dock rail's tile, an icon button with `.help`) is labelled by its tooltip, so `click` with `label: "Inspector"` works. When a label matches several elements, a control wins, then something that takes a press, then a list row, over the text inside or beside it.
+
 Element IDs belong to a mounted element in a particular window. Rebuilding or removing it makes the old ID stale. Labels with multiple matches produce an ambiguity error. Batch operations execute sequentially and retain completed mutations if a later operation fails. Timeouts can occur after some work has executed, so inspect state before retrying.
 
 ## A complete headless workflow

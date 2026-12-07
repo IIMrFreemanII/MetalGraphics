@@ -55,8 +55,17 @@ public final class Tooltip : SingleChildElement {
   }
 }
 
-/// A tooltip over everything, under the element it explains: centred below it, or above when
-/// there is no room below, inside the window. Takes no input: what is under it is still hovered
+/// Which side of the element it explains a `.help(_:edge:)` tooltip opens on.
+public enum TooltipEdge: Sendable {
+  /// Centred below it, or above when there is no room below: the default.
+  case bottom
+  /// Centred beside it on the right, or on the left when there is no room: for a column of
+  /// icons, such as a dock rail, where a tip below would cover the next one.
+  case trailing
+}
+
+/// A tooltip over everything, beside the element it explains (see `TooltipEdge`), inside the
+/// window. Takes no input: what is under it is still hovered
 /// and clicked.
 final class TooltipLayer : OverlayLayer {
   static let gap: Float = 6
@@ -64,12 +73,16 @@ final class TooltipLayer : OverlayLayer {
   static let animation = UIAnimation.easeOut(0.12)
 
   private weak var anchor: (any Hittable)?
+  private let edge: TooltipEdge
   private let tip: UIElement
   private let transition: TransitionElement
-  private var tipSize: float2 = .zero
+  private(set) var tipSize: float2 = .zero
+  /// Where the tip went, window top left origin.
+  private(set) var tipOrigin: float2 = .zero
 
-  init(_ text: String, anchor: any Hittable) {
+  init(_ text: String, anchor: any Hittable, edge: TooltipEdge = .bottom) {
     self.anchor = anchor
+    self.edge = edge
     let tip = Tooltip(text).allowsHitTesting(false)
     self.tip = tip
     self.transition = TransitionElement(.opacity) { tip }
@@ -91,13 +104,25 @@ final class TooltipLayer : OverlayLayer {
 
   override func calcPosition(_ position: float2) {
     guard let anchor = self.anchor else { return }
+    if self.edge == .trailing {
+      let left = anchor.hitPosition.x
+      let right = left + anchor.hitSize.x
+      let fitsRight = right + Self.gap + self.tipSize.x + Self.margin <= self.windowSize.x
+      let x = fitsRight ? right + Self.gap : left - Self.gap - self.tipSize.x
+      var y = anchor.hitPosition.y + (anchor.hitSize.y - self.tipSize.y) * 0.5
+      y = min(max(y, Self.margin), max(self.windowSize.y - Self.margin - self.tipSize.y, Self.margin))
+      self.tipOrigin = float2(x.rounded(), y.rounded())
+      self.transition.calcPosition(self.tipOrigin)
+      return
+    }
     let top = anchor.hitPosition.y
     let bottom = top + anchor.hitSize.y
     let fitsBelow = bottom + Self.gap + self.tipSize.y + Self.margin <= self.windowSize.y
     let y = fitsBelow ? bottom + Self.gap : top - Self.gap - self.tipSize.y
     var x = anchor.hitPosition.x + (anchor.hitSize.x - self.tipSize.x) * 0.5
     x = min(max(x, Self.margin), max(self.windowSize.x - Self.margin - self.tipSize.x, Self.margin))
-    self.transition.calcPosition(float2(x.rounded(), y.rounded()))
+    self.tipOrigin = float2(x.rounded(), y.rounded())
+    self.transition.calcPosition(self.tipOrigin)
   }
 }
 
@@ -108,13 +133,16 @@ public final class HelpElement : SingleChildElement, WakeTarget {
   public static let delay: Double = 0.6
 
   public private(set) var text: String
+  /// The side its tooltip opens on.
+  public let edge: TooltipEdge
   private let hit: HittableView
   private var hovered = false
   private weak var layer: TooltipLayer?
   private weak var context: UIContext?
 
-  public init(_ text: String, @UIElementBuilder content: () -> [UIElement]) {
+  public init(_ text: String, edge: TooltipEdge = .bottom, @UIElementBuilder content: () -> [UIElement]) {
     self.text = text
+    self.edge = edge
     let hit = HittableView(onTap: nil) {}
     hit.applyContent(content())
     self.hit = hit
@@ -147,7 +175,7 @@ public final class HelpElement : SingleChildElement, WakeTarget {
 
   public func wake(_ context: UIContext, now: Double) {
     guard self.hovered, self.mounted, self.layer == nil, !self.text.isEmpty else { return }
-    let layer = TooltipLayer(self.text, anchor: self.hit)
+    let layer = TooltipLayer(self.text, anchor: self.hit, edge: self.edge)
     self.layer = layer
     context.present(layer, parent: self.hit)
   }
@@ -160,13 +188,17 @@ public final class HelpElement : SingleChildElement, WakeTarget {
     self.layer?.dismiss(animated: false)
   }
 
+  /// The tooltip on screen, if any.
+  var tooltipLayer: TooltipLayer? { self.layer }
+
   /// Whether its tooltip shows now.
   public var isShowingTooltip: Bool { self.layer.map { !$0.isDismissing } ?? false }
 }
 
 public extension UIElement {
-  /// Explains this element in a tooltip when the pointer rests on it. See `HelpElement`.
-  func help(_ text: String) -> HelpElement {
-    HelpElement(text) { self }
+  /// Explains this element in a tooltip when the pointer rests on it, opening on `edge`. See
+  /// `HelpElement`.
+  func help(_ text: String, edge: TooltipEdge = .bottom) -> HelpElement {
+    HelpElement(text, edge: edge) { self }
   }
 }

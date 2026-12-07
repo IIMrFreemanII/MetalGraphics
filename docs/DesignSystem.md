@@ -155,7 +155,7 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   menu glass with the selected one's detail), `StatusBar` (24 pt: position, problem, file). The
   Editor's file tab is built from them.
 - **Surfaces** (`Presentation/`): `Tooltip` (one line, or `multiline` a 420 pt hover card) and
-  `.help(_:)`, which shows one after a 0.6 s rest; `Menu`, `MenuItem`, `MenuSeparator`,
+  `.help(_:edge:)`, which shows one after a 0.6 s rest, below the element or, with `.trailing`, on its right (a dock rail's tiles); `Menu`, `MenuItem`, `MenuSeparator`,
   `MenuPanel` and `.contextMenu { }` (a right click); `Popover`, `Sheet`, `SheetLayout`, `Alert`
   (`AlertLayout`) and `ConfirmationDialog` shown in place, on the cards the presentations use
   (`CardChrome`); `Scrim`.
