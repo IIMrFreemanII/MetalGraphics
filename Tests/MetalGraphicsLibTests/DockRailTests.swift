@@ -220,6 +220,34 @@ final class DockRailTests: XCTestCase {
     XCTAssertTrue(help.isShowingTooltip)
   }
 
+  func testATilesTooltipOpensOnItsRightClearOfTheTilesBelow() throws {
+    let h = self.harness(makeSpace())
+    let tile = self.item("i", in: h)
+    h.move(to: self.center(of: tile))
+    h.advance(HelpElement.delay + 0.1)
+    let help = try XCTUnwrap(h.all(HelpElement.self).first { $0.text == "I" })
+    XCTAssertEqual(help.edge, .trailing)
+    let layer = try XCTUnwrap(help.tooltipLayer)
+    XCTAssertEqual(layer.tipOrigin.x, tile.position.x + RailMetrics.tile + TooltipLayer.gap, accuracy: 0.5)
+    // Centred on the tile, so it covers neither neighbour.
+    let tileMid = tile.position.y + RailMetrics.tile / 2
+    XCTAssertEqual(layer.tipOrigin.y + layer.tipSize.y / 2, tileMid, accuracy: 1)
+  }
+
+  func testAFoldedRailSelectsNoTile() {
+    let space = makeSpace()
+    let h = self.harness(space)
+    XCTAssertTrue(self.item("o", in: h).isSelected)
+    h.click(at: self.center(of: self.item("o", in: h)))
+    h.settle()
+    XCTAssertTrue(space.isCollapsed(group: space.group(containing: "o")!))
+    XCTAssertFalse(self.item("o", in: h).isSelected)
+    XCTAssertFalse(self.item("i", in: h).isSelected)
+    h.click(at: self.center(of: self.item("o", in: h)))
+    h.settle()
+    XCTAssertTrue(self.item("o", in: h).isSelected)
+  }
+
   func testATileWithNoIconDrawsTheFirstLetterOfItsTitle() {
     let space = DockSpace(name: "rail-letters", kinds: makeKinds(), persists: false) {
       var layout = DockLayout()
