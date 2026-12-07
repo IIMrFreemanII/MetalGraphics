@@ -1,0 +1,43 @@
+import Foundation
+
+/// A window's frames since automation last asked (`perf`): how many ran and were drawn, and
+/// their time on the window's thread, from input to the drawable (GPU wait included).
+/// Written by the window's frames and read by automation, both on the window's thread.
+package final class AutomationFrameStats {
+  /// Whether windows made from now on count their frames: in an app launched for automation,
+  /// or a test that turns it on.
+  package nonisolated(unsafe) static var isRecording = ProcessInfo.processInfo.environment["METALGRAPHICS_AUTOMATION_MODE"] != nil
+
+  package struct Report: Sendable {
+    package var frames = 0
+    package var drawn = 0
+    package var totalMilliseconds = 0.0
+    package var maxMilliseconds = 0.0
+    /// Frames over a 60 Hz display's 16.7 ms.
+    package var slow = 0
+  }
+
+  private var report = Report()
+  private let millisecondsPerTick: Double
+
+  init() {
+    var timebase = mach_timebase_info_data_t()
+    mach_timebase_info(&timebase)
+    self.millisecondsPerTick = Double(timebase.numer) / Double(timebase.denom) / 1_000_000
+  }
+
+  func add(since start: UInt64, drawn: Bool) {
+    let milliseconds = Double(mach_absolute_time() - start) * self.millisecondsPerTick
+    self.report.frames += 1
+    if drawn { self.report.drawn += 1 }
+    self.report.totalMilliseconds += milliseconds
+    self.report.maxMilliseconds = max(self.report.maxMilliseconds, milliseconds)
+    if milliseconds > 1000.0 / 60 { self.report.slow += 1 }
+  }
+
+  /// What was counted since the last call, starting over.
+  package func take() -> Report {
+    defer { self.report = Report() }
+    return self.report
+  }
+}

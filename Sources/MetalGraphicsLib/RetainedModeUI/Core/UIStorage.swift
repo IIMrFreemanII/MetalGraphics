@@ -13,8 +13,11 @@ import Foundation
 /// Read once per component creation and written on user actions — never per frame.
 public enum UIStorage {
   private static let prefix = "UIStorage."
-  /// Swapped for a private suite by tests.
-  nonisolated(unsafe) static var defaults: UserDefaults = .standard
+  /// Where the app keeps everything that outlives a launch: these values, dock layouts, the
+  /// windows to reopen. `.standard`, unless the app was launched with
+  /// `METALGRAPHICS_DEFAULTS_SUITE` (an automation session's own preferences); swapped for a
+  /// private suite by tests.
+  package nonisolated(unsafe) static var defaults: UserDefaults = AutomationPreferences.make()
 
   public static func value<T: RawRepresentable>(_ key: String, default value: T) -> T where T.RawValue == String {
     self.defaults.string(forKey: prefix + key).flatMap(T.init(rawValue:)) ?? value

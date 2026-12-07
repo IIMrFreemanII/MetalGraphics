@@ -105,6 +105,33 @@ import simd
       return metadata(["closed": true])
     case "command":
       throw AutomationError("unsupported_command", "Native AppKit commands are unavailable in headless mode. Register an application command.")
+    case "audit":
+      let targets = request["window"] == .null ? app.windows.filter(\.isOpen) : [try window(request)]
+      var results: [AutomationValue] = []
+      for window in targets {
+        let inspector = inspector(window)
+        var result = window.perform { inspector.audit(root: window.root, context: window.context, size: window.size, request: request) }.object!
+        result["window"] = .string(window.scene.id.uuidString)
+        result["scene"] = .string(window.sceneID)
+        results.append(.object(result))
+      }
+      return metadata(Self.mergeAudits(results))
+    case "perf":
+      // With a duration, the app is left alone for that long of its own time: an app with
+      // nothing to do draws no frames in it.
+      let duration = request["duration"].number ?? 0
+      guard duration.isFinite, duration >= 0, duration <= 60 else { throw AutomationError("invalid_argument", "duration must be between 0 and 60 seconds.") }
+      if duration > 0 {
+        for window in app.windows where window.isOpen { _ = window.automationStats?.take() }
+        app.step(frames: max(1, Int((duration * 60).rounded())), 1.0 / 60)
+      }
+      let windows: [AutomationValue] = app.windows.filter(\.isOpen).map { window in
+        var item = Self.statsValue(window.automationStats?.take())
+        item["id"] = .string(window.scene.id.uuidString)
+        item["scene"] = .string(window.sceneID)
+        return .object(item)
+      }
+      return metadata(["windows": .array(windows), "idle": .bool(app.isIdle), "seconds": .number(duration)])
     case "native":
       // The session's menu bar and the native panels its menus open, as in a live session.
       let result = try NativeAutomation.execute(request)
@@ -170,6 +197,62 @@ import simd
       "menu": .array(path.map(AutomationValue.string)), "completed": .bool(run.finished),
       "modal": .bool(NSApp.modalWindow != nil), "settled": .bool(settled),
     ])
+  }
+
+  /// Every open window's labelled elements, for an action's `changes`.
+  func snapshots() -> AutomationWindowSnapshots {
+    AutomationWindowSnapshots(windows: app.windows.filter(\.isOpen).map { window in
+      let inspector = inspector(window)
+      let snapshot = window.perform { inspector.snapshot(root: window.root, context: window.context, size: window.size) }
+      return .init(id: window.scene.id.uuidString, scene: window.sceneID, title: window.title, snapshot: snapshot)
+    })
+  }
+
+  /// The open windows and the storage each would reopen with, for `state save`.
+  func savedWindows() -> [AutomationValue] {
+    app.windows.filter(\.isOpen).map { window in
+      ["scene": .string(window.sceneID), "storage": .string(window.persisted),
+       "size": [.number(Double(window.size.x)), .number(Double(window.size.y))]]
+    }
+  }
+
+  /// Closes every window and opens those a saved state lists, with their storage.
+  func reopen(_ windows: [(sceneID: String, storage: String)]) {
+    for window in app.windows.reversed() where window.isOpen { window.close() }
+    inspectors.removeAll()
+    app.launch(restoring: windows)
+    app.settle(maxFrames: 120)
+    revision += 1
+  }
+
+  /// One frame of the fake clock, between the polls of a `wait`.
+  func advance() {
+    app.step()
+    revision += 1
+  }
+
+  nonisolated static func statsValue(_ report: AutomationFrameStats.Report?) -> [String: AutomationValue] {
+    guard let report else { return ["frames": 0, "drawn": 0] }
+    return ["frames": .number(Double(report.frames)), "drawn": .number(Double(report.drawn)),
+            "meanMilliseconds": .number(report.frames == 0 ? 0 : (report.totalMilliseconds / Double(report.frames) * 1000).rounded() / 1000),
+            "maxMilliseconds": .number((report.maxMilliseconds * 1000).rounded() / 1000), "slow": .number(Double(report.slow))]
+  }
+
+  /// One audit's issues from several windows', each issue saying whose it is.
+  nonisolated static func mergeAudits(_ results: [AutomationValue]) -> AutomationValue {
+    if results.count == 1 { return results[0] }
+    var issues: [AutomationValue] = [], counts: [String: Double] = [:], total = 0.0, truncated = false
+    for result in results {
+      for issue in result["issues"].array ?? [] {
+        var object = issue.object ?? [:]
+        object["window"] = result["window"]
+        issues.append(.object(object))
+      }
+      for (kind, count) in result["counts"].object ?? [:] { counts[kind, default: 0] += count.number ?? 0 }
+      total += result["total"].number ?? 0
+      truncated = truncated || result["truncated"].bool == true
+    }
+    return ["issues": .array(issues), "counts": .object(counts.mapValues(AutomationValue.number)), "total": .number(total), "truncated": .bool(truncated)]
   }
 
   func completeCommand(_ value: AutomationValue) -> AutomationValue {

@@ -92,7 +92,11 @@ public final class AutomationSocketServer: @unchecked Sendable {
     self.metadataURL = metadataURL
     metadata = ["session": .string(session), "app": .string(app), "mode": .string(mode),
                 "pid": .number(Double(getpid())), "socket": .string(socketPath),
-                "launchID": .string(ProcessInfo.processInfo.environment["METALGRAPHICS_AUTOMATION_LAUNCH_ID"] ?? "")]
+                "launchID": .string(ProcessInfo.processInfo.environment["METALGRAPHICS_AUTOMATION_LAUNCH_ID"] ?? ""),
+                // Where an MCP launch keeps the app's log and documents, and the suite its
+                // preferences are kept in: any MCP server can read the log or close it later.
+                "directory": .string(ProcessInfo.processInfo.environment["METALGRAPHICS_AUTOMATION_TEMP"] ?? ""),
+                "preferences": .string(ProcessInfo.processInfo.environment["METALGRAPHICS_DEFAULTS_SUITE"] ?? "")]
     descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
     guard descriptor >= 0 else { throw AutomationError("connection", "Cannot allocate local listener") }
     do {

@@ -9,7 +9,7 @@ enum RecentScenes {
   static let key = "renderer.recentScenes"
   static let limit = 10
   /// Swapped for a private suite by tests.
-  nonisolated(unsafe) static var defaults: UserDefaults = .standard
+  nonisolated(unsafe) static var defaults: UserDefaults = UIStorage.defaults
 
   static func urls() -> [URL] {
     let paths = defaults.stringArray(forKey: key) ?? []

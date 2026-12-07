@@ -323,9 +323,26 @@ public final class DockSpace: @unchecked Sendable {
   private static let registryLock = NSLock()
   nonisolated(unsafe) private static var saved: [WeakSpace] = []
 
+  /// Every saving space takes the layout `defaults` (a saved preferences domain) holds for it,
+  /// as it would at launch: for an automation session restoring saved state after the app set
+  /// up its default layout.
+  package static func restoreAll(from defaults: [String: Any]) {
+    let spaces = registryLock.withLock { saved.compactMap(\.space) }
+    saveQueue.sync {}
+    for space in spaces {
+      guard let data = defaults[space.defaultsKey] as? Data,
+            var layout = try? JSONDecoder().decode(DockLayout.self, from: data) else { continue }
+      space.commit { current in
+        layout.windowStyle = current.windowStyle
+        current = layout
+        current.normalize()
+      }
+    }
+  }
+
   /// Writes every space's layout now, waiting for it: at quit, after the windows have unmounted
   /// their trees, whose panels save their last values as they go.
-  static func saveAllNow() {
+  package static func saveAllNow() {
     let spaces = registryLock.withLock { saved.compactMap(\.space) }
     saveQueue.sync {}
     let defaults = UIStorage.defaults

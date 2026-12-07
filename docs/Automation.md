@@ -76,6 +76,8 @@ swift build --product Renderer
 codex mcp add metalgraphics -- "$PWD/.build/debug/MetalGraphicsMCP"
 ```
 
+Claude Code finds the server in the repository's `.mcp.json` (approve it once when asked): it runs `Tools/mcp-server.sh`, which builds the server when it is missing, and the tools appear as `mcp__metalgraphics__*`. A server rebuilt since the session started is picked up after `/mcp` reconnects it. `Tools/mcp_client.py` drives the same server from a Python script, for scripted checks such as the smoke check.
+
 The MCP server implements protocol initialization, tool discovery and tool calls, including structured results and PNG image content. It supports protocol versions 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25. The server binary depends on the small automation protocol target. Applications link the automation bridge and core UI library.
 
 Call `apps` to discover explicitly enabled instances, or `launch` to start an app with the bridge enabled. Launch takes the absolute path of a built executable and mode `headless` (default) or `live`. It returns a session ID, log path, and temporary directory. Headless launch also accepts width, height, scale, and theme (`light` or `dark`). The runtime requires macOS and Metal; Renderer scenes also require Metal 4 and ray tracing support.
@@ -86,25 +88,45 @@ For an independently launched live app:
 METALGRAPHICS_AUTOMATION_MODE=live .build/debug/Renderer
 ```
 
-An ordinary launch opens no automation listener. Enabled instances publish user-only Unix sockets under `/tmp/metalgraphics-automation-<uid>`. The listener checks the connecting user's identity. Headless preferences are isolated. Each process hosts one headless app, so multiple sessions use separate processes.
+An ordinary launch opens no automation listener. Enabled instances publish user-only Unix sockets under `/tmp/metalgraphics-automation-<uid>`. The listener checks the connecting user's identity. Each process hosts one headless app, so multiple sessions use separate processes.
+
+A launched session's preferences are its own, live too: `METALGRAPHICS_DEFAULTS_SUITE` names a `UserDefaults` suite that `UIStorage`, dock layouts, the windows to reopen and the Renderer's recent scenes use in place of the app's domain, and the Renderer's chats go to the session folder. So a live check neither starts from nor changes the user's layout, viewport options or chats. `preferences: "user"` (live only) uses the user's. `session_close` removes the suite.
 
 ## Tool interface
 
 | Tool | Arguments and behavior |
 | --- | --- |
 | `apps` | Lists enabled app instances with session, mode and process ID. |
-| `launch` | Requires executable. Optional mode, width, height, scale, theme and working directory. |
+| `launch` | Requires executable. Optional mode, width, height, scale, theme and working directory; `preferences` (`isolated`, the default, or `user`); `build: true` to `swift build` the product first; `state`, a folder `state save` wrote, restored at launch; `persist: true` to keep it running after the server exits. |
+| `relaunch` | Rebuilds the session's product (`build: false` skips), saves its state (`state: false` skips), quits it and launches the new build as before with that state restored. A failed build returns the compiler's `errors` and leaves the session running. Returns the new session. |
+| `logs` | The app's output since the last call (`all: true`: from the start), the latest `lines` (100); `errors: true` keeps lines naming an error, warning or failure, `search` those holding a string. |
 | `windows` | Requires session. Returns window instance IDs, scenes and sizes. |
 | `inspect` | Session, window and optional element/label/type/role filters, visibility and limit. Returns IDs, parent IDs, labels, values, state, geometry and supported actions. |
-| `act` | Session, window, action and element/label/point. Supports click, type, key, drag and scroll. |
-| `batch` | Session, optional default window and actions. Each action has an op. Stops at first error and reports completed results. |
+| `act` | Session, window, action and element/label/point. Supports click, type, key, drag and scroll. Returns `changes`. |
+| `batch` | Session, optional default window and actions. Each action has an op. Stops at first error and reports completed results, and the whole batch's `changes`. |
+| `wait` | A condition, polled until it holds or `timeout` seconds (5) pass; fails with the last observation. See below. |
+| `audit` | Layout problems in every window (or one): `truncated` text, controls `clipped` by the window, controls that `overlap`, hit areas under `minTarget` (12 pt, `small`), controls with no label an agent could use (`unlabeled`). `kinds` filters. |
+| `perf` | Per window, the frames since the last `perf`: count, drawn, mean and max milliseconds, `slow` (over 16.7 ms), `idle`; and the process's CPU time and percent. `duration` leaves the app alone that long first (headless: its own clock) to check that it goes idle. |
+| `state` | `save`: the windows, the preferences (dock layouts, `UIStorage`, the windows to reopen) and the app's `state.save` command's result, into a folder. `restore` with `path`: puts them back in this session (preferences only into a session's own suite; `only: "app"` for the command alone). |
 | `assert` | Session, window, element/label and expected fields. Returns observed state on mismatch. |
 | `capture` | Session, window and optional element/label crop. Returns PNG image content. Optional reference path and tolerance compare decoded pixels. |
 | `step` | Headless clock advancement with frames and dt. Or settle=true with maxFrames. |
 | `command` | Session, name and arguments. Omit name to list registered commands. |
 | `native` | Menus/menu/dialogs/dialog operations, live and headless. |
 | `window` | Open a scene, activate, resize or close a window. |
-| `session_close` | Closes a process launched by this MCP server. |
+| `session_close` | Closes a process launched through MCP (by any server), and removes its preferences suite. |
+
+**Changes.** `act`, `command`, `batch` and `native menu` return `changes`: what the request did to the windows, so no `inspect` is needed after it. Each visible element with a label or a value is compared before and after: `added`, `removed` and `changed` (with each field's `from` and `to`), at most 40 of each (`more` counts the rest); `focus` when focus moved; `opened` and `closed` windows; `{"none": true}` when nothing changed. Elements nested in one another under one label (a row and the wrappers that make it draggable) count once, as does a text already in the label around it. Live, the windows are read after a frame; work an app does later (a posted `Task`) needs `until`. `"changes": false` skips the two reads (about 2–6 ms on the Renderer).
+
+**Waiting.** `wait`, or `until` on `act`, `command`, `batch` and `native` (checked after the request), takes one condition:
+
+- an element: `label`, `labelContains`, `type` or `element` (an ID), with optional `expected` fields (`{"value": "Ada", "enabled": true}`), or `absent: true` for none visible;
+- a command: `command` and `arguments`, with `expected` fields of its result by dotted path (`{"running": false}`, `{"objects.0.name": "Cube"}`);
+- `idle: true`: nothing left to draw or animate.
+
+Headless, each poll advances the fake clock one frame, so animations and timers run; live, polls are 16 ms apart. A timeout returns `wait_timeout` with what was last observed; on `until`, the request's own result is kept beside the error.
+
+**Rebuild and relaunch.** `relaunch` is the edit loop: change the code, `relaunch`, and the app is back where it was. It builds first, so a compile error returns the errors and leaves the old app running. The saved state brings back the windows, the dock layout, `UIStorage` values and viewport options at launch, then the app's own part through its `state.restore` command once the windows are up. The Renderer's is the scene (and the file it came from), the selection and each viewport's camera; the undo history is not kept and the scene counts as saved. Apps register `state.save` (given `directory`, returning anything JSON) and `state.restore` (given that) among their commands.
 
 A `key` with command or control goes to the menu bar first, as a real key press does, live and headless: when an enabled menu item has that shortcut, it runs (queued, so a modal it opens can be answered with `native dialogs`) and the result names it, `"menu": ["Object", "Duplicate Selection"]`; the window does not see the key. With no enabled item, or with `"menu": false`, the key goes to the window. `native menus` lists each item's `key` and `modifiers`. A headless session builds the app's menu bar too (hidden: the process is an accessory), and its request returns once the item's handler has: `completed` is true, or `modal` is true when the item opened a panel, which `native dialogs` and `dialog` answer as in a live session. With no key window there, menu items aimed at the first responder (Cut, Copy, Paste, Select All) are disabled, so those keys reach the window's focused element. Apps pass their menus to `AutomationHost.runHeadlessIfRequested(..., menus:)`, the same closure as `RetainedApplication.run`'s.
 
@@ -188,16 +210,16 @@ A subsequent phase profile found 228 ms per drag in input/layout work, versus 15
 
 With those changes, the same five-trial benchmark measured headless medians of 29 ms move, 54 ms rotate, 38 ms scale, and 121 ms for the complete sequence (85% less time than 800 ms). Live mode also benefited from the shared text-field change, measuring 85 ms for the complete sequence. All transforms matched, and the final headless viewport's pixels were byte-for-byte identical to the previous run. Captures still took about 190 ms including PNG transport, measured separately from the action sequence.
 
-The automation bridge does no per-frame tree inspection while idle. Queries walk the mounted tree on demand. Captures allocate an offscreen target and transfer pixels only when requested. Socket requests are serialized per app, while UI and GPU work remain on their designated executors.
+In an app launched for automation each window also times its frames for `perf` (two clock reads a frame; one nil check in an ordinary launch). The automation bridge does no per-frame tree inspection while idle. Queries walk the mounted tree on demand. Captures allocate an offscreen target and transfer pixels only when requested. Socket requests are serialized per app, while UI and GPU work remain on their designated executors.
 
 ## Smoke check
 
-`python3 Tools/smoke.py` launches Renderer, Editor, Demo and Storybook headless through `MetalGraphicsMCP` and runs each one's main workflows the way an agent does: by label, through registered commands and menu shortcuts. It takes about 4 s for all four, prints a line per check, keeps the captures, and exits 1 when a check fails. It also lists clickable elements an agent can't name (no label on them or the elements around them); `--strict` makes those failures.
+`python3 Tools/smoke.py` launches Renderer, Editor, Demo and Storybook headless through `MetalGraphicsMCP` and runs each one's main workflows the way an agent does: by label, through registered commands and menu shortcuts. Each app is first checked to go idle when left alone; the Renderer's checks also cover `changes`, `until`/`wait` and a relaunch that keeps the scene and the open panel. It takes about 5 s for all four, prints a line per check, keeps the captures, and exits 1 when a check fails. Then it runs `audit` on each app: unlabeled, clipped and overlapping controls are warnings (`--strict` makes them failures), truncated text and small targets are listed as notes.
 
 ```bash
 python3 Tools/smoke.py --build          # build the server and the apps, then check them all
 python3 Tools/smoke.py --app Renderer   # one app
-python3 Tools/smoke.py --live           # real windows; restores the viewport and layout it changes
+python3 Tools/smoke.py --live           # real windows, with preferences of their own
 ```
 
 Run it after a change to an app's UI, commands or menus, or to the automation layer, alongside `swift test`. A new feature's MCP support gets a check here: add it to the app's `*_checks` function.

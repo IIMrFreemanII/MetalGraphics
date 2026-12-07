@@ -237,6 +237,8 @@ public class Text : UIRenderableElement {
 
   /// The font the text is drawn in, all its layers resolved: as of the last layout.
   public var font: TextFont { self.resolved.font }
+  /// Some of the text did not fit and was cut at an ellipsis, as of the last layout.
+  package var isTruncated: Bool { self.layout.isTruncated }
 
   /// The colour the text's own modifiers or the macro set, or the theme's label colour. A
   /// `TextStyleElement`'s is only known when drawn.

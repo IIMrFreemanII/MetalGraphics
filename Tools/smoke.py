@@ -8,8 +8,8 @@ fails when a label, command or shortcut an agent relies on stops working.
     python3 Tools/smoke.py                    # every app, headless
     python3 Tools/smoke.py --app Renderer     # one app (repeatable)
     python3 Tools/smoke.py --build            # swift build the server and the apps first
-    python3 Tools/smoke.py --live             # real windows; uses your preferences, restores them
-    python3 Tools/smoke.py --strict           # unreachable controls fail instead of warn
+    python3 Tools/smoke.py --live             # real windows, with preferences of their own
+    python3 Tools/smoke.py --strict           # layout problems (audit) fail instead of warn
     python3 Tools/smoke.py --out DIR          # keep each app's captures in DIR
 
 Exits 1 when a check fails. Needs macOS with Metal 4 (the Renderer's scene) and the products
@@ -63,6 +63,13 @@ class Session:
         launched = self.call("launch", **arguments)
         self.id = launched["session"]
         self.window = self.windows()[0]["id"]
+
+    def relaunch(self, **fields):
+        """The app quit and launched again, its state restored; this session follows it."""
+        result = self.call("relaunch", session=self.id, **fields)
+        self.id = result["session"]
+        self.window = self.windows()[0]["id"]
+        return result
 
     def call(self, tool, **arguments):
         result = self.client.call(tool, **arguments)
@@ -120,32 +127,27 @@ def contains(outer, inner):
         inner["y"] + inner["height"] <= outer["y"] + outer["height"]
 
 
-def unreachable(session):
-    """Clickable elements an agent can't name: no label on them or the seven elements around them.
-    Thin ones (split dividers) are left out: they are dragged, not named."""
-    elements = session.elements()
-    by_id = {e["id"]: e for e in elements}
-    found = []
-    for e in elements:
-        if not e["actions"] or not e["visible"] or e["type"] in ("ScrollView", "RenderViewport"):
-            continue
-        b = e["bounds"]
-        if b["width"] < 10 or b["height"] < 10:
-            continue
-        # A background behind named controls (a tab bar's strip) is not itself a control.
-        if any(o is not e and o["label"] and o["visible"] and contains(b, o["bounds"]) for o in elements):
-            continue
-        current, named = e, False
-        for _ in range(8):
-            if current is None:
-                break
-            if current["label"]:
-                named = True
-                break
-            current = by_id.get(current["parent"])
-        if not named:
-            found.append(f"{e['type']} at ({round(b['x'])}, {round(b['y'])}) {round(b['width'])}×{round(b['height'])}")
-    return found
+# What `audit` finds that is a problem (warned, or failed with --strict), and what is only noted:
+# a text cut at an ellipsis or a small target can be deliberate.
+PROBLEMS = {"unlabeled", "clipped", "overlap"}
+
+
+def audit(session):
+    """Layout problems in every window, as lines: (problems, notes)."""
+    issues = session.call("audit", session=session.id, limit=200)["issues"]
+    def line(i):
+        b = i.get("bounds") or {}
+        where = f" at ({round(b.get('x', 0))}, {round(b.get('y', 0))})" if b else ""
+        return f"{i['kind']}: {i.get('label') or i['type']}{where}: {i['detail']}"
+    return [line(i) for i in issues if i["kind"] in PROBLEMS], [line(i) for i in issues if i["kind"] not in PROBLEMS]
+
+
+def goes_idle(s):
+    """Left alone, the app stops drawing: nothing animates forever."""
+    def check():
+        result = s.call("perf", session=s.id, duration=0.5)
+        expect(result["idle"], f"still busy after 0.5 s alone: {result['windows']}")
+    return check
 
 
 # MARK: - Per-app checks. Each returns [(name, function)]; functions raise CheckFailed.
@@ -224,13 +226,37 @@ def renderer_checks(s, live):
         expect(s.shows("Smoke Hero"), "a renamed object's row does not show its name")
         s.command("scene.undo")
 
+    def changes():
+        shown = s.act("click", label="Lights")["changes"]
+        added = {e.get("label") for e in shown.get("added", [])}
+        expect("Ray-traced shadows" in added, f"clicking Lights reported no new “Ray-traced shadows”: {sorted(filter(None, added))[:12]}")
+        s.act("click", label="Outliner", changes=False)
+        added = s.call("command", session=s.id, name="scene.add", arguments={"shape": "sphere", "name": "Smoke Ball"},
+                       until={"labelContains": "Smoke Ball", "timeout": 2})
+        expect(added["until"]["satisfied"], "until never saw the new Outliner row")
+        s.command("scene.undo")
+        gone = s.call("wait", session=s.id, labelContains="Smoke Ball", absent=True, timeout=2)
+        expect(gone["satisfied"], "undo left the Outliner row")
+
+    def relaunch():
+        target = objects()[0]
+        s.command("scene.renameObject", id=target["id"], name="Smoke Survivor")
+        s.act("click", label="Lights")
+        s.relaunch(build=False)
+        expect(any(o["name"] == "Smoke Survivor" for o in objects()), "the scene did not survive a relaunch")
+        expect(s.shows("Ray-traced shadows"), "the Lights panel did not survive a relaunch")
+        s.act("click", label="Outliner")
+
     def capture():
         s.capture("studio")
 
-    return [("commands are registered", commands), ("rail tiles switch and fold", rail),
-            ("menu shortcuts run their items", shortcuts), ("⌥ shading keys from the Outliner", shading_keys),
-            ("viewport commands", viewport_commands), ("renaming shows in the Outliner", rename),
-            ("capture", capture)]
+    checks = [("commands are registered", commands), ("rail tiles switch and fold", rail),
+              ("menu shortcuts run their items", shortcuts), ("⌥ shading keys from the Outliner", shading_keys),
+              ("viewport commands", viewport_commands), ("renaming shows in the Outliner", rename),
+              ("actions report changes; until and wait", changes), ("capture", capture)]
+    if not live:  # a live relaunch works too, but opens a second window on the screen for a moment
+        checks.append(("scene and panels survive a relaunch", relaunch))
+    return checks
 
 
 def editor_checks(s, live):
@@ -320,7 +346,7 @@ def main():
                 failures += 1
                 continue
             try:
-                for name, check in CHECKS[app](session, args.live):
+                for name, check in [("goes idle when left alone", goes_idle(session)), *CHECKS[app](session, args.live)]:
                     begin = time.perf_counter()
                     try:
                         check()
@@ -329,18 +355,20 @@ def main():
                         failures += 1
                         print(f"  ✗ {name}: {error}")
                 try:
-                    hidden = unreachable(session)
+                    problems, notes = audit(session)
                 except CheckFailed as error:
-                    hidden = [f"inspect failed: {error}"]
-                if hidden:
+                    problems, notes = [f"audit failed: {error}"], []
+                if problems:
                     mark = "✗" if args.strict else "!"
-                    print(f"  {mark} {len(hidden)} clickable element(s) an agent can't name (add a label or .help):")
-                    for line in hidden[:12]:
+                    print(f"  {mark} audit: {len(problems)} layout problem(s):")
+                    for line in problems[:12]:
                         print(f"      {line}")
                     if args.strict:
                         failures += 1
                     else:
                         warnings += 1
+                for line in notes[:6]:
+                    print(f"  i {line}")
             finally:
                 session.close()
     elapsed = time.perf_counter() - started

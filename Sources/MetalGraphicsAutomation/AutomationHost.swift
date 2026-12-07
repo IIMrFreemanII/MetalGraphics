@@ -9,6 +9,9 @@ import simd
   private static var server: AutomationSocketServer?
   private static var headless: HeadlessAutomation?
   private static var live: LiveAutomation?
+  private static var commands: [String: Command] = [:]
+  /// The process's CPU time and the wall clock at the last `perf`, which the next one measures from.
+  private static var lastPerf = (wall: ProcessInfo.processInfo.systemUptime, cpu: processCPUSeconds())
 
   /// Call before creating native windows. Returns false unless headless mode was requested;
   /// when enabled, serves requests on the AppKit run loop without showing a window.
@@ -36,7 +39,7 @@ import simd
       let resizedScenes = scenes.map { RetainedScene($0.title, id: $0.id, kind: $0.kind, defaultSize: CGSize(width: width, height: height), chrome: $0.chrome, root: $0.root) }
       let nativeApp = NSApplication.shared
       nativeApp.setActivationPolicy(.accessory)
-      let app = HeadlessApp(scenes: resizedScenes, pixelsPerPoint: Float(scale))
+      let app = HeadlessApp(scenes: resizedScenes, pixelsPerPoint: Float(scale), defaultsSuite: AutomationPreferences.suiteName)
       configure(app)
       // The live app's menu bar, so a ⌘ or ⌃ key reaches the same commands. An accessory app
       // shows no menu bar.
@@ -45,12 +48,19 @@ import simd
         guard theme == "light" || theme == "dark" else { app.close(); throw AutomationError("invalid_configuration", "Theme must be light or dark.") }
         app.setAppearance(theme == "dark" ? .dark : .light)
       }
-      app.launch()
+      // A saved state's dock layouts and windows, over whatever `configure` set up.
+      if let state = SavedState.launching {
+        DockSpace.restoreAll(from: state.defaults)
+        app.launch(restoring: state.windows)
+      } else {
+        app.launch()
+      }
       app.settle(maxFrames: 120)
       let backend = HeadlessAutomation(app: app)
       headless = backend
+      self.commands = commands
       server = try AutomationSocketServer(app: ProcessInfo.processInfo.processName, mode: "headless") { request in
-        await respond(request, commands: commands) { try await backend.execute($0) }
+        await respond(request)
       }
       nativeApp.run()
       server?.stop(); server = nil
@@ -69,8 +79,9 @@ import simd
     do {
       let backend = LiveAutomation()
       live = backend
+      self.commands = commands
       server = try AutomationSocketServer(app: ProcessInfo.processInfo.processName, mode: "live") { request in
-        await respond(request, commands: commands) { try await backend.execute($0) }
+        await respond(request)
       }
     } catch {
       live = nil
@@ -78,39 +89,248 @@ import simd
     }
   }
 
-  private static func respond(
-    _ request: AutomationValue, commands: [String: Command],
-    execute: (AutomationValue) async throws -> AutomationValue
-  ) async -> AutomationValue {
+  // MARK: - Requests
+
+  /// Serves `backend` in this process as the socket would, for tests: `handle` is a request.
+  static func serve(_ backend: HeadlessAutomation, commands: [String: Command] = [:]) {
+    headless = backend; live = nil; self.commands = commands
+  }
+  static func handle(_ request: AutomationValue) async -> AutomationValue { await respond(request) }
+  static func stopServing() { headless = nil; commands = [:] }
+
+  private static func execute(_ request: AutomationValue) async throws -> AutomationValue {
+    if let headless { return try await headless.execute(request) }
+    if let live { return try await live.execute(request) }
+    throw AutomationError("session_closed", "No automation backend is running.")
+  }
+
+  private static func snapshots() async -> AutomationWindowSnapshots? {
+    if let headless { return headless.snapshots() }
+    if let live { return await live.snapshots() }
+    return nil
+  }
+
+  /// `nested`: a batch's step, whose changes the batch reports as a whole.
+  private static func respond(_ request: AutomationValue, nested: Bool = false) async -> AutomationValue {
     do {
-      if request["op"].string == "batch" {
-        guard let actions = request["actions"].array ?? request["steps"].array, actions.count <= 200 else {
-          throw AutomationError("invalid_argument", "batch requires at most 200 actions.")
-        }
-        var results: [AutomationValue] = []
-        for (index, action) in actions.enumerated() {
-          guard action["op"].string != "batch" else { throw AutomationError("invalid_argument", "Nested batches are unsupported.") }
-          var fields = action.object ?? [:]
-          if fields["window"] == nil { fields["window"] = request["window"] }
-          let result = await respond(.object(fields), commands: commands, execute: execute)
-          if result["error"] != .null {
-            return ["completed": false, "failedIndex": .number(Double(index)), "results": .array(results), "error": result["error"]]
-          }
-          results.append(result)
-        }
-        return ["completed": true, "results": .array(results)]
+      let op = request["op"].string ?? ""
+      // What an action did to the windows, so no `inspect` is needed to see it.
+      let tracked = !nested && request["changes"].bool != false &&
+        (["act", "batch"].contains(op) || (op == "command" && request["name"] != .null) ||
+         (op == "native" && request["action"].string == "menu"))
+      let before = tracked ? await snapshots() : nil
+      var result = try await perform(request, op: op)
+      if request["until"] != .null, op != "wait" {
+        var object = result.object ?? ["result": result]
+        do { object["until"] = try await wait(request["until"], window: request["window"]) }
+        catch let error as AutomationError { object["until"] = ["satisfied": false]; object["error"] = error.value }
+        result = .object(object)
       }
-      if request["op"].string == "command" {
-        guard let name = request["name"].string else {
-          return ["commands": .array(commands.keys.sorted().map(AutomationValue.string))]
-        }
-        if let command = commands[name] {
-          let result = try await command(request["arguments"])
-          return headless?.completeCommand(result) ?? result
-        }
+      if let before, let after = await snapshots() {
+        var object = result.object ?? ["result": result]
+        object["changes"] = before.changes(to: after)
+        result = .object(object)
       }
-      return try await execute(request)
+      return result
     } catch let error as AutomationError { return ["error": error.value] }
     catch { return ["error": AutomationError("operation_failed", error.localizedDescription).value] }
+  }
+
+  private static func perform(_ request: AutomationValue, op: String) async throws -> AutomationValue {
+    switch op {
+    case "batch":
+      guard let actions = request["actions"].array ?? request["steps"].array, actions.count <= 200 else {
+        throw AutomationError("invalid_argument", "batch requires at most 200 actions.")
+      }
+      var results: [AutomationValue] = []
+      for (index, action) in actions.enumerated() {
+        guard action["op"].string != "batch" else { throw AutomationError("invalid_argument", "Nested batches are unsupported.") }
+        var fields = action.object ?? [:]
+        if fields["window"] == nil { fields["window"] = request["window"] }
+        let result = await respond(.object(fields), nested: true)
+        if result["error"] != .null {
+          return ["completed": false, "failedIndex": .number(Double(index)), "results": .array(results), "error": result["error"]]
+        }
+        results.append(result)
+      }
+      return ["completed": true, "results": .array(results)]
+    case "command":
+      guard let name = request["name"].string else {
+        return ["commands": .array(commands.keys.sorted().map(AutomationValue.string))]
+      }
+      guard let command = commands[name] else { return try await execute(request) }
+      let result = try await command(request["arguments"])
+      return headless?.completeCommand(result) ?? result
+    case "wait":
+      return try await wait(request["until"] != .null ? request["until"] : request, window: request["window"])
+    case "state":
+      return try await state(request)
+    case "perf":
+      let before = (wall: ProcessInfo.processInfo.systemUptime, cpu: processCPUSeconds())
+      var result = try await execute(request).object ?? [:]
+      let now = (wall: ProcessInfo.processInfo.systemUptime, cpu: processCPUSeconds())
+      // Over the duration when one was given, else since the last `perf`.
+      let from = (request["duration"].number ?? 0) > 0 ? before : lastPerf
+      let wall = max(now.wall - from.wall, 0.001), cpu = max(now.cpu - from.cpu, 0)
+      result["process"] = ["seconds": .number((wall * 1000).rounded() / 1000), "cpuSeconds": .number((cpu * 1000).rounded() / 1000),
+                           "cpuPercent": .number((cpu / wall * 1000).rounded() / 10)]
+      lastPerf = now
+      return .object(result)
+    default:
+      return try await execute(request)
+    }
+  }
+
+  // MARK: - Waiting
+
+  /// Polls a condition until it holds or `timeout` seconds (5) pass. Headless, each poll
+  /// advances the fake clock one frame, so animations and timers run.
+  ///
+  /// - An element: `label`, `labelContains`, `type`, `element` (an ID), optionally `expected`
+  ///   fields; `absent: true` waits for no such element to be visible.
+  /// - A command: `command` and `arguments`, with `expected` fields of its result (dotted paths:
+  ///   `"running": false`, `"selectedIDs.0"`).
+  /// - `idle: true`: nothing left to draw or animate.
+  private static func wait(_ condition: AutomationValue, window: AutomationValue) async throws -> AutomationValue {
+    guard condition.object != nil else { throw AutomationError("invalid_argument", "until must be an object.") }
+    let timeout = condition["timeout"].number ?? 5
+    guard timeout.isFinite, timeout >= 0, timeout <= 120 else { throw AutomationError("invalid_argument", "timeout must be between 0 and 120 seconds.") }
+    let start = ProcessInfo.processInfo.systemUptime
+    var polls = 0
+    while true {
+      polls += 1
+      let (satisfied, observed) = try await check(condition, window: condition["window"] != .null ? condition["window"] : window)
+      let elapsed = ProcessInfo.processInfo.systemUptime - start
+      if satisfied {
+        return ["satisfied": true, "seconds": .number((elapsed * 1000).rounded() / 1000), "polls": .number(Double(polls)), "observed": observed]
+      }
+      if elapsed >= timeout {
+        throw AutomationError("wait_timeout", "The condition did not hold within \(timeout) s.", details: ["condition": condition, "observed": observed, "polls": .number(Double(polls))])
+      }
+      headless?.advance()
+      try await Task.sleep(nanoseconds: 16_000_000)
+    }
+  }
+
+  private static func check(_ condition: AutomationValue, window: AutomationValue) async throws -> (Bool, AutomationValue) {
+    let expected = condition["expected"]
+    if let name = condition["command"].string {
+      guard let command = commands[name] else { throw AutomationError("unknown_command", "No command named \(name) is registered.") }
+      let result = try await command(condition["arguments"])
+      return (matches(result, expected), result)
+    }
+    if condition["idle"].bool == true {
+      if let headless { return (headless.app.isIdle, ["idle": .bool(headless.app.isIdle)]) }
+      let perf = try await execute(["op": "perf"])
+      return (perf["idle"].bool == true, ["idle": perf["idle"]])
+    }
+    var query: [String: AutomationValue] = ["op": "inspect", "visible": true, "limit": 1000, "window": window]
+    for key in ["label", "type", "role", "element"] where condition[key] != .null { query[key] = condition[key] }
+    guard query["label"] != nil || query["element"] != nil || query["type"] != nil || condition["labelContains"] != .null else {
+      throw AutomationError("invalid_argument", "until needs label, labelContains, type, element, command or idle.")
+    }
+    let elements = try await execute(.object(query))["elements"].array ?? []
+    var matching = elements
+    if let part = condition["labelContains"].string { matching = matching.filter { $0["label"].string?.contains(part) == true } }
+    if expected != .null { matching = matching.filter { matches($0, expected) } }
+    if condition["absent"].bool == true { return (matching.isEmpty, ["count": .number(Double(matching.count))]) }
+    return (!matching.isEmpty, matching.first ?? ["count": 0])
+  }
+
+  /// Whether every `expected` field, by dotted path, equals the value's.
+  static func matches(_ value: AutomationValue, _ expected: AutomationValue) -> Bool {
+    guard let fields = expected.object else { return expected == .null }
+    for (path, wanted) in fields {
+      var current = value
+      for part in path.split(separator: ".") {
+        if let index = Int(part), let array = current.array { current = index < array.count ? array[index] : .null }
+        else { current = current[String(part)] }
+      }
+      if current != wanted { return false }
+    }
+    return true
+  }
+
+  // MARK: - Saved state
+
+  /// `save`: the windows, the preferences domain (dock layouts, `UIStorage`, windows to reopen)
+  /// and the app's own `state.save` command's result, into a folder. `restore`: the reverse in
+  /// this process (`only: "app"` for the command alone). Launching with the folder
+  /// (`METALGRAPHICS_AUTOMATION_STATE`) restores the rest before the first window opens.
+  private static func state(_ request: AutomationValue) async throws -> AutomationValue {
+    switch request["action"].string {
+    case "save":
+      let folder = request["path"].string.map { URL(fileURLWithPath: $0, isDirectory: true) } ??
+        URL(fileURLWithPath: ProcessInfo.processInfo.environment["METALGRAPHICS_AUTOMATION_TEMP"] ?? NSTemporaryDirectory(), isDirectory: true)
+          .appendingPathComponent("state-\(Int(Date().timeIntervalSince1970 * 1000))", isDirectory: true)
+      guard folder.path.hasPrefix("/") else { throw AutomationError("invalid_argument", "path must be absolute.") }
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      RetainedApplication.current?.saveWindows()
+      DockSpace.saveAllNow()
+      let domain = UIStorage.defaults.persistentDomain(forName: AutomationPreferences.domainName) ?? [:]
+      try PropertyListSerialization.data(fromPropertyList: domain, format: .binary, options: 0)
+        .write(to: folder.appendingPathComponent("defaults.plist"))
+      var saved: [String: AutomationValue] = ["process": .string(ProcessInfo.processInfo.processName),
+                                              "windows": .array(headless?.savedWindows() ?? [])]
+      if let command = commands["state.save"] {
+        saved["app"] = try await command(["directory": .string(folder.path)])
+      }
+      try JSONEncoder().encode(AutomationValue.object(saved)).write(to: folder.appendingPathComponent("state.json"))
+      return ["path": .string(folder.path), "windows": .number(Double(saved["windows"]?.array?.count ?? 0)),
+              "app": .bool(saved["app"] != nil), "keys": .number(Double(domain.count))]
+    case "restore":
+      guard let path = request["path"].string, path.hasPrefix("/"), let state = SavedState(folder: URL(fileURLWithPath: path, isDirectory: true)) else {
+        throw AutomationError("invalid_argument", "restore needs the absolute path of a saved state folder.")
+      }
+      var restored: [AutomationValue] = []
+      if request["only"].string != "app" {
+        // Never over the user's own preferences: only a session's own suite takes them.
+        if let suite = AutomationPreferences.suiteName {
+          UIStorage.defaults.setPersistentDomain(state.defaults, forName: suite)
+          DockSpace.restoreAll(from: state.defaults)
+          restored.append("preferences")
+        }
+        if let headless, !state.windows.isEmpty { headless.reopen(state.windows); restored.append("windows") }
+      }
+      if let app = state.app, app != .null, let command = commands["state.restore"] {
+        _ = try await command(app)
+        restored.append("app")
+      }
+      if let headless { _ = headless.completeCommand([:]) }
+      return ["restored": .array(restored)]
+    default:
+      throw AutomationError("invalid_argument", "state action must be save or restore.")
+    }
+  }
+
+  private struct SavedState {
+    var defaults: [String: Any]
+    var windows: [(sceneID: String, storage: String)]
+    var app: AutomationValue?
+
+    /// The state this process was launched to restore.
+    static var launching: SavedState? {
+      guard let path = ProcessInfo.processInfo.environment[AutomationPreferences.stateVariable], !path.isEmpty else { return nil }
+      return SavedState(folder: URL(fileURLWithPath: path, isDirectory: true))
+    }
+
+    init?(folder: URL) {
+      guard let data = try? Data(contentsOf: folder.appendingPathComponent("state.json")),
+            let value = try? JSONDecoder().decode(AutomationValue.self, from: data) else { return nil }
+      let plist = (try? Data(contentsOf: folder.appendingPathComponent("defaults.plist")))
+        .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+      self.defaults = plist ?? [:]
+      self.windows = (value["windows"].array ?? []).compactMap { window in
+        window["scene"].string.map { (sceneID: $0, storage: window["storage"].string ?? "") }
+      }
+      self.app = value["app"]
+    }
+  }
+
+  private nonisolated static func processCPUSeconds() -> Double {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    func seconds(_ time: timeval) -> Double { Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000 }
+    return seconds(usage.ru_utime) + seconds(usage.ru_stime)
   }
 }

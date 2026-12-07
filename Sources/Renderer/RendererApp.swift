@@ -52,6 +52,7 @@ enum RendererApp {
 
   @MainActor static var automationCommands: [String: AutomationHost.Command] {
     RendererAutomation.commands.merging(AgentAutomation.commands) { _, new in new }
+      .merging(RendererState.commands) { _, new in new }
   }
 }
 
