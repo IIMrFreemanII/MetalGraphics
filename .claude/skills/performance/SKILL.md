@@ -81,6 +81,10 @@ effect.
 
 - Append into the existing per-type arrays and the single `ShapeArgBuffer`. No per-shape
   encoders, command buffers, pipelines or `makeBuffer` calls.
+- One frame stays in flight: `finishFrame` commits without waiting, and the next frame's
+  `endFrame` waits (`waitForGPU`) before it writes any buffer or texture the GPU reads. Write
+  GPU-read memory only from `endFrame` on, and keep what a frame reads by ID or address alive
+  until it completes, as `inFlightImageTextures` does.
 - `MTLBuffer`s grow with slack only when the count exceeds capacity (see the
   `circleBufferCount` growth in `Graphics2D`); never reallocate every frame.
 - Textures are created and uploaded once (`ImageManager`), then referenced by index through the

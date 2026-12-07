@@ -23,6 +23,8 @@ extension Graphics2D {
   /// `texture`'s pixels, rows top to bottom, 4 bytes each in BGRA order. Blocks until the GPU
   /// has copied them.
   public func readPixels(_ texture: MTLTexture) -> (width: Int, height: Int, bgra: [UInt8]) {
+    // The copy below runs after any frame in flight on the GPU; this takes that frame's errors.
+    self.waitForGPU()
     let width = texture.width
     let height = texture.height
     let bytesPerRow = width * 4

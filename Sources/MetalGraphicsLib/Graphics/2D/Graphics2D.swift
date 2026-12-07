@@ -233,6 +233,11 @@ public class Graphics2D {
   /// `background` as the last frame shaded it: a change shades every pixel again.
   private var shadedBackground = float4(-1, -1, -1, -1)
 
+  // The buffers the frame in flight reads by address are not retained by its command buffer.
+  deinit {
+    self.inFlight?.waitUntilCompleted()
+  }
+
   public init() {
     self.device = GPUDevice.main
     self.commandQueue = self.device.makeCommandQueue()
@@ -378,6 +383,15 @@ public class Graphics2D {
   private var imageBufferCount: Int = 0
   /// The textures this frame's images sample, each once, in the order `textureIndex` counts.
   private var imageTextures: [MTLTexture] = []
+  /// The frame in flight's `imageTextures`, which its texture table names by ID only: kept
+  /// alive until it completes. Swapped with `imageTextures`, so neither array reallocates.
+  private var inFlightImageTextures: [MTLTexture] = []
+  /// The last command buffer committed, while the GPU may still be running it. The CPU goes on
+  /// to the next frame meanwhile and waits for it (`waitForGPU`) only in `endFrame`, before it
+  /// rewrites the buffers that frame reads. One frame in flight at most.
+  private var inFlight: MTLCommandBuffer?
+  /// Whether `inFlight` is a frame, whose GPU time and errors are taken when it completes.
+  private var inFlightIsFrame = false
   private var imageContentIDs: [UInt64] = []
   private var imageFences: [(MTLSharedEvent, UInt64)] = []
   private var imageTextureIndices: [ObjectIdentifier: Int32] = [:]
@@ -790,6 +804,12 @@ public class Graphics2D {
 
   func endFrame() {
     let profiler = self.profiler
+    // Everything from here on writes what the last frame's GPU work reads: the grid's and the
+    // shapes' buffers, the glass textures. That frame has had this one's input, update, layout
+    // and draw calls to finish in, so this rarely waits.
+    let waitStart = profiler.start()
+    self.waitForGPU()
+    profiler.add(.gpuWait, since: waitStart)
     let mappingStart = profiler.start()
     if let cb = self.resizeCb {
       cb()
@@ -982,12 +1002,11 @@ public class Graphics2D {
     let stamps = self.damageStamps(like: canvas, commandBuffer)
     guard damage != .none || (stamps != nil && self.needsDamageFrames) else {
       // Bakes and uploads queued for anything not drawn yet still run. The vector bakes reuse
-      // their segment buffer next frame, so this one is waited for too.
+      // their segment buffer next frame, so this one is waited for too, as a frame is.
       _ = SharedGPUWork.shared.flush()
       if self.vectorBaker.hasPendingBakes {
         self.vectorBaker.encodePendingBakes(into: commandBuffer)
-        commandBuffer.commit()
-        commandBuffer.waitUntilCompleted()
+        self.submit(commandBuffer, isFrame: false)
       }
       return
     }
@@ -1025,9 +1044,7 @@ public class Graphics2D {
       blit.endEncoding()
       commandBuffer.present(drawable)
     }
-    let waitStart = profiler.start()
     self.finishFrame(commandBuffer)
-    profiler.add(.gpuWait, since: waitStart)
   }
 
   /// `damageStamps` for `canvas` while `showDamage` is on, made and cleared when first needed;
@@ -1155,9 +1172,8 @@ public class Graphics2D {
     }
     guard damage != .none, let commandEncoder = commandBuffer.makeComputeCommandEncoder() else {
       // The bakes are already dequeued, so they still have to run, and the vector bakes'
-      // buffer is reused next frame.
-      commandBuffer.commit()
-      commandBuffer.waitUntilCompleted()
+      // buffer is reused next frame: waited for as a frame is.
+      self.submit(commandBuffer, isFrame: false)
       // What the target should hold now was never shaded.
       if damage != .none { self.needsFullDamage = true }
       return false
@@ -1257,10 +1273,33 @@ public class Graphics2D {
     )
   }
 
-  /// Commits a frame `encodeFrame` filled and waits for the GPU to finish it.
+  /// Commits a frame `encodeFrame` filled, without waiting for it: the GPU runs it while this
+  /// thread goes on to the next frame, whose `endFrame` waits for it.
   func finishFrame(_ commandBuffer: MTLCommandBuffer) {
+    swap(&self.imageTextures, &self.inFlightImageTextures)
+    self.submit(commandBuffer, isFrame: true)
+  }
+
+  /// Commits `commandBuffer` and keeps it as the one in flight.
+  private func submit(_ commandBuffer: MTLCommandBuffer, isFrame: Bool) {
+    // `endFrame` has waited already, so there is none: a frame commits once, after it.
+    if self.inFlight != nil { self.waitForGPU() }
     commandBuffer.commit()
+    self.inFlight = commandBuffer
+    self.inFlightIsFrame = isFrame
+  }
+
+  /// True while the last frame's command buffer may still be running on the GPU.
+  var hasFrameInFlight: Bool { self.inFlight != nil }
+
+  /// Blocks until the command buffer in flight, if any, has completed, and takes a frame's GPU
+  /// time and errors from it. Work committed to this window's queue after it waits for it on
+  /// the GPU already; this is for the CPU, before it rewrites what that work reads.
+  func waitForGPU() {
+    guard let commandBuffer = self.inFlight else { return }
+    self.inFlight = nil
     commandBuffer.waitUntilCompleted()
+    guard self.inFlightIsFrame else { return }
     self.vectorBaker.frameCompleted(gpuTime: commandBuffer.gpuEndTime - commandBuffer.gpuStartTime)
     self.profiler.addGPUTime(commandBuffer.gpuEndTime - commandBuffer.gpuStartTime)
 
@@ -1441,8 +1480,9 @@ public class Graphics2D {
 
   /// `context(in:_:)` without a view: draws one frame into `texture` and waits for it, without
   /// presenting. For rendering headlessly, as tests do; `texture` needs `.shaderWrite` usage
-  /// and `size * pixelsPerPoint` pixels. See `makeOffscreenTarget`.
-  public func render(into texture: MTLTexture, pixelsPerPoint: Float, _ cb: (Rect) -> Void) {
+  /// and `size * pixelsPerPoint` pixels. See `makeOffscreenTarget`. `waitsForGPU: false` leaves
+  /// the frame in flight, as a window's frames are: the next one, or `readPixels`, waits for it.
+  public func render(into texture: MTLTexture, pixelsPerPoint: Float, waitsForGPU: Bool = true, _ cb: (Rect) -> Void) {
     let windowRect = Rect(position: float2(), size: self.size)
     self.setPixelsPerPoint(pixelsPerPoint)
     // No view resizes the grid here: without this a window past 500 points drew only the
@@ -1458,8 +1498,12 @@ public class Graphics2D {
       self.needsFullDamage = true
       return
     }
-    guard self.encodeFrame(into: texture, commandBuffer, damage: damage) else { return }
-    self.finishFrame(commandBuffer)
+    if self.encodeFrame(into: texture, commandBuffer, damage: damage) {
+      self.finishFrame(commandBuffer)
+    }
+    if waitsForGPU {
+      self.waitForGPU()
+    }
   }
 
   /// The grid covers the window in cells of a fixed size, centred on it, so a new window size

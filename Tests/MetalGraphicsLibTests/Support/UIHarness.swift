@@ -88,9 +88,13 @@ final class UIHarness {
 
   var isIdle: Bool { self.context.animator.isIdle && !self.context.needsRender }
 
+  /// Leaves each frame running on the GPU while the next one is built, as a window does,
+  /// instead of waiting for it. `targetPixels` still sees every frame finished.
+  var pipelined = false
+
   private func draw() {
     self.renders += 1
-    self.graphics.render(into: self.target, pixelsPerPoint: self.pixelsPerPoint) { _ in
+    self.graphics.render(into: self.target, pixelsPerPoint: self.pixelsPerPoint, waitsForGPU: !self.pipelined) { _ in
       self.context.render(root: self.root, self.graphics)
     }
     self.input.endFrame()
