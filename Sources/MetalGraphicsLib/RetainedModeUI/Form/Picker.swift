@@ -335,6 +335,8 @@ final class PickerMark : UIRenderableElement {
   private(set) var position: float2 = .zero
   private(set) var size: float2 = .zero
   private(set) var progress: Float
+  /// Where `progress` is heading: whether the option is selected, as automation reads it.
+  private(set) var isSelected: Bool
   private var highlighted = false
   /// Drawn on as it is selected and off as it is not: the checkmark's state.
   private var check: AnimatedIcon? = nil
@@ -342,6 +344,7 @@ final class PickerMark : UIRenderableElement {
   init(_ kind: Kind, selected: Bool, @UIElementBuilder content: () -> [UIElement]) {
     self.kind = kind
     self.progress = selected ? 1 : 0
+    self.isSelected = selected
     super.init()
     let content = content()
     guard kind != .segment else {
@@ -372,6 +375,7 @@ final class PickerMark : UIRenderableElement {
   }
 
   func setProgress(_ value: Float, _ context: UIContext, animation: UIAnimation?) {
+    self.isSelected = value > 0.5
     context.animator.set(self, .progress, from: self.progress, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: PickerMark.self).progress = value.x
       context.invalidate()
@@ -491,4 +495,8 @@ final class PopupFace : UIRenderableElement {
       color: FormMetrics.accentColor.withAlpha(effect.opacity)
     )
   }
+}
+
+extension PickerMark: AutomationSelectable {
+  package var automationSelected: Bool { self.isSelected }
 }

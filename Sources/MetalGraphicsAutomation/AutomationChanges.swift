@@ -12,6 +12,7 @@ struct AutomationSnapshot: Sendable {
     var label: String?
     var value: AutomationValue
     var enabled: Bool
+    var selected: Bool?
   }
   var items: [String: Item] = [:]
   /// Tree order, so changes read top to bottom.
@@ -36,7 +37,8 @@ extension AutomationInspector {
       let label = Self.label(element)
       let value = Self.value(element)
       guard label != nil || value != .null else { continue }
-      let item = AutomationSnapshot.Item(type: Self.typeName(element), label: label, value: value, enabled: Self.enabled(element))
+      let item = AutomationSnapshot.Item(type: Self.typeName(element), label: label, value: value, enabled: Self.enabled(element),
+                                         selected: Self.selected(element))
       if let label {
         // Parents come first: an enclosing element of the same label is already kept.
         var duplicate = false
@@ -93,6 +95,7 @@ extension AutomationInspector {
       if let label = item.label { object["label"] = .string(label) }
       if item.value != .null { object["value"] = item.value }
       if !item.enabled { object["enabled"] = false }
+      if let selected = item.selected { object["selected"] = .bool(selected) }
       return .object(object)
     }
     var added: [AutomationValue] = [], removed: [AutomationValue] = [], changed: [AutomationValue] = []
@@ -109,6 +112,9 @@ extension AutomationInspector {
       if before.label != item.label { fields["label"] = ["from": before.label.map(AutomationValue.string) ?? .null, "to": item.label.map(AutomationValue.string) ?? .null] }
       if before.value != item.value { fields["value"] = ["from": before.value, "to": item.value] }
       if before.enabled != item.enabled { fields["enabled"] = ["from": .bool(before.enabled), "to": .bool(item.enabled)] }
+      if before.selected != item.selected {
+        fields["selected"] = ["from": before.selected.map(AutomationValue.bool) ?? .null, "to": item.selected.map(AutomationValue.bool) ?? .null]
+      }
       object["changed"] = .object(fields)
       append(.object(object), to: &changed, "changed")
     }

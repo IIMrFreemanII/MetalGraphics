@@ -162,8 +162,13 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
 
   func resume() {
     guard !self.isOccluded else { return }
+    if self.displayLink?.isPaused == true { self.waking = true }
     self.displayLink?.isPaused = false
   }
+
+  /// Set when the paused frames resume, until a frame is drawn: that frame waits for a GPU
+  /// that has clocked down while idle, and `perf` reports it apart from the steady frames.
+  private var waking = false
 
   /// Arms a timer on this thread's run loop that resumes the frames when the context's earliest
   /// wake is due, replacing any armed before. A caret blinks this way at two frames a second,
@@ -226,8 +231,9 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   package func automationFrame() -> Bool {
     guard self.hasWork else { return self.windowSize.x > 0 && self.windowSize.y > 0 }
     // Keep the render invalidation pending for the real drawable. Updating input and layout
-    // does not require reconstructing GPU draw data, nor consume a presentation.
-    let ran = self.runFrame { _, _ in }
+    // does not require reconstructing GPU draw data, nor consume a presentation. Nor is it
+    // counted in `perf`'s frames: it draws nothing, and the display link's next frame does.
+    let ran = self.runFrame(counted: false) { _, _ in }
     self.resume()
     return ran
   }
@@ -272,13 +278,13 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   /// drawable, or an offscreen texture in a headless window. Returns false when the window has
   /// no size yet, and nothing ran.
   @discardableResult
-  func runFrame(draw: (Graphics2D, () -> Void) -> Void) -> Bool {
+  func runFrame(counted: Bool = true, draw: (Graphics2D, () -> Void) -> Void) -> Bool {
     // Nothing is laid out before the view's size arrives: at no size, a scroll view would
     // clamp its offset to content it cannot show, and keep it once the window has its size.
     guard let graphics = self.graphics2D, self.windowSize.x > 0, self.windowSize.y > 0 else {
       return false
     }
-    let frameStart = self.automationStats == nil ? 0 : mach_absolute_time()
+    let frameStart = self.automationStats == nil || !counted ? 0 : mach_absolute_time()
     self.updateTime()
     self.handle?.takeEvents(into: &self.events)
     for event in self.events {
@@ -322,7 +328,10 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     }
     self.input.endFrame()
     self.automationRevision &+= 1
-    self.automationStats?.add(since: frameStart, drawn: drawn)
+    if counted, let stats = self.automationStats {
+      stats.add(since: frameStart, drawn: drawn, waking: drawn && self.waking)
+      if drawn { self.waking = false }
+    }
     return true
   }
 }

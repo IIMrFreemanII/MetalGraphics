@@ -462,3 +462,7 @@ public final class KindBadge : UIRenderableElement {
     )
   }
 }
+
+extension ListRow: AutomationSelectable {
+  package var automationSelected: Bool { self.isSelected }
+}

@@ -162,17 +162,22 @@ enum LightProperty: CaseIterable {
 }
 
 /// A scrubbable value: a label (dragged sideways to adjust) and a text field. `inline` puts the
-/// label before the field, tinted, as the Transform rows do; otherwise it sits above it.
+/// label before the field, tinted, as the Transform rows do; otherwise it sits above it. `name`
+/// names the field for automation ("Position X"), as its own text is the number.
 final class AxisField: SingleChildElement {
+  /// The width of an inline scrub label, so its one letter is still a target worth aiming at.
+  static let minScrubWidth: Float = 12
+
   private var value: Float
   private let field: EditField
 
-  init(label: String, speed: Float, range: ClosedRange<Float>?, value: Float, tint: float4? = nil, inline: Bool = false,
-       write: @escaping (Float, UUID) -> Void) {
+  init(label: String, name: String, speed: Float, range: ClosedRange<Float>?, value: Float, tint: float4? = nil,
+       inline: Bool = false, write: @escaping (Float, UUID) -> Void) {
     self.value = value
     field = EditField(value: Self.format(value)) { draft, group in
       if let number = Float(draft) { write(number, group) }
     }
+    _ = field.input.accessibilityLabel(name)
     super.init()
     var dragStart: Float?
     var dragID = UUID()
@@ -187,9 +192,12 @@ final class AxisField: SingleChildElement {
     }.onEnded { _ in dragStart = nil }
     var caption = Text(label).font(inline ? Theme.current.typography.monoSmall : .caption)
     caption = caption.foregroundColor(tint ?? .secondaryLabel)
-    let scrub = caption.gesture(drag).pointerStyle(.columnResize).help("Drag horizontally to adjust " + label)
+    // Inline, the label is one letter: a column of its own keeps it a target worth aiming at.
+    let target: UIElement = inline ? caption.frame(width: Self.minScrubWidth, alignment: .leading) : caption
+    let scrub = target.gesture(drag).pointerStyle(.columnResize).help("Drag horizontally to adjust " + name)
     if inline {
-      child = HStack(spacing: 4) {
+      // The label's own column leaves the gap to the field.
+      child = HStack(spacing: 0) {
         scrub
         field.frame(maxWidth: .infinity)
       }.frame(maxWidth: .infinity)
@@ -226,15 +234,17 @@ final class EditGrouper {
   }
 }
 
-/// A `Slider` with its value to the right.
+/// A `Slider` with its value to the right. `label` names the slider for automation; its caption
+/// is the row's (`propertyRow`).
 final class ValueSlider: SingleChildElement {
   let slider: Slider
   private let valueText: Text
   private let format: (Float) -> String
   private let grouper = EditGrouper()
 
-  init(value: Float, range: ClosedRange<Float>, format: @escaping (Float) -> String, write: @escaping (Float, UUID) -> Void) {
-    slider = Slider("", value: value, in: range)
+  init(_ label: String, value: Float, range: ClosedRange<Float>, format: @escaping (Float) -> String,
+       write: @escaping (Float, UUID) -> Void) {
+    slider = Slider("", value: value, in: range).accessibilityLabel(label)
     valueText = Text(format(value)).font(.callout).lineLimit(1)
     self.format = format
     super.init()
@@ -257,7 +267,8 @@ final class ValueSlider: SingleChildElement {
   }
 }
 
-/// A `ColorPicker` well (its popover picks), with the colour's hex beside it when asked.
+/// A `ColorPicker` well (its popover picks), with the colour's hex beside it when asked. `label`
+/// names the well for automation.
 final class ColorField: SingleChildElement {
   let picker: ColorPicker
   private let hex: Text?
@@ -269,7 +280,7 @@ final class ColorField: SingleChildElement {
   }
 
   init(_ label: String, color: SIMD3<Float>, showsHex: Bool, write: @escaping (SIMD3<Float>, UUID) -> Void) {
-    picker = ColorPicker("", selection: SIMD4(color, 1), supportsOpacity: false)
+    picker = ColorPicker("", selection: SIMD4(color, 1), supportsOpacity: false).accessibilityLabel(label)
     hex = showsHex ? Text(Self.hexString(color)).font(Theme.current.typography.monoSmall).lineLimit(1) : nil
     super.init()
     picker.onSelectionChange = { [weak self] new in
@@ -416,8 +427,8 @@ final class InspectorPanel: DocumentPanel {
     let material = DisclosureGroup("Material", isExpanded: Self.isOpen("inspector.material.open"), content: {
       VStack(alignment: .leading, spacing: 4) {
         propertyRow("Color", baseColorField(object))
-        propertyRow("Roughness", slider(.roughness, 0...1, state, format: { String(format: "%.2f", Double($0)) }))
-        propertyRow("Metallic", slider(.metallic, 0...1, state, format: { String(format: "%.2f", Double($0)) }))
+        propertyRow("Roughness", slider("Roughness", .roughness, 0...1, state, format: { String(format: "%.2f", Double($0)) }))
+        propertyRow("Metallic", slider("Metallic", .metallic, 0...1, state, format: { String(format: "%.2f", Double($0)) }))
         propertyRow("Emission", emissionRow(object, state))
       }.frame(maxWidth: .infinity, alignment: .leading)
     })
@@ -462,22 +473,22 @@ final class InspectorPanel: DocumentPanel {
     let id = state.selection
     let tints: [float4] = [.hue(.red), .hue(.green), .hue(.blue)]
     let fields = property.axes.indices.map { axis in
-      AxisField(label: property.axes[axis], speed: property.speed, range: property.range, value: value[axis],
-                tint: tints[axis], inline: true) { [document] value, group in
+      AxisField(label: property.axes[axis], name: "\(title) \(property.axes[axis])", speed: property.speed,
+                range: property.range, value: value[axis], tint: tints[axis], inline: true) { [document] value, group in
         property.set(value, axis: axis, document: document, object: id, group: group)
       }
     }
     axes[property] = fields
     return VStack(alignment: .leading, spacing: 3) {
       railLabel(title)
-      HStack(spacing: 6) { fields[0]; fields[1]; fields[2] }.frame(maxWidth: .infinity)
+      HStack(spacing: 4) { fields[0]; fields[1]; fields[2] }.frame(maxWidth: .infinity)
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func slider(_ property: ObjectProperty, _ range: ClosedRange<Float>, _ state: SceneDocument.State,
+  private func slider(_ label: String, _ property: ObjectProperty, _ range: ClosedRange<Float>, _ state: SceneDocument.State,
                       format: @escaping (Float) -> String) -> UIElement {
     let id = state.selection
-    let slider = ValueSlider(value: property.value(in: state).x, range: range, format: format) { [document] value, group in
+    let slider = ValueSlider(label, value: property.value(in: state).x, range: range, format: format) { [document] value, group in
       property.set(value, axis: 0, document: document, object: id, group: group)
     }
     sliders[property] = slider
@@ -499,7 +510,7 @@ final class InspectorPanel: DocumentPanel {
       document.editObject(id, group: group) { $0.material.emission = color }
     }
     emission = well
-    let strength = slider(.emissionStrength, 0...100, state, format: { String(format: "%.0f", Double($0)) })
+    let strength = slider("Emission strength", .emissionStrength, 0...100, state, format: { String(format: "%.0f", Double($0)) })
     return HStack(spacing: 8) { well; strength.frame(maxWidth: .infinity) }
   }
 }

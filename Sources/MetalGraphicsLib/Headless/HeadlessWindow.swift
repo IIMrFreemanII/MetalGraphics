@@ -544,7 +544,8 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
     let shifted = modifiers.contains(.shift)
     let own = shifted ? String(key.character).uppercased() : String(key.character)
     let event = InputEvent.Key(
-      keyCode: Self.keyCode(for: key), characters: characters ?? own, charactersIgnoringModifiers: own,
+      keyCode: Self.keyCode(for: key), characters: characters ?? Self.typedCharacters(for: key, modifiers: modifiers),
+      charactersIgnoringModifiers: own,
       modifiers: modifiers, pasteboard: pasteboard
     )
     var held: NSEvent.ModifierFlags = []
@@ -572,6 +573,51 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   nonisolated package static func keyCode(for key: KeyEquivalent) -> UInt16 {
     Self.keyCodes[key.character] ?? UInt16.max
   }
+
+  /// What `key` types with `modifiers` on a US keyboard, as `NSEvent.characters` reports it:
+  /// ⇧ and ⌥ change the character (⇧1 "!", ⌥1 "¡", ⌥e the accent "´"), ⌘ does not. A key that
+  /// types nothing printable (an arrow, Return), or one held with ⌃, is the key itself, a letter
+  /// capitalised with ⇧.
+  nonisolated package static func typedCharacters(for key: KeyEquivalent, modifiers: NSEvent.ModifierFlags) -> String {
+    let own = String(key.character)
+    let plain = modifiers.contains(.shift) ? own.uppercased() : own
+    let code = Self.keyCode(for: key)
+    guard key.character.unicodeScalars.count == 1, let scalar = key.character.unicodeScalars.first,
+          (0x20..<0x7F).contains(scalar.value), code != .max,
+          !modifiers.isDisjoint(with: [.shift, .option]), !modifiers.contains(.control),
+          let layout = Self.usLayout else { return plain }
+    var carbon: UInt32 = 0
+    if modifiers.contains(.shift) { carbon |= UInt32(shiftKey >> 8) }
+    if modifiers.contains(.option) { carbon |= UInt32(optionKey >> 8) }
+    var deadKeys: UInt32 = 0
+    var characters = [UniChar](repeating: 0, count: 4)
+    var length = 0
+    let status = layout.withUnsafeBytes { raw -> OSStatus in
+      guard let base = raw.baseAddress else { return OSStatus(paramErr) }
+      return UCKeyTranslate(base.assumingMemoryBound(to: UCKeyboardLayout.self), code, UInt16(kUCKeyActionDown), carbon,
+                            UInt32(LMGetKbdType()), OptionBits(1 << kUCKeyTranslateNoDeadKeysBit), &deadKeys,
+                            characters.count, &length, &characters)
+    }
+    guard status == noErr, length > 0 else { return plain }
+    return String(utf16CodeUnits: characters, count: length)
+  }
+
+  /// The US layout's key data, read once. Text input sources are read on the main thread, so the
+  /// first use off it waits for the main thread; automation reads it at start-up
+  /// (`prepareKeyLayout`), so key presses never do.
+  nonisolated private static let usLayout: Data? = {
+    func read() -> Data? {
+      let filter = [kTISPropertyInputSourceID as String: "com.apple.keylayout.US"] as CFDictionary
+      guard let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource],
+            let source = sources.first,
+            let data = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+      return Unmanaged<CFData>.fromOpaque(data).takeUnretainedValue() as Data
+    }
+    return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+  }()
+
+  /// Reads the key layout `typedCharacters` uses now, on the main thread.
+  @MainActor package static func prepareKeyLayout() { _ = Self.usLayout }
 
   nonisolated private static let keyCodes: [Character: UInt16] = {
     var codes: [Character: Int] = [

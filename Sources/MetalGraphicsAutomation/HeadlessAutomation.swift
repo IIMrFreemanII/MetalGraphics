@@ -233,9 +233,18 @@ import simd
 
   nonisolated static func statsValue(_ report: AutomationFrameStats.Report?) -> [String: AutomationValue] {
     guard let report else { return ["frames": 0, "drawn": 0] }
-    return ["frames": .number(Double(report.frames)), "drawn": .number(Double(report.drawn)),
-            "meanMilliseconds": .number(report.frames == 0 ? 0 : (report.totalMilliseconds / Double(report.frames) * 1000).rounded() / 1000),
-            "maxMilliseconds": .number((report.maxMilliseconds * 1000).rounded() / 1000), "slow": .number(Double(report.slow))]
+    // The mean and max are of the steady frames; the first after idle are `wakes`.
+    let steady = report.frames - report.wakes
+    func ms(_ value: Double) -> AutomationValue { .number((value * 1000).rounded() / 1000) }
+    var value: [String: AutomationValue] = [
+      "frames": .number(Double(report.frames)), "drawn": .number(Double(report.drawn)),
+      "meanMilliseconds": ms(steady == 0 ? 0 : report.totalMilliseconds / Double(steady)),
+      "maxMilliseconds": ms(report.maxMilliseconds), "slow": .number(Double(report.slow))]
+    if report.wakes > 0 {
+      value["wakes"] = .number(Double(report.wakes))
+      value["wakeMaxMilliseconds"] = ms(report.wakeMaxMilliseconds)
+    }
+    return value
   }
 
   /// One audit's issues from several windows', each issue saying whose it is.

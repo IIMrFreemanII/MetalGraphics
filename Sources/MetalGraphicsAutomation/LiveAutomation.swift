@@ -8,7 +8,18 @@ import simd
 /// in their owner's mailbox; AppKit windows and native panels stay on the main actor.
 @MainActor public final class LiveAutomation {
   private var inspectors: [String: AutomationInspector] = [:]
-  public init() {}
+  /// Key presses are typed on the windows' threads: the key layout is read here, on the main one.
+  public init() { HeadlessWindow.prepareKeyLayout() }
+
+  /// Whether every window has nothing left to draw. Unlike `perf`, it leaves the frame counts
+  /// alone, so a `wait` for idle does not take the frames a later `perf` reports.
+  func isIdle() async -> Bool {
+    for handle in WindowRegistry.live {
+      let busy = try? await onRenderer(handle) { renderer in .bool(renderer.hasWork) }
+      if busy?.bool == true { return false }
+    }
+    return true
+  }
 
   public func execute(_ request: AutomationValue) async throws -> AutomationValue {
     switch request["op"].string {
@@ -83,7 +94,7 @@ import simd
     if request["op"].string == "act" {
       try ensureUnblocked(handle)
       WindowRegistry.view(for: handle)?.window?.makeKeyAndOrderFront(nil)
-      if let shortcut = try menuShortcut(request) { return shortcut }
+      if let shortcut = try await menuShortcut(request) { return shortcut }
     }
     let id = handle.automationID
     let inspector = inspector(id)
@@ -223,10 +234,19 @@ import simd
   /// A ⌘ or ⌃ key goes to the menu bar first, as a real key press does: an enabled item with that
   /// shortcut runs (after this returns, in case it opens a modal), and the window never sees the
   /// key. With no such item, or `menu: false`, the key goes to the window.
-  private func menuShortcut(_ request: AutomationValue) throws -> AutomationValue? {
+  /// A ⌘ or ⌃ key runs the enabled menu item with that shortcut, as a real press does. The
+  /// request waits until the item's handler returns, or until it opens a modal (a Save panel),
+  /// which `native dialogs` then answers; so the next request, a batch's next step too, sees
+  /// what the item did.
+  private func menuShortcut(_ request: AutomationValue) async throws -> AutomationValue? {
     guard let (item, path) = try NativeAutomation.shortcut(for: request) else { return nil }
-    NativeAutomation.invoke(item)
-    return ["ok": true, "menu": .array(path.map(AutomationValue.string)), "queued": true, "completion": "input"]
+    let run = NativeAutomation.invoke(item)
+    let deadline = Date().addingTimeInterval(5)
+    while !run.finished, NSApp.modalWindow == nil, Date() < deadline {
+      try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    return ["ok": true, "menu": .array(path.map(AutomationValue.string)), "completed": .bool(run.finished),
+            "modal": .bool(NSApp.modalWindow != nil), "completion": "input"]
   }
 
   private nonisolated static func act(_ request: AutomationValue, inspector: AutomationInspector, renderer: RootViewRenderer, handle: WindowHandle) throws {
@@ -248,7 +268,7 @@ import simd
     }
     func press(_ key: KeyEquivalent, characters: String? = nil, modifiers: NSEvent.ModifierFlags = [], pasteboard: String? = nil) throws {
       let own = String(key.character)
-      let event = InputEvent.Key(keyCode: HeadlessWindow.keyCode(for: key), characters: characters ?? (modifiers.contains(.shift) ? own.uppercased() : own), charactersIgnoringModifiers: own, modifiers: modifiers, pasteboard: pasteboard)
+      let event = InputEvent.Key(keyCode: HeadlessWindow.keyCode(for: key), characters: characters ?? HeadlessWindow.typedCharacters(for: key, modifiers: modifiers), charactersIgnoringModifiers: own, modifiers: modifiers, pasteboard: pasteboard)
       let flags: [(NSEvent.ModifierFlags, UInt16)] = [(.command, UInt16(kVK_Command)), (.shift, UInt16(kVK_Shift)), (.option, UInt16(kVK_Option)), (.control, UInt16(kVK_Control))]
       var held: NSEvent.ModifierFlags = []
       var events: [InputEvent] = []
