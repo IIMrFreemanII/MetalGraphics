@@ -27,7 +27,7 @@ public final class FrameProfiler {
     case upload
     /// Deciding the damage and encoding the passes.
     case encode
-    /// Committing and waiting for the GPU to finish.
+    /// Waiting for the last frame's GPU work to finish, before rewriting the buffers it reads.
     case gpuWait
 
     var name: String {
