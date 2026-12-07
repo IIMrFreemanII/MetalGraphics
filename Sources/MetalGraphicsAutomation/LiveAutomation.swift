@@ -42,6 +42,7 @@ import simd
     if request["op"].string == "act" {
       try ensureUnblocked(handle)
       WindowRegistry.view(for: handle)?.window?.makeKeyAndOrderFront(nil)
+      if let shortcut = try menuShortcut(request) { return shortcut }
     }
     let id = handle.automationID
     let inspector = inspectors[id] ?? AutomationInspector(namespace: id)
@@ -150,6 +151,19 @@ import simd
     default: throw AutomationError("unsupported_action", "Window action must be open, activate, resize or close")
     }
     return ["ok": true, "window": .string(handle.automationID)]
+  }
+
+  /// A ⌘ or ⌃ key goes to the menu bar first, as a real key press does: an enabled item with that
+  /// shortcut runs (after this returns, in case it opens a modal), and the window never sees the
+  /// key. With no such item, or `menu: false`, the key goes to the window.
+  private func menuShortcut(_ request: AutomationValue) throws -> AutomationValue? {
+    guard request["action"].string == "key", request["menu"].bool != false else { return nil }
+    let modifiers = try AutomationInspector.modifiers(request["modifiers"])
+    guard !modifiers.intersection([.command, .control]).isEmpty else { return nil }
+    let key = try AutomationInspector.key(request["key"])
+    guard let (item, path) = NativeAutomation.menuItem(forKey: key.character, modifiers: modifiers) else { return nil }
+    NativeAutomation.invoke(item)
+    return ["ok": true, "menu": .array(path.map(AutomationValue.string)), "queued": true, "completion": "input"]
   }
 
   private nonisolated static func act(_ request: AutomationValue, inspector: AutomationInspector, renderer: RootViewRenderer, handle: WindowHandle) throws {

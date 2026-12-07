@@ -96,6 +96,52 @@ import XCTest
     if window.attachedSheet != nil { panel.cancel(nil) }
   }
 
+  func testAShortcutKeyRunsItsEnabledMenuItemAndOtherwiseReachesTheWindow() async throws {
+    _ = NSApplication.shared
+    let seen = KeySink()
+    let content = RetainedWindowContent(sceneID: "automation-shortcut-test") { _ in
+      Text("Shortcuts").onKeyPress(phases: [.down]) { press in
+        seen.keys.append(String(press.key.character))
+        return .handled
+      }
+    }
+    let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = content.view
+    window.makeKeyAndOrderFront(nil)
+    let previous = NSApp.mainMenu
+    let target = ShortcutFixture()
+    let bar = NSMenu(title: "Main")
+    let file = NSMenu(title: "File")
+    let run = NSMenuItem(title: "Run", action: #selector(ShortcutFixture.run(_:)), keyEquivalent: "k")
+    let shifted = NSMenuItem(title: "Run All", action: #selector(ShortcutFixture.runAll(_:)), keyEquivalent: "K")
+    let off = NSMenuItem(title: "Off", action: #selector(ShortcutFixture.off(_:)), keyEquivalent: "j")
+    for item in [run, shifted, off] { item.target = target; file.addItem(item) }
+    let holder = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
+    holder.submenu = file
+    bar.addItem(holder)
+    NSApp.mainMenu = bar
+    defer { NSApp.mainMenu = previous; window.orderOut(nil); content.close(); window.close() }
+    let backend = LiveAutomation()
+    let windows = try await backend.execute(["op": "windows"])
+    let id = try XCTUnwrap(windows["windows"].array?.first { $0["scene"].string == "automation-shortcut-test" }?["id"])
+
+    let ran = expectation(description: "⌘K ran File > Run")
+    target.ran = { ran.fulfill() }
+    let result = try await backend.execute(["op": "act", "window": id, "action": "key", "key": "k", "modifiers": ["command"]])
+    XCTAssertEqual(result["menu"], ["File", "Run"])
+    await fulfillment(of: [ran], timeout: 3)
+    // A capital key equivalent means shift.
+    let all = try await backend.execute(["op": "act", "window": id, "action": "key", "key": "k", "modifiers": ["command", "shift"]])
+    XCTAssertEqual(all["menu"], ["File", "Run All"])
+    // A disabled item lets the key through to the window, as AppKit does; so does menu: false.
+    let passed = try await backend.execute(["op": "act", "window": id, "action": "key", "key": "j", "modifiers": ["command"]])
+    XCTAssertEqual(passed["menu"], .null)
+    _ = try await backend.execute(["op": "act", "window": id, "action": "key", "key": "k", "modifiers": ["command"], "menu": false])
+    XCTAssertEqual(seen.keys, ["j", "k"])
+    XCTAssertEqual(target.runs, 1)
+  }
+
   func testNativeMenuOpensAndCancelsSheet() async throws {
     _ = NSApplication.shared
     let window = NSWindow(contentRect: NSRect(x: 30, y: 30, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
@@ -138,4 +184,17 @@ import XCTest
     alert.beginSheetModal(for: window) { [self] _ in dismissed?() }
     appeared?()
   }
+}
+
+@MainActor private final class ShortcutFixture: NSObject, NSMenuItemValidation {
+  var ran: (() -> Void)?
+  var runs = 0
+  @objc func run(_ sender: Any?) { runs += 1; ran?() }
+  @objc func runAll(_ sender: Any?) {}
+  @objc func off(_ sender: Any?) {}
+  func validateMenuItem(_ item: NSMenuItem) -> Bool { item.action != #selector(off(_:)) }
+}
+
+private final class KeySink: @unchecked Sendable {
+  var keys: [String] = []
 }

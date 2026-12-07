@@ -106,6 +106,8 @@ An ordinary launch opens no automation listener. Enabled instances publish user-
 | `window` | Open a scene, activate, resize or close a window. |
 | `session_close` | Closes a process launched by this MCP server. |
 
+A live `key` with command or control goes to the menu bar first, as a real key press does: when an enabled menu item has that shortcut, it runs (queued, so a modal it opens can be answered with `native dialogs`) and the result names it, `"menu": ["Object", "Duplicate Selection"]`; the window does not see the key. With no enabled item, or with `"menu": false`, the key goes to the window. `native menus` lists each item's `key` and `modifiers`. Headless sessions have no menu bar: run a menu's command through `command` there.
+
 Actions use window content points with the origin at the top left. Drag uses `to: [x, y]` and optional steps. Scroll uses `delta: [dx, dy]`. Key accepts a character or a name such as return, tab, escape, delete, or left, with modifier names command, shift, option and control. Type inserts text; focus the field and send Command-A first to replace its value.
 
 An input response means input and layout were processed. `wait: "gpu"` or `capture` synchronizes rendered pixels. A live GPU capture renders the retained surface into an offscreen target; use the native driver when the verification specifically concerns WindowServer presentation. The bridge does not capture native file-dialog pixels through retained capture; `native dialogs` exposes their structured state.

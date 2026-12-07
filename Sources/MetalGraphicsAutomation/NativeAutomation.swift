@@ -35,6 +35,56 @@ import MetalGraphicsAutomationProtocol
     }
   }
 
+  /// The enabled menu-bar item whose shortcut is `key` with exactly `modifiers`, and its path,
+  /// found the way AppKit finds a key equivalent: menus validated first, a capital letter
+  /// implying shift. Nil when no enabled item has it, as a real key press then goes on to the
+  /// window.
+  static func menuItem(forKey key: Character, modifiers: NSEvent.ModifierFlags) -> (item: NSMenuItem, path: [String])? {
+    let relevant: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+    let wanted = (normalized(String(key)), modifiers.intersection(relevant))
+    func search(_ menu: NSMenu?, _ path: [String]) -> (NSMenuItem, [String])? {
+      guard let menu else { return nil }
+      // As opening it would: a delegate may retitle its items (Show Chat, Hide Chat).
+      menu.delegate?.menuNeedsUpdate?(menu)
+      menu.update()
+      for item in menu.items where !item.isSeparatorItem && !item.isHidden {
+        let current = path + [item.title]
+        if let submenu = item.submenu {
+          if let found = search(submenu, current) { return found }
+          continue
+        }
+        guard !item.keyEquivalent.isEmpty, item.isEnabled, item.action != nil else { continue }
+        var mask = item.keyEquivalentModifierMask.intersection(relevant)
+        let equivalent = item.keyEquivalent
+        if equivalent.count == 1, let letter = equivalent.first, letter.isUppercase { mask.insert(.shift) }
+        if normalized(equivalent) == wanted.0 && mask == wanted.1 { return (item, current) }
+      }
+      return nil
+    }
+    return search(NSApp.mainMenu, []).map { (item: $0.0, path: $0.1) }
+  }
+
+  /// Runs a menu item as choosing it would, after this request returns: its handler may open a
+  /// modal loop that a later request has to see.
+  static func invoke(_ item: NSMenuItem) {
+    guard let action = item.action else { return }
+    enqueue { _ = NSApp.sendAction(action, to: item.target, from: item) }
+  }
+
+  /// The shortcut's modifiers by the names `act` takes, shift included for a capital letter.
+  private static func modifierNames(_ item: NSMenuItem) -> AutomationValue {
+    guard !item.keyEquivalent.isEmpty else { return .array([]) }
+    var mask = item.keyEquivalentModifierMask
+    if item.keyEquivalent.count == 1, item.keyEquivalent.first?.isUppercase == true { mask.insert(.shift) }
+    let names: [(NSEvent.ModifierFlags, String)] = [(.control, "control"), (.option, "option"), (.shift, "shift"), (.command, "command")]
+    return .array(names.filter { mask.contains($0.0) }.map { .string($0.1) })
+  }
+
+  /// Lowercased, with backspace and delete as one key, as the keyboard has one.
+  private static func normalized(_ key: String) -> String {
+    key == "\u{8}" ? "\u{7F}" : key.lowercased()
+  }
+
   private static func enqueue(_ work: @escaping @MainActor @Sendable () -> Void) {
     RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { work() } }
   }
@@ -44,7 +94,7 @@ import MetalGraphicsAutomationProtocol
     var values: [AutomationValue] = []
     for item in menu.items where !item.isSeparatorItem {
       let current = path + [item.title]
-      values.append(["title": .string(item.title), "path": .array(current.map(AutomationValue.string)), "enabled": .bool(item.isEnabled), "hidden": .bool(item.isHidden), "checked": .bool(item.state == .on), "key": .string(item.keyEquivalent), "submenu": .bool(item.submenu != nil)])
+      values.append(["title": .string(item.title), "path": .array(current.map(AutomationValue.string)), "enabled": .bool(item.isEnabled), "hidden": .bool(item.isHidden), "checked": .bool(item.state == .on), "key": .string(item.keyEquivalent), "modifiers": modifierNames(item), "submenu": .bool(item.submenu != nil)])
       values += menuItems(item.submenu, path: current)
     }
     return values
