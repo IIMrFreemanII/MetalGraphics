@@ -134,6 +134,7 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
       .highlightsCurrentLine(false)
       .attachmentProvider(chips)
       .controller(editorController)
+    editor.label = "Message"
     editor.onCommand = { [weak self] command in self?.handle(command) ?? false }
     editor.onTextChange = { [weak self] _ in self?.composerChanged() }
     editor.onSelectionChange = { [weak self] _ in self?.updateMention() }

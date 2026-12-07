@@ -73,6 +73,7 @@ final class AutomationInspector: @unchecked Sendable {
   }
 
   private static func label(_ element: UIElement) -> String? {
+    if let named = element as? any AutomationLabelled, let label = named.automationLabel, !label.isEmpty { return label }
     if let row = element as? ListRow, let label = row.label { return label }
     // An icon with a tooltip, such as a dock rail's tile, is named by its tooltip; content
     // with text of its own keeps that text, so no label is found twice.
@@ -87,6 +88,21 @@ final class AutomationInspector: @unchecked Sendable {
     }
     element.automationForEachChild(visit)
     return texts.isEmpty ? nil : texts.joined(separator: " ")
+  }
+
+  /// The match every other match encloses, if there is one.
+  private static func innermost(of matches: [UIElement]) -> UIElement? {
+    func ancestors(_ element: UIElement) -> [ObjectIdentifier] {
+      var result: [ObjectIdentifier] = []
+      var current = element.nearestAncestor(UIElement.self)
+      while let e = current { result.append(ObjectIdentifier(e)); current = e.nearestAncestor(UIElement.self) }
+      return result
+    }
+    for candidate in matches {
+      let above = Set(ancestors(candidate))
+      if matches.allSatisfy({ $0 === candidate || above.contains(ObjectIdentifier($0)) }) { return candidate }
+    }
+    return nil
   }
 
   private static func hasText(_ element: UIElement) -> Bool {
@@ -171,13 +187,17 @@ final class AutomationInspector: @unchecked Sendable {
     }
     guard let label = request["label"].string ?? selector else { throw AutomationError("invalid_argument", "Provide element, label, or point.") }
     var matches = nodes.filter { Self.label($0) == label && Self.visible($0, size: size) }
+    // A type narrows the matches before any is preferred: `type: "ListRow"` picks the row.
+    if let type = request["type"].string { matches = matches.filter { String(describing: Swift.type(of: $0)) == type } }
     // The thing to act on before the text inside or beside it: a control, then something that
     // takes a press (or an icon named by its tooltip), then a list row over its own label.
-    for tier in [{ $0 is FormControl }, { $0 is any Hittable || $0 is HelpElement }, { $0 is ListRow }] as [(UIElement) -> Bool] {
+    for tier in [{ $0 is FormControl }, { $0 is any Hittable || $0 is HelpElement }, { $0 is ListRow || $0 is any AutomationLabelled }] as [(UIElement) -> Bool] {
       let preferred = matches.filter(tier)
       if !preferred.isEmpty { matches = preferred; break }
     }
-    if let type = request["type"].string { matches = matches.filter { String(describing: Swift.type(of: $0)) == type } }
+    // Wrappers around one control (a row made draggable, given a menu) share its label: when
+    // every match encloses the innermost one, that one is meant.
+    if matches.count > 1, let innermost = Self.innermost(of: matches) { matches = [innermost] }
     guard !matches.isEmpty else { throw AutomationError("element_not_found", "No visible element matches \"\(label)\".") }
     guard matches.count == 1 else { throw AutomationError("ambiguous_element", "More than one element matches \"\(label)\". Use an ID.", details: .array(matches.map { record($0, depth: 0, context: context, size: size) })) }
     return matches[0]
