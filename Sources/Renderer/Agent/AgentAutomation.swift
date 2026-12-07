@@ -6,7 +6,7 @@ import MetalGraphicsAutomation
 enum AgentAutomation {
   @MainActor static var commands: [String: @MainActor (AutomationValue) async throws -> AutomationValue] {
     var commands: [String: @MainActor (AutomationValue) async throws -> AutomationValue] = [:]
-    for name in ["inspect", "new", "select", "send", "stop", "mode", "model", "decide", "undo", "rewind", "runPlan"] {
+    for name in ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "decide", "undo", "rewind", "runPlan"] {
       commands["chat." + name] = { try await perform(name, $0, controller: .shared) }
     }
     return commands
@@ -23,6 +23,9 @@ enum AgentAutomation {
     case "inspect": break
     case "new": store.select(store.newChat())
     case "select": store.select(chatID)
+    case "rename":
+      guard store.chat(chatID) != nil else { throw RendererAutomation.invalid("chatID must be an existing chat.") }
+      store.rename(chatID, to: a["title"].string)
     case "send":
       guard let text = a["text"].string else { throw RendererAutomation.invalid("text is required.") }
       let references = try (a["references"].array ?? []).map { value -> AgentReference in
@@ -67,7 +70,7 @@ enum AgentAutomation {
 
   @MainActor
   static func inspect(_ chat: AgentChat, controller: AgentChatController) -> AutomationValue {
-    ["chatID": .string(chat.id.uuidString), "title": .string(chat.title), "mode": .string(chat.mode.rawValue),
+    ["chatID": .string(chat.id.uuidString), "title": .string(chat.displayTitle), "mode": .string(chat.mode.rawValue),
      "model": chat.model.map { .string($0) } ?? .null, "running": .bool(controller.runningChatID == chat.id),
      "status": controller.status.map { .string($0) } ?? .null,
      "pendingApproval": .bool(controller.pendingApprovalID != nil),

@@ -71,6 +71,36 @@ public struct DockTabs: Codable, Sendable, Equatable {
   public var id: String
   public var panels: [String]
   public var selected: String?
+  /// Only a `.rail` group collapses: to its icon column, the shown panel's content folded away.
+  public var collapsed: Bool
+
+  public init(id: String, panels: [String], selected: String? = nil, collapsed: Bool = false) {
+    self.id = id
+    self.panels = panels
+    self.selected = selected
+    self.collapsed = collapsed
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, panels, selected, collapsed
+  }
+
+  /// A layout saved before groups collapsed has no `collapsed`: it decodes as false.
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    self.id = try c.decode(String.self, forKey: .id)
+    self.panels = try c.decode([String].self, forKey: .panels)
+    self.selected = try c.decodeIfPresent(String.self, forKey: .selected)
+    self.collapsed = try c.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(self.id, forKey: .id)
+    try c.encode(self.panels, forKey: .panels)
+    try c.encodeIfPresent(self.selected, forKey: .selected)
+    try c.encode(self.collapsed, forKey: .collapsed)
+  }
 
   /// The panel shown: `selected` when it is one of `panels`, else the first.
   public var shown: String? {
@@ -545,6 +575,13 @@ public struct DockLayout: Codable, Sendable, Equatable {
   public mutating func select(panel: String) {
     self.editTabs { tabs in
       if tabs.panels.contains(panel) { tabs.selected = panel }
+    }
+  }
+
+  /// Folds tab group `group` to its rail, or unfolds it: see `DockTabs.collapsed`.
+  public mutating func setCollapsed(_ collapsed: Bool, group: String) {
+    self.editTabs { tabs in
+      if tabs.id == group { tabs.collapsed = collapsed }
     }
   }
 

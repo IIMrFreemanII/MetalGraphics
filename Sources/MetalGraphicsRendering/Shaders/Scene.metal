@@ -29,7 +29,7 @@ struct SceneLight {
 struct SceneUniforms {
   float4x4 viewProjection;
   float4 cameraPosition;
-  uint4 counts;           // x light count, y shadows enabled
+  uint4 counts;           // x light count, y shadows enabled, z shading (0 lit, 1 unlit, 2 normals, 3 wireframe, 4 clay), w grid on
   SceneLight lights[kMaxLights];
 };
 
@@ -66,28 +66,47 @@ static float3 linearToSrgb(float3 rgb) {
   return select(1.055 * pow(rgb, 1.0 / 2.4) - 0.055, 12.92 * rgb, rgb <= 0.0031308);
 }
 
+static float3 applyTints(float3 color, uint3 flags) {
+  if (flags.x != 0) color = mix(color, float3(1.0, 0.56, 0.16), 0.11);
+  if (flags.z != 0) color = mix(color, float3(0.25, 0.55, 1.0), 0.18);
+  return color;
+}
+
 fragment float4 sceneFragment(
   Surface in [[stage_in]], constant SceneUniforms &frame [[buffer(1)]],
   instance_acceleration_structure scene [[buffer(3)]]
 ) {
+  uint shading = frame.counts.z;
   float3 N = normalize(in.normal);
+  if (shading == 3) {
+    return float4(linearToSrgb(applyTints(srgbToLinear(float3(0.78, 0.82, 0.86)), in.flags)), 1.0);
+  }
+  if (shading == 2) {
+    return float4(applyTints(N * 0.5 + 0.5, in.flags), 1.0);
+  }
   float3 V = normalize(frame.cameraPosition.xyz - in.world);
   float NdotV = max(dot(N, V), 1e-3);
-  float roughness = clamp(in.color.a, 0.04, 1.0);
-  float metallic = saturate(in.params.x);
+  bool clay = shading == 4;
+  float roughness = clay ? 0.6 : clamp(in.color.a, 0.04, 1.0);
+  float metallic = clay ? 0.0 : saturate(in.params.x);
   float alpha = roughness * roughness;
   float alpha2 = alpha * alpha;
   float k = alpha * 0.5;
 
-  float3 albedo = srgbToLinear(in.color.rgb);
-  if (in.flags.y != 0) {
+  float3 albedo = clay ? float3(0.6) : srgbToLinear(in.color.rgb);
+  if (in.flags.y != 0 && frame.counts.w != 0) {
     // A one-world-unit grid keeps scale visible while orbiting a plane.
     float2 grid = abs(fract(in.world.xz + 0.5) - 0.5) / max(fwidth(in.world.xz), 0.0001);
     albedo *= mix(0.78, 1.0, saturate(min(grid.x, grid.y)));
   }
+  float3 emissive = clay ? float3(0.0) : srgbToLinear(in.emission) * in.params.y;
   float3 F0 = mix(float3(0.04), albedo, metallic);
   float bias = max(0.00015, length(in.world) * 0.00002);
 
+  float3 color;
+  if (shading == 1) {
+    color = albedo + emissive;
+  } else {
   float3 radianceSum = float3(0.0);
   intersector<triangle_data, instancing> tracer;
   tracer.assume_geometry_type(geometry_type::triangle);
@@ -132,13 +151,8 @@ fragment float4 sceneFragment(
 
   float hemi = N.y * 0.5 + 0.5;
   float3 ambient = mix(float3(0.16, 0.17, 0.21), float3(0.38, 0.43, 0.52), hemi);
-  float3 color = albedo * (1.0 - metallic) * ambient + F0 * ambient * 0.5 + radianceSum;
-  color += srgbToLinear(in.emission) * in.params.y;
-  if (in.flags.x != 0) {
-    color = mix(color, float3(1.0, 0.56, 0.16), 0.11);
+  color = albedo * (1.0 - metallic) * ambient + F0 * ambient * 0.5 + radianceSum;
+  color += emissive;
   }
-  if (in.flags.z != 0) {
-    color = mix(color, float3(0.25, 0.55, 1.0), 0.18);
-  }
-  return float4(linearToSrgb(color), 1.0);
+  return float4(linearToSrgb(applyTints(color, in.flags)), 1.0);
 }

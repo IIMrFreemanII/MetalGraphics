@@ -63,6 +63,13 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   public var onFly: ((SIMD3<Float>, Float, Bool) -> Void)?
   /// Called when F is pressed while the viewport has keyboard focus.
   public var onFrameSelection: (() -> Void)?
+  /// Called for a key press (down) while the viewport has keyboard focus and the camera is not
+  /// flying: with the press's physical key, characters and modifiers. Return true when handled.
+  /// It sees Option shortcuts too, which the viewport's own keys ignore.
+  public var onKey: ((KeyPress) -> Bool)?
+  /// Called with true when an orbit, pan, look or fly gesture starts and with false when it ends,
+  /// once each per gesture. A pan by the middle button has no end signal and is not reported.
+  public var onNavigatingChanged: ((Bool) -> Void)?
   /// Wheel or pinch amount. Positive moves closer.
   public var onZoom: ((Float) -> Void)?
   /// Delivered once per failed draw attempt. The last successful frame stays visible.
@@ -90,6 +97,14 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   private var panning = false
   private var togglingPick = false
   private var manipulating = false
+  private var flying = false
+  public private(set) var isNavigating = false
+
+  private func setNavigating(_ value: Bool) {
+    guard value != self.isNavigating else { return }
+    self.isNavigating = value
+    self.onNavigatingChanged?(value)
+  }
 
   public init(draw: @escaping (SIMD2<Int>) throws -> ViewportFrame) {
     self.draw = draw
@@ -116,6 +131,7 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
 
   public override func unmount(_ context: UIContext) {
     self.endManipulation()
+    self.setNavigating(false)
     context.unregisterHittableView(self)
     context.unregisterRenderableView(self)
     self.context = nil
@@ -182,7 +198,10 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
         && (self.onBeginManipulation?(point - self.hitPosition, self.hitSize) == true)
       return
     }
-    defer { self.endManipulation() }
+    defer {
+      self.endManipulation()
+      if !self.flying { self.setNavigating(false) }
+    }
     guard input.isWindowKey else { return }
     self.drag(to: point)
     if !self.manipulating, !self.dragged, !self.panning, input.isPointerInView, self.hitTest(point) {
@@ -212,6 +231,7 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
     if self.manipulating {
       self.onManipulate?(point - self.hitPosition)
     } else {
+      self.setNavigating(true)
       (self.panning ? self.onPan : self.onOrbit)?(delta)
     }
   }
@@ -228,6 +248,8 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
     guard !self.manipulating, self.onLook != nil || self.onFly != nil else { return false }
     self.lastSecondaryPoint = point
     self.lastFlightTime = nil
+    self.flying = true
+    self.setNavigating(true)
     return true
   }
 
@@ -239,11 +261,14 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
 
   package func endSecondaryDrag() {
     self.lastFlightTime = nil
+    self.flying = false
+    self.setNavigating(false)
   }
 
   private static let shortcutModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .function]
 
   package func handleCanvasKey(_ press: KeyPress, captured: Bool) -> Bool {
+    if !captured, press.phase == .down, let key = self.onKey, key(press) { return true }
     guard press.modifiers.intersection(Self.shortcutModifiers).isEmpty else { return false }
     if !captured, press.key == "f", press.phase == .down, let frame = self.onFrameSelection {
       frame()

@@ -94,6 +94,20 @@ A group's tabs take the style of the kind of panel it shows, `DockPanelKind(...,
   editor's files. `tabIcon:` on the kind gives the icon from the panel's title, so a tab behind
   another shows one before its panel is ever made.
 
+- `.rail`: icons in a 40 pt column on the group's left, the shown panel beside it with no bar over
+  it, for a side panel that switches between tools (`DockPanelKind(..., tabStyle: .rail,
+  tabIcon:)`; a kind with no icon draws its title's first letter). Tiles are 28 pt on 4 pt gaps
+  from y 8, with the title as a tooltip. A drag past the threshold picks the panel up as a pill
+  does; a click on another tile shows that panel, and a click on the shown one collapses the group
+  to the column (`DockTabs.collapsed`, saved with the layout; `DockSpace.setCollapsed(_:group:)`,
+  `isCollapsed(group:)`, `group(containing:)`). A collapsed group in a horizontal split is exactly
+  40 pt wide and the others share the rest by their fractions, the collapsed one's kept so that
+  expanding restores it; its sashes do nothing. Its content stays mounted, hidden and not laid out.
+  In a column or a float it keeps its size and shows the rail alone.
+
+`DockPanelKind(..., showsBar: false)` leaves out the bar and the title bar row of a group holding
+only that panel (it draws its own header); with a second panel the bar is back.
+
 A tab's close button shows while the pointer is over the tab. A panel decorates its own tab:
 `panel.setEdited(true)` puts a dot after the title, `panel.setBadge(n)` a count, and
 `panel.setIcon(_:color:)` overrides the kind's icon. These are in `DockPanelInfo` but not saved.

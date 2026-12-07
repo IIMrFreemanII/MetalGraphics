@@ -173,6 +173,8 @@ struct AgentTurn: Codable, Equatable, Sendable {
 struct AgentChat: Codable, Equatable, Sendable {
   var id = UUID()
   var title = "New Chat"
+  /// A name the user gave it; shown instead of `title` (the first message). Old saved chats have none.
+  var customTitle: String?
   var created = Date()
   var updated = Date()
   /// The Claude Code session the turns continue. Replaced after a rewind.
@@ -186,6 +188,9 @@ struct AgentChat: Codable, Equatable, Sendable {
   var turns: [AgentTurn] = []
   /// Bumped on every change, so a view can tell what changed without comparing turns.
   var revision = 0
+
+  /// What the chat list and header show: the user's name for it, else the first message.
+  var displayTitle: String { customTitle ?? title }
 
   var runningTurn: AgentTurn? { turns.last.flatMap { $0.status == .running ? $0 : nil } }
   var nextTurnNumber: Int { (turns.last?.number ?? 0) + 1 }

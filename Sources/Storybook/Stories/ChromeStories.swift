@@ -326,7 +326,7 @@ enum NavigationStories {
 }
 
 enum DockingStories {
-  static let all: [ComponentStories] = [dockTabBar, dockTab, floatingPanel, dropMarkers, dropPreview, dockGap, dockArea]
+  static let all: [ComponentStories] = [dockTabBar, dockTab, floatingPanel, dropMarkers, dropPreview, dockGap, dockArea, dockRail]
 
   static let dockTabBar = ComponentStories(
     .docking, "DockTabBar", summary: "A dock group's tabs on their bar: panel style (30, pills 22) or document style (40, pills 28, a hairline).",
@@ -447,6 +447,66 @@ enum DockingStories {
     render: { _, _ in DockArea(StoryDockSample.space, host: "main").frame(height: 380) },
     snippet: { _ in "DockSpace(name: \"workspace\", kinds: [DockPanelKind(\"notes\", title: \"Notes\") { _ in Notes() }]) { … }\nDockArea(space, host: \"main\")" }
   )
+}
+
+extension DockingStories {
+  static let dockRail = ComponentStories(
+    .docking, "DockRail",
+    summary: "A tab group as an icon rail: a 40 pt column of tiles, the shown panel beside it; click the shown tile to collapse to the column.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Docking/DockRail.swift",
+    args: [ArgType("collapsed", .bool, .bool(false), "The rail group folded to its column.")],
+    stories: [Story("Open"), Story("Collapsed", ["collapsed": .bool(true)])],
+    render: { args, _ in
+      StoryDockRailSample.space.setCollapsed(args.bool("collapsed"), group: StoryDockRailSample.railGroup)
+      return DockArea(StoryDockRailSample.space, host: "main").frame(height: 260)
+    },
+    snippet: { _ in "DockPanelKind(\"outliner\", title: \"Outliner\", tabStyle: .rail, tabIcon: { _ in (.layers, .secondaryLabel) }) { _ in … }\nspace.setCollapsed(true, group: group)" }
+  )
+}
+
+/// A rail group of three panels beside a pill group, for the DockRail story: not saved.
+enum StoryDockRailSample {
+  static let railGroup = "story.rail"
+
+  nonisolated(unsafe) static let space = DockSpace(
+    name: "storybook.rail",
+    kinds: [
+      DockPanelKind("outliner", title: "Outliner", tabStyle: .rail, tabIcon: { _ in (.layers, .secondaryLabel) }) { _ in
+        VStack(alignment: .leading, spacing: 0) {
+          Text("Outliner").font(.system(size: 12, weight: .semibold)).padding(Inset(vertical: 8, horizontal: 12))
+          ListRow("Cube", content: { KindBadge("C", color: KindBadge.color(forLetter: "C")) })
+          ListRow("Sphere", content: { KindBadge("S", color: KindBadge.color(forLetter: "S")) })
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      },
+      DockPanelKind("inspector", title: "Inspector", tabStyle: .rail, tabIcon: { _ in (.inspector, .secondaryLabel) }) { _ in
+        Text("Inspector").font(.system(size: 12, weight: .semibold)).padding(12)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      },
+      DockPanelKind("lights", title: "Lights", tabStyle: .rail, tabIcon: { _ in (.sun, .secondaryLabel) }) { _ in
+        Text("Lights").font(.system(size: 12, weight: .semibold)).padding(12)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      },
+      DockPanelKind("console", title: "Console") { _ in
+        Text("Build complete!").font(.system(size: 12, design: .monospaced)).foregroundColor(.secondaryLabel).padding(12)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      },
+    ],
+    persists: false
+  ) {
+    var layout = DockLayout()
+    let outliner = layout.addPanel(kind: "outliner", title: "Outliner")
+    let inspector = layout.addPanel(kind: "inspector", title: "Inspector")
+    let lights = layout.addPanel(kind: "lights", title: "Lights")
+    let console = layout.addPanel(kind: "console", title: "Console")
+    layout.hosts = [
+      DockHost(id: "main", root: .row([
+        .tabs(DockTabs(id: railGroup, panels: [outliner, inspector, lights], selected: outliner)),
+        .group([console]),
+      ], fractions: [0.5, 0.5])),
+    ]
+    return layout
+  }
 }
 
 /// A small workspace for the DockArea story: its layout is its own, not saved.

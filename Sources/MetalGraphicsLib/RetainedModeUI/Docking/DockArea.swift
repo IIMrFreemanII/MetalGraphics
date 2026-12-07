@@ -145,7 +145,9 @@ public final class DockArea : MultiChildElement {
         self.splitViews[split.id] = view
         usedSplits.insert(split.id)
         let nodes = split.children.map { build($0, in: float) }
-        plans.append((view, view.update(split, nodes: nodes)))
+        // Only a horizontal split gives a folded rail group its column and no more.
+        let folded = split.axis == .horizontal ? split.children.map { self.isFoldedRail($0, layout) } : []
+        plans.append((view, view.update(split, nodes: nodes, folded: folded)))
         return view
       }
     }
@@ -225,6 +227,14 @@ public final class DockArea : MultiChildElement {
     return view
   }
 
+  /// Whether `node` is a `.rail` group folded to its column.
+  private func isFoldedRail(_ node: DockNode, _ layout: DockLayout) -> Bool {
+    guard case .tabs(let tabs) = node, tabs.collapsed, let shown = tabs.shown,
+          let kind = layout.panels[shown]?.kind
+    else { return false }
+    return self.space.kind(kind)?.tabStyle == .rail
+  }
+
   /// A detached window's title: the panel it shows, or how many.
   var windowTitle: String {
     self.layout.title(ofHost: self.hostID)
@@ -268,6 +278,8 @@ public final class DockArea : MultiChildElement {
   /// What a press picked up.
   enum Pickup {
     case panel(String, group: String)
+    /// A rail's tile: a drag picks the panel up as a pill tab does, a release is a click.
+    case railTab(String, group: String)
     case group(String)
     case float(String)
     case titleBar
@@ -312,6 +324,7 @@ public final class DockArea : MultiChildElement {
     switch self.drag {
     case .pending(let pickup, let start):
       guard simd_distance(point, start) >= DockMetrics.dragThreshold else { return }
+      if case .railTab(_, let group) = pickup { self.tabsViews[group]?.clearRailPress() }
       self.begin(pickup, at: start, input)
       if case .moving = self.drag { self.dragMoved(input) }
 
@@ -355,7 +368,7 @@ public final class DockArea : MultiChildElement {
         self.undock(.node(id), from: view, grab: start - view.position)
       }
 
-    case .panel(let panel, let group):
+    case .panel(let panel, let group), .railTab(let panel, let group):
       guard let view = self.tabsViews[group] else { return self.endDrag() }
       let alone = view.panels.count == 1
       if alone, let float = self.float(rootedAt: group) {
@@ -366,7 +379,11 @@ public final class DockArea : MultiChildElement {
       } else {
         // Held where the tab was: the new group's first tab sits at the bar's inset.
         let tab = view.tabOrigin(panel) ?? view.position
-        let grab = float2(start.x - tab.x + view.metrics.inset, start.y - view.barRect.min.y)
+        var grab = float2(start.x - tab.x + view.metrics.inset, start.y - view.barRect.min.y)
+        if view.style == .rail {
+          // Held where the tile was: the new group's rail has its first tile at the same offset.
+          grab = float2(start.x - tab.x + RailMetrics.tileX, start.y - tab.y + RailMetrics.top)
+        }
         self.undock(.panel(panel), from: view, grab: grab)
       }
     }
@@ -397,12 +414,35 @@ public final class DockArea : MultiChildElement {
       } else if let frame {
         self.space.setFrame(frame, ofFloat: id)
       }
+    case .pending(.railTab(let panel, let group), _):
+      self.endDrag()
+      self.tabsViews[group]?.clearRailPress()
+      self.railClicked(panel, group: group)
     default:
       self.endDrag()
     }
   }
 
+  /// A click on a rail tile: an unshown panel is shown (and the rail opened if it was folded); the
+  /// shown one folds or unfolds the group.
+  private func railClicked(_ panel: String, group: String) {
+    guard let view = self.tabsViews[group] else { return }
+    let isShown = view.selected == panel
+    let folded = view.collapsed
+    withAnimation(DockMetrics.animation) {
+      self.space.update { layout in
+        if isShown {
+          layout.setCollapsed(!folded, group: group)
+        } else {
+          layout.select(panel: panel)
+          if folded { layout.setCollapsed(false, group: group) }
+        }
+      }
+    }
+  }
+
   private func endDrag() {
+    if case .pending(.railTab(_, let group), _) = self.drag { self.tabsViews[group]?.clearRailPress() }
     self.drag = .none
     self.clearTarget()
     if self.context?.escapeTarget === self { self.context?.escapeTarget = nil }

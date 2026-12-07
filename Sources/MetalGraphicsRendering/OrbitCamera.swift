@@ -1,16 +1,25 @@
 import Foundation
 import simd
 
-/// A perspective camera in a right-handed, Y-up scene. Input deltas and viewport sizes use points.
+public enum CameraProjection: String, Codable, Sendable { case perspective, orthographic }
+
+public enum CameraAxis: String, CaseIterable, Codable, Sendable {
+  case positiveX, negativeX, positiveY, negativeY, positiveZ, negativeZ
+}
+
+/// A perspective or orthographic camera in a right-handed, Y-up scene. Input deltas and viewport sizes use points.
 public struct OrbitCamera: Equatable, Sendable {
   public private(set) var target: SIMD3<Float>
   public private(set) var distance: Float
   public private(set) var yaw: Float
   public private(set) var pitch: Float
+  public var projection: CameraProjection
   private let fov: Float = .pi / 4
-  private static let pitchLimit: Float = .pi * 0.49
+  private static let pitchLimit: Float = .pi / 2
 
-  public init(target: SIMD3<Float> = [0, 0.6, 0], distance: Float = 7.5, yaw: Float = 0.44, pitch: Float = 0.40) {
+  public init(target: SIMD3<Float> = [0, 0.6, 0], distance: Float = 7.5, yaw: Float = 0.44, pitch: Float = 0.40,
+              projection: CameraProjection = .perspective) {
+    self.projection = projection
     self.target = target
     self.distance = min(max(distance, 0.05), 10000)
     self.yaw = yaw
@@ -21,6 +30,28 @@ public struct OrbitCamera: Equatable, Sendable {
   private var right: SIMD3<Float> { [cos(yaw), 0, -sin(yaw)] }
   private var up: SIMD3<Float> { simd_cross(backward, right) }
   public var position: SIMD3<Float> { target + distance * backward }
+
+  public mutating func toggleProjection() {
+    projection = projection == .perspective ? .orthographic : .perspective
+  }
+
+  /// The yaw and pitch of a camera that sits on `axis`'s side of the target and looks at it.
+  public static func angles(lookingFrom axis: CameraAxis) -> (yaw: Float, pitch: Float) {
+    switch axis {
+    case .positiveX: return (.pi / 2, 0)
+    case .negativeX: return (-.pi / 2, 0)
+    case .positiveY: return (0, .pi / 2)
+    case .negativeY: return (0, -.pi / 2)
+    case .positiveZ: return (0, 0)
+    case .negativeZ: return (.pi, 0)
+    }
+  }
+
+  public mutating func setAngles(yaw: Float, pitch: Float) {
+    guard yaw.isFinite, pitch.isFinite else { return }
+    self.yaw = yaw.truncatingRemainder(dividingBy: 2 * .pi)
+    self.pitch = min(max(pitch, -Self.pitchLimit), Self.pitchLimit)
+  }
 
   public mutating func orbit(delta: SIMD2<Float>) {
     yaw = (yaw - delta.x * 0.008).truncatingRemainder(dividingBy: 2 * .pi)
@@ -77,6 +108,15 @@ public struct OrbitCamera: Equatable, Sendable {
       [x.x, y.x, z.x, 0], [x.y, y.y, z.y, 0], [x.z, y.z, z.z, 0],
       [-simd_dot(p, x), -simd_dot(p, y), -simd_dot(p, z), 1]
     ))
+    if projection == .orthographic {
+      let halfHeight = distance * tan(fov * 0.5)
+      let far = max(distance * 100, 1000), near = -far
+      let ortho = simd_float4x4(columns: (
+        [1 / (halfHeight * max(aspect, 0.001)), 0, 0, 0], [0, 1 / halfHeight, 0, 0],
+        [0, 0, -1 / (far - near), 0], [0, 0, -near / (far - near), 1]
+      ))
+      return ortho * view
+    }
     let sy = 1 / tan(fov * 0.5)
     let near = max(distance * 0.001, 0.001)
     let far = max(distance * 100, 1000)
@@ -93,12 +133,21 @@ public struct OrbitCamera: Equatable, Sendable {
           point.x < viewportSize.x, point.y < viewportSize.y else { return nil }
     let ndc = 2 * point / viewportSize - 1
     let slope = tan(fov * 0.5)
-    let ray = simd_normalize(-backward + right * (ndc.x * slope * viewportSize.x / viewportSize.y) - up * ndc.y * slope)
+    let aspect = viewportSize.x / viewportSize.y
+    let ray: SIMD3<Float>, origin: SIMD3<Float>
+    if projection == .orthographic {
+      let halfHeight = distance * slope
+      ray = -backward
+      origin = position + right * (ndc.x * halfHeight * aspect) - up * (ndc.y * halfHeight)
+    } else {
+      ray = simd_normalize(-backward + right * (ndc.x * slope * aspect) - up * ndc.y * slope)
+      origin = position
+    }
     var nearest: Float = .infinity
     var picked: UUID?
     for object in scene.objects {
       let inverse = object.transform.matrix.inverse
-      let o = inverse * SIMD4(position, 1)
+      let o = inverse * SIMD4(origin, 1)
       let d = inverse * SIMD4(ray, 0)
       // Preserve ray length through the inverse transform so distances compare in world space.
       if let hit = Self.hit(object.shape, SIMD3(o.x, o.y, o.z), SIMD3(d.x, d.y, d.z)), hit < nearest {

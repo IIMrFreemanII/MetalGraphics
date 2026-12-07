@@ -48,6 +48,20 @@ The Chat panel's agent is driven by `chat.*` commands, the same paths the panel 
 
 A turn runs Claude Code with the user's sign-in; a headless launch works the same way. `Tools/mcp_client.py` can send a message and poll `chat.inspect` until `running` is false. The tools the agent itself calls, its tool bridge and references are described in [Renderer.md](Renderer.md#chat-with-claude).
 
+### Viewport shading, projection and views
+
+Routed to a viewport like the `camera.*` commands (`viewportID` optional with one viewport):
+
+- `viewport.setShading` `{"shading": "clay"}`: `lit`, `unlit`, `normals`, `wireframe`, `clay`.
+- `viewport.setProjection` `{"projection": "orthographic"}`: or `perspective`.
+- `viewport.setOverlays` `{"grid": false, "hover": false}`: any of `grid`, `gizmos`, `hover`.
+- `view.snap` `{"axis": "+y"}`: look down an axis at once (`+x -x +y -y +z -z`), no animation.
+- `scene.renameObject` `{"id": "<uuid>", "name": "Hero"}`: one undo step; a taken name gets a number.
+- `camera.set` also takes `"projection"`, and pitch may reach ±π/2. Camera snapshots carry
+  `projection`; `scene.inspect` adds `viewportOptions`, by viewport id: `shading`, `projection`,
+  `grid`, `gizmos`, `hover`.
+- The chat's `render_view` tool takes an optional `shading` (default `lit`).
+
 ### Held input and free flight
 
 Both live and headless `act` accept `click`/`drag` with `button: "left"|"right"|"middle"` and `modifiers`. For held gestures, send `mouseDown`, `pointer`, `mouseUp`, `keyDown`, and `keyUp`. Right mouse captured in the viewport enables look; WASD moves relative to the camera, Q/E vertically, Shift boosts speed. Release every held key/button in cleanup. Escape, focus loss and unmount stop navigation. F frames the primary selection when the viewport has keyboard focus.

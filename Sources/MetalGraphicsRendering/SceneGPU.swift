@@ -13,7 +13,7 @@ private struct RenderFailure: LocalizedError {
 private struct UniformsHeader {
   var viewProjection: simd_float4x4
   var cameraPosition: SIMD4<Float>
-  /// x light count, y shadows enabled.
+  /// x light count, y shadows enabled, z shading (0 lit, 1 unlit, 2 normals, 3 wireframe, 4 clay), w grid on.
   var counts: SIMD4<UInt32>
 }
 
@@ -40,6 +40,17 @@ private struct Instance {
   var emission: SIMD4<Float>
   /// x selected, y plane, z hovered.
   var flags: SIMD4<UInt32>
+}
+
+public enum SceneShading: String, CaseIterable, Codable, Sendable { case lit, unlit, normals, wireframe, clay }
+
+public struct SceneDrawOptions: Equatable, Sendable {
+  public var shading: SceneShading
+  public var grid: Bool
+  public init(shading: SceneShading = .lit, grid: Bool = true) {
+    self.shading = shading
+    self.grid = grid
+  }
 }
 
 private struct GeometryKey: Equatable {
@@ -212,7 +223,7 @@ public final class SceneGPU {
 
   public func render(
     scene: RenderScene, camera: OrbitCamera, selected: UUID?, selectedIDs: Set<UUID> = [], hovered: UUID? = nil,
-    pixelSize: SIMD2<Int>
+    options: SceneDrawOptions = SceneDrawOptions(), pixelSize: SIMD2<Int>
   ) throws -> ViewportFrame {
     guard pixelSize.min() > 0, pixelSize.max() <= 16384 else {
       throw RenderFailure("Viewport dimensions must be between 1 and 16384 pixels.")
@@ -262,7 +273,7 @@ public final class SceneGPU {
     }
     for mesh in meshes.values { slot.use(mesh) }
     if let top { slot.use(top) }
-    try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hovered, top: top, color: color, slot: slot)
+    try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hovered, options: options, top: top, color: color, slot: slot)
 
     slot.residency.commit()
     slot.command.endCommandBuffer()
@@ -360,7 +371,7 @@ public final class SceneGPU {
   }
 
   private func draw(
-    scene: RenderScene, camera: OrbitCamera, selected: UUID?, selectedIDs: Set<UUID>, hovered: UUID?, top: (any MTLAccelerationStructure)?,
+    scene: RenderScene, camera: OrbitCamera, selected: UUID?, selectedIDs: Set<UUID>, hovered: UUID?, options: SceneDrawOptions, top: (any MTLAccelerationStructure)?,
     color: any MTLTexture, slot: FrameSlot
   ) throws {
     let pass = MTL4RenderPassDescriptor()
@@ -378,7 +389,7 @@ public final class SceneGPU {
     }
     defer { encoder.endEncoding() }
     guard let top else { return }
-    writeUniforms(scene: scene, camera: camera, aspect: Float(color.width) / Float(color.height), into: slot.uniforms)
+    writeUniforms(scene: scene, camera: camera, aspect: Float(color.width) / Float(color.height), options: options, into: slot.uniforms)
     let transforms = scene.objects.map { object in
       let model = object.transform.matrix
       let material = object.material
@@ -401,6 +412,7 @@ public final class SceneGPU {
                                     znear: 0, zfar: 1))
     encoder.setRenderPipelineState(pipeline)
     encoder.setDepthStencilState(depthState)
+    encoder.setTriangleFillMode(options.shading == .wireframe ? .lines : .fill)
     encoder.setArgumentTable(slot.table, stages: [.vertex, .fragment])
     for (index, object) in scene.objects.enumerated() {
       let span = spans[object.shape]!
@@ -409,12 +421,23 @@ public final class SceneGPU {
     }
   }
 
+  private static func shadingIndex(_ shading: SceneShading) -> Int {
+    switch shading {
+    case .lit: 0
+    case .unlit: 1
+    case .normals: 2
+    case .wireframe: 3
+    case .clay: 4
+    }
+  }
+
   /// Writes the header and up to `maxLights` lights straight into the frame's buffer: no allocation.
-  private func writeUniforms(scene: RenderScene, camera: OrbitCamera, aspect: Float, into buffer: any MTLBuffer) {
+  private func writeUniforms(scene: RenderScene, camera: OrbitCamera, aspect: Float, options: SceneDrawOptions, into buffer: any MTLBuffer) {
     let count = min(scene.lights.count, RenderScene.maxLights)
     let header = UniformsHeader(viewProjection: camera.viewProjection(aspect: aspect),
                                 cameraPosition: SIMD4(camera.position, 1),
-                                counts: [UInt32(count), scene.shadowsEnabled ? 1 : 0, 0, 0])
+                                counts: [UInt32(count), scene.shadowsEnabled ? 1 : 0,
+                                        UInt32(Self.shadingIndex(options.shading)), options.grid ? 1 : 0])
     let base = buffer.contents()
     base.storeBytes(of: header, as: UniformsHeader.self)
     let lights = (base + MemoryLayout<UniformsHeader>.stride).assumingMemoryBound(to: GPULight.self)

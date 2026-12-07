@@ -28,8 +28,15 @@ enum AgentScenePreview {
       return Float(number)
     }
     let target = (try? RendererAutomation.vector(value["target"], field: "target")) ?? fallback.target
+    let projection = value["projection"].string.flatMap(CameraProjection.init(rawValue:)) ?? .perspective
     return OrbitCamera(target: target, distance: scalar("distance", fallback: fallback.distance),
-                       yaw: scalar("yaw", fallback: fallback.yaw), pitch: scalar("pitch", fallback: fallback.pitch))
+                       yaw: scalar("yaw", fallback: fallback.yaw), pitch: scalar("pitch", fallback: fallback.pitch),
+                       projection: projection)
+  }
+
+  /// The shading a render asked for: lit unless the camera value names another.
+  static func shading(from value: AutomationValue) -> SceneShading {
+    value["shading"].string.flatMap(SceneShading.init(rawValue:)) ?? .lit
   }
 
   private static func makePNG(_ scene: RenderScene, camera: AutomationValue) throws -> Data {
@@ -37,7 +44,8 @@ enum AgentScenePreview {
       throw AgentPreviewError("Metal is unavailable for the preview.")
     }
     let renderer = try SceneGPU(device: device)
-    let frame = try renderer.render(scene: scene, camera: self.camera(from: camera), selected: nil, pixelSize: size)
+    let frame = try renderer.render(scene: scene, camera: self.camera(from: camera), selected: nil,
+                                  options: SceneDrawOptions(shading: shading(from: camera)), pixelSize: size)
     if let event = frame.readyEvent, !event.wait(untilSignaledValue: frame.readyValue, timeoutMS: 5_000) {
       throw AgentPreviewError("The preview frame did not finish in time.")
     }

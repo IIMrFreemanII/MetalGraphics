@@ -20,7 +20,7 @@ enum AgentPrompts {
   roughness 0…1, metallic 0…1, emission colour and emissionStrength 0…100. Lights (at most 8): directional \
   (direction points toward the light), point (position, range) and spot (position, direction it shines, \
   spotAngle half-angle in degrees); intensity, colour, castsShadows; one global shadows switch. Camera yaw and \
-  pitch are radians; pitch stays within ±0.49π.
+  pitch are radians; pitch stays within ±π/2.
 
   References: the user's messages may link items as [label](mg://…) and end with a <references> block holding each \
   item as it was when they sent the message. To see an item now (and what changed since), call ref_read. Kinds: \

@@ -204,3 +204,87 @@ final class RendererAutomationTests: XCTestCase {
     XCTAssertFalse(cameras.ids.contains("camera-right"))
   }
 }
+
+@MainActor final class RendererViewportCommandTests: XCTestCase {
+  private func mount(_ id: String) throws -> (HeadlessApp, HeadlessWindow) {
+    let gpu = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    try XCTSkipUnless(gpu.supportsFamily(.metal4) && gpu.supportsRaytracingFromRender, "Needs the Metal 4 scene renderer")
+    SceneDocument.shared.replace(with: .starter)
+    let scene = RetainedScene("Viewport", id: "cmd-\(id)") { _ in ViewportPanel(automationID: id) }
+    let app = HeadlessApp(scenes: [scene])
+    app.launch()
+    _ = app.settle()
+    return (app, try XCTUnwrap(app.window("cmd-\(id)")))
+  }
+
+  func testShadingProjectionAndOverlayCommands() async throws {
+    let (app, _) = try mount("cmd-a")
+    defer { app.close() }
+    let cameras = RendererCameras.shared
+    let shaded = try await cameras.perform("setShading", arguments: ["shading": "clay"])
+    XCTAssertEqual(shaded["shading"], "clay")
+    do {
+      _ = try await cameras.perform("setShading", arguments: ["shading": "glossy"])
+      XCTFail("An unknown shading must fail")
+    } catch let error as AutomationError { XCTAssertEqual(error.code, "invalid_arguments") }
+    let projected = try await cameras.perform("setProjection", arguments: ["projection": "orthographic"])
+    XCTAssertEqual(projected["projection"], "orthographic")
+    let overlays = try await cameras.perform("setOverlays", arguments: ["grid": false, "hover": false])
+    XCTAssertEqual(overlays["grid"], false)
+    XCTAssertEqual(overlays["hover"], false)
+    XCTAssertEqual(overlays["gizmos"], true)
+    do {
+      _ = try await cameras.perform("setOverlays", arguments: ["grid": "no"])
+      XCTFail("A flag must be a boolean")
+    } catch let error as AutomationError { XCTAssertEqual(error.code, "invalid_arguments") }
+    let inspected = RendererAutomation.inspect(SceneDocument.shared)
+    let options = inspected["viewportOptions"]["cmd-a"]
+    XCTAssertEqual(options["shading"], "clay")
+    XCTAssertEqual(options["projection"], "orthographic")
+    XCTAssertEqual(options["grid"], false)
+    XCTAssertEqual(options["gizmos"], true)
+    XCTAssertEqual(options["hover"], false)
+  }
+
+  func testSnapSetsTheAxisViewImmediately() async throws {
+    let (app, _) = try mount("cmd-b")
+    defer { app.close() }
+    let cameras = RendererCameras.shared
+    let top = try await cameras.perform("snap", arguments: ["axis": "+y"])
+    XCTAssertEqual(try XCTUnwrap(top["pitch"].number), Double.pi / 2, accuracy: 1e-5)
+    let side = try await cameras.perform("snap", arguments: ["axis": "-x"])
+    XCTAssertEqual(try XCTUnwrap(side["yaw"].number), -Double.pi / 2, accuracy: 1e-5)
+    XCTAssertEqual(try XCTUnwrap(side["pitch"].number), 0, accuracy: 1e-5)
+    do {
+      _ = try await cameras.perform("snap", arguments: ["axis": "up"])
+      XCTFail("An unknown axis must fail")
+    } catch let error as AutomationError { XCTAssertEqual(error.code, "invalid_arguments") }
+  }
+
+  func testCameraSetAcceptsHalfPiAndProjection() async throws {
+    let (app, _) = try mount("cmd-c")
+    defer { app.close() }
+    let cameras = RendererCameras.shared
+    let set = try await cameras.perform("set", arguments: ["pitch": .number(Double.pi / 2), "projection": "orthographic"])
+    XCTAssertEqual(try XCTUnwrap(set["pitch"].number), Double.pi / 2, accuracy: 1e-5)
+    XCTAssertEqual(set["projection"], "orthographic")
+    do {
+      _ = try await cameras.perform("set", arguments: ["pitch": 1.6])
+      XCTFail("Pitch past ±π/2 must fail")
+    } catch let error as AutomationError { XCTAssertTrue(error.message.contains("±π/2")) }
+    let inspected = try await cameras.perform("inspect", arguments: .null)
+    XCTAssertEqual(inspected["projection"], "orthographic")
+  }
+
+  func testRenameObjectCommandAndRenderShading() throws {
+    let document = SceneDocument()
+    let cube = try XCTUnwrap(document.snapshot.scene.objects.first)
+    _ = try RendererAutomation.perform("renameObject", arguments: ["id": .string(cube.id.uuidString), "name": "Hero"], document: document)
+    XCTAssertEqual(document.snapshot.scene.objects.first?.name, "Hero")
+    XCTAssertThrowsError(try RendererAutomation.perform("renameObject", arguments: ["id": .string(cube.id.uuidString), "name": " "], document: document))
+    XCTAssertThrowsError(try RendererAutomation.perform("renameObject", arguments: ["id": .string(UUID().uuidString), "name": "X"], document: document))
+    XCTAssertEqual(AgentScenePreview.shading(from: ["shading": "clay"]), .clay)
+    XCTAssertEqual(AgentScenePreview.shading(from: .null), .lit)
+    XCTAssertEqual(AgentScenePreview.camera(from: ["projection": "orthographic"]).projection, .orthographic)
+  }
+}

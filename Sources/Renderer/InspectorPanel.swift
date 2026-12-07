@@ -4,7 +4,7 @@ import MetalGraphicsRendering
 
 /// A local text draft lets the user type incomplete numbers such as "-" or "0.".
 /// Valid edits reach the scene immediately. Return or leaving the field ends the edit.
-private final class EditField: SingleChildElement {
+final class EditField: SingleChildElement {
   let input: TextField
   private let change: (String, UUID) -> Void
   private var group = UUID()
@@ -44,7 +44,7 @@ private final class EditField: SingleChildElement {
 }
 
 /// An object property edited by one or three axis fields. Scalars use the x component.
-private enum ObjectProperty: CaseIterable {
+enum ObjectProperty: CaseIterable {
   case position, rotation, scale, color, emission, roughness, metallic, emissionStrength
 
   var axes: [String] {
@@ -104,7 +104,7 @@ private enum ObjectProperty: CaseIterable {
 }
 
 /// A light property edited by one or three axis fields. Scalars use the x component.
-private enum LightProperty: CaseIterable {
+enum LightProperty: CaseIterable {
   case direction, position, color, intensity, range, spotAngle
 
   var axes: [String] {
@@ -161,11 +161,14 @@ private enum LightProperty: CaseIterable {
   }
 }
 
-private final class AxisField: SingleChildElement {
+/// A scrubbable value: a label (dragged sideways to adjust) and a text field. `inline` puts the
+/// label before the field, tinted, as the Transform rows do; otherwise it sits above it.
+final class AxisField: SingleChildElement {
   private var value: Float
   private let field: EditField
 
-  init(label: String, speed: Float, range: ClosedRange<Float>?, value: Float, write: @escaping (Float, UUID) -> Void) {
+  init(label: String, speed: Float, range: ClosedRange<Float>?, value: Float, tint: float4? = nil, inline: Bool = false,
+       write: @escaping (Float, UUID) -> Void) {
     self.value = value
     field = EditField(value: Self.format(value)) { draft, group in
       if let number = Float(draft) { write(number, group) }
@@ -182,12 +185,19 @@ private final class AxisField: SingleChildElement {
         write(next, dragID)
       }
     }.onEnded { _ in dragStart = nil }
-    child = VStack(alignment: .leading, spacing: 2) {
-      Text(label).font(.caption).foregroundColor(.secondaryLabel)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .gesture(drag).pointerStyle(.columnResize)
-        .help("Drag horizontally to adjust " + label)
-      field.frame(maxWidth: .infinity)
+    var caption = Text(label).font(inline ? Theme.current.typography.monoSmall : .caption)
+    caption = caption.foregroundColor(tint ?? .secondaryLabel)
+    let scrub = caption.gesture(drag).pointerStyle(.columnResize).help("Drag horizontally to adjust " + label)
+    if inline {
+      child = HStack(spacing: 4) {
+        scrub
+        field.frame(maxWidth: .infinity)
+      }.frame(maxWidth: .infinity)
+    } else {
+      child = VStack(alignment: .leading, spacing: 2) {
+        scrub.frame(maxWidth: .infinity, alignment: .leading)
+        field.frame(maxWidth: .infinity)
+      }
     }
   }
 
@@ -202,202 +212,294 @@ private final class AxisField: SingleChildElement {
   }
 }
 
-private struct LightSignature: Equatable {
-  var id: UUID
-  var kind: SceneLightKind
+/// Starts a new undo group when a value has not changed for half a second: `Slider` and
+/// `ColorPicker` report each value but not when a drag begins or ends, so one drag (values
+/// arriving every frame) is one step, a later one another.
+final class EditGrouper {
+  private var group = UUID()
+  private var last: TimeInterval = -.infinity
+  func next() -> UUID {
+    let now = ProcessInfo.processInfo.systemUptime
+    if now - last > 0.5 { group = UUID() }
+    last = now
+    return group
+  }
 }
 
-/// The fields of one light, kept to sync their values without rebuilding.
-private struct LightControls {
-  var name: EditField?
-  var axes: [LightProperty: [AxisField]] = [:]
-  var casts: Toggle?
+/// A `Slider` with its value to the right.
+final class ValueSlider: SingleChildElement {
+  let slider: Slider
+  private let valueText: Text
+  private let format: (Float) -> String
+  private let grouper = EditGrouper()
+
+  init(value: Float, range: ClosedRange<Float>, format: @escaping (Float) -> String, write: @escaping (Float, UUID) -> Void) {
+    slider = Slider("", value: value, in: range)
+    valueText = Text(format(value)).font(.callout).lineLimit(1)
+    self.format = format
+    super.init()
+    slider.onValueChange = { [weak self] new in
+      guard let self, let context = self.slider.context else { return }
+      let value = Float(new)
+      self.slider.setValue(new, context)
+      self.valueText.setText(self.format(value), context)
+      write(value, self.grouper.next())
+    }
+    child = HStack(spacing: 8) {
+      slider.frame(maxWidth: .infinity)
+      valueText.frame(width: 54, alignment: .trailing)
+    }
+  }
+
+  func sync(_ value: Float, _ context: UIContext) {
+    slider.setValue(value, context)
+    valueText.setText(format(value), context)
+  }
 }
 
+/// A `ColorPicker` well (its popover picks), with the colour's hex beside it when asked.
+final class ColorField: SingleChildElement {
+  let picker: ColorPicker
+  private let hex: Text?
+  private let grouper = EditGrouper()
+
+  static func hexString(_ color: SIMD3<Float>) -> String {
+    func byte(_ v: Float) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+    return String(format: "%02X%02X%02X", byte(color.x), byte(color.y), byte(color.z))
+  }
+
+  init(_ label: String, color: SIMD3<Float>, showsHex: Bool, write: @escaping (SIMD3<Float>, UUID) -> Void) {
+    picker = ColorPicker("", selection: SIMD4(color, 1), supportsOpacity: false)
+    hex = showsHex ? Text(Self.hexString(color)).font(Theme.current.typography.monoSmall).lineLimit(1) : nil
+    super.init()
+    picker.onSelectionChange = { [weak self] new in
+      guard let self, let context = self.picker.context else { return }
+      let rgb = SIMD3(new.x, new.y, new.z)
+      self.picker.setSelection(SIMD4(rgb, 1), context)
+      self.hex?.setText(Self.hexString(rgb), context)
+      write(rgb, self.grouper.next())
+    }
+    child = HStack(spacing: 8) {
+      picker
+      if let hex { hex }
+    }
+  }
+
+  func sync(_ color: SIMD3<Float>, _ context: UIContext) {
+    picker.setSelection(SIMD4(color, 1), context)
+    hex?.setText(Self.hexString(color), context)
+  }
+}
+
+/// A label column and its control(s): `Roughness  [slider] 0.60`.
+func propertyRow(_ label: String, _ content: UIElement) -> UIElement {
+  HStack(spacing: 8) {
+    railLabel(label).frame(width: 64, alignment: .leading)
+    content.frame(maxWidth: .infinity, alignment: .leading)
+  }.frame(maxWidth: .infinity, minHeight: 26)
+}
+
+
+/// An object's name field: the draft is local; Return or leaving the field renames it as one
+/// undo step (`renameObject`), and a name that cannot be used (empty) reverts.
+private final class NameField: SingleChildElement {
+  let input: TextField
+  private var canonical: String
+
+  init(name: String, commit: @escaping (String) -> Void) {
+    canonical = name
+    input = TextField("", text: name)
+    super.init()
+    input.onTextChange = { [weak self] draft in
+      guard let self, let context = self.input.context else { return }
+      self.input.setText(draft, context)
+    }
+    input.onSubmit = { [weak self] in
+      guard let self else { return }
+      commit(self.input.text)
+    }
+    input.onEditingChanged = { [weak self] focused in
+      guard !focused, let self, let context = self.input.context else { return }
+      commit(self.input.text)
+      self.input.setText(self.canonical, context)
+    }
+    child = input.frame(maxWidth: .infinity)
+  }
+
+  func sync(_ name: String, _ context: UIContext) {
+    guard canonical != name else { return }
+    canonical = name
+    if context.focused == nil { input.setText(name, context) }
+  }
+}
+
+/// What the Inspector rebuilds on.
+private struct InspectorSignature: Equatable {
+  var selection: UUID?
+  var count: Int
+  var objects: Int
+  var lights: Int
+  var shape: SceneShape?
+}
+
+/// The Inspector rail panel: the selected object's name, Transform and Material.
 final class InspectorPanel: DocumentPanel {
-  private var selection: UUID?
-  private var selectionCount = 0
-  private var lightSignature: [LightSignature] = []
-  private var expandedLights: Set<UUID> = []
-  private var name: EditField?
+  private var signature: InspectorSignature?
+  private var name: NameField?
   private var axes: [ObjectProperty: [AxisField]] = [:]
-  private var lightControls: [UUID: LightControls] = [:]
-  private var shadows: Toggle!
+  private var baseColor: ColorField?
+  private var emission: ColorField?
+  private var sliders: [ObjectProperty: ValueSlider] = [:]
+  private let body = SingleChildElement()
 
   override init() {
     super.init()
-    child = build(document.snapshot)
+    build()
+  }
+
+  override init(document: SceneDocument) {
+    super.init(document: document)
+    build()
+  }
+
+  private func build() {
+    let state = document.snapshot
+    body.child = content(state)
+    child = VStack(alignment: .leading, spacing: 0) {
+      PanelHeader("Inspector")
+      ScrollView { body.padding(Inset(vertical: 10, horizontal: 10)) }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+
+  private static func signature(_ state: SceneDocument.State) -> InspectorSignature {
+    InspectorSignature(selection: state.selection, count: state.selectedIDs.count, objects: state.scene.objects.count,
+                       lights: state.scene.lights.count, shape: state.selectedObject?.shape)
   }
 
   override func refresh(_ state: SceneDocument.State, _ context: UIContext) {
-    let signature = state.scene.lights.map { LightSignature(id: $0.id, kind: $0.kind) }
-    if selection != state.selection || selectionCount != state.selectedIDs.count || lightSignature != signature {
-      setChild(build(state), context)
+    if signature != Self.signature(state) {
+      body.setChild(content(state), context)
       return
     }
-    if let object = state.selectedObject { name?.sync(object.name, context) }
+    guard let object = state.selectedObject else { return }
+    name?.sync(object.name, context)
     for (property, fields) in axes {
       let vector = property.value(in: state)
       for (i, field) in fields.enumerated() { field.sync(vector[i], context) }
     }
-    for light in state.scene.lights {
-      guard let controls = lightControls[light.id] else { continue }
-      controls.name?.sync(light.name, context)
-      for (property, fields) in controls.axes {
-        let vector = property.value(of: light)
-        for (i, field) in fields.enumerated() { field.sync(vector[i], context) }
-      }
-      controls.casts?.setIsOn(light.castsShadows, context)
-    }
-    shadows.setIsOn(state.scene.shadowsEnabled, context)
+    baseColor?.sync(object.material.baseColor, context)
+    emission?.sync(object.material.emission, context)
+    for (property, slider) in sliders { slider.sync(property.value(in: state).x, context) }
   }
 
-  private func build(_ state: SceneDocument.State) -> UIElement {
-    selection = state.selection
-    selectionCount = state.selectedIDs.count
-    lightSignature = state.scene.lights.map { LightSignature(id: $0.id, kind: $0.kind) }
-    expandedLights.formIntersection(Set(lightSignature.map(\.id)))
+  private func content(_ state: SceneDocument.State) -> UIElement {
+    signature = Self.signature(state)
     axes.removeAll()
-    lightControls.removeAll()
+    sliders.removeAll()
     name = nil
-    shadows = Toggle("Ray-traced shadows", isOn: state.scene.shadowsEnabled) { [document] enabled in
-      document.edit { $0.scene.shadowsEnabled = enabled }
+    baseColor = nil
+    emission = nil
+    guard let object = state.selectedObject else {
+      let objects = state.scene.objects.count, lights = state.scene.lights.count
+      return VStack(alignment: .leading, spacing: 4) {
+        Text("No selection").font(.headline)
+        railLabel("\(objects) \(objects == 1 ? "object" : "objects") \u{00B7} \(lights) \(lights == 1 ? "light" : "lights")")
+      }.frame(maxWidth: .infinity, alignment: .leading)
     }
-    let lights = VList(alignment: .leading, spacing: 8, items: state.scene.lights) { [unowned self] light in
-      self.lightGroup(light)
-    }
-    return Form {
-      if let object = state.selectedObject {
-        Section(state.selectedIDs.count > 1 ? "Primary object · \(state.selectedIDs.count) selected" : "Object") {
-          objectName(object)
-        }
-        Section("Transform", footer: "Drag an axis label to adjust its value.") {
-          vector(.position, "Position", state)
-          vector(.rotation, "Rotation (degrees)", state)
-          vector(.scale, "Scale", state)
-        }
-        Section("Material") {
-          vector(.color, "Base color (sRGB)", state)
-          vector(.roughness, "Roughness", state)
-          vector(.metallic, "Metallic", state)
-          vector(.emission, "Emission color (sRGB)", state)
-          vector(.emissionStrength, "Emission strength", state)
-        }
-      } else {
-        Section("Object") { Text("Select an object to edit its properties.").font(.subheadline) }
-      }
-      Section("Lights") {
-        shadows
-        lights
-        Menu("Add Light") { [document] in
-          // Made afresh on every open, so the limit is read when the menu shows.
-          let full = document.snapshot.scene.lights.count >= RenderScene.maxLights
-          MenuItem("Directional", disabled: full) { document.addLight(.directional) }
-          MenuItem("Point", disabled: full) { document.addLight(.point) }
-          MenuItem("Spot", disabled: full) { document.addLight(.spot) }
-        }
-      }
+    let transform = DisclosureGroup("Transform", isExpanded: Self.isOpen("inspector.transform.open"), content: {
+      VStack(alignment: .leading, spacing: 6) {
+        vector(.position, "Position", state)
+        vector(.rotation, "Rotation", state)
+        vector(.scale, "Scale", state)
+      }.frame(maxWidth: .infinity, alignment: .leading)
+    })
+    let material = DisclosureGroup("Material", isExpanded: Self.isOpen("inspector.material.open"), content: {
+      VStack(alignment: .leading, spacing: 4) {
+        propertyRow("Color", baseColorField(object))
+        propertyRow("Roughness", slider(.roughness, 0...1, state, format: { String(format: "%.2f", Double($0)) }))
+        propertyRow("Metallic", slider(.metallic, 0...1, state, format: { String(format: "%.2f", Double($0)) }))
+        propertyRow("Emission", emissionRow(object, state))
+      }.frame(maxWidth: .infinity, alignment: .leading)
+    })
+    Self.remember(transform, "inspector.transform.open")
+    Self.remember(material, "inspector.material.open")
+    return VStack(alignment: .leading, spacing: 10) {
+      objectHeader(object, state)
+      transform
+      material
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  enum Folded: String { case open, closed }
+  private static func isOpen(_ key: String) -> Bool { UIStorage.value(key, default: Folded.open) == .open }
+
+  /// The group reports a tap; the panel opens or closes it and remembers which are open.
+  private static func remember(_ group: DisclosureGroup, _ key: String) {
+    group.onIsExpandedChange = { [weak group] expanded in
+      guard let group, let context = group.context else { return }
+      group.setIsExpanded(expanded, context)
+      UIStorage.set(expanded ? Folded.open : Folded.closed, for: key)
     }
   }
 
-  private func objectName(_ object: SceneObject) -> UIElement {
-    let field = EditField(label: "Name", value: object.name) { [document] value, group in
-      guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-      document.editObject(object.id, group: group) { $0.name = value }
-    }
+  private func objectHeader(_ object: SceneObject, _ state: SceneDocument.State) -> UIElement {
+    let id = object.id
+    let field = NameField(name: object.name) { [document] text in document.renameObject(id, to: text) }
     name = field
-    return field
+    let letter = String(object.shape.rawValue.prefix(1)).uppercased()
+    return VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        KindBadge(letter, color: SIMD4(object.color, 1))
+        field
+        railLabel(object.shape.rawValue.capitalized)
+      }.frame(maxWidth: .infinity)
+      if state.selectedIDs.count > 1 { railLabel("Primary of \(state.selectedIDs.count) selected") }
+    }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func vector(_ property: ObjectProperty, _ title: String, _ state: SceneDocument.State) -> UIElement {
     let value = property.value(in: state)
     let id = state.selection
+    let tints: [float4] = [.hue(.red), .hue(.green), .hue(.blue)]
     let fields = property.axes.indices.map { axis in
-      AxisField(label: property.axes[axis], speed: property.speed, range: property.range, value: value[axis]) {
-        [document] value, group in
+      AxisField(label: property.axes[axis], speed: property.speed, range: property.range, value: value[axis],
+                tint: tints[axis], inline: true) { [document] value, group in
         property.set(value, axis: axis, document: document, object: id, group: group)
       }
     }
     axes[property] = fields
-    return fieldRow(title, fields)
-  }
-
-  private func fieldRow(_ title: String, _ fields: [AxisField]) -> UIElement {
-    // A scalar's own caption names it, so only vectors get a title above their fields.
-    if fields.count == 1 { return fields[0].frame(maxWidth: .infinity, alignment: .leading) }
-    return VStack(alignment: .leading, spacing: 4) {
-      Text(title).font(.subheadline)
-      HStack(spacing: 6) { fields[0]; fields[1]; fields[2] }
+    return VStack(alignment: .leading, spacing: 3) {
+      railLabel(title)
+      HStack(spacing: 6) { fields[0]; fields[1]; fields[2] }.frame(maxWidth: .infinity)
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func lightField(_ light: SceneLight, _ property: LightProperty, _ title: String,
-                          _ controls: inout LightControls) -> UIElement {
-    let value = property.value(of: light)
-    let id = light.id
-    let fields = property.axes.indices.map { axis in
-      AxisField(label: property.axes[axis], speed: property.speed, range: property.range, value: value[axis]) {
-        [document] value, group in
-        document.editLight(id, group: group) { property.set(value, axis: axis, in: &$0) }
-      }
+  private func slider(_ property: ObjectProperty, _ range: ClosedRange<Float>, _ state: SceneDocument.State,
+                      format: @escaping (Float) -> String) -> UIElement {
+    let id = state.selection
+    let slider = ValueSlider(value: property.value(in: state).x, range: range, format: format) { [document] value, group in
+      property.set(value, axis: 0, document: document, object: id, group: group)
     }
-    controls.axes[property] = fields
-    return fieldRow(title, fields)
+    sliders[property] = slider
+    return slider
   }
 
-  private func lightGroup(_ light: SceneLight) -> UIElement {
-    let id = light.id
-    var controls = LightControls()
-    let kind = Picker("Kind", selection: light.kind, onSelectionChange: { [document] tag in
-      guard let kind = tag.base as? SceneLightKind else { return }
-      document.editLight(id) { light in
-        // Directional lights point toward the light, spots the way they shine: keep the beam's way.
-        if (light.kind == .directional && kind == .spot) || (light.kind == .spot && kind == .directional) {
-          light.direction = -light.direction
-        }
-        light.kind = kind
-      }
-    }) {
-      Text("Directional").tag(SceneLightKind.directional)
-      Text("Point").tag(SceneLightKind.point)
-      Text("Spot").tag(SceneLightKind.spot)
+  private func baseColorField(_ object: SceneObject) -> UIElement {
+    let id = object.id
+    let field = ColorField("Base color", color: object.material.baseColor, showsHex: true) { [document] color, group in
+      document.editObject(id, group: group) { $0.material.baseColor = color }
     }
-    let nameField = EditField(label: "Name", value: light.name) { [document] value, group in
-      guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-      document.editLight(id, group: group) { $0.name = value }
+    baseColor = field
+    return field
+  }
+
+  private func emissionRow(_ object: SceneObject, _ state: SceneDocument.State) -> UIElement {
+    let id = object.id
+    let well = ColorField("Emission color", color: object.material.emission, showsHex: false) { [document] color, group in
+      document.editObject(id, group: group) { $0.material.emission = color }
     }
-    controls.name = nameField
-    let casts = Toggle("Casts shadows", isOn: light.castsShadows) { [document] enabled in
-      document.editLight(id) { $0.castsShadows = enabled }
-    }
-    controls.casts = casts
-    let direction: UIElement? = light.kind != .point
-      ? lightField(light, .direction, light.kind == .spot ? "Direction (shines toward)" : "Direction toward light", &controls)
-      : nil
-    let position: UIElement? = light.kind != .directional ? lightField(light, .position, "Position", &controls) : nil
-    let color = lightField(light, .color, "Color (sRGB)", &controls)
-    let intensity = lightField(light, .intensity, "Intensity", &controls)
-    let range: UIElement? = light.kind != .directional ? lightField(light, .range, "Range", &controls) : nil
-    let spotAngle: UIElement? = light.kind == .spot ? lightField(light, .spotAngle, "Spot angle", &controls) : nil
-    lightControls[id] = controls
-    let group = DisclosureGroup(light.name, isExpanded: expandedLights.contains(id), onIsExpandedChange: nil) {
-      kind
-      nameField
-      if let direction { direction }
-      if let position { position }
-      color
-      intensity
-      if let range { range }
-      if let spotAngle { spotAngle }
-      casts
-      Button("Remove Light", role: .destructive) { [document] in document.removeLight(id) }.buttonStyle(.bordered)
-    }
-    // The group reports a tap; the panel opens or closes it and remembers which are open.
-    group.onIsExpandedChange = { [weak self, weak group] (expanded: Bool) in
-      guard let self, let group, let context = self.context else { return }
-      if expanded { expandedLights.insert(id) } else { expandedLights.remove(id) }
-      group.setIsExpanded(expanded, context)
-    }
-    return group
+    emission = well
+    let strength = slider(.emissionStrength, 0...100, state, format: { String(format: "%.0f", Double($0)) })
+    return HStack(spacing: 8) { well; strength.frame(maxWidth: .infinity) }
   }
 }

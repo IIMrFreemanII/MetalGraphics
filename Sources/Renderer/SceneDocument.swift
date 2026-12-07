@@ -9,6 +9,9 @@ final class SceneDocument: @unchecked Sendable {
   struct State: Equatable, Sendable {
     var scene: RenderScene
     fileprivate(set) var selectedIDs: [UUID]
+    /// The light shown in the Lights panel's editor: separate from the object selection, so
+    /// choosing a light keeps the objects selected.
+    fileprivate(set) var selectedLightID: UUID?
 
     init(scene: RenderScene, selection: UUID?) {
       self.scene = scene
@@ -21,11 +24,13 @@ final class SceneDocument: @unchecked Sendable {
     }
 
     var selectedObject: SceneObject? { scene.objects.first { $0.id == selection } }
+    var selectedLight: SceneLight? { scene.lights.first { $0.id == selectedLightID } }
 
     /// Drops selected IDs whose objects are gone.
     mutating func removeMissingSelection() {
       let present = Set(scene.objects.map(\.id))
       selectedIDs.removeAll { !present.contains($0) }
+      if let id = selectedLightID, !scene.lights.contains(where: { $0.id == id }) { selectedLightID = nil }
     }
   }
 
@@ -149,7 +154,7 @@ final class SceneDocument: @unchecked Sendable {
       let old = state
       update(&state)
       guard old.scene != state.scene else {
-        guard old.selectedIDs != state.selectedIDs else { return false }
+        guard old.selectedIDs != state.selectedIDs || old.selectedLightID != state.selectedLightID else { return false }
         openGroup = nil
         return true
       }
@@ -171,10 +176,13 @@ final class SceneDocument: @unchecked Sendable {
     }
   }
 
-  func add(_ shape: SceneShape) {
+  /// Adds an object and selects it: at `position` (a plane keeps y = 0, other shapes rest on
+  /// the ground) or at the origin.
+  func add(_ shape: SceneShape, at position: SIMD3<Float>? = nil) {
     edit { state in
       var object = SceneObject(shape: shape)
       object.name = Self.uniqueName(object.name, among: Set(state.scene.objects.map(\.name)))
+      if let position { object.transform.position = [position.x, 0, position.z] }
       if shape != .plane { object.transform.position.y = 0.5 }
       state.scene.objects.append(object)
       state.selection = object.id
@@ -383,18 +391,83 @@ final class SceneDocument: @unchecked Sendable {
     return "\(base) \(suffix)"
   }
 
-  func addLight(_ kind: SceneLightKind) {
+  /// Adds a light and selects it in the Lights panel; a point or spot light goes at `position`.
+  func addLight(_ kind: SceneLightKind, at position: SIMD3<Float>? = nil) {
     edit { state in
       guard state.scene.lights.count < RenderScene.maxLights else { return }
       var light = SceneLight(kind: kind)
       if kind == .spot { light.direction = [0, -1, 0] }
+      if kind != .directional, let position { light.position = position }
       light.name = Self.uniqueName(light.name, among: Set(state.scene.lights.map(\.name)))
       state.scene.lights.append(light)
+      state.selectedLightID = light.id
     }
   }
 
   func removeLight(_ id: UUID) {
-    edit { $0.scene.lights.removeAll { $0.id == id } }
+    edit { state in
+      state.scene.lights.removeAll { $0.id == id }
+      if state.selectedLightID == id { state.selectedLightID = nil }
+    }
+  }
+
+  /// Copies a light (named "<name> Copy", nudged 0.5 along x when it has a position), selects the
+  /// copy in the Lights panel and returns its ID. One undo step; nil when the scene is full or
+  /// the light is gone.
+  @discardableResult
+  func duplicateLight(_ id: UUID) -> UUID? {
+    var copyID: UUID?
+    edit { state in
+      guard state.scene.lights.count < RenderScene.maxLights,
+            var copy = state.scene.lights.first(where: { $0.id == id }) else { return }
+      copy.id = UUID()
+      copy.name = Self.uniqueName(copy.name + " Copy", among: Set(state.scene.lights.map(\.name)))
+      if copy.kind != .directional { copy.position.x += 0.5 }
+      state.scene.lights.append(copy)
+      state.selectedLightID = copy.id
+      copyID = copy.id
+    }
+    return copyID
+  }
+
+  /// Shows `id` in the Lights panel's editor; nil clears it. Not an undo step.
+  func selectLight(_ id: UUID?) {
+    edit { state in
+      if let id, !state.scene.lights.contains(where: { $0.id == id }) { return }
+      state.selectedLightID = id
+    }
+  }
+
+  /// Renames an object as one undo step. An empty name changes nothing; a taken one gets a
+  /// number (`uniqueName`).
+  func renameObject(_ id: UUID, to name: String) {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    edit { state in
+      guard let index = state.scene.objects.firstIndex(where: { $0.id == id }),
+            state.scene.objects[index].name != trimmed else { return }
+      let others = Set(state.scene.objects.enumerated().filter { $0.offset != index }.map(\.element.name))
+      state.scene.objects[index].name = Self.uniqueName(trimmed, among: others)
+    }
+  }
+
+  /// Renames a light as one undo step, like `renameObject`.
+  func renameLight(_ id: UUID, to name: String) {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    edit { state in
+      guard let index = state.scene.lights.firstIndex(where: { $0.id == id }),
+            state.scene.lights[index].name != trimmed else { return }
+      let others = Set(state.scene.lights.enumerated().filter { $0.offset != index }.map(\.element.name))
+      state.scene.lights[index].name = Self.uniqueName(trimmed, among: others)
+    }
+  }
+
+  /// After the file was moved or renamed on disk: the document now lives at `url`. Keeps the
+  /// scene, its undo history and whether it is edited.
+  func setFileURL(_ url: URL) {
+    lock.withLock { fileURL = url }
+    changes.notify()
   }
 
   func editLight(_ id: UUID, group: UUID? = nil, _ update: (inout SceneLight) -> Void) {

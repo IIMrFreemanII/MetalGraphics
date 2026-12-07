@@ -1,0 +1,45 @@
+import Foundation
+import MetalGraphicsLib
+
+/// The Chat column's header, 44 pt: the chat's title with a chevron that unfolds the chat list,
+/// the model picker and + New Chat. It is the panel's bar (the dock shows none for it), so it
+/// sits above a hairline. Built once; the panel sets the title and the chevron's state.
+final class ChatHeader: SingleChildElement {
+  static let height: Float = 44
+
+  private let titleText = Text("New Chat").font(.headline).lineLimit(1)
+  private let chevron = SingleChildElement()
+
+  /// - Parameters:
+  ///   - modelPicker: the panel's model `Picker`.
+  ///   - onToggleList: the title button: unfold or fold the chat list.
+  ///   - onNewChat: the + button.
+  init(modelPicker: UIElement, onToggleList: @escaping () -> Void, onNewChat: @escaping () -> Void) {
+    super.init()
+    let spacing = Theme.current.spacing
+    chevron.child = Image(icon: .chevronDown).foregroundColor(.secondaryLabel)
+    let titleButton = Button(action: onToggleList) {
+      HStack(spacing: spacing.xxs) {
+        titleText
+        chevron
+      }
+    }.buttonStyle(.plain).help("Chats")
+    let newChat = Button(action: onNewChat) {
+      Image(icon: .plus).frame(width: 24, height: 24)
+    }.buttonStyle(.borderless).help("New Chat")
+    child = VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: spacing.xs) {
+        titleButton.frame(maxWidth: .infinity, alignment: .leading)
+        modelPicker
+        newChat
+      }
+      .padding(Inset(horizontal: spacing.md))
+      .frame(height: Self.height)
+      Divider(thickness: 0.5)
+    }
+  }
+
+  func setTitle(_ title: String, _ context: UIContext) {
+    titleText.setText(title, context)
+  }
+}

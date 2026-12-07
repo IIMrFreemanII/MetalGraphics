@@ -34,28 +34,31 @@ import XCTest
     let row = try XCTUnwrap(window.find(ListRow.self, where: { $0.label == "Sphere" }).first)
     try row.tap()
     XCTAssertEqual(document.snapshot.selectedObject?.name, "Sphere")
-    let name = try XCTUnwrap(window.find(TextField.self, where: { $0.text == "Sphere" }).first)
+    // The Inspector is another panel of the rail: show it and rename there.
+    RendererDock.show(kind: "inspector", title: "Inspector")
+    XCTAssertNotNil(app.settle())
+    let name = try XCTUnwrap(window.find(TextField.self, where: { $0.text == "Sphere" }).first { $0.isShown })
     try name.tap()
     window.press("a", modifiers: .command)
     window.type("Silver")
     window.press(.return)
     XCTAssertEqual(document.snapshot.selectedObject?.name, "Silver")
     let start = document.snapshot
-    let x = try XCTUnwrap(window.find(text: "X").first)
+    let x = try XCTUnwrap(window.find(text: "X").first { $0.isShown })
     let from = try XCTUnwrap(x.frame?.center)
     window.drag(from: from, to: from + SIMD2(25, 0), steps: 5)
     XCTAssertNotEqual(document.snapshot.selectedObject?.transform.position, start.selectedObject?.transform.position)
     document.undo()
     XCTAssertEqual(document.snapshot, start)
-    // Lights are disclosure groups at the bottom of the Inspector: scroll there and open the Sun's.
-    let inspector = try XCTUnwrap(window.find(text: "Ray-traced shadows").first?.frame?.center)
-    for _ in 0..<20 where window.find(text: "Sun").first?.isShown != true {
-      window.scroll(by: SIMD2(0, -120), at: inspector)
-    }
-    try XCTUnwrap(window.find(text: "Sun").first).tap()
+    // Lights have their own rail panel: select the Sun and scrub its direction.
+    RendererDock.show(kind: "lights", title: "Lights")
     XCTAssertNotNil(app.settle())
+    try XCTUnwrap(window.find(text: "Sun").first { $0.isShown }).tap()
+    XCTAssertNotNil(app.settle())
+    XCTAssertEqual(document.snapshot.selectedObject?.name, "Silver", "Selecting a light keeps the object selection")
+    let panel = try XCTUnwrap(window.find(text: "Ray-traced shadows").first?.frame?.center)
     for _ in 0..<20 where window.find(text: "Direction toward light").first?.isShown != true {
-      window.scroll(by: SIMD2(0, -120), at: inspector)
+      window.scroll(by: SIMD2(0, -120), at: panel)
     }
     let label = try XCTUnwrap(window.find(text: "Direction toward light").first?.frame)
     let lightX = try XCTUnwrap(window.find(text: "X").first { ($0.frame?.center.y ?? 0) > label.center.y && $0.isShown })

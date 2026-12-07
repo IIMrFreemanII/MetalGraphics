@@ -14,6 +14,11 @@ enum RendererAutomation {
     for name in ["inspect", "set", "orbit", "look", "fly", "pan", "zoom", "frame"] {
       commands["camera." + name] = { try await RendererCameras.shared.perform(name, arguments: $0) }
     }
+    commands["scene.renameObject"] = { try perform("renameObject", arguments: $0, document: .shared) }
+    for (command, name) in [("viewport.setShading", "setShading"), ("viewport.setProjection", "setProjection"),
+                            ("viewport.setOverlays", "setOverlays"), ("view.snap", "snap")] {
+      commands[command] = { try await RendererCameras.shared.perform(name, arguments: $0) }
+    }
     return commands
   }
 
@@ -104,6 +109,12 @@ enum RendererAutomation {
         state.scene.lights.removeAll { $0.id == id }
       }
       if !found { throw AutomationError("light_not_found", "Choose an existing light id.") }
+    case "renameObject":
+      let id = try objectID(a, document)
+      guard let name = a["name"].string, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        throw invalid("name must be a nonempty string.")
+      }
+      document.renameObject(id, to: name)
     case "undo": document.undo()
     case "redo": document.redo()
     case "duplicate": document.duplicate()
@@ -128,7 +139,8 @@ enum RendererAutomation {
       "documentID": .string(capture.documentID.uuidString), "revision": .number(Double(capture.revision)),
       "lightDirection": value(state.scene.lightDirection), "shadowsEnabled": .bool(state.scene.shadowsEnabled),
       "edited": .bool(capture.isEdited), "path": capture.url.map { .string($0.path) } ?? .null,
-      "viewports": .array(RendererCameras.shared.ids.map { .string($0) })]
+      "viewports": .array(RendererCameras.shared.ids.map { .string($0) }),
+      "viewportOptions": RendererCameras.shared.optionsSnapshot]
   }
 
   static func objectValue(_ object: SceneObject) -> AutomationValue {
@@ -283,6 +295,33 @@ enum RendererAutomation {
     return try SIMD2(scalar(values[0], field: "delta"), scalar(values[1], field: "delta"))
   }
 
+  static func shading(_ value: AutomationValue) throws -> SceneShading {
+    guard let raw = value.string, let shading = SceneShading(rawValue: raw) else {
+      throw invalid("shading must be lit, unlit, normals, wireframe or clay.")
+    }
+    return shading
+  }
+
+  static func projection(_ value: AutomationValue) throws -> CameraProjection {
+    guard let raw = value.string, let projection = CameraProjection(rawValue: raw) else {
+      throw invalid("projection must be perspective or orthographic.")
+    }
+    return projection
+  }
+
+  /// "+x", "-y"…: the side of the target the camera looks from.
+  static func axis(_ value: AutomationValue) throws -> CameraAxis {
+    switch value.string {
+    case "+x": return .positiveX
+    case "-x": return .negativeX
+    case "+y": return .positiveY
+    case "-y": return .negativeY
+    case "+z": return .positiveZ
+    case "-z": return .negativeZ
+    default: throw invalid("axis must be +x, -x, +y, -y, +z or -z.")
+    }
+  }
+
   static func value(_ vector: SIMD3<Float>) -> AutomationValue { .array([vector.x, vector.y, vector.z].map { .number(Double($0)) }) }
   static func invalid(_ message: String) -> AutomationError { AutomationError("invalid_arguments", message) }
 }
@@ -300,12 +339,14 @@ final class RendererCameras: @unchecked Sendable {
     let perform: @Sendable (String, AutomationValue) throws -> AutomationValue
     var camera: OrbitCamera
     var revision = 0
+    var options = ViewportOptions()
 
     func snapshot(id: String) -> AutomationValue {
       ["viewportID": .string(id), "registrationID": .string(registrationID.uuidString),
        "cameraRevision": .number(Double(revision)), "target": RendererAutomation.value(camera.target),
        "position": RendererAutomation.value(camera.position), "distance": .number(Double(camera.distance)),
-       "yaw": .number(Double(camera.yaw)), "pitch": .number(Double(camera.pitch))]
+       "yaw": .number(Double(camera.yaw)), "pitch": .number(Double(camera.pitch)),
+       "projection": .string(camera.projection.rawValue)]
     }
   }
 
@@ -317,6 +358,32 @@ final class RendererCameras: @unchecked Sendable {
     lock.withLock {
       guard let activeID else { return .null }
       return entries[activeID]?.snapshot(id: activeID) ?? .null
+    }
+  }
+
+  /// The camera of the viewport the user used last, if any is mounted.
+  var activeCamera: OrbitCamera? {
+    lock.withLock { activeID.flatMap { entries[$0]?.camera } }
+  }
+
+  /// Each mounted viewport's shading, projection and overlay flags, by viewport id.
+  var optionsSnapshot: AutomationValue {
+    lock.withLock {
+      .object(entries.mapValues { entry in
+        var values = entry.options.automationValue.object ?? [:]
+        values["projection"] = .string(entry.camera.projection.rawValue)
+        return .object(values)
+      })
+    }
+  }
+
+  func options(id: String) -> ViewportOptions? { lock.withLock { entries[id]?.options } }
+
+  func updateOptions(id: String, options: ViewportOptions, token: UUID) {
+    lock.withLock {
+      guard var entry = entries[id], entry.token == token else { return }
+      entry.options = options
+      entries[id] = entry
     }
   }
 
@@ -373,7 +440,7 @@ final class RendererCameras: @unchecked Sendable {
     return result.0
   }
 
-  func register(id: String, token: UUID, camera: OrbitCamera = .init(),
+  func register(id: String, token: UUID, camera: OrbitCamera = .init(), options: ViewportOptions = .init(),
                 perform: @escaping @Sendable (String, AutomationValue) throws -> AutomationValue) {
     let executor = ThreadState.current.executor
     let onMainThread = Thread.isMainThread
@@ -382,7 +449,8 @@ final class RendererCameras: @unchecked Sendable {
       let sameRegistration = previous?.token == token ? previous : nil
       entries[id] = Entry(token: token, registrationID: sameRegistration?.registrationID ?? UUID(),
                           executor: executor, onMainThread: onMainThread, perform: perform,
-                          camera: sameRegistration?.camera ?? camera, revision: sameRegistration?.revision ?? 0)
+                          camera: sameRegistration?.camera ?? camera, revision: sameRegistration?.revision ?? 0,
+                          options: sameRegistration?.options ?? options)
       activeID = id
     }
   }
