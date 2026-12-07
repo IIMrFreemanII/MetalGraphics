@@ -143,6 +143,8 @@ public final class WindowExecutor: ThreadExecutor, @unchecked Sendable {
 /// it input and to post work to its renderer. The renderer, its tree and its `Graphics2D` are
 /// made, used and released on the window's thread; the main thread never touches them.
 public final class WindowHandle: @unchecked Sendable {
+  /// Stable for this handle's lifetime, including presentation and detached windows.
+  package let automationID = UUID().uuidString
   /// The window's thread; nil for a headless window, whose frames and posted work run on the
   /// thread that steps it (see `HeadlessApp`).
   public let thread: WindowThread?
@@ -265,6 +267,13 @@ public final class WindowHandle: @unchecked Sendable {
       guard let renderer = self.renderer else { return }
       work(renderer)
     }
+  }
+
+  /// Unlike ordinary fire-and-forget work, reports a renderer closed before dispatch.
+  /// The caller must still bound its wait: a stopped executor cannot drain callbacks.
+  package func postAutomation(_ work: @escaping @Sendable (RootViewRenderer?) -> Void) {
+    if self.lock.withLock({ self.isClosed }) { work(nil); return }
+    self.executor.post { [self] in work(self.renderer) }
   }
 
   /// The window closed: its tree unmounts and its thread ends, after whatever was posted before.

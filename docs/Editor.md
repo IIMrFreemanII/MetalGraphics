@@ -29,10 +29,9 @@ panels are:
 Tabs are dock panels, so they split, float, and move to windows of their own like any other
 (`docs/Docking.md`). The layout is saved, and open tabs come back after a relaunch.
 
-SwiftUI shows the window as a `WindowGroup`, since a lone `Window` is not opened at launch. File ▸
-New Window is replaced by Open Folder…, so there is only ever one window: two areas over the same
-host would both take its drags. AppKit is told not to treat the folder argument as a document
-(`NSTreatUnknownArgumentsAsOpen`), which would also keep the window from opening.
+The AppKit host opens the Editor scene as a single window. File ▸ Open Folder… changes the
+workspace in that window. The optional folder argument to `swift run Editor` selects the
+workspace at launch.
 
 ## Keys
 
@@ -52,9 +51,8 @@ host would both take its drags. AppKit is told not to treat the folder argument 
 | ⌘B, ⌘R, ⌘U | Build, run the chosen executable, test | `IDERoot` |
 | ⌘. | Stop the build or run | `IDERoot` |
 
-The keys are handled in the tree with `.onKeyPress`, not as menu key equivalents. A menu would
-take the key before the window saw it, and the headless tests cannot press a menu. For the same
-reason, SwiftUI's own File ▸ Print (⌘P) is removed.
+The retained tree handles these keys with `.onKeyPress`, so headless tests can exercise the
+same commands as the running editor. The menu leaves ⌘P available for Quick Open.
 
 ## Find, and typing Swift
 

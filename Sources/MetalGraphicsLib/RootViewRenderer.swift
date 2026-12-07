@@ -1,13 +1,14 @@
 import MetalKit
 
 /// One window's renderer: owns the retained tree built by `root` and runs its frames, on the
-/// window's own `WindowThread`. Made by `RetainedView`, once per window, on that thread.
+/// window's own `WindowThread`. The AppKit host builds one renderer per window on that thread.
 ///
 /// Frames come from a display link on the thread's run loop, with the view's drawable. A window
 /// with nothing to draw — nothing invalidated, nothing animating — pauses it, and anything posted
 /// to the thread (an input event, a shared model's write, a resize) resumes it: an idle window
 /// costs nothing, not even a wakeup per display refresh.
 open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
+  package private(set) var automationRevision: UInt64 = 0
   public let root = Frame(float2())
   public let scene: WindowScene
   private let makeRoot: @Sendable (WindowScene) -> UIElement
@@ -107,15 +108,6 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     self.resume()
   }
 
-  /// The window's `@SceneStorage` as SwiftUI restored it. SwiftUI restores a window's scene
-  /// storage only after its view is made, so a restored window's tree was first built from the
-  /// fallback values: when the restored ones differ, the tree is rebuilt from them, once.
-  func restoreStorage(_ persisted: String) {
-    guard self.scene.storage.encoded != persisted else { return }
-    self.scene.storage.restore(from: persisted)
-    self.rebuild()
-  }
-
   /// Draws on `color` where the tree draws nothing: clear lets the desktop through a
   /// translucent window (`WindowChrome.translucent`).
   func setBackground(_ color: float4) {
@@ -133,6 +125,9 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   /// The view is `size` points, `scale` pixels each.
   func resize(to size: float2, scale: Float) {
     self.resize(to: size)
+    // Moving between displays can change only the backing scale. The retained tree needs a
+    // render for its pixel-sized resources even when layout in points stays the same.
+    if self.scale != scale { self.uiContext.invalidate(.render) }
     self.scale = scale
     if let layer = self.layer {
       self.setDrawableSize(layer)
@@ -221,6 +216,37 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     self.frame(drawable: update.drawable)
   }
 
+  /// Processes queued input through the normal frame pipeline on the owning thread.
+  /// Each automation transition gets its own frame, even while the window is occluded.
+  /// The display link will present the changed state on its next available drawable.
+  @discardableResult
+  package func automationFrame() -> Bool {
+    guard self.hasWork else { return self.windowSize.x > 0 && self.windowSize.y > 0 }
+    // Keep the render invalidation pending for the real drawable. Updating input and layout
+    // does not require reconstructing GPU draw data, nor consume a presentation.
+    let ran = self.runFrame { _, _ in }
+    self.resume()
+    return ran
+  }
+
+  /// Replays the current paint list into an on-demand target at the window's backing scale.
+  /// Does not resize or lay out the live tree, and leaves the next display frame invalidated.
+  package func automationPixels() -> (width: Int, height: Int, bgra: [UInt8], scale: Float)? {
+    guard let graphics = self.graphics2D, self.windowSize.x > 0, self.windowSize.y > 0 else { return nil }
+    let scale = max(self.scale, 1)
+    guard self.windowSize.x * scale <= 16384, self.windowSize.y * scale <= 16384,
+      self.windowSize.x * self.windowSize.y * scale * scale <= 64_000_000 else { return nil }
+    let target = Graphics2D.makeOffscreenTarget(size: self.windowSize, pixelsPerPoint: scale)
+    graphics.time = self.time
+    graphics.render(into: target, pixelsPerPoint: scale) { _ in
+      self.uiContext.render(root: self.root, graphics)
+    }
+    self.uiContext.invalidate(.render)
+    self.resume()
+    let pixels = graphics.readPixels(target)
+    return (pixels.width, pixels.height, pixels.bgra, scale)
+  }
+
   /// One frame, drawn into the view's drawable; paused once there is nothing left to do.
   func frame(drawable: CAMetalDrawable?) {
     guard self.runFrame(draw: { graphics, body in
@@ -290,6 +316,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
       }
     }
     self.input.endFrame()
+    self.automationRevision &+= 1
     return true
   }
 }

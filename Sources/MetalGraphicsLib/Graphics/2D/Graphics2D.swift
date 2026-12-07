@@ -378,6 +378,8 @@ public class Graphics2D {
   private var imageBufferCount: Int = 0
   /// The textures this frame's images sample, each once, in the order `textureIndex` counts.
   private var imageTextures: [MTLTexture] = []
+  private var imageContentIDs: [UInt64] = []
+  private var imageFences: [(MTLSharedEvent, UInt64)] = []
   private var imageTextureIndices: [ObjectIdentifier: Int32] = [:]
   private var textureTableBuffer: MTLBuffer!
   private var textureTableCount: Int = 0
@@ -501,7 +503,7 @@ public class Graphics2D {
 
   public var sceneData = SceneData()
   /// Drawable pixels per point, the ratio `compute2D` maps pixels to points with.
-  private(set) var pixelsPerPoint: Float = 1
+  package private(set) var pixelsPerPoint: Float = 1
   // Reported once, so a persistent GPU error doesn't flood the console every frame.
   private var reportedFrameError = false
 
@@ -513,6 +515,8 @@ public class Graphics2D {
     self.glyphs.removeAll(keepingCapacity: true)
     self.images.removeAll(keepingCapacity: true)
     self.imageTextures.removeAll(keepingCapacity: true)
+    self.imageContentIDs.removeAll(keepingCapacity: true)
+    self.imageFences.removeAll(keepingCapacity: true)
     self.imageTextureIndices.removeAll(keepingCapacity: true)
     self.vectors.removeAll(keepingCapacity: true)
     self.clips.removeAll(keepingCapacity: true)
@@ -813,7 +817,7 @@ public class Graphics2D {
     }
     run = 0
     for (i, item) in self.images.enumerated() {
-      let texture = ObjectIdentifier(self.imageTextures[Int(item.textureIndex)])
+      let texture = self.imageContentIDs[Int(item.textureIndex)]
       self.mapToGrid(item.bounds, index: i, type: .Image, depth: item.depth, contentHash: item.contentHash(texture: texture), run: &run)
     }
     run = 0
@@ -1144,6 +1148,11 @@ public class Graphics2D {
   /// when no encoder could be made; the bakes are committed on their own then.
   func encodeFrame(into texture: MTLTexture, _ commandBuffer: MTLCommandBuffer, damage: Damage) -> Bool {
     self.encodePendingWork(commandBuffer)
+    if damage != .none {
+      for (event, value) in self.imageFences {
+        commandBuffer.encodeWaitForEvent(event, value: value)
+      }
+    }
     guard damage != .none, let commandEncoder = commandBuffer.makeComputeCommandEncoder() else {
       // The bakes are already dequeued, so they still have to run, and the vector bakes'
       // buffer is reused next frame.
@@ -1554,6 +1563,10 @@ public class Graphics2D {
     if index == nil {
       index = Int32(self.imageTextures.count)
       self.imageTextures.append(image.texture)
+      self.imageContentIDs.append(image.contentID)
+      if let event = image.readyEvent {
+        self.imageFences.append((event, image.readyValue))
+      }
       self.imageTextureIndices[ObjectIdentifier(image.texture)] = index
     }
 

@@ -1,5 +1,6 @@
 import AppKit
 import MetalKit
+import Synchronization
 
 // Bitmaps are drawn from textures of their own, one per image, which `compute2D` reaches
 // through a table of texture handles (see `Graphics2D`). Each is uploaded once, with every mip
@@ -10,12 +11,24 @@ import MetalKit
 /// A bitmap on the GPU, premultiplied, with every mip level. Immutable once made, and drawn by
 /// every window that loads the same image.
 public final class BitmapTexture: @unchecked Sendable {
+  // An allocator can reuse a released texture's address. Damage history needs an identity
+  // that still distinguishes a new image when that happens.
+  private static let nextContentID = Atomic<UInt64>(0)
+  let contentID: UInt64
   let texture: MTLTexture
   public let pixelSize: SIMD2<Int>
   /// The size it is drawn at unless resized: its pixels over its scale.
   public let pointSize: float2
 
-  fileprivate init(texture: MTLTexture, pixelSize: SIMD2<Int>, pointSize: float2) {
+  // Render targets carry the producer's completion fence into the compositor.
+  let readyEvent: MTLSharedEvent?
+  let readyValue: UInt64
+
+  package init(texture: MTLTexture, pixelSize: SIMD2<Int>, pointSize: float2,
+               readyEvent: MTLSharedEvent? = nil, readyValue: UInt64 = 0) {
+    self.contentID = Self.nextContentID.wrappingAdd(1, ordering: .relaxed).newValue
+    self.readyEvent = readyEvent
+    self.readyValue = readyValue
     self.texture = texture
     self.pixelSize = pixelSize
     self.pointSize = pointSize

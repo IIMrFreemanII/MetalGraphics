@@ -127,8 +127,6 @@ A window whose frame changes another's tree on the same thread wakes it if it is
 - `.presentationWindow(self.style)` is reactive: it applies from the next presentation.
 - `@Environment` is a plain property to the macro, read in handlers.
 
-In a file that imports both SwiftUI and MetalGraphicsLib, write `@SwiftUI.Environment` for SwiftUI's wrapper.
-
 ## Costs
 
 - **Nothing presented, per frame:** two integer checks (`inputBlocks`, and the surface count after a frame). No allocation.

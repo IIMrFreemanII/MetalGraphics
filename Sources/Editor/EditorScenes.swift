@@ -1,7 +1,7 @@
 import CoreGraphics
 import MetalGraphicsLib
 
-// The app's windows, declared once: `EditorApp` shows them as SwiftUI scenes, and the
+// The app's windows, declared once: `EditorApp` opens them in AppKit, and the
 // end-to-end tests (`EditorTests`) open the same ones in a `HeadlessApp`.
 enum EditorScenes {
   static let ide = RetainedScene(

@@ -7,6 +7,7 @@ enum StoryRegistry {
     StoryCatalog(components:
       FoundationStories.all + ControlStories.all + PickerStories.all + ListStories.all + FormStories.all
         + SurfaceStories.all + NavigationStories.all + DockingStories.all + WindowStories.all + EditorStories.all
+        + ChatStories.all
     )
   }
 }

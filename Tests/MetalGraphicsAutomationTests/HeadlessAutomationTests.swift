@@ -1,0 +1,217 @@
+import AppKit
+@testable import MetalGraphicsLib
+@testable import MetalGraphicsAutomation
+import XCTest
+
+private final class Fixture: @unchecked Sendable {
+  var clicks = 0
+  var field: TextField?
+  func scene() -> RetainedScene {
+    RetainedScene("Fixture", id: "main", defaultSize: CGSize(width: 320, height: 240)) { [self] _ in
+      let field = TextField("Name", text: "", prompt: "Name")
+      self.field = field
+      field.onTextChange = { [weak field] text in
+        if let field, let context = field.context { field.setText(text, context) }
+      }
+      return VStack(spacing: 12) {
+        Button("Count") { self.clicks += 1 }
+        Button("Duplicate") {}
+        Button("Duplicate") {}
+        field
+        Text("Capture me")
+      }
+    }
+  }
+}
+
+private final class DragFixture: @unchecked Sendable {
+  var slider: Slider?
+  var values: [Double] = []
+
+  func scene() -> RetainedScene {
+    RetainedScene("Drag", id: "drag", defaultSize: CGSize(width: 320, height: 120)) { [self] _ in
+      let slider = Slider(value: 0.0)
+      self.slider = slider
+      slider.onValueChange = { [weak self, weak slider] value in
+        self?.values.append(value)
+        if let slider, let context = slider.context { slider.setValue(value, context) }
+      }
+      return slider
+    }
+  }
+}
+
+@MainActor final class HeadlessAutomationTests: XCTestCase {
+  func testApplicationRevisionIsNotOverwrittenByTransportMetadata() throws {
+    let app = HeadlessApp(scenes: [Fixture().scene()])
+    defer { app.close() }
+    app.launch()
+    let backend = HeadlessAutomation(app: app)
+    let result = backend.completeCommand(["revision": 42, "documentID": "scene"])
+    XCTAssertEqual(result["revision"], 42)
+    XCTAssertEqual(result["automationRevision"], 1)
+    XCTAssertEqual(result["documentID"], "scene")
+  }
+
+  func testDragDefersDrawingButPreservesEveryInputAndFinalPixels() async throws {
+    func run(automated: Bool, settleFrames: Int = 120) async throws -> (values: [Double], pixels: Data, renders: Int) {
+      let fixture = DragFixture()
+      let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)
+      defer { app.close() }
+      let window = try XCTUnwrap(app.launch())
+      app.settle()
+      let track = try XCTUnwrap(window.first(SliderTrack.self))
+      let bounds = HeadlessRect(origin: track.position, size: track.size)
+      let from = bounds.origin + float2(12, bounds.size.y / 2)
+      let to = bounds.origin + float2(bounds.size.x - 12, bounds.size.y / 2)
+      let renders = window.renders
+      if automated {
+        let backend = HeadlessAutomation(app: app)
+        let result = try await backend.execute([
+          "op": "act", "action": "drag", "steps": 24, "wait": "gpu",
+          "settleFrames": .number(Double(settleFrames)),
+          "point": [.number(Double(from.x)), .number(Double(from.y))],
+          "to": [.number(Double(to.x)), .number(Double(to.y))],
+        ])
+        XCTAssertEqual(result["completion"], "gpu")
+        XCTAssertEqual(result["settled"], .bool(settleFrames > 0))
+      } else {
+        window.drag(from: from, to: to, steps: 24)
+        app.settle()
+      }
+      XCTAssertTrue(app.isIdle)
+      return (fixture.values, window.snapshot().dataProvider!.data! as Data, window.renders - renders)
+    }
+
+    let eager = try await run(automated: false)
+    let deferred = try await run(automated: true)
+    XCTAssertGreaterThan(eager.values.count, 20, "Exercise many distinct drag updates")
+    XCTAssertEqual(deferred.values, eager.values, "No intermediate handler delivery may be skipped")
+    XCTAssertEqual(deferred.pixels, eager.pixels, "GPU completion must show the identical final state")
+    XCTAssertLessThan(deferred.renders, eager.renders / 2)
+    XCTAssertGreaterThan(deferred.renders, 0, "The final state must actually render")
+    let captureOnly = try await run(automated: true, settleFrames: 0)
+    XCTAssertEqual(captureOnly.values, eager.values)
+    XCTAssertEqual(captureOnly.pixels, eager.pixels, "GPU completion flushes paint even with settling disabled")
+    XCTAssertEqual(captureOnly.renders, 1)
+  }
+
+  func testSessionsRestoreAndIsolateDefaults() async throws {
+    let original = UIStorage.defaults
+    let key = "AutomationTests.\(UUID().uuidString)"
+    let first = HeadlessApp(scenes: [Fixture().scene()], pixelsPerPoint: 1)
+    first.launch()
+    UIStorage.defaults.set("private", forKey: key)
+    XCTAssertNil(original.string(forKey: key))
+    let backend = HeadlessAutomation(app: first)
+    _ = try await backend.execute(["op": "close"])
+    XCTAssertTrue(UIStorage.defaults === original)
+    let second = HeadlessApp(scenes: [Fixture().scene()], pixelsPerPoint: 1)
+    defer { second.close() }
+    XCTAssertNil(UIStorage.defaults.string(forKey: key))
+    XCTAssertEqual(second.now, 0)
+  }
+
+  func testWindowLifecycleRequiresUnambiguousIdentity() async throws {
+    let app = HeadlessApp(scenes: [Fixture().scene()], pixelsPerPoint: 1)
+    defer { app.close() }
+    let first = try XCTUnwrap(app.launch())
+    let backend = HeadlessAutomation(app: app)
+    let opened = try await backend.execute(["op": "window", "action": "open", "scene": "main"])
+    let id = try XCTUnwrap(opened["window"].string)
+    XCTAssertEqual(app.windows.count, 2)
+    do { _ = try await backend.execute(["op": "inspect", "window": "main"]); XCTFail("Ambiguous scene accepted") }
+    catch let error as AutomationError { XCTAssertEqual(error.code, "ambiguous_window") }
+    _ = try await backend.execute(["op": "window", "action": "resize", "window": .string(id), "size": [400, 300]])
+    XCTAssertEqual(app.windows.last?.size, float2(400, 300))
+    _ = try await backend.execute(["op": "window", "action": "close", "window": .string(id)])
+    XCTAssertEqual(app.windows.count, 1)
+    XCTAssertTrue(app.windows[0] === first)
+    do { _ = try await backend.execute(["op": "inspect", "window": .string(id)]); XCTFail("Closed window accepted") }
+    catch let error as AutomationError { XCTAssertEqual(error.code, "window_not_found") }
+  }
+
+  func testStableIDsRealClickAndStaleDetection() async throws {
+    let fixture = Fixture()
+    let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)
+    defer { app.close() }
+    let window = try XCTUnwrap(app.launch())
+    app.settle()
+    let backend = HeadlessAutomation(app: app)
+    let query: AutomationValue = ["op": "inspect", "type": "Button", "label": "Count"]
+    let first = try await backend.execute(query)
+    let id = try XCTUnwrap(first["elements"].array?.first?["id"].string)
+    let again = try await backend.execute(query)
+    XCTAssertEqual(again["elements"].array?.first?["id"].string, id)
+    _ = try await backend.execute(["op": "act", "action": "click", "element": .string(id)])
+    XCTAssertEqual(fixture.clicks, 1)
+    window.perform { window.root.setChild(Text("Replacement"), window.context) }
+    app.step()
+    do {
+      _ = try await backend.execute(["op": "act", "action": "click", "element": .string(id)])
+      XCTFail("Removed ID must be rejected")
+    } catch let error as AutomationError { XCTAssertEqual(error.code, "stale_element") }
+  }
+
+  func testAmbiguousLabelsAndBatchStopsAtFailure() async throws {
+    let fixture = Fixture()
+    let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let backend = HeadlessAutomation(app: app)
+    let result = try await backend.execute(["op": "batch", "actions": [
+      ["op": "act", "action": "click", "label": "Count"],
+      ["op": "act", "action": "click", "label": "Duplicate"],
+      ["op": "act", "action": "click", "label": "Count"],
+    ]])
+    XCTAssertEqual(result["completed"], false)
+    XCTAssertEqual(result["failedIndex"], 1)
+    XCTAssertEqual(result["error"]["code"], "ambiguous_element")
+    XCTAssertEqual(result["error"]["details"].array?.count, 2)
+    XCTAssertEqual(fixture.clicks, 1)
+  }
+
+  func testTypingAndAssertionsUseRetainedState() async throws {
+    let fixture = Fixture()
+    let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let backend = HeadlessAutomation(app: app)
+    _ = try await backend.execute(["op": "act", "action": "type", "label": "Name", "text": "Ada"])
+    XCTAssertEqual(fixture.field?.text, "Ada")
+    let assertion = try await backend.execute(["op": "assert", "label": "Name", "expected": ["value": "Ada", "focused": true]])
+    XCTAssertEqual(assertion["passed"], true)
+  }
+
+  func testClockAdvancesOnlyByExplicitOperationsAndCropIsSmaller() async throws {
+    let app = HeadlessApp(scenes: [Fixture().scene()], pixelsPerPoint: 2)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let backend = HeadlessAutomation(app: app)
+    let before = app.now
+    _ = try await backend.execute(["op": "inspect", "limit": 2])
+    _ = try await backend.execute(["op": "windows"])
+    XCTAssertEqual(app.now, before)
+    _ = try await backend.execute(["op": "step", "frames": 3, "dt": 0.25])
+    XCTAssertEqual(app.now, before + 0.75, accuracy: 0.000001)
+    let full = try await backend.execute(["op": "capture"])
+    let crop = try await backend.execute(["op": "capture", "label": "Capture me"])
+    XCTAssertEqual(full["width"], 640)
+    XCTAssertEqual(full["height"], 480)
+    XCTAssertLessThan(try XCTUnwrap(crop["width"].number), 640)
+    XCTAssertLessThan(try XCTUnwrap(crop["height"].number), 480)
+    let png = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(crop["image"].string)))
+    XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+  }
+
+  func testInvalidStepCannotAdvanceClock() async throws {
+    let app = HeadlessApp(scenes: [Fixture().scene()], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch()
+    let backend = HeadlessAutomation(app: app)
+    let before = app.now
+    do { _ = try await backend.execute(["op": "step", "frames": -1]); XCTFail("Invalid frames accepted") }
+    catch let error as AutomationError { XCTAssertEqual(error.code, "invalid_argument") }
+    XCTAssertEqual(app.now, before)
+  }
+}

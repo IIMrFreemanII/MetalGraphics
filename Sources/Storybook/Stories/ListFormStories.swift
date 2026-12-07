@@ -135,7 +135,7 @@ enum ListStories {
       default: nil
       }
       let badge = args.option("badge")
-      return ListRow(
+      let row = ListRow(
         args.string("label"),
         subtitle: args.string("subtitle").isEmpty ? nil : args.string("subtitle"),
         detail: args.string("detail").isEmpty ? nil : args.string("detail"),
@@ -146,7 +146,10 @@ enum ListStories {
           return badge == "none" ? [] : [KindBadge(badge, color: KindBadge.color(forLetter: badge))]
         }
       )
-      .frame(width: 360)
+      row.onActivate = { input in
+        context.action(input.commandPressed ? "Command-clicked \(args.string("label"))" : "tapped \(args.string("label"))")()
+      }
+      return row.frame(width: 360)
     },
     snippet: { args in
       var parts = [swiftString(args.string("label"))]

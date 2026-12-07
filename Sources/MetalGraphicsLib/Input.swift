@@ -34,6 +34,8 @@ extension Drag: CustomStringConvertible {
   public var characters: String?
   public var charactersCode: UInt32?
   public var modifierFlags: NSEvent.ModifierFlags?
+  /// The latest modifiers, including across frames containing no input events.
+  package private(set) var heldModifiers: NSEvent.ModifierFlags = []
 
   /// What input methods asked for since the last frame outside key presses, for the focused
   /// text; and the text revision it was asked against.
@@ -47,6 +49,11 @@ extension Drag: CustomStringConvertible {
   /// handlers. Unlike `characters`, which keeps only the last, nothing typed between two frames
   /// is lost.
   public var keyPresses: [KeyPress] = []
+
+  /// External drags and drops, and pasted files and images, since the last frame, in order, for
+  /// `UIContext` to route.
+  var externalDragEvents: [ExternalDragEvent] = []
+  var pastedItems: [[ExternalItem]] = []
 
   public var keysPressed: Set<GCKeyCode> = []
   public var keysDown: Set<GCKeyCode> = []
@@ -64,6 +71,10 @@ extension Drag: CustomStringConvertible {
 
   public var leftMousePressed = false
   public var rightMousePressed = false
+
+  package private(set) var middleMousePressed = false
+  package private(set) var middleMouseDown = false
+  package private(set) var middleMouseUp = false
 
   public var leftMouseDown = false
   public var rightMouseDown = false
@@ -117,6 +128,8 @@ extension Drag: CustomStringConvertible {
 
     self.keyPresses.removeAll(keepingCapacity: true)
     self.textInputs.removeAll(keepingCapacity: true)
+    self.externalDragEvents.removeAll(keepingCapacity: true)
+    self.pastedItems.removeAll(keepingCapacity: true)
     self.keysDown.removeAll(keepingCapacity: true)
     self.keysUp.removeAll(keepingCapacity: true)
 
@@ -127,6 +140,8 @@ extension Drag: CustomStringConvertible {
 
     self.rightMouseDown = false
     self.rightMouseUp = false
+    self.middleMouseDown = false
+    self.middleMouseUp = false
 
     self.magnification = 0
     self.rotation = 0
@@ -172,7 +187,7 @@ public enum InputEvent: Sendable {
   }
 
   public enum Button: Sendable {
-    case left, right
+    case left, right, middle
   }
 
   case keyDown(Key)
@@ -196,6 +211,15 @@ public enum InputEvent: Sendable {
   /// What an input method asked for outside a key press: a pick from the accent menu, the
   /// character viewer, dictation. `sequence` and `revision` as for a key's actions.
   case textInput([TextInputAction], sequence: UInt64, revision: UInt64)
+  /// Files or images dragged in from outside the app are over the view at this point (the same
+  /// space as pointer events). Sent on enter and on each move.
+  case externalDrag(float2, [ExternalItem])
+  /// The external drag left the view or ended without a drop.
+  case externalDragEnded
+  /// The external drag was released at this point.
+  case externalDrop(float2, [ExternalItem])
+  /// ⌘V with no text on the pasteboard but files or an image.
+  case pasteItems([ExternalItem])
 }
 
 public extension Input {
@@ -205,6 +229,7 @@ public extension Input {
     switch event {
     case .keyDown(let key):
       self.modifierFlags = key.modifiers
+      self.heldModifiers = key.modifiers
       self.commandPressed = key.modifiers.contains(.command)
       self.shiftPressed = key.modifiers.contains(.shift)
       self.charactersCode = key.characters?.unicodeScalars.first?.value
@@ -225,6 +250,7 @@ public extension Input {
       self.textInputSequence = max(self.textInputSequence, sequence)
 
     case .keyUp(let key):
+      self.heldModifiers = key.modifiers
       self.queueKeyPress(key, .up)
       guard let code = GCKeyCode(macKeyCode: key.keyCode) else { return }
       self.keysPressed.remove(code)
@@ -262,6 +288,9 @@ public extension Input {
         if clickCount == 2 {
           self.doubleClick = true
         }
+      case .middle:
+        self.middleMousePressed = true
+        self.middleMouseDown = true
       case .right:
         self.rightMousePressed = true
         self.rightMouseDown = true
@@ -273,10 +302,25 @@ public extension Input {
       case .left:
         self.leftMousePressed = false
         self.leftMouseUp = true
+      case .middle:
+        self.middleMousePressed = false
+        self.middleMouseUp = true
       case .right:
         self.rightMousePressed = false
         self.rightMouseUp = true
       }
+
+    case .externalDrag(let point, let items):
+      self.externalDragEvents.append(.drag(point, items))
+
+    case .externalDragEnded:
+      self.externalDragEvents.append(.ended)
+
+    case .externalDrop(let point, let items):
+      self.externalDragEvents.append(.drop(point, items))
+
+    case .pasteItems(let items):
+      self.pastedItems.append(items)
 
     case .pointerExited:
       self.parkPointer()
@@ -286,12 +330,17 @@ public extension Input {
     // window, so no `mouseExited` comes either.
     case .resignKey:
       self.isWindowKey = false
+      self.heldModifiers = []
       self.releaseHeldKeys(flags: [], includingModifiers: true)
       self.commandPressed = false
       self.shiftPressed = false
       if self.leftMousePressed {
         self.leftMousePressed = false
         self.leftMouseUp = true
+      }
+      if self.middleMousePressed {
+        self.middleMousePressed = false
+        self.middleMouseUp = true
       }
       if self.rightMousePressed {
         self.rightMousePressed = false
@@ -358,6 +407,7 @@ public extension Input {
   private func flagsChanged(keyCode: UInt16, flags: NSEvent.ModifierFlags) {
     let wasCommand = self.commandPressed
     self.modifierFlags = flags
+    self.heldModifiers = flags
     self.commandPressed = flags.contains(.command)
     self.shiftPressed = flags.contains(.shift)
 

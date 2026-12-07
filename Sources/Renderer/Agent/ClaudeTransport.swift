@@ -1,0 +1,243 @@
+import Darwin
+import Foundation
+import MetalGraphicsAutomation
+
+/// How one agent turn is launched.
+struct ClaudeLaunch: Sendable {
+  var executable: URL
+  var arguments: [String]
+  var environment: [String: String]
+  var directory: URL
+  /// The turn's tool socket and token, for transports that call tools themselves (test fakes).
+  var toolSocket: String
+  var toolToken: String
+}
+
+/// The agent process of one turn. Events and the exit arrive on a background queue.
+protocol AgentTransport: AnyObject, Sendable {
+  func start(_ launch: ClaudeLaunch, events: @escaping @Sendable ([ClaudeEvent]) -> Void,
+             exit: @escaping @Sendable (_ status: Int32, _ diagnostics: String) -> Void) throws
+  /// Writes one stream-json message (a user message or a control request) to the agent's stdin.
+  func send(_ message: AutomationValue)
+  /// Asks the agent to stop the current step; it answers with an error result.
+  func interrupt()
+  /// Ends input: the agent exits after its current result.
+  func closeInput()
+  /// Stops the process now.
+  func terminate()
+}
+
+typealias AgentTransportFactory = @Sendable () -> any AgentTransport
+
+/// Builds Claude Code's command line for a turn.
+enum ClaudeCommand {
+  static let toolServer = "renderer"
+
+  static func arguments(session: UUID, resume: Bool, model: String?, systemPrompt: String,
+                        mcpConfig: URL, tools: [String]) -> [String] {
+    var result = [
+      "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+      "--include-partial-messages",
+      // Restricted keeps the CLI's sign-in but drops its command-running tools and the user's
+      // settings files; strict MCP config leaves only the Renderer's tool server. (Safe mode
+      // would drop that server too.)
+      "--restricted", "--tools", "", "--strict-mcp-config", "--mcp-config", mcpConfig.path,
+      "--allowedTools", tools.map { "mcp__\(toolServer)__\($0)" }.joined(separator: ","),
+      "--setting-sources", "", "--settings", "{\"disableAllHooks\":true}", "--disable-slash-commands",
+      "--permission-mode", "dontAsk", "--system-prompt", systemPrompt,
+    ]
+    result += resume ? ["--resume", session.uuidString.lowercased()] : ["--session-id", session.uuidString.lowercased()]
+    if let model, !model.isEmpty { result += ["--model", model] }
+    return result
+  }
+
+  static func environment(base: [String: String]) -> [String: String] {
+    var environment = base
+    // A turn is its own CLI session, not a continuation of a parent Claude Code session.
+    environment.removeValue(forKey: "CLAUDECODE")
+    environment.removeValue(forKey: "CLAUDE_CODE_ENTRYPOINT")
+    // A tool can wait for the user's approval.
+    environment["MCP_TOOL_TIMEOUT"] = "3600000"
+    environment["MAX_MCP_OUTPUT_TOKENS"] = "60000"
+    return environment
+  }
+
+  /// The MCP config naming the bridge, written 0600 so the token is not on a command line.
+  static func mcpConfig(bridge: URL, socket: String, token: String) -> AutomationValue {
+    let environment: [String: AutomationValue] = [
+      AgentToolBridge.socketEnvironmentKey: .string(socket),
+      AgentToolBridge.tokenEnvironmentKey: .string(token),
+    ]
+    let server: [String: AutomationValue] = [
+      "type": "stdio", "command": .string(bridge.path),
+      "args": [.string(AgentToolBridge.commandLineFlag)], "env": .object(environment),
+    ]
+    return ["mcpServers": .object([toolServer: .object(server)])]
+  }
+
+  /// Claude Code's executable: an override, PATH, then the usual install folders.
+  static func locate(in environment: [String: String]) -> URL? {
+    let files = FileManager.default
+    func isExecutable(_ path: String) -> Bool {
+      var directory: ObjCBool = false
+      return path.hasPrefix("/") && files.fileExists(atPath: path, isDirectory: &directory)
+        && !directory.boolValue && files.isExecutableFile(atPath: path)
+    }
+    if let override = environment["METALGRAPHICS_CLAUDE_EXECUTABLE"], !override.isEmpty {
+      return isExecutable(override) ? URL(fileURLWithPath: override) : nil
+    }
+    var paths = (environment["PATH"] ?? "").split(separator: ":").map { String($0) + "/claude" }
+    paths += ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+    paths += [".local/bin/claude", ".volta/bin/claude", ".npm-global/bin/claude", ".claude/local/claude"].map {
+      files.homeDirectoryForCurrentUser.appendingPathComponent($0).path
+    }
+    return paths.first(where: isExecutable).map { URL(fileURLWithPath: $0) }
+  }
+
+  /// The executable the CLI starts as the tool bridge: this app itself (it checks
+  /// `AgentToolBridge.commandLineFlag` before starting its UI), or a sibling Renderer or
+  /// MetalGraphicsMCP when running inside a test bundle.
+  static func bridgeExecutable(environment: [String: String]) -> URL? {
+    let files = FileManager.default
+    if let override = environment["METALGRAPHICS_AGENT_BRIDGE"], !override.isEmpty,
+       files.isExecutableFile(atPath: override) {
+      return URL(fileURLWithPath: override)
+    }
+    if let main = Bundle.main.executableURL, main.lastPathComponent == "Renderer" { return main }
+    var folders: [URL] = []
+    if let main = Bundle.main.executableURL { folders.append(main.deletingLastPathComponent()) }
+    // An .xctest bundle sits in the build folder beside the products.
+    folders.append(Bundle.main.bundleURL.deletingLastPathComponent())
+    for bundle in Bundle.allBundles where bundle.bundleURL.pathExtension == "xctest" {
+      folders.append(bundle.bundleURL.deletingLastPathComponent())
+    }
+    for folder in folders {
+      for name in ["Renderer", "MetalGraphicsMCP"] {
+        let url = folder.appendingPathComponent(name)
+        if files.isExecutableFile(atPath: url.path) { return url }
+      }
+    }
+    return nil
+  }
+}
+
+/// Claude Code as a child process. Its stdin stays open for the turn so messages typed while it
+/// runs reach it; the session closes it after the turn's result.
+final class ClaudeCLITransport: AgentTransport, @unchecked Sendable {
+  private let lock = NSLock()
+  private let queue = DispatchQueue(label: "MetalGraphics.ClaudeCLI", qos: .userInitiated)
+  private let process = Process()
+  private var input: FileHandle?
+  private var stdoutSource: DispatchSourceRead?
+  private var decoder = ClaudeStreamDecoder()
+  private var diagnostics: URL?
+  private var events: (@Sendable ([ClaudeEvent]) -> Void)?
+  private var exited = false
+
+  func start(_ launch: ClaudeLaunch, events: @escaping @Sendable ([ClaudeEvent]) -> Void,
+             exit: @escaping @Sendable (Int32, String) -> Void) throws {
+    self.events = events
+    let stdin = Pipe()
+    let stdout = Pipe()
+    let diagnostics = FileManager.default.temporaryDirectory.appendingPathComponent("renderer-claude-\(UUID().uuidString).log")
+    FileManager.default.createFile(atPath: diagnostics.path, contents: nil, attributes: [.posixPermissions: 0o600])
+    self.diagnostics = diagnostics
+    let stderr = try FileHandle(forWritingTo: diagnostics)
+    let reader = stdout.fileHandleForReading
+    let descriptor = reader.fileDescriptor
+    _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
+    let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
+    source.setEventHandler { [weak self] in self?.drain(descriptor) }
+    source.setCancelHandler { try? reader.close() }
+    stdoutSource = source
+    source.activate()
+
+    process.executableURL = launch.executable
+    process.arguments = launch.arguments
+    process.environment = launch.environment
+    process.currentDirectoryURL = launch.directory
+    process.standardInput = stdin
+    process.standardOutput = stdout
+    process.standardError = stderr
+    process.terminationHandler = { [weak self] process in
+      guard let self else { return }
+      self.queue.async {
+        if self.stdoutSource != nil { self.drain(descriptor, final: true) }
+        try? stderr.close()
+        let status = process.terminationStatus
+        let tail = self.diagnosticsTail()
+        if let diagnostics = self.diagnostics { try? FileManager.default.removeItem(at: diagnostics) }
+        self.lock.withLock { self.exited = true; self.input = nil }
+        exit(status, tail)
+      }
+    }
+    lock.withLock { input = stdin.fileHandleForWriting }
+    // Writing to a closed pipe must not kill the app.
+    signal(SIGPIPE, SIG_IGN)
+    try process.run()
+  }
+
+  private func drain(_ descriptor: Int32, final: Bool = false) {
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    var batch: [ClaudeEvent] = []
+    while true {
+      let count = buffer.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
+      if count > 0 {
+        batch += decoder.feed(buffer[0..<count])
+        continue
+      }
+      if count == -1, errno == EINTR { continue }
+      if count == 0 || final {
+        batch += decoder.finish()
+        stdoutSource?.cancel()
+        stdoutSource = nil
+      }
+      break
+    }
+    if !batch.isEmpty { events?(batch) }
+  }
+
+  func send(_ message: AutomationValue) {
+    guard var data = try? JSONEncoder().encode(message) else { return }
+    data.append(10)
+    queue.async { [self] in
+      guard let input = lock.withLock({ exited ? nil : input }) else { return }
+      try? input.write(contentsOf: data)
+    }
+  }
+
+  func interrupt() {
+    send(["type": "control_request", "request_id": .string(UUID().uuidString),
+          "request": ["subtype": "interrupt"]])
+  }
+
+  func closeInput() {
+    queue.async { [self] in
+      let handle = lock.withLock { () -> FileHandle? in
+        let handle = input
+        input = nil
+        return handle
+      }
+      try? handle?.close()
+    }
+  }
+
+  func terminate() {
+    closeInput()
+    guard process.isRunning else { return }
+    process.terminate()
+    let process = self.process
+    DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+      if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    }
+  }
+
+  private func diagnosticsTail() -> String {
+    guard let diagnostics, let file = try? FileHandle(forReadingFrom: diagnostics) else { return "" }
+    defer { try? file.close() }
+    guard let size = try? file.seekToEnd() else { return "" }
+    try? file.seek(toOffset: size > 4096 ? size - 4096 : 0)
+    guard let data = try? file.read(upToCount: 4096) else { return "" }
+    return String(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).suffix(1500))
+  }
+}

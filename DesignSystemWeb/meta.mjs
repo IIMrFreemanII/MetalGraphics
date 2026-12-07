@@ -823,4 +823,180 @@ export const components = [
     ],
     "jsx": "<Popover><TimePanel date=\"2026-09-28T14:30\" /></Popover>"
   },
+  {
+    name: "ChatMessage",
+    group: "Chat",
+    swift: "ChatMessage, ChatRole",
+    summary: "One message of a conversation: a subheadline semibold secondary title with a caption detail trailing. `user` sits on `fill` (radius 10, padding 10), `assistant` has no background (horizontal padding 10), `system` is a centred tertiary callout with no header; `dimmed` is half opacity.",
+    props: [
+      ["role", `"user" | "assistant" | "system"`, ""],
+      ["title", "string", "The sender's name."],
+      ["detail", "string", "Trailing caption: a time, a model."],
+      ["dimmed", "boolean", "Opacity 0.5."],
+      ["children", "ReactNode", "The message body."],
+    ],
+    jsx: `<ChatMessage role="user" title="You" detail="10:42">
+  Make the cube red.
+</ChatMessage>`,
+  },
+  {
+    name: "MarkdownText",
+    group: "Chat",
+    swift: "MarkdownText, MarkdownLinkStyle",
+    summary: "Markdown as the chat shows it: paragraphs, headings, lists (one nesting level), fenced code (mono on `fill`, radius 5, padding 8), inline code, bold, italic, links and quotes with a 2 pt separator bar. A styled link takes its hue, medium weight, no underline; hovered it underlines; struck it is line-through in the secondary label. An unstyled link is the accent, underlined.",
+    props: [
+      ["markdown", "string", "The source."],
+      ["links", "Record<string, { hue: string; struck?: boolean; help?: string }>", "Style per URL; `hue` is a palette hue name, `help` a tooltip."],
+      ["hoveredLink", "string", "The URL drawn as hovered."],
+    ],
+    jsx: `<MarkdownText
+  markdown={"## Result\\n\\nI set **Cube** to red in [Scene.metal](file:Scene.metal); \`update_objects\` succeeded.\\n\\n- Cube\\n- Key Light"}
+  links={{ "file:Scene.metal": { hue: "badgeStruct" } }}
+/>`,
+  },
+  {
+    name: "ThinkingBlock",
+    group: "Chat",
+    swift: "ThinkingBlock",
+    summary: "The model's reasoning, folded: a 22-tall header (chevron, then \"Thinking…\" while streaming, the summary, or \"Thought\") in italic secondary callout. Expanded, the text in secondary callout beside a 2 pt separator bar, padded 10; with no text, \"No thinking text was shared.\" in the tertiary label.",
+    props: [
+      ["text", "string", "The reasoning."],
+      ["streaming", "boolean", "Shows \"Thinking…\"."],
+      ["summary", "string", "The header once it has finished."],
+      ["expanded", "boolean", "Shows the body."],
+    ],
+    jsx: `<ThinkingBlock expanded summary="Thought for 4 seconds" text="The cube is a mesh node; its material needs a new base colour." />`,
+  },
+  {
+    name: "ToolCallCard",
+    group: "Chat",
+    swift: "ToolCallCard, ToolCallStatus",
+    summary: "A tool call on a card (radius 6, 0.5 pt border): a 28-tall header with a 12 px status glyph (spinner, warning dot, success check, destructive cross, secondary cross, tertiary dash), the mono name, a one-line summary, the duration and a chevron. Expanded, Arguments and Result as mono 11.5 blocks on `fill` (radius 5, padding 6).",
+    props: [
+      ["name", "string", "The tool, in mono."],
+      ["summary", "string", "One line."],
+      ["status", `"running" | "waiting" | "succeeded" | "failed" | "denied" | "cancelled"`, ""],
+      ["duration", "string", "Trailing caption."],
+      ["expanded", "boolean", ""],
+      ["arguments", "string", "Shown under Arguments."],
+      ["result", "string", "Shown under Result."],
+      ["footer", "ReactNode", "After the blocks."],
+      ["media", "ReactNode", "Images or other media, before the footer."],
+    ],
+    jsx: `<ToolCallCard
+  expanded
+  name="update_objects"
+  summary="Cube → red"
+  status="succeeded"
+  duration="0.4s"
+  arguments={'{ "id": "Cube", "color": "red" }'}
+  result="1 object updated"
+/>`,
+  },
+  {
+    name: "PlanChecklist",
+    group: "Chat",
+    swift: "PlanChecklist, PlanItem",
+    summary: "A card (radius 6, padding 10) with a headline title and a \"2 of 5\" count in secondary caption, then rows at least 20 tall: a 12 px glyph (tertiary circle, accent dot, success check) and callout text (label; medium while in progress; secondary when completed).",
+    props: [
+      ["title", "string", "Default \"Plan\"."],
+      ["items", `{ text: string; status: "pending" | "inProgress" | "completed" }[]`, ""],
+    ],
+    jsx: `<PlanChecklist items={[
+  { text: "Read Scene.metal", status: "completed" },
+  { text: "Change the cube material", status: "completed" },
+  { text: "Rebuild the shaders", status: "inProgress" },
+  { text: "Check the render", status: "pending" },
+]} />`,
+  },
+  {
+    name: "DiffView",
+    group: "Chat",
+    swift: "DiffView, DiffLine",
+    summary: "A file's change on a card (radius 6): a 28-tall mono title with `actions` trailing, then mono 11.5 lines about 16 tall with old and new line numbers and a +/− marker. Added is `success` at 14%, removed `destructive` at 14%, a hunk header `fill` in the secondary label. Past `maxVisibleLines`, a borderless \"Show N more lines\" button.",
+    props: [
+      ["title", "string", "Usually a path."],
+      ["lines", `{ kind: "context" | "added" | "removed" | "hunk"; text: string; oldLine?: number; newLine?: number }[]`, ""],
+      ["maxVisibleLines", "number", "Default 40."],
+      ["actions", "ReactNode", "Trailing buttons."],
+    ],
+    jsx: `<DiffView
+  title="Scene.metal"
+  actions={<Button variant="bordered">Revert</Button>}
+  lines={[
+    { kind: "hunk", text: "@@ -40,3 +40,3 @@ fragment float4 sceneFragment" },
+    { kind: "context", text: "  float3 n = normalize(in.normal);", oldLine: 40, newLine: 40 },
+    { kind: "removed", text: "  float3 base = float3(1, 1, 1);", oldLine: 41 },
+    { kind: "added", text: "  float3 base = float3(0.9, 0.1, 0.1);", newLine: 41 },
+  ]}
+/>`,
+  },
+  {
+    name: "ApprovalCard",
+    group: "Chat",
+    swift: "ApprovalCard, ApprovalDecision",
+    summary: "A request for permission on a card with a 1 pt warning border (radius 6, padding 10): a headline title, the detail in secondary callout, then Allow (bordered prominent), Allow for This Turn (bordered) and Deny (bordered destructive). Once resolved, the buttons give way to \"Allowed\", \"Allowed for this turn\" or \"Denied\" in secondary callout.",
+    props: [
+      ["title", "string", ""],
+      ["detail", "string", ""],
+      ["resolved", `"allowOnce" | "allowForTurn" | "deny"`, "Replaces the buttons with the decision."],
+    ],
+    jsx: `<ApprovalCard title="Run swift build?" detail="The agent wants to run a shell command in the project folder." />`,
+  },
+  {
+    name: "ChatComposer",
+    group: "Chat",
+    swift: "ChatComposer",
+    summary: "The message box: a card on `contentBackground` (radius 10, padding 8, 0.5 pt border; `targeted` a 1.5 pt accent border) with an optional caption notice, an attachments row, a 1 to 8 line editor (static here) and a 28-tall bar with `accessories` left and Send right (bordered prominent, disabled unless `canSend`); while `running`, Stop (bordered) comes before it.",
+    props: [
+      ["running", "boolean", "Shows Stop."],
+      ["canSend", "boolean", "Enables Send."],
+      ["notice", "string", "A caption line above."],
+      ["targeted", "boolean", "A 1.5 pt accent border."],
+      ["attachments", "ReactNode", "Chips above the editor."],
+      ["accessories", "ReactNode", "Left of the bar."],
+      ["placeholder", "string", ""],
+      ["value", "string", "The text, drawn static."],
+    ],
+    jsx: `<ChatComposer
+  canSend
+  value="Why is the cube dark?"
+  attachments={<ReferenceChip letter="O" hue="badgeStruct" label="Cube" removable />}
+/>`,
+  },
+  {
+    name: "ReferenceChip",
+    group: "Chat",
+    swift: "ReferenceChip, ReferenceChipState",
+    summary: "An 18-tall capsule (radius 4, padding 0 5) on its hue at 14% (24% on hover) with a 12 × 12 tile (radius 3) holding a bold 9 px white letter, a 4 gap and the label in callout (ellipsis past 180). `deleted` strikes the label on `fill` with `note` as its title; `renamed` titles it \"Was “previous”\". `removable` adds a trailing 8 px ✕.",
+    props: [
+      ["letter", "string", ""],
+      ["hue", "palette hue name", "As KindBadge."],
+      ["label", "string", ""],
+      ["state", `"normal" | "hover" | "renamed" | "deleted"`, ""],
+      ["previous", "string", "The old name of a renamed reference."],
+      ["note", "string", "Why a deleted reference is gone."],
+      ["removable", "boolean", "A trailing ✕."],
+    ],
+    jsx: `<div style={{ display: "flex", gap: 6 }}>
+  <ReferenceChip letter="O" hue="badgeStruct" label="Cube" />
+  <ReferenceChip letter="L" hue="badgeEnum" label="Key Light" state="hover" />
+  <ReferenceChip letter="S" hue="badgeMethod" label="Scene.metal:40-80" removable />
+</div>`,
+  },
+  {
+    name: "MentionPopup",
+    group: "Chat",
+    swift: "MentionPopup, MentionItem",
+    summary: "The @-mention picker on popover glass (radius 10, 300 wide, at most 260 tall, scrolling): group headers in secondary caption (padding 8 4), rows of `ListRow` with a `KindBadge`, the selected one prominent. With no items, \"No matches\" in the tertiary label.",
+    props: [
+      ["items", `{ id: string; group: string; letter: string; hue: string; label: string; detail?: string }[]`, ""],
+      ["selectedId", "string", "The row drawn prominent."],
+    ],
+    jsx: `<MentionPopup selectedId="light" items={[
+  { id: "cube", group: "Objects", letter: "O", hue: "badgeStruct", label: "Cube" },
+  { id: "light", group: "Lights", letter: "L", hue: "badgeEnum", label: "Key Light", detail: "Directional" },
+  { id: "scene", group: "Shaders", letter: "S", hue: "badgeMethod", label: "Scene.metal" },
+]} />`,
+  },
 ];

@@ -1,6 +1,5 @@
-// Layout checks for RetainedModeUI: small trees laid out headlessly, with the sizes and
-// positions SwiftUI gives the same trees as the expected values (see Tools/layoutchecks/oracle.swift
-// for how those were measured).
+// Layout checks for RetainedModeUI. Each headless tree is compared with sizes and positions
+// previously measured for the equivalent layout in SwiftUI.
 //
 //   swift run layoutchecks            # fast path for fraction alignment guides
 //   swift run layoutchecks general    # the same checks with explicit guides turned on

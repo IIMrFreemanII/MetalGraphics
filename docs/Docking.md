@@ -16,7 +16,9 @@ static let space = DockSpace(name: "workspace", kinds: [
   return layout
 }
 
-RetainedWindow("Workspace", id: "workspace") { _ in DockArea(space, host: "main") }
+let workspace = RetainedScene("Workspace", id: "workspace", kind: .single) { _ in
+  DockArea(space, host: "main")
+}
 DockWindows.manage(space)   // once, at launch: opens the panels' own windows
 ```
 
@@ -160,8 +162,7 @@ tiling at a screen edge, dragging to another Space, and ⌘-dragging a window in
   hides while none is: closing or minimising the workspace hides its panels' windows, and
   reopening it brings them back where they were. A panel window the user minimised stays in the
   Dock.
-- **Relaunch.** The app placed the Workspace window, so SwiftUI decides whether it reopens; the
-  detached windows follow it.
+- **Relaunch.** When the app restores its Workspace window, its detached windows reopen with it.
 - **Closing.** When the user closes a detached window, with its button or ⌘W, its panels close.
   Quitting keeps them in the layout for the next launch.
 

@@ -128,6 +128,29 @@ final class HeadlessAppTests: XCTestCase {
     XCTAssertEqual(sharedModel.label, "ab!")
   }
 
+  func testExternalDropsAndPastesReachTheTree() throws {
+    final class Box: @unchecked Sendable {
+      var dropped: [ExternalItem] = []
+      var pasted: [ExternalItem] = []
+    }
+    let box = Box()
+    let item = ExternalItem.file(URL(fileURLWithPath: "/tmp/a.txt"))
+    let scene = RetainedScene("Composer", id: "composer", defaultSize: CGSize(width: 320, height: 240)) { _ in
+      VStack(spacing: 0) {
+        Rectangle(float4(0.5, 0.5, 0.5, 1)).frame(width: 320, height: 100)
+          .dropDestination(for: ExternalItem.self) { items, _ in box.dropped = items; return true }
+        TextEditor(document: TextDocument("hi")).onPasteItems { items in box.pasted = items; return true }
+      }
+    }
+    let app = self.makeApp([scene])
+    let window = try XCTUnwrap(app.launch())
+    window.dropExternal([item], at: float2(50, 50))
+    XCTAssertEqual(box.dropped, [item])
+    window.click(at: float2(40, 120))
+    window.paste([item])
+    XCTAssertEqual(box.pasted, [item])
+  }
+
   func testOpenWindowFromAHandlerOpensItAfterTheStep() throws {
     let app = self.makeApp([openerScene, inspectorScene])
     let opener = try XCTUnwrap(app.launch())
@@ -222,6 +245,63 @@ final class HeadlessAppTests: XCTestCase {
   }
 
   // MARK: - Determinism
+
+  func testDeferredRenderingPropagatesStateToEveryWindowAndCapturesFreshPixels() throws {
+    let app = self.makeApp([readerScene])
+    let a = try XCTUnwrap(app.launch())
+    let b = app.open(id: "reader")
+    app.settle()
+    let before = Array(b.snapshot().dataProvider!.data! as Data)
+    let renders = (a.renders, b.renders)
+    app.withDeferredRendering {
+      sharedModel.count = 4
+      app.step()
+      XCTAssertTrue(a.shows("4"))
+      XCTAssertTrue(b.shows("4"))
+      XCTAssertEqual(a.renders, renders.0)
+      XCTAssertEqual(b.renders, renders.1)
+      XCTAssertTrue(a.context.needsRender)
+      XCTAssertFalse(app.isIdle, "Deferred drawing must remain pending")
+      let after = Array(b.snapshot().dataProvider!.data! as Data)
+      XCTAssertNotEqual(before, after, "An explicit snapshot draws the new state")
+      XCTAssertGreaterThan(a.renders, renders.0)
+      XCTAssertGreaterThan(b.renders, renders.1)
+      XCTAssertTrue(app.renderingDeferred, "Capturing must restore the enclosing scope")
+      let afterCapture = a.renders
+      sharedModel.count = 5
+      app.step()
+      XCTAssertTrue(a.shows("5"))
+      XCTAssertEqual(a.renders, afterCapture)
+    }
+    XCTAssertNotNil(app.settle())
+    XCTAssertTrue(app.isIdle)
+    let settledRenders = a.renders + b.renders
+    app.step(frames: 10)
+    XCTAssertEqual(a.renders + b.renders, settledRenders)
+  }
+
+  func testDeferredRenderingRestoresNestedScopesAndThrowingActions() throws {
+    enum Failure: Error { case expected }
+    let app = self.makeApp([readerScene])
+    let window = try XCTUnwrap(app.launch())
+    app.settle()
+    let renders = window.renders
+    XCTAssertThrowsError(try app.withDeferredRendering {
+      XCTAssertTrue(app.renderingDeferred)
+      XCTAssertThrowsError(try app.withDeferredRendering {
+        sharedModel.count = 7
+        app.step()
+        throw Failure.expected
+      })
+      XCTAssertTrue(app.renderingDeferred)
+      XCTAssertEqual(window.renders, renders)
+      throw Failure.expected
+    })
+    XCTAssertFalse(app.renderingDeferred)
+    app.step()
+    XCTAssertGreaterThan(window.renders, renders, "Ordinary steps draw after an error")
+    XCTAssertNotNil(app.settle())
+  }
 
   func testTheSameScriptGivesTheSameFrames() throws {
     func run() throws -> (renders: Int, pixels: [UInt8]) {

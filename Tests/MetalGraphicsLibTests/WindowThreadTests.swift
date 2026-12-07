@@ -48,6 +48,19 @@ final class WindowThreadTests: XCTestCase {
 
   // MARK: - Threads
 
+  @MainActor
+  func testReleasingAppKitHostStopsItsWindowThread() {
+    var content: RetainedWindowContent? = RetainedWindowContent(sceneID: "host-test") { _ in Text("Window") }
+    // AppKit may still own the view when its controller releases the host.
+    let view = content!.view
+    let handle = view.handle
+    XCTAssertTrue(WindowRegistry.live.contains { $0 === handle })
+    content = nil
+    XCTAssertFalse(WindowRegistry.live.contains { $0 === handle })
+    XCTAssertEqual(handle.thread?.waitUntilFinished(timeout: 5), true)
+    withExtendedLifetime(view) {}
+  }
+
   func testPostedWorkRunsOnTheThreadInOrder() {
     let thread = self.makeThread("A")
     let log = Box<[Int]>([])

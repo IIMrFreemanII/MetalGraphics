@@ -5,6 +5,8 @@ description: Build, launch and drive the Demo macOS app with real clicks, hovers
 
 # Driving Demo
 
+For interactive app control, first read [app-control](../app-control/SKILL.md). Use its MCP headless/live workflow for discovery, actions, batching and captures. This skill remains the reference for actual NSEvent and WindowServer checks through uidrive.
+
 The app is macOS-only and draws its UI with Metal, so there is no accessibility tree to query:
 you look at screenshots and act on window coordinates. `Tools/uidrive` posts real window-server
 events, which reach the app exactly like a user's (all input comes from `RetainedLayerView`'s
@@ -110,8 +112,8 @@ what a drag does.
 
 ## Notes
 
-- The window's top-left includes the title bar; the retained UI starts below it, at the Metal
-  view's top-left. The SwiftUI inspector on the right is not part of the Metal UI.
+- The window's top-left includes the title bar. In windows with translucent chrome the Metal
+  content extends underneath it.
 - A click takes ~235 ms to return (move, down, up), and a tap fires on mouse down, ~55 ms in.
   A `shot` takes ~350 ms. An animation of 0.3 s is therefore over before a shot taken after
   `click` lands. To catch short motion, start several shots in the background with staggered

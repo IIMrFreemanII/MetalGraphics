@@ -32,7 +32,7 @@ Before building or restyling any UI in MetalGraphicsLib, Demo, Editor or Storybo
 
 ## Threading
 
-Every window runs its frames on a thread of its own; the main thread does AppKit and SwiftUI only. What runs where, how the two post to each other, and the rules for code in a tree: `docs/Threading.md`.
+Every window runs its frames on a thread of its own; the main thread handles AppKit. What runs where, how the two post to each other, and the rules for code in a tree: `docs/Threading.md`.
 
 ## Docking
 
@@ -49,3 +49,7 @@ Check UI changes with the headless tests (the `ui-tests` skill, `.claude/skills/
 ## Text editor
 
 `TextEditor` is multi-line, styled, editable text on a `TextDocument`: code (with `SwiftStyler`), markdown, a console. Only the lines in view are shaped and drawn; input methods work across the window's thread. The layers, indexing, incremental styling, attachments, wakes and costs: `docs/TextEditor.md`.
+
+## Automation
+
+For interactive app control and offscreen MCP testing, read [.claude/skills/app-control/SKILL.md](.claude/skills/app-control/SKILL.md). Build `MetalGraphicsMCP` and the desired app. Public integration and tool examples are in [docs/Automation.md](docs/Automation.md).

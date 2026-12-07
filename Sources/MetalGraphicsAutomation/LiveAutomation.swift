@@ -1,0 +1,266 @@
+import AppKit
+import Carbon.HIToolbox
+import MetalGraphicsLib
+import MetalGraphicsAutomationProtocol
+import simd
+
+/// Automation of the application's real retained windows. Trees and frames are touched only
+/// in their owner's mailbox; AppKit windows and native panels stay on the main actor.
+@MainActor public final class LiveAutomation {
+  private var inspectors: [String: AutomationInspector] = [:]
+  public init() {}
+
+  public func execute(_ request: AutomationValue) async throws -> AutomationValue {
+    switch request["op"].string {
+    case "windows": return try await windows()
+    case "native": return try NativeAutomation.execute(request)
+    case "batch":
+      guard let requests = request["requests"].array ?? request["actions"].array, requests.count <= 256 else {
+        throw AutomationError("invalid_request", "batch needs at most 256 requests")
+      }
+      var results: [AutomationValue] = []
+      for (index, requestChild) in requests.enumerated() {
+        var child = requestChild
+        guard child["op"].string != "batch" else { throw AutomationError("invalid_request", "Nested batches are unsupported") }
+        if var object = child.object {
+          if object["window"] == nil { object["window"] = request["window"] }
+          if object["op"] == nil { object["op"] = "act" }
+          child = .object(object)
+        }
+        do { results.append(try await execute(child)) }
+        catch {
+          let error = (error as? AutomationError) ?? AutomationError("operation_failed", error.localizedDescription)
+          return ["completed": false, "failedIndex": .number(Double(index)), "results": .array(results), "error": error.value]
+        }
+      }
+      return ["completed": true, "results": .array(results)]
+    case "window": return try windowAction(request)
+    case "inspect", "assert", "capture", "act": break
+    default: throw AutomationError("unsupported_operation", "Unknown live operation")
+    }
+    let handle = try selectWindow(request)
+    if request["op"].string == "act" {
+      try ensureUnblocked(handle)
+      WindowRegistry.view(for: handle)?.window?.makeKeyAndOrderFront(nil)
+    }
+    let id = handle.automationID
+    let inspector = inspectors[id] ?? AutomationInspector(namespace: id)
+    inspectors[id] = inspector
+    return try await onRenderer(handle) { renderer in
+      guard renderer.automationFrame() else { throw AutomationError("window_not_ready", "Window has no drawable size yet") }
+      func completed(_ value: AutomationValue, _ level: String = "input") -> AutomationValue {
+        var object = value.object ?? ["result": value]
+        object["window"] = .string(id)
+        object["revision"] = .number(Double(renderer.automationRevision))
+        object["completion"] = .string(level)
+        return .object(object)
+      }
+      switch request["op"].string {
+      case "inspect":
+        return completed(inspector.inspect(root: renderer.root, context: renderer.uiContext, size: renderer.windowSize, query: request))
+      case "assert":
+        return try completed(inspector.assertMatches(request, root: renderer.root, context: renderer.uiContext, size: renderer.windowSize))
+      case "capture":
+        guard let pixels = renderer.automationPixels() else {
+          throw AutomationError("capture_unavailable", "Window closed, has no size, or exceeds the capture pixel limit")
+        }
+        var image = Self.image(width: pixels.width, height: pixels.height, bgra: pixels.bgra)
+        if request["element"] != .null || request["label"] != .null {
+          let element = try inspector.resolve(request, root: renderer.root, context: renderer.uiContext, size: renderer.windowSize)
+          if let rect = AutomationInspector.bounds(of: element) {
+            let margin = Float(request["margin"].number ?? 0)
+            guard margin.isFinite, margin >= 0 else { throw AutomationError("invalid_argument", "Crop margin must be finite and nonnegative") }
+            let crop = CGRect(x: CGFloat((rect.origin.x - margin) * pixels.scale), y: CGFloat((rect.origin.y - margin) * pixels.scale), width: CGFloat((rect.size.x + 2 * margin) * pixels.scale), height: CGFloat((rect.size.y + 2 * margin) * pixels.scale)).integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            guard !crop.isEmpty, let cropped = image.cropping(to: crop) else { throw AutomationError("empty_crop", "Element is outside the window") }
+            image = cropped
+          }
+        }
+        return try completed(AutomationInspector.png(image), "gpu")
+      default:
+        try Self.act(request, inspector: inspector, renderer: renderer, handle: handle)
+        if request["wait"].string == "gpu" {
+          guard renderer.automationPixels() != nil else { throw AutomationError("capture_unavailable", "GPU completion is unavailable") }
+          return completed(["ok": true], "gpu")
+        }
+        return completed(["ok": true])
+      }
+    }
+  }
+
+  private func windows() async throws -> AutomationValue {
+    let live = WindowRegistry.live
+    let ids = Set(live.map(\.automationID))
+    inspectors = inspectors.filter { ids.contains($0.key) }
+    var result: [AutomationValue] = []
+    for handle in live {
+      let view = WindowRegistry.view(for: handle)
+      let window = view?.window
+      let metadata: AutomationValue = ["id": .string(handle.automationID), "title": .string(window?.title ?? ""), "visible": .bool(window?.isVisible ?? false), "key": .bool(window?.isKeyWindow ?? false), "parent": handle.parent.map { .string($0.automationID) } ?? .null]
+      do {
+        let item = try await onRenderer(handle) { renderer in
+          var item = metadata.object!
+          item["scene"] = .string(renderer.scene.sceneID)
+          item["size"] = [.number(Double(renderer.windowSize.x)), .number(Double(renderer.windowSize.y))]
+          return .object(item)
+        }
+        result.append(item)
+      } catch { // A closing window must not prevent discovery of the remaining windows.
+        var item = metadata.object!
+        item["error"] = .string(error.localizedDescription)
+        result.append(.object(item))
+      }
+    }
+    return ["windows": .array(result), "capabilities": ["inspect", "act", "batch", "capture", "assert", "native", "window"]]
+  }
+
+  private func selectWindow(_ request: AutomationValue) throws -> WindowHandle {
+    let live = WindowRegistry.live
+    if let id = request["window"].string {
+      guard let handle = live.first(where: { $0.automationID == id }) else { throw AutomationError("window_not_found", "No live window with id \(id)") }
+      return handle
+    }
+    if let key = live.first(where: { WindowRegistry.view(for: $0)?.window?.isKeyWindow == true }) { return key }
+    guard live.count == 1, let only = live.first else { throw AutomationError("window_required", "Specify a window id from windows") }
+    return only
+  }
+
+  private func ensureUnblocked(_ handle: WindowHandle) throws {
+    guard let window = WindowRegistry.view(for: handle)?.window else { throw AutomationError("window_closed", "Window has no native host") }
+    if let modal = NSApp.modalWindow, modal !== window {
+      throw AutomationError("window_blocked", "A native modal dialog is active; use native dialogs/dialog")
+    }
+    if window.attachedSheet != nil { throw AutomationError("window_blocked", "A sheet is active over this window; address the sheet or native dialog") }
+  }
+
+  private func windowAction(_ request: AutomationValue) throws -> AutomationValue {
+    if request["action"].string == "open", let scene = request["scene"].string {
+      Windows.open(id: scene)
+      return ["ok": true, "queued": true]
+    }
+    let handle = try selectWindow(request)
+    guard let window = WindowRegistry.view(for: handle)?.window else { throw AutomationError("window_closed", "Window has no native host") }
+    switch request["action"].string {
+    case "activate": try ensureUnblocked(handle); NSApp.activate(); window.makeKeyAndOrderFront(nil)
+    case "resize":
+      try ensureUnblocked(handle)
+      let size = try AutomationInspector.point(request["size"])
+      guard size.x > 0, size.y > 0, size.x <= 16384, size.y <= 16384 else { throw AutomationError("invalid_size", "Size must be positive and at most 16384 points") }
+      window.setContentSize(NSSize(width: CGFloat(size.x), height: CGFloat(size.y)))
+    case "close": try ensureUnblocked(handle); window.performClose(nil)
+    default: throw AutomationError("unsupported_action", "Window action must be open, activate, resize or close")
+    }
+    return ["ok": true, "window": .string(handle.automationID)]
+  }
+
+  private nonisolated static func act(_ request: AutomationValue, inspector: AutomationInspector, renderer: RootViewRenderer, handle: WindowHandle) throws {
+    func frame(_ events: [InputEvent]) throws {
+      for event in events { handle.send(event) }
+      guard renderer.automationFrame() else { throw AutomationError("window_not_ready", "Window cannot process a frame") }
+    }
+    func point() throws -> float2 {
+      if request["point"] != .null { return try AutomationInspector.point(request["point"]) }
+      let element = try inspector.resolve(request, root: renderer.root, context: renderer.uiContext, size: renderer.windowSize)
+      guard let rect = AutomationInspector.hitGeometry(of: element) ?? AutomationInspector.geometry(of: element) else { throw AutomationError("not_interactive", "Element has no hit geometry") }
+      return rect.center
+    }
+    func click(_ p: float2, count: Int = 1) throws {
+      let inView = HeadlessRect(origin: .zero, size: renderer.windowSize).contains(p)
+      try frame([.pointer(p, inView: inView)])
+      try frame([.mouseDown(.left, p, inView: inView, clickCount: count)])
+      try frame([.mouseUp(.left, p, inView: inView)])
+    }
+    func press(_ key: KeyEquivalent, characters: String? = nil, modifiers: NSEvent.ModifierFlags = [], pasteboard: String? = nil) throws {
+      let own = String(key.character)
+      let event = InputEvent.Key(keyCode: HeadlessWindow.keyCode(for: key), characters: characters ?? (modifiers.contains(.shift) ? own.uppercased() : own), charactersIgnoringModifiers: own, modifiers: modifiers, pasteboard: pasteboard)
+      let flags: [(NSEvent.ModifierFlags, UInt16)] = [(.command, UInt16(kVK_Command)), (.shift, UInt16(kVK_Shift)), (.option, UInt16(kVK_Option)), (.control, UInt16(kVK_Control))]
+      var held: NSEvent.ModifierFlags = []
+      var events: [InputEvent] = []
+      for (flag, code) in flags where modifiers.contains(flag) { held.insert(flag); events.append(.flagsChanged(keyCode: code, flags: held)) }
+      events.append(.keyDown(event))
+      try frame(events)
+      events = [.keyUp(event)]
+      for (flag, code) in flags.reversed() where modifiers.contains(flag) { held.remove(flag); events.append(.flagsChanged(keyCode: code, flags: held)) }
+      try frame(events)
+    }
+    switch request["action"].string {
+    case "click", "drag", "mouseDown", "mouseUp", "pointer":
+      let p = try point()
+      let button = try AutomationInput.button(request["button"])
+      let modifiers = try AutomationInspector.modifiers(request["modifiers"])
+      let end = request["action"].string == "drag" ? try AutomationInspector.point(request["to"]) : p
+      let steps = try HeadlessAutomation.integer(request["steps"], default: 8, range: 1...120)
+      let inView = HeadlessRect(origin: .zero, size: renderer.windowSize).contains(p)
+      let action = request["action"].string!
+      if action == "pointer" { try frame([.pointer(p, inView: inView)]); break }
+      if action != "mouseUp" {
+        try frame(AutomationInput.flags(modifiers) + [.pointer(p, inView: inView), .mouseDown(button, p, inView: inView, clickCount: 1)])
+      }
+      if action == "drag" {
+        for step in 1...steps {
+          let next = p + (end - p) * Float(step) / Float(steps)
+          try frame([.pointer(next, inView: HeadlessRect(origin: .zero, size: renderer.windowSize).contains(next))])
+        }
+      }
+      if action != "mouseDown" {
+        try frame([.mouseUp(button, end, inView: HeadlessRect(origin: .zero, size: renderer.windowSize).contains(end))])
+        let releases = AutomationInput.flags(modifiers, releasing: true)
+        if !releases.isEmpty { try frame(releases) }
+      }
+    case "type":
+      guard let text = request["text"].string, text.count <= 100_000 else { throw AutomationError("invalid_text", "type needs text of at most 100000 characters") }
+      if request["element"] != .null || request["label"] != .null || request["point"] != .null { try click(point()) }
+      // Paste uses the same key/text route as the native view and avoids one frame per character.
+      try press("v", modifiers: .command, pasteboard: text)
+    case "key": try press(AutomationInspector.key(request["key"]), modifiers: AutomationInspector.modifiers(request["modifiers"]))
+    case "keyDown", "keyUp":
+      let event = try AutomationInput.key(request)
+      if request["action"].string == "keyDown" {
+        try frame(AutomationInput.flags(event.modifiers) + [.keyDown(event)])
+      } else {
+        try frame([.keyUp(event)] + AutomationInput.flags(event.modifiers, releasing: true))
+      }
+    case "scroll":
+      let p = try point(), delta = try AutomationInspector.point(request["delta"])
+      try frame([.pointer(p, inView: true)])
+      try frame([.scroll(lines: delta / 12, points: delta)])
+    default: throw AutomationError("unsupported_action", "Action must be click, type, key, drag, scroll, pointer, mouseDown, mouseUp, keyDown or keyUp")
+    }
+  }
+
+  private func onRenderer(_ handle: WindowHandle, _ work: @escaping @Sendable (RootViewRenderer) throws -> AutomationValue) async throws -> AutomationValue {
+    try await withCheckedThrowingContinuation { continuation in
+      let completion = RendererCompletion(continuation)
+      let timeout = DispatchWorkItem { completion.finish(.failure(AutomationError("window_timeout", "Window did not finish automation within 5 seconds"))) }
+      completion.timeout = timeout
+      DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
+      handle.postAutomation { renderer in
+        guard completion.isPending else { return }
+        guard let renderer else { completion.finish(.failure(AutomationError("window_closed", "Window closed before automation ran"))); return }
+        completion.finish(Result { try work(renderer) })
+      }
+    }
+  }
+
+  private nonisolated static func image(width: Int, height: Int, bgra: [UInt8]) -> CGImage {
+    let data = Data(bgra) as CFData
+    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue), provider: CGDataProvider(data: data)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+  }
+}
+
+private final class RendererCompletion: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<AutomationValue, Error>?
+  var timeout: DispatchWorkItem?
+  init(_ continuation: CheckedContinuation<AutomationValue, Error>) { self.continuation = continuation }
+  var isPending: Bool { lock.withLock { continuation != nil } }
+  func finish(_ result: Result<AutomationValue, Error>) {
+    let (continuation, timeout) = lock.withLock {
+      let value = (self.continuation, self.timeout)
+      self.continuation = nil; self.timeout = nil
+      return value
+    }
+    guard let continuation else { return }
+    timeout?.cancel()
+    continuation.resume(with: result)
+  }
+}

@@ -92,14 +92,14 @@ extension Glyph {
 extension ImageQuad {
   /// `texture` stands in for `textureIndex`, which counts textures in the order this frame
   /// first drew them.
-  func contentHash(texture: ObjectIdentifier) -> UInt64 {
+  func contentHash(texture: UInt64) -> UInt64 {
     var hash = ContentHash()
     hash.add(self.position)
     hash.add(self.size)
     hash.add(self.uvMin)
     hash.add(self.uvMax)
     hash.add(self.tint)
-    hash.add(UInt64(UInt(bitPattern: texture)))
+    hash.add(texture)
     hash.add(self.flags)
     hash.add(self.lod)
     return hash.value

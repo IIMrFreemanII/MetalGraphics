@@ -38,3 +38,24 @@ extension Hittable {
     self.onPress != nil || self.onDrag != nil || self.pointer?.handlesPress == true
   }
 }
+
+/// Pointer and keyboard input for a canvas under the regular clipped hit grid.
+package protocol CanvasInputTarget: Hittable {
+  func handleScroll(_ input: Input) -> Bool
+  func beginMiddleDrag(at point: float2)
+  func moveMiddleDrag(to point: float2)
+  func beginSecondaryDrag(at point: float2) -> Bool
+  func moveSecondaryDrag(to point: float2)
+  func endSecondaryDrag()
+  func handleCanvasKey(_ press: KeyPress, captured: Bool) -> Bool
+  /// Returns true while there is continuous motion requiring another update.
+  func updateSecondaryDrag(_ input: Input, time: Double, allowsKeys: Bool) -> Bool
+}
+
+extension CanvasInputTarget {
+  package func beginSecondaryDrag(at point: float2) -> Bool { false }
+  package func moveSecondaryDrag(to point: float2) {}
+  package func endSecondaryDrag() {}
+  package func handleCanvasKey(_ press: KeyPress, captured: Bool) -> Bool { false }
+  package func updateSecondaryDrag(_ input: Input, time: Double, allowsKeys: Bool) -> Bool { false }
+}

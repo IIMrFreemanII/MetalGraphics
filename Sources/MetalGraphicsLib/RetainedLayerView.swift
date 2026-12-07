@@ -1,5 +1,6 @@
 import GameController
 import MetalKit
+import UniformTypeIdentifiers
 
 /// A window's content: the `CAMetalLayer` the window's thread draws into, and the AppKit end of
 /// the window — its events, size, key status, cursor and input methods — on the main thread.
@@ -47,6 +48,7 @@ public final class RetainedLayerView: NSView {
     }
     self.wantsLayer = true
     self.layerContentsPlacement = .topLeft
+    self.registerForDraggedTypes(ExternalItem.pasteboardTypes)
   }
 
   @available(*, unavailable)
@@ -149,11 +151,30 @@ public final class RetainedLayerView: NSView {
     self.handle.post { $0.resize(to: size, scale: scale) }
   }
 
+  /// What ⌘V pastes as items rather than text: files or an image when there is no text, and
+  /// image files even with text (Finder adds their names as text when it copies them).
+  static func pastedItems() -> [ExternalItem]? {
+    let pasteboard = NSPasteboard.general
+    let items = ExternalItem.read(from: pasteboard)
+    guard !items.isEmpty else { return nil }
+    if pasteboard.string(forType: .string) == nil { return items }
+    let images = items.filter { item in
+      guard case .file(let url) = item, let type = UTType(filenameExtension: url.pathExtension) else { return false }
+      return type.conforms(to: .image)
+    }
+    return images.count == items.count ? items : nil
+  }
+
   override public func keyDown(with event: NSEvent) {
     // The window handles ⌘V off the main thread, where the pasteboard can't be read: it is read
     // here, with the key.
     let isPaste = event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers?.lowercased() == "v"
-    var key = Self.key(event, pasteboard: isPaste ? NSPasteboard.general.string(forType: .string) : nil)
+    if isPaste, let items = Self.pastedItems() {
+      self.send(.pasteItems(items))
+      return
+    }
+    let pastedText = isPaste ? NSPasteboard.general.string(forType: .string) : nil
+    var key = Self.key(event, pasteboard: pastedText)
     // Focused text takes the key through the input method, which calls back into this view, at
     // once, with what it makes of the key. Command keys are shortcuts, and go past it.
     if self.textInput.isActive, !event.modifierFlags.contains(.command), let context = self.inputContext {
@@ -167,6 +188,60 @@ public final class RetainedLayerView: NSView {
       key.textRevision = self.textInput.revision
     }
     self.send(.keyDown(key))
+  }
+
+  // MARK: - Drops from outside the app
+
+  /// What the drag in progress carries, read once when it came over, and the drag it is of.
+  private var externalDrag: (sequence: Int, items: [ExternalItem])?
+
+  private func externalItems(_ sender: NSDraggingInfo) -> [ExternalItem] {
+    if let cached = self.externalDrag, cached.sequence == sender.draggingSequenceNumber {
+      return cached.items
+    }
+    let items = ExternalItem.read(from: sender.draggingPasteboard)
+    self.externalDrag = (sender.draggingSequenceNumber, items)
+    return items
+  }
+
+  /// The drag's point in the view's points from its top left, as pointer events carry it.
+  /// Leaves `isPointerInView` alone: the cursor is the pointer's.
+  private func externalPoint(_ sender: NSDraggingInfo) -> float2 {
+    let position = self.convert(sender.draggingLocation, from: nil)
+    return float2(Float(max(position.x, 0)), Float(min(position.y, self.bounds.height)))
+  }
+
+  private func externalDragged(_ sender: NSDraggingInfo) -> NSDragOperation {
+    let items = self.externalItems(sender)
+    guard !items.isEmpty else { return [] }
+    self.send(.externalDrag(self.externalPoint(sender), items))
+    return .copy
+  }
+
+  override public func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    self.externalDragged(sender)
+  }
+
+  override public func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    self.externalDragged(sender)
+  }
+
+  override public func draggingExited(_ sender: NSDraggingInfo?) {
+    self.externalDrag = nil
+    self.send(.externalDragEnded)
+  }
+
+  /// Takes the drop when the drag carried items; which destination takes them, if any, the
+  /// window's thread decides afterwards, so this cannot wait for it.
+  override public func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    let items = self.externalItems(sender)
+    guard !items.isEmpty else { return false }
+    self.send(.externalDrop(self.externalPoint(sender), items))
+    return true
+  }
+
+  override public func concludeDragOperation(_ sender: NSDraggingInfo?) {
+    self.externalDrag = nil
   }
 
   // MARK: - Input methods
@@ -228,6 +303,7 @@ public final class RetainedLayerView: NSView {
   }
 
   override public func magnify(with event: NSEvent) {
+    self.sendPointer(event)
     self.send(.magnify(Float(event.magnification)))
   }
 
@@ -238,6 +314,7 @@ public final class RetainedLayerView: NSView {
   override public func scrollWheel(with event: NSEvent) {
     // A wheel reports lines; a trackpad or Magic Mouse points.
     let pointsPerLine: Float = event.hasPreciseScrollingDeltas ? 1 : 12
+    self.sendPointer(event)
     self.send(.scroll(
       lines: float2(Float(event.deltaX), Float(event.deltaY)),
       points: float2(Float(event.scrollingDeltaX), Float(event.scrollingDeltaY)) * pointsPerLine
@@ -290,6 +367,23 @@ public final class RetainedLayerView: NSView {
   override public func rightMouseUp(with event: NSEvent) {
     let (position, inView) = self.pointer(at: event.locationInWindow)
     self.send(.mouseUp(.right, position, inView: inView))
+  }
+
+  override public func otherMouseDown(with event: NSEvent) {
+    guard event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
+    let (position, inView) = self.pointer(at: event.locationInWindow)
+    self.send(.mouseDown(.middle, position, inView: inView, clickCount: event.clickCount))
+  }
+
+  override public func otherMouseDragged(with event: NSEvent) {
+    guard event.buttonNumber == 2 else { return super.otherMouseDragged(with: event) }
+    self.sendPointer(event)
+  }
+
+  override public func otherMouseUp(with event: NSEvent) {
+    guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+    let (position, inView) = self.pointer(at: event.locationInWindow)
+    self.send(.mouseUp(.middle, position, inView: inView))
   }
 
   private func sendPointer(_ event: NSEvent) {
@@ -388,6 +482,8 @@ public final class RetainedLayerView: NSView {
       NSEvent.removeMonitor(monitor)
       self.titleBarMonitor = nil
     }
+    self.effectView?.removeFromSuperview()
+    self.effectView = nil
     guard let window = self.window else { return }
     if self.chrome == .translucent {
       self.makeTranslucent(window)
@@ -417,8 +513,12 @@ public final class RetainedLayerView: NSView {
     }
     self.sendSize()
     self.sendTitleBar()
-    // After SwiftUI has set the window up: it would otherwise keep the keyboard until a click.
-    DispatchQueue.main.async { [weak self] in self?.claimKeyboard() }
+    // AppKit finishes ordering the content and title bar after this callback returns.
+    DispatchQueue.main.async { [weak self, weak window] in
+      guard let self, let window, self.window === window else { return }
+      if self.chrome == .translucent { self.installBackdrop(in: window) }
+      self.claimKeyboard()
+    }
   }
 
   /// Lets the desktop through `window`, blurred: a transparent title bar over a system blur that
@@ -431,6 +531,9 @@ public final class RetainedLayerView: NSView {
     window.titleVisibility = .hidden
     window.isOpaque = false
     window.backgroundColor = .clear
+  }
+
+  private func installBackdrop(in window: NSWindow) {
     guard self.effectView == nil, let content = window.contentView, let frame = content.superview else { return }
     let effect = NSVisualEffectView(frame: frame.bounds)
     effect.material = self.effectMaterial
@@ -447,7 +550,7 @@ public final class RetainedLayerView: NSView {
   }
 
   /// Becomes the window's first responder when nothing else in it is: the window itself or a
-  /// view around this one (SwiftUI's hosting view) has the keyboard. Without, a tree whose
+  /// superview has the keyboard. Without, a tree whose
   /// element took focus as it was built — a document's editor — gets no keys until the first
   /// click. A text view or control of the window's own keeps it.
   private func claimKeyboard() {

@@ -3,8 +3,8 @@ import simd
 /// Where an element was laid out, for the kinds that keep their rect: hittable views, focusable
 /// elements, texts, identified elements, scroll views, dock tabs. What headless queries and
 /// debug overlays read; on the element's own thread, after a layout.
-enum ElementGeometry {
-  static func ownRect(of element: UIElement) -> HeadlessRect? {
+package enum ElementGeometry {
+  package static func ownRect(of element: UIElement) -> HeadlessRect? {
     switch element {
     case let hittable as any Hittable: HeadlessRect(origin: hittable.hitPosition, size: hittable.hitSize)
     case let focusable as FocusableElement: HeadlessRect(origin: focusable.position, size: focusable.size)
@@ -15,6 +15,11 @@ enum ElementGeometry {
     default: nil
     }
   }
+}
+
+extension UIElement {
+  /// Traverses mounted children for the optional package automation adapter.
+  package func automationForEachChild(_ body: (UIElement) -> Void) { self.forEachChild(body) }
 }
 
 /// One element of a tree, as an inspector lists it.

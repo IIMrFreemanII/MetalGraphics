@@ -8,6 +8,18 @@ import simd
 // A payload is any Swift value. A destination for `T` takes a payload that is a `T`; nothing
 // goes through the pasteboard, so nothing leaves the app or comes in from another.
 //
+// The one thing that does come in from another app is `ExternalItem`: files and images dragged
+// from Finder or elsewhere onto the window. `RetainedLayerView` reads them from the drag's
+// pasteboard once per drag, on the main thread, and posts `.externalDrag`, `.externalDragEnded`
+// and `.externalDrop` events to the window's thread. `UIContext` runs them as a drag of its own
+// (a `DragSession` with no owner): the innermost `.dropDestination(for: ExternalItem.self)`
+// under the pointer is targeted (`isTargeted`), and on a drop its action gets all the items and
+// where they landed. A destination of any other type ignores them. An external drag and an
+// in-app one never coexist: when an external one starts, an in-app one is cancelled, and no
+// in-app one starts until it ends. The view accepts the drop when the items it read are not
+// empty, before the window's thread has decided which destination takes them, so the drop
+// animation does not wait on a thread.
+//
 // The press and the moves come from the hit grid's pointer capture, the same `onPress`/`onDrag`
 // a slider's knob follows. `UIContext` holds the one drag in progress (`DragSession`), finds the
 // destination under the pointer and draws what follows it: by default the dragged element
@@ -22,7 +34,8 @@ final class DragSession {
   /// How opaque the lifted copy of the dragged element is drawn.
   static let ghostOpacity: Float = 0.8
 
-  /// The element that started it, and alone moves, ends or cancels it.
+  /// The element that started it, and alone moves, ends or cancels it. Nil for a drag from
+  /// outside the app, which the window's events move and end.
   weak var owner: UIElement?
   let payload: Any?
   /// Where the pointer was when the drag started, and where it is now, window top left origin.
@@ -37,7 +50,10 @@ final class DragSession {
   /// The destination the payload would drop on now.
   weak var target: DropDestinationBase?
 
-  init(owner: UIElement, payload: Any?, start: float2) {
+  /// Whether it came from outside the app: its payload is an `ExternalPayload`.
+  var isExternal: Bool { self.payload is ExternalPayload }
+
+  init(owner: UIElement?, payload: Any?, start: float2) {
     self.owner = owner
     self.payload = payload
     self.start = start
@@ -234,11 +250,17 @@ public final class DropDestinationElement<T> : DropDestinationBase {
   }
 
   override func accepts(_ payload: Any) -> Bool {
-    payload is T
+    if payload is ExternalPayload { return T.self == ExternalItem.self }
+    return payload is T
   }
 
   override func perform(_ payload: Any, at location: float2) -> Bool {
-    guard let item = payload as? T, let action = self.action else { return false }
+    guard let action = self.action else { return false }
+    if let external = payload as? ExternalPayload {
+      guard let items = external.items as? [T] else { return false }
+      return action(items, location)
+    }
+    guard let item = payload as? T else { return false }
     return action([item], location)
   }
 
@@ -450,7 +472,8 @@ extension UIElementWrapping where Self: UIElement {
     return element
   }
 
-  /// Takes drops of `T` on this element. `action` gets the dropped items and where they landed,
+  /// Takes drops of `T` on this element; with `ExternalItem`, files and images dropped from
+  /// Finder or another app. `action` gets the dropped items and where they landed,
   /// from this element's top left corner, and returns whether it took them; `isTargeted` is told
   /// when a drag of a `T` comes over it and when it leaves.
   public func dropDestination<T>(

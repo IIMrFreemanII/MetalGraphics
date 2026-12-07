@@ -1,88 +1,14 @@
-import SwiftUI
+import Foundation
 
-/// A kind of window whose content is a retained tree, as SwiftUI's `WindowGroup`: any number
-/// can be open, and File ▸ New Window (⌘N) opens another of the first one declared.
-///
-///     RetainedWindowGroup("Demos", id: "main") { scene in Demos(scene: scene) }
-///
-/// `root` runs once per window, and again on every hot reload with the same `WindowScene`, on
-/// the window's own thread.
-public struct RetainedWindowGroup: Scene {
-  let title: String
-  let id: String
-  let defaultSize: CGSize
-  let chrome: WindowChrome
-  let root: @Sendable (WindowScene) -> UIElement
-
-  public init(
-    _ title: String, id: String, defaultSize: CGSize = RetainedScene.standardSize, chrome: WindowChrome = .standard,
-    root: @escaping @Sendable (WindowScene) -> UIElement
-  ) {
-    self.title = title
-    self.id = id
-    self.defaultSize = defaultSize
-    self.chrome = chrome
-    self.root = root
-  }
-
-  /// The window group `scene` declares, as `HeadlessApp` also opens it.
-  public init(_ scene: RetainedScene) {
-    self.init(scene.title, id: scene.id, defaultSize: scene.defaultSize, chrome: scene.chrome, root: scene.root)
-  }
-
-  public var body: some Scene {
-    WindowGroup(self.title, id: self.id) {
-      RetainedView(sceneID: self.id, chrome: self.chrome, root: self.root)
-    }
-    .defaultSize(self.defaultSize)
-  }
-}
-
-/// A single window whose content is a retained tree, as SwiftUI's `Window`: opening it again
-/// brings the open one to the front.
-public struct RetainedWindow: Scene {
-  let title: String
-  let id: String
-  let defaultSize: CGSize
-  let chrome: WindowChrome
-  let root: @Sendable (WindowScene) -> UIElement
-
-  public init(
-    _ title: String, id: String, defaultSize: CGSize = RetainedScene.standardSize, chrome: WindowChrome = .standard,
-    root: @escaping @Sendable (WindowScene) -> UIElement
-  ) {
-    self.title = title
-    self.id = id
-    self.defaultSize = defaultSize
-    self.chrome = chrome
-    self.root = root
-  }
-
-  /// The single window `scene` declares, as `HeadlessApp` also opens it.
-  public init(_ scene: RetainedScene) {
-    self.init(scene.title, id: scene.id, defaultSize: scene.defaultSize, chrome: scene.chrome, root: scene.root)
-  }
-
-  public var body: some Scene {
-    Window(self.title, id: self.id) {
-      RetainedView(sceneID: self.id, chrome: self.chrome, root: self.root)
-    }
-    .defaultSize(self.defaultSize)
-  }
-}
-
-/// A kind of window the app declares, apart from SwiftUI: what `RetainedWindowGroup` and
-/// `RetainedWindow` show, and what `HeadlessApp` opens in memory. Declaring the app's windows
-/// once, as a list of these, runs the same trees in both:
+/// A window declaration shared by the app's host and its headless tests.
 ///
 ///     static let demos = RetainedScene("Demos", id: "main") { scene in Demos(scene: scene) }
-///     // App.body:     RetainedWindowGroup(AppScenes.demos)
 ///     // A test:       HeadlessApp(scenes: [AppScenes.demos]).launch()
 public struct RetainedScene: Sendable {
   public enum Kind: Sendable {
-    /// Any number open, as `WindowGroup`.
+    /// A request opens a new window.
     case group
-    /// At most one open, as `Window`: opening it again brings it to the front.
+    /// A request brings the existing window to the front or opens one.
     case single
   }
 
@@ -122,8 +48,7 @@ public enum WindowChrome: Sendable {
   case translucent
 }
 
-/// One open window, as its tree sees it. Reached as `context.scene`, or passed to the root by
-/// `RetainedWindowGroup`.
+/// One open window, passed into the root builder and available through `context.scene`.
 public final class WindowScene {
   /// The id of the scene declaration this window was opened from: "main", "shared".
   public let sceneID: String
@@ -142,27 +67,20 @@ public final class WindowScene {
   }
 }
 
-/// Opening windows from retained code, which has no SwiftUI environment to read
-/// `\.openWindow` from. Every `RetainedView` registers the environment's action; it is the
-/// same app-wide action whichever window it came from.
+/// Routes requests from retained controls to the app's window host.
 @MainActor public enum Windows {
-  /// SwiftUI's open-window action, or `HeadlessApp`'s own while one runs.
   private static var opener: (@MainActor (String) -> Void)?
 
-  static func register(_ action: OpenWindowAction) {
-    self.opener = { action(id: $0) }
-  }
-
-  /// Replaces how windows open, returning what it was: for `HeadlessApp`, which opens them in
-  /// memory, and puts back what it found when it closes.
+  /// Installs the app-wide handler for scene IDs requested by `openWindow(id:)`.
+  /// An AppKit app can create or activate its own windows here. Returns the previous handler
+  /// so a temporary host, such as `HeadlessApp`, can restore it.
   @discardableResult
-  static func setOpener(_ opener: (@MainActor (String) -> Void)?) -> (@MainActor (String) -> Void)? {
+  public static func setOpener(_ opener: (@MainActor (String) -> Void)?) -> (@MainActor (String) -> Void)? {
     defer { self.opener = opener }
     return self.opener
   }
 
-  /// Opens a window of the scene declared with `id`, or brings a single `RetainedWindow` that
-  /// is already open to the front.
+  /// Asks the installed window host to open the scene with this ID.
   public static func open(id: String) {
     guard let opener else {
 #if DEBUG

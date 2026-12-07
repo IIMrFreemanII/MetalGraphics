@@ -445,7 +445,7 @@ final class DockWindowsTests: XCTestCase {
 @MainActor
 final class DockWindowTitleBarTests: XCTestCase {
   func testANativeTitleBarPressHoldsTheWindow() {
-    let window = DockWindow(space: makeSpace(), host: "w", handle: WindowHandle(threadlessNamed: "test"))
+    let window = DockWindow(space: makeSpace(), host: "w")
     defer { window.close() }
     window.apply(.native)
     XCTAssertFalse(window.isMovable)
@@ -466,7 +466,7 @@ final class DockWindowTitleBarTests: XCTestCase {
   }
 
   func testTheCustomLooksTitleBarIsTheAreas() {
-    let window = DockWindow(space: makeSpace(), host: "w", handle: WindowHandle(threadlessNamed: "test"))
+    let window = DockWindow(space: makeSpace(), host: "w")
     defer { window.close() }
     window.apply(.custom)
     XCTAssertNil(window.titleBarGrab(at: NSPoint(x: 150, y: window.frame.height - 10)))
