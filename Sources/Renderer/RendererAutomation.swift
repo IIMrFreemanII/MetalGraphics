@@ -361,6 +361,11 @@ final class RendererCameras: @unchecked Sendable {
     }
   }
 
+  /// The viewport the user used last, or the only one.
+  var activeViewportID: String? {
+    lock.withLock { activeID.flatMap { entries[$0] == nil ? nil : $0 } ?? (entries.count == 1 ? entries.keys.first : nil) }
+  }
+
   /// The camera of the viewport the user used last, if any is mounted.
   var activeCamera: OrbitCamera? {
     lock.withLock { activeID.flatMap { entries[$0]?.camera } }

@@ -96,13 +96,11 @@ final class RendererTitleBar: DocumentPanel {
     }
     sceneProbe = TitleBarProbe(sceneMenu, clearsTrafficLights: true)
     toolsProbe = TitleBarProbe(HStack(spacing: 12) { picker; addMenu })
-    let row = HStack(spacing: 0) {
-      Spacer().frame(width: 0)
-      sceneProbe
-      Spacer()
+    // The tools sit at the window's centre whatever the scene's name and state take: a stack
+    // over the name row, not a spacer between them.
+    let row = ZStack {
+      HStack(spacing: 0) { sceneProbe; Spacer() }.frame(maxWidth: .infinity, maxHeight: .infinity)
       toolsProbe
-      Spacer()
-      Spacer().frame(width: 14)
     }
     child = VStack(spacing: 0) {
       row.frame(maxWidth: .infinity).frame(height: Self.height - Self.hairline)

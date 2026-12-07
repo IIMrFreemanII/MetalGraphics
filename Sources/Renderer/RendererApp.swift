@@ -17,6 +17,7 @@ enum RendererApp {
       DockArea(RendererDock.space, host: "main")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+    .onKeyPress(phases: [.down]) { RendererKeys.handleInWindow($0) }
   }
 
   @MainActor static func main() {

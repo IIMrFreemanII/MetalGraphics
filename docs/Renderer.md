@@ -21,9 +21,10 @@ The Renderer is a translucent window (`chrome: .translucent`, 1360 × 810; the i
   scene asks for a name like Save As. Then the tool picker (Select, Move, Rotate, Scale) and
   **+ Add** (Cube, Sphere, Plane on the active camera's target; Directional, Point, Spot Light
   above it, opening the Lights panel). Empty parts of the row drag the window.
-- **Tools and keys**: Select draws no handles and a click only selects. With the viewport
-  focused: Q Select, W Move, E Rotate, R Scale (while flying, Q and E move down and up); ⌥1…⌥5
-  shading; F frame selection.
+- **Tools and keys**: Select draws no handles and a click only selects. Anywhere in the window
+  unless a text field takes the letter: Q Select, W Move, E Rotate, R Scale (while flying, Q and
+  E move down and up); ⌥1…⌥5 shading, of the focused viewport or else the one used last
+  (`RendererKeys`). F frames the selection with the viewport focused.
 - **Viewport overlays**, `.glass(.popover)` 10 pt inside the viewport: top left the shading menu
   (Lit, Unlit, Normals, Wireframe, Clay); top right the view gizmo (72 × 92: click an axis end to
   look down it over 0.3 s, the centre switches Persp / Ortho; its tooltip lists the navigation

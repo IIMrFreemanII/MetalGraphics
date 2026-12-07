@@ -276,6 +276,11 @@ Each step ends green and goes in through the `feature-pr` skill.
 
 ## As built: departures
 
+- Checked live with real input after landing: Q/W/E/R and ⌥1–⌥5 first worked only with the
+  viewport focused, so they now work anywhere in the window outside text fields (`RendererKeys`
+  around the studio), and the tool group is centred in the window by a `ZStack` rather than
+  between the scene name and the edge, so the Edited mark no longer shifts it.
+
 - `ListRow` editing and a title-row container stayed out of the library: the Outliner, Lights
   panel and chat list swap a `TextField` into the row, and `RendererTitleBar` lives in Renderer.
   No `DesignSystemWeb` versions of the rail yet.

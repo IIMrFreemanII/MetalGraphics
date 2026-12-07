@@ -164,6 +164,42 @@ import XCTest
     XCTAssertEqual(picker.selection, AnyHashable(EditorTool.select))
   }
 
+  func testStudioKeysWorkWithTheFocusOutsideTheViewport() async throws {
+    // A click on an Outliner row leaves the focus in the Outliner, not the viewport.
+    try window.tap("Sphere")
+    XCTAssertNotNil(app.settle())
+    window.press("e")
+    XCTAssertEqual(RendererTools.shared.tool, .rotate)
+    window.press("4", modifiers: .option)
+    var shading: String?
+    for _ in 0..<50 where shading != "wireframe" {
+      await Task.yield()
+      XCTAssertNotNil(app.settle())
+      shading = RendererCameras.shared.optionsSnapshot.object?.values.first?["shading"].string
+    }
+    XCTAssertEqual(shading, "wireframe")
+    XCTAssertTrue(window.shows("Wireframe"))
+    // A letter typed into a field is text, not a tool.
+    let filter = try XCTUnwrap(window.find(TextField.self, where: { $0.prompt == "Filter" }).first { $0.isShown })
+    try filter.tap()
+    window.type("w")
+    XCTAssertEqual((filter.element as? TextField)?.text, "w")
+    XCTAssertEqual(RendererTools.shared.tool, .rotate)
+  }
+
+  func testTheToolsStayCentredWhenTheSceneIsEdited() throws {
+    func toolsCentre() throws -> Float {
+      let probe = try XCTUnwrap(window.all(TitleBarProbe.self).first { $0.mounted && $0.extent.x > 200 })
+      return probe.origin.x + probe.extent.x / 2
+    }
+    let centre = try toolsCentre()
+    XCTAssertEqual(centre, window.frame.size.x / 2, accuracy: 1)
+    document.add(.cube)
+    XCTAssertNotNil(app.settle())
+    XCTAssertTrue(window.shows("Edited"))
+    XCTAssertEqual(try toolsCentre(), centre, accuracy: 0.5)
+  }
+
   func testAddPointLightShowsTheLightsPanelWithTheLightSelected() throws {
     let lights = document.snapshot.scene.lights.count
     try window.tap("Add")
