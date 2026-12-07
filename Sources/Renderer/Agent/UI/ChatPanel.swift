@@ -11,7 +11,7 @@ extension AgentTurn: Identifiable {}
 /// chips. Runs on its window's thread; anything that drives the agent hops to the main actor
 /// (`AgentChatController`), and the transcript follows the chat store's changes.
 final class ChatPanel: DocumentPanel, @unchecked Sendable {
-  private enum Token { static let store = 1, picking = 2 }
+  private enum Token { static let store = 1, picking = 2, inbox = 3 }
   fileprivate enum ModelChoice: Hashable { case custom }
   fileprivate static let models: [(id: String, title: String)] = [("", "Default model"), ("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")]
 
@@ -21,25 +21,29 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   private var executor: ThreadExecutor?
 
   // Header
-  private let chatPicker = Picker("", selection: UUID())
+  private var header: ChatHeader!
+  private let listView = ChatListView()
+  private let listSlot = SingleChildElement()
+  private var listOpen = false
   private let modelPicker = Picker("", selection: "", content: {
     return ChatPanel.models.map { Text($0.title).tag($0.id) as UIElement } + [Text("Custom…").tag(ModelChoice.custom)]
   })
   private let customModel = TextField("Model ID", text: "", prompt: "Model ID")
   private let customSlot = SingleChildElement()
   private let statusText = Text("").font(.caption).foregroundColor(.secondaryLabel).lineLimit(1)
+  private let statusSlot = SingleChildElement()
+  private var shownStatus = ""
   // Transcript
   private var list: VList<AgentTurn>!
   private var transcript: ScrollView!
-  private let emptyState = Text("Ask Claude to change the scene, explain it, or edit its shader. Type @ to reference an object, a light, a view, shader lines or an earlier result.")
-    .font(.callout).foregroundColor(.secondaryLabel)
+  private let emptyState = ChatEmptyState()
   private let emptySlot = SingleChildElement()
+  private var showsEmptyState = false
+  private var firstObjectName: String?
   private var turnViews: [UUID: ChatTurnView] = [:]
   private var displayedTurns: [AgentTurn] = []
   private var displayedChat: UUID?
   private var displayedRevision = -1
-  private var chatIDs: [UUID] = []
-  private var chatTitles: [String] = []
   // Notices
   private let noticeText = Text("").font(.callout).foregroundColor(.destructive)
   private let noticeAction = SingleChildElement()
@@ -54,6 +58,9 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   private let modePicker = Picker("", selection: AgentMode.auto, content: {
     return AgentMode.allCases.map { Text($0.title).tag($0) as UIElement }
   })
+  private let selectionBar = SelectionBar()
+  private var selectedIDs: [UUID] = []
+  private var selectedName: String?
   private var pickButton: ToggleChip!
   private let mentionSlot = SingleChildElement()
   private var mention: (range: Range<Int>, query: String)?
@@ -74,11 +81,22 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     super.init(document: document)
     let spacing = Theme.current.spacing
 
-    chatPicker.onSelectionChange = { [weak self] value in
-      guard let self, let id = value.base as? UUID else { return }
+    header = ChatHeader(modelPicker: modelPicker, onToggleList: { [weak self] in self?.toggleList() }, onNewChat: { [weak self] in
+      guard let self else { return }
+      clearNotice()
+      store.select(store.newChat())
+      setListOpen(false)
+    })
+    listView.onSelect = { [weak self] id in
+      guard let self else { return }
       clearNotice()
       store.select(id)
+      setListOpen(false)
     }
+    listView.onRename = { [store] id, title in store.rename(id, to: title) }
+    listView.onDelete = { [store] id in store.delete(id) }
+    emptyState.onChoose = { [weak self] prompt in self?.fillComposer(prompt) }
+    selectionBar.onReference = { [weak self] in self?.referenceSelection() }
     modelPicker.onSelectionChange = { [weak self] value in
       guard let self, let context else { return }
       modelPicker.setSelection(value, context)
@@ -106,7 +124,6 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     }
     transcript = ScrollView {
       VStack(alignment: .leading, spacing: 0) {
-        emptySlot
         list
       }.padding(spacing.sm).frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -157,30 +174,26 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
       }
 
     child = VStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: spacing.xxs) {
-        chatPicker.frame(maxWidth: .infinity, alignment: .leading)
-        HStack(spacing: spacing.xs) {
-          modelPicker
-          customSlot
-          Spacer()
-          Button("New Chat") { [weak self] in
-            guard let self else { return }
-            clearNotice()
-            store.select(store.newChat())
-          }.buttonStyle(.bordered)
-        }
-        statusText
-      }.padding(spacing.sm)
-      Divider()
-      transcript.frame(maxWidth: .infinity, maxHeight: .infinity)
+      header
+      customSlot.padding(Inset(horizontal: spacing.md))
+      listSlot
+      statusSlot.padding(Inset(horizontal: spacing.md))
+      ZStack(alignment: .topLeading) {
+        transcript.frame(maxWidth: .infinity, maxHeight: .infinity)
+        emptySlot
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
       noticeSlot
       mentionSlot.padding(Inset(horizontal: spacing.sm))
+      selectionBar
       composerArea.padding(spacing.sm)
     }
+    listSlot.child = EmptyElement()
+    statusSlot.child = EmptyElement()
+    selectionBar.child = EmptyElement()
     noticeSlot.child = EmptyElement()
     mentionSlot.child = EmptyElement()
     customSlot.child = EmptyElement()
-    emptySlot.child = emptyState
+    emptySlot.child = EmptyElement()
   }
 
   // MARK: - Mounting and observing
@@ -190,6 +203,7 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     executor = ThreadState.current.executor
     store.changes.add(self, token: Token.store)
     AgentPicking.shared.changes.add(self, token: Token.picking)
+    AgentComposerInbox.shared.changes.add(self, token: Token.inbox)
   }
 
   override func onMount(_ context: UIContext) {
@@ -200,6 +214,7 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   override func unmount(_ context: UIContext) {
     store.changes.remove(self)
     AgentPicking.shared.changes.remove(self)
+    AgentComposerInbox.shared.changes.remove(self)
     AgentHover.shared.set(nil)
     super.unmount(context)
   }
@@ -211,6 +226,8 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     case Token.picking:
       pickButton.setIsOn(AgentPicking.shared.armed, context)
       for reference in AgentPicking.shared.take() { insertChip(reference, context) }
+    case Token.inbox:
+      for reference in AgentComposerInbox.shared.take() { insertChip(reference, context) }
     default: super.__modelDidChange(token, animated)
     }
   }
@@ -219,22 +236,68 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   override func refresh(_ state: SceneDocument.State, _ context: UIContext) {
     for view in turnViews.values { view.refreshReferences(context) }
     chips.refresh(resolver: resolver, chat: store.chat(displayedChat ?? store.selectedChatID), context)
+    let first = state.scene.objects.first?.name
+    if first != firstObjectName {
+      firstObjectName = first
+      emptyState.setObjectName(first, context)
+    }
+    updateSelectionBar(state, context)
+  }
+
+  /// The selection bar follows the selected objects and their names, and nothing else.
+  private func updateSelectionBar(_ state: SceneDocument.State, _ context: UIContext) {
+    let ids = state.selectedIDs
+    let name = state.selectedObject?.name
+    guard ids != selectedIDs || name != selectedName else { return }
+    selectedIDs = ids
+    selectedName = name
+    guard let primary = state.selection, state.selectedObject != nil else {
+      selectionBar.setContent(nil, context)
+      return
+    }
+    let display = resolver.display(.object(primary), chat: nil)
+    selectionBar.setContent(.init(count: ids.count, letter: display.letter, hue: display.hue, label: display.label), context)
+  }
+
+  /// + Reference: chips for every selected object, in selection order.
+  func referenceSelection() {
+    guard let context else { return }
+    for id in selectedIDs { insertChip(.object(id), context) }
+  }
+
+  /// A starter prompt: replaces the composer's text, focuses it, sends nothing.
+  func fillComposer(_ text: String) {
+    guard let context else { return }
+    chips.removeAll()
+    composerDocument.setText(text)
+    editor.select(text.utf16.count..<text.utf16.count)
+    editorController.focus()
+    updateSendButton(context)
+  }
+
+  // MARK: - Chat list
+
+  private func toggleList() { setListOpen(!listOpen) }
+
+  func setListOpen(_ open: Bool) {
+    guard let context, open != listOpen else { return }
+    listOpen = open
+    if open {
+      listView.reset(context)
+      listView.update(store.summaries, selected: displayedChat ?? store.selectedChatID, now: Date(), context)
+      listSlot.setChild(listView, context)
+    } else {
+      listSlot.setChild(EmptyElement(), context)
+    }
   }
 
   private func refreshChat(_ context: UIContext) {
     let chat = store.selectedChat
-    let summaries = store.summaries
-    if summaries.map(\.id) != chatIDs || summaries.map(\.title) != chatTitles {
-      chatIDs = summaries.map(\.id)
-      chatTitles = summaries.map(\.title)
-      chatPicker.replaceChildren(summaries.map { summary in
-        Text(summary.title.count > 32 ? String(summary.title.prefix(31)) + "…" : summary.title).lineLimit(1).tag(summary.id)
-      }, context)
-    }
+    header.setTitle(chat.displayTitle, context)
+    if listOpen { listView.update(store.summaries, selected: chat.id, now: Date(), context) }
     let switched = displayedChat != chat.id
     if switched {
       displayedChat = chat.id
-      chatPicker.setSelection(chat.id, context)
       turnViews.removeAll()
       displayedTurns = []
       displayedRevision = -1
@@ -253,8 +316,16 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     running = chat.runningTurn != nil
     composer.setRunning(running, context)
     updateSendButton(context)
-    statusText.setText(running ? (store.status ?? "Working…") : (store.persistenceError ?? ""), context)
-    emptySlot.setChild(chat.turns.isEmpty ? emptyState : EmptyElement(), context)
+    let status = running ? (store.status ?? "Working…") : (store.persistenceError ?? "")
+    if status != shownStatus {
+      shownStatus = status
+      statusText.setText(status, context)
+      statusSlot.setChild(status.isEmpty ? EmptyElement() : statusText, context)
+    }
+    if chat.turns.isEmpty != showsEmptyState {
+      showsEmptyState = chat.turns.isEmpty
+      emptySlot.setChild(showsEmptyState ? emptyState : EmptyElement(), context)
+    }
 
     guard switched || chat.revision != displayedRevision else { return }
     displayedRevision = chat.revision

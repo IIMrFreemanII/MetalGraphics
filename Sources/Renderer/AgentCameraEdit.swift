@@ -36,10 +36,10 @@ enum AgentCameraEdit {
     let distance = try fields["distance"].map { try RendererAutomation.scalar($0, field: "distance") } ?? next.distance
     let yaw = try fields["yaw"].map { try RendererAutomation.scalar($0, field: "yaw") } ?? next.yaw
     let pitch = try fields["pitch"].map { try RendererAutomation.scalar($0, field: "pitch") } ?? next.pitch
-    guard (0.05...10_000).contains(distance), abs(yaw) <= 1_000_000, abs(pitch) <= .pi * 0.49 else {
-      throw RendererAutomation.invalid("Use distance 0.05...10000, yaw within ±1000000 and pitch within ±0.49π radians.")
+    guard (0.05...10_000).contains(distance), abs(yaw) <= 1_000_000, abs(pitch) <= .pi / 2 + 1e-5 else {
+      throw RendererAutomation.invalid("Use distance 0.05...10000, yaw within ±1000000 and pitch within ±π/2 radians.")
     }
-    next = OrbitCamera(target: target, distance: distance, yaw: yaw, pitch: pitch)
+    next = OrbitCamera(target: target, distance: distance, yaw: yaw, pitch: pitch, projection: camera.projection)
     guard isFinite(next) else {
       throw RendererAutomation.invalid("Camera operation exceeds the finite coordinate range.")
     }
@@ -76,6 +76,7 @@ enum AgentCameraEdit {
     let radius = spheres.map { simd_distance($0.center, target) + $0.radius }.max() ?? 0
     // The vertical field of view is 45° and a square viewport fits both axes.
     let distance = min(radius * 1.15 / sin(.pi / 8), 10_000)
-    return OrbitCamera(target: SIMD3<Float>(target), distance: Float(distance), yaw: camera.yaw, pitch: camera.pitch)
+    return OrbitCamera(target: SIMD3<Float>(target), distance: Float(distance), yaw: camera.yaw, pitch: camera.pitch,
+                       projection: camera.projection)
   }
 }

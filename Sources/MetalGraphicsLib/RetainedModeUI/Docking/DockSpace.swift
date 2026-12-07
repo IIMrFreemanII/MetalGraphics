@@ -9,6 +9,9 @@ public enum DockTabStyle: Sendable {
   /// Larger pills on a 40 pt bar with a separator under it, each with its panel's icon and
   /// unsaved mark: an editor's documents.
   case document
+  /// Icons in a 40 pt column on the group's left, the shown panel beside it: a side panel that
+  /// switches between tools. Collapses to the column.
+  case rail
 }
 
 /// A kind of panel the app offers: what makes one, on the thread of the window it is shown in.
@@ -23,11 +26,14 @@ public struct DockPanelKind: Sendable {
   /// The icon on a document tab, and its colour, from the panel's title: shown before the
   /// panel is ever made, as for a tab behind another. `DockPanel.setIcon` overrides it.
   public let tabIcon: (@Sendable (String) -> (ThemeIcon, float4)?)?
+  /// Whether a group showing only a panel of this kind has a tab bar. False for a panel that
+  /// draws its own header: the group is then all content.
+  public let showsBar: Bool
   let make: @Sendable (DockPanel) -> UIElement
 
   public init(
     _ id: String, title: String, background: float4 = .contentBackground, tabStyle: DockTabStyle = .panel,
-    tabIcon: (@Sendable (String) -> (ThemeIcon, float4)?)? = nil,
+    tabIcon: (@Sendable (String) -> (ThemeIcon, float4)?)? = nil, showsBar: Bool = true,
     make: @escaping @Sendable (DockPanel) -> UIElement
   ) {
     self.id = id
@@ -35,6 +41,7 @@ public struct DockPanelKind: Sendable {
     self.background = background
     self.tabStyle = tabStyle
     self.tabIcon = tabIcon
+    self.showsBar = showsBar
     self.make = make
   }
 }
@@ -219,6 +226,22 @@ public final class DockSpace: @unchecked Sendable {
 
   public func select(panel: String) {
     self.commit { $0.select(panel: panel) }
+  }
+
+  /// Folds a `.rail` group to its icon column, or unfolds it. A no-op when it already is.
+  public func setCollapsed(_ collapsed: Bool, group: String) {
+    self.commit { $0.setCollapsed(collapsed, group: group) }
+  }
+
+  public func isCollapsed(group: String) -> Bool {
+    self.layout.node(group).map { node in
+      if case .tabs(let tabs) = node { tabs.collapsed } else { false }
+    } ?? false
+  }
+
+  /// The id of the tab group holding `panel`.
+  public func group(containing panel: String) -> String? {
+    self.layout.tabs(holding: panel)?.id
   }
 
   public func setFractions(_ fractions: [Float], of split: String) {

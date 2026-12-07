@@ -150,7 +150,7 @@ final class AgentToolHost {
     .init(name: "camera_inspect", description: "A viewport's camera: target, distance, yaw, pitch (radians), eye position. Defaults to the viewport the user last used.",
           schema: object(["viewportID": string]), effect: .readOnly),
     .init(name: "camera_set",
-          description: "Move a viewport's camera: any of target, distance (0.05…10000), yaw, pitch (±0.49π) — or view, an mg://view/<turn>/<n> URI to return to a saved view.",
+          description: "Move a viewport's camera: any of target, distance (0.05…10000), yaw, pitch (±π/2) — or view, an mg://view/<turn>/<n> URI to return to a saved view.",
           schema: object(["viewportID": string, "target": vector, "distance": number, "yaw": number, "pitch": number, "view": string]),
           effect: .view),
     .init(name: "camera_frame",
@@ -158,9 +158,10 @@ final class AgentToolHost {
           schema: object(["viewportID": string, "target": ["anyOf": [["type": "string", "enum": ["scene", "selection"]], ids]],
                           "distance": number, "yaw": number, "pitch": number], required: ["target"]), effect: .view),
     .init(name: "render_view",
-          description: "Render the scene offscreen (640 × 400) and return the image; the user sees it in the chat. view: primary (the viewport's camera, default), right, rear, top or front (orbits around its target), or give camera {target, distance, yaw, pitch}. Does not move the viewport. Returns mg://render and mg://view URIs for it.",
+          description: "Render the scene offscreen (640 × 400) and return the image; the user sees it in the chat. view: primary (the viewport's camera, default), right, rear, top or front (orbits around its target), or give camera {target, distance, yaw, pitch}. shading: lit (default), unlit, normals, wireframe or clay: clay and normals show form without materials. Does not move the viewport. Returns mg://render and mg://view URIs for it.",
           schema: object(["viewportID": string, "view": ["type": "string", "enum": ["primary", "right", "rear", "top", "front"]],
                           "camera": object(["target": vector, "distance": number, "yaw": number, "pitch": number]),
+                          "shading": ["type": "string", "enum": ["lit", "unlit", "normals", "wireframe", "clay"]],
                           "title": string]), effect: .readOnly),
     .init(name: "ref_read",
           description: "Read what an mg:// reference names now: objects and lights with changedSinceSend relative to the user's message, renders and images as images, turns and tool results in full, shader line ranges as text.",
@@ -553,9 +554,13 @@ final class AgentToolHost {
       camera = OrbitCamera(target: base.target, distance: base.distance,
                            yaw: viewName == "top" || viewName == "front" ? base.yaw : base.yaw + orbit.yaw, pitch: pitch)
     }
+    var shading = SceneShading.lit
+    if a.object?["shading"] != nil { shading = try RendererAutomation.shading(a["shading"]) }
     let cameraValue: AutomationValue = ["target": RendererAutomation.value(camera.target),
                                         "distance": .number(Double(camera.distance)),
-                                        "yaw": .number(Double(camera.yaw)), "pitch": .number(Double(camera.pitch))]
+                                        "yaw": .number(Double(camera.yaw)), "pitch": .number(Double(camera.pitch)),
+                                        "projection": .string(camera.projection.rawValue),
+                                        "shading": .string(shading.rawValue)]
     let scene = document.snapshot.scene
     let png = try await renderPNG(scene, cameraValue)
     // Before / After: the same view of the scene as the turn found it, once the turn changed it.

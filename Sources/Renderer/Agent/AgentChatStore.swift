@@ -10,8 +10,11 @@ import MetalGraphicsLib
 final class AgentChatStore: @unchecked Sendable {
   struct ChatSummary: Equatable, Sendable {
     let id: UUID
+    /// The shown title: the custom one, else the first message's.
     let title: String
     let running: Bool
+    /// When the chat last changed.
+    var updated = Date.distantPast
   }
 
   static let maxChats = 50
@@ -126,7 +129,7 @@ final class AgentChatStore: @unchecked Sendable {
   /// Newest first.
   var summaries: [ChatSummary] {
     lock.withLock {
-      chats.reversed().map { ChatSummary(id: $0.id, title: $0.title, running: $0.runningTurn != nil) }
+      chats.reversed().map { ChatSummary(id: $0.id, title: $0.displayTitle, running: $0.runningTurn != nil, updated: $0.updated) }
     }
   }
 
@@ -166,6 +169,23 @@ final class AgentChatStore: @unchecked Sendable {
       return true
     }
     if changed { changes.notify() }
+  }
+
+  /// Names a chat (`nil` or blank goes back to its first message's title). Saves soon and
+  /// notifies; the chat's last-change time and revision stay.
+  func rename(_ id: UUID, to title: String?) {
+    let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let changed = lock.withLock { () -> Bool in
+      guard let index = chats.firstIndex(where: { $0.id == id }) else { return false }
+      let value = trimmed?.isEmpty == false ? trimmed : nil
+      guard chats[index].customTitle != value else { return false }
+      chats[index].customTitle = value
+      dirty.insert(id)
+      return true
+    }
+    guard changed else { return }
+    scheduleSave()
+    changes.notify()
   }
 
   /// Applies `body` to the chat, bumps its revision, saves soon and notifies observers.

@@ -142,6 +142,8 @@ struct DockTabMetrics {
     separator: true
   )
 
+  /// A rail's tabs are tiles (`RailMetrics`); the panel pills' numbers stand in where a rail is
+  /// asked.
   static func of(_ style: DockTabStyle) -> DockTabMetrics {
     style == .document ? .document : .panel
   }
@@ -174,11 +176,17 @@ final class DockTabsView : MultiChildElement {
   private let barHandle: HittableView
   private var items: [String: DockTabItem] = [:]
   private var shownItems: [DockTabItem] = []
+  private var railItems: [String: DockRailItem] = [:]
+  private var shownRail: [DockRailItem] = []
   private var content: DockPanelHost?
   private var titleBarPlacement = TitleBarPlacement()
 
   private(set) var position: float2 = .zero
   private(set) var size: float2 = .zero
+  /// A `.rail` group folded to its column: its content hidden and not laid out.
+  private(set) var collapsed = false
+  /// A group of one panel whose kind has no bar: all content.
+  private(set) var hidesBar = false
   /// Above the bar: the title bar's empty row, when a panel bar is under it.
   private(set) var rowHeight: Float = 0
   private(set) var barHeight: Float = DockTabMetrics.panel.barHeight
@@ -197,12 +205,21 @@ final class DockTabsView : MultiChildElement {
 
   /// The bar's rect, window coordinates.
   var barRect: ClipRect {
-    ClipRect(position: self.position + float2(0, self.rowHeight), size: float2(self.size.x, self.barHeight))
+    if self.style == .rail {
+      return ClipRect(position: self.position, size: float2(min(RailMetrics.width, self.size.x), self.size.y))
+    }
+    return ClipRect(position: self.position + float2(0, self.rowHeight), size: float2(self.size.x, self.barHeight))
   }
 
   /// Where the tab of `panel` starts, window coordinates.
   func tabOrigin(_ panel: String) -> float2? {
-    self.items[panel].map(\.position)
+    self.items[panel]?.position ?? self.railItems[panel]?.position
+  }
+
+  /// A press on a rail tile ended: its pressed look goes.
+  func clearRailPress() {
+    guard let context = self.area.context else { return }
+    for item in self.shownRail { item.clearPress(context) }
   }
 
   /// Brings the group up to `tabs`, showing `content`; returns the children it should have.
@@ -221,6 +238,49 @@ final class DockTabsView : MultiChildElement {
       self.style = style
       context.invalidate(.layout)
     }
+    let collapsed = tabs.collapsed && style == .rail
+    if collapsed != self.collapsed {
+      self.collapsed = collapsed
+      context.invalidate([.layout, .treeOrder])
+    }
+    if let content, content.isHidden != collapsed {
+      content.isHidden = collapsed
+      context.invalidate([.layout, .treeOrder])
+    }
+    let hidesBar = style != .rail && tabs.panels.count == 1 && shownKind?.showsBar == false
+    if hidesBar != self.hidesBar {
+      self.hidesBar = hidesBar
+      context.invalidate(.layout)
+    }
+    self.chrome.group = self
+    if style == .rail {
+      self.items = [:]
+      self.shownItems = []
+      var shown: [DockRailItem] = []
+      for panel in tabs.panels {
+        let item = self.railItems[panel] ?? self.makeRailItem(panel)
+        self.railItems[panel] = item
+        let info = titles[panel]
+        let kind = info.flatMap { self.area.space.kind($0.kind) }
+        let icon = info?.icon ?? info.flatMap { kind?.tabIcon?($0.title)?.0 }
+        item.update(title: info?.title ?? "", icon: icon, selected: panel == tabs.shown, context)
+        shown.append(item)
+      }
+      let keep = Set(tabs.panels)
+      self.railItems = self.railItems.filter { keep.contains($0.key) }
+      self.shownRail = shown
+      var children: [UIElement] = [self.chrome]
+      children += shown
+      if let content { children.append(content) }
+      return children
+    }
+    self.railItems = [:]
+    self.shownRail = []
+    if hidesBar {
+      self.items = [:]
+      self.shownItems = []
+      return [self.chrome] + (content.map { [$0] } ?? [])
+    }
     var shown: [DockTabItem] = []
     for panel in tabs.panels {
       let item = self.items[panel] ?? self.makeItem(panel)
@@ -236,7 +296,6 @@ final class DockTabsView : MultiChildElement {
     let keep = Set(tabs.panels)
     self.items = self.items.filter { keep.contains($0.key) }
     self.shownItems = shown
-    self.chrome.group = self
     var children: [UIElement] = [self.chrome, self.barHandle]
     children += shown
     if let content { children.append(content) }
@@ -248,6 +307,13 @@ final class DockTabsView : MultiChildElement {
     let item = DockTabItem(panel: panel)
     item.onPickUp = { [unowned self] input in self.area.pickUp(.panel(panel, group: self.id), input) }
     item.onClose = { [unowned self] in self.area.closePanel(panel) }
+    return item
+  }
+
+  /// A tile for `panel`: a press hands it to the area, which tells a drag from a click.
+  private func makeRailItem(_ panel: String) -> DockRailItem {
+    let item = DockRailItem(panel: panel)
+    item.onPickUp = { [unowned self] input in self.area.pickUp(.railTab(panel, group: self.id), input) }
     return item
   }
 
@@ -266,6 +332,21 @@ final class DockTabsView : MultiChildElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = proposal.replacingUnspecified(with: .zero)
+    if self.style == .rail || self.hidesBar {
+      // No bar and no title bar row: a rail's tabs are its column, and a lone panel with no bar
+      // is all content. The folded content is not laid out.
+      self.rowHeight = 0
+      self.barHeight = 0
+      _ = self.chrome.calcSize(ProposedSize(self.size))
+      let contentX = self.style == .rail ? RailMetrics.contentX : 0
+      for item in self.shownRail {
+        _ = item.calcSize(.unspecified)
+      }
+      if !self.collapsed {
+        _ = self.content?.calcSize(ProposedSize(width: max(self.size.x - contentX, 0), height: self.size.y))
+      }
+      return self.size
+    }
     let metrics = self.metrics
     let row = TitleBarInsets.dockRowHeight
     if self.inTitleBar {
@@ -295,6 +376,17 @@ final class DockTabsView : MultiChildElement {
   override func calcPosition(_ position: float2) {
     self.position = position
     self.titleBarPlacement.settle(position.y, self.area.context)
+    if self.style == .rail || self.hidesBar {
+      self.chrome.calcPosition(position)
+      for (index, item) in self.shownRail.enumerated() {
+        self.place(item, at: position + RailMetrics.tileOrigin(index), in: position)
+      }
+      if let content, !self.collapsed {
+        content.calcPosition(position + float2(self.style == .rail ? RailMetrics.contentX : 0, 0))
+      }
+      self.placeLeaving(in: position)
+      return
+    }
     let metrics = self.metrics
     let barY = position.y + self.rowHeight
     self.chrome.calcPosition(position)
@@ -430,10 +522,11 @@ final class DockTabItem : MultiChildElement {
   /// The icon, unsaved mark and count the panel set on itself.
   func setDecoration(_ info: DockPanelInfo?, kind: DockPanelKind?, _ context: UIContext) {
     let fallback = info.flatMap { info in kind?.tabIcon?(info.title) }
-    let icon = info?.icon ?? fallback?.0
+    // An icon with no animated glyph (the rail's: `layers`, `sun`…) shows none in a pill.
+    let icon = (info?.icon ?? fallback?.0).flatMap { AnimatedGlyph(matching: $0) == nil ? nil : $0 }
     if icon != self.iconKind {
       self.iconKind = icon
-      if let icon { self.icon.setGlyph(AnimatedGlyph(icon), context) }
+      if let icon, let glyph = AnimatedGlyph(matching: icon) { self.icon.setGlyph(glyph, context) }
       self.updateIcon(context)
     }
     let color = info?.icon != nil ? info?.iconColor : fallback?.1
@@ -621,6 +714,25 @@ final class DockTabsChrome : FormGraphic {
     barColor.w *= opacity
     var contentColor = self.group?.contentBackground ?? DockMetrics.contentColor
     contentColor.w *= opacity
+    if self.group?.style == .rail {
+      // The icon column on the bar tint, a hairline on its edge, the content beside it.
+      let column = min(RailMetrics.width, size.x / scale) * scale
+      let edge = min(RailMetrics.width * scale, size.x - RailMetrics.hairline * scale)
+      renderer.draw(roundedRect: origin, size: float2(column, size.y), radii: .zero, color: barColor)
+      renderer.draw(
+        roundedRect: origin + float2(max(edge, 0), 0), size: float2(RailMetrics.hairline * scale, size.y), radii: .zero,
+        color: DockMetrics.borderColor.withAlpha(opacity)
+      )
+      let content = RailMetrics.contentX * scale
+      if size.x > content {
+        renderer.draw(roundedRect: origin + float2(content, 0), size: float2(size.x - content, size.y), radii: .zero, color: contentColor)
+      }
+      return
+    }
+    if row + bar <= 0 {
+      renderer.draw(roundedRect: origin, size: size, radii: .zero, color: contentColor)
+      return
+    }
     // The title bar's row and the bar: a sidebar's own tint under a panel bar on a sidebar,
     // which is part of it; the bar tint otherwise.
     let top = row + bar
@@ -647,6 +759,9 @@ final class DockSplitView : MultiChildElement {
   /// The layout's, or what a sash being dragged has made of them until it is let go.
   var fractions: [Float] = []
   private var nodes: [UIElement] = []
+  /// Per child: a `.rail` group folded to its column, which is `RailMetrics.width` long whatever
+  /// its fraction says. Empty outside a horizontal split.
+  private var folded: [Bool] = []
   private var sashes: [HittableView] = []
   private var position: float2 = .zero
   private var size: float2 = .zero
@@ -658,10 +773,11 @@ final class DockSplitView : MultiChildElement {
     super.init()
   }
 
-  func update(_ split: DockSplit, nodes: [UIElement]) -> [UIElement] {
+  func update(_ split: DockSplit, nodes: [UIElement], folded: [Bool] = []) -> [UIElement] {
     self.axis = split.axis
     self.fractions = split.fractions
     self.nodes = nodes
+    self.folded = folded.contains(true) ? folded : []
     while self.sashes.count < max(nodes.count - 1, 0) {
       let index = self.sashes.count
       let sash = HittableView {}
@@ -670,18 +786,59 @@ final class DockSplitView : MultiChildElement {
       self.sashes.append(sash)
     }
     let style: PointerStyle = split.axis == .horizontal ? .columnResize : .rowResize
-    for sash in self.sashes where sash.pointerStyle != style {
-      sash.pointerStyle = style
+    // A sash beside a folded group does nothing, and says so with the default pointer.
+    for (index, sash) in self.sashes.enumerated() {
+      let wanted: PointerStyle? = self.isLocked(index) ? nil : style
+      if sash.pointerStyle != wanted { sash.pointerStyle = wanted }
     }
     return nodes + self.sashes.prefix(max(nodes.count - 1, 0)).map { $0 as UIElement }
   }
 
   private var axisIndex: Int { self.axis == .horizontal ? 0 : 1 }
 
+  private func isFolded(_ index: Int) -> Bool {
+    index < self.folded.count && self.folded[index]
+  }
+
+  /// Whether the sash between children `index` and `index + 1` is next to a folded group.
+  private func isLocked(_ index: Int) -> Bool {
+    self.isFolded(index) || self.isFolded(index + 1)
+  }
+
+  /// The length along the axis the children that are not folded share, and what their fractions
+  /// sum to: the fractions of the folded ones are kept, and not part of it.
+  private func shared(available: Float) -> (length: Float, sum: Float) {
+    var length = available
+    var sum: Float = 0
+    for index in 0 ..< self.nodes.count {
+      if self.isFolded(index) {
+        length -= RailMetrics.width
+      } else {
+        sum += index < self.fractions.count ? self.fractions[index] : 0
+      }
+    }
+    return (max(length, 0), sum)
+  }
+
   /// Each child's length along the axis.
   private func lengths() -> [Float] {
     let count = self.nodes.count
     let available = max(self.size[self.axisIndex] - DockMetrics.gap * Float(max(count - 1, 0)), 0)
+    if !self.folded.isEmpty {
+      // A folded group gets exactly its column; the others share the rest by their fractions.
+      let (rest, sum) = self.shared(available: available)
+      var lengths = [Float](repeating: 0, count: count)
+      let open = (0 ..< count).filter { !self.isFolded($0) }
+      for index in 0 ..< count where self.isFolded(index) { lengths[index] = RailMetrics.width }
+      for index in open {
+        let fraction = index < self.fractions.count ? self.fractions[index] : 0
+        lengths[index] = (sum > 0 ? fraction / sum * rest : rest / Float(open.count)).rounded()
+      }
+      if let last = open.last {
+        lengths[last] = max(rest - open.dropLast().map { lengths[$0] }.reduce(0, +), 0)
+      }
+      return lengths
+    }
     var lengths = self.fractions.prefix(count).map { ($0 * available).rounded() }
     if let last = lengths.indices.last {
       lengths[last] = max(available - lengths.dropLast().reduce(0, +), 0)
@@ -733,6 +890,7 @@ final class DockSplitView : MultiChildElement {
   // MARK: Sashes
 
   private func sashPressed(_ index: Int, _ down: Bool, _ input: Input) {
+    guard !self.isLocked(index) else { return }
     if down {
       self.dragStart = (input.mousePosition[self.axisIndex], self.fractions)
     } else if self.dragStart != nil {
@@ -744,9 +902,14 @@ final class DockSplitView : MultiChildElement {
   /// Moves the sash between children `index` and `index + 1`, trading length between the two
   /// only, neither below `minPane`.
   private func sashDragged(_ index: Int, _ input: Input) {
-    guard let start = self.dragStart, index + 1 < start.fractions.count else { return }
+    guard let start = self.dragStart, index + 1 < start.fractions.count, !self.isLocked(index) else { return }
     let count = self.nodes.count
-    let available = max(self.size[self.axisIndex] - DockMetrics.gap * Float(max(count - 1, 0)), 1)
+    var available = max(self.size[self.axisIndex] - DockMetrics.gap * Float(max(count - 1, 0)), 1)
+    // With a folded group, the others' fractions sum to less than 1 over less length.
+    if !self.folded.isEmpty {
+      let (rest, sum) = self.shared(available: available)
+      available = max(rest, 1) / max(sum, 0.0001)
+    }
     let delta = (input.mousePosition[self.axisIndex] - start.point) / available
     let pair = start.fractions[index] + start.fractions[index + 1]
     let minimum = min(DockMetrics.minPane / available, pair * 0.5)

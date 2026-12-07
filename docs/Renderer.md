@@ -2,6 +2,37 @@
 
 Run `swift run Renderer` from the repository root. The AppKit editor opens a cube and sphere on a ground plane. The scene renderer requires macOS 26 or later and a GPU that supports Metal 4 and ray tracing from render shaders. The M4 Max supports this configuration.
 
+## The studio window
+
+The Renderer is a translucent window (`chrome: .translucent`, 1360 × 810; the intended minimum
+1100 × 680 is not enforced, `RetainedScene` has no minimum yet): a 52 pt title row over a
+`DockArea` (`DockSpace` `renderer.v2`).
+
+- **Default layout**: an icon rail group on the left (Outliner, Inspector, Lights, Shader, Renders:
+  40 pt of icons plus the shown panel, 23.5 % of the width), the viewport (48.5 %) and Chat on the
+  right (28 %, no tab bar). Clicking the selected rail icon folds the group to the 40 pt rail;
+  `RendererDock.show(kind:title:)` selects a panel and unfolds its group. Workspace menu: Hide
+  Chat / Show Chat (⌘⌥C; showing docks a new Chat at the right edge), Show Outliner, Inspector,
+  Lights, Shader, Renders, New Viewport, Reset Panel Layout.
+- **Title row** (`RendererTitleBar`): the scene name (the file name, "Untitled Scene") with
+  "Edited" while unsaved, opening a menu of Rename…, Open… ⌘O, the recent scenes (up to 10, in
+  `UserDefaults` key `renderer.recentScenes`, missing files dropped), Save ⌘S, Save As… ⇧⌘S and
+  Revert to Saved. Rename renames the file in its folder (a taken name is refused); an unsaved
+  scene asks for a name like Save As. Then the tool picker (Select, Move, Rotate, Scale) and
+  **+ Add** (Cube, Sphere, Plane on the active camera's target; Directional, Point, Spot Light
+  above it, opening the Lights panel). Empty parts of the row drag the window.
+- **Tools and keys**: Select draws no handles and a click only selects. With the viewport
+  focused: Q Select, W Move, E Rotate, R Scale (while flying, Q and E move down and up); ⌥1…⌥5
+  shading; F frame selection.
+- **Viewport overlays**, `.glass(.popover)` 10 pt inside the viewport: top left the shading menu
+  (Lit, Unlit, Normals, Wireframe, Clay); top right the view gizmo (72 × 92: click an axis end to
+  look down it over 0.3 s, the centre switches Persp / Ortho; its tooltip lists the navigation
+  keys); bottom left "GPU 4.12 ms · 3 objects · 2 lights"; bottom right chips Grid, Gizmos,
+  Shadows (the scene's undoable switch) and Hover. Shading, Grid, Gizmos and Hover belong to the
+  viewport and are saved in its dock panel's storage. During an orbit, pan, look or fly the
+  overlays fade to 30 % (0.12 s each way). The overlays redraw only when they change; the gizmo
+  runs a clock only while it turns the camera. A middle-button pan does not fade them.
+
 ## Build and edit a scene
 
 Use the Object menu to add a cube, sphere, or plane. Click an object in the viewport or select its row in the scene list. Choose **Move**, **Rotate**, or **Scale** above the viewport. Red is X, green is Y, and blue is Z. Drag an arrow to move along a world axis, a ring to rotate around a local axis, or a square handle to scale along a local axis. The inspector updates during the drag. Command-Z undoes the entire gesture.
@@ -95,6 +126,8 @@ viewport.onFly = { [weak viewport] local, seconds, fast in
   viewport?.requestRedraw()
 }
 ```
+
+`SceneGPU.render` takes an optional `options: SceneDrawOptions(shading:grid:)`: shading is `.lit` (default), `.unlit`, `.normals`, `.wireframe` or `.clay`, and `grid` switches the ground plane's grid. They cost one uniform write per frame; wireframe only changes the rasterizer's fill mode. `OrbitCamera` also has `projection` (`.perspective` or `.orthographic`, `toggleProjection()`; the orthographic view keeps the framing at the target, and picking and `TransformGizmo` work in both) and `setAngles(yaw:pitch:)` with `OrbitCamera.angles(lookingFrom:)` to snap the view along a `CameraAxis`.
 
 The draw closure receives a backing size in pixels. Input callbacks use local points. Request a redraw on the window's render thread when scene or camera state changes. Resizing and display-scale changes update the backing size automatically.
 

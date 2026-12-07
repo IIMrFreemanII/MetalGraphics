@@ -107,6 +107,10 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   the accent instead (completion, quick open). Hover is tracked by the row and only redraws.
   Set `onActivate` when an action needs the pointer's `Input` modifiers (for example,
   Command-click multi-selection); it replaces the ordinary `action` callback when supplied.
+- **`DockPanelKind(..., tabStyle: .rail)`**: a dock group as an icon rail, a 40 pt column of 28 pt
+  tiles (selected on `.selection` with an `.accent` icon) beside the shown panel; clicking the shown
+  tile collapses it to the column (`DockRail` story, `docs/Docking.md`). Its icons: `ThemeIcon`
+  `layers`, `inspector`, `sun`, `photo`, `plus`, `ellipsis`, `sparkle`, `shading`, `refresh`.
 - **`KindBadge("S", color: .hue(.badgeStruct))`**: a symbol's kind, 16 pt, white letter.
 - **`Image(icon: .folder)`**: the design's glyphs (`ThemeIcon`: chevrons, folder, document,
   magnifier, cross, up-down arrows, check), SVGs baked once into the atlas and tinted like text.

@@ -32,6 +32,20 @@ final class TransformGizmoTests: XCTestCase {
                    2 * moved.position.x, accuracy: 0.0001)
   }
 
+  func testMoveHandleDragInOrthographic() throws {
+    let camera = OrbitCamera(target: .zero, distance: 8, yaw: 0, pitch: 0, projection: .orthographic)
+    let gizmo = try XCTUnwrap(TransformGizmo(tool: .move, transform: SceneTransform(), camera: camera, viewportSize: size))
+    let path = try XCTUnwrap(gizmo.paths.first { $0.axis == .x })
+    let start = path.points[1]
+    XCTAssertEqual(gizmo.hitTest(start), .x)
+    let moved = gizmo.transform(dragging: .x, from: start, to: start + SIMD2(50, 0))
+    let m = camera.viewProjection(aspect: 2)
+    let a = m * SIMD4(moved.position, 1), b = m * SIMD4<Float>(0, 0, 0, 1)
+    XCTAssertEqual((a.x / a.w - b.x / b.w) * size.x / 2, 50, accuracy: 0.01)
+    XCTAssertEqual(moved.position.y, 0)
+    XCTAssertEqual(moved.position.z, 0)
+  }
+
   func testScaleFollowsRotatedLocalAxisAndPreservesReflection() throws {
     let original = SceneTransform(rotation: [0, 0, 90], scale: [-2, 3, 4])
     let gizmo = try XCTUnwrap(TransformGizmo(tool: .scale, transform: original, camera: front, viewportSize: size))

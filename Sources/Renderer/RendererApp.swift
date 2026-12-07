@@ -6,11 +6,17 @@ import UniformTypeIdentifiers
 
 @main
 enum RendererApp {
+  /// The window's smallest comfortable size. `RetainedScene` has no minimum yet: documentation only.
+  static let minimumSize = CGSize(width: 1100, height: 680)
+
   static let scene = RetainedScene(
-    "Renderer", id: "renderer", kind: .single, defaultSize: CGSize(width: 1360, height: 810)
+    "Renderer", id: "renderer", kind: .single, defaultSize: CGSize(width: 1360, height: 810), chrome: .translucent
   ) { _ in
-    DockArea(RendererDock.space, host: "main")
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    VStack(spacing: 0) {
+      RendererTitleBar()
+      DockArea(RendererDock.space, host: "main")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
   }
 
   @MainActor static func main() {
@@ -46,40 +52,85 @@ enum RendererApp {
 }
 
 enum RendererDock {
-  static let space = DockSpace(name: "renderer", kinds: [
-    DockPanelKind("objects", title: "Scene") { _ in ObjectPanel() },
-    DockPanelKind("view", title: "Viewport", tabStyle: .document) { panel in ViewportPanel(automationID: panel.id) },
-    DockPanelKind("inspector", title: "Inspector", background: .groupedBackground) { _ in InspectorPanel() },
-    DockPanelKind("agent", title: "Chat", background: .groupedBackground) { _ in ChatPanel() },
-    DockPanelKind("shader", title: "Shader") { _ in ShaderPanel() },
-    DockPanelKind("render", title: "Render", background: .groupedBackground) { _ in RenderPanel() },
+  /// The rail's icon colour: the panels' tiles are quiet until selected.
+  private static func rail(_ icon: ThemeIcon) -> @Sendable (String) -> (ThemeIcon, float4)? {
+    { _ in (icon, .secondaryLabel) }
+  }
+
+  static let space = DockSpace(name: "renderer.v2", kinds: [
+    DockPanelKind("objects", title: "Outliner", background: .windowBackground, tabStyle: .rail,
+                  tabIcon: rail(.layers)) { _ in ObjectPanel() },
+    DockPanelKind("inspector", title: "Inspector", background: .windowBackground, tabStyle: .rail,
+                  tabIcon: rail(.inspector)) { _ in InspectorPanel() },
+    DockPanelKind("lights", title: "Lights", background: .windowBackground, tabStyle: .rail,
+                  tabIcon: rail(.sun)) { _ in LightsPanel() },
+    DockPanelKind("shader", title: "Shader", background: .windowBackground, tabStyle: .rail,
+                  tabIcon: rail(.document)) { _ in ShaderPanel() },
+    DockPanelKind("render", title: "Renders", background: .windowBackground, tabStyle: .rail,
+                  tabIcon: rail(.photo)) { _ in RendersPanel() },
+    DockPanelKind("view", title: "Viewport", tabStyle: .document, showsBar: false) { panel in
+      ViewportPanel(automationID: panel.id, storage: panel.storage)
+    },
+    DockPanelKind("agent", title: "Chat", background: .groupedBackground, showsBar: false) { _ in ChatPanel() },
   ]) {
     var layout = DockLayout()
-    let objects = layout.addPanel(kind: "objects", title: "Scene")
+    let rail = ["objects": "Outliner", "inspector": "Inspector", "lights": "Lights", "shader": "Shader", "render": "Renders"]
+    let railIDs = ["objects", "inspector", "lights", "shader", "render"].map { kind in
+      layout.addPanel(kind: kind, title: rail[kind]!)
+    }
     let view = layout.addPanel(kind: "view", title: "Viewport")
-    let inspector = layout.addPanel(kind: "inspector", title: "Inspector")
     let agent = layout.addPanel(kind: "agent", title: "Chat")
     layout.hosts = [DockHost(id: "main", root: .row([
-      .group([objects]), .group([view]), .group([inspector, agent]),
-    ], fractions: [0.18, 0.56, 0.26]))]
+      .group(railIDs, selected: railIDs[0]), .group([view]), .group([agent]),
+    ], fractions: [0.235, 0.485, 0.28]))]
     return layout
   }
 
-  /// Selects the panel of `kind`, or opens one floating.
+  /// Selects the panel of `kind`, unfolding its rail group if it was folded; or opens one
+  /// floating when there is none.
   static func show(kind: String, title: String) {
     if let panel = space.layout.panels.first(where: { $0.value.kind == kind }) {
       space.select(panel: panel.key)
+      if let group = space.group(containing: panel.key), space.isCollapsed(group: group) {
+        space.setCollapsed(false, group: group)
+      }
       return
     }
     space.open(kind: kind, in: "main", at: DockRect(x: 420, y: 120, width: 520, height: 460))
   }
 
+  /// Shows Chat: selects it, or docks a new one at the right edge of the main host.
   static func showAgent() {
     if let panel = space.layout.panels.first(where: { $0.value.kind == "agent" }) {
       space.select(panel: panel.key)
       return
     }
-    space.open(kind: "agent", in: "main", at: DockRect(x: 660, y: 180, width: 380, height: 420))
+    space.update { layout in
+      guard let host = layout.hosts.firstIndex(where: { $0.id == "main" }) else { return }
+      let id = layout.addPanel(kind: "agent", title: "Chat")
+      let chat = DockNode.group([id])
+      let share: Float = 0.28
+      if case .split(var split)? = layout.hosts[host].root, split.axis == .horizontal {
+        split.children.append(chat)
+        split.fractions = split.fractions.map { $0 * (1 - share) } + [share]
+        layout.hosts[host].root = .split(split)
+      } else if let root = layout.hosts[host].root {
+        layout.hosts[host].root = .row([root, chat], fractions: [1 - share, share])
+      } else {
+        layout.hosts[host].root = chat
+      }
+    }
+  }
+
+  static var isAgentShown: Bool { space.layout.panels.contains { $0.value.kind == "agent" } }
+
+  /// Closes the Chat panel.
+  static func hideAgent() {
+    for (id, info) in space.layout.panels where info.kind == "agent" { space.close(panel: id) }
+  }
+
+  static func toggleAgent() {
+    if isAgentShown { hideAgent() } else { showAgent() }
   }
 }
 
@@ -120,8 +171,16 @@ enum RendererDock {
       }
     }
     let workspace = main.addSubmenu("Workspace")
-    workspace.addCommand("Chat") { RendererDock.showAgent() }
-    workspace.addCommand("Shader") { RendererDock.show(kind: "shader", title: "Shader") }
+    workspace.addCommand(RendererDock.isAgentShown ? "Hide Chat" : "Show Chat", key: "c", modifiers: [.command, .option]) {
+      RendererDock.toggleAgent()
+    }
+    workspace.delegate = ChatMenuTitle.shared
+    ChatMenuTitle.shared.item = workspace.items.last
+    for (kind, title) in [("objects", "Outliner"), ("inspector", "Inspector"), ("lights", "Lights"),
+                          ("shader", "Shader"), ("render", "Renders")] {
+      workspace.addCommand("Show " + title) { RendererDock.show(kind: kind, title: title) }
+    }
+    workspace.addItem(.separator())
     workspace.addCommand("New Viewport") {
       RendererDock.space.open(kind: "view", in: "main", at: DockRect(x: 64, y: 64, width: 560, height: 400))
     }
@@ -141,6 +200,13 @@ enum RendererDock {
     } else if redo { document.redo() } else { document.undo() }
   }
 
+  /// Runs `body` on the main thread, where AppKit panels and alerts belong: at once when already
+  /// there, else as soon as the main thread is free. The title row calls from its window's thread.
+  nonisolated static func onMain(_ body: @escaping @MainActor () -> Void) {
+    if Thread.isMainThread { MainActor.assumeIsolated(body) }
+    else { DispatchQueue.main.async { MainActor.assumeIsolated(body) } }
+  }
+
   static func confirmReplacement() -> Bool {
     guard document.isEdited else { return true }
     let alert = NSAlert()
@@ -156,17 +222,22 @@ enum RendererDock {
     }
   }
 
-  private static func open() {
+  static func open() {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [.json]
     panel.allowsMultipleSelection = false
     guard let url = AutomationFileDialogs.runModal(panel)?.first else { return }
-    noteChosen(url)
-    guard confirmReplacement() else { return }
-    do { try document.open(url) } catch { show(error) }
+    open(url)
   }
 
-  @discardableResult private static func save(as newLocation: Bool = false) -> Bool {
+  /// Opens the scene at `url`, after asking about unsaved changes.
+  static func open(_ url: URL) {
+    noteChosen(url)
+    guard confirmReplacement() else { return }
+    do { try document.open(url); RecentScenes.push(url) } catch { show(error) }
+  }
+
+  @discardableResult static func save(as newLocation: Bool = false) -> Bool {
     var url = document.url
     if newLocation || url == nil {
       let panel = NSSavePanel()
@@ -178,9 +249,73 @@ enum RendererDock {
       url = selectedURL
     }
     guard let url else { return false }
-    do { try document.save(to: url); return true }
+    do { try document.save(to: url); RecentScenes.push(url); return true }
     catch { show(error); return false }
   }
 
+  /// Reloads the scene from its file, after confirming that the changes are dropped.
+  static func revert() {
+    guard let url = document.url, document.isEdited else { return }
+    let alert = NSAlert()
+    alert.messageText = "Revert to the saved version of \(url.lastPathComponent)?"
+    alert.informativeText = "Your changes since the last save are discarded."
+    alert.addButton(withTitle: "Revert")
+    alert.addButton(withTitle: "Cancel")
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    do { try document.open(url) } catch { show(error) }
+  }
+
+  /// Asks for a new name for the scene's file: Save As for a scene that has none.
+  static func promptRename() {
+    guard let url = document.url else { save(as: true); return }
+    let alert = NSAlert()
+    alert.messageText = "Rename Scene"
+    alert.informativeText = "The file is renamed in its folder."
+    let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+    field.stringValue = url.deletingPathExtension().lastPathComponent
+    alert.accessoryView = field
+    alert.addButton(withTitle: "Rename")
+    alert.addButton(withTitle: "Cancel")
+    alert.window.initialFirstResponder = field
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    do { try renameFile(to: field.stringValue) } catch { show(error) }
+  }
+
+  /// Moves the scene's file to `name` + ".json" in the same folder and points the document at
+  /// it. A taken or empty name, or a failed move, throws and changes nothing.
+  @discardableResult
+  nonisolated static func renameFile(to name: String, of document: SceneDocument = .shared) throws -> URL {
+    guard let url = document.url else { throw RenameError("The scene has no file yet: save it first.") }
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !trimmed.contains("/"), !trimmed.contains(":") else {
+      throw RenameError("Enter a file name without slashes or colons.")
+    }
+    let target = url.deletingLastPathComponent().appendingPathComponent(trimmed).appendingPathExtension("json")
+    if target.standardizedFileURL == url.standardizedFileURL { return url }
+    guard !FileManager.default.fileExists(atPath: target.path) else {
+      throw RenameError("A file named \(target.lastPathComponent) already exists in that folder.")
+    }
+    try FileManager.default.moveItem(at: url, to: target)
+    document.setFileURL(target)
+    RecentScenes.push(target)
+    return target
+  }
+
+  struct RenameError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+  }
+
   private static func show(_ error: Error) { NSAlert(error: error).runModal() }
+}
+
+/// Keeps the Workspace menu's Hide Chat / Show Chat item named for what it will do.
+@MainActor final class ChatMenuTitle: NSObject, NSMenuDelegate {
+  static let shared = ChatMenuTitle()
+  weak var item: NSMenuItem?
+
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    item?.title = RendererDock.isAgentShown ? "Hide Chat" : "Show Chat"
+  }
 }

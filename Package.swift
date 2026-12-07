@@ -66,6 +66,7 @@ let package = Package(
     ),
     .testTarget(
       name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsAutomation"],
+      exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
 
