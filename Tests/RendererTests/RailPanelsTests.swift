@@ -293,6 +293,34 @@ final class RailPanelsTests: XCTestCase {
     XCTAssertFalse(window.shows("Direction"))
   }
 
+  /// Every control in the light and object editors has a name an agent can use and a target
+  /// worth aiming at: the sliders and wells by their row's caption, the axis fields as
+  /// "Direction X", the scrub letters at least 12 pt wide.
+  func testEditorsAuditCleanAndTheirFieldsAreReachableByName() async throws {
+    try mountLights()
+    try tap(document.snapshot.scene.lights[0].name)
+    (try XCTUnwrap(window.find(Picker.self).first).element as! Picker).onSelectionChange?(SceneLightKind.spot)
+    app.step(frames: 3)
+    let backend = HeadlessAutomation(app: app)
+    let lights = try await backend.execute(["op": "audit", "kinds": ["unlabeled", "small"]])
+    XCTAssertEqual(lights["total"], 0, "\(lights["issues"])")
+    for label in ["Intensity", "Range", "Outer angle", "Light color", "Position X", "Direction Z"] {
+      let found = try await backend.execute(["op": "inspect", "label": .string(label)])
+      XCTAssertGreaterThan(found["total"].number ?? 0, 0, label)
+    }
+    let id = document.snapshot.scene.lights[0].id
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Position Y"])
+    _ = try await backend.execute(["op": "act", "action": "key", "key": "a", "modifiers": ["command"]])
+    _ = try await backend.execute(["op": "act", "action": "type", "text": "4"])
+    _ = try await backend.execute(["op": "act", "action": "key", "key": "\r"])
+    XCTAssertEqual(document.snapshot.scene.lights.first { $0.id == id }?.position.y, 4)
+
+    app.close()
+    try mountInspector()
+    let inspector = try await HeadlessAutomation(app: app).execute(["op": "audit", "kinds": ["unlabeled", "small"]])
+    XCTAssertEqual(inspector["total"], 0, "\(inspector["issues"])")
+  }
+
   func testLightsHeaderRowsAndContextMenu() throws {
     try mountLights()
     XCTAssertTrue(window.shows("1 of 8"))

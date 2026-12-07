@@ -13,8 +13,12 @@ package final class AutomationFrameStats {
     package var drawn = 0
     package var totalMilliseconds = 0.0
     package var maxMilliseconds = 0.0
-    /// Frames over a 60 Hz display's 16.7 ms.
+    /// Frames over a 60 Hz display's 16.7 ms, not counting the first after the window was idle.
     package var slow = 0
+    /// Frames that were the first drawn after the window was idle, and the longest of them. Each
+    /// waits for the GPU to clock up again, and takes some 15–35 ms whatever it draws.
+    package var wakes = 0
+    package var wakeMaxMilliseconds = 0.0
   }
 
   private var report = Report()
@@ -26,10 +30,15 @@ package final class AutomationFrameStats {
     self.millisecondsPerTick = Double(timebase.numer) / Double(timebase.denom) / 1_000_000
   }
 
-  func add(since start: UInt64, drawn: Bool) {
+  func add(since start: UInt64, drawn: Bool, waking: Bool = false) {
     let milliseconds = Double(mach_absolute_time() - start) * self.millisecondsPerTick
     self.report.frames += 1
     if drawn { self.report.drawn += 1 }
+    if waking {
+      self.report.wakes += 1
+      self.report.wakeMaxMilliseconds = max(self.report.wakeMaxMilliseconds, milliseconds)
+      return
+    }
     self.report.totalMilliseconds += milliseconds
     self.report.maxMilliseconds = max(self.report.maxMilliseconds, milliseconds)
     if milliseconds > 1000.0 / 60 { self.report.slow += 1 }

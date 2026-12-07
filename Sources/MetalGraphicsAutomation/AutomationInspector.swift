@@ -90,6 +90,19 @@ final class AutomationInspector: @unchecked Sendable {
     return texts.isEmpty ? nil : texts.joined(separator: " ")
   }
 
+  /// Whether the element is selected, for what has a selected state: a list row, a picker's
+  /// segment (its tap target, around the one mark that knows). Nil for everything else.
+  static func selected(_ element: UIElement) -> Bool? {
+    if let selectable = element as? any AutomationSelectable { return selectable.automationSelected }
+    guard element is any Hittable else { return nil }
+    var found: Bool?
+    var count = 0
+    element.automationForEachChild { child in
+      if let selectable = child as? any AutomationSelectable { found = selectable.automationSelected; count += 1 }
+    }
+    return count == 1 ? found : nil
+  }
+
   /// The match every other match encloses, if there is one.
   private static func innermost(of matches: [UIElement]) -> UIElement? {
     func ancestors(_ element: UIElement) -> [ObjectIdentifier] {
@@ -156,13 +169,16 @@ final class AutomationInspector: @unchecked Sendable {
     else if let slider = element as? Slider { value = .number(slider.value) }
     else if let text = element as? Text { value = .string(text.text) }
     let frame = Self.bounds(of: element)
-    return ["id": .string(id(element)), "type": .string(type), "role": .string(type),
+    var record: [String: AutomationValue] = ["id": .string(id(element)), "type": .string(type), "role": .string(type),
       "parent": element.nearestAncestor(UIElement.self).map { .string(id($0)) } ?? .null,
       "scrollOffset": (element as? ScrollView).map { [.number(Double($0.offset.x)), .number(Double($0.offset.y))] } ?? .null,
       "label": Self.label(element).map(AutomationValue.string) ?? .null,
       "value": value, "enabled": .bool(Self.enabled(element)), "visible": .bool(Self.visible(element, size: size)),
       "focused": .bool(focused), "depth": .number(Double(depth)), "actions": .array(actions),
       "bounds": frame.map { ["x": .number(Double($0.origin.x)), "y": .number(Double($0.origin.y)), "width": .number(Double($0.size.x)), "height": .number(Double($0.size.y))] } ?? .null]
+    // Only what has a selected state says whether it is.
+    if let selected = Self.selected(element) { record["selected"] = .bool(selected) }
+    return .object(record)
   }
 
   func inspect(root: UIElement, context: UIContext, size: float2, query: AutomationValue) -> AutomationValue {

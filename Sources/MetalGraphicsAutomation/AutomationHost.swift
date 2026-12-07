@@ -221,8 +221,8 @@ import simd
     }
     if condition["idle"].bool == true {
       if let headless { return (headless.app.isIdle, ["idle": .bool(headless.app.isIdle)]) }
-      let perf = try await execute(["op": "perf"])
-      return (perf["idle"].bool == true, ["idle": perf["idle"]])
+      let idle = await live?.isIdle() ?? true
+      return (idle, ["idle": .bool(idle)])
     }
     var query: [String: AutomationValue] = ["op": "inspect", "visible": true, "limit": 1000, "window": window]
     for key in ["label", "type", "role", "element"] where condition[key] != .null { query[key] = condition[key] }

@@ -33,7 +33,7 @@ enum AutomationInput {
     let modifiers = try AutomationInspector.modifiers(request["modifiers"])
     let text = String(key.character)
     return InputEvent.Key(keyCode: HeadlessWindow.keyCode(for: key),
-                          characters: modifiers.contains(.shift) ? text.uppercased() : text,
+                          characters: HeadlessWindow.typedCharacters(for: key, modifiers: modifiers),
                           charactersIgnoringModifiers: text, modifiers: modifiers)
   }
 }

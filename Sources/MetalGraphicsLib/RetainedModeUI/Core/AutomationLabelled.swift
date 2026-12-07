@@ -3,3 +3,9 @@
 package protocol AutomationLabelled: AnyObject {
   var automationLabel: String? { get }
 }
+
+/// Something with a selected state automation reports (`inspect`'s and `changes`' `selected`):
+/// a picker's segment, a list row.
+package protocol AutomationSelectable: AnyObject {
+  var automationSelected: Bool { get }
+}

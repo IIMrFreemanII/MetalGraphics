@@ -1270,6 +1270,11 @@ enum ElementCatalog {
       name: "disabled", labels: [nil],
       produces: "FormControl", setter: "setDisabled", combine: .identity, animatable: true, inPlaceOn: formControls
     ),
+    // A name for automation when the control's caption is beside it; nothing is drawn.
+    "accessibilityLabel": ModifierSpec(
+      name: "accessibilityLabel", labels: [nil],
+      produces: "FormControl", setter: "setAccessibilityLabel", combine: .identity, inPlaceOn: formControls
+    ),
     "lineWrapping": ModifierSpec(
       name: "lineWrapping", labels: [nil],
       produces: "TextEditor", setter: "setLineWrapping", combine: .identity, animatable: true, inPlaceOn: ["TextEditor"]

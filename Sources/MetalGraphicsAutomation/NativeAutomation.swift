@@ -61,7 +61,8 @@ import MetalGraphicsAutomationProtocol
       }
       return nil
     }
-    return search(NSApp.mainMenu, []).map { (item: $0.0, path: $0.1) }
+    // No application object (a test that never made one): no menu bar, so the key goes on.
+    return search(NSApp?.mainMenu, []).map { (item: $0.0, path: $0.1) }
   }
 
   /// The menu item an `act` request's key would run: a `key` action with command or control,

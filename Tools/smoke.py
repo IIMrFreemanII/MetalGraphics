@@ -180,10 +180,12 @@ def renderer_checks(s, live):
         before = count()
         result = s.key("d", "command")
         expect(result.get("menu") == ["Object", "Duplicate Selection"], f"⌘D ran {result.get('menu')}")
-        eventually(count, before + 1, "⌘D did not duplicate")
+        expect(result.get("completed") is True, f"⌘D returned before its item ran: {result}")
+        # The request waited for the item, so the scene shows it at once.
+        expect(count() == before + 1, "⌘D had not duplicated when its request returned")
         result = s.key("z", "command")
         expect(result.get("menu") == ["Edit", "Undo"], f"⌘Z ran {result.get('menu')}")
-        eventually(count, before, "⌘Z did not undo")
+        expect(count() == before, "⌘Z had not undone when its request returned")
         s.key("c", "command", "option")
         eventually(lambda: s.shows("Send"), False, "⌥⌘C did not hide Chat")
         s.key("c", "command", "option")
@@ -204,6 +206,26 @@ def renderer_checks(s, live):
             eventually(shading, "lit", "⌥1 did not switch back to lit")
         finally:
             s.command("viewport.setShading", shading="lit")  # a live run keeps the user's viewport as it was
+
+    def tool_segments():
+        changed = s.act("click", label="Rotate", type="HittableView")["changes"].get("changed", [])
+        rotate = [e for e in changed if e.get("label") == "Rotate"]
+        expect(rotate and rotate[0]["changed"].get("selected") == {"from": False, "to": True},
+               f"choosing Rotate reported no selected change: {changed[:6]}")
+        s.act("click", label="Move", type="HittableView", changes=False)
+        move = [e for e in s.elements(label="Move", type="HittableView")]
+        expect(move and move[0].get("selected") is True, "Move does not say it is selected")
+
+    def light_editor():
+        s.act("click", label="Lights", changes=False)
+        s.act("click", label="Sun", type="ListRow", changes=False)
+        try:
+            for label in ["Intensity", "Light color", "Direction X"]:
+                expect(s.elements(label=label), f"the light editor has no control named “{label}”")
+            issues = s.call("audit", session=s.id, window=s.window, kinds=["unlabeled", "small"])
+            expect(issues["total"] == 0, f"the light editor audits with {issues['counts']}")
+        finally:
+            s.act("click", label="Outliner", changes=False)
 
     def viewport_commands():
         saved = s.command("camera.inspect")
@@ -252,6 +274,7 @@ def renderer_checks(s, live):
 
     checks = [("commands are registered", commands), ("rail tiles switch and fold", rail),
               ("menu shortcuts run their items", shortcuts), ("⌥ shading keys from the Outliner", shading_keys),
+              ("tool segments report selected", tool_segments), ("light editor controls are named", light_editor),
               ("viewport commands", viewport_commands), ("renaming shows in the Outliner", rename),
               ("actions report changes; until and wait", changes), ("capture", capture)]
     if not live:  # a live relaunch works too, but opens a second window on the screen for a moment

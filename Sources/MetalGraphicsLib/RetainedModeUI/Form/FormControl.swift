@@ -61,6 +61,9 @@ public enum FormMetrics {
 /// and a control given a constant keeps it, as in SwiftUI.
 open class FormControl : SingleChildElement {
   public private(set) var isDisabled = false
+  /// Names the control when its own text does not, as SwiftUI's `accessibilityLabel`: a slider
+  /// or colour well whose caption sits beside it in a row. Read by automation; nothing is drawn.
+  public private(set) var accessibilityLabel: String?
   /// Set while the mounted tree is live; what input handlers invalidate through.
   public private(set) weak var context: UIContext?
 
@@ -127,6 +130,21 @@ open class FormControl : SingleChildElement {
 
   /// Called when a mounted control is enabled or disabled, e.g. to give up focus.
   func disabledChanged(_ context: UIContext) {}
+
+  /// Built with a name for automation and assistive tools: `.accessibilityLabel("Intensity")`.
+  public func accessibilityLabel(_ label: String) -> Self {
+    self.accessibilityLabel = label.isEmpty ? nil : label
+    return self
+  }
+
+  /// Renames it; nothing is drawn, so nothing is invalidated.
+  public func setAccessibilityLabel(_ value: String, _ context: UIContext) -> Void {
+    self.accessibilityLabel = value.isEmpty ? nil : value
+  }
+}
+
+extension FormControl: AutomationLabelled {
+  package var automationLabel: String? { self.accessibilityLabel }
 }
 
 /// Something a control draws itself — a switch, a track, a check mark — at the size layout gives

@@ -191,6 +191,65 @@ private final class DragFixture: @unchecked Sendable {
     XCTAssertEqual(saved["total"], 0)
   }
 
+  /// ⇧ and ⌥ type what they do on a US keyboard, as a real key press does; ⌘ and plain keys
+  /// type the key.
+  func testAKeyTypesWhatItsModifiersMake() async throws {
+    XCTAssertEqual(HeadlessWindow.typedCharacters(for: "1", modifiers: .option), "\u{A1}")
+    XCTAssertEqual(HeadlessWindow.typedCharacters(for: "1", modifiers: .shift), "!")
+    XCTAssertEqual(HeadlessWindow.typedCharacters(for: "a", modifiers: .shift), "A")
+    XCTAssertEqual(HeadlessWindow.typedCharacters(for: "a", modifiers: [.command, .shift]), "A")
+    XCTAssertEqual(HeadlessWindow.typedCharacters(for: "e", modifiers: .option), "\u{B4}", "a dead key types its accent")
+    XCTAssertEqual(HeadlessWindow.typedCharacters(for: "a", modifiers: .command), "a")
+    XCTAssertEqual(HeadlessWindow.typedCharacters(for: .upArrow, modifiers: .option), String(KeyEquivalent.upArrow.character))
+
+    let fixture = Fixture()
+    let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let backend = HeadlessAutomation(app: app)
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Name"])
+    _ = try await backend.execute(["op": "act", "action": "key", "key": "1", "modifiers": ["option"]])
+    _ = try await backend.execute(["op": "act", "action": "key", "key": "1", "modifiers": ["shift"]])
+    XCTAssertEqual(fixture.field?.text, "\u{A1}!")
+  }
+
+  /// A segment and a list row say whether they are selected, and `changes` says when that
+  /// changes; a slider captioned beside it is named by its accessibility label.
+  func testSelectedStateAndAccessibilityLabels() async throws {
+    let scene = RetainedScene("Picker", id: "picker", defaultSize: CGSize(width: 320, height: 160)) { _ in
+      let picker = Picker("", selection: "a", onSelectionChange: { _ in }) {
+        Text("Apples").tag("a")
+        Text("Pears").tag("b")
+      }.pickerStyle(.segmented)
+      picker.onSelectionChange = { [unowned picker] tag in
+        if let context = picker.context, let value = tag.base as? String { picker.setSelection(value, context) }
+      }
+      return VStack(spacing: 12) {
+        picker
+        HStack(spacing: 8) {
+          Text("Volume")
+          Slider("", value: 0.5).accessibilityLabel("Volume level")
+        }
+      }
+    }
+    let app = HeadlessApp(scenes: [scene], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let backend = HeadlessAutomation(app: app)
+    let pears = try await backend.execute(["op": "inspect", "label": "Pears", "type": "HittableView"])
+    XCTAssertEqual(pears["elements"].array?.first?["selected"], false)
+    let before = backend.snapshots()
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Pears"])
+    let changes = before.changes(to: backend.snapshots())
+    let changed = changes["changed"].array ?? []
+    XCTAssertTrue(changed.contains { $0["label"] == "Pears" && $0["changed"]["selected"] == ["from": false, "to": true] }, "\(changes)")
+    XCTAssertTrue(changed.contains { $0["label"] == "Apples" && $0["selected"] == false }, "\(changes)")
+    let slider = try await backend.execute(["op": "inspect", "label": "Volume level"])
+    XCTAssertEqual(slider["elements"].array?.first?["type"], "Slider")
+    let audit = try await backend.execute(["op": "audit", "kinds": ["unlabeled"]])
+    XCTAssertEqual(audit["total"], 0)
+  }
+
   func testAShortcutKeyRunsItsMenuItemAndWaitsForIt() async throws {
     _ = NSApplication.shared
     let fixture = Fixture()

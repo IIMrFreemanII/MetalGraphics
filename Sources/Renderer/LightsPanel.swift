@@ -182,7 +182,7 @@ final class LightsPanel: DocumentPanel {
       document.editLight(id, group: group) { $0.color = color }
     }
     controls.color = color
-    let intensity = ValueSlider(value: light.intensity, range: 0...(light.kind == .directional ? max(10, light.intensity) : max(100, light.intensity)), format: { String(format: "%.1f", Double($0)) }) {
+    let intensity = ValueSlider("Intensity", value: light.intensity, range: 0...(light.kind == .directional ? max(10, light.intensity) : max(100, light.intensity)), format: { String(format: "%.1f", Double($0)) }) {
       [document] value, group in document.editLight(id, group: group) { $0.intensity = value }
     }
     controls.intensity = intensity
@@ -190,12 +190,12 @@ final class LightsPanel: DocumentPanel {
       document.editLight(id) { $0.castsShadows = enabled }
     }
     controls.casts = casts
-    let position: UIElement? = light.kind != .directional ? vector(light, .position, "Position") : nil
+    let position: UIElement? = light.kind != .directional ? vector(light, .position, "Position", name: "Position") : nil
     let direction: UIElement? = light.kind != .point
-      ? vector(light, .direction, light.kind == .spot ? "Direction (shines toward)" : "Direction toward light") : nil
+      ? vector(light, .direction, light.kind == .spot ? "Direction (shines toward)" : "Direction toward light", name: "Direction") : nil
     var range: UIElement?
     if light.kind != .directional {
-      let slider = ValueSlider(value: light.range, range: 0.1...50, format: { String(format: "%.1f m", Double($0)) }) {
+      let slider = ValueSlider("Range", value: light.range, range: 0.1...50, format: { String(format: "%.1f m", Double($0)) }) {
         [document] value, group in document.editLight(id, group: group) { $0.range = value }
       }
       controls.range = slider
@@ -203,7 +203,7 @@ final class LightsPanel: DocumentPanel {
     }
     var angle: UIElement?
     if light.kind == .spot {
-      let slider = ValueSlider(value: light.spotAngle, range: 1...89, format: { String(format: "%.0f\u{00B0}", Double($0)) }) {
+      let slider = ValueSlider("Outer angle", value: light.spotAngle, range: 1...89, format: { String(format: "%.0f\u{00B0}", Double($0)) }) {
         [document] value, group in document.editLight(id, group: group) { $0.spotAngle = value }
       }
       controls.angle = slider
@@ -223,20 +223,21 @@ final class LightsPanel: DocumentPanel {
     }.frame(maxWidth: .infinity, alignment: .leading).padding(Inset(vertical: 0, horizontal: 6))
   }
 
-  private func vector(_ light: SceneLight, _ property: LightProperty, _ title: String) -> UIElement {
+  /// `name` names its fields for automation: "Direction X".
+  private func vector(_ light: SceneLight, _ property: LightProperty, _ title: String, name: String) -> UIElement {
     let value = property.value(of: light)
     let id = light.id
     let tints: [float4] = [.hue(.red), .hue(.green), .hue(.blue)]
     let fields = property.axes.indices.map { axis in
-      AxisField(label: property.axes[axis], speed: property.speed, range: property.range, value: value[axis],
-                tint: tints[axis], inline: true) { [document] value, group in
+      AxisField(label: property.axes[axis], name: "\(name) \(property.axes[axis])", speed: property.speed,
+                range: property.range, value: value[axis], tint: tints[axis], inline: true) { [document] value, group in
         document.editLight(id, group: group) { property.set(value, axis: axis, in: &$0) }
       }
     }
     controls.axes[property] = fields
     return VStack(alignment: .leading, spacing: 3) {
       railLabel(title)
-      HStack(spacing: 6) { fields[0]; fields[1]; fields[2] }.frame(maxWidth: .infinity)
+      HStack(spacing: 4) { fields[0]; fields[1]; fields[2] }.frame(maxWidth: .infinity)
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 }
