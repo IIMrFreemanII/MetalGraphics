@@ -15,7 +15,7 @@ final class AutomationInspector: @unchecked Sendable {
   private var entries: [ObjectIdentifier: Entry] = [:]
   init(namespace: String) { self.namespace = namespace }
 
-  private func id(_ element: UIElement) -> String {
+  func id(_ element: UIElement) -> String {
     let key = ObjectIdentifier(element)
     if let entry = entries[key], entry.element === element { return entry.id }
     next += 1
@@ -24,7 +24,7 @@ final class AutomationInspector: @unchecked Sendable {
     return entry.id
   }
 
-  private func nodes(_ root: UIElement, _ context: UIContext) -> [(UIElement, Int)] {
+  func nodes(_ root: UIElement, _ context: UIContext) -> [(UIElement, Int)] {
     var result: [(UIElement, Int)] = []
     func visit(_ element: UIElement, _ depth: Int) {
       guard element.mounted, !element.isLeaving else { return }
@@ -72,7 +72,7 @@ final class AutomationInspector: @unchecked Sendable {
     return found ?? geometry(of: element)
   }
 
-  private static func label(_ element: UIElement) -> String? {
+  static func label(_ element: UIElement) -> String? {
     if let named = element as? any AutomationLabelled, let label = named.automationLabel, !label.isEmpty { return label }
     if let row = element as? ListRow, let label = row.label { return label }
     // An icon with a tooltip, such as a dock rail's tile, is named by its tooltip; content
@@ -130,7 +130,7 @@ final class AutomationInspector: @unchecked Sendable {
     return true
   }
 
-  private static func enabled(_ element: UIElement) -> Bool {
+  static func enabled(_ element: UIElement) -> Bool {
     var current: UIElement? = element
     while let e = current {
       if let control = e as? FormControl, control.isDisabled { return false }
@@ -139,7 +139,7 @@ final class AutomationInspector: @unchecked Sendable {
     return true
   }
 
-  private func record(_ element: UIElement, depth: Int, context: UIContext, size: float2) -> AutomationValue {
+  func record(_ element: UIElement, depth: Int, context: UIContext, size: float2) -> AutomationValue {
     let type = String(describing: Swift.type(of: element)).split(separator: "<").first.map(String.init) ?? "UIElement"
     var actions: [AutomationValue] = []
     if element is FormControl || element is any Hittable || (element is HelpElement && Self.label(element) != nil) {

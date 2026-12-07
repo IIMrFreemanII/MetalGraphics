@@ -146,6 +146,8 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   public var pointerStyle: PointerStyle { self.state.pointerStyle }
   /// Its saved scene storage for the next launch.
   public var persisted: String { self.state.persisted }
+  /// Its frames' times for automation's `perf`, when the app was launched for automation.
+  package var automationStats: AutomationFrameStats? { self.renderer.automationStats }
   public var isKey: Bool { self.app.keyWindow === self }
 
   /// Nothing animating, nothing to draw, nothing posted or sent to it.

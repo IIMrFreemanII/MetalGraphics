@@ -217,6 +217,30 @@ final class RendererAutomationTests: XCTestCase {
     return (app, try XCTUnwrap(app.window("cmd-\(id)")))
   }
 
+  func testStateSaveAndRestoreBringBackTheSceneSelectionAndCamera() async throws {
+    let (app, _) = try mount("cmd-state")
+    defer { app.close() }
+    let document = SceneDocument.shared
+    document.add(.sphere)
+    let sphere = try XCTUnwrap(document.capture.state.selection)
+    _ = try await RendererCameras.shared.perform("set", arguments: ["yaw": 1.25, "pitch": 0.5, "distance": 7])
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("renderer-state-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let saved = try await RendererState.save(["directory": .string(folder.path)])
+
+    document.replace(with: .starter)
+    _ = try await RendererCameras.shared.perform("set", arguments: ["yaw": 0, "pitch": 0, "distance": 3])
+    let restored = try await RendererState.restore(saved)
+
+    XCTAssertEqual(document.capture.state.scene.objects.count, 4)
+    XCTAssertEqual(document.capture.state.selectedIDs, [sphere])
+    XCTAssertEqual(restored["cameras"], 1)
+    let camera = try await RendererCameras.shared.perform("inspect", arguments: .null)
+    XCTAssertEqual(camera["yaw"].number ?? 0, 1.25, accuracy: 1e-5)
+    XCTAssertEqual(camera["distance"].number ?? 0, 7, accuracy: 1e-5)
+  }
+
   func testShadingProjectionAndOverlayCommands() async throws {
     let (app, _) = try mount("cmd-a")
     defer { app.close() }

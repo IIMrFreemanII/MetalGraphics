@@ -9,6 +9,9 @@ import MetalKit
 /// costs nothing, not even a wakeup per display refresh.
 open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   package private(set) var automationRevision: UInt64 = 0
+  /// Frame times for automation's `perf`: only in an app launched for automation; nil, each
+  /// frame pays one check.
+  package let automationStats: AutomationFrameStats? = AutomationFrameStats.isRecording ? AutomationFrameStats() : nil
   public let root = Frame(float2())
   public let scene: WindowScene
   private let makeRoot: @Sendable (WindowScene) -> UIElement
@@ -182,12 +185,12 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   }
 
   /// Whether its frames are paused, idle or hidden.
-  var isPaused: Bool {
+  package var isPaused: Bool {
     self.displayLink?.isPaused ?? false
   }
 
   /// Whether a frame would find something to do.
-  var hasWork: Bool {
+  package var hasWork: Bool {
     !self.uiContext.isIdle || self.handle?.hasEvents == true
   }
 
@@ -275,6 +278,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     guard let graphics = self.graphics2D, self.windowSize.x > 0, self.windowSize.y > 0 else {
       return false
     }
+    let frameStart = self.automationStats == nil ? 0 : mach_absolute_time()
     self.updateTime()
     self.handle?.takeEvents(into: &self.events)
     for event in self.events {
@@ -307,7 +311,8 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     //
     // The redrawn-area tint (`showDamage`) fades over a few frames after the last change, so
     // those frames are presented even though nothing changed.
-    if self.uiContext.needsRender || graphics.needsDamageFrames {
+    let drawn = self.uiContext.needsRender || graphics.needsDamageFrames
+    if drawn {
       graphics.time = self.time
       draw(graphics) {
         let renderStart = profiler.start()
@@ -317,6 +322,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     }
     self.input.endFrame()
     self.automationRevision &+= 1
+    self.automationStats?.add(since: frameStart, drawn: drawn)
     return true
   }
 }

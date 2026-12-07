@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "metalgraphics": {
+      "type": "stdio",
+      "command": "${CLAUDE_PROJECT_DIR:-.}/Tools/mcp-server.sh",
+      "args": []
+    }
+  }
+}

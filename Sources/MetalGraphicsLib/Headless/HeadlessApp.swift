@@ -83,6 +83,8 @@ import simd
 
   private let defaults: UserDefaults
   private let suiteName: String
+  /// Whether the suite is the app's to keep: an automation session's, restored on relaunch.
+  private let keepsDefaults: Bool
   private var saved: Saved?
   private var isClosed = false
   /// Scene storage for the windows `relaunch` reopens, by scene, oldest first.
@@ -103,13 +105,17 @@ import simd
   /// What the app last copied: a copy writes here, never to the real pasteboard.
   public var pasteboard: String? { HeadlessPasteboard.shared.text }
 
-  public init(scenes: [RetainedScene], screenSize: float2 = float2(1440, 900), pixelsPerPoint: Float = 2) {
+  /// `defaultsSuite`: a `UserDefaults` suite to keep the app's values in, kept after `close()`;
+  /// nil for a private, empty one removed then.
+  public init(scenes: [RetainedScene], screenSize: float2 = float2(1440, 900), pixelsPerPoint: Float = 2,
+              defaultsSuite: String? = nil) {
     precondition(Thread.isMainThread, "A HeadlessApp runs on the main thread, as the app's main thread does")
     Self.live?.close()
     self.scenes = scenes
     self.screenSize = screenSize
     self.pixelsPerPoint = pixelsPerPoint
-    self.suiteName = "MetalGraphics.HeadlessApp.\(UUID().uuidString)"
+    self.suiteName = defaultsSuite ?? "MetalGraphics.HeadlessApp.\(UUID().uuidString)"
+    self.keepsDefaults = defaultsSuite != nil
     self.defaults = UserDefaults(suiteName: self.suiteName)!
 
     let state = ThreadState.current
@@ -170,11 +176,22 @@ import simd
     self.saved = nil
     ThemeStore.shared.appearanceOverride = nil
     ThemeStore.shared.setSystemAppearance(.light)
-    self.defaults.removePersistentDomain(forName: self.suiteName)
+    if !self.keepsDefaults { self.defaults.removePersistentDomain(forName: self.suiteName) }
     if Self.live === self { Self.live = nil }
   }
 
   // MARK: - Windows
+
+  /// Opens a window of each scene with the storage it saved (`HeadlessWindow.persisted`), in
+  /// order, and steps their first frame; the first group when none of the scenes is declared.
+  public func launch(restoring windows: [(sceneID: String, storage: String)]) {
+    let declared = windows.filter { window in self.scenes.contains { $0.id == window.sceneID } }
+    guard !declared.isEmpty else { self.launch(); return }
+    for window in declared { self.restoring[window.sceneID, default: []].append(window.storage) }
+    for window in declared { self.open(id: window.sceneID) }
+    self.restoring.removeAll()
+    self.step()
+  }
 
   /// Opens the first group (or the first scene when all are single) and steps its first frame.
   @discardableResult

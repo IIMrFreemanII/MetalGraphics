@@ -35,6 +35,47 @@ import simd
       }
       return ["completed": true, "results": .array(results)]
     case "window": return try windowAction(request)
+    case "audit":
+      let targets = request["window"] == .null ? WindowRegistry.live : [try selectWindow(request)]
+      var results: [AutomationValue] = []
+      for handle in targets {
+        let id = handle.automationID
+        let inspector = inspector(id)
+        let result = try await onRenderer(handle) { renderer in
+          guard renderer.automationFrame() else { throw AutomationError("window_not_ready", "Window has no drawable size yet") }
+          var result = inspector.audit(root: renderer.root, context: renderer.uiContext, size: renderer.windowSize, request: request).object!
+          result["window"] = .string(id)
+          result["scene"] = .string(renderer.scene.sceneID)
+          return .object(result)
+        }
+        results.append(result)
+      }
+      return HeadlessAutomation.mergeAudits(results)
+    case "perf":
+      // With a duration, the app is left alone for that long: a window with nothing to do
+      // pauses its frames, and draws none in it.
+      let duration = request["duration"].number ?? 0
+      guard duration.isFinite, duration >= 0, duration <= 60 else { throw AutomationError("invalid_argument", "duration must be between 0 and 60 seconds") }
+      if duration > 0 {
+        for handle in WindowRegistry.live { _ = try? await onRenderer(handle) { renderer in _ = renderer.automationStats?.take(); return .null } }
+        try await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+      }
+      var windows: [AutomationValue] = []
+      var idle = true
+      for handle in WindowRegistry.live {
+        let id = handle.automationID
+        guard let item = try? await onRenderer(handle, { renderer in
+          var item = HeadlessAutomation.statsValue(renderer.automationStats?.take())
+          item["id"] = .string(id)
+          item["scene"] = .string(renderer.scene.sceneID)
+          item["paused"] = .bool(renderer.isPaused)
+          item["idle"] = .bool(!renderer.hasWork)
+          return .object(item)
+        }) else { continue }
+        if item["idle"].bool == false { idle = false }
+        windows.append(item)
+      }
+      return ["windows": .array(windows), "idle": .bool(idle), "seconds": .number(duration)]
     case "inspect", "assert", "capture", "act": break
     default: throw AutomationError("unsupported_operation", "Unknown live operation")
     }
@@ -45,8 +86,7 @@ import simd
       if let shortcut = try menuShortcut(request) { return shortcut }
     }
     let id = handle.automationID
-    let inspector = inspectors[id] ?? AutomationInspector(namespace: id)
-    inspectors[id] = inspector
+    let inspector = inspector(id)
     return try await onRenderer(handle) { renderer in
       guard renderer.automationFrame() else { throw AutomationError("window_not_ready", "Window has no drawable size yet") }
       func completed(_ value: AutomationValue, _ level: String = "input") -> AutomationValue {
@@ -86,6 +126,33 @@ import simd
         return completed(["ok": true])
       }
     }
+  }
+
+  private func inspector(_ id: String) -> AutomationInspector {
+    if let inspector = inspectors[id] { return inspector }
+    let inspector = AutomationInspector(namespace: id)
+    inspectors[id] = inspector
+    return inspector
+  }
+
+  /// Every window's labelled elements, for an action's `changes`. Each is read after a frame,
+  /// so input and posted model changes have reached its tree.
+  func snapshots() async -> AutomationWindowSnapshots {
+    var windows: [AutomationWindowSnapshots.Window] = []
+    for handle in WindowRegistry.live {
+      let id = handle.automationID
+      let inspector = inspector(id)
+      let title = WindowRegistry.view(for: handle)?.window?.title ?? ""
+      let read = SnapshotBox()
+      _ = try? await onRenderer(handle) { renderer in
+        renderer.automationFrame()
+        read.snapshot = inspector.snapshot(root: renderer.root, context: renderer.uiContext, size: renderer.windowSize)
+        read.scene = renderer.scene.sceneID
+        return .null
+      }
+      windows.append(.init(id: id, scene: read.scene, title: title, snapshot: read.snapshot))
+    }
+    return AutomationWindowSnapshots(windows: windows)
   }
 
   private func windows() async throws -> AutomationValue {
@@ -255,6 +322,12 @@ import simd
     let data = Data(bgra) as CFData
     return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue), provider: CGDataProvider(data: data)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
   }
+}
+
+/// A window's snapshot, written on its thread and read once the read finished.
+private final class SnapshotBox: @unchecked Sendable {
+  var snapshot = AutomationSnapshot()
+  var scene = ""
 }
 
 private final class RendererCompletion: @unchecked Sendable {

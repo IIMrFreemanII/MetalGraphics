@@ -32,6 +32,8 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
   private let sessionKey = "MetalGraphics.SceneWindows"
   /// Least recently active first, so restoring in this order brings the last key window forward.
   private var hosted: [HostedWindow] = []
+  /// The running app's, for automation to save its windows with `state save`.
+  package private(set) static weak var current: RetainedApplication?
 
   init(scenes: [RetainedScene], defaults: UserDefaults = .standard,
        shouldClose: @escaping @MainActor (String) -> Bool = { _ in true },
@@ -52,8 +54,9 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
   ) {
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
-    let delegate = RetainedApplication(scenes: scenes, shouldClose: shouldClose, shouldQuit: shouldQuit)
+    let delegate = RetainedApplication(scenes: scenes, defaults: UIStorage.defaults, shouldClose: shouldClose, shouldQuit: shouldQuit)
     app.delegate = delegate
+    current = delegate
     setup()
     Windows.setOpener { [weak delegate] id in delegate?.open(id: id) }
     RetainedAppMenus.install(scenes: scenes, customize: menus)
@@ -166,7 +169,7 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
     self.defaults.bool(forKey: "NSQuitAlwaysKeepsWindows")
   }
 
-  func saveWindows() {
+  package func saveWindows() {
     guard self.keepsWindows else {
       self.defaults.removeObject(forKey: self.sessionKey)
       return
