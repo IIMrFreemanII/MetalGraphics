@@ -35,16 +35,19 @@ enum RendererApp {
       SceneDocument.shared.replace(with: .starter)
       RendererDock.space.reset()
       app.manageDocking(RendererDock.space)
-    }, commands: automationCommands) { return }
+    }, commands: automationCommands, menus: installMenus) { return }
     RetainedApplication.run(
       scenes: [scene], shouldClose: { _ in RendererFiles.confirmReplacement() },
       shouldQuit: { RendererFiles.confirmReplacement() }
     ) {
       DockWindows.manage(RendererDock.space)
       AutomationHost.enableLiveIfRequested(commands: automationCommands)
-    } menus: { main, file in
-      RendererFiles.install(in: main, file: file)
-    }
+    } menus: { installMenus($0, $1) }
+  }
+
+  /// The menu bar's own items, live and in headless sessions.
+  @MainActor static func installMenus(_ main: NSMenu, _ file: NSMenu) {
+    RendererFiles.install(in: main, file: file)
   }
 
   @MainActor static var automationCommands: [String: AutomationHost.Command] {
