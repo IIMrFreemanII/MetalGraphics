@@ -105,8 +105,14 @@ import simd
       return metadata(["closed": true])
     case "command":
       throw AutomationError("unsupported_command", "Native AppKit commands are unavailable in headless mode. Register an application command.")
+    case "native":
+      // The session's menu bar and the native panels its menus open, as in a live session.
+      let result = try NativeAutomation.execute(request)
+      revision += 1
+      return metadata(result)
     case "inspect", "assert", "capture", "act", "close":
       let window = try window(request)
+      if op == "act", let shortcut = try await menuShortcut(request, window: window) { return shortcut }
       let inspector = inspector(window)
       if op == "inspect" {
         return metadata(window.perform { inspector.inspect(root: window.root, context: window.context, size: window.size, query: request) })
@@ -145,6 +151,25 @@ import simd
       return metadata(["completed": true, "settled": .bool(settled), "completion": request["wait"].string == "gpu" ? "gpu" : "input"])
     default: throw AutomationError("unsupported_operation", "Unknown operation \(op).")
     }
+  }
+
+  /// A ⌘ or ⌃ key runs the enabled menu item with that shortcut, as in a live session, and the
+  /// window never sees the key. The request waits until the item's handler returns, or until it
+  /// opens a modal (a Save panel), which `native dialogs` then answers; then the windows settle.
+  private func menuShortcut(_ request: AutomationValue, window: HeadlessWindow) async throws -> AutomationValue? {
+    guard let (item, path) = try NativeAutomation.shortcut(for: request) else { return nil }
+    app.makeKey(window)
+    let run = NativeAutomation.invoke(item)
+    let deadline = Date().addingTimeInterval(5)
+    while !run.finished, NSApp.modalWindow == nil, Date() < deadline {
+      try await Task.sleep(nanoseconds: 2_000_000)
+    }
+    revision += 1
+    let settled = app.settle(maxFrames: 120) != nil
+    return metadata([
+      "menu": .array(path.map(AutomationValue.string)), "completed": .bool(run.finished),
+      "modal": .bool(NSApp.modalWindow != nil), "settled": .bool(settled),
+    ])
   }
 
   func completeCommand(_ value: AutomationValue) -> AutomationValue {

@@ -64,11 +64,35 @@ import MetalGraphicsAutomationProtocol
     return search(NSApp.mainMenu, []).map { (item: $0.0, path: $0.1) }
   }
 
+  /// The menu item an `act` request's key would run: a `key` action with command or control,
+  /// not opted out with `menu: false`, matching an enabled item's shortcut.
+  static func shortcut(for request: AutomationValue) throws -> (item: NSMenuItem, path: [String])? {
+    guard request["action"].string == "key", request["menu"].bool != false else { return nil }
+    let modifiers = try AutomationInspector.modifiers(request["modifiers"])
+    guard !modifiers.intersection([.command, .control]).isEmpty else { return nil }
+    let key = try AutomationInspector.key(request["key"])
+    return menuItem(forKey: key.character, modifiers: modifiers)
+  }
+
+  /// A menu item's run: started when its handler is entered, finished when it returned. A
+  /// handler that opens a modal loop stays started and unfinished until the modal ends.
+  @MainActor final class Invocation {
+    fileprivate(set) var started = false
+    fileprivate(set) var finished = false
+  }
+
   /// Runs a menu item as choosing it would, after this request returns: its handler may open a
   /// modal loop that a later request has to see.
-  static func invoke(_ item: NSMenuItem) {
-    guard let action = item.action else { return }
-    enqueue { _ = NSApp.sendAction(action, to: item.target, from: item) }
+  @discardableResult
+  static func invoke(_ item: NSMenuItem) -> Invocation {
+    let run = Invocation()
+    guard let action = item.action else { run.started = true; run.finished = true; return run }
+    enqueue {
+      run.started = true
+      _ = NSApp.sendAction(action, to: item.target, from: item)
+      run.finished = true
+    }
+    return run
   }
 
   /// The shortcut's modifiers by the names `act` takes, shift included for a capital letter.

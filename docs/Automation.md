@@ -102,11 +102,11 @@ An ordinary launch opens no automation listener. Enabled instances publish user-
 | `capture` | Session, window and optional element/label crop. Returns PNG image content. Optional reference path and tolerance compare decoded pixels. |
 | `step` | Headless clock advancement with frames and dt. Or settle=true with maxFrames. |
 | `command` | Session, name and arguments. Omit name to list registered commands. |
-| `native` | Live menus/menu/dialogs/dialog operations. |
+| `native` | Menus/menu/dialogs/dialog operations, live and headless. |
 | `window` | Open a scene, activate, resize or close a window. |
 | `session_close` | Closes a process launched by this MCP server. |
 
-A live `key` with command or control goes to the menu bar first, as a real key press does: when an enabled menu item has that shortcut, it runs (queued, so a modal it opens can be answered with `native dialogs`) and the result names it, `"menu": ["Object", "Duplicate Selection"]`; the window does not see the key. With no enabled item, or with `"menu": false`, the key goes to the window. `native menus` lists each item's `key` and `modifiers`. Headless sessions have no menu bar: run a menu's command through `command` there.
+A `key` with command or control goes to the menu bar first, as a real key press does, live and headless: when an enabled menu item has that shortcut, it runs (queued, so a modal it opens can be answered with `native dialogs`) and the result names it, `"menu": ["Object", "Duplicate Selection"]`; the window does not see the key. With no enabled item, or with `"menu": false`, the key goes to the window. `native menus` lists each item's `key` and `modifiers`. A headless session builds the app's menu bar too (hidden: the process is an accessory), and its request returns once the item's handler has: `completed` is true, or `modal` is true when the item opened a panel, which `native dialogs` and `dialog` answer as in a live session. With no key window there, menu items aimed at the first responder (Cut, Copy, Paste, Select All) are disabled, so those keys reach the window's focused element. Apps pass their menus to `AutomationHost.runHeadlessIfRequested(..., menus:)`, the same closure as `RetainedApplication.run`'s.
 
 Actions use window content points with the origin at the top left. Drag uses `to: [x, y]` and optional steps. Scroll uses `delta: [dx, dy]`. Key accepts a character or a name such as return, tab, escape, delete, or left, with modifier names command, shift, option and control. Type inserts text; focus the field and send Command-A first to replace its value.
 

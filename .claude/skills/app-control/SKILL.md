@@ -38,7 +38,7 @@ Labels come from a control's text, a text field's prompt, a list row's label, or
 
 MCP is the fast path: a live click or key takes ~1 ms, `inspect` ~8 ms, a live capture ~250 ms and a headless one ~30 ms, against ~230 ms a click with `uidrive`. Keep one `Tools/mcp_client.py` process for a whole check. A live launch uses the user's real preferences (viewport options, dock layout): put back what a run changes.
 
-Menu shortcuts work live: `act` `key` with `command`/`control` runs the enabled menu item that has the shortcut (⌘D Duplicate, ⌘Z Undo, ⇧⌘S Save As…, ⌥⌘C Show/Hide Chat) and returns its `menu` path; otherwise the key reaches the window, as with real input. `"menu": false` sends it straight to the window. `native menus` lists shortcuts with their `modifiers`.
+Menu shortcuts work live and headless: `act` `key` with `command`/`control` runs the enabled menu item that has the shortcut (⌘D Duplicate, ⌘Z Undo, ⇧⌘S Save As…, ⌥⌘C Show/Hide Chat) and returns its `menu` path; otherwise the key reaches the window, as with real input. Headless, the request waits for the item: `completed`, or `modal` when it opened a panel; answer that with `native dialogs`/`dialog`, which work headless too. `"menu": false` sends it straight to the window. `native menus` lists shortcuts with their `modifiers`.
 
 Typing inserts into the focused control. To replace a value, click the field, send key `a` with modifier `command`, then type. Use actual `act` interactions to verify buttons, fields and gizmos. Use registered `command` operations to prepare scene fixtures or inspect model state.
 
@@ -81,7 +81,7 @@ To test navigation through real input, use `act` with right-button `mouseDown`, 
 
 ## Native windows and dialogs
 
-Live `window` supports open (scene ID), activate, resize (size), and close. `native` supports:
+Live `window` supports open (scene ID), activate, resize (size), and close. `native` (live and headless) supports:
 
 - `menus` to discover paths, enabled state and key equivalents.
 - `menu` with `path: "File > Save Scene As…"` to invoke a menu (or press its shortcut with `act`). The response can be queued because its handler may open a modal loop.

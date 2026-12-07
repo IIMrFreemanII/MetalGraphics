@@ -157,11 +157,7 @@ import simd
   /// shortcut runs (after this returns, in case it opens a modal), and the window never sees the
   /// key. With no such item, or `menu: false`, the key goes to the window.
   private func menuShortcut(_ request: AutomationValue) throws -> AutomationValue? {
-    guard request["action"].string == "key", request["menu"].bool != false else { return nil }
-    let modifiers = try AutomationInspector.modifiers(request["modifiers"])
-    guard !modifiers.intersection([.command, .control]).isEmpty else { return nil }
-    let key = try AutomationInspector.key(request["key"])
-    guard let (item, path) = NativeAutomation.menuItem(forKey: key.character, modifiers: modifiers) else { return nil }
+    guard let (item, path) = try NativeAutomation.shortcut(for: request) else { return nil }
     NativeAutomation.invoke(item)
     return ["ok": true, "menu": .array(path.map(AutomationValue.string)), "queued": true, "completion": "input"]
   }

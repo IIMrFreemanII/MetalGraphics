@@ -14,7 +14,8 @@ import simd
   /// when enabled, serves requests on the AppKit run loop without showing a window.
   public static func runHeadlessIfRequested(
     scenes: [RetainedScene], configure: (HeadlessApp) -> Void = { _ in },
-    commands: [String: Command] = [:]
+    commands: [String: Command] = [:],
+    menus: @MainActor (NSMenu, NSMenu) -> Void = { _, _ in }
   ) -> Bool {
     let environment = ProcessInfo.processInfo.environment
     guard environment["METALGRAPHICS_AUTOMATION_MODE"] == "headless" else { return false }
@@ -37,6 +38,9 @@ import simd
       nativeApp.setActivationPolicy(.accessory)
       let app = HeadlessApp(scenes: resizedScenes, pixelsPerPoint: Float(scale))
       configure(app)
+      // The live app's menu bar, so a ⌘ or ⌃ key reaches the same commands. An accessory app
+      // shows no menu bar.
+      RetainedAppMenus.install(scenes: scenes, customize: menus)
       if let theme = environment["METALGRAPHICS_AUTOMATION_THEME"] {
         guard theme == "light" || theme == "dark" else { app.close(); throw AutomationError("invalid_configuration", "Theme must be light or dark.") }
         app.setAppearance(theme == "dark" ? .dark : .light)

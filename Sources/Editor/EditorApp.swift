@@ -11,7 +11,7 @@ enum EditorApp {
       EditorScenes.resetForTesting()
       IDE.ensureOutlinePanel()
       app.manageDocking(IDE.space)
-    }) { return }
+    }, menus: { _, file in file.addCommand("Open Folder…") { IDE.chooseFolder() } }) { return }
     UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": false])
     RetainedApplication.run(scenes: EditorScenes.all) {
       IDE.ensureOutlinePanel()

@@ -191,6 +191,38 @@ private final class DragFixture: @unchecked Sendable {
     XCTAssertEqual(saved["total"], 0)
   }
 
+  func testAShortcutKeyRunsItsMenuItemAndWaitsForIt() async throws {
+    _ = NSApplication.shared
+    let fixture = Fixture()
+    let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let previous = NSApp.mainMenu
+    defer { NSApp.mainMenu = previous }
+    let bar = NSMenu(title: "Main")
+    let file = NSMenu(title: "File")
+    file.addCommand("Count", key: "k") { fixture.clicks += 10 }
+    let holder = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
+    holder.submenu = file
+    bar.addItem(holder)
+    NSApp.mainMenu = bar
+    let backend = HeadlessAutomation(app: app)
+
+    let result = try await backend.execute(["op": "act", "action": "key", "key": "k", "modifiers": ["command"]])
+    XCTAssertEqual(result["menu"], ["File", "Count"])
+    XCTAssertEqual(result["completed"], true, "the request returns after the item ran")
+    XCTAssertEqual(result["modal"], false)
+    XCTAssertEqual(fixture.clicks, 10)
+    // No item has ⌘J, and menu: false skips the menu bar: both reach the window.
+    let passed = try await backend.execute(["op": "act", "action": "key", "key": "j", "modifiers": ["command"]])
+    XCTAssertEqual(passed["menu"], .null)
+    _ = try await backend.execute(["op": "act", "action": "key", "key": "k", "modifiers": ["command"], "menu": false])
+    XCTAssertEqual(fixture.clicks, 10)
+    let menus = try await backend.execute(["op": "native", "action": "menus"])
+    let count = try XCTUnwrap(menus["items"].array?.first { $0["title"] == "Count" })
+    XCTAssertEqual(count["modifiers"], ["command"])
+  }
+
   func testTypingAndAssertionsUseRetainedState() async throws {
     let fixture = Fixture()
     let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)
