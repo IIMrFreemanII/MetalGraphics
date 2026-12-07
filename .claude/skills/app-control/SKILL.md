@@ -34,25 +34,46 @@ Call `apps` first. Attach to the appropriate enabled session, or call `launch` w
 4. Use `batch` for an ordered sequence. Every action has `op`, such as `act`, `inspect`, `assert`, or `command`. The batch stops at the first error and returns its index and completed results. It does not roll back previous actions.
 5. Check results using `inspect` or `assert` with an `expected` object. Request `capture` for visual questions. It returns PNG image content directly and supports an element crop. Optional absolute `reference` path and per-channel `tolerance` compare decoded pixels.
 
+Labels come from a control's text, a text field's prompt, a list row's label, or, for an icon with no text of its own, its tooltip (`.help`). When a label matches several elements, a control wins, then something that takes a press (or a tooltip-labelled icon), then a list row, over plain text; otherwise use the ID from `inspect`. `act` with action `pointer` and a `point` hovers (tooltips show after 0.6 s).
+
+MCP is the fast path: a live click or key takes ~1 ms, `inspect` ~8 ms, a live capture ~250 ms and a headless one ~30 ms, against ~230 ms a click with `uidrive`. Keep one `Tools/mcp_client.py` process for a whole check. A live launch uses the user's real preferences (viewport options, dock layout): put back what a run changes.
+
 Typing inserts into the focused control. To replace a value, click the field, send key `a` with modifier `command`, then type. Use actual `act` interactions to verify buttons, fields and gizmos. Use registered `command` operations to prepare scene fixtures or inspect model state.
 
 Responses distinguish input/layout completion from GPU completion. Use `wait: "gpu"` on an action or `capture` when the pixels matter. A live input response does not claim that WindowServer has presented the frame. Headless `step` advances the fake clock with `frames` and `dt`; bounded settling is available. Inspect `settled`/`idle` and timeouts instead of inserting fixed sleeps. Animated scenes may deliberately remain active.
 
 ## Renderer commands
 
-Call `command` without a name to discover registered operations. Renderer includes `scene.inspect`, `scene.select`, `scene.add`, `scene.transform`, `scene.light`, `scene.shadows`, `scene.undo`, `scene.redo`, `scene.save`, `scene.open`, `scene.duplicate`, `scene.delete`, and camera operations.
+Call `command` without a name to list what is registered; the list is the truth when it differs from this one. Renderer's window is a chat-centred studio: a title row (scene menu, Select/Move/Rotate/Scale, + Add), an icon rail (Outliner, Inspector, Lights, Shader, Renders), the viewport with glass overlays, and the Chat column. The rail's icons are clicked by their names (`label: "Lights"`); clicking the shown one folds the side to the rail.
 
-`scene.transform` accepts object `id` (defaults to selection), `position`, `rotation` in degrees, `scale`, `color`, and `name`. Supply one `group` UUID for a gesture's repeated transforms when using commands. UI gestures already group their undo. File commands take an explicit absolute `path`. `camera.inspect` discovers per-viewport IDs; camera commands take `viewportID` when multiple views exist. Camera yaw/pitch use radians.
+Scene (`scene.*`), all on the shared document and its undo history:
 
-## Renderer agent requests
+- `inspect` returns the scene, `selectedIDs` (last is primary), `documentID`, `revision` and `viewportOptions` by viewport id (`shading`, `projection`, `grid`, `gizmos`, `hover`).
+- `select` takes `id` or `ids`. `add` takes `shape` (`cube`, `sphere`, `plane`) and optional `id` and object fields. `duplicate`, `delete` (`id`), `undo`, `redo`.
+- `transform`: `id` (defaults to the selection), `position`, `rotation` in degrees, `scale`, `color`, `name`; one `group` UUID makes repeated transforms one undo step (UI gestures already group).
+- `renameObject` `{"id", "name"}`: one undo step; a taken name gets a number.
+- Lights: `addLight` (`kind` directional/point/spot, optional `id`, `name`, `direction`, `position`, `color`, `intensity` 0–10000, `range`, `spotAngle` 1–89, `castsShadows`; at most 8), `updateLight` (`id` plus any of those, optional `group`), `removeLight` (`id`). `light` sets the sun's `direction`; `shadows` takes `enabled`.
+- `applyPatch`: explicit-ID operations with `documentID` and `expectedRevision` from `inspect`, applied atomically. Schemas in [Automation.md](../../../docs/Automation.md).
+- `save`, `open`: an absolute `path`.
 
-Renderer handles Ask Agent submissions automatically through the selected installed, signed-in Codex or Claude Code CLI. Do not start a second consumer or ask the user to return to chat for each submission. Inspect progress, terminal results, and the frozen `agent: {provider, model}` selection through MCP. Provider and model are separate settings; Codex and Claude are connected. Claude uses `claude auth login`; do not ask for tokens or copy credentials. The Ask Agent Provider and Model pickers change future submissions immediately; existing requests retain their original selection. Model options use Codex’s local cache plus Provider default and Custom… (Model ID). Claude offers Sonnet, Opus, Haiku, Provider default, and Custom…; models require access on the user’s Claude account. Use actual picker interactions for UI switching tests, and preserve existing queued/running request selections. Future adapters implement `SceneAgentBackend` and register in `SceneAgentBackends` with a corresponding available entry in `SceneAgentCatalog`, keeping queue/validation/undo shared. Never substitute a different provider or feed Claude model IDs to Codex. For external/manual queue handling or deterministic tests, launch the app with `METALGRAPHICS_AGENT_AUTOMATIC=0` in the app/server environment; this does not disable MCP. Automatic handling also works headlessly and without the MCP endpoint enabled. Configuration and sign-in guidance are in [Renderer.md](../../../docs/Renderer.md#ask-an-agent).
+Viewport and camera, routed to a viewport (`viewportID` from `camera.inspect`, optional with one viewport):
 
-When the user asks you to handle a request manually, discover `agent.requests` through `command` and claim the intended queued request using `agent.claim` with `requestID` and a descriptive `consumer`. The returned scene, `selectedIDs`, camera, documentID, and revision are frozen at submission. Use these IDs to resolve “this” or “these”; current selection may have changed. Respect existing claims. In automatic mode queued requests wait for the single provider worker; in external mode they wait for a client. Never duplicate an already running request.
+- `viewport.setShading` `{"shading": "lit|unlit|normals|wireframe|clay"}`, `viewport.setProjection` `{"projection": "perspective|orthographic"}`, `viewport.setOverlays` with any of `grid`, `gizmos`, `hover`.
+- `view.snap` `{"axis": "+x|-x|+y|-y|+z|-z"}`: look down an axis at once.
+- `camera.inspect`, `set` (`target`, `distance`, `yaw`, `pitch` in radians with pitch up to ±π/2, `projection`), `orbit`, `pan` (`delta`), `zoom` (`amount`), `look`, `fly`, `frame`.
 
-Submit all edits for the request through `agent.apply` with `requestID`, `claimToken`, `operations`, and a short result `message`. This is a single atomic undo step. Do not substitute `batch` or several `scene.transform` calls: those can partially apply and bypass request cancellation/conflict checks. `agent.fail` reports an inability to fulfill a claimed request. Cancellation or `scene_conflict` ends that attempt; inspect the changed state and explain the conflict rather than silently rebasing the captured request. The user can submit a new request. Every queued request retains its submission revision, so an earlier successful request can invalidate later queued snapshots too. An identical completion retry is idempotent.
+Keys in the window: Q W E R pick the tool and ⌥1–⌥5 the shading wherever the focus is, unless a text field takes the letter; F frames with the viewport focused.
 
-For direct edits without a queued request, `scene.inspect` supplies `documentID` and scene `revision`; `scene.applyPatch` accepts those as `documentID` and `expectedRevision` plus explicit-ID operations. Headless `automationRevision` tracks transport operations separately. `scene.select` accepts `ids` for multi-selection. Patch schemas and examples are in [Automation.md](../../../docs/Automation.md).
+## Renderer chat
+
+The Chat column runs Claude Code with the user's sign-in (`claude auth login`; never ask for tokens). Drive it with `chat.*`, the same paths the panel uses; each returns what `chat.inspect` does (title, mode, model, `running`, status, pending approval, the chats, every turn with its blocks):
+
+- `chat.inspect` (optional `chatID`), `chat.new`, `chat.select` (`chatID`), `chat.rename` (`chatID`, `title`; no title restores the automatic one).
+- `chat.send` `{"text", "references": ["mg://…"], "images": ["/abs.png"]}` starts a turn, or reaches the running one at its next step. Poll `chat.inspect` until `running` is false.
+- `chat.stop`; `chat.mode` (`ask`, `auto`, `plan`); `chat.model` (an alias or ID, empty for the default).
+- `chat.decide` (`allowOnce`, `allowForTurn`, `deny`) answers a pending approval; `chat.undo`, `chat.rewind`, `chat.runPlan` take a `turn` number.
+
+A turn costs the user's Claude usage: send one only when the task needs it. More in [Automation.md](../../../docs/Automation.md#chat) and [Renderer.md](../../../docs/Renderer.md#chat-with-claude).
 
 To test navigation through real input, use `act` with right-button `mouseDown`, `pointer` motion, and `keyDown`/`keyUp` for WASD/QE. Headless `step` advances held movement; release keys and the mouse in cleanup. Held inputs default to zero settling frames. Click and drag accept `modifiers` and `button`, so Command-click tests actual multi-selection. The viewport only flies while right mouse is captured; prompt typing must not move it.
 
