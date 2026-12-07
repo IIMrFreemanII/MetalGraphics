@@ -284,10 +284,16 @@ dozen bytes a line, and shaped layouts for at most 2,000 lines.
 - Multiple cursors are in the model (`EditorSelection`, every command maps over its ranges); the
   pointer does not make them yet.
 
+## Pasted items and content height
+
+- `onPasteItems { items in … }` (a modifier, or the `onPasteItems` property) gets what ⌘V pastes when the pasteboard has no text but files or an image: `[ExternalItem]`, `.file(URL)` or `.image(Data)` (PNG). The view reads the pasteboard on the main thread and posts `.pasteItems`; the focused editor's handler returns whether it took them (false or no handler does nothing). A paste with text is unchanged: a key with the text in it.
+- `contentHeight` is the height of the laid-out text in points: every line, soft-wrapped ones included, plus the insets; what the scroll view's content height is. `onContentHeightChange { height in … }` is called after layout, only when it changed, and once for the first layout. A chat composer sets its own height from it. Nothing runs per frame while the height holds still: it is compared when layout or an edit's refresh ends.
+
 ## Tests
 
 - `UIHarness` (`Tests/MetalGraphicsLibTests/Support/UIHarness.swift`): `compose(_:selected:)` and
   `commit(_:)` send what an input method would; `advance` fires blinks and background styling.
+- `UIHarness` and `HeadlessWindow`: `paste(_ items: [ExternalItem])` pastes files or an image.
 - `HeadlessWindow`: `compose`, `commit`, `textInput` (the snapshot the view would have), and
   `app.pasteboard` for what was copied.
 - The demos' end-to-end tests: `Tests/DemoTests/CodeEditorDemoE2ETests.swift`,

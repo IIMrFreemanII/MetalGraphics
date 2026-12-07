@@ -7,9 +7,8 @@ import Foundation
 ///     @State var selected: Tab = UIStorage.value("Tabs.selected", default: .home)
 ///     func select(_ tab: Tab) { self.selected = tab; UIStorage.set(tab, for: "Tabs.selected") }
 ///
-/// One value per key for the whole app. For a value each window keeps for itself, like SwiftUI's
-/// `@SceneStorage`, use the window's `UISceneStorage` (`WindowScene.storage`); it writes here
-/// too, so this holds the value last used in any window.
+/// One value per key for the whole app. For a window's own value, use its `WindowScene.storage`.
+/// Scene storage also writes here so new windows can start with the last value used.
 ///
 /// Read once per component creation and written on user actions — never per frame.
 public enum UIStorage {
@@ -26,8 +25,8 @@ public enum UIStorage {
   }
 }
 
-/// One window's storage, like SwiftUI's `@SceneStorage`: each window reopens on its own values
-/// after a hot reload or a relaunch, and a new window starts from the values last used in any.
+/// Each window reopens with its own values after a hot reload or relaunch. A new window
+/// starts from the values last used in any window.
 ///
 ///     @State var selected: Tab
 ///     init(scene: WindowScene) {
@@ -35,18 +34,12 @@ public enum UIStorage {
 ///     }
 ///     func select(_ tab: Tab) { self.selected = tab; self.scene.storage.set(tab, for: "Tabs.selected") }
 ///
-/// The values are kept as one JSON string that `persist` hands to the window's `@SceneStorage`,
-/// which SwiftUI saves and restores with the window. Read once per component creation and
-/// written on user actions — never per frame.
-///
-/// Like the rest of a window's tree, it belongs to the window's thread; `persist` is called on
-/// it, and hops to the main thread for SwiftUI.
+/// The host receives the values as a JSON string through `persist` on the window thread.
+/// Pass that string to the next window's initializer to restore its values.
 public final class UISceneStorage {
   private var values: [String: String]
   private let persist: (@Sendable (String) -> Void)?
-  /// While set, changes are kept but not persisted: set while the window's first tree is built.
-  /// What it saves then are the fallback values, and SwiftUI may not have restored the window's
-  /// own yet: persisting them would race the restore and could replace the restored values.
+  /// Suppresses saves of initial values while the first tree is being built.
   var holdsChanges = false
 
   /// Whether a value this store lacks falls back to the one last set in any window, and a value

@@ -5,6 +5,8 @@ description: Headless UI tests for MetalGraphicsLib's retained-mode UI and for t
 
 # Headless UI tests
 
+For interactive app control, first read [app-control](../app-control/SKILL.md). Use its MCP headless/live workflow for discovery, actions, batching and captures. This skill remains the reference for XCTest and golden-image regressions.
+
 `MetalGraphicsLibTests` (an XCTest bundle with no host app, in `Tests/MetalGraphicsLibTests/`) runs the app's frame by hand:
 
 - `UIContext.update` → `UIContext.render` → `Graphics2D.render(into:)`, drawing into an offscreen texture.
@@ -125,7 +127,7 @@ final class SharedStateE2ETests: AppTestCase {        // launches the app; `main
 
 These are outside both harnesses:
 - `NSEvent` → `InputEvent` translation in `RetainedLayerView`: real mouse and trackpad events, modifier edge cases, key repeat. What `Input.apply` makes of an `InputEvent` is testable here (`WindowInputTests`).
-- Windowing: resizing by the edge, Retina scale changes, AppKit's key-window and first-click rules, SwiftUI's own window restoration and menu commands.
+- Windowing: resizing by the edge, Retina scale changes, AppKit's key-window and first-click rules, window restoration and menu commands.
 - Hot reload, and real frame pacing or idle CPU (with `top`, or Instruments).
 - Real threads: `HeadlessApp` runs every window on one thread. Races between windows are tested with `WindowThread`s under TSan (`WindowThreadTests`, `DockWindowsTests`).
 

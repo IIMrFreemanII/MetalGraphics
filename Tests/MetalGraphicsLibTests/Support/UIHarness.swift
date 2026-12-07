@@ -253,6 +253,34 @@ final class UIHarness {
     self.step()
   }
 
+  // MARK: - From outside the app
+
+  /// Files or images dragged in from another app, over `point`; a frame. Stays over it until
+  /// `dropExternal` or `endExternalDrag`.
+  func dragExternal(_ items: [ExternalItem], to point: float2) {
+    self.input.apply(.externalDrag(point, items))
+    self.step()
+  }
+
+  /// The external drag leaving the window, or cancelled.
+  func endExternalDrag() {
+    self.input.apply(.externalDragEnded)
+    self.step()
+  }
+
+  /// Files or images dragged in over `point` and dropped there: a frame over it, a frame for the drop.
+  func dropExternal(_ items: [ExternalItem], at point: float2) {
+    self.dragExternal(items, to: point)
+    self.input.apply(.externalDrop(point, items))
+    self.step()
+  }
+
+  /// ⌘V with files or an image on the pasteboard and no text: the focused element gets the items.
+  func paste(_ items: [ExternalItem]) {
+    self.input.apply(.pasteItems(items))
+    self.step()
+  }
+
   // MARK: - Tree
 
   /// Every element of type `T` in the tree, in pre-order.

@@ -64,9 +64,8 @@ import simd
     observeWindows()
   }
 
-  /// A window the app placed an area in may close without its tree going: SwiftUI keeps a
-  /// single `Window`'s content, and only orders it out. What shows is what counts, so its
-  /// panels' windows follow it as it closes, reopens, minimises and comes back.
+  /// Keep detached panels visible while their workspace is on screen. Closing, reopening,
+  /// ordering out or minimising the workspace can all change which panels should show.
   private static func observeWindows() {
     guard !observesWindows else { return }
     observesWindows = true
@@ -131,9 +130,8 @@ import simd
   }
 
   private static func makeWindow(for host: String, in space: DockSpace, style: DockWindowStyle) -> DockWindow {
-    let (view, handle) = RetainedWindowContent.make(sceneID: "dock", chrome: .translucent) { _ in DockArea(space, host: host) }
-    let window = DockWindow(space: space, host: host, handle: handle)
-    window.contentView = view
+    let content = RetainedWindowContent(sceneID: "dock", chrome: .translucent) { _ in DockArea(space, host: host) }
+    let window = DockWindow(space: space, host: host, content: content)
     window.apply(style)
     return window
   }
@@ -261,7 +259,7 @@ final class DockWindow : NSWindow, NSWindowDelegate {
   static let dragSlop: CGFloat = 3
   let space: DockSpace
   let host: String
-  let handle: WindowHandle
+  private let retainedContent: RetainedWindowContent?
   /// Whether it has been put somewhere: a torn-out window is shown once the drag places it.
   var isPlaced = false
   /// Set when the user closes it: only then do its panels go. Quitting closes it too, and the
@@ -272,10 +270,10 @@ final class DockWindow : NSWindow, NSWindowDelegate {
   /// content, and whether it drags the window yet.
   private var titleBarPress: (start: NSPoint, grab: float2, dragging: Bool)?
 
-  init(space: DockSpace, host: String, handle: WindowHandle) {
+  init(space: DockSpace, host: String, content: RetainedWindowContent? = nil) {
     self.space = space
     self.host = host
-    self.handle = handle
+    self.retainedContent = content
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 360, height: 260),
       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
@@ -284,6 +282,7 @@ final class DockWindow : NSWindow, NSWindowDelegate {
     self.tabbingMode = .disallowed
     self.contentMinSize = NSSize(width: 200, height: 140)
     self.delegate = self
+    if let content { self.contentView = content.view }
   }
 
   override var canBecomeKey: Bool { true }
@@ -395,8 +394,7 @@ final class DockWindow : NSWindow, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
-    WindowRegistry.remove(self.handle)
-    self.handle.close()
+    self.retainedContent?.close()
     if self.isClosedByUser, self.space.layout.host(self.host) != nil {
       self.space.close(host: self.host)
     }

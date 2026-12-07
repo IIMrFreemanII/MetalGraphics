@@ -154,6 +154,9 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
   public private(set) var lineWrapping: LineWrapping = .none
   public private(set) var showsLineNumbers = false
   public private(set) var theme: EditorTheme = Theme.current.editor
+  /// Whether the caret's line is tinted with the theme's `currentLine`. Off for a short input
+  /// such as a chat composer.
+  public private(set) var highlightsCurrentLine = true
   /// Whether it shows the window theme's `editor`, following light and dark, rather than one it
   /// was given.
   private var followsTheme = true
@@ -162,6 +165,18 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
   /// Where an edit reports the whole text, once per frame. `@Component` arms it with the
   /// binding's write-back.
   public var onTextChange: ((String) -> Void)?
+  /// Called when files or an image are pasted (⌘V with no text on the pasteboard) while the
+  /// editor is focused. Returns whether it took them; false, or no handler, does nothing.
+  public var onPasteItems: (([ExternalItem]) -> Bool)?
+  /// The height of the laid-out text: every line, soft-wrapped ones too, and the editor's insets,
+  /// in points. What its scroll view's content height is, so a composer can size itself to it.
+  /// Updated when layout or an edit changes it.
+  public private(set) var contentHeight: Float = 0
+  /// Called after layout with `contentHeight` when it changed, once per change: also for the
+  /// first layout. Nothing runs per frame while it holds still.
+  public var onContentHeightChange: ((Float) -> Void)?
+  private var lastReportedHeight: Float = 0
+  private var heightReportScheduled = false
   /// Called with the selection when it changed, once per frame.
   public var onSelectionChange: ((EditorSelection) -> Void)?
   /// Called with `matchPosition` — the selected match's index from 1, or 0, and how many there
@@ -383,6 +398,31 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
   public override func calcPosition(_ position: float2) {
     self.origin = position
     super.calcPosition(position)
+    self.updateContentHeight()
+  }
+
+  /// Takes the scroll view's content height, and reports it after layout when it changed.
+  private func updateContentHeight() {
+    let height = self.scrollView.contentSize.y
+    if height != self.contentHeight {
+      self.contentHeight = height
+    }
+    self.scheduleHeightReport()
+  }
+
+  private func scheduleHeightReport() {
+    guard self.contentHeight != self.lastReportedHeight, self.onContentHeightChange != nil,
+          !self.heightReportScheduled, let context = self.context
+    else { return }
+    self.heightReportScheduled = true
+    context.afterLayout { [weak self] in
+      guard let self else { return }
+      self.heightReportScheduled = false
+      let height = self.contentHeight
+      guard height != self.lastReportedHeight else { return }
+      self.lastReportedHeight = height
+      self.onContentHeightChange?(height)
+    }
   }
 
   // MARK: - Geometry
@@ -463,6 +503,7 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
       self.pinToEnd = false
       self.scrollView.contentSizeDidChange(context, offsetBy: float2(0, .greatestFiniteMagnitude))
     }
+    self.updateContentHeight()
     if revealCaret {
       self.revealCaret(context)
     }
@@ -1110,6 +1151,8 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
   }
 
   private func applyTheme(_ value: EditorTheme, _ context: UIContext) {
+    var value = value
+    if !self.highlightsCurrentLine { value.currentLine = nil }
     guard value != self.theme else { return }
     self.theme = value
     self.styling.theme = value
@@ -1302,6 +1345,28 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
     return self
   }
 
+  /// Takes files or an image pasted while the editor is focused; return true when taken.
+  public func onPasteItems(_ action: @escaping ([ExternalItem]) -> Bool) -> Self {
+    self.onPasteItems = action
+    return self
+  }
+
+  public func setOnPasteItems(_ action: (([ExternalItem]) -> Bool)?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
+    self.onPasteItems = action
+  }
+
+  /// Tells `action` the height of the text, insets included, as it changes: a composer grows
+  /// with its text.
+  public func onContentHeightChange(_ action: @escaping (Float) -> Void) -> Self {
+    self.onContentHeightChange = action
+    return self
+  }
+
+  public func setOnContentHeightChange(_ action: ((Float) -> Void)?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
+    self.onContentHeightChange = action
+    self.scheduleHeightReport()
+  }
+
   public func onSelectionChange(_ action: @escaping (EditorSelection) -> Void) -> Self {
     self.onSelectionChange = action
     return self
@@ -1350,6 +1415,16 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
   }
 
   /// Whether the caret blinks. It blinks by default, for a minute after the last input.
+  /// Tints the caret's line (the default) or not.
+  public func highlightsCurrentLine(_ value: Bool) -> Self {
+    self.highlightsCurrentLine = value
+    if !value {
+      self.theme.currentLine = nil
+      self.styling.theme = self.theme
+    }
+    return self
+  }
+
   public func caretBlink(_ value: Bool) -> Self {
     self.caretBlinks = value
     return self
@@ -1365,5 +1440,11 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
 extension TextEditor: ThemeObserving {
   public func themeDidChange(_ theme: Theme, _ context: UIContext) {
     self.applyTheme(theme.editor, context)
+  }
+}
+
+extension TextEditor : ExternalPasteReceiving {
+  func receivePaste(_ items: [ExternalItem]) -> Bool {
+    self.onPasteItems?(items) ?? false
   }
 }

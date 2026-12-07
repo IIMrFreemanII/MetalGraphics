@@ -362,6 +362,35 @@ public class Text : UIRenderableElement {
     self.position = position
   }
 
+  /// The index into `runs` of the character under `point`, in this text's local coordinates (from
+  /// its top left), by the layout it was last given; nil when the point is not over a glyph.
+  /// A gap between two glyphs of the same run (a space inside a link) counts as that run.
+  /// One pass over one line's glyphs: for a pointer move, never per frame.
+  public func runIndex(atLocal point: float2) -> Int? {
+    let scale = self.fontScale
+    guard scale > 0 else { return nil }
+    let local = point / scale
+    let lines = self.layout.lines
+    guard local.x >= 0, local.y >= 0, local.y < self.layout.size.y, !lines.isEmpty else { return nil }
+    var lineIndex = 0
+    while lineIndex + 1 < lines.count, lines[lineIndex + 1].top <= local.y {
+      lineIndex += 1
+    }
+    let line = lines[lineIndex]
+    let x = local.x - line.x
+    let glyphs = line.glyphs
+    for index in glyphs.indices {
+      let glyph = glyphs[index]
+      let start = glyph.origin.x
+      var end = start + glyph.metrics.boundsMax.x * glyph.emSize
+      if index + 1 < glyphs.count, glyphs[index + 1].run == glyph.run, glyphs[index + 1].origin.x > start {
+        end = glyphs[index + 1].origin.x
+      }
+      if x >= start, x < end { return Int(glyph.run) }
+    }
+    return nil
+  }
+
   public override func guideValue(_ key: AlignmentKey, _ proposal: ProposedSize, _ size: float2) -> Float? {
     if let own = self.explicitGuide(key, size) { return own }
     switch key.kind {

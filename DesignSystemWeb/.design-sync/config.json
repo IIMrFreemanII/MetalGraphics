@@ -176,6 +176,36 @@
     },
     "AnimatedIcon": {
       "cardMode": "column"
+    },
+    "ChatMessage": {
+      "cardMode": "column"
+    },
+    "MarkdownText": {
+      "cardMode": "column"
+    },
+    "ThinkingBlock": {
+      "cardMode": "column"
+    },
+    "ToolCallCard": {
+      "cardMode": "column"
+    },
+    "PlanChecklist": {
+      "cardMode": "column"
+    },
+    "DiffView": {
+      "cardMode": "column"
+    },
+    "ApprovalCard": {
+      "cardMode": "column"
+    },
+    "ChatComposer": {
+      "cardMode": "column"
+    },
+    "ReferenceChip": {
+      "cardMode": "column"
+    },
+    "MentionPopup": {
+      "cardMode": "column"
     }
   },
   "extraFonts": [

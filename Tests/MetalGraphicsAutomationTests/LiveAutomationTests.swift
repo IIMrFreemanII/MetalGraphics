@@ -1,0 +1,141 @@
+import AppKit
+import MetalGraphicsLib
+@testable import MetalGraphicsAutomation
+import XCTest
+
+@MainActor final class LiveAutomationTests: XCTestCase {
+  func testLiveWindowInputCaptureAndStableIdentity() async throws {
+    _ = NSApplication.shared
+    let content = RetainedWindowContent(sceneID: "automation-live-test") { _ in
+      let field = TextField("Name", text: "", prompt: "Name")
+      field.onTextChange = { [weak field] text in
+        if let field, let context = field.context { field.setText(text, context) }
+      }
+      return VStack(spacing: 12) { field; Text("Live capture") }
+    }
+    let window = NSWindow(contentRect: NSRect(x: 20, y: 20, width: 320, height: 200), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.title = "Automation test"
+    window.contentView = content.view
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil); content.close(); window.close() }
+    let backend = LiveAutomation()
+    let discovered = try await backend.execute(["op": "windows"])
+    let row = try XCTUnwrap(discovered["windows"].array?.first { $0["scene"].string == "automation-live-test" })
+    let id = try XCTUnwrap(row["id"].string)
+    let typed = try await backend.execute(["op": "act", "window": .string(id), "action": "type", "label": "Name", "text": "First"])
+    XCTAssertEqual(typed["completion"], "input")
+    _ = try await backend.execute(["op": "assert", "window": .string(id), "label": "Name", "expected": ["value": "First", "focused": true]])
+    _ = try await backend.execute(["op": "act", "window": .string(id), "action": "key", "key": "a", "modifiers": ["command"]])
+    _ = try await backend.execute(["op": "act", "window": .string(id), "action": "type", "text": "Replacement", "wait": "gpu"])
+    _ = try await backend.execute(["op": "assert", "window": .string(id), "label": "Name", "expected": ["value": "Replacement"]])
+    let inspect = try await backend.execute(["op": "inspect", "window": .string(id), "type": "TextField"])
+    let element = try XCTUnwrap(inspect["elements"].array?.first?["id"].string)
+    let capture = try await backend.execute(["op": "capture", "window": .string(id)])
+    XCTAssertEqual(capture["completion"], "gpu")
+    XCTAssertGreaterThanOrEqual(capture["revision"].number ?? 0, typed["revision"].number ?? 0)
+    XCTAssertGreaterThanOrEqual(capture["width"].number ?? 0, 320)
+    XCTAssertNotNil(Data(base64Encoded: try XCTUnwrap(capture["image"].string)))
+    let again = try await backend.execute(["op": "inspect", "window": .string(id), "type": "TextField"])
+    XCTAssertEqual(again["elements"].array?.first?["id"].string, element)
+    _ = try await backend.execute(["op": "window", "window": .string(id), "action": "resize", "size": [400, 240]])
+    let resized = try await backend.execute(["op": "capture", "window": .string(id)])
+    XCTAssertGreaterThan(resized["width"].number ?? 0, capture["width"].number ?? 0)
+    content.close()
+    do {
+      _ = try await backend.execute(["op": "inspect", "window": .string(id)])
+      XCTFail("Closed window must fail")
+    } catch let error as AutomationError { XCTAssertEqual(error.code, "window_not_found") }
+  }
+
+  func testManagedSaveModalReturnsChosenURL() throws {
+    _ = NSApplication.shared
+    let panel = NSSavePanel()
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("automation-save-" + UUID().uuidString + ".txt")
+    var answered = false
+    let acceptance = Timer(timeInterval: 0.01, repeats: true) { _ in
+      MainActor.assumeIsolated {
+        guard !answered, NSApp.modalWindow === panel else { return }
+        do {
+          _ = try NativeAutomation.execute(["action": "dialog", "dialog": .string("native-\(panel.windowNumber)"), "response": "accept", "path": .string(url.path)])
+          answered = true
+        } catch { XCTFail("\(error)"); panel.cancel(nil) }
+      }
+    }
+    let timeout = Timer(timeInterval: 3, repeats: false) { _ in MainActor.assumeIsolated { panel.cancel(nil) } }
+    RunLoop.main.add(acceptance, forMode: .common)
+    RunLoop.main.add(timeout, forMode: .common)
+    defer { acceptance.invalidate(); timeout.invalidate() }
+    let result = AutomationFileDialogs.runModal(panel)
+    XCTAssertTrue(answered)
+    XCTAssertEqual(result?.standardizedFileURL, url.standardizedFileURL)
+  }
+
+  func testNativeFilePanelChoosesURL() async throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: NSRect(x: 30, y: 30, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.makeKeyAndOrderFront(nil)
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("automation-" + UUID().uuidString + ".txt")
+    try Data("fixture".utf8).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url); window.close() }
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    let finished = expectation(description: "Open panel accepted")
+    AutomationFileDialogs.begin(panel, for: window) { urls in
+      XCTAssertEqual(urls?.first?.standardizedFileURL, url.standardizedFileURL)
+      finished.fulfill()
+    }
+    let backend = LiveAutomation()
+    let dialogs = try await backend.execute(["op": "native", "action": "dialogs"])
+    let dialog = try XCTUnwrap(dialogs["dialogs"].array?.first)
+    XCTAssertEqual(dialog["kind"], "open")
+    _ = try await backend.execute(["op": "native", "action": "dialog", "dialog": dialog["id"], "response": "accept", "path": .string(url.path)])
+    await fulfillment(of: [finished], timeout: 4)
+    if window.attachedSheet != nil { panel.cancel(nil) }
+  }
+
+  func testNativeMenuOpensAndCancelsSheet() async throws {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: NSRect(x: 30, y: 30, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.makeKeyAndOrderFront(nil)
+    let previous = NSApp.mainMenu
+    let target = NativeMenuFixture(window: window)
+    let menu = NSMenu(title: "Test")
+    let item = NSMenuItem(title: "Test Alert", action: #selector(NativeMenuFixture.showAlert(_:)), keyEquivalent: "")
+    item.target = target
+    menu.addItem(item)
+    NSApp.mainMenu = menu
+    defer { NSApp.mainMenu = previous; window.close() }
+    let backend = LiveAutomation()
+    let appeared = expectation(description: "Native menu handler ran")
+    target.appeared = { appeared.fulfill() }
+    let queued = try await backend.execute(["op": "native", "action": "menu", "path": ["Test Alert"]])
+    XCTAssertEqual(queued["queued"], true)
+    await fulfillment(of: [appeared], timeout: 3)
+    let dialogs = try await backend.execute(["op": "native", "action": "dialogs"])
+    let dialog = try XCTUnwrap(dialogs["dialogs"].array?.first)
+    XCTAssertEqual(dialog["kind"], "alert")
+    let dismissed = expectation(description: "Alert was cancelled")
+    target.dismissed = { dismissed.fulfill() }
+    _ = try await backend.execute(["op": "native", "action": "dialog", "dialog": dialog["id"], "response": "cancel"])
+    await fulfillment(of: [dismissed], timeout: 3)
+  }
+}
+
+@MainActor private final class NativeMenuFixture: NSObject {
+  let window: NSWindow
+  var appeared: (() -> Void)?
+  var dismissed: (() -> Void)?
+  init(window: NSWindow) { self.window = window }
+  @objc func showAlert(_ sender: Any?) {
+    let alert = NSAlert()
+    alert.messageText = "Automation alert"
+    alert.addButton(withTitle: "OK")
+    alert.addButton(withTitle: "Cancel")
+    alert.beginSheetModal(for: window) { [self] _ in dismissed?() }
+    appeared?()
+  }
+}

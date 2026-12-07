@@ -62,6 +62,8 @@ public enum ListRowMetrics {
 public final class ListRow : SingleChildElement {
   /// What a tap runs. `@Component` arms it on mount and clears it on unmount, like `onTap`.
   public var action: (() -> Void)?
+  /// Optional input-aware action, used instead of `action` for modifier-based selection.
+  public var onActivate: ((Input) -> Void)?
   public private(set) var isSelected: Bool
   public let selectionStyle: ListRowSelectionStyle
 
@@ -104,7 +106,9 @@ public final class ListRow : SingleChildElement {
     super.init()
     self.applyContent([hit])
     stack.applyContent(content())
-    hit.onTap = { [unowned self] _ in self.action?() }
+    hit.onTap = { [unowned self] input in
+      if let onActivate = self.onActivate { onActivate(input) } else { self.action?() }
+    }
     hit.onHover = { [unowned self] hovered, _ in
       guard let context = self.context else { return }
       self.face.setHovered(hovered, context)

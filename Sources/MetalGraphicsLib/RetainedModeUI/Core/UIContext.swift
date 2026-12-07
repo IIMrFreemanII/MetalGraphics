@@ -148,6 +148,9 @@ public class UIContext {
   /// every clip. Empty almost always, and then they cost nothing. See `present(_:parent:)`.
   var overlays: [OverlayLayer] = []
 
+  /// Overlay roots for owner-thread automation inspection, in presentation order.
+  package var automationOverlays: [UIElement] { self.overlays }
+
   /// Where the topmost modal overlay starts in `focusOrder`, `keyOrder`, `scrollOrder` and
   /// `dropOrder`: what is before it is under the modal, and gets no clicks, keys, scrolls or
   /// drops. 0 while no modal is up. Set by `rebuildTreeOrder`.
@@ -224,6 +227,7 @@ public class UIContext {
   /// arrives, frames would find nothing to do. A window pauses its frames then.
   public var isIdle: Bool {
     !self.needsRender && self.animator.isIdle && self.afterLayoutWork.isEmpty && !self.hasDueWake
+      && !self.hitGrid.hasContinuousCanvasMotion
   }
 
   /// A wake whose time has come: the next frame has work.
@@ -454,6 +458,7 @@ public class UIContext {
 
   public func unregisterHittableView(_ view: any Hittable) -> Void {
     self.hittableViews.removeValue(forKey: ObjectIdentifier(view))
+    self.hitGrid.removeCanvas(view)
     self.invalidate(.treeOrder)
   }
 
@@ -575,47 +580,54 @@ public class UIContext {
     }
 
     let blocked = self.inputBlocks > 0
-    if input.scrollDelta != .zero, !blocked {
+    var canvasBlocked: Bool { blocked || self.topModal != nil }
+    // A first event may need the previous layout before this frame lays out the tree again.
+    var gridPredatesLayout = false
+    func prepareInputGrid() {
+      if self.pending.contains(.treeOrder) { self.rebuildTreeOrder(root) }
+      if self.pending.contains(.hitGrid) {
+        self.rebuildHitGrid(graphics)
+        gridPredatesLayout = gridPredatesLayout || self.pending.contains(.layout)
+      }
+    }
+
+    if (input.scrollDelta != .zero || input.magnification != 0), !blocked {
       // Scrolling under a popover would leave it pointing at nothing. Not a sheet's: it stays,
       // and the scroll goes nowhere.
       for overlay in self.overlays.reversed() where !overlay.isDismissing {
         guard overlay.dismissesOnOutsideScroll, !overlay.contains(input.mousePosition) else { break }
         overlay.requestDismiss()
       }
-      if self.pending.contains(.treeOrder) {
-        self.rebuildTreeOrder(root)
+      prepareInputGrid()
+      if self.hitGrid.canvasTarget(at: input)?.handleScroll(input) != true, input.scrollDelta != .zero {
+        self.routeScroll(input)
       }
-      self.routeScroll(input)
     }
 
     // `mouseDown`/`mouseUp` too: a click whose down and up both land between two frames is no
     // longer pressed by the time this runs, and would otherwise be missed.
-    let pointerEvent = input.mouseMoved || input.mousePressed || input.mouseDown || input.mouseUp
-    // Set when the grid below is built from a layout this frame then replaces: a window's first
-    // frame, whose become-key event carries the pointer, builds it before anything is laid out.
-    var gridPredatesLayout = false
+    let pointerEvent = input.mouseMoved || input.leftMousePressed || input.mouseDown || input.mouseUp
+    let middleEvent = input.middleMouseDown || input.middleMousePressed || input.middleMouseUp
+    if middleEvent {
+      prepareInputGrid()
+      self.hitGrid.handleMiddleDrag(input, blocked: blocked)
+    }
     if pointerEvent, blocked {
       // Under a presentation's window: nothing new is hovered, pressed or tapped, and a press
       // begun before it opened still ends — the click that opened it, released.
       self.hitGrid.updateHover(self.parkedInput)
       if !input.leftMouseDown, !input.mouseDown {
-        self.hitGrid.handlePointer(input, time: time)
+        self.hitGrid.handlePointer(input, time: time, canvasBlocked: true)
       }
       self.pointerStyleStale = false
     } else if pointerEvent {
-      if self.pending.contains(.treeOrder) {
-        self.rebuildTreeOrder(root)
-      }
-      if self.pending.contains(.hitGrid) {
-        self.rebuildHitGrid(graphics)
-        gridPredatesLayout = self.pending.contains(.layout)
-      }
+      prepareInputGrid()
       // Before the tap handlers, so one that reads `focused` sees what this click focused.
       if input.leftMouseDown, !self.focusables.isEmpty {
         self.routeFocus(input)
       }
       self.hitGrid.updateHover(input)
-      self.hitGrid.handlePointer(input, time: time)
+      self.hitGrid.handlePointer(input, time: time, canvasBlocked: canvasBlocked)
       self.pointerStyleStale = false
     }
 
@@ -635,10 +647,14 @@ public class UIContext {
       }
       self.dispatchKeys(input)
     }
+    if !input.externalDragEvents.isEmpty || !input.pastedItems.isEmpty {
+      self.routeExternal(input, root: root, blocked: blocked)
+    }
     // What input methods sent outside a key: to the focused text.
     if !input.textInputs.isEmpty, !blocked, let client = self.focused?.textInputClient {
       client.applyTextInput(input.textInputs, revision: input.textInputRevision)
     }
+    self.hitGrid.updateCanvasMotion(input, time: time, blocked: canvasBlocked, allowsKeys: self.focused == nil)
 
     self.animator.tick(time, self)
     if !self.wakes.isEmpty {
@@ -1016,6 +1032,7 @@ public class UIContext {
     // Nothing under a modal presentation takes focus. O(depth), only while one is up.
     if let element, let modal = self.topModal, !self.isAbove(element, modal) { return }
     self.focused = element
+    self.hitGrid.clearCanvasFocus()
     old?.onFocusChange?(false)
     // A handler of the old one may already have moved focus elsewhere.
     if let element, self.focused === element {
@@ -1046,6 +1063,8 @@ public class UIContext {
   /// element (see `keyNeedsFocus`), last in the tree first. Tab and Shift-Tab that nobody handles move focus.
   private func dispatchKeys(_ input: Input) -> Void {
     for press in input.keyPresses {
+      if input.isWindowKey, self.topModal == nil,
+         self.hitGrid.handleCanvasKey(press, allowsKeys: self.focused == nil) { continue }
       if self.offer(press) == .handled { continue }
       if press.key == .tab, press.phase != .up {
         self.moveFocus(backwards: press.modifiers.contains(.shift))
@@ -1140,6 +1159,8 @@ public class UIContext {
     owner: UIElement, payload: Any?, ghost: UIElement?, preview: UIElement?, from start: float2,
     textStyle: TextEnvironment = TextEnvironment()
   ) -> Void {
+    // A drag from outside the app wins until it ends.
+    if self.drag?.isExternal == true { return }
     if self.drag != nil {
       self.cancelDrag()
     }
@@ -1205,6 +1226,51 @@ public class UIContext {
       preview.handleUnmount(self)
       self.invalidate(.treeOrder)
     }
+    self.invalidate(.render)
+  }
+
+  /// Runs what came in from outside the app since the last frame: drags and drops of files and
+  /// images as a drag of their own, and pasted items to the focused text. Costs nothing when
+  /// there are none.
+  private func routeExternal(_ input: Input, root: UIElement, blocked: Bool) -> Void {
+    if !input.externalDragEvents.isEmpty {
+      if self.pending.contains(.treeOrder) { self.rebuildTreeOrder(root) }
+      for event in input.externalDragEvents {
+        switch event {
+        case .drag(let point, let items):
+          self.externalDrag(at: point, items)
+        case .ended:
+          if let drag = self.drag, drag.isExternal { self.finishDrag(drag) }
+        case .drop(let point, let items):
+          self.externalDrag(at: point, items)
+          guard let drag = self.drag, drag.isExternal else { break }
+          let target = drag.target
+          self.finishDrag(drag)
+          if let target, target.mounted, let payload = drag.payload {
+            _ = target.perform(payload, at: point - target.position)
+          }
+        }
+      }
+    }
+    if !input.pastedItems.isEmpty, !blocked,
+       let receiver = self.focused?.textInputClient as? any ExternalPasteReceiving {
+      for items in input.pastedItems { _ = receiver.receivePaste(items) }
+    }
+  }
+
+  /// Starts or moves the external drag, cancelling an in-app one.
+  private func externalDrag(at point: float2, _ items: [ExternalItem]) -> Void {
+    let drag: DragSession
+    if let current = self.drag, current.isExternal {
+      drag = current
+    } else {
+      if self.drag != nil { self.cancelDrag() }
+      drag = DragSession(owner: nil, payload: ExternalPayload(items: items), start: point)
+      self.drag = drag
+    }
+    guard drag.pointer != point || drag.target == nil else { return }
+    drag.pointer = point
+    self.routeDrop(drag)
     self.invalidate(.render)
   }
 
@@ -1388,8 +1454,9 @@ public class UIContext {
       self.paintForegrounds.append(foreground)
       self.paintThemes.append(theme)
       self.paintClips.append(clip)
-    } else if !leaving, !noHit, let hittable = element as? any Hittable,
-              self.hittableViews[ObjectIdentifier(hittable)] != nil {
+    }
+    if !leaving, !noHit, let hittable = element as? any Hittable,
+       self.hittableViews[ObjectIdentifier(hittable)] != nil {
       self.hitParents.append(Int32(hit))
       hit = self.hitOrder.count
       self.hitOrder.append(hittable)

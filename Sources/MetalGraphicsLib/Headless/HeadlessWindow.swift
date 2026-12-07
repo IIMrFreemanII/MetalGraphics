@@ -144,7 +144,7 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   public var scene: WindowScene { self.renderer.scene }
   /// The cursor it asks for, as the view would show it.
   public var pointerStyle: PointerStyle { self.state.pointerStyle }
-  /// Its scene storage as last saved: what SwiftUI would restore it from.
+  /// Its saved scene storage for the next launch.
   public var persisted: String { self.state.persisted }
   public var isKey: Bool { self.app.keyWindow === self }
 
@@ -201,6 +201,9 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
       let target = self.target
       let pixelsPerPoint = self.app.pixelsPerPoint
       self.renderer.runFrame { graphics, body in
+        // Keep input/layout transitions and paint invalidation, but avoid constructing draw
+        // data or submitting GPU work for intermediate automation states nobody observes.
+        guard !self.app.renderingDeferred else { return }
         self.renders += 1
         graphics.render(into: target, pixelsPerPoint: pixelsPerPoint) { _ in body() }
       }
@@ -501,6 +504,40 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
     self.app.step()
   }
 
+  /// ⌘V with files or an image on the pasteboard and no text: the focused element gets the items.
+  public func paste(_ items: [ExternalItem]) {
+    if let top = self.app.topPresentation(over: self) {
+      top.paste(items)
+      return
+    }
+    self.activate()
+    self.send(.pasteItems(items))
+    self.app.step()
+  }
+
+  // MARK: - Drops from outside the app
+
+  /// Files or images dragged in from another app, over `point`: a frame, as `draggingEntered`
+  /// and `draggingUpdated` send. Stays over it until `dropExternal` or `endExternalDrag`.
+  public func dragExternal(_ items: [ExternalItem], to point: float2) {
+    self.send(.externalDrag(self.pin(point).0, items))
+    self.app.step()
+  }
+
+  /// The external drag leaving the window, or cancelled.
+  public func endExternalDrag() {
+    self.send(.externalDragEnded)
+    self.app.step()
+  }
+
+  /// Files or images dragged in over `point` and dropped there: a frame over it, a frame for
+  /// the drop.
+  public func dropExternal(_ items: [ExternalItem], at point: float2) {
+    self.dragExternal(items, to: point)
+    self.send(.externalDrop(self.pin(point).0, items))
+    self.app.step()
+  }
+
   private func sendPress(_ key: KeyEquivalent, characters: String?, modifiers: NSEvent.ModifierFlags, pasteboard: String?) {
     let shifted = modifiers.contains(.shift)
     let own = shifted ? String(key.character).uppercased() : String(key.character)
@@ -530,11 +567,11 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
 
   /// The virtual key code of the key that types `key` on a US keyboard; one no key has for any
   /// other character.
-  static func keyCode(for key: KeyEquivalent) -> UInt16 {
+  nonisolated package static func keyCode(for key: KeyEquivalent) -> UInt16 {
     Self.keyCodes[key.character] ?? UInt16.max
   }
 
-  private static let keyCodes: [Character: UInt16] = {
+  nonisolated private static let keyCodes: [Character: UInt16] = {
     var codes: [Character: Int] = [
       "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "e": kVK_ANSI_E,
       "f": kVK_ANSI_F, "g": kVK_ANSI_G, "h": kVK_ANSI_H, "i": kVK_ANSI_I, "j": kVK_ANSI_J,
@@ -563,6 +600,12 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
 
   // MARK: - Pixels
 
+  /// Offscreen rendering already waits for its GPU commands. Flush pending paint without
+  /// allocating a readback buffer or copying pixels when only completion was requested.
+  package func completeRendering() {
+    if self.context.needsRender { self.app.withRendering { self.app.step(0) } }
+  }
+
   /// The last frame drawn. Steps first if something is waiting to be drawn.
   public func snapshot() -> CGImage {
     let pixels = self.readPixels()
@@ -584,7 +627,7 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   /// The part of the last frame around `element`'s rects (its own and its descendants'), grown
   /// by `margin` on each side for a padding or a shadow; the whole frame when it has none.
   public func snapshot(of element: UIElement, margin: Float = 0) -> CGImage {
-    if self.context.needsRender { self.app.step(0) }
+    self.completeRendering()
     guard let frame = HeadlessQuery.bounds(of: element) else { return self.snapshot() }
     return self.snapshot(of: HeadlessRect(origin: frame.origin - margin, size: frame.size + margin * 2))
   }
@@ -600,7 +643,7 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   }
 
   private func readPixels() -> (width: Int, height: Int, bgra: [UInt8]) {
-    if self.context.needsRender { self.app.step(0) }
+    self.completeRendering()
     guard let graphics = self.renderer.graphics2D else {
       preconditionFailure("\(self.sceneID) is closed: it has nothing to read")
     }

@@ -7,7 +7,7 @@ import simd
 /// code (`RootViewRenderer.runFrame`) as the app, fed the same `InputEvent`s its views send.
 ///
 ///     let app = HeadlessApp(scenes: AppScenes.all)
-///     app.launch()                                  // the first window group, as SwiftUI opens
+///     app.launch()                                  // opens the initial scene
 ///     let main = app.window("main")!
 ///     try main.tap("Form")
 ///     try main.type("Ada", into: "Name")
@@ -31,7 +31,7 @@ import simd
 /// while it lives. Call `close()` when done; a new app closes one left open.
 ///
 /// Not simulated: `NSEvent` translation, real threads and their races (see `WindowThreadTests`),
-/// SwiftUI menus and commands (call `open(id:)`), the pasteboard a copy writes to.
+/// AppKit menus and commands (call `open(id:)`), the pasteboard a copy writes to.
 @MainActor public final class HeadlessApp {
   /// The windows the app can open.
   public let scenes: [RetainedScene]
@@ -45,6 +45,25 @@ import simd
   public private(set) weak var keyWindow: HeadlessWindow?
   /// Frames stepped.
   public private(set) var frames = 0
+
+  /// Input-only automation frames still update time, layout and every window's mailbox.
+  /// Their pending paint stays invalidated until the next rendered frame or pixel read.
+  var renderingDeferred = false
+
+  package func withDeferredRendering<T>(_ body: () throws -> T) rethrows -> T {
+    let previous = self.renderingDeferred
+    self.renderingDeferred = true
+    defer { self.renderingDeferred = previous }
+    return try body()
+  }
+
+  /// An explicit pixel observation is a rendering boundary, including inside a deferred scope.
+  func withRendering<T>(_ body: () throws -> T) rethrows -> T {
+    let previous = self.renderingDeferred
+    self.renderingDeferred = false
+    defer { self.renderingDeferred = previous }
+    return try body()
+  }
 
   /// Seconds on the fake clock; starts at 0.
   public var now: Double { self.clock.now }
@@ -157,7 +176,7 @@ import simd
 
   // MARK: - Windows
 
-  /// Opens the first window group, as SwiftUI does at launch, and steps its first frame.
+  /// Opens the first group (or the first scene when all are single) and steps its first frame.
   @discardableResult
   public func launch() -> HeadlessWindow? {
     guard let scene = self.scenes.first(where: { $0.kind == .group }) ?? self.scenes.first else { return nil }
@@ -370,7 +389,7 @@ import simd
   /// Quits and relaunches the app, in memory: every window closes as the app's do at quit (their
   /// trees unmount, dock layouts save), `prepare` runs — where the app makes afresh what a new
   /// process would, such as its statics — and the windows reopen in the same order, each from
-  /// its own scene storage, as SwiftUI restores them. `UIStorage` and saved dock layouts carry
+  /// its own saved scene storage. `UIStorage` and saved dock layouts carry
   /// over; a `@Model` in memory does not, unless `prepare` leaves it.
   ///
   /// Dock spaces are no longer managed after: `prepare` calls `manageDocking` for the new ones,

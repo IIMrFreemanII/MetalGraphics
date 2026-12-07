@@ -1,0 +1,207 @@
+import AppKit
+import MetalGraphicsLib
+import MetalGraphicsAutomationProtocol
+import simd
+
+/// Confined to the tree's owning executor. Weak IDs never keep removed elements alive.
+final class AutomationInspector: @unchecked Sendable {
+  private final class Entry {
+    weak var element: UIElement?
+    let id: String
+    init(_ element: UIElement, id: String) { self.element = element; self.id = id }
+  }
+  private let namespace: String
+  private var next = 0
+  private var entries: [ObjectIdentifier: Entry] = [:]
+  init(namespace: String) { self.namespace = namespace }
+
+  private func id(_ element: UIElement) -> String {
+    let key = ObjectIdentifier(element)
+    if let entry = entries[key], entry.element === element { return entry.id }
+    next += 1
+    let entry = Entry(element, id: "\(namespace):e\(next)")
+    entries[key] = entry
+    return entry.id
+  }
+
+  private func nodes(_ root: UIElement, _ context: UIContext) -> [(UIElement, Int)] {
+    var result: [(UIElement, Int)] = []
+    func visit(_ element: UIElement, _ depth: Int) {
+      guard element.mounted, !element.isLeaving else { return }
+      result.append((element, depth))
+      element.automationForEachChild { visit($0, depth + 1) }
+    }
+    visit(root, 0)
+    context.automationOverlays.forEach { visit($0, 0) }
+    let current = Set(result.map { ObjectIdentifier($0.0) })
+    entries = entries.filter { current.contains($0.key) && $0.value.element != nil }
+    return result
+  }
+
+  static func geometry(of element: UIElement) -> HeadlessRect? {
+    if let own = ElementGeometry.ownRect(of: element) { return own }
+    var found: HeadlessRect?
+    element.automationForEachChild { if found == nil { found = geometry(of: $0) } }
+    return found
+  }
+
+  static func bounds(of element: UIElement) -> HeadlessRect? {
+    var rect = ElementGeometry.ownRect(of: element)
+    element.automationForEachChild { child in
+      guard let other = bounds(of: child) else { return }
+      if let old = rect {
+        let lo = simd_min(old.origin, other.origin)
+        rect = HeadlessRect(origin: lo, size: simd_max(old.max, other.max) - lo)
+      } else { rect = other }
+    }
+    return rect
+  }
+
+  static func hitGeometry(of element: UIElement) -> HeadlessRect? {
+    var found: HeadlessRect?
+    func visit(_ node: UIElement) {
+      guard found == nil else { return }
+      if element is TextField, let focus = node as? FocusableElement {
+        found = HeadlessRect(origin: focus.position, size: focus.size)
+      } else if let hit = node as? any Hittable, hit.hitSize.x > 0, hit.hitSize.y > 0 {
+        found = HeadlessRect(origin: hit.hitPosition, size: hit.hitSize)
+      }
+      if found == nil { node.automationForEachChild(visit) }
+    }
+    visit(element)
+    return found ?? geometry(of: element)
+  }
+
+  private static func label(_ element: UIElement) -> String? {
+    if let row = element as? ListRow, let label = row.label { return label }
+    if let text = element as? Text { return text.text }
+    if let field = element as? TextField, !field.prompt.isEmpty { return field.prompt }
+    guard element is FormControl || element is any Hittable else { return nil }
+    var texts: [String] = []
+    func visit(_ e: UIElement) {
+      if let text = e as? Text, !text.text.isEmpty { texts.append(text.text) }
+      e.automationForEachChild(visit)
+    }
+    element.automationForEachChild(visit)
+    return texts.isEmpty ? nil : texts.joined(separator: " ")
+  }
+
+  static func visible(_ element: UIElement, size: float2) -> Bool {
+    guard element.mounted, !element.isLeaving, let frame = geometry(of: element),
+          frame.size.x > 0, frame.size.y > 0,
+          all(frame.origin .< size), all(frame.max .> .zero) else { return false }
+    var current: UIElement? = element
+    while let e = current {
+      if e.isHidden || e.isLeaving { return false }
+      if e !== element, let scroll = e as? ScrollView,
+         !(all(frame.origin .< (scroll.position + scroll.size)) && all(frame.max .> scroll.position)) { return false }
+      current = e.nearestAncestor(UIElement.self)
+    }
+    return true
+  }
+
+  private static func enabled(_ element: UIElement) -> Bool {
+    var current: UIElement? = element
+    while let e = current {
+      if let control = e as? FormControl, control.isDisabled { return false }
+      current = e.nearestAncestor(UIElement.self)
+    }
+    return true
+  }
+
+  private func record(_ element: UIElement, depth: Int, context: UIContext, size: float2) -> AutomationValue {
+    let type = String(describing: Swift.type(of: element)).split(separator: "<").first.map(String.init) ?? "UIElement"
+    var actions: [AutomationValue] = []
+    if element is FormControl || element is any Hittable { actions = ["click", "drag"] }
+    if element is TextField { actions.append("type") }
+    if element is ScrollView { actions.append("scroll") }
+    var focused = false
+    var cursor: UIElement? = context.focused
+    while let e = cursor { if e === element { focused = true; break }; cursor = e.nearestAncestor(UIElement.self) }
+    var value: AutomationValue = .null
+    if let field = element as? TextField { value = .string(field is SecureField ? "" : field.text) }
+    else if let toggle = element as? Toggle { value = .bool(toggle.isOn) }
+    else if let slider = element as? Slider { value = .number(slider.value) }
+    else if let text = element as? Text { value = .string(text.text) }
+    let frame = Self.bounds(of: element)
+    return ["id": .string(id(element)), "type": .string(type), "role": .string(type),
+      "parent": element.nearestAncestor(UIElement.self).map { .string(id($0)) } ?? .null,
+      "scrollOffset": (element as? ScrollView).map { [.number(Double($0.offset.x)), .number(Double($0.offset.y))] } ?? .null,
+      "label": Self.label(element).map(AutomationValue.string) ?? .null,
+      "value": value, "enabled": .bool(Self.enabled(element)), "visible": .bool(Self.visible(element, size: size)),
+      "focused": .bool(focused), "depth": .number(Double(depth)), "actions": .array(actions),
+      "bounds": frame.map { ["x": .number(Double($0.origin.x)), "y": .number(Double($0.origin.y)), "width": .number(Double($0.size.x)), "height": .number(Double($0.size.y))] } ?? .null]
+  }
+
+  func inspect(root: UIElement, context: UIContext, size: float2, query: AutomationValue) -> AutomationValue {
+    let records = nodes(root, context).map { record($0.0, depth: $0.1, context: context, size: size) }.filter { row in
+      for key in ["label", "type", "role", "id", "visible", "enabled", "focused"] {
+        if query[key] != .null && query[key] != row[key] { return false }
+      }
+      if query["element"] != .null && query["element"] != row["id"] { return false }
+      return true
+    }
+    let proposed = query["limit"].number ?? 200
+    let limit = Int(min(1000, max(1, proposed.isFinite ? proposed : 200)))
+    return ["elements": .array(Array(records.prefix(limit))), "total": .number(Double(records.count)), "truncated": .bool(records.count > limit)]
+  }
+
+  func resolve(_ request: AutomationValue, root: UIElement, context: UIContext, size: float2) throws -> UIElement {
+    let nodes = nodes(root, context).map(\.0)
+    let selector = request["element"].string ?? request["id"].string
+    if let selector, selector.contains(":e") {
+      guard let node = nodes.first(where: { id($0) == selector }) else { throw AutomationError("stale_element", "Element no longer belongs to this window.", details: ["id": .string(selector)]) }
+      return node
+    }
+    guard let label = request["label"].string ?? selector else { throw AutomationError("invalid_argument", "Provide element, label, or point.") }
+    var matches = nodes.filter { Self.label($0) == label && Self.visible($0, size: size) }
+    let controls = matches.filter { $0 is FormControl }
+    if !controls.isEmpty { matches = controls }
+    else {
+      let hits = matches.filter { $0 is any Hittable }
+      if !hits.isEmpty { matches = hits }
+    }
+    if let type = request["type"].string { matches = matches.filter { String(describing: Swift.type(of: $0)) == type } }
+    guard !matches.isEmpty else { throw AutomationError("element_not_found", "No visible element matches \"\(label)\".") }
+    guard matches.count == 1 else { throw AutomationError("ambiguous_element", "More than one element matches \"\(label)\". Use an ID.", details: .array(matches.map { record($0, depth: 0, context: context, size: size) })) }
+    return matches[0]
+  }
+
+  func assertMatches(_ request: AutomationValue, root: UIElement, context: UIContext, size: float2) throws -> AutomationValue {
+    let element = try resolve(request, root: root, context: context, size: size)
+    let actual = record(element, depth: 0, context: context, size: size)
+    guard let expected = request["expected"].object ?? request["expect"].object, !expected.isEmpty else { throw AutomationError("invalid_argument", "assert requires a nonempty expected object.") }
+    for (key, value) in expected where actual[key] != value {
+      throw AutomationError("assertion_failed", "Expected \(key) to match.", details: ["expected": .object(expected), "actual": actual])
+    }
+    return ["passed": true, "element": actual]
+  }
+
+  static func point(_ value: AutomationValue) throws -> float2 {
+    guard let values = value.array, values.count == 2, let x = values[0].number, let y = values[1].number,
+          x.isFinite, y.isFinite, abs(x) <= 1_000_000, abs(y) <= 1_000_000 else { throw AutomationError("invalid_argument", "A point must be two finite coordinates.") }
+    return float2(Float(x), Float(y))
+  }
+
+  static func key(_ value: AutomationValue) throws -> KeyEquivalent {
+    guard let name = value.string else { throw AutomationError("invalid_argument", "key is required.") }
+    let keys: [String: KeyEquivalent] = ["return": .return, "enter": .return, "tab": .tab, "escape": .escape, "delete": .delete, "backspace": .delete, "space": .space, "up": .upArrow, "down": .downArrow, "left": .leftArrow, "right": .rightArrow, "home": .home, "end": .end, "pageUp": .pageUp, "pageDown": .pageDown, "deleteForward": .deleteForward]
+    if let key = keys[name] { return key }
+    guard name.count == 1, let character = name.first else { throw AutomationError("invalid_argument", "Unknown key \(name).") }
+    return KeyEquivalent(character)
+  }
+
+  static func modifiers(_ value: AutomationValue) throws -> NSEvent.ModifierFlags {
+    if value == .null { return [] }
+    guard let names = value.array else { throw AutomationError("invalid_argument", "modifiers must be an array.") }
+    let flags: [String: NSEvent.ModifierFlags] = ["command": .command, "shift": .shift, "option": .option, "control": .control]
+    var result: NSEvent.ModifierFlags = []
+    for name in names { guard let flag = flags[name.string ?? ""] else { throw AutomationError("invalid_argument", "Unknown modifier.") }; result.insert(flag) }
+    return result
+  }
+
+  static func png(_ image: CGImage) throws -> AutomationValue {
+    guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw AutomationError("capture_failed", "PNG encoding failed.") }
+    return ["image": .string(data.base64EncodedString()), "mimeType": "image/png", "width": .number(Double(image.width)), "height": .number(Double(image.height))]
+  }
+}

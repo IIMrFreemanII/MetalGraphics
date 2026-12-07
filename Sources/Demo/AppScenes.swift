@@ -1,7 +1,7 @@
 import CoreGraphics
 import MetalGraphicsLib
 
-// The app's windows, declared once: `DemoApp` shows them as SwiftUI scenes, and the
+// The app's windows, declared once: `DemoApp` opens them in AppKit, and the
 // end-to-end tests (`DemoTests`) open the same ones in a `HeadlessApp`.
 enum AppScenes {
   /// First, so it opens at launch, and File ▸ New Window (⌘N) opens another.

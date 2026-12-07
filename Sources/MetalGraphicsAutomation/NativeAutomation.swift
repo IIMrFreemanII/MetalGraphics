@@ -1,0 +1,172 @@
+import AppKit
+import UniformTypeIdentifiers
+import MetalGraphicsAutomationProtocol
+
+/// AppKit is inspected and driven directly: no Accessibility permission, screen scraping,
+/// AppleScript, or synthetic global pointer events are needed.
+@MainActor enum NativeAutomation {
+  static func execute(_ request: AutomationValue) throws -> AutomationValue {
+    switch request["action"].string {
+    case "menus":
+      NSApp.mainMenu?.update()
+      return ["items": .array(menuItems(NSApp.mainMenu))]
+    case "menu":
+      let path: [String]
+      if let parts = request["path"].array { path = parts.compactMap(\.string) }
+      else if let string = request["path"].string { path = string.components(separatedBy: " > ") }
+      else { throw AutomationError("invalid_menu", "menu needs path as an array of menu titles") }
+      guard !path.isEmpty else { throw AutomationError("invalid_menu", "Menu path is empty") }
+      var menu = NSApp.mainMenu
+      var selected: NSMenuItem?
+      for title in path {
+        menu?.update()
+        let matches = menu?.items.filter { $0.title == title } ?? []
+        guard matches.count == 1, let item = matches.first else { throw AutomationError("menu_not_found", "Menu path is absent or ambiguous at \(title)") }
+        selected = item; menu = item.submenu
+      }
+      guard let item = selected, item.isEnabled, !item.isHidden, !item.isSeparatorItem, let action = item.action else { throw AutomationError("menu_disabled", "Menu item cannot be invoked") }
+      // Native handlers may enter a modal loop. Return before invoking them so a subsequent
+      // request can enumerate and dismiss that dialog through the modal run loop.
+      enqueue { _ = NSApp.sendAction(action, to: item.target, from: item) }
+      return ["ok": true, "queued": true]
+    case "dialogs": return ["dialogs": .array(dialogWindows().map(describe))]
+    case "dialog": return try chooseDialog(request)
+    default: throw AutomationError("unsupported_native_action", "Native action must be menus, menu, dialogs or dialog")
+    }
+  }
+
+  private static func enqueue(_ work: @escaping @MainActor @Sendable () -> Void) {
+    RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { work() } }
+  }
+
+  private static func menuItems(_ menu: NSMenu?, path: [String] = []) -> [AutomationValue] {
+    guard let menu else { return [] }
+    var values: [AutomationValue] = []
+    for item in menu.items where !item.isSeparatorItem {
+      let current = path + [item.title]
+      values.append(["title": .string(item.title), "path": .array(current.map(AutomationValue.string)), "enabled": .bool(item.isEnabled), "hidden": .bool(item.isHidden), "checked": .bool(item.state == .on), "key": .string(item.keyEquivalent), "submenu": .bool(item.submenu != nil)])
+      values += menuItems(item.submenu, path: current)
+    }
+    return values
+  }
+
+  private static func dialogWindows() -> [NSWindow] {
+    var result: [NSWindow] = []
+    var ids = Set<ObjectIdentifier>()
+    func append(_ window: NSWindow) {
+      if ids.insert(ObjectIdentifier(window)).inserted { result.append(window) }
+    }
+    if let modal = NSApp.modalWindow { append(modal) }
+    for window in NSApp.windows {
+      if window is NSSavePanel, window.isVisible { append(window) }
+      if let sheet = window.attachedSheet { append(sheet) }
+      // An NSAlert's window has no public back-reference to its alert. Its native controls
+      // still expose the button titles, labels and actions needed to inspect and answer it.
+      if window.isVisible, String(describing: type(of: window)).contains("Alert") { append(window) }
+    }
+    return result
+  }
+
+  private static func allViews(_ view: NSView?) -> [NSView] {
+    guard let view else { return [] }
+    return [view] + view.subviews.flatMap { allViews($0) }
+  }
+
+  private static func describe(_ window: NSWindow) -> AutomationValue {
+    var object: [String: AutomationValue] = [
+      "id": .string("native-\(window.windowNumber)"), "title": .string(window.title),
+      "modal": .bool(NSApp.modalWindow === window), "sheet": .bool(window.sheetParent != nil),
+    ]
+    let views = allViews(window.contentView)
+    object["buttons"] = .array(views.compactMap { view in
+      guard let button = view as? NSButton, !button.title.isEmpty else { return nil }
+      return ["title": .string(button.title), "enabled": .bool(button.isEnabled), "key": .string(button.keyEquivalent)]
+    })
+    object["text"] = .array(views.compactMap { view in
+      guard let label = view as? NSTextField, !label.isEditable, !label.stringValue.isEmpty else { return nil }
+      return .string(label.stringValue)
+    })
+    if let panel = window as? NSSavePanel {
+      object["kind"] = .string(panel is NSOpenPanel ? "open" : "save")
+      object["directory"] = panel.directoryURL.map { .string($0.path) } ?? .null
+      object["name"] = .string(panel.nameFieldStringValue)
+      object["canChooseURL"] = .bool(AutomationFileDialogs.canChooseURL(panel))
+      object["url"] = panel.url.map { .string($0.path) } ?? .null
+      if let panel = panel as? NSOpenPanel {
+        object["allowsMultipleSelection"] = .bool(panel.allowsMultipleSelection)
+        object["canChooseFiles"] = .bool(panel.canChooseFiles)
+        object["canChooseDirectories"] = .bool(panel.canChooseDirectories)
+      }
+    } else { object["kind"] = "alert" }
+    return .object(object)
+  }
+
+  private static func chooseDialog(_ request: AutomationValue) throws -> AutomationValue {
+    let windows = dialogWindows()
+    let window: NSWindow
+    if let id = request["dialog"].string {
+      guard let found = windows.first(where: { "native-\($0.windowNumber)" == id }) else { throw AutomationError("dialog_not_found", "No native dialog with id \(id)") }
+      window = found
+    } else {
+      guard windows.count == 1, let only = windows.first else { throw AutomationError("dialog_required", "Specify the native dialog id from dialogs") }
+      window = only
+    }
+    let choice = request["response"].string ?? request["choice"].string ?? request["button"].string ?? "accept"
+    if let panel = window as? NSSavePanel {
+      var selectedURL = panel.url
+      if let value = request["url"].string ?? request["path"].string {
+        let url = value.hasPrefix("file:") ? URL(string: value) : URL(fileURLWithPath: value)
+        guard let url, url.isFileURL else { throw AutomationError("invalid_url", "Dialog selection must be a file URL or path") }
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        if let open = panel as? NSOpenPanel {
+          guard exists else { throw AutomationError("file_not_found", "Open panel selection does not exist") }
+          guard isDirectory.boolValue ? open.canChooseDirectories : open.canChooseFiles else { throw AutomationError("invalid_selection", "This panel does not accept the selected file type") }
+        }
+        if panel.delegate?.responds(to: NSSelectorFromString("panel:validateURL:error:")) == true {
+          throw AutomationError("unsupported_validation", "This panel supplies custom URL validation; accept it through the native UI")
+        }
+        if panel.delegate?.panel?(panel, shouldEnable: url) == false {
+          throw AutomationError("invalid_selection", "This panel's delegate disabled the selected URL")
+        }
+        if !isDirectory.boolValue, !panel.allowedContentTypes.isEmpty, !panel.allowsOtherFileTypes {
+          let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: url.pathExtension)
+          guard let type, panel.allowedContentTypes.contains(where: { type.conforms(to: $0) }) else {
+            throw AutomationError("invalid_selection", "Selected URL does not match this panel's allowed content types")
+          }
+        }
+        if !(panel is NSOpenPanel) {
+          var parentIsDirectory: ObjCBool = false
+          guard !isDirectory.boolValue, FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path, isDirectory: &parentIsDirectory), parentIsDirectory.boolValue else {
+            throw AutomationError("invalid_selection", "Save destination must be a file in an existing directory")
+          }
+        }
+        selectedURL = url
+        panel.directoryURL = url.deletingLastPathComponent()
+        panel.nameFieldStringValue = url.lastPathComponent
+      }
+      switch choice {
+      case "accept", "ok":
+        guard let selectedURL else { throw AutomationError("invalid_selection", "Provide a file URL or path to accept") }
+        guard AutomationFileDialogs.canChooseURL(panel) else {
+          throw AutomationError("unsupported_dialog", "This file panel does not expose URL completion. Present it through AutomationFileDialogs.begin to support direct URL selection; inspection and cancellation remain available.")
+        }
+        enqueue { AutomationFileDialogs.accept(panel, url: selectedURL) }
+      case "cancel":
+        enqueue { panel.cancel(nil) }
+      default: throw AutomationError("invalid_choice", "A file dialog choice must be accept or cancel")
+      }
+    } else {
+      let buttons = allViews(window.contentView).compactMap { $0 as? NSButton }.filter { $0.isEnabled && !$0.isHidden }
+      let button: NSButton?
+      switch choice {
+      case "accept", "ok": button = buttons.first { $0.keyEquivalent == "\r" } ?? buttons.first
+      case "cancel": button = buttons.first { $0.keyEquivalent == "\u{1b}" || $0.title.lowercased() == "cancel" }
+      default: button = buttons.first { $0.title == choice }
+      }
+      guard let button else { throw AutomationError("button_not_found", "No enabled dialog button matching \(choice)") }
+      enqueue { button.performClick(nil) }
+    }
+    return ["ok": true, "queued": true, "dialog": .string("native-\(window.windowNumber)")]
+  }
+}

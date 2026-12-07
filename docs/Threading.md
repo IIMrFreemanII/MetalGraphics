@@ -1,14 +1,44 @@
 # Threading
 
 Every window runs on a thread of its own. Each window's frames — input, update, layout, render,
-Metal encode — run on its `WindowThread`, so windows draw in parallel, and the main thread does
-only AppKit and SwiftUI work.
+Metal encode — run on its `WindowThread`, so windows draw in parallel. The main thread handles
+AppKit events, windows, and menus.
+
+## Hosting in AppKit
+
+Add the `MetalGraphicsLib` product to your macOS app target. On the main actor, keep a
+`RetainedWindowContent` for each window and install its view as the window's content.
+For example, an `NSWindowDelegate` owned by your window controller can manage the host:
+
+```swift
+import AppKit
+import MetalGraphicsLib
+
+@MainActor
+final class WorkspaceWindow: NSObject, NSWindowDelegate {
+  private let content = RetainedWindowContent(sceneID: "workspace") { _ in
+    Text("Workspace")
+  }
+
+  func install(in window: NSWindow) {
+    window.contentView = content.view
+    window.delegate = self
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    content.close()
+  }
+}
+```
+
+The root closure runs on the window's renderer thread. Apps that open additional windows
+from retained controls can register a main-actor handler with `Windows.setOpener`.
 
 ## What runs where
 
 | Thread | What runs there |
 |---|---|
-| Main | SwiftUI scenes and `RetainedView`; `RetainedLayerView`'s AppKit side: events, size, key status, occlusion, the cursor; `@SceneStorage`; `openWindow`; the pasteboard; hot reload's watchers; the system appearance, written to `ThemeStore.shared` (`AppearanceObserver`), which each window's thread then takes as its theme |
+| Main | AppKit windows and menus, `RetainedLayerView` events, resizing, key status, occlusion, cursor updates, `openWindow`, the pasteboard, hot reload watchers, and system appearance changes published to `ThemeStore.shared` |
 | A window's `WindowThread` | Everything of that window's tree: its elements, `UIContext`, `Input`, `Graphics2D`, `UISceneStorage`, `RootViewRenderer`. Its frames, driven by a `CAMetalDisplayLink` on the thread's run loop. And the windows of the presentations shown from it, each with a renderer and display link of its own |
 | The shared bake queue | Glyph and icon bakes into the shared SDF atlas, and image uploads (`SharedGPUWork`) |
 
@@ -17,8 +47,7 @@ thread. They post to each other:
 
 - **Main → window:** `WindowHandle.send(_:)` queues an `InputEvent`, a value with no AppKit object
   in it, and `WindowHandle.post(_:)` runs a block with the window's renderer. Both are drained at
-  the start of the window's next turn. A resize, an occlusion change, a scene storage restore, a
-  hot reload and a shader reload all arrive this way.
+  the start of the window's next turn. A resize, an occlusion change, a hot reload and a shader reload all arrive this way.
 - **Window → main:** a changed cursor, a copy to the pasteboard (`Pasteboard.write`),
   `openWindow(id:)` and a scene storage save go through `DispatchQueue.main.async`. ⌘V's text is
   read by the view on the main thread, with the key, and travels in the event.
@@ -52,7 +81,7 @@ which drags a window itself and posts back where the pointer is to the area unde
 - **Share through a `@Model`.** A write updates the writer's window at once and every other
   window on its next frame (`CompileTimeState.md`, *Shared models*). A plain shared class read
   by two windows needs a lock of its own.
-- **No AppKit from a tree.** Views, windows, `NSCursor`, `NSPasteboard` and SwiftUI actions belong
+- **No AppKit from a tree.** Views, windows, `NSCursor`, `NSPasteboard` and menu actions belong
   to the main thread; post to it. CoreText, Metal and `NSImage` drawing into a bitmap are fine.
 - **Per-pass state is per thread.** `TextScope`, `LayoutPass`, `LazyStackViewport` and
   `UITransaction` keep their state in `ThreadState`, so `withAnimation` in one window does not

@@ -3,7 +3,7 @@ import simd
 /// Shows one host of a `DockSpace`: its docked panels, and the panels floating over them. Place
 /// it anywhere in a window's tree; it takes all the space it is offered.
 ///
-///     RetainedWindow("Workspace", id: "workspace") { _ in
+///     let workspace = RetainedScene("Workspace", id: "workspace") { _ in
 ///       DockArea(.workspace, host: "main")
 ///     }
 ///

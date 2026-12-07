@@ -16,7 +16,8 @@ threads may be mid-frame; a frame running the old code as it is replaced is a de
 and in practice the rebuild that follows replaces the tree.
 
 After a rebuild, each window reopens on the screen it was on. `Demos` keeps the selected demo in
-its window's `UISceneStorage` (`WindowScene.storage`), which is like SwiftUI's `@SceneStorage`:
+its window's `UISceneStorage` (`WindowScene.storage`).
+
 - Hot reload runs the root again with the same `WindowScene`, so each window gets its own tab back.
 - A new window starts on the tab last picked in any window (`UIStorage`, backed by `UserDefaults`).
 - A relaunch restores each window's tab along with the window. This needs macOS to restore

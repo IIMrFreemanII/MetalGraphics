@@ -105,6 +105,8 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   list. A fixed height (24 by default), inset 8 from the sides, a rounded `.hover` highlight
   and a `.selection` one with the label medium weight; `selectionStyle: .prominent` fills with
   the accent instead (completion, quick open). Hover is tracked by the row and only redraws.
+  Set `onActivate` when an action needs the pointer's `Input` modifiers (for example,
+  Command-click multi-selection); it replaces the ordinary `action` callback when supplied.
 - **`KindBadge("S", color: .hue(.badgeStruct))`**: a symbol's kind, 16 pt, white letter.
 - **`Image(icon: .folder)`**: the design's glyphs (`ThemeIcon`: chevrons, folder, document,
   magnifier, cross, up-down arrows, check), SVGs baked once into the atlas and tinted like text.
@@ -158,6 +160,19 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
 - **Navigation**: `Sidebar(title:)`, `SidebarTitle`, `SidebarLink`, `NavigationBar` in place, and
   `.toolbar(leading:trailing:)` for a page's items in its stack's bar, in the title bar's row
   when the bar is at the window's top.
+- **Chat** (`Chat/`), for an agent's transcript: `ChatMessage(role:title:detail:)` (a user bubble, an
+  assistant turn on the page, a centred system note; `setDimmed` for a rewound turn),
+  `MarkdownText` (a markdown subset; streamed text keeps the blocks that did not change; links are
+  runs: `linkStyle`, `onLinkTap`, `onLinkHover`, `refreshLinks`, found with `Text.runIndex(atLocal:)`),
+  `ThinkingBlock` (the reasoning, folded under "Thinking…" or a summary), `ToolCallCard`
+  (status glyph, name, summary, duration, chips and an image under it, arguments and result when
+  opened; only `.running` animates), `PlanChecklist` ("2 of 5" and a row per step), `DiffView`
+  (`DiffLine.lines(old:new:)`, line numbers, green and red washes, "Show N more lines"),
+  `ApprovalCard` (Allow, Allow for This Turn, Deny; `setResolved`), `ChatComposer` (the app's editor
+  at a height of 20...160, attachments, notice, accessories, Send or Stop and Send, a drop-target
+  border), `ReferenceChip` (an 18 pt inline chip, `ReferenceChip.size(...)` is the size it lays out
+  at; renamed and deleted states) and `MentionPopup` (the @-list on popover glass, grouped, 300 pt
+  wide up to 260 tall). Sizes are in each one's `…Metrics`.
 - **Window and docking chrome** (`Docking/DockChrome.swift`): `TrafficLights`, `TitleBar`,
   `FloatingPanel`, `DropMarkers`, `DropPreview`, `DockTab`, `DockTabBar`, `DockGap`, drawn by the
   pieces a `DockArea` uses.

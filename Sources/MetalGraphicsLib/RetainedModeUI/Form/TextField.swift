@@ -25,6 +25,8 @@ public class TextField : FormControl, TextInputClient {
   public var onTextChange: ((String) -> Void)?
   /// Run by Return. Set by `.onSubmit { }`, which `@Component` arms like a handler.
   public var onSubmit: (() -> Void)?
+  /// Reports when this field gains or gives up keyboard focus.
+  public var onEditingChanged: ((Bool) -> Void)?
   /// Told of each edit the user makes, with the new text, after the binding has it: a list
   /// filtered as a query is typed. Set by `.onEdit { text in }`.
   public var onEdit: ((String) -> Void)?
@@ -399,6 +401,7 @@ public class TextField : FormControl, TextInputClient {
       self.setCaret(self.caret, anchor: self.caret)
     }
     self.box.setFocused(focused, context)
+    self.onEditingChanged?(focused)
   }
 
   // MARK: - Input methods
@@ -506,7 +509,7 @@ public class TextField : FormControl, TextInputClient {
       : self.isSecure ? String(repeating: "•", count: self.text.count) : self.composedText
     let color = isEmpty ? FormMetrics.secondaryColor.withAlpha(0.7) : FormMetrics.labelColor
     if let context {
-      self.displayed.setText(shown, context)
+      self.box.setText(shown, context)
       self.displayed.setForegroundColor(color, context)
     } else {
       self.displayed.text = shown
@@ -611,6 +614,8 @@ final class FieldBox : UIRenderableElement {
 
   private(set) var position: float2 = .zero
   private(set) var size: float2 = .zero
+  private var layoutScope = TextEnvironment()
+  private var hasLayout = false
   private var focused = false
   /// Capped in a form's row: see `FormMetrics.fieldWidth`.
   private var maxWidth: Float? = nil
@@ -666,6 +671,26 @@ final class FieldBox : UIRenderableElement {
     self.icon?.handleUnmount(context)
     context.unregisterRenderableView(self)
     self.focused = false
+    self.hasLayout = false
+  }
+
+  private func canUpdateLocally(_ context: UIContext) -> Bool {
+    self.hasLayout && !context.isLayingOut
+      && !context.pending.contains(.layout) && !context.pending.contains(.treeOrder)
+  }
+
+  /// The field's width does not depend on its text. Reshape just its line when its height
+  /// stays the same; a different height still asks its ancestors to lay out normally.
+  func setText(_ value: String, _ context: UIContext) {
+    guard value != self.text.text else { return }
+    guard self.canUpdateLocally(context) else {
+      self.text.setText(value, context)
+      return
+    }
+    self.text.text = value
+    let height = TextScope.with(self.layoutScope) { self.text.calcSize(.unspecified).y }
+    context.invalidate(height + Self.inset.y * 2 == self.size.y ? .render : .layout)
+    // refresh updates offsets next, then setSelection repositions the newly shaped line.
   }
 
   func setFocused(_ value: Bool, _ context: UIContext) {
@@ -674,7 +699,7 @@ final class FieldBox : UIRenderableElement {
     context.invalidate()
   }
 
-  /// A new caret or selection. A layout pass then scrolls the text to keep the caret in view.
+  /// A new caret or selection scrolls this field's contents without resizing its ancestors.
   func setSelection(caret: Int, anchor: Int, _ context: UIContext?, force: Bool = false) {
     let last = self.offsets.count - 1
     let caret = caret.clamped(to: 0 ... last)
@@ -682,7 +707,13 @@ final class FieldBox : UIRenderableElement {
     guard force || caret != self.caret || anchor != self.anchor else { return }
     self.caret = caret
     self.anchor = anchor
-    context?.invalidate(.layout)
+    guard let context else { return }
+    if self.canUpdateLocally(context) {
+      self.calcPosition(self.position)
+      context.invalidate(.render)
+    } else {
+      context.invalidate(.layout)
+    }
   }
 
   private func offset(_ index: Int) -> Float {
@@ -728,9 +759,11 @@ final class FieldBox : UIRenderableElement {
   }
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
+    self.layoutScope = TextScope.current
     let line = self.text.calcSize(.unspecified).y
     _ = self.icon?.calcSize(.unspecified)
     self.size = float2(self.width(proposal), line + Self.inset.y * 2)
+    self.hasLayout = true
     return self.size
   }
 

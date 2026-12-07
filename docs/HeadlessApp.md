@@ -17,17 +17,17 @@ It uses no `NSWindow`, view, display link or real time. Tests drive it as a user
 
 ## The scenes
 
-The app declares its windows once, as `RetainedScene` values (`Sources/Demo/AppScenes.swift`). The SwiftUI app shows them with `RetainedWindowGroup(scene)` and `RetainedWindow(scene)`, and a `HeadlessApp` opens the same ones:
+The app declares its windows once, as `RetainedScene` values (`Sources/Demo/AppScenes.swift`). The AppKit host and `HeadlessApp` open windows from those declarations.
 
 ```swift
 static let demos = RetainedScene("Demos", id: "main", defaultSize: CGSize(width: 960, height: 680)) { scene in
   Demos(scene: scene)
 }
-// App.body: RetainedWindowGroup(AppScenes.demos)
-// A test:   HeadlessApp(scenes: AppScenes.all).launch()
+// In a test:
+HeadlessApp(scenes: AppScenes.all).launch()
 ```
 
-A scene's `kind` is `.group` (any number open, like `WindowGroup`) or `.single` (at most one open, like `Window`).
+Opening a `.group` scene creates another window. Opening a `.single` scene brings its existing window forward or creates it.
 
 ## What runs where
 
@@ -53,6 +53,7 @@ A `HeadlessWindow` sends the `InputEvent`s that a `RetainedLayerView` would, thr
 
 - **Mouse and scroll.** `move(to:)`, `click(at:)`, `doubleClick`, `rightClick`, `mouseDown`/`mouseDrag`/`mouseUp` and `drag(from:to:)`. `drag(from:toScreen:)` drags out of the window, or moves a dock window with it. `scroll(by:at:)` and `pointerExit()`.
 - **Keys.** `press(key, modifiers:)` sends real key codes and the modifier flag changes. With command held it sends no key-up, as AppKit does. `type(_:)` sends one frame per character, and `paste(_:)` sends ⌘V with the pasteboard's text in the event. `compose(_:selected:)` and `commit(_:)` send what an input method would, and `textInput` is the snapshot of the focused text the view would answer it from. A copy goes to `app.pasteboard`, never the real one.
+- **Items from outside the app.** `dragExternal(items, to:)` holds files or images (`ExternalItem`) over a point, as Finder's drag would (for `isTargeted`); `dropExternal(items, at:)` drags over and drops; `endExternalDrag()` leaves without a drop; and `paste(_ items:)` is ⌘V with files or an image and no text, delivered to the focused element (`TextEditor.onPasteItems`). Each runs the frames it needs. `UIHarness` has the same four.
 - **Window.** `resize(to:)` and `close()`.
 - **Key window.** Any input on a window makes it key first, as clicking one does. The window that was key before gets `.resignKey`, and the new one gets `.becomeKey`.
 - **Steps.** Every action steps the whole app as many frames as the real events would take. A click takes a press frame and then a release frame.
@@ -129,6 +130,6 @@ relaunch reopens none.
 
 - **`NSEvent` → `InputEvent`** translation in `RetainedLayerView` (see `WindowInputTests`).
 - **Real threads and their races.** `WindowThreadTests` and `DockWindowsTests` cover them, under TSan.
-- **SwiftUI menus and commands.** Call `app.open(id:)` instead.
-- **Real window behaviour.** SwiftUI's own window restoration, AppKit's key-window and first-click rules, window chrome, Retina changes.
+- **AppKit menus and commands.** Call `app.open(id:)` instead.
+- **Real window behaviour.** AppKit window restoration, key-window and first-click rules, window chrome, Retina changes.
 - **Frame pacing and idle CPU.** Use the `drive-app` skill for these.

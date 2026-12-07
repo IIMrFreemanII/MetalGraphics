@@ -26,3 +26,27 @@ export { DockTabBar, DockTab, DockGap } from "./components/dock";
 export { CodeEditor, FindBar, ToggleChip, CompletionList, StatusBar } from "./components/editor";
 export { Window, TitleBar, TrafficLights, FloatingPanel, DropMarkers, DropPreview } from "./components/chrome";
 export { ColorWell, ColorPicker, ColorPickerPanel, DatePicker, CalendarView, TimePanel } from "./components/pickers";
+export {
+  ChatMessage,
+  MarkdownText,
+  ThinkingBlock,
+  ToolCallCard,
+  PlanChecklist,
+  DiffView,
+  ApprovalCard,
+  ChatComposer,
+  ReferenceChip,
+  MentionPopup,
+} from "./components/chat";
+export type {
+  ChatRole,
+  MarkdownLinkStyle,
+  ToolCallStatus,
+  PlanItem,
+  PlanItemStatus,
+  DiffLine,
+  DiffLineKind,
+  ApprovalDecision,
+  ReferenceChipState,
+  MentionItem,
+} from "./components/chat";

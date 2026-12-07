@@ -1,0 +1,173 @@
+# Live and headless app automation
+
+`MetalGraphicsAutomation` exposes a running app's retained UI and registered commands through a local socket. `MetalGraphicsMCP` connects those sessions to MCP clients over stdio. Both modes use the real retained input pipeline. Headless sessions render offscreen with Metal and advance a deterministic clock. Live sessions operate on existing window threads and AppKit windows.
+
+## Renderer selection and agent editing
+
+`scene.inspect` returns `selectedIDs` (ordered, last is primary), legacy `selection`, `documentID`, and a monotonic scene `revision`. Manual selection/navigation leave that revision alone; scene edits, agent camera edits, undo, and redo advance it. Opening/replacing a document changes its identity. Headless transport metadata uses `automationRevision` and preserves the application revision.
+
+Select several objects with `scene.select` arguments `{"ids":["UUID-1","UUID-2"]}`, or toggle one with `{"id":"UUID-1","extending":true}`. Actual viewport and scene-row selection uses Command-click. Duplicate/delete operate on all selected IDs; Inspector and gizmos edit the primary.
+
+Use `command` named `scene.applyPatch` for one atomic undo step:
+
+```json
+{
+  "documentID": "DOCUMENT-UUID-FROM-SCENE-INSPECT",
+  "expectedRevision": 12,
+  "operations": [
+    {"op":"transform","id":"OBJECT-UUID","position":[1,2,3],"scale":[2,2,2]},
+    {"op":"transform","id":"OTHER-UUID","color":[0.2,0.4,0.8]},
+    {"op":"shadows","enabled":true}
+  ]
+}
+```
+
+The 1–256 operations are validated on a copy and committed together under the document lock. Invalid fields, missing IDs, nonfinite values, and noninvertible transforms reject the entire patch. `scene_conflict` means identity or revision changed. No-op patches preserve history and revision. Supported operations:
+
+| `op` | Fields |
+| --- | --- |
+| `transform` | Required `id`; optional `position`, `rotation` (degrees), `scale`, `color` (RGB 0…1), `name` |
+| `add` | Required `shape` (`cube`, `sphere`, `plane`); optional unique `id` and the object fields above |
+| `delete` | Required `id` |
+| `light` | Required nonzero finite `direction` |
+| `shadows` | Required boolean `enabled` |
+
+### Chat
+
+The Chat panel's agent is driven by `chat.*` commands, the same paths the panel uses. Each returns the chat as `chat.inspect` does: its ID, title, mode, model, whether a turn runs, the live status, whether an approval is pending, the chats, and every turn with its message, references, plan, status, `canUndo`, and blocks (text, thinking, tool calls with summary/status/result/touched URIs, renders, diffs, approvals, proposals, mid-turn messages and notices).
+
+| Command | Arguments |
+| --- | --- |
+| `chat.inspect` | Optional `chatID` (default: the selected chat) |
+| `chat.new`, `chat.select` | `chatID` for select |
+| `chat.send` | `text`; optional `references` (`mg://` URIs) and `images` (absolute PNG paths). Starts a turn, or reaches the running turn of that chat at its next step |
+| `chat.stop` | Interrupts the running turn |
+| `chat.mode`, `chat.model` | `mode`: `ask`, `auto` or `plan`; `model`: an alias or ID, empty for the default |
+| `chat.decide` | `decision`: `allowOnce`, `allowForTurn` or `deny`, for the pending approval |
+| `chat.undo`, `chat.rewind`, `chat.runPlan` | `turn`: the turn number |
+
+A turn runs Claude Code with the user's sign-in; a headless launch works the same way. `Tools/mcp_client.py` can send a message and poll `chat.inspect` until `running` is false. The tools the agent itself calls, its tool bridge and references are described in [Renderer.md](Renderer.md#chat-with-claude).
+
+### Held input and free flight
+
+Both live and headless `act` accept `click`/`drag` with `button: "left"|"right"|"middle"` and `modifiers`. For held gestures, send `mouseDown`, `pointer`, `mouseUp`, `keyDown`, and `keyUp`. Right mouse captured in the viewport enables look; WASD moves relative to the camera, Q/E vertically, Shift boosts speed. Release every held key/button in cleanup. Escape, focus loss and unmount stop navigation. F frames the primary selection when the viewport has keyboard focus.
+
+Headless held inputs default to zero settling frames. Use `step` with `frames` and `dt` to advance movement deterministically, then release and settle. Direct `camera.look` accepts `delta` in points; `camera.fly` accepts `local: [right,up,forward]`, `dt` in 0…0.1 seconds and optional positive `speed` (default 3 units/second, maximum 1000). Both retain existing camera inspection and per-viewport routing.
+
+## Build and connect
+
+```sh
+swift build --product MetalGraphicsMCP
+swift build --product Renderer
+codex mcp add metalgraphics -- "$PWD/.build/debug/MetalGraphicsMCP"
+```
+
+The MCP server implements protocol initialization, tool discovery and tool calls, including structured results and PNG image content. It supports protocol versions 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25. The server binary depends on the small automation protocol target. Applications link the automation bridge and core UI library.
+
+Call `apps` to discover explicitly enabled instances, or `launch` to start an app with the bridge enabled. Launch takes the absolute path of a built executable and mode `headless` (default) or `live`. It returns a session ID, log path, and temporary directory. Headless launch also accepts width, height, scale, and theme (`light` or `dark`). The runtime requires macOS and Metal; Renderer scenes also require Metal 4 and ray tracing support.
+
+For an independently launched live app:
+
+```sh
+METALGRAPHICS_AUTOMATION_MODE=live .build/debug/Renderer
+```
+
+An ordinary launch opens no automation listener. Enabled instances publish user-only Unix sockets under `/tmp/metalgraphics-automation-<uid>`. The listener checks the connecting user's identity. Headless preferences are isolated. Each process hosts one headless app, so multiple sessions use separate processes.
+
+## Tool interface
+
+| Tool | Arguments and behavior |
+| --- | --- |
+| `apps` | Lists enabled app instances with session, mode and process ID. |
+| `launch` | Requires executable. Optional mode, width, height, scale, theme and working directory. |
+| `windows` | Requires session. Returns window instance IDs, scenes and sizes. |
+| `inspect` | Session, window and optional element/label/type/role filters, visibility and limit. Returns IDs, parent IDs, labels, values, state, geometry and supported actions. |
+| `act` | Session, window, action and element/label/point. Supports click, type, key, drag and scroll. |
+| `batch` | Session, optional default window and actions. Each action has an op. Stops at first error and reports completed results. |
+| `assert` | Session, window, element/label and expected fields. Returns observed state on mismatch. |
+| `capture` | Session, window and optional element/label crop. Returns PNG image content. Optional reference path and tolerance compare decoded pixels. |
+| `step` | Headless clock advancement with frames and dt. Or settle=true with maxFrames. |
+| `command` | Session, name and arguments. Omit name to list registered commands. |
+| `native` | Live menus/menu/dialogs/dialog operations. |
+| `window` | Open a scene, activate, resize or close a window. |
+| `session_close` | Closes a process launched by this MCP server. |
+
+Actions use window content points with the origin at the top left. Drag uses `to: [x, y]` and optional steps. Scroll uses `delta: [dx, dy]`. Key accepts a character or a name such as return, tab, escape, delete, or left, with modifier names command, shift, option and control. Type inserts text; focus the field and send Command-A first to replace its value.
+
+An input response means input and layout were processed. `wait: "gpu"` or `capture` synchronizes rendered pixels. A live GPU capture renders the retained surface into an offscreen target; use the native driver when the verification specifically concerns WindowServer presentation. The bridge does not capture native file-dialog pixels through retained capture; `native dialogs` exposes their structured state.
+
+Headless `act` defers drawing during its intermediate input frames. Every pointer/key transition, layout update, mailbox delivery, and fake-clock tick still runs; pending paint is retained until the action's normal settling phase. Explicit pixel reads force fresh rendering even during a deferred scope. `step` and ordinary `HeadlessApp` input helpers continue rendering each frame, so tests that need to observe intermediate animation frames can drive those directly. `wait: "gpu"` waits for the final rendered result without reading pixels back to the CPU; `capture` performs the readback when an image is requested.
+
+Element IDs belong to a mounted element in a particular window. Rebuilding or removing it makes the old ID stale. Labels with multiple matches produce an ambiguity error. Batch operations execute sequentially and retain completed mutations if a later operation fails. Timeouts can occur after some work has executed, so inspect state before retrying.
+
+## A complete headless workflow
+
+The Python helper starts one persistent MCP server and returns full MCP responses. From the repository root:
+
+```python
+from pathlib import Path
+from Tools.mcp_client import MCPClient
+
+root = Path.cwd()
+with MCPClient() as client:
+    launched = client.call("launch", executable=str(root / ".build/debug/Renderer"),
+                           mode="headless", width=1000, height=720)
+    assert not launched.get("isError"), launched
+    session = launched["structuredContent"]["session"]
+    windows = client.call("windows", session=session)["structuredContent"]["windows"]
+    window = windows[0]["id"]
+    result = client.call("batch", session=session, window=window, actions=[
+        {"op": "act", "action": "click", "label": "Rotate"},
+        {"op": "act", "action": "click", "label": "Scale"},
+        {"op": "act", "action": "click", "label": "Move"},
+        {"op": "inspect", "label": "Move"},
+    ])
+    assert not result.get("isError"), result
+    screenshot = client.call("capture", session=session, window=window)
+    # screenshot["content"] includes an image block with base64 PNG data.
+    client.call("session_close", session=session)
+```
+
+The helper also accepts newline-delimited `{"tool": "apps", "arguments": {}}` requests on stdin. Keep it running for the whole workflow so its connections and launched sessions persist. Closing its stdin terminates the MCP server and its owned app processes. Temporary documents and logs are retained for inspection at the returned directory.
+
+## Renderer operations
+
+Renderer registers scene.inspect/select/add/transform/light/shadows/duplicate/delete/undo/redo/save/open and camera.inspect/set/orbit/pan/zoom/frame. The commands update the same document model and undo history as the UI.
+
+`scene.add` requires shape (cube, sphere or plane). Add and transform accept optional name, position, rotation in degrees, scale, and color. `scene.transform` defaults to the selection; supply id to address another object. A group UUID merges consecutive changes into one undo entry. `scene.light` takes direction, `scene.shadows` takes enabled, and file commands require an absolute path. `scene.select` takes id or null to clear selection.
+
+Camera inspection returns mounted viewport IDs. Use viewportID when more than one is mounted. Camera set accepts target, distance, yaw and pitch; angles are radians. Orbit and pan accept delta; zoom accepts amount. Camera changes execute on the viewport's owning thread.
+
+## Native file dialogs
+
+Live `native menus` lists menu paths. Invoke one with `native menu` and a path such as `File > Save Scene As…`. Invocation returns queued because handlers can enter modal loops. Discover the panel with `native dialogs`, then call `native dialog` with its dialog ID, response accept/cancel, and the absolute selected path. Alerts can be answered using their button titles.
+
+AppKit's remote file chooser has no public selected-URL setter. `AutomationFileDialogs` wraps normal native panels and supplies a validated completion path for automation. Renderer and Editor use it. The bridge checks open-file existence, file/directory mode, content types and destination parent directories. Panels with a custom URL validator and unregistered panels report unsupported automated acceptance. Inspection and cancellation remain available.
+
+## Integrate another application
+
+Add the `MetalGraphicsAutomation` SwiftPM product alongside `MetalGraphicsLib`. Before creating native windows, call:
+
+```swift
+if AutomationHost.runHeadlessIfRequested(scenes: scenes, configure: { app in
+  app.manageDocking(workspace)
+}) { return }
+```
+
+During normal AppKit startup, call `AutomationHost.enableLiveIfRequested()`. Hosts created through `RetainedWindowContent` register their windows automatically. Pass the same commands dictionary to both calls for app operations. Each command accepts and returns `AutomationValue`, a Codable JSON value. Command handlers run on the main actor and must marshal changes to a window's executor where required.
+
+Use `AutomationFileDialogs.runModal` or `begin` when presenting file panels that need programmatic URL selection. These preserve native selection and cancellation and return the chosen URLs explicitly. The independent `Examples/ViewportClient` package demonstrates both live AppKit and headless integration through public products.
+
+## Agent workflow and verification
+
+The repository instruction in `AGENTS.md` routes future agents to `.claude/skills/app-control/SKILL.md`. The existing ui-tests and drive-app skills also link to it. Use focused XCTest suites for repeatable failures and the MCP bridge for interactive workflows.
+
+Before intermediate drawing was deferred, two M4 Max runs of five trials each measured median times of 2.4–8.1 ms for three Renderer toolbar selections through a live MCP batch and 74–87 ms headlessly, including headless settling. The current driver took about 690 ms for the same three selections across three trials per run. The second run overlapped the regression suite. These local measurements exclude startup and screenshots. Actual image transport and complex scene rendering add their own costs.
+
+The move/rotate/scale gizmo benchmark uses Debug builds, a 1360×810-point window at 2× scale, 24 input steps per drag, and `wait: "gpu"` on both the tool selection and drag. With one warmup and five alternating live/headless trials, deferring intermediate drawing reduced the median headless sequence from 1,039 ms to 800 ms (23% less elapsed time); the fresh live median was 761 ms. Scene setup, transform assertions, startup, and PNG encoding are excluded. All resulting transforms matched the original workflow. These numbers measure end-to-end MCP latency on the local M4 Max, not GPU frame time.
+
+A subsequent phase profile found 228 ms per drag in input/layout work, versus 15 ms settling and 2 ms reading back the discarded GPU-wait image. Sampling traced the dominant cost to full-window layout after each numeric inspector field update. Text fields now reshape and reposition their own contents when their height is unchanged, preserving the inherited text style; height changes and pending global layout still take the full layout path. Caret scrolling likewise updates locally. This introduces no idle work or new per-frame allocations: each field retains its last layout's text scope, and same-height edits invalidate rendering instead of the whole layout. The cost follows the changed text rather than the full window tree. Headless GPU completion also avoids pixel readback unless a capture is requested.
+
+With those changes, the same five-trial benchmark measured headless medians of 29 ms move, 54 ms rotate, 38 ms scale, and 121 ms for the complete sequence (85% less time than 800 ms). Live mode also benefited from the shared text-field change, measuring 85 ms for the complete sequence. All transforms matched, and the final headless viewport's pixels were byte-for-byte identical to the previous run. Captures still took about 190 ms including PNG transport, measured separately from the action sequence.
+
+The automation bridge does no per-frame tree inspection while idle. Queries walk the mounted tree on demand. Captures allocate an offscreen target and transfer pixels only when requested. Socket requests are serialized per app, while UI and GPU work remain on their designated executors.

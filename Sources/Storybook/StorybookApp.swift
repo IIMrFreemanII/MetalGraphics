@@ -1,20 +1,19 @@
+import MetalGraphicsAutomation
 import MetalGraphicsLib
-import SwiftUI
 
-/// A gallery of every design-system component, as Storybook is for the web: `swift run Storybook`.
+/// A gallery of the design-system components. Run it with `swift run Storybook`.
 @main
-struct StorybookApp: App {
-  init() {
-    // A bare executable starts as a background process with no Dock icon or menu bar.
-    NSApplication.shared.setActivationPolicy(.regular)
-    NSApplication.shared.activate()
-    DockWindows.manage(StorybookDock.space)
-  }
-
-  var body: some Scene {
-    RetainedWindow(StorybookScenes.main)
-      .commands {
-        StorybookCommands()
-      }
+enum StorybookApp {
+  @MainActor static func main() {
+    if AutomationHost.runHeadlessIfRequested(scenes: StorybookScenes.all, configure: { app in
+      StorybookScenes.resetForTesting()
+      app.manageDocking(StorybookDock.space)
+    }) { return }
+    RetainedApplication.run(scenes: StorybookScenes.all) {
+      DockWindows.manage(StorybookDock.space)
+      AutomationHost.enableLiveIfRequested()
+    } menus: { main, _ in
+      StorybookCommands.install(in: main)
+    }
   }
 }

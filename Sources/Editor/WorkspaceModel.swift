@@ -1,4 +1,5 @@
 import AppKit
+import MetalGraphicsAutomation
 import EditorCore
 import SwiftCodeModel
 import MetalGraphicsLib
@@ -61,8 +62,8 @@ enum Services {
       panel.allowsMultipleSelection = false
       panel.prompt = "Open"
       panel.message = "Choose a folder to edit, such as a Swift package."
-      panel.begin { response in
-        guard response == .OK, let url = panel.url else { return }
+      AutomationFileDialogs.begin(panel) { urls in
+        guard let url = urls?.first else { return }
         done(url.path)
       }
     }

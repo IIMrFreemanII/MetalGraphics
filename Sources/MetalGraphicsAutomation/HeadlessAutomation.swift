@@ -1,0 +1,220 @@
+import AppKit
+import MetalGraphicsLib
+import MetalGraphicsAutomationProtocol
+import simd
+
+/// Deterministic automation session backed by the application's actual retained scenes.
+@MainActor public final class HeadlessAutomation {
+  public let app: HeadlessApp
+  private var inspectors: [String: AutomationInspector] = [:]
+  private var revision = 0
+  private var closed = false
+
+  public init(app: HeadlessApp) { self.app = app }
+
+  private func window(_ request: AutomationValue) throws -> HeadlessWindow {
+    let windows = app.windows.filter(\.isOpen)
+    if let id = request["window"].string {
+      if let exact = windows.first(where: { $0.scene.id.uuidString == id }) { return exact }
+      let matching = windows.filter { $0.sceneID == id }
+      if matching.count == 1 { return matching[0] }
+      if matching.count > 1 { throw AutomationError("ambiguous_window", "Several windows share this scene. Use the window UUID.") }
+      throw AutomationError("window_not_found", "Window is closed or does not exist.")
+    }
+    guard windows.count == 1 else { throw AutomationError("window_required", "Choose a window ID from windows.") }
+    return windows[0]
+  }
+
+  private func inspector(_ window: HeadlessWindow) -> AutomationInspector {
+    let id = window.scene.id.uuidString
+    if let value = inspectors[id] { return value }
+    let value = AutomationInspector(namespace: id)
+    inspectors[id] = value
+    return value
+  }
+
+  private func metadata(_ result: AutomationValue) -> AutomationValue {
+    var result = result.object ?? ["result": result]
+    result["automationRevision"] = .number(Double(revision))
+    if result["revision"] == nil { result["revision"] = .number(Double(revision)) }
+    result["time"] = .number(app.now)
+    result["frames"] = .number(Double(app.frames))
+    result["idle"] = .bool(app.isIdle)
+    if result["completion"] == nil { result["completion"] = "input" }
+    return .object(result)
+  }
+
+  public func execute(_ request: AutomationValue) async throws -> AutomationValue {
+    guard !closed else { throw AutomationError("session_closed", "This automation session is closed.") }
+    guard let op = request["op"].string else { throw AutomationError("invalid_argument", "op is required.") }
+    switch op {
+    case "window":
+      switch request["action"].string {
+      case "open":
+        guard let scene = request["scene"].string, app.scenes.contains(where: { $0.id == scene }) else { throw AutomationError("scene_not_found", "Choose a declared scene ID.") }
+        let opened = app.open(id: scene)
+        app.settle(maxFrames: 120); revision += 1
+        return metadata(["window": .string(opened.scene.id.uuidString)])
+      case "resize":
+        let size = request["size"].array
+        let width = try Self.integer(size?.first ?? request["width"], default: 900, range: 1...8192)
+        let height = try Self.integer(size?.count == 2 ? size![1] : request["height"], default: 600, range: 1...8192)
+        guard Double(width * height) * Double(app.pixelsPerPoint * app.pixelsPerPoint) <= 16_777_216 else { throw AutomationError("invalid_argument", "The headless target must not exceed 16 million pixels.") }
+        let target = try window(request)
+        target.resize(to: float2(Float(width), Float(height)))
+      case "close": try window(request).close()
+      case "activate": app.makeKey(try window(request))
+      default: throw AutomationError("unsupported_action", "Window action must be open, resize, close, or activate.")
+      }
+      revision += 1
+      app.settle(maxFrames: 120)
+      return metadata(["completed": true])
+    case "windows":
+      return metadata(["windows": .array(app.windows.map { window in
+        ["id": .string(window.scene.id.uuidString), "scene": .string(window.sceneID), "title": .string(window.title), "size": [.number(Double(window.size.x)), .number(Double(window.size.y))], "width": .number(Double(window.size.x)), "height": .number(Double(window.size.y)), "visible": .bool(window.isVisible), "key": .bool(window.isKey)]
+      })])
+    case "step":
+      if request["settle"].bool == true {
+        let maximum = try Self.integer(request["maxFrames"], default: 120, range: 1...600)
+        let settled = app.settle(maxFrames: maximum) != nil
+        revision += 1
+        return metadata(["settled": .bool(settled)])
+      }
+      let frames = try Self.integer(request["frames"], default: 1, range: 1...600)
+      let dt = request["dt"].number ?? 1.0 / 60
+      guard dt.isFinite, dt >= 0, dt <= 60 else { throw AutomationError("invalid_argument", "dt must be between 0 and 60 seconds.") }
+      app.step(frames: frames, dt)
+      revision += 1
+      return metadata(["stepped": .number(Double(frames))])
+    case "batch":
+      guard let steps = request["actions"].array ?? request["steps"].array, steps.count <= 200 else { throw AutomationError("invalid_argument", "batch requires at most 200 actions.") }
+      var results: [AutomationValue] = []
+      for (index, step) in steps.enumerated() {
+        var fields = step.object ?? [:]
+        guard step["op"].string != "batch" else { throw AutomationError("invalid_argument", "Nested batches are unsupported.") }
+        if fields["window"] == nil { fields["window"] = request["window"] }
+        do { results.append(try await execute(.object(fields))) }
+        catch {
+          let failure = (error as? AutomationError) ?? AutomationError("operation_failed", error.localizedDescription)
+          return metadata(["completed": false, "failedIndex": .number(Double(index)), "results": .array(results), "error": failure.value])
+        }
+      }
+      return metadata(["completed": true, "results": .array(results)])
+    case "close" where request["window"] == .null:
+      app.close(); closed = true; revision += 1
+      return metadata(["closed": true])
+    case "command":
+      throw AutomationError("unsupported_command", "Native AppKit commands are unavailable in headless mode. Register an application command.")
+    case "inspect", "assert", "capture", "act", "close":
+      let window = try window(request)
+      let inspector = inspector(window)
+      if op == "inspect" {
+        return metadata(window.perform { inspector.inspect(root: window.root, context: window.context, size: window.size, query: request) })
+      }
+      if op == "assert" {
+        return try metadata(window.perform { try inspector.assertMatches(request, root: window.root, context: window.context, size: window.size) })
+      }
+      if op == "capture" {
+        var image = window.snapshot()
+        if request["element"] != .null || request["label"] != .null {
+          let rect = try window.perform { () throws -> HeadlessRect in
+            let element = try inspector.resolve(request, root: window.root, context: window.context, size: window.size)
+            guard let rect = AutomationInspector.bounds(of: element) else { throw AutomationError("no_geometry", "Element has no capture bounds.") }
+            return rect
+          }
+          let scale = CGFloat(app.pixelsPerPoint)
+          let margin = request["margin"].number ?? 0
+          guard margin.isFinite, margin >= 0, margin <= 8192 else { throw AutomationError("invalid_argument", "Crop margin must be between 0 and 8192 points.") }
+          let crop = CGRect(x: (CGFloat(rect.origin.x) - margin) * scale, y: (CGFloat(rect.origin.y) - margin) * scale, width: (CGFloat(rect.size.x) + 2 * margin) * scale, height: (CGFloat(rect.size.y) + 2 * margin) * scale).integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+          guard !crop.isEmpty, let cropped = image.cropping(to: crop) else { throw AutomationError("no_geometry", "Element lies outside the image.") }
+          image = cropped
+        }
+        var result = try AutomationInspector.png(image).object!
+        result["completion"] = "gpu"
+        return metadata(.object(result))
+      }
+      let heldInput = ["mouseDown", "keyDown", "pointer"].contains(request["action"].string ?? "")
+      let maximum = try Self.integer(request["settleFrames"], default: heldInput ? 0 : 120, range: 0...600)
+      if op == "close" { window.close() }
+      else {
+        try app.withDeferredRendering { try act(request, window: window, inspector: inspector) }
+      }
+      revision += 1
+      let settled = app.settle(maxFrames: maximum) != nil
+      if op == "act", request["wait"].string == "gpu", window.isOpen { window.completeRendering() }
+      return metadata(["completed": true, "settled": .bool(settled), "completion": request["wait"].string == "gpu" ? "gpu" : "input"])
+    default: throw AutomationError("unsupported_operation", "Unknown operation \(op).")
+    }
+  }
+
+  func completeCommand(_ value: AutomationValue) -> AutomationValue {
+    revision += 1
+    app.settle(maxFrames: 120)
+    return metadata(value)
+  }
+
+  nonisolated static func integer(_ value: AutomationValue, default fallback: Int, range: ClosedRange<Int>) throws -> Int {
+    guard value != .null else { return fallback }
+    guard let number = value.number, number.isFinite, number.rounded() == number,
+          number >= Double(range.lowerBound), number <= Double(range.upperBound) else {
+      throw AutomationError("invalid_argument", "Expected an integer in \(range).")
+    }
+    return Int(number)
+  }
+
+  private func act(_ request: AutomationValue, window: HeadlessWindow, inspector: AutomationInspector) throws {
+    let action = request["action"].string ?? ""
+    func target() throws -> float2 {
+      if request["point"] != .null { return try AutomationInspector.point(request["point"]) }
+      return try window.perform {
+        let element = try inspector.resolve(request, root: window.root, context: window.context, size: window.size)
+        guard AutomationInspector.visible(element, size: window.size), let rect = AutomationInspector.hitGeometry(of: element) else { throw AutomationError("element_not_visible", "Element has no visible hit bounds.") }
+        return rect.center
+      }
+    }
+    switch action {
+    case "click", "drag", "mouseDown", "mouseUp", "pointer":
+      let p = try target()
+      let button = try AutomationInput.button(request["button"])
+      let modifiers = try AutomationInspector.modifiers(request["modifiers"])
+      let end = action == "drag" ? try AutomationInspector.point(request["to"]) : p
+      let steps = try Self.integer(request["steps"], default: 8, range: 1...120)
+      func frame(_ events: [InputEvent]) {
+        events.forEach(window.send)
+        app.step()
+      }
+      let inView = HeadlessRect(origin: .zero, size: window.size).contains(p)
+      if action == "pointer" { frame([.pointer(p, inView: inView)]); break }
+      if action != "mouseUp" {
+        frame(AutomationInput.flags(modifiers) + [.pointer(p, inView: inView), .mouseDown(button, p, inView: inView, clickCount: 1)])
+      }
+      if action == "drag" {
+        for step in 1...steps {
+          let next = p + (end - p) * Float(step) / Float(steps)
+          frame([.pointer(next, inView: HeadlessRect(origin: .zero, size: window.size).contains(next))])
+        }
+      }
+      if action != "mouseDown" {
+        frame([.mouseUp(button, end, inView: HeadlessRect(origin: .zero, size: window.size).contains(end))])
+        let releases = AutomationInput.flags(modifiers, releasing: true)
+        if !releases.isEmpty { frame(releases) }
+      }
+    case "type":
+      guard let text = request["text"].string, text.count <= 100_000 else { throw AutomationError("invalid_argument", "type requires text of at most 100000 characters.") }
+      if request["element"] != .null || request["label"] != .null || request["point"] != .null { window.click(at: try target()) }
+      window.type(text)
+    case "key": window.press(try AutomationInspector.key(request["key"]), modifiers: try AutomationInspector.modifiers(request["modifiers"]))
+    case "keyDown", "keyUp":
+      let event = try AutomationInput.key(request)
+      let flags = AutomationInput.flags(event.modifiers, releasing: action == "keyUp")
+      if action == "keyDown" { flags.forEach(window.send) }
+      window.send(action == "keyDown" ? .keyDown(event) : .keyUp(event))
+      if action == "keyUp" { flags.forEach(window.send) }
+      app.step()
+    case "scroll":
+      let delta = try AutomationInspector.point(request["delta"])
+      window.scroll(by: delta, at: try target())
+    default: throw AutomationError("unsupported_action", "Unknown action \(action).")
+    }
+  }
+}

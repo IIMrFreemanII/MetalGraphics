@@ -64,7 +64,7 @@ open class ViewRenderer: NSObject {
   }
 
   /// The view showing the window `handle` runs, while it is open.
-  static func view(for handle: WindowHandle) -> RetainedLayerView? {
+  package static func view(for handle: WindowHandle) -> RetainedLayerView? {
     entries.first { $0.handle === handle }?.view
   }
 

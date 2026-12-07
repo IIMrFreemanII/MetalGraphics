@@ -1,0 +1,58 @@
+import simd
+
+struct MeshVertex {
+  var position: SIMD4<Float>
+  var normal: SIMD4<Float>
+
+  init(_ point: SIMD3<Float>, _ normal: SIMD3<Float>) {
+    self.position = SIMD4(point, 1)
+    self.normal = SIMD4(normal, 0)
+  }
+}
+
+/// Rasterization and ray traversal use the same triangles, including the sphere's silhouette.
+struct PrimitiveMeshes {
+  var vertices: [MeshVertex] = []
+  var spans: [SceneShape: Range<Int>] = [:]
+
+  init() {
+    typealias V = SIMD3<Float>
+    func face(_ normal: V, tangent: V, bitangent: V, center: V) -> [MeshVertex] {
+      let u = tangent * 0.5
+      let v = bitangent * 0.5
+      return [center - u - v, center + u - v, center + u + v,
+              center - u - v, center + u + v, center - u + v].map { MeshVertex($0, normal) }
+    }
+    let x = V(1, 0, 0), y = V(0, 1, 0), z = V(0, 0, 1)
+    for (n, u, v) in [(x, y, z), (-x, z, y), (y, z, x), (-y, x, z), (z, x, y), (-z, y, x)] {
+      self.vertices += face(n, tangent: u, bitangent: v, center: n * 0.5)
+    }
+    self.spans[.cube] = 0..<self.vertices.count
+    let planeStart = self.vertices.count
+    self.vertices += face(y, tangent: z, bitangent: x, center: .zero)
+    self.spans[.plane] = planeStart..<self.vertices.count
+
+    let sphereStart = self.vertices.count
+    let rings = 32, segments = 64
+    func vertex(_ ring: Int, _ segment: Int) -> MeshVertex {
+      let latitude = Float(ring) / Float(rings) * .pi
+      let longitude = Float(segment % segments) / Float(segments) * 2 * .pi
+      let n: V
+      switch ring {
+      case 0: n = y
+      case rings: n = -y
+      default: n = V(sin(latitude) * cos(longitude), cos(latitude), sin(latitude) * sin(longitude))
+      }
+      return MeshVertex(n * 0.5, n)
+    }
+    for ring in 0..<rings {
+      for segment in 0..<segments {
+        let a = vertex(ring, segment), b = vertex(ring, segment + 1)
+        let c = vertex(ring + 1, segment), d = vertex(ring + 1, segment + 1)
+        if ring > 0 { self.vertices += [a, b, c] }
+        if ring + 1 < rings { self.vertices += [b, d, c] }
+      }
+    }
+    self.spans[.sphere] = sphereStart..<self.vertices.count
+  }
+}

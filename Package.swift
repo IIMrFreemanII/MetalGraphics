@@ -14,10 +14,14 @@ let package = Package(
   platforms: [.macOS(.v26)],
   products: [
     .library(name: "MetalGraphicsLib", targets: ["MetalGraphicsLib"]),
+    .library(name: "MetalGraphicsRendering", targets: ["MetalGraphicsRendering"]),
+    .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
+    .executable(name: "MetalGraphicsMCP", targets: ["MetalGraphicsMCP"]),
     .library(name: "ReactiveUI", targets: ["ReactiveUI"]),
     .executable(name: "Demo", targets: ["Demo"]),
     .executable(name: "Editor", targets: ["Editor"]),
     .executable(name: "Storybook", targets: ["Storybook"]),
+    .executable(name: "Renderer", targets: ["Renderer"]),
   ],
   dependencies: [
     // Pinned to the newest release that has a prebuilt for the current toolchain (Swift 6.4,
@@ -37,8 +41,33 @@ let package = Package(
       plugins: ["MetalShaders"]
     ),
 
+    .target(name: "MetalGraphicsAutomationProtocol", swiftSettings: swiftSettings),
+    .target(name: "MetalGraphicsAutomation", dependencies: ["MetalGraphicsLib", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    .executableTarget(name: "MetalGraphicsMCP", dependencies: ["MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib"], swiftSettings: swiftSettings),
+
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
+
+    .target(
+      name: "MetalGraphicsRendering",
+      dependencies: ["MetalGraphicsLib"],
+      exclude: ["Shaders"],
+      swiftSettings: swiftSettings,
+      plugins: ["MetalShaders"]
+    ),
+    .executableTarget(
+      name: "Renderer", dependencies: ["MetalGraphicsLib", "MetalGraphicsRendering", "MetalGraphicsAutomation"],
+      swiftSettings: swiftSettings
+    ),
+    .testTarget(
+      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsLib"],
+      swiftSettings: swiftSettings
+    ),
+    .testTarget(
+      name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsAutomation"],
+      swiftSettings: swiftSettings
+    ),
 
     // The compiler plugin. Builds for the host, never linked into the app.
     .macro(
@@ -61,7 +90,7 @@ let package = Package(
     // The demo app: `swift run Demo`.
     .executableTarget(
       name: "Demo",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI"],
+      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       // Lets InjectionNext interpose hot-reloaded functions. See docs/HotReload.md.
@@ -86,7 +115,7 @@ let package = Package(
     // The Swift editor: `swift run Editor [folder]`. See docs/Editor.md.
     .executableTarget(
       name: "Editor",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI", "EditorCore", "SwiftCodeModel"],
+      dependencies: ["MetalGraphicsLib", "ReactiveUI", "EditorCore", "SwiftCodeModel", "MetalGraphicsAutomation"],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
     ),
@@ -95,7 +124,7 @@ let package = Package(
     // See docs/Storybook.md.
     .executableTarget(
       name: "Storybook",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI"],
+      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
@@ -144,8 +173,6 @@ let package = Package(
       name: "layoutchecks",
       dependencies: ["MetalGraphicsLib"],
       path: "Tools/layoutchecks",
-      // A standalone SwiftUI program: `swiftc Tools/layoutchecks/oracle.swift`.
-      exclude: ["oracle.swift"],
       swiftSettings: swiftSettings
     ),
     // Top-level script code, written for the Swift 5 language mode.

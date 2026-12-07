@@ -59,6 +59,12 @@ public class HittableGrid2D {
 
   /// The view the left button went down on, until it comes up.
   private weak var pressedView: (any Hittable)?
+  private weak var middleDragTarget: (any CanvasInputTarget)?
+  /// The right press stays with this canvas, even when the pointer moves across other views.
+  private weak var secondaryDragTarget: (any CanvasInputTarget)?
+  private weak var focusedCanvas: (any CanvasInputTarget)?
+  /// Keeps the window updating while a captured canvas has nonzero movement.
+  private(set) var hasContinuousCanvasMotion = false
   /// That view and the ones it sits in, which a tap may land on instead: an inner view that
   /// only handles double clicks leaves a single click to the one around it.
   private var pressChain: [Entry] = []
@@ -150,6 +156,61 @@ public class HittableGrid2D {
       }
     }
     return nil
+  }
+
+  func canvasTarget(at input: Input) -> (any CanvasInputTarget)? {
+    guard let index = self.topmost(at: input, where: { $0.handlesEvents }) else { return nil }
+    return self.views[index] as? any CanvasInputTarget
+  }
+
+  func handleMiddleDrag(_ input: Input, blocked: Bool) {
+    if blocked || !input.isWindowKey { self.middleDragTarget = nil; return }
+    if input.middleMouseDown {
+      self.middleDragTarget = self.canvasTarget(at: input)
+      self.middleDragTarget?.beginMiddleDrag(at: input.mousePosition)
+    }
+    if let target = self.middleDragTarget, target.mounted, input.mouseMoved {
+      target.moveMiddleDrag(to: input.mousePosition)
+    }
+    if input.middleMouseUp { self.middleDragTarget = nil }
+  }
+
+  func clearCanvasFocus() {
+    self.focusedCanvas = nil
+  }
+
+  func removeCanvas(_ view: any Hittable) {
+    if self.focusedCanvas === view { self.clearCanvasFocus() }
+    if self.secondaryDragTarget === view { self.cancelSecondaryDrag() }
+  }
+
+  private func cancelSecondaryDrag() {
+    let target = self.secondaryDragTarget
+    self.secondaryDragTarget = nil
+    self.hasContinuousCanvasMotion = false
+    target?.endSecondaryDrag()
+  }
+
+  func handleCanvasKey(_ press: KeyPress, allowsKeys: Bool) -> Bool {
+    if let target = self.secondaryDragTarget, target.mounted {
+      if press.key == .escape, press.phase == .down {
+        self.cancelSecondaryDrag()
+        return allowsKeys && press.modifiers.intersection([.command, .control, .option, .function]).isEmpty
+      }
+      if allowsKeys, target.handleCanvasKey(press, captured: true) { return true }
+    }
+    guard allowsKeys, let target = self.focusedCanvas, target.mounted else { return false }
+    return target.handleCanvasKey(press, captured: false)
+  }
+
+  func updateCanvasMotion(_ input: Input, time: Double, blocked: @autoclosure () -> Bool, allowsKeys: Bool) {
+    guard let target = self.secondaryDragTarget, target.mounted, input.isWindowKey,
+          input.rightMousePressed, !blocked() else {
+      if self.secondaryDragTarget != nil || self.hasContinuousCanvasMotion { self.cancelSecondaryDrag() }
+      return
+    }
+    let moving = target.updateSecondaryDrag(input, time: time, allowsKeys: allowsKeys)
+    self.hasContinuousCanvasMotion = moving && self.secondaryDragTarget === target
   }
 
   /// Fills `chain` with the view at `index` and the ones it sits in that the point also hits
@@ -253,7 +314,7 @@ public class HittableGrid2D {
   // MARK: - Buttons
 
   /// Presses, drags, taps and gestures, after `updateHover`.
-  func handlePointer(_ input: Input, time: Double) {
+  func handlePointer(_ input: Input, time: Double, canvasBlocked: Bool) {
     let point = input.mousePosition
 
     // Before looking for a view: a drag goes on wherever the pointer goes, off the view and off
@@ -290,14 +351,31 @@ public class HittableGrid2D {
       self.chain(from: index, point, into: &self.pressChain)
       self.pressStyle = self.pointerStyle
       view.isPressed = true
+      if !canvasBlocked { self.focusedCanvas = view as? any CanvasInputTarget }
       self.startDrag(view, point, time)
       view.onPress?(true, input)
       self.resolvePointerStyle()
     }
 
+    if input.leftMouseDown, self.pressedView == nil { self.clearCanvasFocus() }
+
+    var handledSecondary = false
+    if !canvasBlocked, input.isWindowKey {
+      if input.rightMouseDown, input.isPointerInView, let target = self.canvasTarget(at: input),
+         target.beginSecondaryDrag(at: point) {
+        self.secondaryDragTarget = target
+        self.focusedCanvas = target
+        handledSecondary = true
+      } else if input.mouseMoved, input.isPointerInView, let target = self.secondaryDragTarget, target.mounted {
+        target.moveSecondaryDrag(to: point)
+      }
+    }
+    if input.rightMouseUp { self.cancelSecondaryDrag() }
+
     // A right click goes to the topmost view with a context menu under the pointer, if any;
     // else `onTap` fires on the button going down, left or right, on the topmost view that has one.
-    if input.rightMouseDown,
+    if handledSecondary, !input.leftMouseDown { return }
+    if input.rightMouseDown, !handledSecondary,
        let index = self.topmost(at: input, where: { ($0 as? HittableView)?.onSecondaryTap != nil }) {
       (self.views[index] as? HittableView)?.onSecondaryTap?(input)
     } else if input.mouseDown, let index = self.topmost(at: input, where: { $0.handlesEvents && $0.onTap != nil }) {

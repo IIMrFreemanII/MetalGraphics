@@ -431,6 +431,57 @@ enum ElementCatalog {
              ArgSpec("isOn", "setIsOn", animatable: true, binding: HandlerSpec(property: "onIsOnChange", placeholder: ""))],
       arity: .leaf
     ),
+    // The chat components: an agent's transcript, its approvals and the composer.
+    "ChatMessage": TypeSpec(
+      name: "ChatMessage",
+      args: [ArgSpec("role", nil), ArgSpec("title", "setTitle"), ArgSpec("detail", "setDetail")],
+      arity: .multi
+    ),
+    "MarkdownText": TypeSpec(name: "MarkdownText", args: [ArgSpec(nil, "setMarkdown")], arity: .leaf),
+    "ThinkingBlock": TypeSpec(
+      name: "ThinkingBlock",
+      args: [ArgSpec("text", "setText"), ArgSpec("isStreaming", nil), ArgSpec("summary", nil)],
+      arity: .leaf
+    ),
+    "ToolCallCard": TypeSpec(
+      name: "ToolCallCard",
+      args: [ArgSpec("name", nil), ArgSpec("summary", "setSummary"), ArgSpec("status", "setStatus")],
+      arity: .leaf
+    ),
+    "PlanChecklist": TypeSpec(
+      name: "PlanChecklist",
+      args: [ArgSpec("title", "setTitle"), ArgSpec("items", "setItems")],
+      arity: .leaf
+    ),
+    "DiffView": TypeSpec(
+      name: "DiffView",
+      args: [ArgSpec("title", "setTitle"), ArgSpec("lines", "setLines"), ArgSpec("maxVisibleLines", nil)],
+      arity: .leaf
+    ),
+    "ApprovalCard": TypeSpec(
+      name: "ApprovalCard",
+      args: [ArgSpec("title", "setTitle"), ArgSpec("detail", "setDetail"),
+             ArgSpec("onDecision", nil, handler: HandlerSpec(property: "onDecision", placeholder: ""))],
+      arity: .leaf
+    ),
+    "ChatComposer": TypeSpec(
+      name: "ChatComposer",
+      args: [ArgSpec("editor", nil), ArgSpec("accessories", "setAccessories"),
+             ArgSpec("onSend", nil, handler: HandlerSpec(property: "onSend", placeholder: "")),
+             ArgSpec("onStop", nil, handler: HandlerSpec(property: "onStop", placeholder: ""))],
+      arity: .leaf
+    ),
+    "ReferenceChip": TypeSpec(
+      name: "ReferenceChip",
+      args: [ArgSpec("letter", nil), ArgSpec("hue", nil), ArgSpec("label", "setLabel"), ArgSpec("state", "setState")],
+      arity: .leaf
+    ),
+    "MentionPopup": TypeSpec(
+      name: "MentionPopup",
+      args: [ArgSpec("items", "setItems"),
+             ArgSpec("onChoose", nil, handler: HandlerSpec(property: "onChoose", placeholder: ""))],
+      arity: .leaf
+    ),
     "StatusBar": TypeSpec(
       name: "StatusBar",
       args: [ArgSpec("position", "setPosition", animatable: true), ArgSpec("problem", "setProblem", animatable: true),
