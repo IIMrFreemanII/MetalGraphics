@@ -157,6 +157,9 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
   /// Whether the caret's line is tinted with the theme's `currentLine`. Off for a short input
   /// such as a chat composer.
   public private(set) var highlightsCurrentLine = true
+  /// What automation calls the editor ("Message" for a chat composer), as a text field is called
+  /// by its prompt. Draws nothing.
+  public var label: String?
   /// Whether it shows the window theme's `editor`, following light and dark, rather than one it
   /// was given.
   private var followsTheme = true
@@ -1447,4 +1450,8 @@ extension TextEditor : ExternalPasteReceiving {
   func receivePaste(_ items: [ExternalItem]) -> Bool {
     self.onPasteItems?(items) ?? false
   }
+}
+
+extension TextEditor: AutomationLabelled {
+  package var automationLabel: String? { self.label }
 }

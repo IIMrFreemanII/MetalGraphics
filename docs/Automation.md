@@ -114,7 +114,7 @@ An input response means input and layout were processed. `wait: "gpu"` or `captu
 
 Headless `act` defers drawing during its intermediate input frames. Every pointer/key transition, layout update, mailbox delivery, and fake-clock tick still runs; pending paint is retained until the action's normal settling phase. Explicit pixel reads force fresh rendering even during a deferred scope. `step` and ordinary `HeadlessApp` input helpers continue rendering each frame, so tests that need to observe intermediate animation frames can drive those directly. `wait: "gpu"` waits for the final rendered result without reading pixels back to the CPU; `capture` performs the readback when an image is requested.
 
-An icon with a tooltip and no text of its own (a dock rail's tile, an icon button with `.help`) is labelled by its tooltip, so `click` with `label: "Inspector"` works. When a label matches several elements, a control wins, then something that takes a press, then a list row, over the text inside or beside it.
+An icon with a tooltip and no text of its own (a dock rail's tile, an icon button with `.help`) is labelled by its tooltip, so `click` with `label: "Inspector"` works. A dock tab is labelled by its title and a `TextEditor` by its `label` (the Renderer's chat composer is "Message"); other elements can name themselves through the package's `AutomationLabelled`. When a label matches several elements, a `type` in the request narrows them first (`"type": "ListRow"`); then a control wins, then something that takes a press, then a list row or self-named element, over the text inside or beside it; and wrappers around one control (a row made draggable and given a menu) resolve to the innermost.
 
 Element IDs belong to a mounted element in a particular window. Rebuilding or removing it makes the old ID stale. Labels with multiple matches produce an ambiguity error. Batch operations execute sequentially and retain completed mutations if a later operation fails. Timeouts can occur after some work has executed, so inspect state before retrying.
 
@@ -189,3 +189,15 @@ A subsequent phase profile found 228 ms per drag in input/layout work, versus 15
 With those changes, the same five-trial benchmark measured headless medians of 29 ms move, 54 ms rotate, 38 ms scale, and 121 ms for the complete sequence (85% less time than 800 ms). Live mode also benefited from the shared text-field change, measuring 85 ms for the complete sequence. All transforms matched, and the final headless viewport's pixels were byte-for-byte identical to the previous run. Captures still took about 190 ms including PNG transport, measured separately from the action sequence.
 
 The automation bridge does no per-frame tree inspection while idle. Queries walk the mounted tree on demand. Captures allocate an offscreen target and transfer pixels only when requested. Socket requests are serialized per app, while UI and GPU work remain on their designated executors.
+
+## Smoke check
+
+`python3 Tools/smoke.py` launches Renderer, Editor, Demo and Storybook headless through `MetalGraphicsMCP` and runs each one's main workflows the way an agent does: by label, through registered commands and menu shortcuts. It takes about 4 s for all four, prints a line per check, keeps the captures, and exits 1 when a check fails. It also lists clickable elements an agent can't name (no label on them or the elements around them); `--strict` makes those failures.
+
+```bash
+python3 Tools/smoke.py --build          # build the server and the apps, then check them all
+python3 Tools/smoke.py --app Renderer   # one app
+python3 Tools/smoke.py --live           # real windows; restores the viewport and layout it changes
+```
+
+Run it after a change to an app's UI, commands or menus, or to the automation layer, alongside `swift test`. A new feature's MCP support gets a check here: add it to the app's `*_checks` function.

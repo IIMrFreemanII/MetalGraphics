@@ -1321,3 +1321,8 @@ final class DockDropOverlay : UIRenderableElement {
     }
   }
 }
+
+extension DockTabItem: AutomationLabelled {
+  /// A tab is clicked by its title.
+  package var automationLabel: String? { self.titleString.isEmpty ? nil : self.titleString }
+}
