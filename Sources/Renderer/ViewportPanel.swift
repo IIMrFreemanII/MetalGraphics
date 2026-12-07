@@ -294,10 +294,11 @@ final class ViewportPanel: DocumentPanel, @unchecked Sendable {
       }
       .onTapGesture(coordinateSpace: .local) { [weak gizmo] point in gizmo?.tap(at: point) }
     let gizmoPill = gizmoHit.glass(.popover, in: .rect(cornerRadius: radii.lg))
-      .help("RMB + WASD/QE fly · Shift faster · ⌘-click select · F frame · Alt-drag orbit · Q W E R tools · ⌥1-5 shading")
+      .help("Click an axis to look along it · the centre switches perspective and orthographic")
 
     let statsPill = statsText.padding(Inset(vertical: 5, horizontal: 10))
       .glass(.popover, in: .rect(cornerRadius: radii.md))
+      .help("RMB + WASD/QE fly · Shift faster · ⌘-click select · F frame · Alt-drag orbit · Q W E R tools · ⌥1-5 shading")
 
     gridChip = ToggleChip("Grid", isOn: options.grid) { [weak self] on in self?.update { $0.grid = on } }
     gizmosChip = ToggleChip("Gizmos", isOn: options.gizmos) { [weak self] on in self?.update { $0.gizmos = on } }
@@ -368,25 +369,10 @@ final class ViewportPanel: DocumentPanel, @unchecked Sendable {
     for fade in fades { fade.setOpacity(navigating ? 0.3 : 1, context, animation: Theme.current.motion.hover) }
   }
 
-  /// Q W E R pick the tool, ⌥1…⌥5 the shading. Flying is not offered keys: there Q and E move.
+  /// Q W E R pick the tool, ⌥1…⌥5 this viewport's shading. Flying is not offered keys: there
+  /// Q and E move.
   private func handleKey(_ press: KeyPress) -> Bool {
-    let held = press.modifiers.intersection([.command, .control, .option, .shift, .function])
-    if held == .option {
-      let digits: [GCKeyCode] = [.one, .two, .three, .four, .five]
-      guard let index = press.keyCode.flatMap({ digits.firstIndex(of: $0) }) else { return false }
-      let mode = SceneShading.allCases[index]
-      update { $0.shading = mode }
-      return true
-    }
-    guard held.isEmpty else { return false }
-    switch press.keyCode {
-    case .keyQ: RendererTools.shared.setTool(.select)
-    case .keyW: RendererTools.shared.setTool(.move)
-    case .keyE: RendererTools.shared.setTool(.rotate)
-    case .keyR: RendererTools.shared.setTool(.scale)
-    default: return false
-    }
-    return true
+    RendererKeys.handle(press) { [weak self] mode in self?.update { $0.shading = mode } }
   }
 
   override func refresh(_ state: SceneDocument.State, _ context: UIContext) {
@@ -438,5 +424,41 @@ final class ViewportPanel: DocumentPanel, @unchecked Sendable {
     guard let object = document.snapshot.selectedObject, let viewport else { return }
     let size = viewport.getSize()
     camera.frame(object, aspect: size.x / max(size.y, 1))
+  }
+}
+
+/// The studio's keys, wherever the focus is: Q W E R pick the title row's tool and ⌥1…⌥5 the
+/// shading. A text field takes its typed letters first, so they reach this only when nothing
+/// else used them.
+enum RendererKeys {
+  static func handle(_ press: KeyPress, shading: (SceneShading) -> Void) -> Bool {
+    let held = press.modifiers.intersection([.command, .control, .option, .shift, .function])
+    if held == .option {
+      let digits: [GCKeyCode] = [.one, .two, .three, .four, .five]
+      guard let index = press.keyCode.flatMap({ digits.firstIndex(of: $0) }) else { return false }
+      shading(SceneShading.allCases[index])
+      return true
+    }
+    guard held.isEmpty else { return false }
+    switch press.keyCode {
+    case .keyQ: RendererTools.shared.setTool(.select)
+    case .keyW: RendererTools.shared.setTool(.move)
+    case .keyE: RendererTools.shared.setTool(.rotate)
+    case .keyR: RendererTools.shared.setTool(.scale)
+    default: return false
+    }
+    return true
+  }
+
+  /// For a press no viewport took: the shading goes to the viewport used last.
+  static func handleInWindow(_ press: KeyPress) -> KeyPress.Result {
+    let handled = handle(press) { mode in
+      guard let id = RendererCameras.shared.activeViewportID else { return }
+      Task { @MainActor in
+        _ = try? await RendererCameras.shared.perform(
+          "setShading", arguments: ["viewportID": .string(id), "shading": .string(mode.rawValue)])
+      }
+    }
+    return handled ? .handled : .ignored
   }
 }
