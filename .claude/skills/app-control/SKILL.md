@@ -38,6 +38,8 @@ Labels come from a control's text, a text field's prompt, a list row's label, or
 
 MCP is the fast path: a live click or key takes ~1 ms, `inspect` ~8 ms, a live capture ~250 ms and a headless one ~30 ms, against ~230 ms a click with `uidrive`. Keep one `Tools/mcp_client.py` process for a whole check. A live launch uses the user's real preferences (viewport options, dock layout): put back what a run changes.
 
+Menu shortcuts work live: `act` `key` with `command`/`control` runs the enabled menu item that has the shortcut (⌘D Duplicate, ⌘Z Undo, ⇧⌘S Save As…, ⌥⌘C Show/Hide Chat) and returns its `menu` path; otherwise the key reaches the window, as with real input. `"menu": false` sends it straight to the window. `native menus` lists shortcuts with their `modifiers`.
+
 Typing inserts into the focused control. To replace a value, click the field, send key `a` with modifier `command`, then type. Use actual `act` interactions to verify buttons, fields and gizmos. Use registered `command` operations to prepare scene fixtures or inspect model state.
 
 Responses distinguish input/layout completion from GPU completion. Use `wait: "gpu"` on an action or `capture` when the pixels matter. A live input response does not claim that WindowServer has presented the frame. Headless `step` advances the fake clock with `frames` and `dt`; bounded settling is available. Inspect `settled`/`idle` and timeouts instead of inserting fixed sleeps. Animated scenes may deliberately remain active.
@@ -82,7 +84,7 @@ To test navigation through real input, use `act` with right-button `mouseDown`, 
 Live `window` supports open (scene ID), activate, resize (size), and close. `native` supports:
 
 - `menus` to discover paths, enabled state and key equivalents.
-- `menu` with `path: "File > Save Scene As…"` to invoke a menu. The response can be queued because its handler may open a modal loop.
+- `menu` with `path: "File > Save Scene As…"` to invoke a menu (or press its shortcut with `act`). The response can be queued because its handler may open a modal loop.
 - `dialogs` to inspect active native panels and their IDs.
 - `dialog` with the discovered `dialog` ID, `response: "accept"` or `"cancel"`, and an absolute file `path` when choosing a file. Alert responses may use a button title.
 
