@@ -110,7 +110,7 @@ import simd
       var results: [AutomationValue] = []
       for window in targets {
         let inspector = inspector(window)
-        var result = window.perform { inspector.audit(root: window.root, context: window.context, size: window.size, request: request) }.object!
+        var result = window.perform { inspector.audit(AutomationTree(window.renderer), size: window.size, request: request) }.object!
         result["window"] = .string(window.scene.id.uuidString)
         result["scene"] = .string(window.sceneID)
         results.append(.object(result))
@@ -142,18 +142,16 @@ import simd
       if op == "act", let shortcut = try await menuShortcut(request, window: window) { return shortcut }
       let inspector = inspector(window)
       if op == "inspect" {
-        return metadata(window.perform { inspector.inspect(root: window.root, context: window.context, size: window.size, query: request) })
+        return metadata(window.perform { inspector.inspect(AutomationTree(window.renderer), size: window.size, query: request) })
       }
       if op == "assert" {
-        return try metadata(window.perform { try inspector.assertMatches(request, root: window.root, context: window.context, size: window.size) })
+        return try metadata(window.perform { try inspector.assertMatches(request, AutomationTree(window.renderer), size: window.size) })
       }
       if op == "capture" {
         var image = window.snapshot()
         if request["element"] != .null || request["label"] != .null {
           let rect = try window.perform { () throws -> HeadlessRect in
-            let element = try inspector.resolve(request, root: window.root, context: window.context, size: window.size)
-            guard let rect = AutomationInspector.bounds(of: element) else { throw AutomationError("no_geometry", "Element has no capture bounds.") }
-            return rect
+            try inspector.bounds(request, AutomationTree(window.renderer), size: window.size, hit: false)
           }
           let scale = CGFloat(app.pixelsPerPoint)
           let margin = request["margin"].number ?? 0
@@ -203,7 +201,7 @@ import simd
   func snapshots() -> AutomationWindowSnapshots {
     AutomationWindowSnapshots(windows: app.windows.filter(\.isOpen).map { window in
       let inspector = inspector(window)
-      let snapshot = window.perform { inspector.snapshot(root: window.root, context: window.context, size: window.size) }
+      let snapshot = window.perform { inspector.snapshot(AutomationTree(window.renderer), size: window.size) }
       return .init(id: window.scene.id.uuidString, scene: window.sceneID, title: window.title, snapshot: snapshot)
     })
   }
@@ -284,9 +282,7 @@ import simd
     func target() throws -> float2 {
       if request["point"] != .null { return try AutomationInspector.point(request["point"]) }
       return try window.perform {
-        let element = try inspector.resolve(request, root: window.root, context: window.context, size: window.size)
-        guard AutomationInspector.visible(element, size: window.size), let rect = AutomationInspector.hitGeometry(of: element) else { throw AutomationError("element_not_visible", "Element has no visible hit bounds.") }
-        return rect.center
+        try inspector.bounds(request, AutomationTree(window.renderer), size: window.size, hit: true).center
       }
     }
     switch action {

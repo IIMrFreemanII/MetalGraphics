@@ -39,7 +39,7 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   public let sceneID: String
   public internal(set) var title: String
   public let handle: WindowHandle
-  let renderer: RootViewRenderer
+  package let renderer: RootViewRenderer
 
   /// The content's size, in points.
   public private(set) var size: float2
@@ -166,7 +166,7 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
     if self.handle.executor.hasPending { return false }
     // Hidden, its frames wait: events sent meanwhile apply in its first frame back.
     guard self.isVisible else { return true }
-    return !self.handle.hasEvents && self.context.isIdle && self.renderer.graphics2D?.needsDamageFrames != true
+    return !self.handle.hasEvents && self.renderer.content.isIdle && self.renderer.graphics2D?.needsDamageFrames != true
   }
 
   /// Runs `body` as the window's thread: with its mailbox as the thread's executor, so a model
@@ -183,6 +183,8 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   /// Every element of type `T` in the tree, in pre-order, then in what shows over it — popovers,
   /// sheets, alerts — bottom first: everything the window shows.
   public func all<T: UIElement>(_ type: T.Type) -> [T] {
+    // An immediate window has no elements.
+    guard self.renderer.content is RetainedContent else { return [] }
     var found: [T] = []
     func visit(_ element: UIElement) {
       if let match = element as? T { found.append(match) }
@@ -661,7 +663,7 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   /// Offscreen rendering already waits for its GPU commands. Flush pending paint without
   /// allocating a readback buffer or copying pixels when only completion was requested.
   package func completeRendering() {
-    if self.context.needsRender { self.app.withRendering { self.app.step(0) } }
+    if self.renderer.content.needsRender { self.app.withRendering { self.app.step(0) } }
   }
 
   /// The last frame drawn. Steps first if something is waiting to be drawn.

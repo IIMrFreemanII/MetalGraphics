@@ -15,6 +15,7 @@ final class DesignLintTests: XCTestCase {
   /// coloured swatches.
   private static let roots: [(path: String, namedColours: Bool)] = [
     ("Sources/MetalGraphicsLib/RetainedModeUI", true),
+    ("Sources/ImmediateUI", true),
     ("Sources/Editor", true),
     ("Sources/Demo", false),
     ("Sources/Storybook", true),

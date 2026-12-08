@@ -10,7 +10,7 @@ final class AutomationInspector: @unchecked Sendable {
     let id: String
     init(_ element: UIElement, id: String) { self.element = element; self.id = id }
   }
-  private let namespace: String
+  let namespace: String
   private var next = 0
   private var entries: [ObjectIdentifier: Entry] = [:]
   init(namespace: String) { self.namespace = namespace }

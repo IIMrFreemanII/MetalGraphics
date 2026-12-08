@@ -1,0 +1,263 @@
+import MetalGraphicsCore
+import simd
+
+/// What a node is. One `switch` on it per pass.
+@usableFromInline
+enum NodeKind: UInt8, BitwiseCopyable, Sendable {
+  case root, vstack, hstack, zstack, spacer, text, shape, scroll, list, divider, icon, custom
+}
+
+/// Per-node bits read by every pass.
+@usableFromInline
+struct NodeFlags: OptionSet, BitwiseCopyable, Sendable {
+  @usableFromInline var rawValue: UInt8
+  @inlinable init(rawValue: UInt8) { self.rawValue = rawValue }
+  /// Keeps what is drawn and hit under it inside its rect.
+  @usableFromInline static let clips = NodeFlags(rawValue: 1 << 0)
+  /// Takes pointer input: has a slot in the interaction pool.
+  @usableFromInline static let interactive = NodeFlags(rawValue: 1 << 1)
+  /// Drawn after everything else, and hit first: a popover, a menu, a tooltip.
+  @usableFromInline static let overlay = NodeFlags(rawValue: 1 << 2)
+  /// Greyed out and not hit.
+  @usableFromInline static let disabled = NodeFlags(rawValue: 1 << 3)
+  /// Selected, for automation and drawing.
+  @usableFromInline static let selected = NodeFlags(rawValue: 1 << 4)
+  /// A circle or capsule: corners as round as its size allows.
+  @usableFromInline static let capsule = NodeFlags(rawValue: 1 << 5)
+  /// A scroll view or list that runs across instead of down.
+  @usableFromInline static let horizontal = NodeFlags(rawValue: 1 << 6)
+}
+
+/// How a node sizes along one axis.
+@usableFromInline
+enum SizeMode: UInt8, BitwiseCopyable, Sendable {
+  /// As big as its content, within `min`...`max`.
+  case fit
+  /// Exactly `value`.
+  case fixed
+  /// As big as its parent allows, within `min`...`max`.
+  case grow
+}
+
+@usableFromInline
+struct AxisSpec: BitwiseCopyable {
+  @usableFromInline var mode: SizeMode = .fit
+  @usableFromInline var value: Float = 0
+  @usableFromInline var min: Float = 0
+  @usableFromInline var max: Float = .infinity
+
+  @inlinable init() {}
+
+  @inlinable
+  func clamp(_ length: Float) -> Float {
+    self.mode == .fixed ? self.value : Swift.min(Swift.max(length, self.min), self.max)
+  }
+}
+
+/// What layout reads of a node: its sizing, padding, spacing and alignment.
+@usableFromInline
+struct LayoutSpec: BitwiseCopyable {
+  @usableFromInline var x = AxisSpec()
+  @usableFromInline var y = AxisSpec()
+  /// Top, leading, bottom, trailing.
+  @usableFromInline var padding = float4.zero
+  @usableFromInline var spacing: Float = 0
+  /// Where children sit in spare room, 0 (leading, top) ... 1 (trailing, bottom), per axis.
+  @usableFromInline var align = float2(0.5, 0.5)
+  /// Moves the node after layout, without moving anything else.
+  @usableFromInline var offset = float2.zero
+
+  @inlinable init() {}
+
+  @inlinable subscript(axis axis: Int) -> AxisSpec {
+    get { axis == 0 ? self.x : self.y }
+    set { if axis == 0 { self.x = newValue } else { self.y = newValue } }
+  }
+}
+
+/// What is drawn behind a node: a fill, an outline, frosted glass, in a rounded rect.
+@usableFromInline
+struct BoxPaint: BitwiseCopyable {
+  @usableFromInline var fill = float4.zero
+  @usableFromInline var stroke = float4.zero
+  @usableFromInline var strokeWidth: Float = 0
+  /// Top left, top right, bottom right, bottom left, as `Graphics2D` takes them.
+  @usableFromInline var radii = float4.zero
+  /// A `ThemeMaterial`'s raw value, or -1 for none.
+  @usableFromInline var glass: Int8 = -1
+  @usableFromInline var opacity: Float = 1
+
+  @inlinable init() {}
+}
+
+/// A text node's payload.
+@usableFromInline
+struct TextPayload: BitwiseCopyable {
+  @usableFromInline var text: ImText
+  @usableFromInline var hash: UInt64
+  @usableFromInline var role: TextRole
+  @usableFromInline var color: float4
+  /// 0 for as many lines as fit.
+  @usableFromInline var lineLimit: Int32
+  /// Its slot in the text cache once measured; -1 before.
+  @usableFromInline var layout: Int32
+
+  @inlinable
+  init(text: ImText, hash: UInt64, role: TextRole, color: float4, lineLimit: Int32) {
+    self.text = text
+    self.hash = hash
+    self.role = role
+    self.color = color
+    self.lineLimit = lineLimit
+    self.layout = -1
+  }
+}
+
+/// What automation reads of a node: the label it is found by, its role and value.
+@usableFromInline
+struct NodeMeta: BitwiseCopyable {
+  @usableFromInline var label: ImText
+  @usableFromInline var role: AutomationRole
+  /// A value for automation to read: a slider's, a toggle's (0/1); NaN for none.
+  @usableFromInline var value: Float
+
+  @inlinable
+  init(label: ImText, role: AutomationRole, value: Float = .nan) {
+    self.label = label
+    self.role = role
+    self.value = value
+  }
+}
+
+/// What kind of control automation sees.
+public enum AutomationRole: UInt8, BitwiseCopyable, Sendable {
+  case group, text, button, toggle, slider, textField, image, list, row, menu, menuItem, tab, other
+}
+
+/// What a text node is set in: one of the theme's type roles, resolved against the window's
+/// theme when measured and drawn (so text follows the design system with nothing hard-coded),
+/// or a font registered with `ImmediateContext.font(_:)`.
+public struct TextRole: BitwiseCopyable, Sendable, Hashable {
+  @usableFromInline let raw: UInt8
+  @inlinable init(raw: UInt8) { self.raw = raw }
+
+  public static let largeTitle = TextRole(raw: 0)
+  public static let title = TextRole(raw: 1)
+  public static let title2 = TextRole(raw: 2)
+  public static let title3 = TextRole(raw: 3)
+  public static let headline = TextRole(raw: 4)
+  public static let body = TextRole(raw: 5)
+  public static let callout = TextRole(raw: 6)
+  public static let subheadline = TextRole(raw: 7)
+  public static let footnote = TextRole(raw: 8)
+  public static let mono = TextRole(raw: 9)
+  public static let monoSmall = TextRole(raw: 10)
+  /// How many theme roles there are; registered fonts follow.
+  @usableFromInline static let themeRoles: UInt8 = 11
+
+  /// The theme's font for a theme role; nil for a registered font.
+  func themeFont(in theme: Theme) -> TextFont? {
+    let type = theme.typography
+    switch self.raw {
+    case 0: return type.largeTitle
+    case 1: return type.title
+    case 2: return type.title2
+    case 3: return type.title3
+    case 4: return type.headline
+    case 5: return type.body
+    case 6: return type.callout
+    case 7: return type.subheadline
+    case 8: return type.footnote
+    case 9: return type.mono
+    case 10: return type.monoSmall
+    default: return nil
+    }
+  }
+}
+
+/// Every node of one frame, as columns: a node is a row across them, by index, in pre-order (a
+/// parent before its children, siblings in order). Layout and drawing scan them in order or in
+/// reverse; nothing points to anything but by index.
+@usableFromInline
+struct Nodes {
+  // Structure.
+  @usableFromInline var kind = Column<NodeKind>(capacity: 256)
+  @usableFromInline var flags = Column<NodeFlags>(capacity: 256)
+  @usableFromInline var parent = Column<Int32>(capacity: 256)
+  @usableFromInline var firstChild = Column<Int32>(capacity: 256)
+  @usableFromInline var lastChild = Column<Int32>(capacity: 256)
+  @usableFromInline var nextSibling = Column<Int32>(capacity: 256)
+  /// One past its last descendant: a subtree is `i..<end[i]`.
+  @usableFromInline var end = Column<Int32>(capacity: 256)
+  @usableFromInline var id = Column<UInt64>(capacity: 256)
+  // Layout in and out.
+  @usableFromInline var spec = Column<LayoutSpec>(capacity: 256)
+  @usableFromInline var size = Column<float2>(capacity: 256)
+  /// The smallest it can be along each axis: what a parent short of room shrinks it to.
+  @usableFromInline var minSize = Column<float2>(capacity: 256)
+  /// x, y, width, height, window points, y down.
+  @usableFromInline var rect = Column<float4>(capacity: 256)
+  /// The clip it is drawn and hit inside: min x, min y, max x, max y.
+  @usableFromInline var clip = Column<float4>(capacity: 256)
+  // Payloads, by index into a side column, -1 for none.
+  @usableFromInline var paint = Column<Int32>(capacity: 256)
+  @usableFromInline var payload = Column<Int32>(capacity: 256)
+  @usableFromInline var interact = Column<Int32>(capacity: 256)
+  @usableFromInline var meta = Column<Int32>(capacity: 256)
+
+  // Side columns.
+  @usableFromInline var paints = Column<BoxPaint>(capacity: 128)
+  @usableFromInline var texts = Column<TextPayload>(capacity: 128)
+  @usableFromInline var metas = Column<NodeMeta>(capacity: 64)
+
+  @inlinable init() {}
+
+  @inlinable var count: Int { self.kind.count }
+
+  mutating func removeAll() {
+    self.kind.removeAll(); self.flags.removeAll(); self.parent.removeAll(); self.firstChild.removeAll()
+    self.lastChild.removeAll(); self.nextSibling.removeAll(); self.end.removeAll(); self.id.removeAll()
+    self.spec.removeAll(); self.size.removeAll(); self.minSize.removeAll(); self.rect.removeAll(); self.clip.removeAll()
+    self.paint.removeAll(); self.payload.removeAll(); self.interact.removeAll(); self.meta.removeAll()
+    self.paints.removeAll(); self.texts.removeAll(); self.metas.removeAll()
+  }
+
+  func deallocate() {
+    self.kind.deallocate(); self.flags.deallocate(); self.parent.deallocate(); self.firstChild.deallocate()
+    self.lastChild.deallocate(); self.nextSibling.deallocate(); self.end.deallocate(); self.id.deallocate()
+    self.spec.deallocate(); self.size.deallocate(); self.minSize.deallocate(); self.rect.deallocate(); self.clip.deallocate()
+    self.paint.deallocate(); self.payload.deallocate(); self.interact.deallocate(); self.meta.deallocate()
+    self.paints.deallocate(); self.texts.deallocate(); self.metas.deallocate()
+  }
+
+  /// Appends a node under `parent` (-1 for the root) and links it as that parent's last child.
+  @inlinable @discardableResult
+  mutating func append(
+    kind: NodeKind, parent: Int32, id: UInt64, spec: LayoutSpec, flags: NodeFlags = [],
+    paint: Int32 = -1, payload: Int32 = -1, interact: Int32 = -1, meta: Int32 = -1
+  ) -> Int32 {
+    let index = self.kind.append(kind)
+    self.flags.append(flags)
+    self.parent.append(parent)
+    self.firstChild.append(-1)
+    self.lastChild.append(-1)
+    self.nextSibling.append(-1)
+    self.end.append(index + 1)
+    self.id.append(id)
+    self.spec.append(spec)
+    self.size.append(.zero)
+    self.minSize.append(.zero)
+    self.rect.append(.zero)
+    self.clip.append(.zero)
+    self.paint.append(paint)
+    self.payload.append(payload)
+    self.interact.append(interact)
+    self.meta.append(meta)
+    if parent >= 0 {
+      let last = self.lastChild[parent]
+      if last >= 0 { self.nextSibling[last] = index } else { self.firstChild[parent] = index }
+      self.lastChild[parent] = index
+    }
+    return index
+  }
+}

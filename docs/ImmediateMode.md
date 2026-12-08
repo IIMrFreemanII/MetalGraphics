@@ -1,0 +1,116 @@
+# Immediate mode (`ImmediateUI`)
+
+A second way to build UI on the same renderer. The app's UI code is one closure, run every frame
+the window is woken, that describes what is on screen now; there is no element tree to keep in
+sync. Use it for UI that changes every frame anyway (a HUD, a live inspector, a profiler graph);
+use the retained UI (`MetalGraphicsLib`) for documents and forms that sit still. The plan, the
+design decisions and the benchmark comparison: [ImmediateModePlan.md](ImmediateModePlan.md).
+
+`ImmediateUI` depends on `MetalGraphicsCore` only (`Graphics2D`, `Theme`, `Input`, the window
+host) and never imports the retained UI.
+
+## A window
+
+```swift
+import ImmediateUI
+
+static let hud = AppScene("HUD", id: "hud", mode: .continuous) { ui in
+  ui.vstack(.padding(16).spacing(8)) {
+    ui.text("Frame \(ui.frame)", role: .headline)
+    if ui.button("Reset") { stats.reset() }
+  }
+}
+```
+
+Put it in the scenes `RetainedApplication.run(scenes:)` takes, beside retained ones, or in a
+`HeadlessApp` for tests. `MetalWindowContent(sceneID:content:)` hosts one in an AppKit window of
+your own.
+
+**Modes.** `.onDemand` (the default) runs a frame on input, on `ui.requestFrame()`, on a post to
+the window (`WindowHandle.post`), while something animates and on resize or theme change;
+otherwise the window sleeps, as a retained one does. `.continuous` runs every display refresh,
+for content driven by outside state that changes every frame.
+
+## Widgets
+
+| | |
+|---|---|
+| Containers | `vstack`, `hstack`, `zstack`, `box`, `scroll(_ id:axis:)` |
+| Primitives | `text(_:role:color:lineLimit:)`, `rect(_ color:)`, `circle(_ color:)`, `divider()`, `spacer(minLength:)` |
+| Controls | `button(_:) -> Bool` |
+| Identity | `id(_ key:) { }`, `id(index:) { }` |
+| State | `scrollOffset(_:)`, `setScrollOffset(_:_:)`, `requestFrame()` |
+
+Every widget takes a `Style`, a plain value built with chained calls: `.frame(width:height:)`,
+`.frame(minWidth:maxWidth:…)` (a max of `.infinity` fills), `.fill()`, `.padding(…)`,
+`.spacing(_:)`, `.alignment(_:)`, `.offset(x:y:)`, `.background(_:)`, `.border(_:width:)`,
+`.cornerRadius(_:)`, `.capsule()`, `.glass(_ role:)`, `.opacity(_:)`, `.clipped()`,
+`.help(_:)` (the automation label), `.disabled()`.
+
+```swift
+ui.hstack(.frame(height: 22).spacing(8)) {
+  ui.rect(.accent, .frame(width: 12, height: 12).cornerRadius(3))
+  ui.text(row.title, .frame(width: 120, alignment: .leading))
+  ui.text(row.detail, color: .secondaryLabel)
+}
+```
+
+Colours are the theme's roles (`.label`, `.secondaryLabel`, `.accent`, `.separator`,
+`.controlBackground`…) and text is set in the theme's type roles (`.body`, `.headline`, `.mono`…)
+or a font registered once with `ui.font(_:)`. `DesignLintTests` holds `ImmediateUI` to the same
+no-literal-colour rule as the retained library.
+
+### Text without allocating
+
+`ui.text` takes an `ImText`. A literal points at the binary's bytes; an interpolation writes its
+pieces straight into the frame's byte arena: `"Frame \(n)"`, `"\(value, precision: 2)"`. A
+`String` argument is copied in once (`ImText(string)`). Laid-out text is cached across frames by
+(bytes, font, wrap width), so an unchanged label costs a hash and a probe.
+
+### Identity
+
+A widget's id is its label hashed under the ids of the `id { }` blocks around it. Two widgets
+with the same label in one frame share state: wrap rows in `ui.id(row.id) { … }` or
+`ui.id(index: i) { … }`. Debug builds list such collisions in `ui.duplicates`.
+
+### Interaction
+
+A widget is hit where it was drawn last frame (what is on screen), with this frame's pointer, so
+`button` returns true on the frame the click arrives. What the click changes shows next frame,
+which the window runs at once.
+
+## Layout
+
+Four linear scans over the frame's nodes (see `ImmediateModePlan.md`, *Data-oriented design*):
+widths measured children first, widths handed down, heights measured (text wraps at its final
+width), heights handed down and children placed. The rules are the retained layout's for what the
+two share (stacks, spacing, padding, fixed and flexible frames, spacers, shapes that fill);
+`ImmediateLayoutParityTests` hold them equal.
+
+One difference: a retained stack's alignment (`VStack(alignment:)`) and its frame's are two
+things; an immediate node has one `alignment`, used for where its children sit in spare room on
+both axes. `VStack(alignment: .center) { … }.frame(maxWidth: .infinity, alignment: .topLeading)`
+is `ui.vstack(.fill().alignment(.top)) { … }`.
+
+## Automation and tests
+
+- **MCP**: an immediate window serves its labelled items (`AutomationItemSource`); `inspect`,
+  `act` by label, `assert`, `capture`, `audit` and `changes` work on it as on a retained one
+  (`docs/Automation.md`, *Immediate-mode windows*). The Demo's `immediate` scene is one.
+- **Headless**: `ImmediateHarness` (`Tests/ImmediateUITests/Support`) runs a frame closure with
+  synthetic input, a fake clock and offscreen Metal; `HeadlessApp` runs immediate scenes.
+- **Goldens**: `ImmediateSnapshotTests`, light and dark.
+- **Budgets** (release builds): `ImmediateBudgetTests` (a steady frame allocates nothing, no
+  column grows, the text cache answers every label) and `ImmediatePassBenchTests` (nanoseconds
+  per node per pass):
+
+  ```bash
+  swift test -c release -Xswiftc -enable-testing --filter "ImmediateBudgetTests|ImmediatePassBenchTests"
+  ```
+
+## Cost
+
+Per frame woken: record + layout + hash, then, if the hash changed, draw. Measured per node in a
+release build (`ImmediatePassBenchTests`): record about 50 ns, layout 13–21 ns, hash 9 ns; draw is
+`Graphics2D`'s frame, about 190 ns per node on a 10 000-node screen. An unchanged frame draws
+nothing, and an idle `.onDemand` window runs no frames at all.

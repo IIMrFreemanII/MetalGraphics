@@ -235,8 +235,20 @@ def demo_checks(s, live):
         s.command("demo.openWindow", scene="main")
         eventually(lambda: len(s.command("demo.inspect")["windows"]) > windows, True, "demo.openWindow opened no Demos window")
 
+    def immediate_window():
+        # The immediate-mode window: opened by command, its button found and clicked by label.
+        s.command("demo.openWindow", scene="immediate")
+        eventually(lambda: any(w["scene"] == "immediate" for w in s.windows()), True, "demo.openWindow opened no Immediate window")
+        window = next(w["id"] for w in s.windows() if w["scene"] == "immediate")
+        before = s.command("demo.immediateState")["clicks"]
+        s.act("click", window=window, label="Increment")
+        eventually(lambda: s.command("demo.immediateState")["clicks"], before + 1, "Increment did not count")
+        s.act("click", window=window, label="Reset")
+        eventually(lambda: s.command("demo.immediateState")["clicks"], 0, "Reset did not reset")
+
     return [("sidebar pages open by label", pages), ("⇧⌘K opens a window", shortcut_opens_window),
-            ("capture", lambda: s.capture("main")), ("page and window commands", page_commands)]
+            ("capture", lambda: s.capture("main")), ("page and window commands", page_commands),
+            ("immediate window by label", immediate_window)]
 
 
 def storybook_checks(s, live):

@@ -93,6 +93,7 @@ enum DemoAutomation {
       "demo.inspect": { _ in inspect() },
       "demo.selectPage": { try await selectPage($0) },
       "demo.openWindow": { try openWindow($0) },
+      "demo.immediateState": { _ in ["clicks": .number(Double(ImmediateDemo.clicks.load(ordering: .relaxed)))] },
       "state.save": { _ in try save() },
       "state.restore": { try await restore($0) },
     ]
