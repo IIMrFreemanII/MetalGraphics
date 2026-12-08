@@ -43,6 +43,23 @@ public final class ImmediateContext {
   /// The id seeds, innermost last: a widget's id is its key hashed under the top one.
   @usableFromInline var idStack = Column<UInt64>(capacity: 64)
   @usableFromInline let arena: UnsafeMutablePointer<TextArena>
+  /// Last frame's text bytes, kept one frame beside `previousNodes` (the two arenas' contents
+  /// swap at the start of a frame), so captured subtrees can read last frame's labels.
+  let previousArena: UnsafeMutablePointer<TextArena>
+  /// The themes this frame's nodes draw in, by `Nodes.themeIndex`: slot 0 is the window's, a
+  /// `colorScheme` or `theme` scope adds its own (at most `maxThemes`, deduplicated by identity).
+  /// A fixed array reused every frame.
+  @usableFromInline var scopedThemes: ContiguousArray<Theme> = []
+  /// The slot of the theme the recording is inside of.
+  @usableFromInline var currentThemeIndex: Int8 = 0
+  /// Where the capture groups of this frame and the last one are, and the outlines asked for.
+  var captures = Column<CaptureEntry>(capacity: 8)
+  var lastCaptures = Column<CaptureEntry>(capacity: 8)
+  var outlineRequests = Column<UInt64>(capacity: 4)
+  /// Between `beginFrame` and `endFrame`: "last frame" is `previousNodes`; after, it is `nodes`.
+  var isRecording = false
+  /// While drawing: the theme slot `graphics.theme` is set to.
+  var drawThemeIndex: Int8 = 0
   @usableFromInline var interactions = Pool<InteractState>(initial: InteractState())
   @usableFromInline var scrolls = Pool<ScrollState>(initial: ScrollState())
   @usableFromInline var animations = Pool<AnimationState>(initial: AnimationState())
@@ -192,6 +209,10 @@ public final class ImmediateContext {
   public init() {
     self.arena = .allocate(capacity: 1)
     self.arena.initialize(to: TextArena())
+    self.previousArena = .allocate(capacity: 1)
+    self.previousArena.initialize(to: TextArena())
+    self.scopedThemes.reserveCapacity(Self.maxThemes)
+    self.scopedThemes.append(self.theme)
     self.fonts.resolve(self.theme)
   }
 
@@ -202,6 +223,12 @@ public final class ImmediateContext {
     self.arena.pointee.bytes.deallocate()
     self.arena.deinitialize(count: 1)
     self.arena.deallocate()
+    self.previousArena.pointee.bytes.deallocate()
+    self.previousArena.deinitialize(count: 1)
+    self.previousArena.deallocate()
+    self.captures.deallocate()
+    self.lastCaptures.deallocate()
+    self.outlineRequests.deallocate()
     self.interactions.deallocate()
     self.scrolls.deallocate()
     self.animations.deallocate()
@@ -266,7 +293,15 @@ public final class ImmediateContext {
     }
     // Keep last frame's columns for one frame: a transition's removed subtree is copied from them.
     swap(&self.nodes, &self.previousNodes)
+    swap(&self.arena.pointee, &self.previousArena.pointee)
     self.nodes.removeAll()
+    swap(&self.captures, &self.lastCaptures)
+    self.captures.removeAll()
+    self.outlineRequests.removeAll()
+    self.isRecording = true
+    self.scopedThemes.removeAll(keepingCapacity: true)
+    self.scopedThemes.append(theme)
+    self.currentThemeIndex = 0
     self.stack.removeAll()
     self.idStack.removeAll()
     self.idStack.append(0x9E37_79B9_7F4A_7C15)
@@ -304,6 +339,7 @@ public final class ImmediateContext {
     precondition(self.stack.count == 1, "ImmediateUI: \(self.stack.count - 1) container(s) left open at the end of the frame")
     self.recordTooltip()
     self.nodes.end[0] = Int32(self.nodes.count)
+    self.isRecording = false
     self.layout()
     self.resolveInteraction()
     self.resolveFocus()
@@ -412,9 +448,13 @@ public final class ImmediateContext {
       meta = self.nodes.metas.append(m)
     }
     let effect: Int32 = style.hasEffect ? self.nodes.effects.append(style.effect) : -1
+    let parent = self.current
+    var nodeFlags = style.flags.union(flags)
+    // Not hit: inherited down the subtree as it is recorded, so widgets and `resolveHover` check one flag.
+    if self.nodes.flags[parent].contains(.noHit) { nodeFlags.insert(.noHit) }
     let index = self.nodes.append(
-      kind: kind, parent: self.current, id: id, spec: spec, flags: style.flags.union(flags),
-      paint: paint, payload: payload, interact: interact, meta: meta, effect: effect
+      kind: kind, parent: parent, id: id, spec: spec, flags: nodeFlags,
+      paint: paint, payload: payload, interact: interact, meta: meta, effect: effect, themeIndex: self.currentThemeIndex
     )
     #if DEBUG
     if id != 0 { self.noteID(id) }

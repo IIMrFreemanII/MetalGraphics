@@ -52,6 +52,46 @@ final class ImmediateBudgetTests: XCTestCase {
     XCTAssertEqual(ColumnStats.growths, growths, "no column grows in a steady frame")
   }
 
+  /// Release only: theme scopes, captures, an outline request and a snapshot into a warm
+  /// `NodeSnapshot` add no allocation to a steady frame.
+  func testScopesAndCapturesAllocateNothing() throws {
+    #if DEBUG
+    throw XCTSkip("allocations are counted in release builds: swift test -c release -Xswiftc -enable-testing")
+    #endif
+    final class Box: @unchecked Sendable { var snapshot = NodeSnapshot(); var center: float2? }
+    let box = Box()
+    let h = ImmediateHarness(size: float2(480, 640), mode: .continuous) { [box] ui in
+      ui.vstack(.padding(16).spacing(8).fill()) {
+        ui.colorScheme(.dark, .padding(8).background(.windowBackground)) {
+          ui.text("Dark \(ui.frame % 1)")
+          ui.colorScheme(.light) { ui.rect(.label, .frame(width: 20, height: 8)) }
+        }
+        ui.capture("Specimen", .padding(4)) {
+          ui.hstack {
+            _ = ui.button("Go")
+            ui.text("Row \(3)")
+          }
+        }
+        ui.outline(captured: "Specimen")
+        ui.snapshot(captured: "Specimen", into: &box.snapshot)
+        box.center = ui.nodeCenter(captured: "Specimen", label: "Go")
+      }
+    }
+    h.step(frames: 10)
+    XCTAssertGreaterThan(box.snapshot.count, 0)
+    XCTAssertNotNil(box.center)
+    let growths = ColumnStats.growths
+    let graphics = h.graphics
+    let input = h.input
+    guard let count = AllocationCounter.measure({
+      for _ in 0..<20 { h.content.update(size: h.size, input: input, graphics: graphics) }
+    }) else {
+      throw XCTSkip("the malloc zone can't be wrapped here")
+    }
+    XCTAssertEqual(count, 0, "scopes, captures, outlines and snapshots allocate nothing in a steady frame")
+    XCTAssertEqual(ColumnStats.growths, growths)
+  }
+
   func testTextCacheAnswersEveryLabelOnceWarm() {
     let h = ImmediateHarness(size: float2(480, 640), mode: .continuous, Self.screen)
     h.step(frames: 5)

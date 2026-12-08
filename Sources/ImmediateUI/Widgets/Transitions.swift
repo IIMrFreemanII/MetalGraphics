@@ -210,7 +210,8 @@ extension ImmediateContext {
       flags.remove(.interactive)
       flags.remove(.overlay)
       let index = self.ghostNodes.append(
-        kind: prev.kind[j], parent: -1, id: 0, spec: prev.spec[j], flags: flags, paint: paint, payload: payload, effect: effect
+        kind: prev.kind[j], parent: -1, id: 0, spec: prev.spec[j], flags: flags, paint: paint, payload: payload, effect: effect,
+        themeIndex: prev.themeIndex[j]
       )
       self.ghostNodes.rect[index] = prev.rect[j]
       self.ghostNodes.clip[index] = prev.clip[j]

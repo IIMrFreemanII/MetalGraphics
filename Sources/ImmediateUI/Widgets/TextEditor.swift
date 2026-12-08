@@ -25,6 +25,10 @@ public final class ImmediateTextEditor: TextDocumentListener, @unchecked Sendabl
   /// Wraps long lines at the editor's width (no horizontal scrolling then): a line takes as many
   /// visual rows as its columns need. Arrows, Home/End, clicks and the selection follow rows.
   public var softWrap = false
+  /// Whether the text can be changed. When false, typing, input-method text, paste, cut, delete,
+  /// indent, comment toggling, undo and redo do nothing; selection, caret movement, copy, select
+  /// all, scrolling, find and folding still work, and no caret blinks (the selection still draws).
+  public var isEditable = true
   /// Lines that can fold, set by the app (a styler may provide them later): each a range of
   /// logical line numbers, whose first line shows a chevron in the gutter.
   public var foldRanges: [ClosedRange<Int>] = [] { didSet { self.foldsDirty = true } }
@@ -449,7 +453,7 @@ extension ImmediateContext {
 
     if focused, self.keysAllowed {
       self.editorKeys(editor, advance: advance, linesPerPage: max(1, Int(viewport / lineHeight) - 1))
-      for action in self.input.textInputs { Self.applyEditor(action, state) }
+      for action in self.input.textInputs { Self.applyEditor(action, editor) }
     }
     // A press places the caret; a drag extends the selection; a double click selects a word.
     if interaction.pressed, self.input.leftMouseDown || self.input.drag || self.input.leftMousePressed {
@@ -575,7 +579,7 @@ extension ImmediateContext {
         self.appendText("…", role: role, color: .secondaryLabel, lineLimit: 1, style: Style().padding(leading: theme.spacing.xs))
       }
       self.close()
-      if focused, line == caretLine, rowInLine == placed.row, selection.isEmpty {
+      if focused, editor.isEditable, line == caretLine, rowInLine == placed.row, selection.isEmpty {
         let phase = (self.time - self.caretBlinkStart(id, caret)).truncatingRemainder(dividingBy: 1)
         if phase < 0.5 {
           let x = gutter + inset.x + Float(placed.column) * advance
@@ -728,7 +732,7 @@ extension ImmediateContext {
         default: continue
         }
       } else if let actions = press.textInput, !actions.isEmpty {
-        for action in actions { Self.applyEditor(action, state) }
+        for action in actions { Self.applyEditor(action, editor) }
       } else {
         let word = m.contains(.option)
         switch press.key {
@@ -751,14 +755,23 @@ extension ImmediateContext {
           command = .insertText(String(text))
         }
       }
-      if let command { _ = state.perform(command, layout: layout()) }
+      if let command, editor.isEditable || !command.changesText { _ = state.perform(command, layout: layout()) }
       self.takenKeys |= 1 << UInt64(i)
       self.wantsFrame = true
     }
   }
 
   /// One input-method action on the editor state.
-  private static func applyEditor(_ action: TextInputAction, _ state: EditorState) {
+  private static func applyEditor(_ action: TextInputAction, _ editor: ImmediateTextEditor) {
+    let state = editor.state
+    switch action {
+    case .insert, .setMarked, .unmark:
+      guard editor.isEditable else { return }
+    case .command(let selector):
+      // A read-only editor still moves and selects; only commands that change text are dropped.
+      if let command = EditorCommand(selector: selector), editor.isEditable || !command.changesText { _ = state.perform(command, layout: nil) }
+      return
+    }
     switch action {
     case let .insert(text, replacement):
       _ = state.commitText(text, replacement: replacement.map { $0.location ..< $0.location + $0.length })
@@ -767,8 +780,22 @@ extension ImmediateContext {
                               replacement: replacement.map { $0.location ..< $0.location + $0.length })
     case .unmark:
       state.unmarkText()
-    case .command(let selector):
-      if let command = EditorCommand(selector: selector) { _ = state.perform(command, layout: nil) }
+    case .command:
+      break
+    }
+  }
+}
+
+extension EditorCommand {
+  /// Whether performing it can change the document: what a read-only editor leaves out.
+  fileprivate var changesText: Bool {
+    switch self {
+    case .delete, .deleteSelection, .insertText, .insertNewline, .insertLineBreak, .insertTab, .insertBacktab,
+      .indent, .outdent, .toggleComment, .transpose, .yank, .undo, .redo, .cut, .paste:
+      return true
+    case .move, .selectAll, .selectWord, .selectLine, .copy, .cancel, .scrollToDocumentEdge, .scrollPage, .scrollLine,
+      .centerSelection, .fold, .unfold:
+      return false
     }
   }
 }
