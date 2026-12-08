@@ -4,7 +4,8 @@ A second way to build UI on the same renderer. The app's UI code is one closure,
 the window is woken, that describes what is on screen now; there is no element tree to keep in
 sync. Use it for UI that changes every frame anyway (a HUD, a live inspector, a profiler graph);
 use the retained UI (`MetalGraphicsLib`) for documents and forms that sit still. The plan, the
-design decisions and the benchmark comparison: [ImmediateModePlan.md](ImmediateModePlan.md).
+design decisions and the benchmark comparison: [ImmediateModePlan.md](ImmediateModePlan.md). What
+is still to port from the retained UI, and how: [ImmediateParityPlan.md](ImmediateParityPlan.md).
 
 `ImmediateUI` depends on `MetalGraphicsCore` only (`Graphics2D`, `Theme`, `Input`, the window
 host) and never imports the retained UI.
