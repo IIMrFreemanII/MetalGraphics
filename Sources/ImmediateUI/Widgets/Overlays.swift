@@ -52,10 +52,8 @@ extension ImmediateContext {
       onDismiss()
       return
     }
-    let theme = self.theme
-    let surface = style.glass(.popover).border(.separator).cornerRadius(theme.radii.lg).padding(theme.spacing.md)
-    self.openOverlay(key, anchor: anchor, placement: placement, surface)
-    content()
+    self.openOverlay(key, anchor: anchor, placement: placement, Style())
+    self.popoverCard(style, content: content)
     self.close()
   }
 
@@ -78,7 +76,7 @@ extension ImmediateContext {
     }
     var open = self.toggles.values[slot]
     if open {
-      self.menuPanel(IDHash.hash(1, seed: id), anchor: self.lastSibling, placement: .below, point: .zero, isOpen: &open, content: content)
+      self.openMenu(IDHash.hash(1, seed: id), anchor: self.lastSibling, placement: .below, point: .zero, isOpen: &open, content: content)
     } else {
       // Closed, its items still read their shortcuts, and record nothing.
       self.menuClosedPass = true
@@ -110,12 +108,12 @@ extension ImmediateContext {
     }
     var open = self.toggles.values[state]
     if open {
-      self.menuPanel(IDHash.hash(3, seed: key), anchor: -1, placement: .pointer, point: self.scrolls.values[point].origin, isOpen: &open, content: content)
+      self.openMenu(IDHash.hash(3, seed: key), anchor: -1, placement: .pointer, point: self.scrolls.values[point].origin, isOpen: &open, content: content)
     }
     self.toggles.values[state] = open
   }
 
-  private func menuPanel(
+  private func openMenu(
     _ id: UInt64, anchor: Int32, placement: OverlayPlacement, point: float2, isOpen: inout Bool, content: () -> Void
   ) {
     if self.pressedOutside(id), self.hoverID != self.anchorID(anchor) || anchor < 0 {
@@ -127,13 +125,11 @@ extension ImmediateContext {
       isOpen = false
       return
     }
-    let theme = self.theme
-    let surface = Style().glass(.menu).border(.separator).cornerRadius(theme.radii.lg).padding(theme.spacing.xxs)
-    self.openOverlay(id, anchor: anchor, placement: placement, point: point, surface)
-    self.open(.vstack, Style().alignment(.leading).frame(minWidth: 160), align: float2(0, 0))
+    self.openOverlay(id, anchor: anchor, placement: placement, point: point, Style())
     self.menuChosen = false
+    self.openMenuCard(Style().frame(minWidth: 160), width: nil)
     content()
-    self.close()
+    self.closeCard()
     self.close()
     if self.menuChosen {
       isOpen = false
@@ -143,9 +139,10 @@ extension ImmediateContext {
   }
 
   /// An item of a menu: true on the frame it is chosen, which closes the menu. `checked` shows a
-  /// check mark; `shortcut` its key, as text ("⌘N").
+  /// check mark; `shortcut` its key, as text ("⌘N"); a `.destructive` `role` draws it in the
+  /// destructive colour. `.disabled()` dims it, gives it no hover highlight and never returns true.
   @discardableResult
-  public func menuItem(_ title: ImText, checked: Bool = false, shortcut: ImText = .empty, _ style: Style = .none) -> Bool {
+  public func menuItem(_ title: ImText, checked: Bool = false, shortcut: ImText = .empty, role: ButtonRole? = nil, _ style: Style = .none) -> Bool {
     if self.menuClosedPass { return false }
     let id = self.id(title)
     let disabled = style.flags.contains(.disabled)
@@ -158,7 +155,7 @@ extension ImmediateContext {
     row.flags.formUnion(style.flags)
     let meta = self.nodes.metas.append(NodeMeta(label: title, role: .menuItem, value: checked ? 1 : 0))
     self.open(.hstack, row.spacing(theme.spacing.sm), id: id, align: float2(0, 0.5), flags: .interactive, interact: state.slot, meta: meta)
-    let ink: float4 = state.hovered ? .accentForeground : .label
+    let ink: float4 = state.hovered ? .accentForeground : (role == .destructive ? .destructive : .label)
     if checked {
       self.icon(.checkmark, size: 12, color: ink, .frame(width: 14))
     } else {
@@ -182,10 +179,10 @@ extension ImmediateContext {
   ///
   ///     ui.menu("File") { if ui.menuItem("Save", shortcut: .init("s", .command)) { save() } }
   @discardableResult
-  public func menuItem(_ title: ImText, checked: Bool = false, shortcut: Shortcut, _ style: Style = .none) -> Bool {
+  public func menuItem(_ title: ImText, checked: Bool = false, shortcut: Shortcut, role: ButtonRole? = nil, _ style: Style = .none) -> Bool {
     let disabled = style.flags.contains(.disabled)
     if self.menuClosedPass { return !disabled && self.shortcut(shortcut) }
-    var chosen = self.menuItem(title, checked: checked, shortcut: self.shortcutText(shortcut), style)
+    var chosen = self.menuItem(title, checked: checked, shortcut: self.shortcutText(shortcut), role: role, style)
     if !chosen, !disabled, self.shortcut(shortcut) {
       chosen = true
       self.menuChosen = true
@@ -215,10 +212,9 @@ extension ImmediateContext {
     var scrim = Style().background(.scrim)
     scrim.spec.align = float2(0.5, 0)
     self.openOverlay(key, anchor: -1, placement: .cover, modal: true, scrim.alignment(.top))
-    self.open(.zstack, style.glass(.sheet).border(.separator).cornerRadius(theme.radii.xl).padding(theme.spacing.lg)
-      .offset(y: theme.spacing.xl), align: float2(0, 0))
+    self.openSheetCard(style.offset(y: theme.spacing.xl), padding: theme.spacing.xl, spacing: 10, align: float2(0, 0))
     content()
-    self.close()
+    self.closeCard()
     self.close()
   }
 
@@ -232,16 +228,8 @@ extension ImmediateContext {
       return
     }
     let key = self.id(title)
-    let theme = self.theme
     self.openOverlay(key, anchor: -1, placement: .cover, modal: true, Style().background(.scrim).alignment(.center))
-    self.open(.vstack, Style().glass(.sheet).border(.separator).cornerRadius(theme.radii.xl).padding(theme.spacing.lg)
-      .spacing(theme.spacing.md).frame(width: 300), align: float2(0.5, 0))
-    self.appendText(title, role: .headline, color: .label, lineLimit: 0, style: Style())
-    if !message.isEmpty { self.appendText(message, role: .callout, color: .secondaryLabel, lineLimit: 0, style: Style()) }
-    self.open(.hstack, Style().spacing(theme.spacing.sm), align: float2(0.5, 0.5))
-    actions()
-    self.close()
-    self.close()
+    self.alertCard(title, message: message, layout: .row, actionCount: 0, actions: actions)
     self.close()
   }
 
@@ -272,6 +260,60 @@ extension ImmediateContext {
     return action
   }
 
+  /// What the full find bar asks for this frame.
+  public enum FindBarAction: Sendable, Equatable { case next, previous, replace, replaceAll, done }
+
+  /// An editor's find bar: the `query` field, the match count ("2 of 8", "No results"), previous
+  /// and next, the Aa, Word and .* options, and Done; with `showReplace` a second row with the
+  /// `replacement` field and Replace / All. Return in the query goes to the next match (⇧Return
+  /// the previous), Return in the replacement replaces, Escape is Done. The state stays the
+  /// app's: `matchCount` and `current` (0-based) are what it found. `FindBar` immediate.
+  ///
+  ///     if let action = ui.findBar(query: &q, replacement: &r, matchCount: 8, current: 1,
+  ///                                caseSensitive: &c, wholeWord: &w, regex: &x, showReplace: true) { … }
+  public func findBar(
+    query: inout String, replacement: inout String, matchCount: Int, current: Int,
+    caseSensitive: inout Bool, wholeWord: inout Bool, regex: inout Bool, showReplace: Bool, _ style: Style = .none
+  ) -> FindBarAction? {
+    let theme = self.theme
+    var action: FindBarAction?
+    var bar = style.padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs).spacing(theme.spacing.xs)
+      .background(.barOverContent).border(.separator, width: 0.5)
+    if bar.spec.x.mode == .fit, bar.spec.x.max == .infinity { bar.spec.x.mode = .grow }
+    self.open(.vstack, bar, align: float2(0, 0))
+    self.open(.hstack, Style().spacing(theme.spacing.sm).fill(.horizontal), align: float2(0, 0.5))
+    let queryID = self.id("Find")
+    self.textField("Find", text: &query, prompt: "Find", .frame(width: 220))
+    if self.isFocused(queryID) {
+      if self.takeKey(.return, modifiers: .shift) { action = .previous } else if self.takeKey(.return) { action = .next }
+    }
+    if matchCount == 0 {
+      self.appendText(query.isEmpty ? "" : "No results", role: .footnote, color: .secondaryLabel, lineLimit: 1, style: Style().frame(width: 72, alignment: .leading))
+    } else {
+      self.appendText("\(current + 1) of \(matchCount)", role: .footnote, color: .secondaryLabel, lineLimit: 1, style: Style().frame(width: 72, alignment: .leading))
+    }
+    if self.button("‹", .help("Previous")) { action = .previous }
+    if self.button("›", .help("Next")) { action = .next }
+    self.toggleChip("Aa", isOn: &caseSensitive)
+    self.toggleChip("Word", isOn: &wholeWord)
+    self.toggleChip(".*", isOn: &regex)
+    self.append(.spacer, Style())
+    if self.button("Done") { action = .done }
+    self.close()
+    if showReplace {
+      self.open(.hstack, Style().spacing(theme.spacing.sm).fill(.horizontal), align: float2(0, 0.5))
+      let replaceID = self.id("Replace field")
+      self.textField("Replace field", text: &replacement, prompt: "Replace", .frame(width: 220))
+      if self.isFocused(replaceID), self.takeKey(.return) { action = .replace }
+      if self.button("Replace") { action = .replace }
+      if self.button("All") { action = .replaceAll }
+      self.close()
+    }
+    self.close()
+    if self.takeKey(.escape) { action = .done }
+    return action
+  }
+
   // MARK: Tooltips
 
   /// The tooltip for the widget the pointer has rested on 0.6 s, if it has a `.help`: recorded at
@@ -283,12 +325,10 @@ extension ImmediateContext {
       self.wake(at: due)
       return
     }
-    let theme = self.theme
-    self.openOverlay(IDHash.hash(4, seed: 0x7001), anchor: -1, placement: .pointer, point: self.pointer + float2(0, 12),
-                     Style().glass(.tooltip).border(.separator).cornerRadius(theme.radii.sm).padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xxs))
+    self.openOverlay(IDHash.hash(4, seed: 0x7001), anchor: -1, placement: .pointer, point: self.pointer + float2(0, 12), Style())
     // Not hit: the pointer moves over it freely.
     self.nodes.flags[self.current].remove(.interactive)
-    self.appendText(ImText(text), role: .footnote, color: .label, lineLimit: 1, style: Style())
+    self.tooltipCard(ImText(text))
     self.close()
   }
 }
