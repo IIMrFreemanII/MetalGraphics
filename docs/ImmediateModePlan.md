@@ -42,6 +42,7 @@ These were settled before the plan was written:
 | Heavy widgets | Share the UI-free models with the retained library: `TextDocument` and the text model, the `DockLayout` tree, `Theme`, the animation curves. Only the views are new, so the benchmark compares UI layers and not two different editors. |
 | Automation and tests | Full, from the first phase: MCP inspection and tapping by label, headless runs and goldens, Storybook stories, `Tools/smoke.py`. |
 | Benchmark | A third bench app, `BenchImmediate`, for s1–s9, reported next to retained and SwiftUI. |
+| Implementation style | **Data-oriented** throughout `ImmediateUI` (and the core APIs it adds): flat arrays of plain values, indices instead of references, linear passes, no allocation or reference counting in steady state, every pass measured. The rules are in *Data-oriented design* below and are part of each phase's review. |
 
 ## Not in scope
 
@@ -109,15 +110,24 @@ in `MetalGraphicsAutomation` reads `AutomationTree` instead of walking `UIElemen
 
 All of it runs on the window's thread, inside the host's frame:
 
-1. **Begin.** Swap the node buffers (this frame's become last frame's). Read `Input`.
-2. **Record.** Run the app's closure. Each call appends a node (a struct) to flat arrays and
-   returns at once. Interactive widgets decide their result here (see *Interaction*).
-3. **Measure.** A post-order pass over the nodes gives each its size, using the proposed-size
-   rules the retained layout uses (fixed, flexible, min/max, ideal, spacers taking leftover space).
-4. **Place.** A pre-order pass gives each node its rect.
-5. **Draw.** Walk the nodes in paint order (overlay layers last) and call `Graphics2D`:
-   `draw(roundedRect:)`, `draw(textLayout:)`, the glass pass, `setClip`. The content hash and
-   damage regions come for free from `Graphics2D`.
+1. **Begin.** Swap the node buffers (this frame's become last frame's) and reset the frame
+   arena. Both are pointer swaps and count resets, not frees. Read `Input`.
+2. **Record.** Run the app's closure. Each call appends one node to the node columns (see
+   *Data-oriented design*) and returns at once. Nodes are appended in pre-order (a parent
+   before its children), with parent, first-child and next-sibling as `Int32` indices.
+   Interactive widgets decide their result here (see *Interaction*).
+3. **Measure.** One **backward** scan over the node arrays. Pre-order reversed puts every child
+   before its parent, so each node's size is computed from its children's without recursion,
+   using the proposed-size rules the retained layout uses (fixed, flexible, min/max, ideal,
+   spacers taking leftover space). Containers whose children compete for space (stacks with
+   flexible children) get a second, local pass over just their children.
+4. **Place.** One **forward** scan gives each node its rect from its parent's rect.
+5. **Draw.** One forward scan in paint order (overlay layers recorded into their own range,
+   drawn last) emits shape instances straight into `Graphics2D`'s instance buffers through a
+   bulk API added to the core (`Graphics2D.append(_: UnsafeBufferPointer<ShapeInstance>)`,
+   one call per run of same-kind nodes), not one method call per shape. Text, the glass pass
+   and clips go through the existing calls. The content hash and damage regions come for free
+   from `Graphics2D`.
 6. **End.** Drop per-ID state nobody touched for N frames. Publish the text input snapshot,
    and report `needsNextFrame` if an animation, caret or `.continuous` mode wants another frame.
 
@@ -127,8 +137,14 @@ All of it runs on the window's thread, inside the host's frame:
   `id:` value. Loops wrap rows in `ui.id(row.id) { … }`. A debug check reports two widgets
   with the same id in one frame, with both call sites.
 - State the widget owns (scroll offset, text field editing state, open/closed, hover and press
-  animation progress, column widths) lives in a per-ID table (`SparseSet`-backed), marked
-  with the frame that last touched it.
+  animation progress, column widths) lives in typed pools, one per kind of state (a scroll pool,
+  a text-field pool, an animation pool), each a flat array of plain structs. An open-addressing
+  hash table (flat `keys: [UInt64]`, `slots: [Int32]`, linear probing) maps an id to its slot
+  in a pool, so there's no `Dictionary`, no boxing, and a lookup is one probe sequence in
+  contiguous memory. Each slot keeps the frame that last touched it. Eviction is a scan of the
+  pool's `lastFrame` column, with the freed slots pushed on a free list.
+- Ids are 64-bit hashes (wyhash of the parent id and the key bytes). Labels are hashed from
+  their UTF-8 bytes in place, without building a `String`.
 - State the app owns stays in the app: `ui.slider("Volume", &volume)` writes through `inout`.
   There are no bindings and no observation.
 
@@ -149,8 +165,16 @@ Keyboard input goes to the focused id, and shortcuts are checked before widgets.
 
 Shaping text is what immediate mode pays for most, because the UI re-describes every label on
 every frame. Laid-out text is cached across frames, keyed by (string hash, font, size, wrap
-width), with the same frame-stamp eviction. A label that did not change costs one hash and a
-dictionary hit. String storage for the frame is an arena reset in Begin. Text fields and the
+width), with the same frame-stamp eviction, in the same kind of open-addressing table. A
+label that did not change costs one hash and one probe. Cached glyph runs live in one glyph
+arena (positions and atlas indices as columns) and are referenced by (offset, count), not as
+one array object per layout.
+
+Text for the frame goes into a UTF-8 byte arena that is reset in Begin, and nodes refer to it
+by (offset, length). `ui.text` takes an `ImText` that conforms to
+`ExpressibleByStringInterpolation` and writes its pieces (integers, floats with a format,
+substrings) straight into the arena. So `ui.text("Frame \(stats.frame)")` allocates nothing and
+creates no `String`. A plain `String` argument is copied into the arena once. Text fields and the
 multi-line editor use `TextDocument`/`EditorState` from the core and publish
 `TextInputSnapshot` like the retained `TextEditor`, so input methods work across threads the
 same way (`docs/TextEditor.md`).
@@ -191,6 +215,82 @@ Same `Theme`, same roles, same JetBrains Mono, same radii. Component metrics (ro
 control sizes, paddings) move out of the retained components into named constants in the core
 (`ComponentMetrics`), so both implementations read the same numbers. `DesignLintTests` cover
 `ImmediateUI` too. Every widget matches its design-canvas board, light and dark.
+
+## Data-oriented design
+
+The point of the immediate implementation is speed, so it's written the data-oriented way from
+its first line. These rules hold for all of `ImmediateUI` and for the bulk APIs it adds to the
+core, and each phase's review checks them.
+
+### Data layout
+
+- **Structure of arrays for nodes.** A node is a row across columns, not an object. The hot
+  columns, read by every pass, are small and fixed-size: `kind: [UInt8]`, `flags: [UInt8]`,
+  `parent`, `firstChild`, `nextSibling`, `childCount: [Int32]`, `id: [UInt64]`,
+  `size: [float2]`, `rect: [float4]`. Cold data, read only by the kind that needs it (text
+  range and style, image handle, stack spacing and alignment, frame constraints, colours), sits
+  in per-kind side columns, referenced by a `payload: [Int32]` index. Measure touches sizes
+  and constraints, place touches rects, draw touches rects and paint payloads: none of them
+  drags in the others' bytes.
+- **Indices, not references.** Nodes, pool slots, glyph runs and text ranges refer to each
+  other by `Int32` index or (offset, count). There are no classes per node or per widget, no
+  `weak`, no closures stored past the call, and no `any` existentials or protocol dispatch on
+  the hot path. Every element type is a trivial, `BitwiseCopyable` struct, so arrays of them
+  are plain memory with no retain or release.
+- **Small, closed enums.** A node kind is a `UInt8` raw-value enum. Branching on kind is one
+  `switch` in each pass, never an enum with payloads in a hot array.
+- **Hot and cold split for state.** Interaction state checked by every widget (hot id, active
+  id, focused id, pointer position and buttons) is a few fields on the context. Per-widget
+  state lives in the typed pools, and only the widgets that have it look it up.
+
+### Memory
+
+- **Nothing is allocated in steady state.** Columns, pools, arenas and the hash tables grow to a
+  high-water mark and keep their capacity. A frame resets counts, it never frees. Growth
+  doubles and is rare, and the debug build logs it with the frame that caused it.
+- **Two frame buffers, swapped.** Last frame's columns stay readable for interaction and
+  automation, and swapping them is a pointer exchange, not a copy.
+- **No copy-on-write traps.** The context owns its columns uniquely. Hot loops run inside
+  `withUnsafeMutableBufferPointer`, so there are no uniqueness checks or bounds checks per
+  element in release builds, and arrays are never copied into locals that would trigger a copy.
+- **No hidden ARC.** The `ImmediateContext` is a `final class`, passed as `borrowing`/`inout`
+  where Swift allows. Inside a frame, nothing retains or releases per node. That's checked
+  with the allocation and retain counters below, not assumed.
+
+### Code
+
+- **Linear passes, no recursion.** Measure is a backward scan, place and draw are forward
+  scans, eviction is a column scan. Nested closures in the API are non-escaping, run on the
+  stack, and only append rows.
+- **Inlinable API across modules.** `ImmediateUI` is a separate module, so the small widget
+  calls (`text`, `rect`, `hstack`, `button`) are `@inlinable`, with their internals
+  `@usableFromInline`. The app's call then compiles down to appends into the columns, with no
+  cross-module call per widget. Generic helpers are specialized, never passed through `any`.
+- **Batch by kind.** Draw emits runs of same-kind shape instances through one bulk append
+  (above), and text runs as one call per run, so the GPU-side batching in `Graphics2D` sees
+  the same, or fewer, state changes as the retained renderer.
+- **Do less, not just faster.** Lazy lists record only visible rows. Text layouts come from the
+  cache. Nodes the clip rect excludes are measured and placed but not drawn.
+- **One thread, no synchronization.** A context belongs to its window's thread. The hot path has
+  no locks, no atomics and no actor hops. Data from other threads arrives through
+  `WindowHandle.post` before the frame starts.
+- **SIMD types throughout.** Positions, sizes, rects and colours are `float2`/`float4`, so
+  layout arithmetic vectorizes and the columns match what the shaders read.
+
+### Measured, with budgets
+
+- **Per-pass micro-benchmarks.** `ImmediateUIBenchTests` time record, measure, place, draw and
+  evict on synthetic trees (1k, 10k, 100k nodes; flat, deep, text-heavy) and report
+  nanoseconds per node per pass. P1 records the first numbers as budgets, and the test fails
+  when a pass gets more than 15 % slower than its budget, in Release only.
+- **Zero-allocation and zero-ARC tests.** After warm-up, a frame of each bench screen must make
+  no heap allocations (a malloc-zone counter around `frame`) and no retains of context-owned
+  objects (counted in a debug-instrumented build).
+- **Cache behaviour.** A text-cache hit rate of at least 99 % in steady state, and id-table
+  probe lengths reported in the debug overlay.
+- **Profiled with Instruments,** not guessed. The `FrameProfiler` phases (record, measure, place,
+  draw, encode) show in the bench report, and a CPU Counters / Time Profiler pass goes with each
+  phase's PR whenever its budgets move.
 
 ## Widget catalogue (broad parity)
 
@@ -261,7 +361,10 @@ What we expect, to be confirmed or refuted by the runs:
 ## Phases
 
 Each phase is its own PR, with its tests, docs and smoke check, and passes
-`python3 Tools/bench/run.py --check` for the retained app where it touches shared code.
+`python3 Tools/bench/run.py --check` for the retained app where it touches shared code. From
+P1 on, each phase also keeps `ImmediateUIBenchTests` within budget and the zero-allocation
+tests green, and its review checks the *Data-oriented design* rules. A new widget that needs
+a new kind of state adds a typed pool, never a class.
 
 **P0. Core split, no behaviour change.**
 Move the core files into `Sources/MetalGraphicsCore` and the shaders plugin with them. Add
@@ -275,10 +378,14 @@ This is the largest and riskiest step. It may land as two PRs: first the files m
 protocol.
 
 **P1. ImmediateUI skeleton with W1.**
-`ImmediateContext`, `ImmediateWindow`/scene, both modes, ids and per-ID state, the node
-buffers, measure and place, draw, the text cache, `ImmediateHarness` with goldens, the
-automation snapshot and actions, the W1 widgets, `ImmediateLayoutParityTests` for W1, and
-`docs/ImmediateMode.md`.
+The data layer first, then the widgets on it. The node columns, the frame arena and
+`ImText`, the open-addressing id table and typed pools, the backward and forward passes, the
+bulk `Graphics2D.append` in the core, the glyph arena and text cache. Then `ImmediateContext`,
+`ImmediateWindow`/scene, both modes, `ImmediateHarness` with goldens, the automation snapshot
+and actions, the W1 widgets, `ImmediateLayoutParityTests` for W1, and `docs/ImmediateMode.md`.
+Also `ImmediateUIBenchTests` with their first budgets, the zero-allocation and zero-ARC tests,
+and a "Data-oriented rules" section in the performance skill, so later phases are reviewed
+against it.
 
 **P2. Bench app and first comparison.**
 W2 (scroll, lazy list, grid), `glass`, `animated`, then `BenchImmediate` for s1–s9, the
@@ -311,9 +418,11 @@ which), the immediate parity test switched to failing, and `CLAUDE.md` and the s
 ## Per-frame cost (the performance skill, section 8)
 
 - **Runs per frame.** In an immediate window, all of record + measure + place + draw on every
-  frame it is woken. That is the model. In steady state it allocates nothing: node arrays keep
-  their capacity, strings live in a per-frame arena, closures are non-escaping, and text layouts
-  come from the cache.
+  frame it is woken. That is the model. Each of those is one linear scan over contiguous columns
+  of plain values. In steady state it allocates nothing and does no reference counting: columns
+  and pools keep their capacity, text lives in a per-frame byte arena (interpolation included),
+  closures are non-escaping, and text layouts come from the cache. Budgets per pass, in
+  nanoseconds per node, are tested.
 - **Invalidation.** None. Nothing is invalidated, everything is re-described. Partial rendering
   limits GPU work to regions whose draw calls changed.
 - **Idle.** `.onDemand` windows and regions sleep like retained ones. `.continuous` never
@@ -333,5 +442,11 @@ which), the immediate parity test switched to failing, and `CLAUDE.md` and the s
   and docs that show `ui.id`.
 - **Text cost** may dominate s2 and s7. Mitigation: cache hit-rate tests. If shaping still
   dominates, add a per-node "unchanged since last frame" fast path.
+- **Swift hides costs** (retain/release, copy-on-write checks, existential boxing, generics that
+  aren't specialized across modules) that a data-oriented layout alone does not remove.
+  Mitigation: the zero-ARC and zero-allocation tests, `@inlinable` API, and the Release
+  disassembly of the record and measure loops checked once in P1.
+- **Columns make the code harder to read** than one struct per widget. Mitigation: accessors
+  that read a node's row by index, and the pass functions kept short, one per node kind.
 - **Broad parity is large** (around 60 widgets). Mitigation: P2's numbers come first, and the
   order of P3–P6 can change after them.
