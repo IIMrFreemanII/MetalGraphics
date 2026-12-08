@@ -526,3 +526,14 @@ and hit first; a modal one takes every press. Presentation takes `isPresented: B
 state, which an `inout` held across the call would make an exclusivity violation. Menus open as
 overlays in the window, not as child windows (`PresentedWindows`); a popover cannot leave the
 window's bounds.
+
+**P5** (embedding). `ImmediateBridge` with `ImmediateRegion`. The region runs its frame in a
+retained frame observer, after the update and layout, not in `render`: frames that update without
+drawing (automation's) must still reach its input. It draws in the retained render, offset to its
+position, inside the retained clip (restored after), and keeps the window's frames coming with
+`UIContext.requestFrame()` while it animates or in `.continuous` mode. Two library additions made
+this possible: frame observers and `requestFrame()` on `UIContext`, and `currentClipIndex` /
+`currentClipBounds` on `Graphics2D`. `ImmediateContext` gained `origin`, `pointer`,
+`pointerAllowed` and `keysAllowed`. The Demo's *Immediate* page holds a live frame-time graph; the
+Storybook's *Immediate* group shows every widget family through regions, and retained and
+immediate controls side by side.

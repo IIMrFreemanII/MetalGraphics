@@ -262,6 +262,10 @@ as on a retained window. A control is found by its label (a button's title, a `.
 its string. Ids are `<window>:e<key>`, the key being the widget's id, stable while it is drawn.
 Types are `Button`, `Text`, `Toggle`, `Slider`, `TextField`, `Group`, `ListRow`…
 
+An `ImmediateRegion` inside a retained window is read the same way: its items join the window's
+elements in `inspect`, are found by label for `act`, `assert` and `capture`, and appear in an
+action's `changes`. The Demo's *Immediate* page (`demo.selectPage page: Immediate`) has one.
+
 ## Native file dialogs
 
 Live `native menus` lists menu paths. Invoke one with `native menu` and a path such as `File > Save Scene As…`. Invocation returns queued because handlers can enter modal loops. Discover the panel with `native dialogs`, then call `native dialog` with its dialog ID, response accept/cancel, and the absolute selected path. Alerts can be answered using their button titles.

@@ -45,10 +45,31 @@ extension AutomationInspector {
     return .object(record)
   }
 
+  /// The items of the immediate regions (`ImmediateRegion`) in a retained tree, in tree order.
+  static func regionItems(_ root: UIElement) -> [AutomationItem] {
+    var items: [AutomationItem] = []
+    func visit(_ e: UIElement) {
+      if let source = e as? AutomationItemSource { items += source.automationItems() }
+      e.automationForEachChild(visit)
+    }
+    visit(root)
+    return items
+  }
+
   func inspect(_ tree: AutomationTree, size: float2, query: AutomationValue) -> AutomationValue {
     switch tree {
     case .retained(let root, let context):
-      return self.inspect(root: root, context: context, size: size, query: query)
+      let regions = Self.regionItems(root)
+      let retained = self.inspect(root: root, context: context, size: size, query: query)
+      guard !regions.isEmpty else { return retained }
+      // The regions' items after the tree's, filtered and limited the same way.
+      let extra = self.inspect(.items(regions), size: size, query: query)
+      var elements = (retained["elements"].array ?? []) + (extra["elements"].array ?? [])
+      let proposed = query["limit"].number ?? 200
+      let limit = Int(min(1000, max(1, proposed.isFinite ? proposed : 200)))
+      let total = elements.count
+      elements = Array(elements.prefix(limit))
+      return ["elements": .array(elements), "total": .number(Double(total)), "truncated": .bool(total > limit)]
     case .items(let items):
       let records = items.map(self.record).filter { row in
         for key in ["label", "type", "role", "id", "visible", "enabled", "focused"] {
@@ -91,7 +112,13 @@ extension AutomationInspector {
   func assertMatches(_ request: AutomationValue, _ tree: AutomationTree, size: float2) throws -> AutomationValue {
     switch tree {
     case .retained(let root, let context):
-      return try self.assertMatches(request, root: root, context: context, size: size)
+      do {
+        return try self.assertMatches(request, root: root, context: context, size: size)
+      } catch let error as AutomationError where error.code == "element_not_found" || error.code == "stale_element" {
+        let regions = Self.regionItems(root)
+        guard !regions.isEmpty else { throw error }
+        return try self.assertMatches(request, .items(regions), size: size)
+      }
     case .items(let items):
       let actual = self.record(try self.resolve(request, items: items))
       guard let expected = request["expected"].object ?? request["expect"].object, !expected.isEmpty else {
@@ -108,7 +135,15 @@ extension AutomationInspector {
   func bounds(_ request: AutomationValue, _ tree: AutomationTree, size: float2, hit: Bool) throws -> HeadlessRect {
     switch tree {
     case .retained(let root, let context):
-      let element = try self.resolve(request, root: root, context: context, size: size)
+      let element: UIElement
+      do {
+        element = try self.resolve(request, root: root, context: context, size: size)
+      } catch let error as AutomationError where error.code == "element_not_found" || error.code == "stale_element" {
+        // Not in the tree: in an immediate region of it?
+        let regions = Self.regionItems(root)
+        guard !regions.isEmpty else { throw error }
+        return try self.bounds(request, .items(regions), size: size, hit: hit)
+      }
       if hit {
         guard Self.visible(element, size: size), let rect = Self.hitGeometry(of: element) ?? Self.geometry(of: element) else {
           throw AutomationError("element_not_visible", "Element has no visible hit bounds.")
@@ -127,7 +162,20 @@ extension AutomationInspector {
   func snapshot(_ tree: AutomationTree, size: float2) -> AutomationSnapshot {
     switch tree {
     case .retained(let root, let context):
-      return self.snapshot(root: root, context: context, size: size)
+      var snapshot = self.snapshot(root: root, context: context, size: size)
+      let regions = Self.regionItems(root)
+      if !regions.isEmpty {
+        let extra = self.snapshot(.items(regions), size: size)
+        for id in extra.order where snapshot.items[id] == nil {
+          snapshot.items[id] = extra.items[id]
+          snapshot.order.append(id)
+        }
+        if snapshot.focused == nil, let focused = extra.focused {
+          snapshot.focused = focused
+          snapshot.focusedLabel = extra.focusedLabel
+        }
+      }
+      return snapshot
     case .items(let items):
       var snapshot = AutomationSnapshot()
       var labelOf: [String: String] = [:]
