@@ -7,14 +7,14 @@ import Foundation
 ///
 /// File-level events catch both an atomic save (a temp file renamed over the original, as Xcode
 /// does) and an in-place write; a vnode source on the directory only sees the first.
-final class FileWatcher: @unchecked Sendable {
+final package class FileWatcher: @unchecked Sendable {
   private let directory: URL
   private let extensions: Set<String>
   private let onChange: @Sendable ([URL]) -> Void
   private var stream: FSEventStreamRef?
 
   /// `onChange` runs on `queue`, never on the main thread.
-  init(directory: URL, extensions: Set<String>, queue: DispatchQueue, onChange: @escaping @Sendable ([URL]) -> Void) {
+  package init(directory: URL, extensions: Set<String>, queue: DispatchQueue, onChange: @escaping @Sendable ([URL]) -> Void) {
     self.directory = directory
     self.extensions = extensions
     self.onChange = onChange

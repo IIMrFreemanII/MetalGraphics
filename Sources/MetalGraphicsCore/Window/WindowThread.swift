@@ -8,7 +8,7 @@ import Foundation
 /// The main thread never waits for one, and one never waits for the main thread: they only post
 /// to each other.
 public final class WindowThread: Thread, @unchecked Sendable {
-  /// How work reaches this thread. `ThreadState.current.executor` on it.
+  /// How work reaches this thread. `CoreThreadState.current.executor` on it.
   public let executor = WindowExecutor()
   private let ended = DispatchSemaphore(value: 0)
 
@@ -22,7 +22,7 @@ public final class WindowThread: Thread, @unchecked Sendable {
 
   override public func main() {
     autoreleasepool {
-      ThreadState.current.executor = self.executor
+      CoreThreadState.current.executor = self.executor
       self.executor.attach(to: CFRunLoopGetCurrent())
     }
     while !self.isCancelled {
@@ -105,14 +105,14 @@ public final class WindowExecutor: ThreadExecutor, @unchecked Sendable {
   /// drains: a headless window's. Returns whether there was anything. Work posted meanwhile
   /// waits for the next call.
   @discardableResult
-  func runPending() -> Bool {
+  package func runPending() -> Bool {
     guard self.hasPending else { return false }
     self.drain()
     return true
   }
 
   /// Whether work is queued and has not run yet.
-  var hasPending: Bool {
+  package var hasPending: Bool {
     self.lock.withLock { !self.mailbox.isEmpty }
   }
 
@@ -156,8 +156,8 @@ public final class WindowHandle: @unchecked Sendable {
   public let parent: WindowHandle?
   /// The windows run beside this one, and every renderer on its thread, this one's included:
   /// on the root handle, and touched only on its thread.
-  var children: [WindowHandle] = []
-  var surfaces: [RootViewRenderer] = []
+  package var children: [WindowHandle] = []
+  package var surfaces: [RootViewRenderer] = []
   private let lock = NSLock()
   private var events: [InputEvent] = []
   /// See `titleBarDragRegions`.
@@ -185,7 +185,7 @@ public final class WindowHandle: @unchecked Sendable {
   }
 
   /// On the window's thread, after a layout that changed them.
-  func setTitleBarDragRegions(_ regions: [float4]) {
+  package func setTitleBarDragRegions(_ regions: [float4]) {
     self.lock.lock()
     self.dragRegions = regions
     self.lock.unlock()
@@ -193,7 +193,7 @@ public final class WindowHandle: @unchecked Sendable {
 
   /// A window with no thread of its own: `start` makes its renderer at once, on the calling
   /// thread, and what is posted to it waits for `executor.runPending()`. For `HeadlessApp`.
-  init(threadlessNamed name: String) {
+  package init(threadlessNamed name: String) {
     self.thread = nil
     self.executor = WindowExecutor()
     self.parent = nil
@@ -203,7 +203,7 @@ public final class WindowHandle: @unchecked Sendable {
   /// mailbox: what a presentation in a window of its own is, so its content and the tree that
   /// presents it touch each other directly. Made on that thread; `start` makes its renderer at
   /// once. Closing it tears down only its own tree.
-  init(childOf parent: WindowHandle, name: String) {
+  package init(childOf parent: WindowHandle, name: String) {
     self.thread = nil
     self.executor = parent.executor
     self.parent = parent
@@ -211,7 +211,7 @@ public final class WindowHandle: @unchecked Sendable {
   }
 
   /// The handle whose thread and surfaces this one's are.
-  var root: WindowHandle {
+  package var root: WindowHandle {
     self.parent?.root ?? self
   }
 
@@ -233,7 +233,7 @@ public final class WindowHandle: @unchecked Sendable {
   }
 
   /// The window's renderer, on its thread. For a headless window, which runs its frames itself.
-  var currentRenderer: RootViewRenderer? {
+  package var currentRenderer: RootViewRenderer? {
     self.renderer
   }
 
@@ -251,13 +251,13 @@ public final class WindowHandle: @unchecked Sendable {
 
   /// The events sent since the last call, in order, swapped with `buffer`. On the window's
   /// thread, at the start of a frame.
-  func takeEvents(into buffer: inout [InputEvent]) {
+  package func takeEvents(into buffer: inout [InputEvent]) {
     self.lock.withLock {
       swap(&self.events, &buffer)
     }
   }
 
-  var hasEvents: Bool {
+  package var hasEvents: Bool {
     self.lock.withLock { !self.events.isEmpty }
   }
 
@@ -331,7 +331,7 @@ public final class WindowHandle: @unchecked Sendable {
 
   /// Resumes the frames of every window on the thread: work arrived, and any of them may have
   /// something to draw.
-  func resumeSurfaces() {
+  package func resumeSurfaces() {
     for surface in self.surfaces {
       surface.resume()
     }
@@ -340,7 +340,7 @@ public final class WindowHandle: @unchecked Sendable {
   /// Resumes the paused windows on the thread that have something to do. A window's frame may
   /// change another's tree directly — a presentation's binding writing its presenter's state —
   /// with nothing posted to wake it.
-  func wakeSurfaces(except current: RootViewRenderer) {
+  package func wakeSurfaces(except current: RootViewRenderer) {
     for surface in self.surfaces where surface !== current && surface.isPaused && surface.hasWork {
       surface.resume()
     }

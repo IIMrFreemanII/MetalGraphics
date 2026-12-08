@@ -4,7 +4,7 @@ import os
 /// Owns the scene windows of the package's AppKit executables. Each window keeps its own
 /// renderer and scene storage, including windows opened from the same group declaration.
 @MainActor
-package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
+package final class MetalApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private struct SavedWindow: Codable {
     let sceneID: String
     let frame: String
@@ -15,7 +15,7 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
   private struct HostedWindow {
     let sceneID: String
     let window: NSWindow
-    let content: RetainedWindowContent
+    let content: MetalWindowContent
     // A retained handler writes on the renderer thread. Quitting snapshots the value on main.
     let storage: OSAllocatedUnfairLock<String>
 
@@ -25,7 +25,7 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
     }
   }
 
-  private let scenes: [RetainedScene]
+  private let scenes: [AppScene]
   private let defaults: UserDefaults
   private let shouldClose: @MainActor (String) -> Bool
   private let shouldQuit: @MainActor () -> Bool
@@ -33,12 +33,12 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
   /// Least recently active first, so restoring in this order brings the last key window forward.
   private var hosted: [HostedWindow] = []
   /// The running app's, for automation to save its windows with `state save`.
-  package private(set) static weak var current: RetainedApplication?
+  package private(set) static weak var current: MetalApplication?
   /// Launches as an accessory app that never activates itself: no Dock icon, no menu bar, and
   /// the user's frontmost app keeps the focus. For the benchmarks' quiet runs (`Benchmarks/`).
   package nonisolated(unsafe) static var launchesInBackground = false
 
-  init(scenes: [RetainedScene], defaults: UserDefaults = .standard,
+  package init(scenes: [AppScene], defaults: UserDefaults = .standard,
        shouldClose: @escaping @MainActor (String) -> Bool = { _ in true },
        shouldQuit: @escaping @MainActor () -> Bool = { true }) {
     self.scenes = scenes
@@ -49,7 +49,7 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
   }
 
   package static func run(
-    scenes: [RetainedScene],
+    scenes: [AppScene],
     shouldClose: @escaping @MainActor (String) -> Bool = { _ in true },
     shouldQuit: @escaping @MainActor () -> Bool = { true },
     setup: @MainActor () -> Void,
@@ -57,12 +57,12 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
   ) {
     let app = NSApplication.shared
     app.setActivationPolicy(Self.launchesInBackground ? .accessory : .regular)
-    let delegate = RetainedApplication(scenes: scenes, defaults: UIStorage.defaults, shouldClose: shouldClose, shouldQuit: shouldQuit)
+    let delegate = MetalApplication(scenes: scenes, defaults: UIStorage.defaults, shouldClose: shouldClose, shouldQuit: shouldQuit)
     app.delegate = delegate
     current = delegate
     setup()
     Windows.setOpener { [weak delegate] id in delegate?.open(id: id) }
-    RetainedAppMenus.install(scenes: scenes, customize: menus)
+    AppMenus.install(scenes: scenes, customize: menus)
     withExtendedLifetime(delegate) { app.run() }
   }
 
@@ -75,11 +75,11 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
     true
   }
 
-  private var initialScene: RetainedScene? {
+  private var initialScene: AppScene? {
     self.scenes.first(where: { $0.kind == .group }) ?? self.scenes.first
   }
 
-  func restoreWindows() {
+  package func restoreWindows() {
     if self.keepsWindows, let data = self.defaults.data(forKey: self.sessionKey),
        let records = try? PropertyListDecoder().decode([SavedWindow].self, from: data) {
       for record in records {
@@ -93,13 +93,13 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
 
   /// A requested group's ID creates a fresh window. A single scene brings its window forward.
   @discardableResult
-  func open(id: String) -> NSWindow? {
+  package func open(id: String) -> NSWindow? {
     guard let scene = self.scenes.first(where: { $0.id == id }) else { return nil }
     return self.open(scene, restoring: nil)
   }
 
   @discardableResult
-  private func open(_ scene: RetainedScene, restoring saved: SavedWindow?) -> NSWindow {
+  private func open(_ scene: AppScene, restoring saved: SavedWindow?) -> NSWindow {
     if scene.kind == .single, let existing = self.hosted.first(where: { $0.sceneID == scene.id }) {
       self.show(existing.window)
       return existing.window
@@ -114,9 +114,9 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
     window.isRestorable = false // Scene windows are restored from our archive, one entry per instance.
     window.tabbingMode = .disallowed
     let storage = OSAllocatedUnfairLock(initialState: saved?.storage ?? "")
-    let content = RetainedWindowContent(
+    let content = MetalWindowContent(
       sceneID: scene.id, chrome: scene.chrome, restoring: saved?.storage ?? "",
-      persist: { encoded in storage.withLock { $0 = encoded } }, root: scene.root
+      persist: { encoded in storage.withLock { $0 = encoded } }, content: scene.makeContent
     )
     window.contentView = content.view
     if let saved {

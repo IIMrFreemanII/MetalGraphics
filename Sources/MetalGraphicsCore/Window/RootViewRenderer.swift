@@ -1,7 +1,7 @@
 import MetalKit
 
-/// One window's renderer: owns the retained tree built by `root` and runs its frames, on the
-/// window's own `WindowThread`. The AppKit host builds one renderer per window on that thread.
+/// One window's renderer: owns the window's `WindowContent` and runs its frames, on the window's
+/// own `WindowThread`. The AppKit host builds one renderer per window on that thread.
 ///
 /// Frames come from a display link on the thread's run loop, with the view's drawable. A window
 /// with nothing to draw — nothing invalidated, nothing animating — pauses it, and anything posted
@@ -16,9 +16,9 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   /// visible. The benchmarks set it to run with their windows out of sight (`Benchmarks/`). Set
   /// before any window opens; off, a hidden window stops drawing, as it should.
   package nonisolated(unsafe) static var drawsWhenOccluded = false
-  public let root = Frame(float2())
   public let scene: WindowScene
-  private let makeRoot: @Sendable (WindowScene) -> UIElement
+  /// What the window draws: the retained tree, an immediate frame. Made with the renderer.
+  public let content: any WindowContent
   /// The view's layer. Released on the main thread when the window closes.
   private var layer: CAMetalLayer?
   private var displayLink: CAMetalDisplayLink?
@@ -37,38 +37,29 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   private let showTextInput: @Sendable (TextInputSnapshot) -> Void
   /// Resumes the paused frames when the earliest wake is due.
   private var wakeTimer: CFRunLoopTimer?
-  /// Swaps the window's theme when the appearance changes.
-  private var themeSubscriber: ThemeSubscriber?
 
   public init(
     scene: WindowScene, layer: CAMetalLayer?,
-    root: @escaping @Sendable (WindowScene) -> UIElement,
+    content: @Sendable (WindowScene) -> any WindowContent,
     showPointerStyle: @escaping @Sendable (PointerStyle) -> Void,
     showTextInput: @escaping @Sendable (TextInputSnapshot) -> Void = { _ in }
   ) {
     self.scene = scene
     self.layer = layer
-    self.makeRoot = root
+    self.content = content(scene)
     self.showPointerStyle = showPointerStyle
     self.showTextInput = showTextInput
     super.init()
   }
 
-  /// Builds the tree and starts the frames. On the window's thread, once. Without a layer, as
+  /// Mounts the content and starts the frames. On the window's thread, once. Without a layer, as
   /// in a headless window, nothing drives the frames: whoever made it calls `runFrame`.
-  func start(handle: WindowHandle) {
+  package func start(handle: WindowHandle) {
     self.handle = handle
     let graphics = Graphics2D()
     graphics.profiler.label = "\(self.scene.sceneID) \(self.scene.id.uuidString.prefix(4))"
     self.graphics2D = graphics
-    self.uiContext.scene = self.scene
-    self.uiContext.setTheme(ThemeStore.shared.theme)
-    self.uiContext.onTitleBarDragRegions = { [weak handle] regions in handle?.setTitleBarDragRegions(regions) }
-    self.themeSubscriber = ThemeSubscriber(context: self.uiContext)
-    self.root.mounted = true
-    self.scene.storage.holdsChanges = true
-    self.root.setChild(self.makeRoot(self.scene), self.uiContext)
-    self.scene.storage.holdsChanges = false
+    self.content.mount(in: self, handle: handle)
     self.resizeRenderGrid(for: self.windowSize)
 
     if let layer = self.layer {
@@ -94,7 +85,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
 
   /// Draws into `layer` from now on: a view made after the renderer, as a presentation's window
   /// is, once the main thread has made it.
-  func attach(layer: CAMetalLayer) {
+  package func attach(layer: CAMetalLayer) {
     guard self.displayLink == nil, self.graphics2D != nil else { return }
     self.layer = layer
     if self.scale > 0 {
@@ -104,37 +95,42 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     self.resume()
   }
 
-  // New code only runs in a fresh tree; the root reopens what it stored in the scene.
+  // New code only runs in content built again; it reopens what it stored in the scene.
   override open func hotReload() {
     self.rebuild()
   }
 
-  /// Replaces the tree with a new one from `root`, which reads the scene's storage afresh.
+  /// Builds the content again, which reads the scene's storage afresh.
   public func rebuild() {
-    self.root.setChild(self.makeRoot(self.scene), self.uiContext)
+    self.content.rebuild()
     self.resume()
   }
 
   /// Draws on `color` where the tree draws nothing: clear lets the desktop through a
   /// translucent window (`WindowChrome.translucent`).
-  func setBackground(_ color: float4) {
+  package func setBackground(_ color: float4) {
     self.graphics2D?.background = color
-    self.uiContext.invalidate(.render)
+    self.content.invalidateRender()
     self.resume()
   }
 
   /// The content runs under a title bar where `insets` says: see `TitleBarInsets`.
-  func setTitleBar(_ insets: TitleBarInsets) {
-    self.uiContext.setTitleBar(insets)
+  package func setTitleBar(_ insets: TitleBarInsets) {
+    self.content.setTitleBar(insets)
     self.resume()
   }
 
+  override open func resize(to size: float2) {
+    super.resize(to: size)
+    self.content.resize(to: size)
+  }
+
   /// The view is `size` points, `scale` pixels each.
-  func resize(to size: float2, scale: Float) {
+  package func resize(to size: float2, scale: Float) {
     self.resize(to: size)
     // Moving between displays can change only the backing scale. The retained tree needs a
     // render for its pixel-sized resources even when layout in points stays the same.
-    if self.scale != scale { self.uiContext.invalidate(.render) }
+    if self.scale != scale { self.content.invalidateRender() }
     self.scale = scale
     if let layer = self.layer {
       self.setDrawableSize(layer)
@@ -155,7 +151,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   /// A hidden window (minimized, fully covered, on another Space) stops drawing. Invalidations
   /// made meanwhile — a shared model written from another window — stay pending, and its first
   /// frame back draws them.
-  func setOccluded(_ occluded: Bool) {
+  package func setOccluded(_ occluded: Bool) {
     let occluded = occluded && !Self.drawsWhenOccluded
     self.isOccluded = occluded
     if occluded {
@@ -165,7 +161,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     }
   }
 
-  func resume() {
+  package func resume() {
     guard !self.isOccluded else { return }
     if self.displayLink?.isPaused == true { self.waking = true }
     self.displayLink?.isPaused = false
@@ -183,8 +179,8 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
       CFRunLoopTimerInvalidate(timer)
       self.wakeTimer = nil
     }
-    guard let next = self.uiContext.nextWakeTime, self.displayLink != nil else { return }
-    let delay = max(next - self.uiContext.clock(), 0)
+    guard let next = self.content.nextWakeTime, self.displayLink != nil else { return }
+    let delay = max(next - self.content.clock(), 0)
     nonisolated(unsafe) let renderer = self
     let timer = CFRunLoopTimerCreateWithHandler(nil, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0) { _ in
       renderer.wakeTimer = nil
@@ -201,12 +197,12 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
 
   /// Whether a frame would find something to do.
   package var hasWork: Bool {
-    !self.uiContext.isIdle || self.handle?.hasEvents == true
+    !self.content.isIdle || self.handle?.hasEvents == true
   }
 
   /// The window closed. Unmounting the tree unsubscribes it from shared models and frees the
   /// context's registries; the frames stop, and the layer goes back to the main thread.
-  func teardown() {
+  package func teardown() {
     if let timer = self.wakeTimer {
       CFRunLoopTimerInvalidate(timer)
       self.wakeTimer = nil
@@ -216,9 +212,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     if let root = self.handle?.root {
       root.surfaces.removeAll { $0 === self }
     }
-    self.root.handleUnmount(self.uiContext)
-    self.themeSubscriber?.stop()
-    self.themeSubscriber = nil
+    self.content.unmount()
     self.graphics2D = nil
     nonisolated(unsafe) let layer = self.layer
     self.layer = nil
@@ -253,21 +247,21 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     let target = Graphics2D.makeOffscreenTarget(size: self.windowSize, pixelsPerPoint: scale)
     graphics.time = self.time
     graphics.render(into: target, pixelsPerPoint: scale) { _ in
-      self.uiContext.render(root: self.root, graphics)
+      self.content.render(graphics)
     }
-    self.uiContext.invalidate(.render)
+    self.content.invalidateRender()
     self.resume()
     let pixels = graphics.readPixels(target)
     return (pixels.width, pixels.height, pixels.bgra, scale)
   }
 
   /// One frame, drawn into the view's drawable; paused once there is nothing left to do.
-  func frame(drawable: CAMetalDrawable?) {
+  package func frame(drawable: CAMetalDrawable?) {
     guard self.runFrame(draw: { graphics, body in
       graphics.context(in: FrameTarget(drawable: drawable)) { _ in body() }
     }) else { return }
 
-    if self.uiContext.isIdle, self.graphics2D?.needsDamageFrames != true, self.handle?.hasEvents != true {
+    if self.content.isIdle, self.graphics2D?.needsDamageFrames != true, self.handle?.hasEvents != true {
       self.displayLink?.isPaused = true
       self.armWakeTimer()
     }
@@ -283,7 +277,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   /// drawable, or an offscreen texture in a headless window. Returns false when the window has
   /// no size yet, and nothing ran.
   @discardableResult
-  func runFrame(counted: Bool = true, draw: (Graphics2D, () -> Void) -> Void) -> Bool {
+  package func runFrame(counted: Bool = true, draw: (Graphics2D, () -> Void) -> Void) -> Bool {
     // Nothing is laid out before the view's size arrives: at no size, a scroll view would
     // clamp its offset to content it cannot show, and keep it once the window has its size.
     guard let graphics = self.graphics2D, self.windowSize.x > 0, self.windowSize.y > 0 else {
@@ -299,15 +293,16 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
 
     let profiler = graphics.profiler
     let updateStart = profiler.start()
-    self.uiContext.update(root: self.root, size: self.windowSize, input: self.input, graphics: graphics)
+    self.content.update(size: self.windowSize, input: self.input, graphics: graphics)
     profiler.add(.update, since: updateStart)
     // The cursor is the main thread's: sent only when it changes.
-    if self.uiContext.pointerStyle != self.pointerStyle {
-      self.pointerStyle = self.uiContext.pointerStyle
+    let pointerStyle = self.content.pointerStyle
+    if pointerStyle != self.pointerStyle {
+      self.pointerStyle = pointerStyle
       self.showPointerStyle(self.pointerStyle)
     }
     // So is the input method: sent only when the focused text, its selection or caret changed.
-    var textInput = self.uiContext.textInputSnapshot()
+    var textInput = self.content.textInputSnapshot()
     textInput.appliedSequence = self.input.textInputSequence
     if textInput != self.textInput {
       self.textInput = textInput
@@ -322,12 +317,12 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     //
     // The redrawn-area tint (`showDamage`) fades over a few frames after the last change, so
     // those frames are presented even though nothing changed.
-    let drawn = self.uiContext.needsRender || graphics.needsDamageFrames
+    let drawn = self.content.needsRender || graphics.needsDamageFrames
     if drawn {
       graphics.time = self.time
       draw(graphics) {
         let renderStart = profiler.start()
-        self.uiContext.render(root: self.root, graphics)
+        self.content.render(graphics)
         profiler.add(.uiRender, since: renderStart)
       }
     }

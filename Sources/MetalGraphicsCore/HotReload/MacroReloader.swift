@@ -13,8 +13,8 @@ import Foundation
 ///    and re-injects each one. `HotReload` coalesces the injections into one tree rebuild.
 ///
 /// Only the plugin reloads. The `ReactiveUI` target (the macro declarations) needs a rebuild.
-enum MacroReloader {
-  static func watch(repoRoot: URL) -> FileWatcher? {
+package enum MacroReloader {
+  static package func watch(repoRoot: URL) -> FileWatcher? {
     // A bare executable's bundle is the directory it is in; an app's is the `.app` beside it.
     let executableDirectory = Bundle.main.bundleURL.pathExtension == "app"
       ? Bundle.main.bundleURL.deletingLastPathComponent() : Bundle.main.bundleURL

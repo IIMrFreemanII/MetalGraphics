@@ -60,14 +60,14 @@ final class RetainedApplicationTests: XCTestCase {
 
     let single = RetainedScene("Utility", id: "utility", kind: .single) { _ in Text("Utility") }
     let group = RetainedScene("Demos", id: "main") { _ in Text("Demos") }
-    RetainedAppMenus.install(scenes: [single, group]) { _, _ in }
+    AppMenus.install(scenes: [single, group]) { _, _ in }
     let file = try XCTUnwrap(app.mainMenu?.item(withTitle: "File")?.submenu)
     let newWindow = try XCTUnwrap(file.item(withTitle: "New Window"))
     XCTAssertEqual(newWindow.keyEquivalent, "n")
     file.performActionForItem(at: file.index(of: newWindow))
     XCTAssertEqual(opened, group.id)
 
-    RetainedAppMenus.install(scenes: [single]) { _, _ in }
+    AppMenus.install(scenes: [single]) { _, _ in }
     XCTAssertNil(app.mainMenu?.item(withTitle: "File")?.submenu?.item(withTitle: "New Window"))
   }
 

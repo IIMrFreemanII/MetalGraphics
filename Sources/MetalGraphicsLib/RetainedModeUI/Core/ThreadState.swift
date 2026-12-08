@@ -33,10 +33,13 @@ public final class ThreadState {
 
   private init() {}
 
+  /// This thread's core state, kept so reading through it costs no second thread lookup.
+  private let core = CoreThreadState.current
+
   /// Runs work on this thread: see `CoreThreadState.executor`.
   public package(set) var executor: ThreadExecutor {
-    get { CoreThreadState.current.executor }
-    set { CoreThreadState.current.executor = newValue }
+    get { self.core.executor }
+    set { self.core.executor = newValue }
   }
 
   // MARK: Layout
@@ -89,8 +92,8 @@ public final class ThreadState {
 
   /// The theme of the window this thread runs: see `CoreThreadState.theme`.
   public internal(set) var theme: Theme {
-    get { CoreThreadState.current.theme }
-    set { CoreThreadState.current.theme = newValue }
+    get { self.core.theme }
+    set { self.core.theme = newValue }
   }
 
   // MARK: Title bar

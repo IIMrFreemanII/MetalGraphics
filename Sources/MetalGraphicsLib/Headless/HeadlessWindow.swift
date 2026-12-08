@@ -72,9 +72,19 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   private var target: MTLTexture
   private let state: HeadlessWindowState
 
-  init(
+  convenience init(
     app: HeadlessApp, sceneID: String, title: String, size: float2, origin: float2, restoring: String,
     root: @escaping @Sendable (WindowScene) -> UIElement
+  ) {
+    self.init(
+      app: app, sceneID: sceneID, title: title, size: size, origin: origin, restoring: restoring,
+      content: { scene in RetainedContent(scene: scene, root: root) }
+    )
+  }
+
+  init(
+    app: HeadlessApp, sceneID: String, title: String, size: float2, origin: float2, restoring: String,
+    content: @escaping @Sendable (WindowScene) -> any WindowContent
   ) {
     self.app = app
     self.sceneID = sceneID
@@ -91,7 +101,7 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
     let previous = ThreadState.current.executor
     ThreadState.current.executor = handle.executor
     handle.start(
-      sceneID: sceneID, root: root, restoring: restoring,
+      sceneID: sceneID, content: content, restoring: restoring,
       persist: { encoded in state.persisted = encoded },
       layer: nil,
       showPointerStyle: { style in state.pointerStyle = style },

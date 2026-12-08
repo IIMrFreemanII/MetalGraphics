@@ -5,7 +5,7 @@ import Carbon.HIToolbox
 @MainActor private final class CommandMenuItem: NSMenuItem {
   private let command: @MainActor () -> Void
 
-  init(_ title: String, key: String, modifiers: NSEvent.ModifierFlags, command: @escaping @MainActor () -> Void) {
+  package init(_ title: String, key: String, modifiers: NSEvent.ModifierFlags, command: @escaping @MainActor () -> Void) {
     self.command = command
     super.init(title: title, action: #selector(performCommand(_:)), keyEquivalent: key)
     self.keyEquivalentModifierMask = modifiers
@@ -13,7 +13,7 @@ import Carbon.HIToolbox
   }
 
   @available(*, unavailable)
-  required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+  required package init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
   @objc private func performCommand(_ sender: Any?) { self.command() }
 }
@@ -34,8 +34,8 @@ extension NSMenu {
   }
 }
 
-@MainActor package enum RetainedAppMenus {
-  package static func install(scenes: [RetainedScene], customize: @MainActor (NSMenu, NSMenu) -> Void) {
+@MainActor package enum AppMenus {
+  package static func install(scenes: [AppScene], customize: @MainActor (NSMenu, NSMenu) -> Void) {
     let main = NSMenu()
     let name = ProcessInfo.processInfo.processName
     let app = main.addSubmenu(name)
@@ -56,8 +56,8 @@ extension NSMenu {
     }
 
     let edit = main.addSubmenu("Edit")
-    edit.addItem(withTitle: "Undo", action: #selector(RetainedLayerView.undo(_:)), keyEquivalent: "z")
-    edit.addItem(withTitle: "Redo", action: #selector(RetainedLayerView.redo(_:)), keyEquivalent: "z")
+    edit.addItem(withTitle: "Undo", action: #selector(MetalWindowView.undo(_:)), keyEquivalent: "z")
+    edit.addItem(withTitle: "Redo", action: #selector(MetalWindowView.redo(_:)), keyEquivalent: "z")
       .keyEquivalentModifierMask = [.command, .shift]
     edit.addItem(.separator())
     edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
@@ -83,12 +83,12 @@ extension NSMenu {
 
 // The Edit menu uses the responder chain, including the native field editor in an AppKit panel.
 // A retained view forwards the same shortcuts its text fields and editor already handle.
-extension RetainedLayerView {
-  @objc func cut(_ sender: Any?) { self.editCommand("x", code: kVK_ANSI_X) }
-  @objc func copy(_ sender: Any?) { self.editCommand("c", code: kVK_ANSI_C) }
-  @objc func paste(_ sender: Any?) { self.editCommand("v", code: kVK_ANSI_V) }
-  @objc func undo(_ sender: Any?) { self.editCommand("z", code: kVK_ANSI_Z) }
-  @objc func redo(_ sender: Any?) { self.editCommand("z", code: kVK_ANSI_Z, modifiers: [.command, .shift]) }
+package extension MetalWindowView {
+  @objc package func cut(_ sender: Any?) { self.editCommand("x", code: kVK_ANSI_X) }
+  @objc package func copy(_ sender: Any?) { self.editCommand("c", code: kVK_ANSI_C) }
+  @objc package func paste(_ sender: Any?) { self.editCommand("v", code: kVK_ANSI_V) }
+  @objc package func undo(_ sender: Any?) { self.editCommand("z", code: kVK_ANSI_Z) }
+  @objc package func redo(_ sender: Any?) { self.editCommand("z", code: kVK_ANSI_Z, modifiers: [.command, .shift]) }
   public override func selectAll(_ sender: Any?) { self.editCommand("a", code: kVK_ANSI_A) }
 
   private func editCommand(_ letter: String, code: Int, modifiers: NSEvent.ModifierFlags = .command) {
@@ -98,7 +98,7 @@ extension RetainedLayerView {
       return
     }
     // Pasting files or an image from the menu reaches the focused element as items, as ⌘V does.
-    if letter == "v", let items = RetainedLayerView.pastedItems() {
+    if letter == "v", let items = MetalWindowView.pastedItems() {
       self.send(.pasteItems(items))
       return
     }

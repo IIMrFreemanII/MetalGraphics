@@ -43,7 +43,7 @@ public final class UISceneStorage {
   private var values: [String: String]
   private let persist: (@Sendable (String) -> Void)?
   /// Suppresses saves of initial values while the first tree is being built.
-  var holdsChanges = false
+  package var holdsChanges = false
 
   /// Whether a value this store lacks falls back to the one last set in any window, and a value
   /// set here becomes that. True for a window's scene storage; false for a dock panel's, whose
@@ -59,7 +59,7 @@ public final class UISceneStorage {
 
   /// Replaces every value with those `encoded` holds, without persisting them: they came from
   /// the persisted store. For values restored after the tree was built from the fallbacks.
-  func restore(from encoded: String) {
+  package func restore(from encoded: String) {
     self.values = Self.decode(encoded)
   }
 

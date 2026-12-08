@@ -224,7 +224,7 @@ public class Graphics2D {
   public package(set) var theme: Theme = .light
 
   /// What shows where nothing is drawn: the theme's window background, or clear in a window that
-  /// lets the desktop through (`RetainedScene.chrome`). A role follows the theme. Output is
+  /// lets the desktop through (`AppScene.chrome`). A role follows the theme. Output is
   /// premultiplied, as a layer that is not opaque takes it; glass there sees its material's
   /// fallback.
   public var background: float4 = .windowBackground

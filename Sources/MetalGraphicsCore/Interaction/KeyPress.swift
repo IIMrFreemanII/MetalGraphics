@@ -35,7 +35,7 @@ public struct KeyEquivalent: Hashable, Sendable, ExpressibleByExtendedGraphemeCl
   public static let `return` = KeyEquivalent("\r")
 }
 
-/// One key event, as `.onKeyPress` handlers receive it. Queued by `RetainedLayerView` in
+/// One key event, as `.onKeyPress` handlers receive it. Queued by `MetalWindowView` in
 /// `Input.keyPresses` and routed by `UIContext` to the focused element and the ones around it.
 public struct KeyPress: Sendable {
   public struct Phases: OptionSet, Sendable {

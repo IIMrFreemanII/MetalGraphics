@@ -88,7 +88,7 @@ extension Drag: CustomStringConvertible {
   /// Whether the pointer is over the view. While it is, content moving under a still pointer
   /// re-hovers what it is over now.
   public var isPointerInView = false
-  /// Whether the view's window is the key window, the one receiving keys. Set by `RetainedLayerView`.
+  /// Whether the view's window is the key window, the one receiving keys. Set by `MetalWindowView`.
   public var isWindowKey = true
 
   public var mouseDelta = float2()
@@ -101,7 +101,7 @@ extension Drag: CustomStringConvertible {
   /// pressed as, so the `.up` sent for one AppKit never sends a `keyUp` for matches its `.down`.
   private var pressesDown: [UInt16: KeyPress] = [:]
 
-  // Every field is fed by `apply(_:)`, from the events `RetainedLayerView` turns the view's own
+  // Every field is fed by `apply(_:)`, from the events `MetalWindowView` turns the view's own
   // `NSEvent`s into.
   //
   // Not GameController: `GCMouse`/`GCKeyboard` read the physical devices directly. That made

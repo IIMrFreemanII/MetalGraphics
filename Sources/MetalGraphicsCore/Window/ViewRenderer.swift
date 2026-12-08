@@ -1,11 +1,10 @@
 import MetalKit
 
-/// A window's frame state: its input, its `UIContext` and its `Graphics2D`, sized to the view.
+/// A window's frame state: its input and its `Graphics2D`, sized to the view.
 /// Lives on the window's thread, like everything it holds. See `RootViewRenderer`.
 open class ViewRenderer: NSObject {
   public let input = Input()
   public var graphics2D: Graphics2D?
-  public let uiContext: UIContext = .init()
   /// The view's size in points: what the next frame lays out in.
   public private(set) var windowSize = float2()
 
@@ -36,13 +35,12 @@ open class ViewRenderer: NSObject {
   open func resize(to size: float2) {
     self.windowSize = size
     self.input.windowSize = size
-    self.uiContext.resizeHitGrid(for: size)
     self.resizeRenderGrid(for: size)
   }
 
   /// The render grid covers the window: see `Graphics2D.fitGrid(to:)`. Also run once more after
   /// `start()`, when `graphics2D` first exists.
-  func resizeRenderGrid(for windowSize: float2) {
+  package func resizeRenderGrid(for windowSize: float2) {
     self.graphics2D?.fitGrid(to: windowSize)
   }
 }
@@ -53,10 +51,18 @@ open class ViewRenderer: NSObject {
 @MainActor public enum WindowRegistry {
   private struct Entry {
     weak var handle: WindowHandle?
-    weak var view: RetainedLayerView?
+    weak var view: MetalWindowView?
   }
 
   private static var entries: [Entry] = []
+  /// Run once the windows have closed as the app quits, by key: what a UI layer saves last
+  /// (the retained UI's dock panels).
+  private static var terminationHooks: [String: @MainActor () -> Void] = [:]
+
+  /// Runs `hook` when the app quits, after its windows closed. Adding a key again replaces it.
+  package static func addTerminationHook(_ key: String, _ hook: @escaping @MainActor () -> Void) {
+    terminationHooks[key] = hook
+  }
   private static var observesTermination = false
 
   public static var live: [WindowHandle] {
@@ -64,11 +70,11 @@ open class ViewRenderer: NSObject {
   }
 
   /// The view showing the window `handle` runs, while it is open.
-  package static func view(for handle: WindowHandle) -> RetainedLayerView? {
+  package static func view(for handle: WindowHandle) -> MetalWindowView? {
     entries.first { $0.handle === handle }?.view
   }
 
-  public static func add(_ handle: WindowHandle, view: RetainedLayerView? = nil) {
+  public static func add(_ handle: WindowHandle, view: MetalWindowView? = nil) {
     entries.removeAll { $0.handle == nil || $0.handle === handle }
     entries.append(Entry(handle: handle, view: view))
     if !observesTermination {
@@ -84,8 +90,8 @@ open class ViewRenderer: NSObject {
           for handle in handles {
             handle.thread?.waitUntilFinished(timeout: 0.5)
           }
-          // After the trees unmounted: panels save their last values as they go.
-          DockSpace.saveAllNow()
+          // After the contents unmounted: the retained UI's panels save their last values.
+          for hook in WindowRegistry.terminationHooks.values { hook() }
         }
       }
     }

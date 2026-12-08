@@ -9,8 +9,8 @@ import Metal
 ///
 /// Not reloaded: the bake kernels (`SDFBaker`, `VectorBaker`) — atlases they already baked
 /// would not change anyway.
-enum ShaderReloader {
-  static func watch(_ shaders: URL) -> FileWatcher {
+package enum ShaderReloader {
+  static package func watch(_ shaders: URL) -> FileWatcher {
     let queue = DispatchQueue(label: "HotReload.shaders", qos: .userInitiated)
     // `xcrun metal` spends ~7 s looking the toolchain up on every call; the compiler it finds
     // takes under 1 s. Resolve it once, lazily, on the watcher's queue.
@@ -70,7 +70,7 @@ enum ShaderReloader {
             do {
               try graphics.reloadShaders(from: library)
               // Frames skip when nothing is invalidated; without this the old image stays.
-              renderer.uiContext.invalidate(.render)
+              renderer.content.invalidateRender()
             } catch {
               print("🔥 HotReload: shader reload failed, keeping the running shaders\n\(error)")
             }

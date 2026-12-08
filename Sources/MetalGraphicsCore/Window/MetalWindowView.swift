@@ -8,7 +8,12 @@ import UniformTypeIdentifiers
 /// Nothing here touches the window's tree. Events go to the window's thread as `InputEvent`s,
 /// which carry no AppKit object; a resize or an occlusion change is posted to it; the cursor the
 /// tree asks for comes back as `pointerStyle`.
-public final class RetainedLayerView: NSView {
+public final class MetalWindowView: NSView {
+  /// A window being dragged by a press in another (the retained UI's dock windows): `dragged`
+  /// moves it with the pointer and says whether one is, `released` drops it. Set by the UI
+  /// layer that drags windows.
+  package static var dockDrag: (dragged: @MainActor () -> Bool, released: @MainActor () -> Void)?
+
   public let handle: WindowHandle
   public let metalLayer = CAMetalLayer()
   /// What the window's frame looks like; a translucent one is set up once the view is in it.
@@ -17,8 +22,8 @@ public final class RetainedLayerView: NSView {
   private weak var effectView: NSVisualEffectView?
   /// Which blur a translucent window gets, and how round its corners are: a popover's window
   /// takes `.popover`, rounded as its card.
-  var effectMaterial: NSVisualEffectView.Material = .sidebar
-  var effectCornerRadius: CGFloat = 0
+  package var effectMaterial: NSVisualEffectView.Material = .sidebar
+  package var effectCornerRadius: CGFloat = 0
   /// What was last sent to the window's thread.
   private var sentSize = float2(-1, -1)
   private var sentScale: Float = 0
@@ -52,7 +57,7 @@ public final class RetainedLayerView: NSView {
   }
 
   @available(*, unavailable)
-  required init?(coder: NSCoder) {
+  required package init?(coder: NSCoder) {
     fatalError("init(coder:) is not supported")
   }
 
@@ -71,7 +76,7 @@ public final class RetainedLayerView: NSView {
   }
 
   /// Hands `event` to the window's thread, for its next frame.
-  func send(_ event: InputEvent) {
+  package func send(_ event: InputEvent) {
     self.handle.send(event)
   }
 
@@ -90,7 +95,7 @@ public final class RetainedLayerView: NSView {
   }
 
   /// Where a translucent window's title bar lies over the content, sent when it changes.
-  func sendTitleBar() {
+  package func sendTitleBar() {
     guard self.chrome == .translucent, let window = self.window else { return }
     var insets = TitleBarInsets.zero
     // Only where the content runs under the title bar: a detached dock window in the native
@@ -153,7 +158,7 @@ public final class RetainedLayerView: NSView {
 
   /// What ⌘V pastes as items rather than text: files or an image when there is no text, and
   /// image files even with text (Finder adds their names as text when it copies them).
-  static func pastedItems() -> [ExternalItem]? {
+  static package func pastedItems() -> [ExternalItem]? {
     let pasteboard = NSPasteboard.general
     let items = ExternalItem.read(from: pasteboard)
     guard !items.isEmpty else { return nil }
@@ -256,7 +261,7 @@ public final class RetainedLayerView: NSView {
   private var collected: [TextInputAction]? = nil
 
   /// The window's thread published its focused text.
-  func textInputChanged(_ snapshot: TextInputSnapshot) {
+  package func textInputChanged(_ snapshot: TextInputSnapshot) {
     // From before what this view last sent: its own copy is ahead.
     guard snapshot.appliedSequence >= self.textSequence else { return }
     let wasComposing = self.textInput.marked != nil
@@ -323,7 +328,7 @@ public final class RetainedLayerView: NSView {
 
   override public func mouseDragged(with event: NSEvent) {
     // A dock window being dragged follows the pointer; the press's own view has nothing to do.
-    if DockWindows.dragged() { return }
+    if Self.dockDrag?.dragged() == true { return }
     self.sendPointer(event)
   }
 
@@ -354,7 +359,7 @@ public final class RetainedLayerView: NSView {
   }
 
   override public func mouseUp(with event: NSEvent) {
-    DockWindows.released()
+    Self.dockDrag?.released()
     let (position, inView) = self.pointer(at: event.locationInWindow)
     self.send(.mouseUp(.left, position, inView: inView))
   }
@@ -398,7 +403,7 @@ public final class RetainedLayerView: NSView {
   /// `locationInWindow` in the view's points from its top left, pinned to the view's left and
   /// bottom edges, and whether it is over the view. A drag goes on outside the view, and still reports
   /// where it is.
-  func pointer(at locationInWindow: NSPoint) -> (float2, Bool) {
+  package func pointer(at locationInWindow: NSPoint) -> (float2, Bool) {
     let position = self.convert(locationInWindow, from: nil)
     let inView = self.bounds.contains(position)
     self.isPointerInView = inView
@@ -491,7 +496,7 @@ public final class RetainedLayerView: NSView {
     }
 
     let center = NotificationCenter.default
-    let observe = { (name: Notification.Name, handler: @escaping @MainActor (RetainedLayerView) -> Void) in
+    let observe = { (name: Notification.Name, handler: @escaping @MainActor (MetalWindowView) -> Void) in
       self.windowObservers.append(
         center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
           MainActor.assumeIsolated {
@@ -563,13 +568,13 @@ public final class RetainedLayerView: NSView {
 
   /// Another window took the keyboard and the pointer; `input` releases what is held. Not the
   /// cursor: it belongs to the window that is key now.
-  func windowDidResignKey() {
+  package func windowDidResignKey() {
     self.isPointerInView = false
     self.send(.resignKey)
   }
 
   /// A window made key under a still pointer gets no `mouseEntered`, so the pointer is read here.
-  func windowDidBecomeKey() {
+  package func windowDidBecomeKey() {
     guard let window = self.window else { return }
     self.claimKeyboard()
     let location = window.mouseLocationOutsideOfEventStream
@@ -615,7 +620,7 @@ public final class RetainedLayerView: NSView {
     Self.cursor(for: self.pointerStyle).set()
   }
 
-  static func cursor(for style: PointerStyle) -> NSCursor {
+  static package func cursor(for style: PointerStyle) -> NSCursor {
     switch style.kind {
     case .default: return .arrow
     case .link: return .pointingHand
@@ -661,7 +666,7 @@ public final class RetainedLayerView: NSView {
 /// Input methods ask synchronously, on the main thread, about text that lives on the window's
 /// thread. They are answered from `textInput`, the last snapshot that thread published, moved on
 /// by what this view sent since; what they ask for is sent there as `TextInputAction`s.
-extension RetainedLayerView: @preconcurrency NSTextInputClient {
+extension MetalWindowView: @preconcurrency NSTextInputClient {
   public func insertText(_ string: Any, replacementRange: NSRange) {
     let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
     self.textAction(.insert(text, replacement: replacementRange.location == NSNotFound ? nil : replacementRange))

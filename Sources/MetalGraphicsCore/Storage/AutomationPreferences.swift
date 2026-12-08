@@ -22,7 +22,7 @@ package enum AutomationPreferences {
     suiteName ?? Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
   }
 
-  static func make() -> UserDefaults {
+  static package func make() -> UserDefaults {
     guard let name = suiteName, let defaults = UserDefaults(suiteName: name) else { return .standard }
     if let state = ProcessInfo.processInfo.environment[stateVariable], !state.isEmpty,
        let saved = NSDictionary(contentsOf: URL(fileURLWithPath: state).appendingPathComponent("defaults.plist")) as? [String: Any] {

@@ -1,10 +1,14 @@
 import Foundation
 
-/// A window declaration shared by the app's host and its headless tests.
+/// A window declaration shared by the app's host and its headless tests: its title, id, size,
+/// chrome, and the content each window opened from it draws.
 ///
-///     static let demos = RetainedScene("Demos", id: "main") { scene in Demos(scene: scene) }
+///     static let demos = AppScene("Demos", id: "main") { scene in Demos(scene: scene) }
 ///     // A test:       HeadlessApp(scenes: [AppScenes.demos]).launch()
-public struct RetainedScene: Sendable {
+///
+/// `AppScene` (the retained UI's name for it) takes a root element; an immediate-mode
+/// window's takes a frame closure (`ImmediateScene`).
+public struct AppScene: Sendable {
   public enum Kind: Sendable {
     /// A request opens a new window.
     case group
@@ -22,18 +26,24 @@ public struct RetainedScene: Sendable {
   public let defaultSize: CGSize
   /// What the window's frame looks like: see `WindowChrome`.
   public let chrome: WindowChrome
-  public let root: @Sendable (WindowScene) -> UIElement
+  /// Makes what each window opened from this scene draws, on the window's thread.
+  public let makeContent: @Sendable (WindowScene) -> any WindowContent
 
   public init(
-    _ title: String, id: String, kind: Kind = .group, defaultSize: CGSize = RetainedScene.standardSize,
-    chrome: WindowChrome = .standard, root: @escaping @Sendable (WindowScene) -> UIElement
+    _ title: String, id: String, kind: Kind = .group, defaultSize: CGSize = AppScene.standardSize,
+    chrome: WindowChrome = .standard, content: @escaping @Sendable (WindowScene) -> any WindowContent
   ) {
     self.title = title
     self.id = id
     self.kind = kind
     self.defaultSize = defaultSize
     self.chrome = chrome
-    self.root = root
+    self.makeContent = content
+  }
+
+  /// The same scene with windows of `size`.
+  public func withDefaultSize(_ size: CGSize) -> AppScene {
+    AppScene(self.title, id: self.id, kind: self.kind, defaultSize: size, chrome: self.chrome, content: self.makeContent)
   }
 }
 
@@ -48,7 +58,7 @@ public enum WindowChrome: Sendable {
   case translucent
 }
 
-/// One open window, passed into the root builder and available through `context.scene`.
+/// One open window, passed to what builds its content and available through `context.scene`.
 public final class WindowScene {
   /// The id of the scene declaration this window was opened from: "main", "shared".
   public let sceneID: String
@@ -67,7 +77,7 @@ public final class WindowScene {
   }
 }
 
-/// Routes requests from retained controls to the app's window host.
+/// Routes requests from the windows' content to the app's window host.
 @MainActor public enum Windows {
   private static var opener: (@MainActor (String) -> Void)?
 
@@ -94,8 +104,8 @@ public final class WindowScene {
 
 /// How retained code reaches the main thread: the main queue in the app, `HeadlessApp`'s own
 /// mailbox while one runs, so what a handler asks of the main thread is stepped with the rest.
-enum MainQueue {
-  nonisolated(unsafe) static var post: @Sendable (@escaping @Sendable () -> Void) -> Void = { work in
+package enum MainQueue {
+  nonisolated(unsafe) static package var post: @Sendable (@escaping @Sendable () -> Void) -> Void = { work in
     DispatchQueue.main.async(execute: work)
   }
 }
@@ -114,7 +124,7 @@ public func openWindow(id: String) {
 
 /// Runs `work` on the main thread, from any retained handler: AppKit panels (`NSOpenPanel`),
 /// anything that must not run on a window's thread. It runs after the handler returns; post
-/// what it finds back to the window (`ThreadState.current.executor`, captured beforehand) or
+/// what it finds back to the window (`CoreThreadState.current.executor`, captured beforehand) or
 /// write it to a `@Model`. In a `HeadlessApp` it runs with the app's next step.
 public func performOnMain(_ work: @escaping @MainActor @Sendable () -> Void) {
   MainQueue.post {

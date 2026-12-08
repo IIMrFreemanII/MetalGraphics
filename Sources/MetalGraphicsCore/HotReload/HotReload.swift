@@ -6,10 +6,10 @@ import Foundation
 ///
 /// Nothing here runs per frame: every piece waits on a file or injection event, off the main
 /// thread. Once per reload the main thread posts the rebuild to every window's thread.
-@MainActor enum HotReload {
+@MainActor package enum HotReload {
   /// The repository root, from this file's location at compile time. Missing when the app was
   /// built on another machine, which turns the source watchers off.
-  nonisolated static let repoRoot = URL(fileURLWithPath: #filePath)
+  nonisolated static package let repoRoot = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent()  // HotReload
     .deletingLastPathComponent()  // MetalGraphicsLib
     .deletingLastPathComponent()  // Sources
@@ -24,7 +24,7 @@ import Foundation
 
   /// Installs the injection observer and the source watchers, once for the whole app. Every
   /// window's renderer calls it; each reload then acts on every window in `WindowRegistry`, on the window's thread.
-  static func startIfNeeded() {
+  static package func startIfNeeded() {
     guard !started else { return }
     started = true
 
@@ -74,7 +74,7 @@ import Foundation
   }
 
   /// Called by `MacroReloader` just before it re-saves `count` files for re-injection.
-  static func expectInjections(_ count: Int) {
+  static package func expectInjections(_ count: Int) {
     awaitedInjections = count
   }
 
@@ -101,7 +101,7 @@ import Foundation
 
   /// Runs a tool to completion, stdout and stderr merged. Blocks, so only call it off the main
   /// thread.
-  nonisolated static func run(_ arguments: [String], in directory: URL? = nil) -> (status: Int32, output: String) {
+  nonisolated static package func run(_ arguments: [String], in directory: URL? = nil) -> (status: Int32, output: String) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: arguments[0])
     process.arguments = Array(arguments.dropFirst())
@@ -120,7 +120,7 @@ import Foundation
     return (process.terminationStatus, String(decoding: data, as: UTF8.self))
   }
 
-  nonisolated static func elapsed(since start: Date) -> String {
+  nonisolated static package func elapsed(since start: Date) -> String {
     String(format: "%.1f s", Date().timeIntervalSince(start))
   }
 }

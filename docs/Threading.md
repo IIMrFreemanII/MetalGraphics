@@ -34,6 +34,21 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
 The root closure runs on the window's renderer thread. Apps that open additional windows
 from retained controls can register a main-actor handler with `Windows.setOpener`.
 
+## Window content
+
+The window host lives in `MetalGraphicsCore` and knows no UI: a `MetalWindowView` (the NSView),
+a `WindowHandle` and `WindowThread`, and a `RootViewRenderer` that owns the display link,
+`Input`, `Graphics2D`, pacing and idling. What a window draws is its `WindowContent`, made on the
+window's thread from the scene (`AppScene.makeContent`). Each frame the renderer asks it to
+`update` and, when `needsRender`, to `render`; it pauses the frames while `isIdle`, and wakes at
+`nextWakeTime`.
+
+`RetainedContent` is the retained UI's: a `UIContext` running the tree under a window-sized
+`Frame`. `RetainedScene`, `RetainedWindowContent` and `RootViewRenderer(root:)` make one, and
+`renderer.uiContext`/`renderer.root` reach into it, for a window that shows the retained UI.
+`RetainedScene`, `RetainedApplication` and `RetainedLayerView` are the library's names for
+`AppScene`, `MetalApplication` and `MetalWindowView`.
+
 ## What runs where
 
 | Thread | What runs there |
