@@ -1,14 +1,5 @@
 import simd
 
-/// What a presentation modifier shows.
-public enum PresentationKind: Sendable, Equatable {
-  case sheet
-  case fullScreenCover
-  case popover
-  case alert
-  case confirmationDialog
-}
-
 /// Whether something shows: a confirmation dialog's title, as SwiftUI's `Visibility`.
 public enum Visibility: Sendable, Equatable {
   case automatic

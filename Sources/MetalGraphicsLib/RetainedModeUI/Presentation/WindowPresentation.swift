@@ -1,17 +1,5 @@
 import simd
 
-/// Why a presentation's window asks it to go, as the main thread saw it.
-enum PresentedWindowEvent: Sendable {
-  /// Its close button.
-  case userClosed
-  /// A click on the window it was presented from, which AppKit, or the presentation, blocks.
-  case clickedOutside
-  /// A popover's window lost the keyboard to a window that is not shown over it.
-  case resignedKey
-  /// The window it was presented from closed.
-  case parentClosed
-}
-
 /// A presentation in a window of its own: the root of that window's tree, on the thread of the
 /// window it was presented from (`WindowHandle(childOf:name:)`), so its content — built by the
 /// presenter's closure, capturing the presenter — and the presenter's tree touch each other
@@ -132,7 +120,8 @@ final class WindowPresentation : PresentationRoot {
     root.lastAnchor = presentation.anchorRect
     let request = PresentedWindowRequest(
       handle: handle, parent: parent, kind: presentation.kind, style: style, idealSize: ideal,
-      anchor: root.lastAnchor, background: Self.resolved(Self.backgroundColor(presentation.kind)), title: presentation.title
+      anchor: root.lastAnchor, background: Self.resolved(Self.backgroundColor(presentation.kind)), title: presentation.title,
+      cornerRadius: PopoverLayer.cornerRadius
     )
     MainQueue.post { MainActor.assumeIsolated { PresentedWindows.host.open(request) } }
     return root

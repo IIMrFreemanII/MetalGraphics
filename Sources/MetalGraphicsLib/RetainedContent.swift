@@ -134,3 +134,10 @@ extension AppScene {
     )
   }
 }
+
+extension RetainedContent : PresentedWindowReceiver {
+  /// A presentation's window tells its tree what happened to it.
+  public func presentedWindowEvent(_ event: PresentedWindowEvent) {
+    (self.root.child as? WindowPresentation)?.windowEvent(event)
+  }
+}
