@@ -180,7 +180,8 @@ package enum PathMorph {
 // MARK: - Flattening
 
 /// A path ready to bake and hit-test: lines and quadratics in local units, with their lengths.
-package struct VectorGeometry {
+/// (Not `VectorGeometry`, which is the public enum of shapes a vector draw takes.)
+package struct VectorOutline {
   package var segments: [VectorSegment] = []
   package var totalLength: Float = 0
   /// Holds every point and control point.
