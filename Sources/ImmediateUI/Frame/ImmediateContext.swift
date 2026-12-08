@@ -172,6 +172,11 @@ public final class ImmediateContext {
   private(set) var frameHash: UInt64 = 0
   private var lastFrameHash: UInt64 = 1
   private var themeChanged = true
+  /// Strokes every node's rect after the frame is drawn, tinted by kind: a layout debugging aid
+  /// (`LayoutOutline` in the retained UI). Starts on when `METALGRAPHICS_LAYOUT_OUTLINE=1`.
+  public var debugOutline: Bool = ProcessInfo.processInfo.environment["METALGRAPHICS_LAYOUT_OUTLINE"] == "1" {
+    didSet { if self.debugOutline != oldValue { self.themeChanged = true } }
+  }
   /// Ids recorded twice in one frame (debug builds): two widgets sharing state by mistake.
   private(set) var duplicateIDs: [UInt64] = []
   #if DEBUG

@@ -116,3 +116,11 @@ compiling happens off the main thread. Per reload, each window's thread does one
 swaps the pipelines and invalidates `.render`, or it rebuilds the tree with `setChild`, which
 invalidates `[.layout, .treeOrder]`. A macro reload's burst of injections produces a single
 rebuild. When nothing changes, the app stays idle.
+
+### Immediate windows
+
+An `ImmediateUI` window's frame closure runs again every frame it is drawn, so an InjectionNext
+reload of the file holding it shows on the next frame, and the pools (interaction, scroll, text
+field and animation state, keyed by widget id) are not touched by an injection, so state is kept.
+Not verified live: this was written without being able to run the app, so check it with a debug
+build before relying on it.
