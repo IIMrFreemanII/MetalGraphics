@@ -509,3 +509,11 @@ re-runs the matrix on a quiet machine and stores the immediate baselines then; u
 s6 was the surprise in the first run; in the valid re-run point it is a tie. Either way its cost is
 shaping every cell's changed text, which observation does not save; a text cache that keeps fewer
 one-frame entries is a follow-up (P7).
+
+**P3** (controls). `textField` (typing, selection, input methods through `TextInputSnapshot`,
+⌘A/C/X/V, a blinking caret by wake time, focus gained selects all), `toggle` (switch, checkbox),
+`toggleChip`, `slider`, `stepper`, `segmented`, `progress`, `disclosure`, `labeled`, `form`,
+`section`, `formRow`; keyboard focus (Tab order, Space/Return/arrows). Goldens light and dark.
+The Storybook group moved to P5 (it needs the bridge). Known gaps: the disclosure chevron and the
+checkbox mark are text glyphs until there is an icon API; the section header is `.headline`, a
+size above the retained callout-semibold; the focus ring sits on the control's own bounds.

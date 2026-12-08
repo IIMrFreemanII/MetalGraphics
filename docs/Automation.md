@@ -233,7 +233,7 @@ Each runs what the menu, the keys or the navigator run (`IDE`, `OpenFiles`, `Bui
 | `demo.inspect` | none: `selectedPage`, `pages` (`id`, `title`), `scenes`, `windows` (`window`, `scene`, `selectedPage`) |
 | `demo.selectPage` | `page` (its id or title, any case); optional `window` (an id from `demo.inspect`; default: every Demos window); `page_not_found` |
 | `demo.openWindow` | `scene`: `main` (File > New Window), `shared` (Open Shared State Window), `workspace` (Open Workspace Window) or `immediate` (the immediate-mode window) |
-| `demo.immediateState` | none: `clicks`, the immediate window's counter (its `Increment` and `Reset` buttons) |
+| `demo.immediateState` | none: `clicks`, the immediate window's counter (its `Increment` and `Reset` buttons); `name`, `notifications`, `volume`, its `Name` field, `Notifications` toggle and `Volume` slider |
 | `state.save`, `state.restore` | the selected page, shown again in every Demos window and in those opened after |
 
 ## Storybook operations

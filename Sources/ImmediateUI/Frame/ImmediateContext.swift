@@ -40,6 +40,11 @@ public final class ImmediateContext {
   @usableFromInline var scrolls = Pool<ScrollState>(initial: ScrollState())
   @usableFromInline var animations = Pool<AnimationState>(initial: AnimationState())
   @usableFromInline var toggles = Pool<Bool>(initial: false)
+  @usableFromInline var fields = Pool<FieldState>(initial: FieldState())
+  /// The focused text field's state for input methods, as this frame left it.
+  var textInput = TextInputSnapshot.inactive
+  /// The earliest time (frame clock) a widget asked to be woken at while idle: a caret's blink.
+  var nextWake: Double?
   let textCache = TextCache()
   /// Reused by drawing and hit-testing: clips open during the scan, overlay roots.
   var scratchClips = Column<float4>(capacity: 16)
@@ -110,6 +115,7 @@ public final class ImmediateContext {
     self.scrolls.deallocate()
     self.animations.deallocate()
     self.toggles.deallocate()
+    self.fields.deallocate()
     self.scratchClips.deallocate()
     self.scratchClipEnds.deallocate()
     self.scratchOverlays.deallocate()
@@ -149,6 +155,8 @@ public final class ImmediateContext {
     self.wantsFrame = false
     self.focusOrder.removeAll()
     self.takenKeys = 0
+    self.textInput = .inactive
+    self.nextWake = nil
     #if DEBUG
     if !self.duplicateIDs.isEmpty { self.duplicateIDs.removeAll() }
     #endif
@@ -177,6 +185,7 @@ public final class ImmediateContext {
       self.scrolls.evict(before: self.frame &- 2)
       self.animations.evict(before: self.frame &- 2)
       self.toggles.evict(before: self.frame &- 2)
+      self.fields.evict(before: self.frame &- 2)
       self.textCache.evict(now: self.frame)
     }
     #if DEBUG

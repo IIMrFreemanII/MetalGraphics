@@ -245,6 +245,12 @@ def demo_checks(s, live):
         eventually(lambda: s.command("demo.immediateState")["clicks"], before + 1, "Increment did not count")
         s.act("click", window=window, label="Reset")
         eventually(lambda: s.command("demo.immediateState")["clicks"], 0, "Reset did not reset")
+        # Its text field takes typing, its toggle a click.
+        s.act("type", window=window, label="Name", text="Ada")
+        eventually(lambda: s.command("demo.immediateState")["name"], "Ada", "typing into Name")
+        on = s.command("demo.immediateState")["notifications"]
+        s.act("click", window=window, label="Notifications")
+        eventually(lambda: s.command("demo.immediateState")["notifications"], not on, "the Notifications toggle")
 
     return [("sidebar pages open by label", pages), ("⇧⌘K opens a window", shortcut_opens_window),
             ("capture", lambda: s.capture("main")), ("page and window commands", page_commands),

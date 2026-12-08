@@ -120,12 +120,15 @@ struct NodeMeta: BitwiseCopyable {
   @usableFromInline var role: AutomationRole
   /// A value for automation to read: a slider's, a toggle's (0/1); NaN for none.
   @usableFromInline var value: Float
+  /// A text value for automation to read: a field's text.
+  @usableFromInline var text: ImText
 
   @inlinable
-  init(label: ImText, role: AutomationRole, value: Float = .nan) {
+  init(label: ImText, role: AutomationRole, value: Float = .nan, text: ImText = .empty) {
     self.label = label
     self.role = role
     self.value = value
+    self.text = text
   }
 }
 
