@@ -8,15 +8,41 @@ public struct Interaction: BitwiseCopyable {
   public var hovered: Bool
   /// The left button went down on it and is still held.
   public var pressed: Bool
-  /// The left button went down and came up on it this frame.
+  /// The left button went down and came up on it this frame, without becoming a drag.
   public var clicked: Bool
+  /// How many clicks in a row the click `clicked` reports was (2 for a double click); 0 on any
+  /// other frame.
+  public var clickCount: Int
+  /// The right button went down and came up on it this frame.
+  public var secondaryClicked: Bool
+  /// The left button went down on it and the pointer has moved `dragThreshold` points since:
+  /// true on every frame of the drag, the last one included.
+  public var dragging: Bool
+  /// The pointer minus where the button went down, while `dragging`; zero otherwise.
+  public var dragTranslation: float2
+  /// The button came up this frame after a drag.
+  public var dragEnded: Bool
+
+  /// A double click: `clicked` with a click count of 2.
+  @inlinable public var doubleClicked: Bool { self.clicked && self.clickCount == 2 }
+
+  /// How far the pointer moves with the button held before a press is a drag, in points.
+  public static var dragThreshold: Float { 3 }
 
   @inlinable
-  init(slot: Int32, hovered: Bool, pressed: Bool, clicked: Bool) {
+  init(
+    slot: Int32, hovered: Bool, pressed: Bool, clicked: Bool, clickCount: Int = 0, secondaryClicked: Bool = false,
+    dragging: Bool = false, dragTranslation: float2 = .zero, dragEnded: Bool = false
+  ) {
     self.slot = slot
     self.hovered = hovered
     self.pressed = pressed
     self.clicked = clicked
+    self.clickCount = clickCount
+    self.secondaryClicked = secondaryClicked
+    self.dragging = dragging
+    self.dragTranslation = dragTranslation
+    self.dragEnded = dragEnded
   }
 }
 
@@ -31,11 +57,42 @@ extension ImmediateContext {
     if hovered, self.input.leftMouseDown {
       self.activeID = id
       self.wantsFrame = true
+      self.interactions.values[slot].pressPoint = self.pointer
+      self.interactions.values[slot].pressCount = Int32(truncatingIfNeeded: self.input.clickCount)
+      self.interactions.values[slot].dragging = false
     }
     let active = self.activeID == id
-    let clicked = active && hovered && self.input.leftMouseUp
+    var dragging = false
+    var translation = float2.zero
+    var ended = false
+    if active, self.input.leftMousePressed || self.input.leftMouseUp {
+      translation = self.pointer - self.interactions.values[slot].pressPoint
+      let limit = Interaction.dragThreshold
+      if !self.interactions.values[slot].dragging, simd_length_squared(translation) >= limit * limit {
+        self.interactions.values[slot].dragging = true
+      }
+      dragging = self.interactions.values[slot].dragging
+      if dragging {
+        ended = self.input.leftMouseUp
+        if ended { self.wantsFrame = true }
+      } else {
+        translation = .zero
+      }
+    }
+    let clicked = active && hovered && self.input.leftMouseUp && !dragging
     if clicked { self.wantsFrame = true }
-    return Interaction(slot: slot, hovered: hovered, pressed: active && (self.input.leftMousePressed || self.input.leftMouseDown), clicked: clicked)
+    var secondary = false
+    if hovered, self.input.rightMouseDown { self.interactions.values[slot].rightHeld = true }
+    if self.input.rightMouseUp {
+      secondary = hovered && self.interactions.values[slot].rightHeld
+      self.interactions.values[slot].rightHeld = false
+      if secondary { self.wantsFrame = true }
+    }
+    return Interaction(
+      slot: slot, hovered: hovered, pressed: active && (self.input.leftMousePressed || self.input.leftMouseDown),
+      clicked: clicked, clickCount: clicked ? Int(self.interactions.values[slot].pressCount) : 0,
+      secondaryClicked: secondary, dragging: dragging, dragTranslation: translation, dragEnded: ended
+    )
   }
 
   /// A push button with `label`, in the design system's bordered style: true on the frame it is
@@ -78,5 +135,26 @@ extension ImmediateContext {
     content()
     self.close()
     return state.clicked
+  }
+
+  /// An interactive container with no chrome of its own: `content` laid out as an hstack by
+  /// `style`, which reports clicks, double clicks, right clicks and drags through its
+  /// `Interaction`. Automation finds it as a button by `label` (or its `.help`). Animated icons
+  /// in `content` play on its hover and press. The retained `.onTapGesture` and `DragGesture` on
+  /// any element.
+  ///
+  ///     let row = ui.pressable("Row 3", .padding(4)) { ui.text("Row 3") }
+  ///     if row.doubleClicked { open(3) }
+  @discardableResult
+  public func pressable(_ label: ImText, _ style: Style = .none, content: () -> Void) -> Interaction {
+    let id = self.id(label)
+    let state = self.interact(id, disabled: style.flags.contains(.disabled))
+    var buttonMeta = NodeMeta(label: style.help.isEmpty ? label : style.help, role: .button)
+    buttonMeta.tooltip = !style.help.isEmpty
+    let meta = self.nodes.metas.append(buttonMeta)
+    self.open(.hstack, style, id: id, spacing: self.theme.spacing.xs, flags: .interactive, interact: state.slot, meta: meta)
+    content()
+    self.close()
+    return state
   }
 }

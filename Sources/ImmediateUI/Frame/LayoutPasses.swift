@@ -24,6 +24,13 @@ struct AnimationState: BitwiseCopyable {
   @inlinable init() {}
 }
 
+/// Whether layout leaves a node out of its parent's: an overlay, or a `firstThatFits` candidate
+/// that did not win.
+@inline(__always)
+private func skipsLayout(_ f: NodeFlags) -> Bool {
+  f.rawValue & (NodeFlags.overlay.rawValue | NodeFlags.hidden.rawValue) != 0
+}
+
 /// Layout: four linear scans over the node columns, no recursion. Nodes are in pre-order, so a
 /// backward scan sees every child before its parent (measuring), and a forward scan every
 /// parent before its children (handing out room and placing):
@@ -94,12 +101,31 @@ extension ImmediateContext {
           fit = 0
           least = 0
         }
+      case .fits:
+        // Along an axis it picks by, it is as big as its first candidate (the ideal) and can
+        // shrink to its last; along the other, as big as the biggest still shown.
+        let checked = payload[i] & (axis == 0 ? 1 : 2) != 0
+        var c = firstChild[i]
+        var first = true
+        while c >= 0 {
+          if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
+          let cs = size[Int(c)][axis], cm = minSize[Int(c)][axis]
+          if checked {
+            if first { fit = cs }
+            least = cm
+          } else {
+            fit = max(fit, cs)
+            least = max(least, cm)
+          }
+          first = false
+          c = nextSibling[Int(c)]
+        }
       default:
         let main = self.mainAxis(k, flags[i])
         var c = firstChild[i]
         var count = 0
         while c >= 0 {
-          if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
+          if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
           let cs = size[Int(c)][axis], cm = minSize[Int(c)][axis]
           if main == axis {
             fit += cs
@@ -149,7 +175,14 @@ extension ImmediateContext {
       clip[0] = float4(0, 0, self.size.x, self.size.y)
     }
 
+    var skipUntil = 0
     for i in 0..<n {
+      // A candidate of `firstThatFits` that did not win: it and what is in it stay unplaced.
+      if i < skipUntil { continue }
+      if flags[i].contains(.hidden) {
+        skipUntil = Int(self.nodes.end[i])
+        continue
+      }
       if i > 0, flags[i].contains(.overlay) { self.layoutOverlay(i, axis: axis, size: size, rect: rect, clip: clip) }
       var c = firstChild[i]
       guard c >= 0 else { continue }
@@ -159,6 +192,7 @@ extension ImmediateContext {
       let inner = size[i][axis] - lead - (axis == 0 ? s.padding.w : s.padding.z)
       let main = self.mainAxis(k, flags[i])
       let scrolls = k == .scroll && main == axis
+      if k == .fits { self.chooseFit(i, axis: axis, inner: inner) }
 
       if main == axis && !scrolls {
         // Along the stack: everyone starts at their content size; spare room goes to the ones
@@ -168,7 +202,7 @@ extension ImmediateContext {
         var growers = 0
         var shrinkable: Float = 0
         while c >= 0 {
-          if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
+          if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
           let ci = Int(c)
           total += size[ci][axis]
           if spec[ci][axis: axis].mode == .grow || kind[ci] == .spacer { growers += 1 }
@@ -187,7 +221,7 @@ extension ImmediateContext {
             open = 0
             c = firstChild[i]
             while c >= 0 {
-              if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
+              if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
               let ci = Int(c)
               let a = spec[ci][axis: axis]
               if a.mode == .grow || kind[ci] == .spacer {
@@ -207,7 +241,7 @@ extension ImmediateContext {
           let factor = min(1, -remaining / shrinkable)
           c = firstChild[i]
           while c >= 0 {
-            if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
+            if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
             let ci = Int(c)
             size[ci][axis] -= (size[ci][axis] - minSize[ci][axis]) * factor
             c = nextSibling[ci]
@@ -216,7 +250,7 @@ extension ImmediateContext {
       } else {
         // Across a stack, in an overlay, or along a scroll view's axis.
         while c >= 0 {
-          if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
+          if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
           let ci = Int(c)
           let a = spec[ci][axis: axis]
           switch a.mode {
@@ -232,6 +266,46 @@ extension ImmediateContext {
       self.place(i, s, k, main, payload: payload[i], kind: kind, flags: flags, spec: spec, size: size, rect: rect, clip: clip,
                  firstChild: firstChild, nextSibling: nextSibling)
     }
+  }
+
+  /// A `firstThatFits` node whose room along `axis` is final: leaves the candidate that fits it
+  /// (the first, else the last) and hides the others. A group that picks by width and height
+  /// keeps every candidate that fits the width on the width pass, and picks among them on the
+  /// height pass.
+  private func chooseFit(_ i: Int, axis: Int, inner: Float) {
+    let axes = self.nodes.payload[i]
+    guard axes & (axis == 0 ? 1 : 2) != 0 else { return }
+    let keepFitting = axis == 0 && axes & 2 != 0
+    let flags = self.nodes.flags.base, size = self.nodes.size.base, nextSibling = self.nodes.nextSibling.base
+    var winner: Int32 = -1, last: Int32 = -1
+    var c = self.nodes.firstChild[i]
+    while c >= 0 {
+      if !skipsLayout(flags[Int(c)]) {
+        last = c
+        if winner < 0, size[Int(c)][axis] <= inner + 0.001 { winner = c }
+      }
+      c = nextSibling[Int(c)]
+    }
+    let anyFits = winner >= 0
+    if winner < 0 { winner = last }
+    c = self.nodes.firstChild[i]
+    while c >= 0 {
+      let ci = Int(c)
+      c = nextSibling[ci]
+      guard !skipsLayout(flags[ci]) else { continue }
+      let keep = keepFitting && anyFits ? size[ci][axis] <= inner + 0.001 : Int32(ci) == winner
+      if !keep { self.hide(ci) }
+    }
+  }
+
+  /// Takes a candidate out of the frame: zero size, no automation, no hit, not laid out.
+  private func hide(_ c: Int) {
+    let end = Int(self.nodes.end[c])
+    self.nodes.flags[c].insert(.hidden)
+    self.nodes.size[c] = .zero
+    self.nodes.minSize[c] = .zero
+    // Not hit, not an overlay; drawing, hashing and automation skip the subtree by its flag.
+    for j in c..<end { self.nodes.flags[j].subtract([.interactive, .overlay, .modal]) }
   }
 
   /// Places the children of `i`, whose rect is final, and gives them their clip.
@@ -260,7 +334,7 @@ extension ImmediateContext {
       var count = 0
       var c = firstChild[i]
       while c >= 0 {
-        if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
+        if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
         content += size[Int(c)][main]
         count += 1
         c = nextSibling[Int(c)]
@@ -270,7 +344,7 @@ extension ImmediateContext {
       var cursor = origin[main] + max(0, inner[main] - content) * s.align[main] - scroll[main]
       c = firstChild[i]
       while c >= 0 {
-        if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
+        if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
         let ci = Int(c)
         let cs = size[ci]
         var p = float2.zero
@@ -291,7 +365,7 @@ extension ImmediateContext {
     } else {
       var c = firstChild[i]
       while c >= 0 {
-        if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
+        if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
         let ci = Int(c)
         let cs = size[ci]
         let p = origin + (inner - cs) * s.align + spec[ci].offset

@@ -39,7 +39,11 @@ extension ImmediateContext {
     var result: [ImmediateNode] = []
     let n = self.nodes.count
     result.reserveCapacity(min(n, 1024))
+    var hiddenUntil = 0
     for i in 0..<n {
+      // A `firstThatFits` candidate not shown is not an item, nor is anything in it.
+      if i < hiddenUntil { continue }
+      if self.nodes.flags[i].contains(.hidden) { hiddenUntil = Int(self.nodes.end[i]); continue }
       let kind = self.nodes.kind[i]
       let meta = self.nodes.meta[i]
       var label: String?

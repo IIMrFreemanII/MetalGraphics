@@ -5,13 +5,15 @@ import simd
 @usableFromInline
 enum NodeKind: UInt8, BitwiseCopyable, Sendable {
   case root, vstack, hstack, zstack, spacer, text, shape, scroll, list, divider, icon, custom, image, canvas
+  /// The candidates of `firstThatFits`: only the first that fits is laid out and shown.
+  case fits
 }
 
 /// Per-node bits read by every pass.
 @usableFromInline
 struct NodeFlags: OptionSet, BitwiseCopyable, Sendable {
-  @usableFromInline var rawValue: UInt8
-  @inlinable init(rawValue: UInt8) { self.rawValue = rawValue }
+  @usableFromInline var rawValue: UInt16
+  @inlinable init(rawValue: UInt16) { self.rawValue = rawValue }
   /// Keeps what is drawn and hit under it inside its rect.
   @usableFromInline static let clips = NodeFlags(rawValue: 1 << 0)
   /// Takes pointer input: has a slot in the interaction pool.
@@ -28,6 +30,9 @@ struct NodeFlags: OptionSet, BitwiseCopyable, Sendable {
   @usableFromInline static let horizontal = NodeFlags(rawValue: 1 << 6)
   /// An overlay that blocks what is under it: a sheet, an alert.
   @usableFromInline static let modal = NodeFlags(rawValue: 1 << 7)
+  /// A `firstThatFits` candidate that did not win: zero size, not laid out further, drawn, hit or
+  /// hashed, with its subtree.
+  @usableFromInline static let hidden = NodeFlags(rawValue: 1 << 8)
 }
 
 /// How a node sizes along one axis.

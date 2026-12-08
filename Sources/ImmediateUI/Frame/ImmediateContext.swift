@@ -11,6 +11,13 @@ struct InteractState: BitwiseCopyable {
   /// Hover and press transitions, 0...1, eased by the built-in widgets.
   @usableFromInline var hover: Float = 0
   @usableFromInline var press: Float = 0
+  /// Where the left button went down (the content's coordinates), how many clicks in a row that
+  /// was, and whether the pointer has moved far enough since for it to be a drag.
+  @usableFromInline var pressPoint = float2.zero
+  @usableFromInline var pressCount: Int32 = 0
+  @usableFromInline var dragging = false
+  /// The right button went down on it and has not come up.
+  @usableFromInline var rightHeld = false
   @inlinable init() {}
 }
 
@@ -50,6 +57,10 @@ public final class ImmediateContext {
   let dateCache = DateCache()
   /// The font role of a calendar's month title, registered on first use.
   var calendarTitleRole: TextRole?
+  /// `geometry` containers by id: where each was laid out last frame, and the size it handed out.
+  @usableFromInline var geometries = Pool<GeometryState>(initial: GeometryState())
+  /// This frame's `geometry` nodes, to compare at the end of the frame.
+  @usableFromInline var geometryNodes = Column<Int32>(capacity: 8)
   /// The focused text field's state for input methods, as this frame left it.
   var textInput = TextInputSnapshot.inactive
   /// The earliest time (frame clock) a widget asked to be woken at while idle: a caret's blink.
@@ -130,6 +141,18 @@ public final class ImmediateContext {
   @usableFromInline var focusOrder = Column<UInt64>(capacity: 32)
   /// Which of this frame's key presses a widget has taken, by index (the first 64).
   @usableFromInline var takenKeys: UInt64 = 0
+  /// The open `keyScope`s, innermost last (at most 8 deep), and for each whether a focusable
+  /// widget has been recorded in it yet this frame.
+  @usableFromInline var keyScopes = Column<UInt64>(capacity: 8)
+  @usableFromInline var keyScopeHasFocusable = Column<Bool>(capacity: 8)
+  /// The scopes the focused widget was recorded in, this frame and last: what scoped keys read.
+  @usableFromInline var focusedScopes = Column<UInt64>(capacity: 8)
+  @usableFromInline var lastFocusedScopes = Column<UInt64>(capacity: 8)
+  /// The scopes that held any focusable widget, this frame and last.
+  @usableFromInline var focusableScopes = Column<UInt64>(capacity: 8)
+  @usableFromInline var lastFocusableScopes = Column<UInt64>(capacity: 8)
+  /// While a closed menu's items are being walked for their shortcuts: nothing is recorded.
+  @usableFromInline var menuClosedPass = false
   /// The node index `resolveHover` found, -1 for none: valid until the columns are reset.
   var hoverIndex = -1
   /// The overlay root the pointer is over (last frame's layout), 0 for none.
@@ -176,6 +199,14 @@ public final class ImmediateContext {
     self.pickers.deallocate()
     self.colorStates.deallocate()
     self.calendars.deallocate()
+    self.geometries.deallocate()
+    self.geometryNodes.deallocate()
+    self.keyScopes.deallocate()
+    self.keyScopeHasFocusable.deallocate()
+    self.focusedScopes.deallocate()
+    self.lastFocusedScopes.deallocate()
+    self.focusableScopes.deallocate()
+    self.lastFocusableScopes.deallocate()
     self.scratchClips.deallocate()
     self.scratchClipEnds.deallocate()
     self.scratchOverlays.deallocate()
@@ -232,6 +263,13 @@ public final class ImmediateContext {
     self.wantsFrame = false
     self.focusOrder.removeAll()
     self.takenKeys = 0
+    self.keyScopes.removeAll()
+    self.keyScopeHasFocusable.removeAll()
+    swap(&self.focusedScopes, &self.lastFocusedScopes)
+    swap(&self.focusableScopes, &self.lastFocusableScopes)
+    self.focusedScopes.removeAll()
+    self.focusableScopes.removeAll()
+    self.geometryNodes.removeAll()
     self.textInput = .inactive
     self.nextWake = nil
     #if DEBUG
@@ -257,6 +295,7 @@ public final class ImmediateContext {
     self.layout()
     self.resolveInteraction()
     self.resolveFocus()
+    self.resolveGeometry()
     self.updateGhosts()
     self.frameHash = self.hashFrame()
     if self.frame % 60 == 0 {
@@ -265,6 +304,7 @@ public final class ImmediateContext {
       self.animations.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.toggles.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.fields.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.geometries.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.transitions.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.glyphSlots.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.pickers.evict(before: self.frame &- 2, pinned: self.pinnedFrames)

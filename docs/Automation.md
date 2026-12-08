@@ -276,6 +276,8 @@ outside the range), its header buttons `Previous Month` and `Next Month`, and th
 steppers `Hour` and `Minute` with `Increment` and `Decrement` keys. The Demo's immediate window
 has a `Level` picker, a `Tint` well and a `Due` date; `Tools/smoke.py` opens each and picks.
 
+A `pressable` (any content that takes clicks and drags) is a `Button` item by its label; a `firstThatFits` candidate that is not shown is not an item.
+
 An `ImmediateRegion` inside a retained window is read the same way: its items join the window's
 elements in `inspect`, are found by label for `act`, `assert` and `capture`, and appear in an
 action's `changes`. The Demo's *Immediate* page (`demo.selectPage page: Immediate`) has one.
