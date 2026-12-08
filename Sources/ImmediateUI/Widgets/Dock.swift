@@ -218,6 +218,15 @@ extension ImmediateContext {
               walk.changed = true
             }
           }
+        } else if !walk.dropInert {
+          // Out of the area: torn out into a detached host of its own, which `dockWindows`
+          // shows in a window of its own (the retained `DockWindows`).
+          var n = layout.hosts.count
+          while layout.host("\(host)-window-\(n)") != nil { n += 1 }
+          if layout.move(.panel(dragged), to: .newHost("\(host)-window-\(n)")) != nil {
+            layout.normalize()
+            walk.changed = true
+          }
         }
       }
       walk.drag = ScrollState()
@@ -667,5 +676,40 @@ extension DockLayout {
   /// `count` equal fractions, for a split whose own are missing.
   fileprivate static func equalFractions(_ count: Int) -> [Float] {
     count == 0 ? [] : [Float](repeating: 1 / Float(count), count: count)
+  }
+}
+
+/// A dock layout an app shares between its window and the windows its torn-out panels open in:
+/// a reference, so a detached host's window (whose content runs later, in its own frames) reads
+/// and writes the same layout.
+public final class DockStore: @unchecked Sendable {
+  public var layout: DockLayout
+  public init(_ layout: DockLayout) { self.layout = layout }
+}
+
+extension ImmediateContext {
+  /// Shows every detached host of `store.layout` (a panel dragged out of a `dockArea`) in a
+  /// floating, resizable window of its own, running a `dockArea` for that host there with
+  /// `panel`. Closing such a window docks its panels back along `home`'s trailing edge. Record it
+  /// once per window that hosts the dock, after the `dockArea`.
+  ///
+  ///     ui.dockArea("dock", layout: &store.layout, host: "main") { panel(ui, $0) }
+  ///     ui.dockWindows(store, home: "main", panel: { ui, id in panel(ui, id) })
+  public func dockWindows(_ store: DockStore, home: String, panel: @escaping @Sendable (ImmediateContext, String) -> Void) {
+    for h in store.layout.hosts where h.isDetached {
+      let hostID = h.id
+      self.id(hostID) {
+        self.presentInWindow(
+          "dock window", kind: .sheet, isPresented: true, style: PresentationWindowStyle.floating.resizable(),
+          title: (h.root?.panels.first).flatMap { store.layout.panels[$0]?.title } ?? hostID,
+          onDismiss: {
+            if store.layout.move(.host(hostID), to: .hostEdge(home, .right)) != nil { store.layout.normalize() }
+          },
+          content: { ui in
+            _ = ui.dockArea("detached", layout: &store.layout, host: hostID, .fill()) { panel(ui, $0) }
+          }
+        )
+      }
+    }
   }
 }

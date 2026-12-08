@@ -14,24 +14,25 @@ extension ImmediateContext {
   /// `.presentationWindow(_:)` does: `kind` picks the window (a `.popover` points from the widget
   /// recorded just before, and may leave the window's bounds; the others float over it, an
   /// `.attached` style makes a sheet); all but a popover block this window's input while shown.
-  /// `content` is captured when the window opens and runs every frame of that window; read app
-  /// state through references (a model), as a retained presentation's closure does. Outside a
+  /// `content` is evaluated only when the window opens (an autoclosure, so a frame that does not
+  /// open one makes no closure) and then runs every frame of that window; read app state through
+  /// references (a model), as a retained presentation's closure does. Outside a
   /// window (a test harness), it shows in this window instead, as a sheet or popover overlay.
   ///
   ///     ui.presentInWindow("Inspector", kind: .sheet, isPresented: model.showInspector,
-  ///                        onDismiss: { model.showInspector = false }) { ui in inspector(ui, model) }
+  ///                        onDismiss: { model.showInspector = false }, content: { ui in inspector(ui, model) })
   public func presentInWindow(
     _ label: ImText, kind: PresentationKind, isPresented: Bool, style: PresentationWindowStyle = .floating,
-    title: String = "", onDismiss: () -> Void, content: @escaping @Sendable (ImmediateContext) -> Void
+    title: @autoclosure () -> String = "", onDismiss: () -> Void, content: @autoclosure () -> @Sendable (ImmediateContext) -> Void
   ) {
     let id = self.id(label)
     let anchor = self.nodes.count - 1
     guard let link = self.presenter else {
       // No window to open one from: show it here.
       if kind == .popover {
-        self.popover(label, isPresented: isPresented, onDismiss: onDismiss) { content(self) }
+        self.popover(label, isPresented: isPresented, onDismiss: onDismiss) { content()(self) }
       } else {
-        self.sheet(label, isPresented: isPresented, onDismiss: onDismiss) { content(self) }
+        self.sheet(label, isPresented: isPresented, onDismiss: onDismiss) { content()(self) }
       }
       return
     }
@@ -45,6 +46,7 @@ extension ImmediateContext {
     }
     if let open {
       let window = self.windows[open]
+      window.lastFrame = self.frame
       if window.dismissRequested {
         window.dismissRequested = false
         onDismiss()
@@ -54,9 +56,10 @@ extension ImmediateContext {
       return
     }
     let window = PresentedImmediateWindow(
-      id: id, kind: kind, style: style, title: title, parent: link, body: content, presenter: self
+      id: id, kind: kind, style: style, title: title(), parent: link, body: content(), presenter: self
     )
     window.anchorNode = Int32(anchor)
+    window.lastFrame = self.frame
     self.windows.append(window)
     // Opened once this frame is laid out, so a popover knows where its anchor is.
     window.pendingOpen = true
@@ -66,6 +69,16 @@ extension ImmediateContext {
   /// After layout: opens the windows asked for this frame and moves popovers whose anchor moved.
   func flushWindows() {
     guard !self.windows.isEmpty else { return }
+    // A presentation not recorded this frame is gone, as a removed retained presentation is.
+    var k = 0
+    while k < self.windows.count {
+      if self.windows[k].lastFrame != self.frame {
+        self.windows[k].close()
+        self.windows.remove(at: k)
+      } else {
+        k += 1
+      }
+    }
     // A frame that draws something new may have changed what the windows show: wake them.
     let changed = self.needsRender
     for window in self.windows {
@@ -109,6 +122,8 @@ final class PresentedImmediateWindow {
   var anchorNode: Int32 = -1
   var pendingOpen = false
   var dismissRequested = false
+  /// The presenter's frame that last recorded it.
+  var lastFrame: UInt32 = 0
   private var lastAnchor: ClipRect?
   private var lastSize: float2?
 

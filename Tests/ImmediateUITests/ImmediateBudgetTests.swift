@@ -61,4 +61,30 @@ final class ImmediateBudgetTests: XCTestCase {
     XCTAssertEqual(stats.textMisses, 0)
     XCTAssertGreaterThan(stats.textHits, 0)
   }
+
+  /// Release only: a screen that can present in a window and show torn-out dock windows, with
+  /// nothing presented and nothing torn out, makes no closure per frame (the content and title
+  /// are autoclosures) and allocates nothing.
+  func testUnpresentedWindowsAllocateNothing() throws {
+    #if DEBUG
+    throw XCTSkip("allocations are counted in release builds: swift test -c release -Xswiftc -enable-testing")
+    #endif
+    final class Model: @unchecked Sendable { var show = false; var count = 0 }
+    let model = Model()
+    var layout = DockLayout()
+    layout.hosts = [DockHost(id: "main", root: .tabs(DockTabs(id: "t", panels: ["a"], selected: "a")))]
+    let store = DockStore(layout)
+    let h = ImmediateHarness(size: float2(400, 300), mode: .continuous) { ui in
+      ui.vstack(.fill()) {
+        if ui.button("Open") { model.show = true }
+        ui.presentInWindow("Inspector", kind: .sheet, isPresented: model.show, onDismiss: { model.show = false },
+                           content: { ui in ui.text("Count \(model.count)") })
+        _ = ui.dockArea("dock", layout: &store.layout, host: "main", .frame(height: 200)) { _ in ui.text("panel") }
+        ui.dockWindows(store, home: "main", panel: { ui, _ in ui.text("panel") })
+      }
+    }
+    h.step(frames: 10)
+    guard let count = AllocationCounter.measure({ for _ in 0..<20 { h.update() } }) else { throw XCTSkip("no malloc hook") }
+    XCTAssertEqual(count, 0)
+  }
 }

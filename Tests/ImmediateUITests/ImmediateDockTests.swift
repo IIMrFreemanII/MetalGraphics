@@ -348,7 +348,8 @@ final class ImmediateDockTests: XCTestCase {
     XCTAssertNotNil(h.rect("content of assets"))
   }
 
-  func testADragOutsideTheAreaDoesNotFloat() {
+  /// Out of the area, a tab is torn out into a detached host, which `dockWindows` shows in a window.
+  func testADragOutsideTheAreaTearsThePanelOut() {
     let m = Model()
     let h = ImmediateHarness(size: float2(400, 300)) { ui in
       ui.vstack(.fill()) {
@@ -359,8 +360,11 @@ final class ImmediateDockTests: XCTestCase {
     }
     h.step(frames: 3)
     drag(h, from: center(h.rect("Assets")!), via: [float2(100, 100)], to: float2(100, 280))
-    XCTAssertTrue(m.layout.host("main")!.floating.isEmpty)
-    XCTAssertEqual(m.layout.tabs(holding: "assets")?.id, m.layout.tabs(holding: "scene")?.id)
+    XCTAssertTrue(m.layout.host("main")!.floating.isEmpty, "not a float in this area")
+    let detached = m.layout.hosts.filter(\.isDetached)
+    XCTAssertEqual(detached.count, 1, "a detached host of its own")
+    XCTAssertEqual(m.layout.host(containing: "assets")?.id, detached.first?.id)
+    XCTAssertNotEqual(m.layout.tabs(holding: "assets")?.id, m.layout.tabs(holding: "scene")?.id)
   }
 
   func testAFloatsOnlyTabDroppedInEmptyAreaMovesItsFloat() {

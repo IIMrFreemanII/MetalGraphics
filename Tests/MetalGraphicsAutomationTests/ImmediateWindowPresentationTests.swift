@@ -20,18 +20,34 @@ private final class Model: @unchecked Sendable {
         if ui.button("Under") { self.underClicks += 1 }
         if ui.button("Open sheet") { self.showSheet = true }
         ui.presentInWindow("Sheet", kind: .sheet, isPresented: self.showSheet, style: .floating, title: "Sheet",
-                           onDismiss: { self.showSheet = false; self.dismissed += 1 }) { [self] ui in
+                           onDismiss: { self.showSheet = false; self.dismissed += 1 }, content: { [self] ui in
           ui.vstack(.padding(20).spacing(8)) {
             ui.text("Sheet body \(self.sheetClicks)")
             if ui.button("Press") { self.sheetClicks += 1 }
           }
-        }
+        })
         if ui.button("Info") { self.showPopover.toggle() }
         ui.presentInWindow("Info", kind: .popover, isPresented: self.showPopover,
-                           onDismiss: { self.showPopover = false }) { ui in
+                           onDismiss: { self.showPopover = false }, content: { ui in
           ui.text("Popover body", .padding(12))
-        }
+        })
       }
+    }
+  }
+}
+
+private final class DockModel: @unchecked Sendable {
+  let store: DockStore = {
+    var layout = DockLayout()
+    layout.hosts = [DockHost(id: "main", root: .tabs(DockTabs(id: "t", panels: ["scene", "assets"], selected: "scene")))]
+    layout.panels = ["scene": DockPanelInfo(kind: "p", title: "Scene"), "assets": DockPanelInfo(kind: "p", title: "Assets")]
+    return DockStore(layout)
+  }()
+
+  func scene() -> AppScene {
+    AppScene("Docks", id: "docks", defaultSize: CGSize(width: 400, height: 300), mode: .onDemand) { [self] ui in
+      _ = ui.dockArea("dock", layout: &self.store.layout, host: "main", .fill()) { id in ui.text(ImText("content of \(id)")) }
+      ui.dockWindows(self.store, home: "main", panel: { ui, id in ui.text(ImText("content of \(id)")) })
     }
   }
 }
@@ -136,5 +152,28 @@ final class ImmediateWindowPresentationTests: XCTestCase {
     self.tap(main, "Under")
     XCTAssertNotNil(app.settle())
     XCTAssertEqual(model.underClicks, 1)
+  }
+
+  /// A torn-out panel's detached host shows in a window of its own, running a dock area there;
+  /// closing that window docks the panel back.
+  func testATornOutPanelOpensInItsOwnWindowAndDocksBackOnClose() throws {
+    let model = DockModel()
+    let app = HeadlessApp(scenes: [model.scene()])
+    self.app = app
+    let main = app.launch()!
+    XCTAssertNotNil(app.settle())
+    main.perform {
+      _ = model.store.layout.move(.panel("assets"), to: .newHost("main-window-1"))
+      model.store.layout.normalize()
+    }
+    main.renderer.content.invalidateRender()
+    XCTAssertNotNil(app.settle())
+    let window = try XCTUnwrap(app.presentation(over: main), "the detached host got a window")
+    XCTAssertTrue(self.items(window).contains { $0.label == "content of assets" }, "its panel shows there")
+    XCTAssertFalse(self.items(main).contains { $0.label == "content of assets" })
+    window.close()
+    XCTAssertNotNil(app.settle())
+    XCTAssertNil(app.presentation(over: main))
+    XCTAssertEqual(model.store.layout.host(containing: "assets")?.id, "main", "docked back")
   }
 }
