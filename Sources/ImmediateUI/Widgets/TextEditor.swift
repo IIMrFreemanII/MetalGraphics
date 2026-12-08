@@ -29,12 +29,126 @@ public final class ImmediateTextEditor: TextDocumentListener, @unchecked Sendabl
   /// indent, comment toggling, undo and redo do nothing; selection, caret movement, copy, select
   /// all, scrolling, find and folding still work, and no caret blinks (the selection still draws).
   public var isEditable = true
+  /// Highlights the bracket beside the caret and its partner, in the editor theme's bracket-match
+  /// colour. The partner is looked for 20,000 units each way; strings and comments are not skipped.
+  public var matchesBrackets = true
+  /// Highlights every match of this text in the rows in view, in the editor theme's search-match
+  /// colour. Found again only when the query, `searchCaseSensitive` or the document changes.
+  public var searchQuery = "" { didSet { if self.searchQuery != oldValue { self.searchStale = true } } }
+  /// Whether `searchQuery` matches letter case (ASCII folding otherwise).
+  public var searchCaseSensitive = false { didSet { if self.searchCaseSensitive != oldValue { self.searchStale = true } } }
+  /// How many matches of `searchQuery` the document has (at most 10,000), as of the last frame
+  /// that drew the editor or the last `refreshSearch()`.
+  public private(set) var searchMatchCount = 0
+  /// Where each match starts, ascending, and the query's length in UTF-16 units.
+  private var searchStarts: [Int32] = []
+  private var searchLength = 0
+  private var searchStale = true
+  private var searchRevision: UInt64 = .max
+  /// The caret the bracket pair is for (and the revision), and the pair: -1 for none.
+  private var bracketCaret = -1
+  private var bracketRevision: UInt64 = .max
+  private var bracketPair = (-1, -1)
   /// Lines that can fold, set by the app (a styler may provide them later): each a range of
   /// logical line numbers, whose first line shows a chevron in the gutter.
   public var foldRanges: [ClosedRange<Int>] = [] { didSet { self.foldsDirty = true } }
   /// The first lines of the ranges that are folded: they show a "…" and hide the rest of their
   /// range. Changed by `toggleFold`, `fold`, `unfold`, the gutter chevrons and ⌥⌘← / ⌥⌘→.
   public private(set) var collapsed: Set<Int> = []
+
+  /// Finds the matches of `searchQuery` when it, the case option or the document changed since
+  /// last time: a linear scan into a reused column. Nothing in a steady frame.
+  public func refreshSearch() {
+    guard self.searchStale || self.searchRevision != self.revision else { return }
+    self.searchStale = false
+    self.searchRevision = self.revision
+    self.searchStarts.removeAll(keepingCapacity: true)
+    let query = self.searchQuery
+    let cased = self.searchCaseSensitive
+    self.searchLength = query.utf16.count
+    let n = self.searchLength
+    guard n > 0, n <= self.document.length else {
+      self.searchMatchCount = 0
+      return
+    }
+    @inline(__always) func fold(_ u: UInt16) -> UInt16 { !cased && u >= 0x41 && u <= 0x5A ? u + 0x20 : u }
+    var needle = [UInt16]()
+    needle.reserveCapacity(n)
+    for u in query.utf16 { needle.append(fold(u)) }
+    let first = needle[0]
+    self.document.withUTF16(in: 0..<self.document.length) { units in
+      var i = 0
+      let last = units.count - n
+      while i <= last, self.searchStarts.count < 10_000 {
+        if fold(units[i]) == first {
+          var k = 1
+          while k < n, fold(units[i + k]) == needle[k] { k += 1 }
+          if k == n {
+            self.searchStarts.append(Int32(i))
+            i += n
+            continue
+          }
+        }
+        i += 1
+      }
+    }
+    self.searchMatchCount = self.searchStarts.count
+  }
+
+  /// Calls `body(start, end)` for each match overlapping `window`, in order.
+  fileprivate func forEachMatch(in window: Range<Int>, _ body: (Int, Int) -> Void) {
+    let n = self.searchLength
+    guard n > 0, !self.searchStarts.isEmpty else { return }
+    // The first match that ends after the window's start.
+    var lo = 0, hi = self.searchStarts.count
+    while lo < hi {
+      let mid = (lo + hi) / 2
+      if Int(self.searchStarts[mid]) + n > window.lowerBound { hi = mid } else { lo = mid + 1 }
+    }
+    while lo < self.searchStarts.count, Int(self.searchStarts[lo]) < window.upperBound {
+      let start = Int(self.searchStarts[lo])
+      body(start, start + n)
+      lo += 1
+    }
+  }
+
+  /// The bracket pair beside the caret (-1, -1 for none), looked for again only when the caret or
+  /// the text moved.
+  fileprivate func bracketPair(caret: Int) -> (Int, Int) {
+    guard self.matchesBrackets else { return (-1, -1) }
+    if self.bracketCaret == caret, self.bracketRevision == self.revision { return self.bracketPair }
+    self.bracketCaret = caret
+    self.bracketRevision = self.revision
+    self.bracketPair = (-1, -1)
+    let document = self.document
+    for candidate in [caret - 1, caret] where candidate >= 0 && candidate < document.length {
+      let unit = document.unit(at: candidate)
+      let forward: Bool
+      let other: UInt16
+      switch unit {
+      case 0x28: (forward, other) = (true, 0x29)
+      case 0x5B: (forward, other) = (true, 0x5D)
+      case 0x7B: (forward, other) = (true, 0x7D)
+      case 0x29: (forward, other) = (false, 0x28)
+      case 0x5D: (forward, other) = (false, 0x5B)
+      case 0x7D: (forward, other) = (false, 0x7B)
+      default: continue
+      }
+      var depth = 0
+      var position = candidate
+      let limit = forward ? min(document.length, candidate + 20_000) : max(0, candidate - 20_000)
+      while forward ? position < limit : position >= limit {
+        let u = document.unit(at: position)
+        if u == unit { depth += 1 } else if u == other { depth -= 1 }
+        if depth == 0 {
+          self.bracketPair = (candidate, position)
+          return self.bracketPair
+        }
+        position += forward ? 1 : -1
+      }
+    }
+    return self.bracketPair
+  }
 
   /// What the editor knows about one logical line, in a flat column.
   struct LineInfo: BitwiseCopyable {
@@ -488,8 +602,10 @@ extension ImmediateContext {
 
     // After this frame's edits: what the lines are now.
     editor.syncStructure()
+    editor.refreshSearch()
     let lineCount = document.lineCount
     let caret = state.selection.primary.head
+    let brackets = editor.bracketPair(caret: caret)
     let caretLine = document.line(containing: caret)
     editor.reveal(line: caretLine)
     // What is in view, and the caret's line, measured; the rest a batch a frame.
@@ -555,6 +671,20 @@ extension ImmediateContext {
         let x1 = gutter + inset.x + Float(min(hi, window.upperBound) - window.lowerBound) * advance
           + (isLastRow && selection.upperBound > window.upperBound ? advance * 0.5 : 0)
         self.append(.shape, Style().frame(width: max(x1 - x0, 1), height: lineHeight).offset(x: x0).background(focused ? colors.selection : colors.inactiveSelection))
+      }
+      // Search matches and the bracket pair, under the text.
+      if editor.searchMatchCount > 0 {
+        editor.forEachMatch(in: window) { start, end in
+          let x0 = gutter + inset.x + Float(max(start, window.lowerBound) - window.lowerBound) * advance
+          let x1 = gutter + inset.x + Float(min(end, window.upperBound) - window.lowerBound) * advance
+          if x1 > x0 { self.append(.shape, Style().frame(width: x1 - x0, height: lineHeight).offset(x: x0).background(colors.searchMatch)) }
+        }
+      }
+      for k in 0..<2 {
+        let bracket = k == 0 ? brackets.0 : brackets.1
+        guard bracket >= window.lowerBound, bracket < window.upperBound else { continue }
+        let x0 = gutter + inset.x + Float(bracket - window.lowerBound) * advance
+        self.append(.shape, Style().frame(width: advance, height: lineHeight).offset(x: x0).background(colors.bracketMatch))
       }
       self.open(.hstack, Style().fill(.horizontal), align: float2(0, 0.5))
       if numbersWidth > 0 {
@@ -636,31 +766,42 @@ extension ImmediateContext {
   }
 
   /// One row's text: one text node per styled span (or one for the row), each in its colour.
-  /// `window` is the part of the line (`range`) the row shows.
+  /// `window` is the part of the line (`range`) the row shows. A run of only spaces or tabs
+  /// measures as no width as a text node, so it is a spacer of its columns' width instead: the
+  /// columns stay on the monospace grid the caret and selection use.
   private func recordLine(_ editor: ImmediateTextEditor, line: Int, range: Range<Int>, window: Range<Int>, role: TextRole, colors: EditorTheme) {
     guard !window.isEmpty else { return }
     editor.style(line: line)
     let spans = editor.spans
+    let advance = self.monospaceAdvance(role)
+    func run(_ r: Range<Int>, _ color: float4) {
+      guard !r.isEmpty else { return }
+      var blank = true
+      editor.document.withUTF16(in: r) { units in
+        for u in units where u != 0x20 && u != 0x09 {
+          blank = false
+          break
+        }
+      }
+      if blank {
+        self.append(.shape, Style().frame(width: Float(r.count) * advance, height: 1))
+      } else {
+        self.appendText(self.arenaText(editor.document, r), role: role, color: color, lineLimit: 1, style: Style())
+      }
+    }
     if spans.isEmpty {
-      self.appendText(self.arenaText(editor.document, window), role: role, color: colors.foreground, lineLimit: 1, style: Style())
+      run(window, colors.foreground)
       return
     }
     var cursor = window.lowerBound
     for span in spans {
       let start = min(max(range.lowerBound + Int(span.start), window.lowerBound), window.upperBound)
       let end = min(max(range.lowerBound + Int(span.end), window.lowerBound), window.upperBound)
-      if start > cursor {
-        self.appendText(self.arenaText(editor.document, cursor..<start), role: role, color: colors.foreground, lineLimit: 1, style: Style())
-      }
-      if end > start {
-        let color = colors[span.token]?.foreground ?? colors.foreground
-        self.appendText(self.arenaText(editor.document, start..<end), role: role, color: color, lineLimit: 1, style: Style())
-      }
+      if start > cursor { run(cursor..<start, colors.foreground) }
+      if end > start { run(start..<end, colors[span.token]?.foreground ?? colors.foreground) }
       cursor = max(cursor, end)
     }
-    if cursor < window.upperBound {
-      self.appendText(self.arenaText(editor.document, cursor..<window.upperBound), role: role, color: colors.foreground, lineLimit: 1, style: Style())
-    }
+    if cursor < window.upperBound { run(cursor..<window.upperBound, colors.foreground) }
   }
 
   /// The UTF-16 text of `range` in `document`, transcoded into the frame's arena: no `String`.

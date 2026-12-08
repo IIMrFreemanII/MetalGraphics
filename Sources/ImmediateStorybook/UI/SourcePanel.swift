@@ -15,6 +15,7 @@ final class SnippetEditor: @unchecked Sendable {
     self.editor = ImmediateTextEditor(text: "", styler: SwiftStyler())
     self.editor.isEditable = false
     self.editor.showsLineNumbers = false
+    self.editor.matchesBrackets = false
   }
 
   /// Shows the snippet of `component` for `args`, writing it only when it changed.
