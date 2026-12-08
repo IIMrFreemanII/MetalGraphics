@@ -36,6 +36,8 @@ public final class BenchRun: @unchecked Sendable {
   private var before = ProcessSnapshot.zero
   private var windowServerBefore: Double?
   private var worstThermal = ProcessInfo.ThermalState.nominal
+  /// Held for the whole run: see `start`.
+  private var activity: NSObjectProtocol?
   private var thermalTimer: Timer?
   /// Makes new windows unobtrusive in a quiet run, until measuring begins.
   private var quietTimer: Timer?
@@ -58,6 +60,13 @@ public final class BenchRun: @unchecked Sendable {
   public static func start(app: String, options: BenchOptions) -> BenchRun {
     let run = BenchRun(app: app, options: options)
     Self.current = run
+    // A quiet run's app is a background accessory, whose threads macOS often keeps on the
+    // efficiency cores, several times slower than where the app in front runs. Saying the work
+    // is latency-critical makes the performance cores likelier; runs that still land on the
+    // efficiency cores are marked invalid in `write`, and `run.py` repeats them.
+    run.activity = ProcessInfo.processInfo.beginActivity(
+      options: [.userInitiated, .latencyCritical], reason: "benchmark run"
+    )
     if options.quiet.isQuiet {
       run.quietTimer = BenchWindows.keepQuiet(options.quiet)
       run.note("quiet: \(options.quiet.rawValue) windows")
@@ -234,6 +243,19 @@ public final class BenchRun: @unchecked Sendable {
       result.valid = false
       allNotes.append("a window was hidden for \(self.hiddenSamples) s while measuring (covered, minimised, or the display slept or locked)")
     }
+    let cores = CoreUsage(measured.before.cores, measured.after.cores)
+    result.process.performanceCoreShare = cores?.performanceShare
+    result.process.performanceClockGHz = cores?.performanceClockGHz
+    result.process.efficiencyClockGHz = cores?.efficiencyClockGHz
+    // Only a run busy enough for it to matter: an idle one (s1) does almost nothing anywhere.
+    if let share = cores?.performanceShare, result.process.cpuMs >= CoreUsage.minimumCpuMs,
+       share < CoreUsage.minimumPerformanceShare {
+      result.valid = false
+      allNotes.append(String(
+        format: "ran mostly on the efficiency cores: %.0f%% of its CPU time on performance cores (%@)",
+        share * 100, CoreUsage.efficiencyCoreNote
+      ))
+    }
     result.notes = allNotes
     self.emit(result)
   }
@@ -357,6 +379,11 @@ public struct ProcessReport: Codable, Sendable {
   /// did for every app on screen, this one mostly. Nil when `ps` could not tell (10 ms steps).
   public var windowServerCpuMs: Double? = nil
   public var windowServerCpuPercent: Double? = nil
+  /// The part of `cpuMs` spent on performance cores, 0...1. Nil where the kernel does not say.
+  public var performanceCoreShare: Double? = nil
+  /// Average clock while on performance cores, and on efficiency cores, in GHz.
+  public var performanceClockGHz: Double? = nil
+  public var efficiencyClockGHz: Double? = nil
 }
 
 public struct FrameReport: Codable, Sendable {
@@ -402,6 +429,7 @@ struct ProcessSnapshot {
   var cpuMs: Double
   var footprintMB: Double
   var peakFootprintMB: Double
+  var cores: CoreCounters? = nil
 
   static let zero = ProcessSnapshot(wallSeconds: 0, cpuMs: 0, footprintMB: 0, peakFootprintMB: 0)
 
@@ -421,7 +449,8 @@ struct ProcessSnapshot {
     return ProcessSnapshot(
       wallSeconds: Clock.milliseconds(Clock.now()) / 1000, cpuMs: cpu,
       footprintMB: result == KERN_SUCCESS ? Double(info.phys_footprint) / megabyte : 0,
-      peakFootprintMB: result == KERN_SUCCESS ? Double(info.ledger_phys_footprint_peak) / megabyte : 0
+      peakFootprintMB: result == KERN_SUCCESS ? Double(info.ledger_phys_footprint_peak) / megabyte : 0,
+      cores: CoreCounters.now()
     )
   }
 
@@ -442,4 +471,56 @@ func sysctlString(_ name: String) -> String {
   var buffer = [CChar](repeating: 0, count: size)
   guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return "" }
   return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+}
+
+/// The process's CPU time and cycles, all of it and the part on performance cores, from the
+/// kernel (`proc_pid_rusage`, `RUSAGE_INFO_V6`).
+struct CoreCounters {
+  var cpuNs: Double
+  var performanceCpuNs: Double
+  var cycles: Double
+  var performanceCycles: Double
+
+  static func now() -> CoreCounters? {
+    var info = rusage_info_v6()
+    let status = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V6, $0) }
+    }
+    guard status == 0 else { return nil }
+    var base = mach_timebase_info_data_t()
+    mach_timebase_info(&base)
+    let ns = Double(base.numer) / Double(base.denom)
+    return CoreCounters(
+      cpuNs: Double(info.ri_user_time + info.ri_system_time) * ns,
+      performanceCpuNs: Double(info.ri_user_ptime + info.ri_system_ptime) * ns,
+      cycles: Double(info.ri_cycles), performanceCycles: Double(info.ri_pcycles)
+    )
+  }
+}
+
+/// Where the measured span ran: the share on performance cores, and the clocks on each kind.
+struct CoreUsage {
+  /// Below this share on performance cores a run is invalid: it measured the efficiency cores.
+  static let minimumPerformanceShare = 0.5
+  /// Runs with less CPU time than this are not judged.
+  static let minimumCpuMs = 50.0
+  static let efficiencyCoreNote =
+    "macOS often keeps a background app there, several times slower; run.py repeats such runs"
+
+  var performanceShare: Double
+  var performanceClockGHz: Double?
+  var efficiencyClockGHz: Double?
+
+  init?(_ before: CoreCounters?, _ after: CoreCounters?) {
+    guard let before, let after else { return nil }
+    let cpu = after.cpuNs - before.cpuNs
+    guard cpu > 0 else { return nil }
+    let pCpu = after.performanceCpuNs - before.performanceCpuNs
+    let pCycles = after.performanceCycles - before.performanceCycles
+    let eCpu = cpu - pCpu
+    let eCycles = (after.cycles - before.cycles) - pCycles
+    self.performanceShare = min(max(pCpu / cpu, 0), 1)
+    self.performanceClockGHz = pCpu > 1e6 ? pCycles / pCpu : nil
+    self.efficiencyClockGHz = eCpu > 1e6 ? eCycles / eCpu : nil
+  }
 }

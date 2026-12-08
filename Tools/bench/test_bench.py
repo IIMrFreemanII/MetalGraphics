@@ -295,6 +295,70 @@ class MatrixTests(unittest.TestCase):
         sub.assert_not_called()
 
 
+
+class EfficiencyCoreRetryTests(unittest.TestCase):
+    """Runs macOS kept on the efficiency cores are run again, and each retry replaces the last."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cfg = run.Config("s2-redraw", 500, 1, "", run.BOTH)
+
+    def write(self, r, stuck):
+        result = {"schema": 1, "app": r.app, "scenario": "s2-redraw", "n": 500, "windows": 1, "variant": "",
+                  "valid": not stuck, "notes": ["ran mostly on the efficiency cores: 5%"] if stuck else []}
+        path = run.result_path(self.tmp, r)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(result))
+
+    def test_a_retry_on_the_performance_cores_replaces_the_run(self):
+        first = run.Run(1, self.cfg, "metalgraphics")
+        fine = run.Run(1, self.cfg, "swiftui")
+        self.write(first, stuck=True)
+        self.write(fine, stuck=False)
+        calls = []
+
+        def fake_execute(planned, out_dir, duration, warmup, trace=None):
+            calls.append([r.r for r in planned])
+            for r in planned:
+                self.write(r, stuck=False)
+
+        with mock.patch.object(run, "execute", side_effect=fake_execute), contextlib.redirect_stdout(io.StringIO()):
+            run.retry_efficiency_runs([first, fine], self.tmp, 1, 1)
+        self.assertEqual(calls, [[101]])
+        results = benchlib.load_results([self.tmp])
+        self.assertEqual(sorted((r["app"], r["valid"]) for r in results),
+                         [("metalgraphics", True), ("swiftui", True)])
+        self.assertTrue(run.result_path(self.tmp, first).with_suffix(".json.superseded").exists())
+
+    def test_a_run_stuck_on_the_efficiency_cores_is_tried_a_bounded_number_of_times(self):
+        first = run.Run(2, self.cfg, "swiftui")
+        self.write(first, stuck=True)
+        calls = []
+
+        def fake_execute(planned, out_dir, duration, warmup, trace=None):
+            calls.append([r.r for r in planned])
+            for r in planned:
+                self.write(r, stuck=True)
+
+        with mock.patch.object(run, "execute", side_effect=fake_execute), contextlib.redirect_stdout(io.StringIO()):
+            run.retry_efficiency_runs([first], self.tmp, 1, 1)
+        self.assertEqual(calls, [[102], [202], [302]])
+        results = benchlib.load_results([self.tmp])
+        self.assertEqual(len(results), 1, "only the last attempt is kept")
+        self.assertTrue(run.on_efficiency_cores(results[0]))
+
+    def test_other_invalid_runs_are_not_retried(self):
+        hidden = run.Run(1, self.cfg, "metalgraphics")
+        self.write(hidden, stuck=False)
+        path = run.result_path(self.tmp, hidden)
+        result = json.loads(path.read_text())
+        result.update(valid=False, notes=["a window was hidden for 3 s while measuring"])
+        path.write_text(json.dumps(result))
+        with mock.patch.object(run, "execute") as execute:
+            run.retry_efficiency_runs([hidden], self.tmp, 1, 1)
+        execute.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
 
