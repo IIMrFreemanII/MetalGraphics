@@ -195,6 +195,13 @@ extension ImmediateContext {
       switch prev.kind[j] {
       case .text: payload = self.ghostNodes.texts.append(prev.texts[prev.payload[j]])
       case .image: payload = self.ghostNodes.images.append(prev.images[prev.payload[j]])
+      case .icon: payload = self.ghostNodes.glyphs.append(prev.glyphs[prev.payload[j]])
+      case .canvas:
+        var c = prev.canvases[prev.payload[j]]
+        let rows = Int32(self.ghostNodes.canvasRows.count)
+        for r in Int(c.first)..<Int(c.first + c.count) { self.ghostNodes.canvasRows.append(prev.canvasRows[r]) }
+        c.first = rows
+        payload = self.ghostNodes.canvases.append(c)
       default: break
       }
       var effect: Int32 = prev.effect[j] >= 0 ? self.ghostNodes.effects.append(prev.effects[prev.effect[j]]) : -1

@@ -69,6 +69,12 @@ public final class ImmediateContext {
   /// Animated icons: a pool by id whose slot indexes a player, made when an icon first appears.
   var glyphSlots = Pool<Int32>(initial: 0)
   var glyphPlayers: [AnimatedGlyphPlayer] = []
+  /// Canvases: each one's rows last frame (first, count), and where each row was drawn.
+  var canvasRanges = Pool<SIMD2<Int32>>(initial: SIMD2<Int32>(0, 0))
+  var canvasHits = Column<CanvasHit>(capacity: 64)
+  var paths: [VectorPath] = []
+  var strokePaths: [VectorPath] = []
+  var pathNames: [String: Int32] = [:]
   /// While drawing: the end of the disabled subtree being drawn, 0 for none.
   var disabledUntil = 0
   var fonts = FontTable()
@@ -176,6 +182,8 @@ public final class ImmediateContext {
     self.ghosts.deallocate()
     self.transitions.deallocate()
     self.glyphSlots.deallocate()
+    self.canvasRanges.deallocate()
+    self.canvasHits.deallocate()
     self.focusOrder.deallocate()
     #if DEBUG
     self.seenIDs.deallocate()
@@ -258,6 +266,7 @@ public final class ImmediateContext {
       self.colorStates.evict(before: self.frame &- 2)
       self.calendars.evict(before: self.frame &- 2)
       self.dateCache.evict(before: self.frame &- 2)
+      self.canvasRanges.evict(before: self.frame &- 2)
       self.textCache.evict(now: self.frame)
     }
     #if DEBUG

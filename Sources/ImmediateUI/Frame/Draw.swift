@@ -194,6 +194,8 @@ extension ImmediateContext {
       self.drawImage(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
     } else if kind == .icon, dim > 0 {
       self.drawGlyph(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
+    } else if kind == .canvas, dim > 0 {
+      self.drawCanvas(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
     }
 
     if f.contains(.clips), i > 0 {
@@ -343,6 +345,19 @@ extension ImmediateContext {
         // A moving icon draws something new every frame; a settled one only when it changes.
         let player = self.glyphPlayers[Int(g.slot)]
         add(player.isMoving ? self.time.bitPattern : UInt64(player.active == true ? 1 : player.active == false ? 2 : 3))
+      }
+      if kind[i] == .canvas {
+        let c = self.nodes.canvases[payload[i]]
+        add(UInt64(UInt32(bitPattern: c.count)) | UInt64(c.mode.rawValue) << 32)
+        for r in Int(c.first)..<Int(c.first + c.count) {
+          let row = self.nodes.canvasRows[r]
+          add(UInt64(row.kind.rawValue) | (row.isStroke ? 1 << 8 : 0) | UInt64(UInt32(bitPattern: row.path)) << 16)
+          add(row.a)
+          add(row.color)
+          add(float4(row.b, row.lineWidth, row.trim.x, row.trim.y))
+          add(float4(row.rotation, row.scale, row.offset.x, row.offset.y))
+          add(float4(row.rotationAnchor.x, row.rotationAnchor.y, row.scaleAnchor.x, row.opacity))
+        }
       }
       if effect[i] >= 0 { addEffect(self.nodes.effects[effect[i]]) }
     }
