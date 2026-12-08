@@ -537,3 +537,15 @@ this possible: frame observers and `requestFrame()` on `UIContext`, and `current
 `pointerAllowed` and `keysAllowed`. The Demo's *Immediate* page holds a live frame-time graph; the
 Storybook's *Immediate* group shows every widget family through regions, and retained and
 immediate controls side by side.
+
+**P6** (heavy widgets). `textEditor` over an app-owned `ImmediateTextEditor` (the core's
+`EditorState` and `TextDocument`, an optional styler with per-line start states invalidated on
+edit, scratch spans: a steady frame allocates nothing, tested in release); visible lines are
+written into the frame arena from the document's UTF-16 without a `String`; monospaced caret and
+selection geometry; commands through `EditorState.perform`. `table` (sort, selection, keys,
+resizable columns), `outline`, `sidebar`/`sidebarLink`, `navigationBar`, `draggable`/`dropTarget`
+(written by one Sonnet subagent) and `dockArea` over `DockLayout` (splits with draggable
+dividers, tabs, close, re-docking a dragged tab onto a group or an edge; written by another),
+both reviewed. Out of scope here: floating dock hosts and dragging a panel out to a window of its
+own (the retained `DockWindows`), the editor's soft wrap, folding and LSP features, and icons
+(chevrons and close marks are text glyphs).
