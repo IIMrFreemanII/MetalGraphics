@@ -1,0 +1,312 @@
+import MetalGraphicsCore
+import Foundation
+import simd
+
+/// Widget state the interaction pool keeps per interactive id across frames.
+@usableFromInline
+struct InteractState: BitwiseCopyable {
+  /// Where it was last frame, and the clip it was hit inside: what this frame's input hits.
+  @usableFromInline var rect = float4.zero
+  @usableFromInline var clip = float4.zero
+  /// Hover and press transitions, 0...1, eased by the built-in widgets.
+  @usableFromInline var hover: Float = 0
+  @usableFromInline var press: Float = 0
+  @inlinable init() {}
+}
+
+/// One immediate-mode window's frame state: what the app's closure records widgets into, every
+/// frame. Its widgets (`vstack`, `text`, `button`, ...) append nodes to flat columns and return at
+/// once; after the closure, the frame is laid out in four linear scans and drawn.
+///
+///     { ui in
+///       ui.vstack(.padding(16).spacing(8)) {
+///         ui.text("Frame \(stats.frame)", role: .headline)
+///         if ui.button("Reset") { stats.reset() }
+///       }
+///     }
+///
+/// Belongs to its window's thread; nothing in a frame locks, allocates in steady state, or
+/// retains per node. See `docs/ImmediateMode.md`.
+public final class ImmediateContext {
+  // MARK: Frame data
+
+  @usableFromInline var nodes = Nodes()
+  /// The open containers, innermost last.
+  @usableFromInline var stack = Column<Int32>(capacity: 64)
+  /// The id seeds, innermost last: a widget's id is its key hashed under the top one.
+  @usableFromInline var idStack = Column<UInt64>(capacity: 64)
+  @usableFromInline let arena: UnsafeMutablePointer<TextArena>
+  @usableFromInline var interactions = Pool<InteractState>(initial: InteractState())
+  @usableFromInline var scrolls = Pool<ScrollState>(initial: ScrollState())
+  @usableFromInline var animations = Pool<AnimationState>(initial: AnimationState())
+  @usableFromInline var toggles = Pool<Bool>(initial: false)
+  let textCache = TextCache()
+  /// Reused by drawing and hit-testing: clips open during the scan, overlay roots.
+  var scratchClips = Column<float4>(capacity: 16)
+  var scratchClipEnds = Column<Int32>(capacity: 16)
+  var scratchOverlays = Column<Int32>(capacity: 8)
+  /// While drawing: the end of the disabled subtree being drawn, 0 for none.
+  var disabledUntil = 0
+  var fonts = FontTable()
+
+  // MARK: What a frame reads
+
+  /// The window's size in points.
+  public internal(set) var size = float2.zero
+  /// The theme the window draws with, following the system's appearance.
+  public internal(set) var theme: Theme = ThemeStore.shared.theme
+  /// Seconds since the window started drawing, and since the last frame.
+  public internal(set) var time: Double = 0
+  public internal(set) var deltaTime: Float = 0
+  /// This frame's input: the pointer, buttons, keys, scrolling. Read by the built-in widgets.
+  public private(set) var input = Input()
+  /// The frame's number, from 1.
+  public internal(set) var frame: UInt32 = 0
+
+  // MARK: Interaction
+
+  /// The interactive id under the pointer, from last frame's layout: what the pointer hits now.
+  @usableFromInline var hoverID: UInt64 = 0
+  /// The id the left button went down on, until it comes up.
+  @usableFromInline var activeID: UInt64 = 0
+  /// The id keyboard input goes to.
+  @usableFromInline var focusID: UInt64 = 0
+  /// Set by a widget that needs another frame: an animation still running, a click whose result
+  /// shows next frame.
+  @usableFromInline var wantsFrame = false
+  /// The pointer shape the hovered widget asks for.
+  @usableFromInline var pointerStyle: PointerStyle = .default
+
+  // MARK: Results
+
+  /// A hash of everything drawn this frame: when it equals last frame's, nothing needs drawing.
+  private(set) var frameHash: UInt64 = 0
+  private var lastFrameHash: UInt64 = 1
+  private var themeChanged = true
+  /// Ids recorded twice in one frame (debug builds): two widgets sharing state by mistake.
+  private(set) var duplicateIDs: [UInt64] = []
+  #if DEBUG
+  private var seenIDs = IDTable(capacity: 256)
+  #endif
+
+  public init() {
+    self.arena = .allocate(capacity: 1)
+    self.arena.initialize(to: TextArena())
+    self.fonts.resolve(self.theme)
+  }
+
+  deinit {
+    self.nodes.deallocate()
+    self.stack.deallocate()
+    self.idStack.deallocate()
+    self.arena.pointee.bytes.deallocate()
+    self.arena.deinitialize(count: 1)
+    self.arena.deallocate()
+    self.interactions.deallocate()
+    self.scrolls.deallocate()
+    self.animations.deallocate()
+    self.toggles.deallocate()
+    self.scratchClips.deallocate()
+    self.scratchClipEnds.deallocate()
+    self.scratchOverlays.deallocate()
+    #if DEBUG
+    self.seenIDs.deallocate()
+    #endif
+  }
+
+  /// A role for `font`, to set text in a font the theme has no role for. Register once and keep it.
+  public func font(_ font: TextFont) -> TextRole {
+    self.fonts.role(for: font)
+  }
+
+  // MARK: Frame lifecycle
+
+  /// Starts a frame of `size` points: resets the columns and the arena, opens the root.
+  func beginFrame(size: float2, input: Input, theme: Theme, time: Double, deltaTime: Float) {
+    self.frame &+= 1
+    self.size = size
+    self.input = input
+    // Last frame's layout is still in the columns: what the pointer hits now.
+    self.resolveHover()
+    self.time = time
+    self.deltaTime = deltaTime
+    if theme !== self.theme {
+      self.theme = theme
+      self.fonts.resolve(theme)
+      self.themeChanged = true
+    }
+    self.nodes.removeAll()
+    self.stack.removeAll()
+    self.idStack.removeAll()
+    self.idStack.append(0x9E37_79B9_7F4A_7C15)
+    self.arena.pointee.bytes.removeAll()
+    TextArena.makeCurrent(self.arena)
+    self.wantsFrame = false
+    #if DEBUG
+    if !self.duplicateIDs.isEmpty { self.duplicateIDs.removeAll() }
+    #endif
+
+    var spec = LayoutSpec()
+    spec.x.mode = .fixed
+    spec.x.value = size.x
+    spec.y.mode = .fixed
+    spec.y.value = size.y
+    spec.align = float2(0, 0)
+    let root = self.nodes.append(kind: .root, parent: -1, id: 1, spec: spec, flags: .clips)
+    self.stack.append(root)
+  }
+
+  /// Ends the frame: closes the root, lays out, resolves what the pointer hovers for next frame,
+  /// and hashes what will be drawn.
+  func endFrame() {
+    precondition(self.stack.count == 1, "ImmediateUI: \(self.stack.count - 1) container(s) left open at the end of the frame")
+    self.nodes.end[0] = Int32(self.nodes.count)
+    self.layout()
+    self.resolveInteraction()
+    self.frameHash = self.hashFrame()
+    if self.frame % 60 == 0 {
+      self.interactions.evict(before: self.frame &- 2)
+      self.scrolls.evict(before: self.frame &- 2)
+      self.animations.evict(before: self.frame &- 2)
+      self.toggles.evict(before: self.frame &- 2)
+      self.textCache.evict(now: self.frame)
+    }
+    #if DEBUG
+    if self.frame % 600 == 0 {
+      self.seenIDs.deallocate()
+      self.seenIDs = IDTable(capacity: 256)
+    }
+    #endif
+  }
+
+  /// Whether this frame draws something other than the last one did.
+  var needsRender: Bool { self.frameHash != self.lastFrameHash || self.themeChanged }
+
+  /// Marks the frame as drawn.
+  func didRender() {
+    self.lastFrameHash = self.frameHash
+    self.themeChanged = false
+  }
+
+  /// Draws everything again next frame, changed or not.
+  func invalidateRender() {
+    self.themeChanged = true
+  }
+
+  // MARK: Recording
+
+  /// The id of `key` under the current seed.
+  @inlinable
+  func id(_ key: ImText) -> UInt64 {
+    IDHash.hash(self.arena.pointee.buffer(key), seed: self.idStack[self.idStack.count - 1])
+  }
+
+  @inlinable
+  func id(_ key: UInt64) -> UInt64 {
+    IDHash.hash(key, seed: self.idStack[self.idStack.count - 1])
+  }
+
+  /// Records `body` under `key`, so widgets with the same labels in a loop get ids of their own:
+  /// `ForEach(rows) { row in ui.id(row.id) { … } }`.
+  @inlinable
+  public func id<Key: Hashable>(_ key: Key, _ body: () -> Void) {
+    self.idStack.append(self.id(UInt64(truncatingIfNeeded: key.hashValue)))
+    body()
+    self.idStack.count -= 1
+  }
+
+  /// Records `body` under the loop index `index`: cheaper than hashing a key.
+  @inlinable
+  public func id(index: Int, _ body: () -> Void) {
+    self.idStack.append(self.id(UInt64(bitPattern: Int64(index))))
+    body()
+    self.idStack.count -= 1
+  }
+
+  @inlinable
+  var current: Int32 { self.stack[self.stack.count - 1] }
+
+  /// Appends a node under the open container, with `style`'s sizing and paint, and `defaults`
+  /// for what the style leaves unset.
+  @inlinable @discardableResult
+  func append(
+    _ kind: NodeKind, _ style: Style, id: UInt64 = 0, spacing: Float = 0, align: float2 = float2(0.5, 0.5),
+    flags: NodeFlags = [], payload: Int32 = -1, interact: Int32 = -1, meta: Int32 = -1
+  ) -> Int32 {
+    var spec = style.spec
+    spec.spacing = style.spacing.isNaN ? spacing : style.spacing
+    spec.align = float2(style.align.x.isNaN ? align.x : style.align.x, style.align.y.isNaN ? align.y : style.align.y)
+    var paint: Int32 = -1
+    if style.hasPaint || style.flags.contains(.capsule) {
+      var boxPaint = style.paint
+      if boxPaint.opacity < 1 {
+        boxPaint.fill.w *= boxPaint.opacity
+        boxPaint.stroke.w *= boxPaint.opacity
+      }
+      paint = self.nodes.paints.append(boxPaint)
+    }
+    var meta = meta
+    if meta < 0, !style.help.isEmpty {
+      meta = self.nodes.metas.append(NodeMeta(label: style.help, role: .group))
+    }
+    let index = self.nodes.append(
+      kind: kind, parent: self.current, id: id, spec: spec, flags: style.flags.union(flags),
+      paint: paint, payload: payload, interact: interact, meta: meta
+    )
+    #if DEBUG
+    if id != 0 { self.noteID(id) }
+    #endif
+    return index
+  }
+
+  /// Opens a container: what is recorded until `close()` is inside it.
+  @inlinable @discardableResult
+  func open(
+    _ kind: NodeKind, _ style: Style, id: UInt64 = 0, spacing: Float = 0, align: float2 = float2(0.5, 0.5),
+    flags: NodeFlags = [], payload: Int32 = -1, interact: Int32 = -1, meta: Int32 = -1
+  ) -> Int32 {
+    let index = self.append(kind, style, id: id, spacing: spacing, align: align, flags: flags, payload: payload, interact: interact, meta: meta)
+    self.stack.append(index)
+    return index
+  }
+
+  /// Closes the innermost open container.
+  @inlinable
+  func close() {
+    let index = self.stack[self.stack.count - 1]
+    self.nodes.end[index] = Int32(self.nodes.count)
+    self.stack.count -= 1
+  }
+
+  #if DEBUG
+  @usableFromInline
+  func noteID(_ id: UInt64) {
+    if self.seenIDs.find(id) == Int32(bitPattern: self.frame) {
+      self.duplicateIDs.append(id)
+    } else {
+      self.seenIDs.insert(id, Int32(bitPattern: self.frame))
+    }
+  }
+  #endif
+
+  /// Keeps the window drawing next frame: for something that changes by itself.
+  @inlinable
+  public func requestFrame() {
+    self.wantsFrame = true
+  }
+
+  // MARK: Text
+
+  /// Appends a text node.
+  @inlinable @discardableResult
+  func appendText(_ text: ImText, role: TextRole, color: float4, lineLimit: Int32, style: Style, meta: Int32 = -1) -> Int32 {
+    let hash = IDHash.hash(self.arena.pointee.buffer(text), seed: 0x51)
+    let payload = self.nodes.texts.append(TextPayload(text: text, hash: hash, role: role, color: color, lineLimit: lineLimit))
+    return self.append(.text, style, align: float2(0, 0.5), payload: payload, meta: meta)
+  }
+
+  /// The string of `text`, for automation and tests: allocates.
+  func string(_ text: ImText) -> String {
+    self.arena.pointee.string(text)
+  }
+}

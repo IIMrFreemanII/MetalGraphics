@@ -161,6 +161,7 @@ public extension HeadlessWindow {
   /// The tree, one element a line, indented by depth: its type, then what tells it apart — its
   /// text, id, value, frame — and whether it is hidden. For a failing test's message.
   func describeTree() -> String {
+    guard self.renderer.content is RetainedContent else { return "(an immediate-mode window: no element tree)" }
     var lines: [String] = []
     func visit(_ element: UIElement, _ depth: Int) {
       var line = String(repeating: "  ", count: depth) + String(describing: Swift.type(of: element))

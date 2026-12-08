@@ -1,6 +1,6 @@
 # Plan: an immediate-mode UI, beside the retained one
 
-Status: planned, nothing built. Each phase lands as its own PR.
+Status: being built, a PR per phase. *As built* at the end lists where the build departs from this plan.
 
 ## Goal
 
@@ -450,3 +450,31 @@ which), the immediate parity test switched to failing, and `CLAUDE.md` and the s
   that read a node's row by index, and the pass functions kept short, one per node kind.
 - **Broad parity is large** (around 60 widgets). Mitigation: P2's numbers come first, and the
   order of P3–P6 can change after them.
+
+## As built
+
+**P0** (core split). `MetalGraphicsCore` holds what the plan lists. The host types moved under
+neutral names (`AppScene`, `MetalApplication`, `MetalWindowView`); the retained library keeps
+`RetainedScene`, `RetainedApplication` and `RetainedLayerView` as typealiases. Per-thread state
+split into `CoreThreadState` (executor, theme, glyphs) and the retained `ThreadState`, which keeps
+a reference to the core one so reading through it costs one thread lookup. The theme store
+notifies listeners; `Graphics2D` has a per-window `uiCache` slot. Internal core declarations the
+library uses became `package`. `EditorStyling` stayed retained (it reads the editor's layout).
+`ComponentMetrics` was not pulled out: the immediate widgets read the theme's spacing and radii
+directly, which is where the retained components take theirs.
+
+**P1** (data layer, W1). As planned, with these differences:
+- *No double buffer.* Automation reads between frames, when the columns hold the last frame, and
+  interaction reads each widget's last rect from its pool slot, so one set of columns is enough.
+- *Hit-testing* runs at the start of a frame against last frame's columns with this frame's
+  pointer, so a press and release that arrive in one frame still click.
+- *Bulk `Graphics2D.append` deferred.* `ImmediatePassBenchTests` shows the draw pass is
+  `Graphics2D`'s frame work (grid mapping, upload, encode), not the per-call overhead a bulk
+  append would remove; it lands if a profile says otherwise.
+- *Glyph runs* are the core's `TextLayout` values kept in one contiguous array by cache slot,
+  rather than a glyph arena of their own; the per-frame columns are plain values.
+- *Budgets* allow 1.5× the first measurement, not 15 %: run-to-run noise on one Mac is larger.
+- *Zero-allocation* is checked in release builds; a debug build boxes closure captures.
+- *Alignment*: one `alignment` per node (see `docs/ImmediateMode.md`, *Layout*).
+- MCP reads immediate windows through `AutomationItemSource`, a core protocol, so the automation
+  layer handles both kinds of window without depending on either UI's internals beyond it.

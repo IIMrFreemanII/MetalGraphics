@@ -54,7 +54,7 @@ import simd
         let inspector = inspector(id)
         let result = try await onRenderer(handle) { renderer in
           guard renderer.automationFrame() else { throw AutomationError("window_not_ready", "Window has no drawable size yet") }
-          var result = inspector.audit(root: renderer.root, context: renderer.uiContext, size: renderer.windowSize, request: request).object!
+          var result = inspector.audit(AutomationTree(renderer), size: renderer.windowSize, request: request).object!
           result["window"] = .string(id)
           result["scene"] = .string(renderer.scene.sceneID)
           return .object(result)
@@ -109,17 +109,17 @@ import simd
       }
       switch request["op"].string {
       case "inspect":
-        return completed(inspector.inspect(root: renderer.root, context: renderer.uiContext, size: renderer.windowSize, query: request))
+        return completed(inspector.inspect(AutomationTree(renderer), size: renderer.windowSize, query: request))
       case "assert":
-        return try completed(inspector.assertMatches(request, root: renderer.root, context: renderer.uiContext, size: renderer.windowSize))
+        return try completed(inspector.assertMatches(request, AutomationTree(renderer), size: renderer.windowSize))
       case "capture":
         guard let pixels = renderer.automationPixels() else {
           throw AutomationError("capture_unavailable", "Window closed, has no size, or exceeds the capture pixel limit")
         }
         var image = Self.image(width: pixels.width, height: pixels.height, bgra: pixels.bgra)
         if request["element"] != .null || request["label"] != .null {
-          let element = try inspector.resolve(request, root: renderer.root, context: renderer.uiContext, size: renderer.windowSize)
-          if let rect = AutomationInspector.bounds(of: element) {
+          let rect = try inspector.bounds(request, AutomationTree(renderer), size: renderer.windowSize, hit: false)
+          do {
             let margin = Float(request["margin"].number ?? 0)
             guard margin.isFinite, margin >= 0 else { throw AutomationError("invalid_argument", "Crop margin must be finite and nonnegative") }
             let crop = CGRect(x: CGFloat((rect.origin.x - margin) * pixels.scale), y: CGFloat((rect.origin.y - margin) * pixels.scale), width: CGFloat((rect.size.x + 2 * margin) * pixels.scale), height: CGFloat((rect.size.y + 2 * margin) * pixels.scale)).integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
@@ -157,7 +157,7 @@ import simd
       let read = SnapshotBox()
       _ = try? await onRenderer(handle) { renderer in
         renderer.automationFrame()
-        read.snapshot = inspector.snapshot(root: renderer.root, context: renderer.uiContext, size: renderer.windowSize)
+        read.snapshot = inspector.snapshot(AutomationTree(renderer), size: renderer.windowSize)
         read.scene = renderer.scene.sceneID
         return .null
       }
@@ -256,9 +256,7 @@ import simd
     }
     func point() throws -> float2 {
       if request["point"] != .null { return try AutomationInspector.point(request["point"]) }
-      let element = try inspector.resolve(request, root: renderer.root, context: renderer.uiContext, size: renderer.windowSize)
-      guard let rect = AutomationInspector.hitGeometry(of: element) ?? AutomationInspector.geometry(of: element) else { throw AutomationError("not_interactive", "Element has no hit geometry") }
-      return rect.center
+      return try inspector.bounds(request, AutomationTree(renderer), size: renderer.windowSize, hit: true).center
     }
     func click(_ p: float2, count: Int = 1) throws {
       let inView = HeadlessRect(origin: .zero, size: renderer.windowSize).contains(p)

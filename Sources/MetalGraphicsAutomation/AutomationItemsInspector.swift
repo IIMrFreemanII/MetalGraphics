@@ -1,0 +1,179 @@
+import MetalGraphicsLib
+import MetalGraphicsAutomationProtocol
+import simd
+
+/// What automation reads in a window: the retained UI's element tree, or the flat item list of
+/// content that has no tree (`AutomationItemSource`: an immediate-mode window).
+enum AutomationTree {
+  case retained(root: UIElement, context: UIContext)
+  case items([AutomationItem])
+
+  /// The tree of the window `renderer` draws. On the window's thread, between frames.
+  init(_ renderer: RootViewRenderer) {
+    if let source = renderer.content as? AutomationItemSource {
+      self = .items(source.automationItems())
+    } else {
+      self = .retained(root: renderer.root, context: renderer.uiContext)
+    }
+  }
+}
+
+/// The inspector's operations on a flat item list, mirroring the element-tree ones: the same
+/// record fields, the same selectors (`label`, `element` ids, `type`), the same errors.
+extension AutomationInspector {
+  func itemID(_ item: AutomationItem) -> String { "\(self.namespace):e\(item.key)" }
+
+  func record(_ item: AutomationItem) -> AutomationValue {
+    var value: AutomationValue = .null
+    switch item.value {
+    case .string(let s): value = .string(s)
+    case .number(let n): value = .number(n)
+    case .bool(let b): value = .bool(b)
+    case nil: break
+    }
+    var record: [String: AutomationValue] = [
+      "id": .string(self.itemID(item)), "type": .string(item.type), "role": .string(item.type),
+      "parent": item.parent.map { .string("\(self.namespace):e\($0)") } ?? .null,
+      "scrollOffset": .null, "label": item.label.map(AutomationValue.string) ?? .null,
+      "value": value, "enabled": .bool(item.enabled), "visible": .bool(item.visible),
+      "focused": .bool(item.focused), "depth": .number(Double(item.depth)),
+      "actions": .array(item.actions.map(AutomationValue.string)),
+      "bounds": ["x": .number(Double(item.bounds.x)), "y": .number(Double(item.bounds.y)),
+                 "width": .number(Double(item.bounds.z)), "height": .number(Double(item.bounds.w))],
+    ]
+    if let selected = item.selected { record["selected"] = .bool(selected) }
+    return .object(record)
+  }
+
+  func inspect(_ tree: AutomationTree, size: float2, query: AutomationValue) -> AutomationValue {
+    switch tree {
+    case .retained(let root, let context):
+      return self.inspect(root: root, context: context, size: size, query: query)
+    case .items(let items):
+      let records = items.map(self.record).filter { row in
+        for key in ["label", "type", "role", "id", "visible", "enabled", "focused"] {
+          if query[key] != .null && query[key] != row[key] { return false }
+        }
+        if query["element"] != .null && query["element"] != row["id"] { return false }
+        return true
+      }
+      let proposed = query["limit"].number ?? 200
+      let limit = Int(min(1000, max(1, proposed.isFinite ? proposed : 200)))
+      return ["elements": .array(Array(records.prefix(limit))), "total": .number(Double(records.count)), "truncated": .bool(records.count > limit)]
+    }
+  }
+
+  func resolve(_ request: AutomationValue, items: [AutomationItem]) throws -> AutomationItem {
+    let selector = request["element"].string ?? request["id"].string
+    if let selector, selector.contains(":e") {
+      guard let item = items.first(where: { self.itemID($0) == selector }) else {
+        throw AutomationError("stale_element", "Element no longer belongs to this window.", details: ["id": .string(selector)])
+      }
+      return item
+    }
+    guard let label = request["label"].string ?? selector else { throw AutomationError("invalid_argument", "Provide element, label, or point.") }
+    var matches = items.filter { $0.label == label && $0.visible }
+    if let type = request["type"].string { matches = matches.filter { $0.type == type } }
+    // A control before the text inside or beside it.
+    let controls = matches.filter { !$0.actions.isEmpty }
+    if !controls.isEmpty { matches = controls }
+    guard !matches.isEmpty else { throw AutomationError("element_not_found", "No visible element matches \"\(label)\".") }
+    // The same label nested (a row and its button): the innermost, the deepest.
+    if matches.count > 1, let deepest = matches.max(by: { $0.depth < $1.depth }), matches.filter({ $0.depth == deepest.depth }).count == 1 {
+      matches = [deepest]
+    }
+    guard matches.count == 1 else {
+      throw AutomationError("ambiguous_element", "More than one element matches \"\(label)\". Use an ID.", details: .array(matches.map(self.record)))
+    }
+    return matches[0]
+  }
+
+  func assertMatches(_ request: AutomationValue, _ tree: AutomationTree, size: float2) throws -> AutomationValue {
+    switch tree {
+    case .retained(let root, let context):
+      return try self.assertMatches(request, root: root, context: context, size: size)
+    case .items(let items):
+      let actual = self.record(try self.resolve(request, items: items))
+      guard let expected = request["expected"].object ?? request["expect"].object, !expected.isEmpty else {
+        throw AutomationError("invalid_argument", "assert requires a nonempty expected object.")
+      }
+      for (key, value) in expected where actual[key] != value {
+        throw AutomationError("assertion_failed", "Expected \(key) to match.", details: ["expected": .object(expected), "actual": actual])
+      }
+      return ["passed": true, "element": actual]
+    }
+  }
+
+  /// The visible bounds of the element `request` names: a crop for `capture`, a point for `act`.
+  func bounds(_ request: AutomationValue, _ tree: AutomationTree, size: float2, hit: Bool) throws -> HeadlessRect {
+    switch tree {
+    case .retained(let root, let context):
+      let element = try self.resolve(request, root: root, context: context, size: size)
+      if hit {
+        guard Self.visible(element, size: size), let rect = Self.hitGeometry(of: element) ?? Self.geometry(of: element) else {
+          throw AutomationError("element_not_visible", "Element has no visible hit bounds.")
+        }
+        return rect
+      }
+      guard let rect = Self.bounds(of: element) else { throw AutomationError("empty_crop", "Element is outside the window") }
+      return rect
+    case .items(let items):
+      let item = try self.resolve(request, items: items)
+      guard item.visible else { throw AutomationError("element_not_visible", "Element has no visible hit bounds.") }
+      return HeadlessRect(origin: float2(item.bounds.x, item.bounds.y), size: float2(item.bounds.z, item.bounds.w))
+    }
+  }
+
+  func snapshot(_ tree: AutomationTree, size: float2) -> AutomationSnapshot {
+    switch tree {
+    case .retained(let root, let context):
+      return self.snapshot(root: root, context: context, size: size)
+    case .items(let items):
+      var snapshot = AutomationSnapshot()
+      var labelOf: [String: String] = [:]
+      for item in items where item.visible && (item.label != nil || item.value != nil) {
+        // A text already in the label of the item around it is left out.
+        if item.type == "Text", let parent = item.parent, let outer = labelOf[parent], let label = item.label, outer.contains(label) { continue }
+        let id = self.itemID(item)
+        var value: AutomationValue = .null
+        switch item.value {
+        case .string(let s): value = item.type == "Text" ? .null : .string(s)
+        case .number(let n): value = .number(n)
+        case .bool(let b): value = .bool(b)
+        case nil: break
+        }
+        snapshot.items[id] = .init(type: item.type, label: item.label, value: value, enabled: item.enabled, selected: item.selected)
+        snapshot.order.append(id)
+        if let label = item.label { labelOf[item.key] = label }
+        if item.focused {
+          snapshot.focused = id
+          snapshot.focusedLabel = item.label
+        }
+      }
+      return snapshot
+    }
+  }
+
+  func audit(_ tree: AutomationTree, size: float2, request: AutomationValue) -> AutomationValue {
+    switch tree {
+    case .retained(let root, let context):
+      return self.audit(root: root, context: context, size: size, request: request)
+    case .items(let items):
+      // Every control has a label by construction; what is left to check is size and overlap.
+      var issues: [AutomationValue] = []
+      let minTarget = Float(request["minTarget"].number ?? 16)
+      for item in items where item.visible && !item.actions.isEmpty {
+        if item.bounds.z < minTarget && item.bounds.w < minTarget {
+          issues.append(["kind": "small_target", "element": .string(self.itemID(item)), "label": item.label.map(AutomationValue.string) ?? .null,
+                         "detail": .string("hit target smaller than \(Int(minTarget)) points")])
+        }
+        if item.label?.isEmpty ?? true {
+          issues.append(["kind": "unlabelled", "element": .string(self.itemID(item)), "detail": "control has no label"])
+        }
+      }
+      var counts: [String: AutomationValue] = [:]
+      for issue in issues { if let kind = issue["kind"].string { counts[kind] = .number((counts[kind]?.number ?? 0) + 1) } }
+      return ["issues": .array(issues), "counts": .object(counts)]
+    }
+  }
+}

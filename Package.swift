@@ -15,6 +15,7 @@ let package = Package(
   products: [
     .library(name: "MetalGraphicsCore", targets: ["MetalGraphicsCore"]),
     .library(name: "MetalGraphicsLib", targets: ["MetalGraphicsLib"]),
+    .library(name: "ImmediateUI", targets: ["ImmediateUI"]),
     .library(name: "MetalGraphicsRendering", targets: ["MetalGraphicsRendering"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
     .executable(name: "MetalGraphicsMCP", targets: ["MetalGraphicsMCP"]),
@@ -51,11 +52,25 @@ let package = Package(
       dependencies: ["MetalGraphicsCore"],
       swiftSettings: swiftSettings
     ),
+    // The immediate-mode UI, on the core alone: the app's code runs every frame and describes
+    // what is on screen. See docs/ImmediateMode.md. Never imports MetalGraphicsLib.
+    .target(
+      name: "ImmediateUI",
+      dependencies: ["MetalGraphicsCore"],
+      swiftSettings: swiftSettings
+    ),
+    .testTarget(
+      name: "ImmediateUITests",
+      // MetalGraphicsLib only for the parity tests, which lay out each screen in both UIs.
+      dependencies: ["ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib"],
+      exclude: ["__Snapshots__"],
+      swiftSettings: swiftSettings
+    ),
 
     .target(name: "MetalGraphicsAutomationProtocol", swiftSettings: swiftSettings),
     .target(name: "MetalGraphicsAutomation", dependencies: ["MetalGraphicsLib", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
     .executableTarget(name: "MetalGraphicsMCP", dependencies: ["MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
-    .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib", "MetalGraphicsCore"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib", "MetalGraphicsCore", "ImmediateUI"], swiftSettings: swiftSettings),
 
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
@@ -102,7 +117,7 @@ let package = Package(
     // The demo app: `swift run Demo`.
     .executableTarget(
       name: "Demo",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation"],
+      dependencies: ["MetalGraphicsLib", "ImmediateUI", "ReactiveUI", "MetalGraphicsAutomation"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       // Lets InjectionNext interpose hot-reloaded functions. See docs/HotReload.md.

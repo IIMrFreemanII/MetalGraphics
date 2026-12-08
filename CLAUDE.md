@@ -52,6 +52,15 @@ Check UI changes with the headless tests (the `ui-tests` skill, `.claude/skills/
 
 `TextEditor` is multi-line, styled, editable text on a `TextDocument`: code (with `SwiftStyler`), markdown, a console. Only the lines in view are shaped and drawn; input methods work across the window's thread. The layers, indexing, incremental styling, attachments, wakes and costs: `docs/TextEditor.md`.
 
+## Immediate mode
+
+`ImmediateUI` is a second UI on `MetalGraphicsCore`: the app's code runs every frame and
+describes what is on screen (`AppScene(_:id:mode:frame:)`, `ui.vstack { ui.text(…); if ui.button(…) {…} }`).
+It never imports `MetalGraphicsLib`. It is written data-oriented (flat columns of plain values,
+indices, linear passes, no allocation in steady state): keep it so, and keep
+`ImmediateBudgetTests` and `ImmediatePassBenchTests` green in release builds. Guide:
+`docs/ImmediateMode.md`; plan and benchmark comparison: `docs/ImmediateModePlan.md`.
+
 ## Automation
 
 For interactive app control and offscreen MCP testing, read [.claude/skills/app-control/SKILL.md](.claude/skills/app-control/SKILL.md). `.mcp.json` registers the server (`mcp__metalgraphics__*` tools); build the desired app, or `launch` with `build: true`. After a code change, `relaunch` the session: it rebuilds and comes back with its state. Read an action's `changes`, wait with `until`/`wait`, check layout with `audit` and idle/frame cost with `perf` before taking screenshots. Public integration and tool examples are in [docs/Automation.md](docs/Automation.md).

@@ -232,7 +232,8 @@ Each runs what the menu, the keys or the navigator run (`IDE`, `OpenFiles`, `Bui
 | --- | --- |
 | `demo.inspect` | none: `selectedPage`, `pages` (`id`, `title`), `scenes`, `windows` (`window`, `scene`, `selectedPage`) |
 | `demo.selectPage` | `page` (its id or title, any case); optional `window` (an id from `demo.inspect`; default: every Demos window); `page_not_found` |
-| `demo.openWindow` | `scene`: `main` (File > New Window), `shared` (Open Shared State Window) or `workspace` (Open Workspace Window) |
+| `demo.openWindow` | `scene`: `main` (File > New Window), `shared` (Open Shared State Window), `workspace` (Open Workspace Window) or `immediate` (the immediate-mode window) |
+| `demo.immediateState` | none: `clicks`, the immediate window's counter (its `Increment` and `Reset` buttons) |
 | `state.save`, `state.restore` | the selected page, shown again in every Demos window and in those opened after |
 
 ## Storybook operations
@@ -251,6 +252,15 @@ Each runs the function the Story menu item or the Controls panel runs and return
 | `storybook.toggleOutline`, `storybook.resetArgs`, `storybook.clearActions` | none: the menu items of those names |
 | `storybook.setArg` | `name`, `value` read as the arg's control reads it (text, bool, number clamped to its range, an option, an ISO 8601 date, an RGBA array) |
 | `state.save`, `state.restore` | the story, mode, appearance, zoom and outline |
+
+## Immediate-mode windows
+
+A window of `ImmediateUI` (`AppScene(_:id:mode:frame:)`, `docs/ImmediateMode.md`) keeps no element
+tree: automation reads the flat list of labelled items its last frame drew (`AutomationItemSource`).
+`inspect`, `act` by label or id, `assert`, `capture` crops, `audit` and an action's `changes` work
+as on a retained window. A control is found by its label (a button's title, a `.help`); a text by
+its string. Ids are `<window>:e<key>`, the key being the widget's id, stable while it is drawn.
+Types are `Button`, `Text`, `Toggle`, `Slider`, `TextField`, `Group`, `ListRow`…
 
 ## Native file dialogs
 

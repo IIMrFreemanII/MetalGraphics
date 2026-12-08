@@ -29,6 +29,10 @@ public final class FrameProfiler {
     case encode
     /// Waiting for the last frame's GPU work to finish, before rewriting the buffers it reads.
     case gpuWait
+    /// An immediate window's frame closure: recording its widgets (inside `update`).
+    case immediateRecord
+    /// An immediate window's layout, hit-testing and frame hash (inside `update`).
+    case immediateLayout
 
     var name: String {
       switch self {
@@ -39,6 +43,8 @@ public final class FrameProfiler {
       case .upload: "upload"
       case .encode: "encode"
       case .gpuWait: "gpuWait"
+      case .immediateRecord: "immediateRecord"
+      case .immediateLayout: "immediateLayout"
       }
     }
   }

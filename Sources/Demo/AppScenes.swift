@@ -1,4 +1,5 @@
 import CoreGraphics
+import ImmediateUI
 import MetalGraphicsLib
 
 // The app's windows, declared once: `DemoApp` opens them in AppKit, and the
@@ -23,7 +24,14 @@ enum AppScenes {
     DockArea(Workspace.space, host: "main")
   }
 
-  static let all = [demos, sharedState, workspace]
+  /// An immediate-mode window: its UI is a closure run every frame (`ImmediateDemo`).
+  static let immediate = AppScene(
+    "Immediate", id: "immediate", kind: .single, defaultSize: CGSize(width: 520, height: 520), mode: .onDemand
+  ) { ui in
+    ImmediateDemo.frame(ui)
+  }
+
+  static let all = [demos, sharedState, workspace, immediate]
 
   /// What a new process starts from: the shared model's first values, and a workspace loaded
   /// afresh from storage. For tests, before a `HeadlessApp` launches or relaunches.
