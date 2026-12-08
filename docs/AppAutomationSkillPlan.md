@@ -216,8 +216,7 @@ What the evals taught:
 
 - **The skill did not trigger by itself for prompt 3**, although the agent saw it listed and the
   global `CLAUDE.md` line asking for it. The project `CLAUDE.md` it had written in prompt 1
-  carried the checklist instead, and the feature came out complete. The skill now asks for that
-  section to spell out what every feature ships with.
+  carried the checklist instead, and the feature came out complete. Fixed (below).
 - **The framework's own docs get a baseline halfway**: commands and labels, but none of the
   checks that keep them true (smoke, coverage, docs, saved state).
 - **`coverage.py` passed when the docs it was told to read did not exist.** A missing docs file
@@ -225,3 +224,17 @@ What the evals taught:
 - Both apps' delete has no undo ("This cannot be undone"); the skill's one-undo-step rule went
   unapplied because the apps have no undo at all.
 - The web app's browser check could not run: the sandbox refused binding a local port.
+
+### Triggering on new features
+
+Four feature prompts ("add a way to edit a todo's text", "add due dates…", "add an undo for the
+last change" on the CLI from prompt 2, which has no project `CLAUDE.md`; "let the user pin a
+note" on the notes app, which has one), none naming the skill, each to a fresh Sonnet agent:
+
+| Wording | Loaded before the first edit | Loaded for a refactor or a question |
+| --- | --- | --- |
+| before: description opens with what the skill is ("Build every app so…"), triggers as nouns | 0 of 4 | — |
+| after: description opens with when to load ("before writing any code that adds or changes something a user can do… however small"), user phrasings ("add …", "let the user …"), "even when the project already has automation docs", and explicit negatives; the global `CLAUDE.md` line says to invoke it with the Skill tool as the first step | 4 of 4 | 0 of 2 (type hints, a question about the code) |
+
+The skill also has new projects' `CLAUDE.md` open its Automation section with "Before adding or
+changing a feature, invoke the `automation-first` skill".
