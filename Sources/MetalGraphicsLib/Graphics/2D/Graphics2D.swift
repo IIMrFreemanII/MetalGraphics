@@ -361,6 +361,9 @@ public class Graphics2D {
   private var presentDamagePipeline: MTLComputePipelineState!
 
   private var shapeArgBuffer: MTLBuffer!
+  /// The glyph and icon atlas texture this frame samples, as its wait for the shared bakes
+  /// returned it (`SharedGPUWork.wait`): the atlas may have grown into a newer one since.
+  private var glyphAtlas: MTLTexture?
 
   private var circles: [Circle2D] = []
   private var circleBuffer: MTLBuffer!
@@ -1156,7 +1159,7 @@ public class Graphics2D {
   /// before `compute2D` samples them: by any window, on the shared queue this waits for, and
   /// this window's paths into its own atlas.
   private func encodePendingWork(_ commandBuffer: MTLCommandBuffer) {
-    SharedGPUWork.shared.wait(in: commandBuffer)
+    self.glyphAtlas = SharedGPUWork.shared.wait(in: commandBuffer)
     self.vectorBaker.encodePendingBakes(into: commandBuffer)
   }
 
@@ -1185,7 +1188,7 @@ public class Graphics2D {
       commandEncoder.useResources(self.imageTextures, usage: .read)
     }
 
-    commandEncoder.setTexture(SDFBaker.shared.atlas.texture, index: 1)
+    commandEncoder.setTexture(self.glyphAtlas, index: 1)
     commandEncoder.setTexture(self.vectorBaker.sampledTexture, index: 2)
     commandEncoder.setTexture(self.glassAtlas, index: 3)
 
@@ -1355,7 +1358,7 @@ public class Graphics2D {
     self.dispatch(self.glassBlurPipeline, width: width, height: height, encoder)
 
     // `backdrop2D` and `compute2D` read the atlas at index 3; the blur wrote it at index 1.
-    encoder.setTexture(SDFBaker.shared.atlas.texture, index: 1)
+    encoder.setTexture(self.glyphAtlas, index: 1)
     encoder.setBuffer(self.shapeArgBuffer, offset: 0, index: 1)
     encoder.setBuffer(self.grid.gridArgBuffer, offset: 0, index: 2)
     encoder.setBytes(&self.sceneData, length: MemoryLayout<SceneData>.stride, index: 0)

@@ -3,7 +3,7 @@
  "configs": {
   "s1-static-n1000-w1": {
    "cpu_percent": 0.05154307477067957,
-   "footprint_mb": 101.84489440917969,
+   "footprint_mb": 72.3761215209961,
    "frame_median": 0.0,
    "frame_p95": 0.0,
    "quiet_cpu_percent": 0.01933312158956268,
@@ -12,7 +12,7 @@
   },
   "s2-redraw-n500-w1": {
    "cpu_percent": 24.946207546805912,
-   "footprint_mb": 294.2511444091797,
+   "footprint_mb": 264.6417694091797,
    "frame_median": 3.208895833333333,
    "frame_p95": 5.2165625,
    "quiet_cpu_percent": 25.90416611224074,
@@ -21,7 +21,7 @@
   },
   "s4-scroll-n10000-w1": {
    "cpu_percent": 15.106752911818646,
-   "footprint_mb": 278.3292694091797,
+   "footprint_mb": 248.9698944091797,
    "frame_median": 0.8833541666666667,
    "frame_p95": 1.3761249999999996,
    "quiet_cpu_percent": 0.03818977604417942,
@@ -30,7 +30,7 @@
   },
   "s4-scroll-n100000-w1": {
    "cpu_percent": 14.723716180780352,
-   "footprint_mb": 288.5480194091797,
+   "footprint_mb": 259.0011672973633,
    "frame_median": 0.9115833333333333,
    "frame_p95": 1.3624583333333333,
    "quiet_cpu_percent": 0.04678010816426527,
@@ -39,7 +39,7 @@
   },
   "s5-edits-n1000-w1": {
    "cpu_percent": 10.368271298818902,
-   "footprint_mb": 263.4855194091797,
+   "footprint_mb": 224.09491729736328,
    "frame_median": 0.9210833333333333,
    "frame_p95": 1.4834770833333328,
    "quiet_cpu_percent": 0.024286338791376004,
@@ -48,7 +48,7 @@
   },
   "s6-fanout-n1000-w1": {
    "cpu_percent": 90.24755986382284,
-   "footprint_mb": 268.5636444091797,
+   "footprint_mb": 239.4073944091797,
    "frame_median": 18.974166666666665,
    "frame_p95": 19.517166666666665,
    "quiet_cpu_percent": 0.040759967046290174,
@@ -57,7 +57,7 @@
   },
   "s7-resize-n200-w1": {
    "cpu_percent": 34.27387591581849,
-   "footprint_mb": 282.5480194091797,
+   "footprint_mb": 253.001,
    "frame_median": 2.9435624999999996,
    "frame_p95": 3.6706624999999997,
    "quiet_cpu_percent": 0.02819098183822406,
@@ -66,7 +66,7 @@
   },
   "s8-windows-n500-w3": {
    "cpu_percent": 65.93675746677988,
-   "footprint_mb": 445.37625885009766,
+   "footprint_mb": 415.37623596191406,
    "frame_median": 2.6929583333333333,
    "frame_p95": 4.9042916666666665,
    "quiet_cpu_percent": 66.44170888726494,
