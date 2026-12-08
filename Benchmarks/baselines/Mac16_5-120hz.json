@@ -1,79 +1,79 @@
 {
- "commit": "6cd157e4ea1b4d051cda0f67bddfa3d216e27a62",
+ "commit": "242cb9dc59355144561aa0cc8bf9a5f3da87c321",
  "configs": {
   "s1-static-n1000-w1": {
-   "cpu_percent": 0.05154307477067957,
-   "footprint_mb": 72.3761215209961,
+   "cpu_percent": 0.04657660837082264,
+   "footprint_mb": 63.516700744628906,
    "frame_median": 0.0,
    "frame_p95": 0.0,
-   "quiet_cpu_percent": 0.01933312158956268,
+   "quiet_cpu_percent": 0.011047725140837312,
    "ui_cpu_median": 0.0,
    "ui_cpu_p95": 0.0
   },
   "s2-redraw-n500-w1": {
-   "cpu_percent": 24.946207546805912,
-   "footprint_mb": 264.6417694091797,
-   "frame_median": 3.208895833333333,
-   "frame_p95": 5.2165625,
-   "quiet_cpu_percent": 25.90416611224074,
-   "ui_cpu_median": 3.29849999999999,
-   "ui_cpu_p95": 5.3299999999998136
+   "cpu_percent": 3.1098304968517514,
+   "footprint_mb": 262.3136215209961,
+   "frame_median": 0.26727083333333335,
+   "frame_p95": 0.3868583333333333,
+   "quiet_cpu_percent": 3.3052949232251496,
+   "ui_cpu_median": 0.302500000000002,
+   "ui_cpu_p95": 0.4416000000000003
   },
   "s4-scroll-n10000-w1": {
-   "cpu_percent": 15.106752911818646,
-   "footprint_mb": 248.9698944091797,
-   "frame_median": 0.8833541666666667,
-   "frame_p95": 1.3761249999999996,
-   "quiet_cpu_percent": 0.03818977604417942,
-   "ui_cpu_median": 1.780999999999949,
-   "ui_cpu_p95": 2.4717999999999787
+   "cpu_percent": 3.133472866541603,
+   "footprint_mb": 242.9073257446289,
+   "frame_median": 0.1863125,
+   "frame_p95": 0.25329166666666664,
+   "quiet_cpu_percent": 0.014571437244930683,
+   "ui_cpu_median": 0.32099999999998374,
+   "ui_cpu_p95": 0.47700000000000387
   },
   "s4-scroll-n100000-w1": {
-   "cpu_percent": 14.723716180780352,
-   "footprint_mb": 259.0011672973633,
-   "frame_median": 0.9115833333333333,
-   "frame_p95": 1.3624583333333333,
-   "quiet_cpu_percent": 0.04678010816426527,
-   "ui_cpu_median": 1.6864999999999952,
-   "ui_cpu_p95": 2.264849999999967
+   "cpu_percent": 5.531509695033827,
+   "footprint_mb": 254.1885986328125,
+   "frame_median": 0.3184166666666667,
+   "frame_p95": 0.37503333333333333,
+   "quiet_cpu_percent": 0.021753894203439126,
+   "ui_cpu_median": 0.6285000000000167,
+   "ui_cpu_p95": 0.7589000000000012
   },
   "s5-edits-n1000-w1": {
-   "cpu_percent": 10.368271298818902,
-   "footprint_mb": 224.09491729736328,
-   "frame_median": 0.9210833333333333,
-   "frame_p95": 1.4834770833333328,
-   "quiet_cpu_percent": 0.024286338791376004,
-   "ui_cpu_median": 1.4014999999999702,
-   "ui_cpu_p95": 2.619000000000005
+   "cpu_percent": 5.324414035332952,
+   "footprint_mb": 223.8761215209961,
+   "frame_median": 0.41085416666666663,
+   "frame_p95": 0.8471229166666665,
+   "quiet_cpu_percent": 0.020215551081637285,
+   "ui_cpu_median": 0.6249999999999716,
+   "ui_cpu_p95": 1.331799999999998
   },
   "s6-fanout-n1000-w1": {
-   "cpu_percent": 90.24755986382284,
-   "footprint_mb": 239.4073944091797,
-   "frame_median": 18.974166666666665,
-   "frame_p95": 19.517166666666665,
-   "quiet_cpu_percent": 0.040759967046290174,
-   "ui_cpu_median": 19.21299999999883,
-   "ui_cpu_p95": 19.748999999999796
+   "cpu_percent": 92.37419007680518,
+   "footprint_mb": 241.4698028564453,
+   "frame_median": 20.273875,
+   "frame_p95": 21.03009375,
+   "quiet_cpu_percent": 0.041997160192470295,
+   "ui_cpu_median": 20.48349999999982,
+   "ui_cpu_p95": 21.27920000000022
   },
   "s7-resize-n200-w1": {
-   "cpu_percent": 34.27387591581849,
-   "footprint_mb": 253.001,
-   "frame_median": 2.9435624999999996,
-   "frame_p95": 3.6706624999999997,
-   "quiet_cpu_percent": 0.02819098183822406,
-   "ui_cpu_median": 3.3649999999999523,
-   "ui_cpu_p95": 4.09365000000007
+   "cpu_percent": 25.635151019878595,
+   "footprint_mb": 271.0010528564453,
+   "frame_median": 1.9064166666666666,
+   "frame_p95": 3.2161937499999995,
+   "quiet_cpu_percent": 0.007067450819396932,
+   "ui_cpu_median": 2.183499999999981,
+   "ui_cpu_p95": 3.639150000000009
   },
   "s8-windows-n500-w3": {
-   "cpu_percent": 65.93675746677988,
-   "footprint_mb": 415.37623596191406,
-   "frame_median": 2.6929583333333333,
-   "frame_p95": 4.9042916666666665,
-   "quiet_cpu_percent": 66.44170888726494,
-   "ui_cpu_median": 2.798999999999978,
-   "ui_cpu_p95": 4.962749999999942
+   "cpu_percent": 9.751631378964456,
+   "footprint_mb": 405.50123596191406,
+   "frame_median": 0.3196875,
+   "frame_p95": 0.39730208333333333,
+   "quiet_cpu_percent": 10.835867352348163,
+   "ui_cpu_median": 0.35299999999999443,
+   "ui_cpu_p95": 0.44790000000000063
   }
  },
- "date": "2026-12-08T10:47:49+00:00",
+ "date": "2026-12-08T14:00:39+00:00",
  "machine": "Mac16_5-120hz"
 }

@@ -526,6 +526,15 @@ public class Text : UIRenderableElement {
     }
   }
 
+  public override var paintBounds: ClipRect? {
+    // Drawn at the size it animates to, which may outgrow the laid-out one. Glyphs overhang
+    // their line by part of an em (italics, accents, swashes); a line's ascent covers that.
+    let scale = self.fontScale
+    let overhang = (self.layout.lines.first?.baseline ?? 0) * scale + 2
+    let extent = pointwiseMax(self.size, self.layout.size * scale)
+    return ClipRect(min: self.position - overhang, max: self.position + extent + overhang)
+  }
+
   public override func render(_ renderer: Graphics2D, _ effect: EffectState) {
     self.lastForeground = renderer.textForeground
     guard effect.opacity > 0 else { return }

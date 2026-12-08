@@ -49,6 +49,8 @@ public class Rectangle : UIRenderableElement {
     child?.layoutPosition(position)
   }
   
+  public override var paintBounds: ClipRect? { ClipRect(position: self.position, size: self.size) }
+
   public override func render(_ renderer: Graphics2D, _ effect: EffectState) {
     guard effect.opacity > 0 else { return }
     let size = self.size * effect.scale

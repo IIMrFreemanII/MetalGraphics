@@ -50,6 +50,11 @@ public class Background : UIRenderableElement {
     child?.layoutPosition(position)
   }
   
+  public override var paintBounds: ClipRect? {
+    guard !self.shape.isPlainRect else { return ClipRect(position: self.position, size: self.size) }
+    return self.shape.resolve(in: ClipRect(position: self.position, size: self.size)).rect
+  }
+
   public override func render(_ renderer: Graphics2D, _ effect: EffectState) {
     guard effect.opacity > 0 else { return }
     let size = self.size * effect.scale
