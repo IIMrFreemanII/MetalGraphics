@@ -44,15 +44,29 @@ python3 Tools/bench/run.py --check
   draws into windows that are 1 % opaque, float above other windows on every Space, and let
   every click through, so nothing gets in the way while the matrix runs. macOS counts such a
   window as shown, so it composites it as it would a visible one; that matters, because SwiftUI
-  renders through WindowServer and a hidden window's compositing may be skipped. Quiet runs'
-  numbers match visible ones'. `--visible` shows the windows; the display is kept awake
-  (`caffeinate -d`).
+  renders through WindowServer and a hidden window's compositing may be skipped. `--visible`
+  shows the windows; the display is kept awake (`caffeinate -d`).
+- **Performance or efficiency cores.** macOS often schedules a background app's threads on
+  the efficiency cores, where the same frame takes several times longer (s2: about 2.1 ms
+  against 0.4 ms) than on the performance cores the app in front gets. Which one a quiet run
+  lands on varies from run to run, for both apps, so unchecked it decides the result. Each app
+  holds a latency-critical activity (`ProcessInfo.beginActivity`) through the run, which makes
+  the performance cores likelier, and records where its measured span ran
+  (`process.performanceCoreShare`, and the clock on each kind, from `proc_pid_rusage`). A run
+  with under half its CPU time on performance cores is marked invalid, and `run.py` runs it
+  again, up to three times (`CORE_RETRIES`); each retry replaces the last, which is kept as
+  `*.json.superseded`. Runs with under 50 ms of CPU time are not judged.
+- The performance cores' clock varies too (`process.performanceClockGHz`), from about 2 to
+  4 GHz on an M4 Max: they share it, and it drops while other work keeps several of them busy.
+  A frame's time follows it (s7: 1.7 ms at 4.0 GHz, 3.2 ms at 2.2 GHz). Runs are not rejected
+  for it; compare clocks before reading much into a change of under about 1.5×, or run with
+  little else going on.
 - `--offscreen` pushes the windows off screen instead (MetalGraphics then draws through a
   testing-only switch, `RootViewRenderer.drawsWhenOccluded`). macOS often counts an off-screen
   SwiftUI window as hidden even then, such runs are marked invalid, and its WindowServer
   figures would understate SwiftUI: use it only to check something quickly.
-- A run is marked invalid when the Mac warmed past `fair` or a window was hidden while
-  measuring (a locked screen hides them). Each result records the load average, and the report
+- A run is marked invalid when the Mac warmed past `fair`, a window was hidden while
+  measuring (a locked screen hides them), or it ran mostly on the efficiency cores. Each result records the load average, and the report
   warns when other work was heavy. Run on AC power, ideally with little else going on. Runs
   rotate through the apps (run 1 starts with MetalGraphics, run 2 with SwiftUI, run 3 with the
   immediate app) so drift hits all of them.

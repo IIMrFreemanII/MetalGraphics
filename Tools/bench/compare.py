@@ -260,6 +260,17 @@ def build_report(paths, charts_rel="benchmarks"):
                "fixed at 60), while SwiftUI's animations and scrolling may draw up to %s, so a SwiftUI "
                "tick can hold more than one frame and its CPU figures include that extra work. Set the "
                "display to 60 Hz (System Settings > Displays > Refresh rate) for a like-for-like run." % (hz, hz), ""]
+    shares = {}
+    for r in good:
+        share = (r.get("process") or {}).get("performanceCoreShare")
+        if isinstance(share, (int, float)):
+            shares.setdefault(r.get("app"), []).append(share)
+    if shares:
+        kept = ", ".join("%s %.0f %%" % (app, 100 * sorted(v)[len(v) // 2]) for app, v in sorted(shares.items()))
+        md += ["**Cores.** A quiet run's app is in the background, and macOS often keeps it on the efficiency "
+               "cores, where a frame takes several times longer than on the performance cores the app in front "
+               "gets. Runs with under half their CPU time on performance cores are left out and run again "
+               "(see Invalid runs). Median share on performance cores of the runs kept: %s." % kept, ""]
 
     scenarios = sorted({key[0] for (_, key) in agg})
     by_scenario = {s: {k: v for k, v in agg.items() if k[1][0] == s} for s in scenarios}

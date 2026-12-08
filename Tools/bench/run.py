@@ -70,6 +70,10 @@ CHECK_RUNS, CHECK_DURATION, CHECK_WARMUP = 3, 4.0, 2.0
 DEFAULT_RUNS, DEFAULT_DURATION, DEFAULT_WARMUP = 2, 4.0, 2.0
 # Without --runs: 2 runs per point, and a third where those two disagree by more than this.
 ADAPTIVE_TOLERANCE = 0.10
+# How many times a run that macOS kept on the efficiency cores is run again. A quiet run's app
+# is a background accessory, and macOS often schedules it there, several times slower than
+# the performance cores the app in front gets: such a run measures the scheduler, not the app.
+CORE_RETRIES = 3
 
 
 # ---------------------------------------------------------------- the matrix
@@ -482,7 +486,9 @@ def check_main(args):
         if not configs:
             print("no check configs match --scenarios %s" % args.scenarios)
             return 2
-    execute(plan_runs(configs, check_apps, runs), out, duration, warmup)
+    planned = plan_runs(configs, check_apps, runs)
+    execute(planned, out, duration, warmup)
+    retry_efficiency_runs(planned, out, duration, warmup)
     results = benchlib.load_results([out])
     machine = load_machine(results)
     if machine is None:
@@ -577,6 +583,44 @@ def print_plan(planned, duration, warmup, adaptive=False):
              "; plus a third run where the first two disagree" if adaptive else ""))
 
 
+def on_efficiency_cores(result):
+    """Whether the app marked this run invalid for running mostly on the efficiency cores."""
+    return not benchlib.is_valid(result) and any("efficiency cores" in n for n in result.get("notes") or [])
+
+
+def supersede(path):
+    """Sets a result aside, out of every figure: `x.json` becomes `x.json.superseded`."""
+    try:
+        path.rename(path.with_name(path.name + ".superseded"))
+    except OSError:
+        pass
+
+
+def retry_efficiency_runs(planned, out_dir, duration, warmup, trace=None):
+    """Runs again, up to `CORE_RETRIES` times, each of `planned` that ran mostly on the
+    efficiency cores. Every retry replaces the result before it; one still on the efficiency
+    cores after the last stays, and the report lists it as invalid."""
+    def stuck(run):
+        try:
+            return on_efficiency_cores(json.loads(result_path(out_dir, run).read_text()))
+        except (OSError, ValueError):
+            return False
+    pending = [run for run in planned if stuck(run)]
+    for attempt in range(1, CORE_RETRIES + 1):
+        if not pending:
+            return
+        print("%d run(s) ran mostly on the efficiency cores; running them again (%d of %d)"
+              % (len(pending), attempt, CORE_RETRIES), flush=True)
+        retries = [run._replace(r=run.r % 100 + 100 * attempt) for run in pending]
+        execute(retries, out_dir, duration, warmup, trace)
+        for old in pending:
+            supersede(result_path(out_dir, old))
+        pending = [run for run in retries if stuck(run)]
+    if pending:
+        print("%d run(s) stayed on the efficiency cores after %d retries; left out as invalid"
+              % (len(pending), CORE_RETRIES), flush=True)
+
+
 def unsettled(results, tolerance=ADAPTIVE_TOLERANCE):
     """The (app, config key) pairs whose runs disagree: UI CPU per tick or app CPU differ by more
     than `tolerance` between the fastest and slowest run, or a run was invalid."""
@@ -626,6 +670,7 @@ def matrix_main(args):
         "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "machine": hw_model(), "args": vars(args)}, indent=1, sort_keys=True, default=str))
     execute(planned, out, duration, warmup, args.trace)
+    retry_efficiency_runs(planned, out, duration, warmup, args.trace)
     if adaptive:
         shaky = unsettled(benchlib.load_results([out]))
         extra = [Run(runs + 1, c, app) for c in configs for app in apps
@@ -633,6 +678,7 @@ def matrix_main(args):
         if extra:
             print("a third run for %d point(s) whose first two disagree" % len(extra), flush=True)
             execute(extra, out, duration, warmup, args.trace)
+            retry_efficiency_runs(extra, out, duration, warmup, args.trace)
 
     import compare
     full_report = set(apps) == set(ALL) and not scenarios
