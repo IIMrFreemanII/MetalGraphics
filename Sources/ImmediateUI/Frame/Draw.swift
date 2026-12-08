@@ -78,6 +78,7 @@ extension ImmediateContext {
       }
       self.popEffects(to: Int.max, graphics, &effects)
     }
+    if self.debugOutline { self.drawOutline(graphics, outerClip: outerClip) }
   }
 
   @inline(__always)
@@ -388,5 +389,45 @@ extension ImmediateContext {
     guard meta >= 0 else { return nil }
     let m = self.nodes.metas[meta]
     return m.tooltip ? self.string(m.label) : nil
+  }
+}
+
+extension ImmediateContext {
+  /// The layout outline: every node's rect stroked 1 point wide, 2 for an interactive one,
+  /// tinted by kind in the theme's hues. Over everything, unclipped.
+  fileprivate func drawOutline(_ graphics: Graphics2D, outerClip: Int32) {
+    graphics.setClip(outerClip)
+    let nodes = self.nodes
+    let kind = nodes.kind.base, flags = nodes.flags.base, rect = nodes.rect.base
+    let half = graphics.size * 0.5 - self.origin
+    var i = 0
+    while i < nodes.count {
+      defer { i += 1 }
+      // A hidden `firstThatFits` candidate has no rect worth showing.
+      if flags[i].contains(.hidden) { i = Int(nodes.end[i]) - 1; continue }
+      let r = rect[i]
+      guard r.z > 0, r.w > 0 else { continue }
+      let hue: ThemeHue
+      switch kind[i] {
+      case .root: hue = .gray
+      case .vstack: hue = .blue
+      case .hstack: hue = .teal
+      case .zstack: hue = .indigo
+      case .spacer: hue = .brown
+      case .text: hue = .green
+      case .shape: hue = .pink
+      case .scroll: hue = .orange
+      case .list: hue = .purple
+      case .divider: hue = .yellow
+      case .icon: hue = .mint
+      case .custom: hue = .red
+      case .image: hue = .badgeMethod
+      case .canvas: hue = .badgeClass
+      case .fits: hue = .badgeEnum
+      }
+      let width: Float = flags[i].contains(.interactive) ? 2 : 1
+      graphics.draw(
+        roundedRect: float2(r.x, r.y) - half, size: float2(r.z, r.w), radii: .zero, color: .hue(hue, alpha: 0.85), strokeWidth: width)
+    }
   }
 }

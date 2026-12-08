@@ -404,3 +404,11 @@ in one extra frame; `lastRect` reads last frame's rects. `firstThatFits` records
 (each keeps its state) and hides all but the winner with a new `hidden` flag (`NodeFlags` is now
 16 bits), which layout, drawing, hashing, hit-testing and automation skip. With `.both`, the width
 pass keeps the candidates that fit the width and the height pass picks the first of those.
+
+**Q8** (a Sonnet subagent, reviewed). `VisualLineMap` (core) holds rows per line in a Fenwick tree;
+soft wrap and folding share it (a hidden line is 0 rows). The immediate editor is monospaced and
+counts a tab as one column. A width change re-measures the lines in view first, then 2 000 lines a
+frame. Gutter chevrons are animated icons labelled "Fold N"; ⌥⌘← / ⌥⌘→ fold and unfold at the
+caret; an edit in a collapsed range unfolds it. `debugOutline` (or `METALGRAPHICS_LAYOUT_OUTLINE=1`)
+strokes node rects by kind. Hot reload of an immediate window's closure is documented but not
+checked live.

@@ -85,7 +85,7 @@ Demo's *Immediate* page is one.
 | Navigation | `sidebar { }`, `sidebarSection(_:)`, `sidebarLink(_:selected:) -> Bool`, `navigationBar(_:leading:trailing:)`, `navigationStack(_ id:depth:title:onBack:) { level in }` (the app owns the path; only the top page is recorded; Back, Escape and ⌘[ report `onBack` after the page; pushes and pops slide; covered pages keep their widgets' state), `splitView(_ id:sidebarWidth:sidebar:detail:)` |
 | Vector canvas | `canvas(_ id:width:height:mode:) { c in c.circle(…).fill(…); c.path(handle).stroke(…).trim(to:).rotation(degrees:) }`: circles, ellipses, rounded rects and lines are analytic; paths come from `path(d:)` / `makePath { }` and never re-bake; a shape's `hovered` / `clicked` hit its exact outline as drawn last frame |
 | Drag and drop | `draggable(_ id:payload:) { }` (an `Int` payload; a capsule follows the pointer), `dropTarget(_ id:) { isTargeted in } -> Int?` (the payload on release over it) |
-| Code editor | `textEditor(_:editor:)` over an `ImmediateTextEditor` (the core's `EditorState`, an optional `SwiftStyler`): visible lines only, gutter, selection, caret, the editor commands, input methods |
+| Code editor | `textEditor(_:editor:)` over an `ImmediateTextEditor` (the core's `EditorState`, an optional `SwiftStyler`): visible rows only, gutter, selection, caret, the editor commands, input methods; `softWrap` wraps at the width (a `VisualLineMap` of rows per line, Fenwick prefix sums in the core; arrows, Home/End, clicks follow visual rows); `foldRanges` (logical line ranges, set by the app) give gutter chevrons labelled "Fold N", `toggleFold(atLine:)`, `fold`/`unfold`, ⌥⌘← / ⌥⌘→; a collapsed range's lines take 0 rows in the same map, show "…", and an edit inside unfolds it |
 | Identity | `id(_ key:) { }`, `id(index:) { }` |
 | State | `scrollOffset(_:)`, `setScrollOffset(_:_:)`, `requestFrame()` |
 
@@ -214,3 +214,13 @@ paints, texts, images) into the ghost columns, which keep their size across remo
 removal allocates nothing. Node columns are kept one frame for that copy: twice the column memory,
 no extra work. An animated icon at rest draws from its settled pose; a moving one steps its player
 (parts × properties) each frame until it settles.
+
+## Layout outline
+
+`ui.debugOutline = true` (or `METALGRAPHICS_LAYOUT_OUTLINE=1` in the environment, which sets its
+initial value) strokes every node's rect after the frame is drawn: 1 point wide, 2 for an
+interactive node, tinted by node kind with the theme's hues (vstack blue, hstack teal, zstack
+indigo, text green, shape pink, scroll orange, list purple, icon mint, divider yellow, spacer
+brown). It draws over everything, unclipped, and turning it on or off redraws the window. It is
+the retained `LayoutOutline`'s counterpart; a `demo.immediateOutline` command and per-node labels
+are not built yet.
