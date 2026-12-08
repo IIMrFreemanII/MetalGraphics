@@ -169,6 +169,7 @@ let package = Package(
     .executableTarget(
       name: "ImmediateStorybook",
       dependencies: ["ImmediateUI", "MetalGraphicsCore", "MetalGraphicsAutomation", "MetalGraphicsLib"],
+      resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
     ),
@@ -195,6 +196,7 @@ let package = Package(
     .testTarget(
       name: "ImmediateStorybookTests",
       dependencies: ["ImmediateStorybook", "ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "MetalGraphicsAutomation"],
+      exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(name: "EditorCoreTests", dependencies: ["EditorCore", "SwiftCodeModel"], swiftSettings: swiftSettings),

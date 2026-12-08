@@ -29,6 +29,20 @@ import MetalGraphicsCore
         Store.edit { $0.setAppearance(index) }
         return inspect()
       },
+      "storybook.setBackground": { a in
+        guard let value = a["background"].string?.lowercased(), let index = StorybookState.backgrounds.firstIndex(of: value) else {
+          throw invalid("background must be content, grouped, window, card or wallpaper.")
+        }
+        Store.edit { $0.setBackground(index) }
+        return inspect()
+      },
+      "storybook.setWidth": { a in
+        guard let value = a["width"].string?.lowercased() ?? a["width"].number.map({ String(Int($0)) }),
+          let index = StorybookState.widths.firstIndex(of: value)
+        else { throw invalid("width must be fit, 320, 480, 600, 800 or 1024.") }
+        Store.edit { $0.setWidth(index) }
+        return inspect()
+      },
       "storybook.zoom": { a in
         switch a["to"].string?.lowercased() {
         case "actual": StoryCommands.actualSize()
@@ -68,6 +82,8 @@ import MetalGraphicsCore
         "stories": .array(catalog.allStories.map { .string($0.rawValue) }),
         "mode": .string(StorybookState.modes[Int(s.mode)]),
         "appearance": .string(StorybookState.appearances[Int(s.appearance)]),
+        "background": .string(StorybookState.backgrounds[Int(s.background)]),
+        "width": .string(StorybookState.widths[Int(s.width)]),
         "zoom": .number(s.zoom),
         "outline": .bool(s.outline),
         "args": .object(args),
@@ -148,6 +164,12 @@ import MetalGraphicsCore
     if let mode = a["mode"].string { if mode == "docs" { StoryCommands.showDocs() } else { StoryCommands.showCanvas() } }
     if let name = a["appearance"].string, let index = StorybookState.appearances.firstIndex(of: name) {
       Store.edit { $0.setAppearance(index) }
+    }
+    if let name = a["background"].string, let index = StorybookState.backgrounds.firstIndex(of: name) {
+      Store.edit { $0.setBackground(index) }
+    }
+    if let name = a["width"].string, let index = StorybookState.widths.firstIndex(of: name) {
+      Store.edit { $0.setWidth(index) }
     }
     if let zoom = a["zoom"].number { Store.edit { $0.setZoom(zoom) } }
     if let outline = a["outline"].bool { Store.edit { $0.setOutline(outline) } }
