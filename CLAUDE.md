@@ -59,7 +59,8 @@ describes what is on screen (`AppScene(_:id:mode:frame:)`, `ui.vstack { ui.text(
 It never imports `MetalGraphicsLib`. It is written data-oriented (flat columns of plain values,
 indices, linear passes, no allocation in steady state): keep it so, and keep
 `ImmediateBudgetTests` and `ImmediatePassBenchTests` green in release builds. Guide:
-`docs/ImmediateMode.md`; plan and benchmark comparison: `docs/ImmediateModePlan.md`.
+`docs/ImmediateMode.md`; plan and benchmark comparison: `docs/ImmediateModePlan.md`; what is
+left to port from the retained UI: `docs/ImmediateParityPlan.md`.
 
 ## Automation
 

@@ -563,4 +563,6 @@ valid points; a run on a quiet machine, or with `--visible` (the apps in front, 
 scheduler keeps on the performance cores, but which takes over the screen), is still needed
 before `docs/Benchmarks.md` can state conclusions. Until then the measured evidence is the first
 (pre-#49) table under *P2* and its two valid post-#49 points. Also open: a text cache that keeps
-fewer one-frame entries (s6), the colour and date pickers, an icon node.
+fewer one-frame entries (s6). Porting the rest of the retained UI (icons and images, the colour
+and date pickers, shadows and transitions, vector canvas, navigation, child windows and floating
+docks, gestures and geometry, editor wrap and folding) is planned in `docs/ImmediateParityPlan.md`.
