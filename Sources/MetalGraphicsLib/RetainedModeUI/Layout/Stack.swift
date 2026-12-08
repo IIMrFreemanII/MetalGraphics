@@ -32,25 +32,27 @@ public class StackElement : MultiChildElement {
   var crossKey: AlignmentKey { AlignmentKey(axis: 1 - self.axis, .fraction(0.5)) }
 
   /// The stack's size from the last layout pass.
-  private var mainLength: Float = 0
-  private var crossLength: Float = 0
+  @exclusivity(unchecked) private var mainLength: Float = 0
+  @exclusivity(unchecked) private var crossLength: Float = 0
 
   // Scratch for the layout of one pass, reused so layout allocates nothing once warmed up.
+  // Touched only by this stack, on its window's thread, inside one call: unchecked, so a pass
+  // pays no exclusivity check per access (they were a fifth of a layout walk).
   // Indexed by position among the children taking part (`live`), not by index in `children`.
-  private var live: [UIElement] = []
-  private var isSpacer: [Bool] = []
-  private var minLengths: [Float] = []
-  private var maxLengths: [Float] = []
-  private var priorities: [Float] = []
-  private var lengths: [Float] = []
-  private var order: [Int] = []
-  private var sizes: [float2] = []
-  private var crossOffsets: [Float] = []
+  @exclusivity(unchecked) private var live: [UIElement] = []
+  @exclusivity(unchecked) private var isSpacer: [Bool] = []
+  @exclusivity(unchecked) private var minLengths: [Float] = []
+  @exclusivity(unchecked) private var maxLengths: [Float] = []
+  @exclusivity(unchecked) private var priorities: [Float] = []
+  @exclusivity(unchecked) private var lengths: [Float] = []
+  @exclusivity(unchecked) private var order: [Int] = []
+  @exclusivity(unchecked) private var sizes: [float2] = []
+  @exclusivity(unchecked) private var crossOffsets: [Float] = []
   /// Where the guide children are lined up on lies across the stack, from the last `layout`.
-  private var alignedLine: Float = 0
+  @exclusivity(unchecked) private var alignedLine: Float = 0
   /// Where each child goes across the stack, from the last committed layout. Kept apart from the
   /// scratch above, which measuring the stack for a guide may overwrite before it is placed.
-  private var placedCross: [Float] = []
+  @exclusivity(unchecked) private var placedCross: [Float] = []
 
   init(axis: Int, spacing: Float) {
     self.axis = axis

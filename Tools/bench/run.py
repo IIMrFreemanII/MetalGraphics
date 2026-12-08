@@ -57,8 +57,12 @@ CHECK_CONFIGS = [
     Config("s1-static", 1000, 1, "", (MG,)),
     Config("s2-redraw", 500, 1, "", (MG,)),
     Config("s4-scroll", 10000, 1, "", (MG,)),
+    # A walk over every item per pass once made scrolling 100k rows twice as slow as 10k.
+    Config("s4-scroll", 100000, 1, "", (MG,)),
     Config("s5-edits", 1000, 1, "", (MG,)),
     Config("s6-fanout", 1000, 1, "", (MG,)),
+    # Live resize: every width changes, so it lays out and re-breaks text every frame.
+    Config("s7-resize", 200, 1, "", (MG,)),
     Config("s8-windows", 500, 3, "", (MG,)),
 ]
 CHECK_RUNS, CHECK_DURATION, CHECK_WARMUP = 3, 4.0, 2.0

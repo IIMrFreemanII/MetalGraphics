@@ -58,7 +58,9 @@ open class SingleChildElement : UIElement {
     guard old !== element else { return }
     self.child = element
 
-    guard self.mounted else { return }
+    // Unmounted, or mounting: `handleMount` mounts the child next, and whoever mounts this
+    // element lays it out.
+    guard self.mounted, !self.isMounting else { return }
     context.invalidate([.layout, .treeOrder], animation: animation)
 
     if let old {

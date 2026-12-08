@@ -49,7 +49,12 @@ public final class ThreadState {
 
   /// See `TextScope`.
   var textScope = TextEnvironment()
+  /// `textScope` interned in `textStyles`; 0 is `TextEnvironment()`.
+  var textScopeID: UInt32 = 0
+  var textStyles = TextStyleTable()
   var textDepth = 0
+  /// How many paragraphs this thread's texts shaped: for tests and the profile print.
+  package var textShapings = 0
   /// The glyphs this thread has laid out, copied from `FontManager`'s shared cache.
   var glyphs: [GlyphKey: GlyphMetrics] = [:]
   /// Filled by each draw of a text whose runs differ in colour; never shrinks.

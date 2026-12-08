@@ -1,7 +1,7 @@
 # Closing the gaps the SwiftUI benchmarks found
 
-Status: planned. Each phase is its own PR, checked with `python3 Tools/bench/run.py --check` and
-the quick matrix (`docs/Benchmarking.md`).
+Status: phases 0–2 built (see "Progress" at the end); 3, 4 and 5 under way. Each phase is
+checked with `python3 Tools/bench/run.py --check` and the quick matrix (`docs/Benchmarking.md`).
 
 [Benchmarks.md](Benchmarks.md) shows MetalGraphics well ahead on animations (4–9×), glass
 (5–9×) and fan-out (2–3.6×), and behind wherever the tree has to be laid out again:
@@ -330,3 +330,49 @@ Target: an empty window under 100 MB, and each extra window (popover, menu, dock
 Phase 0 goes first. After it, phases 1, 2 and 5 touch separate files (`Text`/`TextLayout`,
 `LazyStack`/`ScrollView`, `Graphics2D` and the renderer) and can go in parallel. Phase 3
 follows them.
+
+## Progress
+
+### Phases 0–2 (built together: they share `UIElement`, `Text` and the tests)
+
+UI-thread CPU per tick, median of 3 runs, before → after (`run.py --check`):
+
+| scenario | before | after |
+|---|---:|---:|
+| s4 scroll, 10k rows | 6.5 ms | 1.7 ms |
+| s4 scroll, 100k rows | 12.5 ms | 0.9 ms |
+| s5 keyed edits | 4.9 ms | 1.4 ms |
+| s2 redraw, 500 rows | 6.2 ms | 4.7 ms |
+| s8, 3 windows | 6.4 ms | 4.6 ms |
+| s7 resize | 60.7 ms | 27.9 ms |
+
+What was built, and where it departs from the plan:
+
+- **Phase 0.**
+  - `UIElement.parent` reads an `unowned(unsafe)` container, cleared on unmount. An
+    overlay's anchor is the one `weak` reference left (`OverlayLayer.mountedFrom`).
+  - `StackElement`'s scratch arrays and `UIElement.measureCache` are
+    `@exclusivity(unchecked)`.
+  - Text scopes are interned per thread (`TextStyleTable`, `TextScope.currentID`), so a
+    measure compares two integers.
+  - Not done: loops through buffer pointers. With the fast ARC path the remaining retains
+    are cheap, and phase 3 removes most of the walk.
+  - `ModelObservers` keeps its `weak` element references, deliberately (a window freed without
+    unmounting), so components that read a model still get side tables.
+- **Phase 1.**
+  - A proposal with room for the ideal layout returns it (`Text.idealLayout`).
+  - The attributed string and typesetter are kept per text (`ShapingSource`), so a new width
+    only breaks lines.
+  - Not built: the per-thread shaping table with a glyph arena, and batch or parallel shaping.
+    With shaping gone from scroll and edit frames they no longer pay for themselves. Revisit if
+    first-frame cost (s1 at 10k rows) matters.
+- **Phase 2.**
+  - The per-frame layout pass while scrolling was each row's component building its body on
+    first mount through `setChild`, which asked for a full layout and tree rebuild. Content set
+    while an element mounts (`UIElement.isMounting`) now asks for nothing, since whoever mounts
+    the element lays it out.
+  - `LazyStack` keeps lengths by index, with prefix sums in a Fenwick tree (`PrefixSums`).
+  - Rows already built are still sized each pass; phase 3 makes that a skip.
+- Tests: `LayoutCostTests` (shapings counted, layout passes while scrolling, prefix sums
+  against a walk, rows of mixed lengths).
+- The regression check now includes s4 at 100k rows and s7 resize.

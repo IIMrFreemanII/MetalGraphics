@@ -59,12 +59,13 @@ open class MultiChildElement : UIElement {
   // transition animate in.
   public func replaceChildren(_ elements: [UIElement], _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     let old = self.children
-    context.invalidate([.layout, .treeOrder], animation: animation)
-
-    guard self.mounted else {
+    // Unmounted, or mounting: `handleMount` mounts the children next, and whoever mounts this
+    // element lays it out.
+    guard self.mounted, !self.isMounting else {
       self.children = elements
       return
     }
+    context.invalidate([.layout, .treeOrder], animation: animation)
 
     let oldIdentities = Set(old.map { ObjectIdentifier($0) })
     let newIdentities = Set(elements.map { ObjectIdentifier($0) })

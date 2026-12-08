@@ -102,8 +102,8 @@ frame, not frame rate.
 
 ## The regression check
 
-`run.py --check` runs MetalGraphics alone: s1, s2, s4, s5, s6 and s8 at fixed sizes, 3 runs of
-4 s each, about 3 minutes. It compares against `Benchmarks/baselines/<model>-<hz>hz.json` and
+`run.py --check` runs MetalGraphics alone: s1, s2, s4 (10k and 100k rows), s5, s6, s7 and s8 at fixed sizes, 3 runs of
+4 s each, about 4 minutes. It compares against `Benchmarks/baselines/<model>-<hz>hz.json` and
 fails when a scenario's median frame time or UI CPU per tick is over 15 % worse, p95 frame time
 over 25 % worse, footprint over 20 % larger, or the app no longer goes idle once its driver stops
 (over 0.5 % CPU). A failing scenario runs again once before it counts. It refuses to run on
