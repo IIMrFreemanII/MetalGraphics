@@ -70,6 +70,12 @@ Demo's *Immediate* page is one.
 | Disclosure | `disclosure(_:) { }` (content recorded only while expanded; returns whether it is) |
 | Form | `labeled(_:) { }`, `form { }`, `section(_:footer:) { }`, `formRow(_:) { }`: the retained `Form`, `Section` and `LabeledContent` look |
 | Overlays | `popover(_:isPresented:placement:onDismiss:)`, `menu(_:) { menuItem(_:checked:shortcut:) … menuDivider() }`, `contextMenu(_:)` (on the widget before it), `sheet(_:isPresented:onDismiss:)`, `alert(_:message:isPresented:onDismiss:actions:)`, `findBar(query:matches:current:)`, tooltips from `.help` after a 0.6 s rest |
+| Docking | `dockArea(_ id:layout:host:panel:) -> Bool`: a host of the core's `DockLayout` as tab groups and splits (the retained `DockArea`'s model): click a tab to show it, × closes, drag a divider to resize (60 pt least), drag a tab onto a group's middle to join it or its outer quarter to split; true on the frame the layout changed. No floating trees or windows yet |
+| Table | `table(_ id:rows:columns:selection:sort:header:width:cell:) -> Bool` (header click sorts, again reverses; row click and ↑ ↓ select; header dividers resize; only rows in view recorded; `TableSort` is the app's to apply) |
+| Outline | `outline(_ id:count:depth:hasChildren:isExpanded:selection:onToggle:row:) -> Bool` (the caller passes its visible rows flat; indicator click or ← → calls `onToggle`; ↑ ↓ select; virtualised) |
+| Navigation | `sidebar { }`, `sidebarSection(_:)`, `sidebarLink(_:selected:) -> Bool`, `navigationBar(_:leading:trailing:)` |
+| Drag and drop | `draggable(_ id:payload:) { }` (an `Int` payload; a capsule follows the pointer), `dropTarget(_ id:) { isTargeted in } -> Int?` (the payload on release over it) |
+| Code editor | `textEditor(_:editor:)` over an `ImmediateTextEditor` (the core's `EditorState`, an optional `SwiftStyler`): visible lines only, gutter, selection, caret, the editor commands, input methods |
 | Identity | `id(_ key:) { }`, `id(index:) { }` |
 | State | `scrollOffset(_:)`, `setScrollOffset(_:_:)`, `requestFrame()` |
 
