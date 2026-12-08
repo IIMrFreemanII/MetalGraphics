@@ -153,7 +153,11 @@ extension ImmediateContext {
     let meta = self.nodes.metas.append(NodeMeta(label: title, role: .menuItem, value: checked ? 1 : 0))
     self.open(.hstack, row.spacing(theme.spacing.sm), id: id, align: float2(0, 0.5), flags: .interactive, interact: state.slot, meta: meta)
     let ink: float4 = state.hovered ? .accentForeground : .label
-    self.appendText(checked ? "✓" : " ", role: .body, color: ink, lineLimit: 1, style: Style().frame(width: 14))
+    if checked {
+      self.icon(.checkmark, size: 12, color: ink, .frame(width: 14))
+    } else {
+      self.append(.spacer, Style().frame(width: 14, height: 1))
+    }
     self.appendText(title, role: .body, color: ink, lineLimit: 1, style: Style())
     if !shortcut.isEmpty {
       self.append(.spacer, Style())

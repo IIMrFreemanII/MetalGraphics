@@ -4,7 +4,7 @@ import simd
 /// What a node is. One `switch` on it per pass.
 @usableFromInline
 enum NodeKind: UInt8, BitwiseCopyable, Sendable {
-  case root, vstack, hstack, zstack, spacer, text, shape, scroll, list, divider, icon, custom
+  case root, vstack, hstack, zstack, spacer, text, shape, scroll, list, divider, icon, custom, image
 }
 
 /// Per-node bits read by every pass.
@@ -121,6 +121,27 @@ struct OverlayPayload: BitwiseCopyable {
     self.placement = placement.rawValue
     self.point = point
     self.gap = gap
+  }
+}
+
+/// An image node's payload: a slot of the context's image table and how it is drawn.
+@usableFromInline
+struct ImagePayload: BitwiseCopyable {
+  @usableFromInline var source: Int32
+  /// The foreground: a template's colour, an SVG's `currentColor`.
+  @usableFromInline var tint: float4
+  @usableFromInline var template: Bool
+  @usableFromInline var mode: ImageMode
+  /// The image's own size, in points.
+  @usableFromInline var natural: float2
+
+  @inlinable
+  init(source: Int32, tint: float4, template: Bool, mode: ImageMode, natural: float2) {
+    self.source = source
+    self.tint = tint
+    self.template = template
+    self.mode = mode
+    self.natural = natural
   }
 }
 
@@ -249,6 +270,7 @@ struct Nodes {
   @usableFromInline var texts = Column<TextPayload>(capacity: 128)
   @usableFromInline var metas = Column<NodeMeta>(capacity: 64)
   @usableFromInline var overlays = Column<OverlayPayload>(capacity: 8)
+  @usableFromInline var images = Column<ImagePayload>(capacity: 32)
 
   @inlinable init() {}
 
@@ -260,6 +282,7 @@ struct Nodes {
     self.spec.removeAll(); self.size.removeAll(); self.minSize.removeAll(); self.rect.removeAll(); self.clip.removeAll()
     self.paint.removeAll(); self.payload.removeAll(); self.interact.removeAll(); self.meta.removeAll()
     self.paints.removeAll(); self.texts.removeAll(); self.metas.removeAll(); self.overlays.removeAll()
+    self.images.removeAll()
   }
 
   func deallocate() {
@@ -268,6 +291,7 @@ struct Nodes {
     self.spec.deallocate(); self.size.deallocate(); self.minSize.deallocate(); self.rect.deallocate(); self.clip.deallocate()
     self.paint.deallocate(); self.payload.deallocate(); self.interact.deallocate(); self.meta.deallocate()
     self.paints.deallocate(); self.texts.deallocate(); self.metas.deallocate(); self.overlays.deallocate()
+    self.images.deallocate()
   }
 
   /// Appends a node under `parent` (-1 for the root) and links it as that parent's last child.

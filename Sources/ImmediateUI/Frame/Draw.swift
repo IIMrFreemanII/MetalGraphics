@@ -126,6 +126,10 @@ extension ImmediateContext {
       }
     }
 
+    if self.nodes.kind[i] == .image {
+      self.drawImage(i, graphics, position: position, size: size, dim: dim)
+    }
+
     if f.contains(.clips), i > 0 {
       var c = float4(r.x + self.origin.x, r.y + self.origin.y, r.x + r.z + self.origin.x, r.y + r.w + self.origin.y)
       if clips.count > 0 {
@@ -250,6 +254,10 @@ extension ImmediateContext {
         add(t.hash)
         add(t.color)
         add(UInt64(t.layout))
+      } else if kind[i] == .image {
+        let p = self.nodes.images[payload[i]]
+        add(UInt64(UInt32(bitPattern: p.source)) | UInt64(p.mode.rawValue) << 32 | (p.template ? 1 << 40 : 0))
+        add(p.tint)
       }
     }
     add(UInt64(self.size.x.bitPattern) | UInt64(self.size.y.bitPattern) << 32)

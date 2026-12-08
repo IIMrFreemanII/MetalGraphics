@@ -53,6 +53,8 @@ public final class ImmediateContext {
   /// While drawing: the end of the disabled subtree being drawn, 0 for none.
   var disabledUntil = 0
   var fonts = FontTable()
+  /// Every image and theme icon drawn so far, loaded once: what an image node's slot points at.
+  @usableFromInline var images = ImageTable()
 
   // MARK: What a frame reads
 

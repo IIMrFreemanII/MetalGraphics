@@ -82,8 +82,7 @@ extension ImmediateContext {
         let toggleMeta = self.nodes.metas.append(NodeMeta(label: "Toggle \(i)", role: .button, value: isExpanded(i) ? 1 : 0))
         self.open(.zstack, Style().frame(width: ListMetrics.indicatorWidth, height: rowHeight), id: toggleID, align: float2(0.5, 0.5),
                   flags: .interactive, interact: toggle.slot, meta: toggleMeta)
-        // The retained chevron turns from pointing right to down; drawn here as a glyph, as `disclosure` does.
-        self.appendText(isExpanded(i) ? "▾" : "▸", role: .body, color: .secondaryLabel, lineLimit: 1, style: Style())
+        self.icon(isExpanded(i) ? .chevronDown : .chevronRight, size: 10, color: .secondaryLabel)
         self.close()
       } else {
         self.append(.zstack, Style().frame(width: ListMetrics.indicatorWidth, height: 1))
