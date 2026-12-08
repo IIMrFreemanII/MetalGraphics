@@ -400,7 +400,7 @@ final class PickerMark : UIRenderableElement {
 
   override func calcPosition(_ position: float2) {
     self.position = position
-    self.child?.calcPosition(position)
+    self.child?.layoutPosition(position)
   }
 
   override func render(_ renderer: Graphics2D, _ effect: EffectState) {
@@ -473,7 +473,7 @@ final class PopupFace : UIRenderableElement {
 
   override func calcPosition(_ position: float2) {
     self.position = position
-    self.child?.calcPosition(position + float2(self.inset.left, self.inset.top))
+    self.child?.layoutPosition(position + float2(self.inset.left, self.inset.top))
   }
 
   override func render(_ renderer: Graphics2D, _ effect: EffectState) {

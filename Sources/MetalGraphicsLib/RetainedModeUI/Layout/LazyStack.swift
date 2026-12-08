@@ -68,6 +68,8 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     self.items = items
     self.create = onCreate
     super.init()
+    // Reads the scroll viewport as it is positioned, which moves without anything being sized.
+    self.positionsEveryPass = true
   }
 
   public override func mount(_ context: UIContext) {

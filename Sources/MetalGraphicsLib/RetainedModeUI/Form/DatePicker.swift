@@ -479,7 +479,7 @@ final class DayCell : UIRenderableElement {
   // The number centred.
   override func calcPosition(_ position: float2) {
     self.position = position
-    self.number.calcPosition(position + (CalendarView.cellSize - self.number.getSize()) * 0.5)
+    self.number.layoutPosition(position + (CalendarView.cellSize - self.number.getSize()) * 0.5)
   }
 
   override func render(_ renderer: Graphics2D, _ effect: EffectState) {

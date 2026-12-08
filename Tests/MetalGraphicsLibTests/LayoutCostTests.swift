@@ -145,6 +145,46 @@ final class LayoutCostTests: XCTestCase {
     }
   }
 
+  private var positionings: Int { ThreadState.current.positionRuns }
+
+  func testChangingOneBarsWidthPositionsItsRowOnly() {
+    // As in the s2 benchmark: static rows, one of which animates a bar in a fixed slot.
+    let bar = Rectangle(.red).frame(width: 10, height: 6)
+    let grower = Rectangle(.blue).frame(width: 10, height: 4)
+    let h = UIHarness(size: float2(400, 2000)) {
+      VStack(alignment: .leading, spacing: 2) {
+        grower
+        VList(alignment: .leading, spacing: 2, items: (0..<300).map(CostIndex.init)) { row in
+          HStack(spacing: 4) {
+            Text("Row \(row.id)").frame(width: 80, alignment: .leading)
+            if row.id == 150 {
+              bar.frame(width: 200, height: 6, alignment: .leading)
+            } else {
+              Rectangle(.green).frame(width: 40, height: 6)
+            }
+          }
+        }
+      }
+    }
+    h.settle()
+    for width in stride(from: Float(20), through: 200, by: 20) {
+      let before = self.positionings
+      bar.setWidth(width, h.context)
+      h.step()
+      // The root, the stack, row 150 and what is inside it; the other 299 rows stay put.
+      XCTAssertLessThan(self.positionings - before, 20, "width \(width)")
+    }
+    // Taller at the top: every row below moves, so each is positioned again.
+    self.verifying {
+      for height in stride(from: Float(8), through: 40, by: 8) {
+        grower.setHeight(height, h.context)
+        h.step()
+        bar.setWidth(height * 3, h.context)
+        h.step()
+      }
+    }
+  }
+
   func testInsertingIntoALazyListSizesTheNewRowOnly() {
     let list = LazyVStack(alignment: .leading, items: (0..<1000).map(CostIndex.init)) { item in
       CostRow(index: item.id)

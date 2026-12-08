@@ -37,6 +37,6 @@ public class Padding : SingleChildElement {
   }
 
   public override func calcPosition(_ position: float2) {
-    child?.calcPosition(position + self.inset.topLeft)
+    child?.layoutPosition(position + self.inset.topLeft)
   }
 }

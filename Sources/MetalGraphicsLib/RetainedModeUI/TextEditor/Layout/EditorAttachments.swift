@@ -103,7 +103,7 @@ final class EditorAttachmentLayer : MultiChildElement {
         if size != entry.attachment.size {
           _ = child.relayoutSize(ProposedSize(entry.attachment.size))
         }
-        child.calcPosition(entry.origin)
+        child.layoutPosition(entry.origin)
       }
     }
     // Moved under a still pointer: what is under it changed.

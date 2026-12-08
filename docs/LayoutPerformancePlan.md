@@ -1,6 +1,6 @@
 # Closing the gaps the SwiftUI benchmarks found
 
-Status: phases 0–4 built, and part of 5 (see "Progress" at the end). Each phase is
+Status: phases 0–4 built (3 in two parts), and part of 5 (see "Progress" at the end). Each phase is
 checked with `python3 Tools/bench/run.py --check` and the quick matrix (`docs/Benchmarking.md`).
 
 [Benchmarks.md](Benchmarks.md) shows MetalGraphics well ahead on animations (4–9×), glass
@@ -401,20 +401,69 @@ On the window thread s2 went from 678 to 393 samples in 4 s, and layout from 83 
 - **Departure from the plan.**
   - The state sits on each element (`needsLayout`, and the proposal, size and epoch of its last
     sizing), not in a per-window struct of arrays.
-  - Positions are still a full walk: skipping `calcPosition` safely needs every element that
-    reads more than its origin (lazy stacks and their viewport, title-bar drag regions) to opt
-    out first.
+  - Positions were still a full walk at first; part 2 below skips it.
   - Measure caches stay per pass. A dirty container re-measures only its direct children, which
     was enough for s2.
 - **Checks.**
   - `METALGRAPHICS_LAYOUT_VERIFY=1` lays the tree out again after each pass and logs any
     element whose size or placement differs.
-  - Over the full suite it logs 975 differences with skipping off and the same, plus 2, with it
-    on. The 975 are existing layouts that settle over two passes (dock tabs and panels, flex
-    frames and the editor's console), worth their own look. The 2 extra are in that same console
-    cluster.
+  - Over the full suite it logged 975 differences, skipping on or off: layouts that settled
+    over two passes. Part 2 below removes them.
   - `LayoutCostTests` counts sized elements: a bar's new width sizes under 12 of an 800-element
     tree, and an insert into a 1000-row lazy list sizes under 20.
+
+### Phase 3, part 2: positions, and layouts settled in one pass
+
+- **The position walk skips clean subtrees.**
+  - Containers position children through `UIElement.layoutPosition(_:)` (and `place`, which
+    calls it), not `calcPosition`: 80 call sites, mechanical.
+  - It skips an element put where it was last time (`positionedOrigin`) with nothing in its
+    subtree sized since (`needsPosition`).
+  - Sizing an element marks it and its containers. Inside a pass's sizing the walk up stops at a
+    container this sizing already marked, so it is O(1) amortised; elsewhere it goes to the root.
+    `invalidateLayout(of:)` marks too.
+  - Skips only during a pass's positioning, and not in an animated pass, where moves slide.
+    Positioning outside a pass (scrolling, a field re-placing its text) is never skipped.
+  - Always positioned, with their containers: elements that set `positionsEveryPass` (lazy
+    stacks and the editor's text, which read the scroll viewport), and any element whose
+    `calcPosition` recorded title-bar drag regions, noticed by the count of regions, so app
+    code (the Renderer's title bar) needs nothing. Overlays are always positioned, since their
+    anchors are elsewhere.
+  - `LazyGridElement` reads no viewport and is skipped like any container.
+- **Measured on s2 redraw (500 rows).**
+  - Timed in-process, the position walk went from 2.1 ms to 8 µs per pass.
+  - The frame's `update` phase (`METALGRAPHICS_PROFILE`) went from 2.2 ms to 0.06 ms.
+  - `Tools/bench/profile.py`: 470 → 365 window-thread samples in 4 s, `update` 45 % → 1.5 %.
+  - But `run.py --check`'s UI CPU per tick for s2 did not move, A/B in one build (3.67 and
+    3.47 ms walking, 3.62 and 3.63 ms skipping). In the same runs every later phase (render,
+    grid mapping, upload, encode) ran up to twice as slow, including phases that touch no
+    element. The core seems to clock down once the frame does less, but that is not proven.
+  - The full check passes: s8 with 3 windows 2.8 → 2.2 ms UI CPU per tick, s2 3.3 → 3.5 ms
+    (within its noise), the rest unchanged or better.
+- **Layouts settled in one pass.** `METALGRAPHICS_LAYOUT_VERIFY=1` now also compares where
+  each element ends up in the window. Over the full suite it logs 0 differences, skipping on
+  or off (975 before, 4587 counting window origins). The causes:
+  - **Title-bar placement** (dock tab groups, `NavigationColumn`, `Sidebar`; nearly all of
+    them, including the dock panels, flex frames, stacks and scroll views inside). Whether an
+    element touches the window's top is known only once it is positioned, and it sized from
+    the last pass's answer, then asked for another pass. Each of them fills what it is offered,
+    so its own size does not depend on that answer: `TitleBarPlacement.settle` now has it
+    re-size itself in place (`UIElement.resizeInPlace`, its last proposal) before it positions
+    its children. Only one offered no length, whose size then moves, still has the tree laid
+    out once more (intended, and logged by verify mode if it ever happens in a test).
+  - **The editor's gutter** measured its digits in the layout's font, which the text brings up
+    to date only when it is sized, after the gutter. It reads the font the editor resolved in
+    the same pass.
+  - **The editor's text height** came from estimated line heights; positioning shapes the
+    lines in view, which measures them, and the scroll view learned their real height only
+    at the next edit. `TextEditor.calcPosition` now hands it over at once
+    (`ScrollView.contentSizeDidChange`, as an edit does), up to 3 rounds.
+- `LayoutCostTests`: a bar changing width among 300 static rows positions under 20 elements
+  (1807 with skipping off), and rows below a taller element move, checked by verify mode. The
+  verify pass no longer counts in the cost counters.
+- Per-frame cost: one integer compare per placed child, a flag write per sized element, and
+  a count compare per positioned element; no allocation. Idle is unchanged: positioning runs
+  only inside layout passes.
 
 ### Phase 4: live resize
 

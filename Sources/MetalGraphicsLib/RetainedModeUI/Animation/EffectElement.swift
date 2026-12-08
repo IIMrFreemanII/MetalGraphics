@@ -65,7 +65,7 @@ public class EffectElement : SingleChildElement {
 
   public override func calcPosition(_ position: float2) {
     self.position = position
-    child?.calcPosition(position)
+    child?.layoutPosition(position)
   }
 
   /// This element's own effect, anchored at its laid-out centre, then its slide.

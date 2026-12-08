@@ -226,6 +226,8 @@ open class UIElement {
       return self.sizedSize
     }
     thread.layoutSizings &+= 1
+    // Before sizing, so what is sized inside finds this element already marked and stops.
+    self.markNeedsPosition(thread)
     let size = self.calcSize(proposal)
     self.sizedEpoch = epoch
     self.sizedProposal = proposal
@@ -244,13 +246,90 @@ open class UIElement {
     return self.layoutSize(proposal)
   }
 
+  /// Sizes this element again for the proposal its container last offered it, from inside its
+  /// own `calcPosition`: for what it learns only once positioned (whether it touches the window's
+  /// top) that changes how it lays out what is inside. True when its size came out as before, so
+  /// its container's layout still holds; false when it never was sized, or its size moved.
+  internal final func resizeInPlace() -> Bool {
+    guard self.sizedEpoch != .max else { return false }
+    let before = self.sizedSize
+    return self.relayoutSize(self.sizedProposal) == before
+  }
+
   /// Marks this element and every container up to the root to be sized again on the next pass.
   /// O(depth), integer flags only.
   internal final func markNeedsLayout() {
     var current: UIElement? = self
     while let element = current {
       element.needsLayout = true
+      element.needsPosition = true
       current = element.parent
+    }
+  }
+
+  // MARK: Incremental positioning
+  //
+  // A pass positions only what may have moved. `layoutPosition` skips an element's
+  // `calcPosition` when nothing in its subtree was sized since it was last positioned
+  // (`needsPosition` false) and it is put where it was: everything under it then lands where it
+  // did. Sizing an element marks it and its containers (`markNeedsPosition`). An element whose
+  // `calcPosition` reads more than its origin and its subtree's sizes (`positionsEveryPass`)
+  // marks itself again each time it is positioned, so its containers never skip it; so does one
+  // that records title-bar drag regions.
+
+  /// Set when this element or something inside it was sized, or asked to be, since it was last
+  /// positioned; cleared as it is positioned.
+  @exclusivity(unchecked) internal var needsPosition = true
+  /// The thread's `positionMarkEpoch` when this element was last marked inside a pass's sizing.
+  @exclusivity(unchecked) private var positionMarkEpoch: UInt32 = .max
+  /// Where this element was last positioned, through `layoutPosition`; NaN until then.
+  @exclusivity(unchecked) internal private(set) var positionedOrigin = float2(.nan, .nan)
+  /// Set by an element whose `calcPosition` reads more than its origin and the sizes in its
+  /// subtree, such as the scroll viewport (lazy stacks), or records something each pass: it is
+  /// positioned in every pass, and so are its containers. One that records title-bar drag
+  /// regions (`TitleBarInsets.addDragRegion`) needs not set it; that is noticed.
+  public var positionsEveryPass = false
+
+  /// Marks this element and its containers to be positioned in the next pass. O(depth), or
+  /// O(1) inside a pass's sizing, where it stops at a container this sizing already marked:
+  /// containers are sized before what is inside them, so that container's own containers are
+  /// marked too.
+  internal final func markNeedsPosition(_ thread: ThreadState) {
+    let sizing = thread.layoutSizingPhase
+    let epoch = thread.positionMarkEpoch
+    var current: UIElement? = self
+    while let element = current {
+      if sizing {
+        if element.positionMarkEpoch == epoch && element.needsPosition { return }
+        element.positionMarkEpoch = epoch
+      }
+      element.needsPosition = true
+      current = element.parent
+    }
+  }
+
+  /// `calcPosition`, or nothing when this element is put where it was and nothing inside it was
+  /// sized since: what containers position their children with. Skips only inside a layout pass
+  /// (outside one, positioning is forced: content scrolled, a field re-placing its text).
+  public final func layoutPosition(_ position: float2) {
+    let thread = ThreadState.current
+    if thread.positionSkipping, !self.needsPosition, self.positionedOrigin == position {
+      thread.positionSkips &+= 1
+      return
+    }
+    if thread.layoutSizingPhase {
+      // Positioned while sizing: marks made so far no longer prove their containers are marked.
+      thread.positionMarkEpoch &+= 1
+    }
+    thread.positionRuns &+= 1
+    self.needsPosition = false
+    self.positionedOrigin = position
+    let dragRegions = thread.titleBarDragRegions.count
+    self.calcPosition(position)
+    // One that recorded title-bar drag regions (it or something inside), which are collected
+    // afresh each pass, is positioned in every pass like one that says so.
+    if self.positionsEveryPass || thread.titleBarDragRegions.count != dragRegions {
+      self.markNeedsPosition(thread)
     }
   }
 
@@ -423,7 +502,7 @@ open class UIElement {
       child.startSlide(by: old - placement, pass)
     }
     child.placement = placement
-    child.calcPosition(origin)
+    child.layoutPosition(origin)
   }
 
   private func startSlide(by delta: float2, _ pass: LayoutPass) -> Void {

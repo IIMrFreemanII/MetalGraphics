@@ -154,11 +154,11 @@ final class DockRailTile : MultiChildElement {
   }
 
   override func calcPosition(_ position: float2) {
-    self.fill.calcPosition(position)
-    self.press.calcPosition(position)
+    self.fill.layoutPosition(position)
+    self.press.layoutPosition(position)
     for glyph in [self.image, self.letter] as [UIElement] {
       let size = glyph.getSize()
-      glyph.calcPosition(position + ((self.size - size) * 0.5).rounded(.toNearestOrAwayFromZero))
+      glyph.layoutPosition(position + ((self.size - size) * 0.5).rounded(.toNearestOrAwayFromZero))
     }
   }
 }

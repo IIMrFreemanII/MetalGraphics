@@ -252,12 +252,12 @@ public final class Sidebar : UIRenderableElement {
 
   public override func calcPosition(_ position: float2) {
     self.position = position
-    self.titleBarPlacement.settle(position.y, self.context)
+    if self.titleBarPlacement.settle(position.y) { TitleBarPlacement.resize(self, self.context) }
     let top = self.topInset
     if top > NavigationMetrics.sidebarVerticalInset {
       TitleBarInsets.addDragRegion(float4(position.x, position.y, self.size.x, top))
     }
-    self.child?.calcPosition(position + float2(NavigationMetrics.sidebarInset, top))
+    self.child?.layoutPosition(position + float2(NavigationMetrics.sidebarInset, top))
   }
 
   public override func render(_ renderer: Graphics2D, _ effect: EffectState) {
@@ -312,7 +312,7 @@ final class NavigationSplitLayout : UIElement {
   }
 
   override func calcPosition(_ position: float2) {
-    self.sidebar.calcPosition(position)
-    self.detail.calcPosition(position + float2(NavigationMetrics.sidebarWidth, 0))
+    self.sidebar.layoutPosition(position)
+    self.detail.layoutPosition(position + float2(NavigationMetrics.sidebarWidth, 0))
   }
 }

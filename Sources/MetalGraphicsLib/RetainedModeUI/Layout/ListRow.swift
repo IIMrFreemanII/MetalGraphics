@@ -359,7 +359,7 @@ final class ListRowFace : UIRenderableElement {
   override func calcPosition(_ position: float2) {
     self.position = position
     let y = ((self.height - self.contentSize.y) * 0.5).rounded()
-    self.child?.calcPosition(position + float2(self.leading, y))
+    self.child?.layoutPosition(position + float2(self.leading, y))
   }
 
   override func render(_ renderer: Graphics2D, _ effect: EffectState) {
@@ -450,7 +450,7 @@ public final class KindBadge : UIRenderableElement {
   public override func calcPosition(_ position: float2) {
     self.position = position
     let textSize = self.text.getSize()
-    self.text.calcPosition(position + ((float2(repeating: Self.side) - textSize) * 0.5).rounded(.toNearestOrAwayFromZero))
+    self.text.layoutPosition(position + ((float2(repeating: Self.side) - textSize) * 0.5).rounded(.toNearestOrAwayFromZero))
   }
 
   public override func render(_ renderer: Graphics2D, _ effect: EffectState) {

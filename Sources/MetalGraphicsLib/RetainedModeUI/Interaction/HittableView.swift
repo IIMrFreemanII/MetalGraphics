@@ -144,7 +144,7 @@ public class HittableView: SingleChildElement, Hittable, PointerHandling {
   public override func calcPosition(_ position: float2) {
     self.position = position
     
-    child?.calcPosition(position)
+    child?.layoutPosition(position)
   }
 }
 

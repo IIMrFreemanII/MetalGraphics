@@ -473,10 +473,10 @@ public class UIContext {
   /// How many elements a verification found laid out differently: what tests read.
   package nonisolated(unsafe) static var layoutVerifyFailures = 0
 
-  private func layoutSnapshot(_ root: UIElement) -> [ObjectIdentifier: (UIElement, float2, float2?)] {
-    var snapshot: [ObjectIdentifier: (UIElement, float2, float2?)] = [:]
+  private func layoutSnapshot(_ root: UIElement) -> [ObjectIdentifier: (UIElement, float2, float2?, float2)] {
+    var snapshot: [ObjectIdentifier: (UIElement, float2, float2?, float2)] = [:]
     func visit(_ element: UIElement) {
-      snapshot[ObjectIdentifier(element)] = (element, element.getSize(), element.placement)
+      snapshot[ObjectIdentifier(element)] = (element, element.getSize(), element.placement, element.positionedOrigin)
       element.forEachChild(visit)
     }
     visit(root)
@@ -487,10 +487,18 @@ public class UIContext {
   private func verifyIncrementalLayout(root: UIElement, size: float2) {
     let incremental = self.layoutSnapshot(root)
     let thread = ThreadState.current
+    // Not counted: the counters say what the app's own passes cost, verified or not.
+    let counters = (thread.layoutSizings, thread.layoutSkips, thread.positionRuns, thread.positionSkips, thread.textShapings)
+    defer {
+      (thread.layoutSizings, thread.layoutSkips, thread.positionRuns, thread.positionSkips, thread.textShapings) = counters
+    }
     thread.layoutEpoch &+= 1
     LayoutPass.generation &+= 1
+    thread.positionMarkEpoch &+= 1
+    thread.layoutSizingPhase = true
     _ = root.layoutSize(ProposedSize(size))
-    root.calcPosition(.init())
+    thread.layoutSizingPhase = false
+    root.layoutPosition(.init())
     for overlay in self.overlays {
       _ = overlay.layoutSize(ProposedSize(size))
       overlay.calcPosition(.zero)
@@ -500,9 +508,13 @@ public class UIContext {
       guard let before = incremental[id] else { continue }
       let sizeOK = simd_length(before.1 - entry.1) < 0.01
       let placementOK = before.2 == nil || entry.2 == nil || simd_length(before.2! - entry.2!) < 0.01
-      if !sizeOK || !placementOK {
+      // Where it ended up in the window: what a skipped position walk would leave stale. NaN
+      // (never positioned through `layoutPosition`) compares as unknown.
+      let originDelta = simd_length(before.3 - entry.3)
+      let originOK = !(originDelta >= 0.01)
+      if !sizeOK || !placementOK || !originOK {
         Self.layoutVerifyFailures += 1
-        print("layout verify: \(type(of: entry.0)) was \(before.1) at \(String(describing: before.2)), a full pass gives \(entry.1) at \(String(describing: entry.2))")
+        print("layout verify: \(type(of: entry.0)) was \(before.1) at \(String(describing: before.2)) (window \(before.3)), a full pass gives \(entry.1) at \(String(describing: entry.2)) (window \(entry.3))")
       }
     }
   }
@@ -743,17 +755,24 @@ public class UIContext {
       let thread = ThreadState.current
       thread.titleBar = self.titleBar
       thread.titleBarDragRegions.removeAll(keepingCapacity: true)
+      thread.positionMarkEpoch &+= 1
+      thread.layoutSizingPhase = true
       _ = root.layoutSize(ProposedSize(size))
+      thread.layoutSizingPhase = false
       if let animation = self.layoutAnimation {
         LayoutPass.current = LayoutPass(context: self, animation: animation, group: self.layoutGroups.last)
       }
-      root.calcPosition(.init())
+      // Subtrees nothing was sized in, put where they were, are not positioned again
+      // (`UIElement.layoutPosition`). Not in an animated pass, where every move slides.
+      thread.positionSkipping = UIElement.skipsLayout && self.layoutAnimation == nil
+      root.layoutPosition(.init())
       LayoutPass.current = nil
       if thread.titleBarDragRegions != self.titleBarDragRegions {
         self.titleBarDragRegions = thread.titleBarDragRegions
         self.onTitleBarDragRegions?(self.titleBarDragRegions)
       }
-      // After the tree: a popover is placed by its anchor, which that pass just placed.
+      // After the tree: a popover is placed by its anchor, which that pass just placed. Always
+      // positioned, since the anchor is outside it; what is inside may be skipped.
       for overlay in self.overlays {
         _ = overlay.layoutSize(ProposedSize(size))
         overlay.calcPosition(.zero)
@@ -763,6 +782,7 @@ public class UIContext {
         _ = preview.layoutSize(.unspecified)
         preview.calcPosition(.zero)
       }
+      thread.positionSkipping = false
       if Self.verifiesLayout, self.layoutAnimation == nil {
         self.verifyIncrementalLayout(root: root, size: size)
       }

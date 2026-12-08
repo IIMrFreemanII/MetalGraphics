@@ -780,9 +780,9 @@ final class FieldBox : UIRenderableElement {
     }
     let textWidth = self.offsets.last ?? 0
     self.scroll = max(0, min(self.scroll, textWidth - visible))
-    self.text.calcPosition(position + float2(leading, Self.inset.y) - float2(self.scroll, 0))
+    self.text.layoutPosition(position + float2(leading, Self.inset.y) - float2(self.scroll, 0))
     if let icon = self.icon {
-      icon.calcPosition(position + float2(Self.inset.x, ((self.size.y - icon.getSize().y) * 0.5).rounded()))
+      icon.layoutPosition(position + float2(Self.inset.x, ((self.size.y - icon.getSize().y) * 0.5).rounded()))
     }
   }
 

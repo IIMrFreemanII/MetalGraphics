@@ -149,7 +149,7 @@ final class PopoverLayer : OverlayLayer {
   }
 
   override func calcPosition(_ position: float2) {
-    self.scrim.calcPosition(position)
+    self.scrim.layoutPosition(position)
     guard let anchor = self.anchor else { return }
     let anchorMin = anchor.hitPosition
     let anchorMax = anchorMin + anchor.hitSize
@@ -162,7 +162,7 @@ final class PopoverLayer : OverlayLayer {
     x = min(max(x, Self.margin), max(self.windowSize.x - Self.margin - self.cardSize.x, Self.margin))
     let y = self.below ? anchorMax.y + Self.gap : anchorMin.y - Self.gap - self.cardSize.y
     self.cardOrigin = float2(x, y)
-    self.card.calcPosition(self.cardOrigin)
+    self.card.layoutPosition(self.cardOrigin)
   }
 }
 

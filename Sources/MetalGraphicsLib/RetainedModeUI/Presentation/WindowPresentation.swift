@@ -262,7 +262,7 @@ final class WindowPresentation : PresentationRoot {
   }
 
   override func calcPosition(_ position: float2) {
-    self.background.calcPosition(position)
-    self.keys.calcPosition(position)
+    self.background.layoutPosition(position)
+    self.keys.layoutPosition(position)
   }
 }

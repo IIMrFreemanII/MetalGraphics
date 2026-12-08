@@ -109,7 +109,7 @@ final class DockPanelHost : SingleChildElement {
 
   override func calcPosition(_ position: float2) {
     self.position = position
-    self.child?.calcPosition(position)
+    self.child?.layoutPosition(position)
   }
 
   override var clipRect: ClipRect? {
@@ -376,22 +376,22 @@ final class DockTabsView : MultiChildElement {
 
   override func calcPosition(_ position: float2) {
     self.position = position
-    self.titleBarPlacement.settle(position.y, self.area.context)
+    if self.titleBarPlacement.settle(position.y) { TitleBarPlacement.resize(self, self.area.context) }
     if self.style == .rail || self.hidesBar {
-      self.chrome.calcPosition(position)
+      self.chrome.layoutPosition(position)
       for (index, item) in self.shownRail.enumerated() {
         self.place(item, at: position + RailMetrics.tileOrigin(index), in: position)
       }
       if let content, !self.collapsed {
-        content.calcPosition(position + float2(self.style == .rail ? RailMetrics.contentX : 0, 0))
+        content.layoutPosition(position + float2(self.style == .rail ? RailMetrics.contentX : 0, 0))
       }
       self.placeLeaving(in: position)
       return
     }
     let metrics = self.metrics
     let barY = position.y + self.rowHeight
-    self.chrome.calcPosition(position)
-    self.barHandle.calcPosition(float2(position.x, barY))
+    self.chrome.layoutPosition(position)
+    self.barHandle.layoutPosition(float2(position.x, barY))
     var start = metrics.inset
     if self.inTitleBar && self.style == .document {
       start = max(start, TitleBarInsets.current.leading - position.x)
@@ -412,7 +412,7 @@ final class DockTabsView : MultiChildElement {
       }
     }
     if let content {
-      content.calcPosition(position + float2(0, self.rowHeight + self.barHeight))
+      content.layoutPosition(position + float2(0, self.rowHeight + self.barHeight))
     }
     self.placeLeaving(in: position)
   }
@@ -616,23 +616,23 @@ final class DockTabItem : MultiChildElement {
 
   override func calcPosition(_ position: float2) {
     self.position = position
-    self.fill.calcPosition(position)
+    self.fill.layoutPosition(position)
     let iconSize = self.icon.getSize()
     let slot = DockTabMetrics.iconSize.x
-    self.icon.calcPosition(position + float2(self.metrics.padding + ((slot - iconSize.x) * 0.5).rounded(), ((self.size.y - iconSize.y) * 0.5).rounded()))
+    self.icon.layoutPosition(position + float2(self.metrics.padding + ((slot - iconSize.x) * 0.5).rounded(), ((self.size.y - iconSize.y) * 0.5).rounded()))
     let textSize = self.title.getSize()
-    self.title.calcPosition(position + float2(self.leadingWidth, ((self.size.y - textSize.y) * 0.5).rounded()))
+    self.title.layoutPosition(position + float2(self.leadingWidth, ((self.size.y - textSize.y) * 0.5).rounded()))
     if self.badge > 0 {
       let badgeSize = self.badgeText.getSize()
       var x = self.marksOrigin.x + DockTabMetrics.gap
       if self.isEdited { x += DockTabMetrics.dotSize + DockTabMetrics.gap }
       x += ((self.badgeWidth - badgeSize.x) * 0.5).rounded()
-      self.badgeText.calcPosition(float2(x, position.y + ((self.size.y - badgeSize.y) * 0.5).rounded()))
+      self.badgeText.layoutPosition(float2(x, position.y + ((self.size.y - badgeSize.y) * 0.5).rounded()))
     }
-    self.press.calcPosition(position)
-    self.close.calcPosition(self.closeRect.min)
+    self.press.layoutPosition(position)
+    self.close.layoutPosition(self.closeRect.min)
     let rect = self.closeRect
-    self.closeIcon.calcPosition(rect.min + ((rect.max - rect.min - self.closeIcon.getSize()) * 0.5).rounded(.toNearestOrAwayFromZero))
+    self.closeIcon.layoutPosition(rect.min + ((rect.max - rect.min - self.closeIcon.getSize()) * 0.5).rounded(.toNearestOrAwayFromZero))
   }
 }
 
@@ -881,7 +881,7 @@ final class DockSplitView : MultiChildElement {
       if index < self.sashes.count, index < self.nodes.count - 1 {
         var sashOrigin = position
         sashOrigin[a] += offset + DockMetrics.gap * 0.5 - DockMetrics.sashHit * 0.5
-        self.sashes[index].calcPosition(sashOrigin)
+        self.sashes[index].layoutPosition(sashOrigin)
       }
       offset += DockMetrics.gap
     }
@@ -1035,16 +1035,16 @@ final class DockFloatView : MultiChildElement {
     // Laid out where the drag has it: the offset is spent.
     self.dragOrigin = nil
     let size = self.frame.size
-    self.shadow.calcPosition(position)
-    self.clip.calcPosition(position)
-    self.border.calcPosition(position)
-    self.grip.calcPosition(position)
+    self.shadow.layoutPosition(position)
+    self.clip.layoutPosition(position)
+    self.border.layoutPosition(position)
+    self.grip.layoutPosition(position)
     let hit = DockMetrics.resizeHit
     let corner = hit * 2
     for (handle, edges) in self.handles {
       let x: Float = edges.x > 0 ? -hit * 0.5 : edges.z > 0 ? size.x - (edges.y + edges.w > 0 ? corner - hit * 0.5 : hit * 0.5) : corner
       let y: Float = edges.y > 0 ? -hit * 0.5 : edges.w > 0 ? size.y - (edges.x + edges.z > 0 ? corner - hit * 0.5 : hit * 0.5) : corner
-      handle.calcPosition(position + float2(x, y))
+      handle.layoutPosition(position + float2(x, y))
     }
   }
 }
@@ -1171,12 +1171,12 @@ final class DockTitleBar : MultiChildElement {
   }
 
   override func calcPosition(_ position: float2) {
-    self.fill.calcPosition(position)
-    self.handle.calcPosition(position)
+    self.fill.layoutPosition(position)
+    self.handle.layoutPosition(position)
     let titleSize = self.title.getSize()
-    self.title.calcPosition(position + ((self.size - titleSize) * 0.5).rounded(.down))
+    self.title.layoutPosition(position + ((self.size - titleSize) * 0.5).rounded(.down))
     for (index, button) in self.buttons.enumerated() {
-      button.calcPosition(position + float2(12 + Float(index) * 20, (self.size.y - 12) * 0.5))
+      button.layoutPosition(position + float2(12 + Float(index) * 20, (self.size.y - 12) * 0.5))
     }
   }
 }

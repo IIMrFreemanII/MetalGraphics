@@ -53,6 +53,17 @@ public final class ThreadState {
   /// the profile print.
   package var layoutSizings = 0
   package var layoutSkips = 0
+  /// True while a layout pass sizes its tree: see `UIElement.markNeedsPosition`.
+  var layoutSizingPhase = false
+  /// Starts again with each pass's sizing; see `UIElement.markNeedsPosition`.
+  var positionMarkEpoch: UInt32 = 0
+  /// True while a layout pass without a layout animation positions its tree: only then does
+  /// `UIElement.layoutPosition` skip.
+  var positionSkipping = false
+  /// How many elements `layoutPosition` positioned, and how many it skipped as unmoved: for
+  /// tests and the profile print.
+  package var positionRuns = 0
+  package var positionSkips = 0
 
   // MARK: Text
 

@@ -183,7 +183,7 @@ public final class ClipElement : SingleChildElement {
 
   public override func calcPosition(_ position: float2) {
     self.position = position
-    self.child?.calcPosition(position)
+    self.child?.layoutPosition(position)
   }
 
   override var clipRect: ClipRect? {
