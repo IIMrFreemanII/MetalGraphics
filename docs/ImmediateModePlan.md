@@ -485,8 +485,14 @@ the runner, report and regression check take a third app, `immediate`, with vari
 `continuous` (`docs/Benchmarking.md`). The order of P3–P5 changes: the Storybook group needs an
 immediate region inside Storybook's retained canvas, so it lands with the bridge (P5).
 
-First quick matrix (Mac16,5, M4 Max, 120 Hz display, load average about 3.7, so read loosely), UI
-CPU per tick, Immediate / MetalGraphics:
+First quick matrix (Mac16,5, M4 Max, 120 Hz display, load average about 3.7), UI CPU per tick,
+Immediate / MetalGraphics. **Taken before #49**, which found that macOS often keeps a quiet run's
+app on the efficiency cores (several times slower) and now repeats such runs: these numbers may
+reflect which cores each run got as much as either UI. A re-run after #49 kept too few valid points
+on this machine to publish (most runs stayed on the efficiency cores through three retries); its
+two valid immediate points were s6 fanout **0.9×** (a tie, not 1.3×) and s7 resize **0.4×**. P7
+re-runs the matrix on a quiet machine and stores the immediate baselines then; until it does,
+`--check` reports the immediate configs as having no baseline.
 
 | Scenario | Expected | Measured |
 |---|---|---|
@@ -500,5 +506,6 @@ CPU per tick, Immediate / MetalGraphics:
 | s8 windows | as s2 | retained wins, 1.6× |
 | s9 glass | equal | equal, 1.0× |
 
-s6 is the surprise: the cost there is shaping, which observation does not save either. A text
-cache that keeps fewer one-frame entries is a follow-up (P7).
+s6 was the surprise in the first run; in the valid re-run point it is a tie. Either way its cost is
+shaping every cell's changed text, which observation does not save; a text cache that keeps fewer
+one-frame entries is a follow-up (P7).
