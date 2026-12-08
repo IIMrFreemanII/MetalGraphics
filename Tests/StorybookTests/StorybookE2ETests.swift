@@ -28,6 +28,28 @@ final class StorybookE2ETests: StorybookTestCase {
     XCTAssertFalse(toggle.isOn)
   }
 
+  /// Opening a group or picking a story far down the sidebar keeps the sidebar where it was
+  /// scrolled to: it used to be rebuilt with a new scroll view, which jumped to the top.
+  func testOpeningAGroupKeepsTheSidebarsScrollPosition() throws {
+    XCTAssertNotNil(self.app.settle())
+    // Over the sidebar's list: a row of it, in window points.
+    let row = try XCTUnwrap(self.window.element(text: "Palette").frame)
+    let over = row.origin + float2(20, 6)
+    for _ in 0..<40 { self.window.scroll(by: float2(0, -300), at: over) }
+    XCTAssertNotNil(self.app.settle())
+    let before = try XCTUnwrap(self.window.element(text: "Layout").frame, "the Layout group's row")
+    XCTAssertLessThan(before.origin.y, self.window.size.y, "scrolled into view")
+    try self.window.tap("Layout")
+    XCTAssertNotNil(self.app.settle())
+    let after = try XCTUnwrap(self.window.element(text: "Layout").frame)
+    XCTAssertEqual(after.origin.y, before.origin.y, accuracy: 1, "opening the group kept the sidebar where it was")
+    try self.window.tap("Tight")
+    XCTAssertNotNil(self.app.settle())
+    XCTAssertEqual(self.model.selection, StoryID(component: "Layout", story: "Tight"))
+    let picked = try XCTUnwrap(self.window.element(text: "Layout").frame)
+    XCTAssertEqual(picked.origin.y, before.origin.y, accuracy: 1, "picking a story kept it too")
+  }
+
   func testSearchFiltersTheSidebar() throws {
     self.model.search = "chip"
     XCTAssertNotNil(self.app.settle())
