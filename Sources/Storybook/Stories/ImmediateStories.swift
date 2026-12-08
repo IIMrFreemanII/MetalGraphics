@@ -7,7 +7,7 @@ import simd
 /// in the retained canvas, and the retained controls beside their immediate counterparts. A
 /// region's state lives in a small class made inside `render`, so each render has its own.
 enum ImmediateStories {
-  static let all: [ComponentStories] = [layout, button, textField, toggles, values, form, lists, overlays, animation, compared]
+  static let all: [ComponentStories] = [layout, button, textField, toggles, values, form, lists, overlays, animation, images, effects, compared]
 
   private static let widgets = "Sources/ImmediateUI/Widgets/"
 
@@ -346,6 +346,78 @@ enum ImmediateStories {
     },
     snippet: { args in
       "let t = ui.repeating(period: \(swiftNumber(args.number("period"))), curve: .easeInOut)\nui.rect(.accent, .frame(width: 24 + 200 * t, height: 12))"
+    }
+  )
+
+  // MARK: Images and effects
+
+  static let images = ComponentStories(
+    .immediate, "Images", summary: "ui.icon draws a theme icon, ui.image a loaded bitmap or SVG, ui.animatedIcon an animated glyph that plays on its host's hover and holds `active`.",
+    source: widgets + "Images.swift",
+    args: [
+      ArgType("active", .bool, .bool(false), "The animated icons' end state: chevrons turn, the checkmark draws."),
+      ArgType("size", .number(8 ... 32, step: 1), .number(16), "The icons' longer side, in points."),
+    ],
+    stories: [Story("Icons", layout: .padded), Story("Active", layout: .padded, ["active": .bool(true)])],
+    render: { args, _ in
+      let active = args.bool("active")
+      let size = args.float("size")
+      return region(height: 120) { ui in
+        ui.vstack(.padding(16).spacing(12).fill().alignment(.topLeading)) {
+          ui.hstack(.spacing(10)) {
+            for icon in [ThemeIcon.folder, .document, .magnifier, .plus, .xmark, .checkmark, .sparkle] {
+              ui.icon(icon, size: size, color: .secondaryLabel)
+            }
+          }
+          ui.hstack(.spacing(10)) {
+            ui.animatedIcon(.chevronRight, active: active, size: size, color: .secondaryLabel)
+            ui.animatedIcon(.checkmark, active: active, size: size, color: .accent)
+            ui.animatedIcon(.folder, active: active, size: size, color: .hue(.folder))
+            ui.button("Hover me", content: { ui.animatedIcon(.gear, size: size); ui.text("Hover me") })
+          }
+        }
+      }
+    },
+    snippet: { args in
+      "ui.icon(.folder, size: \(swiftNumber(args.number("size"))), color: .secondaryLabel)\nui.animatedIcon(.chevronRight, active: \(args.bool("active")))"
+    }
+  )
+
+  static let effects = ComponentStories(
+    .immediate, "Effects", summary: "Style.shadow and Style.scale draw over a subtree without moving it; ui.transition animates a subtree in and, as a ghost, out.",
+    source: widgets + "Transitions.swift",
+    args: [
+      ArgType("radius", .number(0 ... 24, step: 1), .number(8), "The card's shadow radius."),
+      ArgType("scale", .number(0.3 ... 1.5, step: 0.05), .number(1), "The badge's scale."),
+      ArgType("shown", .bool, .bool(true), "Whether the row is there: flip it to see it fade and slide."),
+    ],
+    stories: [Story("Default", layout: .padded), Story("Hidden", layout: .padded, ["shown": .bool(false)])],
+    render: { args, _ in
+      let radius = args.float("radius")
+      let scale = args.float("scale")
+      let shown = args.bool("shown")
+      return region(height: 150) { ui in
+        ui.hstack(.padding(20).spacing(24).fill().alignment(.topLeading)) {
+          ui.box(.frame(width: 120, height: 70).background(.controlBackground).cornerRadius(10).shadow(radius: radius, y: radius / 2)) {
+            ui.text("Card")
+          }
+          ui.box(.frame(width: 60, height: 60).background(.accent).cornerRadius(8).scale(scale)) {
+            ui.text("Badge", color: .accentForeground)
+          }
+          ui.vstack(.spacing(6).alignment(.leading)) {
+            ui.text("Above")
+            if shown {
+              ui.transition("row", .opacity.combined(with: .slide)) {
+                ui.text("A row that comes and goes", .padding(6).background(.controlBackground).cornerRadius(6))
+              }
+            }
+            ui.text("Below")
+          }
+        }
+      }
+    },
+    snippet: { args in
+      "ui.box(.shadow(radius: \(swiftNumber(args.number("radius")))).scale(\(swiftNumber(args.number("scale"))))) { … }\nif shown { ui.transition(\"row\", .opacity.combined(with: .slide)) { … } }"
     }
   )
 

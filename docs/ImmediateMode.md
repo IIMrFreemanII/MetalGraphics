@@ -65,7 +65,9 @@ Demo's *Immediate* page is one.
 | Lists | `list(_ id:count:rowHeight:spacing:padding:) { i in }` (records only the rows in view), `grid(count:columns:spacing:) { i in }` |
 | Animation | `repeating(period:autoreverses:curve:phase:)` (0 → 1 → 0 forever), `animated(_ id:to:duration:curve:)` (eases to a new target) |
 | Primitives | `text(_:role:color:lineLimit:)`, `rect(_ color:)`, `circle(_ color:)`, `divider()`, `spacer(minLength:)` |
-| Controls | `button(_:) -> Bool` |
+| Images | `icon(_ ThemeIcon, size:color:)`, `image(_ handle, mode:tint:)` / `image(_ name, bundle:…)` over `loadImage(named:bundle:)`, `loadImage(svg:)`, `loadImage(nsImage:)` (loaded once; `ImageMode`: `.natural`, `.stretch`, `.fit`, `.fill`), `animatedIcon(_ AnimatedGlyph, active:loop:mount:size:color:)` (plays on its host control's hover and press, holds `active`, asks for frames only while it moves) |
+| Effects | `Style.shadow(color:radius:x:y:)` (every shape under it casts its own), `Style.scale(_:anchor:)` (visual only), `transition(_ id:_:duration:curve:) { }` (`.opacity`, `.scale(_:)`, `.offset(x:y:)`, `.move(_ edge)`, `.slide`, `.asymmetric`, `.combined(with:)`): inserted subtrees animate in; a removed one is drawn as a ghost where it was, taking no space and never hit, until its removal ends |
+| Controls | `button(_:) -> Bool`, `button(_:_:content:) -> Bool` (draws `content`, found by its label) |
 | Toggles | `toggle(_:isOn:style:)` (`.switch` or `.checkbox`), `toggleChip(_:isOn:)`: click or Space flips, true on the change |
 | Values | `slider(_:value:in:step:)` (press jumps, drag follows, ← → step), `stepper(_:value:in:step:)` (− and + keys, ↑ ↓), `segmented(_:selection:count:title:)` (← → move), `progress(_:)` (0...1, or nil for indeterminate) |
 | Disclosure | `disclosure(_:) { }` (content recorded only while expanded; returns whether it is) |
@@ -83,8 +85,8 @@ Demo's *Immediate* page is one.
 Every widget takes a `Style`, a plain value built with chained calls: `.frame(width:height:)`,
 `.frame(minWidth:maxWidth:…)` (a max of `.infinity` fills), `.fill()`, `.padding(…)`,
 `.spacing(_:)`, `.alignment(_:)`, `.offset(x:y:)`, `.background(_:)`, `.border(_:width:)`,
-`.cornerRadius(_:)`, `.capsule()`, `.glass(_ role:)`, `.opacity(_:)`, `.clipped()`,
-`.help(_:)` (the automation label), `.disabled()`.
+`.cornerRadius(_:)`, `.capsule()`, `.glass(_ role:)`, `.opacity(_:)`, `.shadow(color:radius:x:y:)`,
+`.scale(_:anchor:)`, `.clipped()`, `.help(_:)` (the automation label), `.disabled()`.
 
 ```swift
 ui.hstack(.frame(height: 22).spacing(8)) {
@@ -154,3 +156,11 @@ Per frame woken: record + layout + hash, then, if the hash changed, draw. Measur
 release build (`ImmediatePassBenchTests`): record about 50 ns, layout 13–21 ns, hash 9 ns; draw is
 `Graphics2D`'s frame, about 190 ns per node on a 10 000-node screen. An unchanged frame draws
 nothing, and an idle `.onDemand` window runs no frames at all.
+
+What the effects add: a node with no effect pays one index per frame. A shadowed or scaled node
+pushes one entry on the draw scan's effect stack. A transition costs nothing once settled; while it
+plays, a few multiply-adds per drawn node. A removal copies the removed subtree once (its nodes,
+paints, texts, images) into the ghost columns, which keep their size across removals, so a warm
+removal allocates nothing. Node columns are kept one frame for that copy: twice the column memory,
+no extra work. An animated icon at rest draws from its settled pose; a moving one steps its player
+(parts × properties) each frame until it settles.

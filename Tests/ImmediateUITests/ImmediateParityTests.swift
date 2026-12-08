@@ -9,7 +9,8 @@ final class ImmediateParityTests: XCTestCase {
   static let counterparts: [String: String] = [
     "MGRoot": "ImmediateContent / AppScene(_:id:mode:frame:)",
     "Glass": "Style.glass(_:)",
-    "Icon": "text glyphs (no icon node yet)",
+    "Icon": "icon(_:size:color:) / image(_:mode:tint:)",
+    "AnimatedIcon": "animatedIcon(_:active:loop:mount:size:color:)",
     "Divider": "divider()",
     "ScrollIndicator": "scroll(_:)",
     "Button": "button(_:)",
@@ -54,7 +55,6 @@ final class ImmediateParityTests: XCTestCase {
 
   /// Components with no immediate counterpart, and why.
   static let exempt: [String: String] = [
-    "AnimatedIcon": "needs an icon node; the retained AnimatedIcon draws vector glyphs",
     "ChatMessage": "the Renderer's chat; gains nothing from immediate mode",
     "MarkdownText": "the Renderer's chat",
     "ThinkingBlock": "the Renderer's chat",

@@ -260,7 +260,9 @@ tree: automation reads the flat list of labelled items its last frame drew (`Aut
 `inspect`, `act` by label or id, `assert`, `capture` crops, `audit` and an action's `changes` work
 as on a retained window. A control is found by its label (a button's title, a `.help`); a text by
 its string. Ids are `<window>:e<key>`, the key being the widget's id, stable while it is drawn.
-Types are `Button`, `Text`, `Toggle`, `Slider`, `TextField`, `Group`, `ListRow`…
+Types are `Button`, `Text`, `Toggle`, `Slider`, `TextField`, `Group`, `ListRow`, `Image` (an icon,
+image or animated icon with a `.help` label)… A subtree playing its removal transition is not an
+item: only what the last frame recorded is.
 
 An `ImmediateRegion` inside a retained window is read the same way: its items join the window's
 elements in `inspect`, are found by label for `act`, `assert` and `capture`, and appear in an

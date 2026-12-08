@@ -348,3 +348,29 @@ around the range, the editor budget test still at zero allocations with wrapping
   by paired calls.
 - **Animated glyph player size.** If the largest glyph makes the fixed-capacity player large,
   split it: the player keeps per-part indices into a shared column, as the rules above allow.
+
+## As built
+
+**Q0** was not a PR of its own: each phase moved what it needed. The animated glyph player and
+the vector primitives moved with Q1 (`AnimatedGlyphPlayer`, `AnimatedGlyphPlayer+Draw`,
+`VectorPrimitive`, `VectorPath` in the core; the retained `AnimatedIcon`, `VectorShape` and `Path`
+are thin elements over them, every retained golden unchanged). The player holds arrays and
+morph paths, so it is not `BitwiseCopyable`: the immediate side keeps one per icon in a plain array
+indexed by the icon's pool slot, made when an icon first appears and reused after. The colour and
+calendar math moved with Q3; child-window hosting moves with Q6.
+
+**Q1.** `icon(_:size:color:)` and `image(_:mode:tint:)` are image nodes (`NodeKind.image`) over a
+per-context image table loaded once (theme icons on first use, app images by `loadImage`);
+`animatedIcon(_:active:loop:mount:size:color:)` is `NodeKind.icon`, its host the innermost open
+interactive container, its id the glyph under the nearest container with an id. Disclosure and
+outline chevrons and the table's sort mark are animated icons; menu checkmarks, the checkbox mark
+and dock close marks are static icons. `button(_:_:content:)` was added for icon buttons, and
+buttons now carry a style's effects. Release: 200 icon rows and 200 resting animated icons
+allocate nothing per frame.
+
+**Q2.** Shadows and scale are a per-node `EffectPayload` (`-1` for none) drawn through an effect
+stack in the draw scan; shadows use the clip outside the shadowed node, as the retained renderer
+does. Transitions keep last frame's node columns (swapped at the start of each frame, not copied)
+so a removed subtree can be copied into ghost columns; ghosts are drawn after the content and
+before overlays, capped at 32. Insertion skips the window's first frame. A warm removal and
+re-insertion of 25 rows allocates nothing.
