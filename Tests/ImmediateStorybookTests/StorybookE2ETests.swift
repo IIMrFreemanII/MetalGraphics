@@ -84,18 +84,23 @@ final class StorybookE2ETests: StorybookTestCase {
   /// Opening a component or picking a story far down the sidebar keeps the sidebar where it was
   /// scrolled to: the rows are one scroll view with a fixed id.
   func testOpeningAComponentKeepsTheSidebarsScrollPosition() async throws {
-    // Short enough that the sidebar's rows overflow, every component open.
+    // Short enough that the sidebar's rows overflow with every component closed.
     self.window.resize(to: float2(1280, 420))
-    Store.edit { $0.expanded = Array(repeating: true, count: $0.expanded.count) }
+    Store.edit { $0.expanded = Array(repeating: false, count: $0.expanded.count) }
     self.settle()
-    let rowItem = await self.item("Toggle", type: "ListRow")
-    let row = try XCTUnwrap(self.bounds(rowItem))
     let unscrolledItem = await self.item("TextField", type: "ListRow")
     let unscrolled = try XCTUnwrap(self.bounds(unscrolledItem))
-    for _ in 0 ..< 20 { self.window.scroll(by: float2(0, -300), at: float2(Float(row.x) + 20, Float(row.y) + 6)) }
-    self.settle()
-    let beforeItem = await self.item("TextField", type: "ListRow")
-    let before = try XCTUnwrap(self.bounds(beforeItem), "scrolled to the TextField row")
+    // Scroll down until the TextField row sits in the upper part of the window, room for its
+    // stories below it: the catalog's length decides how far that is.
+    var before = unscrolled
+    var steps = 0
+    while before.y > 200, steps < 200 {
+      self.window.scroll(by: float2(0, -40), at: float2(60, 300))
+      self.settle()
+      let scrolledItem = await self.item("TextField", type: "ListRow")
+      before = try XCTUnwrap(self.bounds(scrolledItem), "scrolled to the TextField row")
+      steps += 1
+    }
     XCTAssertLessThan(before.y, 420, "in view")
     XCTAssertLessThan(before.y, unscrolled.y, "and the sidebar did scroll")
     try await self.tap("TextField")
