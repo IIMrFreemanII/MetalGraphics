@@ -393,3 +393,14 @@ keep state without being recorded: the stack pins the frame their entries were l
 and pool eviction skips entries touched in a pinned frame, so nothing per entry is stored. Back is
 reported after the page is recorded, so the page closure never sees a path the app has already
 popped. `splitView` composes the sidebar, a hairline and the detail; the selection is the app's.
+
+**Q7** (a Sonnet subagent, reviewed). `Interaction` gained `clickCount`, `doubleClicked`,
+`secondaryClicked`, `dragging`, `dragTranslation` and `dragEnded`; a press that moved 3 points is a
+drag and not a click, for every widget, as in the retained UI. `pressable` takes any content.
+`keyScope` decides by where focus was last frame. `Shortcut` values drive both `shortcut(_:)` and
+`menuItem(_:checked:shortcut:)`; a closed menu runs its content in a pass where menu items record
+nothing and only answer their shortcut. `geometry` hands its content last frame's size and settles
+in one extra frame; `lastRect` reads last frame's rects. `firstThatFits` records every candidate
+(each keeps its state) and hides all but the winner with a new `hidden` flag (`NodeFlags` is now
+16 bits), which layout, drawing, hashing, hit-testing and automation skip. With `.both`, the width
+pass keeps the candidates that fit the width and the height pass picks the first of those.

@@ -68,6 +68,9 @@ Demo's *Immediate* page is one.
 | Images | `icon(_ ThemeIcon, size:color:)`, `image(_ handle, mode:tint:)` / `image(_ name, bundle:…)` over `loadImage(named:bundle:)`, `loadImage(svg:)`, `loadImage(nsImage:)` (loaded once; `ImageMode`: `.natural`, `.stretch`, `.fit`, `.fill`), `animatedIcon(_ AnimatedGlyph, active:loop:mount:size:color:)` (plays on its host control's hover and press, holds `active`, asks for frames only while it moves) |
 | Effects | `Style.shadow(color:radius:x:y:)` (every shape under it casts its own), `Style.scale(_:anchor:)` (visual only), `transition(_ id:_:duration:curve:) { }` (`.opacity`, `.scale(_:)`, `.offset(x:y:)`, `.move(_ edge)`, `.slide`, `.asymmetric`, `.combined(with:)`): inserted subtrees animate in; a removed one is drawn as a ghost where it was, taking no space and never hit, until its removal ends |
 | Controls | `button(_:) -> Bool`, `button(_:_:content:) -> Bool` (draws `content`, found by its label) |
+| Gestures | `pressable(_:_:content:) -> Interaction`: any content as a pressable, with `clicked`, `doubleClicked`, `clickCount`, `secondaryClicked`, `dragging`, `dragTranslation`, `dragEnded` |
+| Keys | `keyScope(_:_:content:)` (keys only while focus is inside), `shortcut(_:) -> Bool`, `Shortcut(_:_:)`, `menuItem(_:checked:shortcut: Shortcut:)` |
+| Geometry | `lastRect(_:) -> float4?`, `geometry(_:_:content:)` (content gets last frame's size), `firstThatFits(_:count:_:option:)` |
 | Toggles | `toggle(_:isOn:style:)` (`.switch` or `.checkbox`), `toggleChip(_:isOn:)`: click or Space flips, true on the change |
 | Values | `slider(_:value:in:step:)` (press jumps, drag follows, ← → step), `stepper(_:value:in:step:)` (− and + keys, ↑ ↓), `segmented(_:selection:count:title:)` (← → move), `progress(_:)` (0...1, or nil for indeterminate) |
 | Pickers | `picker(_:selection:count:style:title:)` (`.menu`: a pop-up button with a menu, check on the selection, ↑ ↓ move, Return picks, Escape closes; `.segmented`; `.inline`: rows under the label; `Style` nested as `ImmediateContext.PickerStyle`) |
@@ -123,6 +126,49 @@ with the same label in one frame share state: wrap rows in `ui.id(row.id) { … 
 A widget is hit where it was drawn last frame (what is on screen), with this frame's pointer, so
 `button` returns true on the frame the click arrives. What the click changes shows next frame,
 which the window runs at once.
+
+### Gestures
+
+`Interaction` (what `pressable` returns, and what the built-in widgets read) carries more than a
+click. `clickCount` is `Input.clickCount` on the frame of the click (0 on others), so
+`doubleClicked` is `clicked && clickCount == 2`. `secondaryClicked` is a right press and release
+on the widget. A press that moves `Interaction.dragThreshold` (3 points) with the button held is a
+drag: `dragging` is true on every frame of it, `dragTranslation` is the pointer minus the press
+point, `dragEnded` is the frame the button comes up, and, as in the retained UI, that press is
+not also `clicked` (so a button pressed and dragged away is no click either). The press point
+and drag flag live in the widget's interaction-pool slot. `pressable` records an hstack with no
+chrome of its own (the style gives size, paint and effects), a `Button` automation item by its
+label (or `.help`), and animated icons in it play on its hover and press as in a button.
+
+### Scoped keys and shortcuts
+
+`takeKey` outside a `keyScope` is window-wide, as before. Inside one it sees a press only when
+the focused widget was recorded inside that scope last frame, or, with nothing focused, when no
+focusable widget was (the retained `.onKeyPress` rule). The scope is a plain zstack, nests 8 deep,
+and its state is two small columns of ids that swap each frame, so it costs a compare per key.
+Focus moves lag the scope by a frame. `Shortcut(key, modifiers)` is what `menuItem(_:shortcut:)`
+draws (⌃⌥⇧⌘ then the key, written into the frame arena) and `shortcut(_:)` takes. `menu` runs its
+content also while closed, in a pass where `menuItem` records nothing and only returns whether
+its shortcut was pressed: a menu's shortcuts work with it closed. Keep a menu's content to items
+and dividers, since anything else would record nodes in that pass. An item without a `Shortcut`
+returns false while its menu is closed.
+
+### Geometry and `firstThatFits`
+
+`lastRect(label)` is where an interactive widget or a `geometry` container was laid out last
+frame, nil before that (or for a zero-sized one). `geometry(label) { size in … }` takes all the
+room offered (as the retained `GeometryReader`) and hands its content last frame's size, zero on
+the first frame; when the size it is laid out at differs from what it handed out it asks for one
+more frame, so a resize settles one frame later and the frame hash stops it there.
+
+`firstThatFits(axes, count:) { i in … }` records every candidate every frame, each in a node of
+its own under a `fits` node, so all keep their state (as the retained `ViewThatFits` keeps them
+mounted); cost: every candidate is built each frame. In the width pass (and the height pass,
+for the axes asked) the first candidate whose measured size fits the room the group got wins, or
+the last when none does; the others get a `hidden` flag and zero size and are skipped by the later
+passes, drawing, hit-testing, hashing and automation. A group asked for both axes keeps every
+candidate that fits the width, then picks among them by height, which differs from the retained
+choice only when no candidate fits both. List candidates largest first.
 
 ## Layout
 

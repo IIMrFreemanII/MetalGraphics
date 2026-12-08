@@ -45,6 +45,11 @@ extension ImmediateContext {
         i = Int(end[i])
         continue
       }
+      // A `firstThatFits` candidate that did not win: nothing of it is drawn.
+      if flags[i].contains(.hidden) {
+        i = Int(end[i])
+        continue
+      }
       self.drawNode(i, nodes, graphics, &clips, &clipEnds, &effects)
       i += 1
     }
@@ -318,8 +323,16 @@ extension ImmediateContext {
       add(self.ghosts[g].id)
       addEffect(self.ghostNodes.effects[self.ghosts[g].effect])
     }
-    for i in 0..<n {
+    let end = self.nodes.end.base
+    var i = 0
+    while i < n {
+      defer { i += 1 }
       add(UInt64(kind[i].rawValue) | UInt64(flags[i].rawValue) << 8)
+      if flags[i].contains(.hidden) {
+        // Only that it is hidden counts; nothing under it is drawn.
+        i = Int(end[i]) - 1
+        continue
+      }
       add(rect[i])
       if paint[i] >= 0 {
         let p = self.nodes.paints[paint[i]]

@@ -9,11 +9,25 @@ extension ImmediateContext {
   @inlinable @discardableResult
   public func focusable(_ id: UInt64, take: Bool = false) -> Bool {
     self.focusOrder.append(id)
+    let depth = self.keyScopes.count
+    if depth > 0 {
+      // Every scope around it now holds a focusable widget; the focused one's scopes are what
+      // next frame's scoped keys check.
+      for k in 0..<depth where !self.keyScopeHasFocusable[k] {
+        self.keyScopeHasFocusable[k] = true
+        self.focusableScopes.append(self.keyScopes[k])
+      }
+    }
     if take, self.focusID != id {
       self.focusID = id
       self.wantsFrame = true
     }
-    return self.focusID == id
+    let focused = self.focusID == id
+    if focused, depth > 0 {
+      self.focusedScopes.removeAll()
+      for k in 0..<depth { self.focusedScopes.append(self.keyScopes[k]) }
+    }
+    return focused
   }
 
   /// Whether the widget with `id` holds keyboard focus.
@@ -29,7 +43,7 @@ extension ImmediateContext {
   /// True, once, if `key` went down (or repeated) this frame with exactly `modifiers` (of
   /// command, option, control and shift) and no widget took it yet; takes it.
   public func takeKey(_ key: KeyEquivalent, modifiers: NSEvent.ModifierFlags = []) -> Bool {
-    guard self.keysAllowed else { return false }
+    guard self.keysAllowed, self.scopeAllowsKeys() else { return false }
     let relevant: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
     for (i, press) in self.input.keyPresses.enumerated() where i < 64 {
       guard self.takenKeys & (1 << UInt64(i)) == 0, press.phase != .up, press.key == key,
@@ -39,6 +53,21 @@ extension ImmediateContext {
       return true
     }
     return false
+  }
+
+  /// Whether the innermost open `keyScope` (if any) gets key presses: the focused widget was
+  /// recorded inside it last frame, or nothing is focused and no focusable widget was.
+  @usableFromInline
+  func scopeAllowsKeys() -> Bool {
+    let depth = self.keyScopes.count
+    guard depth > 0 else { return true }
+    let scope = self.keyScopes[depth - 1]
+    if self.focusID != 0 {
+      for k in 0..<self.lastFocusedScopes.count where self.lastFocusedScopes[k] == scope { return true }
+      return false
+    }
+    for k in 0..<self.lastFocusableScopes.count where self.lastFocusableScopes[k] == scope { return false }
+    return true
   }
 
   /// The id of a widget recorded under `label` in the current id scope: to `focus(_:)` it.

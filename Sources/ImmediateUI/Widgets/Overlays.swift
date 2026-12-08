@@ -79,6 +79,11 @@ extension ImmediateContext {
     var open = self.toggles.values[slot]
     if open {
       self.menuPanel(IDHash.hash(1, seed: id), anchor: self.lastSibling, placement: .below, point: .zero, isOpen: &open, content: content)
+    } else {
+      // Closed, its items still read their shortcuts, and record nothing.
+      self.menuClosedPass = true
+      content()
+      self.menuClosedPass = false
     }
     self.toggles.values[slot] = open
   }
@@ -141,6 +146,7 @@ extension ImmediateContext {
   /// check mark; `shortcut` its key, as text ("⌘N").
   @discardableResult
   public func menuItem(_ title: ImText, checked: Bool = false, shortcut: ImText = .empty, _ style: Style = .none) -> Bool {
+    if self.menuClosedPass { return false }
     let id = self.id(title)
     let disabled = style.flags.contains(.disabled)
     let state = self.interact(id, disabled: disabled)
@@ -168,8 +174,28 @@ extension ImmediateContext {
     return state.clicked
   }
 
+  /// An item of a menu with a `Shortcut`: drawn with its keys ("⌘S"), true on the frame it is
+  /// chosen or the shortcut is pressed, which closes the menu. While the menu is closed `menu`
+  /// still runs its content, and this records nothing and returns whether the shortcut was
+  /// pressed: so a menu's shortcuts work with the menu closed. Keep a menu's content to its
+  /// items and dividers, as anything else would be recorded when it is closed.
+  ///
+  ///     ui.menu("File") { if ui.menuItem("Save", shortcut: .init("s", .command)) { save() } }
+  @discardableResult
+  public func menuItem(_ title: ImText, checked: Bool = false, shortcut: Shortcut, _ style: Style = .none) -> Bool {
+    let disabled = style.flags.contains(.disabled)
+    if self.menuClosedPass { return !disabled && self.shortcut(shortcut) }
+    var chosen = self.menuItem(title, checked: checked, shortcut: self.shortcutText(shortcut), style)
+    if !chosen, !disabled, self.shortcut(shortcut) {
+      chosen = true
+      self.menuChosen = true
+    }
+    return chosen
+  }
+
   /// A line between groups of menu items.
   public func menuDivider() {
+    if self.menuClosedPass { return }
     let theme = self.theme
     self.append(.divider, Style().frame(height: 1).frame(maxWidth: .infinity).background(.separator).padding(horizontal: theme.spacing.xs, vertical: theme.spacing.xxs))
   }
