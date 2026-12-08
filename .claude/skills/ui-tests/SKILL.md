@@ -26,6 +26,12 @@ To run one class or test, narrow the filter: `--filter MetalGraphicsLibTests.Int
 
 Failures print as `file:line: error: ... : XCTAssert... failed`.
 
+The immediate-mode UI has its own bundle: `swift test --filter ImmediateUITests`, with
+`ImmediateHarness` (`Tests/ImmediateUITests/Support`) as `UIHarness`'s counterpart: a frame closure,
+synthetic pointer and keys (`tap(label)`, `click(at:)`, `press(_:)`, `scroll`), a fake clock,
+offscreen goldens (`assertSnapshot`, light and dark). Its allocation and per-pass budgets run in
+release builds: `swift test -c release -Xswiftc -enable-testing --filter "ImmediateBudgetTests|ImmediatePassBenchTests"`.
+
 ## Write a test
 
 New files go in `Tests/MetalGraphicsLibTests/`; SwiftPM picks them up, so there is nothing to register. A test class is `@MainActor final class ...: XCTestCase` with `@testable import MetalGraphicsLib` (or not `@MainActor`, when it drives harnesses on other threads).

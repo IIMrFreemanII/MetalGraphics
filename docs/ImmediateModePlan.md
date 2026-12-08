@@ -1,6 +1,6 @@
 # Plan: an immediate-mode UI, beside the retained one
 
-Status: being built, a PR per phase. *As built* at the end lists where the build departs from this plan.
+Status: built (P0–P7), except the final benchmark run (see *P7* below). *As built* at the end lists where the build departs from this plan.
 
 ## Goal
 
@@ -549,3 +549,18 @@ dividers, tabs, close, re-docking a dragged tab onto a group or an edge; written
 both reviewed. Out of scope here: floating dock hosts and dragging a panel out to a window of its
 own (the retained `DockWindows`), the editor's soft wrap, folding and LSP features, and icons
 (chevrons and close marks are text glyphs).
+
+**P7** (wrap-up). `ImmediateParityTests` fails when a design-system component has neither an
+immediate counterpart nor a stated reason; the reasons it lists are the gaps: the colour and date
+pickers (not built yet), animated icons (no icon node), floating dock panels and drop markers,
+and the chat and editor-chrome components that gain nothing from immediate mode. The project
+skills (`performance`, `app-control`, `ui-tests`, `design-system`, `drive-app`) and `CLAUDE.md`
+cover `ImmediateUI`.
+
+Not done: the full three-way benchmark matrix and the immediate baselines. On this machine
+macOS kept most quiet runs on the efficiency cores even after #49's retries, which left too few
+valid points; a run on a quiet machine, or with `--visible` (the apps in front, which the
+scheduler keeps on the performance cores, but which takes over the screen), is still needed
+before `docs/Benchmarks.md` can state conclusions. Until then the measured evidence is the first
+(pre-#49) table under *P2* and its two valid post-#49 points. Also open: a text cache that keeps
+fewer one-frame entries (s6), the colour and date pickers, an icon node.

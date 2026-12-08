@@ -99,7 +99,9 @@ To test navigation through real input, use `act` with right-button `mouseDown`, 
 Each returns its app's `inspect`; arguments in [Automation.md](../../../docs/Automation.md#editor-operations).
 
 - Editor: `editor.inspect` (folder, tabs, active file, caret, build), `editor.openFolder` (absolute `path`), `editor.openFile` (`path`, optional `line`, `column`), `editor.selectTab`, `editor.save`, `editor.saveAll`, `editor.closeTab` (an edited tab needs `save` or `discard`), `editor.build`, `editor.run`, `editor.test`, `editor.stop`.
-- Demo: `demo.inspect` (pages, scenes, windows), `demo.selectPage` (`page`, optional `window`), `demo.openWindow` (`scene`: main, shared, workspace).
+- Demo: `demo.inspect` (pages, scenes, windows), `demo.selectPage` (`page`, optional `window`), `demo.openWindow` (`scene`: main, shared, workspace, immediate), `demo.immediateState` (the immediate window's `clicks`, `name`, `notifications`, `volume`, `about`).
+
+Immediate-mode windows (`ImmediateUI`) and `ImmediateRegion`s inside retained windows have no element tree: automation reads their labelled items, and `inspect`, `act`, `assert`, `capture`, `audit` and `changes` work on them the same way (find controls by label; types `Button`, `Text`, `Toggle`, `Slider`, `TextField`, `ListRow`, `Tab`…). The Demo's `immediate` window and its *Immediate* page are the examples.
 - Storybook: `storybook.inspect`, `storybook.select` (`story`: `Component/Story`), `storybook.next`, `storybook.previous`, `storybook.setMode`, `storybook.setAppearance`, `storybook.cycleAppearance`, `storybook.zoom` (`to`: actual, in, out), `storybook.toggleOutline`, `storybook.setArg` (`name`, `value`), `storybook.resetArgs`, `storybook.clearActions`.
 
 All four register `state.save` and `state.restore`, so `state` and `relaunch` keep what each shows.
