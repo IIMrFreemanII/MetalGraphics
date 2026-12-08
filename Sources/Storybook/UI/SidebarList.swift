@@ -10,17 +10,27 @@ final class SidebarList : ModelWatcher {
 
   override var watched: [String] { ["search", "expanded", "selection"] }
 
+  /// The rows' column, kept for the sidebar's life inside one scroll view: a change replaces the
+  /// rows, not the scroll view, so the sidebar stays where it was scrolled to.
+  private let column: VStack
+
   override init() {
+    let rows = Self.rows(StorybookModel.shared)
+    self.column = VStack(alignment: .leading, spacing: 0) { () -> [UIElement] in return rows }
     super.init()
-    self.child = self.make()
+    self.child = ScrollView(.vertical) {
+      self.column
+        .font(Self.font)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
   override func update(_ token: Int, _ context: UIContext) {
-    self.show(self.make(), context)
+    self.column.replaceChildren(Self.rows(self.model), context)
   }
 
-  private func make() -> UIElement {
-    let model = self.model
+  private static func rows(_ model: StorybookModel) -> [UIElement] {
     let catalog = StoryRegistry.catalog()
     let query = model.search.trimmingCharacters(in: .whitespaces).lowercased()
     var rows: [UIElement] = []
@@ -56,12 +66,6 @@ final class SidebarList : ModelWatcher {
     if rows.isEmpty {
       rows.append(Text("No stories match “\(model.search)”").font(.system(size: 12)).foregroundColor(.secondaryLabel).padding(10))
     }
-    let column = VStack(alignment: .leading, spacing: 0) { () -> [UIElement] in return rows }
-    return ScrollView(.vertical) {
-      column
-        .font(Self.font)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    return rows
   }
 }
