@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Runs the MetalGraphics-vs-SwiftUI benchmark matrix, or the MetalGraphics-only regression
-check (`--check`). See docs/SwiftUIComparisonPlan.md. Standard library only.
+"""Runs the MetalGraphics / SwiftUI / immediate-mode benchmark matrix, or the regression
+check of the two MetalGraphics UIs (`--check`). See docs/SwiftUIComparisonPlan.md. Standard library only.
 
     python3 Tools/bench/run.py --dry-run --matrix full
     python3 Tools/bench/run.py --matrix quick
@@ -23,9 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchlib  # noqa: E402
 from benchlib import REPO  # noqa: E402
 
-MG, SW = "metalgraphics", "swiftui"
-BOTH = (MG, SW)
-PRODUCTS = {MG: "BenchMetalGraphics", SW: "BenchSwiftUI"}
+MG, SW, IM = "metalgraphics", "swiftui", "immediate"
+ALL = (MG, SW, IM)
+BOTH = ALL  # old name, kept for importers: "every app"
+PRODUCTS = {MG: "BenchMetalGraphics", SW: "BenchSwiftUI", IM: "BenchImmediate"}
 TRACE_TEMPLATES = {"metal": "Metal System Trace", "hitches": "Animation Hitches", "time": "Time Profiler"}
 
 Config = namedtuple("Config", "scenario n windows variant apps")
@@ -54,16 +55,16 @@ BASELINE_METRICS = ("frame_median", "frame_p95", "ui_cpu_median", "ui_cpu_p95",
                     "quiet_cpu_percent", "footprint_mb", "cpu_percent")
 
 CHECK_CONFIGS = [
-    Config("s1-static", 1000, 1, "", (MG,)),
-    Config("s2-redraw", 500, 1, "", (MG,)),
-    Config("s4-scroll", 10000, 1, "", (MG,)),
+    Config("s1-static", 1000, 1, "", (MG, IM)),
+    Config("s2-redraw", 500, 1, "", (MG, IM)),
+    Config("s4-scroll", 10000, 1, "", (MG, IM)),
     # A walk over every item per pass once made scrolling 100k rows twice as slow as 10k.
-    Config("s4-scroll", 100000, 1, "", (MG,)),
-    Config("s5-edits", 1000, 1, "", (MG,)),
-    Config("s6-fanout", 1000, 1, "", (MG,)),
+    Config("s4-scroll", 100000, 1, "", (MG, IM)),
+    Config("s5-edits", 1000, 1, "", (MG, IM)),
+    Config("s6-fanout", 1000, 1, "", (MG, IM)),
     # Live resize: every width changes, so it lays out and re-breaks text every frame.
-    Config("s7-resize", 200, 1, "", (MG,)),
-    Config("s8-windows", 500, 3, "", (MG,)),
+    Config("s7-resize", 200, 1, "", (MG, IM)),
+    Config("s8-windows", 500, 3, "", (MG, IM)),
 ]
 CHECK_RUNS, CHECK_DURATION, CHECK_WARMUP = 3, 4.0, 2.0
 DEFAULT_RUNS, DEFAULT_DURATION, DEFAULT_WARMUP = 2, 4.0, 2.0
@@ -77,7 +78,7 @@ CORE_RETRIES = 3
 
 # ---------------------------------------------------------------- the matrix
 
-def _cfg(scenario, ns, variants=(("", BOTH),), windows=(1,)):
+def _cfg(scenario, ns, variants=(("", ALL),), windows=(1,)):
     out = []
     for w in windows:
         for n in ns:
@@ -89,15 +90,17 @@ def _cfg(scenario, ns, variants=(("", BOTH),), windows=(1,)):
 def full_matrix():
     cfgs = []
     cfgs += _cfg("s1-static", (100, 1000, 10000))
-    cfgs += _cfg("s1-static", (10000,), (("lazy", BOTH),))
+    cfgs += _cfg("s1-static", (10000,), (("lazy", ALL),))
+    cfgs += _cfg("s1-static", (1000, 10000), (("continuous", (IM,)),))
     cfgs += _cfg("s2-redraw", (0, 100, 500))
-    cfgs += _cfg("s2-redraw", (0, 100, 500), (("full", (MG,)), ("tuned", (SW,))))
+    cfgs += _cfg("s2-redraw", (0, 100, 500), (("full", (MG, IM)), ("tuned", (SW,)), ("continuous", (IM,))))
     cfgs += _cfg("s3-animations", (10, 100, 1000))
     cfgs += _cfg("s3-animations", (10, 100, 1000), (("tuned", (SW,)),))
     cfgs += _cfg("s4-scroll", (1000, 10000, 100000))
     cfgs += _cfg("s4-scroll", (1000, 10000, 100000), (("list", (SW,)),))
     cfgs += _cfg("s5-edits", (1000,))
     cfgs += _cfg("s6-fanout", (10, 100, 1000))
+    cfgs += _cfg("s6-fanout", (10, 100, 1000), (("continuous", (IM,)),))
     cfgs += _cfg("s7-resize", (200,))
     cfgs += _cfg("s8-windows", (500,), windows=(1, 3, 6))
     cfgs += _cfg("s9-glass", (1, 5, 20))
@@ -111,7 +114,7 @@ QUICK_DEFAULTS = [("s1-static", 1000, 1), ("s2-redraw", 500, 1), ("s3-animations
 
 
 def quick_matrix():
-    return [Config(s, n, w, "", BOTH) for s, n, w in QUICK_DEFAULTS]
+    return [Config(s, n, w, "", ALL) for s, n, w in QUICK_DEFAULTS]
 
 
 def build_matrix(kind, scenarios=None):
@@ -121,16 +124,25 @@ def build_matrix(kind, scenarios=None):
     return cfgs
 
 
+def rotated(present, r):
+    """`present` rotated left by r - 1 places: run 1 starts with the first app, run 2 with the
+    second, and so on around."""
+    if not present:
+        return []
+    k = (r - 1) % len(present)
+    return present[k:] + present[:k]
+
+
 def plan_runs(configs, apps, runs):
-    """Run order: per run index, per config, the apps alternating (MG first on odd runs, SwiftUI
-    first on even ones) so drift hits both equally. A config runs only for its own apps."""
+    """Run order: per run index, per config, the apps present rotated (run r starts with app
+    (r - 1) mod len; see `rotated`) so drift hits
+    all of them equally. A config runs only for its own apps."""
     planned = []
     for r in range(1, runs + 1):
-        order = list(BOTH) if r % 2 == 1 else list(reversed(BOTH))
         for c in configs:
-            for app in order:
-                if app in c.apps and app in apps:
-                    planned.append(Run(r, c, app))
+            present = [a for a in ALL if a in c.apps and a in apps]
+            for app in rotated(present, r):
+                planned.append(Run(r, c, app))
     return planned
 
 
@@ -434,26 +446,47 @@ def load_machine(results):
     return None
 
 
+def parse_apps(text, flag):
+    apps = tuple(a for a in text.split(",") if a)
+    for a in apps:
+        if a not in ALL:
+            sys.exit("unknown app %s in %s (metalgraphics, swiftui, immediate)" % (a, flag))
+    return apps
+
+
+def stored_configs(data, app):
+    """The configs a baseline file holds for `app`. MetalGraphics' are the top-level `configs`
+    (so files written before the immediate app keep working); the others sit under
+    `apps.<app>.configs`."""
+    if app == MG:
+        return data.get("configs", {})
+    return ((data.get("apps") or {}).get(app) or {}).get("configs", {})
+
+
 def check_main(args):
     if not on_ac_power():
         print("refusing to run the check on battery: connect AC power (pmset -g batt shows no AC Power)")
+        return 2
+    check_apps = parse_apps(args.check_apps, "--check-apps")
+    if not check_apps:
+        print("--check-apps names no app")
         return 2
     runs = args.runs or CHECK_RUNS
     duration = args.duration if args.duration is not None else CHECK_DURATION
     warmup = args.warmup if args.warmup is not None else CHECK_WARMUP
     if not args.no_build:
-        build([MG])
+        build(list(check_apps))
     else:
-        verify_no_coverage([MG])
+        verify_no_coverage(check_apps)
     out = Path(args.out) if args.out else REPO / "results" / ("check-" + utc_stamp())
-    configs = list(CHECK_CONFIGS)
+    configs = [c for c in CHECK_CONFIGS if any(a in c.apps for a in check_apps)]
     if args.scenarios:
         keep = {s for s in args.scenarios.split(",") if s}
         configs = [c for c in configs if c.scenario in keep]
         if not configs:
             print("no check configs match --scenarios %s" % args.scenarios)
             return 2
-    planned = plan_runs(configs, (MG,), runs)
+    planned = plan_runs(configs, check_apps, runs)
     execute(planned, out, duration, warmup)
     retry_efficiency_runs(planned, out, duration, warmup)
     results = benchlib.load_results([out])
@@ -461,18 +494,32 @@ def check_main(args):
     if machine is None:
         print("no valid result carries a machine description; nothing to compare")
         return 1
-    current = summarize(benchlib.aggregate(results))
-    for c in configs:
-        current.setdefault(benchlib.config_name((c.scenario, c.n, c.windows, c.variant)), {})
+    agg = benchlib.aggregate(results)
+    current = {}
+    for app in check_apps:
+        cur = summarize(agg, app)
+        for c in configs:
+            if app in c.apps:
+                cur.setdefault(benchlib.config_name((c.scenario, c.n, c.windows, c.variant)), {})
+        current[app] = cur
     bpath = baseline_path(args.baseline_dir, machine)
 
     if args.update_baseline:
-        # With --scenarios, the other configs keep their stored numbers.
-        kept = json.loads(bpath.read_text()).get("configs", {}) if bpath.exists() else {}
-        kept.update({k: v for k, v in current.items() if v})
-        data = {"machine": machine, "commit": git_info()["commit"],
-                "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                "configs": dict(sorted(kept.items()))}
+        # With --scenarios or --check-apps, the other configs and apps keep their stored numbers.
+        old = json.loads(bpath.read_text()) if bpath.exists() else {}
+        data = {k: v for k, v in old.items() if k not in ("machine", "commit", "date")}
+        stamp = {"machine": machine, "commit": git_info()["commit"],
+                 "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+        data.update(stamp)
+        for app in check_apps:
+            kept = dict(stored_configs(old, app))
+            kept.update({k: v for k, v in current[app].items() if v})
+            kept = dict(sorted(kept.items()))
+            if app == MG:
+                data["configs"] = kept
+            else:
+                data.setdefault("apps", {})[app] = {**stamp, "configs": kept}
+                del data["apps"][app]["machine"]
         bpath.parent.mkdir(parents=True, exist_ok=True)
         bpath.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
         print(json.dumps(data, indent=1, sort_keys=True))
@@ -482,23 +529,46 @@ def check_main(args):
     if not bpath.exists():
         print("no baseline for %s; run with --update-baseline" % machine)
         return 2
-    baseline = json.loads(bpath.read_text()).get("configs", {})
-    rows = evaluate(baseline, current)
+    stored = json.loads(bpath.read_text())
+
+    def evaluate_all():
+        rows = []
+        for app in check_apps:
+            base = stored_configs(stored, app)
+            if not base:
+                print("no baseline for %s on %s; run with --check --update-baseline --check-apps %s"
+                      % (app, machine, app))
+            for r in evaluate(base, current[app]):
+                rows.append(dict(r, config=_labelled(app, r["config"], check_apps)))
+        return rows
+
+    rows = evaluate_all()
     failing = failing_configs(rows)
     if failing:
         print("re-running %d failing config(s) once: %s" % (len(failing), ", ".join(failing)))
-        again = [c for c in configs
-                 if benchlib.config_name((c.scenario, c.n, c.windows, c.variant)) in failing]
         rerun = out / "rerun"
-        execute(plan_runs(again, (MG,), runs), rerun, duration, warmup)
-        second = summarize(benchlib.aggregate(benchlib.load_results([rerun])))
-        for name in failing:
-            current[name] = second.get(name, {})
-        rows = evaluate(baseline, current)
+        again_agg = None
+        for app in check_apps:
+            again = [c for c in configs if app in c.apps and
+                     _labelled(app, benchlib.config_name((c.scenario, c.n, c.windows, c.variant)), check_apps) in failing]
+            if again:
+                execute(plan_runs(again, (app,), runs), rerun, duration, warmup)
+        again_agg = benchlib.aggregate(benchlib.load_results([rerun])) if rerun.exists() else {}
+        for app in check_apps:
+            second = summarize(again_agg, app)
+            for name in list(current[app]):
+                if _labelled(app, name, check_apps) in failing:
+                    current[app][name] = second.get(name, {})
+        rows = evaluate_all()
     print(format_rows(rows))
     failed = failing_configs(rows)
     print("\nFAIL: %s" % ", ".join(failed) if failed else "\nPASS")
     return 1 if failed else 0
+
+
+def _labelled(app, config, check_apps):
+    """Config names are plain for MetalGraphics (as before); other apps get a prefix."""
+    return config if app == MG else "%s/%s" % (app, config)
 
 
 # ---------------------------------------------------------------- matrix mode
@@ -572,10 +642,7 @@ def unsettled(results, tolerance=ADAPTIVE_TOLERANCE):
 
 
 def matrix_main(args):
-    apps = tuple(a for a in args.apps.split(",") if a)
-    for a in apps:
-        if a not in BOTH:
-            sys.exit("unknown app %s (metalgraphics, swiftui)" % a)
+    apps = parse_apps(args.apps, "--apps")
     scenarios = [s for s in args.scenarios.split(",") if s] if args.scenarios else None
     configs = build_matrix(args.matrix, scenarios)
     if scenarios and not configs:
@@ -614,7 +681,7 @@ def matrix_main(args):
             retry_efficiency_runs(extra, out, duration, warmup, args.trace)
 
     import compare
-    full_report = set(apps) == set(BOTH) and not scenarios
+    full_report = set(apps) == set(ALL) and not scenarios
     argv = [str(out)]
     if full_report:
         argv += ["--write", str(REPO / "docs" / "Benchmarks.md"),
@@ -627,8 +694,11 @@ def matrix_main(args):
 
 def make_parser():
     p = argparse.ArgumentParser(
-        description="Run the MetalGraphics-vs-SwiftUI benchmark matrix, or the MetalGraphics regression check.")
-    p.add_argument("--apps", default="metalgraphics,swiftui", help="comma list of apps to run (default: both)")
+        description="Run the MetalGraphics / SwiftUI / immediate benchmark matrix, or the regression check "
+                    "of the two MetalGraphics UIs.")
+    p.add_argument("--apps", default=",".join(ALL), help="comma list of apps to run (default: all three)")
+    p.add_argument("--check-apps", default="%s,%s" % (MG, IM),
+                   help="with --check: comma list of apps to check (default: metalgraphics,immediate)")
     p.add_argument("--scenarios", help="comma list of scenario ids to keep, e.g. s1-static,s4-scroll")
     p.add_argument("--matrix", choices=("full", "quick"), default="full",
                    help="full: every sweep and variant; quick: each scenario once at its default (default: full)")
@@ -647,7 +717,7 @@ def make_parser():
                    help="wrap each run in `xctrace record` (metal: Metal System Trace, hitches: Animation Hitches, time: Time Profiler)")
     p.add_argument("--dry-run", action="store_true", help="print the planned runs and the time estimate, then exit")
     p.add_argument("--check", action="store_true",
-                   help="regression check: MetalGraphics only, compared with the stored baseline "
+                   help="regression check: the --check-apps, compared with the stored baseline "
                         "(exit 0 pass, 1 regression, 2 no baseline or on battery)")
     p.add_argument("--update-baseline", action="store_true", help="with --check: run, then write the baseline file")
     p.add_argument("--baseline-dir", default=str(REPO / "Benchmarks" / "baselines"),

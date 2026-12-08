@@ -21,6 +21,9 @@ public final class ImmediateContent: WindowContent {
   public let context = ImmediateContext()
   public var mode: Mode
   private let body: @Sendable (ImmediateContext) -> Void
+  /// Runs once the window's renderer has started, on its thread: for a host that sets up the
+  /// renderer (a benchmark turning partial rendering off).
+  public var onMount: ((RootViewRenderer) -> Void)?
   private var hadInput = true
   private var forceFrame = true
   private unowned(unsafe) var renderer: RootViewRenderer?
@@ -37,6 +40,7 @@ public final class ImmediateContent: WindowContent {
   public func mount(in renderer: RootViewRenderer, handle: WindowHandle) {
     self.renderer = renderer
     ImmediateThemeWaker.add(handle)
+    self.onMount?(renderer)
   }
 
   public func unmount() {

@@ -36,6 +36,8 @@ for content driven by outside state that changes every frame.
 | | |
 |---|---|
 | Containers | `vstack`, `hstack`, `zstack`, `box`, `scroll(_ id:axis:)` |
+| Lists | `list(_ id:count:rowHeight:spacing:padding:) { i in }` (records only the rows in view), `grid(count:columns:spacing:) { i in }` |
+| Animation | `repeating(period:autoreverses:curve:phase:)` (0 → 1 → 0 forever), `animated(_ id:to:duration:curve:)` (eases to a new target) |
 | Primitives | `text(_:role:color:lineLimit:)`, `rect(_ color:)`, `circle(_ color:)`, `divider()`, `spacer(minLength:)` |
 | Controls | `button(_:) -> Bool` |
 | Identity | `id(_ key:) { }`, `id(index:) { }` |

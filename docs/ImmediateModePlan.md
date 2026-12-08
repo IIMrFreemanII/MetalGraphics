@@ -478,3 +478,34 @@ directly, which is where the retained components take theirs.
 - *Alignment*: one `alignment` per node (see `docs/ImmediateMode.md`, *Layout*).
 - MCP reads immediate windows through `AutomationItemSource`, a core protocol, so the automation
   layer handles both kinds of window without depending on either UI's internals beyond it.
+
+**P2** (lists, animation, the bench app). `ui.list` (lazy, fixed row height), `ui.grid`,
+`ui.repeating` and `ui.animated`; `Benchmarks/BenchImmediate` for s1–s9 (no retained import);
+the runner, report and regression check take a third app, `immediate`, with variants `full` and
+`continuous` (`docs/Benchmarking.md`). The order of P3–P5 changes: the Storybook group needs an
+immediate region inside Storybook's retained canvas, so it lands with the bridge (P5).
+
+First quick matrix (Mac16,5, M4 Max, 120 Hz display, load average about 3.7), UI CPU per tick,
+Immediate / MetalGraphics. **Taken before #49**, which found that macOS often keeps a quiet run's
+app on the efficiency cores (several times slower) and now repeats such runs: these numbers may
+reflect which cores each run got as much as either UI. A re-run after #49 kept too few valid points
+on this machine to publish (most runs stayed on the efficiency cores through three retries); its
+two valid immediate points were s6 fanout **0.9×** (a tie, not 1.3×) and s7 resize **0.4×**. P7
+re-runs the matrix on a quiet machine and stores the immediate baselines then; until it does,
+`--check` reports the immediate configs as having no baseline.
+
+| Scenario | Expected | Measured |
+|---|---|---|
+| s1 static | equal while idle | equal (both 0, idle) |
+| s2 redraw | retained wins | retained wins, 1.4× |
+| s3 animations | immediate wins or ties | tie, 0.9× |
+| s4 scroll | close | **immediate wins, 0.3×**: it records 40 rows, the retained list moves elements in and out |
+| s5 edits | immediate wins | immediate wins, 0.5× |
+| s6 fanout | immediate wins clearly | **retained wins, 1.3×**: every cell's text changes every tick, so both shape 100 strings a frame, and the immediate text cache also takes 100 new entries a frame |
+| s7 resize | close | **immediate wins, 0.3×** |
+| s8 windows | as s2 | retained wins, 1.6× |
+| s9 glass | equal | equal, 1.0× |
+
+s6 was the surprise in the first run; in the valid re-run point it is a tie. Either way its cost is
+shaping every cell's changed text, which observation does not save; a text cache that keeps fewer
+one-frame entries is a follow-up (P7).

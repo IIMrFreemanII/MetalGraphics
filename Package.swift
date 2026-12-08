@@ -26,6 +26,7 @@ let package = Package(
     .executable(name: "Renderer", targets: ["Renderer"]),
     .executable(name: "BenchMetalGraphics", targets: ["BenchMetalGraphics"]),
     .executable(name: "BenchSwiftUI", targets: ["BenchSwiftUI"]),
+    .executable(name: "BenchImmediate", targets: ["BenchImmediate"]),
   ],
   dependencies: [
     // Pinned to the newest release that has a prebuilt for the current toolchain (Swift 6.4,
@@ -203,6 +204,13 @@ let package = Package(
       name: "BenchMetalGraphics",
       dependencies: ["BenchKit", "MetalGraphicsLib", "ReactiveUI"],
       path: "Benchmarks/BenchMetalGraphics",
+      swiftSettings: swiftSettings
+    ),
+    // The same screens in ImmediateUI: one frame closure per window. Imports no retained UI.
+    .executableTarget(
+      name: "BenchImmediate",
+      dependencies: ["BenchKit", "ImmediateUI"],
+      path: "Benchmarks/BenchImmediate",
       swiftSettings: swiftSettings
     ),
     .executableTarget(

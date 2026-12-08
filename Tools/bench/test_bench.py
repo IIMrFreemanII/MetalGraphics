@@ -187,6 +187,37 @@ class CompareTests(unittest.TestCase):
             self.assertEqual(root.get("width"), "640")
             self.assertEqual(root.get("height"), "320")
 
+    def test_three_columns(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for app, ui in (("metalgraphics", 0.50), ("swiftui", 1.00), ("immediate", 0.25)):
+            for n in (100, 1000):
+                d = tmp / app
+                d.mkdir(exist_ok=True)
+                (d / ("s1-static-n%d-w1-r1.json" % n)).write_text(json.dumps({
+                    "schema": 1, "app": app, "scenario": "s1-static", "n": n, "windows": 1, "variant": "",
+                    "duration": 4, "valid": True, "process": {"cpuPercent": 1.0},
+                    "threads": [{"name": "main", "role": "ui", "ticks": 240, "lateTicks": 0, "missedTicks": 0,
+                                 "cpuPerTickMs": {"median": ui, "p95": ui, "p99": ui},
+                                 "busyPerTickMs": {"median": ui, "p95": ui}}]}))
+        # a point only the immediate app has: the others show a dash
+        (tmp / "immediate" / "s1-static-n1000-w1-continuous-r1.json").write_text(json.dumps({
+            "schema": 1, "app": "immediate", "scenario": "s1-static", "n": 1000, "windows": 1,
+            "variant": "continuous", "duration": 4, "valid": True}))
+        text, charts = compare.build_report([tmp])
+        self.assertIn("# MetalGraphics vs SwiftUI vs immediate-mode benchmarks", text)
+        self.assertIn("| scenario | n | windows | MG UI CPU ms | SwiftUI UI CPU ms | Immediate UI CPU ms | "
+                      "SwiftUI / MG | Immediate / MG |", text)
+        self.assertIn("| s1-static | 100 | 1 | 0.50 | 1.00 | 0.25 | 2.0× | 0.5× |", text)
+        self.assertIn("immediate (continuous)", text)
+        self.assertIn("immediate", charts["s1-static"])
+        ET.fromstring(charts["s1-static"])
+
+    def test_two_apps_keep_two_column_layout(self):
+        text, _ = compare.build_report([FIXTURES])
+        self.assertNotIn("Immediate UI CPU ms", text)
+        self.assertIn("| MG UI CPU ms | SwiftUI UI CPU ms | ratio |", text)
+
     def test_stdout_without_write(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -209,27 +240,32 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(len(q), 9)
         self.assertEqual([c.n for c in q], [1000, 500, 100, 10000, 1000, 100, 200, 500, 5])
         self.assertEqual(q[7].windows, 3)
-        self.assertTrue(all(c.variant == "" and c.apps == run.BOTH for c in q))
+        self.assertTrue(all(c.variant == "" and c.apps == run.ALL for c in q))
 
     def test_full_counts(self):
         f = run.build_matrix("full")
-        self.assertEqual(len(f), 39)
+        self.assertEqual(len(f), 47)
         by = lambda s: [c for c in f if c.scenario == s]
-        self.assertEqual(len(by("s1-static")), 4)
-        self.assertEqual(len(by("s2-redraw")), 9)
+        self.assertEqual(len(by("s1-static")), 6)
+        self.assertEqual(len(by("s2-redraw")), 12)
+        self.assertEqual(len(by("s6-fanout")), 6)
         self.assertEqual(len(by("s8-windows")), 3)
         self.assertEqual({c.windows for c in by("s8-windows")}, {1, 3, 6})
 
     def test_variant_app_filtering(self):
         f = run.build_matrix("full")
-        planned = run.plan_runs(f, run.BOTH, 1)
+        planned = run.plan_runs(f, run.ALL, 1)
         for p in planned:
             if p.config.variant in ("full",):
-                self.assertEqual(p.app, "metalgraphics")
+                self.assertIn(p.app, ("metalgraphics", "immediate"))
             if p.config.variant in ("tuned", "list", "material"):
                 self.assertEqual(p.app, "swiftui")
+            if p.config.variant == "continuous":
+                self.assertEqual(p.app, "immediate")
         lazy = [p for p in planned if p.config.variant == "lazy"]
-        self.assertEqual({p.app for p in lazy}, {"metalgraphics", "swiftui"})
+        self.assertEqual({p.app for p in lazy}, {"metalgraphics", "swiftui", "immediate"})
+        full = [p for p in planned if p.config.variant == "full"]
+        self.assertEqual({p.app for p in full}, {"metalgraphics", "immediate"})
         only_mg = run.plan_runs(f, ("metalgraphics",), 1)
         self.assertTrue(all(p.app == "metalgraphics" for p in only_mg))
 
@@ -238,11 +274,46 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual({c.scenario for c in f}, {"s4-scroll"})
         self.assertEqual(len(f), 6)
 
-    def test_alternating_order(self):
+    def test_continuous_variant_is_immediate_only(self):
+        f = run.build_matrix("full")
+        cont = [c for c in f if c.variant == "continuous"]
+        self.assertEqual({(c.scenario, c.n) for c in cont},
+                         {("s1-static", 1000), ("s1-static", 10000), ("s2-redraw", 0), ("s2-redraw", 100),
+                          ("s2-redraw", 500), ("s6-fanout", 10), ("s6-fanout", 100), ("s6-fanout", 1000)})
+        self.assertTrue(all(c.apps == (run.IM,) for c in cont))
+
+    def test_matrix_contains_immediate(self):
+        self.assertIn("immediate", run.PRODUCTS)
+        self.assertEqual(run.PRODUCTS["immediate"], "BenchImmediate")
+        for kind in ("quick", "full"):
+            self.assertTrue(any("immediate" in c.apps for c in run.build_matrix(kind)))
+        self.assertTrue(all("immediate" in c.apps for c in run.CHECK_CONFIGS))
+        self.assertTrue(all("metalgraphics" in c.apps for c in run.CHECK_CONFIGS))
+
+    def test_rotating_order_three_apps(self):
         cfgs = run.build_matrix("quick", ["s1-static"])
-        planned = run.plan_runs(cfgs, run.BOTH, 2)
+        planned = run.plan_runs(cfgs, run.ALL, 3)
+        self.assertEqual([(p.r, p.app) for p in planned],
+                         [(1, "metalgraphics"), (1, "swiftui"), (1, "immediate"),
+                          (2, "swiftui"), (2, "immediate"), (2, "metalgraphics"),
+                          (3, "immediate"), (3, "metalgraphics"), (3, "swiftui")])
+
+    def test_alternating_order_two_apps(self):
+        cfgs = run.build_matrix("quick", ["s1-static"])
+        planned = run.plan_runs(cfgs, (run.MG, run.SW), 2)
         self.assertEqual([(p.r, p.app) for p in planned],
                          [(1, "metalgraphics"), (1, "swiftui"), (2, "swiftui"), (2, "metalgraphics")])
+
+    def test_unknown_app_is_refused(self):
+        with self.assertRaises(SystemExit):
+            run.parse_apps("metalgraphics,nope", "--apps")
+
+    def test_baseline_keys(self):
+        old = {"configs": {"a": {"x": 1}}}
+        self.assertEqual(run.stored_configs(old, "metalgraphics"), {"a": {"x": 1}})
+        self.assertEqual(run.stored_configs(old, "immediate"), {})
+        new = {"configs": {"a": 1}, "apps": {"immediate": {"configs": {"b": 2}}}}
+        self.assertEqual(run.stored_configs(new, "immediate"), {"b": 2})
 
     def test_paths_and_args(self):
         cfg = run.Config("s4-scroll", 1000, 1, "list", ("swiftui",))
@@ -261,7 +332,8 @@ class MatrixTests(unittest.TestCase):
         sub.assert_not_called()
         popen.assert_not_called()
         out = buf.getvalue()
-        self.assertIn("36 runs over 9 configs", out)  # 9 configs x 2 apps x 2 runs, before any third
+        self.assertIn("54 runs over 9 configs", out)  # 9 configs x 3 apps x 2 runs, before any third
+        self.assertIn("  immediate     s1-static", out)
 
     def test_failed_run_writes_error_result(self):
         tmp = Path(tempfile.mkdtemp())

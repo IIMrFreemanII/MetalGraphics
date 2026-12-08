@@ -74,6 +74,10 @@ public final class ImmediateContext {
   /// Set by a widget that needs another frame: an animation still running, a click whose result
   /// shows next frame.
   @usableFromInline var wantsFrame = false
+  /// This frame's focusable ids, in record order: the Tab order.
+  @usableFromInline var focusOrder = Column<UInt64>(capacity: 32)
+  /// Which of this frame's key presses a widget has taken, by index (the first 64).
+  @usableFromInline var takenKeys: UInt64 = 0
   /// The pointer shape the hovered widget asks for.
   @usableFromInline var pointerStyle: PointerStyle = .default
 
@@ -109,6 +113,7 @@ public final class ImmediateContext {
     self.scratchClips.deallocate()
     self.scratchClipEnds.deallocate()
     self.scratchOverlays.deallocate()
+    self.focusOrder.deallocate()
     #if DEBUG
     self.seenIDs.deallocate()
     #endif
@@ -142,6 +147,8 @@ public final class ImmediateContext {
     self.arena.pointee.bytes.removeAll()
     TextArena.makeCurrent(self.arena)
     self.wantsFrame = false
+    self.focusOrder.removeAll()
+    self.takenKeys = 0
     #if DEBUG
     if !self.duplicateIDs.isEmpty { self.duplicateIDs.removeAll() }
     #endif
@@ -163,6 +170,7 @@ public final class ImmediateContext {
     self.nodes.end[0] = Int32(self.nodes.count)
     self.layout()
     self.resolveInteraction()
+    self.resolveFocus()
     self.frameHash = self.hashFrame()
     if self.frame % 60 == 0 {
       self.interactions.evict(before: self.frame &- 2)
