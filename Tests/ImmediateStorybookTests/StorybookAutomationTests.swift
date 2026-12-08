@@ -19,10 +19,13 @@ final class StorybookAutomationTests: StorybookTestCase {
     XCTAssertEqual(after["story"]["id"], "Button/Bordered")
     r = try await self.call("storybook.previous")
     XCTAssertEqual(r["story"]["id"], "Button/Styles")
+    // From the first story in sidebar order, previous wraps round to the last.
+    let firstID = try XCTUnwrap(stories.first?.string), lastID = try XCTUnwrap(stories.last?.string)
+    r = try await self.call("storybook.select", ["story": .string(firstID)])
     r = try await self.call("storybook.previous")
-    XCTAssertEqual(r["story"]["id"], "TextField/Disabled", "wraps round")
+    XCTAssertEqual(r["story"]["id"].string, lastID, "wraps round")
     r = try await self.call("storybook.next")
-    XCTAssertEqual(r["story"]["id"], "Button/Styles")
+    XCTAssertEqual(r["story"]["id"].string, firstID)
     r = try await self.call("storybook.select", ["story": "Off"])
     XCTAssertEqual(r["story"]["id"], "Toggle/Off", "a bare story name picks the first story called so")
 
