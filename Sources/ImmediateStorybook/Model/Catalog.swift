@@ -163,7 +163,17 @@ typealias StorySnippet = @Sendable (borrowing StoryArgs, inout [UInt8]) -> Void
 final class Catalog: @unchecked Sendable {
   static let shared: Catalog = {
     var builder = CatalogBuilder()
+    // In the sidebar's group order: a component's place in the catalog is its place in the sidebar.
+    FoundationStories.register(&builder)
     ControlStories.register(&builder)
+    PickerStories.register(&builder)
+    ListStories.register(&builder)
+    FormStories.register(&builder)
+    SurfaceStories.register(&builder)
+    NavigationStories.register(&builder)
+    DockingStories.register(&builder)
+    WindowStories.register(&builder)
+    EditorStories.register(&builder)
     return builder.build()
   }()
 
