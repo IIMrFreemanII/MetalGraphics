@@ -50,6 +50,67 @@ final class ImmediateDockSnapshotTests: XCTestCase {
     assertSnapshot(h.snapshot(), named: "dock-dark", testCase: self)
   }
 
+  /// The same layout with a float of Notes over it, and, for `markers`, the Assets tab dragged over
+  /// the right group's middle.
+  private func floatHarness(_ theme: Theme, markers: Bool = false) -> ImmediateHarness {
+    let m = Model()
+    m.layout.addPanel(kind: "test", title: "Notes", id: "notes")
+    m.layout.hosts[0].floating = [
+      DockFloat(
+        id: "fl", node: .tabs(DockTabs(id: "fg", panels: ["notes"], selected: "notes")),
+        frame: DockRect(x: 40, y: 70, width: 190, height: 130))
+    ]
+    let h = ImmediateHarness(size: float2(420, 260), theme: theme) { ui in
+      ui.dockArea("dock", layout: &m.layout, host: "main") { id in
+        ui.vstack(.padding(12).spacing(6).frame(maxWidth: .infinity, alignment: .topLeading)) {
+          ui.text(ImText(id == "scene" ? "Scene" : id == "notes" ? "Notes" : "Inspector"), role: .headline)
+          ui.text("Panel content", color: .secondaryLabel)
+        }
+      }
+    }
+    h.step(frames: 4)
+    guard markers, let tab = h.rect("Assets") else { return h }
+    let start = float2(tab.x + tab.z * 0.5, tab.y + tab.w * 0.5)
+    h.input.mousePosition = start
+    h.input.prevMousePosition = start
+    h.input.isPointerInView = true
+    h.input.leftMousePressed = true
+    h.input.leftMouseDown = true
+    h.step()
+    h.input.leftMouseDown = false
+    // Over the right group (252...420), on its right marker.
+    for point in [float2(280, 90), float2(336 + 34, 130)] {
+      h.input.mouseDelta = point - h.input.mousePosition
+      h.input.mousePosition = point
+      h.input.drag = true
+      h.step()
+    }
+    h.step(frames: 20)
+    return h
+  }
+
+  func testFloatLight() {
+    let h = floatHarness(.light)
+    assertSnapshot(h.snapshot(), named: "dock-float-light", testCase: self)
+  }
+
+  func testFloatDark() {
+    let h = floatHarness(.dark)
+    assertSnapshot(h.snapshot(), named: "dock-float-dark", testCase: self)
+  }
+
+  func testMarkersLight() {
+    let h = floatHarness(.light, markers: true)
+    XCTAssertNotNil(h.rect("Dock right"))
+    assertSnapshot(h.snapshot(), named: "dock-markers-light", testCase: self)
+  }
+
+  func testMarkersDark() {
+    let h = floatHarness(.dark, markers: true)
+    XCTAssertNotNil(h.rect("Dock right"))
+    assertSnapshot(h.snapshot(), named: "dock-markers-dark", testCase: self)
+  }
+
   override func tearDown() {
     ThemeStore.shared.appearanceOverride = nil
   }

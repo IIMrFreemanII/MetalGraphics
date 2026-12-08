@@ -57,6 +57,8 @@ final class ImmediateParityTests: XCTestCase {
     "CalendarView": "calendar(_:date:in:today:)",
     "TimePanel": "timePanel(_:date:)",
     "DropPreview": "dockArea(_:layout:host:panel:) (the drop zone tint)",
+    "FloatingPanel": "dockArea(_:layout:host:panel:) (a host's floating trees)",
+    "DropMarkers": "dockArea(_:layout:host:panel:) (the five zone markers over the group a tab is dragged over)",
   ]
 
   /// Components with no immediate counterpart, and why.
@@ -73,8 +75,6 @@ final class ImmediateParityTests: XCTestCase {
     "MentionPopup": "the Renderer's chat",
     "CompletionList": "the Editor's LSP completion; the immediate editor has no LSP",
     "StatusBar": "the Editor app's chrome",
-    "FloatingPanel": "floating dock hosts are out of scope for dockArea (docs/ImmediateModePlan.md, P6)",
-    "DropMarkers": "dockArea shows a tint over the target, not zone markers",
   ]
 
   func testEveryDesignSystemComponentHasAnImmediateCounterpart() throws {
