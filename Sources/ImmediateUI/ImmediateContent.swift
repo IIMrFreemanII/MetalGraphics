@@ -103,9 +103,13 @@ public final class ImmediateContent: WindowContent {
     }
   }
 
-  public var nextWakeTime: Double? { nil }
+  /// A widget's wake (a caret's blink), on the content's clock.
+  public var nextWakeTime: Double? {
+    guard self.mode == .onDemand, let wake = self.context.nextWake, let start = self.start else { return nil }
+    return start + wake
+  }
   public var pointerStyle: PointerStyle { self.context.pointerStyle }
-  public func textInputSnapshot() -> TextInputSnapshot { .inactive }
+  public func textInputSnapshot() -> TextInputSnapshot { self.context.textInput }
 
   /// Whether this frame's input could change what a frame records: the pointer moved or pressed,
   /// the wheel turned, a key or text arrived.
@@ -183,7 +187,7 @@ extension ImmediateContent: AutomationItemSource {
       case .text: value = .string(node.label)
       case .toggle: value = node.value.map { .bool($0 != 0) }
       case .slider: value = node.value.map { .number(Double($0)) }
-      case .textField: value = .string(self.context.fieldText(node.id) ?? "")
+      case .textField: value = .string(node.text ?? "")
       default: value = node.value.map { .number(Double($0)) }
       }
       var actions: [String] = []

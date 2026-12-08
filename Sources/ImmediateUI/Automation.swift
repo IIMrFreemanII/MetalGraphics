@@ -20,6 +20,8 @@ public struct ImmediateNode: Sendable, Equatable {
   public let selected: Bool
   /// Its parent's index, -1 for the root.
   public let parent: Int
+  /// A text field's text; nil for anything else.
+  public let text: String?
 
   /// Whether any of it is on screen.
   public var isVisible: Bool { self.visibleRect.z > 0 && self.visibleRect.w > 0 }
@@ -43,11 +45,13 @@ extension ImmediateContext {
       var label: String?
       var role = AutomationRole.group
       var value: Float?
+      var text: String?
       if meta >= 0 {
         let m = self.nodes.metas[meta]
         label = self.string(m.label)
         role = m.role
         value = m.value.isNaN ? nil : m.value
+        if role == .textField { text = self.string(m.text) }
       } else if kind == .text {
         // A text inside a control is the control's label already.
         let parent = self.nodes.parent[i]
@@ -63,7 +67,8 @@ extension ImmediateContext {
       result.append(ImmediateNode(
         index: i, id: self.nodes.id[i], role: role, label: label, rect: r,
         visibleRect: float4(x0, y0, max(0, x1 - x0), max(0, y1 - y0)), value: value,
-        enabled: !flags.contains(.disabled), selected: flags.contains(.selected), parent: Int(self.nodes.parent[i])
+        enabled: !flags.contains(.disabled), selected: flags.contains(.selected), parent: Int(self.nodes.parent[i]),
+        text: text
       ))
     }
     return result
@@ -86,9 +91,6 @@ extension ImmediateContext {
 
   /// The parent of node `index` in the last frame, -1 for the root.
   func parentIndex(_ index: Int) -> Int { Int(self.nodes.parent[index]) }
-
-  /// The text in the field with `id`, for automation; nil for none.
-  func fieldText(_ id: UInt64) -> String? { nil }
 
   /// Resets `stats`' text counts.
   public func resetStats() {
