@@ -64,7 +64,7 @@ Demo's *Immediate* page is one.
 | Containers | `vstack`, `hstack`, `zstack`, `box`, `scroll(_ id:axis:)` |
 | Lists | `list(_ id:count:rowHeight:spacing:padding:) { i in }` (records only the rows in view), `grid(count:columns:spacing:) { i in }` |
 | Animation | `repeating(period:autoreverses:curve:phase:)` (0 → 1 → 0 forever), `animated(_ id:to:duration:curve:)` (eases to a new target) |
-| Primitives | `text(_:role:color:lineLimit:)`, `rect(_ color:)`, `circle(_ color:)`, `divider()`, `spacer(minLength:)` |
+| Primitives | `text(_:role:color:lineLimit:)`, `rect(_ color:)`, `circle(_ color:)`, `divider(thickness:_ style:)` (1 pt by default; across a vstack, down an hstack), `spacer(minLength:)` |
 | Images | `icon(_ ThemeIcon, size:color:)`, `image(_ handle, mode:tint:)` / `image(_ name, bundle:…)` over `loadImage(named:bundle:)`, `loadImage(svg:)`, `loadImage(nsImage:)` (loaded once; `ImageMode`: `.natural`, `.stretch`, `.fit`, `.fill`), `animatedIcon(_ AnimatedGlyph, active:loop:mount:speed:tints:size:color:)` (`speed` scales its clock, `tints` colours its tintable parts; plays on its host control's hover and press, holds `active`, asks for frames only while it moves) |
 | Effects | `Style.shadow(color:radius:x:y:)` (every shape under it casts its own), `Style.scale(_:anchor:)` (visual only), `transition(_ id:_:duration:curve:) { }` (`.opacity`, `.scale(_:)`, `.offset(x:y:)`, `.move(_ edge)`, `.slide`, `.asymmetric`, `.combined(with:)`): inserted subtrees animate in; a removed one is drawn as a ghost where it was, taking no space and never hit, until its removal ends |
 | Controls | `button(_:style:role:_:) -> Bool`, `button(_:style:role:_:content:) -> Bool` (draws `content`, found by its label): `style` is the retained `.buttonStyle`, `ImmediateContext.ButtonStyle` `.bordered` (default), `.borderedProminent` (accent fill), `.borderless` (accent label, hover highlight), `.plain`; `role` `.destructive` tints the label (the fill when prominent), `.cancel` looks as bordered. `textField(_:text:prompt:icon:_:)` (a `ThemeIcon` before the text, secondary label colour), `secureField(_:text:prompt:_:)` (bullets; copy and cut do nothing; automation's value is the bullets) |
@@ -194,6 +194,16 @@ One difference: a retained stack's alignment (`VStack(alignment:)`) and its fram
 things; an immediate node has one `alignment`, used for where its children sit in spare room on
 both axes. `VStack(alignment: .center) { … }.frame(maxWidth: .infinity, alignment: .topLeading)`
 is `ui.vstack(.fill().alignment(.top)) { … }`.
+
+`.alignment(.firstTextBaseline)` (or `.lastTextBaseline`) on an `hstack` lines its children up on the
+first (last) line of text each has, as `HStack(alignment: .firstTextBaseline)`; a child that is not a
+text, a container included, lines up by its bottom. The stack is as tall as what is above the
+baseline plus what is below it. It is one flag on the node and two reads of the text cache's
+baseline column: no allocation.
+
+A node with `.clipped()` and a `.cornerRadius(_:)` or `.capsule()` clips its subtree to the rounded
+shape (the retained `ClipElement(shape:)`): the renderer's rounded clip entry, anti-aliased, chained
+to the rounded clip around it. Hit testing stays rectangular.
 
 ## Automation and tests
 

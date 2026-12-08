@@ -104,10 +104,16 @@ public struct Style: BitwiseCopyable, @unchecked Sendable {
   }
 
   /// Where a container's children sit in spare room.
-  @inlinable
   public func alignment(_ alignment: Alignment) -> Style {
     var s = self
-    s.align = alignment.unit
+    s.flags.subtract(.baselines)
+    switch alignment.vertical.key.kind {
+    case .firstTextBaseline: s.flags.insert(.firstBaseline)
+    case .lastTextBaseline: s.flags.insert(.lastBaseline)
+    default: break
+    }
+    // A baseline says nothing about where a stack sits in spare room: that stays the default.
+    s.align = s.flags.isDisjoint(with: .baselines) ? alignment.unit : float2(alignment.xOffset, .nan)
     return s
   }
 
@@ -280,4 +286,12 @@ extension Alignment {
   /// 0 (leading, top) ... 1 (trailing, bottom), per axis.
   @inlinable
   var unit: float2 { float2(self.xOffset, self.yOffset) }
+}
+
+extension Alignment {
+  /// An `hstack`'s children lined up on the baseline of the first line of text each has (its
+  /// bottom when it has none), as SwiftUI's `.firstTextBaseline`.
+  public static let firstTextBaseline = Alignment(horizontal: .center, vertical: .firstTextBaseline)
+  /// The same on the last line of text.
+  public static let lastTextBaseline = Alignment(horizontal: .center, vertical: .lastTextBaseline)
 }

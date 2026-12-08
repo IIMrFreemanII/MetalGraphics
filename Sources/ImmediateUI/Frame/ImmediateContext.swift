@@ -86,6 +86,10 @@ public final class ImmediateContext {
   /// Reused by drawing and hit-testing: clips open during the scan, overlay roots.
   var scratchClips = Column<float4>(capacity: 16)
   var scratchClipEnds = Column<Int32>(capacity: 16)
+  /// Beside `scratchClips`: each clip's index in the renderer's clip table, and the one of the
+  /// innermost rounded clip at or above it (0 for none), which a clip inside it chains to.
+  var scratchClipGPU = Column<Int32>(capacity: 16)
+  var scratchClipRounded = Column<Int32>(capacity: 16)
   var scratchOverlays = Column<Int32>(capacity: 8)
   var scratchEffects = Column<EffectFrame>(capacity: 8)
   /// Last frame's columns, kept one frame so a subtree removed with a transition can be copied out.
@@ -247,6 +251,8 @@ public final class ImmediateContext {
     self.lastFocusableScopes.deallocate()
     self.scratchClips.deallocate()
     self.scratchClipEnds.deallocate()
+    self.scratchClipGPU.deallocate()
+    self.scratchClipRounded.deallocate()
     self.scratchOverlays.deallocate()
     self.scratchEffects.deallocate()
     self.previousNodes.deallocate()
@@ -433,7 +439,7 @@ public final class ImmediateContext {
     spec.spacing = style.spacing.isNaN ? spacing : style.spacing
     spec.align = float2(style.align.x.isNaN ? align.x : style.align.x, style.align.y.isNaN ? align.y : style.align.y)
     var paint: Int32 = -1
-    if style.hasPaint || style.flags.contains(.capsule) {
+    if style.hasPaint || style.flags.contains(.capsule) || (style.flags.contains(.clips) && style.paint.radii != .zero) {
       var boxPaint = style.paint
       if boxPaint.opacity < 1 {
         boxPaint.fill.w *= boxPaint.opacity

@@ -129,4 +129,32 @@ final class ImmediateLayoutParityTests: XCTestCase {
     assertClose(h.rect("green"), rect(rects[2]), "green")
     assertClose(h.rect("wide"), rect(rects[3]), "wide")
   }
+
+  func testFirstBaselineRowsMatchTheRetainedOnes() {
+    let size = float2(400, 120)
+    let big = TextFont.system(size: 20), small = TextFont.system(size: 11)
+    let tree = retained(size) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text("Title").font(big)
+        Text("Note").font(small)
+        Rectangle(.red).frame(width: 10, height: 10)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    let h = ImmediateHarness(size: size) { ui in
+      let b = ui.font(big), s = ui.font(small)
+      ui.hstack(.alignment(.topLeading).fill()) {
+        ui.hstack(.spacing(8).alignment(.firstTextBaseline)) {
+          ui.text("Title", role: b)
+          ui.text("Note", role: s)
+          ui.rect(.red, .frame(width: 10, height: 10).help("swatch"))
+        }
+      }
+    }
+    let texts = all(Text.self, in: tree)
+    XCTAssertEqual(texts.count, 2)
+    assertClose(h.rect("Title"), rect(texts[0]), "title")
+    assertClose(h.rect("Note"), rect(texts[1]), "note")
+    assertClose(h.rect("swatch"), rect(all(Rectangle.self, in: tree)[0]), "swatch")
+  }
 }

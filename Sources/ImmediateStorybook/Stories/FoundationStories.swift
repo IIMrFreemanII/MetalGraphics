@@ -164,7 +164,7 @@ enum TypographyStory {
     ui.vstack(.spacing(10).alignment(.topLeading)) {
       for i in 0 ..< styles.count {
         ui.id(index: i) {
-          ui.hstack(.spacing(16).alignment(.leading)) {
+          ui.hstack(.spacing(16).alignment(.firstTextBaseline)) {
             ui.text(ImText(names[i]), role: .footnote, color: .secondaryLabel, lineLimit: 1, .frame(width: 90, alignment: .leading))
             ui.text(text, role: styles[i])
           }
@@ -199,7 +199,7 @@ enum GlassStory {
 
   /// One role's card over a patch of the wallpaper, so there is something to blur.
   private static func card(_ ui: ImmediateContext, _ i: Int, _ corner: Float) {
-    ui.zstack(.frame(width: 220, height: 130)) {
+    ui.zstack(.frame(width: 220, height: 130).cornerRadius(8).clipped()) {
       ui.image(ui.loadImage(named: "wallpaper", bundle: .module), mode: .fill, .frame(width: 220, height: 130))
       ui.zstack(.frame(width: 150, height: 70).glass(materials[i]).cornerRadius(corner).border(.separator, width: 0.5)) {
         ui.text(ImText(names[i]), role: .callout, lineLimit: 1)
@@ -405,8 +405,7 @@ enum DividerStory {
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     ui.vstack(.spacing(8).frame(width: 240)) {
       ui.text("Above")
-      // `ui.divider()` is one point; a thickness of its own is a rect across the column.
-      ui.rect(.separator, .frame(height: args[float: thickness]).frame(maxWidth: .infinity))
+      ui.divider(thickness: args[float: thickness])
       ui.text("Below")
     }
   }
@@ -415,7 +414,7 @@ enum DividerStory {
     if args[float: thickness] == 1 {
       out.write("ui.divider()")
     } else {
-      out.write("ui.rect(.separator, .frame(height: \(foundationNumber(args[number: thickness]))).frame(maxWidth: .infinity))")
+      out.write("ui.divider(thickness: \(foundationNumber(args[number: thickness])))")
     }
   }
 }

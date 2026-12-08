@@ -13,6 +13,8 @@ final class TextCache {
   private var table = IDTable(capacity: 512)
   private(set) var layouts = ContiguousArray<TextLayout>()
   private var sizes = Column<float2>(capacity: 512)
+  /// The first line's baseline and the last's, from the layout's top (x, y).
+  private var baselines = Column<float2>(capacity: 512)
   private var keys = Column<UInt64>(capacity: 512)
   private var lastFrame = Column<UInt32>(capacity: 512)
   private var free = Column<Int32>(capacity: 64)
@@ -23,7 +25,7 @@ final class TextCache {
   private(set) var misses = 0
 
   deinit {
-    self.table.deallocate(); self.sizes.deallocate(); self.keys.deallocate()
+    self.table.deallocate(); self.sizes.deallocate(); self.baselines.deallocate(); self.keys.deallocate()
     self.lastFrame.deallocate(); self.free.deallocate()
   }
 
@@ -51,10 +53,12 @@ final class TextCache {
       slot = self.free.base[self.free.count]
       self.layouts[Int(slot)] = layout
       self.sizes[slot] = layout.size
+      self.baselines[slot] = Self.baselines(of: layout)
       self.keys[slot] = key
       self.lastFrame[slot] = frame
     } else {
       slot = self.sizes.append(layout.size)
+      self.baselines.append(Self.baselines(of: layout))
       self.layouts.append(layout)
       self.keys.append(key)
       self.lastFrame.append(frame)
@@ -65,6 +69,15 @@ final class TextCache {
 
   @inline(__always)
   func size(_ slot: Int32) -> float2 { self.sizes[slot] }
+
+  /// The baseline of the first line (`x`) and of the last (`y`), down from the layout's top; the
+  /// height for a layout without lines.
+  @inline(__always)
+  func baselines(_ slot: Int32) -> float2 { self.baselines[slot] }
+
+  private static func baselines(of layout: TextLayout) -> float2 {
+    float2(layout.lines.first?.baseline ?? layout.size.y, layout.lines.last?.baseline ?? layout.size.y)
+  }
 
   /// Keeps `slot` alive for a ghost that draws it without measuring.
   func touch(_ slot: Int32, frame: UInt32) { self.lastFrame[slot] = frame }
