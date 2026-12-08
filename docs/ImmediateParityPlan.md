@@ -374,3 +374,22 @@ does. Transitions keep last frame's node columns (swapped at the start of each f
 so a removed subtree can be copied into ghost columns; ghosts are drawn after the content and
 before overlays, capped at 32. Insertion skips the window's first frame. A warm removal and
 re-insertion of 25 rows allocates nothing.
+
+**Q3** (a Sonnet subagent, reviewed). As planned, with the automation change that any control with
+a text value reports it, so the pickers are `Button` items whose value is the selected title,
+`#rrggbbaa` or an ISO date. The menu aligns to its button's leading edge (overlays have no trailing
+placement), and time steppers are labelled "Hour" and "Minute" with the value beside them, since a
+label is a widget's id.
+
+**Q4.** `canvas(_:width:height:mode:)` records shapes as plain `CanvasRow`s in the node columns and
+draws them through the core's `Graphics2D.draw(_:paint:placement:)`. The map each draw returns is
+kept per row, so next frame `hovered` tests the exact outline; every shape under the pointer
+answers true (the last drawn is on top). A path handle holds two `VectorPath`s, one for fills and
+one for strokes, since a path keeps one bake.
+
+**Q5.** `navigationStack(_:depth:title:onBack:page:)` records the top page inside a transition
+whose removal is set when the depth changes (covered on a push, off-stage on a pop). Covered pages
+keep state without being recorded: the stack pins the frame their entries were last touched in,
+and pool eviction skips entries touched in a pinned frame, so nothing per entry is stored. Back is
+reported after the page is recorded, so the page closure never sees a path the app has already
+popped. `splitView` composes the sidebar, a hairline and the detail; the selection is the app's.

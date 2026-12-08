@@ -62,17 +62,24 @@ struct Pool<Element: BitwiseCopyable> {
     self.table.find(id)
   }
 
-  /// Frees every slot last touched before `frame`.
+  /// Frees every slot last touched before `frame`, except those last touched in a pinned frame
+  /// (a covered navigation page's: they come back when it is shown again).
   @inlinable
-  mutating func evict(before frame: UInt32) {
+  mutating func evict(before frame: UInt32, pinned: Column<PinnedFrame>? = nil) {
     for i in 0..<self.values.count {
       let last = self.lastFrame.base[i]
-      if last < frame, self.ids.base[i] != 0 {
+      if last < frame, self.ids.base[i] != 0, !(pinned.map { Pool.isPinned(last, $0) } ?? false) {
         self.table.remove(self.ids.base[i])
         self.ids.base[i] = 0
         self.free.append(Int32(i))
       }
     }
+  }
+
+  @inlinable
+  static func isPinned(_ frame: UInt32, _ pinned: Column<PinnedFrame>) -> Bool {
+    for k in 0..<pinned.count where pinned[k].frame == frame { return true }
+    return false
   }
 
   /// How many slots are live.
