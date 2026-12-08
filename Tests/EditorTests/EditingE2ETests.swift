@@ -1,5 +1,6 @@
 @testable import Editor
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // The editing aids of a file's tab: the find bar, going to a line, opening a file by name,

@@ -2,6 +2,7 @@ import CoreGraphics
 import Metal
 import XCTest
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 
 /// The glyph and icon atlas starts small and grows in height, keeping every region in place.
 final class SDFAtlasTests: XCTestCase {

@@ -1,5 +1,6 @@
 @testable import Demo
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // The Form demo's controls, driven as a user would: typing, Return, toggles.

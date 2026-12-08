@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import simd
 import Synchronization
 import XCTest

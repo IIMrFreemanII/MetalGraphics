@@ -1,4 +1,5 @@
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import CoreText
 import Foundation
 import simd

@@ -6,7 +6,7 @@ here is `#if DEBUG` (see `Sources/MetalGraphicsLib/HotReload/`). Release is unaf
 | You edit | What happens | Measured |
 |---|---|---|
 | Swift in `Sources/Demo/` or `Sources/MetalGraphicsLib/` | InjectionNext recompiles the file, rebinds its functions and patches the class vtables. Every window's `ViewRenderer.hotReload()` then rebuilds its UI tree, on the window's own thread. | 0.4–1 s |
-| `Sources/MetalGraphicsLib/Shaders/*.metal`, `*.h` | `ShaderReloader` recompiles and loads the Metal library once, then each window's `Graphics2D` builds its pipelines from it on the window's thread. | 0.8–2 s |
+| `Sources/MetalGraphicsCore/Shaders/*.metal`, `*.h` | `ShaderReloader` recompiles and loads the Metal library once, then each window's `Graphics2D` builds its pipelines from it on the window's thread. | 0.8–2 s |
 | `Sources/ReactiveUIMacrosPlugin/*` | `MacroReloader` rebuilds the plugin, puts it where the compile commands load it (next to the executable), and re-injects every `@Component` and `@Model` file. The UI rebuilds once at the end. | ~8 s + ~1 s per component file |
 
 Every window registers its `WindowHandle` in `WindowRegistry` when its view is made and leaves

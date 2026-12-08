@@ -1,5 +1,6 @@
 import AppKit
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import Synchronization
 import XCTest
 

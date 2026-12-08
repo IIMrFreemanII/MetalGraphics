@@ -6,7 +6,7 @@ enum FoundationStories {
 
   static let colors = ComponentStories(
     .foundations, "Colors", summary: "Every colour role, as the theme resolves it in light and dark. Draw with roles, never literal colours.",
-    source: "Sources/MetalGraphicsLib/RetainedModeUI/Theme/Theme.swift",
+    source: "Sources/MetalGraphicsCore/Theme/Theme.swift",
     args: [ArgType("filter", .text, .text(""), "Show roles whose name has this in it.")],
     stories: [Story("Roles", layout: .padded)],
     render: { args, _ in
@@ -24,7 +24,7 @@ enum FoundationStories {
 
   static let palette = ComponentStories(
     .foundations, "Palette", web: "Hues", summary: "The palette's hues, for what is told apart by colour alone: swatches, badges, file types.",
-    source: "Sources/MetalGraphicsLib/RetainedModeUI/Theme/Theme.swift",
+    source: "Sources/MetalGraphicsCore/Theme/Theme.swift",
     args: [],
     stories: [Story("Hues", layout: .padded)],
     render: { _, _ in
@@ -40,7 +40,7 @@ enum FoundationStories {
 
   static let typography = ComponentStories(
     .foundations, "Typography", summary: "The type scale: SF, macOS sizes, the same in light and dark.",
-    source: "Sources/MetalGraphicsLib/RetainedModeUI/Theme/Theme.swift",
+    source: "Sources/MetalGraphicsCore/Theme/Theme.swift",
     args: [ArgType("sample", .text, .text("The quick brown fox"), "The text each style shows.")],
     stories: [Story("Scale", layout: .padded)],
     render: { args, _ in

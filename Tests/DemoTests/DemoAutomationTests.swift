@@ -1,6 +1,7 @@
 import MetalGraphicsAutomation
 @testable import Demo
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 /// The Demo's automation commands, called as the MCP host calls them.

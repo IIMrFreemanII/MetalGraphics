@@ -552,11 +552,11 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
 
   // MARK: - Reporting
 
-  func document(_ document: TextDocument, didChange change: DocumentChange) {
+  package func document(_ document: TextDocument, didChange change: DocumentChange) {
     self.layout.linesChanged(change)
   }
 
-  func document(_ document: TextDocument, didApply changes: ChangeSet, origin: EditOrigin) {
+  package func document(_ document: TextDocument, didApply changes: ChangeSet, origin: EditOrigin) {
     self.content.anchorOffset = changes.map(self.content.anchorOffset, .before)
     if !self.foldingRanges.isEmpty || !self.folds.isEmpty {
       self.foldsDidApply(changes)
@@ -575,7 +575,7 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
     }
   }
 
-  func editorStateDidChangeSelection(_ state: EditorState) {
+  package func editorStateDidChangeSelection(_ state: EditorState) {
     if !self.folds.isEmpty { self.unfoldAroundSelection() }
     self.selectionDirty = true
     self.scheduleBracketMatch()
@@ -589,7 +589,7 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
     }
   }
 
-  func editorStateDidRefuseEdit(_ state: EditorState) {}
+  package func editorStateDidRefuseEdit(_ state: EditorState) {}
 
   /// Reports the text and the selection once, at the end of the frame the edits were made in.
   private func scheduleReport() {
@@ -1028,7 +1028,7 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
 
   // MARK: - Input methods
 
-  func textInputSnapshot() -> TextInputSnapshot {
+  package func textInputSnapshot() -> TextInputSnapshot {
     let state = self.state
     let key = SnapshotKey(
       revision: self.document.revision, selection: state.selectionGeneration, offset: self.scrollView.offset,
@@ -1059,7 +1059,7 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
     return snapshot
   }
 
-  func applyTextInput(_ actions: [TextInputAction], revision: UInt64) {
+  package func applyTextInput(_ actions: [TextInputAction], revision: UInt64) {
     let document = self.document
     func mapped(_ range: NSRange?) -> Range<Int>? {
       guard let range, range.location != NSNotFound else { return nil }
@@ -1468,7 +1468,7 @@ extension TextEditor: ThemeObserving {
 }
 
 extension TextEditor : ExternalPasteReceiving {
-  func receivePaste(_ items: [ExternalItem]) -> Bool {
+  package func receivePaste(_ items: [ExternalItem]) -> Bool {
     self.onPasteItems?(items) ?? false
   }
 }

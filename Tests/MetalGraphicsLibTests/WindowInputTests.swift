@@ -1,6 +1,7 @@
 import AppKit
 import GameController
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import simd
 import XCTest
 

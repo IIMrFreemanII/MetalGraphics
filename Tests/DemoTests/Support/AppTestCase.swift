@@ -1,5 +1,6 @@
 @testable import Demo
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 /// The app, launched in memory for each test: its scenes (`AppScenes.all`) in a `HeadlessApp`,

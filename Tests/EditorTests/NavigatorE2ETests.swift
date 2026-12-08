@@ -1,5 +1,6 @@
 @testable import Editor
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // Opening a folder, browsing its tree, and opening files from it in tabs.

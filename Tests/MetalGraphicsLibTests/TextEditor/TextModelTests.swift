@@ -1,4 +1,5 @@
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 final class GapBufferTests: XCTestCase {

@@ -43,7 +43,7 @@ import Foundation
       print("🔥 HotReload: sources not found at \(repoRoot.path); shader and macro reload are off")
       return
     }
-    watchers.append(ShaderReloader.watch(repoRoot.appending(path: "Sources/MetalGraphicsLib/Shaders")))
+    watchers.append(ShaderReloader.watch(repoRoot.appending(path: "Sources/MetalGraphicsCore/Shaders")))
     if injecting, let macros = MacroReloader.watch(repoRoot: repoRoot) {
       watchers.append(macros)
     }

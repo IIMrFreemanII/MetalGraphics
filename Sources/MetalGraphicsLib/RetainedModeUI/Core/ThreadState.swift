@@ -33,10 +33,11 @@ public final class ThreadState {
 
   private init() {}
 
-  /// Runs work on this thread: what another window posts to it, such as a shared model's write.
-  /// A `WindowThread` sets its own; the main thread posts through the main queue.
-  public internal(set) lazy var executor: ThreadExecutor =
-    Thread.isMainThread ? MainThreadExecutor() : ThreadExecutor()
+  /// Runs work on this thread: see `CoreThreadState.executor`.
+  public package(set) var executor: ThreadExecutor {
+    get { CoreThreadState.current.executor }
+    set { CoreThreadState.current.executor = newValue }
+  }
 
   // MARK: Layout
 
@@ -75,8 +76,6 @@ public final class ThreadState {
   var textDepth = 0
   /// How many paragraphs this thread's texts shaped: for tests and the profile print.
   package var textShapings = 0
-  /// The glyphs this thread has laid out, copied from `FontManager`'s shared cache.
-  var glyphs: [GlyphKey: GlyphMetrics] = [:]
   /// Filled by each draw of a text whose runs differ in colour; never shrinks.
   var paintScratch: [TextRunPaint] = []
 
@@ -88,9 +87,11 @@ public final class ThreadState {
 
   // MARK: Theme
 
-  /// The theme of the window this thread runs: see `Theme.current`. A window's thread keeps it
-  /// equal to its `UIContext.theme`.
-  public internal(set) lazy var theme: Theme = ThemeStore.shared.theme
+  /// The theme of the window this thread runs: see `CoreThreadState.theme`.
+  public internal(set) var theme: Theme {
+    get { CoreThreadState.current.theme }
+    set { CoreThreadState.current.theme = newValue }
+  }
 
   // MARK: Title bar
 
@@ -106,22 +107,3 @@ public final class ThreadState {
   var transactionGroup: AnimationGroup? = nil
 }
 
-/// Where work for one thread is posted from others: the thread a window's elements live on,
-/// which only that thread may touch. `ThreadState.current.executor` is the current thread's, and
-/// two executors are the same thread when they are the same object.
-open class ThreadExecutor: @unchecked Sendable {
-  public init() {}
-
-  /// Runs `work` on this executor's thread, after what it is running now; never before
-  /// returning. A thread without a run loop to run it on drops it.
-  open func post(_ work: @escaping @Sendable () -> Void) {
-    assertionFailure("posted to a thread that runs no posted work")
-  }
-}
-
-/// The main thread's: work runs from the main queue.
-final class MainThreadExecutor: ThreadExecutor, @unchecked Sendable {
-  override func post(_ work: @escaping @Sendable () -> Void) {
-    DispatchQueue.main.async(execute: work)
-  }
-}

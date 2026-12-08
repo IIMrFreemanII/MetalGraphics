@@ -1,6 +1,7 @@
 @testable import Editor
 import EditorCore
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // Building and running from the editor: the console, the Problems list, the problems in the

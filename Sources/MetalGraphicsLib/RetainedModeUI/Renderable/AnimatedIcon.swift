@@ -617,7 +617,7 @@ public final class AnimatedIcon: UIRenderableElement, HostFollower, WakeTarget {
   ) {
     let style = glyph.style
     let key = PoseKey(glyph: glyph, active: active)
-    let poses = renderer.glyphPoses[key] ?? {
+    let poses = renderer.animatedIconCache.poses[key] ?? {
       let icon = AnimatedIcon(glyph, trigger: .none, active: active)
       var poses: [GlyphPose] = []
       for i in style.nodes.indices {
@@ -628,7 +628,7 @@ public final class AnimatedIcon: UIRenderableElement, HostFollower, WakeTarget {
           stroke: s.stroke, origin: s.origin, fillBox: s.fillBox
         ))
       }
-      renderer.glyphPoses[key] = poses
+      renderer.animatedIconCache.poses[key] = poses
       return poses
     }()
     let box = glyph.box
@@ -766,10 +766,10 @@ public final class AnimatedIcon: UIRenderableElement, HostFollower, WakeTarget {
   }
 
   private static func cached(_ renderer: Graphics2D, _ key: ShapeKey, _ make: () -> VectorShape) -> VectorShape {
-    if let made = renderer.glyphShapes[key] { return made }
+    if let made = renderer.animatedIconCache.shapes[key] { return made }
     let made = make()
     _ = key.fill ? made.fill(.label) : made.stroke(.label, lineWidth: 1)
-    renderer.glyphShapes[key] = made
+    renderer.animatedIconCache.shapes[key] = made
     return made
   }
 
@@ -1067,5 +1067,23 @@ struct MorphSpring {
       if abs(s.x - target) < 0.001 && abs(s.v) < 0.01 { break }
     }
     self.settlesAt = now + Double(t / self.speed)
+  }
+}
+
+/// The animated glyphs' shapes, baked once per window and shared by every `AnimatedIcon` in it
+/// (each draw sets a shape's colour, width, trim and transform, then draws it), and the rest
+/// poses of glyphs drawn without an element (fold marks), per glyph and state.
+final class AnimatedIconCache {
+  var shapes: [AnimatedIcon.ShapeKey: VectorShape] = [:]
+  var poses: [AnimatedIcon.PoseKey: [GlyphPose]] = [:]
+}
+
+extension Graphics2D {
+  /// This window's `AnimatedIconCache`, in the core's per-window slot for the UI.
+  var animatedIconCache: AnimatedIconCache {
+    if let cache = self.uiCache { return unsafeDowncast(cache, to: AnimatedIconCache.self) }
+    let cache = AnimatedIconCache()
+    self.uiCache = cache
+    return cache
   }
 }

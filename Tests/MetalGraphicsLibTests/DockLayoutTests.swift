@@ -1,4 +1,5 @@
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // The docking layout as a value: every move, and what `normalize` keeps tidy.

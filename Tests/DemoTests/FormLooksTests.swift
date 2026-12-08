@@ -1,5 +1,6 @@
 @testable import Demo
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // How the Demos window's sidebar, the Form demo and the popovers its controls open look, light and

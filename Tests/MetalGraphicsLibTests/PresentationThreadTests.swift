@@ -1,5 +1,6 @@
 import Foundation
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // A presentation's window runs on the thread of the window it was presented from: a child

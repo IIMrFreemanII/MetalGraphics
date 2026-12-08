@@ -1,5 +1,6 @@
 @testable import Demo
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // The Demos window: its sidebar, picking a demo, and each window reopening on its own demo.
