@@ -246,7 +246,7 @@ public final class Sidebar : UIRenderableElement {
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = self.sizeThatFits(proposal)
-    _ = self.child?.calcSize(self.contentProposal(self.size.y))
+    _ = self.child?.layoutSize(self.contentProposal(self.size.y))
     return self.size
   }
 
@@ -306,8 +306,8 @@ final class NavigationSplitLayout : UIElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = self.sizeThatFits(proposal)
-    _ = self.sidebar.calcSize(ProposedSize(width: NavigationMetrics.sidebarWidth, height: self.size.y))
-    _ = self.detail.calcSize(ProposedSize(width: max(self.size.x - NavigationMetrics.sidebarWidth, 0), height: self.size.y))
+    _ = self.sidebar.layoutSize(ProposedSize(width: NavigationMetrics.sidebarWidth, height: self.size.y))
+    _ = self.detail.layoutSize(ProposedSize(width: max(self.size.x - NavigationMetrics.sidebarWidth, 0), height: self.size.y))
     return self.size
   }
 

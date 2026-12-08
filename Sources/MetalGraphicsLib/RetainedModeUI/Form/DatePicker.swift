@@ -472,7 +472,7 @@ final class DayCell : UIRenderableElement {
   }
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
-    _ = self.number.calcSize(.unspecified)
+    _ = self.number.layoutSize(.unspecified)
     return CalendarView.cellSize
   }
 

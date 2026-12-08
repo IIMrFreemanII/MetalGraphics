@@ -117,7 +117,7 @@ final class ModalLayer : OverlayLayer {
   // MARK: - Layout
 
   override func layout(in windowSize: float2) {
-    _ = self.scrim.calcSize(ProposedSize(windowSize))
+    _ = self.scrim.layoutSize(ProposedSize(windowSize))
     let maxWidth = max(windowSize.x - Self.margin * 2, 0)
     let maxHeight = max(windowSize.y - Self.margin * 2, 0)
     let proposal: ProposedSize
@@ -134,7 +134,7 @@ final class ModalLayer : OverlayLayer {
       let height = min(ideal.y, max(windowSize.y - Self.sheetTopMargin * 2, 0))
       proposal = ProposedSize(width: width, height: height)
     }
-    self.cardSize = self.card.calcSize(proposal)
+    self.cardSize = self.card.layoutSize(proposal)
   }
 
   override func calcPosition(_ position: float2) {

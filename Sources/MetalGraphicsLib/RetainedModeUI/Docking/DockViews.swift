@@ -67,7 +67,7 @@ final class DockSlot : MultiChildElement {
     self.size = proposal.replacingUnspecified(with: .zero)
     let inner = simd_max(self.size - float2(0, self.topInset), .zero)
     for child in self.children where !child.isLeaving {
-      _ = child.calcSize(ProposedSize(inner))
+      _ = child.layoutSize(ProposedSize(inner))
     }
     return self.size
   }
@@ -103,7 +103,7 @@ final class DockPanelHost : SingleChildElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = proposal.replacingUnspecified(with: .zero)
-    _ = self.child?.calcSize(ProposedSize(self.size))
+    _ = self.child?.layoutSize(ProposedSize(self.size))
     return self.size
   }
 
@@ -338,13 +338,13 @@ final class DockTabsView : MultiChildElement {
       // is all content. The folded content is not laid out.
       self.rowHeight = 0
       self.barHeight = 0
-      _ = self.chrome.calcSize(ProposedSize(self.size))
+      _ = self.chrome.layoutSize(ProposedSize(self.size))
       let contentX = self.style == .rail ? RailMetrics.contentX : 0
       for item in self.shownRail {
-        _ = item.calcSize(.unspecified)
+        _ = item.layoutSize(.unspecified)
       }
       if !self.collapsed {
-        _ = self.content?.calcSize(ProposedSize(width: max(self.size.x - contentX, 0), height: self.size.y))
+        _ = self.content?.layoutSize(ProposedSize(width: max(self.size.x - contentX, 0), height: self.size.y))
       }
       return self.size
     }
@@ -358,8 +358,8 @@ final class DockTabsView : MultiChildElement {
       self.barHeight = metrics.barHeight
     }
     let top = self.rowHeight + self.barHeight
-    _ = self.chrome.calcSize(ProposedSize(self.size))
-    _ = self.barHandle.calcSize(ProposedSize(width: self.size.x, height: self.barHeight))
+    _ = self.chrome.layoutSize(ProposedSize(self.size))
+    _ = self.barHandle.layoutSize(ProposedSize(width: self.size.x, height: self.barHeight))
 
     // Each tab at its title's width, all of them shrunk alike when they do not fit.
     let ideal = self.shownItems.map { $0.idealWidth() }
@@ -368,9 +368,9 @@ final class DockTabsView : MultiChildElement {
     let total = ideal.reduce(0, +)
     let scale = total > available && total > 0 ? max(available, 0) / total : 1
     for (item, width) in zip(self.shownItems, ideal) {
-      _ = item.calcSize(ProposedSize(width: max(width * scale, min(DockMetrics.tabMinWidth, width)), height: metrics.pillHeight))
+      _ = item.layoutSize(ProposedSize(width: max(width * scale, min(DockMetrics.tabMinWidth, width)), height: metrics.pillHeight))
     }
-    _ = self.content?.calcSize(ProposedSize(width: self.size.x, height: max(self.size.y - top, 0)))
+    _ = self.content?.layoutSize(ProposedSize(width: self.size.x, height: max(self.size.y - top, 0)))
     return self.size
   }
 
@@ -603,14 +603,14 @@ final class DockTabItem : MultiChildElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = self.sizeThatFits(proposal)
-    _ = self.fill.calcSize(ProposedSize(self.size))
+    _ = self.fill.layoutSize(ProposedSize(self.size))
     let textWidth = max(self.size.x - self.leadingWidth - self.trailingWidth, 0)
-    _ = self.title.calcSize(ProposedSize(width: textWidth, height: nil))
-    _ = self.icon.calcSize(ProposedSize(DockTabMetrics.iconSize))
-    _ = self.closeIcon.calcSize(.unspecified)
-    _ = self.badgeText.calcSize(.unspecified)
-    _ = self.press.calcSize(ProposedSize(self.size))
-    _ = self.close.calcSize(ProposedSize(float2(repeating: self.metrics.closeSize)))
+    _ = self.title.layoutSize(ProposedSize(width: textWidth, height: nil))
+    _ = self.icon.layoutSize(ProposedSize(DockTabMetrics.iconSize))
+    _ = self.closeIcon.layoutSize(.unspecified)
+    _ = self.badgeText.layoutSize(.unspecified)
+    _ = self.press.layoutSize(ProposedSize(self.size))
+    _ = self.close.layoutSize(ProposedSize(float2(repeating: self.metrics.closeSize)))
     return self.size
   }
 
@@ -859,12 +859,12 @@ final class DockSplitView : MultiChildElement {
     for (node, length) in zip(self.nodes, self.lengths()) {
       var size = self.size
       size[a] = length
-      _ = node.calcSize(ProposedSize(size))
+      _ = node.layoutSize(ProposedSize(size))
     }
     for sash in self.sashes.prefix(max(self.nodes.count - 1, 0)) {
       var size = self.size
       size[a] = DockMetrics.sashHit
-      _ = sash.calcSize(ProposedSize(size))
+      _ = sash.layoutSize(ProposedSize(size))
     }
     return self.size
   }
@@ -1014,10 +1014,10 @@ final class DockFloatView : MultiChildElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     let size = self.frame.size
-    _ = self.shadow.calcSize(ProposedSize(size))
-    _ = self.clip.calcSize(ProposedSize(size))
-    _ = self.border.calcSize(ProposedSize(size))
-    _ = self.grip.calcSize(ProposedSize(width: size.x, height: DockMetrics.gripHeight))
+    _ = self.shadow.layoutSize(ProposedSize(size))
+    _ = self.clip.layoutSize(ProposedSize(size))
+    _ = self.border.layoutSize(ProposedSize(size))
+    _ = self.grip.layoutSize(ProposedSize(width: size.x, height: DockMetrics.gripHeight))
     let hit = DockMetrics.resizeHit
     let corner = hit * 2
     for (handle, edges) in self.handles {
@@ -1025,7 +1025,7 @@ final class DockFloatView : MultiChildElement {
       let handleSize: float2 = isCorner ? float2(corner, corner)
         : edges.x + edges.z > 0 ? float2(hit, max(size.y - corner * 2, 0))
         : float2(max(size.x - corner * 2, 0), hit)
-      _ = handle.calcSize(ProposedSize(handleSize))
+      _ = handle.layoutSize(ProposedSize(handleSize))
     }
     return size
   }
@@ -1161,11 +1161,11 @@ final class DockTitleBar : MultiChildElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = self.sizeThatFits(proposal)
-    _ = self.fill.calcSize(ProposedSize(self.size))
-    _ = self.handle.calcSize(ProposedSize(self.size))
-    _ = self.title.calcSize(ProposedSize(width: max(self.size.x - 160, 40), height: nil))
+    _ = self.fill.layoutSize(ProposedSize(self.size))
+    _ = self.handle.layoutSize(ProposedSize(self.size))
+    _ = self.title.layoutSize(ProposedSize(width: max(self.size.x - 160, 40), height: nil))
     for button in self.buttons {
-      _ = button.calcSize(ProposedSize(float2(repeating: 12)))
+      _ = button.layoutSize(ProposedSize(float2(repeating: 12)))
     }
     return self.size
   }

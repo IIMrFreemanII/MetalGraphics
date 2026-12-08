@@ -55,7 +55,7 @@ public final class ViewThatFits : MultiChildElement {
       // Something else is drawn and hit now; the order is rebuilt before the next draw.
       self.context?.invalidate(.treeOrder)
     }
-    self.size = chosen?.calcSize(proposal) ?? .zero
+    self.size = chosen?.layoutSize(proposal) ?? .zero
     return self.size
   }
 

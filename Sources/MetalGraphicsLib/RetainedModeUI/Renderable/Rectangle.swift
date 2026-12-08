@@ -38,7 +38,7 @@ public class Rectangle : UIRenderableElement {
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = proposal.replacingUnspecified(with: Self.idealSize)
-    _ = child?.calcSize(ProposedSize(self.size))
+    _ = child?.layoutSize(ProposedSize(self.size))
 
     return self.size
   }

@@ -70,7 +70,7 @@ private final class PreviewBounds: SingleChildElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     let size = sizeThatFits(proposal)
-    _ = child?.calcSize(ProposedSize(size))
+    _ = child?.layoutSize(ProposedSize(size))
     return size
   }
 }

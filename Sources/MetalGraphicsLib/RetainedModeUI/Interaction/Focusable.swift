@@ -42,7 +42,7 @@ public final class FocusableElement : SingleChildElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.size = self.child?.calcSize(proposal) ?? .zero
+    self.size = self.child?.layoutSize(proposal) ?? .zero
     return self.size
   }
 

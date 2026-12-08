@@ -24,7 +24,7 @@ public class Padding : SingleChildElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.size = self.inset.inflate(size: self.child?.calcSize(self.inset.deflate(proposal)) ?? .zero)
+    self.size = self.inset.inflate(size: self.child?.layoutSize(self.inset.deflate(proposal)) ?? .zero)
 
     return self.size
   }

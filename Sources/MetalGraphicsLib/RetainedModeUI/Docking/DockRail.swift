@@ -146,10 +146,10 @@ final class DockRailTile : MultiChildElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = float2(repeating: RailMetrics.tile)
-    _ = self.fill.calcSize(ProposedSize(self.size))
-    _ = self.image.calcSize(.unspecified)
-    _ = self.letter.calcSize(.unspecified)
-    _ = self.press.calcSize(ProposedSize(self.size))
+    _ = self.fill.layoutSize(ProposedSize(self.size))
+    _ = self.image.layoutSize(.unspecified)
+    _ = self.letter.layoutSize(.unspecified)
+    _ = self.press.layoutSize(ProposedSize(self.size))
     return self.size
   }
 

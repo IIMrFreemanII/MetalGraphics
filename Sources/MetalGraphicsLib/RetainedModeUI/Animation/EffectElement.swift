@@ -59,7 +59,7 @@ public class EffectElement : SingleChildElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.size = child?.calcSize(proposal) ?? .zero
+    self.size = child?.layoutSize(proposal) ?? .zero
     return self.size
   }
 

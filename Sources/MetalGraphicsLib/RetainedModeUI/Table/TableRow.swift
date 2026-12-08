@@ -40,7 +40,7 @@ final class TableCell : SingleChildElement {
   }
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.contentSize = self.child?.calcSize(proposal) ?? .zero
+    self.contentSize = self.child?.layoutSize(proposal) ?? .zero
     return self.contentSize
   }
 
@@ -90,7 +90,7 @@ final class TableCells : MultiChildElement {
     let padding = TableMetrics.cellPadding
     var height: Float = 0
     for cell in self.children {
-      let size = commit ? cell.calcSize(.unspecified) : cell.measure(.unspecified)
+      let size = commit ? cell.layoutSize(.unspecified) : cell.measure(.unspecified)
       height = max(height, size.y)
     }
     height += padding.y * 2
@@ -201,12 +201,12 @@ final class TableHeader : MultiChildElement {
   }
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.size = self.titles.calcSize(proposal)
+    self.size = self.titles.layoutSize(proposal)
     for (index, area) in self.tapAreas.enumerated() {
-      _ = area.calcSize(ProposedSize(width: self.columns.widths[index], height: self.size.y))
+      _ = area.layoutSize(ProposedSize(width: self.columns.widths[index], height: self.size.y))
     }
     for divider in self.dividers {
-      _ = divider.calcSize(ProposedSize(width: TableMetrics.handleWidth, height: self.size.y))
+      _ = divider.layoutSize(ProposedSize(width: TableMetrics.handleWidth, height: self.size.y))
     }
     return self.size
   }

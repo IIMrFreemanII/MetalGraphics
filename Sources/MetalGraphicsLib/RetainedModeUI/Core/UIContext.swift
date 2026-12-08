@@ -421,7 +421,31 @@ public class UIContext {
     self.invalidate(kinds)
   }
 
+  /// `element` changed what it measures — its size, or how it sizes what is inside — and
+  /// nothing else did: the next pass sizes it and its containers again, and skips every other
+  /// subtree that is offered what it was last time. Prefer it to `invalidate(.layout)`, which
+  /// sizes the whole window again, wherever the change is that element's own.
+  public func invalidateLayout(of element: UIElement, animation: UIAnimation? = nil) -> Void {
+    element.markNeedsLayout()
+    if let animation {
+      self.layoutAnimation = animation
+      if let group = UITransaction.group, !self.layoutGroups.contains(where: { $0 === group }) {
+        self.animator.hold(group)
+        self.layoutGroups.append(group)
+      }
+    }
+    self.addPending([.layout, .hitGrid, .render])
+  }
+
   public func invalidate(_ kinds: Invalidation = .render) -> Void {
+    if kinds.contains(.layout) {
+      // Not said what changed: everything is sized again (`UIElement.layoutSize`).
+      ThreadState.current.layoutEpoch &+= 1
+    }
+    self.addPending(kinds)
+  }
+
+  private func addPending(_ kinds: Invalidation) -> Void {
     var kinds = kinds
     // Not `.treeOrder`: layout moves things but never reorders them, and an animated size would
     // otherwise re-walk the whole tree every frame. What changes the order — mounting, and
@@ -437,6 +461,50 @@ public class UIContext {
       self.hitInvalidations &+= 1
     }
     self.pending.formUnion(kinds)
+  }
+
+  // MARK: - Layout verification
+
+  /// `METALGRAPHICS_LAYOUT_VERIFY=1`: after each layout pass, lays the tree out again with
+  /// nothing skipped and fails when any element's size or placement differs — the check that
+  /// incremental layout (`UIElement.layoutSize`) skipped only what could not have changed.
+  /// Doubles the cost of a pass; for tests and debugging.
+  package nonisolated(unsafe) static var verifiesLayout = ProcessInfo.processInfo.environment["METALGRAPHICS_LAYOUT_VERIFY"] == "1"
+  /// How many elements a verification found laid out differently: what tests read.
+  package nonisolated(unsafe) static var layoutVerifyFailures = 0
+
+  private func layoutSnapshot(_ root: UIElement) -> [ObjectIdentifier: (UIElement, float2, float2?)] {
+    var snapshot: [ObjectIdentifier: (UIElement, float2, float2?)] = [:]
+    func visit(_ element: UIElement) {
+      snapshot[ObjectIdentifier(element)] = (element, element.getSize(), element.placement)
+      element.forEachChild(visit)
+    }
+    visit(root)
+    for overlay in self.overlays { visit(overlay) }
+    return snapshot
+  }
+
+  private func verifyIncrementalLayout(root: UIElement, size: float2) {
+    let incremental = self.layoutSnapshot(root)
+    let thread = ThreadState.current
+    thread.layoutEpoch &+= 1
+    LayoutPass.generation &+= 1
+    _ = root.layoutSize(ProposedSize(size))
+    root.calcPosition(.init())
+    for overlay in self.overlays {
+      _ = overlay.layoutSize(ProposedSize(size))
+      overlay.calcPosition(.zero)
+    }
+    let full = self.layoutSnapshot(root)
+    for (id, entry) in full {
+      guard let before = incremental[id] else { continue }
+      let sizeOK = simd_length(before.1 - entry.1) < 0.01
+      let placementOK = before.2 == nil || entry.2 == nil || simd_length(before.2! - entry.2!) < 0.01
+      if !sizeOK || !placementOK {
+        Self.layoutVerifyFailures += 1
+        print("layout verify: \(type(of: entry.0)) was \(before.1) at \(String(describing: before.2)), a full pass gives \(entry.1) at \(String(describing: entry.2))")
+      }
+    }
   }
 
   // MARK: - Registration
@@ -675,7 +743,7 @@ public class UIContext {
       let thread = ThreadState.current
       thread.titleBar = self.titleBar
       thread.titleBarDragRegions.removeAll(keepingCapacity: true)
-      _ = root.calcSize(ProposedSize(size))
+      _ = root.layoutSize(ProposedSize(size))
       if let animation = self.layoutAnimation {
         LayoutPass.current = LayoutPass(context: self, animation: animation, group: self.layoutGroups.last)
       }
@@ -687,13 +755,16 @@ public class UIContext {
       }
       // After the tree: a popover is placed by its anchor, which that pass just placed.
       for overlay in self.overlays {
-        _ = overlay.calcSize(ProposedSize(size))
+        _ = overlay.layoutSize(ProposedSize(size))
         overlay.calcPosition(.zero)
       }
       // At its ideal size, wherever the pointer is: it is moved there by its effect.
       if let preview = self.drag?.preview {
-        _ = preview.calcSize(.unspecified)
+        _ = preview.layoutSize(.unspecified)
         preview.calcPosition(.zero)
+      }
+      if Self.verifiesLayout, self.layoutAnimation == nil {
+        self.verifyIncrementalLayout(root: root, size: size)
       }
       self.layoutAnimation = nil
       if !self.layoutGroups.isEmpty {

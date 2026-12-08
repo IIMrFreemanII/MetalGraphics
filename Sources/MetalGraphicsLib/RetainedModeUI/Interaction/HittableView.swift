@@ -135,7 +135,7 @@ public class HittableView: SingleChildElement, Hittable, PointerHandling {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    let contentSize = self.content?.calcSize(proposal) ?? proposal.replacingUnspecified(with: .zero)
+    let contentSize = self.content?.layoutSize(proposal) ?? proposal.replacingUnspecified(with: .zero)
     self.size = contentSize
     
     return contentSize

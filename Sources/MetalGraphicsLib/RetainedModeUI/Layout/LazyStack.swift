@@ -90,13 +90,17 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     for id in self.elements.keys where !ids.contains(id) {
       self.forget(id)
     }
-    context.invalidate([.layout, .treeOrder], animation: animation)
+    // Rows kept keep their layout: only this stack's is out of date.
+    context.invalidateLayout(of: self, animation: animation)
+    context.invalidate(.treeOrder)
   }
 
   public func insertRow(_ item: T, at index: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.items.insert(item, at: min(max(index, 0), self.items.count))
     self.indexDirty = true
-    context.invalidate([.layout, .treeOrder], animation: animation)
+    // This stack's own layout: the rows already built keep theirs.
+    context.invalidateLayout(of: self, animation: animation)
+    context.invalidate(.treeOrder)
   }
 
   public func removeRow(_ item: T, at index: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
@@ -104,7 +108,8 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     self.items.remove(at: index)
     self.indexDirty = true
     self.forget(item.id)
-    context.invalidate([.layout, .treeOrder], animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
+    context.invalidate(.treeOrder)
   }
 
   private func forget(_ id: T.ID) {
@@ -280,7 +285,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     // What a row not measured before was laid out at.
     let estimate = self.estimatedLength
     for (offset, child) in self.children.enumerated() {
-      let size = child.calcSize(proposal)
+      let size = child.layoutSize(proposal)
       let index = self.built.lowerBound + offset
       let id = self.items[index].id
       let length = size[self.axis]

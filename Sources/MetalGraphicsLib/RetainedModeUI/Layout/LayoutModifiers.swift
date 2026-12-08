@@ -34,7 +34,7 @@ public final class FixedSizeElement : SingleChildElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.size = self.child?.calcSize(self.childProposal(proposal)) ?? .zero
+    self.size = self.child?.layoutSize(self.childProposal(proposal)) ?? .zero
     return self.size
   }
 
@@ -105,7 +105,7 @@ public final class AspectRatioElement : SingleChildElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.size = self.child?.calcSize(self.childProposal(proposal)) ?? .zero
+    self.size = self.child?.layoutSize(self.childProposal(proposal)) ?? .zero
     return self.size
   }
 
@@ -140,7 +140,7 @@ public final class PositionElement : SingleChildElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    let childSize = self.child?.calcSize(proposal) ?? .zero
+    let childSize = self.child?.layoutSize(proposal) ?? .zero
     self.size = proposal.replacingUnspecified(with: childSize)
     return self.size
   }
@@ -177,7 +177,7 @@ public final class ClipElement : SingleChildElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.size = self.child?.calcSize(proposal) ?? .zero
+    self.size = self.child?.layoutSize(proposal) ?? .zero
     return self.size
   }
 

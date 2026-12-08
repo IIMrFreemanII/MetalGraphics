@@ -247,7 +247,7 @@ final class ButtonFace : UIRenderableElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     let inset = self.inset
-    self.contentSize = self.child?.calcSize(inset.deflate(proposal)) ?? .zero
+    self.contentSize = self.child?.layoutSize(inset.deflate(proposal)) ?? .zero
     self.size = self.filled(inset.inflate(size: self.contentSize), proposal)
     return self.size
   }

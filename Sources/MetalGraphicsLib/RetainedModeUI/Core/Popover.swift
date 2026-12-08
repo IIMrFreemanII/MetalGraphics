@@ -124,7 +124,7 @@ final class PopoverLayer : OverlayLayer {
   // MARK: - Layout
 
   override func layout(in windowSize: float2) {
-    _ = self.scrim.calcSize(ProposedSize(windowSize))
+    _ = self.scrim.layoutSize(ProposedSize(windowSize))
 
     guard let anchor = self.anchor, anchor.mounted else {
       // The anchor went away under it: nothing left to point at.
@@ -145,7 +145,7 @@ final class PopoverLayer : OverlayLayer {
     }
     let height = min(ideal.y, max(self.below ? spaceBelow : spaceAbove, 40))
     let width = min(ideal.x, windowSize.x - Self.margin * 2)
-    self.cardSize = self.card.calcSize(ProposedSize(width: width, height: height))
+    self.cardSize = self.card.layoutSize(ProposedSize(width: width, height: height))
   }
 
   override func calcPosition(_ position: float2) {

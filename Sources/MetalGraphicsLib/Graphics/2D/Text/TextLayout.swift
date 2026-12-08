@@ -200,6 +200,21 @@ public func caretOffsets(_ text: String, style: TextStyle = TextStyle()) -> [Flo
 
 /// Which run a stretch of the attributed string came from, as an `NSNumber`.
 let runAttribute = NSAttributedString.Key("MetalGraphics.run")
+/// `runAttribute` as the key a run's attribute dictionary is read with.
+nonisolated(unsafe) private let runAttributeKey = "MetalGraphics.run" as CFString
+
+/// A run's attribute for `key`, read straight from its CFDictionary: no bridging to Swift, which
+/// placing a line did for every run, several times.
+@inline(__always)
+private func runAttributeValue(_ run: CTRun, _ key: CFString) -> UnsafeRawPointer? {
+  CFDictionaryGetValue(CTRunGetAttributes(run), Unmanaged.passUnretained(key).toOpaque())
+}
+
+/// The font a run was set in: its own, or the fallback for characters it has no glyph for.
+@inline(__always)
+private func runFontOf(_ run: CTRun) -> CTFont {
+  unsafeBitCast(runAttributeValue(run, kCTFontAttributeName)!, to: CTFont.self)
+}
 
 /// Font sizes land on quarter points when shrunk, so a bisection reuses faces between texts.
 private func scaledSize(_ size: Float, _ scale: Float) -> Float {
@@ -216,6 +231,10 @@ final class ShapingSource {
   let faces: [ResolvedFace]
   let string: NSAttributedString
   let typesetter: CTTypesetter
+  /// What `ParagraphShaper.truncatedLine` makes before it cuts to a width: the rest of the
+  /// paragraph from a line's start as one line, and the ellipsis. Width-independent, so a new
+  /// width only truncates again.
+  var cutLines: [Int: (line: CTLine, token: CTLine)] = [:]
 
   init?(runs: [TextRunInput], scale: Float) {
     guard let first = runs.first, first.style.font.size > 0, first.style.font.size.isFinite else { return nil }
@@ -266,6 +285,7 @@ private func shapeParagraph(
   var shaper = ParagraphShaper(
     runs: runs, faces: faces, string: string, typesetter: source.typesetter, maxSize: maxSize, scale: scale
   )
+  shaper.source = source
   let lineSpacing = paragraph.lineSpacing
   let lineLimit = paragraph.lineLimit.map { max($0, 1) }
   // a line whose bottom lands a hair past the limit through float error still fits
@@ -331,6 +351,8 @@ private func shapeParagraph(
 /// The state of shaping one paragraph: its string, typesetter and faces. Also what an editor's
 /// `shapeLine` places its lines with.
 struct ParagraphShaper {
+  /// Where cut lines are kept between shapings of the same runs, when there is one.
+  var source: ShapingSource? = nil
   let runs: [TextRunInput]
   let faces: [ResolvedFace]
   let string: NSAttributedString
@@ -364,6 +386,14 @@ struct ParagraphShaper {
   /// The text from `start` to the end of its paragraph, cut to fit one line, with an ellipsis
   /// where it was cut — or at its end, if more paragraphs follow.
   func truncatedLine(from start: Int, _ mode: TextTruncationMode) -> CTLine {
+    let type: CTLineTruncationType = switch mode {
+    case .head: .start
+    case .middle: .middle
+    case .tail: .end
+    }
+    if let cached = self.source?.cutLines[start * 4 + Int(type.rawValue)] {
+      return CTLineCreateTruncatedLine(cached.line, self.maxWidth, type, cached.token) ?? cached.line
+    }
     let text = self.string.string as NSString
     let paragraph = text.paragraphRange(for: NSRange(location: start, length: 0))
     var end = NSMaxRange(paragraph)
@@ -380,17 +410,17 @@ struct ParagraphShaper {
       cut.append(token)
     }
     let line = CTLineCreateWithAttributedString(cut)
-    let type: CTLineTruncationType = switch mode {
-    case .head: .start
-    case .middle: .middle
-    case .tail: .end
-    }
-    return CTLineCreateTruncatedLine(line, self.maxWidth, type, CTLineCreateWithAttributedString(token)) ?? line
+    let tokenLine = CTLineCreateWithAttributedString(token)
+    self.source?.cutLines[start * 4 + Int(type.rawValue)] = (line, tokenLine)
+    return CTLineCreateTruncatedLine(line, self.maxWidth, type, tokenLine) ?? line
   }
 
   private func runIndex(_ run: CTRun) -> Int {
-    let attributes = CTRunGetAttributes(run) as NSDictionary
-    return (attributes[runAttribute] as? NSNumber)?.intValue ?? (self.runs.count - 1)
+    var index = 0
+    guard let value = runAttributeValue(run, runAttributeKey),
+          CFNumberGetValue(unsafeBitCast(value, to: CFNumber.self), .longType, &index)
+    else { return self.runs.count - 1 }
+    return index
   }
 
   /// Lays `line` out with its top at `top`: its glyphs, decorations and width.
@@ -407,7 +437,7 @@ struct ParagraphShaper {
       let offset = self.runs[index].style.baselineOffset * self.scale
       let metrics: LineMetrics
       let face = self.faces[index]
-      let runFont = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName as String] as! CTFont
+      let runFont = runFontOf(run)
       if let own = face.lineMetrics, CFEqual(runFont, face.font) {
         // Its face's line box. A fallback font in the run keeps its own.
         metrics = own
@@ -430,31 +460,36 @@ struct ParagraphShaper {
       let style = self.runs[index].style
       let oblique = self.faces[index].oblique
       let offset = style.baselineOffset * self.scale
-      let attributes = CTRunGetAttributes(run) as NSDictionary
       // a fallback font when the run's font has no glyph for its characters
-      let runFont = attributes[kCTFontAttributeName as String] as! CTFont
+      let runFont = runFontOf(run)
       let face = FontManager.shared.faceKey(for: runFont, oblique: oblique)
       let emSize = Float(CTFontGetSize(runFont))
       let glyphCount = CTRunGetGlyphCount(run)
-      var glyphs = [CGGlyph](repeating: 0, count: glyphCount)
-      var positions = [CGPoint](repeating: .zero, count: glyphCount)
-      CTRunGetGlyphs(run, CFRange(), &glyphs)
-      CTRunGetPositions(run, CFRange(), &positions)
-
       // An attachment's placeholder: its space is kept, and its element drawn there instead.
-      let isAttachment = attributes[kCTRunDelegateAttributeName as String] != nil
-      for i in 0..<glyphCount where !isAttachment {
-        let metrics = FontManager.shared.glyphMetrics(face: face, font: runFont, glyph: glyphs[i], oblique: oblique)
-        if metrics.hasOutline {
-          textLine.glyphs.append(PlacedGlyph(
-            metrics: metrics, origin: float2(Float(positions[i].x), Float(positions[i].y) + offset),
-            emSize: emSize, run: UInt16(truncatingIfNeeded: index)
-          ))
+      let isAttachment = runAttributeValue(run, kCTRunDelegateAttributeName) != nil
+      // On the stack: a line's runs are placed on every new width of a live resize.
+      var firstX: Float = 0
+      withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: max(glyphCount, 1)) { glyphs in
+        withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: max(glyphCount, 1)) { positions in
+          guard glyphCount > 0, let glyphBase = glyphs.baseAddress, let positionBase = positions.baseAddress else { return }
+          CTRunGetGlyphs(run, CFRange(), glyphBase)
+          CTRunGetPositions(run, CFRange(), positionBase)
+          firstX = Float(positionBase[0].x)
+          guard !isAttachment else { return }
+          for i in 0..<glyphCount {
+            let metrics = FontManager.shared.glyphMetrics(face: face, font: runFont, glyph: glyphBase[i], oblique: oblique)
+            if metrics.hasOutline {
+              textLine.glyphs.append(PlacedGlyph(
+                metrics: metrics, origin: float2(Float(positionBase[i].x), Float(positionBase[i].y) + offset),
+                emSize: emSize, run: UInt16(truncatingIfNeeded: index)
+              ))
+            }
+          }
         }
       }
 
       if (style.underline || style.strikethrough), glyphCount > 0 {
-        let start = Float(positions[0].x)
+        let start = firstX
         let end = min(start + Float(CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)), width)
         guard end > start else { continue }
         // Measured in the run's own font, not a fallback, so a decoration runs straight across.

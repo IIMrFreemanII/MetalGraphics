@@ -126,14 +126,14 @@ public final class Section : MultiChildElement {
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
     let width = self.width(for: proposal)
     let rows = self.rowProposal(width)
-    var height = self.captionHeight(self.header, self.header.calcSize(rows))
+    var height = self.captionHeight(self.header, self.header.layoutSize(rows))
     self.rowHeights.removeAll(keepingCapacity: true)
     for child in self.children where !child.isLeaving {
-      let row = RowLayout.height(child.calcSize(rows).y, Self.inset)
+      let row = RowLayout.height(child.layoutSize(rows).y, Self.inset)
       self.rowHeights.append(row)
       height += row
     }
-    height += self.captionHeight(self.footer, self.footer.calcSize(rows))
+    height += self.captionHeight(self.footer, self.footer.layoutSize(rows))
     self.size = float2(width, height)
     return self.size
   }
@@ -312,7 +312,7 @@ final class RowStack : MultiChildElement {
     self.rowHeights.removeAll(keepingCapacity: true)
     var size = float2.zero
     for child in self.children where !child.isLeaving {
-      let childSize = child.calcSize(rows)
+      let childSize = child.layoutSize(rows)
       let height = RowLayout.height(childSize.y, Self.inset)
       self.rowHeights.append(height)
       size.x = max(size.x, childSize.x)

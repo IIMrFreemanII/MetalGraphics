@@ -217,7 +217,7 @@ public final class LayoutView : MultiChildElement {
 
     self.placed.removeAll(keepingCapacity: true)
     for index in 0..<count {
-      let childSize = self.live[index].calcSize(self.placedProposals[index])
+      let childSize = self.live[index].layoutSize(self.placedProposals[index])
       if let point = self.placedPoints[index] {
         self.placed.append(point - childSize * self.placedAnchors[index].offset)
       } else {

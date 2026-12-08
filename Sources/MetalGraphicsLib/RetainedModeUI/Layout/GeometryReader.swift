@@ -57,7 +57,7 @@ public final class GeometryReader : SingleChildElement {
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.proxy.size = proposal.replacingUnspecified(with: Rectangle.idealSize)
-    _ = self.child?.calcSize(ProposedSize(self.proxy.size))
+    _ = self.child?.layoutSize(ProposedSize(self.proxy.size))
     return self.proxy.size
   }
 
@@ -108,7 +108,7 @@ public final class GeometryChangeElement<Value: Equatable> : SingleChildElement 
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.proxy.size = self.child?.calcSize(proposal) ?? .zero
+    self.proxy.size = self.child?.layoutSize(proposal) ?? .zero
     return self.proxy.size
   }
 

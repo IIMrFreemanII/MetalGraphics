@@ -43,7 +43,7 @@ extension Frame {
   public func setSize(_ value: float2, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     context.animator.set(self, .size, from: self.size, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: Frame.self).size = float2(packed: value)
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 
@@ -53,12 +53,12 @@ extension Frame {
     guard let value, let old = self.width else {
       context.animator.cancel(self, .width)
       self.width = value
-      context.invalidate(.layout, animation: animation)
+      context.invalidateLayout(of: self, animation: animation)
       return
     }
     context.animator.set(self, .width, from: old, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: Frame.self).width = value.x
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 
@@ -67,18 +67,18 @@ extension Frame {
     guard let value, let old = self.height else {
       context.animator.cancel(self, .height)
       self.height = value
-      context.invalidate(.layout, animation: animation)
+      context.invalidateLayout(of: self, animation: animation)
       return
     }
     context.animator.set(self, .height, from: old, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: Frame.self).height = value.x
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 
   public func setAlignment(_ value: Alignment, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.alignment = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
@@ -86,37 +86,37 @@ extension Frame {
 extension FlexFrame {
   public func setMinWidth(_ value: Float?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.minWidth = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setIdealWidth(_ value: Float?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.idealWidth = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setMaxWidth(_ value: Float?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.maxWidth = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setMinHeight(_ value: Float?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.minHeight = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setIdealHeight(_ value: Float?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.idealHeight = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setMaxHeight(_ value: Float?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.maxHeight = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setAlignment(_ value: Alignment, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.alignment = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
@@ -124,12 +124,12 @@ extension AspectRatioElement {
   /// A new ratio snaps; what the new layout moves slides.
   public func setRatio(_ value: Float?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.ratio = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setContentMode(_ value: ContentMode, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.contentMode = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
@@ -137,7 +137,7 @@ extension PositionElement {
   public func setPoint(_ value: float2, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     context.animator.set(self, .origin, from: self.point, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: PositionElement.self).point = float2(packed: value)
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 }
@@ -146,7 +146,7 @@ extension Spacer {
   public func setMinLength(_ value: Float, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     context.animator.set(self, .size, from: self.minLength, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: Spacer.self).minLength = value.x
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 }
@@ -154,20 +154,20 @@ extension Spacer {
 extension Grid {
   public func setAlignment(_ value: Alignment, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.alignment = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setHorizontalSpacing(_ value: Float, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     context.animator.set(self, .spacing, from: self.horizontalSpacing, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: Grid.self).horizontalSpacing = value.x
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 
   public func setVerticalSpacing(_ value: Float, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     context.animator.set(self, .lineSpacing, from: self.verticalSpacing, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: Grid.self).verticalSpacing = value.x
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 }
@@ -175,7 +175,7 @@ extension Grid {
 extension GridRow {
   public func setAlignment(_ value: VerticalAlignment?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.alignment = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
@@ -189,7 +189,7 @@ extension LazyGridElement {
   public func setSpacing(_ value: Float, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     context.animator.set(self, .spacing, from: self.spacing, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: LazyGridElement.self).spacing = value.x
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 }
@@ -197,14 +197,14 @@ extension LazyGridElement {
 extension LazyVGrid {
   public func setAlignment(_ value: HorizontalAlignment, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.alignment = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
 extension LazyHGrid {
   public func setAlignment(_ value: VerticalAlignment, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.alignment = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
@@ -212,28 +212,28 @@ extension LayoutView {
   /// Keeps the children; with an animation, each slides to where the new layout puts it.
   public func setLayout<L: Layout>(_ value: L, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.setLayout(AnyLayout(value))
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
 extension ViewThatFits {
   public func setAxes(_ value: Axis, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.axes = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
 extension ZStack {
   public func setAlignment(_ value: Alignment, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.alignment = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
 extension OverlayElement {
   public func setAlignment(_ value: Alignment, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.alignment = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
@@ -259,7 +259,7 @@ extension UIElement {
     var cell = self.ownGridCell ?? GridCellOptions()
     edit(&cell)
     self.ownGridCell = cell
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   /// Reorders what is drawn and hit; nothing moves.
@@ -273,7 +273,7 @@ extension UIElement {
   public func setLayoutPriority(_ value: Float, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     guard self.ownLayoutPriority != value else { return }
     self.ownLayoutPriority = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
@@ -281,7 +281,7 @@ extension Padding {
   public func setInset(_ value: Inset, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     context.animator.set(self, .inset, from: self.inset, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: Padding.self).inset = Inset(packed: value)
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 
@@ -300,13 +300,13 @@ extension VStack {
   public func setSpacing(_ value: Float, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     context.animator.set(self, .spacing, from: self.spacing, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: VStack.self).spacing = value.x
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 
   public func setAlignment(_ value: HorizontalAlignment, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.alignment = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
@@ -314,20 +314,20 @@ extension HStack {
   public func setSpacing(_ value: Float, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     context.animator.set(self, .spacing, from: self.spacing, to: value, animation, context) { element, value, context in
       unsafeDowncast(element, to: HStack.self).spacing = value.x
-      context.invalidate(.layout)
+      context.invalidateLayout(of: element)
     }
   }
 
   public func setAlignment(_ value: VerticalAlignment, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.alignment = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
 extension ExpandedFrame {
   public func setAxis(_ value: Axis, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.axis = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 }
 
@@ -337,7 +337,7 @@ extension Text {
   public func setText(_ value: String, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     guard value != self.text else { return }
     self.text = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setFont(_ value: TextFont?, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
@@ -550,17 +550,17 @@ extension UIElement {
 extension Image {
   public func setName(_ value: String, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.load(name: value)
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setNSImage(_ value: NSImage, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.load(nsImage: value)
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setSVG(_ value: String, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.load(svg: value)
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setIcon(_ value: ThemeIcon, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
@@ -793,7 +793,7 @@ extension Path {
 extension ScrollView {
   public func setAxes(_ value: Axis, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.axes = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setShowsIndicators(_ value: Bool, _ context: UIContext) -> Void {

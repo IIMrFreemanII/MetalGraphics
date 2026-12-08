@@ -93,7 +93,7 @@ public class FlexFrame : SingleChildElement {
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.childProposalUsed = self.childProposal(proposal)
-    let childSize = self.child?.calcSize(self.childProposalUsed) ?? .zero
+    let childSize = self.child?.layoutSize(self.childProposalUsed) ?? .zero
     self.size = self.resolve(proposal, childSize: childSize)
     return self.size
   }

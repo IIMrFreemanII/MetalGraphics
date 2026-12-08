@@ -99,7 +99,7 @@ final class TooltipLayer : OverlayLayer {
   }
 
   override func layout(in windowSize: float2) {
-    self.tipSize = self.transition.calcSize(.unspecified)
+    self.tipSize = self.transition.layoutSize(.unspecified)
   }
 
   override func calcPosition(_ position: float2) {

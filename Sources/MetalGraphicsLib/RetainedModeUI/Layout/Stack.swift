@@ -112,7 +112,7 @@ public class StackElement : MultiChildElement {
     for index in 0..<count {
       let child = self.live[index]
       let childProposal = proposal.with(axis, self.lengths[index])
-      let size = commit ? child.calcSize(childProposal) : child.measure(childProposal)
+      let size = commit ? child.layoutSize(childProposal) : child.measure(childProposal)
       self.sizes.append(size)
       main += size[axis]
     }

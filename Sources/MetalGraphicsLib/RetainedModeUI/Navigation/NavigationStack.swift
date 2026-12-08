@@ -326,7 +326,7 @@ final class NavigationEntry : UIRenderableElement {
   }
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.contentSize = self.child?.calcSize(proposal) ?? .zero
+    self.contentSize = self.child?.layoutSize(proposal) ?? .zero
     self.size = Self.fill(proposal, self.contentSize)
     return self.size
   }
@@ -513,7 +513,7 @@ final class NavigationPages : UIElement {
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = self.sizeThatFits(proposal)
     let page = ProposedSize(self.size)
-    self.forEachShown { _ = $0.calcSize(page) }
+    self.forEachShown { _ = $0.layoutSize(page) }
     return self.size
   }
 
@@ -649,14 +649,14 @@ final class StackNavigationBar : UIRenderableElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = self.sizeThatFits(proposal)
-    self.backSize = self.back.calcSize(.unspecified)
-    self.leadingSizes = self.leadingItems.map { $0.calcSize(.unspecified) }
-    self.trailingSizes = self.trailingItems.map { $0.calcSize(.unspecified) }
+    self.backSize = self.back.layoutSize(.unspecified)
+    self.leadingSizes = self.leadingItems.map { $0.layoutSize(.unspecified) }
+    self.trailingSizes = self.trailingItems.map { $0.layoutSize(.unspecified) }
     // Centred in the bar, so it keeps clear of the back button and the items on both sides.
     let side = max(self.back.isHidden ? Self.inset : self.backSize.x + 2 * Self.inset,
                    self.leadingExtent + Self.inset, self.trailingExtent + Self.inset)
     let room = max(self.size.x - 2 * side, 0)
-    self.titleSize = self.title.calcSize(ProposedSize(width: room, height: self.size.y))
+    self.titleSize = self.title.layoutSize(ProposedSize(width: room, height: self.size.y))
     return self.size
   }
 
@@ -749,8 +749,8 @@ final class NavigationColumn : UIElement {
     let barHeight = self.barHeight
     self.bar.height = barHeight
     self.bar.inTitleBar = barHeight == TitleBarInsets.unifiedBarHeight
-    _ = self.pages.calcSize(ProposedSize(width: self.size.x, height: max(self.size.y - barHeight, 0)))
-    _ = self.bar.calcSize(ProposedSize(width: self.size.x, height: barHeight))
+    _ = self.pages.layoutSize(ProposedSize(width: self.size.x, height: max(self.size.y - barHeight, 0)))
+    _ = self.bar.layoutSize(ProposedSize(width: self.size.x, height: barHeight))
     return self.size
   }
 

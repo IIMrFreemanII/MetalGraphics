@@ -393,7 +393,7 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
     self.textScope = scope
     self.font = scope.font != nil || scope.design != nil || scope.weight != nil ? scope.resolvedFont : self.theme.font
     let size = Self.resolve(proposal)
-    _ = self.child?.calcSize(ProposedSize(size))
+    _ = self.child?.layoutSize(ProposedSize(size))
     self.bounds = size
     return size
   }

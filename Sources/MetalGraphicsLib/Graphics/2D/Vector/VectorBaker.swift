@@ -111,7 +111,28 @@ final class VectorBaker {
   static let logsStats = ProcessInfo.processInfo.environment["VECTOR_STATS"] != nil
 
   let device: MTLDevice
-  let atlas: DynamicSDFAtlas
+  /// Made on first use: most windows draw no vector path, and the atlas is 16 MiB.
+  private var madeAtlas: DynamicSDFAtlas? = nil
+  var atlas: DynamicSDFAtlas {
+    if let atlas = self.madeAtlas { return atlas }
+    let atlas = DynamicSDFAtlas(device: self.device)
+    self.madeAtlas = atlas
+    return atlas
+  }
+  /// What the 2D pass samples vector paths from: the atlas once made, else a 1×1 stand-in.
+  var sampledTexture: MTLTexture { self.madeAtlas?.texture ?? Self.placeholder }
+
+  // Immutable once made, read by every window's thread.
+  nonisolated(unsafe) private static let placeholder: MTLTexture = {
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Float, width: 1, height: 1, mipmapped: false)
+    descriptor.storageMode = .private
+    descriptor.usage = [.shaderRead]
+    guard let texture = GPUDevice.main.makeTexture(descriptor: descriptor) else {
+      fatalError("Could not create the vector atlas stand-in")
+    }
+    texture.label = "Dynamic SDF atlas (none yet)"
+    return texture
+  }()
   private let pipelineState = VectorBaker.sharedPipeline
   private var pendingParams: [VectorBakeParams] = []
   private var pendingSegments: [VectorSegment] = []
@@ -128,7 +149,6 @@ final class VectorBaker {
 
   init() {
     self.device = GPUDevice.main
-    self.atlas = DynamicSDFAtlas(device: self.device)
   }
 
   /// Compiled once, for every window's baker.
@@ -272,7 +292,7 @@ final class VectorBaker {
     print(String(
       format: "vector: %d frames, %.2f bakes/frame, %.0f texels/frame, %d tiles, 2D GPU %.3f ms/frame",
       self.statsFrames, Double(self.statsBakes) / frames, Double(self.statsTexels) / frames,
-      self.atlas.tilesInUse, self.statsGPUTime / frames * 1000
+      self.madeAtlas?.tilesInUse ?? 0, self.statsGPUTime / frames * 1000
     ))
     self.statsStart = now
     self.statsFrames = 0
