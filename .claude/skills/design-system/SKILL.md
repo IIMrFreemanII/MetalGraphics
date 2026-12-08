@@ -13,6 +13,11 @@ reference is the design canvas **"MetalGraphics Frosted Glass"**
 
 ## 1. Before writing: find the board and the component
 
+The immediate-mode UI (`Sources/ImmediateUI`) follows the same rules: its widgets take colours
+as roles and sizes from the theme, match the same boards, have goldens light and dark, and a
+component added to the design system needs an immediate counterpart or a reason
+(`ImmediateParityTests`). Its Storybook group is *Immediate*.
+
 - Find what you are building on the canvas (read it with the Artifact tool's `read` action) and
   note its sizes, states and colours. If it is not there, say so, and for a new component offer to
   draw it on the Components board first so the user can review it before it is built.

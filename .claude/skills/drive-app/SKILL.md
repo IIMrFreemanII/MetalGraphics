@@ -128,7 +128,7 @@ what a drag does.
 - In zsh, a glob that matches nothing aborts the whole line. Don't start a script with
   `rm $S/shot_*.png`; use `rm -f` on explicit names or `find -delete`.
 - Hot reload (`docs/HotReload.md`): with a Debug build running, saving a file in
-  `Sources/MetalGraphicsLib/Shaders/` recompiles and swaps the shaders in ~1 s (watch `$S/run.log` for
+  `Sources/MetalGraphicsCore/Shaders/` recompiles and swaps the shaders in ~1 s (watch `$S/run.log` for
   `🔥 HotReload: shaders reloaded`), so a shader tweak needs no rebuild or relaunch — edit, wait,
   `shot`. Swift and macro edits reload too when InjectionNext is running, but only for a build in
   the *default* DerivedData with per-file commands in its log (InjectionNext reads Xcode's build

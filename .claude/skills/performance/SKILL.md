@@ -154,7 +154,22 @@ effect.
   updates the baseline (`--check --update-baseline`) in the same commit, saying why.
   `docs/Benchmarking.md`.
 - **Against SwiftUI:** `python3 Tools/bench/run.py --matrix quick` (or `full`) runs the same
-  screens in a SwiftUI twin and rewrites `docs/Benchmarks.md`.
+  screens in a SwiftUI twin and the immediate-mode app (`BenchImmediate`), and rewrites
+  `docs/Benchmarks.md`. `--check` covers the retained and immediate apps (`--check-apps`).
+
+## 7b. ImmediateUI: data-oriented rules
+
+`Sources/ImmediateUI` is held to these (`docs/ImmediateModePlan.md`, *Data-oriented design*):
+
+- Per-frame data is flat columns of plain `BitwiseCopyable` values (`Column`), linked by `Int32`
+  indices; no class, `any` or stored closure per node or widget. State a widget keeps across
+  frames goes in a typed `Pool` by id, never a dictionary or an object.
+- Text is `ImText`: literals point at the binary, interpolation writes into the frame arena;
+  never build a `String` per frame (only on a text-cache miss or for automation).
+- Layout stays four linear scans; a new node kind adds a `case` to them, not recursion.
+- A steady frame allocates nothing: `swift test -c release -Xswiftc -enable-testing --filter
+  "ImmediateBudgetTests|ImmediatePassBenchTests|ImmediateTextEditorTests"` must pass; report the
+  per-pass ns/node if a change moves them (`PRINT_BUDGETS=1`).
 
 ## 8. Before finishing
 
