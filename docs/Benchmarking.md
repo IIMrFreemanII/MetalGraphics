@@ -1,0 +1,130 @@
+# Benchmarking against SwiftUI
+
+Two apps draw the same screens, one with MetalGraphics and one with SwiftUI, and measure them the
+same way. `Tools/bench/run.py` runs them and `Tools/bench/compare.py` writes the report,
+[Benchmarks.md](Benchmarks.md). The plan behind it is in
+[SwiftUIComparisonPlan.md](SwiftUIComparisonPlan.md).
+
+## Running
+
+```bash
+python3 Tools/bench/run.py --matrix quick
+```
+
+```bash
+python3 Tools/bench/run.py --matrix full
+```
+
+```bash
+python3 Tools/bench/run.py --check
+```
+
+- Timing: each run warms up 2 s and measures 4 s (240 ticks), then checks that the app goes
+  idle (1 s, a second after the driver stops). Each point gets 2 runs, and a third where those disagree by over 10 % (UI CPU
+  per tick or app CPU) or one was invalid; `--runs N` fixes the count instead. `--matrix quick`
+  takes about 5 minutes and `--matrix full` about 20. Runs go one at a time: running 3 at once
+  was tried and moved UI CPU per tick by up to 60 %.
+- `--matrix quick` runs every scenario once at its default size in both apps and
+  rewrites `docs/Benchmarks.md`. `--matrix full` sweeps the sizes, window counts and variants.
+  `--dry-run` prints the plan and how long it takes. `--scenarios s4-scroll,s8-windows` narrows
+  either.
+- `--check` is the regression check (below).
+- Builds are Release, checked for coverage instrumentation (`nm … | grep ___profc_`), which
+  would slow every frame several times over.
+- Runs are quiet: each app launches in the background (no focus, Dock icon or menu bar) and
+  draws into windows that are 1 % opaque, float above other windows on every Space, and let
+  every click through, so nothing gets in the way while the matrix runs. macOS counts such a
+  window as shown, so it composites it as it would a visible one; that matters, because SwiftUI
+  renders through WindowServer and a hidden window's compositing may be skipped. Quiet runs'
+  numbers match visible ones'. `--visible` shows the windows; the display is kept awake
+  (`caffeinate -d`).
+- `--offscreen` pushes the windows off screen instead (MetalGraphics then draws through a
+  testing-only switch, `RootViewRenderer.drawsWhenOccluded`). macOS often counts an off-screen
+  SwiftUI window as hidden even then, such runs are marked invalid, and its WindowServer
+  figures would understate SwiftUI: use it only to check something quickly.
+- A run is marked invalid when the Mac warmed past `fair` or a window was hidden while
+  measuring (a locked screen hides them). Each result records the load average, and the report
+  warns when other work was heavy. Run on AC power, ideally with little else going on. Runs
+  alternate between the apps so drift hits both.
+- Results land in `results/<timestamp>/` (ignored by git): one JSON per run, and `meta.json`.
+- `--trace metal|hitches|time` records an Instruments trace of each run as well, for GPU time
+  and presented-frame hitches, which the JSON does not hold.
+
+One run by hand, to look at it:
+
+```bash
+swift build -c release --product BenchMetalGraphics && .build/release/BenchMetalGraphics --scenario s4-scroll --duration 5
+```
+
+Both apps take `--scenario --n --windows --duration --warmup --variant --out` and print their
+result as JSON when `--out` is not given. SwiftPM needs the sandbox off.
+
+## The scenarios
+
+`Benchmarks/SCENARIOS.md` says exactly what each draws. In short:
+
+| ID | What changes | Shows |
+|----|--------------|-------|
+| s1-static | Nothing after the first frame | Launch, first frame, memory, idle cost |
+| s2-redraw | A dot and a bar animate over N rows of static labels | Cost of a small change in a big tree |
+| s3-animations | N squares animate offset and colour | Many animations at once |
+| s4-scroll | The driver scrolls a lazy list of N rows | Scrolling |
+| s5-edits | The driver inserts, removes or moves a row every tick | Keyed list diffing |
+| s6-fanout | The driver writes one model value read by N views | Observation fan-out |
+| s7-resize | The driver animates the window's width | Layout |
+| s8-windows | s2 in several windows at once | Threads per window vs one main thread |
+| s9-glass | N frosted panels over moving stripes | Glass |
+
+## What is measured
+
+Each app runs its scenario's driver from a 60 Hz run-loop timer on the thread that runs its UI:
+SwiftUI's main thread, or each MetalGraphics window's own thread (`docs/Threading.md`). On that
+thread a probe (`BenchKit/ThreadProbe.swift`) records, per tick:
+
+- **CPU per tick**: the thread's own CPU time (`thread_info`), the headline number.
+- **Busy per tick**: how long the thread was awake (run-loop observers), waits included.
+- **Late and missed ticks**: a tick that fires over 25 ms after the last means the thread was
+  busy through a frame.
+
+For the process: CPU percent over the measured span, **WindowServer's CPU** over the same span
+(SwiftUI draws through Core Animation's render server, so app CPU alone would flatter it), less
+what WindowServer used in the 2 s before the run with no benchmark app open (`run.py` measures
+it; WindowServer serves the whole screen, so its raw figure is mostly other apps'),
+memory footprint and peak, launch to first frame, and CPU in the 2 s after the driver stops (an
+app that goes idle shows about 0). MetalGraphics also reports every frame's time from the library
+(`AutomationFrameStats.frameSink`), which SwiftUI has no equivalent of; the regression check uses
+it.
+
+Fairness rules (from the plan): Release builds, same window size, font (JetBrains Mono), colours
+and data (`BenchKit/BenchSpec.swift`); idiomatic code on both sides, plus SwiftUI's `tuned`
+variants where they matter; MetalGraphics' display link runs at 60 Hz, so the numbers are CPU per
+frame, not frame rate.
+
+## The regression check
+
+`run.py --check` runs MetalGraphics alone: s1, s2, s4, s5, s6 and s8 at fixed sizes, 3 runs of
+4 s each, about 3 minutes. It compares against `Benchmarks/baselines/<model>-<hz>hz.json` and
+fails when a scenario's median frame time or UI CPU per tick is over 15 % worse, p95 frame time
+over 25 % worse, footprint over 20 % larger, or the app no longer goes idle once its driver stops
+(over 0.5 % CPU). A failing scenario runs again once before it counts. It refuses to run on
+battery.
+
+- Run it after changes to MetalGraphicsLib, ReactiveUI or the shaders that touch the frame
+  (the `performance` skill, section 7).
+- A Mac with no baseline gets none by itself: `run.py --check --update-baseline` writes one.
+  Commit a baseline update with the change that moves it on purpose, and say why.
+- Baselines are per machine and display rate, never compared across Macs.
+
+## Layout
+
+```
+Benchmarks/
+  SCENARIOS.md          the spec both apps follow
+  BenchKit/             options, shared data and sizes, probes, the run, the result JSON
+  BenchMetalGraphics/   the scenarios in MetalGraphics
+  BenchSwiftUI/         the scenarios in SwiftUI (the only target importing SwiftUI)
+  Tests/BenchKitTests/
+  baselines/            regression-check baselines, one per machine
+Tools/bench/
+  run.py  compare.py  benchlib.py  test_bench.py
+```

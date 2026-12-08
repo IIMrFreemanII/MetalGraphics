@@ -22,6 +22,8 @@ let package = Package(
     .executable(name: "Editor", targets: ["Editor"]),
     .executable(name: "Storybook", targets: ["Storybook"]),
     .executable(name: "Renderer", targets: ["Renderer"]),
+    .executable(name: "BenchMetalGraphics", targets: ["BenchMetalGraphics"]),
+    .executable(name: "BenchSwiftUI", targets: ["BenchSwiftUI"]),
   ],
   dependencies: [
     // Pinned to the newest release that has a prebuilt for the current toolchain (Swift 6.4,
@@ -168,6 +170,24 @@ let package = Package(
       ],
       swiftSettings: swiftSettings
     ),
+
+    // Benchmarks: the same screens in MetalGraphics and in SwiftUI, measured the same way.
+    // `python3 Tools/bench/run.py`; see docs/Benchmarking.md. Nothing else depends on these, and
+    // BenchSwiftUI is the one target that imports SwiftUI.
+    .target(name: "BenchKit", path: "Benchmarks/BenchKit", swiftSettings: swiftSettings),
+    .executableTarget(
+      name: "BenchMetalGraphics",
+      dependencies: ["BenchKit", "MetalGraphicsLib", "ReactiveUI"],
+      path: "Benchmarks/BenchMetalGraphics",
+      swiftSettings: swiftSettings
+    ),
+    .executableTarget(
+      name: "BenchSwiftUI",
+      dependencies: ["BenchKit"],
+      path: "Benchmarks/BenchSwiftUI",
+      swiftSettings: swiftSettings
+    ),
+    .testTarget(name: "BenchKitTests", dependencies: ["BenchKit"], path: "Benchmarks/Tests/BenchKitTests", swiftSettings: swiftSettings),
 
     // Development tools. `swift run layoutchecks`, `swift run uidrive …`.
     .executableTarget(

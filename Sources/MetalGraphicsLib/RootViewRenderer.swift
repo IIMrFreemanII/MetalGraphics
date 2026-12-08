@@ -12,6 +12,10 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   /// Frame times for automation's `perf`: only in an app launched for automation; nil, each
   /// frame pays one check.
   package let automationStats: AutomationFrameStats? = AutomationFrameStats.isRecording ? AutomationFrameStats() : nil
+  /// Testing only: windows keep drawing while hidden (covered, minimised, off screen), as if
+  /// visible. The benchmarks set it to run with their windows out of sight (`Benchmarks/`). Set
+  /// before any window opens; off, a hidden window stops drawing, as it should.
+  package nonisolated(unsafe) static var drawsWhenOccluded = false
   public let root = Frame(float2())
   public let scene: WindowScene
   private let makeRoot: @Sendable (WindowScene) -> UIElement
@@ -152,6 +156,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   /// made meanwhile — a shared model written from another window — stay pending, and its first
   /// frame back draws them.
   func setOccluded(_ occluded: Bool) {
+    let occluded = occluded && !Self.drawsWhenOccluded
     self.isOccluded = occluded
     if occluded {
       self.displayLink?.isPaused = true

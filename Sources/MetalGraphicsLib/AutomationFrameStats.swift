@@ -8,6 +8,12 @@ package final class AutomationFrameStats {
   /// or a test that turns it on.
   package nonisolated(unsafe) static var isRecording = ProcessInfo.processInfo.environment["METALGRAPHICS_AUTOMATION_MODE"] != nil
 
+  /// Hears every counted frame as it ends: its milliseconds, whether it was drawn, and whether
+  /// it was the first after the window was idle. Called on the window's thread, so windows call
+  /// it at once from their threads. For the benchmarks (`Benchmarks/`), which set it, with
+  /// `isRecording`, before any window opens; nil, it costs a frame one check.
+  package nonisolated(unsafe) static var frameSink: (@Sendable (_ milliseconds: Double, _ drawn: Bool, _ waking: Bool) -> Void)?
+
   package struct Report: Sendable {
     package var frames = 0
     package var drawn = 0
@@ -32,6 +38,7 @@ package final class AutomationFrameStats {
 
   func add(since start: UInt64, drawn: Bool, waking: Bool = false) {
     let milliseconds = Double(mach_absolute_time() - start) * self.millisecondsPerTick
+    Self.frameSink?(milliseconds, drawn, waking)
     self.report.frames += 1
     if drawn { self.report.drawn += 1 }
     if waking {

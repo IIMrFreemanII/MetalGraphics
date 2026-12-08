@@ -16,6 +16,8 @@ One SwiftPM package (`Package.swift`), no Xcode project: `swift build`, `swift r
 
 Before implementing or changing any feature in MetalGraphicsLib, Demo or ReactiveUIMacros, load the `performance` skill (`.claude/skills/performance/SKILL.md`) and apply its checklist. Report the change's per-frame cost (section 8 of the skill) in the final summary.
 
+Benchmarks against SwiftUI live in `Benchmarks/` (two apps drawing the same screens, `BenchKit` measuring both) and run with `python3 Tools/bench/run.py` (`--matrix quick|full`, report in `docs/Benchmarks.md`). Frame-touching changes run the regression check, `python3 Tools/bench/run.py --check`, against `Benchmarks/baselines/`. How, what is measured, baselines: `docs/Benchmarking.md`.
+
 ## Hot reload
 
 Debug builds reload Swift (via InjectionNext), shaders and the ReactiveUI macros live, and restore the selected tab from `UIStorage`. Setup, limits and what still needs a relaunch: `docs/HotReload.md`.

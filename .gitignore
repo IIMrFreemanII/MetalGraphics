@@ -9,3 +9,7 @@ xcuserdata/
 
 # Knowledge graph, regenerated locally by `graphify update .`
 graphify-out/
+
+# Benchmark runs: Tools/bench/run.py writes them; docs/Benchmarks.md is the report
+/results/
+__pycache__/

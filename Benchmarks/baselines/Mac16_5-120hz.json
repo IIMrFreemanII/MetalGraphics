@@ -1,0 +1,61 @@
+{
+ "commit": "459c4af69052d8df77376f5e9610d198b79d8b8a",
+ "configs": {
+  "s1-static-n1000-w1": {
+   "cpu_percent": 0.5434290221188502,
+   "footprint_mb": 111.98554229736328,
+   "frame_median": 0.0,
+   "frame_p95": 0.0,
+   "quiet_cpu_percent": 0.23792137816351352,
+   "ui_cpu_median": 0.0,
+   "ui_cpu_p95": 0.0
+  },
+  "s2-redraw-n500-w1": {
+   "cpu_percent": 39.06572727812892,
+   "footprint_mb": 305.2042694091797,
+   "frame_median": 6.167875,
+   "frame_p95": 6.515160416666666,
+   "quiet_cpu_percent": 38.928712399594396,
+   "ui_cpu_median": 6.226000000000056,
+   "ui_cpu_p95": 6.57630000000023
+  },
+  "s4-scroll-n10000-w1": {
+   "cpu_percent": 36.78608776975439,
+   "footprint_mb": 292.5792465209961,
+   "frame_median": 6.176208333333333,
+   "frame_p95": 6.618235416666667,
+   "quiet_cpu_percent": 0.053193585247530636,
+   "ui_cpu_median": 6.474999999999795,
+   "ui_cpu_p95": 6.962749999999971
+  },
+  "s5-edits-n1000-w1": {
+   "cpu_percent": 29.285216267782218,
+   "footprint_mb": 279.0792465209961,
+   "frame_median": 4.677833333333333,
+   "frame_p95": 5.391697916666667,
+   "quiet_cpu_percent": 0.04580729524830365,
+   "ui_cpu_median": 4.9025000000001455,
+   "ui_cpu_p95": 5.6151000000001146
+  },
+  "s6-fanout-n1000-w1": {
+   "cpu_percent": 91.40874769165097,
+   "footprint_mb": 282.6886672973633,
+   "frame_median": 19.9795625,
+   "frame_p95": 20.511460416666665,
+   "quiet_cpu_percent": 0.03247630646303804,
+   "ui_cpu_median": 20.068499999999858,
+   "ui_cpu_p95": 20.637300000000163
+  },
+  "s8-windows-n500-w3": {
+   "cpu_percent": 107.87545337559712,
+   "footprint_mb": 479.31373596191406,
+   "frame_median": 6.345229166666666,
+   "frame_p95": 6.75793125,
+   "quiet_cpu_percent": 120.91790037361082,
+   "ui_cpu_median": 6.386250000000075,
+   "ui_cpu_p95": 6.821025000000003
+  }
+ },
+ "date": "2026-12-08T00:04:13+00:00",
+ "machine": "Mac16_5-120hz"
+}

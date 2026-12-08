@@ -34,6 +34,9 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
   private var hosted: [HostedWindow] = []
   /// The running app's, for automation to save its windows with `state save`.
   package private(set) static weak var current: RetainedApplication?
+  /// Launches as an accessory app that never activates itself: no Dock icon, no menu bar, and
+  /// the user's frontmost app keeps the focus. For the benchmarks' quiet runs (`Benchmarks/`).
+  package nonisolated(unsafe) static var launchesInBackground = false
 
   init(scenes: [RetainedScene], defaults: UserDefaults = .standard,
        shouldClose: @escaping @MainActor (String) -> Bool = { _ in true },
@@ -53,7 +56,7 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
     menus: @MainActor (NSMenu, NSMenu) -> Void
   ) {
     let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
+    app.setActivationPolicy(Self.launchesInBackground ? .accessory : .regular)
     let delegate = RetainedApplication(scenes: scenes, defaults: UIStorage.defaults, shouldClose: shouldClose, shouldQuit: shouldQuit)
     app.delegate = delegate
     current = delegate
@@ -65,7 +68,7 @@ package final class RetainedApplication: NSObject, NSApplicationDelegate, NSWind
 
   package func applicationDidFinishLaunching(_ notification: Notification) {
     self.restoreWindows()
-    NSApplication.shared.activate()
+    if !Self.launchesInBackground { NSApplication.shared.activate() }
   }
 
   package func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

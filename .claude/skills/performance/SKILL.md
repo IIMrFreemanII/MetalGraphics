@@ -127,6 +127,15 @@ effect.
   Redraw demo's stress rows), not just one: shared state shows up only then.
 - **Scale:** try a new element or shape with many instances — hundreds of rows in
   `ScrollDemo`, many shapes on screen — before calling it done.
+- **Regression check:** a change to the frame, layout, text, animation, lists, scrolling,
+  invalidation, `Graphics2D`, the shaders or the ReactiveUI macros runs
+  `python3 Tools/bench/run.py --check` (Release, MetalGraphics only, ~3 min, AC power) before it
+  is finished. It compares frame time, UI-thread CPU per tick, memory and going idle against
+  `Benchmarks/baselines/<machine>.json` and exits 1 on a regression. A deliberate change of cost
+  updates the baseline (`--check --update-baseline`) in the same commit, saying why.
+  `docs/Benchmarking.md`.
+- **Against SwiftUI:** `python3 Tools/bench/run.py --matrix quick` (or `full`) runs the same
+  screens in a SwiftUI twin and rewrites `docs/Benchmarks.md`.
 
 ## 8. Before finishing
 
