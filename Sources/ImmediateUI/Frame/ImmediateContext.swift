@@ -83,6 +83,16 @@ public final class ImmediateContext {
   @usableFromInline var focusOrder = Column<UInt64>(capacity: 32)
   /// Which of this frame's key presses a widget has taken, by index (the first 64).
   @usableFromInline var takenKeys: UInt64 = 0
+  /// The node index `resolveHover` found, -1 for none: valid until the columns are reset.
+  var hoverIndex = -1
+  /// The overlay root the pointer is over (last frame's layout), 0 for none.
+  @usableFromInline var hoverOverlayID: UInt64 = 0
+  /// Set by a menu item chosen this frame: its menu closes.
+  var menuChosen = false
+  /// The hovered widget's `.help`, and since when it has been hovered: its tooltip.
+  var tooltipText: String?
+  var hoverStart: Double = 0
+  private(set) var lastHoverID: UInt64 = 0
   /// The pointer shape the hovered widget asks for.
   @usableFromInline var pointerStyle: PointerStyle = .default
 
@@ -139,6 +149,11 @@ public final class ImmediateContext {
     self.input = input
     // Last frame's layout is still in the columns: what the pointer hits now.
     self.resolveHover()
+    if self.hoverID != self.lastHoverID {
+      self.lastHoverID = self.hoverID
+      self.hoverStart = time
+      self.tooltipText = self.hoverTooltip()
+    }
     self.time = time
     self.deltaTime = deltaTime
     if theme !== self.theme {
@@ -175,6 +190,7 @@ public final class ImmediateContext {
   /// and hashes what will be drawn.
   func endFrame() {
     precondition(self.stack.count == 1, "ImmediateUI: \(self.stack.count - 1) container(s) left open at the end of the frame")
+    self.recordTooltip()
     self.nodes.end[0] = Int32(self.nodes.count)
     self.layout()
     self.resolveInteraction()
@@ -264,7 +280,9 @@ public final class ImmediateContext {
     }
     var meta = meta
     if meta < 0, !style.help.isEmpty {
-      meta = self.nodes.metas.append(NodeMeta(label: style.help, role: .group))
+      var m = NodeMeta(label: style.help, role: .group)
+      m.tooltip = true
+      meta = self.nodes.metas.append(m)
     }
     let index = self.nodes.append(
       kind: kind, parent: self.current, id: id, spec: spec, flags: style.flags.union(flags),

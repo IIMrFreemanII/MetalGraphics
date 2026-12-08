@@ -165,8 +165,8 @@ extension ImmediateContext {
         case .end, .downArrow: field.caret = Int32(text.utf16.count); if !shift { field.anchor = field.caret }
         case .delete: changed = Self.delete(&field, &text, forward: false) || changed
         case .deleteForward: changed = Self.delete(&field, &text, forward: true) || changed
-        case .tab, .escape: taken = false
-        case .return: break
+        // Left to the field's owner: Tab moves focus, Return submits, Escape cancels.
+        case .tab, .escape, .return: taken = false
         default:
           let characters = press.characters.filter { !$0.isNewline && $0.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7F && ($0.value < 0xF700 || $0.value > 0xF8FF) } }
           if !characters.isEmpty, !modifiers.contains(.control) {

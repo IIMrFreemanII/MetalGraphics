@@ -26,6 +26,8 @@ struct NodeFlags: OptionSet, BitwiseCopyable, Sendable {
   @usableFromInline static let capsule = NodeFlags(rawValue: 1 << 5)
   /// A scroll view or list that runs across instead of down.
   @usableFromInline static let horizontal = NodeFlags(rawValue: 1 << 6)
+  /// An overlay that blocks what is under it: a sheet, an alert.
+  @usableFromInline static let modal = NodeFlags(rawValue: 1 << 7)
 }
 
 /// How a node sizes along one axis.
@@ -90,6 +92,38 @@ struct BoxPaint: BitwiseCopyable {
   @inlinable init() {}
 }
 
+/// Where an overlay goes.
+public enum OverlayPlacement: UInt8, Sendable {
+  /// Under its anchor, left edges aligned; above it when there is no room below.
+  case below
+  case above
+  /// At a point: a context menu at the pointer, a tooltip beside it.
+  case pointer
+  /// In the middle of the window: an alert.
+  case center
+  /// Centred at the window's top: a sheet.
+  case top
+  /// All of the window: a scrim.
+  case cover
+}
+
+/// An overlay root's payload: what it is placed against.
+@usableFromInline
+struct OverlayPayload: BitwiseCopyable {
+  /// The anchor node's index this frame, or -1 to place at `point`.
+  @usableFromInline var anchor: Int32
+  @usableFromInline var placement: UInt8
+  @usableFromInline var point: float2
+  /// Space from the anchor and the window's edges.
+  @usableFromInline var gap: Float
+  @inlinable init(anchor: Int32, placement: OverlayPlacement, point: float2 = .zero, gap: Float) {
+    self.anchor = anchor
+    self.placement = placement.rawValue
+    self.point = point
+    self.gap = gap
+  }
+}
+
 /// A text node's payload.
 @usableFromInline
 struct TextPayload: BitwiseCopyable {
@@ -122,6 +156,8 @@ struct NodeMeta: BitwiseCopyable {
   @usableFromInline var value: Float
   /// A text value for automation to read: a field's text.
   @usableFromInline var text: ImText
+  /// Its label came from `.help`: shown as a tooltip after the pointer rests on it.
+  @usableFromInline var tooltip = false
 
   @inlinable
   init(label: ImText, role: AutomationRole, value: Float = .nan, text: ImText = .empty) {
@@ -212,6 +248,7 @@ struct Nodes {
   @usableFromInline var paints = Column<BoxPaint>(capacity: 128)
   @usableFromInline var texts = Column<TextPayload>(capacity: 128)
   @usableFromInline var metas = Column<NodeMeta>(capacity: 64)
+  @usableFromInline var overlays = Column<OverlayPayload>(capacity: 8)
 
   @inlinable init() {}
 
@@ -222,7 +259,7 @@ struct Nodes {
     self.lastChild.removeAll(); self.nextSibling.removeAll(); self.end.removeAll(); self.id.removeAll()
     self.spec.removeAll(); self.size.removeAll(); self.minSize.removeAll(); self.rect.removeAll(); self.clip.removeAll()
     self.paint.removeAll(); self.payload.removeAll(); self.interact.removeAll(); self.meta.removeAll()
-    self.paints.removeAll(); self.texts.removeAll(); self.metas.removeAll()
+    self.paints.removeAll(); self.texts.removeAll(); self.metas.removeAll(); self.overlays.removeAll()
   }
 
   func deallocate() {
@@ -230,7 +267,7 @@ struct Nodes {
     self.lastChild.deallocate(); self.nextSibling.deallocate(); self.end.deallocate(); self.id.deallocate()
     self.spec.deallocate(); self.size.deallocate(); self.minSize.deallocate(); self.rect.deallocate(); self.clip.deallocate()
     self.paint.deallocate(); self.payload.deallocate(); self.interact.deallocate(); self.meta.deallocate()
-    self.paints.deallocate(); self.texts.deallocate(); self.metas.deallocate()
+    self.paints.deallocate(); self.texts.deallocate(); self.metas.deallocate(); self.overlays.deallocate()
   }
 
   /// Appends a node under `parent` (-1 for the root) and links it as that parent's last child.

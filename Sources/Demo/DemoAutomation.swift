@@ -96,7 +96,7 @@ enum DemoAutomation {
       "demo.immediateState": { _ in
         let form = ImmediateDemo.form.withLock { $0 }
         return ["clicks": .number(Double(ImmediateDemo.clicks.load(ordering: .relaxed))), "name": .string(form.name),
-                "notifications": .bool(form.notifications), "volume": .number(Double(form.volume))]
+                "notifications": .bool(form.notifications), "volume": .number(Double(form.volume)), "about": .bool(form.about)]
       },
       "state.save": { _ in try save() },
       "state.restore": { try await restore($0) },

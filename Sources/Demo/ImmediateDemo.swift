@@ -15,6 +15,7 @@ enum ImmediateDemo {
     var name = ""
     var notifications = true
     var volume: Float = 0.5
+    var about = false
   }
 
   static func frame(_ ui: ImmediateContext) {
@@ -28,6 +29,18 @@ enum ImmediateDemo {
         ui.text("Clicks: \(clicks.load(ordering: .relaxed))")
       }
       var form = Self.form.withLock { $0 }
+      ui.menu("Actions") {
+        if ui.menuItem("Add Ten") { clicks.add(10, ordering: .relaxed) }
+        ui.menuDivider()
+        if ui.menuItem("About") { form.about = true }
+      }
+      ui.sheet("about", isPresented: form.about, onDismiss: { form.about = false }) {
+        ui.vstack(.spacing(theme.spacing.md).frame(width: 280)) {
+          ui.text("Immediate mode", role: .headline)
+          ui.text("Drawn by a closure that runs every frame the window is woken.", color: .secondaryLabel)
+          if ui.button("Close") { form.about = false }
+        }
+      }
       ui.hstack(.spacing(theme.spacing.md)) {
         ui.textField("Name", text: &form.name, prompt: "Your name", .frame(width: 180))
         ui.toggle("Notifications", isOn: &form.notifications)

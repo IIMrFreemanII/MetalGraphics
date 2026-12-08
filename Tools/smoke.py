@@ -251,6 +251,12 @@ def demo_checks(s, live):
         on = s.command("demo.immediateState")["notifications"]
         s.act("click", window=window, label="Notifications")
         eventually(lambda: s.command("demo.immediateState")["notifications"], not on, "the Notifications toggle")
+        # A menu and a sheet: overlays found and pressed by label.
+        s.act("click", window=window, label="Actions")
+        s.act("click", window=window, label="About")
+        eventually(lambda: s.command("demo.immediateState")["about"], True, "Actions ▸ About opened no sheet")
+        s.act("click", window=window, label="Close")
+        eventually(lambda: s.command("demo.immediateState")["about"], False, "the sheet's Close")
 
     return [("sidebar pages open by label", pages), ("⇧⌘K opens a window", shortcut_opens_window),
             ("capture", lambda: s.capture("main")), ("page and window commands", page_commands),

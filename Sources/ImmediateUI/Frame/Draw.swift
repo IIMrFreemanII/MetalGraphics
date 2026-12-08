@@ -137,6 +137,8 @@ extension ImmediateContext {
   func resolveHover() {
     let n = self.nodes.count
     self.hoverID = 0
+    self.hoverOverlayID = 0
+    self.hoverIndex = -1
     self.pointerStyle = .default
     guard n > 0, self.input.isPointerInView else { return }
     let point = self.input.mousePosition
@@ -168,8 +170,20 @@ extension ImmediateContext {
       let start = Int(overlayStarts[o])
       var k = Int(end[start]) - 1
       while k >= start {
-        if hit(k) { self.hoverID = id[k]; return }
+        if hit(k) {
+          self.hoverID = id[k]
+          self.hoverIndex = k
+          self.hoverOverlayID = id[start]
+          return
+        }
         k -= 1
+      }
+      // A modal overlay takes every press, inside or not: nothing under it is hit.
+      if flags[start].contains(.modal) {
+        self.hoverID = id[start]
+        self.hoverIndex = start
+        self.hoverOverlayID = id[start]
+        return
       }
       o -= 1
     }
@@ -183,7 +197,7 @@ extension ImmediateContext {
         // Not inside an overlay subtree.
         var inside = false
         for q in 0..<overlayStarts.count where k >= Int(overlayStarts[q]) && k < Int(end[Int(overlayStarts[q])]) { inside = true }
-        if !inside { self.hoverID = id[k]; return }
+        if !inside { self.hoverID = id[k]; self.hoverIndex = k; return }
       }
       k -= 1
     }
@@ -231,5 +245,17 @@ extension ImmediateContext {
     }
     add(UInt64(self.size.x.bitPattern) | UInt64(self.size.y.bitPattern) << 32)
     return h
+  }
+}
+
+extension ImmediateContext {
+  /// The `.help` of the node `resolveHover` found, from last frame's columns (before they are
+  /// reset): allocates its string once, when the hovered widget changes.
+  func hoverTooltip() -> String? {
+    guard self.hoverIndex >= 0, self.hoverIndex < self.nodes.count else { return nil }
+    let meta = self.nodes.meta[self.hoverIndex]
+    guard meta >= 0 else { return nil }
+    let m = self.nodes.metas[meta]
+    return m.tooltip ? self.string(m.label) : nil
   }
 }

@@ -517,3 +517,12 @@ one-frame entries is a follow-up (P7).
 The Storybook group moved to P5 (it needs the bridge). Known gaps: the disclosure chevron and the
 checkbox mark are text glyphs until there is an icon API; the section header is `.headline`, a
 size above the retained callout-semibold; the focus ring sits on the control's own bounds.
+
+**P4** (overlays). Popover, menu and menu items, context menu, sheet, alert, find bar and
+tooltips. An overlay subtree is left out of its parent's layout and placed against its anchor
+(the node recorded before it) or the window in the same forward pass; it is drawn after the rest
+and hit first; a modal one takes every press. Presentation takes `isPresented: Bool` and an
+`onDismiss` closure rather than an `inout Bool`: the content (a Close button) may change the same
+state, which an `inout` held across the call would make an exclusivity violation. Menus open as
+overlays in the window, not as child windows (`PresentedWindows`); a popover cannot leave the
+window's bounds.
