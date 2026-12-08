@@ -34,10 +34,14 @@ public struct PresentationWindowStyle: Equatable, Sendable {
   public var placement: Placement
   /// Whether the user can resize its window: a sheet's. Fitted to the content otherwise.
   public var isResizable: Bool
+  /// Whether the window it is presented from takes no input while it shows. False for a
+  /// floating panel (a torn-out dock panel), which lives beside its parent.
+  public var blocksPresenter: Bool
 
-  public init(_ placement: Placement, isResizable: Bool = false) {
+  public init(_ placement: Placement, isResizable: Bool = false, blocksPresenter: Bool = true) {
     self.placement = placement
     self.isResizable = isResizable
+    self.blocksPresenter = blocksPresenter
   }
 
   public static let inline = PresentationWindowStyle(.inline)
@@ -48,6 +52,14 @@ public struct PresentationWindowStyle: Equatable, Sendable {
   public func resizable(_ isResizable: Bool = true) -> PresentationWindowStyle {
     var style = self
     style.isResizable = isResizable
+    return style
+  }
+
+  /// The same, as a floating panel window that does not block the window it floats over (the
+  /// retained `DockWindows`' look): titled, closable and, with `resizable()`, resizable.
+  public func nonModal(_ isNonModal: Bool = true) -> PresentationWindowStyle {
+    var style = self
+    style.blocksPresenter = !isNonModal
     return style
   }
 }
@@ -193,7 +205,7 @@ package final class PresentedWindow : NSWindow, NSWindowDelegate {
     case (.fullScreenCover, _):
       mask = [.titled, .closable, .resizable, .fullSizeContentView]
     case (.sheet, .floating):
-      mask = [.titled, .closable]
+      mask = request.style.blocksPresenter ? [.titled, .closable] : [.titled, .closable, .miniaturizable]
     case (_, .floating):
       // An alert or a dialog: its title is on it already, as an `NSAlert`'s.
       mask = [.titled, .fullSizeContentView]
@@ -433,7 +445,7 @@ package final class PresentedWindow : NSWindow, NSWindowDelegate {
   private func handleOutside(_ event: NSEvent) -> Bool {
     guard let target = event.window,
           let window = self.windows.values
-            .filter({ $0.presenter === target && !$0.isClosing })
+            .filter({ $0.presenter === target && !$0.isClosing && $0.style.blocksPresenter })
             .max(by: { $0.orderedIndex > $1.orderedIndex })
     else { return false }
     if event.type == .scrollWheel {

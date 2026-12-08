@@ -128,6 +128,7 @@ struct HeadlessPresentation {
   /// Where a popover points from, in the parent's content.
   var anchor: ClipRect?
 
-  /// Whether the window it was presented from takes no input while it shows.
-  var isModal: Bool { self.kind != .popover }
+  /// Whether the window it was presented from takes no input while it shows: not a popover,
+  /// and not a non-modal one (`PresentationWindowStyle.nonModal()`, a torn-out dock panel).
+  var isModal: Bool { self.kind != .popover && self.style.blocksPresenter }
 }

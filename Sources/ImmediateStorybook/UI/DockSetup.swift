@@ -11,7 +11,6 @@ enum StoryDock {
   static let titles = ["Canvas", "Controls", "Actions", "Source", "Inspector", "Interactions"]
   static let host = "main"
   static let dockID: ImText = "storybook.dock"
-  static let roomID: ImText = "storybook.dock.room"
 
   /// The canvas over the five addon panels as tabs (Controls shown), two thirds to one. The same
   /// value every time, so a layout is told from the default by comparing.
@@ -45,16 +44,8 @@ enum StoryDock {
 
   /// The dock of the main window, and the windows its torn-out panels are in.
   static func frame(_ ui: ImmediateContext, _ s: inout StorybookState) {
-    var style = Style.frame(width: 0, height: 0)
-    if let room = s.dockRoom {
-      style = Style.frame(width: room.z, height: room.w).offset(x: room.x, y: room.y)
-      // The dock lays its groups out at the size it had last frame: another frame when that is
-      // not the room's.
-      if let have = ui.lastRect(dockID), abs(have.z - room.z) < 0.5, abs(have.w - room.w) < 0.5 {} else { ui.requestFrame() }
-    } else {
-      ui.requestFrame()
-    }
-    let changed = ui.dockArea(dockID, layout: &Store.dock.layout, host: host, style) { id in
+    s.dockRoom = ui.lastRect(dockID)
+    let changed = ui.dockArea(dockID, layout: &Store.dock.layout, host: host, .fill()) { id in
       panel(ui, id, &s, inMain: true)
     }
     if changed {
@@ -66,8 +57,7 @@ enum StoryDock {
       s.savedDock = layout
       Persistence.setDock(layout)
     }
-    // The panels in windows of their own draw what this frame changed.
-    if hasDetached { Store.wakeWindowsOfPanels() }
+    // The panels in windows of their own are woken with this frame, as any presented window is.
     ui.dockWindows(Store.dock, home: host, panel: { ui, id in
       Store.state.withLock { panel(ui, id, &$0, inMain: false) }
     })

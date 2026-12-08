@@ -79,8 +79,15 @@ extension ImmediateContext {
         k += 1
       }
     }
-    // A frame that draws something new may have changed what the windows show: wake them.
-    let changed = self.needsRender
+    // A frame that ran may have changed what the windows show (state they share with this one:
+    // drawn here or not, from a click, a command or a timer): wake them, so each frame of the
+    // child that follows shows it. Not for a frame that only moved the pointer and drew nothing
+    // new, which is most of the frames of a window nobody else reads. A frame never runs idle.
+    let input = self.input
+    let pointerOnly = input.mouseDelta != .zero && !input.leftMouseDown && !input.leftMouseUp && !input.leftMousePressed
+      && !input.rightMouseDown && !input.rightMouseUp && input.mouseScroll == .zero && input.keyPresses.isEmpty
+      && input.textInputs.isEmpty && input.keysDown.isEmpty
+    let changed = self.needsRender || !pointerOnly
     for window in self.windows {
       if changed, window.isOpen { window.child.invalidateRender() }
       let a = Int(window.anchorNode)
@@ -138,7 +145,7 @@ final class PresentedImmediateWindow {
     self.style = style
     self.title = title
     self.parent = parent
-    self.blocksPresenter = kind != .popover
+    self.blocksPresenter = kind != .popover && style.blocksPresenter
     self.child = PresentedImmediateContent(body: body)
     self.child.window = self
   }

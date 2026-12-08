@@ -352,12 +352,12 @@ final class DockPanelsTests: StorybookTestCase {
     XCTAssertFalse(Store.read { $0.play.running })
   }
 
-  func testPlayWithAPanelTornOutSaysItsWindowBlocksTheClicks() async throws {
+  /// A torn-out panel's window floats beside the main one and blocks nothing: the play runs.
+  func testPlayWithAPanelTornOutStillRuns() async throws {
     _ = try await self.call("storybook.select", ["story": "Toggle/On"])
     self.tear("actions")
     let result = try await self.call("storybook.play")
-    XCTAssertEqual(result["passed"], false)
-    XCTAssertEqual(result["results"].array?.first?.string, "a torn-out panel's window blocks this one")
+    XCTAssertEqual(result["passed"], true, "\(result["results"])")
   }
 
   func testPlayWhileTheCanvasIsInAnotherWindowSaysSo() async throws {
