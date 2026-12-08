@@ -19,7 +19,23 @@ open class UIElement {
   /// The element that mounted this one: its container, or a popover's anchor. Set on mount and
   /// cleared on unmount. Read only when something mounts or on input, never per frame — it is how
   /// a navigation link or destination finds the stack it is in.
-  internal private(set) weak var parent: UIElement? = nil
+  internal var parent: UIElement? {
+    if let container = self.container { return container }
+    return (self as? OverlayLayer)?.mountedFrom
+  }
+
+  /// The container that mounted this one. Not `weak`: a weakly referenced object gets a side
+  /// table, and every retain and release of it then takes the slow path, which made ARC a third
+  /// of a layout walk. A mounted element's container is mounted too, and holds it, so it always
+  /// outlives this reference, which unmounting clears. An overlay's anchor, which does not hold
+  /// it, is the one `weak` exception (`OverlayLayer.mountedFrom`).
+  private unowned(unsafe) var container: UIElement? = nil
+
+  /// True while this element's own `mount`/`onMount` run, before its children mount. Content
+  /// set then (a component building its body) is mounted with the element and laid out by
+  /// whoever mounted it, so it asks for no layout pass of its own: a row scrolling into view
+  /// would otherwise lay the whole window out again.
+  internal var isMounting = false
 
   public init() {}
   
@@ -39,10 +55,16 @@ open class UIElement {
   // containers only differ in what `forEachChild` visits.
   internal final func handleMount(_ context: UIContext, in parent: UIElement?) -> Void {
     guard !self.mounted else { return }
-    self.parent = parent
+    if let layer = self as? OverlayLayer {
+      layer.mountedFrom = parent
+    } else {
+      self.container = parent
+    }
     self.mounted = true
+    self.isMounting = true
     self.mount(context)
     self.onMount(context)
+    self.isMounting = false
 
     self.forEachChild { $0.handleMount(context, in: self) }
   }
@@ -83,7 +105,8 @@ open class UIElement {
     // A child that was leaving would otherwise come back on remount, stuck in its removal state.
     self.dropLeaving()
     self.placement = nil
-    self.parent = nil
+    self.container = nil
+    (self as? OverlayLayer)?.mountedFrom = nil
   }
 
   /// Forgets children that were playing a removal transition. They are already unmounted.
@@ -160,7 +183,9 @@ open class UIElement {
     return size
   }
 
-  private var measureCache = MeasureCache()
+  // Unchecked: only this element touches it, on its window's thread, never across a call that could
+  // reach it again.
+  @exclusivity(unchecked) private var measureCache = MeasureCache()
 
   /// Sizes this element for `proposal`, commits the result, and returns it. Called once per
   /// layout pass, by the parent, with the proposal it settled on.

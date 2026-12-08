@@ -143,10 +143,11 @@ public func layoutText(
 /// `paragraph.truncation`). Then, if `minimumScaleFactor` allows it, the fonts shrink until it
 /// all fits, or as far as allowed.
 func layoutText(
-  runs: [TextRunInput], paragraph: TextParagraph, maxSize: float2?, keepsFirstLine: Bool
+  runs: [TextRunInput], paragraph: TextParagraph, maxSize: float2?, keepsFirstLine: Bool,
+  source: ShapingSource? = nil
 ) -> TextLayout {
   let maxSize = maxSize ?? float2(repeating: .greatestFiniteMagnitude)
-  let layout = shapeParagraph(runs, paragraph, maxSize, keepsFirstLine, scale: 1)
+  let layout = shapeParagraph(runs, paragraph, maxSize, keepsFirstLine, scale: 1, source: source)
   let minimum = min(max(paragraph.minimumScaleFactor, 0.01), 1)
   guard layout.isTruncated, minimum < 1 else { return layout }
 
@@ -205,35 +206,66 @@ private func scaledSize(_ size: Float, _ scale: Float) -> Float {
   scale == 1 ? size : (size * scale * 4).rounded(.down) / 4
 }
 
+/// What shaping a paragraph's runs at one scale builds before it breaks lines: the faces, the
+/// attributed string and its typesetter, the expensive part (`CTTypesetterCreateWithAttributedString`
+/// was 40 % of a resize frame). A `Text` keeps one while its runs stay the same, so a new width
+/// only breaks lines again.
+final class ShapingSource {
+  let runs: [TextRunInput]
+  let scale: Float
+  let faces: [ResolvedFace]
+  let string: NSAttributedString
+  let typesetter: CTTypesetter
+
+  init?(runs: [TextRunInput], scale: Float) {
+    guard let first = runs.first, first.style.font.size > 0, first.style.font.size.isFinite else { return nil }
+    var faces: [ResolvedFace] = []
+    faces.reserveCapacity(runs.count)
+    let string = NSMutableAttributedString()
+    for (index, run) in runs.enumerated() {
+      let face = FontManager.shared.face(for: run.style.font.withSize(scaledSize(run.style.font.size, scale)))
+      faces.append(face)
+      guard !run.string.isEmpty else { continue }
+      var attributes: [NSAttributedString.Key: Any] = [
+        .init(kCTFontAttributeName as String): face.font,
+        runAttribute: NSNumber(value: index),
+      ]
+      if run.style.kerning != 0 {
+        attributes[.init(kCTKernAttributeName as String)] = NSNumber(value: run.style.kerning * scale)
+      }
+      if run.style.tracking != 0 {
+        attributes[.init(kCTTrackingAttributeName as String)] = NSNumber(value: run.style.tracking * scale)
+      }
+      string.append(NSAttributedString(string: run.string, attributes: attributes))
+    }
+    self.runs = runs
+    self.scale = scale
+    self.faces = faces
+    self.string = string
+    self.typesetter = CTTypesetterCreateWithAttributedString(string)
+  }
+
+  /// Whether this was built from `runs` at `scale`.
+  func matches(_ runs: [TextRunInput], scale: Float) -> Bool {
+    self.scale == scale && self.runs == runs
+  }
+}
+
 private func shapeParagraph(
-  _ runs: [TextRunInput], _ paragraph: TextParagraph, _ maxSize: float2, _ keepsFirstLine: Bool, scale: Float
+  _ runs: [TextRunInput], _ paragraph: TextParagraph, _ maxSize: float2, _ keepsFirstLine: Bool, scale: Float,
+  source: ShapingSource? = nil
 ) -> TextLayout {
   var layout = TextLayout(fontScale: scale)
-  guard let first = runs.first, first.style.font.size > 0, first.style.font.size.isFinite else {
+  let reused = source.flatMap { $0.scale == scale ? $0 : nil }
+  guard let source = reused ?? ShapingSource(runs: runs, scale: scale) else {
     return layout
   }
+  let faces = source.faces
+  let string = source.string
 
-  var faces: [ResolvedFace] = []
-  faces.reserveCapacity(runs.count)
-  let string = NSMutableAttributedString()
-  for (index, run) in runs.enumerated() {
-    let face = FontManager.shared.face(for: run.style.font.withSize(scaledSize(run.style.font.size, scale)))
-    faces.append(face)
-    guard !run.string.isEmpty else { continue }
-    var attributes: [NSAttributedString.Key: Any] = [
-      .init(kCTFontAttributeName as String): face.font,
-      runAttribute: NSNumber(value: index),
-    ]
-    if run.style.kerning != 0 {
-      attributes[.init(kCTKernAttributeName as String)] = NSNumber(value: run.style.kerning * scale)
-    }
-    if run.style.tracking != 0 {
-      attributes[.init(kCTTrackingAttributeName as String)] = NSNumber(value: run.style.tracking * scale)
-    }
-    string.append(NSAttributedString(string: run.string, attributes: attributes))
-  }
-
-  var shaper = ParagraphShaper(runs: runs, faces: faces, string: string, maxSize: maxSize, scale: scale)
+  var shaper = ParagraphShaper(
+    runs: runs, faces: faces, string: string, typesetter: source.typesetter, maxSize: maxSize, scale: scale
+  )
   let lineSpacing = paragraph.lineSpacing
   let lineLimit = paragraph.lineLimit.map { max($0, 1) }
   // a line whose bottom lands a hair past the limit through float error still fits
@@ -314,13 +346,13 @@ struct ParagraphShaper {
 
   /// `base` is the face no line is shorter than, the first run's when nil.
   init(
-    runs: [TextRunInput], faces: [ResolvedFace], string: NSAttributedString, maxSize: float2, scale: Float,
-    base: ResolvedFace? = nil
+    runs: [TextRunInput], faces: [ResolvedFace], string: NSAttributedString, typesetter: CTTypesetter? = nil,
+    maxSize: float2, scale: Float, base: ResolvedFace? = nil
   ) {
     self.runs = runs
     self.faces = faces
     self.string = string
-    self.typesetter = CTTypesetterCreateWithAttributedString(string)
+    self.typesetter = typesetter ?? CTTypesetterCreateWithAttributedString(string)
     self.maxWidth = Double(min(maxSize.x, 1e7))
     self.scale = scale
     let base = (base ?? faces[0]).metrics

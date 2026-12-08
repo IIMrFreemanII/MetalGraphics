@@ -1,61 +1,79 @@
 {
- "commit": "459c4af69052d8df77376f5e9610d198b79d8b8a",
+ "commit": "9db767e5b4ddeafb81920b6b5575aa8f0ff514fc",
  "configs": {
   "s1-static-n1000-w1": {
-   "cpu_percent": 0.5434290221188502,
-   "footprint_mb": 111.98554229736328,
+   "cpu_percent": 0.05787865733149256,
+   "footprint_mb": 114.21991729736328,
    "frame_median": 0.0,
    "frame_p95": 0.0,
-   "quiet_cpu_percent": 0.23792137816351352,
+   "quiet_cpu_percent": 0.02038012666229243,
    "ui_cpu_median": 0.0,
    "ui_cpu_p95": 0.0
   },
   "s2-redraw-n500-w1": {
-   "cpu_percent": 39.06572727812892,
-   "footprint_mb": 305.2042694091797,
-   "frame_median": 6.167875,
-   "frame_p95": 6.515160416666666,
-   "quiet_cpu_percent": 38.928712399594396,
-   "ui_cpu_median": 6.226000000000056,
-   "ui_cpu_p95": 6.57630000000023
+   "cpu_percent": 28.095578620900053,
+   "footprint_mb": 309.9386672973633,
+   "frame_median": 4.296875,
+   "frame_p95": 4.697054166666666,
+   "quiet_cpu_percent": 29.088249449683037,
+   "ui_cpu_median": 4.37399999999991,
+   "ui_cpu_p95": 4.76945000000012
   },
   "s4-scroll-n10000-w1": {
-   "cpu_percent": 36.78608776975439,
-   "footprint_mb": 292.5792465209961,
-   "frame_median": 6.176208333333333,
-   "frame_p95": 6.618235416666667,
-   "quiet_cpu_percent": 0.053193585247530636,
-   "ui_cpu_median": 6.474999999999795,
-   "ui_cpu_p95": 6.962749999999971
+   "cpu_percent": 14.753054179443826,
+   "footprint_mb": 293.7043151855469,
+   "frame_median": 0.7144166666666666,
+   "frame_p95": 1.2067770833333333,
+   "quiet_cpu_percent": 0.039428488503471346,
+   "ui_cpu_median": 1.730499999999978,
+   "ui_cpu_p95": 2.3752499999999883
+  },
+  "s4-scroll-n100000-w1": {
+   "cpu_percent": 15.058728372218427,
+   "footprint_mb": 303.5167922973633,
+   "frame_median": 0.733,
+   "frame_p95": 1.1935562499999994,
+   "quiet_cpu_percent": 0.03935067730030557,
+   "ui_cpu_median": 1.7720000000000198,
+   "ui_cpu_p95": 2.3652500000000174
   },
   "s5-edits-n1000-w1": {
-   "cpu_percent": 29.285216267782218,
-   "footprint_mb": 279.0792465209961,
-   "frame_median": 4.677833333333333,
-   "frame_p95": 5.391697916666667,
-   "quiet_cpu_percent": 0.04580729524830365,
-   "ui_cpu_median": 4.9025000000001455,
-   "ui_cpu_p95": 5.6151000000001146
+   "cpu_percent": 9.452130341663732,
+   "footprint_mb": 279.2667694091797,
+   "frame_median": 0.8490833333333333,
+   "frame_p95": 1.5067395833333332,
+   "quiet_cpu_percent": 0.0217769724207634,
+   "ui_cpu_median": 1.2490000000000236,
+   "ui_cpu_p95": 2.311999999999955
   },
   "s6-fanout-n1000-w1": {
-   "cpu_percent": 91.40874769165097,
-   "footprint_mb": 282.6886672973633,
-   "frame_median": 19.9795625,
-   "frame_p95": 20.511460416666665,
-   "quiet_cpu_percent": 0.03247630646303804,
-   "ui_cpu_median": 20.068499999999858,
-   "ui_cpu_p95": 20.637300000000163
+   "cpu_percent": 91.16797908192369,
+   "footprint_mb": 284.7980422973633,
+   "frame_median": 19.773770833333334,
+   "frame_p95": 20.530835416666665,
+   "quiet_cpu_percent": 0.03533297579706395,
+   "ui_cpu_median": 19.92849999999953,
+   "ui_cpu_p95": 20.704799999999636
+  },
+  "s7-resize-n200-w1": {
+   "cpu_percent": 91.87850302902949,
+   "footprint_mb": 294.6261444091797,
+   "frame_median": 27.43425,
+   "frame_p95": 36.9608125,
+   "quiet_cpu_percent": 0.02952312768014328,
+   "ui_cpu_median": 27.78399999999965,
+   "ui_cpu_p95": 36.862000000000535
   },
   "s8-windows-n500-w3": {
-   "cpu_percent": 107.87545337559712,
-   "footprint_mb": 479.31373596191406,
-   "frame_median": 6.345229166666666,
-   "frame_p95": 6.75793125,
-   "quiet_cpu_percent": 120.91790037361082,
-   "ui_cpu_median": 6.386250000000075,
-   "ui_cpu_p95": 6.821025000000003
+   "cpu_percent": 80.55076452542787,
+   "footprint_mb": 493.14192962646484,
+   "frame_median": 4.3914583333333335,
+   "frame_p95": 4.711266666666667,
+   "quiet_cpu_percent": 84.77332742404288,
+   "ui_cpu_median": 4.479000000000042,
+   "ui_cpu_p95": 4.812899999999837
   }
  },
- "date": "2026-12-08T00:04:13+00:00",
+ "date": "2026-12-08T09:39:56+00:00",
  "machine": "Mac16_5-120hz"
 }

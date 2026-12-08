@@ -33,12 +33,17 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
   private var ids: [ObjectIdentifier: T.ID] = [:]
   private var lengths: [T.ID: Float] = [:]
   private var measuredTotal: Float = 0
+  /// The same lengths by index into `items`, NaN for a row never measured, and their prefix
+  /// sums: what layout reads, so a pass neither hashes ids nor walks every item. Rebuilt, O(n),
+  /// only when items are inserted, removed or replaced (`indexDirty`).
+  private var lengthAt: [Float] = []
+  private var measuredSums = PrefixSums()
+  private var measuredCounts = PrefixSums()
+  private var indexDirty = true
   // Rows no longer shown, oldest first, from `retiredHead` on.
   private var retired: [T.ID] = []
   private var retiredHead = 0
 
-  /// Where each row starts along the axis, then the end: `items.count + 1` entries.
-  private var starts: [Float] = []
   /// The rows built and mounted: `children`, in item order.
   private var built: Range<Int> = 0..<0
   /// The part of the stack a scroll view last showed, along its axis, from its start.
@@ -80,6 +85,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
 
   public func setItems(_ items: [T], _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.items = items
+    self.indexDirty = true
     let ids = Set(items.map(\.id))
     for id in self.elements.keys where !ids.contains(id) {
       self.forget(id)
@@ -89,12 +95,14 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
 
   public func insertRow(_ item: T, at index: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.items.insert(item, at: min(max(index, 0), self.items.count))
+    self.indexDirty = true
     context.invalidate([.layout, .treeOrder], animation: animation)
   }
 
   public func removeRow(_ item: T, at index: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     guard self.items.indices.contains(index) else { return }
     self.items.remove(at: index)
+    self.indexDirty = true
     self.forget(item.id)
     context.invalidate([.layout, .treeOrder], animation: animation)
   }
@@ -117,31 +125,59 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     self.lengths.isEmpty ? Self.defaultLength : self.measuredTotal / Float(self.lengths.count)
   }
 
-  private func record(_ id: T.ID, _ length: Float) {
-    self.measuredTotal += length - (self.lengths[id] ?? 0)
+  private func record(_ id: T.ID, at index: Int, _ length: Float) {
+    let old = self.lengths[id]
+    self.measuredTotal += length - (old ?? 0)
     self.lengths[id] = length
-  }
-
-  /// Where each row starts, from what is measured and estimated now. O(rows), with no
-  /// allocation once `starts` has grown.
-  private func rebuildStarts() {
-    let estimate = self.estimatedLength
-    self.starts.removeAll(keepingCapacity: true)
-    var offset: Float = 0
-    for item in self.items {
-      self.starts.append(offset)
-      offset += (self.lengths[item.id] ?? estimate) + self.spacing
+    guard !self.indexDirty else { return }
+    let previous = self.lengthAt[index]
+    self.lengthAt[index] = length
+    if previous.isNaN {
+      self.measuredSums.add(Double(length), at: index)
+      self.measuredCounts.add(1, at: index)
+    } else {
+      self.measuredSums.add(Double(length) - Double(previous), at: index)
     }
-    self.starts.append(self.items.isEmpty ? 0 : offset - self.spacing)
   }
 
-  /// The first row that ends after `offset`.
+  /// Brings the lengths by index and their sums up to date with `items`, after an insert,
+  /// remove or new items. O(rows), and only then.
+  private func rebuildIndex() {
+    guard self.indexDirty else { return }
+    self.indexDirty = false
+    let count = self.items.count
+    self.lengthAt.removeAll(keepingCapacity: true)
+    self.lengthAt.reserveCapacity(count)
+    self.items.withUnsafeBufferPointer { items in
+      for index in 0..<count {
+        self.lengthAt.append(self.lengths[items[index].id] ?? .nan)
+      }
+    }
+    self.measuredSums.reset(count: count) { self.lengthAt[$0].isNaN ? 0 : Double(self.lengthAt[$0]) }
+    self.measuredCounts.reset(count: count) { self.lengthAt[$0].isNaN ? 0 : 1 }
+  }
+
+  /// Where row `index` starts along the axis (`items.count` for the end, spacing included):
+  /// unmeasured rows at the estimate. O(log rows).
+  private func start(_ index: Int) -> Float {
+    let estimate = Double(self.estimatedLength)
+    let measured = self.measuredSums.sum(before: index)
+    let counted = self.measuredCounts.sum(before: index)
+    return Float(Double(index) * (estimate + Double(self.spacing)) + measured - counted * estimate)
+  }
+
+  /// The stack's length along its axis: every row and the spacing between them.
+  private var totalLength: Float {
+    self.items.isEmpty ? 0 : self.start(self.items.count) - self.spacing
+  }
+
+  /// The first row that ends after `offset`. O(log² rows).
   private func row(at offset: Float) -> Int {
     var low = 0
     var high = self.items.count
     while low < high {
       let middle = (low + high) / 2
-      if self.starts[middle + 1] <= offset { low = middle + 1 } else { high = middle }
+      if self.start(middle + 1) <= offset { low = middle + 1 } else { high = middle }
     }
     return low
   }
@@ -149,6 +185,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
   /// The rows to build: those within the visible part plus overscan, all of them outside a
   /// scroll view, or the first ones before a scroll view has said anything.
   private func wantedRows() -> Range<Int> {
+    self.rebuildIndex()
     let count = self.items.count
     guard count > 0 else { return 0..<0 }
     let range: ClosedRange<Float>
@@ -236,6 +273,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
   /// Sizes the built rows for good and records their lengths. Returns whether any length changed.
   @discardableResult
   private func sizeBuiltRows() -> Bool {
+    self.rebuildIndex()
     var changed = false
     var cross: Float = 0
     let proposal = ProposedSize.unspecified.with(1 - self.axis, self.crossProposal)
@@ -243,13 +281,15 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     let estimate = self.estimatedLength
     for (offset, child) in self.children.enumerated() {
       let size = child.calcSize(proposal)
-      let id = self.items[self.built.lowerBound + offset].id
+      let index = self.built.lowerBound + offset
+      let id = self.items[index].id
       let length = size[self.axis]
-      if abs((self.lengths[id] ?? estimate) - length) > 0.01 {
+      let known = self.lengthAt[index]
+      if abs((known.isNaN ? estimate : known) - length) > 0.01 {
         changed = true
       }
-      if self.lengths[id] != length {
-        self.record(id, length)
+      if known != length {
+        self.record(id, at: index, length)
       }
       cross = max(cross, size[1 - self.axis])
     }
@@ -260,20 +300,19 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
   // MARK: - Layout
 
   public override func sizeThatFits(_ proposal: ProposedSize) -> float2 {
-    self.rebuildStarts()
+    self.rebuildIndex()
     var size = float2()
-    size[self.axis] = self.starts.last ?? 0
+    size[self.axis] = self.totalLength
     size[1 - self.axis] = proposal[1 - self.axis] ?? self.crossLength
     return size
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.crossProposal = proposal[1 - self.axis]
-    self.rebuildStarts()
+    self.rebuildIndex()
     self.build(self.wantedRows())
     self.sizeBuiltRows()
-    self.rebuildStarts()
-    self.mainLength = self.starts.last ?? 0
+    self.mainLength = self.totalLength
     return self.getSize()
   }
 
@@ -293,7 +332,6 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
       let added = self.build(wanted)
       if added && self.sizeBuiltRows() {
         // Measured unlike their estimate: the stack's length is not what was laid out.
-        self.rebuildStarts()
         self.context?.invalidate(.layout)
       }
     }
@@ -302,7 +340,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
       let index = self.built.lowerBound + offset
       let childSize = child.getSize()
       var origin = float2()
-      origin[axis] = position[axis] + (index < self.starts.count ? self.starts[index] : 0)
+      origin[axis] = position[axis] + self.start(index)
       origin[1 - axis] = position[1 - axis] + (self.crossLength - childSize[1 - axis]) * self.crossAlignment
       self.place(child, at: origin, in: position)
     }
@@ -363,5 +401,46 @@ enum LazyStackViewport {
   static var inScrollView: Bool {
     get { ThreadState.current.inScrollView }
     set { ThreadState.current.inScrollView = newValue }
+  }
+}
+
+/// Prefix sums of a fixed number of values that change one at a time: a Fenwick (binary indexed)
+/// tree. `add` and `sum(before:)` are O(log n); `reset` builds it in O(n).
+struct PrefixSums {
+  private var tree: [Double] = [0]
+
+  /// Holds `count` values, `value(i)` each.
+  mutating func reset(count: Int, _ value: (Int) -> Double) {
+    self.tree.removeAll(keepingCapacity: true)
+    self.tree.reserveCapacity(count + 1)
+    self.tree.append(0)
+    for index in 0..<count { self.tree.append(value(index)) }
+    // Each node passes its sum to its parent: O(n).
+    var index = 1
+    while index <= count {
+      let parent = index + (index & -index)
+      if parent <= count { self.tree[parent] += self.tree[index] }
+      index += 1
+    }
+  }
+
+  /// Adds `delta` to the value at `index`.
+  mutating func add(_ delta: Double, at index: Int) {
+    var node = index + 1
+    while node < self.tree.count {
+      self.tree[node] += delta
+      node += node & -node
+    }
+  }
+
+  /// The sum of the values before `index`.
+  func sum(before index: Int) -> Double {
+    var node = min(index, self.tree.count - 1)
+    var total: Double = 0
+    while node > 0 {
+      total += self.tree[node]
+      node -= node & -node
+    }
+    return total
   }
 }

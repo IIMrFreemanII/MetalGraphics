@@ -5,6 +5,9 @@ import simd
 /// it draws and hits above everything, outside every clip. See `UIContext.present(_:parent:)`.
 class OverlayLayer : PresentationRoot {
   weak var context: UIContext?
+  /// The element it was presented from, a popover's anchor: its `parent`, so what is inside finds
+  /// what is around it. Weak, unlike other elements' containers, since the anchor does not hold it.
+  weak var mountedFrom: UIElement?
   /// Blocks input to everything under it: the tree and the overlays below. See
   /// `UIContext.modalFocusStart`.
   let isModal: Bool

@@ -183,8 +183,15 @@ public struct TextEnvironment: Equatable, Sendable {
 enum TextScope {
   static var current: TextEnvironment {
     get { ThreadState.current.textScope }
-    set { ThreadState.current.textScope = newValue }
+    set {
+      let state = ThreadState.current
+      state.textScope = newValue
+      state.textScopeID = state.textStyles.intern(newValue)
+    }
   }
+  /// `current`'s interned id: equal ids, equal environments. What a text compares on each
+  /// measure, instead of copying and comparing the environment.
+  static var currentID: UInt32 { ThreadState.current.textScopeID }
   static var depth: Int { ThreadState.current.textDepth }
 
   /// Runs `body` with `environment` as the current style.
@@ -192,12 +199,40 @@ enum TextScope {
   static func with<R>(_ environment: TextEnvironment, _ body: () -> R) -> R {
     let state = ThreadState.current
     let outer = state.textScope
+    let outerID = state.textScopeID
     state.textScope = environment
+    state.textScopeID = state.textStyles.intern(environment)
     state.textDepth += 1
     defer {
       state.textScope = outer
+      state.textScopeID = outerID
       state.textDepth -= 1
     }
     return body()
+  }
+}
+
+/// Interns text environments into ids, per thread, so texts compare a number on every measure.
+/// Keeps the most recent environments; one evicted and seen again gets a new id, which only
+/// costs a text one more resolve. Ids are never reused.
+struct TextStyleTable {
+  private var recent: [(environment: TextEnvironment, id: UInt32)] = [(TextEnvironment(), 0)]
+  private var next: UInt32 = 1
+  private static let capacity = 64
+
+  /// The id of `environment`: the same as last time it was seen while still kept.
+  mutating func intern(_ environment: TextEnvironment) -> UInt32 {
+    var index = self.recent.count - 1
+    while index >= 0 {
+      if self.recent[index].environment == environment { return self.recent[index].id }
+      index -= 1
+    }
+    let id = self.next
+    self.next &+= 1
+    if self.recent.count >= Self.capacity {
+      self.recent.removeFirst()
+    }
+    self.recent.append((environment, id))
+    return id
   }
 }

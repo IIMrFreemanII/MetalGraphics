@@ -84,12 +84,20 @@ public class Text : UIRenderableElement {
   // anything else — a sibling's animated size, say, or this text's own animated size — asks for
   // the same shapes again, so they are kept rather than reshaped.
   private var shaped: [(maxSize: float2, layout: TextLayout)] = []
-  private static let shapedCapacity = 3
+  private static let shapedCapacity = 4
+  /// The layout at its ideal size, unconstrained: what every proposal at least as large gives, so
+  /// those are answered with it and never shaped. Nil until asked for, and when what is shaped
+  /// changes.
+  private var ideal: TextLayout? = nil
+  /// The runs as shaped once, typesetter included, kept so a new width only breaks lines.
+  private var source: ShapingSource? = nil
 
   /// Set when the runs or a style layer change: `resolved` is out of date.
   private var styleDirty = true
-  /// The `TextScope.current` `resolved` was made under.
+  /// The `TextScope.current` `resolved` was made under, and its interned id
+  /// (`TextScope.currentID`): a measure compares the ids, not the environments.
   private var resolvedScope = TextEnvironment()
+  private var resolvedScopeID: UInt32 = .max
   private var resolved = ResolvedText()
 
   public init(_ text: String) {
@@ -195,13 +203,22 @@ public class Text : UIRenderableElement {
     var foreground: float4? = nil
   }
 
+  /// `resolveStyle` under the current scope: one integer comparison when nothing changed.
+  @discardableResult
+  private func resolveStyleInScope() -> Bool {
+    let state = ThreadState.current
+    guard self.styleDirty || state.textScopeID != self.resolvedScopeID else { return false }
+    return self.resolveStyle(state.textScope, id: state.textScopeID)
+  }
+
   /// Brings `resolved` up to date with the style layers, and drops the shaped layouts if what
   /// is shaped changed. Returns whether it did.
   @discardableResult
-  private func resolveStyle(_ scope: TextEnvironment) -> Bool {
-    guard self.styleDirty || scope != self.resolvedScope else { return false }
+  private func resolveStyle(_ scope: TextEnvironment, id: UInt32) -> Bool {
+    guard self.styleDirty || id != self.resolvedScopeID else { return false }
     self.styleDirty = false
     self.resolvedScope = scope
+    self.resolvedScopeID = id
 
     let environment = scope.withoutForeground.overriding(self.inheritedStyle).overriding(self.style)
     var resolved = ResolvedText()
@@ -230,6 +247,8 @@ public class Text : UIRenderableElement {
     let reshapes = resolved.inputs != self.resolved.inputs || resolved.paragraph != self.resolved.paragraph
     if reshapes {
       self.shaped.removeAll(keepingCapacity: true)
+      self.ideal = nil
+      self.source = nil
     }
     self.resolved = resolved
     return reshapes
@@ -258,12 +277,12 @@ public class Text : UIRenderableElement {
   /// Applies a change to this text's own style, animating color and size from what is drawn
   /// now. The one path `setFont` and `setForegroundColor` go through.
   func restyle(_ context: UIContext, _ animation: UIAnimation?, _ change: (Text) -> Void) {
-    self.resolveStyle(self.resolvedScope)
+    self.resolveStyle(self.resolvedScope, id: self.resolvedScopeID)
     let color = self.displayedColor
     let fontSize = self.displayedFontSize
     let face = self.resolved.font.withSize(0)
     change(self)
-    let reshapes = self.resolveStyle(self.resolvedScope)
+    let reshapes = self.resolveStyle(self.resolvedScope, id: self.resolvedScopeID)
 
     guard face == self.resolved.font.withSize(0) else {
       // One face's glyphs cannot morph into another's: snap, and let the layout change slide.
@@ -327,12 +346,12 @@ public class Text : UIRenderableElement {
   // Wraps at the width offered, and as one line when asked for its ideal size. Lines past the
   // height offered are dropped, but the first line always stays, as SwiftUI's does.
   public override func sizeThatFits(_ proposal: ProposedSize) -> float2 {
-    self.resolveStyle(TextScope.current)
+    self.resolveStyleInScope()
     return self.shape(for: proposal).size * self.fontScale
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.resolveStyle(TextScope.current)
+    self.resolveStyleInScope()
     self.layout = self.shape(for: proposal)
     self.size = self.layout.size * self.fontScale
 
@@ -341,6 +360,13 @@ public class Text : UIRenderableElement {
 
   private func shape(for proposal: ProposedSize) -> TextLayout {
     let maxSize = proposal.replacingUnspecified(with: float2(repeating: .infinity))
+    // Room for the ideal layout: lines break only past their width and drop only past the
+    // height, and alignment is within the widest line, so every such proposal gives the same
+    // layout. A stack asks a text for its share and then its final width; most texts fit both.
+    let ideal = self.idealLayout()
+    if maxSize.x >= ideal.size.x, maxSize.y >= ideal.size.y {
+      return ideal
+    }
     if let index = self.shaped.firstIndex(where: { $0.maxSize == maxSize }) {
       let entry = self.shaped[index]
       if index != self.shaped.count - 1 {
@@ -350,14 +376,31 @@ public class Text : UIRenderableElement {
       return entry.layout
     }
 
-    let layout = layoutText(
-      runs: self.resolved.inputs, paragraph: self.resolved.paragraph, maxSize: maxSize, keepsFirstLine: true
-    )
+    let layout = self.layoutText(maxSize)
     if self.shaped.count == Self.shapedCapacity {
       self.shaped.removeFirst()
     }
     self.shaped.append((maxSize, layout))
     return layout
+  }
+
+  /// The layout with no limit on either side; shaped once until what is shaped changes.
+  private func idealLayout() -> TextLayout {
+    if let ideal = self.ideal { return ideal }
+    let layout = self.layoutText(float2(repeating: .infinity))
+    self.ideal = layout
+    return layout
+  }
+
+  private func layoutText(_ maxSize: float2) -> TextLayout {
+    ThreadState.current.textShapings &+= 1
+    if self.source == nil {
+      self.source = ShapingSource(runs: self.resolved.inputs, scale: 1)
+    }
+    return MetalGraphicsLib.layoutText(
+      runs: self.resolved.inputs, paragraph: self.resolved.paragraph, maxSize: maxSize, keepsFirstLine: true,
+      source: self.source
+    )
   }
 
   public override func calcPosition(_ position: float2) {
@@ -397,10 +440,10 @@ public class Text : UIRenderableElement {
     if let own = self.explicitGuide(key, size) { return own }
     switch key.kind {
     case .firstTextBaseline:
-      self.resolveStyle(TextScope.current)
+      self.resolveStyleInScope()
       return self.shape(for: proposal).lines.first.map { $0.baseline * self.fontScale }
     case .lastTextBaseline:
-      self.resolveStyle(TextScope.current)
+      self.resolveStyleInScope()
       return self.shape(for: proposal).lines.last.map { $0.baseline * self.fontScale }
     default: return nil
     }
