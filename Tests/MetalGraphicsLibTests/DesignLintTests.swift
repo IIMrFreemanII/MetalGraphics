@@ -19,6 +19,7 @@ final class DesignLintTests: XCTestCase {
     ("Sources/Editor", true),
     ("Sources/Demo", false),
     ("Sources/Storybook", true),
+    ("Sources/ImmediateStorybook", true),
   ]
 
   /// The files that define the tokens: colours are written out there and nowhere else.

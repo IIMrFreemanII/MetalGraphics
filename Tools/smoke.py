@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from smoke_lib import CheckFailed, Smoke, contains, eventually, expect  # noqa: E402,F401
 
-APPS = ["Renderer", "Editor", "Demo", "Storybook"]
+APPS = ["Renderer", "Editor", "Demo", "Storybook", "ImmediateStorybook"]
 
 
 # MARK: - Per-app checks. Each returns [(name, function)]; functions raise CheckFailed.
@@ -344,7 +344,8 @@ def storybook_checks(s, live):
             ("capture", lambda: s.capture("story")), ("story commands", story_commands)]
 
 
-CHECKS = {"Renderer": renderer_checks, "Editor": editor_checks, "Demo": demo_checks, "Storybook": storybook_checks}
+CHECKS = {"Renderer": renderer_checks, "Editor": editor_checks, "Demo": demo_checks, "Storybook": storybook_checks,
+          "ImmediateStorybook": storybook_checks}
 
 
 def main():

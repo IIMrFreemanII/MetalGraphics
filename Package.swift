@@ -23,6 +23,7 @@ let package = Package(
     .executable(name: "Demo", targets: ["Demo"]),
     .executable(name: "Editor", targets: ["Editor"]),
     .executable(name: "Storybook", targets: ["Storybook"]),
+    .executable(name: "ImmediateStorybook", targets: ["ImmediateStorybook"]),
     .executable(name: "Renderer", targets: ["Renderer"]),
     .executable(name: "BenchMetalGraphics", targets: ["BenchMetalGraphics"]),
     .executable(name: "BenchSwiftUI", targets: ["BenchSwiftUI"]),
@@ -164,6 +165,14 @@ let package = Package(
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
     ),
 
+    // The same gallery written entirely with the immediate-mode UI: `swift run ImmediateStorybook`.
+    .executableTarget(
+      name: "ImmediateStorybook",
+      dependencies: ["ImmediateUI", "MetalGraphicsCore", "MetalGraphicsAutomation", "MetalGraphicsLib"],
+      swiftSettings: swiftSettings,
+      linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
+    ),
+
     .testTarget(
       name: "MetalGraphicsLibTests",
       dependencies: ["MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI"],
@@ -181,6 +190,11 @@ let package = Package(
       name: "StorybookTests",
       dependencies: ["Storybook", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI"],
       exclude: ["__Snapshots__"],
+      swiftSettings: swiftSettings
+    ),
+    .testTarget(
+      name: "ImmediateStorybookTests",
+      dependencies: ["ImmediateStorybook", "ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "MetalGraphicsAutomation"],
       swiftSettings: swiftSettings
     ),
     .testTarget(name: "EditorCoreTests", dependencies: ["EditorCore", "SwiftCodeModel"], swiftSettings: swiftSettings),

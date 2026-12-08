@@ -94,6 +94,21 @@
         "Story > Reset Args": "storybook.resetArgs",
         "Story > Clear Actions": "storybook.clearActions"
       }
+    },
+    "ImmediateStorybook": {
+      "menus": {
+        "Story > Next Story": "storybook.next",
+        "Story > Previous Story": "storybook.previous",
+        "Story > Canvas": "storybook.setMode",
+        "Story > Docs": "storybook.setMode",
+        "Story > Cycle Appearance": "storybook.cycleAppearance",
+        "Story > Actual Size": "storybook.zoom",
+        "Story > Zoom In": "storybook.zoom",
+        "Story > Zoom Out": "storybook.zoom",
+        "Story > Toggle Outline": "storybook.toggleOutline",
+        "Story > Reset Args": "storybook.resetArgs",
+        "Story > Clear Actions": "storybook.clearActions"
+      }
     }
   }
 }
