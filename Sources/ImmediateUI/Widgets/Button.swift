@@ -44,6 +44,16 @@ extension ImmediateContext {
   ///     if ui.button("Reset") { stats.reset() }
   @inlinable @discardableResult
   public func button(_ label: ImText, _ style: Style = .none) -> Bool {
+    self.button(label, style) { self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style()) }
+  }
+
+  /// A push button that draws `content` (an icon, an icon and a text) instead of its label; the
+  /// label is still what automation finds it by and what its id is made from. Icons in `content`
+  /// play on its hover and press. The retained `Button(action:) { … }`.
+  ///
+  ///     if ui.button("Next", content: { ui.animatedIcon(.chevronRight) }) { next() }
+  @inlinable @discardableResult
+  public func button(_ label: ImText, _ style: Style = .none, content: () -> Void) -> Bool {
     let id = self.id(label)
     let disabled = style.flags.contains(.disabled)
     var state = self.interact(id, disabled: disabled)
@@ -59,11 +69,13 @@ extension ImmediateContext {
     s.spec.y = style.spec.y.mode == .fit && style.spec.y.max == .infinity && style.spec.y.min == 0 ? s.spec.y : style.spec.y
     s.spec.offset = style.spec.offset
     s.flags = style.flags
+    s.effect = style.effect
+    s.hasEffect = style.hasEffect
     var buttonMeta = NodeMeta(label: style.help.isEmpty ? label : style.help, role: .button)
     buttonMeta.tooltip = !style.help.isEmpty
     let meta = self.nodes.metas.append(buttonMeta)
-    self.open(.zstack, s, id: id, flags: .interactive, interact: state.slot, meta: meta)
-    self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style())
+    self.open(.hstack, s, id: id, spacing: theme.spacing.xs, flags: .interactive, interact: state.slot, meta: meta)
+    content()
     self.close()
     return state.clicked
   }

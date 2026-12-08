@@ -21,6 +21,9 @@ public struct Style: BitwiseCopyable, @unchecked Sendable {
   @usableFromInline var align = float2(.nan, .nan)
   /// A label for automation and tooltips (`.help`), or empty.
   @usableFromInline var help: ImText = .empty
+  /// Shadow and scale (`.shadow`, `.scale`), drawn over the node's subtree.
+  @usableFromInline var effect = EffectPayload()
+  @usableFromInline var hasEffect = false
 
   @inlinable public init() {}
 
@@ -167,6 +170,30 @@ public struct Style: BitwiseCopyable, @unchecked Sendable {
     return s
   }
 
+  /// A soft shadow under everything the node draws, blurred by `radius` (about a standard
+  /// deviation, in points) and moved by `x`, `y`; each shape under it casts its own, as the
+  /// retained `.shadow`. Changes no size and is never culled.
+  @inlinable
+  public func shadow(color: float4 = float4(0, 0, 0, 0.33), radius: Float, x: Float = 0, y: Float = 0) -> Style {  // design: SwiftUI's default, as the retained ShadowElement
+    var s = self
+    s.effect.shadowColor = color
+    s.effect.shadowRadius = radius
+    s.effect.shadowOffset = float2(x, y)
+    s.hasEffect = true
+    return s
+  }
+
+  /// Draws the node and its subtree scaled by `scale` around `anchor` (a fraction of its rect,
+  /// the middle by default). Purely visual: layout and hit-testing are unchanged.
+  @inlinable
+  public func scale(_ scale: Float, anchor: float2 = float2(0.5, 0.5)) -> Style {
+    var s = self
+    s.effect.scale *= scale
+    s.effect.anchor = anchor
+    s.hasEffect = true
+    return s
+  }
+
   /// Keeps what is drawn and hit under the node inside it.
   @inlinable
   public func clipped() -> Style {
@@ -221,6 +248,10 @@ public struct Style: BitwiseCopyable, @unchecked Sendable {
   @inlinable public static func glass(_ role: ThemeMaterial) -> Style { Style().glass(role) }
   @inlinable public static func opacity(_ value: Float) -> Style { Style().opacity(value) }
   @inlinable public static func clipped() -> Style { Style().clipped() }
+  @inlinable public static func shadow(color: float4 = float4(0, 0, 0, 0.33), radius: Float, x: Float = 0, y: Float = 0) -> Style {  // design: SwiftUI's default
+    Style().shadow(color: color, radius: radius, x: x, y: y)
+  }
+  @inlinable public static func scale(_ scale: Float, anchor: float2 = float2(0.5, 0.5)) -> Style { Style().scale(scale, anchor: anchor) }
   @inlinable public static func help(_ text: ImText) -> Style { Style().help(text) }
   @inlinable public static func disabled(_ disabled: Bool = true) -> Style { Style().disabled(disabled) }
 

@@ -394,7 +394,7 @@ extension ImmediateContext {
     if close.hovered { box = box.background(.hover) }
     self.open(.zstack, box, id: closeID, flags: .interactive, interact: close.slot, meta: closeMeta)
     if showsClose {
-      self.appendText("×", role: .callout, color: .secondaryLabel, lineLimit: 1, style: Style())
+      self.icon(.xmark, size: 8, color: .secondaryLabel)
     }
     self.close()
     self.close()

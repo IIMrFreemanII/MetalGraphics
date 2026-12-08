@@ -13,9 +13,11 @@ extension ImmediateContext {
     graphics.theme = self.theme
     var clips = self.scratchClips
     var clipEnds = self.scratchClipEnds
+    var effects = self.scratchEffects
     clips.removeAll()
     clipEnds.removeAll()
-    defer { self.scratchClips = clips; self.scratchClipEnds = clipEnds }
+    effects.removeAll()
+    defer { self.scratchClips = clips; self.scratchClipEnds = clipEnds; self.scratchEffects = effects }
     // The clip around the content: the window for a window's content; for an embedded region,
     // its own rect within whatever clip the retained tree drew it under, restored afterwards.
     let outerClip = graphics.currentClipIndex
@@ -24,12 +26,13 @@ extension ImmediateContext {
       root = float4(max(root.x, outer.x), max(root.y, outer.y), min(root.z, outer.z), min(root.w, outer.w))
     }
     clips.append(root)
-    clipEnds.append(Int32(n) + 1)
+    clipEnds.append(Int32.max)
     graphics.setClip(min: float2(root.x, root.y), max: float2(max(root.z, root.x), max(root.w, root.y)))
     defer { graphics.setClip(outerClip) }
 
-    let flags = self.nodes.flags.base
-    let end = self.nodes.end.base
+    let nodes = self.nodes
+    let flags = nodes.flags.base
+    let end = nodes.end.base
     var overlays = self.scratchOverlays
     overlays.removeAll()
     defer { self.scratchOverlays = overlays }
@@ -42,8 +45,22 @@ extension ImmediateContext {
         i = Int(end[i])
         continue
       }
-      self.drawNode(i, graphics, &clips, &clipEnds)
+      self.drawNode(i, nodes, graphics, &clips, &clipEnds, &effects)
       i += 1
+    }
+    self.popEffects(to: Int.max, graphics, &effects)
+    // Removed subtrees playing their removal, over the content, under the overlays.
+    if self.ghosts.count > 0 {
+      let ghostNodes = self.ghostNodes
+      for g in 0..<self.ghosts.count {
+        let ghost = self.ghosts[g]
+        self.popClips(to: 0, graphics, &clips, &clipEnds, force: true)
+        self.disabledUntil = 0
+        for j in Int(ghost.first)..<Int(ghost.end) {
+          self.drawNode(j, ghostNodes, graphics, &clips, &clipEnds, &effects)
+        }
+        self.popEffects(to: Int.max, graphics, &effects)
+      }
     }
     for o in 0..<overlays.count {
       let start = Int(overlays[o])
@@ -52,8 +69,9 @@ extension ImmediateContext {
       graphics.setClip(outerClip)
       self.disabledUntil = 0
       for j in start..<Int(end[start]) {
-        self.drawNode(j, graphics, &clips, &clipEnds)
+        self.drawNode(j, nodes, graphics, &clips, &clipEnds, &effects)
       }
+      self.popEffects(to: Int.max, graphics, &effects)
     }
   }
 
@@ -72,23 +90,70 @@ extension ImmediateContext {
     }
   }
 
+  /// Leaves every effect that ends at or before `i`; a shadow left puts back the ones around it.
   @inline(__always)
-  private func drawNode(_ i: Int, _ graphics: Graphics2D, _ clips: inout Column<float4>, _ clipEnds: inout Column<Int32>) {
+  private func popEffects(to i: Int, _ graphics: Graphics2D, _ effects: inout Column<EffectFrame>) {
+    var poppedShadow = false
+    while effects.count > 0, Int(effects[effects.count - 1].end) <= i {
+      if effects[effects.count - 1].shadowColor.w != 0 { poppedShadow = true }
+      effects.count -= 1
+    }
+    guard poppedShadow else { return }
+    graphics.resetShadows()
+    for k in 0..<effects.count where effects[k].shadowColor.w != 0 {
+      let e = effects[k]
+      graphics.addShadow(ShadowState(color: e.shadowColor, sigma: e.shadowSigma, offset: e.shadowOffset, clip: e.shadowClip))
+    }
+  }
+
+  @inline(__always)
+  private func drawNode(
+    _ i: Int, _ nodes: Nodes, _ graphics: Graphics2D, _ clips: inout Column<float4>, _ clipEnds: inout Column<Int32>,
+    _ effects: inout Column<EffectFrame>
+  ) {
     self.popClips(to: i, graphics, &clips, &clipEnds)
-    let r = self.nodes.rect[i]
-    let f = self.nodes.flags[i]
+    self.popEffects(to: i, graphics, &effects)
+    let r = nodes.rect[i]
+    let f = nodes.flags[i]
     // Graphics2D draws centred on its window; the content sits at `origin` in it.
     let half = graphics.size * 0.5 - self.origin
-    let position = float2(r.x, r.y) - half
-    let size = float2(r.z, r.w)
-    // A disabled node greys out its whole subtree.
-    if f.contains(.disabled) { self.disabledUntil = max(self.disabledUntil, Int(self.nodes.end[i])) }
-    let dim: Float = i < self.disabledUntil ? 0.4 : 1
+    let layoutPosition = float2(r.x, r.y) - half
+    let layoutSize = float2(r.z, r.w)
 
-    let p = self.nodes.paint[i]
-    if p >= 0 {
-      let paint = self.nodes.paints[p]
-      var radii = paint.radii
+    // Its effect on top of the ones it is inside: scale about its anchor, then move.
+    var e = effects.count > 0 ? effects[effects.count - 1] : EffectFrame.identity
+    let fx = nodes.effect[i]
+    if fx >= 0 {
+      let p = nodes.effects[fx]
+      let pivot = layoutPosition + layoutSize * p.anchor
+      let local = pivot * (1 - p.scale) + p.offset + p.offsetFraction * layoutSize
+      var next = e
+      next.opacity = e.opacity * p.opacity
+      next.scale = e.scale * p.scale
+      next.translate = local * e.scale + e.translate
+      next.end = nodes.end[i]
+      next.shadowColor = .zero
+      if p.hasShadow {
+        next.shadowColor = p.shadowColor
+        next.shadowSigma = max(p.shadowRadius, 0) * ShadowState.sigmaPerRadius * next.scale
+        next.shadowOffset = p.shadowOffset * next.scale
+        next.shadowClip = graphics.currentClipIndex
+        graphics.addShadow(ShadowState(color: next.shadowColor, sigma: next.shadowSigma, offset: next.shadowOffset, clip: next.shadowClip))
+      }
+      effects.append(next)
+      e = next
+    }
+    let k = e.scale
+    let position = e.apply(layoutPosition)
+    let size = layoutSize * k
+    // A disabled node greys out its whole subtree.
+    if f.contains(.disabled) { self.disabledUntil = max(self.disabledUntil, Int(nodes.end[i])) }
+    let dim: Float = (i < self.disabledUntil ? 0.4 : 1) * e.opacity
+
+    let p = nodes.paint[i]
+    if p >= 0, dim > 0 {
+      let paint = nodes.paints[p]
+      var radii = paint.radii * k
       if f.contains(.capsule) { radii = float4(repeating: min(size.x, size.y) * 0.5) }
       if paint.glass >= 0, let role = ThemeMaterial(rawValue: Int(paint.glass)) {
         let material = self.theme[role]
@@ -105,35 +170,41 @@ extension ImmediateContext {
       if paint.strokeWidth > 0, paint.stroke.w != 0 {
         var stroke = paint.stroke
         stroke.w *= dim
-        graphics.draw(roundedRect: position, size: size, radii: radii, color: stroke, strokeWidth: paint.strokeWidth)
+        graphics.draw(roundedRect: position, size: size, radii: radii, color: stroke, strokeWidth: paint.strokeWidth * k)
       }
     }
 
-    if self.nodes.kind[i] == .text {
-      let t = self.nodes.texts[self.nodes.payload[i]]
+    let kind = nodes.kind[i]
+    if kind == .text, dim > 0 {
+      let t = nodes.texts[nodes.payload[i]]
       if t.layout >= 0 {
-        let s = self.nodes.spec[i]
-        let layoutSize = self.textCache.size(t.layout)
+        let s = nodes.spec[i]
+        let textSize = self.textCache.size(t.layout)
         let innerWidth = r.z - s.padding.y - s.padding.w
         let innerHeight = r.w - s.padding.x - s.padding.z
         let origin = float2(
-          r.x + s.padding.y + max(0, innerWidth - layoutSize.x) * s.align.x,
-          r.y + s.padding.x + (innerHeight - layoutSize.y) * s.align.y
+          r.x + s.padding.y + max(0, innerWidth - textSize.x) * s.align.x,
+          r.y + s.padding.x + (innerHeight - textSize.y) * s.align.y
         )
         var color = t.color
         color.w *= dim
-        graphics.draw(textLayout: self.textCache.layouts[Int(t.layout)], at: origin - half, color: color)
+        graphics.draw(textLayout: self.textCache.layouts[Int(t.layout)], at: e.apply(origin - half), color: color, scale: k)
       }
+    } else if kind == .image, dim > 0 {
+      self.drawImage(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
+    } else if kind == .icon, dim > 0 {
+      self.drawGlyph(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
     }
 
     if f.contains(.clips), i > 0 {
-      var c = float4(r.x + self.origin.x, r.y + self.origin.y, r.x + r.z + self.origin.x, r.y + r.w + self.origin.y)
+      let topLeft = position + graphics.size * 0.5
+      var c = float4(topLeft.x, topLeft.y, topLeft.x + size.x, topLeft.y + size.y)
       if clips.count > 0 {
         let outer = clips[clips.count - 1]
         c = float4(max(c.x, outer.x), max(c.y, outer.y), min(c.z, outer.z), min(c.w, outer.w))
       }
       clips.append(c)
-      clipEnds.append(self.nodes.end[i])
+      clipEnds.append(nodes.end[i])
       graphics.setClip(min: float2(c.x, c.y), max: float2(max(c.z, c.x), max(c.w, c.y)))
     }
   }
@@ -234,7 +305,17 @@ extension ImmediateContext {
       add(UInt64(v.z.bitPattern) | UInt64(v.w.bitPattern) << 32)
     }
     let kind = self.nodes.kind.base, flags = self.nodes.flags.base, rect = self.nodes.rect.base
-    let paint = self.nodes.paint.base, payload = self.nodes.payload.base
+    let paint = self.nodes.paint.base, payload = self.nodes.payload.base, effect = self.nodes.effect.base
+    @inline(__always) func addEffect(_ e: EffectPayload) {
+      add(float4(e.opacity, e.scale, e.offset.x, e.offset.y))
+      add(float4(e.offsetFraction.x, e.offsetFraction.y, e.anchor.x, e.anchor.y))
+      add(e.shadowColor)
+      add(float4(e.shadowRadius, e.shadowOffset.x, e.shadowOffset.y, 0))
+    }
+    for g in 0..<self.ghosts.count {
+      add(self.ghosts[g].id)
+      addEffect(self.ghostNodes.effects[self.ghosts[g].effect])
+    }
     for i in 0..<n {
       add(UInt64(kind[i].rawValue) | UInt64(flags[i].rawValue) << 8)
       add(rect[i])
@@ -250,7 +331,20 @@ extension ImmediateContext {
         add(t.hash)
         add(t.color)
         add(UInt64(t.layout))
+      } else if kind[i] == .image {
+        let p = self.nodes.images[payload[i]]
+        add(UInt64(UInt32(bitPattern: p.source)) | UInt64(p.mode.rawValue) << 32 | (p.template ? 1 << 40 : 0))
+        add(p.tint)
       }
+      if kind[i] == .icon {
+        let g = self.nodes.glyphs[payload[i]]
+        add(UInt64(UInt32(bitPattern: g.slot)))
+        add(g.color)
+        // A moving icon draws something new every frame; a settled one only when it changes.
+        let player = self.glyphPlayers[Int(g.slot)]
+        add(player.isMoving ? self.time.bitPattern : UInt64(player.active == true ? 1 : player.active == false ? 2 : 3))
+      }
+      if effect[i] >= 0 { addEffect(self.nodes.effects[effect[i]]) }
     }
     add(UInt64(self.size.x.bitPattern) | UInt64(self.size.y.bitPattern) << 32)
     return h

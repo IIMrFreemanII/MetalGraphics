@@ -4,7 +4,7 @@ import simd
 /// What a node is. One `switch` on it per pass.
 @usableFromInline
 enum NodeKind: UInt8, BitwiseCopyable, Sendable {
-  case root, vstack, hstack, zstack, spacer, text, shape, scroll, list, divider, icon, custom
+  case root, vstack, hstack, zstack, spacer, text, shape, scroll, list, divider, icon, custom, image
 }
 
 /// Per-node bits read by every pass.
@@ -121,6 +121,60 @@ struct OverlayPayload: BitwiseCopyable {
     self.placement = placement.rawValue
     self.point = point
     self.gap = gap
+  }
+}
+
+/// An image node's payload: a slot of the context's image table and how it is drawn.
+@usableFromInline
+struct ImagePayload: BitwiseCopyable {
+  @usableFromInline var source: Int32
+  /// The foreground: a template's colour, an SVG's `currentColor`.
+  @usableFromInline var tint: float4
+  @usableFromInline var template: Bool
+  @usableFromInline var mode: ImageMode
+  /// The image's own size, in points.
+  @usableFromInline var natural: float2
+
+  @inlinable
+  init(source: Int32, tint: float4, template: Bool, mode: ImageMode, natural: float2) {
+    self.source = source
+    self.tint = tint
+    self.template = template
+    self.mode = mode
+    self.natural = natural
+  }
+}
+
+/// A visual effect on a node and everything under it, as the retained `EffectElement`,
+/// `ShadowElement` and `TransitionElement` draw: purely visual, layout and hit-testing see the
+/// node where it was laid out.
+@usableFromInline
+struct EffectPayload: BitwiseCopyable, Equatable {
+  @usableFromInline var opacity: Float = 1
+  @usableFromInline var scale: Float = 1
+  /// Where it scales from, as a fraction of its rect.
+  @usableFromInline var anchor = float2(0.5, 0.5)
+  /// A move in points, and one as a fraction of its own size (a transition's `move(edge)`).
+  @usableFromInline var offset = float2.zero
+  @usableFromInline var offsetFraction = float2.zero
+  /// Its shape's shadow, cast by every shape under it; none when alpha is 0.
+  @usableFromInline var shadowColor = float4.zero
+  @usableFromInline var shadowRadius: Float = 0
+  @usableFromInline var shadowOffset = float2.zero
+
+  @inlinable init() {}
+
+  @inlinable var hasShadow: Bool { self.shadowColor.w != 0 }
+
+  /// `state` on top of this: opacities and scales multiply, moves add.
+  @inlinable
+  func combined(_ state: ImmediateContext.TransitionState) -> EffectPayload {
+    var e = self
+    e.opacity *= state.opacity
+    e.scale *= state.scale
+    e.offset += state.offset
+    e.offsetFraction += state.offsetFraction
+    return e
   }
 }
 
@@ -243,12 +297,17 @@ struct Nodes {
   @usableFromInline var payload = Column<Int32>(capacity: 256)
   @usableFromInline var interact = Column<Int32>(capacity: 256)
   @usableFromInline var meta = Column<Int32>(capacity: 256)
+  /// A visual effect (shadow, scale, a transition's fade or move) on the node and its subtree.
+  @usableFromInline var effect = Column<Int32>(capacity: 256)
 
   // Side columns.
   @usableFromInline var paints = Column<BoxPaint>(capacity: 128)
   @usableFromInline var texts = Column<TextPayload>(capacity: 128)
   @usableFromInline var metas = Column<NodeMeta>(capacity: 64)
   @usableFromInline var overlays = Column<OverlayPayload>(capacity: 8)
+  @usableFromInline var images = Column<ImagePayload>(capacity: 32)
+  @usableFromInline var effects = Column<EffectPayload>(capacity: 16)
+  @usableFromInline var glyphs = Column<GlyphPayload>(capacity: 16)
 
   @inlinable init() {}
 
@@ -259,7 +318,9 @@ struct Nodes {
     self.lastChild.removeAll(); self.nextSibling.removeAll(); self.end.removeAll(); self.id.removeAll()
     self.spec.removeAll(); self.size.removeAll(); self.minSize.removeAll(); self.rect.removeAll(); self.clip.removeAll()
     self.paint.removeAll(); self.payload.removeAll(); self.interact.removeAll(); self.meta.removeAll()
+    self.effect.removeAll(); self.effects.removeAll(); self.glyphs.removeAll()
     self.paints.removeAll(); self.texts.removeAll(); self.metas.removeAll(); self.overlays.removeAll()
+    self.images.removeAll()
   }
 
   func deallocate() {
@@ -267,14 +328,16 @@ struct Nodes {
     self.lastChild.deallocate(); self.nextSibling.deallocate(); self.end.deallocate(); self.id.deallocate()
     self.spec.deallocate(); self.size.deallocate(); self.minSize.deallocate(); self.rect.deallocate(); self.clip.deallocate()
     self.paint.deallocate(); self.payload.deallocate(); self.interact.deallocate(); self.meta.deallocate()
+    self.effect.deallocate(); self.effects.deallocate(); self.glyphs.deallocate()
     self.paints.deallocate(); self.texts.deallocate(); self.metas.deallocate(); self.overlays.deallocate()
+    self.images.deallocate()
   }
 
   /// Appends a node under `parent` (-1 for the root) and links it as that parent's last child.
   @inlinable @discardableResult
   mutating func append(
     kind: NodeKind, parent: Int32, id: UInt64, spec: LayoutSpec, flags: NodeFlags = [],
-    paint: Int32 = -1, payload: Int32 = -1, interact: Int32 = -1, meta: Int32 = -1
+    paint: Int32 = -1, payload: Int32 = -1, interact: Int32 = -1, meta: Int32 = -1, effect: Int32 = -1
   ) -> Int32 {
     let index = self.kind.append(kind)
     self.flags.append(flags)
@@ -293,6 +356,7 @@ struct Nodes {
     self.payload.append(payload)
     self.interact.append(interact)
     self.meta.append(meta)
+    self.effect.append(effect)
     if parent >= 0 {
       let last = self.lastChild[parent]
       if last >= 0 { self.nextSibling[last] = index } else { self.firstChild[parent] = index }

@@ -129,7 +129,7 @@ extension ImmediateContext {
       box = box.background(.controlBackground).border(focused ? .focusRing : (hovered ? .accent : .border), width: focused ? 2 : 1)
     }
     self.open(.zstack, box)
-    if isOn { self.appendText("✓", role: .subheadline, color: .accentForeground, lineLimit: 1, style: Style()) }
+    if isOn { self.icon(.checkmark, size: side * 0.7, color: .accentForeground) }
     self.close()
   }
 
@@ -425,8 +425,7 @@ extension ImmediateContext {
     self.open(.hstack, header, id: id, spacing: ControlMetrics.labelSpacing, flags: .interactive, interact: state.slot, meta: meta)
     self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style())
     self.spacer()
-    // The retained chevron turns from pointing right to down; drawn here as a glyph.
-    self.appendText(expanded ? "▾" : "▸", role: .body, color: .secondaryLabel, lineLimit: 1, style: Style())
+    self.animatedIcon(.chevronRight, active: expanded, color: .secondaryLabel)
     self.close()
     if expanded {
       self.open(.vstack, Style().padding(top: self.theme.spacing.sm).frame(maxWidth: .infinity), align: float2(0, 0))

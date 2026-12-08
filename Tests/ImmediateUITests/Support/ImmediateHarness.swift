@@ -50,6 +50,14 @@ final class ImmediateHarness {
     self.input.endFrame()
   }
 
+  /// One frame's update and layout without drawing: what the allocation tests measure.
+  func update(_ dt: Double = 1.0 / 60) {
+    self.now += dt
+    self.frames += 1
+    self.content.update(size: self.size, input: self.input, graphics: self.graphics)
+    self.input.endFrame()
+  }
+
   func step(frames count: Int) {
     for _ in 0..<count { self.step() }
   }
