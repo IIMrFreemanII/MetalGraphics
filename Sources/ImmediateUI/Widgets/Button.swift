@@ -59,7 +59,9 @@ extension ImmediateContext {
     s.spec.y = style.spec.y.mode == .fit && style.spec.y.max == .infinity && style.spec.y.min == 0 ? s.spec.y : style.spec.y
     s.spec.offset = style.spec.offset
     s.flags = style.flags
-    let meta = self.nodes.metas.append(NodeMeta(label: style.help.isEmpty ? label : style.help, role: .button))
+    var buttonMeta = NodeMeta(label: style.help.isEmpty ? label : style.help, role: .button)
+    buttonMeta.tooltip = !style.help.isEmpty
+    let meta = self.nodes.metas.append(buttonMeta)
     self.open(.zstack, s, id: id, flags: .interactive, interact: state.slot, meta: meta)
     self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style())
     self.close()

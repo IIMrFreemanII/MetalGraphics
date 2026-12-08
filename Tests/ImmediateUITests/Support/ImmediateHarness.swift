@@ -75,6 +75,24 @@ final class ImmediateHarness {
     self.step()
   }
 
+  /// A right-button press and release at `point`, a frame each.
+  func rightClick(at point: float2) {
+    self.setMouse(point)
+    self.input.rightMousePressed = true
+    self.input.rightMouseDown = true
+    self.step()
+    self.input.rightMousePressed = false
+    self.input.rightMouseUp = true
+    self.step()
+  }
+
+  /// One key press, down, in one frame.
+  func press(_ key: KeyEquivalent, characters: String = "", modifiers: NSEvent.ModifierFlags = []) {
+    self.input.keyPresses = [KeyPress(key: key, characters: characters, modifiers: modifiers, phase: .down)]
+    self.step()
+    self.input.keyPresses = []
+  }
+
   /// Taps the visible node labelled `label`; fails the test if there is none.
   func tap(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
     guard let node = self.context.node(labelled: label) else {

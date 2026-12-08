@@ -44,6 +44,7 @@ for content driven by outside state that changes every frame.
 | Values | `slider(_:value:in:step:)` (press jumps, drag follows, ← → step), `stepper(_:value:in:step:)` (− and + keys, ↑ ↓), `segmented(_:selection:count:title:)` (← → move), `progress(_:)` (0...1, or nil for indeterminate) |
 | Disclosure | `disclosure(_:) { }` (content recorded only while expanded; returns whether it is) |
 | Form | `labeled(_:) { }`, `form { }`, `section(_:footer:) { }`, `formRow(_:) { }`: the retained `Form`, `Section` and `LabeledContent` look |
+| Overlays | `popover(_:isPresented:placement:onDismiss:)`, `menu(_:) { menuItem(_:checked:shortcut:) … menuDivider() }`, `contextMenu(_:)` (on the widget before it), `sheet(_:isPresented:onDismiss:)`, `alert(_:message:isPresented:onDismiss:actions:)`, `findBar(query:matches:current:)`, tooltips from `.help` after a 0.6 s rest |
 | Identity | `id(_ key:) { }`, `id(index:) { }` |
 | State | `scrollOffset(_:)`, `setScrollOffset(_:_:)`, `requestFrame()` |
 

@@ -87,6 +87,7 @@ extension ImmediateContext {
         var c = firstChild[i]
         var count = 0
         while c >= 0 {
+          if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
           let cs = size[Int(c)][axis], cm = minSize[Int(c)][axis]
           if main == axis {
             fit += cs
@@ -137,6 +138,7 @@ extension ImmediateContext {
     }
 
     for i in 0..<n {
+      if i > 0, flags[i].contains(.overlay) { self.layoutOverlay(i, axis: axis, size: size, rect: rect, clip: clip) }
       var c = firstChild[i]
       guard c >= 0 else { continue }
       let s = spec[i]
@@ -154,6 +156,7 @@ extension ImmediateContext {
         var growers = 0
         var shrinkable: Float = 0
         while c >= 0 {
+          if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
           let ci = Int(c)
           total += size[ci][axis]
           if spec[ci][axis: axis].mode == .grow || kind[ci] == .spacer { growers += 1 }
@@ -172,6 +175,7 @@ extension ImmediateContext {
             open = 0
             c = firstChild[i]
             while c >= 0 {
+              if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
               let ci = Int(c)
               let a = spec[ci][axis: axis]
               if a.mode == .grow || kind[ci] == .spacer {
@@ -191,6 +195,7 @@ extension ImmediateContext {
           let factor = min(1, -remaining / shrinkable)
           c = firstChild[i]
           while c >= 0 {
+            if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
             let ci = Int(c)
             size[ci][axis] -= (size[ci][axis] - minSize[ci][axis]) * factor
             c = nextSibling[ci]
@@ -199,6 +204,7 @@ extension ImmediateContext {
       } else {
         // Across a stack, in an overlay, or along a scroll view's axis.
         while c >= 0 {
+          if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
           let ci = Int(c)
           let a = spec[ci][axis: axis]
           switch a.mode {
@@ -242,6 +248,7 @@ extension ImmediateContext {
       var count = 0
       var c = firstChild[i]
       while c >= 0 {
+        if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
         content += size[Int(c)][main]
         count += 1
         c = nextSibling[Int(c)]
@@ -251,6 +258,7 @@ extension ImmediateContext {
       var cursor = origin[main] + max(0, inner[main] - content) * s.align[main] - scroll[main]
       c = firstChild[i]
       while c >= 0 {
+        if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
         let ci = Int(c)
         let cs = size[ci]
         var p = float2.zero
@@ -271,6 +279,7 @@ extension ImmediateContext {
     } else {
       var c = firstChild[i]
       while c >= 0 {
+        if flags[Int(c)].contains(.overlay) { c = nextSibling[Int(c)]; continue }
         let ci = Int(c)
         let cs = size[ci]
         let p = origin + (inner - cs) * s.align + spec[ci].offset
@@ -279,6 +288,47 @@ extension ImmediateContext {
         c = nextSibling[ci]
       }
     }
+  }
+
+  /// An overlay root (a popover, a menu, a sheet): left out of its parent's layout, it takes the
+  /// size of its content within the window (all of the window for a cover), and on the vertical
+  /// pass is placed against its anchor's rect, kept inside the window.
+  private func layoutOverlay(
+    _ i: Int, axis: Int, size: UnsafeMutablePointer<float2>, rect: UnsafeMutablePointer<float4>, clip: UnsafeMutablePointer<float4>
+  ) {
+    let o = self.nodes.overlays[self.nodes.payload[i]]
+    let window = self.size
+    if o.placement == OverlayPlacement.cover.rawValue {
+      size[i][axis] = window[axis]
+    } else {
+      size[i][axis] = min(size[i][axis], window[axis] - 2 * o.gap)
+    }
+    guard axis == 1 else { return }
+    let s = size[i]
+    var p = float2.zero
+    let anchor = o.anchor >= 0 ? rect[Int(o.anchor)] : float4(o.point.x, o.point.y, 0, 0)
+    switch OverlayPlacement(rawValue: o.placement) ?? .below {
+    case .below:
+      p = float2(anchor.x, anchor.y + anchor.w + o.gap)
+      // Flips above when it would leave the window's bottom and there is room above.
+      if p.y + s.y > window.y, anchor.y - o.gap - s.y >= 0 { p.y = anchor.y - o.gap - s.y }
+    case .above:
+      p = float2(anchor.x, anchor.y - o.gap - s.y)
+      if p.y < 0 { p.y = anchor.y + anchor.w + o.gap }
+    case .pointer:
+      p = float2(anchor.x + o.gap, anchor.y + o.gap)
+    case .center:
+      p = (window - s) * 0.5
+    case .top:
+      p = float2((window.x - s.x) * 0.5, o.gap)
+    case .cover:
+      p = .zero
+    }
+    p.x = min(max(p.x, o.gap), max(o.gap, window.x - s.x - o.gap))
+    p.y = min(max(p.y, o.gap), max(o.gap, window.y - s.y - o.gap))
+    if OverlayPlacement(rawValue: o.placement) == .cover { p = .zero }
+    rect[i] = float4(p.x, p.y, s.x, s.y)
+    clip[i] = float4(0, 0, window.x, window.y)
   }
 
   /// A text node's size along `axis`, and whether it can shrink (wrap) across: on the width pass
