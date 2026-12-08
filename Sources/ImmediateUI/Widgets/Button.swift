@@ -95,13 +95,24 @@ extension ImmediateContext {
     )
   }
 
-  /// A push button with `label`, in the design system's bordered style: true on the frame it is
-  /// clicked. Automation finds it by its label.
+  /// A push button with `label`: true on the frame it is clicked. Automation finds it by its
+  /// label. `style` is how it is drawn, as the retained `.buttonStyle`: `.bordered` (a
+  /// control-background fill with a hairline border, the default), `.borderedProminent` (the
+  /// accent fill), `.borderless` (the label in the accent colour, a highlight on hover) and
+  /// `.plain` (the label as it is, no highlight). `role` tints it: `.destructive` colours the
+  /// label, or the fill of a prominent one, with the destructive role; `.cancel` looks as
+  /// `.bordered` does.
   ///
   ///     if ui.button("Reset") { stats.reset() }
-  @inlinable @discardableResult
-  public func button(_ label: ImText, _ style: Style = .none) -> Bool {
-    self.button(label, style) { self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style()) }
+  ///     if ui.button("Delete", style: .borderedProminent, role: .destructive) { delete() }
+  @discardableResult
+  public func button(
+    _ label: ImText, style buttonStyle: ButtonStyle = .bordered, role: ButtonRole? = nil, _ style: Style = .none
+  ) -> Bool {
+    let color = Self.buttonLabelColor(buttonStyle, role)
+    return self.button(label, style: buttonStyle, role: role, style) {
+      self.appendText(label, role: .body, color: color, lineLimit: 1, style: Style())
+    }
   }
 
   /// A push button that draws `content` (an icon, an icon and a text) instead of its label; the
@@ -109,8 +120,11 @@ extension ImmediateContext {
   /// play on its hover and press. The retained `Button(action:) { … }`.
   ///
   ///     if ui.button("Next", content: { ui.animatedIcon(.chevronRight) }) { next() }
-  @inlinable @discardableResult
-  public func button(_ label: ImText, _ style: Style = .none, content: () -> Void) -> Bool {
+  @discardableResult
+  public func button(
+    _ label: ImText, style buttonStyle: ButtonStyle = .bordered, role: ButtonRole? = nil, _ style: Style = .none,
+    content: () -> Void
+  ) -> Bool {
     let id = self.id(label)
     let disabled = style.flags.contains(.disabled)
     var state = self.interact(id, disabled: disabled)
@@ -119,9 +133,21 @@ extension ImmediateContext {
     let theme = self.theme
     var s = Style()
       .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xxs)
-      .background(state.pressed ? .selection : .controlBackground)
-      .border(focused || state.hovered ? .accent : .separator, width: focused ? 2 : 1)
       .cornerRadius(theme.radii.md)
+    switch buttonStyle {
+    case .bordered:
+      s = s.background(state.pressed ? .selection : .controlBackground)
+        .border(focused || state.hovered ? .accent : .separator, width: focused ? 2 : 1)
+    case .borderedProminent:
+      // The tint, a little see-through while hovered and more while pressed.
+      let tint: ThemeColor = role == .destructive ? .destructive : .accent
+      s = s.background(.role(tint, alpha: state.pressed ? 0.78 : (state.hovered ? 0.9 : 1)))
+      if focused { s = s.border(.accentForeground, width: 2) }
+    case .borderless, .plain:
+      if buttonStyle == .borderless, state.hovered || state.pressed { s = s.background(.hover) }
+      if focused { s = s.border(.accent, width: 2) }
+      if state.pressed { s = s.opacity(0.45) }
+    }
     s.spec.x = style.spec.x.mode == .fit && style.spec.x.max == .infinity && style.spec.x.min == 0 ? s.spec.x : style.spec.x
     s.spec.y = style.spec.y.mode == .fit && style.spec.y.max == .infinity && style.spec.y.min == 0 ? s.spec.y : style.spec.y
     s.spec.offset = style.spec.offset
@@ -135,6 +161,15 @@ extension ImmediateContext {
     content()
     self.close()
     return state.clicked
+  }
+
+  /// What a button's label is drawn in, by style and role.
+  private static func buttonLabelColor(_ style: ButtonStyle, _ role: ButtonRole?) -> float4 {
+    switch style {
+    case .borderedProminent: return .accentForeground
+    case .bordered, .plain: return role == .destructive ? .destructive : .label
+    case .borderless: return role == .destructive ? .destructive : .accent
+    }
   }
 
   /// An interactive container with no chrome of its own: `content` laid out as an hstack by

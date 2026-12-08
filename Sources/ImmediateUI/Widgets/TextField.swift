@@ -26,9 +26,45 @@ extension ImmediateContext {
   /// Delete, ⌘A/⌘C/⌘X/⌘V and selection with Shift work. Returns true on the frame the text
   /// changes. `TextField`'s immediate counterpart.
   ///
+  /// `icon` is a glyph before the text inside the box, in the secondary label colour: a search
+  /// field's magnifier.
+  ///
   ///     ui.textField("Name", text: &name, prompt: "Your name")
+  ///     ui.textField("Search", text: &query, prompt: "Search", icon: .search)
   @discardableResult
-  public func textField(_ label: ImText, text: inout String, prompt: ImText = .empty, _ style: Style = .none) -> Bool {
+  public func textField(
+    _ label: ImText, text: inout String, prompt: ImText = .empty, icon: ThemeIcon? = nil, _ style: Style = .none
+  ) -> Bool {
+    self.fieldBody(label, &text, prompt, icon, secure: false, style)
+  }
+
+  /// A text field that shows a bullet for each character, the retained `SecureField`: edited as
+  /// `textField` is, but copy and cut do nothing, and automation's value for it is the bullets.
+  ///
+  ///     ui.secureField("Password", text: &password, prompt: "Password")
+  @discardableResult
+  public func secureField(_ label: ImText, text: inout String, prompt: ImText = .empty, _ style: Style = .none) -> Bool {
+    self.fieldBody(label, &text, prompt, nil, secure: true, style)
+  }
+
+  /// One bullet per UTF-16 unit of a secret, so offsets in it are offsets in the text. Written
+  /// into the frame's text arena: no allocation.
+  private static func bullets(_ count: Int) -> ImText {
+    var interpolation = ImText.StringInterpolation(literalCapacity: count * 3, interpolationCount: 0)
+    for _ in 0..<count { interpolation.appendLiteral("\u{2022}") }
+    return ImText(stringInterpolation: interpolation)
+  }
+
+  /// `offset` moved back to the start of the character it falls in, in `text`.
+  private static func boundary(_ offset: Int32, in text: String) -> Int32 {
+    let ns = text as NSString
+    guard offset > 0, Int(offset) < ns.length else { return offset }
+    return Int32(ns.rangeOfComposedCharacterSequence(at: Int(offset)).location)
+  }
+
+  private func fieldBody(
+    _ label: ImText, _ text: inout String, _ prompt: ImText, _ icon: ThemeIcon?, secure: Bool, _ style: Style
+  ) -> Bool {
     let id = self.id(label)
     let disabled = style.flags.contains(.disabled)
     let state = self.interact(id, disabled: disabled)
@@ -41,6 +77,13 @@ extension ImmediateContext {
     let role = TextRole.body
     let font = self.fonts.font(role)
     let padding = float2(theme.spacing.sm, theme.spacing.xxs)
+    // With an icon: its width and the gap, before the text.
+    var iconInset: Float = 0
+    var iconSlot: Int32 = -1
+    if let icon {
+      iconSlot = self.images.slot(for: icon)
+      if iconSlot >= 0 { iconInset = self.images.naturals[Int(iconSlot)].x + Self.fieldIconGap }
+    }
     var changed = false
 
     let length = Int32(text.utf16.count)
@@ -53,21 +96,25 @@ extension ImmediateContext {
       field.blinkStart = self.time
     }
 
+    // What is drawn and measured: the text, or its bullets (built only while focused).
+    let shown = focused && secure ? String(repeating: "\u{2022}", count: Int(length)) : text
     if focused {
       // A click inside places the caret where it lands.
       if state.pressed, self.input.leftMouseDown {
         let rect = self.interactions.values[state.slot].rect
-        let x = self.pointer.x - rect.x - padding.x + field.scroll
-        let offset = Self.offset(atX: x, in: text, font: font)
+        let x = self.pointer.x - rect.x - padding.x - iconInset + field.scroll
+        var offset = Self.offset(atX: x, in: shown, font: font)
+        if secure { offset = Self.boundary(offset, in: text) }
         field.caret = offset
         if !self.input.shiftPressed { field.anchor = offset }
         field.blinkStart = self.time
       } else if state.pressed, self.input.drag {
         let rect = self.interactions.values[state.slot].rect
-        field.caret = Self.offset(atX: self.pointer.x - rect.x - padding.x + field.scroll, in: text, font: font)
+        let offset = Self.offset(atX: self.pointer.x - rect.x - padding.x - iconInset + field.scroll, in: shown, font: font)
+        field.caret = secure ? Self.boundary(offset, in: text) : offset
       }
       if self.keysAllowed {
-        changed = self.applyKeys(&field, &text)
+        changed = self.applyKeys(&field, &text, secure: secure)
         for action in self.input.textInputs {
           changed = Self.apply(action, &field, &text) || changed
         }
@@ -79,10 +126,12 @@ extension ImmediateContext {
 
     // Where the caret and selection fall, from the widths of the text before them (shaped only
     // while focused, and cached).
-    let caretX = focused ? Self.width(of: text, upTo: field.caret, font: font) : 0
-    let anchorX = focused && field.anchor != field.caret ? Self.width(of: text, upTo: field.anchor, font: font) : caretX
+    // (An edit may have changed the text since `shown` was made: measure what is there now.)
+    let measured = !secure ? text : (changed ? String(repeating: "\u{2022}", count: text.utf16.count) : shown)
+    let caretX = focused ? Self.width(of: measured, upTo: field.caret, font: font) : 0
+    let anchorX = focused && field.anchor != field.caret ? Self.width(of: measured, upTo: field.anchor, font: font) : caretX
     let previous = self.interactions.values[state.slot].rect
-    let visible = max(previous.z - 2 * padding.x, 1)
+    let visible = max(previous.z - 2 * padding.x - iconInset, 1)
     if focused {
       if caretX - field.scroll > visible { field.scroll = caretX - visible }
       if caretX - field.scroll < 0 { field.scroll = caretX }
@@ -97,14 +146,23 @@ extension ImmediateContext {
       .border(focused ? .accent : .separator, width: focused ? 2 : 1)
       .cornerRadius(theme.radii.md)
       .clipped()
+    box.spacing = Self.fieldIconGap
     box.spec.x = style.spec.x.mode == .fit && style.spec.x.max == .infinity && style.spec.x.min == 0
       ? { var a = AxisSpec(); a.mode = .grow; a.min = 120; a.max = .infinity; return a }() : style.spec.x
     if style.spec.y.mode != .fit { box.spec.y = style.spec.y }
     box.spec.offset = style.spec.offset
     box.flags.formUnion(style.flags)
-    let fieldText = ImText(text)
+    let fieldText = secure ? Self.bullets(text.utf16.count) : ImText(text)
     let meta = self.nodes.metas.append(NodeMeta(label: style.help.isEmpty ? label : style.help, role: .textField, text: fieldText))
-    self.open(.zstack, box, id: id, align: float2(0, 0.5), flags: .interactive, interact: state.slot, meta: meta)
+    self.open(iconSlot >= 0 ? .hstack : .zstack, box, id: id, align: float2(0, 0.5), flags: .interactive, interact: state.slot, meta: meta)
+    if let icon, iconSlot >= 0 {
+      self.icon(icon, color: .secondaryLabel)
+      // The text, its selection and caret in a clipped box of their own beside the icon.
+      var inner = Style().clipped()
+      inner.spec.x.mode = .grow
+      inner.spec.x.max = .infinity
+      self.open(.zstack, inner, align: float2(0, 0.5))
+    }
     if focused, field.anchor != field.caret {
       let lo = min(caretX, anchorX), hi = max(caretX, anchorX)
       self.append(.shape, Style().frame(width: hi - lo, height: font.lineHeightApprox).offset(x: lo - field.scroll).background(.selection))
@@ -122,14 +180,15 @@ extension ImmediateContext {
       }
       self.wake(at: field.blinkStart + ((self.time - field.blinkStart) / 0.5).rounded(.down) * 0.5 + 0.5)
     }
+    if iconSlot >= 0 { self.close() }
     self.close()
 
     if focused {
       let rect = previous
       self.textInput = TextInputSnapshot.field(
-        text: text, caret: Int(field.caret), anchor: Int(field.anchor),
+        text: measured, caret: Int(field.caret), anchor: Int(field.anchor),
         marked: field.markedStart >= 0 ? NSRange(location: Int(field.markedStart), length: Int(field.markedLength)) : nil,
-        caretRect: CGRect(x: CGFloat(rect.x + padding.x + caretX - field.scroll), y: CGFloat(rect.y + padding.y), width: 1, height: CGFloat(font.lineHeightApprox)),
+        caretRect: CGRect(x: CGFloat(rect.x + padding.x + iconInset + caretX - field.scroll), y: CGFloat(rect.y + padding.y), width: 1, height: CGFloat(font.lineHeightApprox)),
         revision: field.revision
       )
     }
@@ -138,7 +197,7 @@ extension ImmediateContext {
 
   /// Applies this frame's key presses to a focused field: their input-method actions when the
   /// view sent some, else the key itself (headless typing, arrows, Delete, the ⌘ shortcuts).
-  private func applyKeys(_ field: inout FieldState, _ text: inout String) -> Bool {
+  private func applyKeys(_ field: inout FieldState, _ text: inout String, secure: Bool) -> Bool {
     var changed = false
     let relevant: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
     for (i, press) in self.input.keyPresses.enumerated() where i < 64 {
@@ -149,10 +208,13 @@ extension ImmediateContext {
       if modifiers.contains(.command) {
         switch press.key {
         case "a": field.anchor = 0; field.caret = Int32(text.utf16.count)
-        case "c": Pasteboard.write(Self.selected(field, text))
+        case "c": if !secure { Pasteboard.write(Self.selected(field, text)) }
         case "x":
-          Pasteboard.write(Self.selected(field, text))
-          changed = Self.replaceSelection(&field, &text, with: "") || changed
+          // A secure field neither copies nor cuts.
+          if !secure {
+            Pasteboard.write(Self.selected(field, text))
+            changed = Self.replaceSelection(&field, &text, with: "") || changed
+          }
         case "v":
           if let paste = press.pasteboard { changed = Self.replaceSelection(&field, &text, with: paste) || changed }
         default: taken = false
@@ -315,6 +377,9 @@ extension ImmediateContext {
     let chosen = abs(wAfter - x) < abs(x - wBefore) ? after : before
     return Int32(ns.rangeOfComposedCharacterSequence(at: min(chosen, ns.length - 1)).location == chosen || chosen == ns.length ? chosen : before)
   }
+
+  /// Between a field's icon and its text, in points.
+  private static var fieldIconGap: Float { 6 }
 
   /// Asks for a frame at `time` (on the frame clock): a caret's next blink.
   public func wake(at time: Double) {

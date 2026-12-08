@@ -391,16 +391,7 @@ public final class KindBadge : UIRenderableElement {
   /// The palette hue for a kind's letter: M method, P property, V variable, C class, S struct,
   /// E (or c, a case) enum, Pr protocol; grey for anything else.
   public static func color(forLetter letter: String) -> float4 {
-    switch letter {
-    case "M": .hue(.badgeMethod)
-    case "P": .hue(.badgeProperty)
-    case "V": .hue(.badgeVariable)
-    case "C": .hue(.badgeClass)
-    case "S": .hue(.badgeStruct)
-    case "E", "c": .hue(.badgeEnum)
-    case "Pr": .hue(.indigo)
-    default: .hue(.gray)
-    }
+    KindBadgeColor.color(forLetter: letter)
   }
   public private(set) var color: float4
   private let text: Text

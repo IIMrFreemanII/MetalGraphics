@@ -416,7 +416,36 @@ extension ImmediateContext {
       self.wantsFrame = true
     }
     let expanded = self.toggles.values[slot]
+    self.disclosureView(label, id: id, state: state, focused: focused, expanded: expanded, style, content: content)
+    return expanded
+  }
 
+  /// A disclosure group whose open state the caller owns: `isExpanded` is flipped on a click (or
+  /// Space or Return while focused) and `content` is recorded only while it is true. True on the
+  /// frame it was toggled, as a toggle reports a change.
+  ///
+  ///     if ui.disclosure("Advanced", isExpanded: &open) { save(open) } content: { … }
+  @discardableResult
+  public func disclosure(_ label: ImText, isExpanded: inout Bool, _ style: Style = .none, content: () -> Void) -> Bool {
+    let id = self.id(label)
+    let disabled = style.flags.contains(.disabled)
+    var state = self.interact(id, disabled: disabled)
+    let focused = !disabled && self.focusable(id, take: state.pressed)
+    if focused, self.takeKey(.space) || self.takeKey(.return) { state.clicked = true }
+    let toggled = state.clicked
+    if toggled {
+      isExpanded.toggle()
+      self.wantsFrame = true
+    }
+    self.disclosureView(label, id: id, state: state, focused: focused, expanded: isExpanded, style, content: content)
+    return toggled
+  }
+
+  /// The header and, while `expanded`, the content of a disclosure group.
+  private func disclosureView(
+    _ label: ImText, id: UInt64, state: Interaction, focused: Bool, expanded: Bool, _ style: Style, content: () -> Void
+  ) {
+    let disabled = style.flags.contains(.disabled)
     self.open(.vstack, Self.fillWidth(style), align: float2(0, 0))
     var header = Style().frame(minHeight: ControlMetrics.rowMinHeight).frame(maxWidth: .infinity)
     if focused { header = header.border(.accent, width: 1.5).cornerRadius(ControlMetrics.segmentRadius) }
@@ -433,7 +462,6 @@ extension ImmediateContext {
       self.close()
     }
     self.close()
-    return expanded
   }
 
   // MARK: Labeled content

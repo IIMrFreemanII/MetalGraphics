@@ -43,9 +43,10 @@ extension ImmediateContext {
 
   /// A link in a sidebar: 26 tall, the title in the body font, the selection's highlight while
   /// `selected`, a hover highlight otherwise. True on the frame it is clicked (or Space or Return
-  /// while focused). Automation finds it by its title, as a row. `SidebarLink`'s counterpart.
+  /// while focused). Automation finds it by its title, as a row. `icon` is a glyph before the
+  /// title, in the secondary label colour. `SidebarLink`'s counterpart.
   @discardableResult
-  public func sidebarLink(_ title: ImText, selected: Bool, _ style: Style = .none) -> Bool {
+  public func sidebarLink(_ title: ImText, icon: ThemeIcon? = nil, selected: Bool, _ style: Style = .none) -> Bool {
     let id = self.id(title)
     let disabled = style.flags.contains(.disabled)
     var state = self.interact(id, disabled: disabled)
@@ -66,7 +67,8 @@ extension ImmediateContext {
     s.flags = style.flags
     if selected { s.flags.insert(.selected) }
     let meta = self.nodes.metas.append(NodeMeta(label: style.help.isEmpty ? title : style.help, role: .row))
-    self.open(.hstack, s, id: id, align: float2(0, 0.5), flags: .interactive, interact: state.slot, meta: meta)
+    self.open(.hstack, s.spacing(6), id: id, align: float2(0, 0.5), flags: .interactive, interact: state.slot, meta: meta)
+    if let icon { self.icon(icon, color: .secondaryLabel) }
     self.appendText(title, role: .body, color: .label, lineLimit: 1, style: Style())
     self.close()
     return state.clicked
