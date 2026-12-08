@@ -175,7 +175,7 @@ Evaluated with `skill-creator` on prompts run in a scratch folder, with and with
 | 1 | `SKILL.md` and the references; the line in `~/.claude/CLAUDE.md` | done |
 | 2 | Generic scripts: `mcp_client.py`, `coverage.py` speaking the contract, `smoke_lib.py` | done |
 | 3 | Move this repository onto it (§8) and fix what coverage finds | done: 81 gaps to 0 |
-| 4 | Evals with `skill-creator`; tune the description | done for prompts 2 and 4 (below) |
+| 4 | Evals with `skill-creator`; tune the description | done: all five prompts (below) |
 | 5 | Reusable bridges when a first app needs one: `AppAutomationKit` (SwiftUI/AppKit/iOS), an `mcp` subcommand helper for console apps | |
 
 ### What phase 3 changed
@@ -199,10 +199,29 @@ commands); `OpenFiles` and `DemoWindows` run that work in place when both are on
 
 ### Eval results
 
+Each prompt ran in a scratch folder on Sonnet, once told to follow the skill and once barred
+from `~/.claude/skills`; I re-ran every check the runs claimed. The notes apps could read the
+MetalGraphics repository, its docs and its `app-control` skill, so the baseline measures what the
+global skill adds beyond the framework's own documentation.
+
 | Prompt | With the skill | Without |
 | --- | --- | --- |
+| 1. a notes app on MetalGraphics | `NotesCore` + app split; `notes.inspect/add/select/setTitle/setBody`, `state.save/restore`; `.mcp.json` and `Tools/mcp-server.sh` from the dependency; isolated storage; `docs/Automation.md`, project skill and `CLAUDE.md`; 10 tests, 13 smoke checks (incl. relaunch), coverage `--strict` 0 gaps | `notes.inspect/add/select/save` (learned from the repo's docs), its own isolated data folder, 8 tests; no `.mcp.json`, smoke check, docs, `state.*`: the shared coverage check finds 6 gaps |
 | 2. a CLI (a todo list) | command registry, `mcp` subcommand, isolated storage, `--json`, exit codes; copied `smoke_lib.py` and `coverage.py` unchanged: smoke passes in 0.3 s, coverage finds 0 gaps | a plain CLI with unit tests, no automation |
+| 3. delete with confirmation, on each app from 1 | `notes.delete`, a labelled Delete button and alert, tests, a smoke check driving the alert, doc lines in both docs: coverage 0 gaps (8 commands) | `notes.delete`, the button and alert, 4 tests; no docs or smoke (it had none to extend): still 6 gaps |
 | 4. a web todo app | command registry, dev-only `window.__automation`, accessible names, per-session storage, `launch.json` | element ids, no command layer |
+| 5. "rename this variable" (should not trigger) | not triggered: three lines renamed, nothing added | — |
 
-The web app's browser check could not run: the sandbox refused binding a local port. Prompts 1, 3
-and 5 are still to run.
+What the evals taught:
+
+- **The skill did not trigger by itself for prompt 3**, although the agent saw it listed and the
+  global `CLAUDE.md` line asking for it. The project `CLAUDE.md` it had written in prompt 1
+  carried the checklist instead, and the feature came out complete. The skill now asks for that
+  section to spell out what every feature ships with.
+- **The framework's own docs get a baseline halfway**: commands and labels, but none of the
+  checks that keep them true (smoke, coverage, docs, saved state).
+- **`coverage.py` passed when the docs it was told to read did not exist.** A missing docs file
+  is now a gap.
+- Both apps' delete has no undo ("This cannot be undone"); the skill's one-undo-step rule went
+  unapplied because the apps have no undo at all.
+- The web app's browser check could not run: the sandbox refused binding a local port.

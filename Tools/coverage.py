@@ -128,6 +128,9 @@ def check_app(client, root, config, app, spec, strict):
                 gaps.append(f"help: {spec['help']} gave no JSON listing: {error}")
 
         docs = read_files(root, config.get("docs", []))
+        for pattern in config.get("docs", []):
+            if not glob.glob(str(root / pattern), recursive=True):
+                gaps.append(f"docs: {pattern} doesn't exist")
         exercised = "\n".join(read_files(root, config.get("exercised", [])).values())
         need_all = config.get("docsRequire", "any") == "all"
         for name in commands:
