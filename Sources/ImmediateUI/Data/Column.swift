@@ -80,6 +80,17 @@ struct Column<Element: BitwiseCopyable> {
     self.count = 0
   }
 
+  /// Removes the element at `index`, shifting the rest down: for short columns.
+  @inlinable
+  mutating func remove(at index: Int) {
+    var i = index
+    while i + 1 < self.count {
+      self.base[i] = self.base[i + 1]
+      i += 1
+    }
+    self.count -= 1
+  }
+
   @inlinable
   var isEmpty: Bool { self.count == 0 }
 

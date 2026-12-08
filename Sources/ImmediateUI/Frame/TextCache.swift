@@ -66,6 +66,9 @@ final class TextCache {
   @inline(__always)
   func size(_ slot: Int32) -> float2 { self.sizes[slot] }
 
+  /// Keeps `slot` alive for a ghost that draws it without measuring.
+  func touch(_ slot: Int32, frame: UInt32) { self.lastFrame[slot] = frame }
+
   /// Frees what has not been used for `evictAfter` frames. Run once in a while, not every frame.
   func evict(now frame: UInt32) {
     guard frame > Self.evictAfter else { return }

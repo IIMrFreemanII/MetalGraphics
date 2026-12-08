@@ -36,6 +36,7 @@ struct ImageTable {
   var naturals: [float2] = []
   var icons: [ThemeIcon: Int32] = [:]
   var names: [String: Int32] = [:]
+  var sources: [String: Int32] = [:]
 
   init() {}
 
@@ -74,10 +75,9 @@ extension ImmediateContext {
 
   /// An SVG from its markup. Loaded once per markup.
   public func loadImage(svg source: String) -> ImageHandle {
-    let key = "svg:" + source
-    if let slot = self.images.names[key] { return ImageHandle(raw: slot) }
+    if let slot = self.images.sources[source] { return ImageHandle(raw: slot) }
     let slot = SVGIcon.source(source).map { self.images.add(.svg($0)) } ?? -1
-    self.images.names[key] = slot
+    self.images.sources[source] = slot
     return ImageHandle(raw: slot)
   }
 
@@ -149,12 +149,12 @@ extension ImmediateContext {
 
   /// Draws image node `i` (its rect and clip in window-centred points).
   @inline(__always)
-  func drawImage(_ i: Int, _ graphics: Graphics2D, position: float2, size: float2, dim: Float) {
-    let p = self.nodes.images[self.nodes.payload[i]]
+  func drawImage(_ i: Int, _ nodes: Nodes, _ graphics: Graphics2D, position: float2, size: float2, scale: Float, dim: Float) {
+    let p = nodes.images[nodes.payload[i]]
     guard p.source >= 0 else { return }
-    let s = self.nodes.spec[i]
-    let contentOrigin = position + float2(s.padding.y, s.padding.x)
-    let contentSize = size - float2(s.padding.y + s.padding.w, s.padding.x + s.padding.z)
+    let s = nodes.spec[i]
+    let contentOrigin = position + float2(s.padding.y, s.padding.x) * scale
+    let contentSize = size - float2(s.padding.y + s.padding.w, s.padding.x + s.padding.z) * scale
     guard contentSize.x > 0, contentSize.y > 0 else { return }
     let (origin, drawn) = self.imageRect(p, origin: contentOrigin, size: contentSize)
     let clipMin = contentOrigin, clipMax = contentOrigin + contentSize

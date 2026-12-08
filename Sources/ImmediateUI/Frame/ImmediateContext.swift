@@ -50,6 +50,13 @@ public final class ImmediateContext {
   var scratchClips = Column<float4>(capacity: 16)
   var scratchClipEnds = Column<Int32>(capacity: 16)
   var scratchOverlays = Column<Int32>(capacity: 8)
+  var scratchEffects = Column<EffectFrame>(capacity: 8)
+  /// Last frame's columns, kept one frame so a subtree removed with a transition can be copied out.
+  @usableFromInline var previousNodes = Nodes()
+  /// Removed subtrees still playing their removal: drawn, never hit, never laid out.
+  var ghostNodes = Nodes()
+  var ghosts = Column<Ghost>(capacity: 8)
+  @usableFromInline var transitions = Pool<TransitionSlot>(initial: TransitionSlot())
   /// While drawing: the end of the disabled subtree being drawn, 0 for none.
   var disabledUntil = 0
   var fonts = FontTable()
@@ -148,6 +155,11 @@ public final class ImmediateContext {
     self.scratchClips.deallocate()
     self.scratchClipEnds.deallocate()
     self.scratchOverlays.deallocate()
+    self.scratchEffects.deallocate()
+    self.previousNodes.deallocate()
+    self.ghostNodes.deallocate()
+    self.ghosts.deallocate()
+    self.transitions.deallocate()
     self.focusOrder.deallocate()
     #if DEBUG
     self.seenIDs.deallocate()
@@ -180,6 +192,8 @@ public final class ImmediateContext {
       self.fonts.resolve(theme)
       self.themeChanged = true
     }
+    // Keep last frame's columns for one frame: a transition's removed subtree is copied from them.
+    swap(&self.nodes, &self.previousNodes)
     self.nodes.removeAll()
     self.stack.removeAll()
     self.idStack.removeAll()
@@ -214,6 +228,7 @@ public final class ImmediateContext {
     self.layout()
     self.resolveInteraction()
     self.resolveFocus()
+    self.updateGhosts()
     self.frameHash = self.hashFrame()
     if self.frame % 60 == 0 {
       self.interactions.evict(before: self.frame &- 2)
@@ -221,6 +236,7 @@ public final class ImmediateContext {
       self.animations.evict(before: self.frame &- 2)
       self.toggles.evict(before: self.frame &- 2)
       self.fields.evict(before: self.frame &- 2)
+      self.transitions.evict(before: self.frame &- 2)
       self.textCache.evict(now: self.frame)
     }
     #if DEBUG
@@ -306,9 +322,10 @@ public final class ImmediateContext {
       m.tooltip = true
       meta = self.nodes.metas.append(m)
     }
+    let effect: Int32 = style.hasEffect ? self.nodes.effects.append(style.effect) : -1
     let index = self.nodes.append(
       kind: kind, parent: self.current, id: id, spec: spec, flags: style.flags.union(flags),
-      paint: paint, payload: payload, interact: interact, meta: meta
+      paint: paint, payload: payload, interact: interact, meta: meta, effect: effect
     )
     #if DEBUG
     if id != 0 { self.noteID(id) }
