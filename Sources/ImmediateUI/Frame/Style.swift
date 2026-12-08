@@ -217,6 +217,16 @@ public struct Style: BitwiseCopyable, @unchecked Sendable {
     return s
   }
 
+  /// Whether the node and everything in it can be hit: with `false` they are drawn but never
+  /// hovered, pressed, clicked or focused by the pointer (a story's specimen shown beside its
+  /// controls, say).
+  @inlinable
+  public func hitTesting(_ enabled: Bool) -> Style {
+    var s = self
+    if enabled { s.flags.remove(.noHit) } else { s.flags.insert(.noHit) }
+    return s
+  }
+
   // MARK: Static starters, so a style can begin with a dot
 
   @inlinable public static func frame(width: Float? = nil, height: Float? = nil, alignment: Alignment? = nil) -> Style {
@@ -254,6 +264,7 @@ public struct Style: BitwiseCopyable, @unchecked Sendable {
   @inlinable public static func scale(_ scale: Float, anchor: float2 = float2(0.5, 0.5)) -> Style { Style().scale(scale, anchor: anchor) }
   @inlinable public static func help(_ text: ImText) -> Style { Style().help(text) }
   @inlinable public static func disabled(_ disabled: Bool = true) -> Style { Style().disabled(disabled) }
+  @inlinable public static func hitTesting(_ enabled: Bool) -> Style { Style().hitTesting(enabled) }
 
   /// The axes a style fills.
   public struct Axes: OptionSet, Sendable {

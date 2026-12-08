@@ -10,7 +10,13 @@ extension ImmediateContext {
   package func render(_ graphics: Graphics2D) {
     let n = self.nodes.count
     guard n > 0 else { return }
-    graphics.theme = self.theme
+    graphics.theme = self.scopedThemes[0]
+    self.drawThemeIndex = 0
+    defer {
+      // Whatever scope the scan ended in, the next thing drawn with these graphics is the window's.
+      graphics.theme = self.scopedThemes[0]
+      self.drawThemeIndex = 0
+    }
     var clips = self.scratchClips
     var clipEnds = self.scratchClipEnds
     var effects = self.scratchEffects
@@ -78,7 +84,12 @@ extension ImmediateContext {
       }
       self.popEffects(to: Int.max, graphics, &effects)
     }
-    if self.debugOutline { self.drawOutline(graphics, outerClip: outerClip) }
+    if self.debugOutline { self.drawOutline(graphics, outerClip: outerClip, range: 0..<n) }
+    for r in 0..<self.outlineRequests.count {
+      for k in 0..<self.captures.count where self.captures[k].id == self.outlineRequests[r] {
+        self.drawOutline(graphics, outerClip: outerClip, range: Int(self.captures[k].start)..<Int(self.captures[k].end))
+      }
+    }
   }
 
   @inline(__always)
@@ -119,6 +130,7 @@ extension ImmediateContext {
   ) {
     self.popClips(to: i, graphics, &clips, &clipEnds)
     self.popEffects(to: i, graphics, &effects)
+    self.useTheme(nodes.themeIndex[i], graphics)
     let r = nodes.rect[i]
     let f = nodes.flags[i]
     // Graphics2D draws centred on its window; the content sits at `origin` in it.
@@ -162,7 +174,7 @@ extension ImmediateContext {
       var radii = paint.radii * k
       if f.contains(.capsule) { radii = float4(repeating: min(size.x, size.y) * 0.5) }
       if paint.glass >= 0, let role = ThemeMaterial(rawValue: Int(paint.glass)) {
-        let material = self.theme[role]
+        let material = graphics.theme[role]
         graphics.draw(
           glass: position, size: size, radii: radii, material: material,
           sigma: max(material.blurRadius, 0) * ShadowState.sigmaPerRadius, opacity: paint.opacity * dim
@@ -235,7 +247,7 @@ extension ImmediateContext {
 
     @inline(__always) func hit(_ j: Int) -> Bool {
       let f = flags[j]
-      guard f.contains(.interactive), !f.contains(.disabled) else { return false }
+      guard f.contains(.interactive), !f.contains(.disabled), !f.contains(.noHit) else { return false }
       let r = rect[j], c = clip[j]
       return point.x >= max(r.x, c.x) && point.x < min(r.x + r.z, c.z) && point.y >= max(r.y, c.y) && point.y < min(r.y + r.w, c.w)
     }
@@ -313,6 +325,7 @@ extension ImmediateContext {
       add(UInt64(v.z.bitPattern) | UInt64(v.w.bitPattern) << 32)
     }
     let kind = self.nodes.kind.base, flags = self.nodes.flags.base, rect = self.nodes.rect.base
+    let themeIndex = self.nodes.themeIndex.base
     let paint = self.nodes.paint.base, payload = self.nodes.payload.base, effect = self.nodes.effect.base
     @inline(__always) func addEffect(_ e: EffectPayload) {
       add(float4(e.opacity, e.scale, e.offset.x, e.offset.y))
@@ -328,7 +341,7 @@ extension ImmediateContext {
     var i = 0
     while i < n {
       defer { i += 1 }
-      add(UInt64(kind[i].rawValue) | UInt64(flags[i].rawValue) << 8)
+      add(UInt64(kind[i].rawValue) | UInt64(flags[i].rawValue) << 8 | UInt64(UInt8(bitPattern: themeIndex[i])) << 32)
       if flags[i].contains(.hidden) {
         // Only that it is hidden counts; nothing under it is drawn.
         i = Int(end[i]) - 1
@@ -375,6 +388,9 @@ extension ImmediateContext {
       }
       if effect[i] >= 0 { addEffect(self.nodes.effects[effect[i]]) }
     }
+    // The scopes' themes by identity (a new theme from the store redraws), and the outlines asked for.
+    for k in 1..<max(self.scopedThemes.count, 1) { add(UInt64(UInt(bitPattern: ObjectIdentifier(self.scopedThemes[k]).hashValue))) }
+    for r in 0..<self.outlineRequests.count { add(self.outlineRequests[r]) }
     add(UInt64(self.size.x.bitPattern) | UInt64(self.size.y.bitPattern) << 32)
     return h
   }
@@ -395,13 +411,13 @@ extension ImmediateContext {
 extension ImmediateContext {
   /// The layout outline: every node's rect stroked 1 point wide, 2 for an interactive one,
   /// tinted by kind in the theme's hues. Over everything, unclipped.
-  fileprivate func drawOutline(_ graphics: Graphics2D, outerClip: Int32) {
+  fileprivate func drawOutline(_ graphics: Graphics2D, outerClip: Int32, range: Range<Int>) {
     graphics.setClip(outerClip)
     let nodes = self.nodes
     let kind = nodes.kind.base, flags = nodes.flags.base, rect = nodes.rect.base
     let half = graphics.size * 0.5 - self.origin
-    var i = 0
-    while i < nodes.count {
+    var i = range.lowerBound
+    while i < min(range.upperBound, nodes.count) {
       defer { i += 1 }
       // A hidden `firstThatFits` candidate has no rect worth showing.
       if flags[i].contains(.hidden) { i = Int(nodes.end[i]) - 1; continue }
@@ -425,6 +441,7 @@ extension ImmediateContext {
       case .canvas: hue = .badgeClass
       case .fits: hue = .badgeEnum
       }
+      self.useTheme(nodes.themeIndex[i], graphics)
       let width: Float = flags[i].contains(.interactive) ? 2 : 1
       graphics.draw(
         roundedRect: float2(r.x, r.y) - half, size: float2(r.z, r.w), radii: .zero, color: .hue(hue, alpha: 0.85), strokeWidth: width)

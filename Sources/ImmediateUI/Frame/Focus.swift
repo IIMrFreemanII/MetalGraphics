@@ -8,6 +8,8 @@ extension ImmediateContext {
   /// clicked); true while it holds keyboard focus.
   @inlinable @discardableResult
   public func focusable(_ id: UInt64, take: Bool = false) -> Bool {
+    // Inside `.hitTesting(false)`: never focused.
+    if self.nodes.flags[self.current].contains(.noHit) { return false }
     self.focusOrder.append(id)
     let depth = self.keyScopes.count
     if depth > 0 {

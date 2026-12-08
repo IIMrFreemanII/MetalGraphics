@@ -2,8 +2,7 @@ import MetalGraphicsCore
 import simd
 
 /// What a node is. One `switch` on it per pass.
-@usableFromInline
-enum NodeKind: UInt8, BitwiseCopyable, Sendable {
+public enum NodeKind: UInt8, BitwiseCopyable, Sendable {
   case root, vstack, hstack, zstack, spacer, text, shape, scroll, list, divider, icon, custom, image, canvas
   /// The candidates of `firstThatFits`: only the first that fits is laid out and shown.
   case fits
@@ -33,6 +32,8 @@ struct NodeFlags: OptionSet, BitwiseCopyable, Sendable {
   /// A `firstThatFits` candidate that did not win: zero size, not laid out further, drawn, hit or
   /// hashed, with its subtree.
   @usableFromInline static let hidden = NodeFlags(rawValue: 1 << 8)
+  /// Drawn but never hit, hovered or focused, with everything inside it (`Style.hitTesting(false)`).
+  @usableFromInline static let noHit = NodeFlags(rawValue: 1 << 9)
 }
 
 /// How a node sizes along one axis.
@@ -304,6 +305,8 @@ struct Nodes {
   @usableFromInline var meta = Column<Int32>(capacity: 256)
   /// A visual effect (shadow, scale, a transition's fade or move) on the node and its subtree.
   @usableFromInline var effect = Column<Int32>(capacity: 256)
+  /// Which theme the node draws in: a slot of the context's per-frame theme table, 0 for the window's.
+  @usableFromInline var themeIndex = Column<Int8>(capacity: 256)
 
   // Side columns.
   @usableFromInline var paints = Column<BoxPaint>(capacity: 128)
@@ -325,7 +328,7 @@ struct Nodes {
     self.lastChild.removeAll(); self.nextSibling.removeAll(); self.end.removeAll(); self.id.removeAll()
     self.spec.removeAll(); self.size.removeAll(); self.minSize.removeAll(); self.rect.removeAll(); self.clip.removeAll()
     self.paint.removeAll(); self.payload.removeAll(); self.interact.removeAll(); self.meta.removeAll()
-    self.effect.removeAll(); self.effects.removeAll(); self.glyphs.removeAll()
+    self.effect.removeAll(); self.themeIndex.removeAll(); self.effects.removeAll(); self.glyphs.removeAll()
     self.canvases.removeAll(); self.canvasRows.removeAll()
     self.paints.removeAll(); self.texts.removeAll(); self.metas.removeAll(); self.overlays.removeAll()
     self.images.removeAll()
@@ -336,7 +339,7 @@ struct Nodes {
     self.lastChild.deallocate(); self.nextSibling.deallocate(); self.end.deallocate(); self.id.deallocate()
     self.spec.deallocate(); self.size.deallocate(); self.minSize.deallocate(); self.rect.deallocate(); self.clip.deallocate()
     self.paint.deallocate(); self.payload.deallocate(); self.interact.deallocate(); self.meta.deallocate()
-    self.effect.deallocate(); self.effects.deallocate(); self.glyphs.deallocate()
+    self.effect.deallocate(); self.themeIndex.deallocate(); self.effects.deallocate(); self.glyphs.deallocate()
     self.canvases.deallocate(); self.canvasRows.deallocate()
     self.paints.deallocate(); self.texts.deallocate(); self.metas.deallocate(); self.overlays.deallocate()
     self.images.deallocate()
@@ -346,7 +349,8 @@ struct Nodes {
   @inlinable @discardableResult
   mutating func append(
     kind: NodeKind, parent: Int32, id: UInt64, spec: LayoutSpec, flags: NodeFlags = [],
-    paint: Int32 = -1, payload: Int32 = -1, interact: Int32 = -1, meta: Int32 = -1, effect: Int32 = -1
+    paint: Int32 = -1, payload: Int32 = -1, interact: Int32 = -1, meta: Int32 = -1, effect: Int32 = -1,
+    themeIndex: Int8 = 0
   ) -> Int32 {
     let index = self.kind.append(kind)
     self.flags.append(flags)
@@ -366,6 +370,7 @@ struct Nodes {
     self.interact.append(interact)
     self.meta.append(meta)
     self.effect.append(effect)
+    self.themeIndex.append(themeIndex)
     if parent >= 0 {
       let last = self.lastChild[parent]
       if last >= 0 { self.nextSibling[last] = index } else { self.firstChild[parent] = index }

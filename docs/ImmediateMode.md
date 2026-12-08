@@ -87,6 +87,10 @@ Demo's *Immediate* page is one.
 | Vector canvas | `canvas(_ id:width:height:mode:) { c in c.circle(…).fill(…); c.path(handle).stroke(…).trim(to:).rotation(degrees:) }`: circles, ellipses, rounded rects and lines are analytic; paths come from `path(d:)` / `makePath { }` and never re-bake; a shape's `hovered` / `clicked` hit its exact outline as drawn last frame |
 | Drag and drop | `draggable(_ id:payload:) { }` (an `Int` payload; a capsule follows the pointer), `dropTarget(_ id:) { isTargeted in } -> Int?` (the payload on release over it) |
 | Code editor | `textEditor(_:editor:)` over an `ImmediateTextEditor` (the core's `EditorState`, an optional `SwiftStyler`): visible rows only, gutter, selection, caret, the editor commands, input methods; `softWrap` wraps at the width (a `VisualLineMap` of rows per line, Fenwick prefix sums in the core; arrows, Home/End, clicks follow visual rows); `foldRanges` (logical line ranges, set by the app) give gutter chevrons labelled "Fold N", `toggleFold(atLine:)`, `fold`/`unfold`, ⌥⌘← / ⌥⌘→; a collapsed range's lines take 0 rows in the same map, show "…", and an edit inside unfolds it |
+| Theme scope | `colorScheme(_ appearance:_:content:)`, `theme(_ theme:_:content:)`: the content (a `vstack` with the style) drawn in the store's theme for `appearance`, or in `theme`, whatever the window's is: a light and a dark specimen side by side. Colours, glass, icons, spacing and radii follow the scope; text is laid out in the window's typography, so the scope's theme must have the same fonts (debug builds assert it). A scope's theme is looked up again every frame, so it follows `ThemeStore.setThemes`; scopes nest, and the same theme object shares a slot (at most 8 themes in a frame, the window's included) |
+| Captured subtrees | `capture(_ id:_:content:)` (a `vstack` whose node range is kept for the next frame), then by `id`: `outline(captured:)` (the `debugOutline` strokes over that capture only), `snapshot(captured:into: &NodeSnapshot)` (last frame's nodes of it as flat columns: kind, depth, rect, role, label bytes; `label(_:)` makes a `String`, for tests and automation), `nodeCenter(captured:label:) -> float2?` (the middle of the first visible node labelled so, nil if none). Last frame's labels stay readable while recording (the text arena is kept one frame beside the node columns) |
+| Hit testing | `Style.hitTesting(_ enabled:)`: with `false` the node and everything in it are drawn but never hovered, pressed, clicked or focused; still listed by `automationNodes()` |
+| Read-only editor | `ImmediateTextEditor.isEditable` (default `true`): when `false`, typing, input-method text, paste, cut, delete, indent, comment toggling, undo and redo do nothing; selection, caret movement, copy, select all, scrolling, find and folding still work, and no caret blinks |
 | Identity | `id(_ key:) { }`, `id(index:) { }` |
 | State | `scrollOffset(_:)`, `setScrollOffset(_:_:)`, `requestFrame()` |
 
@@ -192,7 +196,7 @@ is `ui.vstack(.fill().alignment(.top)) { … }`.
 - **Storybook**: its Immediate group shows every widget family through `ImmediateRegion`, and the retained controls beside the immediate ones (`docs/Storybook.md`).
 - **Headless**: `ImmediateHarness` (`Tests/ImmediateUITests/Support`) runs a frame closure with
   synthetic input, a fake clock and offscreen Metal; `HeadlessApp` runs immediate scenes.
-- **Goldens**: `ImmediateSnapshotTests`, light and dark.
+- **Goldens**: `ImmediateSnapshotTests`, light and dark; `ImmediateStorybookSupportTests` (theme scopes side by side and nested, a capture's outline, plus captures, snapshots, hit testing and the read-only editor).
 - **Budgets** (release builds): `ImmediateBudgetTests` (a steady frame allocates nothing, no
   column grows, the text cache answers every label) and `ImmediatePassBenchTests` (nanoseconds
   per node per pass):
@@ -215,6 +219,14 @@ paints, texts, images) into the ghost columns, which keep their size across remo
 removal allocates nothing. Node columns are kept one frame for that copy: twice the column memory,
 no extra work. An animated icon at rest draws from its settled pose; a moving one steps its player
 (parts × properties) each frame until it settles.
+
+A theme scope costs one node (its container) and one `Int8` per node in the frame (`themeIndex`);
+the draw scan compares it with the theme last set and swaps `graphics.theme` only where it changes,
+so a frame with no scope pays one compare per node. The frame hash adds the index and the scoped
+themes' identities. A capture costs one node and one 16-byte table entry per frame; `outline`,
+`snapshot` and `nodeCenter` are linear in the capture's nodes, and allocate nothing once the
+`NodeSnapshot` has grown to the size it needs. `hitTesting(false)` is one flag, inherited as nodes
+are recorded. Keeping last frame's text bytes doubles the (small) text arena.
 
 ## Layout outline
 
