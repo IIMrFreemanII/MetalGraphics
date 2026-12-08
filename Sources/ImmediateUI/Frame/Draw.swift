@@ -192,6 +192,8 @@ extension ImmediateContext {
       }
     } else if kind == .image, dim > 0 {
       self.drawImage(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
+    } else if kind == .icon, dim > 0 {
+      self.drawGlyph(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
     }
 
     if f.contains(.clips), i > 0 {
@@ -333,6 +335,14 @@ extension ImmediateContext {
         let p = self.nodes.images[payload[i]]
         add(UInt64(UInt32(bitPattern: p.source)) | UInt64(p.mode.rawValue) << 32 | (p.template ? 1 << 40 : 0))
         add(p.tint)
+      }
+      if kind[i] == .icon {
+        let g = self.nodes.glyphs[payload[i]]
+        add(UInt64(UInt32(bitPattern: g.slot)))
+        add(g.color)
+        // A moving icon draws something new every frame; a settled one only when it changes.
+        let player = self.glyphPlayers[Int(g.slot)]
+        add(player.isMoving ? self.time.bitPattern : UInt64(player.active == true ? 1 : player.active == false ? 2 : 3))
       }
       if effect[i] >= 0 { addEffect(self.nodes.effects[effect[i]]) }
     }

@@ -307,6 +307,7 @@ struct Nodes {
   @usableFromInline var overlays = Column<OverlayPayload>(capacity: 8)
   @usableFromInline var images = Column<ImagePayload>(capacity: 32)
   @usableFromInline var effects = Column<EffectPayload>(capacity: 16)
+  @usableFromInline var glyphs = Column<GlyphPayload>(capacity: 16)
 
   @inlinable init() {}
 
@@ -317,7 +318,7 @@ struct Nodes {
     self.lastChild.removeAll(); self.nextSibling.removeAll(); self.end.removeAll(); self.id.removeAll()
     self.spec.removeAll(); self.size.removeAll(); self.minSize.removeAll(); self.rect.removeAll(); self.clip.removeAll()
     self.paint.removeAll(); self.payload.removeAll(); self.interact.removeAll(); self.meta.removeAll()
-    self.effect.removeAll(); self.effects.removeAll()
+    self.effect.removeAll(); self.effects.removeAll(); self.glyphs.removeAll()
     self.paints.removeAll(); self.texts.removeAll(); self.metas.removeAll(); self.overlays.removeAll()
     self.images.removeAll()
   }
@@ -327,7 +328,7 @@ struct Nodes {
     self.lastChild.deallocate(); self.nextSibling.deallocate(); self.end.deallocate(); self.id.deallocate()
     self.spec.deallocate(); self.size.deallocate(); self.minSize.deallocate(); self.rect.deallocate(); self.clip.deallocate()
     self.paint.deallocate(); self.payload.deallocate(); self.interact.deallocate(); self.meta.deallocate()
-    self.effect.deallocate(); self.effects.deallocate()
+    self.effect.deallocate(); self.effects.deallocate(); self.glyphs.deallocate()
     self.paints.deallocate(); self.texts.deallocate(); self.metas.deallocate(); self.overlays.deallocate()
     self.images.deallocate()
   }

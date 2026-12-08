@@ -162,6 +162,66 @@ final class ImmediateImageTests: XCTestCase {
     XCTAssertEqual(count, 0)
   }
 
+  // MARK: Animated icons
+
+  func testAnimatedIconMovesWhenItsStateChangesThenGoesIdle() {
+    final class Model: @unchecked Sendable { var open = false }
+    let model = Model()
+    let h = ImmediateHarness(size: float2(200, 100)) { ui in
+      ui.animatedIcon(.chevronRight, active: model.open, color: .secondaryLabel)
+    }
+    h.step(frames: 3)
+    XCTAssertTrue(h.isIdle, "at rest")
+    model.open = true
+    h.content.invalidateRender()
+    h.step()
+    XCTAssertTrue(h.context.wantsMoreFrames, "turning")
+    for _ in 0..<90 { h.step() }
+    XCTAssertFalse(h.context.wantsMoreFrames, "settled")
+    XCTAssertTrue(h.isIdle)
+  }
+
+  func testAnimatedIconPlaysOnItsHostsHover() {
+    let h = ImmediateHarness(size: float2(200, 100)) { ui in
+      ui.vstack(.alignment(.topLeading).fill()) {
+        ui.button("Open") { ui.animatedIcon(.folder, color: .secondaryLabel) }
+      }
+    }
+    h.step(frames: 3)
+    XCTAssertTrue(h.isIdle)
+    let rect = h.context.automationNodes().first { $0.label == "Open" }!.rect
+    h.move(to: float2(rect.x + rect.z / 2, rect.y + rect.w / 2))
+    h.step()
+    h.step()
+    XCTAssertTrue(h.context.wantsMoreFrames, "the hover plays a motion")
+    for _ in 0..<120 { h.step() }
+    XCTAssertFalse(h.context.wantsMoreFrames, "and settles while the pointer stays")
+  }
+
+  func testRestingAnimatedIconsAllocateNothing() throws {
+    #if DEBUG
+    throw XCTSkip("allocations are counted in release builds: swift test -c release -Xswiftc -enable-testing")
+    #endif
+    let h = ImmediateHarness(size: float2(480, 640), mode: .continuous) { ui in
+      ui.vstack(.alignment(.leading)) {
+        for i in 0..<100 {
+          ui.id(index: i) {
+            ui.hstack(.frame(height: 22).spacing(8)) {
+              ui.animatedIcon(.chevronRight, active: i % 3 == 0, color: .secondaryLabel)
+              ui.animatedIcon(i % 2 == 0 ? .folder : .document, color: .secondaryLabel)
+              ui.text("Row \(i)")
+            }
+          }
+        }
+      }
+    }
+    h.step(frames: 60)
+    guard let count = AllocationCounter.measure({
+      for _ in 0..<20 { h.update() }
+    }) else { throw XCTSkip("no malloc hook") }
+    XCTAssertEqual(count, 0)
+  }
+
   override func tearDown() {
     ThemeStore.shared.appearanceOverride = nil
   }

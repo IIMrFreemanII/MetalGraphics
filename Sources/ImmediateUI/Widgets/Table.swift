@@ -113,7 +113,7 @@ extension ImmediateContext {
       self.open(.hstack, cellStyle.spacing(theme.spacing.xxs), id: titleID, align: float2(0, 0.5), flags: .interactive, interact: tap.slot, meta: meta)
       self.appendText(title, role: .callout, color: .secondaryLabel, lineLimit: 1, style: Style())
       if let current = sort, current.column == c {
-        self.appendText(current.ascending ? "▲" : "▼", role: .callout, color: .secondaryLabel, lineLimit: 1, style: Style())
+        self.animatedIcon(.sort, active: current.ascending, color: .secondaryLabel)
       }
       self.close()
       if !last { self.columnHandle(scope, c, width: w) }

@@ -82,7 +82,7 @@ extension ImmediateContext {
         let toggleMeta = self.nodes.metas.append(NodeMeta(label: "Toggle \(i)", role: .button, value: isExpanded(i) ? 1 : 0))
         self.open(.zstack, Style().frame(width: ListMetrics.indicatorWidth, height: rowHeight), id: toggleID, align: float2(0.5, 0.5),
                   flags: .interactive, interact: toggle.slot, meta: toggleMeta)
-        self.icon(isExpanded(i) ? .chevronDown : .chevronRight, size: 10, color: .secondaryLabel)
+        self.animatedIcon(.chevronRight, active: isExpanded(i), color: .secondaryLabel)
         self.close()
       } else {
         self.append(.zstack, Style().frame(width: ListMetrics.indicatorWidth, height: 1))

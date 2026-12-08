@@ -180,3 +180,93 @@ extension ImmediateContext {
     }
   }
 }
+
+// MARK: - Animated icons
+
+/// An animated icon node's payload: its player's slot, colour and box.
+@usableFromInline
+struct GlyphPayload: BitwiseCopyable {
+  @usableFromInline var slot: Int32
+  @usableFromInline var color: float4
+  @inlinable init(slot: Int32, color: float4) {
+    self.slot = slot
+    self.color = color
+  }
+}
+
+extension ImmediateContext {
+  /// One of the design system's animated glyphs, played as the retained `AnimatedIcon` plays it:
+  /// its host (the innermost button, row or other control it is recorded in) plays a one-shot as
+  /// the pointer enters and squashes it while pressed; `active` holds an end state (nil: none);
+  /// `loop` repeats a motion; `mount` plays an entrance when it first appears. At its natural box,
+  /// or scaled so the longer side is `size`. Frames are asked for only while it moves.
+  ///
+  ///     ui.animatedIcon(.chevronRight, active: isOpen, size: 10, color: .secondaryLabel)
+  public func animatedIcon(
+    _ glyph: AnimatedGlyph, active: Bool? = nil, loop: Bool = false, mount: Bool = false, size: Float? = nil,
+    color: float4 = .label, _ style: Style = .none
+  ) {
+    // Its id: the glyph under the innermost container that has one (the control it sits in).
+    // Two of one glyph in one control share a player; wrap one in `ui.id` to part them.
+    var host: UInt64 = 0
+    var a = self.stack.count - 1
+    while a > 0, host == 0 { host = self.nodes.id[self.stack[a]]; a -= 1 }
+    let id = self.id(UInt64(truncatingIfNeeded: glyph.hashValue) ^ IDHash.mix(host, IDHash.p1))
+    let isNew = self.glyphSlots.existing(id) < 0
+    let slot = Int(self.glyphSlots.slot(for: id, frame: self.frame))
+    if slot >= self.glyphPlayers.count {
+      self.glyphPlayers.append(AnimatedGlyphPlayer(glyph, active: active, loop: loop, playsMount: mount, now: self.time))
+      if mount { _ = self.glyphPlayers[slot].playEntrance(now: self.time) }
+    } else if isNew || self.glyphPlayers[slot].glyph != glyph {
+      self.glyphPlayers[slot].release()
+      self.glyphPlayers[slot] = AnimatedGlyphPlayer(glyph, active: active, loop: loop, playsMount: mount, now: self.time)
+      if mount { _ = self.glyphPlayers[slot].playEntrance(now: self.time) }
+    }
+    // The host: the innermost open container that takes pointer input.
+    var hovered = false, pressed = false
+    var k = self.stack.count - 1
+    while k > 0 {
+      let node = self.stack[k]
+      if self.nodes.interact[node] >= 0 {
+        let hostID = self.nodes.id[node]
+        hovered = self.hoverID == hostID
+        pressed = self.activeID == hostID && (self.input.leftMousePressed || self.input.leftMouseDown)
+        break
+      }
+      k -= 1
+    }
+    _ = self.glyphPlayers[slot].setHost(hovered: hovered, pressed: pressed, now: self.time)
+    _ = self.glyphPlayers[slot].setActive(active, now: self.time)
+    _ = self.glyphPlayers[slot].setLoop(loop, now: self.time)
+    _ = self.glyphPlayers[slot].advance(to: self.time)
+    if self.glyphPlayers[slot].isMoving, !loop { self.wantsFrame = true }
+    if let wake = self.glyphPlayers[slot].armWake() { self.wake(at: wake) }
+
+    let box = self.glyphPlayers[slot].naturalBox
+    let extent = size.map { box * ($0 / max(box.x, box.y)) } ?? box
+    var s = style
+    if s.spec.x.mode == .fit { s.spec.x.mode = .fixed; s.spec.x.value = extent.x + s.spec.padding.y + s.spec.padding.w }
+    if s.spec.y.mode == .fit { s.spec.y.mode = .fixed; s.spec.y.value = extent.y + s.spec.padding.x + s.spec.padding.z }
+    let payload = self.nodes.glyphs.append(GlyphPayload(slot: Int32(slot), color: color))
+    var meta: Int32 = -1
+    if !style.help.isEmpty {
+      var m = NodeMeta(label: style.help, role: .image)
+      m.tooltip = true
+      meta = self.nodes.metas.append(m)
+    }
+    self.append(.icon, s, payload: payload, meta: meta)
+  }
+
+  /// Draws animated icon node `i`: its player poses its parts for now and issues them.
+  @inline(__always)
+  func drawGlyph(_ i: Int, _ nodes: Nodes, _ graphics: Graphics2D, position: float2, size: float2, scale: Float, dim: Float) {
+    let p = nodes.glyphs[nodes.payload[i]]
+    let slot = Int(p.slot)
+    guard slot >= 0, slot < self.glyphPlayers.count else { return }
+    let s = nodes.spec[i]
+    let origin = position + float2(s.padding.y, s.padding.x) * scale
+    let extent = size - float2(s.padding.y + s.padding.w, s.padding.x + s.padding.z) * scale
+    guard extent.x > 0, extent.y > 0 else { return }
+    self.glyphPlayers[slot].draw(in: graphics, topLeft: origin, extent: extent, color: p.color, tints: GlyphTints(), opacity: dim)
+  }
+}

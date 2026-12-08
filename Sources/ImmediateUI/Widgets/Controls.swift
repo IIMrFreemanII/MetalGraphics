@@ -425,7 +425,7 @@ extension ImmediateContext {
     self.open(.hstack, header, id: id, spacing: ControlMetrics.labelSpacing, flags: .interactive, interact: state.slot, meta: meta)
     self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style())
     self.spacer()
-    self.icon(expanded ? .chevronDown : .chevronRight, size: 10, color: .secondaryLabel)
+    self.animatedIcon(.chevronRight, active: expanded, color: .secondaryLabel)
     self.close()
     if expanded {
       self.open(.vstack, Style().padding(top: self.theme.spacing.sm).frame(maxWidth: .infinity), align: float2(0, 0))

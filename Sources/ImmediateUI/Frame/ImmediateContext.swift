@@ -57,6 +57,9 @@ public final class ImmediateContext {
   var ghostNodes = Nodes()
   var ghosts = Column<Ghost>(capacity: 8)
   @usableFromInline var transitions = Pool<TransitionSlot>(initial: TransitionSlot())
+  /// Animated icons: a pool by id whose slot indexes a player, made when an icon first appears.
+  var glyphSlots = Pool<Int32>(initial: 0)
+  var glyphPlayers: [AnimatedGlyphPlayer] = []
   /// While drawing: the end of the disabled subtree being drawn, 0 for none.
   var disabledUntil = 0
   var fonts = FontTable()
@@ -160,6 +163,7 @@ public final class ImmediateContext {
     self.ghostNodes.deallocate()
     self.ghosts.deallocate()
     self.transitions.deallocate()
+    self.glyphSlots.deallocate()
     self.focusOrder.deallocate()
     #if DEBUG
     self.seenIDs.deallocate()
@@ -237,6 +241,7 @@ public final class ImmediateContext {
       self.toggles.evict(before: self.frame &- 2)
       self.fields.evict(before: self.frame &- 2)
       self.transitions.evict(before: self.frame &- 2)
+      self.glyphSlots.evict(before: self.frame &- 2)
       self.textCache.evict(now: self.frame)
     }
     #if DEBUG
