@@ -1,0 +1,99 @@
+{
+  "docs": [
+    "docs/Automation.md",
+    ".claude/skills/app-control/SKILL.md"
+  ],
+  "docsRequire": "any",
+  "exercised": [
+    "Tools/smoke.py",
+    "Tests/**/*.swift"
+  ],
+  "require": [
+    "*.inspect",
+    "state.save",
+    "state.restore"
+  ],
+  "ignoreMenus": {
+    "{app} > *": "the application menu: About, Services, Hide, Quit (AppKit's own)",
+    "Edit > Cut": "reaches the focused text control: act key x with command",
+    "Edit > Copy": "reaches the focused text control: act key c with command",
+    "Edit > Paste": "reaches the focused text control: act key v with command",
+    "Edit > Select All": "reaches the focused text control: act key a with command",
+    "Edit > AutoFill*": "AppKit's own",
+    "Edit > Start Dictation…": "AppKit's own",
+    "Edit > Emoji & Symbols": "AppKit's own",
+    "View > Enter Full Screen": "AppKit windowing: the window tool",
+    "Window > Minimize": "AppKit windowing: the window tool",
+    "Window > Zoom": "AppKit windowing: the window tool",
+    "Window > Bring All to Front": "AppKit windowing: the window tool",
+    "File > Close Window": "the window tool's close",
+    "File > Close All": "the window tool's close, for each window",
+    "Edit > Undo": "the library forwards ⌘Z to the focused text element; an app with its own history maps it",
+    "Edit > Redo": "the library forwards ⇧⌘Z to the focused text element; an app with its own history maps it"
+  },
+  "apps": {
+    "Renderer": {
+      "launch": {
+        "width": 1360,
+        "height": 810
+      },
+      "menus": {
+        "File > New Scene": "scene.new",
+        "File > Open Scene…": "scene.open",
+        "File > Save Scene": "scene.save",
+        "File > Save Scene As…": "scene.save",
+        "Edit > Undo": "scene.undo",
+        "Edit > Redo": "scene.redo",
+        "Object > Add Cube": "scene.add",
+        "Object > Add Sphere": "scene.add",
+        "Object > Add Plane": "scene.add",
+        "Object > Duplicate Selection": "scene.duplicate",
+        "Object > Delete Selection": "scene.delete",
+        "Workspace > Show Chat": "workspace.toggleChat",
+        "Workspace > Hide Chat": "workspace.toggleChat",
+        "Workspace > Show Outliner": "workspace.showPanel",
+        "Workspace > Show Inspector": "workspace.showPanel",
+        "Workspace > Show Lights": "workspace.showPanel",
+        "Workspace > Show Shader": "workspace.showPanel",
+        "Workspace > Show Renders": "workspace.showPanel",
+        "Workspace > New Viewport": "workspace.newViewport",
+        "Workspace > Reset Panel Layout": "workspace.resetLayout"
+      },
+      "unexercised": {
+        "chat.send": "starts a real Claude turn, which costs the user's usage",
+        "chat.stop": "needs a running Claude turn",
+        "chat.decide": "needs a pending approval from a real Claude turn",
+        "chat.undo": "needs a finished Claude turn",
+        "chat.rewind": "needs a finished Claude turn",
+        "chat.runPlan": "needs a plan from a real Claude turn"
+      }
+    },
+    "Editor": {
+      "menus": {
+        "File > Open Folder…": "editor.openFolder"
+      }
+    },
+    "Demo": {
+      "menus": {
+        "File > New Window": "demo.openWindow",
+        "File > Open Shared State Window": "demo.openWindow",
+        "File > Open Workspace Window": "demo.openWindow"
+      }
+    },
+    "Storybook": {
+      "menus": {
+        "Story > Next Story": "storybook.next",
+        "Story > Previous Story": "storybook.previous",
+        "Story > Canvas": "storybook.setMode",
+        "Story > Docs": "storybook.setMode",
+        "Story > Cycle Appearance": "storybook.cycleAppearance",
+        "Story > Actual Size": "storybook.zoom",
+        "Story > Zoom In": "storybook.zoom",
+        "Story > Zoom Out": "storybook.zoom",
+        "Story > Toggle Outline": "storybook.toggleOutline",
+        "Story > Reset Args": "storybook.resetArgs",
+        "Story > Clear Actions": "storybook.clearActions"
+      }
+    }
+  }
+}

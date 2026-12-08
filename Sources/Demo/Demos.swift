@@ -109,6 +109,13 @@ final class Demos : SingleChildElement {
     self.scene = scene
     self.selected = scene.storage.value(Demos.selectedKey, default: DemoPage.text)
     super.init()
+    DemoWindows.shared.register(self, window: scene.id, sceneID: scene.sceneID, page: self.selected)
+  }
+
+  /// Shows `page`: the write a sidebar link makes through its selection binding, and what
+  /// `demo.selectPage` calls, on this window's thread.
+  func select(_ page: DemoPage) {
+    self.selected = page
   }
 
   @UIElementBuilder var body: [UIElement] {
@@ -124,6 +131,7 @@ final class Demos : SingleChildElement {
         // Built each time a demo is selected, the restored one included: the one place every
         // selection passes through, so it is saved here.
         self.scene.storage.set(demo, for: Demos.selectedKey)
+        DemoWindows.shared.note(demo, window: self.scene.id)
         return demo.make()
           .padding(demo.fillsPage ? 0 : 12)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

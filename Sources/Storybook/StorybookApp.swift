@@ -8,10 +8,10 @@ enum StorybookApp {
     if AutomationHost.runHeadlessIfRequested(scenes: StorybookScenes.all, configure: { app in
       StorybookScenes.resetForTesting()
       app.manageDocking(StorybookDock.space)
-    }, menus: { main, _ in StorybookCommands.install(in: main) }) { return }
+    }, commands: StorybookAutomation.commands, menus: { main, _ in StorybookCommands.install(in: main) }) { return }
     RetainedApplication.run(scenes: StorybookScenes.all) {
       DockWindows.manage(StorybookDock.space)
-      AutomationHost.enableLiveIfRequested()
+      AutomationHost.enableLiveIfRequested(commands: StorybookAutomation.commands)
     } menus: { main, _ in
       StorybookCommands.install(in: main)
     }

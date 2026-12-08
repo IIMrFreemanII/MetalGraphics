@@ -178,12 +178,15 @@ final class SceneDocument: @unchecked Sendable {
 
   /// Adds an object and selects it: at `position` (a plane keeps y = 0, other shapes rest on
   /// the ground) or at the origin.
-  func add(_ shape: SceneShape, at position: SIMD3<Float>? = nil) {
+  /// Adds a `shape`, selected. `customize` adjusts the new object before it joins the scene
+  /// (the `scene.add` command's name, transform and material).
+  func add(_ shape: SceneShape, at position: SIMD3<Float>? = nil, customize: ((inout SceneObject) -> Void)? = nil) {
     edit { state in
       var object = SceneObject(shape: shape)
       object.name = Self.uniqueName(object.name, among: Set(state.scene.objects.map(\.name)))
       if let position { object.transform.position = [position.x, 0, position.z] }
       if shape != .plane { object.transform.position.y = 0.5 }
+      customize?(&object)
       state.scene.objects.append(object)
       state.selection = object.id
     }

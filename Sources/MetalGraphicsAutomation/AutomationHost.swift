@@ -13,6 +13,28 @@ import simd
   /// The process's CPU time and the wall clock at the last `perf`, which the next one measures from.
   private static var lastPerf = (wall: ProcessInfo.processInfo.systemUptime, cpu: processCPUSeconds())
 
+  /// What `settle()` runs outside an automation session: a test calling commands over its own
+  /// `HeadlessApp` sets it to settle that app.
+  public static var settleForTesting: (@MainActor () -> Void)?
+
+  /// Lets the windows take in what a command just changed, so its result can show it: a tab it
+  /// opened mounted, a caret placed. Most commands change a model the windows read on their next
+  /// frame; one that returns state read from the windows awaits this first. Headless: steps the
+  /// app until nothing is left to draw (at most 120 frames). Live: waits until every window is
+  /// idle, at most `timeout`. Costs nothing outside a command.
+  public static func settle(timeout: TimeInterval = 2) async {
+    if let headless {
+      headless.app.settle(maxFrames: 120)
+    } else if let live {
+      let deadline = ProcessInfo.processInfo.systemUptime + timeout
+      repeat {
+        try? await Task.sleep(nanoseconds: 16_000_000)  // a frame for the windows to start on it
+      } while !(await live.isIdle()) && ProcessInfo.processInfo.systemUptime < deadline
+    } else {
+      settleForTesting?()
+    }
+  }
+
   /// Call before creating native windows. Returns false unless headless mode was requested;
   /// when enabled, serves requests on the AppKit run loop without showing a window.
   public static func runHeadlessIfRequested(

@@ -91,6 +91,14 @@ final class FileEditorPanel : SingleChildElement {
     }
     file.onEdit = { [unowned self] origin in self.assist?.edited(origin) }
     file.onSaved = { [unowned self] in self.language?.saved() }
+    // What automation runs for ⌘S, closing without saving and the status line's caret.
+    file.saveAction = { [unowned self] in self.save() }
+    file.discardAction = { [unowned self] in self.discardUnsaved() }
+    file.caret = { [unowned self] in
+      guard let head = self.controller.editor?.state.selection.primary.head else { return nil }
+      let (line, column) = self.file.document.position(of: head)
+      return (line + 1, column + 1)
+    }
     self.assist?.onCompletion = { [unowned self] shown in
       if let (rows, inset) = shown {
         self.completionRows = rows
@@ -137,6 +145,7 @@ final class FileEditorPanel : SingleChildElement {
       }
       ZStack(alignment: .topLeading) {
         TextEditor(document: self.file.document)
+          .label(self.file.name)
           .styler(self.styler)
           .lineNumbers(true)
           .bracketMatching(true)
@@ -311,8 +320,12 @@ final class FileEditorPanel : SingleChildElement {
   }
 
   private func discardAndClose() {
-    OpenFiles.shared.forgetUnsaved(panel: self.panel.id)
+    self.discardUnsaved()
     self.panel.close()
+  }
+
+  private func discardUnsaved() {
+    OpenFiles.shared.forgetUnsaved(panel: self.panel.id)
   }
 
   /// The file's name, and a dot while unsaved, each written only when it changes. The tab's

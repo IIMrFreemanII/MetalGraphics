@@ -178,6 +178,16 @@ enum IDE {
     }
   }
 
+  /// Picks the tab showing `path`, as clicking it does. False when no tab shows it.
+  @discardableResult
+  static func selectFile(_ path: String) -> Bool {
+    self.space.update { layout -> Bool in
+      guard let existing = self.panel(showing: path, in: layout) else { return false }
+      layout.select(panel: existing)
+      return true
+    }
+  }
+
   /// Shows `path` in a tab, with the caret at `line`, `column` (from 1; the column in UTF-8
   /// bytes, as compilers count): a problem, from the list.
   static func openFile(_ path: String, line: Int, column: Int) {

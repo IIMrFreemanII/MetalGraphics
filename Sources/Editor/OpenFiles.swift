@@ -18,6 +18,13 @@ final class FileBinding: TextDocumentListener {
   var onEdit: ((EditOrigin) -> Void)?
   /// Told when it was saved, from its tab or with the others.
   var onSaved: (() -> Void)?
+  /// What the panel does for ⌘S: saves, clears what it kept and its problem line. True when saved.
+  /// Set by the panel, run on its thread (`OpenFiles.perform`).
+  var saveAction: (() -> Bool)?
+  /// Drops the unsaved text its panel kept: closing without saving.
+  var discardAction: (() -> Void)?
+  /// The caret's line and column, from 1, while the file is shown.
+  var caret: (() -> (line: Int, column: Int)?)?
 
   private var encoding: String.Encoding = .utf8
   private var hasBOM = false
@@ -108,6 +115,8 @@ final class OpenFiles: @unchecked Sendable {
   private struct Entry {
     weak var binding: FileBinding?
     let executor: ThreadExecutor
+    /// Headless windows live on the main thread, and their posted work waits for the next step.
+    let onMainThread: Bool
   }
 
   private let lock = NSLock()
@@ -120,7 +129,7 @@ final class OpenFiles: @unchecked Sendable {
     let executor = ThreadState.current.executor
     self.lock.withLock {
       self.entries.removeAll { $0.binding == nil || $0.binding === binding }
-      self.entries.append(Entry(binding: binding, executor: executor))
+      self.entries.append(Entry(binding: binding, executor: executor, onMainThread: Thread.isMainThread))
     }
   }
 
@@ -130,6 +139,41 @@ final class OpenFiles: @unchecked Sendable {
     self.forEachFile(then: then) { binding in
       guard binding.isDirty else { return }
       try? binding.save()
+    }
+  }
+
+  /// Runs `body` with the file open at `path`, on its window's thread (at once when that is the
+  /// current one), and returns what it returned; nil when no panel has the file open.
+  func perform<T: Sendable>(path: String, _ body: @escaping @Sendable (FileBinding) -> T) async -> T? {
+    let entry = self.lock.withLock { self.entries.first { $0.binding?.path == path } }
+    guard let entry else { return nil }
+    return await self.perform(entry, body)
+  }
+
+  /// Saves every dirty file, as ⌘⌥S does, and returns when all are written.
+  func saveAllAndWait() async {
+    let entries = self.lock.withLock {
+      self.entries.removeAll { $0.binding == nil }
+      return self.entries
+    }
+    for entry in entries {
+      _ = await self.perform(entry) { binding in
+        if binding.isDirty { try? binding.save() }
+      }
+    }
+  }
+
+  /// Runs `body` on the entry's thread: at once when that is this one (a headless window's tree
+  /// is on the main thread, whose posted work would wait for a step that a command awaiting it
+  /// holds up), else posted there.
+  private func perform<T: Sendable>(_ entry: Entry, _ body: @escaping @Sendable (FileBinding) -> T) async -> T? {
+    guard let binding = entry.binding else { return nil }
+    if entry.executor === ThreadState.current.executor || (entry.onMainThread && Thread.isMainThread) {
+      return body(binding)
+    }
+    let box = WeakBinding(binding)
+    return await withCheckedContinuation { continuation in
+      entry.executor.post { continuation.resume(returning: box.binding.map(body)) }
     }
   }
 

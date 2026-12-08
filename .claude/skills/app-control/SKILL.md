@@ -7,6 +7,8 @@ description: Control and test MetalGraphics applications through their MCP autom
 
 Use MCP for app interaction when the bridge is available. Headless is the default for retained UI, layout, input, and rendering verification. Use live mode for AppKit windows, native menus/dialogs, and visible presentation. Follow an explicitly requested mode.
 
+The general rules (the contract, what a new feature ships with, the verify loop) are the global `automation-first` skill's; this repository is its reference implementation. This page is what is particular to these four apps. Before landing a feature, run `python3 Tools/smoke.py` and `python3 Tools/coverage.py`: the latter fails when a menu item has no command, or a command is undocumented here or in `docs/Automation.md`, or no smoke check or test calls it.
+
 ## Connect
 
 Build the server and the app you need from the repository root:
@@ -67,7 +69,9 @@ Scene (`scene.*`), all on the shared document and its undo history:
 - `renameObject` `{"id", "name"}`: one undo step; a taken name gets a number.
 - Lights: `addLight` (`kind` directional/point/spot, optional `id`, `name`, `direction`, `position`, `color`, `intensity` 0–10000, `range`, `spotAngle` 1–89, `castsShadows`; at most 8), `updateLight` (`id` plus any of those, optional `group`), `removeLight` (`id`). `light` sets the sun's `direction`; `shadows` takes `enabled`.
 - `applyPatch`: explicit-ID operations with `documentID` and `expectedRevision` from `inspect`, applied atomically. Schemas in [Automation.md](../../../docs/Automation.md).
-- `save`, `open`: an absolute `path`.
+- `save`, `open`: an absolute `path`. `new` (File > New Scene) fails with `unsaved_changes` over edits unless `discard: true`.
+
+Workspace (`workspace.*`), the Workspace menu's paths: `inspect` (`chat`, `railPanel`, `railFolded`, `panels`, `viewports`), `setChat` (`visible`), `toggleChat`, `showPanel` (`panel`: Outliner, Inspector, Lights, Shader, Renders), `newViewport` (returns `viewportID`), `resetLayout`.
 
 Viewport and camera, routed to a viewport (`viewportID` from `camera.inspect`, optional with one viewport):
 
@@ -89,6 +93,16 @@ The Chat column runs Claude Code with the user's sign-in (`claude auth login`; n
 A turn costs the user's Claude usage: send one only when the task needs it. More in [Automation.md](../../../docs/Automation.md#chat) and [Renderer.md](../../../docs/Renderer.md#chat-with-claude).
 
 To test navigation through real input, use `act` with right-button `mouseDown`, `pointer` motion, and `keyDown`/`keyUp` for WASD/QE. Headless `step` advances held movement; release keys and the mouse in cleanup. Held inputs default to zero settling frames. Click and drag accept `modifiers` and `button`, so Command-click tests actual multi-selection. The viewport only flies while right mouse is captured; prompt typing must not move it.
+
+## Editor, Demo and Storybook commands
+
+Each returns its app's `inspect`; arguments in [Automation.md](../../../docs/Automation.md#editor-operations).
+
+- Editor: `editor.inspect` (folder, tabs, active file, caret, build), `editor.openFolder` (absolute `path`), `editor.openFile` (`path`, optional `line`, `column`), `editor.selectTab`, `editor.save`, `editor.saveAll`, `editor.closeTab` (an edited tab needs `save` or `discard`), `editor.build`, `editor.run`, `editor.test`, `editor.stop`.
+- Demo: `demo.inspect` (pages, scenes, windows), `demo.selectPage` (`page`, optional `window`), `demo.openWindow` (`scene`: main, shared, workspace).
+- Storybook: `storybook.inspect`, `storybook.select` (`story`: `Component/Story`), `storybook.next`, `storybook.previous`, `storybook.setMode`, `storybook.setAppearance`, `storybook.cycleAppearance`, `storybook.zoom` (`to`: actual, in, out), `storybook.toggleOutline`, `storybook.setArg` (`name`, `value`), `storybook.resetArgs`, `storybook.clearActions`.
+
+All four register `state.save` and `state.restore`, so `state` and `relaunch` keep what each shows.
 
 ## Native windows and dialogs
 

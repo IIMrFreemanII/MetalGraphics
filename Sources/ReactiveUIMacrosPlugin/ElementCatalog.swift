@@ -1275,6 +1275,10 @@ enum ElementCatalog {
       name: "accessibilityLabel", labels: [nil],
       produces: "FormControl", setter: "setAccessibilityLabel", combine: .identity, inPlaceOn: formControls
     ),
+    "label": ModifierSpec(
+      name: "label", labels: [nil],
+      produces: "TextEditor", setter: "setLabel", combine: .identity, inPlaceOn: ["TextEditor"]
+    ),
     "lineWrapping": ModifierSpec(
       name: "lineWrapping", labels: [nil],
       produces: "TextEditor", setter: "setLineWrapping", combine: .identity, animatable: true, inPlaceOn: ["TextEditor"]
