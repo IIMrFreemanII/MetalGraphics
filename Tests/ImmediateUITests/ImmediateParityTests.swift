@@ -1,5 +1,9 @@
 import Foundation
+import AppKit
 import XCTest
+import simd
+@testable import MetalGraphicsCore
+@testable import ImmediateUI
 
 /// Every design-system component (`DesignSystemWeb/meta.mjs`) has an immediate counterpart, or is
 /// named here as one that has none on purpose. A component added to the design system fails this
@@ -87,5 +91,55 @@ final class ImmediateParityTests: XCTestCase {
     XCTAssertGreaterThan(names.count, 20, "read the components from meta.mjs")
     let missing = names.filter { Self.counterparts[$0] == nil && Self.exempt[$0] == nil }
     XCTAssertEqual(missing, [], "design-system components with no immediate counterpart: add one, or a reason in `exempt`")
+  }
+
+  /// The exemptions are only what gains nothing from immediate mode: the Renderer's chat and the
+  /// Editor's chrome. Anything else needs a counterpart.
+  func testOnlyTheChatAndEditorChromeAreExempt() {
+    let allowed: Set<String> = [
+      "ChatMessage", "MarkdownText", "ThinkingBlock", "ToolCallCard", "PlanChecklist", "DiffView", "ApprovalCard",
+      "ChatComposer", "ReferenceChip", "MentionPopup", "CompletionList", "StatusBar",
+    ]
+    XCTAssertEqual(Set(Self.exempt.keys).subtracting(allowed), [])
+  }
+
+  /// One screen using the counterparts the parity plan added, so a renamed or removed function
+  /// breaks this build rather than leaving a stale name in `counterparts`.
+  @MainActor
+  func testTheCounterpartsCompileAndRecord() {
+    final class Model: @unchecked Sendable {
+      var level = 0
+      var tint = float4(0.2, 0.4, 0.9, 1)  // design: test data
+      var due = Date(timeIntervalSinceReferenceDate: 800_000_000)
+      var shown = false
+      var path: [Int] = []
+      var layout = DockLayout(hosts: [DockHost(id: "main", root: .tabs(DockTabs(id: "t", panels: ["a"], selected: "a")))])
+    }
+    let m = Model()
+    let h = ImmediateHarness(size: float2(900, 700)) { ui in
+      ui.splitView("split", .fill(), sidebar: { _ = ui.sidebarLink("Page", selected: true) }, detail: {
+        ui.navigationStack("stack", depth: m.path.count, .fill(), title: { _ in "Root" }, onBack: { m.path.removeLast() }) { _ in
+          ui.vstack(.spacing(4).alignment(.leading)) {
+            ui.icon(.folder)
+            ui.animatedIcon(.chevronRight, active: true)
+            ui.image(ui.loadImage(svg: "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4' viewBox='0 0 4 4'><rect width='4' height='4'/></svg>"))
+            ui.canvas("c", width: 10, height: 10) { c in c.circle(center: float2(5, 5), radius: 4).fill(.accent) }
+            ui.picker("Level", selection: &m.level, count: 2, title: { _ in "Option" })
+            ui.colorPicker("Tint", color: &m.tint)
+            ui.datePicker("Due", date: &m.due)
+            _ = ui.pressable("Press") { ui.text("Press") }
+            ui.keyScope("scope") { _ = ui.shortcut(Shortcut(KeyEquivalent("k"), .command)) }
+            ui.geometry("geo", .frame(height: 20)) { size in ui.text("\(Int(size.x))") }
+            ui.firstThatFits(.horizontal, count: 2) { i in ui.text(i == 0 ? "Wide option" : "Narrow") }
+            ui.transition("t", .opacity) { ui.text("Shown", .shadow(radius: 2).scale(0.9)) }
+            ui.presentInWindow("w", kind: .sheet, isPresented: m.shown, onDismiss: { m.shown = false }, content: { ui in ui.text("In a window") })
+            _ = ui.dockArea("dock", layout: &m.layout, host: "main", .frame(height: 80)) { _ in ui.text("Panel") }
+          }
+        }
+      })
+    }
+    h.step(frames: 2)
+    XCTAssertTrue(h.context.automationNodes().contains { $0.label == "Level" })
+    XCTAssertTrue(h.context.automationNodes().contains { $0.label == "Panel" })
   }
 }

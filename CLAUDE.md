@@ -60,7 +60,7 @@ It never imports `MetalGraphicsLib`. It is written data-oriented (flat columns o
 indices, linear passes, no allocation in steady state): keep it so, and keep
 `ImmediateBudgetTests` and `ImmediatePassBenchTests` green in release builds. Guide:
 `docs/ImmediateMode.md`; plan and benchmark comparison: `docs/ImmediateModePlan.md`; what is
-left to port from the retained UI: `docs/ImmediateParityPlan.md`.
+the port of the rest of the retained UI (icons, effects, pickers, canvas, navigation, windows, gestures): `docs/ImmediateParityPlan.md`.
 
 ## Automation
 

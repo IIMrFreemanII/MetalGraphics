@@ -34,6 +34,7 @@ SCENARIO_TEXT = {
     "s7-resize": "live window resize over a form of about N elements",
     "s8-windows": "the s2 screen in several windows at once",
     "s9-glass": "N frosted-glass panels over moving stripes",
+    "s10-rich": "N cards with animated icons and shadows; one row inserted and one removed, with transitions, every 0.5 s",
 }
 
 COLOURS = ["#2f7ed8", "#e8743b", "#2ca02c", "#9467bd", "#d62728", "#8c564b"]
