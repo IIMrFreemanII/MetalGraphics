@@ -78,6 +78,40 @@ public enum BenchSpec {
   /// The stripes behind the panels: 24 pt bands, moving right at 60 pt/s.
   public static let stripeWidth: Double = 24
   public static let stripeSpeed: Double = 60
+
+  // MARK: s10: rich rows
+
+  /// A row's card: this high, `richSpacing` apart, its content inset `richInset` on each side.
+  public static let richRowHeight: Double = 36
+  public static let richSpacing: Double = 8
+  public static let richInset: Double = 10
+  public static let richCornerRadius: Double = 8
+  /// The card's soft shadow.
+  public static let richShadowRadius: Double = 4
+  public static let richShadowY: Double = 2
+  /// The chevron's box, in points.
+  public static let richIconSize: Double = 12
+  /// One row in `richFlipFraction` flips its icon every `richFlipPeriod` seconds.
+  public static let richFlipFraction = 10
+  public static let richFlipPeriod: Double = 1
+  /// A row is removed and another inserted every `richEditPeriod` seconds, each moving and fading
+  /// over `richTransition` seconds.
+  public static let richEditPeriod: Double = 0.5
+  public static let richTransition: Double = 0.25
+
+  /// Whether the driver edits the rich list at `tick`.
+  public static func richEdits(tick: Int) -> Bool { tick % Int(richEditPeriod * ticksPerSecond) == 0 }
+
+  /// The flip second the driver is in at `tick` (0 before the first flip).
+  public static func richSecond(tick: Int) -> Int { tick / Int(richFlipPeriod * ticksPerSecond) }
+
+  /// Whether row `id`'s icon is active after `second` flips-seconds: the rows whose id has the
+  /// remainder `second % richFlipFraction` flip at each second, so each row flips every ten.
+  public static func richActive(id: Int, second: Int) -> Bool {
+    let r = id % richFlipFraction
+    let flips = r == 0 ? second / richFlipFraction : (second >= r ? (second - r) / richFlipFraction + 1 : 0)
+    return flips % 2 == 1
+  }
 }
 
 /// One row of the row scenarios.
@@ -244,5 +278,38 @@ extension Array where Element == BenchRow {
       let row = self.remove(at: from)
       self.insert(row, at: to)
     }
+  }
+}
+
+/// The edits of the rich scenario (s10), one per `BenchSpec.richEditPeriod`, the same in every
+/// app: one row removed and one inserted at seeded positions, so the list keeps its size.
+public struct RichScript: Sendable {
+  public struct Edit: Sendable {
+    public let remove: Int
+    public let row: BenchRow
+    /// The insert's index, in the list after the removal.
+    public let insert: Int
+  }
+
+  private var random = SeededRandom(seed: 1010)
+  private var nextID: Int
+
+  /// Edits a list that starts as `BenchData.rows(initialCount)`.
+  public init(initialCount: Int) { self.nextID = initialCount }
+
+  /// The next edit for a list of `count` rows.
+  public mutating func next(count: Int) -> Edit {
+    let remove = self.random.next(below: count)
+    let row = BenchData.row(id: self.nextID, random: &self.random)
+    self.nextID += 1
+    return Edit(remove: remove, row: row, insert: self.random.next(below: count))
+  }
+}
+
+extension Array where Element == BenchRow {
+  /// Applies a rich edit to this copy of the list.
+  public mutating func apply(_ edit: RichScript.Edit) {
+    if edit.remove < self.count { self.remove(at: edit.remove) }
+    self.insert(edit.row, at: Swift.min(edit.insert, self.count))
   }
 }

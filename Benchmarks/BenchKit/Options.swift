@@ -20,6 +20,8 @@ public enum Scenario: String, CaseIterable, Codable, Sendable {
   case windows = "s8-windows"
   /// N frosted-glass panels over stripes that move.
   case glass = "s9-glass"
+  /// A list of N rows with animated icons, shadows and insert/remove transitions.
+  case rich = "s10-rich"
 
   public var defaultN: Int {
     switch self {
@@ -32,6 +34,7 @@ public enum Scenario: String, CaseIterable, Codable, Sendable {
     case .resize: 200
     case .windows: 500
     case .glass: 5
+    case .rich: 200
     }
   }
 
@@ -41,7 +44,7 @@ public enum Scenario: String, CaseIterable, Codable, Sendable {
   /// screen changes only through its own animations, or not at all.
   public var isDriven: Bool {
     switch self {
-    case .scroll, .edits, .fanOut, .resize: true
+    case .scroll, .edits, .fanOut, .resize, .rich: true
     case .staticTree, .redraw, .animations, .windows, .glass: false
     }
   }

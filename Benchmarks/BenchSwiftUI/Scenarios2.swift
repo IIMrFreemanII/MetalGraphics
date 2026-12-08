@@ -232,3 +232,68 @@ struct GlassScenario: View {
     }
   }
 }
+
+// MARK: s10
+
+@Observable @MainActor
+final class RichModel {
+  var rows = BenchData.rows(benchOptions.n)
+  /// The flip second the driver last reached.
+  var second = 0
+  @ObservationIgnored var script = RichScript(initialCount: benchOptions.n)
+
+  func step(tick: Int) {
+    if tick % Int(BenchSpec.richFlipPeriod * BenchSpec.ticksPerSecond) == 0 {
+      second = BenchSpec.richSecond(tick: tick)
+    }
+    guard BenchSpec.richEdits(tick: tick) else { return }
+    let edit = script.next(count: rows.count)
+    withAnimation(.easeInOut(duration: BenchSpec.richTransition)) { rows.apply(edit) }
+  }
+}
+
+struct RichScenario: View {
+  @State private var model = RichModel()
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: BenchSpec.richSpacing) {
+        ForEach(model.rows) { RichRow(row: $0, model: model) }
+      }
+      .padding(BenchSpec.padding)
+    }
+    .onAppear {
+      let model = model
+      BenchMount.first { tick in MainActor.assumeIsolated { model.step(tick: tick) } }
+    }
+  }
+}
+
+/// A card: a chevron that turns when its row flips, a title and a detail, with a soft shadow.
+struct RichRow: View {
+  let row: BenchRow
+  let model: RichModel
+
+  var body: some View {
+    let active = BenchSpec.richActive(id: row.id, second: model.second)
+    HStack(spacing: BenchSpec.rowSpacing) {
+      Image(systemName: "chevron.right")
+        .font(.system(size: BenchSpec.richIconSize))
+        .foregroundStyle(.secondary)
+        .rotationEffect(.degrees(active ? 90 : 0))
+        .animation(.spring, value: active)
+        .frame(width: BenchSpec.richIconSize, height: BenchSpec.richIconSize)
+      Text(row.title)
+        .frame(width: 120, alignment: .leading)
+      Text(row.detail)
+        .foregroundStyle(.secondary)
+    }
+    .padding(.horizontal, BenchSpec.richInset)
+    .frame(maxWidth: .infinity, minHeight: BenchSpec.richRowHeight, maxHeight: BenchSpec.richRowHeight, alignment: .leading)
+    .background(
+      RoundedRectangle(cornerRadius: BenchSpec.richCornerRadius).fill(Color(nsColor: .controlBackgroundColor))
+        .shadow(radius: BenchSpec.richShadowRadius, y: BenchSpec.richShadowY)
+    )
+    .transition(.opacity.combined(with: .slide))
+  }
+}

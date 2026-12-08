@@ -114,6 +114,37 @@ MetalGraphics: `.glass(.popover, in: .rect(cornerRadius:))`. SwiftUI: `.glassEff
 in: .rect(cornerRadius:))`; SwiftUI variant `material`: `.background(.regularMaterial, in:
 .rect(cornerRadius:))`.
 
+## s10-rich: animated icons, shadows and transitions
+
+A vertical scroll view (padding inside it) holding an **eager** vertical stack, spacing
+`richSpacing` (8), of `n` cards, keyed by `row.id`, never scrolled. A card: full width,
+`richRowHeight` (36) high, content inset `richInset` (10) either side, horizontal stack, spacing 8,
+centred, `BenchData.rows(n)` data, over a `controlBackground` fill with corner radius 8 and a soft
+shadow (radius `richShadowRadius` 4, y `richShadowY` 2):
+
+1. A chevron, `richIconSize` (12) square, secondary label colour, turned open when active.
+2. `row.title`, fixed width 120, leading.
+3. `row.detail`, secondary label colour.
+
+Two timed drivers, from the 60 Hz tick (`BenchSpec.richEdits`, `richSecond`, `richActive`):
+
+- Every `richFlipPeriod` (1 s) the chevrons of one row in ten (`id % 10 == second % 10`) flip
+  their `active` state, so a few icons animate at any time. MetalGraphics:
+  `AnimatedIcon(.chevronRight, active:)`; immediate: `ui.animatedIcon(.chevronRight, active:)`;
+  SwiftUI: `Image(systemName: "chevron.right")` rotated 90 degrees, `.animation(.spring,
+  value:)`, its nearest twin (SwiftUI has no animated glyphs).
+- Every `richEditPeriod` (0.5 s) one row is removed and one inserted, both at positions from one
+  `RichScript(initialCount: n)` (seeded, the same sequence in every app), each with an opacity
+  plus slide transition over `richTransition` (0.25 s). MetalGraphics: `.transition(.opacity
+  .combined(with: .move(...)))` (it has no `slide`, so a move of the row's width, in from the
+  leading edge and out past the trailing one) with the edit inside `withAnimation(.easeInOut)`;
+  immediate: `ui.transition("row", .opacity.combined(with: .slide), duration: 0.25)` inside
+  `ui.id(index: row.id)`; SwiftUI: `.transition(.opacity.combined(with: .slide))` with the edit in
+  `withAnimation(.easeInOut(duration: 0.25))`.
+
+Nothing else moves. The list is eager (not lazy) in all three, because a removed row has to be
+recorded for its transition to play out.
+
 ## The immediate-mode app
 
 `BenchImmediate` draws the same screens with `ImmediateUI` (`docs/ImmediateMode.md`): one frame

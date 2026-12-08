@@ -39,6 +39,9 @@ final class BenchWindow: @unchecked Sendable {
   private var rows: [BenchRow]
   private var colors: [float4]
   private var script: EditScript
+  // s10: its own edits, and the flip second the step last reached.
+  private var richScript: RichScript
+  private var second = 0
   // s4: the offset the step asks for, applied at the start of the next frame.
   private var pendingScroll: Float?
   // s3: each square's two colours.
@@ -51,10 +54,11 @@ final class BenchWindow: @unchecked Sendable {
 
   init(options: BenchOptions) {
     self.options = options
-    let usesRows = [.staticTree, .scroll, .edits].contains(options.scenario)
+    let usesRows = [.staticTree, .scroll, .edits, .rich].contains(options.scenario)
     self.rows = usesRows ? BenchData.rows(options.n) : []
     self.colors = self.rows.map { .bench(BenchData.color(hue: $0.hue)) }
     self.script = EditScript(initialCount: options.n)
+    self.richScript = RichScript(initialCount: options.n)
     if options.scenario == .animations {
       let n = options.n
       for i in 0..<n {
@@ -77,6 +81,7 @@ final class BenchWindow: @unchecked Sendable {
     case .scroll: step = { [self] tick in self.scrollStep(tick) }
     case .edits: step = { [self] _ in self.editStep() }
     case .fanOut: step = { _ in BenchModel.shared.value += 1 }
+    case .rich: step = { [self] tick in self.richStep(tick) }
     default: break
     }
     _ = run.attachProbe(name: "window-\(BenchWindows.next())", role: .ui, step: step.map { step in
@@ -99,6 +104,7 @@ final class BenchWindow: @unchecked Sendable {
     case .fanOut: self.fanout(ui, font)
     case .resize: self.form(ui, font)
     case .glass: self.glass(ui, font)
+    case .rich: self.rich(ui, font)
     }
   }
 
@@ -261,6 +267,44 @@ final class BenchWindow: @unchecked Sendable {
             .frame(width: Float(BenchSpec.panelWidth), height: Float(BenchSpec.panelHeight), alignment: .center)
               .glass(.popover).cornerRadius(Float(BenchSpec.panelCornerRadius))
           )
+        }
+      }
+    }
+  }
+
+  // MARK: s10
+
+  private func richStep(_ tick: Int) {
+    if tick % Int(BenchSpec.richFlipPeriod * BenchSpec.ticksPerSecond) == 0 {
+      self.second = BenchSpec.richSecond(tick: tick)
+    }
+    guard BenchSpec.richEdits(tick: tick) else { return }
+    self.rows.apply(self.richScript.next(count: self.rows.count))
+  }
+
+  /// s10: an eager keyed list of cards, each an animated chevron, a title and a detail, with a
+  /// soft shadow and an opacity + slide transition. A removed row is drawn as a ghost until its
+  /// transition ends.
+  private func rich(_ ui: ImmediateContext, _ font: TextRole) {
+    let card = Style.padding(horizontal: Float(BenchSpec.richInset)).frame(height: Float(BenchSpec.richRowHeight))
+      .fill(.horizontal).spacing(Float(BenchSpec.rowSpacing)).background(.controlBackground)
+      .cornerRadius(Float(BenchSpec.richCornerRadius))
+      .shadow(radius: Float(BenchSpec.richShadowRadius), y: Float(BenchSpec.richShadowY))
+    ui.scroll("rows") {
+      ui.vstack(.alignment(.topLeading).padding(Float(BenchSpec.padding)).spacing(Float(BenchSpec.richSpacing)).fill(.horizontal)) {
+        for row in self.rows {
+          ui.id(index: row.id) {
+            ui.transition("row", .opacity.combined(with: .slide), duration: BenchSpec.richTransition, .fill(.horizontal)) {
+              ui.hstack(card) {
+                ui.animatedIcon(
+                  .chevronRight, active: BenchSpec.richActive(id: row.id, second: self.second),
+                  size: Float(BenchSpec.richIconSize), color: .secondaryLabel
+                )
+                ui.text(ImText(row.title), role: font, .frame(width: 120, alignment: .leading))
+                ui.text(ImText(row.detail), role: font, color: .secondaryLabel)
+              }
+            }
+          }
         }
       }
     }

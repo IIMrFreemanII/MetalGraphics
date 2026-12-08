@@ -235,21 +235,22 @@ class CompareTests(unittest.TestCase):
 
 
 class MatrixTests(unittest.TestCase):
-    def test_quick_is_nine_configs(self):
+    def test_quick_is_ten_configs(self):
         q = run.build_matrix("quick")
-        self.assertEqual(len(q), 9)
-        self.assertEqual([c.n for c in q], [1000, 500, 100, 10000, 1000, 100, 200, 500, 5])
+        self.assertEqual(len(q), 10)
+        self.assertEqual([c.n for c in q], [1000, 500, 100, 10000, 1000, 100, 200, 500, 5, 200])
         self.assertEqual(q[7].windows, 3)
         self.assertTrue(all(c.variant == "" and c.apps == run.ALL for c in q))
 
     def test_full_counts(self):
         f = run.build_matrix("full")
-        self.assertEqual(len(f), 47)
+        self.assertEqual(len(f), 49)
         by = lambda s: [c for c in f if c.scenario == s]
         self.assertEqual(len(by("s1-static")), 6)
         self.assertEqual(len(by("s2-redraw")), 12)
         self.assertEqual(len(by("s6-fanout")), 6)
         self.assertEqual(len(by("s8-windows")), 3)
+        self.assertEqual([c.n for c in by("s10-rich")], [200, 1000])
         self.assertEqual({c.windows for c in by("s8-windows")}, {1, 3, 6})
 
     def test_variant_app_filtering(self):
@@ -332,7 +333,7 @@ class MatrixTests(unittest.TestCase):
         sub.assert_not_called()
         popen.assert_not_called()
         out = buf.getvalue()
-        self.assertIn("54 runs over 9 configs", out)  # 9 configs x 3 apps x 2 runs, before any third
+        self.assertIn("60 runs over 10 configs", out)  # 10 configs x 3 apps x 2 runs, before any third
         self.assertIn("  immediate     s1-static", out)
 
     def test_failed_run_writes_error_result(self):
