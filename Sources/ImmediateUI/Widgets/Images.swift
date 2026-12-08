@@ -188,9 +188,42 @@ extension ImmediateContext {
 struct GlyphPayload: BitwiseCopyable {
   @usableFromInline var slot: Int32
   @usableFromInline var color: float4
-  @inlinable init(slot: Int32, color: float4) {
+  @usableFromInline var tints: GlyphTintColumns
+  @inlinable init(slot: Int32, color: float4, tints: GlyphTintColumns = GlyphTintColumns()) {
     self.slot = slot
     self.color = color
+    self.tints = tints
+  }
+}
+
+/// A `GlyphTints` as plain values, one colour per `GlyphTint` (NaN: not set), so a payload stays
+/// a bit-copyable value in a column.
+@usableFromInline
+struct GlyphTintColumns: BitwiseCopyable {
+  @usableFromInline var fill = float4(repeating: .nan)
+  @usableFromInline var badge = float4(repeating: .nan)
+  @usableFromInline var check = float4(repeating: .nan)
+  @usableFromInline var swift = float4(repeating: .nan)
+  @usableFromInline var fileType = float4(repeating: .nan)
+
+  @inlinable init() {}
+
+  init(_ tints: GlyphTints) {
+    if let c = tints[.fill] { self.fill = c }
+    if let c = tints[.badge] { self.badge = c }
+    if let c = tints[.check] { self.check = c }
+    if let c = tints[.swift] { self.swift = c }
+    if let c = tints[.fileType] { self.fileType = c }
+  }
+
+  var tints: GlyphTints {
+    var t = GlyphTints()
+    if !self.fill.x.isNaN { t[.fill] = self.fill }
+    if !self.badge.x.isNaN { t[.badge] = self.badge }
+    if !self.check.x.isNaN { t[.check] = self.check }
+    if !self.swift.x.isNaN { t[.swift] = self.swift }
+    if !self.fileType.x.isNaN { t[.fileType] = self.fileType }
+    return t
   }
 }
 
@@ -198,13 +231,15 @@ extension ImmediateContext {
   /// One of the design system's animated glyphs, played as the retained `AnimatedIcon` plays it:
   /// its host (the innermost button, row or other control it is recorded in) plays a one-shot as
   /// the pointer enters and squashes it while pressed; `active` holds an end state (nil: none);
-  /// `loop` repeats a motion; `mount` plays an entrance when it first appears. At its natural box,
-  /// or scaled so the longer side is `size`. Frames are asked for only while it moves.
+  /// `loop` repeats a motion; `mount` plays an entrance when it first appears; `speed` scales how
+  /// fast it plays (0.5 is half speed); `tints` colours the parts the page may colour (a split's
+  /// fill, the bell's badge, the checkmark…). At its natural box, or scaled so the longer side is
+  /// `size`. Frames are asked for only while it moves.
   ///
   ///     ui.animatedIcon(.chevronRight, active: isOpen, size: 10, color: .secondaryLabel)
   public func animatedIcon(
-    _ glyph: AnimatedGlyph, active: Bool? = nil, loop: Bool = false, mount: Bool = false, size: Float? = nil,
-    color: float4 = .label, _ style: Style = .none
+    _ glyph: AnimatedGlyph, active: Bool? = nil, loop: Bool = false, mount: Bool = false, speed: Float = 1,
+    tints: GlyphTints = GlyphTints(), size: Float? = nil, color: float4 = .label, _ style: Style = .none
   ) {
     // Its id: the glyph under the innermost container that has one (the control it sits in).
     // Two of one glyph in one control share a player; wrap one in `ui.id` to part them.
@@ -215,11 +250,11 @@ extension ImmediateContext {
     let isNew = self.glyphSlots.existing(id) < 0
     let slot = Int(self.glyphSlots.slot(for: id, frame: self.frame))
     if slot >= self.glyphPlayers.count {
-      self.glyphPlayers.append(AnimatedGlyphPlayer(glyph, active: active, loop: loop, playsMount: mount, now: self.time))
+      self.glyphPlayers.append(AnimatedGlyphPlayer(glyph, active: active, loop: loop, speed: speed, playsMount: mount, now: self.time))
       if mount { _ = self.glyphPlayers[slot].playEntrance(now: self.time) }
     } else if isNew || self.glyphPlayers[slot].glyph != glyph {
       self.glyphPlayers[slot].release()
-      self.glyphPlayers[slot] = AnimatedGlyphPlayer(glyph, active: active, loop: loop, playsMount: mount, now: self.time)
+      self.glyphPlayers[slot] = AnimatedGlyphPlayer(glyph, active: active, loop: loop, speed: speed, playsMount: mount, now: self.time)
       if mount { _ = self.glyphPlayers[slot].playEntrance(now: self.time) }
     }
     // The host: the innermost open container that takes pointer input.
@@ -235,6 +270,7 @@ extension ImmediateContext {
       }
       k -= 1
     }
+    if self.glyphPlayers[slot].speed != speed { self.glyphPlayers[slot].setSpeed(speed) }
     _ = self.glyphPlayers[slot].setHost(hovered: hovered, pressed: pressed, now: self.time)
     _ = self.glyphPlayers[slot].setActive(active, now: self.time)
     _ = self.glyphPlayers[slot].setLoop(loop, now: self.time)
@@ -247,7 +283,7 @@ extension ImmediateContext {
     var s = style
     if s.spec.x.mode == .fit { s.spec.x.mode = .fixed; s.spec.x.value = extent.x + s.spec.padding.y + s.spec.padding.w }
     if s.spec.y.mode == .fit { s.spec.y.mode = .fixed; s.spec.y.value = extent.y + s.spec.padding.x + s.spec.padding.z }
-    let payload = self.nodes.glyphs.append(GlyphPayload(slot: Int32(slot), color: color))
+    let payload = self.nodes.glyphs.append(GlyphPayload(slot: Int32(slot), color: color, tints: GlyphTintColumns(tints)))
     var meta: Int32 = -1
     if !style.help.isEmpty {
       var m = NodeMeta(label: style.help, role: .image)
@@ -267,6 +303,6 @@ extension ImmediateContext {
     let origin = position + float2(s.padding.y, s.padding.x) * scale
     let extent = size - float2(s.padding.y + s.padding.w, s.padding.x + s.padding.z) * scale
     guard extent.x > 0, extent.y > 0 else { return }
-    self.glyphPlayers[slot].draw(in: graphics, topLeft: origin, extent: extent, color: p.color, tints: GlyphTints(), opacity: dim)
+    self.glyphPlayers[slot].draw(in: graphics, topLeft: origin, extent: extent, color: p.color, tints: p.tints.tints, opacity: dim)
   }
 }

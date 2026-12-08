@@ -12,6 +12,8 @@ struct PickerState: BitwiseCopyable {
 enum PickerMetrics {
   /// `PopupFace`: the inset around the title, the accent tile at the trailing edge and its radius.
   static let faceInset = float4(3, 10, 3, 3)  // top, leading, bottom, trailing
+  /// `PopupFace` without the arrows: a plain pill.
+  static let pillInset = float4(3, 8, 3, 8)
   static let faceRadius: Float = 6
   static let tile: Float = 16
   static let tileRadius: Float = 4
@@ -36,24 +38,28 @@ extension ImmediateContext {
   /// menu style a pop-up button shows the selected title and opens a menu with a check mark on
   /// it (↑ ↓ move, Return picks, Escape closes; Return, Space or an arrow opens it while the
   /// button is focused); `.segmented` is `segmented`, `.inline` a list of rows under the label.
-  /// True on the frame the selection changes. `Picker`'s immediate counterpart.
+  /// True on the frame the selection changes. `indicator: false` draws the menu style as a plain
+  /// pill without the up-down arrows (the retained `.menuIndicator(.hidden)`); an empty `label`
+  /// draws no leading text. `Picker`'s immediate counterpart.
   ///
   ///     ui.picker("Level", selection: &level, count: 3) { i in names[i] }
   @discardableResult
   public func picker(
-    _ label: ImText, selection: inout Int, count: Int, style pickerStyle: PickerStyle = .menu, _ style: Style = .none,
-    title: (Int) -> ImText
+    _ label: ImText, selection: inout Int, count: Int, style pickerStyle: PickerStyle = .menu, indicator: Bool = true,
+    _ style: Style = .none, title: (Int) -> ImText
   ) -> Bool {
     switch pickerStyle {
     case .segmented: return self.segmented(label, selection: &selection, count: count, style, title: title)
     case .inline: return self.inlinePicker(label, selection: &selection, count: count, style, title: title)
-    case .menu: return self.menuPicker(label, selection: &selection, count: count, style, title: title)
+    case .menu: return self.menuPicker(label, selection: &selection, count: count, indicator, style, title: title)
     }
   }
 
   // MARK: Menu
 
-  private func menuPicker(_ label: ImText, selection: inout Int, count: Int, _ style: Style, title: (Int) -> ImText) -> Bool {
+  private func menuPicker(
+    _ label: ImText, selection: inout Int, count: Int, _ indicator: Bool, _ style: Style, title: (Int) -> ImText
+  ) -> Bool {
     let id = self.id(label)
     let faceID = self.id(id &+ 0x4D45)
     let disabled = style.flags.contains(.disabled)
@@ -85,7 +91,7 @@ extension ImmediateContext {
       self.spacer()
     }
     // The pop-up button: the title, and the up-down arrows on an accent tile.
-    let inset = PickerMetrics.faceInset
+    let inset = indicator ? PickerMetrics.faceInset : PickerMetrics.pillInset
     var button = Style()
       .padding(top: inset.x, leading: inset.y, bottom: inset.z, trailing: inset.w)
       .background(face.pressed ? .selection : .controlButton)
@@ -98,9 +104,11 @@ extension ImmediateContext {
     let meta = self.nodes.metas.append(buttonMeta)
     self.open(.hstack, button.spacing(PickerMetrics.tileGap), id: faceID, flags: .interactive, interact: face.slot, meta: meta)
     self.appendText(currentTitle, role: .body, color: .label, lineLimit: 1, style: Style())
-    self.open(.zstack, Style().frame(width: PickerMetrics.tile, height: PickerMetrics.tile).background(.accent).cornerRadius(PickerMetrics.tileRadius))
-    self.icon(.upDown, size: 10, color: .accentForeground)
-    self.close()
+    if indicator {
+      self.open(.zstack, Style().frame(width: PickerMetrics.tile, height: PickerMetrics.tile).background(.accent).cornerRadius(PickerMetrics.tileRadius))
+      self.icon(.upDown, size: 10, color: .accentForeground)
+      self.close()
+    }
     self.close()
     let anchor = self.lastSibling
     if state.open {
