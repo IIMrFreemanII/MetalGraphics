@@ -114,7 +114,7 @@ public final class GeometryChangeElement<Value: Equatable> : SingleChildElement 
 
   public override func calcPosition(_ position: float2) {
     self.proxy.origin = position
-    self.child?.calcPosition(position)
+    self.child?.layoutPosition(position)
 
     let value = self.transform(self.proxy)
     guard value != self.last, let context = self.context else { return }

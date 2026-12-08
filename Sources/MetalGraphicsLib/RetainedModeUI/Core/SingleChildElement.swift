@@ -32,7 +32,7 @@ open class SingleChildElement : UIElement {
   }
 
   open override func calcPosition(_ position: float2) {
-    child?.calcPosition(position)
+    child?.layoutPosition(position)
   }
 
   override func forEachChild(_ body: (UIElement) -> Void) {

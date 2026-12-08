@@ -64,10 +64,10 @@ public final class OverlayElement : SingleChildElement {
   }
 
   public override func calcPosition(_ position: float2) {
-    self.child?.calcPosition(position)
+    self.child?.layoutPosition(position)
     // The content's stack is smaller than this when the content is, and larger when it spills
     // past it; either way its guides meet this element's.
     let offset = self.alignedOffset(self.content, self.alignment, in: self.size, ProposedSize(self.size), self.content.getSize())
-    self.content.calcPosition(position + offset)
+    self.content.layoutPosition(position + offset)
   }
 }

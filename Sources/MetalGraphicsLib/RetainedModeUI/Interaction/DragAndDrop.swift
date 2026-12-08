@@ -83,7 +83,7 @@ final class DragPreviewLayer : SingleChildElement {
   }
 
   override func calcPosition(_ position: float2) {
-    self.child?.calcPosition(position)
+    self.child?.layoutPosition(position)
   }
 
   override var localEffect: EffectState {
@@ -226,7 +226,7 @@ public class DropDestinationBase : SingleChildElement {
 
   public override func calcPosition(_ position: float2) {
     self.position = position
-    self.child?.calcPosition(position)
+    self.child?.layoutPosition(position)
   }
 }
 

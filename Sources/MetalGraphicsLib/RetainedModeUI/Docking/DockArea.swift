@@ -261,9 +261,9 @@ public final class DockArea : MultiChildElement {
 
   override public func calcPosition(_ position: float2) {
     self.position = position
-    self.background.calcPosition(position)
-    self.titleBar?.calcPosition(position)
-    self.docked.calcPosition(self.contentOrigin)
+    self.background.layoutPosition(position)
+    self.titleBar?.layoutPosition(position)
+    self.docked.layoutPosition(self.contentOrigin)
     for float in self.floatOrder {
       // Kept in, as a move keeps it: a layout saved in a bigger window, or above where the area
       // now starts, is placed back. The saved frame is left until the float moves.

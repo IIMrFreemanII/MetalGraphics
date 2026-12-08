@@ -333,7 +333,7 @@ final class NavigationEntry : UIRenderableElement {
 
   override func calcPosition(_ position: float2) {
     self.position = position
-    self.child?.calcPosition(position + (self.size - self.contentSize) * 0.5)
+    self.child?.layoutPosition(position + (self.size - self.contentSize) * 0.5)
   }
 
   /// The proposal where it is finite, the content's size elsewhere.
@@ -519,7 +519,7 @@ final class NavigationPages : UIElement {
 
   override func calcPosition(_ position: float2) {
     self.position = position
-    self.forEachShown { $0.calcPosition(position) }
+    self.forEachShown { $0.layoutPosition(position) }
   }
 
   /// The top page, and during a push or pop the other page it moves.
@@ -663,17 +663,17 @@ final class StackNavigationBar : UIRenderableElement {
   override func calcPosition(_ position: float2) {
     self.position = position
     let leading = self.leading
-    self.back.calcPosition(position + float2(leading, ((self.size.y - self.backSize.y) * 0.5).rounded()))
-    self.title.calcPosition(position + ((self.size - self.titleSize) * 0.5).rounded(.toNearestOrAwayFromZero))
+    self.back.layoutPosition(position + float2(leading, ((self.size.y - self.backSize.y) * 0.5).rounded()))
+    self.title.layoutPosition(position + ((self.size - self.titleSize) * 0.5).rounded(.toNearestOrAwayFromZero))
     var x = leading + (self.back.isHidden ? 0 : self.backSize.x + Self.itemSpacing)
     for (item, size) in zip(self.leadingItems, self.leadingSizes) {
-      item.calcPosition(position + float2(x, ((self.size.y - size.y) * 0.5).rounded()))
+      item.layoutPosition(position + float2(x, ((self.size.y - size.y) * 0.5).rounded()))
       x += size.x + Self.itemSpacing
     }
     var end = self.size.x - Self.inset
     for (item, size) in zip(self.trailingItems, self.trailingSizes).reversed() {
       end -= size.x
-      item.calcPosition(position + float2(end, ((self.size.y - size.y) * 0.5).rounded()))
+      item.layoutPosition(position + float2(end, ((self.size.y - size.y) * 0.5).rounded()))
       end -= Self.itemSpacing
     }
     if self.inTitleBar {
@@ -755,8 +755,8 @@ final class NavigationColumn : UIElement {
   }
 
   override func calcPosition(_ position: float2) {
-    self.titleBarPlacement.settle(position.y, self.context)
-    self.bar.calcPosition(position)
-    self.pages.calcPosition(position + float2(0, self.bar.height))
+    if self.titleBarPlacement.settle(position.y) { TitleBarPlacement.resize(self, self.context) }
+    self.bar.layoutPosition(position)
+    self.pages.layoutPosition(position + float2(0, self.bar.height))
   }
 }

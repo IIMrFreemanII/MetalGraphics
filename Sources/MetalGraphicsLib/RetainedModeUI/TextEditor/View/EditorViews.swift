@@ -41,8 +41,8 @@ final class EditorBody : MultiChildElement {
 
   override func calcPosition(_ position: float2) {
     self.position = position
-    self.gutterBox.calcPosition(position)
-    self.scrollView.calcPosition(position + float2(min(self.gutter.width, self.size.x), 0))
+    self.gutterBox.layoutPosition(position)
+    self.scrollView.layoutPosition(position + float2(min(self.gutter.width, self.size.x), 0))
   }
 }
 
@@ -71,6 +71,9 @@ final class EditorContentView : UIRenderableElement {
   override init() {
     super.init()
     self.child = self.attachments
+    // Shapes the lines in the scroll view's viewport as it is positioned, and the viewport moves
+    // without this view being sized.
+    self.positionsEveryPass = true
   }
 
   override func mount(_ context: UIContext) {
@@ -104,14 +107,24 @@ final class EditorContentView : UIRenderableElement {
   }
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
+    self.proposal = proposal
     self.size = self.contentSize(for: proposal)
     _ = self.child?.layoutSize(.unspecified)
     return self.size
   }
 
+  /// What it was last sized for.
+  private var proposal = ProposedSize.unspecified
+
+  /// Whether lines measured since it was sized (shaped as they came into view) changed its size.
+  /// O(1): the line tree keeps its total.
+  var sizeIsStale: Bool {
+    self.contentSize(for: self.proposal) != self.size
+  }
+
   override func calcPosition(_ position: float2) {
     self.position = position
-    self.attachments.calcPosition(position)
+    self.attachments.layoutPosition(position)
     self.prepareVisible()
   }
 
@@ -378,7 +391,9 @@ final class EditorGutterView : UIRenderableElement {
   }
 
   private func prepareDigits() {
-    let font = self.editor.layout.baseFont.monospacedDigit()
+    // The editor's font as of this pass, not the layout's: the gutter is sized before the text
+    // brings the layout up to date with it.
+    let font = self.editor.font.monospacedDigit()
     guard font != self.digitFont else { return }
     self.digitFont = font
     let shaped = layoutText(

@@ -47,7 +47,7 @@ public class Background : UIRenderableElement {
   public override func calcPosition(_ position: float2) {
     self.position = position
     
-    child?.calcPosition(position)
+    child?.layoutPosition(position)
   }
   
   public override func render(_ renderer: Graphics2D, _ effect: EffectState) {

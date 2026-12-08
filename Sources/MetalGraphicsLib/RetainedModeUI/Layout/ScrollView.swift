@@ -144,7 +144,7 @@ public final class ScrollView : SingleChildElement {
     // A lazy stack builds and sizes the rows scrolled into view as it is placed, which may be
     // outside a layout pass: under the text style it was laid out under, not whatever is current.
     TextScope.with(self.textScope) {
-      child.calcPosition(self.position + slack - self.offset)
+      child.layoutPosition(self.position + slack - self.offset)
     }
   }
 

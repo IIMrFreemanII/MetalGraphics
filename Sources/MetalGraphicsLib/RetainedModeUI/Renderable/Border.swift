@@ -53,7 +53,7 @@ public final class BorderElement : SingleChildElement {
   }
 
   public override func calcPosition(_ position: float2) {
-    self.child?.calcPosition(position)
+    self.child?.layoutPosition(position)
     self.layer.position = position
   }
 }

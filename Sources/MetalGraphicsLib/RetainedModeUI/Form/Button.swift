@@ -259,7 +259,7 @@ final class ButtonFace : UIRenderableElement {
     if self.centersContent {
       offset.x = max(((self.size.x - self.contentSize.x) * 0.5).rounded(), inset.left)
     }
-    self.child?.calcPosition(position + offset)
+    self.child?.layoutPosition(position + offset)
   }
 
   override func render(_ renderer: Graphics2D, _ effect: EffectState) {

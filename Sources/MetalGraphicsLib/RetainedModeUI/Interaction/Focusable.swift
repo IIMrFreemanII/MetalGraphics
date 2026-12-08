@@ -48,7 +48,7 @@ public final class FocusableElement : SingleChildElement {
 
   public override func calcPosition(_ position: float2) {
     self.position = position
-    self.child?.calcPosition(position)
+    self.child?.layoutPosition(position)
   }
 
   /// A focusable element that stops being one loses focus.

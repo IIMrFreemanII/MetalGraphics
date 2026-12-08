@@ -216,7 +216,7 @@ open class MultiChildElement : UIElement {
   func placeLeaving(in position: float2) -> Void {
     guard self.leavingCount > 0 else { return }
     for child in self.children where child.isLeaving {
-      child.calcPosition(position + (child.placement ?? .zero))
+      child.layoutPosition(position + (child.placement ?? .zero))
     }
   }
 

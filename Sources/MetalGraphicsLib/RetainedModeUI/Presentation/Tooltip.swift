@@ -112,7 +112,7 @@ final class TooltipLayer : OverlayLayer {
       var y = anchor.hitPosition.y + (anchor.hitSize.y - self.tipSize.y) * 0.5
       y = min(max(y, Self.margin), max(self.windowSize.y - Self.margin - self.tipSize.y, Self.margin))
       self.tipOrigin = float2(x.rounded(), y.rounded())
-      self.transition.calcPosition(self.tipOrigin)
+      self.transition.layoutPosition(self.tipOrigin)
       return
     }
     let top = anchor.hitPosition.y
@@ -122,7 +122,7 @@ final class TooltipLayer : OverlayLayer {
     var x = anchor.hitPosition.x + (anchor.hitSize.x - self.tipSize.x) * 0.5
     x = min(max(x, Self.margin), max(self.windowSize.x - Self.margin - self.tipSize.x, Self.margin))
     self.tipOrigin = float2(x.rounded(), y.rounded())
-    self.transition.calcPosition(self.tipOrigin)
+    self.transition.layoutPosition(self.tipOrigin)
   }
 }
 

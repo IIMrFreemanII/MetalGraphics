@@ -138,7 +138,7 @@ final class ModalLayer : OverlayLayer {
   }
 
   override func calcPosition(_ position: float2) {
-    self.scrim.calcPosition(position)
+    self.scrim.layoutPosition(position)
     let x = ((self.windowSize.x - self.cardSize.x) * 0.5).rounded()
     let y: Float
     switch self.kind {
@@ -147,6 +147,6 @@ final class ModalLayer : OverlayLayer {
     case .alert, .confirmationDialog: y = ((self.windowSize.y - self.cardSize.y) * 0.4).rounded()
     }
     self.cardOrigin = position + float2(self.kind == .fullScreenCover ? 0 : x, y)
-    self.card.calcPosition(self.cardOrigin)
+    self.card.layoutPosition(self.cardOrigin)
   }
 }

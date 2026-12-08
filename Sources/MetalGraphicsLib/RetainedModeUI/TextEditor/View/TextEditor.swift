@@ -241,8 +241,9 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
   private(set) var isFocused = false
   /// Whether the caret is in its visible phase.
   var caretVisible = true
-  /// The font the text is in: what `.font` around the editor sets, or the theme's.
-  private var font: TextFont
+  /// The font the text is in: what `.font` around the editor sets, or the theme's. Resolved as
+  /// the editor is sized; the gutter, sized before the text brings the layout up to it, reads it.
+  private(set) var font: TextFont
   /// The text style around the editor, for the attachments it lays out when it scrolls.
   private(set) var textScope = TextEnvironment()
   /// Makes the elements of attachments in the text.
@@ -401,6 +402,15 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
   public override func calcPosition(_ position: float2) {
     self.origin = position
     super.calcPosition(position)
+    // Positioning shaped the lines in view, which measures them: their heights replace the
+    // estimates the content was sized by. Take them now, so the pass ends with the content's
+    // real size rather than a later one finding it. Settles at once unless that brings lines of
+    // other heights into view; a few rounds at most.
+    if let context = self.context {
+      for _ in 0..<3 where self.content.sizeIsStale {
+        self.scrollView.contentSizeDidChange(context, offsetBy: float2(0, Float(self.content.anchorDrift())))
+      }
+    }
     self.updateContentHeight()
   }
 
