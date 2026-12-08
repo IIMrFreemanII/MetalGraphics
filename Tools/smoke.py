@@ -283,6 +283,24 @@ def demo_checks(s, live):
         eventually(lambda: (value("Due") or "")[8:10], day, "picking a day in the calendar")
         expect(value("Due")[11:] == initial[11:], "picking a day changed the time of day")
 
+    def immediate_window_presentation():
+        # A presentation in a window of its own: opened by its button, its content driven in its
+        # window, closed by Escape there, which the presenter's binding follows.
+        s.command("demo.openWindow", scene="immediate")
+        eventually(lambda: any(w["scene"] == "immediate" for w in s.windows()), True, "no Immediate window")
+        window = next(w["id"] for w in s.windows() if w["scene"] == "immediate")
+        before = len(s.windows())
+        s.act("click", window=window, label="Inspector Window")
+        eventually(lambda: s.command("demo.immediateState")["inspector"], True, "Inspector Window opened nothing")
+        eventually(lambda: len(s.windows()) > before, True, "no window for the inspector")
+        inspector = next(w["id"] for w in s.windows() if w["id"] != window and w.get("scene") == "presentation")
+        clicks = s.command("demo.immediateState")["clicks"]
+        s.act("click", window=inspector, label="Add One")
+        eventually(lambda: s.command("demo.immediateState")["clicks"], clicks + 1, "Add One in the inspector window")
+        s.act("key", window=inspector, key="escape")
+        eventually(lambda: s.command("demo.immediateState")["inspector"], False, "Escape did not dismiss the inspector")
+        eventually(lambda: len(s.windows()), before, "the inspector's window did not close")
+
     def immediate_region():
         # A retained page with an immediate region: its items are found through the window.
         s.command("demo.selectPage", page="Immediate")
@@ -294,7 +312,8 @@ def demo_checks(s, live):
     return [("sidebar pages open by label", pages), ("⇧⌘K opens a window", shortcut_opens_window),
             ("immediate region in a retained page", immediate_region),
             ("capture", lambda: s.capture("main")), ("page and window commands", page_commands),
-            ("immediate window by label", immediate_window)]
+            ("immediate window by label", immediate_window),
+            ("immediate presentation in its own window", immediate_window_presentation)]
 
 
 def storybook_checks(s, live):

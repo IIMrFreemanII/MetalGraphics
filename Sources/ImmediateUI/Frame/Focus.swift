@@ -43,7 +43,7 @@ extension ImmediateContext {
   /// True, once, if `key` went down (or repeated) this frame with exactly `modifiers` (of
   /// command, option, control and shift) and no widget took it yet; takes it.
   public func takeKey(_ key: KeyEquivalent, modifiers: NSEvent.ModifierFlags = []) -> Bool {
-    guard self.keysAllowed, self.scopeAllowsKeys() else { return false }
+    guard self.keysAllowed, !self.blockedByWindow, self.scopeAllowsKeys() else { return false }
     let relevant: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
     for (i, press) in self.input.keyPresses.enumerated() where i < 64 {
       guard self.takenKeys & (1 << UInt64(i)) == 0, press.phase != .up, press.key == key,

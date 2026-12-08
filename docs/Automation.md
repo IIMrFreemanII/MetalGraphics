@@ -276,6 +276,10 @@ outside the range), its header buttons `Previous Month` and `Next Month`, and th
 steppers `Hour` and `Minute` with `Increment` and `Decrement` keys. The Demo's immediate window
 has a `Level` picker, a `Tint` well and a `Due` date; `Tools/smoke.py` opens each and picks.
 
+A `dockArea`'s floating tree is a `Group` item `Floating <title of its shown panel>` and its title bar a `Button` `Move <title>` (drag it to move the float; the layout is written on release); while a tab is dragged, the drop markers over the group under the pointer are `Button`s `Dock here`, `Dock left`, `Dock right`, `Dock top` and `Dock bottom` (value 1 for the one the pointer is on).
+
+A presentation in a window of its own (`presentInWindow`, a torn-out dock panel) is a window of its own in `windows` (scene `presentation`), read and driven like any immediate window; `act key escape` there dismisses it. The Demo's immediate window has an `Inspector Window` button (`demo.immediateState` reports `inspector`).
+
 A `pressable` (any content that takes clicks and drags) is a `Button` item by its label; a `firstThatFits` candidate that is not shown is not an item.
 
 An `ImmediateRegion` inside a retained window is read the same way: its items join the window's

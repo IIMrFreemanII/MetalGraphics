@@ -16,6 +16,8 @@ enum ImmediateDemo {
     var notifications = true
     var volume: Float = 0.5
     var about = false
+    /// The inspector shown in a window of its own (`presentInWindow`).
+    var inspector = false
     var level = 1
     var tint = float4(0.2, 0.45, 0.9, 1)  // design: the demo's sample colour, data not UI
     var due = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -46,6 +48,22 @@ enum ImmediateDemo {
           if ui.button("Close") { form.about = false }
         }
       }
+      // A presentation in a window of its own: its content runs in that window's frames, read
+      // through the shared form.
+      if ui.button("Inspector Window") { form.inspector = true }
+      ui.presentInWindow(
+        "Inspector", kind: .sheet, isPresented: form.inspector, style: .floating, title: "Inspector",
+        onDismiss: { form.inspector = false },
+        content: { ui in
+          let values = Self.form.withLock { $0 }
+          ui.vstack(.padding(ui.theme.spacing.lg).spacing(ui.theme.spacing.sm).frame(width: 260).alignment(.leading)) {
+            ui.text("Inspector", role: .headline)
+            ui.text("Name: \(values.name)")
+            ui.text("Clicks: \(clicks.load(ordering: .relaxed))")
+            if ui.button("Add One") { clicks.add(1, ordering: .relaxed) }
+          }
+        }
+      )
       ui.hstack(.spacing(theme.spacing.md)) {
         ui.textField("Name", text: &form.name, prompt: "Your name", .frame(width: 180))
         ui.toggle("Notifications", isOn: &form.notifications)

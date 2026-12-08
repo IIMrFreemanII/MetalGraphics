@@ -412,3 +412,19 @@ frame. Gutter chevrons are animated icons labelled "Fold N"; ⌥⌘← / ⌥⌘�
 caret; an edit in a collapsed range unfolds it. `debugOutline` (or `METALGRAPHICS_LAYOUT_OUTLINE=1`)
 strokes node rects by kind. Hot reload of an immediate window's closure is documented but not
 checked live.
+
+**Q6.** The AppKit presentation host (`PresentedWindows`, `PresentationKind`,
+`PresentationWindowStyle`, `PresentedWindowRequest`, `AppKitPresentedWindows`) moved into the core
+(a Sonnet subagent); events reach a window's content through a `PresentedWindowReceiver`
+protocol, which `RetainedContent` and the immediate child content adopt. The plan's "one recorder,
+several targets" gave way to something simpler: a windowed presentation gets an `ImmediateContent`
+and context of its own in the child window (same thread), running a content closure taken as an
+autoclosure, so it is made only when the window opens and a steady frame makes no closure. The
+presenter and the child wake each other by invalidating each other's content; the thread resumes
+whichever has work. A presentation not recorded in a frame closes, as a removed retained one does.
+As in the retained UI, a click on the presenter while a presentation is up goes to the
+presentation as a click outside. Floating panels and drop markers (a Sonnet subagent) follow the
+retained dock: drops land on a hovered marker, not on a group's outer quarter as before. Tear-out
+uses the core's `move(_, to: .newHost(id))`; `DockStore` and `dockWindows` show detached hosts in
+floating windows and dock them back on close. Not built: resizing a float, cancelling a float move
+with Escape, docking along the whole host's edge.

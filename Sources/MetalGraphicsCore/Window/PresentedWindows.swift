@@ -1,27 +1,108 @@
 import AppKit
 import simd
 
+/// What a presentation modifier shows.
+public enum PresentationKind: Sendable, Equatable {
+  case sheet
+  case fullScreenCover
+  case popover
+  case alert
+  case confirmationDialog
+}
+
+import simd
+
+/// Where a presentation shows: over the app's own window, or in a window of its own.
+///
+///     Button("Edit") { self.editing = true }
+///       .sheet(isPresented: $editing) { EditSheet() }
+///       .presentationWindow(.attached)
+///
+/// Set around the presenting modifier, on the element it modifies, or anywhere above: it applies
+/// to every presentation under it, and to those presented from inside them.
+public struct PresentationWindowStyle: Equatable, Sendable {
+  public enum Placement: Hashable, Sendable {
+    /// In a layer over the app's window, with a dimmed backdrop.
+    case inline
+    /// In a window attached to the app's: an AppKit sheet sliding from its title bar, a popover's
+    /// window pointing at the source, a cover over its content.
+    case attached
+    /// In a window of its own over the app's, which it blocks until it goes.
+    case floating
+  }
+
+  public var placement: Placement
+  /// Whether the user can resize its window: a sheet's. Fitted to the content otherwise.
+  public var isResizable: Bool
+
+  public init(_ placement: Placement, isResizable: Bool = false) {
+    self.placement = placement
+    self.isResizable = isResizable
+  }
+
+  public static let inline = PresentationWindowStyle(.inline)
+  public static let attached = PresentationWindowStyle(.attached)
+  public static let floating = PresentationWindowStyle(.floating)
+
+  /// The same, in a window the user can resize.
+  public func resizable(_ isResizable: Bool = true) -> PresentationWindowStyle {
+    var style = self
+    style.isResizable = isResizable
+    return style
+  }
+}
+
+/// Why a presentation's window asks it to go, as the main thread saw it.
+public enum PresentedWindowEvent: Sendable {
+  /// Its close button.
+  case userClosed
+  /// A click on the window it was presented from, which AppKit, or the presentation, blocks.
+  case clickedOutside
+  /// A popover's window lost the keyboard to a window that is not shown over it.
+  case resignedKey
+  /// The window it was presented from closed.
+  case parentClosed
+}
+
+
 /// What a presentation's thread asks the main thread for: a window for it. A value, with no
 /// element in it; the handles are all the main thread holds of either window.
-struct PresentedWindowRequest: @unchecked Sendable {
+public struct PresentedWindowRequest: @unchecked Sendable {
   /// The presentation's window, whose tree runs on its parent's thread.
-  let handle: WindowHandle
+  public let handle: WindowHandle
   /// The window it is presented from.
-  let parent: WindowHandle
-  let kind: PresentationKind
-  let style: PresentationWindowStyle
+  public let parent: WindowHandle
+  public let kind: PresentationKind
+  public let style: PresentationWindowStyle
   /// The content's size, in points: what a fitted window takes.
-  let idealSize: float2
+  public let idealSize: float2
   /// Where a popover points from, in the parent's content, points, top left origin.
-  let anchor: ClipRect?
+  public let anchor: ClipRect?
   /// What the content is drawn on, shown until the first frame is.
-  let background: float4
-  let title: String
+  public let background: float4
+  public let title: String
+  /// A popover's corner radius, points: its glass window is rounded as its card.
+  public let cornerRadius: Float
+
+  public init(
+    handle: WindowHandle, parent: WindowHandle, kind: PresentationKind, style: PresentationWindowStyle,
+    idealSize: float2, anchor: ClipRect?, background: float4, title: String, cornerRadius: Float
+  ) {
+    self.handle = handle
+    self.parent = parent
+    self.kind = kind
+    self.style = style
+    self.idealSize = idealSize
+    self.anchor = anchor
+    self.background = background
+    self.title = title
+    self.cornerRadius = cornerRadius
+  }
 }
 
 /// Opens, places and closes presentations' windows, on the main thread: `AppKitPresentedWindows`
 /// in the app, `HeadlessPresentedWindows` in a `HeadlessApp`.
-@MainActor protocol PresentedWindowHost: AnyObject {
+@MainActor public protocol PresentedWindowHost: AnyObject {
   func open(_ request: PresentedWindowRequest)
   /// The content's size changed; a fitted window follows it.
   func resize(_ handle: WindowHandle, to idealSize: float2)
@@ -32,19 +113,25 @@ struct PresentedWindowRequest: @unchecked Sendable {
   func showTextInput(_ handle: WindowHandle, _ snapshot: TextInputSnapshot)
 }
 
-@MainActor enum PresentedWindows {
-  static var host: any PresentedWindowHost = AppKitPresentedWindows()
+/// What a window's content does with `PresentedWindowEvent`s, on its thread: the content of a
+/// presentation's window (`RetainedContent`, an immediate one).
+public protocol PresentedWindowReceiver: AnyObject {
+  func presentedWindowEvent(_ event: PresentedWindowEvent)
+}
+
+@MainActor public enum PresentedWindows {
+  public static var host: any PresentedWindowHost = AppKitPresentedWindows()
 
   /// Tells a presentation what happened to its window, on its thread. Dropped once it closed.
-  nonisolated static func send(_ event: PresentedWindowEvent, to handle: WindowHandle) {
+  public nonisolated static func send(_ event: PresentedWindowEvent, to handle: WindowHandle) {
     handle.post { renderer in
-      (renderer.root.child as? WindowPresentation)?.windowEvent(event)
+      (renderer.content as? PresentedWindowReceiver)?.presentedWindowEvent(event)
     }
   }
 
   /// Where a popover of `size` goes for a source at `anchor`: below it, or above when there is
   /// more room there, centred on it, inside `bounds`. Screen coordinates, y up.
-  static func popoverFrame(size: CGSize, anchor: CGRect, in bounds: CGRect, gap: CGFloat = 4) -> CGRect {
+  public static func popoverFrame(size: CGSize, anchor: CGRect, in bounds: CGRect, gap: CGFloat = 4) -> CGRect {
     let below = anchor.minY - gap - size.height
     let above = anchor.maxY + gap
     let y: CGFloat
@@ -60,7 +147,7 @@ struct PresentedWindowRequest: @unchecked Sendable {
 
   /// A floating window of `size` centred over `parent`, a little above its middle, inside
   /// `bounds`. Screen coordinates, y up.
-  static func floatingFrame(size: CGSize, over parent: CGRect, in bounds: CGRect) -> CGRect {
+  public static func floatingFrame(size: CGSize, over parent: CGRect, in bounds: CGRect) -> CGRect {
     var x = parent.midX - size.width / 2
     var y = parent.midY - size.height / 2 + parent.height * 0.1
     x = min(max(x, bounds.minX), max(bounds.maxX - size.width, bounds.minX))
@@ -69,7 +156,7 @@ struct PresentedWindowRequest: @unchecked Sendable {
   }
 
   /// `size` kept inside most of the screen, and no smaller than a window can usefully be.
-  static func clamp(_ size: float2, _ kind: PresentationKind, in bounds: CGRect) -> CGSize {
+  public static func clamp(_ size: float2, _ kind: PresentationKind, in bounds: CGRect) -> CGSize {
     let minimum: float2 = kind == .popover ? float2(40, 24) : float2(200, 80)
     let maximum = float2(Float(bounds.width), Float(bounds.height)) * 0.9
     let clamped = simd_min(simd_max(size, minimum), simd_max(maximum, minimum))
@@ -79,7 +166,7 @@ struct PresentedWindowRequest: @unchecked Sendable {
 
 /// A presentation's `NSWindow`: an AppKit sheet, a floating window, a popover's borderless one or
 /// a cover.
-final class PresentedWindow : NSWindow, NSWindowDelegate {
+package final class PresentedWindow : NSWindow, NSWindowDelegate {
   let handle: WindowHandle
   /// The handle of the window it was presented from.
   let parentHandle: WindowHandle
@@ -136,14 +223,14 @@ final class PresentedWindow : NSWindow, NSWindowDelegate {
   }
 
   // Borderless ones too: a popover's field takes typing, and Escape closes it.
-  override var canBecomeKey: Bool { true }
-  override var canBecomeMain: Bool { self.kind != .popover }
+  package override var canBecomeKey: Bool { true }
+  package override var canBecomeMain: Bool { self.kind != .popover }
 
   var isAttachedSheet: Bool {
     self.style.placement == .attached && (self.kind == .sheet || self.kind == .alert || self.kind == .confirmationDialog)
   }
 
-  func windowShouldClose(_ sender: NSWindow) -> Bool {
+  package func windowShouldClose(_ sender: NSWindow) -> Bool {
     // The presentation decides, through its binding; it closes the window if it goes.
     guard self.isClosing else {
       PresentedWindows.send(.userClosed, to: self.handle)
@@ -152,7 +239,7 @@ final class PresentedWindow : NSWindow, NSWindowDelegate {
     return true
   }
 
-  func windowWillClose(_ notification: Notification) {
+  package func windowWillClose(_ notification: Notification) {
     WindowRegistry.remove(self.handle)
     self.handle.close()
   }
@@ -176,14 +263,14 @@ final class PresentedWindow : NSWindow, NSWindowDelegate {
     // A popover's window is the system's popover glass, rounded as its card; the tree draws
     // on it with nothing under.
     let isGlass = request.kind == .popover
-    let view = RetainedLayerView(
+    let view = MetalWindowView(
       handle: request.handle,
       background: CGColor(srgbRed: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: CGFloat(color.w)),
       chrome: isGlass ? .translucent : .standard
     )
     if isGlass {
       view.effectMaterial = .popover
-      view.effectCornerRadius = CGFloat(PopoverLayer.cornerRadius)
+      view.effectCornerRadius = CGFloat(request.cornerRadius)
       request.handle.post { $0.setBackground(.clear) }
     }
     WindowRegistry.add(request.handle, view: view)
@@ -196,7 +283,7 @@ final class PresentedWindow : NSWindow, NSWindowDelegate {
     let window = PresentedWindow(request, presenter: presenter, contentSize: size)
     window.contentView = view
     if request.kind == .popover {
-      view.metalLayer.cornerRadius = CGFloat(PopoverLayer.cornerRadius)
+      view.metalLayer.cornerRadius = CGFloat(request.cornerRadius)
       view.metalLayer.masksToBounds = true
     }
     self.windows[ObjectIdentifier(request.handle)] = window
