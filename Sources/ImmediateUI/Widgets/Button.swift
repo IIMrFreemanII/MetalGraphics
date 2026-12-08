@@ -46,12 +46,14 @@ extension ImmediateContext {
   public func button(_ label: ImText, _ style: Style = .none) -> Bool {
     let id = self.id(label)
     let disabled = style.flags.contains(.disabled)
-    let state = self.interact(id, disabled: disabled)
+    var state = self.interact(id, disabled: disabled)
+    let focused = !disabled && self.focusable(id, take: state.pressed)
+    if focused, self.takeKey(.space) || self.takeKey(.return) { state.clicked = true }
     let theme = self.theme
     var s = Style()
       .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xxs)
-      .background(state.pressed ? .selection : state.hovered ? .controlBackground : .controlBackground)
-      .border(state.hovered ? .accent : .separator)
+      .background(state.pressed ? .selection : .controlBackground)
+      .border(focused || state.hovered ? .accent : .separator, width: focused ? 2 : 1)
       .cornerRadius(theme.radii.md)
     s.spec.x = style.spec.x.mode == .fit && style.spec.x.max == .infinity && style.spec.x.min == 0 ? s.spec.x : style.spec.x
     s.spec.y = style.spec.y.mode == .fit && style.spec.y.max == .infinity && style.spec.y.min == 0 ? s.spec.y : style.spec.y

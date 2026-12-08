@@ -114,7 +114,19 @@ MetalGraphics: `.glass(.popover, in: .rect(cornerRadius:))`. SwiftUI: `.glassEff
 in: .rect(cornerRadius:))`; SwiftUI variant `material`: `.background(.regularMaterial, in:
 .rect(cornerRadius:))`.
 
-## The run, in both apps
+## The immediate-mode app
+
+`BenchImmediate` draws the same screens with `ImmediateUI` (`docs/ImmediateMode.md`): one frame
+closure per window, taking every number from `BenchKit` as the other two do. Stacks, frames,
+padding and fonts are the same; "eager" stacks record every row every frame, "lazy" ones use
+`ui.list`, which records only the rows in view. Animations are worked out from the frame's time
+(`ui.repeating`) with the retained UI's curves, which keeps the window drawing while they run, as
+a running animation does in the other two. s4's driver sets the list's offset; s5's applies the
+`EditScript` to a plain array the frame reads; s6's cells read the model's value when they are
+recorded. Variants: `full` turns partial rendering off; `continuous` runs a frame every display
+refresh, even with nothing changing (the textbook immediate-mode cost).
+
+## The run, in every app
 
 - First thing in `main`: `BenchRun.start(app:options:)` with `"metalgraphics"` or `"swiftui"`.
 - `run.contentWillBuild()` where the root content first starts building.

@@ -21,7 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchlib  # noqa: E402
 
 DASH = "–"
-MG, SW = "metalgraphics", "swiftui"
+MG, SW, IM = "metalgraphics", "swiftui", "immediate"
+APP_ORDER = {MG: 0, SW: 1, IM: 2}
 
 SCENARIO_TEXT = {
     "s1-static": "N rows of a swatch and two labels, then nothing changes (mount, first frame, idle)",
@@ -49,7 +50,8 @@ HOW_TO_READ = (
     "`*` means WindowServer's number was unavailable and the total is the app alone. **MetalGraphics "
     "frame ms** are the library's own frame times and have no SwiftUI equivalent. **Quiet CPU** is "
     "the app's CPU once the driver has stopped (about 0 for an app that goes idle). Ratios are "
-    "SwiftUI / MetalGraphics, so above 1 means MetalGraphics is cheaper. Every figure is the median over "
+    "SwiftUI / MetalGraphics, so above 1 means MetalGraphics is cheaper; with the immediate-mode app "
+    "in the run, a second ratio is Immediate / MetalGraphics, above 1 meaning the immediate UI is the more expensive one. Every figure is the median over "
     "runs; the spread (min–max) is shown for UI CPU median."
 )
 
@@ -164,7 +166,7 @@ def chart_for(scenario, entries):
             by_label.setdefault(app_label(app, key[3]), []).append((key[axis], v))
     if not by_label or len({x for pts in by_label.values() for x, _ in pts}) < 2:
         return None
-    order = {MG: 0, SW: 1}
+    order = APP_ORDER
     labels = sorted(by_label, key=lambda l: (l.count("("), order.get(l.split(" ")[0], 9), l))
     xs = [x for pts in by_label.values() for x, _ in pts]
     log_x = min(xs) > 0 and max(xs) / min(xs) >= 100
@@ -233,7 +235,8 @@ def build_report(paths, charts_rel="benchmarks"):
     durations = sorted({r.get("duration") for r in good if r.get("duration")})
     warmups = sorted({r.get("warmup") for r in good if r.get("warmup") is not None})
 
-    md = ["# MetalGraphics vs SwiftUI benchmarks", ""]
+    has_im = any(a == IM for (a, _) in agg)
+    md = ["# MetalGraphics vs SwiftUI%s benchmarks" % (" vs immediate-mode" if has_im else ""), ""]
     md.append("- **Machine:** %s, %s, %s, display %s Hz" % (
         machine.get("model", "unknown"), machine.get("cpu", "unknown CPU"), machine.get("os", "unknown OS"),
         machine.get("displayHz", "?")))
@@ -262,28 +265,45 @@ def build_report(paths, charts_rel="benchmarks"):
     by_scenario = {s: {k: v for k, v in agg.items() if k[1][0] == s} for s in scenarios}
 
     # summary: one row per default config
-    md += ["## Summary", "", "Default variants only; ratio is SwiftUI / MetalGraphics UI CPU per tick.", ""]
+    md += ["## Summary", "", "Default variants only; %s." % (
+        "ratios are SwiftUI / MetalGraphics and Immediate / MetalGraphics UI CPU per tick" if has_im
+        else "ratio is SwiftUI / MetalGraphics UI CPU per tick"), ""]
     rows = []
     defaults = sorted({key[:3] for (_, key) in agg if key[3] == ""}, key=lambda k: (k[0], k[1], k[2]))
     ws_star = False
+
+    def total(e):
+        nonlocal ws_star
+        v = med(e, "total_cpu_percent")
+        if v is None:
+            return DASH
+        star = e.get("ws_missing", 0) > 0
+        ws_star = ws_star or star
+        return "%.1f%s" % (v, "*" if star else "")
+
+    def ratio_of(x, base):
+        return "%.1f×" % (x / base) if base and x is not None else DASH
+
     for scen, n, w in defaults:
         mg = agg.get((MG, (scen, n, w, "")))
         sw = agg.get((SW, (scen, n, w, "")))
-        a, b = med(mg, "ui_cpu_median"), med(sw, "ui_cpu_median")
-        ratio = "%.1f×" % (b / a) if a and b is not None else DASH
-
-        def total(e):
-            nonlocal ws_star
-            v = med(e, "total_cpu_percent")
-            if v is None:
-                return DASH
-            star = e.get("ws_missing", 0) > 0
-            ws_star = ws_star or star
-            return "%.1f%s" % (v, "*" if star else "")
-        rows.append([scen, n, w, fmt(a, 2), fmt(b, 2), ratio, total(mg), total(sw),
-                     fmt(med(mg, "late_ticks_per_min"), 1), fmt(med(sw, "late_ticks_per_min"), 1)])
-    md += table(["scenario", "n", "windows", "MG UI CPU ms", "SwiftUI UI CPU ms", "ratio", "MG total CPU %",
-                 "SwiftUI total CPU %", "MG late/min", "SwiftUI late/min"], rows)
+        im = agg.get((IM, (scen, n, w, "")))
+        a, b, c = med(mg, "ui_cpu_median"), med(sw, "ui_cpu_median"), med(im, "ui_cpu_median")
+        if has_im:
+            rows.append([scen, n, w, fmt(a, 2), fmt(b, 2), fmt(c, 2), ratio_of(b, a), ratio_of(c, a),
+                         total(mg), total(sw), total(im),
+                         fmt(med(mg, "late_ticks_per_min"), 1), fmt(med(sw, "late_ticks_per_min"), 1),
+                         fmt(med(im, "late_ticks_per_min"), 1)])
+        else:
+            rows.append([scen, n, w, fmt(a, 2), fmt(b, 2), ratio_of(b, a), total(mg), total(sw),
+                         fmt(med(mg, "late_ticks_per_min"), 1), fmt(med(sw, "late_ticks_per_min"), 1)])
+    if has_im:
+        md += table(["scenario", "n", "windows", "MG UI CPU ms", "SwiftUI UI CPU ms", "Immediate UI CPU ms",
+                     "SwiftUI / MG", "Immediate / MG", "MG total CPU %", "SwiftUI total CPU %",
+                     "Immediate total CPU %", "MG late/min", "SwiftUI late/min", "Immediate late/min"], rows)
+    else:
+        md += table(["scenario", "n", "windows", "MG UI CPU ms", "SwiftUI UI CPU ms", "ratio", "MG total CPU %",
+                     "SwiftUI total CPU %", "MG late/min", "SwiftUI late/min"], rows)
     md.append("")
     if ws_star:
         md += ["`*` WindowServer CPU was unavailable for these runs; the total is the app alone.", ""]
@@ -299,7 +319,7 @@ def build_report(paths, charts_rel="benchmarks"):
         if svg:
             charts[scen] = svg
             md += ["![](%s/%s.svg)" % (charts_rel, scen), ""]
-        order = {MG: 0, SW: 1}
+        order = APP_ORDER
         keys = sorted(entries, key=lambda k: (k[1][1], k[1][2], order.get(k[0], 9), k[1][3] != "", k[1][3]))
         rows = []
         for app, key in keys:

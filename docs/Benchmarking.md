@@ -1,7 +1,9 @@
 # Benchmarking against SwiftUI
 
-Two apps draw the same screens, one with MetalGraphics and one with SwiftUI, and measure them the
-same way. `Tools/bench/run.py` runs them and `Tools/bench/compare.py` writes the report,
+Three apps draw the same screens and measure them the same way: one with MetalGraphics (the
+retained UI, `BenchMetalGraphics`), one with SwiftUI (`BenchSwiftUI`) and one with the
+immediate-mode UI (`Benchmarks/BenchImmediate`, app id `immediate`; see
+[ImmediateMode.md](ImmediateMode.md)). `Tools/bench/run.py` runs them and `Tools/bench/compare.py` writes the report,
 [Benchmarks.md](Benchmarks.md). The plan behind it is in
 [SwiftUIComparisonPlan.md](SwiftUIComparisonPlan.md).
 
@@ -24,8 +26,15 @@ python3 Tools/bench/run.py --check
   per tick or app CPU) or one was invalid; `--runs N` fixes the count instead. `--matrix quick`
   takes about 5 minutes and `--matrix full` about 20. Runs go one at a time: running 3 at once
   was tried and moved UI CPU per tick by up to 60 %.
-- `--matrix quick` runs every scenario once at its default size in both apps and
-  rewrites `docs/Benchmarks.md`. `--matrix full` sweeps the sizes, window counts and variants.
+- `--apps metalgraphics,swiftui,immediate` (the default) picks the apps; the report and
+  `docs/Benchmarks.md` are only rewritten when all three ran and `--scenarios` is not set.
+- `--matrix quick` runs every scenario once at its default size in all three apps and
+  rewrites `docs/Benchmarks.md`. `--matrix full` sweeps the sizes, window counts and variants:
+  `full` (partial rendering off) runs for both MetalGraphics UIs, `tuned`, `list` and `material`
+  for SwiftUI only, `lazy` for all three, and `continuous` (the immediate app drawing a frame every
+  refresh) for the immediate app only, on s1-static (1000, 10000), s2-redraw and s6-fanout.
+  The report shows the three apps side by side, with the SwiftUI / MetalGraphics and
+  Immediate / MetalGraphics ratios.
   `--dry-run` prints the plan and how long it takes. `--scenarios s4-scroll,s8-windows` narrows
   either.
 - `--check` is the regression check (below).
@@ -45,7 +54,8 @@ python3 Tools/bench/run.py --check
 - A run is marked invalid when the Mac warmed past `fair` or a window was hidden while
   measuring (a locked screen hides them). Each result records the load average, and the report
   warns when other work was heavy. Run on AC power, ideally with little else going on. Runs
-  alternate between the apps so drift hits both.
+  rotate through the apps (run 1 starts with MetalGraphics, run 2 with SwiftUI, run 3 with the
+  immediate app) so drift hits all of them.
 - Results land in `results/<timestamp>/` (ignored by git): one JSON per run, and `meta.json`.
 - `--trace metal|hitches|time` records an Instruments trace of each run as well, for GPU time
   and presented-frame hitches, which the JSON does not hold.
@@ -56,7 +66,7 @@ One run by hand, to look at it:
 swift build -c release --product BenchMetalGraphics && .build/release/BenchMetalGraphics --scenario s4-scroll --duration 5
 ```
 
-Both apps take `--scenario --n --windows --duration --warmup --variant --out` and print their
+All three apps take `--scenario --n --windows --duration --warmup --variant --out` and print their
 result as JSON when `--out` is not given. SwiftPM needs the sandbox off.
 
 ## The scenarios
@@ -102,7 +112,8 @@ frame, not frame rate.
 
 ## The regression check
 
-`run.py --check` runs MetalGraphics alone: s1, s2, s4 (10k and 100k rows), s5, s6, s7 and s8 at fixed sizes, 3 runs of
+`run.py --check` runs both MetalGraphics UIs, the retained one and the immediate one
+(`--check-apps metalgraphics,immediate`, the default; `--check-apps metalgraphics` checks one): s1, s2, s4 (10k and 100k rows), s5, s6, s7 and s8 at fixed sizes, 3 runs of
 4 s each, about 4 minutes. It compares against `Benchmarks/baselines/<model>-<hz>hz.json` and
 fails when a scenario's median frame time or UI CPU per tick is over 15 % worse, p95 frame time
 over 25 % worse, footprint over 20 % larger, or the app no longer goes idle once its driver stops
@@ -111,7 +122,11 @@ battery.
 
 - Run it after changes to MetalGraphicsLib, ReactiveUI or the shaders that touch the frame
   (the `performance` skill, section 7).
-- A Mac with no baseline gets none by itself: `run.py --check --update-baseline` writes one.
+- A Mac with no baseline gets none by itself: `run.py --check --update-baseline` writes one (for
+  every app in `--check-apps`; the others' stored numbers stay).
+- A baseline file keeps MetalGraphics' numbers under `configs`, as it always did, and the
+  immediate app's under `apps.immediate.configs`. A file without the latter still checks
+  MetalGraphics; the immediate configs then report "not in baseline" and do not fail.
   Commit a baseline update with the change that moves it on purpose, and say why.
 - Baselines are per machine and display rate, never compared across Macs.
 
@@ -123,6 +138,7 @@ Benchmarks/
   BenchKit/             options, shared data and sizes, probes, the run, the result JSON
   BenchMetalGraphics/   the scenarios in MetalGraphics
   BenchSwiftUI/         the scenarios in SwiftUI (the only target importing SwiftUI)
+  BenchImmediate/       the scenarios in the immediate-mode UI
   Tests/BenchKitTests/
   baselines/            regression-check baselines, one per machine
 Tools/bench/

@@ -1,5 +1,69 @@
 {
- "commit": "242cb9dc59355144561aa0cc8bf9a5f3da87c321",
+ "apps": {
+  "immediate": {
+   "commit": "da9d384efa8e5ddff35d25bd14ad3507ac8688fc",
+   "configs": {
+    "s1-static-n1000-w1": {
+     "cpu_percent": 0.06069095388582324,
+     "footprint_mb": 56.969871520996094,
+     "quiet_cpu_percent": 0.04308626845667575,
+     "ui_cpu_median": 0.0,
+     "ui_cpu_p95": 0.0
+    },
+    "s2-redraw-n500-w1": {
+     "cpu_percent": 25.318929615201302,
+     "footprint_mb": 248.6104965209961,
+     "quiet_cpu_percent": 27.137522218174023,
+     "ui_cpu_median": 3.640999999999906,
+     "ui_cpu_p95": 4.219950000000045
+    },
+    "s4-scroll-n10000-w1": {
+     "cpu_percent": 12.541098546872728,
+     "footprint_mb": 245.64179229736328,
+     "quiet_cpu_percent": 0.030203557207174003,
+     "ui_cpu_median": 1.0889999999999986,
+     "ui_cpu_p95": 1.3270500000000012
+    },
+    "s4-scroll-n100000-w1": {
+     "cpu_percent": 10.581468551365111,
+     "footprint_mb": 255.3917236328125,
+     "quiet_cpu_percent": 0.034005714345016605,
+     "ui_cpu_median": 0.9609999999999985,
+     "ui_cpu_p95": 1.367049999999983
+    },
+    "s5-edits-n1000-w1": {
+     "cpu_percent": 4.235554425152613,
+     "footprint_mb": 222.5635986328125,
+     "quiet_cpu_percent": 0.03308410477558762,
+     "ui_cpu_median": 0.4159999999999968,
+     "ui_cpu_p95": 0.8291999999999973
+    },
+    "s6-fanout-n1000-w1": {
+     "cpu_percent": 99.5570795435279,
+     "footprint_mb": 307.79808807373047,
+     "quiet_cpu_percent": 0.11623095156712292,
+     "ui_cpu_median": 16.882000000000517,
+     "ui_cpu_p95": 17.28800000000001
+    },
+    "s7-resize-n200-w1": {
+     "cpu_percent": 34.99291059668947,
+     "footprint_mb": 268.2354965209961,
+     "quiet_cpu_percent": 1.1968481209566497,
+     "ui_cpu_median": 1.2239999999999327,
+     "ui_cpu_p95": 3.21044999999998
+    },
+    "s8-windows-n500-w3": {
+     "cpu_percent": 57.45980987031352,
+     "footprint_mb": 369.0479965209961,
+     "quiet_cpu_percent": 55.14687617015721,
+     "ui_cpu_median": 2.296999999999912,
+     "ui_cpu_p95": 4.299749999999869
+    }
+   },
+   "date": "2026-12-08T15:00:48+00:00"
+  }
+ },
+ "commit": "da9d384efa8e5ddff35d25bd14ad3507ac8688fc",
  "configs": {
   "s1-static-n1000-w1": {
    "cpu_percent": 0.04657660837082264,
@@ -74,6 +138,6 @@
    "ui_cpu_p95": 0.44790000000000063
   }
  },
- "date": "2026-12-08T14:00:39+00:00",
+ "date": "2026-12-08T15:00:48+00:00",
  "machine": "Mac16_5-120hz"
 }
