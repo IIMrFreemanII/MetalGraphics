@@ -256,8 +256,8 @@ final class WindowPresentation : PresentationRoot {
         MainQueue.post { MainActor.assumeIsolated { PresentedWindows.host.resize(handle, to: ideal) } }
       }
     }
-    _ = self.background.calcSize(ProposedSize(self.size))
-    _ = self.keys.calcSize(ProposedSize(self.size))
+    _ = self.background.layoutSize(ProposedSize(self.size))
+    _ = self.keys.layoutSize(ProposedSize(self.size))
     return self.size
   }
 

@@ -98,6 +98,80 @@ final class LayoutCostTests: XCTestCase {
     XCTAssertGreaterThan(self.shapings - shaped, 0, "rows did come into view")
   }
 
+  // MARK: - Incremental layout
+
+  private var sizings: Int { ThreadState.current.layoutSizings }
+
+  /// Runs `body` with layout verification on: after each pass a full one must agree.
+  private func verifying(_ body: () -> Void) {
+    let was = UIContext.verifiesLayout
+    let failures = UIContext.layoutVerifyFailures
+    UIContext.verifiesLayout = true
+    defer { UIContext.verifiesLayout = was }
+    body()
+    XCTAssertEqual(UIContext.layoutVerifyFailures, failures, "an incremental pass laid something out unlike a full one")
+  }
+
+  func testChangingOneBarsWidthSizesItsContainersOnly() {
+    let bar = Rectangle(.red).frame(width: 10, height: 8)
+    let h = UIHarness(size: float2(400, 400)) {
+      VStack(alignment: .leading, spacing: 4) {
+        bar
+        ScrollView(.vertical) {
+          VList(alignment: .leading, spacing: 2, items: (0..<200).map(CostIndex.init)) { row in
+            HStack(spacing: 4) {
+              Text("Label \(row.id)").frame(width: 80, alignment: .leading)
+              Text("value \(row.id)")
+            }
+          }
+        }
+      }
+    }
+    h.settle()
+    for width in stride(from: Float(20), through: 300, by: 20) {
+      let before = self.sizings
+      bar.setWidth(width, h.context)
+      h.step()
+      // The bar, its rectangle, the stack around it and the window's root; the scroll view
+      // and its 200 rows are offered what they were and skipped.
+      XCTAssertLessThan(self.sizings - before, 12, "width \(width)")
+      XCTAssertEqual(bar.getSize().x, width)
+    }
+    self.verifying {
+      for width in stride(from: Float(300), through: 20, by: -40) {
+        bar.setWidth(width, h.context)
+        h.step()
+      }
+    }
+  }
+
+  func testInsertingIntoALazyListSizesTheNewRowOnly() {
+    let list = LazyVStack(alignment: .leading, items: (0..<1000).map(CostIndex.init)) { item in
+      CostRow(index: item.id)
+    }
+    let h = UIHarness(size: float2(300, 300)) {
+      ScrollView(.vertical) { list }
+    }
+    h.settle()
+    for step in 0..<10 {
+      let before = self.sizings
+      list.insertRow(CostIndex(id: 10_000 + step), at: 3, h.context)
+      h.step()
+      // The new row (a component, its stack, frames and texts) and the containers above it.
+      XCTAssertLessThan(self.sizings - before, 20, "insert \(step)")
+      list.removeRow(CostIndex(id: 10_000 + step), at: 3, h.context)
+      h.step()
+    }
+    self.verifying {
+      for step in 0..<5 {
+        list.insertRow(CostIndex(id: 20_000 + step), at: step * 2, h.context)
+        h.step()
+      }
+      list.removeRow(CostIndex(id: 20_000), at: 0, h.context)
+      h.step()
+    }
+  }
+
   func testRowsPlacedByPrefixSumsMatchAWalk() {
     var sums = PrefixSums()
     var values = (0..<257).map { _ in Double.random(in: 0...40) }

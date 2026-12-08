@@ -50,7 +50,7 @@ public class ZStack : MultiChildElement {
     self.sizes.removeAll(keepingCapacity: true)
     self.offsets.removeAll(keepingCapacity: true)
     for child in self.children where !child.isLeaving {
-      self.sizes.append(commit ? child.calcSize(proposal) : child.measure(proposal))
+      self.sizes.append(commit ? child.layoutSize(proposal) : child.measure(proposal))
     }
 
     var lines = float2.zero

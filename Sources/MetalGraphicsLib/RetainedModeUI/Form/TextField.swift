@@ -688,7 +688,7 @@ final class FieldBox : UIRenderableElement {
       return
     }
     self.text.text = value
-    let height = TextScope.with(self.layoutScope) { self.text.calcSize(.unspecified).y }
+    let height = TextScope.with(self.layoutScope) { self.text.relayoutSize(.unspecified).y }
     context.invalidate(height + Self.inset.y * 2 == self.size.y ? .render : .layout)
     // refresh updates offsets next, then setSelection repositions the newly shaped line.
   }
@@ -760,8 +760,8 @@ final class FieldBox : UIRenderableElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.layoutScope = TextScope.current
-    let line = self.text.calcSize(.unspecified).y
-    _ = self.icon?.calcSize(.unspecified)
+    let line = self.text.layoutSize(.unspecified).y
+    _ = self.icon?.layoutSize(.unspecified)
     self.size = float2(self.width(proposal), line + Self.inset.y * 2)
     self.hasLayout = true
     return self.size

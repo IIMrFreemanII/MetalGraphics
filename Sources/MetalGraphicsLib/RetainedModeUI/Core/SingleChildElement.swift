@@ -23,7 +23,7 @@ open class SingleChildElement : UIElement {
   }
 
   open override func calcSize(_ proposal: ProposedSize) -> float2 {
-    return child?.calcSize(proposal) ?? .init()
+    return child?.layoutSize(proposal) ?? .init()
   }
 
   // A wrapper that moves and resizes nothing passes on its child's guides.

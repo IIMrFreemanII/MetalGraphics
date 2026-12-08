@@ -345,7 +345,7 @@ final class ListRowFace : UIRenderableElement {
     if let width = content.width, width.isFinite {
       content.width = width
     }
-    self.contentSize = self.child?.calcSize(content) ?? .zero
+    self.contentSize = self.child?.layoutSize(content) ?? .zero
     self.size = self.fitted(self.contentSize, proposal)
     return self.size
   }
@@ -443,7 +443,7 @@ public final class KindBadge : UIRenderableElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    _ = self.text.calcSize(ProposedSize(width: nil, height: nil))
+    _ = self.text.layoutSize(ProposedSize(width: nil, height: nil))
     return float2(repeating: Self.side)
   }
 

@@ -44,6 +44,15 @@ public final class ThreadState {
   var layoutPass: LayoutPass? = nil
   /// See `LayoutPass.generation`. Per thread: an element is only ever laid out on its window's.
   var layoutGeneration: UInt32 = 0
+  /// Starts again with every layout invalidation that does not name its element: what
+  /// `UIElement.layoutSize` sized in an older epoch is sized again.
+  var layoutEpoch: UInt32 = 0
+  /// Above 0 inside `UIElement.relayoutSize`: nothing is skipped.
+  var layoutForced = 0
+  /// How many elements `layoutSize` sized, and how many it skipped as unchanged: for tests and
+  /// the profile print.
+  package var layoutSizings = 0
+  package var layoutSkips = 0
 
   // MARK: Text
 

@@ -47,7 +47,7 @@ public final class BorderElement : SingleChildElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    let size = self.child?.calcSize(proposal) ?? .zero
+    let size = self.child?.layoutSize(proposal) ?? .zero
     self.layer.size = size
     return size
   }

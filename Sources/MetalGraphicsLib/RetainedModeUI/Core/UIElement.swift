@@ -55,6 +55,8 @@ open class UIElement {
   // containers only differ in what `forEachChild` visits.
   internal final func handleMount(_ context: UIContext, in parent: UIElement?) -> Void {
     guard !self.mounted else { return }
+    // Sized afresh where it lands: what it committed before it was unmounted may not hold.
+    self.needsLayout = true
     if let layer = self as? OverlayLayer {
       layer.mountedFrom = parent
     } else {
@@ -188,9 +190,68 @@ open class UIElement {
   @exclusivity(unchecked) private var measureCache = MeasureCache()
 
   /// Sizes this element for `proposal`, commits the result, and returns it. Called once per
-  /// layout pass, by the parent, with the proposal it settled on.
+  /// layout pass, by the parent, with the proposal it settled on — through `layoutSize`, which
+  /// skips it when nothing in this element's subtree changed since.
   open func calcSize(_ proposal: ProposedSize) -> float2 {
     .zero
+  }
+
+  // MARK: - Incremental layout
+  //
+  // A layout pass sizes only what changed. `layoutSize` skips an element's `calcSize` when the
+  // element is clean (`needsLayout` false), was last sized in the current layout epoch, and is
+  // offered the proposal it was last sized for: what it committed then still holds. A change to
+  // one element (`UIContext.invalidateLayout(of:)`) marks it and its containers; any other
+  // layout invalidation starts a new epoch, so the next pass sizes everything, as before.
+
+  /// Set when this element or something inside it changed what its size or its children's
+  /// sizes come to; cleared once it is sized.
+  @exclusivity(unchecked) internal var needsLayout = true
+  /// The layout epoch, proposal and size of this element's last `calcSize`.
+  @exclusivity(unchecked) private var sizedEpoch: UInt32 = .max
+  @exclusivity(unchecked) private var sizedProposal = ProposedSize.unspecified
+  @exclusivity(unchecked) private var sizedSize = float2()
+
+  /// Off (`METALGRAPHICS_LAYOUT_SKIP=0`), every pass sizes everything: to compare against.
+  package nonisolated(unsafe) static var skipsLayout = ProcessInfo.processInfo.environment["METALGRAPHICS_LAYOUT_SKIP"] != "0"
+
+  /// `calcSize`, or the size it committed last time when nothing it depends on changed since.
+  /// What containers size their children with.
+  public final func layoutSize(_ proposal: ProposedSize) -> float2 {
+    let thread = ThreadState.current
+    let epoch = thread.layoutEpoch
+    // The committed size as well: a direct `calcSize` since (a forced re-measure) moved it.
+    if UIElement.skipsLayout, thread.layoutForced == 0, !self.needsLayout, self.sizedEpoch == epoch, self.sizedProposal == proposal, self.getSize() == self.sizedSize {
+      thread.layoutSkips &+= 1
+      return self.sizedSize
+    }
+    thread.layoutSizings &+= 1
+    let size = self.calcSize(proposal)
+    self.sizedEpoch = epoch
+    self.sizedProposal = proposal
+    self.sizedSize = size
+    self.needsLayout = false
+    return size
+  }
+
+  /// `layoutSize`, never skipped: for a re-measure outside a pass after a change that marked
+  /// nothing (content that grew by itself).
+  /// The whole subtree is sized, as `calcSize` would, since what changed inside marked nothing.
+  public final func relayoutSize(_ proposal: ProposedSize) -> float2 {
+    let thread = ThreadState.current
+    thread.layoutForced += 1
+    defer { thread.layoutForced -= 1 }
+    return self.layoutSize(proposal)
+  }
+
+  /// Marks this element and every container up to the root to be sized again on the next pass.
+  /// O(depth), integer flags only.
+  internal final func markNeedsLayout() {
+    var current: UIElement? = self
+    while let element = current {
+      element.needsLayout = true
+      current = element.parent
+    }
   }
 
   /// The axis of the stack this element is directly in, set by the stack as it lays it out: 0

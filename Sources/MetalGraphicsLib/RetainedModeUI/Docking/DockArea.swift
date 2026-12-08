@@ -250,11 +250,11 @@ public final class DockArea : MultiChildElement {
 
   override public func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = proposal.replacingUnspecified(with: .zero)
-    _ = self.background.calcSize(ProposedSize(self.size))
-    _ = self.titleBar?.calcSize(ProposedSize(width: self.size.x, height: DockMetrics.titleBarHeight))
-    _ = self.docked.calcSize(ProposedSize(self.contentSize))
+    _ = self.background.layoutSize(ProposedSize(self.size))
+    _ = self.titleBar?.layoutSize(ProposedSize(width: self.size.x, height: DockMetrics.titleBarHeight))
+    _ = self.docked.layoutSize(ProposedSize(self.contentSize))
     for float in self.floatOrder {
-      _ = float.calcSize(ProposedSize(float.frame.size))
+      _ = float.layoutSize(ProposedSize(float.frame.size))
     }
     return self.size
   }

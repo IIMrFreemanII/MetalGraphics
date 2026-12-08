@@ -1,6 +1,6 @@
 # Closing the gaps the SwiftUI benchmarks found
 
-Status: phases 0–2 built (see "Progress" at the end); 3, 4 and 5 under way. Each phase is
+Status: phases 0–4 built, and part of 5 (see "Progress" at the end). Each phase is
 checked with `python3 Tools/bench/run.py --check` and the quick matrix (`docs/Benchmarking.md`).
 
 [Benchmarks.md](Benchmarks.md) shows MetalGraphics well ahead on animations (4–9×), glass
@@ -376,3 +376,77 @@ What was built, and where it departs from the plan:
 - Tests: `LayoutCostTests` (shapings counted, layout passes while scrolling, prefix sums
   against a walk, rows of mixed lengths).
 - The regression check now includes s4 at 100k rows and s7 resize.
+
+### Phase 3: incremental layout
+
+UI-thread CPU per tick (`run.py --check`, with phase 4): s2 redraw 4.4 → 3.2 ms, s8 with 3 windows
+4.5 → 3.2 ms.
+On the window thread s2 went from 678 to 393 samples in 4 s, and layout from 83 % of a frame to
+25 %. What remains is drawing 500 rows of text and the position walk.
+
+- **Skipping.**
+  - `UIElement.layoutSize(_:)` wraps `calcSize` and skips an element that is clean, sized in
+    the current layout epoch, offered the same proposal, and still holding the size it
+    committed.
+  - Containers call it in place of `child.calcSize` (69 call sites, mechanical).
+  - Forced re-measures outside a pass (`ScrollView.contentSizeDidChange`, a text field's
+    height, editor attachments) use `relayoutSize`, which skips nothing in its subtree.
+- **Marking.**
+  - `UIContext.invalidateLayout(of:)` marks an element and its containers.
+  - Any other `invalidate(.layout)` starts a new epoch, so the next pass sizes everything, as
+    before. That keeps every unmigrated call site correct.
+  - Migrated: the reactive setters for an element's own size and spacing (frame, flex frame,
+    padding, stacks, grids, spacer, aspect ratio, image, scroll axes, layout priority), `Text`'s
+    own style and text, and `LazyStack`'s insert, remove and new items.
+- **Departure from the plan.**
+  - The state sits on each element (`needsLayout`, and the proposal, size and epoch of its last
+    sizing), not in a per-window struct of arrays.
+  - Positions are still a full walk: skipping `calcPosition` safely needs every element that
+    reads more than its origin (lazy stacks and their viewport, title-bar drag regions) to opt
+    out first.
+  - Measure caches stay per pass. A dirty container re-measures only its direct children, which
+    was enough for s2.
+- **Checks.**
+  - `METALGRAPHICS_LAYOUT_VERIFY=1` lays the tree out again after each pass and logs any
+    element whose size or placement differs.
+  - Over the full suite it logs 975 differences with skipping off and the same, plus 2, with it
+    on. The 975 are existing layouts that settle over two passes (dock tabs and panels, flex
+    frames and the editor's console), worth their own look. The 2 extra are in that same console
+    cluster.
+  - `LayoutCostTests` counts sized elements: a bar's new width sizes under 12 of an 800-element
+    tree, and an insert into a 1000-row lazy list sizes under 20.
+
+### Phase 4: live resize
+
+s7 resize: 27.8 → 3.5 ms UI-thread CPU per tick (60.7 ms before phase 0; SwiftUI 4.9 ms), and
+no more late frames. Every width still changes, so every text is laid out again, but:
+
+- **Heights collapse.** A stack asks a text for many heights at each width: none, zero, each
+  row's. Lines break by width alone, so the layout at a width with no height limit answers
+  every height it fits in. One it does not fit depends only on how many lines fit, which is
+  the cache key (`Text.cut`).
+- **Width 0 is its own case.** There every cluster is a line, so it is shaped as asked, which
+  stops at the first line past the height, and kept by height (`narrowLayout`).
+- **Cutting is cached.** `ParagraphShaper.truncatedLine` keeps the width-independent part of a
+  cut (the rest of the paragraph as a line, and the ellipsis) in the `ShapingSource`, so a new
+  width only truncates again.
+- **Placing is cheaper.** Placing a line reads run attributes straight from Core Text's
+  dictionaries instead of bridging them to Swift, and keeps glyph scratch on the stack.
+
+The scroll frame time it was checked against: alternating builds at the same moment, `main`
+(phases 0–2) measured 0.93 ms per frame and this build 0.86 ms. The earlier baseline's 0.71 ms
+was a quiet moment, so the baseline is re-taken.
+
+### Phase 5, part 1: memory
+
+- The vector atlas (16 MiB per window) is made on first use, so footprint fell 5–14 % across
+  the check.
+- Measured with `MTLDevice.currentAllocatedSize`, one empty window's first frame adds about
+  210 MB of footprint whatever the window's size. Only 48 MB of that is device allocations: the
+  glyph atlas, the vector atlas, the canvas.
+- The other ~160 MB is a fixed, once-per-process cost outside `currentAllocatedSize`. A second
+  window adds about 27 MB, all of it its own textures.
+- That points at driver memory for the uber-kernel pipelines (compiled binaries, or scratch for
+  register spills), which only an Xcode GPU capture's shader statistics can show. That and a
+  growable glyph atlas (shared across window threads, so it needs pages or a sparse texture)
+  remain.

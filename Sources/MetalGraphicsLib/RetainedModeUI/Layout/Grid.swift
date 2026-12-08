@@ -333,7 +333,7 @@ public final class Grid : MultiChildElement {
         let column = self.cellColumn[index]
         let box = float2(self.spanWidth(column, self.cellSpan[index]), self.heights[row])
         let proposal = ProposedSize(box)
-        let cellSize = cell.calcSize(proposal)
+        let cellSize = cell.layoutSize(proposal)
 
         let horizontal = self.cellSpan[index] == 1 ? self.columnAlignments[column] : nil
         let alignment = self.cellInfo[index].anchor

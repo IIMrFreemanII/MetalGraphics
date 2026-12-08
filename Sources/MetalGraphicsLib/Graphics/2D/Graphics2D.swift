@@ -1186,7 +1186,7 @@ public class Graphics2D {
     }
 
     commandEncoder.setTexture(SDFBaker.shared.atlas.texture, index: 1)
-    commandEncoder.setTexture(self.vectorBaker.atlas.texture, index: 2)
+    commandEncoder.setTexture(self.vectorBaker.sampledTexture, index: 2)
     commandEncoder.setTexture(self.glassAtlas, index: 3)
 
     self.sceneData.windowSize = SIMD2<Int32>(Int32(self.size.x), Int32(self.size.y))

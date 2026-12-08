@@ -72,7 +72,7 @@ public class Frame : SingleChildElement {
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.childProposalUsed = self.childProposal(proposal)
-    let childSize = self.child?.calcSize(self.childProposalUsed) ?? .zero
+    let childSize = self.child?.layoutSize(self.childProposalUsed) ?? .zero
     self.committedSize = float2(self.width ?? childSize.x, self.height ?? childSize.y)
 
     return self.committedSize

@@ -34,8 +34,8 @@ final class EditorBody : MultiChildElement {
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = proposal.replacingUnspecified(with: TextEditor.idealSize)
     let gutterWidth = min(self.gutter.width, self.size.x)
-    _ = self.gutterBox.calcSize(ProposedSize(width: gutterWidth, height: self.size.y))
-    _ = self.scrollView.calcSize(ProposedSize(width: self.size.x - gutterWidth, height: self.size.y))
+    _ = self.gutterBox.layoutSize(ProposedSize(width: gutterWidth, height: self.size.y))
+    _ = self.scrollView.layoutSize(ProposedSize(width: self.size.x - gutterWidth, height: self.size.y))
     return self.size
   }
 
@@ -105,7 +105,7 @@ final class EditorContentView : UIRenderableElement {
 
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = self.contentSize(for: proposal)
-    _ = self.child?.calcSize(.unspecified)
+    _ = self.child?.layoutSize(.unspecified)
     return self.size
   }
 

@@ -58,8 +58,8 @@ public final class OverlayElement : SingleChildElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    self.size = self.child?.calcSize(proposal) ?? .zero
-    _ = self.content.calcSize(ProposedSize(self.size))
+    self.size = self.child?.layoutSize(proposal) ?? .zero
+    _ = self.content.layoutSize(ProposedSize(self.size))
     return self.size
   }
 

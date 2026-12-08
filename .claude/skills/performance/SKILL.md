@@ -40,6 +40,15 @@ effect.
 
 - `.render` for paint-only changes (color, opacity). `.layout` for size, inset, spacing, text.
   `.treeOrder` only when mounting, or inserting/removing/reordering children. Never `.all`.
+- Layout is incremental: a pass skips every subtree that is clean and offered what it was last
+  time (`UIElement.layoutSize`). A change to one element's own size or how it sizes its children
+  says so with `context.invalidateLayout(of: element)`, which marks it and its containers. A bare
+  `invalidate(.layout)` lays the whole window out again; keep it for changes that reach beyond
+  one element (theme, text style scope, window size).
+- Containers size their children with `child.layoutSize(proposal)`, never `child.calcSize`, so
+  clean children are skipped. A forced re-measure outside a pass, for content that changed
+  without marking anything, uses `relayoutSize`. `METALGRAPHICS_LAYOUT_VERIFY=1` checks each
+  incremental pass against a full one.
 - Animated writes run every frame, so they must never cause `.treeOrder` — that re-walks the
   whole tree (see the comment in `invalidate(_:)`).
 - A new element property gets a setter in `UIElement+ReactiveSetters.swift` following the

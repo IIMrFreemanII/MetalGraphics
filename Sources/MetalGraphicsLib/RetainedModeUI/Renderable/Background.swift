@@ -38,7 +38,7 @@ public class Background : UIRenderableElement {
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
-    let contentSize = child?.calcSize(proposal) ?? proposal.replacingUnspecified(with: Rectangle.idealSize)
+    let contentSize = child?.layoutSize(proposal) ?? proposal.replacingUnspecified(with: Rectangle.idealSize)
     self.size = contentSize
     
     return contentSize

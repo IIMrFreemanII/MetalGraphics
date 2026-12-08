@@ -101,7 +101,7 @@ final class EditorAttachmentLayer : MultiChildElement {
       for (entry, child) in zip(wanted, self.children) {
         let size = child.getSize()
         if size != entry.attachment.size {
-          _ = child.calcSize(ProposedSize(entry.attachment.size))
+          _ = child.relayoutSize(ProposedSize(entry.attachment.size))
         }
         child.calcPosition(entry.origin)
       }

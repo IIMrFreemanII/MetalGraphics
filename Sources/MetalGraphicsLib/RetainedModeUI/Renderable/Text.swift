@@ -89,6 +89,15 @@ public class Text : UIRenderableElement {
   /// those are answered with it and never shaped. Nil until asked for, and when what is shaped
   /// changes.
   private var ideal: TextLayout? = nil
+  /// The layout at no width, a stack's question for a text's minimum: kept apart from `shaped`
+  /// as `ideal` is, since a live resize adds two new widths every frame and would evict it, and
+  /// at no width every cluster is a line of its own, the most expensive layout to make.
+  private var narrowest: (maxSize: float2, layout: TextLayout)? = nil
+  /// Layouts cut short by a height, by width and how many lines they keep: every height that
+  /// keeps as many lines gives the same layout.
+  private var cut: [(width: Float, lines: Int, layout: TextLayout)] = []
+  /// Layouts at no width cut short by a height, by that height (`narrowLayout`).
+  private var narrowCut: [(height: Float, layout: TextLayout)] = []
   /// The runs as shaped once, typesetter included, kept so a new width only breaks lines.
   private var source: ShapingSource? = nil
 
@@ -173,13 +182,13 @@ public class Text : UIRenderableElement {
   public func setRunText(_ value: RunText, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     guard self.runs.indices.contains(value.index), self.runs[value.index].string != value.string else { return }
     self.runs[value.index].string = value.string
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   public func setRunStyle(_ value: RunStyle, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     guard self.runs.indices.contains(value.index), self.runs[value.index].style != value.style else { return }
     self.runs[value.index].style = value.style
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   /// Formats `value` the way this text was made to, or describes it: a value of another type
@@ -248,6 +257,9 @@ public class Text : UIRenderableElement {
     if reshapes {
       self.shaped.removeAll(keepingCapacity: true)
       self.ideal = nil
+      self.narrowest = nil
+      self.cut.removeAll(keepingCapacity: true)
+      self.narrowCut.removeAll(keepingCapacity: true)
       self.source = nil
     }
     self.resolved = resolved
@@ -290,7 +302,7 @@ public class Text : UIRenderableElement {
       context.animator.cancel(self, .fontSize)
       self.presentedColor = nil
       self.presentedFontSize = nil
-      context.invalidate(.layout, animation: animation)
+      context.invalidateLayout(of: self, animation: animation)
       return
     }
 
@@ -308,10 +320,10 @@ public class Text : UIRenderableElement {
       context.animator.set(self, .fontSize, from: fontSize, to: size, animation, context) { element, value, context in
         let text = unsafeDowncast(element, to: Text.self)
         text.presentedFontSize = value.x == text.resolved.font.size ? nil : value.x
-        context.invalidate(.layout)
+        context.invalidateLayout(of: element)
       }
     } else if reshapes {
-      context.invalidate(.layout, animation: animation)
+      context.invalidateLayout(of: self, animation: animation)
     }
   }
 
@@ -322,7 +334,7 @@ public class Text : UIRenderableElement {
   ) {
     guard self.style[keyPath: key] != value else { return }
     self.style[keyPath: key] = value
-    context.invalidate(.layout, animation: animation)
+    context.invalidateLayout(of: self, animation: animation)
   }
 
   // MARK: - Element
@@ -367,7 +379,37 @@ public class Text : UIRenderableElement {
     if maxSize.x >= ideal.size.x, maxSize.y >= ideal.size.y {
       return ideal
     }
-    if let index = self.shaped.firstIndex(where: { $0.maxSize == maxSize }) {
+    // At no width every cluster is a line of its own: shaped as asked, which stops at the
+    // first line past the height, and kept apart by height.
+    if maxSize.x == 0 {
+      return self.narrowLayout(height: maxSize.y)
+    }
+    // Lines break by width alone; a height only drops the lines past it. So the layout at this
+    // width with no height limit answers every height it fits in, and one it does not fit
+    // depends only on how many of its lines do. A stack asks for many heights (none, zero, each
+    // row's), which would otherwise each be shaped.
+    let tall = maxSize.x >= ideal.size.x ? ideal : self.layout(width: maxSize.x)
+    if tall.size.y <= maxSize.y + 1e-3 {
+      return tall
+    }
+    // The first line always stays, so none fitting cuts as one does.
+    let kept = max(self.linesFitting(tall, maxSize.y), 1)
+    if let index = self.cut.firstIndex(where: { $0.width == maxSize.x && $0.lines == kept }) {
+      return self.cut[index].layout
+    }
+    let layout = self.layoutText(maxSize)
+    if self.cut.count == Self.shapedCapacity {
+      self.cut.removeFirst()
+    }
+    self.cut.append((maxSize.x, kept, layout))
+    return layout
+  }
+
+  /// The layout at `width` with no limit on its height: kept for the last few widths, and for
+  /// no width (`narrowest`) apart.
+  private func layout(width: Float) -> TextLayout {
+    let maxSize = float2(width, .infinity)
+    if let index = self.shaped.firstIndex(where: { $0.maxSize.x == width }) {
       let entry = self.shaped[index]
       if index != self.shaped.count - 1 {
         self.shaped.remove(at: index)
@@ -375,13 +417,48 @@ public class Text : UIRenderableElement {
       }
       return entry.layout
     }
-
     let layout = self.layoutText(maxSize)
     if self.shaped.count == Self.shapedCapacity {
       self.shaped.removeFirst()
     }
     self.shaped.append((maxSize, layout))
     return layout
+  }
+
+  /// The layout at no width and `height` at most: the unlimited one (`narrowest`) when asked for
+  /// or when already made and it fits; otherwise shaped as asked and kept by height.
+  private func narrowLayout(height: Float) -> TextLayout {
+    if let narrowest = self.narrowest, narrowest.layout.size.y <= height + 1e-3 {
+      return narrowest.layout
+    }
+    if height == .infinity {
+      let layout = self.layoutText(float2(0, .infinity))
+      self.narrowest = (float2(0, .infinity), layout)
+      return layout
+    }
+    if let entry = self.narrowCut.first(where: { $0.height == height }) {
+      return entry.layout
+    }
+    let layout = self.layoutText(float2(0, height))
+    if self.narrowCut.count == Self.shapedCapacity {
+      self.narrowCut.removeFirst()
+    }
+    self.narrowCut.append((height, layout))
+    return layout
+  }
+
+  /// How many of `layout`'s lines end within `height`, from its top. A line ends where the next
+  /// one starts less the line spacing; the last at the layout's bottom.
+  private func linesFitting(_ layout: TextLayout, _ height: Float) -> Int {
+    let lines = layout.lines
+    let spacing = self.resolved.paragraph.lineSpacing
+    var count = 0
+    for index in lines.indices {
+      let bottom = index + 1 < lines.count ? lines[index + 1].top - spacing : layout.size.y
+      guard bottom <= height + 1e-3 else { break }
+      count += 1
+    }
+    return count
   }
 
   /// The layout with no limit on either side; shaped once until what is shaped changes.

@@ -155,7 +155,7 @@ public class LazyGridElement : MultiChildElement {
       let track = index % trackCount
       let line = index / trackCount
       let cellProposal = ProposedSize.unspecified.with(across, self.trackLengths[track])
-      let length = (commit ? cell.calcSize(cellProposal) : cell.measure(cellProposal))[along]
+      let length = (commit ? cell.layoutSize(cellProposal) : cell.measure(cellProposal))[along]
       if line == self.lineLengths.count {
         self.lineLengths.append(length)
       } else {

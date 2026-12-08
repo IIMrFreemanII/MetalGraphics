@@ -110,7 +110,7 @@ public final class ScrollView : SingleChildElement {
     LazyStackViewport.inScrollView = true
     defer { LazyStackViewport.inScrollView = wasInScrollView }
     self.textScope = TextScope.current
-    self.contentSize = self.child?.calcSize(self.contentProposal(proposal)) ?? .zero
+    self.contentSize = self.child?.layoutSize(self.contentProposal(proposal)) ?? .zero
     self.size = proposal.replacingUnspecified(with: self.contentSize)
     return self.size
   }
@@ -214,7 +214,7 @@ public final class ScrollView : SingleChildElement {
       context.invalidate(.layout)
       return
     }
-    let size = TextScope.with(self.textScope) { child.calcSize(self.contentProposal(proposal)) }
+    let size = TextScope.with(self.textScope) { child.relayoutSize(self.contentProposal(proposal)) }
     let sizeChanged = size != self.contentSize
     self.contentSize = size
     let target = simd_clamp(self.offset + delta * self.axes.size, .zero, self.scrollableSize)
