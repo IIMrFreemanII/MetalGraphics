@@ -1,6 +1,6 @@
 # Immediate Storybook plan
 
-Status: planned. A second Storybook, written from the ground in immediate mode: `swift run
+Status: built, I0 to I6 (see *As built* at the end). A second Storybook, written from the ground in immediate mode: `swift run
 ImmediateStorybook`. It shows every design-system component through its `ImmediateUI`
 counterpart (`ImmediateParityTests.counterparts`), with everything the retained Storybook has
 (`docs/Storybook.md`): sidebar and search, toolbar, canvas, Controls, Actions, Light / Dark /
@@ -210,3 +210,42 @@ guide.
 - **Play functions on real input.** A step and its check are a frame apart; a step that opens a
   window presentation needs the child window's frame too. The player waits up to 10 frames for
   an `expect` before failing.
+
+## As built
+
+- **I0** (#66): theme scopes, captures (`outline(captured:)`, `snapshot(captured:into:)`,
+  `nodeCenter(captured:label:)`), `Style.hitTesting(false)` and the read-only editor, with their
+  goldens and budget tests.
+- **I1** (#67): the app shell: target, catalog types, the `Store` (a `Mutex`), sidebar and search,
+  Canvas, Controls, Actions, keys and the Story menu, kept state, the `storybook.*` commands and
+  `state.save/restore`; `Tools/smoke.py` runs its Storybook checks on this app too.
+- **I2** (#69): Auto / Light / Dark / Both, backgrounds and the wallpaper, widths, zoom, outline,
+  Reset, each with its command.
+- **I3** (#75, #76): the catalog, a story file per group, registered in sidebar order; every
+  design-system component's stories with the retained names; a golden per component.
+- **I4** (#70): Docs and Source, `storybook.setMode`.
+- **I5** (#74, #77): dock panels, tear-out into windows, the Inspector and Interactions with play
+  functions (every story with steps passes headlessly); torn-out panels are non-modal.
+- **I6**: `ParityTests` (components, groups, story names and order, arg names, source files,
+  counterparts), `GoldenComparisonTests` and `docs/ImmediateStorybookComparison.md`,
+  `BudgetTests` (release), and `docs/ImmediateStorybook.md`. The test target also depends on the
+  retained `Storybook` module for the parity test; two executable modules link into one test
+  bundle without trouble.
+
+Departures from the plan: the parity test is also checked for arg names and group order, not
+only components and story names; the budget test measures the window's update and layout
+(`ImmediateContent.update` on the Storybook window, forced each frame) as `ImmediateBudgetTests`
+do, since drawing allocates in Metal; `BudgetTests` carries its own copy of the allocation
+counter because the test targets share no code. The budget test found and fixed two allocators in
+the app: the renderer read from an array of closures (a reabstraction thunk per read; now
+`Catalog.runners`) and the Controls panel's `title` closure kept in a `let`.
+
+Known gaps:
+
+- `CompletionList` and `StatusBar` (the Editor's) and the chat components are not shown, by
+  decision.
+- Docs records every story twice whether or not it is in view; the `lastRect` culling the plan
+  suggests is not done.
+- Twelve of the 59 components have a golden of a different enough size from the retained one's
+  that the comparison report cannot compare them (`size differs`).
+- The live checks (`perf` idle, MCP) are run by hand after a change, not by the tests.

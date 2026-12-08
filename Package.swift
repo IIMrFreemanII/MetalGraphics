@@ -195,7 +195,7 @@ let package = Package(
     ),
     .testTarget(
       name: "ImmediateStorybookTests",
-      dependencies: ["ImmediateStorybook", "ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "MetalGraphicsAutomation"],
+      dependencies: ["ImmediateStorybook", "Storybook", "ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "MetalGraphicsAutomation"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),

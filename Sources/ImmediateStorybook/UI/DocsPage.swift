@@ -154,7 +154,7 @@ enum DocsPage {
     let layout = catalog.stories[global].layout
     let style = Style.frame(maxWidth: .infinity, minHeight: layout == .fullscreen ? 240 : 80)
       .padding(20).background(.contentBackground).alignment(layout == .centered ? .center : .topLeading)
-    let render = catalog.renderers[Int(catalog.components[component].render)]
+    let render = catalog.runners[Int(catalog.components[component].render)].run
     let env = StoryEnv(log: cache.log)
     ui.id(id) {
       ui.colorScheme(appearance, style) {

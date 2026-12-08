@@ -54,10 +54,11 @@ enum ControlsPanel {
       }
     case .options(let range):
       var index = s.args[option: i]
-      let title = { (n: Int) -> ImText in ImText(catalog.optionNames[Int(range.start) + n]) }
       let few = range.count <= 4
+      // The title closure is written at the call: kept in a `let` first, it is boxed on the heap every frame.
       if ui.picker(.empty, selection: &index, count: Int(range.count), style: few ? .segmented : .menu,
-                   few ? .help(type.name) : .frame(width: 200).help(type.name), title: title) {
+                   few ? .help(type.name) : .frame(width: 200).help(type.name),
+                   title: { ImText(catalog.optionNames[Int(range.start) + $0]) }) {
         s.args[option: i] = index
         s.edited(rebuild: true)
         ui.requestFrame()

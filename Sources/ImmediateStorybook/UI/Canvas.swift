@@ -90,7 +90,7 @@ enum Canvas {
   /// The story in its layout, at the chosen width and zoom, in the capture `id`.
   private static func body(_ ui: ImmediateContext, _ s: inout StorybookState, _ id: ImText, inMain: Bool, observed: Bool) {
     let catalog = Catalog.shared
-    let render = catalog.renderers[Int(catalog.components[s.component].render)]
+    let render = catalog.runners[Int(catalog.components[s.component].render)].run
     let layout = catalog.stories[s.story].layout
     let env = StoryEnv(log: s.actions)
     let width = widths[Int(s.width)]
