@@ -40,6 +40,10 @@ for content driven by outside state that changes every frame.
 | Animation | `repeating(period:autoreverses:curve:phase:)` (0 → 1 → 0 forever), `animated(_ id:to:duration:curve:)` (eases to a new target) |
 | Primitives | `text(_:role:color:lineLimit:)`, `rect(_ color:)`, `circle(_ color:)`, `divider()`, `spacer(minLength:)` |
 | Controls | `button(_:) -> Bool` |
+| Toggles | `toggle(_:isOn:style:)` (`.switch` or `.checkbox`), `toggleChip(_:isOn:)`: click or Space flips, true on the change |
+| Values | `slider(_:value:in:step:)` (press jumps, drag follows, ← → step), `stepper(_:value:in:step:)` (− and + keys, ↑ ↓), `segmented(_:selection:count:title:)` (← → move), `progress(_:)` (0...1, or nil for indeterminate) |
+| Disclosure | `disclosure(_:) { }` (content recorded only while expanded; returns whether it is) |
+| Form | `labeled(_:) { }`, `form { }`, `section(_:footer:) { }`, `formRow(_:) { }`: the retained `Form`, `Section` and `LabeledContent` look |
 | Identity | `id(_ key:) { }`, `id(index:) { }` |
 | State | `scrollOffset(_:)`, `setScrollOffset(_:_:)`, `requestFrame()` |
 

@@ -93,7 +93,11 @@ enum DemoAutomation {
       "demo.inspect": { _ in inspect() },
       "demo.selectPage": { try await selectPage($0) },
       "demo.openWindow": { try openWindow($0) },
-      "demo.immediateState": { _ in ["clicks": .number(Double(ImmediateDemo.clicks.load(ordering: .relaxed)))] },
+      "demo.immediateState": { _ in
+        let form = ImmediateDemo.form.withLock { $0 }
+        return ["clicks": .number(Double(ImmediateDemo.clicks.load(ordering: .relaxed))), "name": .string(form.name),
+                "notifications": .bool(form.notifications), "volume": .number(Double(form.volume))]
+      },
       "state.save": { _ in try save() },
       "state.restore": { try await restore($0) },
     ]

@@ -8,6 +8,14 @@ import Synchronization
 enum ImmediateDemo {
   /// What the window shows, read by `demo.immediateState`.
   static let clicks = Atomic<Int>(0)
+  /// The form's values: written on the window's thread, read by `demo.immediateState`.
+  static let form = Mutex(Form())
+
+  struct Form: Sendable {
+    var name = ""
+    var notifications = true
+    var volume: Float = 0.5
+  }
 
   static func frame(_ ui: ImmediateContext) {
     let theme = ui.theme
@@ -19,6 +27,13 @@ enum ImmediateDemo {
         if ui.button("Reset") { clicks.store(0, ordering: .relaxed) }
         ui.text("Clicks: \(clicks.load(ordering: .relaxed))")
       }
+      var form = Self.form.withLock { $0 }
+      ui.hstack(.spacing(theme.spacing.md)) {
+        ui.textField("Name", text: &form.name, prompt: "Your name", .frame(width: 180))
+        ui.toggle("Notifications", isOn: &form.notifications)
+      }
+      ui.slider("Volume", value: &form.volume, in: 0...1, .frame(width: 240))
+      Self.form.withLock { $0 = form }
       ui.divider()
       ui.scroll("rows", .background(.controlBackground).cornerRadius(theme.radii.md)) {
         ui.vstack(.alignment(.leading).padding(theme.spacing.sm)) {
