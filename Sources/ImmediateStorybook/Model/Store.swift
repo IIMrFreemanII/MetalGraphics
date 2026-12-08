@@ -34,9 +34,12 @@ struct StorybookState {
   var search = ""
   /// Per component: whether the sidebar lists its stories.
   var expanded: [Bool]
-  /// 0 Controls, 1 Actions.
+  /// 0 Controls, 1 Actions, 2 Source.
   var panel: UInt8 = 0
   var actions = ActionLog()
+  /// The Source panel's editor, and what the Docs page keeps for its component.
+  let source = SnippetEditor()
+  let docs = DocsCache()
 
   init() {
     let catalog = Catalog.shared
