@@ -76,14 +76,15 @@ extension ImmediateContext {
     return s
   }
 
-  /// A hairline across the stack it is in, in the theme's separator colour.
+  /// A line across the stack it is in, `thickness` points thick (a hairline by default), in the
+  /// theme's separator colour.
   @inlinable
-  public func divider(_ style: Style = .none) {
+  public func divider(thickness: Float = 1, _ style: Style = .none) {
     var s = style.background(.separator)
     if self.nodes.kind[self.current] == .hstack {
-      s = s.frame(width: 1).frame(maxHeight: .infinity)
+      s = s.frame(width: thickness).frame(maxHeight: .infinity)
     } else {
-      s = s.frame(height: 1).frame(maxWidth: .infinity)
+      s = s.frame(height: thickness).frame(maxWidth: .infinity)
     }
     self.append(.divider, s)
   }

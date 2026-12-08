@@ -22,6 +22,8 @@ extension ImmediateContext {
     var effects = self.scratchEffects
     clips.removeAll()
     clipEnds.removeAll()
+    self.scratchClipGPU.removeAll()
+    self.scratchClipRounded.removeAll()
     effects.removeAll()
     defer { self.scratchClips = clips; self.scratchClipEnds = clipEnds; self.scratchEffects = effects }
     // The clip around the content: the window for a window's content; for an embedded region,
@@ -34,6 +36,8 @@ extension ImmediateContext {
     clips.append(root)
     clipEnds.append(Int32.max)
     graphics.setClip(min: float2(root.x, root.y), max: float2(max(root.z, root.x), max(root.w, root.y)))
+    self.scratchClipGPU.append(graphics.currentClipIndex)
+    self.scratchClipRounded.append(0)
     defer { graphics.setClip(outerClip) }
 
     let nodes = self.nodes
@@ -99,12 +103,11 @@ extension ImmediateContext {
     while clipEnds.count > 1, force || Int(clipEnds[clipEnds.count - 1]) <= i {
       clipEnds.count -= 1
       clips.count -= 1
+      self.scratchClipGPU.count -= 1
+      self.scratchClipRounded.count -= 1
       popped = true
     }
-    if popped {
-      let c = clips[clips.count - 1]
-      graphics.setClip(min: float2(c.x, c.y), max: float2(max(c.z, c.x), max(c.w, c.y)))
-    }
+    if popped { graphics.setClip(self.scratchClipGPU[self.scratchClipGPU.count - 1]) }
   }
 
   /// Leaves every effect that ends at or before `i`; a shadow left puts back the ones around it.
@@ -223,9 +226,35 @@ extension ImmediateContext {
         let outer = clips[clips.count - 1]
         c = float4(max(c.x, outer.x), max(c.y, outer.y), min(c.z, outer.z), min(c.w, outer.w))
       }
+      // A rounded node clips to its rounded shape, as `ClipElement(shape:)`: the renderer's own
+      // clip entry, chained to the rounded one around it. A plain one under a rounded clip
+      // chains too, so the rounding above still cuts what it holds.
+      var radii = float4.zero
+      if p >= 0 {
+        radii = nodes.paints[p].radii * k
+        if f.contains(.capsule) { radii = float4(repeating: min(size.x, size.y) * 0.5) }
+        radii = simd_clamp(radii, .zero, float4(repeating: max(min(size.x, size.y) * 0.5, 0)))
+      }
+      let rounded = self.scratchClipRounded[self.scratchClipRounded.count - 1]
+      let bounds = float2(max(c.z, c.x), max(c.w, c.y))
+      let gpu: Int32
+      var chain = rounded
+      if radii == .zero, rounded == 0 {
+        graphics.setClip(min: float2(c.x, c.y), max: bounds)
+        gpu = graphics.currentClipIndex
+      } else {
+        gpu = graphics.addClip(
+          bounds: ClipRect(min: float2(c.x, c.y), max: bounds),
+          rect: ClipRect(min: float2(topLeft.x, topLeft.y), max: float2(topLeft.x + size.x, topLeft.y + size.y)),
+          radii: radii, rounded: rounded
+        )
+        graphics.setClip(gpu)
+        if radii != .zero { chain = gpu }
+      }
       clips.append(c)
       clipEnds.append(nodes.end[i])
-      graphics.setClip(min: float2(c.x, c.y), max: float2(max(c.z, c.x), max(c.w, c.y)))
+      self.scratchClipGPU.append(gpu)
+      self.scratchClipRounded.append(chain)
     }
   }
 

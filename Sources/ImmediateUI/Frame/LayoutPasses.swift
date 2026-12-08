@@ -122,12 +122,19 @@ extension ImmediateContext {
         }
       default:
         let main = self.mainAxis(k, flags[i])
+        let baseline = axis == 1 && k == .hstack && !flags[i].isDisjoint(with: .baselines)
+        var above: Float = 0, below: Float = 0
         var c = firstChild[i]
         var count = 0
         while c >= 0 {
           if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
           let cs = size[Int(c)][axis], cm = minSize[Int(c)][axis]
-          if main == axis {
+          if baseline {
+            let b = self.baselineOffset(Int(c), last: flags[i].contains(.lastBaseline))
+            above = max(above, b)
+            below = max(below, cs - b)
+            least = max(least, cm)
+          } else if main == axis {
             fit += cs
             least += cm
           } else {
@@ -137,6 +144,7 @@ extension ImmediateContext {
           count += 1
           c = nextSibling[Int(c)]
         }
+        if baseline { fit = above + below }
         if main == axis, count > 1 {
           fit += s.spacing * Float(count - 1)
           least += s.spacing * Float(count - 1)
@@ -344,6 +352,20 @@ extension ImmediateContext {
       content += s.spacing * Float(max(count - 1, 0))
       let cross = 1 - main
       var cursor = origin[main] + max(0, inner[main] - content) * s.align[main] - scroll[main]
+      // On a text baseline: the room above the baseline and below it, over every child.
+      let baseline = main == 0 && k == .hstack && !flags[i].isDisjoint(with: .baselines)
+      var above: Float = 0, below: Float = 0
+      if baseline {
+        let last = flags[i].contains(.lastBaseline)
+        c = firstChild[i]
+        while c >= 0 {
+          if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
+          let b = self.baselineOffset(Int(c), last: last)
+          above = max(above, b)
+          below = max(below, size[Int(c)].y - b)
+          c = nextSibling[Int(c)]
+        }
+      }
       c = firstChild[i]
       while c >= 0 {
         if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
@@ -351,7 +373,12 @@ extension ImmediateContext {
         let cs = size[ci]
         var p = float2.zero
         p[main] = cursor
-        p[cross] = origin[cross] + (inner[cross] - cs[cross]) * s.align[cross] - scroll[cross]
+        if baseline {
+          let b = self.baselineOffset(ci, last: flags[i].contains(.lastBaseline))
+          p[cross] = origin[cross] + (inner[cross] - (above + below)) * s.align[cross] + (above - b) - scroll[cross]
+        } else {
+          p[cross] = origin[cross] + (inner[cross] - cs[cross]) * s.align[cross] - scroll[cross]
+        }
         p += spec[ci].offset
         rect[ci] = float4(p.x, p.y, cs.x, cs.y)
         clip[ci] = childClip
@@ -376,6 +403,22 @@ extension ImmediateContext {
         c = nextSibling[ci]
       }
     }
+  }
+
+  /// Where the baseline of node `c` lies, down from its top: the first line's (the last's with
+  /// `last`) of a text, where the text is drawn in its rect; its bottom for anything else, as
+  /// SwiftUI has it for a view without text.
+  @inline(__always)
+  private func baselineOffset(_ c: Int, last: Bool) -> Float {
+    let height = self.nodes.size[c].y
+    guard self.nodes.kind[c] == .text else { return height }
+    let t = self.nodes.texts[self.nodes.payload[c]]
+    guard t.layout >= 0 else { return height }
+    let s = self.nodes.spec[c]
+    let textHeight = self.textCache.size(t.layout).y
+    let lines = self.textCache.baselines(t.layout)
+    let inner = height - s.padding.x - s.padding.z
+    return s.padding.x + (inner - textHeight) * s.align.y + (last ? lines.y : lines.x)
   }
 
   /// An overlay root (a popover, a menu, a sheet): left out of its parent's layout, it takes the

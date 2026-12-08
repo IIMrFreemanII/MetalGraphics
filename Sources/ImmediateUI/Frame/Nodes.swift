@@ -37,6 +37,11 @@ struct NodeFlags: OptionSet, BitwiseCopyable, Sendable {
   /// A container whose children are placed by it (from the size it was handed last frame) and
   /// so ask for no room: its content size is zero, it takes what its parent offers (`dockArea`).
   @usableFromInline static let ignoresContent = NodeFlags(rawValue: 1 << 10)
+  /// An `hstack` that lines its children up on the first / last line of text each has
+  /// (`.alignment(.firstTextBaseline)`); one without text lines up by its bottom.
+  @usableFromInline static let firstBaseline = NodeFlags(rawValue: 1 << 11)
+  @usableFromInline static let lastBaseline = NodeFlags(rawValue: 1 << 12)
+  @usableFromInline static let baselines: NodeFlags = [.firstBaseline, .lastBaseline]
 }
 
 /// How a node sizes along one axis.
