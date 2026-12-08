@@ -1,5 +1,6 @@
 @testable import Editor
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // Editing a file, seeing that it has unsaved changes, saving it, and closing it with changes.

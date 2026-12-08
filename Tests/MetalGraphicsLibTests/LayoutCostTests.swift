@@ -1,4 +1,5 @@
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import ReactiveUI
 import simd
 import XCTest

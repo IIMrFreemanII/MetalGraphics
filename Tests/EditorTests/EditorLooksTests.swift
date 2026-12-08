@@ -1,6 +1,7 @@
 @testable import Editor
 import EditorCore
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import simd
 import XCTest
 

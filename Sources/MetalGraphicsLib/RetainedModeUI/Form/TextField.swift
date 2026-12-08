@@ -424,7 +424,7 @@ public class TextField : FormControl, TextInputClient {
     return self.text.distance(from: self.text.startIndex, to: index)
   }
 
-  func textInputSnapshot() -> TextInputSnapshot {
+  package func textInputSnapshot() -> TextInputSnapshot {
     var snapshot = TextInputSnapshot()
     snapshot.isActive = !self.isDisabled && !self.isSecure
     let text = self.composedText
@@ -442,7 +442,7 @@ public class TextField : FormControl, TextInputClient {
     return snapshot
   }
 
-  func applyTextInput(_ actions: [TextInputAction], revision: UInt64) {
+  package func applyTextInput(_ actions: [TextInputAction], revision: UInt64) {
     for action in actions {
       switch action {
       case let .insert(text, replacement):

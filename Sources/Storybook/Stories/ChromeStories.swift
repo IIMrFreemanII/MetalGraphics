@@ -577,7 +577,7 @@ enum WindowStories {
 
   static let window = ComponentStories(
     .window, "Window", summary: "A window's frame as the canvas draws it: a sidebar under the traffic lights, a unified toolbar, and the content. The real one is an NSWindow with chrome: .translucent.",
-    source: "Sources/MetalGraphicsLib/RetainedScenes.swift",
+    source: "Sources/MetalGraphicsCore/Window/AppScene.swift",
     args: [ArgType("title", .text, .text("Editor"), "The toolbar's title.")],
     stories: [Story("Translucent", layout: .padded)],
     render: { args, context in

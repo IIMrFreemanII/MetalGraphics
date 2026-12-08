@@ -22,7 +22,7 @@ public struct HittableGridCell {
 /// to it until then.
 public class HittableGrid2D {
   public var position: float2
-  public var cellCount: int2
+  public var cellCount: SIMD2<Int>
   public var cellSize: Float
   public var bounds: BoundingBox2D
 
@@ -85,7 +85,7 @@ public class HittableGrid2D {
   /// The pointer's shape, as of the last event or re-hover. See `PointerStyle`.
   public private(set) var pointerStyle: PointerStyle = .default
 
-  public init(position: float2, size: int2, cellSize: Float) {
+  public init(position: float2, size: SIMD2<Int>, cellSize: Float) {
     let cellCount: Int = size.x * size.y
     self.cells = .init(repeating: .init(), count: cellCount)
 
@@ -96,7 +96,7 @@ public class HittableGrid2D {
   }
 
   /// Changes the cell count, for a window of a new size, keeping what the pointer is doing.
-  func resize(_ size: int2) {
+  func resize(_ size: SIMD2<Int>) {
     self.cellCount = size
     self.cells = .init(repeating: .init(), count: size.x * size.y)
     self.bounds = BoundingBox2D(center: self.position, size: float2(Float(size.x) * self.cellSize, Float(size.y) * self.cellSize))
@@ -134,7 +134,7 @@ public class HittableGrid2D {
           yIndex >= 0, yIndex < Int(self.cellCount.y)
     else { return nil }
 
-    let index = from2DTo1DArray(int2(xIndex, yIndex), self.cellCount)
+    let index = from2DTo1DArray(SIMD2<Int>(xIndex, yIndex), self.cellCount)
     return self.cells.indices.contains(index) ? index : nil
   }
 
@@ -516,7 +516,7 @@ public class HittableGrid2D {
             }
             prevX = xIndex
 
-            let coord = int2(xIndex, yIndex)
+            let coord = SIMD2<Int>(xIndex, yIndex)
             let cell = from2DTo1DArray(coord, cellCount)
 
             if cell < self.cells.count {

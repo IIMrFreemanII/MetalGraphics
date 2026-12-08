@@ -1,5 +1,6 @@
 import AppKit
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 @testable import MetalGraphicsAutomation
 import XCTest
 

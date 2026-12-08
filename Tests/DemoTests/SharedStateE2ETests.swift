@@ -1,5 +1,6 @@
 @testable import Demo
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // `AppModel` shared by the Windows demo and the Shared State window: a window opened from a

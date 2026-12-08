@@ -1,5 +1,6 @@
 @testable import Demo
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // The Modals demo, driven as a user would: over the app's window, and in windows of their own.

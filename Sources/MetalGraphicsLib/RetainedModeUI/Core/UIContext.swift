@@ -200,7 +200,7 @@ public class UIContext {
   /// started its slides. See `UIElement.place(_:at:in:)`.
   private var layoutAnimation: UIAnimation? = nil
   private var layoutGroups: [AnimationGroup] = []
-  public private(set) var hitGrid = HittableGrid2D(position: .zero, size: int2(10, 10), cellSize: 50)
+  public private(set) var hitGrid = HittableGrid2D(position: .zero, size: SIMD2<Int>(10, 10), cellSize: 50)
 
   /// The pointer's shape: what is under it asks for, or what the element it pressed does. The
   /// view shows it as a cursor.
@@ -1250,7 +1250,7 @@ public class UIContext {
   /// The grid covers the window in cells of a fixed size, so a new window size means a new
   /// cell count.
   public func resizeHitGrid(for windowSize: float2) -> Void {
-    let newGridSize = int2(floor(windowSize / self.hitGrid.cellSize)) &+ 1
+    let newGridSize = SIMD2<Int>(floor(windowSize / self.hitGrid.cellSize)) &+ 1
     guard newGridSize.x > 0, newGridSize.y > 0, newGridSize != self.hitGrid.cellCount else {
       return
     }

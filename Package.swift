@@ -13,6 +13,7 @@ let package = Package(
   name: "MetalGraphics",
   platforms: [.macOS(.v26)],
   products: [
+    .library(name: "MetalGraphicsCore", targets: ["MetalGraphicsCore"]),
     .library(name: "MetalGraphicsLib", targets: ["MetalGraphicsLib"]),
     .library(name: "MetalGraphicsRendering", targets: ["MetalGraphicsRendering"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
@@ -32,21 +33,29 @@ let package = Package(
     .package(url: "https://github.com/swiftlang/swift-syntax.git", exact: "602.0.0"),
   ],
   targets: [
-    // The retained-mode UI and its Metal renderer. `Shaders/` is compiled into the target's
-    // `default.metallib` (in `Bundle.module`) by the `MetalShaders` plugin.
+    // What every UI on the renderer shares: math, the Metal 2D renderer (`Graphics2D`), SDF
+    // text, the theme, input, the window host and the UI-free models (`TextDocument`, the dock
+    // layout tree). `Shaders/` is compiled into the target's `default.metallib` (in
+    // `Bundle.module`) by the `MetalShaders` plugin. Imports no UI.
     .target(
-      name: "MetalGraphicsLib",
+      name: "MetalGraphicsCore",
       exclude: ["Shaders"],
       // JetBrains Mono, the design system's type (SIL OFL 1.1, `Fonts/OFL.txt`).
       resources: [.copy("Resources/Fonts")],
       swiftSettings: swiftSettings,
       plugins: ["MetalShaders"]
     ),
+    // The retained-mode UI, on the core (which it re-exports).
+    .target(
+      name: "MetalGraphicsLib",
+      dependencies: ["MetalGraphicsCore"],
+      swiftSettings: swiftSettings
+    ),
 
     .target(name: "MetalGraphicsAutomationProtocol", swiftSettings: swiftSettings),
     .target(name: "MetalGraphicsAutomation", dependencies: ["MetalGraphicsLib", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
     .executableTarget(name: "MetalGraphicsMCP", dependencies: ["MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
-    .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib", "MetalGraphicsCore"], swiftSettings: swiftSettings),
 
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
@@ -63,11 +72,11 @@ let package = Package(
       swiftSettings: swiftSettings
     ),
     .testTarget(
-      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsLib"],
+      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore"],
       swiftSettings: swiftSettings
     ),
     .testTarget(
-      name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsAutomation"],
+      name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore", "MetalGraphicsAutomation"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
@@ -135,27 +144,27 @@ let package = Package(
 
     .testTarget(
       name: "MetalGraphicsLibTests",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI"],
+      dependencies: ["MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI"],
       // Golden images, found next to the tests through `#filePath`.
       exclude: ["__Snapshots__", "TextEditor/__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(
       name: "DemoTests",
-      dependencies: ["Demo", "MetalGraphicsLib", "ReactiveUI"],
+      dependencies: ["Demo", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(
       name: "StorybookTests",
-      dependencies: ["Storybook", "MetalGraphicsLib", "ReactiveUI"],
+      dependencies: ["Storybook", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(name: "EditorCoreTests", dependencies: ["EditorCore", "SwiftCodeModel"], swiftSettings: swiftSettings),
     .testTarget(
       name: "EditorTests",
-      dependencies: ["Editor", "EditorCore", "MetalGraphicsLib", "ReactiveUI"],
+      dependencies: ["Editor", "EditorCore", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),

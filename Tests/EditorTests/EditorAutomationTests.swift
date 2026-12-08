@@ -1,5 +1,6 @@
 @testable import Editor
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import MetalGraphicsAutomation
 import XCTest
 

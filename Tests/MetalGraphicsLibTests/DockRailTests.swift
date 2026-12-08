@@ -1,5 +1,6 @@
 import Foundation
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import simd
 import XCTest
 

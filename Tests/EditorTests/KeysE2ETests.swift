@@ -1,5 +1,6 @@
 @testable import Editor
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import XCTest
 
 // The window's keys reach it whatever has focus, or nothing.

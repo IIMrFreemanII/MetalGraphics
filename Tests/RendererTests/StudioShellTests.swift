@@ -4,6 +4,7 @@ import simd
 import MetalGraphicsLib
 import MetalGraphicsRendering
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 @testable import Renderer
 import XCTest
 

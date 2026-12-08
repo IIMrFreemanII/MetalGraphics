@@ -1,6 +1,7 @@
 import AppKit
 import Metal
 @testable import MetalGraphicsLib
+@testable import MetalGraphicsCore
 import simd
 
 /// A retained-mode UI tree running headlessly: no window, no view, no display link.

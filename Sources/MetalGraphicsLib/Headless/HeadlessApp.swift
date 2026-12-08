@@ -218,7 +218,7 @@ import simd
     let restoring = self.restoring[id]?.isEmpty == false ? self.restoring[id]!.removeFirst() : ""
     let window = HeadlessWindow(
       app: self, sceneID: id, title: scene.title, size: float2(Float(scene.defaultSize.width), Float(scene.defaultSize.height)),
-      origin: self.cascadeOrigin(), restoring: restoring, root: scene.root
+      origin: self.cascadeOrigin(), restoring: restoring, content: scene.makeContent
     )
     // Under a standard title bar, as the real window's content is: goldens show what makes room
     // for it.

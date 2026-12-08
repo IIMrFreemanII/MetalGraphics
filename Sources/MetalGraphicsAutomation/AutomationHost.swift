@@ -58,14 +58,14 @@ import simd
       guard width * height * scale * scale <= 16_777_216 else {
         throw AutomationError("invalid_configuration", "The headless target must not exceed 16 million pixels.")
       }
-      let resizedScenes = scenes.map { RetainedScene($0.title, id: $0.id, kind: $0.kind, defaultSize: CGSize(width: width, height: height), chrome: $0.chrome, root: $0.root) }
+      let resizedScenes = scenes.map { $0.withDefaultSize(CGSize(width: width, height: height)) }
       let nativeApp = NSApplication.shared
       nativeApp.setActivationPolicy(.accessory)
       let app = HeadlessApp(scenes: resizedScenes, pixelsPerPoint: Float(scale), defaultsSuite: AutomationPreferences.suiteName)
       configure(app)
       // The live app's menu bar, so a ⌘ or ⌃ key reaches the same commands. An accessory app
       // shows no menu bar.
-      RetainedAppMenus.install(scenes: scenes, customize: menus)
+      AppMenus.install(scenes: scenes, customize: menus)
       if let theme = environment["METALGRAPHICS_AUTOMATION_THEME"] {
         guard theme == "light" || theme == "dark" else { app.close(); throw AutomationError("invalid_configuration", "Theme must be light or dark.") }
         app.setAppearance(theme == "dark" ? .dark : .light)

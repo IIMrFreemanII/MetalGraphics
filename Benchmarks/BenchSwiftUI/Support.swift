@@ -22,7 +22,7 @@ extension Font {
 func registerBenchFonts() {
   let root = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-  let folder = root.appendingPathComponent("Sources/MetalGraphicsLib/Resources/Fonts")
+  let folder = root.appendingPathComponent("Sources/MetalGraphicsCore/Resources/Fonts")
   let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
   for url in files where url.pathExtension == "ttf" {
     CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
