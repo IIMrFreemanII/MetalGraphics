@@ -226,7 +226,7 @@ public class UIContext {
   /// Nothing to draw, nothing animating, nothing left for the next frame: until input or a write
   /// arrives, frames would find nothing to do. A window pauses its frames then.
   public var isIdle: Bool {
-    !self.needsRender && self.animator.isIdle && self.afterLayoutWork.isEmpty && !self.hasDueWake
+    !self.frameRequested && !self.needsRender && self.animator.isIdle && self.afterLayoutWork.isEmpty && !self.hasDueWake
       && !self.hitGrid.hasContinuousCanvasMotion
   }
 
@@ -649,6 +649,7 @@ public class UIContext {
   public func update(
     root: Frame, size: float2, input: Input, graphics: Graphics2D, time: Double? = nil
   ) -> Void {
+    self.frameRequested = false
     let time = time ?? self.clock()
     let hitInvalidationsAtStart = self.hitInvalidations
     self.isWindowKey = input.isWindowKey
@@ -832,6 +833,38 @@ public class UIContext {
       self.pointerStyleStale = false
       self.hitGrid.resolvePointerStyle()
     }
+    if !self.frameObservers.isEmpty {
+      self.frameObservers.removeAll { $0.observer == nil }
+      for entry in self.frameObservers { entry.observer?.frameDidUpdate(input, self) }
+    }
+  }
+
+  // MARK: Frame observers
+
+  private var frameRequested = false
+
+  /// Keeps the window's frames coming for one more frame, drawn: for content driven from
+  /// outside the tree every frame (an immediate region in `.continuous` mode, or animating).
+  public func requestFrame() {
+    self.frameRequested = true
+    self.invalidate(.render)
+  }
+
+  private struct FrameObserverEntry {
+    weak var observer: (any UIFrameObserver)?
+  }
+  private var frameObservers: [FrameObserverEntry] = []
+
+  /// Calls `observer` at the end of every frame's update, with the frame's input, while it is
+  /// registered: an embedded immediate region (`ImmediateRegion`), which decides there whether
+  /// it needs drawing. Held weakly.
+  public func addFrameObserver(_ observer: any UIFrameObserver) {
+    self.frameObservers.removeAll { $0.observer == nil || $0.observer === observer }
+    self.frameObservers.append(FrameObserverEntry(observer: observer))
+  }
+
+  public func removeFrameObserver(_ observer: any UIFrameObserver) {
+    self.frameObservers.removeAll { $0.observer == nil || $0.observer === observer }
   }
 
   /// True during the layout block of `update`. Something mounted then — a lazy stack's row —

@@ -664,6 +664,19 @@ public class Graphics2D {
     return float4(rect.min.x - half.x, rect.min.y - half.y, rect.max.x - half.x, rect.max.y - half.y)
   }
 
+  /// The clip what is drawn now goes under, as `setClip(_:)` takes it: to put it back after
+  /// drawing under a clip of one's own (an embedded immediate region).
+  package var currentClipIndex: Int32 { self.clipRuns[self.clipRuns.count - 1].clip }
+
+  /// The current clip's bounds, window top left origin, y down, in points; nil when nothing clips.
+  package var currentClipBounds: float4? {
+    let index = Int(self.currentClipIndex)
+    guard index > 0 else { return nil }
+    let b = self.clips[index].bounds
+    let half = self.size * 0.5
+    return float4(b.x + half.x, b.y + half.y, b.z + half.x, b.w + half.y)
+  }
+
   /// Draws from now on unclipped.
   public func resetClip() {
     self.pushClipRun(0)

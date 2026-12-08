@@ -169,7 +169,13 @@ extension AppScene {
 
 extension ImmediateContent: AutomationItemSource {
   public func automationItems() -> [AutomationItem] {
-    let nodes = self.context.automationNodes()
+    Self.items(of: self.context, offset: .zero)
+  }
+
+  /// The automation items of `context`'s last frame, moved by `offset` (an embedded region's
+  /// position in its window).
+  public static func items(of context: ImmediateContext, offset: float2) -> [AutomationItem] {
+    let nodes = context.automationNodes()
     var keyOf: [Int: String] = [:]
     var depthOf: [Int: Int] = [:]
     var result: [AutomationItem] = []
@@ -179,7 +185,7 @@ extension ImmediateContent: AutomationItemSource {
       keyOf[node.index] = key
       // The nearest labelled ancestor: walk up the columns' parents until one has a key.
       var parent = node.parent
-      while parent >= 0, keyOf[parent] == nil { parent = self.context.parentIndex(parent) }
+      while parent >= 0, keyOf[parent] == nil { parent = context.parentIndex(parent) }
       let depth = parent >= 0 ? (depthOf[parent] ?? 0) + 1 : 0
       depthOf[node.index] = depth
       var value: AutomationItem.Value?
@@ -198,9 +204,10 @@ extension ImmediateContent: AutomationItemSource {
       default: break
       }
       result.append(AutomationItem(
-        key: key, type: node.role.typeName, label: node.label, value: value, bounds: node.visibleRect,
+        key: key, type: node.role.typeName, label: node.label, value: value,
+        bounds: node.visibleRect + float4(offset.x, offset.y, 0, 0),
         visible: node.isVisible, enabled: node.enabled, selected: node.role == .row || node.role == .tab ? node.selected : nil,
-        focused: node.id != 0 && node.id == self.context.focusID, depth: depth,
+        focused: node.id != 0 && node.id == context.focusID, depth: depth,
         parent: parent >= 0 ? keyOf[parent] : nil, actions: actions
       ))
     }

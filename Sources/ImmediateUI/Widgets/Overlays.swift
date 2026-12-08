@@ -99,7 +99,7 @@ extension ImmediateContext {
     let point = self.scrolls.slot(for: key, frame: self.frame)  // the pointer where it opened, kept
     if self.hoverID == anchorKey, self.input.rightMouseDown || (self.input.leftMouseDown && self.input.modifierFlags?.contains(.control) == true) {
       self.toggles.values[state] = true
-      self.scrolls.values[point].origin = self.input.mousePosition
+      self.scrolls.values[point].origin = self.pointer
       self.wantsFrame = true
       return
     }
@@ -254,7 +254,7 @@ extension ImmediateContext {
       return
     }
     let theme = self.theme
-    self.openOverlay(IDHash.hash(4, seed: 0x7001), anchor: -1, placement: .pointer, point: self.input.mousePosition + float2(0, 12),
+    self.openOverlay(IDHash.hash(4, seed: 0x7001), anchor: -1, placement: .pointer, point: self.pointer + float2(0, 12),
                      Style().glass(.tooltip).border(.separator).cornerRadius(theme.radii.sm).padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xxs))
     // Not hit: the pointer moves over it freely.
     self.nodes.flags[self.current].remove(.interactive)

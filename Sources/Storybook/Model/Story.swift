@@ -131,6 +131,7 @@ enum StoryGroup : String, CaseIterable, Sendable {
   case window = "Window"
   case editor = "Editor"
   case chat = "Chat"
+  case immediate = "Immediate"
 }
 
 /// A story's args, with typed reads that fall back to the defaults.

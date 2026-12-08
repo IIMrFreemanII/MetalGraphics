@@ -1,0 +1,401 @@
+import ImmediateBridge
+import ImmediateUI
+import MetalGraphicsLib
+import simd
+
+/// The immediate-mode widgets (`Sources/ImmediateUI`), each family drawn by an `ImmediateRegion`
+/// in the retained canvas, and the retained controls beside their immediate counterparts. A
+/// region's state lives in a small class made inside `render`, so each render has its own.
+enum ImmediateStories {
+  static let all: [ComponentStories] = [layout, button, textField, toggles, values, form, lists, overlays, animation, compared]
+
+  private static let widgets = "Sources/ImmediateUI/Widgets/"
+
+  /// A region of a fixed height that fills the canvas's width.
+  private static func region(
+    height: Float, mode: ImmediateContent.Mode = .onDemand, _ frame: @escaping (ImmediateContext) -> Void
+  ) -> UIElement {
+    ImmediateRegion(mode: mode, frame: frame).frame(height: height)
+  }
+
+  // MARK: Layout
+
+  static let layout = ComponentStories(
+    .immediate, "Layout", summary: "vstack, hstack, zstack and box with a style; spacer and divider; rect and circle; text in the theme's roles.",
+    source: widgets + "Containers.swift",
+    args: [
+      ArgType("spacing", .number(0 ... 24, step: 1), .number(8), "The gap between a stack's children."),
+      ArgType("padding", .number(0 ... 32, step: 1), .number(12), "The box's padding."),
+    ],
+    stories: [
+      Story("Stacks", layout: .padded),
+      Story("Tight", layout: .padded, ["spacing": .number(2), "padding": .number(4)]),
+    ],
+    render: { args, _ in
+      let spacing = args.float("spacing")
+      let padding = args.float("padding")
+      return region(height: 320) { ui in
+        ui.vstack(.spacing(spacing).padding(padding).alignment(.topLeading).fill()) {
+          ui.text("Large title", role: .title)
+          ui.text("Headline", role: .headline)
+          ui.text("Body text in the label colour.")
+          ui.text("Footnote in a secondary colour.", role: .footnote, color: .secondaryLabel)
+          ui.text("let mono = true", role: .mono)
+          ui.divider()
+          ui.hstack(.spacing(spacing)) {
+            ui.rect(.accent, .frame(width: 48, height: 32).cornerRadius(6))
+            ui.circle(.selection, .frame(width: 32, height: 32))
+            ui.spacer()
+            ui.text("after a spacer", color: .secondaryLabel)
+          }
+          ui.box(.background(.selection).cornerRadius(8).padding(padding)) {
+            ui.text("A box with a background")
+          }
+          ui.zstack(.frame(width: 120, height: 48)) {
+            ui.rect(.accent, .cornerRadius(8))
+            ui.text("Over a rect", color: .label)
+          }
+        }
+      }
+    },
+    snippet: { args in
+      """
+      ui.vstack(.spacing(\(swiftNumber(args.number("spacing")))).padding(\(swiftNumber(args.number("padding")))).fill()) {
+        ui.text("Large title", role: .title)
+        ui.divider()
+        ui.hstack {
+          ui.rect(.accent, .frame(width: 48, height: 32))
+          ui.spacer()
+          ui.text("after a spacer", color: .secondaryLabel)
+        }
+      }
+      """
+    }
+  )
+
+  // MARK: Button
+
+  final class ButtonState: @unchecked Sendable {
+    var taps = 0
+  }
+
+  static let button = ComponentStories(
+    .immediate, "Immediate Button", summary: "A button that returns whether it was tapped this frame; a style disables it.",
+    source: widgets + "Button.swift",
+    args: [
+      ArgType("title", .text, .text("Save"), "Its label."),
+      ArgType("disabled", .bool, .bool(false), "Greyed, and it takes no clicks."),
+    ],
+    stories: [
+      Story("Default", play: [.click("Save"), .expectAction("tapped Save")]),
+      Story("Disabled", ["disabled": .bool(true)]),
+    ],
+    render: { args, context in
+      let state = ButtonState()
+      let title = args.string("title")
+      let disabled = args.bool("disabled")
+      let log = context.action("tapped \(title)")
+      return region(height: 80) { ui in
+        ui.hstack(.padding(16).spacing(12).alignment(.leading).fill()) {
+          if ui.button(ImText(title), .disabled(disabled)) {
+            state.taps += 1
+            log()
+          }
+          ui.text("Saved \(state.taps) times", color: .secondaryLabel)
+        }
+      }
+    },
+    snippet: { args in
+      "if ui.button(\(swiftString(args.string("title")))\(args.bool("disabled") ? ", .disabled()" : "")) { save() }"
+    }
+  )
+
+  // MARK: Text field
+
+  final class TextState: @unchecked Sendable {
+    var text: String
+    init(_ text: String) { self.text = text }
+  }
+
+  static let textField = ComponentStories(
+    .immediate, "Immediate TextField", summary: "One line of editable text with a prompt; it returns true when the text changed.",
+    source: widgets + "TextField.swift",
+    args: [
+      ArgType("label", .text, .text("Name"), "Its label."),
+      ArgType("text", .text, .text(""), "The starting text."),
+      ArgType("prompt", .text, .text("Required"), "What shows while it is empty."),
+    ],
+    stories: [Story("Empty"), Story("Filled", ["text": .text("Greeter.swift")])],
+    render: { args, _ in
+      let state = TextState(args.string("text"))
+      let label = args.string("label")
+      let prompt = args.string("prompt")
+      return region(height: 80) { ui in
+        ui.vstack(.padding(16).alignment(.topLeading).fill()) {
+          _ = ui.textField(ImText(label), text: &state.text, prompt: ImText(prompt), .frame(width: 320))
+        }
+      }
+    },
+    snippet: { args in
+      "ui.textField(\(swiftString(args.string("label"))), text: &name, prompt: \(swiftString(args.string("prompt"))))"
+    }
+  )
+
+  // MARK: Toggles
+
+  final class ToggleState: @unchecked Sendable {
+    var wifi = true
+    var agree = false
+    var caseSensitive = true
+    var word = false
+  }
+
+  static let toggles = ComponentStories(
+    .immediate, "Toggles", summary: "A switch, a checkbox and a chip: each takes an inout Bool and returns whether it flipped.",
+    source: widgets + "Controls.swift",
+    args: [ArgType("disabled", .bool, .bool(false), "Greyed, and they take no clicks.")],
+    stories: [Story("Default", layout: .padded), Story("Disabled", layout: .padded, ["disabled": .bool(true)])],
+    render: { args, _ in
+      let state = ToggleState()
+      let disabled = args.bool("disabled")
+      return region(height: 140) { ui in
+        ui.vstack(.padding(16).spacing(10).alignment(.topLeading).fill()) {
+          ui.toggle("Wi-Fi", isOn: &state.wifi, .disabled(disabled))
+          ui.toggle("I agree", isOn: &state.agree, style: .checkbox, .disabled(disabled))
+          ui.hstack(.spacing(6)) {
+            ui.toggleChip("Aa", isOn: &state.caseSensitive, .disabled(disabled))
+            ui.toggleChip("Word", isOn: &state.word, .disabled(disabled))
+          }
+        }
+      }
+    },
+    snippet: { args in
+      "ui.toggle(\"Wi-Fi\", isOn: &wifi)\nui.toggle(\"I agree\", isOn: &agree, style: .checkbox)\nui.toggleChip(\"Aa\", isOn: &caseSensitive)"
+        + (args.bool("disabled") ? "\n// each with .disabled()" : "")
+    }
+  )
+
+  // MARK: Values
+
+  final class ValueState: @unchecked Sendable {
+    var volume: Float
+    var lives = 3
+    var range = 1
+    init(volume: Float) { self.volume = volume }
+  }
+
+  static let values = ComponentStories(
+    .immediate, "Values", summary: "A slider, a stepper, a segmented bar and progress: a value in, the same value out.",
+    source: widgets + "Controls.swift",
+    args: [
+      ArgType("volume", .number(0 ... 1, step: 0.01), .number(0.4), "The slider's starting value."),
+      ArgType("progress", .number(0 ... 1, step: 0.01), .number(0.6), "How far along the progress bar is."),
+    ],
+    stories: [Story("Default", layout: .padded), Story("Empty", layout: .padded, ["volume": .number(0), "progress": .number(0)])],
+    render: { args, _ in
+      let state = ValueState(volume: args.float("volume"))
+      let progress = args.float("progress")
+      return region(height: 220) { ui in
+        ui.vstack(.padding(16).spacing(12).alignment(.topLeading).fill()) {
+          ui.slider("Volume", value: &state.volume, in: 0 ... 1)
+          ui.stepper("Lives", value: &state.lives, in: 1 ... 9)
+          ui.segmented("Range", selection: &state.range, count: 3) { $0 == 0 ? "Day" : $0 == 1 ? "Week" : "Month" }
+          ui.progress(progress)
+        }
+      }
+    },
+    snippet: { args in
+      """
+      ui.slider("Volume", value: &volume, in: 0 ... 1)
+      ui.stepper("Lives", value: &lives, in: 1 ... 9)
+      ui.segmented("Range", selection: &range, count: 3) { ["Day", "Week", "Month"][$0] }
+      ui.progress(\(swiftNumber(args.number("progress"))))  // nil: indeterminate
+      """
+    }
+  )
+
+  // MARK: Form
+
+  final class FormState: @unchecked Sendable {
+    var name = ""
+    var notify = true
+    var volume: Float = 0.5
+    var verbose = false
+  }
+
+  static let form = ComponentStories(
+    .immediate, "Immediate Form", summary: "form, section and formRow group controls the way Settings does; a disclosure hides a few.",
+    source: widgets + "Form.swift",
+    args: [ArgType("footer", .text, .text("Shown under the section."), "The first section's footer.")],
+    stories: [Story("Default", layout: .padded)],
+    render: { args, _ in
+      let state = FormState()
+      let footer = args.string("footer")
+      return region(height: 360) { ui in
+        ui.form {
+          ui.section("General", footer: ImText(footer)) {
+            ui.formRow("Name") { _ = ui.textField("Name", text: &state.name, prompt: "Required") }
+            ui.formRow { ui.toggle("Notifications", isOn: &state.notify) }
+            ui.formRow { ui.slider("Volume", value: &state.volume, in: 0 ... 1) }
+          }
+          ui.section {
+            ui.formRow { ui.disclosure("Advanced") { ui.toggle("Verbose", isOn: &state.verbose) } }
+            ui.formRow("Version") { ui.text("1.0", color: .secondaryLabel) }
+          }
+        }
+      }
+    },
+    snippet: { _ in
+      """
+      ui.form {
+        ui.section("General") {
+          ui.formRow("Name") { ui.textField("Name", text: &name, prompt: "Required") }
+          ui.formRow { ui.toggle("Notifications", isOn: &notify) }
+        }
+      }
+      """
+    }
+  )
+
+  // MARK: Lists
+
+  static let lists = ComponentStories(
+    .immediate, "Immediate Lists", summary: "ui.list records only the rows in view: 10 000 rows cost as much as the forty a screen shows.",
+    source: widgets + "Lists.swift",
+    args: [ArgType("count", .number(10 ... 100_000, step: 10), .number(10_000), "How many rows the list has.")],
+    stories: [Story("Ten thousand rows", layout: .padded), Story("A few", layout: .padded, ["count": .number(12)])],
+    render: { args, _ in
+      let count = Int(args.number("count"))
+      return region(height: 260) { ui in
+        ui.list("rows", count: count, rowHeight: 24, padding: 8, .fill()) { index in
+          ui.hstack(.spacing(8)) {
+            ui.text("\(index + 1)", role: .monoSmall, color: .secondaryLabel, .frame(width: 56))
+            ui.text("Row \(index + 1)")
+          }
+        }
+      }
+    },
+    snippet: { args in
+      "ui.list(\"rows\", count: \(Int(args.number("count"))), rowHeight: 24) { i in\n  ui.text(\"Row \\(i + 1)\")\n}"
+    }
+  )
+
+  // MARK: Overlays
+
+  final class OverlayState: @unchecked Sendable {
+    var showing = false
+    var sort = 0
+  }
+
+  static let overlays = ComponentStories(
+    .immediate, "Overlays", summary: "A popover that opens from a button and a menu of items: glass over the region, closed by a press outside or Escape.",
+    source: widgets + "Overlays.swift",
+    args: [ArgType("details", .text, .text("Details on popover glass."), "The popover's text.")],
+    stories: [
+      Story("Popover", layout: .padded, play: [.click("Info")]),
+      Story("Menu", layout: .padded),
+    ],
+    render: { args, _ in
+      let state = OverlayState()
+      let details = args.string("details")
+      return region(height: 220) { ui in
+        ui.hstack(.padding(16).spacing(12).alignment(.topLeading).fill()) {
+          if ui.button("Info") { state.showing.toggle() }
+          ui.popover("info", isPresented: state.showing, onDismiss: { state.showing = false }) { ui.text(ImText(details)) }
+          ui.menu("Sort") {
+            if ui.menuItem("Name", checked: state.sort == 0) { state.sort = 0 }
+            if ui.menuItem("Date", checked: state.sort == 1) { state.sort = 1 }
+            ui.menuDivider()
+            if ui.menuItem("Size", checked: state.sort == 2, shortcut: "⌘3") { state.sort = 2 }
+          }
+        }
+      }
+    },
+    snippet: { args in
+      """
+      if ui.button("Info") { showing.toggle() }
+      ui.popover("info", isPresented: showing, onDismiss: { showing = false }) { ui.text(\(swiftString(args.string("details")))) }
+      ui.menu("Sort") {
+        if ui.menuItem("Name", checked: sort == 0) { sort = 0 }
+      }
+      """
+    }
+  )
+
+  // MARK: Animation
+
+  static let animation = ComponentStories(
+    .immediate, "Animation", summary: "ui.repeating gives 0 to 1 over a period and keeps the region drawing; an idle region draws nothing. Turn running on to see it.",
+    source: widgets + "Animation.swift",
+    args: [
+      ArgType("running", .bool, .bool(false), "Sweep the bar; off, it holds at position (a running story never lets the canvas go idle)."),
+      ArgType("position", .number(0 ... 1, step: 0.01), .number(0.5), "Where the bar rests while not running."),
+      ArgType("period", .number(0.5 ... 4, step: 0.1), .number(1.5), "Seconds for one sweep."),
+    ],
+    stories: [Story("Bar", layout: .padded), Story("Start", layout: .padded, ["position": .number(0)])],
+    render: { args, _ in
+      let running = args.bool("running")
+      let position = args.float("position")
+      let period = args.number("period")
+      return region(height: 60) { ui in
+        let t = running ? ui.repeating(period: period, curve: .easeInOut) : position
+        ui.hstack(.padding(16).fill()) {
+          ui.rect(.accent, .frame(width: 24 + 200 * t, height: 12).cornerRadius(6))
+        }
+      }
+    },
+    snippet: { args in
+      "let t = ui.repeating(period: \(swiftNumber(args.number("period"))), curve: .easeInOut)\nui.rect(.accent, .frame(width: 24 + 200 * t, height: 12))"
+    }
+  )
+
+  // MARK: Retained vs Immediate
+
+  static let compared = ComponentStories(
+    .immediate, "Retained vs Immediate", summary: "The retained Button, Toggle and Slider on the left, the immediate ones on the right: same labels, same theme.",
+    source: widgets + "Controls.swift",
+    args: [
+      ArgType("isOn", .bool, .bool(true), "The toggles' starting state."),
+      ArgType("volume", .number(0 ... 1, step: 0.01), .number(0.6), "The sliders' starting value."),
+    ],
+    stories: [Story("Side by side", layout: .padded)],
+    render: { args, context in
+      let state = ToggleState()
+      let values = ValueState(volume: args.float("volume"))
+      state.wifi = args.bool("isOn")
+      let retained = VStack(alignment: .leading, spacing: 12) {
+        caption("Retained")
+        Button("Save", action: context.action("retained Save")).buttonStyle(.bordered)
+        Toggle("Wi-Fi", isOn: context.bool("isOn"))
+        Slider("Volume", value: context.number("volume"), in: 0 ... 1)
+      }
+      let immediate = VStack(alignment: .leading, spacing: 12) {
+        caption("Immediate")
+        ImmediateRegion { ui in
+          ui.vstack(.spacing(12).alignment(.topLeading).fill()) {
+            if ui.button("Save") {}
+            ui.toggle("Wi-Fi", isOn: &state.wifi)
+            ui.slider("Volume", value: &values.volume, in: 0 ... 1)
+          }
+        }
+        .frame(height: 120)
+      }
+      return HStack(alignment: .top, spacing: 32) { retained.frame(width: 300); immediate.frame(width: 300) }
+    },
+    snippet: { _ in
+      """
+      // retained
+      Button("Save") { save() }.buttonStyle(.bordered)
+      Toggle("Wi-Fi", isOn: $wifi)
+      Slider("Volume", value: $volume, in: 0 ... 1)
+
+      // immediate
+      ImmediateRegion { ui in
+        if ui.button("Save") { save() }
+        ui.toggle("Wi-Fi", isOn: &wifi)
+        ui.slider("Volume", value: &volume, in: 0 ... 1)
+      }
+      """
+    }
+  )
+}

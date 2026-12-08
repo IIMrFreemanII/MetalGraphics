@@ -258,7 +258,16 @@ def demo_checks(s, live):
         s.act("click", window=window, label="Close")
         eventually(lambda: s.command("demo.immediateState")["about"], False, "the sheet's Close")
 
+    def immediate_region():
+        # A retained page with an immediate region: its items are found through the window.
+        s.command("demo.selectPage", page="Immediate")
+        eventually(lambda: s.shows("Frame time"), True, "the Immediate page's region shows no Frame time")
+        s.act("click", label="Pause or Resume Graph")
+        eventually(lambda: s.shows("paused"), True, "pausing the graph")
+        s.act("click", label="Pause or Resume Graph")
+
     return [("sidebar pages open by label", pages), ("⇧⌘K opens a window", shortcut_opens_window),
+            ("immediate region in a retained page", immediate_region),
             ("capture", lambda: s.capture("main")), ("page and window commands", page_commands),
             ("immediate window by label", immediate_window)]
 

@@ -125,7 +125,7 @@ extension ImmediateContext {
   func applyScroll(_ slot: Int32, axis: Axis2) {
     var state = self.scrolls.values[slot]
     let main = axis == .horizontal ? 0 : 1
-    let p = self.input.mousePosition
+    let p = self.pointer
     let over = p.x >= state.origin.x && p.x < state.origin.x + state.viewport.x
       && p.y >= state.origin.y && p.y < state.origin.y + state.viewport.y
     if over, self.input.mouseScroll != .zero {

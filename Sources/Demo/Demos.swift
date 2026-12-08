@@ -27,6 +27,7 @@ enum DemoPage : String, Identifiable, CaseIterable {
   case codeEditor
   case markdown
   case console
+  case immediate
 
   var id: Self { self }
 
@@ -57,6 +58,7 @@ enum DemoPage : String, Identifiable, CaseIterable {
     case .codeEditor: "Code Editor"
     case .markdown: "Markdown"
     case .console: "Console"
+    case .immediate: "Immediate"
     }
   }
 
@@ -87,6 +89,7 @@ enum DemoPage : String, Identifiable, CaseIterable {
     case .codeEditor: CodeEditorDemo()
     case .markdown: MarkdownEditorDemo()
     case .console: ConsoleDemo()
+    case .immediate: ImmediateRegionDemo()
     }
   }
 }
