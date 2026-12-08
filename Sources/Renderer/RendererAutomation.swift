@@ -14,6 +14,7 @@ enum RendererAutomation {
     for name in ["inspect", "set", "orbit", "look", "fly", "pan", "zoom", "frame"] {
       commands["camera." + name] = { try await RendererCameras.shared.perform(name, arguments: $0) }
     }
+    commands["scene.new"] = { try newScene($0, document: .shared) }
     commands["scene.renameObject"] = { try perform("renameObject", arguments: $0, document: .shared) }
     for (command, name) in [("viewport.setShading", "setShading"), ("viewport.setProjection", "setProjection"),
                             ("viewport.setOverlays", "setOverlays"), ("view.snap", "snap")] {
@@ -50,10 +51,13 @@ enum RendererAutomation {
       guard let operations = a["operations"].array else { throw invalid("operations must be an array.") }
       try document.applyPatch(operations, documentID: id, expectedRevision: revision)
     case "add":
-      let object = try makeObject(arguments: a)
-      document.edit { state in
-        state.scene.objects.append(object)
-        state.selection = object.id
+      // The menu's path (`SceneDocument.add`: unique name, selected); the arguments are checked first.
+      let template = try makeObject(arguments: a)
+      let named = a.object?["name"] != nil
+      document.add(template.shape) { object in
+        object.transform = template.transform
+        object.material = template.material
+        if named { object.name = template.name }
       }
     case "transform":
       let id = try objectID(a, document)
@@ -123,6 +127,22 @@ enum RendererAutomation {
     case "open": try document.open(fileURL(a))
     default: throw AutomationError("unknown_command", "Unknown Renderer command: \(name).")
     }
+    return inspect(document)
+  }
+
+  /// File > New Scene. The menu asks about unsaved changes in a modal; a command cannot, so it
+  /// refuses with `unsaved_changes` unless `discard` is true (or `save` first).
+  @MainActor static func newScene(_ a: AutomationValue, document: SceneDocument) throws -> AutomationValue {
+    guard a == .null || a.object != nil else { throw invalid("Arguments must be an object.") }
+    var discard = false
+    if let argument = a.object?["discard"] {
+      guard let flag = argument.bool else { throw invalid("discard must be a boolean.") }
+      discard = flag
+    }
+    if document.isEdited, !discard {
+      throw AutomationError("unsaved_changes", "The scene has unsaved changes: scene.save first, or pass discard: true.")
+    }
+    RendererFiles.newScene()
     return inspect(document)
   }
 

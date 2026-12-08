@@ -1148,6 +1148,11 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
     context.invalidate(.layout)
   }
 
+  /// Renames it for automation; nothing is drawn, so nothing is invalidated.
+  public func setLabel(_ value: String, _ context: UIContext) -> Void {
+    self.label = value.isEmpty ? nil : value
+  }
+
   public func setShowsLineNumbers(_ value: Bool, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     guard value != self.showsLineNumbers else { return }
     self.showsLineNumbers = value
@@ -1265,6 +1270,12 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
   public func lineWrapping(_ value: LineWrapping) -> Self {
     self.lineWrapping = value
     self.scrollView.axes = value == .soft ? .vertical : [.vertical, .horizontal]
+    return self
+  }
+
+  /// What automation calls it (`label`): a file's name, "Message". Draws nothing.
+  public func label(_ value: String) -> Self {
+    self.label = value.isEmpty ? nil : value
     return self
   }
 

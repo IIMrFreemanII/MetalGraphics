@@ -11,12 +11,13 @@ enum EditorApp {
       EditorScenes.resetForTesting()
       IDE.ensureOutlinePanel()
       app.manageDocking(IDE.space)
-    }, menus: { _, file in file.addCommand("Open Folder…") { IDE.chooseFolder() } }) { return }
+    }, commands: EditorAutomation.commands,
+       menus: { _, file in file.addCommand("Open Folder…") { IDE.chooseFolder() } }) { return }
     UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": false])
     RetainedApplication.run(scenes: EditorScenes.all) {
       IDE.ensureOutlinePanel()
       DockWindows.manage(IDE.space)
-      AutomationHost.enableLiveIfRequested()
+      AutomationHost.enableLiveIfRequested(commands: EditorAutomation.commands)
       IDE.openFolderAtLaunch(arguments: ProcessInfo.processInfo.environment["METALGRAPHICS_AUTOMATION_MODE"] == nil ? CommandLine.arguments : [CommandLine.arguments[0]], environment: ProcessInfo.processInfo.environment)
       // Warm up the language server lookup before the first Swift file opens.
       DispatchQueue.global(qos: .utility).async { _ = SourceKitLSP.locate() }

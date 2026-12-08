@@ -172,11 +172,85 @@ The helper also accepts newline-delimited `{"tool": "apps", "arguments": {}}` re
 
 ## Renderer operations
 
-Renderer registers scene.inspect/select/add/transform/light/shadows/duplicate/delete/undo/redo/save/open and camera.inspect/set/orbit/pan/zoom/frame. The commands update the same document model and undo history as the UI.
+The commands update the same document model and undo history as the UI. `command` with no name lists them; `Tools/coverage.py` fails when one is missing from this page.
+
+| Command | Arguments |
+| --- | --- |
+| `scene.inspect` | none: the scene, `selectedIDs`, `documentID`, `revision`, `viewportOptions` |
+| `scene.select` | `id` (null clears), `ids`, `extending` |
+| `scene.add` | `shape` (`cube`, `sphere`, `plane`); optional `id`, `name`, `position`, `rotation`, `scale`, `color` |
+| `scene.transform` | optional `id` (default: the selection), `position`, `rotation` (degrees), `scale`, `color`, `name`, `group` |
+| `scene.renameObject` | `id`, `name` |
+| `scene.duplicate`, `scene.delete` | the selection, or `id` |
+| `scene.undo`, `scene.redo` | none |
+| `scene.light` | `direction` (the sun) |
+| `scene.shadows` | `enabled` |
+| `scene.addLight`, `scene.updateLight`, `scene.removeLight` | `kind`, `id`, `name`, `direction`, `position`, `color`, `intensity`, `range`, `spotAngle`, `castsShadows`, `group` (see the app-control skill) |
+| `scene.applyPatch` | `documentID`, `expectedRevision`, `operations` (above) |
+| `scene.save`, `scene.open` | `path` (absolute) |
+| `scene.new` | optional `discard`: File > New Scene. Fails with `unsaved_changes` while the scene is edited, unless `discard` is true (the menu asks in a modal instead) |
+| `workspace.inspect` | none: `chat` (open), `railPanel` (the rail's shown panel), `railFolded`, `panels`, `viewports` (their panel ids) |
+| `workspace.setChat` | `visible`: opens or closes Chat |
+| `workspace.toggleChat` | none: Workspace > Show/Hide Chat |
+| `workspace.showPanel` | `panel`: `Outliner`, `Inspector`, `Lights`, `Shader` or `Renders` (Workspace > Show …) |
+| `workspace.newViewport` | none: Workspace > New Viewport; returns its `viewportID` too |
+| `workspace.resetLayout` | none: Workspace > Reset Panel Layout |
+| `camera.inspect` | none: the mounted viewports' cameras |
+| `camera.set` | `target`, `distance`, `yaw`, `pitch` (radians), `projection`; `viewportID` |
+| `camera.orbit`, `camera.pan` | `delta` |
+| `camera.zoom` | `amount` |
+| `camera.frame` | none: frames the selection |
+| `camera.look`, `camera.fly` | see "Held input and free flight" |
+| `viewport.setShading`, `viewport.setProjection`, `viewport.setOverlays`, `view.snap` | see "Viewport shading, projection and views" |
+| `chat.*` | see "Chat" |
+| `state.save`, `state.restore` | the scene, its file, the selection and the cameras, for `state` and `relaunch` |
 
 `scene.add` requires shape (cube, sphere or plane). Add and transform accept optional name, position, rotation in degrees, scale, and color. `scene.transform` defaults to the selection; supply id to address another object. A group UUID merges consecutive changes into one undo entry. `scene.light` takes direction, `scene.shadows` takes enabled, and file commands require an absolute path. `scene.select` takes id or null to clear selection.
 
 Camera inspection returns mounted viewport IDs. Use viewportID when more than one is mounted. Camera set accepts target, distance, yaw and pitch; angles are radians. Orbit and pan accept delta; zoom accepts amount. Camera changes execute on the viewport's owning thread.
+
+## Editor operations
+
+Each runs what the menu, the keys or the navigator run (`IDE`, `OpenFiles`, `BuildController`) and returns `editor.inspect`. A relative `path` is resolved against the open folder.
+
+| Command | Arguments |
+| --- | --- |
+| `editor.inspect` | none: `folder`, `scanned`, `activeFile`, `cursor` (`line`, `column`, from 1), `dirty`, `tabs` (`id`, `path`, `title`, `dirty`, `selected`, `active`), `build` (`state`, `summary`) |
+| `editor.openFolder` | `path` (absolute): File > Open Folder… without the picker; `folder_not_found` |
+| `editor.openFile` | `path`; optional `line`, `column` (from 1) for the caret; `file_not_found` |
+| `editor.selectTab` | `path` of an open tab; `file_not_open` |
+| `editor.save` | optional `path` (default: the active tab): ⌘S; `save_failed`, `file_not_open` |
+| `editor.saveAll` | none: ⌘⌥S, returns once every file is written |
+| `editor.closeTab` | optional `path`; an edited tab needs `save: true` or `discard: true` (the alert's buttons), else `unsaved_changes` |
+| `editor.build`, `editor.test`, `editor.stop` | none: ⌘B, ⌘U, ⌘. |
+| `editor.run` | optional `product`: ⌘R |
+| `state.save`, `state.restore` | the folder, the open files and the active one (not unsaved text or carets) |
+
+## Demo operations
+
+| Command | Arguments |
+| --- | --- |
+| `demo.inspect` | none: `selectedPage`, `pages` (`id`, `title`), `scenes`, `windows` (`window`, `scene`, `selectedPage`) |
+| `demo.selectPage` | `page` (its id or title, any case); optional `window` (an id from `demo.inspect`; default: every Demos window); `page_not_found` |
+| `demo.openWindow` | `scene`: `main` (File > New Window), `shared` (Open Shared State Window) or `workspace` (Open Workspace Window) |
+| `state.save`, `state.restore` | the selected page, shown again in every Demos window and in those opened after |
+
+## Storybook operations
+
+Each runs the function the Story menu item or the Controls panel runs and returns `storybook.inspect`.
+
+| Command | Arguments |
+| --- | --- |
+| `storybook.inspect` | none: `story` (`component`, `name`, `id`), `stories`, `mode`, `appearance`, `zoom`, `outline`, `args`, `actions` (a count) |
+| `storybook.select` | `story`: `Component/Story`, or a story name only one story has; `story_not_found` lists them |
+| `storybook.next`, `storybook.previous` | none: Next Story, Previous Story |
+| `storybook.setMode` | `mode`: `canvas` or `docs` |
+| `storybook.setAppearance` | `appearance`: `auto`, `light`, `dark` or `both` |
+| `storybook.cycleAppearance` | none: Cycle Appearance |
+| `storybook.zoom` | `to`: `actual`, `in` or `out` (Actual Size, Zoom In, Zoom Out) |
+| `storybook.toggleOutline`, `storybook.resetArgs`, `storybook.clearActions` | none: the menu items of those names |
+| `storybook.setArg` | `name`, `value` read as the arg's control reads it (text, bool, number clamped to its range, an option, an ISO 8601 date, an RGBA array) |
+| `state.save`, `state.restore` | the story, mode, appearance, zoom and outline |
 
 ## Native file dialogs
 
@@ -195,6 +269,8 @@ if AutomationHost.runHeadlessIfRequested(scenes: scenes, configure: { app in
 ```
 
 During normal AppKit startup, call `AutomationHost.enableLiveIfRequested()`. Hosts created through `RetainedWindowContent` register their windows automatically. Pass the same commands dictionary to both calls for app operations. Each command accepts and returns `AutomationValue`, a Codable JSON value. Command handlers run on the main actor and must marshal changes to a window's executor where required.
+
+A command that changes a model the windows read on their next frame (a dock layout, a selection) and then returns state read from the windows (a mounted panel, a caret) awaits `AutomationHost.settle()` first: headless it steps the app until nothing is left to draw, live it waits until every window is idle (at most 2 s). Without it the result is the state before the change. A headless window's tree lives on the main thread and its posted work runs only when the app steps, so a command must not await work posted there: run it in place when the window's thread is the main one (`OpenFiles.perform`, `DemoWindows.select`). Tests that call commands over their own `HeadlessApp` set `AutomationHost.settleForTesting`.
 
 Use `AutomationFileDialogs.runModal` or `begin` when presenting file panels that need programmatic URL selection. These preserve native selection and cancellation and return the chosen URLs explicitly. The independent `Examples/ViewportClient` package demonstrates both live AppKit and headless integration through public products.
 
@@ -222,4 +298,21 @@ python3 Tools/smoke.py --app Renderer   # one app
 python3 Tools/smoke.py --live           # real windows, with preferences of their own
 ```
 
-Run it after a change to an app's UI, commands or menus, or to the automation layer, alongside `swift test`. A new feature's MCP support gets a check here: add it to the app's `*_checks` function.
+Run it after a change to an app's UI, commands or menus, or to the automation layer, alongside `swift test`. A new feature's MCP support gets a check here: add it to the app's `*_checks` function. The runner, the session wrapper, `goes_idle` and `audit` live in `Tools/smoke_lib.py`, shared with other projects through the global `automation-first` skill; `smoke.py` holds only the apps' checks.
+
+## Coverage check
+
+`python3 Tools/coverage.py` launches each app headless and fails (exit 1) when automation is missing, in about 1 s:
+
+- a menu item with no command: `Tools/coverage.json` maps each menu path to the command it runs, or ignores it with a reason (AppKit's own items, text editing that reaches the focused field);
+- a pattern in `require` with no command: every app registers an `*.inspect`, `state.save` and `state.restore`;
+- a command missing from this page and the app-control skill, or called by no smoke check or test (`unexercised` lists the exceptions with their reasons, such as the chat commands that cost a real Claude turn);
+- an app that doesn't go idle when left alone; with `--strict`, unlabelled, clipped or overlapping controls.
+
+```bash
+python3 Tools/coverage.py                # all four apps
+python3 Tools/coverage.py --app Editor   # one app
+python3 Tools/coverage.py --json         # a machine-readable report
+```
+
+Run it with the tests and the smoke check. A new menu item or command must pass it in the same change.

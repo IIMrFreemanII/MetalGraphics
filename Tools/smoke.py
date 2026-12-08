@@ -15,11 +15,7 @@ fails when a label, command or shortcut an agent relies on stops working.
 Exits 1 when a check fails. Needs macOS with Metal 4 (the Renderer's scene) and the products
 built in .build/debug.
 """
-import argparse
-import base64
 import math
-import struct
-import subprocess
 import sys
 import tempfile
 import time
@@ -27,127 +23,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
-from mcp_client import MCPClient  # noqa: E402
+from smoke_lib import CheckFailed, Smoke, contains, eventually, expect  # noqa: E402,F401
 
 APPS = ["Renderer", "Editor", "Demo", "Storybook"]
-
-
-class CheckFailed(Exception):
-    pass
-
-
-def expect(condition, message):
-    if not condition:
-        raise CheckFailed(message)
-
-
-def eventually(read, wanted, message, timeout=2.0):
-    """Polls `read()` until it returns `wanted`: a live window applies some input a moment after
-    the request returns. Headless results are there at once."""
-    deadline = time.perf_counter() + timeout
-    value = read()
-    while value != wanted and time.perf_counter() < deadline:
-        time.sleep(0.02)
-        value = read()
-    expect(value == wanted, f"{message}: got {value!r}")
-
-
-class Session:
-    """One launched app: thin wrappers that raise on a tool error."""
-
-    def __init__(self, client, app, live, out):
-        self.client, self.app, self.out = client, app, out
-        arguments = {"executable": str(ROOT / ".build/debug" / app), "mode": "live" if live else "headless"}
-        if not live:
-            arguments.update(width=1360, height=810)
-        launched = self.call("launch", **arguments)
-        self.id = launched["session"]
-        self.window = self.windows()[0]["id"]
-
-    def relaunch(self, **fields):
-        """The app quit and launched again, its state restored; this session follows it."""
-        result = self.call("relaunch", session=self.id, **fields)
-        self.id = result["session"]
-        self.window = self.windows()[0]["id"]
-        return result
-
-    def call(self, tool, **arguments):
-        result = self.client.call(tool, **arguments)
-        if result.get("isError"):
-            detail = result.get("structuredContent") or result.get("content")
-            raise CheckFailed(f"{tool} {arguments.get('action') or arguments.get('name') or ''} failed: {str(detail)[:300]}")
-        return result.get("structuredContent") or {}
-
-    def windows(self):
-        return self.call("windows", session=self.id)["windows"]
-
-    def act(self, action, window=None, **fields):
-        return self.call("act", session=self.id, window=window or self.window, action=action, **fields)
-
-    def key(self, key, *modifiers, **fields):
-        return self.act("key", key=key, modifiers=list(modifiers), **fields)
-
-    def elements(self, **query):
-        return self.call("inspect", session=self.id, window=self.window, limit=1000, **query)["elements"]
-
-    def shows(self, label):
-        return any(e["visible"] for e in self.elements(label=label))
-
-    def command(self, command, **arguments):
-        return self.call("command", session=self.id, name=command, arguments=arguments)
-
-    def native(self, action, **fields):
-        return self.call("native", session=self.id, action=action, **fields)
-
-    def capture(self, name):
-        result = self.client.call("capture", session=self.id, window=self.window)
-        expect(not result.get("isError"), f"capture failed: {str(result)[:200]}")
-        image = next((c for c in result.get("content", []) if c.get("type") == "image"), None)
-        expect(image is not None, "capture returned no image")
-        png = base64.b64decode(image["data"])
-        expect(png[:8] == b"\x89PNG\r\n\x1a\n", "capture is not a PNG")
-        width, height = struct.unpack(">II", png[16:24])
-        expect(width >= 300 and height >= 200, f"capture is {width}×{height}")
-        expect(len(png) > 4000, f"capture is {len(png)} bytes: blank?")
-        if self.out:
-            (self.out / f"{self.app}-{name}.png").write_bytes(png)
-        return width, height
-
-    def close(self):
-        try:
-            self.client.call("session_close", session=self.id)
-        except Exception:
-            pass
-
-
-def contains(outer, inner):
-    return (inner["width"] < outer["width"] or inner["height"] < outer["height"]) and \
-        outer["x"] <= inner["x"] and outer["y"] <= inner["y"] and \
-        inner["x"] + inner["width"] <= outer["x"] + outer["width"] and \
-        inner["y"] + inner["height"] <= outer["y"] + outer["height"]
-
-
-# What `audit` finds that is a problem (warned, or failed with --strict), and what is only noted:
-# a text cut at an ellipsis or a small target can be deliberate.
-PROBLEMS = {"unlabeled", "clipped", "overlap"}
-
-
-def audit(session):
-    """Layout problems in every window, as lines: (problems, notes)."""
-    issues = session.call("audit", session=session.id, limit=200)["issues"]
-    def line(i):
-        b = i.get("bounds") or {}
-        where = f" at ({round(b.get('x', 0))}, {round(b.get('y', 0))})" if b else ""
-        return f"{i['kind']}: {i.get('label') or i['type']}{where}: {i['detail']}"
-    return [line(i) for i in issues if i["kind"] in PROBLEMS], [line(i) for i in issues if i["kind"] not in PROBLEMS]
-
-
-def goes_idle(s):
-    """Left alone, the app stops drawing: nothing animates forever."""
-    def check():
-        result = s.call("perf", session=s.id, duration=0.5)
-        expect(result["idle"], f"still busy after 0.5 s alone: {result['windows']}")
-    return check
 
 
 # MARK: - Per-app checks. Each returns [(name, function)]; functions raise CheckFailed.
@@ -269,6 +147,30 @@ def renderer_checks(s, live):
         expect(s.shows("Ray-traced shadows"), "the Lights panel did not survive a relaunch")
         s.act("click", label="Outliner")
 
+    def workspace():
+        state = s.command("workspace.showPanel", panel="Lights")
+        expect(state["railPanel"] == "Lights" and s.shows("Ray-traced shadows"), f"workspace.showPanel Lights: {state}")
+        chat = state["chat"]
+        expect(s.command("workspace.toggleChat")["chat"] != chat, "workspace.toggleChat did not toggle Chat")
+        expect(s.command("workspace.setChat", visible=chat)["chat"] == chat, "workspace.setChat did not put Chat back")
+        opened = s.command("workspace.newViewport")
+        expect(opened["viewportID"] in opened["viewports"], f"workspace.newViewport: {opened}")
+        reset = s.command("workspace.resetLayout")
+        expect(opened["viewportID"] not in reset["viewports"], "workspace.resetLayout kept the new viewport")
+        expect(s.command("workspace.inspect")["chat"] == reset["chat"], "workspace.inspect disagrees with the reset")
+        s.command("workspace.showPanel", panel="Outliner")
+
+    def new_scene():
+        s.command("scene.add", shape="cube", name="Smoke Unsaved")
+        saved = s.command("state.save", directory=tempfile.mkdtemp(prefix="smoke-state-"))
+        refused = s.client.call("command", session=s.id, name="scene.new", arguments={})
+        expect(refused.get("isError") and "unsaved_changes" in str(refused), f"scene.new over edits: {str(refused)[:200]}")
+        expect(s.command("scene.new", discard=True)["objects"] == [], "scene.new discard: true left objects")
+        s.command("state.restore", **saved)
+        extra = [o for o in objects() if o["name"] == "Smoke Unsaved"]
+        expect(extra, "state.restore did not bring the scene back")
+        s.command("scene.delete", id=extra[0]["id"])
+
     def capture():
         s.capture("studio")
 
@@ -276,7 +178,8 @@ def renderer_checks(s, live):
               ("menu shortcuts run their items", shortcuts), ("⌥ shading keys from the Outliner", shading_keys),
               ("tool segments report selected", tool_segments), ("light editor controls are named", light_editor),
               ("viewport commands", viewport_commands), ("renaming shows in the Outliner", rename),
-              ("actions report changes; until and wait", changes), ("capture", capture)]
+              ("actions report changes; until and wait", changes), ("workspace commands", workspace),
+              ("scene.new refuses edits; state.save and restore", new_scene), ("capture", capture)]
     if not live:  # a live relaunch works too, but opens a second window on the screen for a moment
         checks.append(("scene and panels survive a relaunch", relaunch))
     return checks
@@ -290,8 +193,24 @@ def editor_checks(s, live):
         paths = {" > ".join(item["path"]) for item in s.native("menus")["items"]}
         expect("File > Open Folder…" in paths, "no File > Open Folder… menu item")
 
+    def folder_and_tabs():
+        folder = Path(tempfile.mkdtemp(prefix="smoke-editor-"))
+        (folder / "Notes.md").write_text("hello\n")
+        (folder / "main.swift").write_text("print(1)\n")
+        state = s.command("editor.openFolder", path=str(folder))
+        expect(state["folder"] == str(folder.resolve()) or state["folder"] == str(folder), f"editor.openFolder: {state['folder']}")
+        s.command("editor.openFile", path="Notes.md")
+        state = s.command("editor.openFile", path="main.swift", line=1, column=3)
+        expect(len(state["tabs"]) == 2 and state["activeFile"].endswith("main.swift"), f"editor.openFile: {state['tabs']}")
+        state = s.command("editor.selectTab", path="Notes.md")
+        expect(state["activeFile"].endswith("Notes.md"), f"editor.selectTab: {state['activeFile']}")
+        s.command("editor.save")
+        s.command("editor.saveAll")
+        expect(s.command("editor.inspect")["dirty"] is False, "files are still dirty after editor.saveAll")
+        expect(len(s.command("editor.closeTab", path="Notes.md")["tabs"]) == 1, "editor.closeTab left the tab")
+
     return [("welcome shows Open Folder…", welcome), ("menu bar has its commands", menus),
-            ("capture", lambda: s.capture("welcome"))]
+            ("capture", lambda: s.capture("welcome")), ("folder, files and tabs by command", folder_and_tabs)]
 
 
 def demo_checks(s, live):
@@ -309,8 +228,15 @@ def demo_checks(s, live):
             time.sleep(0.05)
         expect("shared" in {w["scene"] for w in s.windows()}, "⇧⌘K opened no Shared State window")
 
+    def page_commands():
+        state = s.command("demo.selectPage", page="Text")
+        expect(state["selectedPage"] == "text", f"demo.selectPage Text: {state['selectedPage']}")
+        windows = len(s.command("demo.inspect")["windows"])
+        s.command("demo.openWindow", scene="main")
+        eventually(lambda: len(s.command("demo.inspect")["windows"]) > windows, True, "demo.openWindow opened no Demos window")
+
     return [("sidebar pages open by label", pages), ("⇧⌘K opens a window", shortcut_opens_window),
-            ("capture", lambda: s.capture("main"))]
+            ("capture", lambda: s.capture("main")), ("page and window commands", page_commands)]
 
 
 def storybook_checks(s, live):
@@ -324,79 +250,32 @@ def storybook_checks(s, live):
         result = s.key(items[0]["key"], *items[0]["modifiers"])
         expect(result.get("menu") == ["Story", "Next Story"], f"its shortcut ran {result.get('menu')}")
 
+    def story_commands():
+        stories = s.command("storybook.inspect")["stories"]
+        target = stories[len(stories) // 2]
+        state = s.command("storybook.select", story=target)
+        expect(state["story"]["id"] == target, f"storybook.select {target}: {state['story']}")
+        expect(s.command("storybook.setMode", mode="docs")["mode"] == "docs", "storybook.setMode docs")
+        s.command("storybook.setMode", mode="canvas")
+        expect(s.command("storybook.setAppearance", appearance="both")["appearance"] == "both", "storybook.setAppearance both")
+        zoom = s.command("storybook.zoom", to="in")["zoom"]
+        expect(s.command("storybook.zoom", to="actual")["zoom"] == 1 and zoom > 1, f"storybook.zoom: in gave {zoom}")
+        first = s.command("storybook.next")["story"]["id"]
+        expect(s.command("storybook.previous")["story"]["id"] != first, "storybook.previous stayed put")
+
     return [("stories open by label", stories), ("Next Story shortcut", next_story),
-            ("capture", lambda: s.capture("story"))]
+            ("capture", lambda: s.capture("story")), ("story commands", story_commands)]
 
 
 CHECKS = {"Renderer": renderer_checks, "Editor": editor_checks, "Demo": demo_checks, "Storybook": storybook_checks}
 
 
-def build(apps):
-    for product in ["MetalGraphicsMCP", *apps]:
-        print(f"building {product}…", flush=True)
-        done = subprocess.run(["swift", "build", "--product", product], cwd=ROOT, capture_output=True, text=True)
-        if done.returncode != 0:
-            print(done.stdout[-3000:], done.stderr[-3000:])
-            sys.exit(f"swift build --product {product} failed")
-
-
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--app", action="append", choices=APPS, help="an app to check (default: all)")
-    parser.add_argument("--live", action="store_true", help="real windows instead of headless sessions")
-    parser.add_argument("--build", action="store_true", help="swift build the server and the apps first")
-    parser.add_argument("--strict", action="store_true", help="fail on controls an agent can't name")
-    parser.add_argument("--out", type=Path, help="where to keep captures (default: a temporary folder)")
-    args = parser.parse_args()
-    apps = args.app or APPS
-    if args.build:
-        build(apps)
-    for product in ["MetalGraphicsMCP", *apps]:
-        if not (ROOT / ".build/debug" / product).exists():
-            sys.exit(f".build/debug/{product} is missing: run with --build")
-    out = args.out or Path(tempfile.mkdtemp(prefix="metalgraphics-smoke-"))
-    out.mkdir(parents=True, exist_ok=True)
-
-    failures, warnings = 0, 0
-    started = time.perf_counter()
-    with MCPClient() as client:
-        for app in apps:
-            print(f"\n{app} ({'live' if args.live else 'headless'})")
-            try:
-                session = Session(client, app, args.live, out)
-            except CheckFailed as error:
-                print(f"  ✗ launch: {error}")
-                failures += 1
-                continue
-            try:
-                for name, check in [("goes idle when left alone", goes_idle(session)), *CHECKS[app](session, args.live)]:
-                    begin = time.perf_counter()
-                    try:
-                        check()
-                        print(f"  ✓ {name} ({(time.perf_counter() - begin) * 1000:.0f} ms)")
-                    except CheckFailed as error:
-                        failures += 1
-                        print(f"  ✗ {name}: {error}")
-                try:
-                    problems, notes = audit(session)
-                except CheckFailed as error:
-                    problems, notes = [f"audit failed: {error}"], []
-                if problems:
-                    mark = "✗" if args.strict else "!"
-                    print(f"  {mark} audit: {len(problems)} layout problem(s):")
-                    for line in problems[:12]:
-                        print(f"      {line}")
-                    if args.strict:
-                        failures += 1
-                    else:
-                        warnings += 1
-                for line in notes[:6]:
-                    print(f"  i {line}")
-            finally:
-                session.close()
-    elapsed = time.perf_counter() - started
-    print(f"\n{'FAILED' if failures else 'passed'}: {failures} failure(s), {warnings} warning(s) in {elapsed:.1f} s. Captures: {out}")
-    sys.exit(1 if failures else 0)
+    Smoke(root=ROOT, checks=CHECKS, description=__doc__,
+          executable=lambda app: ROOT / ".build/debug" / app,
+          build=lambda product: ["swift", "build", "--product", product],
+          launch=lambda app, live: {} if live else {"width": 1360, "height": 810},
+          ).main(extra_products=["MetalGraphicsMCP"])
 
 
 if __name__ == "__main__":

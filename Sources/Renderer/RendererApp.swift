@@ -53,6 +53,7 @@ enum RendererApp {
   @MainActor static var automationCommands: [String: AutomationHost.Command] {
     RendererAutomation.commands.merging(AgentAutomation.commands) { _, new in new }
       .merging(RendererState.commands) { _, new in new }
+      .merging(RendererWorkspace.commands) { _, new in new }
   }
 }
 
@@ -127,6 +128,21 @@ enum RendererDock {
     }
   }
 
+  /// The rail panels, as the Workspace menu's Show items name them.
+  static let railPanels: [(kind: String, title: String)] = [
+    ("objects", "Outliner"), ("inspector", "Inspector"), ("lights", "Lights"), ("shader", "Shader"), ("render", "Renders"),
+  ]
+
+  /// Opens a viewport floating over the main host. Returns its id (also its automation viewport id).
+  @discardableResult
+  static func newViewport() -> String? {
+    space.open(kind: "view", in: "main", at: DockRect(x: 64, y: 64, width: 560, height: 400))
+  }
+
+  static func setAgent(visible: Bool) {
+    if visible { showAgent() } else { hideAgent() }
+  }
+
   static var isAgentShown: Bool { space.layout.panels.contains { $0.value.kind == "agent" } }
 
   /// Closes the Chat panel.
@@ -159,7 +175,7 @@ enum RendererDock {
 
   static func install(in main: NSMenu, file: NSMenu) {
     file.addCommand("New Scene", key: "n") {
-      if confirmReplacement() { document.replace(with: RenderScene()) }
+      if confirmReplacement() { newScene() }
     }
     file.addCommand("Open Scene…", key: "o") { open() }
     file.addCommand("Save Scene", key: "s") { _ = save() }
@@ -181,14 +197,11 @@ enum RendererDock {
     }
     workspace.delegate = ChatMenuTitle.shared
     ChatMenuTitle.shared.item = workspace.items.last
-    for (kind, title) in [("objects", "Outliner"), ("inspector", "Inspector"), ("lights", "Lights"),
-                          ("shader", "Shader"), ("render", "Renders")] {
+    for (kind, title) in RendererDock.railPanels {
       workspace.addCommand("Show " + title) { RendererDock.show(kind: kind, title: title) }
     }
     workspace.addItem(.separator())
-    workspace.addCommand("New Viewport") {
-      RendererDock.space.open(kind: "view", in: "main", at: DockRect(x: 64, y: 64, width: 560, height: 400))
-    }
+    workspace.addCommand("New Viewport") { RendererDock.newViewport() }
     workspace.addCommand("Reset Panel Layout") { RendererDock.space.reset() }
     let scene = main.addSubmenu("Object")
     for shape in SceneShape.allCases {
@@ -198,6 +211,9 @@ enum RendererDock {
     scene.addCommand("Duplicate Selection", key: "d") { document.duplicate() }
     scene.addCommand("Delete Selection", key: "\u{8}", modifiers: [.command]) { document.delete() }
   }
+
+  /// File > New Scene, once any unsaved changes are settled: an empty scene, no file, no history.
+  static func newScene() { document.replace(with: RenderScene()) }
 
   private static func history(redo: Bool) {
     if let text = NSApp.keyWindow?.firstResponder as? NSTextView {
