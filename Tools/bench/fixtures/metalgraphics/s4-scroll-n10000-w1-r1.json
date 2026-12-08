@@ -1,0 +1,111 @@
+{
+ "app": "metalgraphics",
+ "contentToFirstFrameMs": 168.0,
+ "duration": 8.0,
+ "frames": {
+  "count": 480,
+  "drawn": 470,
+  "ms": {
+   "count": 480,
+   "max": 1.722,
+   "mean": 0.4305,
+   "median": 0.41,
+   "p95": 0.738,
+   "p99": 1.148
+  },
+  "wakes": 2
+ },
+ "launchToFirstFrameMs": 420,
+ "machine": {
+  "cpu": "Apple M3 Max",
+  "displayHz": 60,
+  "model": "Mac15,9",
+  "os": "Version 26.0 (Build 25A000)"
+ },
+ "n": 10000,
+ "notes": [],
+ "process": {
+  "cpuMs": 1000.0,
+  "cpuPercent": 12.5,
+  "footprintMB": 150,
+  "peakFootprintMB": 165.0,
+  "quietCpuPercent": 0.1,
+  "windowServerCpuMs": 248.0,
+  "windowServerCpuPercent": 3.1
+ },
+ "scenario": "s4-scroll",
+ "schema": 1,
+ "thermal": "nominal",
+ "threads": [
+  {
+   "busyPerTickMs": {
+    "count": 480,
+    "max": 1.8599999999999999,
+    "mean": 0.5208,
+    "median": 0.496,
+    "p95": 0.8928,
+    "p99": 1.24
+   },
+   "busyTotalMs": 400.0,
+   "cpuPerTickMs": {
+    "count": 480,
+    "max": 1.209,
+    "mean": 0.3255,
+    "median": 0.31,
+    "p95": 0.558,
+    "p99": 0.806
+   },
+   "cpuTotalMs": 300.0,
+   "lateTicks": 0,
+   "missedTicks": 0,
+   "name": "window-0",
+   "role": "ui",
+   "tickIntervalMs": {
+    "count": 480,
+    "max": 30.0,
+    "mean": 17.503500000000003,
+    "median": 16.67,
+    "p95": 17.5,
+    "p99": 20
+   },
+   "ticks": 480
+  },
+  {
+   "busyPerTickMs": {
+    "count": 480,
+    "max": 0.30000000000000004,
+    "mean": 0.08400000000000002,
+    "median": 0.08000000000000002,
+    "p95": 0.14400000000000004,
+    "p99": 0.20000000000000004
+   },
+   "busyTotalMs": 400.0,
+   "cpuPerTickMs": {
+    "count": 480,
+    "max": 0.195,
+    "mean": 0.052500000000000005,
+    "median": 0.05,
+    "p95": 0.09000000000000001,
+    "p99": 0.13
+   },
+   "cpuTotalMs": 300.0,
+   "lateTicks": 0,
+   "missedTicks": 0,
+   "name": "main",
+   "role": "host",
+   "tickIntervalMs": {
+    "count": 480,
+    "max": 30.0,
+    "mean": 17.503500000000003,
+    "median": 16.67,
+    "p95": 17.5,
+    "p99": 20
+   },
+   "ticks": 480
+  }
+ ],
+ "valid": true,
+ "variant": "",
+ "warmup": 3.0,
+ "windows": 1
+}

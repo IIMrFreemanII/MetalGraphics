@@ -1,0 +1,111 @@
+{
+ "app": "metalgraphics",
+ "contentToFirstFrameMs": 132.0,
+ "duration": 8.0,
+ "frames": {
+  "count": 480,
+  "drawn": 470,
+  "ms": {
+   "count": 480,
+   "max": 0.8399999999999999,
+   "mean": 0.21000000000000002,
+   "median": 0.2,
+   "p95": 0.36000000000000004,
+   "p99": 0.5599999999999999
+  },
+  "wakes": 2
+ },
+ "launchToFirstFrameMs": 330,
+ "machine": {
+  "cpu": "Apple M3 Max",
+  "displayHz": 60,
+  "model": "Mac15,9",
+  "os": "Version 26.0 (Build 25A000)"
+ },
+ "n": 500,
+ "notes": [],
+ "process": {
+  "cpuMs": 480.0,
+  "cpuPercent": 6.0,
+  "footprintMB": 100,
+  "peakFootprintMB": 110.00000000000001,
+  "quietCpuPercent": 0.2,
+  "windowServerCpuMs": 160.0,
+  "windowServerCpuPercent": 2.0
+ },
+ "scenario": "s8-windows",
+ "schema": 1,
+ "thermal": "nominal",
+ "threads": [
+  {
+   "busyPerTickMs": {
+    "count": 480,
+    "max": 1.2000000000000002,
+    "mean": 0.3360000000000001,
+    "median": 0.32000000000000006,
+    "p95": 0.5760000000000002,
+    "p99": 0.8000000000000002
+   },
+   "busyTotalMs": 400.0,
+   "cpuPerTickMs": {
+    "count": 480,
+    "max": 0.78,
+    "mean": 0.21000000000000002,
+    "median": 0.2,
+    "p95": 0.36000000000000004,
+    "p99": 0.52
+   },
+   "cpuTotalMs": 300.0,
+   "lateTicks": 0,
+   "missedTicks": 0,
+   "name": "window-0",
+   "role": "ui",
+   "tickIntervalMs": {
+    "count": 480,
+    "max": 30.0,
+    "mean": 17.503500000000003,
+    "median": 16.67,
+    "p95": 17.5,
+    "p99": 20
+   },
+   "ticks": 480
+  },
+  {
+   "busyPerTickMs": {
+    "count": 480,
+    "max": 0.30000000000000004,
+    "mean": 0.08400000000000002,
+    "median": 0.08000000000000002,
+    "p95": 0.14400000000000004,
+    "p99": 0.20000000000000004
+   },
+   "busyTotalMs": 400.0,
+   "cpuPerTickMs": {
+    "count": 480,
+    "max": 0.195,
+    "mean": 0.052500000000000005,
+    "median": 0.05,
+    "p95": 0.09000000000000001,
+    "p99": 0.13
+   },
+   "cpuTotalMs": 300.0,
+   "lateTicks": 0,
+   "missedTicks": 0,
+   "name": "main",
+   "role": "host",
+   "tickIntervalMs": {
+    "count": 480,
+    "max": 30.0,
+    "mean": 17.503500000000003,
+    "median": 16.67,
+    "p95": 17.5,
+    "p99": 20
+   },
+   "ticks": 480
+  }
+ ],
+ "valid": true,
+ "variant": "",
+ "warmup": 3.0,
+ "windows": 1
+}

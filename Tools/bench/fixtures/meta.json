@@ -1,0 +1,9 @@
+{
+ "args": {
+  "matrix": "quick"
+ },
+ "commit": "0123456789abcdef0123456789abcdef01234567",
+ "date": "2026-12-01T10:00:00+00:00",
+ "dirty": false,
+ "machine": "Mac15,9"
+}

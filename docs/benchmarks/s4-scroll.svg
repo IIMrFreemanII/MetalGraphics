@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320" font-family="sans-serif" font-size="11">
+<text x="62" y="20" font-size="13" fill="#888">s4-scroll: UI CPU per tick vs n</text>
+<line x1="62" y1="268.0" x2="470" y2="268.0" stroke="#888" stroke-opacity="0.25"/>
+<text x="56" y="272.0" fill="#888" text-anchor="end">0</text>
+<line x1="62" y1="191.3" x2="470" y2="191.3" stroke="#888" stroke-opacity="0.25"/>
+<text x="56" y="195.3" fill="#888" text-anchor="end">5</text>
+<line x1="62" y1="114.7" x2="470" y2="114.7" stroke="#888" stroke-opacity="0.25"/>
+<text x="56" y="118.7" fill="#888" text-anchor="end">10</text>
+<line x1="62" y1="38.0" x2="470" y2="38.0" stroke="#888" stroke-opacity="0.25"/>
+<text x="56" y="42.0" fill="#888" text-anchor="end">15</text>
+<line x1="62" y1="38" x2="62" y2="268" stroke="#888"/>
+<line x1="62" y1="268" x2="470" y2="268" stroke="#888"/>
+<line x1="62.0" y1="268" x2="62.0" y2="272" stroke="#888"/>
+<text x="62.0" y="285" fill="#888" text-anchor="middle">1k</text>
+<line x1="266.0" y1="268" x2="266.0" y2="272" stroke="#888"/>
+<text x="266.0" y="285" fill="#888" text-anchor="middle">10k</text>
+<line x1="470.0" y1="268" x2="470.0" y2="272" stroke="#888"/>
+<text x="470.0" y="285" fill="#888" text-anchor="middle">100k</text>
+<text x="266" y="306" fill="#888" text-anchor="middle">n (log scale)</text>
+<text transform="translate(16 153) rotate(-90)" fill="#888" text-anchor="middle">UI CPU per tick, median (ms)</text>
+<polyline fill="none" stroke="#2f7ed8" stroke-width="2" points="62.0,176.6 266.0,169.4 470.0,76.9"/>
+<circle cx="62.0" cy="176.6" r="3.5" fill="#2f7ed8"/>
+<circle cx="266.0" cy="169.4" r="3.5" fill="#2f7ed8"/>
+<circle cx="470.0" cy="76.9" r="3.5" fill="#2f7ed8"/>
+<line x1="486" y1="52" x2="504" y2="52" stroke="#2f7ed8" stroke-width="2"/>
+<circle cx="495" cy="52" r="3.5" fill="#2f7ed8"/>
+<text x="510" y="56" fill="#888">metalgraphics</text>
+<polyline fill="none" stroke="#e8743b" stroke-width="2" points="62.0,195.6 266.0,192.8 470.0,191.4"/>
+<circle cx="62.0" cy="195.6" r="3.5" fill="#e8743b"/>
+<circle cx="266.0" cy="192.8" r="3.5" fill="#e8743b"/>
+<circle cx="470.0" cy="191.4" r="3.5" fill="#e8743b"/>
+<line x1="486" y1="72" x2="504" y2="72" stroke="#e8743b" stroke-width="2"/>
+<circle cx="495" cy="72" r="3.5" fill="#e8743b"/>
+<text x="510" y="76" fill="#888">swiftui</text>
+<polyline fill="none" stroke="#2ca02c" stroke-width="2" points="62.0,194.9 266.0,201.0 470.0,188.6"/>
+<circle cx="62.0" cy="194.9" r="3.5" fill="#2ca02c"/>
+<circle cx="266.0" cy="201.0" r="3.5" fill="#2ca02c"/>
+<circle cx="470.0" cy="188.6" r="3.5" fill="#2ca02c"/>
+<line x1="486" y1="92" x2="504" y2="92" stroke="#2ca02c" stroke-width="2"/>
+<circle cx="495" cy="92" r="3.5" fill="#2ca02c"/>
+<text x="510" y="96" fill="#888">swiftui (list)</text>
+</svg>

@@ -1,0 +1,65 @@
+{
+ "app": "swiftui",
+ "contentToFirstFrameMs": 360.0,
+ "duration": 8.0,
+ "launchToFirstFrameMs": 900,
+ "machine": {
+  "cpu": "Apple M3 Max",
+  "displayHz": 60,
+  "model": "Mac15,9",
+  "os": "Version 26.0 (Build 25A000)"
+ },
+ "n": 10000,
+ "notes": [],
+ "process": {
+  "cpuMs": 3280.0,
+  "cpuPercent": 41.0,
+  "footprintMB": 320,
+  "peakFootprintMB": 352.0,
+  "quietCpuPercent": 0.3,
+  "windowServerCpuMs": null,
+  "windowServerCpuPercent": null
+ },
+ "scenario": "s4-scroll",
+ "schema": 1,
+ "thermal": "nominal",
+ "threads": [
+  {
+   "busyPerTickMs": {
+    "count": 480,
+    "max": 7.199999999999999,
+    "mean": 2.016,
+    "median": 1.92,
+    "p95": 3.456,
+    "p99": 4.8
+   },
+   "busyTotalMs": 400.0,
+   "cpuPerTickMs": {
+    "count": 480,
+    "max": 4.68,
+    "mean": 1.26,
+    "median": 1.2,
+    "p95": 2.16,
+    "p99": 3.12
+   },
+   "cpuTotalMs": 300.0,
+   "lateTicks": 18,
+   "missedTicks": 18,
+   "name": "main",
+   "role": "ui",
+   "tickIntervalMs": {
+    "count": 480,
+    "max": 30.0,
+    "mean": 17.503500000000003,
+    "median": 16.67,
+    "p95": 17.5,
+    "p99": 20
+   },
+   "ticks": 480
+  }
+ ],
+ "valid": true,
+ "variant": "",
+ "warmup": 3.0,
+ "windows": 1
+}

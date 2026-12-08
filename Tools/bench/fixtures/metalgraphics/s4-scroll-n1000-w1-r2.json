@@ -1,0 +1,111 @@
+{
+ "app": "metalgraphics",
+ "contentToFirstFrameMs": 144.0,
+ "duration": 8.0,
+ "frames": {
+  "count": 480,
+  "drawn": 470,
+  "ms": {
+   "count": 480,
+   "max": 1.8479999999999999,
+   "mean": 0.462,
+   "median": 0.44,
+   "p95": 0.792,
+   "p99": 1.232
+  },
+  "wakes": 2
+ },
+ "launchToFirstFrameMs": 360,
+ "machine": {
+  "cpu": "Apple M3 Max",
+  "displayHz": 60,
+  "model": "Mac15,9",
+  "os": "Version 26.0 (Build 25A000)"
+ },
+ "n": 1000,
+ "notes": [],
+ "process": {
+  "cpuMs": 1040.0,
+  "cpuPercent": 13.0,
+  "footprintMB": 124,
+  "peakFootprintMB": 136.4,
+  "quietCpuPercent": 0.1,
+  "windowServerCpuMs": 256.0,
+  "windowServerCpuPercent": 3.2
+ },
+ "scenario": "s4-scroll",
+ "schema": 1,
+ "thermal": "nominal",
+ "threads": [
+  {
+   "busyPerTickMs": {
+    "count": 480,
+    "max": 2.04,
+    "mean": 0.5712,
+    "median": 0.544,
+    "p95": 0.9792000000000001,
+    "p99": 1.36
+   },
+   "busyTotalMs": 400.0,
+   "cpuPerTickMs": {
+    "count": 480,
+    "max": 1.326,
+    "mean": 0.35700000000000004,
+    "median": 0.34,
+    "p95": 0.6120000000000001,
+    "p99": 0.8840000000000001
+   },
+   "cpuTotalMs": 300.0,
+   "lateTicks": 3,
+   "missedTicks": 3,
+   "name": "window-0",
+   "role": "ui",
+   "tickIntervalMs": {
+    "count": 480,
+    "max": 30.0,
+    "mean": 17.503500000000003,
+    "median": 16.67,
+    "p95": 17.5,
+    "p99": 20
+   },
+   "ticks": 480
+  },
+  {
+   "busyPerTickMs": {
+    "count": 480,
+    "max": 0.30000000000000004,
+    "mean": 0.08400000000000002,
+    "median": 0.08000000000000002,
+    "p95": 0.14400000000000004,
+    "p99": 0.20000000000000004
+   },
+   "busyTotalMs": 400.0,
+   "cpuPerTickMs": {
+    "count": 480,
+    "max": 0.195,
+    "mean": 0.052500000000000005,
+    "median": 0.05,
+    "p95": 0.09000000000000001,
+    "p99": 0.13
+   },
+   "cpuTotalMs": 300.0,
+   "lateTicks": 0,
+   "missedTicks": 0,
+   "name": "main",
+   "role": "host",
+   "tickIntervalMs": {
+    "count": 480,
+    "max": 30.0,
+    "mean": 17.503500000000003,
+    "median": 16.67,
+    "p95": 17.5,
+    "p99": 20
+   },
+   "ticks": 480
+  }
+ ],
+ "valid": true,
+ "variant": "",
+ "warmup": 3.0,
+ "windows": 1
+}
