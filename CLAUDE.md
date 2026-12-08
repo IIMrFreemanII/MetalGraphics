@@ -32,6 +32,8 @@ Before building or restyling any UI in MetalGraphicsLib, Demo, Editor or Storybo
 
 `swift run Storybook` is a gallery of every design-system component, as Storybook is for the web: stories by group, a canvas in light, dark or both side by side, and addon panels for Controls (the args, edited live), Actions, Source, an Inspector of the element tree and Interactions (play functions driven by real pointer events), plus a Docs page per component. A new or changed component gets its story in `Sources/Storybook/Stories`; `ComponentGoldenTests` keep a golden of each, light and dark, and `ParityTests` fail when a component of `DesignSystemWeb/meta.mjs` has no Swift story. Writing stories, the addons, keys and tests: `docs/Storybook.md`.
 
+`swift run ImmediateStorybook` is the same gallery written from the ground in immediate mode (`Sources/ImmediateStorybook`, `ImmediateUI` only, held to its data-oriented rules): every component's stories with the retained names, args and play functions, the same panels, the same `storybook.*` MCP commands. A component added to the Storybook gets its immediate story too; `ImmediateStorybookTests.ParityTests` fail otherwise. Guide: `docs/ImmediateStorybook.md`; how it was built: `docs/ImmediateStorybookPlan.md`.
+
 ## Threading
 
 Every window runs its frames on a thread of its own; the main thread handles AppKit. What runs where, how the two post to each other, and the rules for code in a tree: `docs/Threading.md`.

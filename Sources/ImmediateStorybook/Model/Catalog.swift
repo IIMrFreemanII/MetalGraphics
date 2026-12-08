@@ -156,6 +156,13 @@ struct StoryEnv {
 }
 
 typealias StoryRender = @Sendable (inout StoryArgs, StoryEnv, ImmediateContext) -> Void
+
+/// A renderer in a struct field. A function read out of an `[StoryRender]` comes through a
+/// reabstraction thunk that allocates its context on every read; one read from a field does not,
+/// so the frame reads `catalog.runners[i].run`.
+struct StoryRunner: Sendable {
+  let run: StoryRender
+}
 /// Writes the Swift source that makes the component with these args.
 typealias StorySnippet = @Sendable (borrowing StoryArgs, inout [UInt8]) -> Void
 
@@ -192,6 +199,8 @@ final class Catalog: @unchecked Sendable {
   /// The texts args start from: a text arg's initial `slot` indexes this.
   let textDefaults: [String]
   let renderers: [StoryRender]
+  /// `renderers`, for a frame to read without allocating.
+  let runners: [StoryRunner]
   let snippets: [StorySnippet]
   /// Every story in sidebar order, and which component and global story each is.
   let allStories: [StoryID]
@@ -214,6 +223,7 @@ final class Catalog: @unchecked Sendable {
     self.playText = playText
     self.textDefaults = textDefaults
     self.renderers = renderers
+    self.runners = renderers.map { StoryRunner(run: $0) }
     self.snippets = snippets
     var all: [StoryID] = []
     var owner: [Int32] = Array(repeating: 0, count: stories.count)

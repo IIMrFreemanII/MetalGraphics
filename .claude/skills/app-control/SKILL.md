@@ -1,6 +1,6 @@
 ---
 name: app-control
-description: Control and test MetalGraphics applications through their MCP automation bridge. Use for live or headless app inspection, control interaction, viewport workflows, screenshots, and native menu/file-dialog checks in Renderer, Editor, Demo, Storybook, or a client using MetalGraphicsAutomation.
+description: Control and test MetalGraphics applications through their MCP automation bridge. Use for live or headless app inspection, control interaction, viewport workflows, screenshots, and native menu/file-dialog checks in Renderer, Editor, Demo, Storybook, ImmediateStorybook, or a client using MetalGraphicsAutomation.
 ---
 
 # MetalGraphics app control
@@ -103,8 +103,9 @@ Each returns its app's `inspect`; arguments in [Automation.md](../../../docs/Aut
 
 Immediate-mode windows (`ImmediateUI`) and `ImmediateRegion`s inside retained windows have no element tree: automation reads their labelled items, and `inspect`, `act`, `assert`, `capture`, `audit` and `changes` work on them the same way (find controls by label; types `Button`, `Text`, `Toggle`, `Slider`, `TextField`, `ListRow`, `Tab`…). The Demo's `immediate` window and its *Immediate* page are the examples.
 - Storybook: `storybook.inspect`, `storybook.select` (`story`: `Component/Story`), `storybook.next`, `storybook.previous`, `storybook.setMode`, `storybook.setAppearance`, `storybook.cycleAppearance`, `storybook.zoom` (`to`: actual, in, out), `storybook.toggleOutline`, `storybook.setArg` (`name`, `value`), `storybook.resetArgs`, `storybook.clearActions`.
+- ImmediateStorybook (`.build/debug/ImmediateStorybook`, the immediate-mode Storybook): the same `storybook.*` commands, plus `storybook.setBackground` (content, grouped, window, card, wallpaper), `storybook.setWidth` (fit, 320…1024), `storybook.play` (runs the shown story's play function, returns each step's result), `storybook.showPanel` (Controls, Actions, Source, Inspector, Interactions) and `storybook.resetLayout`; `inspect` adds `background`, `width`, `inspector` and `play`. Its window is immediate: find controls and sidebar rows by label.
 
-All four register `state.save` and `state.restore`, so `state` and `relaunch` keep what each shows.
+All five register `state.save` and `state.restore`, so `state` and `relaunch` keep what each shows.
 
 ## Native windows and dialogs
 
