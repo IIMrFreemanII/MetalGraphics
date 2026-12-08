@@ -60,10 +60,16 @@ let package = Package(
       dependencies: ["MetalGraphicsCore"],
       swiftSettings: swiftSettings
     ),
+    // The bridge: an immediate region (`ImmediateRegion`) inside a retained tree.
+    .target(
+      name: "ImmediateBridge",
+      dependencies: ["MetalGraphicsLib", "ImmediateUI"],
+      swiftSettings: swiftSettings
+    ),
     .testTarget(
       name: "ImmediateUITests",
       // MetalGraphicsLib only for the parity tests, which lay out each screen in both UIs.
-      dependencies: ["ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib"],
+      dependencies: ["ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "ImmediateBridge"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
@@ -71,7 +77,7 @@ let package = Package(
     .target(name: "MetalGraphicsAutomationProtocol", swiftSettings: swiftSettings),
     .target(name: "MetalGraphicsAutomation", dependencies: ["MetalGraphicsLib", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
     .executableTarget(name: "MetalGraphicsMCP", dependencies: ["MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
-    .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib", "MetalGraphicsCore", "ImmediateUI"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib", "MetalGraphicsCore", "ImmediateUI", "ImmediateBridge"], swiftSettings: swiftSettings),
 
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
@@ -118,7 +124,7 @@ let package = Package(
     // The demo app: `swift run Demo`.
     .executableTarget(
       name: "Demo",
-      dependencies: ["MetalGraphicsLib", "ImmediateUI", "ReactiveUI", "MetalGraphicsAutomation"],
+      dependencies: ["MetalGraphicsLib", "ImmediateUI", "ImmediateBridge", "ReactiveUI", "MetalGraphicsAutomation"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       // Lets InjectionNext interpose hot-reloaded functions. See docs/HotReload.md.
@@ -152,7 +158,7 @@ let package = Package(
     // See docs/Storybook.md.
     .executableTarget(
       name: "Storybook",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation"],
+      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation", "ImmediateUI", "ImmediateBridge"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]

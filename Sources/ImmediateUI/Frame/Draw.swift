@@ -7,7 +7,7 @@ extension ImmediateContext {
   /// Draws the frame: one forward scan in paint order, overlay subtrees after the rest. Each
   /// node's paint (glass, fill, outline), then its own content (text); a clipping node clips its
   /// subtree until the scan leaves it.
-  func render(_ graphics: Graphics2D) {
+  package func render(_ graphics: Graphics2D) {
     let n = self.nodes.count
     guard n > 0 else { return }
     graphics.theme = self.theme
@@ -16,7 +16,17 @@ extension ImmediateContext {
     clips.removeAll()
     clipEnds.removeAll()
     defer { self.scratchClips = clips; self.scratchClipEnds = clipEnds }
-    graphics.resetClip()
+    // The clip around the content: the window for a window's content; for an embedded region,
+    // its own rect within whatever clip the retained tree drew it under, restored afterwards.
+    let outerClip = graphics.currentClipIndex
+    var root = float4(self.origin.x, self.origin.y, self.origin.x + self.size.x, self.origin.y + self.size.y)
+    if let outer = graphics.currentClipBounds {
+      root = float4(max(root.x, outer.x), max(root.y, outer.y), min(root.z, outer.z), min(root.w, outer.w))
+    }
+    clips.append(root)
+    clipEnds.append(Int32(n) + 1)
+    graphics.setClip(min: float2(root.x, root.y), max: float2(max(root.z, root.x), max(root.w, root.y)))
+    defer { graphics.setClip(outerClip) }
 
     let flags = self.nodes.flags.base
     let end = self.nodes.end.base
@@ -38,29 +48,27 @@ extension ImmediateContext {
     for o in 0..<overlays.count {
       let start = Int(overlays[o])
       self.popClips(to: start, graphics, &clips, &clipEnds, force: true)
+      // Overlays draw over the whole window, not just the content's clip.
+      graphics.setClip(outerClip)
       self.disabledUntil = 0
       for j in start..<Int(end[start]) {
         self.drawNode(j, graphics, &clips, &clipEnds)
       }
     }
-    graphics.resetClip()
   }
 
   @inline(__always)
   private func popClips(to i: Int, _ graphics: Graphics2D, _ clips: inout Column<float4>, _ clipEnds: inout Column<Int32>, force: Bool = false) {
     var popped = false
-    while clipEnds.count > 0, force || Int(clipEnds[clipEnds.count - 1]) <= i {
+    // The content's own clip (the first) stays until the scan ends.
+    while clipEnds.count > 1, force || Int(clipEnds[clipEnds.count - 1]) <= i {
       clipEnds.count -= 1
       clips.count -= 1
       popped = true
     }
     if popped {
-      if clips.count > 0 {
-        let c = clips[clips.count - 1]
-        graphics.setClip(min: float2(c.x, c.y), max: float2(c.z, c.w))
-      } else {
-        graphics.resetClip()
-      }
+      let c = clips[clips.count - 1]
+      graphics.setClip(min: float2(c.x, c.y), max: float2(max(c.z, c.x), max(c.w, c.y)))
     }
   }
 
@@ -69,7 +77,8 @@ extension ImmediateContext {
     self.popClips(to: i, graphics, &clips, &clipEnds)
     let r = self.nodes.rect[i]
     let f = self.nodes.flags[i]
-    let half = self.size * 0.5
+    // Graphics2D draws centred on its window; the content sits at `origin` in it.
+    let half = graphics.size * 0.5 - self.origin
     let position = float2(r.x, r.y) - half
     let size = float2(r.z, r.w)
     // A disabled node greys out its whole subtree.
@@ -118,7 +127,7 @@ extension ImmediateContext {
     }
 
     if f.contains(.clips), i > 0 {
-      var c = float4(r.x, r.y, r.x + r.z, r.y + r.w)
+      var c = float4(r.x + self.origin.x, r.y + self.origin.y, r.x + r.z + self.origin.x, r.y + r.w + self.origin.y)
       if clips.count > 0 {
         let outer = clips[clips.count - 1]
         c = float4(max(c.x, outer.x), max(c.y, outer.y), min(c.z, outer.z), min(c.w, outer.w))
@@ -140,8 +149,8 @@ extension ImmediateContext {
     self.hoverOverlayID = 0
     self.hoverIndex = -1
     self.pointerStyle = .default
-    guard n > 0, self.input.isPointerInView else { return }
-    let point = self.input.mousePosition
+    guard n > 0, self.pointerInside else { return }
+    let point = self.pointer
     let flags = self.nodes.flags.base, end = self.nodes.end.base
     let rect = self.nodes.rect.base, clip = self.nodes.clip.base, id = self.nodes.id.base
 

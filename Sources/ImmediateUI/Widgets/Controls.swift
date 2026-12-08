@@ -194,7 +194,7 @@ extension ImmediateContext {
     let rect = self.interactions.values[track.slot].rect
     var new = value
     if track.pressed, hi > lo, rect.z > knob {
-      let t = min(max((self.input.mousePosition.x - rect.x - knob * 0.5) / (rect.z - knob), 0), 1)
+      let t = min(max((self.pointer.x - rect.x - knob * 0.5) / (rect.z - knob), 0), 1)
       new = Self.snap(lo + t * (hi - lo), lo: lo, hi: hi, step: step)
     }
     if focused {

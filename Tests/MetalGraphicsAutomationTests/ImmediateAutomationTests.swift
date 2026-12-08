@@ -1,5 +1,6 @@
 import AppKit
 @testable import ImmediateUI
+import ImmediateBridge
 @testable import MetalGraphicsLib
 @testable import MetalGraphicsCore
 @testable import MetalGraphicsAutomation
@@ -13,6 +14,29 @@ private final class Counter: @unchecked Sendable {
         if ui.button("Count") { self.clicks += 1 }
         ui.text("Clicks: \(self.clicks)")
       }
+    }
+  }
+}
+
+private final class RegionFixture: @unchecked Sendable {
+  var clicks = 0
+  var frames = 0
+  func scene() -> RetainedScene {
+    RetainedScene("Region", id: "region", defaultSize: CGSize(width: 360, height: 240)) { [self] _ in
+      VStack(alignment: .leading, spacing: 8) {
+        Text("Retained above")
+        ImmediateRegion { ui in
+          self.frames += 1
+          ui.hstack(.padding(8).spacing(8)) {
+            if ui.button("Count") { self.clicks += 1 }
+            ui.text("Clicks: \(self.clicks)")
+          }
+        }
+        .frame(height: 60)
+        Text("Retained below")
+      }
+      .padding(12)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
   }
 }
@@ -54,5 +78,30 @@ private final class Counter: @unchecked Sendable {
     } catch let error as AutomationError {
       XCTAssertEqual(error.code, "element_not_found")
     }
+  }
+
+  func testARegionInARetainedWindowIsDrivenByLabelAndIdles() async throws {
+    let fixture = RegionFixture()
+    let app = HeadlessApp(scenes: [fixture.scene()])
+    defer { app.close() }
+    app.launch()
+    app.step(frames: 3, 1.0 / 60)
+    let backend = HeadlessAutomation(app: app)
+    let found = try await backend.execute(["op": "inspect", "label": "Count"])
+    XCTAssertEqual(found["elements"].array?.first?["type"], "Button")
+    // The region's items sit inside the window, below the retained text.
+    let bounds = found["elements"].array?.first?["bounds"]
+    XCTAssertGreaterThan(bounds?["y"].number ?? 0, 20)
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Count"])
+    app.step(frames: 2, 1.0 / 60)
+    XCTAssertEqual(fixture.clicks, 1)
+    let asserted = try await backend.execute(["op": "assert", "label": "Clicks: 1", "expected": ["visible": true]])
+    XCTAssertEqual(asserted["passed"], true)
+    // Left alone, the region runs no frames.
+    app.step(frames: 5, 1.0 / 60)
+    let frames = fixture.frames
+    app.step(frames: 30, 1.0 / 60)
+    XCTAssertEqual(fixture.frames, frames, "an idle region runs no frames")
+    XCTAssertTrue(app.isIdle)
   }
 }

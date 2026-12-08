@@ -88,6 +88,16 @@ and reported. A failure stops the run.
 Stories draw with fixed values (`StoryFixtures`: a date, and `CalendarView`'s today), so their
 goldens never follow the wall clock.
 
+## The Immediate group
+
+The **Immediate** group shows the immediate-mode widgets (`Sources/ImmediateUI`, `docs/ImmediateMode.md`),
+one story per family: layout, button, text field, toggles, values, form, lists, overlays and
+animation. Each draws through an `ImmediateRegion` of a fixed height inside the retained canvas,
+with the state its widgets bind to in a small class made per render
+(`Sources/Storybook/Stories/ImmediateStories.swift`). *Retained vs Immediate* puts the retained
+`Button`, `Toggle` and `Slider` beside the immediate ones. The animation story holds still until its
+`running` arg is on, so the canvas can go idle and the goldens stay fixed.
+
 ## Tests
 
 - `StorybookSmokeTests`: every story builds and lays out, in light and in dark.

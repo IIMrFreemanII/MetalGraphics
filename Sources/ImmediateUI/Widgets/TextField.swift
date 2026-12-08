@@ -57,18 +57,20 @@ extension ImmediateContext {
       // A click inside places the caret where it lands.
       if state.pressed, self.input.leftMouseDown {
         let rect = self.interactions.values[state.slot].rect
-        let x = self.input.mousePosition.x - rect.x - padding.x + field.scroll
+        let x = self.pointer.x - rect.x - padding.x + field.scroll
         let offset = Self.offset(atX: x, in: text, font: font)
         field.caret = offset
         if !self.input.shiftPressed { field.anchor = offset }
         field.blinkStart = self.time
       } else if state.pressed, self.input.drag {
         let rect = self.interactions.values[state.slot].rect
-        field.caret = Self.offset(atX: self.input.mousePosition.x - rect.x - padding.x + field.scroll, in: text, font: font)
+        field.caret = Self.offset(atX: self.pointer.x - rect.x - padding.x + field.scroll, in: text, font: font)
       }
-      changed = self.applyKeys(&field, &text)
-      for action in self.input.textInputs {
-        changed = Self.apply(action, &field, &text) || changed
+      if self.keysAllowed {
+        changed = self.applyKeys(&field, &text)
+        for action in self.input.textInputs {
+          changed = Self.apply(action, &field, &text) || changed
+        }
       }
       if changed { field.revision &+= 1 }
     } else if wasFocused {

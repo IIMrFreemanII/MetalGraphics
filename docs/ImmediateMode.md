@@ -31,6 +31,31 @@ the window (`WindowHandle.post`), while something animates and on resize or them
 otherwise the window sleeps, as a retained one does. `.continuous` runs every display refresh,
 for content driven by outside state that changes every frame.
 
+## A region in a retained tree
+
+`ImmediateRegion` (target `ImmediateBridge`) puts an immediate frame inside a retained tree, for
+the one part of a screen that changes every frame:
+
+```swift
+import ImmediateBridge
+
+VStack(alignment: .leading) {
+  Text("Profiler")
+  ImmediateRegion(mode: .continuous) { ui in
+    ui.text("Frame \(stats.frame): \(stats.ms, precision: 2) ms")
+  }
+  .frame(height: 120)
+}
+```
+
+It fills what it is offered, like a flexible frame. Its frame runs after the retained update
+(`UIContext.addFrameObserver`), only when it needs one — the pointer active over it, keys it
+holds, something in it animating, every frame in `.continuous` mode — and draws in the retained
+render, at its position, inside the clip around it. The pointer reaches it through the retained
+hit grid (a retained popover over it takes the pointer first); keys reach it after a press inside
+it, until a press elsewhere. Its items join the window's in MCP. An idle region costs nothing. The
+Demo's *Immediate* page is one.
+
 ## Widgets
 
 | | |
@@ -104,6 +129,7 @@ is `ui.vstack(.fill().alignment(.top)) { … }`.
 - **MCP**: an immediate window serves its labelled items (`AutomationItemSource`); `inspect`,
   `act` by label, `assert`, `capture`, `audit` and `changes` work on it as on a retained one
   (`docs/Automation.md`, *Immediate-mode windows*). The Demo's `immediate` scene is one.
+- **Storybook**: its Immediate group shows every widget family through `ImmediateRegion`, and the retained controls beside the immediate ones (`docs/Storybook.md`).
 - **Headless**: `ImmediateHarness` (`Tests/ImmediateUITests/Support`) runs a frame closure with
   synthetic input, a fake clock and offscreen Metal; `HeadlessApp` runs immediate scenes.
 - **Goldens**: `ImmediateSnapshotTests`, light and dark.

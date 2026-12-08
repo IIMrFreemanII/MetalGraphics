@@ -67,6 +67,23 @@ public final class ImmediateContext {
   public private(set) var input = Input()
   /// The frame's number, from 1.
   public internal(set) var frame: UInt32 = 0
+  /// Where the content's top left is in the window, in points: zero for a window's whole
+  /// content, the region's position for one embedded in a retained tree (`ImmediateRegion`).
+  public var origin = float2.zero
+  /// Whether the pointer may reach the content: false while something over an embedded region
+  /// (a retained popover) has it. A window's content has it whenever it is in the view.
+  public var pointerAllowed = true
+  /// Whether key presses reach the content: an embedded region has them after a press inside it.
+  public var keysAllowed = true
+
+  /// The pointer in the content's own coordinates.
+  @inlinable public var pointer: float2 { self.input.mousePosition - self.origin }
+
+  /// Whether the pointer is over the content and may reach it.
+  @inlinable public var pointerInside: Bool {
+    let p = self.pointer
+    return self.pointerAllowed && self.input.isPointerInView && p.x >= 0 && p.y >= 0 && p.x < self.size.x && p.y < self.size.y
+  }
 
   // MARK: Interaction
 
@@ -143,7 +160,7 @@ public final class ImmediateContext {
   // MARK: Frame lifecycle
 
   /// Starts a frame of `size` points: resets the columns and the arena, opens the root.
-  func beginFrame(size: float2, input: Input, theme: Theme, time: Double, deltaTime: Float) {
+  package func beginFrame(size: float2, input: Input, theme: Theme, time: Double, deltaTime: Float) {
     self.frame &+= 1
     self.size = size
     self.input = input
@@ -188,7 +205,7 @@ public final class ImmediateContext {
 
   /// Ends the frame: closes the root, lays out, resolves what the pointer hovers for next frame,
   /// and hashes what will be drawn.
-  func endFrame() {
+  package func endFrame() {
     precondition(self.stack.count == 1, "ImmediateUI: \(self.stack.count - 1) container(s) left open at the end of the frame")
     self.recordTooltip()
     self.nodes.end[0] = Int32(self.nodes.count)
@@ -213,13 +230,16 @@ public final class ImmediateContext {
   }
 
   /// Whether this frame draws something other than the last one did.
-  var needsRender: Bool { self.frameHash != self.lastFrameHash || self.themeChanged }
+  package var needsRender: Bool { self.frameHash != self.lastFrameHash || self.themeChanged }
 
   /// Marks the frame as drawn.
-  func didRender() {
+  package func didRender() {
     self.lastFrameHash = self.frameHash
     self.themeChanged = false
   }
+
+  /// Whether a widget asked for another frame (an animation, a click's result) or a wake.
+  public var wantsMoreFrames: Bool { self.wantsFrame || self.nextWake != nil }
 
   /// Draws everything again next frame, changed or not.
   func invalidateRender() {
