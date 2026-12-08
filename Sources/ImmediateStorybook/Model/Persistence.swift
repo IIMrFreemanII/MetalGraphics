@@ -20,6 +20,7 @@ enum Persistence {
     static let zoom = "ImmediateStorybook.zoom"
     static let outline = "ImmediateStorybook.outline"
     static let mode = "ImmediateStorybook.mode"
+    static let dock = "ImmediateStorybook.dock"
     static func args(_ id: StoryID) -> String { "ImmediateStorybook.args.\(id.rawValue)" }
   }
 
@@ -52,6 +53,18 @@ enum Persistence {
   static func setArgs(_ args: [String: StoredValue], for id: StoryID) {
     guard let data = try? JSONEncoder().encode(args) else { return }
     self.set(Keys.args(id), String(decoding: data, as: UTF8.self))
+  }
+
+  /// The dock layout kept, if one decodes.
+  static func dock() -> DockLayout? {
+    let raw = self.text(Keys.dock)
+    guard !raw.isEmpty else { return nil }
+    return try? JSONDecoder().decode(DockLayout.self, from: Data(raw.utf8))
+  }
+
+  static func setDock(_ layout: DockLayout) {
+    guard let data = try? JSONEncoder().encode(layout) else { return }
+    self.set(Keys.dock, String(decoding: data, as: UTF8.self))
   }
 
   static func clearArgs(for id: StoryID) {

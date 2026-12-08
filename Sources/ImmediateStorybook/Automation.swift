@@ -57,6 +57,20 @@ import MetalGraphicsCore
         try setArg(name, a["value"])
         return inspect()
       },
+      "storybook.play": { _ in try await play() },
+      "storybook.showPanel": { a in
+        guard let name = a["panel"].string?.lowercased(), StoryDock.ids.contains(name) else {
+          throw invalid("panel must be one of \(StoryDock.ids.joined(separator: ", ")).")
+        }
+        StoryDock.show(name)
+        Store.wake()
+        return inspect()
+      },
+      "storybook.resetLayout": { _ in
+        Store.dock.layout = StoryDock.defaultLayout()
+        Store.wake()
+        return inspect()
+      },
       "state.save": { try save($0) },
       "state.restore": { try restore($0) },
     ]
@@ -67,6 +81,25 @@ import MetalGraphicsCore
     ]
     for (name, action) in plain { commands["storybook." + name] = { _ in action(); return inspect() } }
     return commands
+  }
+
+  /// Runs the shown story's play function and returns how every step went. Headless: the app is
+  /// stepped until the run ends. Live: waits up to 5 seconds.
+  static func play() async throws -> AutomationValue {
+    guard Store.edit({ Player.start(&$0) }) else { throw invalid("The shown story has no play function.") }
+    let deadline = ProcessInfo.processInfo.systemUptime + 5
+    repeat {
+      await AutomationHost.settle()
+    } while Store.read({ $0.play.running }) && ProcessInfo.processInfo.systemUptime < deadline
+    return Store.read { s in
+      [
+        "story": .string(s.selection.rawValue),
+        "steps": .number(Double(s.play.results.count)),
+        "finished": .bool(!s.play.running),
+        "passed": .bool(s.play.passed),
+        "results": .array(s.play.results.map { .string($0) }),
+      ]
+    }
   }
 
   static func invalid(_ message: String) -> AutomationError { AutomationError("invalid_argument", message) }
@@ -88,6 +121,8 @@ import MetalGraphicsCore
         "outline": .bool(s.outline),
         "args": .object(args),
         "actions": .number(Double(s.actions.count)),
+        "inspector": .number(Double(s.inspector.count)),
+        "play": .array(s.play.story == s.story ? s.play.results.map { .string($0) } : []),
       ]
     }
   }

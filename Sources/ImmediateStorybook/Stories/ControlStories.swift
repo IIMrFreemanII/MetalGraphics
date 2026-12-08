@@ -45,7 +45,7 @@ enum ButtonStory {
 
   static let stories: [StorySpec] = [
     StorySpec("Styles", layout: .padded, [("style", .option("all"))]),
-    StorySpec("Bordered"),
+    StorySpec("Bordered", play: [.click("Save"), .expectAction("tapped Save")]),
     StorySpec("Prominent", [("style", .option("borderedProminent"))]),
     StorySpec("Destructive", [("role", .option("destructive")), ("title", .text("Delete"))]),
     StorySpec("Disabled", [("disabled", .bool(true))]),
@@ -88,9 +88,9 @@ enum ToggleStory {
   ]
 
   static let stories: [StorySpec] = [
-    StorySpec("On"),
+    StorySpec("On", play: [.click("Show line numbers"), .expectArg("isOn", .bool(false)), .expectAction("isOn changed")]),
     StorySpec("Off", [("isOn", .bool(false))]),
-    StorySpec("Disabled", [("disabled", .bool(true))]),
+    StorySpec("Disabled", [("disabled", .bool(true))], play: [.click("Show line numbers"), .expectArg("isOn", .bool(true))]),
   ]
 
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {

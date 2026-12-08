@@ -8,10 +8,9 @@ import XCTest
 /// The canvas settings: goldens of the canvas in each appearance, background, width and zoom, and
 /// how Both, zoom and the outline behave. Set through the same state the toolbar and commands set.
 final class CanvasSettingsTests: StorybookTestCase {
-  /// The canvas, without the sidebar, the bar and the panel.
+  /// The canvas panel's content, without the sidebar, the bar, its tab and the panels under it.
   private func canvasImage() -> CGImage {
-    let size = self.window.size
-    return self.window.snapshot(of: HeadlessRect(origin: float2(241, 40), size: float2(size.x - 241, size.y - 240 - 41)))
+    self.window.snapshot(of: self.canvasRect)
   }
 
   private func show(_ story: String, _ edit: (inout StorybookState) -> Void = { _ in }) throws {

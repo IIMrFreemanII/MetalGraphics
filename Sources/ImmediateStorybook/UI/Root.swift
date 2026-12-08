@@ -1,41 +1,28 @@
 import ImmediateUI
 import MetalGraphicsCore
 
-/// The Storybook window's frame: the sidebar of stories beside the toolbar, the canvas and the
-/// addon panel (Controls or Actions) under it. Runs under `Store.state`'s lock, on the window's
-/// thread, every frame the window is woken.
+/// The Storybook window's frame: the sidebar of stories beside the toolbar and the dock of the
+/// canvas and the addon panels (Controls, Actions, Source, Inspector, Interactions). Runs under
+/// `Store.state`'s lock, on the window's thread, every frame the window is woken.
 enum Root {
-  static let panelHeight: Float = 240
-
   static func frame(_ ui: ImmediateContext, _ s: inout StorybookState) {
-    ui.splitView("main", sidebarWidth: 240, sidebar: {
-      Sidebar.frame(ui, &s)
-    }, detail: {
-      Toolbar.frame(ui, &s)
-      Canvas.frame(ui, &s)
-      ui.divider()
-      panel(ui, &s)
-    })
-  }
-
-  /// The bottom panel: Controls or Actions, as the tabs say.
-  private static func panel(_ ui: ImmediateContext, _ s: inout StorybookState) {
-    let theme = ui.theme
-    ui.vstack(.frame(maxWidth: .infinity).frame(height: panelHeight).alignment(.topLeading)) {
-      ui.hstack(.frame(maxWidth: .infinity).padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs).alignment(.leading)) {
-        ui.id("panel") {
-          var tab = Int(s.panel)
-          if ui.segmented(.empty, selection: &tab, count: 3, .frame(width: 270).help("Panel"), title: { $0 == 0 ? "Controls" : $0 == 1 ? "Actions" : "Source" }) {
-            s.panel = UInt8(tab)
-          }
-        }
-      }
-      ui.divider()
-      switch s.panel {
-      case 0: ControlsPanel.frame(ui, &s)
-      case 1: ActionsPanel.frame(ui, &s)
-      default: SourcePanel.frame(ui, &s)
-      }
+    // The Inspector asks for its snapshot by drawing: it is taken while it was drawn last frame
+    // (or while a panel is in a window of its own, which this window's frames do not see).
+    s.snapshotWanted = s.inspectorWanted
+    s.hasDetached = StoryDock.hasDetached
+    if !s.hasDetached { s.inspectorWanted = false }
+    ui.zstack(.fill().alignment(.topLeading)) {
+      ui.splitView("main", sidebarWidth: 240, sidebar: {
+        Sidebar.frame(ui, &s)
+      }, detail: {
+        Toolbar.frame(ui, &s)
+        // The dock's room: an empty area under the toolbar. The dock is laid over it, at a fixed
+        // size read back from it, because a dock's own groups have fixed sizes and would
+        // otherwise hold the detail pane open at the window's width.
+        s.dockRoom = ui.lastRect(StoryDock.roomID)
+        ui.geometry(StoryDock.roomID, .fill()) { _ in }
+      })
+      StoryDock.frame(ui, &s)
     }
   }
 }

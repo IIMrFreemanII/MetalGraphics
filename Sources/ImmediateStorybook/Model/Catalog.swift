@@ -85,7 +85,9 @@ enum StoryLayout: UInt8, BitwiseCopyable {
   case fullscreen
 }
 
-/// One step of a story's play function (the Interactions panel, a later phase).
+/// One step of a story's play function (the Interactions panel runs it, one step per frame).
+/// `expectArg`'s index is the arg's place in its component's args; its value is compared as
+/// the story wrote it back (a text arg through its `slot` into `catalog.textDefaults`).
 enum PlayStep: BitwiseCopyable {
   case click(ImText)
   case hover(ImText)
@@ -175,6 +177,8 @@ final class Catalog: @unchecked Sendable {
   /// The names of every options arg's options, `ControlKind.options` ranges into it.
   let optionNames: [String]
   let play: [PlayStep]
+  /// Each step's label, action name or text as a string, for the messages of a failed step.
+  let playText: [String]
   /// The texts args start from: a text arg's initial `slot` indexes this.
   let textDefaults: [String]
   let renderers: [StoryRender]
@@ -185,7 +189,7 @@ final class Catalog: @unchecked Sendable {
 
   init(
     components: [ComponentRecord], componentNames: [String], argTypes: [ArgType], argNames: [String], stories: [StoryRecord],
-    storyNames: [String], overrides: [ArgOverride], optionNames: [String], play: [PlayStep], textDefaults: [String],
+    storyNames: [String], overrides: [ArgOverride], optionNames: [String], play: [PlayStep], playText: [String] = [], textDefaults: [String],
     renderers: [StoryRender], snippets: [StorySnippet]
   ) {
     self.components = components
@@ -197,6 +201,7 @@ final class Catalog: @unchecked Sendable {
     self.overrides = overrides
     self.optionNames = optionNames
     self.play = play
+    self.playText = playText
     self.textDefaults = textDefaults
     self.renderers = renderers
     self.snippets = snippets
@@ -357,16 +362,28 @@ struct ArgSpec {
   }
 }
 
+/// A play step as a story file writes it: `expectArg` names its arg.
+enum PlaySpec {
+  case click(StaticString), hover(StaticString), expect(StaticString)
+  case expectArg(StaticString, ArgSpec.Value)
+  case expectAction(StaticString)
+}
+
 /// A story as a story file writes it: its overrides are by arg name.
 struct StorySpec {
   var name: StaticString
   var layout: StoryLayout
   var overrides: [(arg: StaticString, value: ArgSpec.Value)]
+  var play: [PlaySpec]
 
-  init(_ name: StaticString, layout: StoryLayout = .centered, _ overrides: [(StaticString, ArgSpec.Value)] = []) {
+  init(
+    _ name: StaticString, layout: StoryLayout = .centered, _ overrides: [(StaticString, ArgSpec.Value)] = [],
+    play: [PlaySpec] = []
+  ) {
     self.name = name
     self.layout = layout
     self.overrides = overrides.map { (arg: $0.0, value: $0.1) }
+    self.play = play
   }
 }
 
@@ -409,6 +426,8 @@ struct CatalogBuilder {
     var overrides: [ArgOverride] = []
     var optionNames: [String] = []
     var textDefaults: [String] = []
+    var play: [PlayStep] = []
+    var playText: [String] = []
     var renderers: [StoryRender] = []
     var snippets: [StorySnippet] = []
 
@@ -455,9 +474,35 @@ struct CatalogBuilder {
             value: Self.value(value, range: optionRanges[i], optionNames: optionNames, textSlot: textSlot)
           ))
         }
+        let playStart = play.count
+        for step in story.play {
+          switch step {
+          case .click(let label):
+            play.append(.click(ImText(stringLiteral: label)))
+            playText.append(String(describing: label))
+          case .hover(let label):
+            play.append(.hover(ImText(stringLiteral: label)))
+            playText.append(String(describing: label))
+          case .expect(let text):
+            play.append(.expect(ImText(stringLiteral: text)))
+            playText.append(String(describing: text))
+          case .expectAction(let name):
+            play.append(.expectAction(ImText(stringLiteral: name)))
+            playText.append(String(describing: name))
+          case .expectArg(let arg, let value):
+            playText.append(String(describing: arg))
+            guard let i = item.args.firstIndex(where: { String(describing: $0.name) == String(describing: arg) }) else {
+              preconditionFailure("\(item.name) has no arg \(arg) for a play step of \(story.name)")
+            }
+            play.append(.expectArg(
+              Int32(i), Self.value(value, range: optionRanges[i], optionNames: optionNames, textSlot: textSlot)
+            ))
+          }
+        }
         stories.append(StoryRecord(
           name: ImText(stringLiteral: story.name), layout: story.layout,
-          overrides: Range32(start: Int32(overrideStart), count: Int32(overrides.count - overrideStart)), play: .empty
+          overrides: Range32(start: Int32(overrideStart), count: Int32(overrides.count - overrideStart)),
+          play: Range32(start: Int32(playStart), count: Int32(play.count - playStart))
         ))
         storyNames.append(String(describing: story.name))
       }
@@ -474,7 +519,7 @@ struct CatalogBuilder {
     }
     return Catalog(
       components: components, componentNames: componentNames, argTypes: argTypes, argNames: argNames, stories: stories,
-      storyNames: storyNames, overrides: overrides, optionNames: optionNames, play: [], textDefaults: textDefaults,
+      storyNames: storyNames, overrides: overrides, optionNames: optionNames, play: play, playText: playText, textDefaults: textDefaults,
       renderers: renderers, snippets: snippets
     )
   }

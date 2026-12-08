@@ -1,4 +1,5 @@
 import Foundation
+import ImmediateUI
 import MetalGraphicsCore
 import Synchronization
 
@@ -34,8 +35,18 @@ struct StorybookState {
   var search = ""
   /// Per component: whether the sidebar lists its stories.
   var expanded: [Bool]
-  /// 0 Controls, 1 Actions, 2 Source.
-  var panel: UInt8 = 0
+  /// The Inspector's copy of the story's nodes, and the shown story's play function.
+  let inspector = InspectorModel()
+  var play = PlayState()
+  /// The Inspector was drawn last frame (it sets this), and this frame's canvas takes the snapshot.
+  var inspectorWanted = false
+  var snapshotWanted = false
+  /// A panel is in a window of its own (read before the dock is recorded: the layout is then in use).
+  var hasDetached = false
+  /// Where the dock's room was last frame, in window points (x, y, width, height).
+  var dockRoom: float4?
+  /// The dock layout as last written to storage.
+  var savedDock = StoryDock.defaultLayout()
   var actions = ActionLog()
   /// The Source panel's editor, and what the Docs page keeps for its component.
   let source = SnippetEditor()
@@ -67,6 +78,7 @@ struct StorybookState {
     self.previous = self.args
     self.expanded[component] = true
     self.revision += 1
+    self.play.running = false
     Persistence.set(Persistence.Keys.selection, id.rawValue)
     return true
   }
@@ -192,6 +204,8 @@ struct StorybookState {
 /// The app's one Storybook state, and how the main thread reaches the window.
 enum Store {
   static let state = Mutex(StorybookState())
+  /// The panels' layout, shared by the window and the windows its torn-out panels are in.
+  static let dock = DockStore(StoryDock.defaultLayout())
   private static let handle = Mutex<WindowHandle?>(nil)
 
   /// A window's content was made: it keeps its settings in `storage`, and the window is woken
@@ -199,13 +213,20 @@ enum Store {
   static func attach(handle: WindowHandle?, storage: UISceneStorage) {
     Persistence.attach(storage)
     self.handle.withLock { $0 = handle }
-    self.state.withLock { $0.restore() }
+    var layout = Persistence.dock()
+    if layout.map(StoryDock.isValid) != true { layout = nil }
+    self.dock.layout = layout ?? StoryDock.defaultLayout()
+    self.state.withLock {
+      $0.restore()
+      $0.savedDock = self.dock.layout
+    }
   }
 
   /// What a new process starts from. For tests, before a `HeadlessApp` launches or relaunches.
   static func reset() {
     Persistence.attach(nil)
     self.handle.withLock { $0 = nil }
+    self.dock.layout = StoryDock.defaultLayout()
     self.state.withLock { $0 = StorybookState() }
   }
 
@@ -223,9 +244,29 @@ enum Store {
     self.state.withLock { body($0) }
   }
 
+  /// Sends the window an input event, as the system would: the player's clicks.
+  static func send(_ event: InputEvent) {
+    self.handle.withLock { $0 }?.send(event)
+  }
+
   /// Has the window run a frame, though nothing in it asked for one.
   static func wake() {
-    let handle = self.handle.withLock { $0 }
-    handle?.post { renderer in renderer.content.invalidateRender() }
+    guard let handle = self.handle.withLock({ $0 }) else { return }
+    handle.post { renderer in
+      renderer.content.invalidateRender()
+      Self.wakeWindowsOfPanels(of: handle)
+    }
+  }
+
+  /// Has the windows the torn-out panels are in run a frame: they share the state and the
+  /// window's thread, but a presented window is only woken by its own input. On the window's
+  /// thread (a frame, or work posted to it).
+  static func wakeWindowsOfPanels() {
+    guard let handle = self.handle.withLock({ $0 }) else { return }
+    self.wakeWindowsOfPanels(of: handle)
+  }
+
+  private static func wakeWindowsOfPanels(of handle: WindowHandle) {
+    for child in handle.children { child.currentRenderer?.content.invalidateRender() }
   }
 }

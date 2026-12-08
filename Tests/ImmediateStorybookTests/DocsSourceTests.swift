@@ -46,10 +46,10 @@ final class DocsSourceTests: StorybookTestCase {
 
   func testSourceGolden() throws {
     try self.show("Button/Bordered")
-    Store.edit { $0.panel = 2 }
+    StoryDock.show("source")
+    Store.wake()
     self.settle()
-    let size = self.window.size
-    let image = self.window.snapshot(of: HeadlessRect(origin: float2(241, size.y - 240), size: float2(size.x - 241, 240)))
+    let image = self.window.snapshot(of: self.panelsRect)
     assertSnapshot(image, named: "ButtonBorderedSource", testCase: self)
   }
 

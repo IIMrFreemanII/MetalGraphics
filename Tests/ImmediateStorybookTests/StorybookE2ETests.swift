@@ -189,7 +189,7 @@ final class StorybookE2ETests: StorybookTestCase {
     try await self.tap("Docs")
     XCTAssertEqual(Store.read { $0.mode }, 1)
     await self.expectShows("Docs")
-    try await self.tap("Canvas")
+    try await self.tapTopmost("Canvas")
     XCTAssertEqual(Store.read { $0.mode }, 0)
     _ = try await self.call("storybook.setArg", ["name": "isOn", "value": true])
     try await self.tap("Reset")
