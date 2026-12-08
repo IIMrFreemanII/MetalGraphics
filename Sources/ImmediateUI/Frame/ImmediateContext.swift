@@ -41,6 +41,15 @@ public final class ImmediateContext {
   @usableFromInline var animations = Pool<AnimationState>(initial: AnimationState())
   @usableFromInline var toggles = Pool<Bool>(initial: false)
   @usableFromInline var fields = Pool<FieldState>(initial: FieldState())
+  /// The pickers' state: a menu picker's open flag and highlight, a colour panel's hue,
+  /// saturation and brightness, a calendar's shown month.
+  var pickers = Pool<PickerState>(initial: PickerState())
+  var colorStates = Pool<ColorState>(initial: ColorState())
+  var calendars = Pool<CalendarState>(initial: CalendarState())
+  /// What the date widgets keep that is not plain values (a month's grid, formatted titles), by id.
+  let dateCache = DateCache()
+  /// The font role of a calendar's month title, registered on first use.
+  var calendarTitleRole: TextRole?
   /// The focused text field's state for input methods, as this frame left it.
   var textInput = TextInputSnapshot.inactive
   /// The earliest time (frame clock) a widget asked to be woken at while idle: a caret's blink.
@@ -155,6 +164,9 @@ public final class ImmediateContext {
     self.animations.deallocate()
     self.toggles.deallocate()
     self.fields.deallocate()
+    self.pickers.deallocate()
+    self.colorStates.deallocate()
+    self.calendars.deallocate()
     self.scratchClips.deallocate()
     self.scratchClipEnds.deallocate()
     self.scratchOverlays.deallocate()
@@ -242,6 +254,10 @@ public final class ImmediateContext {
       self.fields.evict(before: self.frame &- 2)
       self.transitions.evict(before: self.frame &- 2)
       self.glyphSlots.evict(before: self.frame &- 2)
+      self.pickers.evict(before: self.frame &- 2)
+      self.colorStates.evict(before: self.frame &- 2)
+      self.calendars.evict(before: self.frame &- 2)
+      self.dateCache.evict(before: self.frame &- 2)
       self.textCache.evict(now: self.frame)
     }
     #if DEBUG

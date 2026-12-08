@@ -264,6 +264,18 @@ Types are `Button`, `Text`, `Toggle`, `Slider`, `TextField`, `Group`, `ListRow`,
 image or animated icon with a `.help` label)… A subtree playing its removal transition is not an
 item: only what the last frame recorded is.
 
+The pickers report a text value (type `Button`, found by their label; a `Text` of the same
+label sits beside them, so filter by type): a menu `picker`'s is the selected title (its options
+are `MenuItem`s while it is open, found by title, the checked one with value 1), a `colorWell` /
+`colorPicker`'s is `#rrggbbaa` in lowercase (its swatches are `Swatch 0`…`Swatch 47`, row by row;
+the panel's sliders are `Hue`, `Saturation`, `Brightness`, `Opacity`), and a `datePicker`'s is the
+ISO 8601 local date `yyyy-MM-dd'T'HH:mm`. A date picker's pills are Buttons named `<label> date`
+and `<label> time` (clicking opens the popover); a calendar's days are Buttons named by their day
+number (`Previous month 30` and `Next month 2` for the neighbouring months' days; disabled when
+outside the range), its header buttons `Previous Month` and `Next Month`, and the time panel's
+steppers `Hour` and `Minute` with `Increment` and `Decrement` keys. The Demo's immediate window
+has a `Level` picker, a `Tint` well and a `Due` date; `Tools/smoke.py` opens each and picks.
+
 An `ImmediateRegion` inside a retained window is read the same way: its items join the window's
 elements in `inspect`, are found by label for `act`, `assert` and `capture`, and appear in an
 action's `changes`. The Demo's *Immediate* page (`demo.selectPage page: Immediate`) has one.

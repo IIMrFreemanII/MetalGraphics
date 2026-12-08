@@ -99,7 +99,7 @@ public final class ColorPickerPanel : SingleChildElement {
 
   /// Hue, saturation and brightness, kept apart from the selection so a grey keeps its hue while
   /// the saturation slider passes through zero.
-  private var hsb: float3
+  private var hsb: HSBColor
   /// The colour this last reported: when it comes back as the selection, the channels stay as
   /// the slider left them.
   private var reported: float4?
@@ -107,20 +107,13 @@ public final class ColorPickerPanel : SingleChildElement {
   private var swatches: [ColorSwatch] = []
 
   /// 12 hues in three shades, and a row of greys.
-  public static let palette: [[float4]] = {
-    let shades: [(s: Float, b: Float)] = [(0.35, 1), (0.8, 0.95), (0.9, 0.6)]
-    var rows = shades.map { shade in
-      (0 ..< 12).map { rgbFromHSB(float3(Float($0) / 12, shade.s, shade.b), alpha: 1) }
-    }
-    rows.append((0 ..< 12).map { let v = 1 - Float($0) / 11; return float4(v, v, v, 1) })  // design: the picker's greys
-    return rows
-  }()
+  public static var palette: [[float4]] { ColorSwatches.standard }
 
   public init(selection: float4, supportsOpacity: Bool = true, onSelectionChange: ((float4) -> Void)? = nil) {
     self.selection = selection
     self.supportsOpacity = supportsOpacity
     self.onSelectionChange = onSelectionChange
-    self.hsb = hsbFromRGB(selection)
+    self.hsb = HSBColor(rgb: selection)
     super.init()
 
     let grid = VStack(alignment: .leading, spacing: 4)
@@ -135,7 +128,7 @@ public final class ColorPickerPanel : SingleChildElement {
       return row
     })
 
-    var channels: [(String, Float)] = [("Hue", self.hsb.x), ("Saturation", self.hsb.y), ("Brightness", self.hsb.z)]
+    var channels: [(String, Float)] = [("Hue", self.hsb.hue), ("Saturation", self.hsb.saturation), ("Brightness", self.hsb.brightness)]
     if supportsOpacity { channels.append(("Opacity", selection.w)) }
     self.sliders = channels.enumerated().map { index, channel in
       Slider(value: channel.1, in: 0 ... 1) { [unowned self] value in self.slide(index, Float(value)) }
@@ -161,19 +154,20 @@ public final class ColorPickerPanel : SingleChildElement {
   private func pick(_ color: float4) {
     var color = color
     if !self.supportsOpacity { color.w = 1 } else { color.w = self.selection.w }
-    self.hsb = hsbFromRGB(color)
+    self.hsb = HSBColor(rgb: color)
     self.report(color)
   }
 
   /// A slider moved: channel 0–2 is hue, saturation, brightness; 3 is opacity.
   private func slide(_ channel: Int, _ value: Float) {
     var alpha = self.selection.w
-    if channel < 3 {
-      self.hsb[channel] = value
-    } else {
-      alpha = value
+    switch channel {
+    case 0: self.hsb.hue = value
+    case 1: self.hsb.saturation = value
+    case 2: self.hsb.brightness = value
+    default: alpha = value
     }
-    self.report(rgbFromHSB(self.hsb, alpha: alpha))
+    self.report(self.hsb.rgb(alpha: alpha))
   }
 
   private func report(_ color: float4) {
@@ -186,12 +180,12 @@ public final class ColorPickerPanel : SingleChildElement {
     guard value != self.selection else { return }
     self.selection = value
     // A colour from elsewhere resets the channels; one from here already set them.
-    if value != self.reported { self.hsb = hsbFromRGB(value) }
+    if value != self.reported { self.hsb = HSBColor(rgb: value) }
     self.reported = nil
     for swatch in self.swatches {
       swatch.setSelected(swatch.color == value || (swatch.color.xyz == value.xyz && !self.supportsOpacity), context)
     }
-    let values = [self.hsb.x, self.hsb.y, self.hsb.z, value.w]
+    let values = [self.hsb.hue, self.hsb.saturation, self.hsb.brightness, value.w]
     for (slider, value) in zip(self.sliders, values) {
       slider.setValue(value, context)
     }
@@ -216,46 +210,6 @@ public final class ColorWell : SingleChildElement {
   public func setColor(_ value: float4, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.face.setColor(value, context, animation: animation)
   }
-}
-
-/// Hue, saturation and brightness, each 0...1, of an RGB colour.
-func hsbFromRGB(_ color: float4) -> float3 {
-  let (r, g, b) = (color.x, color.y, color.z)
-  let high = max(r, g, b)
-  let low = min(r, g, b)
-  let delta = high - low
-  var hue: Float = 0
-  if delta > 0 {
-    if high == r {
-      hue = (g - b) / delta
-    } else if high == g {
-      hue = 2 + (b - r) / delta
-    } else {
-      hue = 4 + (r - g) / delta
-    }
-    hue /= 6
-    if hue < 0 { hue += 1 }
-  }
-  return float3(hue, high > 0 ? delta / high : 0, high)
-}
-
-func rgbFromHSB(_ hsb: float3, alpha: Float) -> float4 {
-  let (h, s, v) = (hsb.x, hsb.y, hsb.z)
-  let sector = (h - floor(h)) * 6
-  let f = sector - floor(sector)
-  let p = v * (1 - s)
-  let q = v * (1 - s * f)
-  let t = v * (1 - s * (1 - f))
-  let rgb: float3
-  switch Int(sector) % 6 {
-  case 0: rgb = float3(v, t, p)
-  case 1: rgb = float3(q, v, p)
-  case 2: rgb = float3(p, v, t)
-  case 3: rgb = float3(p, q, v)
-  case 4: rgb = float3(t, p, v)
-  default: rgb = float3(v, p, q)
-  }
-  return float4(rgb, alpha)
 }
 
 /// Drawn under a translucent colour, so its opacity shows.

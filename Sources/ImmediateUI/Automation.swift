@@ -51,7 +51,8 @@ extension ImmediateContext {
         label = self.string(m.label)
         role = m.role
         value = m.value.isNaN ? nil : m.value
-        if role == .textField { text = self.string(m.text) }
+        // A field's text, or a control's text value (a picker's choice, a colour, a date).
+        if role == .textField || !m.text.isEmpty { text = self.string(m.text) }
       } else if kind == .text {
         // A text inside a control is the control's label already.
         let parent = self.nodes.parent[i]
