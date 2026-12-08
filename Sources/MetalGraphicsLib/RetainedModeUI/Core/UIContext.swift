@@ -844,7 +844,33 @@ public class UIContext {
     self.afterLayoutWork.append(work)
   }
 
-  /// Draws every registered renderable in paint order, each with the effects above it.
+  /// Whether `render` skips what draws wholly outside its clip (`paintBounds`). Off only to
+  /// check that skipping changes no pixel.
+  nonisolated(unsafe) package static var cullsOutsideClips = true
+  /// How many elements the last `render` skipped as drawing outside their clip.
+  package private(set) var paintsCulled = 0
+
+  /// Whether paint-order element `index`, which says it draws inside its `paintBounds`, misses
+  /// `visible` once the effects above it apply. Something casting a shadow or blurred reaches past
+  /// its bounds, so the caller keeps it.
+  @inline(__always)
+  private func paintsOutside(_ index: Int, _ visible: ClipRect) -> Bool {
+    guard let bounds = self.paintOrder[index].paintBounds else { return false }
+    var min = bounds.min
+    var max = bounds.max
+    let effect = self.paintEffects[index]
+    if effect >= 0 {
+      let state = self.effectResolved[effect]
+      let a = state.apply(to: min)
+      let b = state.apply(to: max)
+      min = simd_min(a, b)
+      max = simd_max(a, b)
+    }
+    return max.x <= visible.min.x || max.y <= visible.min.y || min.x >= visible.max.x || min.y >= visible.max.y
+  }
+
+  /// Draws every registered renderable in paint order, each with the effects above it, skipping
+  /// those that say they draw where nothing shows: outside their clip, or the window.
   public func render(root: UIElement, _ renderer: Graphics2D) -> Void {
     renderer.theme = self.theme
     if self.pending.contains(.treeOrder) {
@@ -874,8 +900,16 @@ public class UIContext {
     // window's. Shadows resolve their colour as they are set, so a swap sets them again.
     var theme = -1
     let hasThemes = !self.themeOrder.isEmpty
+    let culls = Self.cullsOutsideClips
+    let window = ClipRect(min: .zero, max: renderer.size)
+    var culled = 0
     if self.clipOrder.isEmpty {
       for index in self.paintOrder.indices {
+        if culls, !(hasShadows && self.paintShadows[index] >= 0), !(hasBlurs && self.paintBlurs[index] >= 0),
+           self.paintsOutside(index, window) {
+          culled += 1
+          continue
+        }
         if hasThemes, self.paintThemes[index] != theme {
           theme = self.paintThemes[index]
           renderer.theme = theme < 0 ? self.theme : self.themeOrder[theme].theme
@@ -902,11 +936,16 @@ public class UIContext {
       }
       for index in self.paintOrder.indices {
         let clip = self.paintClips[index]
+        // Nothing under an empty clip can show.
+        if clip >= 0, self.clipResolved[clip].isEmpty { continue }
+        if culls, !(hasShadows && self.paintShadows[index] >= 0), !(hasBlurs && self.paintBlurs[index] >= 0),
+           self.paintsOutside(index, clip < 0 ? window : self.clipResolved[clip]) {
+          culled += 1
+          continue
+        }
         if clip < 0 {
           renderer.resetClip()
         } else {
-          // Nothing under an empty clip can show.
-          if self.clipResolved[clip].isEmpty { continue }
           renderer.setClip(self.gpuClip(clip, renderer))
         }
         if hasThemes, self.paintThemes[index] != theme {
@@ -931,6 +970,7 @@ public class UIContext {
       }
       renderer.resetClip()
     }
+    self.paintsCulled = culled
     if let drag = self.drag, self.ghostID != nil, drag.ghostEnd > drag.ghostStart,
        drag.ghostEnd <= self.paintOrder.count {
       // The dragged element once more, lifted to the pointer: above everything, outside every

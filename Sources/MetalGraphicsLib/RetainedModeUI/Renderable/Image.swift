@@ -177,6 +177,9 @@ public final class Image : UIRenderableElement {
     self.position = position
   }
 
+  // Bitmaps and icons are both cut to the element's rect.
+  public override var paintBounds: ClipRect? { ClipRect(position: self.position, size: self.size) }
+
   public override func render(_ renderer: Graphics2D, _ effect: EffectState) {
     guard effect.opacity > 0, self.size.x > 0, self.size.y > 0 else { return }
     let template = self.renderingMode == .template

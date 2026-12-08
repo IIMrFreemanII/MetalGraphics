@@ -82,9 +82,13 @@ effect.
   invalidation only (`rebuildTreeOrder`, `rebuildHitGrid`). Hit-testing runs only on mouse input,
   and once more when content moved under a still pointer comes to rest (the re-hover at the end
   of `UIContext.update`): never once per frame of an animation or a scroll.
-- **Cull early.** Empty clips skip their draws; `Graphics2D.mapToGrid` does not file shapes
-  clipped away entirely, which is what keeps long scrolled content cheap. New drawables must
-  report tight bounds and respect the clip.
+- **Cull early.** `UIContext.render` skips a drawable whose `paintBounds` misses its clip or
+  the window, so rows scrolled out of view cost nothing to draw (not even their glyphs'
+  appends). A new drawable that stays inside a known rect overrides `paintBounds` (cheap: a few
+  loads), with room for anything that overhangs, as `Text` leaves for glyphs; one that may
+  draw anywhere keeps the default, nil, and is always drawn. Shadowed and blurred elements are
+  never culled. Empty clips skip their draws, and `Graphics2D.mapToGrid` does not file shapes
+  clipped away entirely. New drawables must report tight bounds and respect the clip.
 - **Drags move by offset, commit once.** Something that follows the pointer is drawn there by
   an effect offset and laid out when the drag ends (`DockFloatView.dragOrigin`), so a move is
   `.render` only. Shared state — a `@Model`, a `DockSpace` — is written on release, never per

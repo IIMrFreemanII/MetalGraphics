@@ -212,6 +212,93 @@ final class LayoutCostTests: XCTestCase {
     }
   }
 
+  // MARK: - Drawing
+
+  /// s2's stress rows: eight labels a row, most of the rows below the scroll view's clip.
+  private func stressRows(_ count: Int) -> UIHarness {
+    UIHarness(size: float2(400, 300)) {
+      ScrollView(.vertical) {
+        VList(alignment: .leading, spacing: 2, items: (0..<count).map(CostIndex.init)) { row in
+          HStack(spacing: 0) {
+            Text("r\(row.id) a").frame(width: 50, alignment: .leading)
+            Text("r\(row.id) b").frame(width: 50, alignment: .leading)
+            Text("r\(row.id) c").frame(width: 50, alignment: .leading)
+            Text("r\(row.id) d").frame(width: 50, alignment: .leading)
+            Text("r\(row.id) e").frame(width: 50, alignment: .leading)
+            Text("r\(row.id) f").frame(width: 50, alignment: .leading)
+            Text("r\(row.id) g").frame(width: 50, alignment: .leading)
+            Text("r\(row.id) h").frame(width: 50, alignment: .leading)
+          }
+        }
+      }
+    }
+  }
+
+  func testRowsOutsideTheScrollClipAreNotDrawn() {
+    let h = self.stressRows(500)
+    h.settle()
+    h.context.invalidate(.render)
+    h.step()
+    // About 15 rows of 20 points show in 300; the other 485 rows' 3880 texts are skipped.
+    XCTAssertGreaterThan(h.context.paintsCulled, 3700)
+    h.scroll(by: float2(0, -4000), at: float2(200, 150))
+    h.settle()
+    h.context.invalidate(.render)
+    h.step()
+    XCTAssertGreaterThan(h.context.paintsCulled, 3700, "rows above the clip are skipped too")
+  }
+
+  /// Renders `h`'s current frame with and without culling and checks they match.
+  private func assertCullingChangesNoPixel(_ h: UIHarness, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
+    defer { UIContext.cullsOutsideClips = true }
+    UIContext.cullsOutsideClips = false
+    h.context.invalidate(.render)
+    h.step(0)
+    let full = h.targetPixels()
+    XCTAssertEqual(h.context.paintsCulled, 0, file: file, line: line)
+    UIContext.cullsOutsideClips = true
+    h.context.invalidate(.render)
+    h.step(0)
+    XCTAssertGreaterThan(h.context.paintsCulled, 0, "\(label): nothing was skipped", file: file, line: line)
+    XCTAssertTrue(h.targetPixels() == full, "\(label): culling changed what is drawn", file: file, line: line)
+  }
+
+  func testCullingChangesNoPixel() {
+    let h = UIHarness(size: float2(300, 240)) {
+      VStack(alignment: .leading, spacing: 6) {
+        // Overhanging glyphs at a clip's edge: big italic text, half scrolled out.
+        ScrollView(.vertical) {
+          VList(alignment: .leading, spacing: 0, items: (0..<40).map(CostIndex.init)) { row in
+            HStack(spacing: 6) {
+              Rectangle(.red).frame(width: 10, height: 10)
+              Text("Jjgy \(row.id) ƒ").font(.system(size: 26)).italic()
+              Text("detail").background(.blue, in: .rect(cornerRadius: 6))
+            }
+            .offset(x: 3, y: 5)
+          }
+        }
+        .frame(height: 110)
+        .cornerRadius(12)
+        // A shadow reaches past its element, so it is drawn even when the element is clipped.
+        ScrollView(.vertical) {
+          VList(alignment: .leading, spacing: 4, items: (0..<30).map(CostIndex.init)) { row in
+            Text("shadowed \(row.id)").shadow(radius: 6, y: 4)
+          }
+        }
+        .frame(height: 80)
+      }
+      .padding(8)
+    }
+    h.settle()
+    self.assertCullingChangesNoPixel(h, "at the top")
+    for (step, delta) in [Float(-37), -211, -13, -400].enumerated() {
+      h.scroll(by: float2(0, delta), at: float2(150, 60))
+      h.scroll(by: float2(0, delta / 2), at: float2(150, 180))
+      h.settle()
+      self.assertCullingChangesNoPixel(h, "scroll \(step)")
+    }
+  }
+
   func testRowsPlacedByPrefixSumsMatchAWalk() {
     var sums = PrefixSums()
     var values = (0..<257).map { _ in Double.random(in: 0...40) }

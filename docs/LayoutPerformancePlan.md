@@ -536,3 +536,28 @@ was a quiet moment, so the baseline is re-taken.
   comes on top, which the library cannot avoid.
 - **Per-frame cost.** None added. A frame keeps one more texture reference. A growth costs one
   blit of the old atlas (at most 16 MiB) on the bake queue, at most four times per process.
+
+### Drawing only what shows
+
+- **Why s2 cost more than SwiftUI.** A profile of s2 (500 rows of eight labels) put 64 % of
+  its frame in `Text.render`, almost all of it `Graphics2D.appendText` copying every glyph of
+  every label into the frame, though only about 30 of the 500 rows fit in the scroll view.
+  Glyphs outside it were dropped only at the end, when shapes are filed into the tile grid.
+  SwiftUI touches only the dot and the bar: the rows stay in Core Animation layers.
+- **The cull.** A drawable says where it draws: `UIRenderableElement.paintBounds`, nil by
+  default (may draw anywhere, never culled). `Text` (its box, at the size it animates to, plus
+  a line's ascent for overhanging glyphs), `Rectangle`, `Background` and `Image` report theirs.
+  `UIContext.render` applies the effects above an element to that rect and skips the element
+  when it misses its resolved clip, or the window. Elements casting a shadow or blurred reach
+  past their bounds and are always drawn.
+- **Tests.** `LayoutCostTests` counts what is skipped for 500 rows in a 300-point scroll view
+  (over 3700 of 4000 texts, scrolled to the top or far down), and renders a scene of clipped,
+  offset, italic, shadowed and rounded content at several scroll offsets with culling on and
+  off, which must match pixel for pixel. Shrinking `Text`'s overhang below its glyphs fails it.
+- **Result**, frame median against `main` at the same moment: s2 0.57 → 0.36 ms, s8 (three
+  windows) 0.88 → 0.38 ms; s4 (a lazy list, already only its visible rows) and s7 (all of it
+  visible) unchanged. In process, without the rest of the frame, drawing the s2 tree is 8×
+  cheaper.
+- **Per-frame cost.** Per drawn element under a clip or in the window: one virtual
+  `paintBounds` read, the effect applied to two points, four compares. No allocation; the
+  skipped elements save their whole draw. Work now scales with what shows, not the tree.
