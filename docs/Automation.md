@@ -253,6 +253,10 @@ Each runs the function the Story menu item or the Controls panel runs and return
 | `storybook.setArg` | `name`, `value` read as the arg's control reads it (text, bool, number clamped to its range, an option, an ISO 8601 date, an RGBA array) |
 | `state.save`, `state.restore` | the story, mode, appearance, zoom and outline |
 
+### ImmediateStorybook
+
+`swift run ImmediateStorybook` is the same gallery written entirely with the immediate-mode UI (`Sources/ImmediateStorybook`). It registers the `storybook.*` commands above with the same arguments, errors and `inspect` result, plus `state.save` and `state.restore`, and the same Story menu with the same keys. Its window is an immediate window: controls are found by label. Sidebar rows are the component names (`Button`, `Toggle`, `TextField`) and, under an open one, the story names; `Search Stories` is the search field; the bar has the `Mode` tabs `Canvas` and `Docs`, and `Reset`; the bottom panel has the `Panel` tabs `Controls` and `Actions` (with `Clear`). In Controls each arg's control carries the arg's name as its label (`title`, `isOn`, `style`); a story's own widgets keep their own (`Save`, `Show line numbers`, `Input`). Appearance, background, width, zoom and outline are state set by the commands and the menu; their toolbar controls and rendering come with a later phase. Its state and its commands are tested in `Tests/ImmediateStorybookTests`, and `Tools/smoke.py --app ImmediateStorybook` runs the Storybook checks on it.
+
 ## Immediate-mode windows
 
 A window of `ImmediateUI` (`AppScene(_:id:mode:frame:)`, `docs/ImmediateMode.md`) keeps no element
