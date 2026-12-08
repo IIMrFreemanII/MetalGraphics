@@ -44,10 +44,31 @@ private final class DockModel: @unchecked Sendable {
     return DockStore(layout)
   }()
 
+  var underClicks = 0
+
   func scene() -> AppScene {
     AppScene("Docks", id: "docks", defaultSize: CGSize(width: 400, height: 300), mode: .onDemand) { [self] ui in
-      _ = ui.dockArea("dock", layout: &self.store.layout, host: "main", .fill()) { id in ui.text(ImText("content of \(id)")) }
+      ui.vstack(.fill().alignment(.topLeading)) {
+        if ui.button("Under") { self.underClicks += 1 }
+        _ = ui.dockArea("dock", layout: &self.store.layout, host: "main", .fill()) { id in ui.text(ImText("content of \(id)")) }
+      }
       ui.dockWindows(self.store, home: "main", panel: { ui, id in ui.text(ImText("content of \(id)")) })
+    }
+  }
+}
+
+/// State the presenter's frame changes with nothing of its own drawn differently, and a window
+/// it presents that shows it.
+private final class SharedModel: @unchecked Sendable {
+  var value = 0
+  var bump = false
+
+  func scene() -> AppScene {
+    AppScene("Shared", id: "shared", defaultSize: CGSize(width: 400, height: 300), mode: .onDemand) { [self] ui in
+      if self.bump { self.bump = false; self.value += 1 }
+      ui.vstack(.padding(16).fill().alignment(.topLeading)) { ui.text("Parent") }
+      ui.presentInWindow("Child", kind: .sheet, isPresented: true, style: PresentationWindowStyle.floating.nonModal(),
+                         onDismiss: {}, content: { [self] ui in ui.text("Value \(self.value)", .padding(20)) })
     }
   }
 }
@@ -175,5 +196,45 @@ final class ImmediateWindowPresentationTests: XCTestCase {
     XCTAssertNotNil(app.settle())
     XCTAssertNil(app.presentation(over: main))
     XCTAssertEqual(model.store.layout.host(containing: "assets")?.id, "main", "docked back")
+  }
+
+  /// A torn-out panel is a floating window beside its parent, which takes input as before.
+  func testATornOutPanelDoesNotBlockItsParent() throws {
+    let model = DockModel()
+    let app = HeadlessApp(scenes: [model.scene()])
+    self.app = app
+    let main = app.launch()!
+    XCTAssertNotNil(app.settle())
+    main.perform {
+      _ = model.store.layout.move(.panel("assets"), to: .newHost("main-window-1"))
+      model.store.layout.normalize()
+    }
+    main.renderer.content.invalidateRender()
+    XCTAssertNotNil(app.settle())
+    XCTAssertNotNil(app.presentation(over: main), "the panel is detached")
+    self.tap(main, "Under")
+    XCTAssertNotNil(app.settle())
+    XCTAssertEqual(model.underClicks, 1, "a click in the parent reaches its button while the panel floats")
+  }
+
+  /// A frame of the presenter that changed state its child shows wakes the child on the same
+  /// wake, even when the presenter drew nothing new; and with nothing happening, both stay idle.
+  func testAPresentersFrameWakesItsChildAndIdleStaysIdle() throws {
+    let model = SharedModel()
+    let app = HeadlessApp(scenes: [model.scene()])
+    self.app = app
+    let main = app.launch()!
+    XCTAssertNotNil(app.settle())
+    let child = try XCTUnwrap(app.presentation(over: main))
+    XCTAssertTrue(self.items(child).contains { $0.label == "Value 0" })
+    XCTAssertTrue(app.isIdle, "settled: no window has a frame to run")
+    // A frame with nothing drawn differently: the window is only asked to run one.
+    model.bump = true
+    (main.renderer.content as? ImmediateContent)?.resize(to: main.size)
+    XCTAssertNotNil(app.settle())
+    XCTAssertEqual(model.value, 1)
+    XCTAssertTrue(self.items(child).contains { $0.label == "Value 1" }, "the child shows what the parent's frame changed, with no input of its own")
+    XCTAssertTrue(app.isIdle, "and both are idle again")
+    XCTAssertEqual(app.settle(), 0, "no frame runs while nothing happens")
   }
 }

@@ -143,6 +143,8 @@ extension ImmediateContext {
         }
         // A scroll view can be smaller than its content along the axis it scrolls.
         if k == .scroll, main == axis { least = 0 }
+        // Children it sizes itself: they hold nothing open.
+        if flags[i].contains(.ignoresContent) { fit = 0; least = 0 }
       }
       let a = s[axis: axis]
       fit += pad

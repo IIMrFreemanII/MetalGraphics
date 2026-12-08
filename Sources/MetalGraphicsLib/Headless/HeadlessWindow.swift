@@ -418,7 +418,8 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   /// A click on this window while a presentation shown from it is up: the presentation takes
   /// it, as a click outside it, and the window gets nothing. Whether it did.
   private func takeClick(at point: float2) -> Bool {
-    guard let top = self.app.presentation(over: self) else { return false }
+    // A non-modal presentation (a torn-out panel) leaves this window its clicks, as AppKit does.
+    guard let top = self.app.presentation(over: self), top.presentation?.style.blocksPresenter != false else { return false }
     self.app.screenPointer = self.origin + point
     self.pressTaken = true
     PresentedWindows.send(.clickedOutside, to: top.handle)
@@ -464,7 +465,7 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
     _ key: KeyEquivalent, characters: String? = nil, modifiers: NSEvent.ModifierFlags = []
   ) {
     // To the key window: the presentation shown over this one, when there is one.
-    if let top = self.app.topPresentation(over: self) {
+    if let top = self.app.topPresentation(over: self), top.presentation?.style.blocksPresenter != false {
       top.press(key, characters: characters, modifiers: modifiers)
       return
     }

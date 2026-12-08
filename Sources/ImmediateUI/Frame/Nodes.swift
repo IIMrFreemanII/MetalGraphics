@@ -34,6 +34,9 @@ struct NodeFlags: OptionSet, BitwiseCopyable, Sendable {
   @usableFromInline static let hidden = NodeFlags(rawValue: 1 << 8)
   /// Drawn but never hit, hovered or focused, with everything inside it (`Style.hitTesting(false)`).
   @usableFromInline static let noHit = NodeFlags(rawValue: 1 << 9)
+  /// A container whose children are placed by it (from the size it was handed last frame) and
+  /// so ask for no room: its content size is zero, it takes what its parent offers (`dockArea`).
+  @usableFromInline static let ignoresContent = NodeFlags(rawValue: 1 << 10)
 }
 
 /// How a node sizes along one axis.

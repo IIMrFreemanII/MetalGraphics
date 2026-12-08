@@ -9,20 +9,12 @@ enum Root {
     // The Inspector asks for its snapshot by drawing: it is taken while it was drawn last frame
     // (or while a panel is in a window of its own, which this window's frames do not see).
     s.snapshotWanted = s.inspectorWanted
-    s.hasDetached = StoryDock.hasDetached
-    if !s.hasDetached { s.inspectorWanted = false }
-    ui.zstack(.fill().alignment(.topLeading)) {
-      ui.splitView("main", sidebarWidth: 240, sidebar: {
-        Sidebar.frame(ui, &s)
-      }, detail: {
-        Toolbar.frame(ui, &s)
-        // The dock's room: an empty area under the toolbar. The dock is laid over it, at a fixed
-        // size read back from it, because a dock's own groups have fixed sizes and would
-        // otherwise hold the detail pane open at the window's width.
-        s.dockRoom = ui.lastRect(StoryDock.roomID)
-        ui.geometry(StoryDock.roomID, .fill()) { _ in }
-      })
+    if !StoryDock.hasDetached { s.inspectorWanted = false }
+    ui.splitView("main", sidebarWidth: 240, .fill(), sidebar: {
+      Sidebar.frame(ui, &s)
+    }, detail: {
+      Toolbar.frame(ui, &s)
       StoryDock.frame(ui, &s)
-    }
+    })
   }
 }

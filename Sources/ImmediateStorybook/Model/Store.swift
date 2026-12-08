@@ -41,9 +41,8 @@ struct StorybookState {
   /// The Inspector was drawn last frame (it sets this), and this frame's canvas takes the snapshot.
   var inspectorWanted = false
   var snapshotWanted = false
-  /// A panel is in a window of its own (read before the dock is recorded: the layout is then in use).
-  var hasDetached = false
-  /// Where the dock's room was last frame, in window points (x, y, width, height).
+  /// Where the dock was laid out last frame, in window points (x, y, width, height): what tests
+  /// and the Inspector's checks read; nothing lays out from it.
   var dockRoom: float4?
   /// The dock layout as last written to storage.
   var savedDock = StoryDock.defaultLayout()
@@ -252,21 +251,7 @@ enum Store {
   /// Has the window run a frame, though nothing in it asked for one.
   static func wake() {
     guard let handle = self.handle.withLock({ $0 }) else { return }
-    handle.post { renderer in
-      renderer.content.invalidateRender()
-      Self.wakeWindowsOfPanels(of: handle)
-    }
-  }
-
-  /// Has the windows the torn-out panels are in run a frame: they share the state and the
-  /// window's thread, but a presented window is only woken by its own input. On the window's
-  /// thread (a frame, or work posted to it).
-  static func wakeWindowsOfPanels() {
-    guard let handle = self.handle.withLock({ $0 }) else { return }
-    self.wakeWindowsOfPanels(of: handle)
-  }
-
-  private static func wakeWindowsOfPanels(of handle: WindowHandle) {
-    for child in handle.children { child.currentRenderer?.content.invalidateRender() }
+    // The torn-out panels' windows are woken by this window's frame.
+    handle.post { renderer in renderer.content.invalidateRender() }
   }
 }

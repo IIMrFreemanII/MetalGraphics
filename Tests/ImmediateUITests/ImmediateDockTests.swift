@@ -75,6 +75,38 @@ final class ImmediateDockTests: XCTestCase {
     h.step(frames: 2)
   }
 
+  /// A dock in a flexible parent (a split view's detail, under a toolbar) takes what it is
+  /// offered: its groups' fixed sizes do not hold the pane open past the window.
+  func testDockInSplitViewDetailFillsWhatIsLeftUnderAToolbar() {
+    for size in [float2(900, 600), float2(700, 500)] {
+    let m = Model()
+    let h = ImmediateHarness(size: size) { ui in
+      ui.splitView("main", sidebarWidth: 200, sidebar: { ui.text("Sidebar") }, detail: {
+        ui.hstack(.padding(8)) {
+          ui.text("Toolbar")
+          ui.spacer()
+          ui.button("Trailing")
+        }
+        _ = ui.dockArea("dock", layout: &m.layout, host: "main", .fill()) { id in ui.text(ImText("content of \(id)")) }
+      })
+    }
+    h.step(frames: 6)
+    do {
+      let trailing = self.nodes(h, "Trailing").first
+      XCTAssertNotNil(trailing)
+      if let t = trailing { XCTAssertLessThanOrEqual(t.rect.x + t.rect.z, size.x, "the toolbar's button stays in the window at \(size.x)") }
+      let toolbar = self.nodes(h, "Toolbar").first
+      let dock = self.nodes(h, "dock").first
+      XCTAssertNotNil(dock)
+      if let d = dock, let t = toolbar {
+        XCTAssertEqual(d.rect.x + d.rect.z, size.x, accuracy: 1, "the dock reaches the window's right edge, no further")
+        XCTAssertEqual(d.rect.y + d.rect.w, size.y, accuracy: 1, "and its bottom")
+        XCTAssertGreaterThanOrEqual(d.rect.y, t.rect.y + t.rect.w - 1, "under the toolbar")
+      }
+    }
+    }
+  }
+
   func testRowSplitLaysOutByFractions() {
     let m = Model(fractions: [0.25, 0.75])
     let h = harness(m)

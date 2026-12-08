@@ -137,12 +137,16 @@ extension ImmediateContext {
     let dragSlot = self.scrolls.slot(for: IDHash.hash(0xD0C, seed: key), frame: self.frame)
 
     // Last frame's rect is the size to lay out in; the window's, the first frame.
+    // The area asks for no room of its own (its groups are sized from this), so it behaves as
+    // any `.fill()` child: it takes what it is offered. A resize settles one frame later.
+    let geometrySlot = self.geometries.slot(for: key, frame: self.frame)
     let areaRect = self.interactions.values[slot].rect
     var size = float2(areaRect.z, areaRect.w)
     if size.x <= 0 || size.y <= 0 {
       size = self.size
       self.wantsFrame = true
     }
+    self.geometries.values[geometrySlot].handed = size
     var walk = DockWalk()
     walk.tabStyle = tabStyle
     walk.areaOrigin = float2(areaRect.x, areaRect.y)
@@ -175,7 +179,10 @@ extension ImmediateContext {
     var rootStyle = Self.flexible(style).background(.gapTint)
     rootStyle.flags.insert(.clips)
     let meta = self.nodes.metas.append(NodeMeta(label: id, role: .group))
-    self.open(.zstack, rootStyle, id: key, align: float2(0, 0), flags: .interactive, interact: slot, meta: meta)
+    let rootNode = self.open(
+      .zstack, rootStyle, id: key, align: float2(0, 0), flags: [.interactive, .ignoresContent], payload: geometrySlot,
+      interact: slot, meta: meta)
+    self.geometryNodes.append(rootNode)
     self.idStack.append(key)
     if let root = hostValue.root {
       self.dockNode(root, origin: .zero, size: size, layout: &layout, walk: &walk, panel: panel, info: info)
@@ -642,7 +649,7 @@ extension ImmediateContext {
       let hostID = h.id
       self.id(hostID) {
         self.presentInWindow(
-          "dock window", kind: .sheet, isPresented: true, style: PresentationWindowStyle.floating.resizable(),
+          "dock window", kind: .sheet, isPresented: true, style: PresentationWindowStyle.floating.resizable().nonModal(),
           title: (h.root?.panels.first).flatMap { store.layout.panels[$0]?.title } ?? hostID,
           onDismiss: {
             if store.layout.move(.host(hostID), to: .hostEdge(home, .right)) != nil { store.layout.normalize() }

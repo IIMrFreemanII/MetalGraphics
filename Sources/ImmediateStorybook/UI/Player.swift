@@ -57,7 +57,7 @@ enum Player {
     switch step {
     case .click(let label), .hover(let label):
       if let center = ui.nodeCenter(captured: id, label: label) {
-        if canSend, !s.hasDetached {
+        if canSend {
           if case .click = step {
             Store.send(.pointer(center, inView: true))
             Store.send(.mouseDown(.left, center, inView: true, clickCount: 1))
@@ -67,8 +67,7 @@ enum Player {
           }
           done = true
         } else {
-          // A panel in a window of its own is a sheet over this one: it takes no input meanwhile.
-          failure = canSend ? "a torn-out panel's window blocks this one" : "the canvas is in another window"
+          failure = "the canvas is in another window"
         }
       } else if s.play.waited >= patience {
         failure = "no “\(catalog.playText[at])” in the story"
