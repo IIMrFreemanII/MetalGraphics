@@ -168,7 +168,10 @@ effect.
   never build a `String` per frame (only on a text-cache miss or for automation).
 - Layout stays four linear scans; a new node kind adds a `case` to them, not recursion.
 - A steady frame allocates nothing: `swift test -c release -Xswiftc -enable-testing --filter
-  "ImmediateBudgetTests|ImmediatePassBenchTests|ImmediateTextEditorTests"` must pass; report the
+  "ImmediateBudgetTests|ImmediatePassBenchTests|ImmediateTextEditorTests|ImmediateImageTests|ImmediateEffectTests|ImmediateCanvasTests|ImmediatePickerTests|ImmediateNavigationTests|ImmediateInputTests|ImmediateGeometryTests|ImmediateDockTests|ImmediateEditorWrapTests"`
+  must pass (each new widget family has its zero-allocation test there); a presentation's
+  content, a window's title and similar escaping values are autoclosures, so a frame that does
+  not use them makes no closure; report the
   per-pass ns/node if a change moves them (`PRINT_BUDGETS=1`).
 
 ## 8. Before finishing

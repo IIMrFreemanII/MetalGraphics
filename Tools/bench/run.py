@@ -65,6 +65,8 @@ CHECK_CONFIGS = [
     # Live resize: every width changes, so it lays out and re-breaks text every frame.
     Config("s7-resize", 200, 1, "", (MG, IM)),
     Config("s8-windows", 500, 3, "", (MG, IM)),
+    # Animated icons, shadows and insert/remove transitions.
+    Config("s10-rich", 200, 1, "", (MG, IM)),
 ]
 CHECK_RUNS, CHECK_DURATION, CHECK_WARMUP = 3, 4.0, 2.0
 DEFAULT_RUNS, DEFAULT_DURATION, DEFAULT_WARMUP = 2, 4.0, 2.0
@@ -105,12 +107,14 @@ def full_matrix():
     cfgs += _cfg("s8-windows", (500,), windows=(1, 3, 6))
     cfgs += _cfg("s9-glass", (1, 5, 20))
     cfgs += _cfg("s9-glass", (1, 5, 20), (("material", (SW,)),))
+    cfgs += _cfg("s10-rich", (200, 1000))
     return cfgs
 
 
 QUICK_DEFAULTS = [("s1-static", 1000, 1), ("s2-redraw", 500, 1), ("s3-animations", 100, 1),
                   ("s4-scroll", 10000, 1), ("s5-edits", 1000, 1), ("s6-fanout", 100, 1),
-                  ("s7-resize", 200, 1), ("s8-windows", 500, 3), ("s9-glass", 5, 1)]
+                  ("s7-resize", 200, 1), ("s8-windows", 500, 3), ("s9-glass", 5, 1),
+                  ("s10-rich", 200, 1)]
 
 
 def quick_matrix():

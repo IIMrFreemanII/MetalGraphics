@@ -1,6 +1,6 @@
 # Immediate-mode parity plan
 
-Status: planned. Follows `docs/ImmediateModePlan.md` (P0–P7, built), whose as-built notes and
+Status: built (Q0–Q9), except a measured run of the new `s10-rich` benchmark (see *Q9* under *As built*). Follows `docs/ImmediateModePlan.md` (P0–P7, built), whose as-built notes and
 `ImmediateParityTests.exempt` list what `ImmediateUI` still lacks next to the retained UI. This
 plan ports all of it, except what gains nothing from immediate mode (*Out of scope*, below).
 
@@ -428,3 +428,14 @@ retained dock: drops land on a hovered marker, not on a group's outer quarter as
 uses the core's `move(_, to: .newHost(id))`; `DockStore` and `dockWindows` show detached hosts in
 floating windows and dock them back on close. Not built: resizing a float, cancelling a float move
 with Escape, docking along the whole host's edge.
+
+**Q9.** `ImmediateParityTests` now also fails if `exempt` names anything but the Renderer's chat and
+the Editor's chrome, and one screen in it uses every counterpart this plan added, so a rename
+breaks the build. `s10-rich` (a Sonnet subagent) runs in all three benchmark apps: cards with
+animated chevrons and shadows, one row inserted and one removed with an opacity + slide
+transition every 0.5 s. It is in the quick and full matrices and in `--check`, which reports SKIP
+until baselines are stored. Not done: the measured run. On this machine every run was marked
+invalid (the bench windows count as hidden), as with P7's matrix, so a run on a quiet machine
+with `python3 Tools/bench/run.py --matrix quick --visible`, then
+`python3 Tools/bench/run.py --check --update-baseline`, is still needed; that run should also
+confirm the retained rows animate when the bench's timer, not a tap, triggers the edit.

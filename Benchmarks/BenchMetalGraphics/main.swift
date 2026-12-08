@@ -48,6 +48,9 @@ ThemeStore.shared.appearanceOverride = .light
     return BenchRoot(FormScenario())
   case .glass:
     return BenchRoot(GlassScenario())
+  case .rich:
+    let scenario = RichScenario()
+    return BenchRoot(scenario) { _, tick in scenario.step(tick: tick) }
   }
 }
 

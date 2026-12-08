@@ -27,6 +27,7 @@ struct BenchRoot: View {
     case .fanOut: FanOutScenario()
     case .resize: ResizeScenario()
     case .glass: GlassScenario(material: variant == "material")
+    case .rich: RichScenario()
     }
   }
 }

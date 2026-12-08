@@ -565,4 +565,4 @@ before `docs/Benchmarks.md` can state conclusions. Until then the measured evide
 (pre-#49) table under *P2* and its two valid post-#49 points. Also open: a text cache that keeps
 fewer one-frame entries (s6). Porting the rest of the retained UI (icons and images, the colour
 and date pickers, shadows and transitions, vector canvas, navigation, child windows and floating
-docks, gestures and geometry, editor wrap and folding) is planned in `docs/ImmediateParityPlan.md`.
+docks, gestures and geometry, editor wrap and folding) is built: see `docs/ImmediateParityPlan.md`.

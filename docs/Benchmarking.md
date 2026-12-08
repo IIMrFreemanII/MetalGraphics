@@ -98,6 +98,7 @@ result as JSON when `--out` is not given. SwiftPM needs the sandbox off.
 | s7-resize | The driver animates the window's width | Layout |
 | s8-windows | s2 in several windows at once | Threads per window vs one main thread |
 | s9-glass | N frosted panels over moving stripes | Glass |
+| s10-rich | N cards with animated chevrons and shadows; a row removed and one inserted, with transitions, every 0.5 s | Animated icons, shadows, insert/remove transitions |
 
 ## What is measured
 
@@ -127,7 +128,7 @@ frame, not frame rate.
 ## The regression check
 
 `run.py --check` runs both MetalGraphics UIs, the retained one and the immediate one
-(`--check-apps metalgraphics,immediate`, the default; `--check-apps metalgraphics` checks one): s1, s2, s4 (10k and 100k rows), s5, s6, s7 and s8 at fixed sizes, 3 runs of
+(`--check-apps metalgraphics,immediate`, the default; `--check-apps metalgraphics` checks one): s1, s2, s4 (10k and 100k rows), s5, s6, s7, s8 and s10 at fixed sizes, 3 runs of
 4 s each, about 4 minutes. It compares against `Benchmarks/baselines/<model>-<hz>hz.json` and
 fails when a scenario's median frame time or UI CPU per tick is over 15 % worse, p95 frame time
 over 25 % worse, footprint over 20 % larger, or the app no longer goes idle once its driver stops
