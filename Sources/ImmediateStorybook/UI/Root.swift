@@ -25,16 +25,16 @@ enum Root {
       ui.hstack(.frame(maxWidth: .infinity).padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs).alignment(.leading)) {
         ui.id("panel") {
           var tab = Int(s.panel)
-          if ui.segmented(.empty, selection: &tab, count: 2, .frame(width: 180).help("Panel"), title: { $0 == 0 ? "Controls" : "Actions" }) {
+          if ui.segmented(.empty, selection: &tab, count: 3, .frame(width: 270).help("Panel"), title: { $0 == 0 ? "Controls" : $0 == 1 ? "Actions" : "Source" }) {
             s.panel = UInt8(tab)
           }
         }
       }
       ui.divider()
-      if s.panel == 0 {
-        ControlsPanel.frame(ui, &s)
-      } else {
-        ActionsPanel.frame(ui, &s)
+      switch s.panel {
+      case 0: ControlsPanel.frame(ui, &s)
+      case 1: ActionsPanel.frame(ui, &s)
+      default: SourcePanel.frame(ui, &s)
       }
     }
   }

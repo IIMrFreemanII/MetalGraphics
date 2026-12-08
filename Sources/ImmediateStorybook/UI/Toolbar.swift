@@ -17,7 +17,7 @@ enum Toolbar {
     ui.hstack(bar) {
       ui.id("toolbar") {
         var mode = Int(s.mode)
-        if ui.segmented(.empty, selection: &mode, count: 2, .frame(width: 130).help("Mode"), title: { $0 == 0 ? "Canvas" : "Docs" }) {
+        if ui.segmented(.empty, selection: &mode, count: 2, .frame(width: 168).help("Mode"), title: { $0 == 0 ? "Canvas" : "Docs" }) {
           s.setMode(mode)
         }
         ui.text("\(s.selection.component) — \(s.selection.story)", role: .headline, lineLimit: 1)

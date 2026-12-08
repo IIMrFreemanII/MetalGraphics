@@ -23,9 +23,7 @@ enum Canvas {
 
   static func frame(_ ui: ImmediateContext, _ s: inout StorybookState) {
     if s.mode == 1 {
-      ui.vstack(.fill().background(backgrounds[Int(s.background)]).alignment(.center)) {
-        ui.text("Docs", role: .title2, color: .secondaryLabel)
-      }
+      DocsPage.frame(ui, &s)
     } else {
       story(ui, &s)
     }
