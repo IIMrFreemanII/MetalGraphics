@@ -70,6 +70,8 @@ private struct DockWalk {
   var changed = false
   /// The tree being walked is a float's: its groups are glass, not the content colour.
   var inFloat = false
+  /// How every group's tabs look.
+  var tabStyle = ImmediateContext.DockTabStyle.panel
   /// The dragged panel's group's size, for the float a drop in empty space makes of it.
   var dragGroupSize = float2.zero
   /// The topmost group the pointer is over (a float's before a docked one's): where the markers
@@ -107,8 +109,14 @@ extension ImmediateContext {
   /// shows where the tab would land. A drop onto a marker docks there; a group too small to
   /// split has its middle marker only.
   ///
-  /// Not covered, as the retained dock does and this one does not yet: panels dragged out into
-  /// windows of their own, resizing a float, collapsed rails, panel icons and badges.
+  /// Tabs are the standalone `dockTab` and `dockTabBar` (one look): a panel's icon (document
+  /// style only), unsaved dot and count come from its `DockPanelInfo` in `layout`, or from
+  /// `panelInfo` (called while recording, for each tab; an empty title falls back to the layout's).
+  /// `tabStyle` is the look of every group's tabs. The markers, the drop tint and the floats' cards
+  /// are `dropMarkers`' `dropPreview`'s and `floatingPanel`'s builders.
+  ///
+  /// Not covered, as the retained dock does and this one does not yet: resizing a float, and
+  /// rail groups (the rail is the standalone `dockRail`).
   ///
   ///     if ui.dockArea("dock", layout: &layout, host: "main") { save(layout) }
   ///     panel: { id in ui.text(titles[id] ?? id) }
@@ -119,8 +127,10 @@ extension ImmediateContext {
   /// "Dock here", "Dock left", "Dock right", "Dock top" and "Dock bottom".
   @discardableResult
   public func dockArea(
-    _ id: ImText, layout: inout DockLayout, host: String, _ style: Style = .none, panel: (_ panelID: String) -> Void
+    _ id: ImText, layout: inout DockLayout, host: String, _ style: Style = .none, tabStyle: DockTabStyle = .panel,
+    panel: (_ panelID: String) -> Void, panelInfo: (_ panelID: String) -> DockTabInfo = { _ in DockTabInfo(.empty) }
   ) -> Bool {
+    let info = panelInfo
     guard let hostValue = layout.host(host) else { return false }
     let key = self.id(id)
     let slot = self.interactions.slot(for: key, frame: self.frame)
@@ -134,6 +144,7 @@ extension ImmediateContext {
       self.wantsFrame = true
     }
     var walk = DockWalk()
+    walk.tabStyle = tabStyle
     walk.areaOrigin = float2(areaRect.x, areaRect.y)
     walk.drag = self.scrolls.values[dragSlot]
 
@@ -167,11 +178,11 @@ extension ImmediateContext {
     self.open(.zstack, rootStyle, id: key, align: float2(0, 0), flags: .interactive, interact: slot, meta: meta)
     self.idStack.append(key)
     if let root = hostValue.root {
-      self.dockNode(root, origin: .zero, size: size, layout: &layout, walk: &walk, panel: panel)
+      self.dockNode(root, origin: .zero, size: size, layout: &layout, walk: &walk, panel: panel, info: info)
     }
     // The floats over it, bottom first, and over those the markers of the group a tab is over.
     for float in hostValue.floating {
-      self.dockFloat(float, areaSize: size, layout: &layout, walk: &walk, panel: panel)
+      self.dockFloat(float, areaSize: size, layout: &layout, walk: &walk, panel: panel, info: info)
     }
     if walk.phase == 2 { self.dockDropMarkers(walk: &walk) }
     self.idStack.count -= 1
@@ -211,7 +222,7 @@ extension ImmediateContext {
             let floatSize = simd_clamp(
               walk.dragGroupSize, ImmediateDockMetrics.minFloat,
               simd_max(size * 0.7, ImmediateDockMetrics.minFloat))
-            let grab = float2(min(40, floatSize.x * 0.5), ImmediateDockMetrics.barHeight * 0.5)
+            let grab = float2(min(40, floatSize.x * 0.5), ImmediateTabMetrics.of(walk.tabStyle).barHeight * 0.5)
             let origin = Self.clampedOrigin(rel - grab, size: floatSize, area: size)
             if layout.move(.panel(dragged), to: .float(host, DockRect(origin: origin, size: floatSize))) != nil {
               layout.normalize()
@@ -265,20 +276,22 @@ extension ImmediateContext {
   }
 
   private func dockNode(
-    _ node: DockNode, origin: float2, size: float2, layout: inout DockLayout, walk: inout DockWalk, panel: (String) -> Void
+    _ node: DockNode, origin: float2, size: float2, layout: inout DockLayout, walk: inout DockWalk, panel: (String) -> Void,
+    info: (String) -> DockTabInfo
   ) {
     switch node {
     case .tabs(let tabs):
-      self.dockGroup(tabs, origin: origin, size: size, layout: &layout, walk: &walk, panel: panel)
+      self.dockGroup(tabs, origin: origin, size: size, layout: &layout, walk: &walk, panel: panel, info: info)
     case .split(let split):
-      self.dockSplit(split, origin: origin, size: size, layout: &layout, walk: &walk, panel: panel)
+      self.dockSplit(split, origin: origin, size: size, layout: &layout, walk: &walk, panel: panel, info: info)
     }
   }
 
   // MARK: Splits
 
   private func dockSplit(
-    _ split: DockSplit, origin: float2, size: float2, layout: inout DockLayout, walk: inout DockWalk, panel: (String) -> Void
+    _ split: DockSplit, origin: float2, size: float2, layout: inout DockLayout, walk: inout DockWalk, panel: (String) -> Void,
+    info: (String) -> DockTabInfo
   ) {
     let horizontal = split.axis == .horizontal
     let axis = horizontal ? 0 : 1
@@ -329,7 +342,7 @@ extension ImmediateContext {
       let extent = available * fractions[i]
       let childSize = horizontal ? float2(extent, size.y) : float2(size.x, extent)
       let childOrigin = origin + (horizontal ? float2(position, 0) : float2(0, position))
-      self.dockNode(split.children[i], origin: childOrigin, size: childSize, layout: &layout, walk: &walk, panel: panel)
+      self.dockNode(split.children[i], origin: childOrigin, size: childSize, layout: &layout, walk: &walk, panel: panel, info: info)
       position += extent + gap
     }
     self.close()
@@ -359,25 +372,23 @@ extension ImmediateContext {
   // MARK: Groups
 
   private func dockGroup(
-    _ tabs: DockTabs, origin: float2, size: float2, layout: inout DockLayout, walk: inout DockWalk, panel: (String) -> Void
+    _ tabs: DockTabs, origin: float2, size: float2, layout: inout DockLayout, walk: inout DockWalk, panel: (String) -> Void,
+    info: (String) -> DockTabInfo
   ) {
-    let metrics = ImmediateDockMetrics.self
-    let barHeight = min(metrics.barHeight, size.y)
+    let tabMetrics = ImmediateTabMetrics.of(walk.tabStyle)
+    let barHeight = min(tabMetrics.barHeight, size.y)
     self.open(.zstack, Style().frame(width: size.x, height: size.y).clipped(), align: float2(0, 0))
     var body = Style().frame(width: size.x, height: size.y)
     if !walk.inFloat { body = body.background(.contentBackground) }
     self.open(.vstack, body, align: float2(0, 0))
 
-    self.open(
-      .hstack,
-      Style().frame(width: size.x, height: barHeight).padding(horizontal: metrics.barInset).spacing(metrics.tabSpacing).background(.barTint).clipped(),
-      align: float2(0, 0.5))
+    self.openDockTabBar(walk.tabStyle, onSidebar: false, Style().frame(width: size.x, height: barHeight))
     let shown = tabs.shown
     for panelID in tabs.panels {
-      self.dockTab(panelID, selected: panelID == shown, layout: &layout, walk: &walk)
+      self.dockTab(panelID, selected: panelID == shown, layout: &layout, walk: &walk, info: info)
       walk.counter += 1
     }
-    self.close()
+    self.closeDockTabBar(walk.tabStyle)
 
     self.open(.zstack, Style().frame(width: size.x, height: max(size.y - barHeight, 0)).clipped(), align: float2(0, 0))
     if let shown {
@@ -422,16 +433,6 @@ extension ImmediateContext {
     }
   }
 
-  private static func markerLabel(_ zone: DockZone) -> ImText {
-    switch zone {
-    case .center: "Dock here"
-    case .left: "Dock left"
-    case .right: "Dock right"
-    case .top: "Dock top"
-    case .bottom: "Dock bottom"
-    }
-  }
-
   /// The retained `DropMarkers` over the group the pointer is over: five markers on drop marker
   /// glass, the hovered one filled with the accent, and the tint of where a drop lands. Notes the
   /// drop in `walk` (nothing when the pointer is on no marker).
@@ -472,35 +473,12 @@ extension ImmediateContext {
       case .top: span.y = size.y * fraction
       case .bottom: from.y = origin.y + size.y * (1 - fraction); span.y = size.y * fraction
       }
-      // `DockViews.drawPreview`: accent at 18 %, and a 2 point accent edge at 70 %.
-      let accent = float4.accent
-      self.append(
-        .shape,
-        Style().frame(width: span.x, height: span.y).offset(x: from.x, y: from.y)
-          .background(accent.withAlpha(metrics.dropFill))
-          .border(accent.withAlpha(metrics.dropEdge), width: metrics.dropEdgeWidth)
-          .cornerRadius(self.theme.radii.md))
+      self.dropPreview(Style().frame(width: span.x, height: span.y).offset(x: from.x, y: from.y))
     }
 
     for zone in DockZone.allCases {
       guard let center = Self.markerCenter(zone, origin: origin, size: size) else { continue }
-      let isHovered = zone == hovered
-      var style = Style().frame(width: metrics.markerSize, height: metrics.markerSize)
-        .offset(x: center.x - half, y: center.y - half)
-        .cornerRadius(self.theme.radii.md).border(float4.accent.withAlpha(0.9), width: 1.5)
-      style = isHovered ? style.background(.accent) : style.glass(.dropMarker)
-      let meta = self.nodes.metas.append(NodeMeta(label: Self.markerLabel(zone), role: .button, value: isHovered ? 1 : 0))
-      self.open(
-        .zstack, style, id: self.id(0xD0D0_0000 &+ UInt64(zone.markerIndex)), align: float2(0.5, 0.5), meta: meta)
-      let color: float4 = isHovered ? .accentForeground : .accent
-      switch zone {
-      case .center: self.animatedIcon(.dock, active: isHovered, size: 16, color: color)
-      case .left: self.animatedIcon(.splitLeft, active: isHovered, size: 16, color: color)
-      case .right: self.animatedIcon(.splitRight, active: isHovered, size: 16, color: color)
-      case .top: self.animatedIcon(.splitTop, active: isHovered, size: 16, color: color)
-      case .bottom: self.animatedIcon(.splitBottom, active: isHovered, size: 16, color: color)
-      }
-      self.close()
+      self.recordDropMarker(zone, hovered: zone == hovered, Style().offset(x: center.x - half, y: center.y - half))
     }
   }
 
@@ -531,10 +509,10 @@ extension ImmediateContext {
   /// and under the tree's tabs a handle to drag it by. A drag is drawn by an offset; the layout is
   /// written once, on release.
   private func dockFloat(
-    _ float: DockFloat, areaSize: float2, layout: inout DockLayout, walk: inout DockWalk, panel: (String) -> Void
+    _ float: DockFloat, areaSize: float2, layout: inout DockLayout, walk: inout DockWalk, panel: (String) -> Void,
+    info: (String) -> DockTabInfo
   ) {
     let metrics = ImmediateDockMetrics.self
-    let theme = self.theme
     let frame = float.frame
     let size = frame.size
     let floatKey = self.id(UInt64(truncatingIfNeeded: float.id.hashValue) &+ 0xF10A7)
@@ -560,23 +538,18 @@ extension ImmediateContext {
     }
 
     let title = Self.shownTitle(in: float.node, layout)
-    let shadow = theme.shadows.float
     let slot = self.interactions.slot(for: floatKey, frame: self.frame)
     let meta = self.nodes.metas.append(NodeMeta(label: "Floating \(title)", role: .group))
     self.open(
       .zstack, Style().frame(width: size.x, height: size.y).offset(x: position.x, y: position.y), id: floatKey,
       align: float2(0, 0), flags: .interactive, interact: slot, meta: meta)
-    // The card alone casts the shadow: under the content it would be one for every glyph.
-    self.append(
-      .shape,
-      Style().frame(width: size.x, height: size.y).glass(.floatingPanel).cornerRadius(metrics.floatRadius)
-        .border(.separator, width: 0.5).shadow(color: .shadow, radius: shadow.radius, y: shadow.y))
+    self.recordFloatCard(Style().frame(width: size.x, height: size.y))
     self.open(.zstack, Style().frame(width: size.x, height: size.y).clipped(), align: float2(0, 0))
 
     // Several groups: a grip strip on top to take hold of; one group: its tab bar is the handle.
     var grip: Float = 0
     if case .split = float.node { grip = min(metrics.gripHeight, size.y) }
-    let handleHeight = grip > 0 ? grip : min(metrics.barHeight, size.y)
+    let handleHeight = grip > 0 ? grip : min(ImmediateTabMetrics.of(walk.tabStyle).barHeight, size.y)
     let handleMeta = self.nodes.metas.append(NodeMeta(label: "Move \(title)", role: .button))
     self.open(
       .zstack, Style().frame(width: size.x, height: handleHeight), id: handleID, align: float2(0.5, 0.5),
@@ -584,8 +557,7 @@ extension ImmediateContext {
     if grip > 0 {
       // `DockFloatFill`: three dots in the middle of the strip.
       self.open(.hstack, Style().spacing(3), align: float2(0.5, 0.5))
-      let dot = float4.secondaryLabel.withAlpha(0.7)
-      for _ in 0..<3 { self.append(.shape, Style().frame(width: 3, height: 3).background(dot).cornerRadius(1.5)) }
+      self.recordGripDots()
       self.close()
     }
     self.close()
@@ -594,7 +566,7 @@ extension ImmediateContext {
     walk.inFloat = true
     self.dockNode(
       float.node, origin: position + float2(0, grip), size: float2(size.x, max(size.y - grip, 0)),
-      layout: &layout, walk: &walk, panel: panel)
+      layout: &layout, walk: &walk, panel: panel, info: info)
     walk.inFloat = false
     self.close()
     self.close()
@@ -603,12 +575,19 @@ extension ImmediateContext {
 
   // MARK: Tabs
 
-  private func dockTab(_ panelID: String, selected: Bool, layout: inout DockLayout, walk: inout DockWalk) {
-    let metrics = ImmediateDockMetrics.self
+  private func dockTab(
+    _ panelID: String, selected: Bool, layout: inout DockLayout, walk: inout DockWalk, info: (String) -> DockTabInfo
+  ) {
     let tabID = self.id(UInt64(truncatingIfNeeded: panelID.hashValue))
     let closeID = IDHash.hash(0xC10, seed: tabID)
-    let titleString = layout.panels[panelID]?.title ?? panelID
-    let title = ImText(titleString)
+    // What the tab shows: the caller's lookup, else the layout's own record of the panel.
+    var tabInfo = info(panelID)
+    if tabInfo.title.isEmpty {
+      let panelInfo = layout.panels[panelID]
+      tabInfo = DockTabInfo(
+        ImText(panelInfo?.title ?? panelID), icon: panelInfo?.icon, iconColor: panelInfo?.iconColor,
+        isEdited: panelInfo?.isEdited ?? false, badge: panelInfo?.badge ?? 0)
+    }
 
     // A press shows the panel and may start a drag; the cross closes it.
     if self.hoverID == tabID, self.input.leftMouseDown {
@@ -628,47 +607,10 @@ extension ImmediateContext {
       layout.close(panel: panelID)
       walk.changed = true
     }
-    let hovered = state.hovered || close.hovered
-    let showsClose = hovered || selected
     let dragged = walk.phase == 2 && walk.drag.offset.y == Float(walk.counter)
-
-    var pill = Style().frame(height: metrics.pillHeight).frame(minWidth: metrics.tabMinWidth, maxWidth: metrics.tabMaxWidth)
-      .padding(horizontal: metrics.tabPadding).spacing(metrics.tabGap).cornerRadius(metrics.pillRadius)
-    if selected {
-      // `DockTabFill`: the selected tab's fill and a half point hairline.
-      pill = pill.background(.selectedTab).border(.separator, width: 0.5)
-    } else if hovered {
-      pill = pill.background(.hover)
-    }
-    if dragged { pill = pill.opacity(metrics.draggedOpacity) }
-    var flags: NodeFlags = .interactive
-    if selected { flags.insert(.selected) }
-    let meta = self.nodes.metas.append(NodeMeta(label: title, role: .tab, value: selected ? 1 : 0))
-    self.open(.hstack, pill, id: tabID, align: float2(0, 0.5), flags: flags, interact: state.slot, meta: meta)
-    self.appendText(title, role: .callout, color: selected ? .label : .secondaryLabel, lineLimit: 1, style: Style())
-    self.append(.spacer, Style())
-    let closeMeta = self.nodes.metas.append(NodeMeta(label: "Close \(titleString)", role: .button))
-    var box = Style().frame(width: metrics.closeSize, height: metrics.closeSize).cornerRadius(metrics.closeRadius)
-    if close.hovered { box = box.background(.hover) }
-    self.open(.zstack, box, id: closeID, flags: .interactive, interact: close.slot, meta: closeMeta)
-    if showsClose {
-      self.icon(.xmark, size: 8, color: .secondaryLabel)
-    }
-    self.close()
-    self.close()
-  }
-}
-
-extension DockZone {
-  /// A small number for an id.
-  fileprivate var markerIndex: Int {
-    switch self {
-    case .center: 0
-    case .left: 1
-    case .right: 2
-    case .top: 3
-    case .bottom: 4
-    }
+    self.recordDockTab(
+      tabInfo, selected: selected, tabStyle: walk.tabStyle, closable: true, dragged: dragged, tabID: tabID, closeID: closeID,
+      tab: state, close: close, .none)
   }
 }
 
