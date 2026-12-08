@@ -229,12 +229,13 @@ What the evals taught:
 
 Four feature prompts ("add a way to edit a todo's text", "add due dates…", "add an undo for the
 last change" on the CLI from prompt 2, which has no project `CLAUDE.md`; "let the user pin a
-note" on the notes app, which has one), none naming the skill, each to a fresh Sonnet agent:
+note" on the notes app, which has one), none naming the skill, each to a fresh agent (Sonnet unless the row says Opus):
 
 | Wording | Loaded before the first edit | Loaded for a refactor or a question |
 | --- | --- | --- |
 | before: description opens with what the skill is ("Build every app so…"), triggers as nouns | 0 of 4 | — |
 | after: description opens with when to load ("before writing any code that adds or changes something a user can do… however small"), user phrasings ("add …", "let the user …"), "even when the project already has automation docs", and explicit negatives; the global `CLAUDE.md` line says to invoke it with the Skill tool as the first step | 4 of 4 | 0 of 2 (type hints, a question about the code) |
+| after, on Opus (the same six prompts) | 4 of 4, each as its first call | 0 of 2 |
 
 The skill also has new projects' `CLAUDE.md` open its Automation section with "Before adding or
 changing a feature, invoke the `automation-first` skill".
