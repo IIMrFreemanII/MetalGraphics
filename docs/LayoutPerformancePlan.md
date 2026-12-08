@@ -278,8 +278,8 @@ measuring:
      the uber-kernel specialisations.
    - If the device reports more, find the allocation the survey missed before changing anything.
 2. **Make the library's own resources fit their content.**
-   - The SDF atlas starts at 1024² and grows by doubling, up to 4096² (32 MiB → 2 MiB for a
-     typical UI).
+   - The SDF atlas starts small and grows by doubling, up to 4096² (32 MiB → 2 MiB for a
+     typical UI). Done: 4096 wide, from 256 rows tall; see "Phase 5, part 2".
    - The vector atlas is made on first use.
    - Glass textures shrink back after some seconds below half their use.
    - Full-window glass is always downsampled at least 2×.
@@ -450,3 +450,40 @@ was a quiet moment, so the baseline is re-taken.
   register spills), which only an Xcode GPU capture's shader statistics can show. That and a
   growable glyph atlas (shared across window threads, so it needs pages or a sparse texture)
   remain.
+
+### Phase 5, part 2: the driver pool, and a glyph atlas that grows
+
+- **The fixed ~160 MB is the GPU driver's, not the pipelines'.** Measured one step at a time
+  with `phys_footprint`, in a bare probe and in a headless `Graphics2D`:
+  - Building all ten pipelines (every `compute2D`, `compute2DCells` and `backdrop2D`
+    specialisation, the blur, damage and bake kernels) costs about 14 MB, mostly the shader
+    compiler service. The library is loaded once per window, but that costs nothing measurable.
+  - The process's first GPU submission of any kind adds about 160 MB: a one-buffer blit fill,
+    a trivial kernel and the uber-kernel cost the same, and a render pass more (about 230 MB).
+    Metal 4 (`MTL4CommandQueue` with a command allocator), `maxCommandBufferCount = 1` and
+    unretained command buffers make no difference. So it is not compiled binaries or scratch
+    for register spills.
+  - `footprint <pid>` lists it as "Owned physical footprint (unmapped) (graphics)", all of it
+    reclaimable, and leaves it out of its own headline number. `phys_footprint`, which Activity
+    Monitor and the benchmarks report, counts it.
+  - The driver gives it back about a second after the last submission. So an idle window, whose
+    display link has paused, does not pay it: the baseline's s1 (a static window, idle while it
+    is measured) was 102 MB, the scenarios that keep drawing 260–290 MB.
+  - Nothing in the API shrinks it, so it stays. Going idle is the lever, and the library
+    already does that. Sharing pipelines across windows would save almost nothing.
+- **The glyph and icon atlas fits its content.** `SDFAtlas` is 4096 texels wide, starts 256
+  rows tall (2 MiB) and doubles its height when a region does not fit, up to 4096 rows
+  (32 MiB, as before).
+  - Growing makes a new texture. The next flush of the shared bake queue first copies the old
+    texture into the new one's top rows, then bakes into it.
+  - Regions keep their texels. Their coordinates are now in texels, sampled with a
+    `coord::pixel` sampler, so they stay valid as the height changes.
+  - Frames sample the texture `SharedGPUWork.wait` returns. It is taken under the same lock as
+    the generation the frame waits on, so a frame never binds a texture whose copy has not
+    run. Frames already in flight keep the old texture, which their command buffers hold.
+  - `SDFAtlasTests` checks that text baked before a growth draws the same pixels after it.
+- **Result.** Footprint fell by 30–40 MB in every check scenario. The idle empty window (s1)
+  went from 102 to 72 MB, under the 100 MB target. While a window draws, the driver's pool
+  comes on top, which the library cannot avoid.
+- **Per-frame cost.** None added. A frame keeps one more texture reference. A growth costs one
+  blit of the old atlas (at most 16 MiB) on the bake queue, at most four times per process.

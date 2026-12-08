@@ -58,7 +58,8 @@ struct SDFRegion {
   /// Em space bounds of the baked region, y up. The outline plus padding.
   var boundsMin = float2()
   var boundsMax = float2()
-  /// Atlas uv of the centers of the region's top left and bottom right texels.
+  /// The centers of the region's top left and bottom right texels, in atlas texels (sampled
+  /// with `coord::pixel`), so they hold when the atlas grows.
   var uvMin = float2()
   var uvMax = float2()
 }
@@ -192,18 +193,35 @@ struct SDFPathBuilder {
 /// A shelf packer over one r16Float texture holding every baked region. Regions are never freed,
 /// so a baked one never changes: any window can sample it once its bake has run. Allocated from
 /// under `SDFBaker`'s lock only.
+///
+/// The texture is as wide as it will ever be and starts short: when a region does not fit, the
+/// atlas takes a new texture twice as tall, up to `maxHeight`, and `SDFBaker` copies the old one
+/// into its top before the next bake. Regions keep their texels, and their coordinates are in
+/// texels, so nothing baked before moves. Frames still in flight keep sampling the old texture,
+/// which their command buffers hold.
 final class SDFAtlas {
-  let texture: MTLTexture
-  let size: Int
+  private(set) var texture: MTLTexture
+  let width: Int
+  let maxHeight: Int
+  var height: Int { self.texture.height }
 
+  private let device: MTLDevice
   private var cursor = SIMD2<Int>()
   private var rowHeight = 0
   // Keeps bilinear filtering of one region from ever reaching into its neighbour.
   private let spacing = 1
 
-  init(device: MTLDevice, size: Int = 4096) {
+  /// 4096 × 256 texels is 2 MiB, about a screen of text in one size; at its tallest it is 32 MiB.
+  init(device: MTLDevice, width: Int = 4096, height: Int = 256, maxHeight: Int = 4096) {
+    self.device = device
+    self.width = width
+    self.maxHeight = max(maxHeight, height)
+    self.texture = Self.makeTexture(device, width: width, height: height)
+  }
+
+  private static func makeTexture(_ device: MTLDevice, width: Int, height: Int) -> MTLTexture {
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(
-      pixelFormat: .r16Float, width: size, height: size, mipmapped: false
+      pixelFormat: .r16Float, width: width, height: height, mipmapped: false
     )
     descriptor.storageMode = .private
     descriptor.usage = [.shaderRead, .shaderWrite]
@@ -211,21 +229,27 @@ final class SDFAtlas {
       fatalError("Could not create the SDF atlas")
     }
     texture.label = "SDF atlas"
-    self.texture = texture
-    self.size = size
+    return texture
   }
 
-  /// Returns the top left texel of a free region of `regionSize` texels, or nil when the atlas
-  /// has no room left.
+  /// Returns the top left texel of a free region of `regionSize` texels, growing the texture
+  /// when it has to, or nil when the atlas is full.
   func allocate(_ regionSize: SIMD2<Int>) -> SIMD2<Int>? {
     var cursor = self.cursor
     var rowHeight = self.rowHeight
-    if cursor.x + regionSize.x > self.size {
+    if cursor.x + regionSize.x > self.width {
       cursor = SIMD2(0, cursor.y + rowHeight + self.spacing)
       rowHeight = 0
     }
-    guard regionSize.x <= self.size, cursor.y + regionSize.y <= self.size else {
+    guard regionSize.x <= self.width, cursor.y + regionSize.y <= self.maxHeight else {
       return nil
+    }
+    var height = self.height
+    while cursor.y + regionSize.y > height {
+      height *= 2
+    }
+    if height != self.height {
+      self.texture = Self.makeTexture(self.device, width: self.width, height: min(height, self.maxHeight))
     }
 
     self.cursor = SIMD2(cursor.x + regionSize.x + self.spacing, cursor.y)
@@ -248,10 +272,15 @@ final class SDFBaker: @unchecked Sendable {
   private let lock = NSLock()
   private var pendingBakes: [PendingBake] = []
   private var reportedAtlasFull = false
+  /// The atlas texture as of the last encoded bakes, which holds everything baked so far: what
+  /// frames sample. It lags `atlas.texture` after a growth until the next flush copies it into
+  /// the new one. Written by `encodePendingBakes`, under `SharedGPUWork`'s lock, and read there.
+  private(set) var sampledTexture: MTLTexture
 
   private init() {
     self.device = GPUDevice.main
     self.atlas = SDFAtlas(device: self.device)
+    self.sampledTexture = self.atlas.texture
 
     do {
       let library = try self.device.makeDefaultLibrary(bundle: .module)
@@ -311,7 +340,7 @@ final class SDFBaker: @unchecked Sendable {
     guard let origin = self.atlas.allocate(regionSize) else {
       if !self.reportedAtlasFull {
         self.reportedAtlasFull = true
-        print("SDF atlas (\(self.atlas.size)x\(self.atlas.size)) is full, new glyphs and icons are not drawn")
+        print("SDF atlas (\(self.atlas.width)x\(self.atlas.maxHeight)) is full, new glyphs and icons are not drawn")
       }
       return nil
     }
@@ -320,9 +349,8 @@ final class SDFBaker: @unchecked Sendable {
     var region = SDFRegion()
     region.boundsMin = float2(emTopLeft.x, emTopLeft.y - regionExtent.y)
     region.boundsMax = float2(emTopLeft.x + regionExtent.x, emTopLeft.y)
-    let atlasSize = Float(self.atlas.size)
-    region.uvMin = (float2(Float(origin.x), Float(origin.y)) + 0.5) / atlasSize
-    region.uvMax = (float2(Float(origin.x + regionSize.x), Float(origin.y + regionSize.y)) - 0.5) / atlasSize
+    region.uvMin = float2(Float(origin.x), Float(origin.y)) + 0.5
+    region.uvMax = float2(Float(origin.x + regionSize.x), Float(origin.y + regionSize.y)) - 0.5
 
     self.pendingBakes.append(PendingBake(
       params: SDFBakeParams(
@@ -340,15 +368,32 @@ final class SDFBaker: @unchecked Sendable {
   }
 
   var hasPendingBakes: Bool {
-    self.lock.withLock { !self.pendingBakes.isEmpty }
+    self.lock.withLock { !self.pendingBakes.isEmpty || self.atlas.texture !== self.sampledTexture }
   }
 
-  /// Encodes every region queued so far, from any window. Called by `SharedGPUWork.flush` only,
-  /// on the bake queue; frames wait for it through its event before sampling the atlas.
+  /// Encodes every region queued so far, from any window, after copying the atlas into its new
+  /// texture if it grew. Called by `SharedGPUWork.flush` only, on the bake queue; frames wait
+  /// for it through its event before sampling `sampledTexture`.
   func encodePendingBakes(into commandBuffer: MTLCommandBuffer) {
-    let pendingBakes = self.lock.withLock {
+    let (pendingBakes, texture) = self.lock.withLock {
       defer { self.pendingBakes.removeAll(keepingCapacity: true) }
-      return self.pendingBakes
+      return (self.pendingBakes, self.atlas.texture)
+    }
+    let previous = self.sampledTexture
+    if texture !== previous {
+      // Everything baked so far is in `previous`, or queued ahead of this on the same queue.
+      // Textures the atlas grew through without a flush in between were never baked into.
+      guard let blit = commandBuffer.makeBlitCommandEncoder() else {
+        fatalError("Could not encode the SDF atlas growth")
+      }
+      blit.label = "SDF atlas growth"
+      blit.copy(
+        from: previous, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+        sourceSize: MTLSize(width: previous.width, height: previous.height, depth: 1),
+        to: texture, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+      )
+      blit.endEncoding()
+      self.sampledTexture = texture
     }
     guard !pendingBakes.isEmpty else {
       return
@@ -393,7 +438,7 @@ final class SDFBaker: @unchecked Sendable {
     encoder.label = "SDF bake"
 
     encoder.setComputePipelineState(self.bakePipelineState)
-    encoder.setTexture(self.atlas.texture, index: 0)
+    encoder.setTexture(texture, index: 0)
     encoder.setBuffer(pathElementBuffer, offset: 0, index: 1)
     encoder.setBuffer(subPathBuffer, offset: 0, index: 2)
     encoder.setBuffer(shapeBuffer, offset: 0, index: 3)

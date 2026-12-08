@@ -48,7 +48,7 @@ struct Glyph {
   // top left corner, y down
   float2 position;
   float2 size;
-  // region of the SDF atlas
+  // region of the SDF atlas, in texels
   float2 uvMin;
   float2 uvMax;
   float4 color;
@@ -469,6 +469,8 @@ static float4 shadeScene(
                          )
 {
   constexpr sampler atlasSampler(filter::linear, address::clamp_to_edge);
+  // The glyph atlas grows, so its regions are in texels.
+  constexpr sampler glyphSampler(coord::pixel, filter::linear, address::clamp_to_edge);
   constexpr sampler imageSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
   constexpr sampler pixelatedSampler(filter::nearest, mip_filter::nearest, address::clamp_to_edge);
   constexpr sampler shadowSampler(filter::linear, mip_filter::linear, address::clamp_to_zero);
@@ -576,7 +578,7 @@ static float4 shadeScene(
           float2 edge = saturate(t);
           float beyond = length((t - edge) * item.size);
           // in points, positive inside the glyph
-          float dist = glyphAtlas.sample(atlasSampler, mix(item.uvMin, item.uvMax, edge)).r * item.fontSize - beyond;
+          float dist = glyphAtlas.sample(glyphSampler, mix(item.uvMin, item.uvMax, edge)).r * item.fontSize - beyond;
           coverage = shadowCoverage(-dist, item.blur);
           shapeColor = item.color;
           break;
@@ -585,7 +587,7 @@ static float4 shadeScene(
           break;
         }
         // distance in em, positive inside the glyph
-        float dist = glyphAtlas.sample(atlasSampler, mix(item.uvMin, item.uvMax, t)).r;
+        float dist = glyphAtlas.sample(glyphSampler, mix(item.uvMin, item.uvMax, t)).r;
         // one pixel wide anti-aliasing regardless of the font size
         coverage = saturate(0.5 + dist * item.fontSize * pixelsPerPoint);
         shapeColor = item.color;

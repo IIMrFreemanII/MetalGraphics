@@ -36,14 +36,21 @@ final class SharedGPUWork: @unchecked Sendable {
 
   /// Commits whatever is queued, from any window, and returns the generation a frame must wait
   /// for to see everything queued so far; 0 when nothing ever was.
+  @discardableResult
   func flush() -> UInt64 {
+    self.flushTakingAtlas().generation
+  }
+
+  /// `flush`, and the SDF atlas texture that generation's bakes went into, taken under the same
+  /// lock: a texture the atlas grew into since may not hold its old contents yet.
+  private func flushTakingAtlas() -> (generation: UInt64, atlas: MTLTexture) {
     self.lock.lock()
     defer { self.lock.unlock() }
     guard
       SDFBaker.shared.hasPendingBakes || ImageManager.shared.hasPendingUploads,
       let commandBuffer = self.queue.makeCommandBuffer()
     else {
-      return self.generation
+      return (self.generation, SDFBaker.shared.sampledTexture)
     }
     commandBuffer.label = "Shared bakes"
     SDFBaker.shared.encodePendingBakes(into: commandBuffer)
@@ -66,15 +73,17 @@ final class SharedGPUWork: @unchecked Sendable {
       }
     }
     commandBuffer.commit()
-    return generation
+    return (generation, SDFBaker.shared.sampledTexture)
   }
 
   /// Flushes, then makes `commandBuffer` wait until everything queued so far has run. Encoded
-  /// before anything in `commandBuffer` samples the SDF atlas or an image.
-  func wait(in commandBuffer: MTLCommandBuffer) {
-    let generation = self.flush()
+  /// before anything in `commandBuffer` samples the SDF atlas or an image. Returns the SDF atlas
+  /// texture to sample: one that holds every glyph and icon queued so far.
+  func wait(in commandBuffer: MTLCommandBuffer) -> MTLTexture {
+    let (generation, atlas) = self.flushTakingAtlas()
     if generation > 0 {
       commandBuffer.encodeWaitForEvent(self.event, value: generation)
     }
+    return atlas
   }
 }
