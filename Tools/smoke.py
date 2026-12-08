@@ -16,6 +16,7 @@ Exits 1 when a check fails. Needs macOS with Metal 4 (the Renderer's scene) and 
 built in .build/debug.
 """
 import math
+import re
 import sys
 import tempfile
 import time
@@ -257,6 +258,30 @@ def demo_checks(s, live):
         eventually(lambda: s.command("demo.immediateState")["about"], True, "Actions ▸ About opened no sheet")
         s.act("click", window=window, label="Close")
         eventually(lambda: s.command("demo.immediateState")["about"], False, "the sheet's Close")
+        # The pickers: a menu, a colour well and a date, each opened and picked from by label, its
+        # value read back from the item (the selected title, #rrggbbaa, an ISO 8601 date).
+        def value(label):
+            found = s.call("inspect", session=s.id, window=window, label=label, limit=50)["elements"]
+            return next((e.get("value") for e in found if e.get("type") == "Button"), None)
+
+        expect(value("Level") == "Normal", f"the Level picker shows {value('Level')!r}")
+        s.act("click", window=window, label="Level", type="Button")
+        s.act("click", window=window, label="Hard")
+        eventually(lambda: value("Level"), "Hard", "picking Hard in the Level menu")
+        before = value("Tint")
+        expect(re.fullmatch(r"#[0-9a-f]{8}", before or ""), f"the Tint well's value is {before!r}")
+        s.act("click", window=window, label="Tint", type="Button")
+        s.act("click", window=window, label="Swatch 12")
+        eventually(lambda: value("Tint") not in (before, None), True, "picking a swatch changed no colour")
+        expect(re.fullmatch(r"#[0-9a-f]{6}ff", value("Tint")), f"a swatch is opaque: {value('Tint')!r}")
+        s.act("click", window=window, label="Immediate mode")  # a press outside closes the popover
+        initial = value("Due")
+        expect(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d", initial or ""), f"the Due value is {initial!r}")
+        day = "18" if initial[8:10] == "17" else "17"
+        s.act("click", window=window, label="Due date")
+        s.act("click", window=window, label=day)
+        eventually(lambda: (value("Due") or "")[8:10], day, "picking a day in the calendar")
+        expect(value("Due")[11:] == initial[11:], "picking a day changed the time of day")
 
     def immediate_region():
         # A retained page with an immediate region: its items are found through the window.

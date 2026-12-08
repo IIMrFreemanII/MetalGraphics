@@ -16,7 +16,7 @@ final class ImmediateParityTests: XCTestCase {
     "Button": "button(_:)",
     "Toggle": "toggle(_:isOn:style:)",
     "TextField": "textField(_:text:prompt:)",
-    "Picker": "segmented(_:selection:count:title:)",
+    "Picker": "picker(_:selection:count:style:title:)",
     "Slider": "slider(_:value:in:step:)",
     "ProgressView": "progress(_:)",
     "Stepper": "stepper(_:value:in:step:)",
@@ -50,6 +50,12 @@ final class ImmediateParityTests: XCTestCase {
     "Window": "the core's window host (AppScene, MetalWindowView), shared with the retained UI",
     "TitleBar": "the core's window host (TitleBarInsets), shared with the retained UI",
     "TrafficLights": "the core's window host, shared with the retained UI",
+    "ColorPicker": "colorPicker(_:color:supportsOpacity:)",
+    "ColorWell": "colorWell(_:color:supportsOpacity:)",
+    "ColorPickerPanel": "colorPickerPanel(_:color:supportsOpacity:)",
+    "DatePicker": "datePicker(_:date:in:components:style:)",
+    "CalendarView": "calendar(_:date:in:today:)",
+    "TimePanel": "timePanel(_:date:)",
     "DropPreview": "dockArea(_:layout:host:panel:) (the drop zone tint)",
   ]
 
@@ -69,13 +75,6 @@ final class ImmediateParityTests: XCTestCase {
     "StatusBar": "the Editor app's chrome",
     "FloatingPanel": "floating dock hosts are out of scope for dockArea (docs/ImmediateModePlan.md, P6)",
     "DropMarkers": "dockArea shows a tint over the target, not zone markers",
-    // Not built yet: planned with the controls (W3), a follow-up.
-    "ColorPicker": "not built yet (follow-up)",
-    "ColorWell": "not built yet (follow-up)",
-    "ColorPickerPanel": "not built yet (follow-up)",
-    "DatePicker": "not built yet (follow-up)",
-    "CalendarView": "not built yet (follow-up)",
-    "TimePanel": "not built yet (follow-up)",
   ]
 
   func testEveryDesignSystemComponentHasAnImmediateCounterpart() throws {

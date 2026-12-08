@@ -156,7 +156,7 @@ extension ImmediateContext {
     if checked {
       self.icon(.checkmark, size: 12, color: ink, .frame(width: 14))
     } else {
-      self.append(.spacer, Style().frame(width: 14, height: 1))
+      self.append(.shape, Style().frame(width: 14, height: 1))
     }
     self.appendText(title, role: .body, color: ink, lineLimit: 1, style: Style())
     if !shortcut.isEmpty {

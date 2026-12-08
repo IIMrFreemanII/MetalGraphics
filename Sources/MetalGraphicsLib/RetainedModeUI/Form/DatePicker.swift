@@ -171,19 +171,14 @@ public final class DatePicker : FormControl {
 
   /// `day`'s date with the selection's time of day.
   private func pick(day: Date) {
-    let calendar = Calendar.current
-    var parts = calendar.dateComponents([.year, .month, .day], from: day)
-    let time = calendar.dateComponents([.hour, .minute, .second], from: self.selection)
-    (parts.hour, parts.minute, parts.second) = (time.hour, time.minute, time.second)
-    guard let date = calendar.date(from: parts) else { return }
+    guard let date = CalendarMonth.combine(day: day, timeOf: self.selection) else { return }
     self.report(date)
     if self.style == .compact { self.closePopover(animated: true) }
   }
 
   private func report(_ date: Date) {
     guard !self.isDisabled, let report = self.onSelectionChange else { return }
-    var date = date
-    if let range = self.range { date = min(max(date, range.lowerBound), range.upperBound) }
+    let date = CalendarMonth.clamp(date, to: self.range)
     guard date != self.selection else { return }
     self.commit { report(date) }
   }
@@ -319,11 +314,10 @@ public final class CalendarView : SingleChildElement {
     self.month = Self.firstOfMonth(selection)
     super.init()
 
-    let calendar = Calendar.current
-    let symbols = calendar.veryShortStandaloneWeekdaySymbols
+    let symbols = CalendarMonth.weekdaySymbols(.current)
     let weekdays = HStack(spacing: 0)
     weekdays.applyContent((0 ..< 7).map { column in
-      Text(symbols[(column + calendar.firstWeekday - 1) % 7])
+      Text(symbols[column])
         .font(CalendarView.dayFont).foregroundColor(FormMetrics.secondaryColor)
         .frame(width: Self.cellSize.x, height: 18)
     })
@@ -370,36 +364,21 @@ public final class CalendarView : SingleChildElement {
     return calendar.date(from: calendar.dateComponents([.year, .month], from: date)) ?? date
   }
 
-  /// The day each cell shows, from the week the month starts in.
-  private func day(_ index: Int) -> Date {
-    let calendar = Calendar.current
-    let weekday = calendar.component(.weekday, from: self.month)
-    let lead = (weekday - calendar.firstWeekday + 7) % 7
-    return calendar.date(byAdding: .day, value: index - lead, to: self.month) ?? self.month
-  }
-
-  private func isPickable(_ day: Date) -> Bool {
-    guard let range = self.range else { return true }
-    let calendar = Calendar.current
-    let start = calendar.startOfDay(for: range.lowerBound)
-    return day >= start && day <= range.upperBound
+  /// The month's grid, for the month, selection, range and today as they are now.
+  private func grid() -> CalendarMonth {
+    CalendarMonth(month: self.month, selection: self.selection, range: self.range, today: self.fixedToday ?? Self.today())
   }
 
   /// Every cell's number and look, for the month and selection.
   private func relabel() {
-    let calendar = Calendar.current
     let context = self.context
-    let title = self.month.formatted(.dateTime.month(.wide).year())
+    let grid = self.grid()
+    let title = grid.title
     if let context, title != self.title.text { self.title.setText(title, context) } else if context == nil { self.title.text = title }
-    let today = self.fixedToday ?? Self.today()
     for (index, cell) in self.cells.enumerated() {
-      let day = self.day(index)
+      let state = grid.cell(index)
       cell.update(
-        number: calendar.component(.day, from: day),
-        inMonth: calendar.isDate(day, equalTo: self.month, toGranularity: .month),
-        selected: calendar.isDate(day, inSameDayAs: self.selection),
-        today: calendar.isDate(day, inSameDayAs: today),
-        pickable: self.isPickable(day),
+        number: state.number, inMonth: state.inMonth, selected: state.selected, today: state.today, pickable: state.pickable,
         context
       )
     }
@@ -412,9 +391,9 @@ public final class CalendarView : SingleChildElement {
   }
 
   private func tapped(_ index: Int) {
-    let day = self.day(index)
-    guard self.isPickable(day) else { return }
-    self.onSelectionChange?(day)
+    let grid = self.grid()
+    guard grid.cell(index).pickable else { return }
+    self.onSelectionChange?(grid.date(ofCell: index))
   }
 
   public func setSelection(_ value: Date, _ context: UIContext, animation: UIAnimation? = nil) {

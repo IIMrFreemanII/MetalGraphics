@@ -194,7 +194,7 @@ extension ImmediateContent: AutomationItemSource {
       case .toggle: value = node.value.map { .bool($0 != 0) }
       case .slider: value = node.value.map { .number(Double($0)) }
       case .textField: value = .string(node.text ?? "")
-      default: value = node.value.map { .number(Double($0)) }
+      default: value = node.text.map { .string($0) } ?? node.value.map { .number(Double($0)) }
       }
       var actions: [String] = []
       switch node.role {

@@ -7,7 +7,7 @@ import simd
 /// in the retained canvas, and the retained controls beside their immediate counterparts. A
 /// region's state lives in a small class made inside `render`, so each render has its own.
 enum ImmediateStories {
-  static let all: [ComponentStories] = [layout, button, textField, toggles, values, form, lists, overlays, animation, images, effects, compared]
+  static let all: [ComponentStories] = [layout, button, textField, toggles, values, form, pickers, colors, dates, lists, overlays, animation, images, effects, compared]
 
   private static let widgets = "Sources/ImmediateUI/Widgets/"
 
@@ -254,6 +254,130 @@ enum ImmediateStories {
         }
       }
       """
+    }
+  )
+
+  // MARK: Pickers
+
+  final class PickerState: @unchecked Sendable {
+    var level = 1
+  }
+
+  static let pickers = ComponentStories(
+    .immediate, "Immediate Picker", summary: "One option out of several: a pop-up button with a menu (arrows, Return, Escape), a segmented bar, or rows under the label.",
+    source: widgets + "Pickers.swift",
+    args: [
+      ArgType("style", .options(["menu", "segmented", "inline"]), .option("menu"), "How the options show."),
+      ArgType("label", .text, .text("Level"), "Its label."),
+      ArgType("disabled", .bool, .bool(false), "Greyed, and it takes no clicks."),
+    ],
+    stories: [
+      Story("Menu", layout: .padded),
+      Story("Open", layout: .padded, play: [.click("Level"), .click("Hard")]),
+      Story("Segmented", layout: .padded, ["style": .option("segmented")]),
+      Story("Inline", layout: .padded, ["style": .option("inline")]),
+    ],
+    render: { args, context in
+      let state = PickerState()
+      let label = args.string("label")
+      let disabled = args.bool("disabled")
+      let names: [ImText] = ["Easy", "Normal", "Hard"]
+      let style: ImmediateContext.PickerStyle = args.option("style") == "segmented" ? .segmented : args.option("style") == "inline" ? .inline : .menu
+      let log = context.action("picked", Int.self)
+      return region(height: style == .inline ? 160 : 200) { ui in
+        ui.form {
+          ui.section {
+            ui.formRow {
+              if ui.picker(ImText(label), selection: &state.level, count: 3, style: style, .disabled(disabled), title: { names[$0] }) {
+                log(state.level)
+              }
+            }
+          }
+        }
+      }
+    },
+    snippet: { args in
+      "ui.picker(\(swiftString(args.string("label"))), selection: &level, count: 3, style: .\(args.option("style"))) { names[$0] }"
+    }
+  )
+
+  // MARK: Colour
+
+  final class ColorState: @unchecked Sendable {
+    var color: float4
+    init(_ color: float4) { self.color = color }
+  }
+
+  static let colors = ComponentStories(
+    .immediate, "Immediate ColorPicker", summary: "A colour well that opens swatches and hue, saturation, brightness and opacity sliders; the colour is written only when it changes.",
+    source: widgets + "ColorPicker.swift",
+    args: [
+      ArgType("selection", .color, .color(float4(0.2, 0.45, 0.9, 1)), "The colour."),  // design: a sample colour, data not UI
+      ArgType("supportsOpacity", .bool, .bool(true), "Offer an opacity slider."),
+    ],
+    stories: [
+      Story("Default", layout: .padded),
+      Story("Open", layout: .padded, play: [.click("Tint")]),
+      Story("Translucent", layout: .padded, ["selection": .color(float4(0.2, 0.45, 0.9, 0.5))]),  // design: a sample colour, data not UI
+    ],
+    render: { args, context in
+      let state = ColorState(args.color("selection"))
+      let opacity = args.bool("supportsOpacity")
+      let log = context.action("color", float4.self)
+      return region(height: 420) { ui in
+        ui.form {
+          ui.section {
+            ui.formRow {
+              if ui.colorPicker("Tint", color: &state.color, supportsOpacity: opacity) { log(state.color) }
+            }
+          }
+        }
+      }
+    },
+    snippet: { args in
+      "ui.colorPicker(\"Tint\", color: &tint, supportsOpacity: \(args.bool("supportsOpacity")))"
+    }
+  )
+
+  // MARK: Dates
+
+  final class DateState: @unchecked Sendable {
+    var date: Date
+    init(_ date: Date) { self.date = date }
+  }
+
+  static let dates = ComponentStories(
+    .immediate, "Immediate DatePicker", summary: "Pills for the date and the time that open a calendar and hour and minute steppers; graphical shows the calendar inline. Days outside the range cannot be picked.",
+    source: widgets + "DatePicker.swift",
+    args: [
+      ArgType("selection", .date, .date(StoryFixtures.now), "The date and time."),
+      ArgType("style", .options(["compact", "graphical"]), .option("compact"), "Pills in popovers, or the calendar in the row."),
+      ArgType("limited", .bool, .bool(false), "Only the two weeks around the selection can be picked."),
+    ],
+    stories: [
+      Story("Compact", layout: .padded),
+      Story("Calendar open", layout: .padded, play: [.click("Due date")]),
+      Story("Time open", layout: .padded, play: [.click("Due time")]),
+      Story("Graphical", layout: .padded, ["style": .option("graphical")]),
+    ],
+    render: { args, context in
+      let state = DateState(args.date("selection"))
+      let graphical = args.option("style") == "graphical"
+      let day: TimeInterval = 86_400
+      let range: ClosedRange<Date>? = args.bool("limited") ? state.date.addingTimeInterval(-7 * day)...state.date.addingTimeInterval(7 * day) : nil
+      let log = context.action("date", Date.self)
+      return region(height: graphical ? 340 : 420) { ui in
+        ui.form {
+          ui.section {
+            ui.formRow {
+              if ui.datePicker("Due", date: &state.date, in: range, style: graphical ? .graphical : .compact) { log(state.date) }
+            }
+          }
+        }
+      }
+    },
+    snippet: { args in
+      "ui.datePicker(\"Due\", date: &due, style: .\(args.option("style")))"
     }
   )
 

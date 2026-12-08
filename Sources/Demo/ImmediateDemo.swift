@@ -16,7 +16,12 @@ enum ImmediateDemo {
     var notifications = true
     var volume: Float = 0.5
     var about = false
+    var level = 1
+    var tint = float4(0.2, 0.45, 0.9, 1)  // design: the demo's sample colour, data not UI
+    var due = Date(timeIntervalSinceReferenceDate: 800_000_000)
   }
+
+  private static let levels: [ImText] = ["Easy", "Normal", "Hard"]
 
   static func frame(_ ui: ImmediateContext) {
     let theme = ui.theme
@@ -46,6 +51,12 @@ enum ImmediateDemo {
         ui.toggle("Notifications", isOn: &form.notifications)
       }
       ui.slider("Volume", value: &form.volume, in: 0...1, .frame(width: 240))
+      // The pickers: a menu, a colour well and a date, each found by its label.
+      ui.hstack(.spacing(theme.spacing.lg)) {
+        ui.picker("Level", selection: &form.level, count: 3, .frame(width: 180), title: { Self.levels[$0] })
+        ui.colorPicker("Tint", color: &form.tint, .frame(width: 120))
+        ui.datePicker("Due", date: &form.due, .frame(width: 300))
+      }
       Self.form.withLock { $0 = form }
       ui.divider()
       ui.scroll("rows", .background(.controlBackground).cornerRadius(theme.radii.md)) {
