@@ -46,9 +46,15 @@ effect.
   `invalidate(.layout)` lays the whole window out again; keep it for changes that reach beyond
   one element (theme, text style scope, window size).
 - Containers size their children with `child.layoutSize(proposal)`, never `child.calcSize`, so
-  clean children are skipped. A forced re-measure outside a pass, for content that changed
-  without marking anything, uses `relayoutSize`. `METALGRAPHICS_LAYOUT_VERIFY=1` checks each
-  incremental pass against a full one.
+  clean children are skipped. They position them with `place(child, at:in:)` or
+  `child.layoutPosition(origin)`, never `child.calcPosition`: a subtree nothing was sized in,
+  put where it was, is not positioned again. A `calcPosition` that reads more than its origin
+  and its subtree's sizes (the scroll viewport, as lazy stacks and the editor's text do) sets
+  `positionsEveryPass`; one that records title-bar drag regions is noticed without it. State
+  learned only once positioned (`TitleBarPlacement`) re-sizes the element in place
+  (`resizeInPlace`) rather than asking for a second pass. A forced re-measure outside a pass,
+  for content that changed without marking anything, uses `relayoutSize`.
+  `METALGRAPHICS_LAYOUT_VERIFY=1` checks each incremental pass against a full one.
 - Animated writes run every frame, so they must never cause `.treeOrder` — that re-walks the
   whole tree (see the comment in `invalidate(_:)`).
 - A new element property gets a setter in `UIElement+ReactiveSetters.swift` following the
