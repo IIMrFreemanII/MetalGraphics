@@ -82,11 +82,13 @@ extension ImmediateContext {
       case .spacer, .shape, .divider, .icon:
         fit = 0
         least = 0
-      case .image:
+      case .image, .canvas:
         // `natural` is sized by a fixed spec; `fit` takes its height from its width.
-        let p = self.nodes.images[payload[i]]
-        if p.mode == .fit, axis == 1, p.natural.x > 0 {
-          fit = max(0, size[i].x - (s.padding.y + s.padding.w)) * p.natural.y / p.natural.x
+        let (mode, natural) = k == .image
+          ? (self.nodes.images[payload[i]].mode, self.nodes.images[payload[i]].natural)
+          : (self.nodes.canvases[payload[i]].mode, self.nodes.canvases[payload[i]].units)
+        if mode == .fit, axis == 1, natural.x > 0 {
+          fit = max(0, size[i].x - (s.padding.y + s.padding.w)) * natural.y / natural.x
           least = fit
         } else {
           fit = 0

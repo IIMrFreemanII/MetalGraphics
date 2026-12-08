@@ -7,7 +7,7 @@ import simd
 /// in the retained canvas, and the retained controls beside their immediate counterparts. A
 /// region's state lives in a small class made inside `render`, so each render has its own.
 enum ImmediateStories {
-  static let all: [ComponentStories] = [layout, button, textField, toggles, values, form, pickers, colors, dates, lists, overlays, animation, images, effects, compared]
+  static let all: [ComponentStories] = [layout, button, textField, toggles, values, form, pickers, colors, dates, lists, overlays, animation, images, effects, canvas, navigation, compared]
 
   private static let widgets = "Sources/ImmediateUI/Widgets/"
 
@@ -542,6 +542,63 @@ enum ImmediateStories {
     },
     snippet: { args in
       "ui.box(.shadow(radius: \(swiftNumber(args.number("radius")))).scale(\(swiftNumber(args.number("scale"))))) { … }\nif shown { ui.transition(\"row\", .opacity.combined(with: .slide)) { … } }"
+    }
+  )
+
+  // MARK: Canvas and navigation
+
+  static let canvas = ComponentStories(
+    .immediate, "Canvas", summary: "ui.canvas draws vector shapes in its own units: analytic circles, rects and lines, and paths made once by handle; a shape knows when the pointer is on it.",
+    source: widgets + "Canvas.swift",
+    args: [
+      ArgType("progress", .number(0 ... 1, step: 0.01), .number(0.65), "The gauge's trimmed arc."),
+      ArgType("turn", .number(0 ... 360, step: 1), .number(30), "The square's rotation, in degrees."),
+    ],
+    stories: [Story("Gauge", layout: .padded), Story("Empty", layout: .padded, ["progress": .number(0)])],
+    render: { args, _ in
+      let progress = args.float("progress")
+      let turn = args.float("turn")
+      return region(height: 120) { ui in
+        ui.hstack(.padding(16).spacing(20).fill().alignment(.topLeading)) {
+          ui.canvas("Gauge", width: 24, height: 24, .frame(width: 80, height: 80)) { c in
+            c.circle(center: float2(12, 12), radius: 10).stroke(.separator, lineWidth: 2)
+            c.circle(center: float2(12, 12), radius: 10).stroke(.accent, lineWidth: 2).trim(to: progress).rotation(degrees: -90)
+          }
+          ui.canvas("Shapes", width: 60, height: 40, .frame(width: 120, height: 80)) { c in
+            let dot = c.circle(center: float2(10, 10), radius: 7)
+            dot.fill(dot.hovered ? .accent : .secondaryLabel)
+            c.rect(origin: float2(24, 4), size: float2(14, 14), cornerRadius: 3).fill(.hue(.purple)).rotation(degrees: turn)
+            c.line(from: float2(4, 34), to: float2(56, 26), width: 2, color: .hue(.green))
+          }
+        }
+      }
+    },
+    snippet: { args in
+      "ui.canvas(\"Gauge\", width: 24, height: 24) { c in\n  c.circle(center: float2(12, 12), radius: 10).stroke(.accent, lineWidth: 2).trim(to: \(swiftNumber(args.number("progress")))).rotation(degrees: -90)\n}"
+    }
+  )
+
+  static let navigation = ComponentStories(
+    .immediate, "Navigation stack", summary: "ui.navigationStack records only the top page; the app owns the path, Back and Escape pop it, pages slide.",
+    source: widgets + "NavigationStack.swift",
+    args: [ArgType("depth", .number(0 ... 2, step: 1), .number(1), "How many pages are pushed over the root.")],
+    stories: [Story("Pushed", layout: .padded), Story("Root", layout: .padded, ["depth": .number(0)])],
+    render: { args, _ in
+      final class Path { var depth = 0 }
+      let path = Path()
+      path.depth = Int(args.number("depth"))
+      return region(height: 180) { ui in
+        ui.navigationStack("Pages", depth: path.depth, .fill(), title: { $0 == 0 ? "Library" : "Page \($0)" },
+                           onBack: { path.depth -= 1 }) { level in
+          ui.vstack(.padding(12).spacing(8).fill().alignment(.topLeading)) {
+            ui.text(level == 0 ? "The root page" : "Pushed page \(level)")
+            if level < 3, ui.button("Push") { path.depth += 1 }
+          }
+        }
+      }
+    },
+    snippet: { _ in
+      "ui.navigationStack(\"Pages\", depth: path.count, title: { … }, onBack: { path.removeLast() }) { level in … }"
     }
   )
 

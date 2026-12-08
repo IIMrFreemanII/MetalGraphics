@@ -69,6 +69,15 @@ public final class ImmediateContext {
   /// Animated icons: a pool by id whose slot indexes a player, made when an icon first appears.
   var glyphSlots = Pool<Int32>(initial: 0)
   var glyphPlayers: [AnimatedGlyphPlayer] = []
+  /// Canvases: each one's rows last frame (first, count), and where each row was drawn.
+  var canvasRanges = Pool<SIMD2<Int32>>(initial: SIMD2<Int32>(0, 0))
+  var canvasHits = Column<CanvasHit>(capacity: 64)
+  var paths: [VectorPath] = []
+  /// Navigation stacks, and the frames whose pool entries covered pages keep.
+  @usableFromInline var navigations = Pool<NavigationSlot>(initial: NavigationSlot())
+  var pinnedFrames = Column<PinnedFrame>(capacity: 4)
+  var strokePaths: [VectorPath] = []
+  var pathNames: [String: Int32] = [:]
   /// While drawing: the end of the disabled subtree being drawn, 0 for none.
   var disabledUntil = 0
   var fonts = FontTable()
@@ -176,6 +185,10 @@ public final class ImmediateContext {
     self.ghosts.deallocate()
     self.transitions.deallocate()
     self.glyphSlots.deallocate()
+    self.canvasRanges.deallocate()
+    self.canvasHits.deallocate()
+    self.navigations.deallocate()
+    self.pinnedFrames.deallocate()
     self.focusOrder.deallocate()
     #if DEBUG
     self.seenIDs.deallocate()
@@ -247,17 +260,19 @@ public final class ImmediateContext {
     self.updateGhosts()
     self.frameHash = self.hashFrame()
     if self.frame % 60 == 0 {
-      self.interactions.evict(before: self.frame &- 2)
-      self.scrolls.evict(before: self.frame &- 2)
-      self.animations.evict(before: self.frame &- 2)
-      self.toggles.evict(before: self.frame &- 2)
-      self.fields.evict(before: self.frame &- 2)
-      self.transitions.evict(before: self.frame &- 2)
-      self.glyphSlots.evict(before: self.frame &- 2)
-      self.pickers.evict(before: self.frame &- 2)
-      self.colorStates.evict(before: self.frame &- 2)
-      self.calendars.evict(before: self.frame &- 2)
+      self.interactions.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.scrolls.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.animations.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.toggles.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.fields.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.transitions.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.glyphSlots.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.pickers.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.colorStates.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.calendars.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.dateCache.evict(before: self.frame &- 2)
+      self.canvasRanges.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.navigations.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.textCache.evict(now: self.frame)
     }
     #if DEBUG
