@@ -87,6 +87,10 @@ public final class ImmediateContext {
   /// Navigation stacks, and the frames whose pool entries covered pages keep.
   @usableFromInline var navigations = Pool<NavigationSlot>(initial: NavigationSlot())
   var pinnedFrames = Column<PinnedFrame>(capacity: 4)
+  /// The window this context draws in, to open presentations' windows from; nil in a harness.
+  var presenter: PresenterLink?
+  /// Presentations open in windows of their own.
+  var windows: [PresentedImmediateWindow] = []
   var strokePaths: [VectorPath] = []
   var pathNames: [String: Int32] = [:]
   /// While drawing: the end of the disabled subtree being drawn, 0 for none.
@@ -116,6 +120,8 @@ public final class ImmediateContext {
   public var pointerAllowed = true
   /// Whether key presses reach the content: an embedded region has them after a press inside it.
   public var keysAllowed = true
+  /// A modal presentation of this window is open in a window of its own: no pointer or keys here.
+  @usableFromInline var blockedByWindow = false
 
   /// The pointer in the content's own coordinates.
   @inlinable public var pointer: float2 { self.input.mousePosition - self.origin }
@@ -123,7 +129,7 @@ public final class ImmediateContext {
   /// Whether the pointer is over the content and may reach it.
   @inlinable public var pointerInside: Bool {
     let p = self.pointer
-    return self.pointerAllowed && self.input.isPointerInView && p.x >= 0 && p.y >= 0 && p.x < self.size.x && p.y < self.size.y
+    return self.pointerAllowed && !self.blockedByWindow && self.input.isPointerInView && p.x >= 0 && p.y >= 0 && p.x < self.size.x && p.y < self.size.y
   }
 
   // MARK: Interaction
@@ -243,6 +249,7 @@ public final class ImmediateContext {
     self.frame &+= 1
     self.size = size
     self.input = input
+    self.blockedByWindow = !self.windows.isEmpty && self.isBlockedByWindow
     // Last frame's layout is still in the columns: what the pointer hits now.
     self.resolveHover()
     if self.hoverID != self.lastHoverID {
@@ -303,6 +310,7 @@ public final class ImmediateContext {
     self.resolveGeometry()
     self.updateGhosts()
     self.frameHash = self.hashFrame()
+    self.flushWindows()
     if self.frame % 60 == 0 {
       self.interactions.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.scrolls.evict(before: self.frame &- 2, pinned: self.pinnedFrames)

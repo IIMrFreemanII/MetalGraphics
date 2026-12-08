@@ -39,11 +39,15 @@ public final class ImmediateContent: WindowContent {
 
   public func mount(in renderer: RootViewRenderer, handle: WindowHandle) {
     self.renderer = renderer
+    self.context.presenter = PresenterLink(content: self, handle: handle, storage: renderer.scene.storage)
     ImmediateThemeWaker.add(handle)
     self.onMount?(renderer)
   }
 
   public func unmount() {
+    for window in self.context.windows { window.close() }
+    self.context.windows.removeAll()
+    self.context.presenter = nil
     self.renderer = nil
   }
 
