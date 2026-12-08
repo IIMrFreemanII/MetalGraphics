@@ -1,4 +1,5 @@
 @testable import ImmediateStorybook
+@testable import ImmediateUI
 @testable import MetalGraphicsAutomation
 @testable import MetalGraphicsCore
 @testable import MetalGraphicsLib
@@ -18,10 +19,13 @@ class StorybookTestCase: XCTestCase {
     Scenes.resetForTesting()
     self.app.launch()
     self.backend = HeadlessAutomation(app: self.app)
+    // What a command that waits for the windows (`storybook.play`) settles with.
+    AutomationHost.settleForTesting = { [unowned self] in self.app.settle() }
     self.settle()
   }
 
   override func tearDown() async throws {
+    AutomationHost.settleForTesting = nil
     self.app.close()
     self.app = nil
     self.backend = nil
@@ -29,6 +33,26 @@ class StorybookTestCase: XCTestCase {
   }
 
   var window: HeadlessWindow { self.app.window(Scenes.main.id)! }
+
+  /// The dock's room, and the two groups of the default layout in it: the canvas (its tab bar
+  /// first) over the addon panels, as `StoryDock.defaultLayout` splits it.
+  var dockRoom: float4 { Store.read { $0.dockRoom } ?? .zero }
+  private var canvasGroupHeight: Float { ((self.dockRoom.w - ImmediateDockMetrics.gap) * 0.66).rounded() }
+
+  /// The canvas panel's content: under its tab bar.
+  var canvasRect: HeadlessRect {
+    let room = self.dockRoom
+    return HeadlessRect(
+      origin: float2(room.x, room.y + ImmediateDockMetrics.barHeight),
+      size: float2(room.z, self.canvasGroupHeight - ImmediateDockMetrics.barHeight))
+  }
+
+  /// The addon panels' group, tab bar and all.
+  var panelsRect: HeadlessRect {
+    let room = self.dockRoom
+    let top = self.canvasGroupHeight + ImmediateDockMetrics.gap
+    return HeadlessRect(origin: float2(room.x, room.y + top), size: float2(room.z, room.w - top))
+  }
 
   func settle(file: StaticString = #filePath, line: UInt = #line) {
     XCTAssertNotNil(self.app.settle(), "the window never went idle", file: file, line: line)
@@ -54,6 +78,15 @@ class StorybookTestCase: XCTestCase {
 
   func tap(_ label: String) async throws {
     try await self.act("click", label)
+  }
+
+  /// Clicks the topmost item with this label: a toolbar segment and a dock tab can share one
+  /// ("Canvas").
+  func tapTopmost(_ label: String) async throws {
+    let found = await self.items(label)
+    let top = try XCTUnwrap(found.min { ($0["bounds"]["y"].number ?? 0) < ($1["bounds"]["y"].number ?? 0) }, label)
+    _ = try await self.backend.execute(["op": "act", "action": "click", "id": top["id"]])
+    self.settle()
   }
 
   /// The items with this label, as automation lists them.

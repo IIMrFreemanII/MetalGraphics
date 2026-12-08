@@ -344,8 +344,19 @@ def storybook_checks(s, live):
             ("capture", lambda: s.capture("story")), ("story commands", story_commands)]
 
 
+def immediate_storybook_checks(s, live):
+    checks = storybook_checks(s, live)
+
+    def play():
+        s.command("storybook.select", story="Toggle/On")
+        result = s.command("storybook.play")
+        expect(result["passed"] and result["results"] == ["pass"] * 3, f"storybook.play: {result}")
+
+    return checks + [("play function passes", play)]
+
+
 CHECKS = {"Renderer": renderer_checks, "Editor": editor_checks, "Demo": demo_checks, "Storybook": storybook_checks,
-          "ImmediateStorybook": storybook_checks}
+          "ImmediateStorybook": immediate_storybook_checks}
 
 
 def main():
