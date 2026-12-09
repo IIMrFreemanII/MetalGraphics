@@ -61,6 +61,49 @@ final class StorybookE2ETests: StorybookTestCase {
     XCTAssertTrue(closed)
   }
 
+  /// Opening a component animates as in the retained sidebar: the rows below slide down by its
+  /// stories while they fade in, and it settles to idle; closing slides them back and removes them.
+  func testOpeningAndClosingAComponentAnimates() async throws {
+    let names = Catalog.shared.componentNames
+    let index = try XCTUnwrap(names.firstIndex(of: "Toggle"))
+    let below = names[index + 1]
+    let count = Catalog.shared.components[index].stories.range.count
+    func rowY() async throws -> Double {
+      let found = await self.item(below, type: "ListRow")
+      return try XCTUnwrap(self.bounds(found), below).y
+    }
+    // A real press and release, a frame each: the backend's click would settle the animation.
+    func click() async throws {
+      let found = await self.item("Toggle", type: "ListRow")
+      let b = try XCTUnwrap(self.bounds(found), "the Toggle row")
+      self.window.click(at: float2(Float(b.x + b.w / 2), Float(b.y + b.h / 2)))
+      // A couple of frames into the 0.18 s animation.
+      self.app.step(frames: 2)
+    }
+    let closedY = try await rowY()
+    let openY = closedY + Double(count) * Double(Sidebar.rowHeight)
+
+    try await click()
+    let opening = try await rowY()
+    XCTAssertGreaterThan(opening, closedY + 0.5, "the row below has started to slide")
+    XCTAssertLessThan(opening, openY - 0.5, "and not yet arrived")
+    self.settle()
+    let opened = try await rowY()
+    XCTAssertEqual(opened, openY, accuracy: 0.5)
+    await self.expectShows("Off", "its stories show")
+    XCTAssertTrue(self.window.isIdle, "settled, the sidebar is idle")
+
+    try await click()
+    let closing = try await rowY()
+    XCTAssertLessThan(closing, openY - 0.5, "the row below slides back up")
+    XCTAssertGreaterThan(closing, closedY + 0.5)
+    self.settle()
+    let closed = try await rowY()
+    XCTAssertEqual(closed, closedY, accuracy: 0.5)
+    let gone = await !self.shows("Off")
+    XCTAssertTrue(gone, "closed, its stories are gone")
+  }
+
   func testSearchFiltersTheSidebar() async throws {
     try await self.act("type", "Search Stories", ["text": "text"])
     XCTAssertEqual(Store.read { $0.search }, "text")

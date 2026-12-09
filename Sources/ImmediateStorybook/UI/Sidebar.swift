@@ -8,12 +8,19 @@ import MetalGraphicsCore
 /// under its component; a search opens everything it finds.
 ///
 /// The rows sit in one scroll view with a fixed id, so opening a group never moves the scroll.
+/// Opening or closing a component animates as the retained sidebar does: the chevron turns, its
+/// stories fade, and the rows below slide while their block grows or shrinks. A search, which
+/// opens everything it finds, is instant.
 enum Sidebar {
   /// The stories' indent: the width of the gap before their rows.
   static let storyIndent: Float = 18
 
   /// A row's height: the retained `NavigationMetrics.sidebarRowHeight`.
   static let rowHeight: Float = 26
+
+  /// How long a component takes to open or close: the theme's `motion.interaction` (0.18 s ease
+  /// out), as the retained sidebar's `SidebarList` animates it.
+  static let revealDuration: Double = 0.18
 
   static func frame(_ ui: ImmediateContext, _ s: inout StorybookState) {
     let catalog = Catalog.shared
@@ -53,13 +60,26 @@ enum Sidebar {
             if row.clicked {
               s.expanded[c].toggle()
             }
-            guard open else { return }
-            for story in component.stories.range {
-              guard componentMatches || catalog.storyNames[story].lowercased().contains(query) else { continue }
-              ui.id(index: story) {
-                let selected = s.story == story && s.component == c
-                if ui.listRow(catalog.stories[story].name, selected: selected, height: rowHeight, indent: storyIndent).clicked {
-                  s.select(catalog.id(ofStory: story))
+            // 0 closed, 1 open: follows the click alone, so a search never animates.
+            let reveal = ui.animated("reveal", to: s.expanded[c] ? 1 : 0, duration: revealDuration, curve: .easeOut)
+            let shownFraction: Float = query.isEmpty ? reveal : 1
+            guard open || shownFraction > 0 else { return }
+            var count = 0
+            for story in component.stories.range where componentMatches || catalog.storyNames[story].lowercased().contains(query) {
+              count += 1
+            }
+            // The stories, in a block as tall as the fraction shown and as opaque: what is below slides.
+            let height = Float(count) * rowHeight * shownFraction
+            ui.box(.frame(height: height).fill(.horizontal).alignment(.topLeading).clipped().opacity(shownFraction)) {
+              ui.vstack(.frame(maxWidth: .infinity).alignment(.topLeading)) {
+                for story in component.stories.range {
+                  guard componentMatches || catalog.storyNames[story].lowercased().contains(query) else { continue }
+                  ui.id(index: story) {
+                    let selected = s.story == story && s.component == c
+                    if ui.listRow(catalog.stories[story].name, selected: selected, height: rowHeight, indent: storyIndent).clicked {
+                      s.select(catalog.id(ofStory: story))
+                    }
+                  }
                 }
               }
             }
