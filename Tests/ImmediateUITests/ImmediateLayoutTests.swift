@@ -92,6 +92,69 @@ final class ImmediateLayoutTests: XCTestCase {
     XCTAssertEqual(h.context.scrollOffset("list").y, 300, accuracy: 0.01)
   }
 
+  /// The wheel moves the innermost scroll view under the pointer, and what it cannot use goes
+  /// on to the one around it, as the retained ScrollView does.
+  func testWheelGoesToTheInnermostScrollViewThenTheOneAroundIt() {
+    let h = ImmediateHarness(size: float2(200, 200)) { ui in
+      ui.scroll("outer") {
+        ui.vstack {
+          ui.scroll("inner", .frame(width: 200, height: 100)) {
+            ui.vstack {
+              for i in 0..<10 { ui.id(index: i) { ui.box(.frame(width: 200, height: 20)) } }
+            }
+          }
+          ui.box(.frame(width: 200, height: 300))
+        }
+      }
+    }
+    // Inner: 200 of content in 100, so 100 to scroll; outer: 400 in 200, so 200.
+    h.scroll(by: float2(0, -60), at: float2(100, 50))
+    h.step()
+    XCTAssertEqual(h.context.scrollOffset("inner").y, 60, accuracy: 0.01)
+    XCTAssertEqual(h.context.scrollOffset("outer").y, 0, accuracy: 0.01, "the inner one used it all")
+    h.scroll(by: float2(0, -100), at: float2(100, 50))
+    h.step()
+    XCTAssertEqual(h.context.scrollOffset("inner").y, 100, accuracy: 0.01)
+    XCTAssertEqual(h.context.scrollOffset("outer").y, 60, accuracy: 0.01, "the rest went to the outer one")
+    // Below the inner one, only the outer one is under the pointer.
+    h.scroll(by: float2(0, 30), at: float2(100, 150))
+    h.step()
+    XCTAssertEqual(h.context.scrollOffset("outer").y, 30, accuracy: 0.01)
+    XCTAssertEqual(h.context.scrollOffset("inner").y, 100, accuracy: 0.01)
+  }
+
+  /// A horizontal scroll view passes the vertical part of the wheel to the vertical one around it.
+  func testHorizontalScrollPassesTheVerticalWheelOn() {
+    let h = ImmediateHarness(size: float2(200, 100)) { ui in
+      ui.scroll("page") {
+        ui.vstack {
+          ui.scroll("strip", axis: .horizontal, .frame(width: 200, height: 40)) {
+            ui.hstack { ui.box(.frame(width: 600, height: 40)) }
+          }
+          ui.box(.frame(width: 200, height: 300))
+        }
+      }
+    }
+    h.scroll(by: float2(-50, -40), at: float2(100, 20))
+    h.step()
+    XCTAssertEqual(h.context.scrollOffset("strip").x, 50, accuracy: 0.01)
+    XCTAssertEqual(h.context.scrollOffset("page").y, 40, accuracy: 0.01)
+  }
+
+  /// A modal sheet keeps the wheel from the scroll view under it.
+  func testSheetKeepsTheWheelFromWhatIsUnderIt() {
+    let h = ImmediateHarness(size: float2(300, 200)) { ui in
+      ui.scroll("list") {
+        ui.vstack { ui.box(.frame(width: 300, height: 1000)) }
+      }
+      ui.sheet("sheet", isPresented: true, onDismiss: {}) { ui.text("Sheet") }
+    }
+    h.step()
+    h.scroll(by: float2(0, -80), at: float2(10, 10))
+    h.step()
+    XCTAssertEqual(h.context.scrollOffset("list").y, 0, accuracy: 0.01)
+  }
+
   func testButtonClicksOnceAndAutomationFindsIt() {
     final class Counter: @unchecked Sendable { var clicks = 0 }
     let counter = Counter()

@@ -109,9 +109,9 @@ final class DocsSourceTests: StorybookTestCase {
     XCTAssertTrue(first, "the first story is in view")
     XCTAssertFalse(last, "the last story is not built yet")
     let point = float2(self.window.size.x / 2, self.window.size.y / 2)
-    // A headless wheel step moves the page a twelfth of its delta.
+    // A page at a time, as a trackpad would move it.
     for _ in 0 ..< 40 where !last {
-      self.window.scroll(by: float2(0, -600), at: point)
+      self.window.scroll(by: float2(0, -300), at: point)
       self.settle()
       last = await headlines("Problems")
     }

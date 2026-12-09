@@ -346,6 +346,83 @@ extension ImmediateContext {
     }
   }
 
+  /// Hands this frame's wheel or trackpad delta, in points, to the innermost scroll view under the
+  /// pointer in last frame's layout, and what it cannot use (past its end, or along the axis it
+  /// does not scroll) to the scroll views around it, as the retained `UIContext` does. The
+  /// topmost overlay under the pointer takes the wheel from what is under it, and a modal one
+  /// takes it wherever the pointer is. Runs at the start of a frame, after `resolveHover`; costs
+  /// nothing on a frame with no wheel.
+  func routeWheel() {
+    var remaining = self.input.scrollDelta
+    let n = self.nodes.count
+    guard remaining != .zero, n > 0, self.pointerInside else { return }
+    let point = self.pointer
+    let kind = self.nodes.kind.base, flags = self.nodes.flags.base, end = self.nodes.end.base
+    let rect = self.nodes.rect.base, clip = self.nodes.clip.base, payload = self.nodes.payload.base
+
+    @inline(__always) func under(_ j: Int) -> Bool {
+      let r = rect[j], c = clip[j]
+      return point.x >= max(r.x, c.x) && point.x < min(r.x + r.z, c.z) && point.y >= max(r.y, c.y) && point.y < min(r.y + r.w, c.w)
+    }
+
+    // The part of the tree the pointer is in: the topmost overlay under it (or a modal one),
+    // else everything outside the overlays.
+    var lo = 0, hi = n, base = true
+    var j = 1, top = -1
+    while j < n {
+      if flags[j].contains(.overlay) {
+        if under(j) || flags[j].contains(.modal) { top = j }
+        j = Int(end[j])
+      } else {
+        j += 1
+      }
+    }
+    if top >= 0 { lo = top; hi = Int(end[top]); base = false }
+
+    // The innermost scroll view under the pointer: in pre-order, the last one that contains it.
+    var inner = -1
+    var k = hi - 1
+    while k >= lo {
+      if flags[k].contains(.overlay), base {
+        // Skip back over an overlay subtree: its nodes are not in this part of the tree.
+        k -= 1
+        continue
+      }
+      if kind[k] == .scroll, !flags[k].contains(.hidden), under(k) {
+        var inOverlay = false
+        if base {
+          var q = k - 1
+          while q >= 0 { if flags[q].contains(.overlay), Int(end[q]) > k { inOverlay = true; break }; q -= 1 }
+        }
+        if !inOverlay { inner = k; break }
+      }
+      k -= 1
+    }
+    guard inner >= 0 else { return }
+
+    // It and the scroll views around it, innermost first, each taking what it can.
+    k = inner
+    while k >= lo {
+      if kind[k] == .scroll, k == inner || Int(end[k]) > inner {
+        let slot = payload[k]
+        if slot >= 0, slot < self.scrolls.values.count {
+          let main = flags[k].contains(.horizontal) ? 0 : 1
+          var state = self.scrolls.values[slot]
+          let limit = max(0, state.contentSize[main] - state.viewport[main])
+          let old = state.offset[main]
+          let target = min(max(old - remaining[main], 0), limit)
+          state.offset[main] = target
+          self.scrolls.values[slot] = state
+          remaining[main] -= old - target
+          // Less than a point left over is rounding, not a push past the end.
+          if abs(remaining[main]) < 0.5 { remaining[main] = 0 }
+          if remaining == .zero { return }
+        }
+      }
+      k -= 1
+    }
+  }
+
   /// After layout: every interactive node's rect and clip go to its slot, for next frame's input.
   func resolveInteraction() {
     let n = self.nodes.count

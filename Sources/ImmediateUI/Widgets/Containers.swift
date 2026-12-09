@@ -120,18 +120,12 @@ extension ImmediateContext {
     self.wantsFrame = true
   }
 
-  /// Moves a scroll view by this frame's wheel delta when the pointer is over it, and keeps its
-  /// offset inside its content, as last frame measured them.
+  /// Keeps a scroll view's offset inside its content, as last frame measured them. The wheel
+  /// moved it already, at the start of the frame (`routeWheel`).
   @usableFromInline
   func applyScroll(_ slot: Int32, axis: Axis2) {
     var state = self.scrolls.values[slot]
     let main = axis == .horizontal ? 0 : 1
-    let p = self.pointer
-    let over = p.x >= state.origin.x && p.x < state.origin.x + state.viewport.x
-      && p.y >= state.origin.y && p.y < state.origin.y + state.viewport.y
-    if over, self.input.mouseScroll != .zero {
-      state.offset[main] -= self.input.mouseScroll[main == 0 ? 0 : 1]
-    }
     let limit = max(0, state.contentSize[main] - state.viewport[main])
     state.offset[main] = min(max(state.offset[main], 0), limit)
     state.offset[1 - main] = 0

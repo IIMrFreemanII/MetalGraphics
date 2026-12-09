@@ -85,7 +85,7 @@ extension ImmediateContext {
     // new, which is most of the frames of a window nobody else reads. A frame never runs idle.
     let input = self.input
     let pointerOnly = input.mouseDelta != .zero && !input.leftMouseDown && !input.leftMouseUp && !input.leftMousePressed
-      && !input.rightMouseDown && !input.rightMouseUp && input.mouseScroll == .zero && input.keyPresses.isEmpty
+      && !input.rightMouseDown && !input.rightMouseUp && input.scrollDelta == .zero && input.keyPresses.isEmpty
       && input.textInputs.isEmpty && input.keysDown.isEmpty
     let changed = self.needsRender || !pointerOnly
     for window in self.windows {

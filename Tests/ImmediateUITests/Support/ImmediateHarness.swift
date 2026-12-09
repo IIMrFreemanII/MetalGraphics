@@ -112,7 +112,9 @@ final class ImmediateHarness {
 
   func scroll(by delta: float2, at point: float2) {
     self.setMouse(point)
-    self.input.mouseScroll = delta
+    // As a trackpad reports it: points, with the wheel's lines a twelfth of them.
+    self.input.scrollDelta = delta
+    self.input.mouseScroll = delta / 12
     self.step()
   }
 

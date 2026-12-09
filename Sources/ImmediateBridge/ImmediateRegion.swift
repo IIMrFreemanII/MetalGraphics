@@ -110,7 +110,7 @@ public final class ImmediateRegion: UIRenderableElement, Hittable, UIFrameObserv
     let over = self.hovering || self.isHovered || self.isPressed
     if input.leftMouseDown || input.rightMouseDown { self.hasKeys = over }
     let pointerActive = over && (input.mouseDelta != .zero || input.leftMouseDown || input.leftMouseUp
-      || input.leftMousePressed || input.rightMouseDown || input.mouseScroll != .zero)
+      || input.leftMousePressed || input.rightMouseDown || input.scrollDelta != .zero)
     let keysActive = self.hasKeys && (!input.keyPresses.isEmpty || !input.textInputs.isEmpty)
     // The pointer just left: one more frame so hover states clear.
     let left = self.wasOver && !over
