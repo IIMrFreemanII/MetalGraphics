@@ -41,6 +41,11 @@ public struct SmokeOptions: Sendable {
   /// A new copy of the app for every check instead of `state.restore` of the first launch.
   public var fresh = false
   public var batching = true
+  /// Seconds to wait after every step, so a live run can be watched; each step is then a request
+  /// of its own (`--watch`).
+  public var pace: Double = 0
+  /// Told each check and step as it starts (`--watch`).
+  public var narrate: (@Sendable (String) -> Void)?
   public init() {}
 }
 
@@ -156,7 +161,10 @@ public enum SmokeRunner {
         outcome.profile.isolationSeconds += ProcessInfo.processInfo.systemUptime - start
         outcome.profile.isolations += 1
       }
-      for (index, check) in chain { outcome.results.append((index, await run(check, in: session, batching: options.batching))) }
+      for (index, check) in chain {
+        options.narrate?("\(suite.app) › \(check.name)")
+        outcome.results.append((index, await run(check, in: session, batching: options.batching, pace: options.pace, narrate: options.narrate)))
+      }
       dirty = true
     }
     if worker == 0 {
@@ -181,10 +189,14 @@ public enum SmokeRunner {
 
   /// Runs one check on the session as it is. A failure keeps a capture and the element tree in
   /// the session's output folder.
-  public static func run(_ check: SmokeCheck, in session: SmokeSession, batching: Bool = true) async -> CheckResult {
+  public static func run(
+    _ check: SmokeCheck, in session: SmokeSession, batching: Bool = true, pace: Double = 0, narrate: (@Sendable (String) -> Void)? = nil
+  ) async -> CheckResult {
     let start = ProcessInfo.processInfo.systemUptime
     var result = CheckResult(name: check.name, status: .passed, milliseconds: 0)
-    let executor = StepExecutor(session: session, batching: batching)
+    let executor = StepExecutor(session: session, batching: batching && pace <= 0)
+    executor.pace = pace
+    executor.narrate = narrate
     do {
       switch check.body {
       case .scenario(let steps): try await executor.run(steps)
@@ -307,8 +319,10 @@ public enum SmokeRunner {
     case .string(let text):
       if UUID(uuidString: text) != nil || isGeneratedID(text) { return "<id>" }
       if text.range(of: #"^[0-9A-Fa-f-]{8,}:e\d+$"#, options: .regularExpression) != nil { return "<element>" }
-      // Measured times in labels ("GPU 27.21 ms", "60 fps") differ from frame to frame.
+      // Measured times in labels ("GPU 27.21 ms", "60 fps") differ from frame to frame, and read
+      // "GPU —" until the first one is measured.
       let timed = text.replacingOccurrences(of: #"\d+(\.\d+)?\s?(ms|µs|fps)\b"#, with: "<time>", options: .regularExpression)
+        .replacingOccurrences(of: #"(?<=GPU )—"#, with: "<time>", options: .regularExpression)
       return .string(timed)
     default: return value
     }

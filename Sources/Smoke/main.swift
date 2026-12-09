@@ -13,6 +13,8 @@ let usage = """
     --scenario PATH   one JSON scenario file (its app is its folder's name, or --app)
     --build           swift build first
     --live            real windows, with preferences of their own
+    --watch [S]       live, one app at a time, each check and step printed as it runs and S seconds
+                      (default 0.7) after each step, to watch what the checks do
     --strict          layout problems found by audit fail instead of warn
     --workers N       copies of each app checks are spread over (default 2)
     --jobs N          apps checked at once (default: all)
@@ -41,6 +43,11 @@ while let argument = arguments.popFirst() {
   case "--scenario": scenario = URL(fileURLWithPath: value(argument))
   case "--build": build = true
   case "--live": live = true
+  case "--watch":
+    live = true
+    jobs = 1
+    if let next = arguments.first, let seconds = Double(next) { arguments.removeFirst(); options.pace = seconds } else { options.pace = 0.7 }
+    options.narrate = { line in print(line); fflush(stdout) }
   case "--strict": options.strict = true
   case "--workers": options.workers = max(1, Int(value(argument)) ?? 1)
   case "--jobs": jobs = max(1, Int(value(argument)) ?? 1)

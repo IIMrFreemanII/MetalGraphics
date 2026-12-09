@@ -18,6 +18,10 @@ final class StepExecutor: @unchecked Sendable {
   private(set) var log: [StepLog] = []
   /// Off for `--profile` comparisons: every step a request of its own.
   var batching = true
+  /// Seconds to wait after each step, so a live run can be watched.
+  var pace: Double = 0
+  /// Told each step as it starts.
+  var narrate: (@Sendable (String) -> Void)?
 
   init(session: SmokeSession, batching: Bool = true) { self.session = session; self.batching = batching }
 
@@ -54,10 +58,12 @@ final class StepExecutor: @unchecked Sendable {
           index = next
         } else {
           number += 1
+          narrate?("    \(number)/\(total) \(step.name)")
           let start = ProcessInfo.processInfo.systemUptime
           do {
             _ = try await perform(step, refs: &refs)
             log.append(StepLog(number: number, name: step.name, passed: true, milliseconds: Self.ms(since: start)))
+            if pace > 0 { try? await Task.sleep(for: .seconds(pace)) }
           } catch {
             log.append(StepLog(number: number, name: step.name, passed: false, milliseconds: Self.ms(since: start), note: "\(error)"))
             throw SmokeFailure("step \(number)/\(total) \(step.name): \(error)")
@@ -71,6 +77,7 @@ final class StepExecutor: @unchecked Sendable {
     }
     for block in cleanups.reversed() {
       for step in block {
+        narrate?("    cleanup: \(step.name)")
         let start = ProcessInfo.processInfo.systemUptime
         do {
           _ = try await perform(step, refs: &refs)
