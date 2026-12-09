@@ -64,12 +64,15 @@ final class DocsCache: @unchecked Sendable {
 /// The docs page of the shown component, in Docs mode: what it is, where it lives, its props,
 /// and each story in light and dark with the Swift that makes it.
 ///
-/// Departure: every story is recorded every frame. The plan's mitigation (a story out of view
-/// recorded as a placeholder of its last height) needs a rect for a plain group, which only
-/// `geometry` and interactive widgets have; the snippet editors do draw only their visible lines.
+/// Only the stories in view are recorded: each is a `measured` block, and one whose last rect is
+/// more than a screen away from the scroll view's is a placeholder of its last height instead.
+/// A story comes into view one frame after it scrolls near (the margin keeps that frame off
+/// screen); the first frame records them all, which measures them.
 enum DocsPage {
   static let maxWidth: Float = 900
   static let columns: [Float] = [130, 200, 130]
+  /// How far out of the scroll view, in its own heights, a story is still recorded.
+  static let margin: Float = 1
 
   static func frame(_ ui: ImmediateContext, _ s: inout StorybookState) {
     let catalog = Catalog.shared
@@ -93,14 +96,29 @@ enum DocsPage {
               }
               if record.args.count > 0 { props(ui, cache) }
               ui.text("Stories", role: .headline, .padding(top: 8))
+              let viewport = ui.scrollViewport("docs.scroll")
               for i in 0 ..< Int(record.stories.count) {
-                ui.id(index: i) { story(ui, cache, component, i, global: Int(record.stories.start) + i) }
+                ui.id(index: i) {
+                  if let viewport, let last = ui.lastRect("story"), !Self.isNear(last, viewport) {
+                    ui.measuredPlaceholder("story", height: last.w, .frame(maxWidth: .infinity))
+                  } else {
+                    ui.measured("story", .frame(maxWidth: .infinity).spacing(theme.spacing.md).alignment(.topLeading)) {
+                      story(ui, cache, component, i, global: Int(record.stories.start) + i)
+                    }
+                  }
+                }
               }
             }
           }
         }
       }
     }
+  }
+
+  /// Whether a story laid out at `rect` is within `margin` heights of the scroll view's `viewport`.
+  static func isNear(_ rect: float4, _ viewport: float4) -> Bool {
+    let reach = viewport.w * margin
+    return rect.y + rect.w >= viewport.y - reach && rect.y <= viewport.y + viewport.w + reach
   }
 
   // MARK: Props

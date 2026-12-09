@@ -10,9 +10,11 @@ private final class State: @unchecked Sendable {
   var late: float4?
   var gos = 0
   var shorts = 0
+  var culled = false
+  var last: float4? = nil
 }
 
-/// `geometry`, `lastRect` and `firstThatFits`.
+/// `geometry`, `measured`, `lastRect`, `scrollViewport` and `firstThatFits`.
 @MainActor
 final class ImmediateGeometryTests: XCTestCase {
   func testGeometryHandsLastFramesSizeAndSettlesInOneExtraFrame() {
@@ -74,6 +76,55 @@ final class ImmediateGeometryTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(state.late), laid)
     XCTAssertEqual(try XCTUnwrap(h.context.lastRect("Target")), laid)
     XCTAssertEqual(laid.z, 100, accuracy: 0.01)
+  }
+
+  // MARK: measured
+
+  func testMeasuredRemembersItsRectWithoutGrowingOrAskingForFrames() throws {
+    let h = ImmediateHarness(size: float2(320, 240)) { ui in
+      ui.vstack(.alignment(.topLeading)) {
+        ui.measured("block") { ui.text("One"); ui.text("Two") }
+      }
+    }
+    XCTAssertFalse(h.context.wantsMoreFrames, "a measured block never asks for a frame")
+    h.step()
+    let r = try XCTUnwrap(h.context.lastRect("block"))
+    XCTAssertLessThan(r.z, 320, "it fits its content, it does not grow")
+    XCTAssertGreaterThan(r.w, 0)
+  }
+
+  func testAPlaceholderKeepsTheBlocksHeightAndAScrollViewReportsItsViewport() throws {
+    let state = State()
+    let h = ImmediateHarness(size: float2(320, 240)) { ui in
+      ui.scroll("list", .frame(width: 320, height: 200)) {
+        ui.vstack(.alignment(.topLeading)) {
+          let viewport = ui.scrollViewport("list")  // in the scope the scroll view was named in
+          for i in 0 ..< 20 {
+            ui.id(index: i) {
+              if state.culled, let r = ui.lastRect("row"), let v = viewport, r.y > v.y + v.w {
+                ui.measuredPlaceholder("row", height: r.w)
+                state.shorts += 1
+              } else {
+                ui.measured("row") { ui.text("Row"); ui.text("of two lines") }
+              }
+              if i == 19 { state.last = ui.lastRect("row") }
+            }
+          }
+        }
+      }
+    }
+    h.step()
+    let viewport = try XCTUnwrap(h.context.scrollViewport("list"))
+    XCTAssertEqual(viewport.z, 320, accuracy: 0.01)
+    XCTAssertEqual(viewport.w, 200, accuracy: 0.01)
+    let before = try XCTUnwrap(state.last)
+    state.culled = true
+    h.step()
+    h.step()
+    XCTAssertGreaterThan(state.shorts, 0, "rows below the view are placeholders")
+    let after = try XCTUnwrap(state.last)
+    XCTAssertEqual(after.w, before.w, accuracy: 0.01, "the last row's placeholder has its height")
+    XCTAssertEqual(after.y, before.y, accuracy: 0.01, "and its place")
   }
 
   // MARK: firstThatFits

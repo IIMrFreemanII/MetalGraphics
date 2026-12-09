@@ -41,7 +41,8 @@ One window, "Storybook (Immediate)", translucent chrome, kept in `UISceneStorage
   - **Interactions**: the story's play function, each step pass, running or the reason it failed,
     and Run.
 - **Docs**: the component's summary, its file, a props table, then every story in light and dark,
-  each copy under its own `id`, with its Swift.
+  each copy under its own `id`, with its Swift. Only the stories within a screen of the view are
+  recorded; the others are placeholders of their last height (`measured`, `scrollViewport`).
 
 The story, the canvas settings, each story's edited args and the dock layout are kept in the
 window's storage (keys prefixed `ImmediateStorybook.`), so a relaunch opens where it was.
@@ -209,6 +210,5 @@ counted. `BUDGET_TRACE=1` prints the call stacks of the first allocations of an 
   `docs/ImmediateStorybookComparison.md`: `FindBar`, `Form`, `Help`, `SidebarLink`, `TextField`,
   `Toolbar`, ...): the immediate stories lay out in their own widths. The report is for looking
   at, not a gate.
-- Docs records every story twice (light and dark) whether or not it is in view (the plan's `lastRect` culling is not done); the snippet editors draw only their visible lines.
 - Idle and live frame cost (`perf`) and the live MCP check are not part of the tests; run them
   through `Tools/mcp_client.py` after a change.

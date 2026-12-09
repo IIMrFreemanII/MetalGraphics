@@ -52,8 +52,44 @@ extension ImmediateContext {
     self.close()
   }
 
+  /// A `vstack` that remembers where it was laid out, for `lastRect(label)`: it sizes as a plain
+  /// stack (no growing, no extra frame when its size changes, unlike `geometry`). How a long page
+  /// leaves out what is out of view: record a measured block's content only while its last rect
+  /// meets the scroll view's (`scrollViewport`), and a spacer of its last height otherwise.
+  ///
+  ///     if let r = ui.lastRect("row"), !visible(r) { ui.spacer(.frame(height: r.w)) }
+  ///     else { ui.measured("row") { expensiveRow() } }
+  ///
+  /// The two branches must use one label, so the spacer stands in for the block it replaces.
+  public func measured(_ label: ImText, _ style: Style = .none, content: () -> Void) {
+    let id = self.id(label)
+    let slot = self.geometries.slot(for: id, frame: self.frame)
+    // A negative handed size marks it measured: `resolveGeometry` asks for no frame.
+    self.geometries.values[slot].handed = float2(-1, -1)
+    let index = self.open(.vstack, style, id: id, align: float2(0.5, 0.5), payload: slot)
+    self.geometryNodes.append(index)
+    content()
+    self.close()
+  }
+
+  /// A fixed-size stand-in for a `measured` block left out this frame: it keeps the block's slot
+  /// and last rect (now the stand-in's, which has the same height), so `lastRect` goes on
+  /// answering where the block would be.
+  public func measuredPlaceholder(_ label: ImText, height: Float, _ style: Style = .none) {
+    self.measured(label, style.frame(height: height)) {}
+  }
+
+  /// Where the scroll view `id` showed its content last frame: x, y, width, height in window
+  /// points (the same space as `lastRect`); nil before it was laid out.
+  public func scrollViewport(_ id: ImText) -> float4? {
+    let slot = self.scrolls.existing(self.id(id))
+    guard slot >= 0 else { return nil }
+    let s = self.scrolls.values[slot]
+    return s.viewport.x > 0 || s.viewport.y > 0 ? float4(s.origin.x, s.origin.y, s.viewport.x, s.viewport.y) : nil
+  }
+
   /// After layout: every `geometry` node's rect goes to its slot, and one whose size is not what
-  /// its content was handed asks for another frame.
+  /// its content was handed asks for another frame (a `measured` one never does).
   func resolveGeometry() {
     for g in 0..<self.geometryNodes.count {
       let node = self.geometryNodes[g]
@@ -61,6 +97,7 @@ extension ImmediateContext {
       let rect = self.nodes.rect[node]
       self.geometries.values[slot].rect = rect
       let handed = self.geometries.values[slot].handed
+      if handed.x < 0 { continue }
       if abs(rect.z - handed.x) > 0.01 || abs(rect.w - handed.y) > 0.01 { self.wantsFrame = true }
     }
   }

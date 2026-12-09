@@ -71,7 +71,7 @@ Demo's *Immediate* page is one.
 | List rows | `listRow(_:subtitle:detail:status:selected:prominent:height:indent:_:leading:) -> Interaction` (24 tall, 38 with a subtitle; `status` a square, `.error`, `.warning`, `.note`; `prominent` selection is the accent fill; `leading` is an icon or badge before the label), `kindBadge(_:color:_:)` (a 16 pt tile with a letter, coloured by `KindBadgeColor` unless `color` is given), `scrollIndicator(length:vertical:_:)` (the 5 pt scroll bar on its own) |
 | Gestures | `pressable(_:_:content:) -> Interaction`: any content as a pressable, with `clicked`, `doubleClicked`, `clickCount`, `secondaryClicked`, `dragging`, `dragTranslation`, `dragEnded` |
 | Keys | `keyScope(_:_:content:)` (keys only while focus is inside), `shortcut(_:) -> Bool`, `Shortcut(_:_:)`, `menuItem(_:checked:shortcut: Shortcut:)` |
-| Geometry | `lastRect(_:) -> float4?`, `geometry(_:_:content:)` (content gets last frame's size), `firstThatFits(_:count:_:option:)` |
+| Geometry | `lastRect(_:) -> float4?`, `geometry(_:_:content:)` (content gets last frame's size), `measured(_:_:content:)` and `measuredPlaceholder(_:height:_:)` (a stack that remembers its rect), `scrollViewport(_:) -> float4?`, `firstThatFits(_:count:_:option:)` |
 | Toggles | `toggle(_:isOn:style:)` (`.switch` or `.checkbox`), `toggleChip(_:isOn:)`: click or Space flips, true on the change |
 | Values | `slider(_:value:in:step:)` (press jumps, drag follows, ← → step), `stepper(_:value:in:step:showsValue:)` (− and + keys, ↑ ↓; `showsValue: false` leaves the value text out for a label that carries it, "Lives: 3"), `segmented(_:selection:count:title:)` (← → move), `progress(_:)` (0...1, or nil for indeterminate) |
 | Pickers | `picker(_:selection:count:style:indicator:_:title:)` (`.menu`: a pop-up button with a menu, `indicator: false` for a plain pill without the arrows, an empty label draws no leading text, check on the selection, ↑ ↓ move, Return picks, Escape closes; `.segmented`; `.inline`: rows under the label; `Style` nested as `ImmediateContext.PickerStyle`) |
@@ -172,6 +172,14 @@ frame, nil before that (or for a zero-sized one). `geometry(label) { size in …
 room offered (as the retained `GeometryReader`) and hands its content last frame's size, zero on
 the first frame; when the size it is laid out at differs from what it handed out it asks for one
 more frame, so a resize settles one frame later and the frame hash stops it there.
+
+`measured(label) { … }` is a plain `vstack` that also remembers its rect for `lastRect`, with no
+growing and no extra frame. With `scrollViewport(id)` (where a scroll view showed its content
+last frame, in the same window points) it is how a long page leaves out what is out of view:
+record a block only while its last rect is near the viewport, and `measuredPlaceholder(label,
+height:)` (same label, the block's last height) otherwise, so the page keeps its length and the
+block comes back one frame after it scrolls near. Call `scrollViewport` in the id scope the scroll
+view was named in. The Docs page of the immediate Storybook does this per story.
 
 `firstThatFits(axes, count:) { i in … }` records every candidate every frame, each in a node of
 its own under a `fits` node, so all keep their state (as the retained `ViewThatFits` keeps them
