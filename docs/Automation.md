@@ -286,6 +286,15 @@ these tools, callable through `agent.call` or, from a terminal Claude Code, as `
 Its graph adds groups, components, stories, args, goldens, parity results and the last hot reload
 (`mg://reload`). How to use it: [Storybook.md](Storybook.md#claude).
 
+| Command | Arguments |
+| --- | --- |
+| `storybook.showChat` | none: shows the Claude panel (Story ▸ Panels ▸ Claude); `storybook.showPanel panel=chat` does too |
+| `storybook.highlight` | `uri`: an `mg://canvas/<Component>/<Story>/<path>` node to outline on the canvas; empty clears. `inspect` reports `highlight` |
+| `storybook.inlineEdit` | `action`: `open` (`uri`, optional `text` to send at once), `send` (`text`), `accept`, `reject`, `stop`, `openInChat` or `close`. `inspect` reports `inline` (`uri`, `state`: idle, running, proposal, accepted, rejected; `chatID`) |
+
+The Claude panel's composer is labelled `Message`; the inline prompt's field `Instruction`, its buttons `Send`,
+`Stop`, `Accept`, `Reject`, `Open in Chat` and `Close`; menu items carry the action titles.
+
 ### Charts
 
 Every app with charts (the Storybooks' *Charts* group, the Demo's *Frame Stats* page) serves the

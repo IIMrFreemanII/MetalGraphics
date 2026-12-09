@@ -195,4 +195,13 @@ final class StorybookPanelHost: AgentPanelHost, @unchecked Sendable {
   }
 
   var pickHelp: String? { "Pick an element on the canvas" }
+
+  func actionTitles(for references: [AgentReference]) -> [String] {
+    StorybookActions.applicable(to: references).map(\.title)
+  }
+
+  func performAction(_ title: String, on references: [AgentReference]) {
+    guard let action = StorybookActions.applicable(to: references).first(where: { $0.title == title }) else { return }
+    Task { @MainActor in StorybookActions.run(action, on: references) }
+  }
 }

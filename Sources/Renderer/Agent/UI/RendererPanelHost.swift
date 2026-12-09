@@ -75,6 +75,14 @@ extension RendererPanelHost: AgentPanelHost {
 
   var pickHelp: String? { "Click an object in a viewport to reference it" }
 
+  func actionTitles(for references: [AgentReference]) -> [String] {
+    RendererActions.titles(for: references)
+  }
+
+  func performAction(_ title: String, on references: [AgentReference]) {
+    Task { @MainActor in RendererActions.run(title, on: references) }
+  }
+
   /// What a click on a chip of the Renderer's kinds does.
   func open(_ reference: AgentReference, chat: AgentChat?) {
     let document = document

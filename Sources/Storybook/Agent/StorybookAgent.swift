@@ -111,8 +111,8 @@ final class StorybookAgent {
   story_set_args edits the args as the Controls panel does, canvas_capture returns a picture of the canvas (optionally \
   one node outlined), golden_compare checks the story against its golden images, interactions_run plays its play \
   function with real pointer events, design_reference gives the component's DesignSystemWeb entry and boards, \
-  theme_tokens the names a component must draw with, golden_update re-records goldens and app_relaunch rebuilds and \
-  restarts the app.
+  theme_tokens the names a component must draw with, parity_compare compares the story with its ImmediateStorybook \
+  copy, ref_read reads an mg:// reference, golden_update re-records goldens and app_relaunch rebuilds and restarts the app.
 
   Edit the project's sources with Edit and Write, only inside the folders you are allowed to change, and follow the \
   project's CLAUDE.md and its skills (design-system, performance, ui-tests): take every colour, size and font from the \
@@ -120,6 +120,21 @@ final class StorybookAgent {
   After an edit, hot reload applies it and an app event reports what happened. When the mg://reload node or an event \
   says a relaunch is needed, call app_relaunch and end your turn: the app builds, restarts and continues this chat. \
   Goldens change only through golden_update, which always asks the user.
+
+  Parity: every component also has an immediate-mode story in ImmediateStorybook (Sources/ImmediateUI widgets, \
+  Sources/ImmediateStorybook stories) with the same names and args. parity_compare draws the shown story there and \
+  returns both pictures, the share of pixels that differ and the regions; fix layout differences in those regions \
+  and leave antialiasing noise. docs/ImmediateStorybookComparison.md lists the current gaps. After changing \
+  immediate code, run its story tests and, for a frame pass, the release budgets.
+
+  Building from the design: the design system's boards are DesignSystemWeb/boards/*.html and the components' web \
+  versions DesignSystemWeb/src with their entries in DesignSystemWeb/meta.mjs (design_reference reads them; a board \
+  the user attaches is an mg://board reference). To build a component: read the board and the closest existing \
+  components; if the board for it is missing, draw the board first (an HTML board in DesignSystemWeb/boards like the \
+  others) and show it to the user; then build the retained component in Sources/MetalGraphicsLib (public, with the \
+  web version's props), its story in Sources/Storybook/Stories, its immediate widget and story, and its web version \
+  and meta.mjs entry, so both ParityTests pass; record goldens with golden_update. Check each step with canvas_capture \
+  and parity_compare.
 
   """
 

@@ -135,6 +135,41 @@ The immediate Storybook has the same components, stories and args.
   `hover`; Grow → `grew`.
 - Replay is also on `StateChanges` (it makes the scene's change once); `AnimationStress` has none.
 
+## Claude
+
+The Storybook has a Claude agent on the shared agent module ([AgentModule.md](AgentModule.md)): it reviews
+components, edits their sources (hot reload shows the change), writes stories, compares a story with its
+ImmediateStorybook copy and builds components from the design boards. It runs the `claude` CLI with your sign-in.
+
+- **The panel.** Story ▸ Panels ▸ Claude (⌘⇧C) docks a "Claude" panel on the right: chats, the transcript with tool
+  cards, diffs of each edit, checks and app events, the composer with @ references (components, stories, the shown
+  story's args) and Pick, which turns a click on the canvas into a reference to that node. Hovering a node's chip
+  outlines it on the canvas.
+- **Tools.** `story_select`, `story_inspect`, `story_set_args`, `canvas_capture`, `golden_compare`,
+  `interactions_run`, `parity_compare`, `design_reference`, `theme_tokens`, `ref_read`, `golden_update` (always
+  asks) and `app_relaunch`, plus the app graph (`graph_*`). It also has Claude Code's Read, Glob, Grep, Edit, Write,
+  Bash and Skill, and loads the project's `CLAUDE.md` and skills.
+- **Approvals.** Reads anywhere in the package. Edits only in `Sources/MetalGraphicsLib`, `Sources/Storybook`,
+  `Sources/ImmediateUI`, `Sources/ImmediateStorybook`, `DesignSystemWeb` and `Tests`: Ask mode asks for each one,
+  Auto allows them, Plan refuses them. In Auto, scoped `swift build`, `swift test --filter …`, the release budgets,
+  `Tools/smoke.py` and the comparison report run without asking; a full `swift test` and the benchmarks always ask.
+  Every edit is in the turn's checkpoint: Undo turn and Rewind put the files back.
+- **Events.** While a turn runs, a hot reload, a failed check and a build reach it as app events; with no turn
+  running they wait in the composer as chips.
+- **Relaunch.** When hot reload cannot apply a change (a new stored property, a new story in the catalog), the
+  agent calls `app_relaunch`: after the turn the Storybook builds, saves its state, restarts with it and continues the
+  chat ("Relaunched · …"). Debug builds with a source tree only.
+- **Actions.** Right-click a canvas node or an Inspector row: Why is this misaligned?, Match the design board, Compare
+  with Immediate, Explain how this is drawn, Edit in place. A Controls row: Find values that break this, Make a story
+  of this state. The Source panel: Edit in place, Explain. A failed check in the transcript: Fix with Claude. The Story
+  menu's Claude submenu holds the canvas actions for the shown story.
+- **Edit in place** opens a small prompt under the node: type the change and Send; Claude proposes it instead of
+  making it (a diff for source, before and after for args) and Accept applies it, Reject drops it, Open in Chat
+  continues in the panel.
+
+Automation: `storybook.showChat`, `storybook.highlight`, `storybook.inlineEdit` and the shared `chat.*`, `agent.*`
+and `graph.*` commands ([Automation.md](Automation.md#claude)).
+
 ## Tests
 
 - `StorybookSmokeTests`: every story builds and lays out, in light and in dark.
@@ -148,6 +183,10 @@ The immediate Storybook has the same components, stories and args.
   diff.
 - `ParityTests`: every component in `DesignSystemWeb/meta.mjs` has a story here, every story's
   file exists, and stories set only their component's args.
+- `StorybookAgentTests`, `StorybookChatTests`, `StorybookInlineEditTests`, `StorybookParityTests`: the agent's
+  tools through `agent.call`, its graph, approvals and relaunch record; the chat panel, outline, pick and actions;
+  the inline edit's proposal and Accept; parity's crop and check (`STORYBOOK_PARITY_LIVE=1` runs it against a real
+  headless ImmediateStorybook).
 
 ## Costs
 

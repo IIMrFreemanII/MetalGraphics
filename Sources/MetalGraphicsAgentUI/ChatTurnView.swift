@@ -20,6 +20,9 @@ public struct ChatTurnActions {
   /// A file beside the chat (renders, images).
   public var fileURL: (String) -> URL
   public var canUndo: (AgentTurn) -> Bool
+  /// The app's agent actions for an item (a failed check's "Fix with Claude"), and running one.
+  public var itemActions: (AgentReference) -> [String] = { _ in [] }
+  public var runItemAction: (String, AgentReference) -> Void = { _, _ in }
 
   public init(
     openReference: @escaping (AgentReference, AgentTurn) -> Void, hoverReference: @escaping (AgentReference?) -> Void,
@@ -328,7 +331,11 @@ private final class BlockView: SingleChildElement {
       notice = view
       return view
     case .check(let check):
-      return ChatBlockViews.check(check, fileURL: actions.fileURL)
+      let reference = AgentReference.check(turn: turn.number, index: check.index)
+      let titles = check.passed ? [] : actions.itemActions(reference)
+      return ChatBlockViews.check(check, fileURL: actions.fileURL, actions: titles) { [actions] title in
+        actions.runItemAction(title, reference)
+      }
     case .event(let event):
       return ChatBlockViews.event(event)
     case .relaunch(let reason):

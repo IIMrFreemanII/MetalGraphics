@@ -85,6 +85,10 @@ public protocol AgentPanelHost: AnyObject, Sendable {
   func canUndo(_ turn: AgentTurn) -> Bool
   /// Whether the composer shows a Pick button, and its tooltip.
   var pickHelp: String? { get }
+  /// The titles of the app's agent actions for these items (e.g. "Fix with Claude" on a failed check).
+  func actionTitles(for references: [AgentReference]) -> [String]
+  /// Runs the action of that title on the items.
+  func performAction(_ title: String, on references: [AgentReference])
 }
 
 extension AgentPanelHost {
@@ -99,4 +103,6 @@ extension AgentPanelHost {
   public func emptyContent() -> AgentEmptyContent { .generic }
   public func canUndo(_ turn: AgentTurn) -> Bool { turn.status.isTerminal && !turn.undone && turn.undoGroup != nil }
   public var pickHelp: String? { nil }
+  public func actionTitles(for references: [AgentReference]) -> [String] { [] }
+  public func performAction(_ title: String, on references: [AgentReference]) {}
 }

@@ -49,6 +49,11 @@ enum StorybookActions {
       AgentAction("Explain", kinds: sourceKinds, mode: .ask) { refs in
         "Explain \(links(refs)): what it does and how it fits the component."
       },
+      AgentAction("Build from the design board", kinds: [.board, .component], mode: .auto) { refs in
+        "Build \(links(refs)) from its design board, following your steps for building from the design: read the board "
+          + "(draw it first if it is missing), then the retained component, its story, its immediate widget and story, "
+          + "and its web version, so both ParityTests pass. Check with canvas_capture and parity_compare."
+      },
     ]
   }()
 

@@ -376,7 +376,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   // MARK: - Actions on turns
 
   private var turnActions: ChatTurnActions {
-    ChatTurnActions(
+    var actions = ChatTurnActions(
       openReference: { [weak self] reference, turn in self?.open(reference, from: turn) },
       hoverReference: { [host] reference in host.highlight(reference) },
       decide: { [host] id, decision in Task { @MainActor in host.session.decide(id, decision) } },
@@ -393,6 +393,9 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       },
       fileURL: { [store, weak self] name in store.fileURL(chat: self?.displayedChat ?? store.selectedChatID, name: name) },
       canUndo: { [host] turn in host.canUndo(turn) })
+    actions.itemActions = { [host] reference in host.actionTitles(for: [reference]) }
+    actions.runItemAction = { [host] title, reference in host.performAction(title, on: [reference]) }
+    return actions
   }
 
   /// Runs `body` on the main actor with the session and the shown chat; errors become the notice.

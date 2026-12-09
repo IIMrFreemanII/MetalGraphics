@@ -57,7 +57,7 @@ enum RendererApp {
   }
 
   @MainActor static var automationCommands: [String: AutomationHost.Command] {
-    RendererAutomation.commands.merging(AgentAutomation.commands) { _, new in new }
+    RendererAutomation.commands.merging(AgentAutomation.commands) { _, new in new }.merging(RendererActions.commands) { _, new in new }
       .merging(RendererState.commands) { _, new in new }
       .merging(RendererWorkspace.commands) { _, new in new }
       .merging(RendererGraph.commands) { _, new in new }
@@ -217,6 +217,8 @@ enum RendererDock {
     scene.addItem(.separator())
     scene.addCommand("Duplicate Selection", key: "d") { document.duplicate() }
     scene.addCommand("Delete Selection", key: "\u{8}", modifiers: [.command]) { document.delete() }
+    scene.addItem(.separator())
+    RendererActions.install(in: scene)
   }
 
   /// File > New Scene, once any unsaved changes are settled: an empty scene, no file, no history.

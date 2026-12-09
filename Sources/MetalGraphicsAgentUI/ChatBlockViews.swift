@@ -8,8 +8,10 @@ import MetalGraphicsLib
 /// and a proposed change. Compositions of library components (`PlanChecklist`, `DiffView`,
 /// `LabeledContent`, `Button`); every label is plain text, so automation finds them by label.
 enum ChatBlockViews {
-  /// A pass/fail list titled with its result, and thumbnails of the images the check made.
-  static func check(_ check: AgentCheckRecord, fileURL: (String) -> URL) -> UIElement {
+  /// A pass/fail list titled with its result, thumbnails of the images the check made, and buttons
+  /// for the app's actions on a failed check ("Fix with Claude").
+  static func check(_ check: AgentCheckRecord, fileURL: (String) -> URL, actions: [String] = [],
+                    run: @escaping (String) -> Void = { _ in }) -> UIElement {
     let spacing = Theme.current.spacing
     let items = check.items.map { PlanItem($0.title + ($0.detail.map { " — " + $0 } ?? ""), status: $0.passed ? .completed : .pending) }
     let list = PlanChecklist(title: check.title + (check.passed ? " · passed" : " · failed"), items: items)
@@ -17,10 +19,12 @@ enum ChatBlockViews {
       guard let image = NSImage(contentsOf: fileURL(name)) else { return nil }
       return Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: 96, maxHeight: 64)
     }
-    guard !thumbnails.isEmpty else { return list }
+    let buttons: [UIElement] = actions.map { title in Button(title) { run(title) }.buttonStyle(.bordered) }
+    guard !thumbnails.isEmpty || !buttons.isEmpty else { return list }
     return VStack(alignment: .leading, spacing: spacing.xs) {
       list
-      HStack(spacing: spacing.xs) { return thumbnails }
+      if !thumbnails.isEmpty { HStack(spacing: spacing.xs) { return thumbnails } }
+      if !buttons.isEmpty { HStack(spacing: spacing.xs) { return buttons } }
     }
   }
 
