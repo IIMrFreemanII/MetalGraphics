@@ -29,7 +29,7 @@ enum AgentSmoke {
     Check("agent tools listed") { s in
       let listed = try await tools(s)
       let wanted = ["story_select", "story_inspect", "story_set_args", "canvas_capture", "golden_compare", "interactions_run",
-                    "design_reference", "theme_tokens", "golden_update", "app_relaunch", "graph_query", "ui_inspect", "ui_act", "build", "run_tests"]
+                    "design_reference", "theme_tokens", "golden_update", "app_relaunch", "graph_query", "ui_inspect", "ui_act", "build", "run_tests", "perf", "app_logs"]
       let missing = wanted.filter { listed[$0] == nil }
       try expect(missing.isEmpty, "agent.tools lacks \(missing.joined(separator: ", "))")
       try expect(listed["golden_update"] == "files", "golden_update is \(listed["golden_update"] ?? "missing")")
@@ -86,7 +86,7 @@ enum AgentSmoke {
   @SuiteBuilder static var renderer: [SmokeCheck] {
     Check("agent tools listed") { s in
       let listed = try await tools(s)
-      let missing = ["scene_inspect", "add_objects", "render_view", "graph_query", "shader_edit", "ui_inspect", "ui_act"].filter { listed[$0] == nil }
+      let missing = ["scene_inspect", "add_objects", "render_view", "graph_query", "shader_edit", "ui_inspect", "ui_act", "perf", "app_logs"].filter { listed[$0] == nil }
       try expect(missing.isEmpty, "agent.tools lacks \(missing.joined(separator: ", "))")
       try expect(listed["add_objects"] == "document", "add_objects is \(listed["add_objects"] ?? "missing")")
       try expect(listed["update_plan"] == nil, "a chat's own tools are not offered to automation")

@@ -35,6 +35,8 @@ final class StorybookUIToolsTests: StorybookTestCase {
     var effects: [String: String] = [:]
     for tool in listed["tools"].array ?? [] { effects[tool["name"].string ?? ""] = tool["effect"].string }
     XCTAssertEqual(effects["ui_act"], "view")
+    XCTAssertEqual(effects["perf"], "readOnly")
+    XCTAssertEqual(effects["app_logs"], "readOnly")
     for name in ["ui_inspect", "ui_wait", "ui_capture", "ui_audit"] { XCTAssertEqual(effects[name], "readOnly", name) }
   }
 
@@ -76,6 +78,17 @@ final class StorybookUIToolsTests: StorybookTestCase {
     let audited = try await call("ui_audit")
     XCTAssertFalse(audited.isError, audited.text)
     XCTAssertNotNil(audited.json["issues"].array, audited.text)
+  }
+
+  func testPerfReportsTheWindowsAndThatTheAppGoesIdle() async throws {
+    let result = try await call("perf", ["duration": 0.5])
+    XCTAssertFalse(result.isError, result.text)
+    XCTAssertEqual(result.json["idle"], true, result.text)
+    let window = try XCTUnwrap(result.json["windows"].array?.first, result.text)
+    XCTAssertEqual(window["scene"], "storybook")
+    XCTAssertNotNil(window["frames"].number)
+    let refused = try await call("perf", ["duration": 30])
+    XCTAssertTrue(refused.isError)
   }
 
   func testActRefusesTheChatPanelAndItsComposer() async throws {

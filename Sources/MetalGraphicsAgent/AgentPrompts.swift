@@ -20,6 +20,9 @@ public enum AgentPrompts {
   problems. Prefer them to scripts or shell commands that drive the app. Your own chat panel, its cards and the \
   inline prompt are refused: never try to approve, send or answer for the user.
 
+  Watching the app run: after a change, perf (duration 1) should report the app idle, drawing nothing while nothing \
+  moves, and app_logs (errors: true) should show nothing new; look into either before you call the change done.
+
   References: the user's messages may link items as [label](mg://…) and end with a <references> block holding each \
   item as it was when they sent the message. When your reply names an item, write it as a markdown link with its \
   mg:// URI. Use only URIs you got from tools or the user. Never invent IDs.

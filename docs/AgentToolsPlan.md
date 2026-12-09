@@ -12,7 +12,9 @@ panel.
 Planned on 2026-12-10 against `main` at 56b6ef2. Built: milestone 1 (the `ui_*` tools; `ui_act` has no double-click,
 and `ui_audit` audits whole windows, as automation's `audit` does) and milestone 2 (`ask_user`, `ChoiceCard` retained,
 immediate and web, `chat.answer`; the board is `DesignSystemWeb/boards/ChoiceCardBoard.html`, not yet on the canvas) and
-milestone 3 (`build`, `run_tests` with `affected`, `asks(arguments)`). Seen in use: the Storybook agent could find the
+milestone 3 (`build`, `run_tests` with `affected`, `asks(arguments)`) and milestone 4 (`AgentLogCapture`, `app_logs`, `perf`;
+frame stats are recorded from launch rather than only while a chat is open, since a window's stats exist only if
+recording was on when it opened). Seen in use: the Storybook agent could find the
 Button row of the sidebar in the app graph but not click it, and drove the app from outside with a Python script and
 two approval cards; builds and tests run through Bash and come back as raw output.
 

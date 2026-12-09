@@ -19,6 +19,8 @@ public final class AgentTurnInfo {
   public internal(set) var references: [AgentReferenceSnapshot] = []
   /// The app's own state as the turn began (Renderer: the scene, for Before / After).
   public var appState: Any?
+  /// When the turn began (`app_logs` since turn_start).
+  public let started = Date()
   /// The user stopped the turn: a tool that runs a long process (a build, tests) ends it.
   public internal(set) var isStopping = false
   /// Records a file's old text the first time the turn edits it, for Undo turn and Rewind.

@@ -17,6 +17,11 @@ enum StorybookApp {
     AgentChatStore.appFolder = "StorybookChats"
     // Reference in Chat (and any inline action's chip) brings the chat panel forward.
     AgentComposerInbox.shared.onInsert.set { StorybookDock.showChat() }
+    // What the app prints, for the agent's app_logs; still shown in the terminal.
+    AgentLogCapture.shared.start()
+    // Windows count their frames, for the agent's perf and the graph's frame stats: two clock
+    // reads and a few additions per frame. Before any window opens.
+    AutomationFrameStats.isRecording = true
     if AutomationHost.runHeadlessIfRequested(automation) { return }
     RetainedApplication.run(scenes: StorybookScenes.all) {
       DockWindows.manage(StorybookDock.space)

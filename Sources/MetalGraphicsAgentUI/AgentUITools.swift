@@ -11,7 +11,7 @@ import MetalGraphicsAutomation
 /// that quit, close or hide, or that start the agent itself. A refused action is a message the
 /// model reads, and nothing is sent.
 public enum AgentUITools {
-  public static let names = ["ui_inspect", "ui_act", "ui_wait", "ui_capture", "ui_audit"]
+  public static let names = ["ui_inspect", "ui_act", "ui_wait", "ui_capture", "ui_audit", "perf"]
 
   /// What `ui_act` refuses.
   public struct Refusals: Sendable, Equatable {
@@ -66,6 +66,9 @@ public enum AgentUITools {
     .init(name: "ui_capture",
           description: "A PNG of a window as it is on screen, or of one element (element or label, with margin points around it).",
           schema: S.object(target.merging(["margin": S.number]) { a, _ in a }), effect: .readOnly),
+    .init(name: "perf",
+          description: "How the app is running: leaves it alone for duration seconds (default 1, at most 5) and returns per window the frames, how many drew, mean and max milliseconds, slow frames (over 16.7 ms) and whether it is idle, plus the process's CPU. After a change, check that the app goes idle and draws nothing while nothing moves.",
+          schema: S.object(["duration": S.number]), effect: .readOnly),
     .init(name: "ui_audit",
           description: "Layout problems in the app's windows (or one window): overlapping controls, clipped text, hit targets too small to click, unlabelled controls. Each issue names the elements and their frames.",
           schema: S.object(["window": S.string]), effect: .readOnly),
@@ -86,6 +89,7 @@ public enum AgentUITools {
     case "ui_wait":
       if a["idle"].bool == true { return "idle" }
       return (a["absent"].bool == true ? "until gone: " : "until ") + (target ?? "?")
+    case "perf": return "\(a["duration"].number.map { String(format: "%g", $0) } ?? "1") s"
     default: return target ?? a["window"].string ?? "window"
     }
   }
@@ -114,6 +118,7 @@ public enum AgentUITools {
       case "ui_act": return try await act(a, refusals, execute)
       case "ui_wait": return try await wait(a, execute)
       case "ui_capture": return try await capture(a, execute)
+      case "perf": return try await perf(a, execute)
       default: return try await audit(a, execute)
       }
     } catch {
@@ -258,6 +263,24 @@ public enum AgentUITools {
     let size = "\(Int(result["width"].number ?? 0))×\(Int(result["height"].number ?? 0)) px"
     var outcome = AgentToolOutcome.image(png, text: "Captured \(summary("ui_capture", a) ?? "window"), \(size).")
     outcome.summary = summary("ui_capture", a)
+    return outcome
+  }
+
+  private static func perf(_ a: AutomationValue, _ execute: @MainActor (AutomationValue) async -> AutomationValue) async throws -> AgentToolOutcome {
+    let duration = a["duration"].number ?? 1
+    guard duration.isFinite, duration >= 0, duration <= 5 else { throw AutomationError.invalid("duration must be between 0 and 5 seconds.") }
+    let result = try await run(["op": "perf", "duration": .number(duration)], execute)
+    var windows: [AutomationValue] = []
+    for window in result["windows"].array ?? [] {
+      var row: [String: AutomationValue] = ["window": window["id"], "scene": window["scene"]]
+      for key in ["frames", "drawn", "meanMilliseconds", "maxMilliseconds", "slow", "idle", "paused"] where window[key] != .null { row[key] = window[key] }
+      windows.append(.object(row))
+    }
+    var value: [String: AutomationValue] = ["idle": result["idle"], "seconds": .number(duration), "windows": .array(windows)]
+    if result["process"] != .null { value["process"] = result["process"] }
+    var outcome = AgentToolOutcome.json(.object(value))
+    let cpu = result["process"]["cpuPercent"].number.map { " · \($0)% CPU" } ?? ""
+    outcome.summary = (result["idle"].bool == true ? "idle" : "busy") + cpu
     return outcome
   }
 
