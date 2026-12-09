@@ -1,30 +1,43 @@
 import Foundation
-import MetalGraphicsLib
+import MetalGraphicsAutomationProtocol
 
 /// Every chat, the selected one, and their files. Read from any window thread; written by the
 /// agent session on the main actor and by panels. Observers hear about each change on their own
-/// window's thread (`ModelObservers`), one delivery per burst of writes.
+/// window's thread (`MetalGraphicsAgentUI` bridges `observers` to `ModelObservers`), one delivery per
+/// burst of writes.
 ///
 /// Each chat is a folder: `chat.json` and its images (renders, pasted images, checkpoints).
 /// Saving is debounced on a background queue; a turn's end flushes.
-final class AgentChatStore: @unchecked Sendable {
-  struct ChatSummary: Equatable, Sendable {
-    let id: UUID
+public final class AgentChatStore: @unchecked Sendable {
+  public struct ChatSummary: Equatable, Sendable {
+    public let id: UUID
     /// The shown title: the custom one, else the first message's.
-    let title: String
-    let running: Bool
+    public let title: String
+    public let running: Bool
     /// When the chat last changed.
-    var updated = Date.distantPast
+    public var updated = Date.distantPast
+
+    public init(id: UUID, title: String, running: Bool, updated: Date = .distantPast) {
+      self.id = id
+      self.title = title
+      self.running = running
+      self.updated = updated
+    }
   }
 
-  static let maxChats = 50
-  static let maxTurnsPerChat = 200
+  public static let maxChats = 50
+  public static let maxTurnsPerChat = 200
 
-  static let shared = AgentChatStore(directory: defaultDirectory(environment: ProcessInfo.processInfo.environment))
+  /// The folder of this app's chats under Application Support/MetalGraphics. Set before `shared`
+  /// is first read (the Renderer's are in "Chats").
+  nonisolated(unsafe) public static var appFolder = "Chats"
 
-  let changes = ModelObservers()
+  public static let shared = AgentChatStore(directory: defaultDirectory(environment: ProcessInfo.processInfo.environment))
+
+  /// Hears every change (`MetalGraphicsAgentUI` turns it into the panel's `ModelObservers`).
+  public let observers = AgentObservers()
   /// The folder of chat folders. A temporary one when the app runs headless or under tests.
-  let directory: URL
+  public let directory: URL
   private let removesDirectoryOnDeinit: Bool
   private let lock = NSLock()
   private var chats: [AgentChat] = []
@@ -34,7 +47,7 @@ final class AgentChatStore: @unchecked Sendable {
   private var error: String?
   private let io = DispatchQueue(label: "MetalGraphics.AgentChatStore", qos: .utility)
 
-  init(directory: URL?) {
+  public init(directory: URL?) {
     if let directory {
       self.directory = directory
       removesDirectoryOnDeinit = false
@@ -94,7 +107,7 @@ final class AgentChatStore: @unchecked Sendable {
     io.async { try? FileManager.default.removeItem(at: directory) }
   }
 
-  static func defaultDirectory(environment: [String: String]) -> URL? {
+  public static func defaultDirectory(environment: [String: String]) -> URL? {
     if let directory = environment["METALGRAPHICS_CHAT_DIRECTORY"], !directory.isEmpty {
       return URL(fileURLWithPath: directory, isDirectory: true)
     }
@@ -104,44 +117,60 @@ final class AgentChatStore: @unchecked Sendable {
     }
     if environment["METALGRAPHICS_AUTOMATION_MODE"] == "headless" { return nil }
     return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-      .appendingPathComponent("MetalGraphics/Chats", isDirectory: true)
+      .appendingPathComponent("MetalGraphics/" + appFolder, isDirectory: true)
   }
 
   // MARK: - Reading
 
-  var selectedChatID: UUID { lock.withLock { selectedID } }
-  var selectedChat: AgentChat { lock.withLock { chats.first { $0.id == selectedID } ?? chats[chats.count - 1] } }
-  var persistenceError: String? { lock.withLock { error } }
+  public var selectedChatID: UUID { lock.withLock { selectedID } }
+  public var selectedChat: AgentChat { lock.withLock { chats.first { $0.id == selectedID } ?? chats[chats.count - 1] } }
+  public var persistenceError: String? { lock.withLock { error } }
 
   /// The running turn's status line ("Requesting…", "Waiting for your approval"), not saved.
-  var status: String? { lock.withLock { liveStatus } }
+  public var status: String? { lock.withLock { liveStatus } }
   private var liveStatus: String?
 
-  func setStatus(_ status: String?) {
+  public func setStatus(_ status: String?) {
     let changed = lock.withLock { () -> Bool in
       guard liveStatus != status else { return false }
       liveStatus = status
       return true
     }
-    if changed { changes.notify() }
+    if changed { observers.notify() }
   }
 
   /// Newest first.
-  var summaries: [ChatSummary] {
+  public var summaries: [ChatSummary] {
     lock.withLock {
-      chats.reversed().map { ChatSummary(id: $0.id, title: $0.displayTitle, running: $0.runningTurn != nil, updated: $0.updated) }
+      chats.reversed().filter { !$0.isInline }.map { ChatSummary(id: $0.id, title: $0.displayTitle, running: $0.runningTurn != nil, updated: $0.updated) }
     }
   }
 
-  func chat(_ id: UUID) -> AgentChat? { lock.withLock { chats.first { $0.id == id } } }
+  public func chat(_ id: UUID) -> AgentChat? { lock.withLock { chats.first { $0.id == id } } }
 
   /// The chat with a turn running, if any (one at a time across chats).
-  var runningChatID: UUID? { lock.withLock { chats.first { $0.runningTurn != nil }?.id } }
+  public var runningChatID: UUID? { lock.withLock { chats.first { $0.runningTurn != nil }?.id } }
 
   // MARK: - Writing
 
+  /// A hidden chat for one inline edit: not selected, not listed.
+  public func newInlineChat(model: String? = nil) -> UUID {
+    let id: UUID = lock.withLock {
+      var chat = AgentChat()
+      chat.inline = true
+      chat.mode = .auto
+      chat.model = model ?? chats.first { $0.id == selectedID }?.model
+      chats.insert(chat, at: 0)
+      dirty.insert(chat.id)
+      return chat.id
+    }
+    scheduleSave()
+    observers.notify()
+    return id
+  }
+
   @discardableResult
-  func newChat(mode: AgentMode? = nil, model: String? = nil) -> UUID {
+  public func newChat(mode: AgentMode? = nil, model: String? = nil) -> UUID {
     let id: UUID = lock.withLock {
       // Reuse an untouched chat rather than piling up empty ones.
       if let current = chats.first(where: { $0.id == selectedID }), current.turns.isEmpty {
@@ -158,22 +187,22 @@ final class AgentChatStore: @unchecked Sendable {
       return chat.id
     }
     scheduleSave()
-    changes.notify()
+    observers.notify()
     return id
   }
 
-  func select(_ id: UUID) {
+  public func select(_ id: UUID) {
     let changed = lock.withLock {
       guard selectedID != id, chats.contains(where: { $0.id == id }) else { return false }
       selectedID = id
       return true
     }
-    if changed { changes.notify() }
+    if changed { observers.notify() }
   }
 
   /// Names a chat (`nil` or blank goes back to its first message's title). Saves soon and
   /// notifies; the chat's last-change time and revision stay.
-  func rename(_ id: UUID, to title: String?) {
+  public func rename(_ id: UUID, to title: String?) {
     let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
     let changed = lock.withLock { () -> Bool in
       guard let index = chats.firstIndex(where: { $0.id == id }) else { return false }
@@ -185,12 +214,12 @@ final class AgentChatStore: @unchecked Sendable {
     }
     guard changed else { return }
     scheduleSave()
-    changes.notify()
+    observers.notify()
   }
 
   /// Applies `body` to the chat, bumps its revision, saves soon and notifies observers.
   @discardableResult
-  func update<T>(_ id: UUID, _ body: (inout AgentChat) throws -> T) rethrows -> T? {
+  public func update<T>(_ id: UUID, _ body: (inout AgentChat) throws -> T) rethrows -> T? {
     let result: T? = try lock.withLock {
       guard let index = chats.firstIndex(where: { $0.id == id }) else { return nil }
       let value = try body(&chats[index])
@@ -201,20 +230,20 @@ final class AgentChatStore: @unchecked Sendable {
     }
     guard result != nil else { return nil }
     scheduleSave()
-    changes.notify()
+    observers.notify()
     return result
   }
 
   /// Applies `body` to one turn of a chat.
   @discardableResult
-  func updateTurn<T>(_ chatID: UUID, turn turnID: UUID, _ body: (inout AgentTurn) throws -> T) rethrows -> T? {
+  public func updateTurn<T>(_ chatID: UUID, turn turnID: UUID, _ body: (inout AgentTurn) throws -> T) rethrows -> T? {
     try update(chatID) { chat -> T? in
       guard let index = chat.turns.firstIndex(where: { $0.id == turnID }) else { return nil }
       return try body(&chat.turns[index])
     } ?? nil
   }
 
-  func delete(_ id: UUID) {
+  public func delete(_ id: UUID) {
     let folder = chatFolder(id)
     lock.withLock {
       chats.removeAll { $0.id == id }
@@ -222,7 +251,7 @@ final class AgentChatStore: @unchecked Sendable {
       if !chats.contains(where: { $0.id == selectedID }) { selectedID = chats[chats.count - 1].id }
     }
     io.async { try? FileManager.default.removeItem(at: folder) }
-    changes.notify()
+    observers.notify()
   }
 
   private func trimLocked() {
@@ -236,14 +265,14 @@ final class AgentChatStore: @unchecked Sendable {
 
   // MARK: - Files
 
-  func chatFolder(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString, isDirectory: true) }
+  public func chatFolder(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString, isDirectory: true) }
 
-  func fileURL(chat id: UUID, name: String) -> URL {
+  public func fileURL(chat id: UUID, name: String) -> URL {
     chatFolder(id).appendingPathComponent((name as NSString).lastPathComponent)
   }
 
   /// Writes `data` beside the chat and returns its name.
-  func writeFile(chat id: UUID, data: Data, extension pathExtension: String = "png") throws -> String {
+  public func writeFile(chat id: UUID, data: Data, extension pathExtension: String = "png") throws -> String {
     let name = UUID().uuidString.lowercased() + "." + pathExtension
     let folder = chatFolder(id)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -251,7 +280,7 @@ final class AgentChatStore: @unchecked Sendable {
     return name
   }
 
-  func readFile(chat id: UUID, name: String) -> Data? {
+  public func readFile(chat id: UUID, name: String) -> Data? {
     try? Data(contentsOf: fileURL(chat: id, name: name))
   }
 
@@ -268,7 +297,7 @@ final class AgentChatStore: @unchecked Sendable {
   }
 
   /// Writes every changed chat now, on the calling thread.
-  func flush() {
+  public func flush() {
     io.sync { save() }
   }
 
@@ -297,6 +326,31 @@ final class AgentChatStore: @unchecked Sendable {
       error = failure
       return true
     }
-    if changed { changes.notify() }
+    if changed { observers.notify() }
+  }
+}
+
+
+/// Change handlers of a model that is not a UI type. Each `notify` calls every handler on the
+/// writer's thread; a UI bridges it to its own observers.
+public final class AgentObservers: @unchecked Sendable {
+  private let lock = NSLock()
+  private var handlers: [UUID: @Sendable () -> Void] = [:]
+
+  public init() {}
+
+  @discardableResult
+  public func observe(_ handler: @escaping @Sendable () -> Void) -> UUID {
+    let id = UUID()
+    lock.withLock { handlers[id] = handler }
+    return id
+  }
+
+  public func remove(_ id: UUID) {
+    _ = lock.withLock { handlers.removeValue(forKey: id) }
+  }
+
+  public func notify() {
+    for handler in lock.withLock({ Array(handlers.values) }) { handler() }
   }
 }

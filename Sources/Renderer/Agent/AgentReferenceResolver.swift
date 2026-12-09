@@ -68,6 +68,8 @@ struct AgentReferenceResolver {
       let name = chat?.turn(reference.turn ?? 0)?.tools.first { $0.callID == reference.id }?.name
       return shown("\(name ?? "Tool") · turn \(reference.turn ?? 0)")
     case .image: return shown(sentLabel ?? "Image")
+    case .check, .event, .component, .story, .canvas, .arg, .golden, .parity, .source, .board:
+      return shown(sentLabel ?? reference.uri)
     case .shader:
       if let index = reference.index { return Display(letter: "!", hue: .red, label: "\(reference.id) error \(index)", state: .normal) }
       if let lines = reference.lines {
@@ -128,6 +130,8 @@ struct AgentReferenceResolver {
       value = toolRecord(reference, chat: chat).map(toolValue) ?? ["missing": true]
     case .shader:
       value = shaderValue(reference)
+    case .check, .event, .component, .story, .canvas, .arg, .golden, .parity, .source, .board:
+      value = ["unsupported": "Not a Renderer item."]
     }
     return (AgentReferenceSnapshot(reference: reference, label: label, snapshot: value), image)
   }
@@ -159,6 +163,8 @@ struct AgentReferenceResolver {
       return (toolValue(tool), [])
     case .shader:
       return (shaderValue(reference), [])
+    case .check, .event, .component, .story, .canvas, .arg, .golden, .parity, .source, .board:
+      throw AutomationError("not_found", "\(reference.uri) is not a Renderer item.")
     }
   }
 

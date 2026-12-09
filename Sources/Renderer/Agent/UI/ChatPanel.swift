@@ -457,6 +457,9 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
       guard let target = chat?.turn(reference.turn ?? 0), let view = turnViews[target.id] else { return }
       if let card = view.toolCard(reference.id) { card.setIsExpanded(true, context) }
       scroll(to: view, context)
+    case .check, .event, .component, .story, .canvas, .arg, .golden, .parity, .source, .board:
+      // Not the Renderer's kinds.
+      break
     }
   }
 
