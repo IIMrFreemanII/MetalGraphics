@@ -325,3 +325,44 @@ final class AgentSessionTests: XCTestCase {
 }
 
 import AppGraph
+
+@MainActor
+final class AgentActionsTests: XCTestCase {
+  func testAnActionSendsItsPromptWithTheItemsInItsMode() async throws {
+    let store = AgentChatStore(directory: nil)
+    AgentTests.currentStore = store
+    let app = FakeApp()
+    let session = AgentSession(store: store, host: app,
+                               environment: ["METALGRAPHICS_CLAUDE_EXECUTABLE": "/bin/echo", "METALGRAPHICS_AGENT_BRIDGE": "/bin/echo"],
+                               transportFactory: { FakeClaude { agent in agent.finish() } })
+    var inlined: AgentReference?
+    var shown = false
+    let actions = AgentActions([
+      AgentAction("Why is this misaligned?", kinds: [.canvas], mode: .ask) { "Why is \(AgentAction.link($0[0])) misaligned?" },
+      AgentAction("Edit in place", kinds: [.canvas, .source], inline: true),
+    ])
+    actions.openInline = { inlined = $0 }
+    actions.showChat = { shown = true }
+    let node = AgentReference.canvas("Button", "Primary", path: ["0", "label:Save"])
+    XCTAssertEqual(actions.actions(for: [node]).map(\.title), ["Why is this misaligned?", "Edit in place"])
+    XCTAssertEqual(actions.actions(for: [.source("A.swift")]).map(\.title), ["Edit in place"])
+    XCTAssertTrue(actions.actions(for: [.component("Button")]).isEmpty)
+
+    let listed = try await actions.commands({ session })["agent.actions"]!(["uris": [.string(node.uri)]])
+    XCTAssertEqual(listed["actions"].array?.count, 2)
+    _ = try await actions.commands({ session })["agent.act"]!(["title": "Why is this misaligned?", "uris": [.string(node.uri)]])
+    await waitUntil(!session.isRunning && store.selectedChat.turns.last?.status.isTerminal == true)
+    let turn = try XCTUnwrap(store.selectedChat.turns.last)
+    XCTAssertEqual(turn.message.text, "Why is [label:Save](\(node.uri)) misaligned?")
+    XCTAssertEqual(turn.message.references.map(\.reference), [node])
+    XCTAssertEqual(turn.mode, .ask)
+    XCTAssertTrue(shown)
+
+    try await actions.perform(actions.actions[1], on: [node], session: session)
+    XCTAssertEqual(inlined, node)
+    do {
+      try await actions.perform(actions.actions[0], on: [.component("Button")], session: session)
+      XCTFail("An action does not apply to other kinds")
+    } catch {}
+  }
+}
