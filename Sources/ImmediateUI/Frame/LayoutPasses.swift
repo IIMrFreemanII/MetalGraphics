@@ -467,7 +467,7 @@ extension ImmediateContext {
   @inline(__always)
   private func measureText(_ index: Int32, axis: Int, width: Float) -> (Float, Bool) {
     let t = self.nodes.texts[index]
-    let fontKey = self.fonts.key(t.role)
+    let fontKey = t.rich >= 0 ? self.richFontKey(t.rich) : self.fonts.key(t.role)
     let naturalKey = TextCache.key(textHash: t.hash, fontKey: fontKey, width: .infinity, lineLimit: t.lineLimit)
     let natural = self.textCache.slot(naturalKey, frame: self.frame) { self.shape(t, width: .infinity) }
     let naturalSize = self.textCache.size(natural)
@@ -482,11 +482,13 @@ extension ImmediateContext {
       slot = self.textCache.slot(key, frame: self.frame) { self.shape(t, width: max(width, 1).rounded(.up)) }
     }
     self.nodes.texts[index].layout = slot
+    if t.rich >= 0 { self.noteRichLayout(index, slot) }
     return (self.textCache.size(slot).y, false)
   }
 
   /// Shapes `text` at `width`: a text cache miss. Makes a `String`, the one allocation of text.
   private func shape(_ text: TextPayload, width: Float) -> TextLayout {
+    if text.rich >= 0 { return self.shapeRich(text, width: width) }
     let string = self.string(text.text)
     let font = self.fonts.font(text.role)
     return layoutText(

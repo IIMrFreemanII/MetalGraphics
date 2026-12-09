@@ -67,11 +67,15 @@ enum SidebarStory {
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     let selected = args[option: selection]
     var chosen = selected
-    ui.sidebar(.frame(height: 240)) {
-      ui.sidebarSection(ImText(args[text: title]))
-      if ui.sidebarLink("Text", icon: .document, selected: selected == 0) { chosen = 0 }
-      if ui.sidebarLink("Form", icon: .document, selected: selected == 1) { chosen = 1 }
-      if ui.sidebarLink("Docking", icon: .document, selected: selected == 2) { chosen = 2 }
+    // The column and its trailing hairline, as the retained `Sidebar` draws them.
+    ui.hstack(.spacing(0).alignment(.topLeading)) {
+      ui.sidebar(.frame(height: 240)) {
+        ui.sidebarSection(ImText(args[text: title]))
+        if ui.sidebarLink("Text", icon: .document, selected: selected == 0) { chosen = 0 }
+        if ui.sidebarLink("Form", icon: .document, selected: selected == 1) { chosen = 1 }
+        if ui.sidebarLink("Docking", icon: .document, selected: selected == 2) { chosen = 2 }
+      }
+      ui.divider(thickness: 0.5)
     }
     if chosen != selected { args[option: selection] = chosen }
   }
@@ -134,7 +138,7 @@ enum NavigationBarStory {
       leading: {
         if hasBack {
           let go = ui.button(
-            page,
+            page, style: .borderless,
             content: {
               ui.icon(.chevronLeft, color: .accent)
               ui.text(page, color: .accent)
@@ -143,7 +147,7 @@ enum NavigationBarStory {
         }
       },
       trailing: {
-        if hasTrailing, ui.button("Add") { env.action("add") }
+        if hasTrailing, ui.button("Add", style: .borderless) { env.action("add") }
       })
   }
 
@@ -221,6 +225,8 @@ enum SplitViewStory {
       },
       detail: {
         if shown < 0 {
+          // The retained detail keeps its (untitled) bar over the placeholder.
+          ui.navigationBar("")
           ui.text("Select a mailbox", color: .secondaryLabel, .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center))
         } else {
           let name: ImText = shown == 0 ? "Inbox" : shown == 1 ? "Sent" : "Archive"

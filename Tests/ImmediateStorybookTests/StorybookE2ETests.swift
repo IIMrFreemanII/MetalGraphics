@@ -184,7 +184,10 @@ final class StorybookE2ETests: StorybookTestCase {
     _ = try await self.call("storybook.select", ["story": "TextField/Filled"])
     let field = await self.item("Input", type: "TextField")
     XCTAssertEqual(field?["value"], "Greeter.swift")
-    try await self.act("type", "Input", ["text": "x"])
+    // Typed at the field's trailing end, past its text (its middle is inside the text).
+    let b = try XCTUnwrap(self.bounds(field))
+    _ = try await self.backend.execute(["op": "act", "action": "type", "text": "x", "point": [.number(b.x + b.w - 6), .number(b.y + b.h / 2)]])
+    self.settle()
     XCTAssertEqual(Store.read { $0.args[text: TextFieldStory.text] }, "Greeter.swiftx")
     XCTAssertEqual(Store.read { $0.actions.newestName }, "text changed")
   }

@@ -203,16 +203,53 @@ struct TextPayload: BitwiseCopyable {
   @usableFromInline var lineLimit: Int32
   /// Its slot in the text cache once measured; -1 before.
   @usableFromInline var layout: Int32
+  /// Its row in `Nodes.richs` for a text of several styled runs (`richText`); -1 for plain text.
+  @usableFromInline var rich: Int32
 
   @inlinable
-  init(text: ImText, hash: UInt64, role: TextRole, color: float4, lineLimit: Int32) {
+  init(text: ImText, hash: UInt64, role: TextRole, color: float4, lineLimit: Int32, rich: Int32 = -1) {
     self.text = text
     self.hash = hash
     self.role = role
     self.color = color
     self.lineLimit = lineLimit
     self.layout = -1
+    self.rich = rich
   }
+}
+
+/// What a rich text node adds to its `TextPayload`: where its runs are (kept by the caller's
+/// `RichTextRuns`, valid for the frame that recorded it) and its paints, copied into
+/// `Nodes.richPaints` so the node can still be drawn, as a ghost, after the runs are gone.
+@usableFromInline
+struct RichPayload: BitwiseCopyable {
+  @usableFromInline var runs: UnsafePointer<RichRun>
+  @usableFromInline var bytes: UnsafePointer<UInt8>
+  @usableFromInline var count: Int32
+  /// The first of its `count` rows in `Nodes.richPaints`.
+  @usableFromInline var paintStart: Int32
+  /// A hash of the paints: what makes the frame hash change when only a colour does.
+  @usableFromInline var paintHash: UInt64
+  /// The node's id, which `richTextSegments` finds its layout by.
+  @usableFromInline var id: UInt64
+
+  @inlinable
+  init(runs: UnsafePointer<RichRun>, bytes: UnsafePointer<UInt8>, count: Int32, paintStart: Int32, paintHash: UInt64, id: UInt64) {
+    self.id = id
+    self.runs = runs
+    self.bytes = bytes
+    self.count = count
+    self.paintStart = paintStart
+    self.paintHash = paintHash
+  }
+}
+
+/// The colours of one run of a rich text.
+@usableFromInline
+struct RichPaint: BitwiseCopyable {
+  @usableFromInline var text: float4
+  @usableFromInline var underline: float4
+  @usableFromInline var strikethrough: float4
 }
 
 /// What automation reads of a node: the label it is found by, its role and value.
@@ -226,6 +263,8 @@ struct NodeMeta: BitwiseCopyable {
   @usableFromInline var text: ImText
   /// Its label came from `.help`: shown as a tooltip after the pointer rests on it.
   @usableFromInline var tooltip = false
+  /// A tooltip text of its own, for a node whose label is not it (a link's label is its text).
+  @usableFromInline var help: ImText = .empty
 
   @inlinable
   init(label: ImText, role: AutomationRole, value: Float = .nan, text: ImText = .empty) {
@@ -319,6 +358,8 @@ struct Nodes {
   // Side columns.
   @usableFromInline var paints = Column<BoxPaint>(capacity: 128)
   @usableFromInline var texts = Column<TextPayload>(capacity: 128)
+  @usableFromInline var richs = Column<RichPayload>(capacity: 4)
+  @usableFromInline var richPaints = Column<RichPaint>(capacity: 16)
   @usableFromInline var metas = Column<NodeMeta>(capacity: 64)
   @usableFromInline var overlays = Column<OverlayPayload>(capacity: 8)
   @usableFromInline var images = Column<ImagePayload>(capacity: 32)
@@ -339,7 +380,7 @@ struct Nodes {
     self.effect.removeAll(); self.themeIndex.removeAll(); self.effects.removeAll(); self.glyphs.removeAll()
     self.canvases.removeAll(); self.canvasRows.removeAll()
     self.paints.removeAll(); self.texts.removeAll(); self.metas.removeAll(); self.overlays.removeAll()
-    self.images.removeAll()
+    self.images.removeAll(); self.richs.removeAll(); self.richPaints.removeAll()
   }
 
   func deallocate() {
@@ -350,7 +391,7 @@ struct Nodes {
     self.effect.deallocate(); self.themeIndex.deallocate(); self.effects.deallocate(); self.glyphs.deallocate()
     self.canvases.deallocate(); self.canvasRows.deallocate()
     self.paints.deallocate(); self.texts.deallocate(); self.metas.deallocate(); self.overlays.deallocate()
-    self.images.deallocate()
+    self.images.deallocate(); self.richs.deallocate(); self.richPaints.deallocate()
   }
 
   /// Appends a node under `parent` (-1 for the root) and links it as that parent's last child.

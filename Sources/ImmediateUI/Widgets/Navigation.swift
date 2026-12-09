@@ -54,8 +54,13 @@ extension ImmediateContext {
     if focused, self.takeKey(.space) || self.takeKey(.return) { state.clicked = true }
     let theme = self.theme
     var s = Style().padding(horizontal: ListMetrics.rowPadding).cornerRadius(theme.radii.md)
-    s.spec.x.mode = .grow
-    s.spec.x.max = .infinity
+    // Fills the sidebar's width unless the style gives it one.
+    if style.spec.x.mode == .fit, style.spec.x.max == .infinity, style.spec.x.min == 0 {
+      s.spec.x.mode = .grow
+      s.spec.x.max = .infinity
+    } else {
+      s.spec.x = style.spec.x
+    }
     s.spec.y.mode = .fixed
     s.spec.y.value = ListMetrics.sidebarRowHeight
     if selected {

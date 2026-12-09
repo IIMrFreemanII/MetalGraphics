@@ -79,13 +79,9 @@ enum HelpStory {
   static let stories: [StorySpec] = [StorySpec("On a button")]
 
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
-    // The element with its `.help` (the tooltip comes after a real 0.6 s rest), and the card it
-    // shows, in place so the specimen is visible without waiting.
-    let tip = ImText(args[text: text])
-    ui.vstack(.spacing(ui.theme.spacing.sm).alignment(.topLeading)) {
-      if ui.button("Run", .help(tip)) { env.action("run") }
-      ui.tooltipCard(tip)
-    }
+    // The element with its `.help`, as the retained story shows it: the bare button (the tooltip
+    // comes after a real 0.6 s rest).
+    if ui.button("Run", .help(ImText(args[text: text]))) { env.action("run") }
   }
 
   static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {

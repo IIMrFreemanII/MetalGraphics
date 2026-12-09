@@ -209,7 +209,21 @@ extension ImmediateContext {
         )
         var color = t.color
         color.w *= dim
-        graphics.draw(textLayout: self.textCache.layouts[Int(t.layout)], at: e.apply(origin - half), color: color, scale: k)
+        if t.rich >= 0 {
+          let rich = nodes.richs[t.rich]
+          self.richPaintScratch.removeAll(keepingCapacity: true)
+          for r in 0..<Int(rich.count) {
+            let p = nodes.richPaints[rich.paintStart + Int32(r)]
+            var text = p.text, underline = p.underline, strike = p.strikethrough
+            text.w *= dim; underline.w *= dim; strike.w *= dim
+            self.richPaintScratch.append(TextRunPaint(text: text, underline: underline, strikethrough: strike))
+          }
+          graphics.draw(
+            textLayout: self.textCache.layouts[Int(t.layout)], at: e.apply(origin - half), color: color,
+            paints: self.richPaintScratch, scale: k)
+        } else {
+          graphics.draw(textLayout: self.textCache.layouts[Int(t.layout)], at: e.apply(origin - half), color: color, scale: k)
+        }
       }
     } else if kind == .image, dim > 0 {
       self.drawImage(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
@@ -389,6 +403,7 @@ extension ImmediateContext {
         add(t.hash)
         add(t.color)
         add(UInt64(t.layout))
+        if t.rich >= 0 { add(self.nodes.richs[t.rich].paintHash) }
       } else if kind[i] == .image {
         let p = self.nodes.images[payload[i]]
         add(UInt64(UInt32(bitPattern: p.source)) | UInt64(p.mode.rawValue) << 32 | (p.template ? 1 << 40 : 0))
@@ -433,6 +448,7 @@ extension ImmediateContext {
     let meta = self.nodes.meta[self.hoverIndex]
     guard meta >= 0 else { return nil }
     let m = self.nodes.metas[meta]
+    if !m.help.isEmpty { return self.string(m.help) }
     return m.tooltip ? self.string(m.label) : nil
   }
 }

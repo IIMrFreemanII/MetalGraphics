@@ -104,9 +104,10 @@ class StorybookTestCase: XCTestCase {
     XCTAssertTrue(shown, message.isEmpty ? "the window shows no \"\(label)\"" : message, file: file, line: line)
   }
 
-  /// Every item the window lists.
+  /// Every item the window lists, up to inspect's largest limit (its default, 200, is less than
+  /// the sidebar's rows alone).
   func allItems() async throws -> [AutomationValue] {
-    try await self.backend.execute(["op": "inspect"])["elements"].array ?? []
+    try await self.backend.execute(["op": "inspect", "limit": 1000])["elements"].array ?? []
   }
 
   func selection() -> StoryID { Store.read { $0.selection } }

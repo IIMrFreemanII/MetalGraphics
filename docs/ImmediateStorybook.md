@@ -158,11 +158,12 @@ the panel runs, then answers `storybook.inspect`.
   every story's play function, the Interactions panel.
 - `StorybookAutomationTests`: every command does what its menu item does; errors; save and restore.
 - The group tests (`FoundationStoryTests`, `ControlStoryTests`, `SurfaceStoryTests`,
-  `ChromeStoryTests`): every story draws in light and dark, and each component's first story has a
+  `ChromeStoryTests`, and for the Chat group and the editor chrome `ChatBasicsStoryTests`,
+  `ChatCardStoryTests`, `ChatTextStoryTests`): every story draws in light and dark, and each component's first story has a
   golden in both looks under `__Snapshots__/<Group>StoryTests/`. Re-record with
   `RECORD_SNAPSHOTS=1 swift test --filter ImmediateStorybookTests` and look at each diff.
-- `ParityTests`: the catalog has the retained catalog's components (all groups bar Chat and
-  Immediate, minus `CompletionList` and `StatusBar`), in the same groups and order, with the same
+- `ParityTests`: the catalog has the retained catalog's components (every group bar
+  Immediate, with no exemptions), in the same groups and order, with the same
   story names in the same order and the same arg names; every `source` file exists; every story
   overrides only its component's args; every component `ImmediateParityTests.counterparts` names
   has a story where the retained Storybook has one. The test target depends on the retained
@@ -190,7 +191,9 @@ frame; a story is restarted (not rebuilt) on a new `revision`.
 few frames, 10 frames of the window's update and layout (the frame closure with everything it
 records; drawing is `Graphics2D`'s) allocate nothing for seven stories (Button/Styles,
 Toggle/On, Table/People, CodeEditor/Swift, DockArea/Workspace, Glass/Popover,
-CalendarView/October), each in Auto and Both, with every addon panel shown in turn, and for the
+CalendarView/October, and from the Chat group and the editor chrome ChatMessage/Assistant,
+MarkdownText/Reply, DiffView/Default, CompletionList/Candidates, ToolCallCard/Expanded and
+ChatComposer/Running), each in Auto and Both, with every addon panel shown in turn, and for the
 Docs page of Toggle.
 
 Two allocators the budget test found, both Swift, not the library: a story's renderer read out of
@@ -203,12 +206,15 @@ counted. `BUDGET_TRACE=1` prints the call stacks of the first allocations of an 
 
 ## Known gaps
 
-- The editor stories have no LSP: `CompletionList` and `StatusBar` (the Editor app's) are not
-  shown; the Renderer's chat has no counterpart.
+- The editor stories have no LSP: `CompletionList` and `StatusBar` are drawn from their args, as
+  the retained stories draw them, not fed by a language server.
 - The retained Storybook's *Immediate* group has no place here: every story is immediate.
-- A few goldens are not comparable with the retained ones by size (`size differs` in
-  `docs/ImmediateStorybookComparison.md`: `FindBar`, `Form`, `Help`, `SidebarLink`, `TextField`,
-  `Toolbar`, ...): the immediate stories lay out in their own widths. The report is for looking
+- `Form`, `Scrim` and `Toolbar` are not comparable with the retained goldens by size (`size
+  differs` in `docs/ImmediateStorybookComparison.md`): the retained golden of a fullscreen story is
+  cropped with a margin that takes in the dock chrome around the canvas, so its content box is the
+  whole image; the immediate golden is the bare canvas. `DockRail` compares in light only: the
+  retained dark golden's content box is narrower than its light one. The report is for looking
   at, not a gate.
-- Idle and live frame cost (`perf`) and the live MCP check are not part of the tests; run them
-  through `Tools/mcp_client.py` after a change.
+- Idle cost and the MCP commands are checked headless by `Tools/smoke.py` (every app must go idle
+  alone); a check of the live window (`perf` on real frames) is still run by hand through
+  `Tools/mcp_client.py` after a change.

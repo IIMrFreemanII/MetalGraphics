@@ -268,12 +268,16 @@ extension ImmediateContext {
     return action
   }
 
+  /// The fixed width from which the full find bar keeps the replacement in its one row.
+  public static var findBarInlineWidth: Float { 900 }
+
   /// What the full find bar asks for this frame.
   public enum FindBarAction: Sendable, Equatable { case next, previous, replace, replaceAll, done }
 
   /// An editor's find bar: the `query` field, the match count ("2 of 8", "No results"), previous
-  /// and next, the Aa, Word and .* options, and Done; with `showReplace` a second row with the
-  /// `replacement` field and Replace / All. Return in the query goes to the next match (⇧Return
+  /// and next, the Aa, Word and .* options, and Done; with `showReplace` the `replacement`
+  /// field and Replace / All: in the same row, after a hairline, when the style fixes a width of
+  /// `findBarInlineWidth` or more (as the retained bar), else in a second row. Return in the query goes to the next match (⇧Return
   /// the previous), Return in the replacement replaces, Escape is Done. The state stays the
   /// app's: `matchCount` and `current` (0-based) are what it found. `FindBar` immediate.
   ///
@@ -285,13 +289,20 @@ extension ImmediateContext {
   ) -> FindBarAction? {
     let theme = self.theme
     var action: FindBarAction?
-    var bar = style.padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs).spacing(theme.spacing.xs)
-      .background(.barOverContent).border(.separator, width: 0.5)
+    // A bar given a width that holds them all has the replacement in its one row, as the retained
+    // `FindBar` does: 36 tall at least, a hairline before the replacement and the bar's own under
+    // it. Any other (what it is offered is not known here) stacks the replacement under the rest.
+    let inline = showReplace && style.spec.x.mode == .fixed && style.spec.x.value >= Self.findBarInlineWidth
+    var bar = inline
+      ? style.background(.barOverContent)
+      : style.padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs).spacing(theme.spacing.xs)
+        .background(.barOverContent).border(.separator, width: 0.5)
     if bar.spec.x.mode == .fit, bar.spec.x.max == .infinity { bar.spec.x.mode = .grow }
     self.open(.vstack, bar, align: float2(0, 0))
-    self.open(.hstack, Style().spacing(theme.spacing.sm).fill(.horizontal), align: float2(0, 0.5))
+    let row = Style().spacing(theme.spacing.sm).fill(.horizontal)
+    self.open(.hstack, inline ? row.padding(horizontal: theme.spacing.md).frame(minHeight: 36) : row, align: float2(0, 0.5))
     let queryID = self.id("Find")
-    self.textField("Find", text: &query, prompt: "Find", .frame(width: 220))
+    self.textField("Find", text: &query, prompt: "Find", icon: inline ? .magnifier : nil, .frame(width: 220))
     if self.isFocused(queryID) {
       if self.takeKey(.return, modifiers: .shift) { action = .previous } else if self.takeKey(.return) { action = .next }
     }
@@ -305,10 +316,18 @@ extension ImmediateContext {
     self.toggleChip("Aa", isOn: &caseSensitive)
     self.toggleChip("Word", isOn: &wholeWord)
     self.toggleChip(".*", isOn: &regex)
+    if inline {
+      self.append(.divider, Style().frame(width: 0.5, height: 18).background(.separator))
+      let replaceID = self.id("Replace field")
+      self.textField("Replace field", text: &replacement, prompt: "Replace", .frame(width: 160))
+      if self.isFocused(replaceID), self.takeKey(.return) { action = .replace }
+      if self.button("Replace") { action = .replace }
+      if self.button("All") { action = .replaceAll }
+    }
     self.append(.spacer, Style())
     if self.button("Done") { action = .done }
     self.close()
-    if showReplace {
+    if showReplace, !inline {
       self.open(.hstack, Style().spacing(theme.spacing.sm).fill(.horizontal), align: float2(0, 0.5))
       let replaceID = self.id("Replace field")
       self.textField("Replace field", text: &replacement, prompt: "Replace", .frame(width: 220))
@@ -317,6 +336,7 @@ extension ImmediateContext {
       if self.button("All") { action = .replaceAll }
       self.close()
     }
+    if inline { self.append(.divider, Style().frame(height: 0.5).frame(maxWidth: .infinity).background(.separator)) }
     self.close()
     if self.takeKey(.escape) { action = .done }
     return action

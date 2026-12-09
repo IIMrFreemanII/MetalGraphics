@@ -22,6 +22,8 @@ layout. Sorted worst first.
 | ContextMenu | Surfaces | 32.0 | 31.7 |  |
 | AnimatedIcon | Foundations | 8.3 | 28.2 |  |
 | ListRow | Lists | 22.0 | 21.4 |  |
+| CompletionList | Editor | 7.6 | 19.7 |  |
+| MentionPopup | Chat | 6.6 | 18.5 |  |
 | ScrollIndicator | Foundations | 17.8 | 17.7 |  |
 | KindBadge | Lists | 17.2 | 16.9 |  |
 | Tooltip | Surfaces | 8.8 | 16.1 |  |
@@ -35,8 +37,12 @@ layout. Sorted worst first.
 | SidebarTitle | Navigation | 9.8 | 10.8 |  |
 | CodeEditor | Editor | 10.8 | 10.6 |  |
 | Popover | Surfaces | 8.0 | 10.6 |  |
+| Help | Surfaces | 9.5 | 9.4 |  |
 | ProgressView | Controls | 9.4 | 9.3 |  |
+| ReferenceChip | Chat | 9.1 | 8.9 |  |
 | CalendarView | Pickers | 6.0 | 8.7 |  |
+| FindBar | Editor | 7.3 | 8.5 |  |
+| ApprovalCard | Chat | 8.0 | 8.3 |  |
 | Alert | Surfaces | 5.5 | 8.0 |  |
 | TrafficLights | Window | 7.8 | 7.8 |  |
 | Slider | Controls | 4.1 | 7.8 |  |
@@ -44,37 +50,43 @@ layout. Sorted worst first.
 | DockTabBar | Docking | 6.4 | 6.3 |  |
 | TimePanel | Pickers | 4.3 | 6.3 |  |
 | Table | Lists | 6.2 | 6.0 |  |
+| ThinkingBlock | Chat | 6.1 | 5.8 |  |
+| ChatMessage | Chat | 6.0 | 5.9 |  |
 | Sheet | Surfaces | 3.6 | 5.4 |  |
 | DropMarkers | Docking | 5.3 | 5.2 |  |
 | TitleBar | Window | 5.1 | 4.8 |  |
 | SecureField | Controls | 5.0 | 5.0 |  |
 | Toggle | Controls | 5.0 | 4.9 |  |
 | Divider | Foundations | 4.8 | 4.8 |  |
+| SidebarLink | Navigation | 4.5 | 4.8 |  |
 | ColorWell | Pickers | 4.8 | 1.8 |  |
+| Sidebar | Navigation | 4.2 | 4.6 |  |
 | LabeledContent | Controls | 4.4 | 4.2 |  |
+| NavigationBar | Navigation | 4.0 | 3.9 |  |
+| DisclosureGroup | Controls | 3.6 | 3.8 |  |
+| TextField | Controls | 3.6 | 3.4 |  |
 | DockGap | Docking | 3.6 | 3.5 |  |
 | Picker | Controls | 3.6 | 3.4 |  |
 | DatePicker | Pickers | 3.2 | 3.0 |  |
+| DiffView | Chat | 3.2 | 3.1 |  |
 | FloatingPanel | Docking | 3.0 | 2.3 |  |
-| Stepper | Controls | 3.0 | 2.8 |  |
-| DockArea | Docking | 1.2 | 2.7 |  |
-| Glass | Foundations | 2.2 | 1.0 |  |
+| DockArea | Docking | 1.2 | 2.8 |  |
+| MarkdownText | Chat | 2.6 | 2.5 |  |
+| Stepper | Controls | 2.6 | 2.4 |  |
+| Glass | Foundations | 2.5 | 0.9 |  |
+| PlanChecklist | Chat | 2.2 | 2.1 |  |
 | Window | Window | 1.8 | 2.0 |  |
-| DockRail | Docking | - | 1.9 | light: size differs (1120x521 vs 2001x521) |
+| StatusBar | Editor | 2.0 | 1.7 |  |
 | Palette | Foundations | 1.9 | 1.8 |  |
+| NavigationSplitView | Navigation | 0.5 | 1.8 |  |
+| ToolCallCard | Chat | 1.7 | 1.5 |  |
+| ChatComposer | Chat | 1.3 | 1.5 |  |
 | DropPreview | Docking | 1.4 | 1.3 |  |
 | ColorPicker | Pickers | 1.2 | 1.2 |  |
-| Typography | Foundations | 0.9 | 0.9 |  |
-| DisclosureGroup | Controls | - | - | light: size differs (639x136 vs 641x185); dark: size differs (639x136 vs 641x185) |
-| FindBar | Editor | - | - | light: size differs (1840x130 vs 1841x60); dark: size differs (1840x130 vs 1841x60) |
+| DockRail | Docking | 0.9 | - | dark: size differs (1984x521 vs 1226x519) |
+| Typography | Foundations | 0.0 | 0.0 |  |
 | Form | Forms | - | - | light: size differs (1098x576 vs 2124x962); dark: size differs (1098x576 vs 2124x962) |
-| Help | Surfaces | - | - | light: size differs (280x127 vs 87x43); dark: size differs (252x113 vs 87x43) |
-| NavigationBar | Navigation | - | - | light: size differs (1040x63 vs 1041x48); dark: size differs (1040x63 vs 1041x48) |
-| NavigationSplitView | Navigation | - | - | light: size differs (1359x721 vs 2124x780); dark: size differs (1359x720 vs 2124x780) |
 | Scrim | Surfaces | - | - | light: size differs (1110x529 vs 2124x962); dark: size differs (1109x529 vs 2124x962) |
-| Sidebar | Navigation | - | - | light: size differs (424x189 vs 445x481); dark: size differs (424x189 vs 445x481) |
-| SidebarLink | Navigation | - | - | light: size differs (134x53 vs 425x53); dark: size differs (134x53 vs 425x53) |
-| TextField | Controls | - | - | light: size differs (640x47 vs 457x47); dark: size differs (640x47 vs 457x47) |
 | Toolbar | Navigation | - | - | light: size differs (2075x318 vs 2124x620); dark: size differs (2075x318 vs 2124x620) |
 
-48 of 59 components compared in at least one look; the mean over 95 compared images is 8.6 %.
+68 of 71 components compared in at least one look; the mean over 135 compared images is 7.6 %.

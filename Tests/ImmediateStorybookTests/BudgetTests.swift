@@ -14,9 +14,12 @@ import XCTest
 /// and layout, the frame closure and everything it records; drawing is `Graphics2D`'s, measured
 /// by its own tests.
 final class BudgetTests: StorybookTestCase {
-  /// The stories measured: a control, a toggle, a table, the code editor, the dock, glass, a calendar.
+  /// The stories measured: a control, a toggle, a table, the code editor, the dock, glass, a calendar,
+  /// and the chat and editor chrome components.
   private static let stories = [
     "Button/Styles", "Toggle/On", "Table/People", "CodeEditor/Swift", "DockArea/Workspace", "Glass/Popover", "CalendarView/October",
+    "ChatMessage/Assistant", "MarkdownText/Reply", "DiffView/Default", "CompletionList/Candidates", "ToolCallCard/Expanded",
+    "ChatComposer/Running",
   ]
   private static let panels = ["controls", "actions", "source", "inspector", "interactions"]
   /// `StorybookState.appearances`: Auto and Both.
