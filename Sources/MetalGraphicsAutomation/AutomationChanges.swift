@@ -23,7 +23,8 @@ struct AutomationSnapshot: Sendable {
 }
 
 extension AutomationInspector {
-  func snapshot(root: UIElement, context: UIContext, size: float2) -> AutomationSnapshot {
+  /// `kept` hears each element kept, with its id: the app graph reads more of it.
+  func snapshot(root: UIElement, context: UIContext, size: float2, kept keep: ((UIElement, String) -> Void)? = nil) -> AutomationSnapshot {
     var snapshot = AutomationSnapshot()
     var kept: [(UIElement, AutomationSnapshot.Item)] = []
     var index: [ObjectIdentifier: Int] = [:]
@@ -61,6 +62,7 @@ extension AutomationInspector {
       let id = id(element)
       snapshot.items[id] = item
       snapshot.order.append(id)
+      keep?(element, id)
     }
     if let focused = context.focused, focused.mounted {
       snapshot.focused = id(focused)

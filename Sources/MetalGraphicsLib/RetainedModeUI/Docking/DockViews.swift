@@ -117,6 +117,10 @@ final class DockPanelHost : SingleChildElement {
   }
 }
 
+extension DockPanelHost: AutomationPanelScoped {
+  package var automationPanelID: String { self.panel.id }
+}
+
 // MARK: - Tab group
 
 /// How one of the two tab styles is laid out and drawn: see `DockTabStyle`.

@@ -9,3 +9,9 @@ package protocol AutomationLabelled: AnyObject {
 package protocol AutomationSelectable: AnyObject {
   var automationSelected: Bool { get }
 }
+
+/// The root of a dock panel's content: automation's app graph says which panel an element is
+/// in by the nearest one above it.
+package protocol AutomationPanelScoped: AnyObject {
+  var automationPanelID: String { get }
+}

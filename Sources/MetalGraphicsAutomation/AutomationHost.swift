@@ -118,6 +118,8 @@ import simd
     headless = backend; live = nil; self.commands = commands
   }
   static func handle(_ request: AutomationValue) async -> AutomationValue { await respond(request) }
+  /// The app a headless session serves, whose windows the app graph reads; nil in a live app.
+  static var headlessApp: HeadlessApp? { headless?.app }
   static func stopServing() { headless = nil; commands = [:] }
 
   private static func execute(_ request: AutomationValue) async throws -> AutomationValue {
@@ -349,7 +351,7 @@ import simd
     }
   }
 
-  private nonisolated static func processCPUSeconds() -> Double {
+  nonisolated static func processCPUSeconds() -> Double {
     var usage = rusage()
     getrusage(RUSAGE_SELF, &usage)
     func seconds(_ time: timeval) -> Double { Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000 }

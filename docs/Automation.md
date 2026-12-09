@@ -203,6 +203,11 @@ The commands update the same document model and undo history as the UI. `command
 | `camera.look`, `camera.fly` | see "Held input and free flight" |
 | `viewport.setShading`, `viewport.setProjection`, `viewport.setOverlays`, `view.snap` | see "Viewport shading, projection and views" |
 | `chat.*` | see "Chat" |
+| `graph.query` | `query` (words or `mg://` ids), optional `kinds`, `depth` 1–3, `budget` 300–6000 tokens: the live app graph's matches and their neighbours. Returns `text` (NODE/EDGE lines), `version`, `nodes` (`id`, `kind`, `label`). See [AppGraph.md](AppGraph.md) |
+| `graph.explain` | `id` (an `mg://` id or words): one item with its attributes and links |
+| `graph.path` | `from`, `to`: the shortest chain of links between two items |
+| `graph.report` | optional `since: true` (diff against the selected chat's last turn), `budget`: counts, hubs, groups, bridges |
+| `graph.inspect` | none: `version`, `nodes`, `edges`, `kinds`, `providers`, `contributions` (reads per provider) |
 | `state.save`, `state.restore` | the scene, its file, the selection and the cameras, for `state` and `relaunch` |
 
 `scene.add` requires shape (cube, sphere or plane). Add and transform accept optional name, position, rotation in degrees, scale, and color. `scene.transform` defaults to the selection; supply id to address another object. A group UUID merges consecutive changes into one undo entry. `scene.light` takes direction, `scene.shadows` takes enabled, and file commands require an absolute path. `scene.select` takes id or null to clear selection.

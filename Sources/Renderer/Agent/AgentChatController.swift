@@ -82,6 +82,8 @@ final class AgentChatController {
   }
 
   private var active: Active?
+  /// Recording the graph as the last turn ended; a send waits for it, so its diff is complete.
+  private var pendingBaseline: Task<Void, Never>?
 
   init(store: AgentChatStore = .shared, document: SceneDocument = .shared, cameras: RendererCameras = .shared,
        environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -105,12 +107,25 @@ final class AgentChatController {
     guard !text.isEmpty || !draft.images.isEmpty else { throw ControllerError.empty }
     guard let chat = store.chat(chatID) else { throw ControllerError.notFound }
     let (message, images) = try await compose(text: text, draft: draft, chat: chat)
+    await pendingBaseline?.value
     if let active, active.chatID == chatID, !active.finished {
-      deliverMidTurn(message, images: images, to: active)
+      let graph = await host.graph.summary(since: RendererGraph.startKey(chatID), label: "this turn began")
+      deliverMidTurn(message, images: images, to: active, graph: graph)
       return
     }
     guard active == nil else { throw ControllerError.busy }
-    try start(message, images: images, chat: chat)
+    let graph = await graphBlock(chat: chatID)
+    // Another send may have started a turn while the graph was read.
+    guard active == nil else { throw ControllerError.busy }
+    try start(message, images: images, chat: store.chat(chatID) ?? chat, graph: graph)
+  }
+
+  /// The `<graph>` block of a turn's first message: the app now, and what changed since the
+  /// chat's last turn ended. Records the graph as this turn begins, for `graph_report`.
+  private func graphBlock(chat: UUID) async -> String {
+    let summary = await host.graph.summary(since: RendererGraph.endKey(chat))
+    await host.graph.record(RendererGraph.startKey(chat))
+    return summary
   }
 
   private func compose(text: String, draft: Draft, chat: AgentChat) async throws -> (AgentUserMessage, [Data]) {
@@ -151,7 +166,7 @@ final class AgentChatController {
             "file": capture.url.map { .string($0.lastPathComponent) } ?? .null]
   }
 
-  private func start(_ message: AgentUserMessage, images: [Data], chat: AgentChat) throws {
+  private func start(_ message: AgentUserMessage, images: [Data], chat: AgentChat, graph: String? = nil) throws {
     let viewportID = cameras.contextSnapshot["viewportID"].string
     let number = chat.nextTurnNumber
     let mode = chat.mode
@@ -167,7 +182,7 @@ final class AgentChatController {
     turn.undoGroup = active.undoGroup
     let seed = chat.seed
     let userMessage = AgentPrompts.userMessage(text: message.text, references: message.references, images: images,
-                                               context: context(for: chat, viewportID: viewportID), seed: seed)
+                                               context: context(for: chat, viewportID: viewportID), seed: seed, graph: graph)
     store.update(chat.id) { chat in
       if chat.turns.isEmpty { chat.title = AgentPrompts.title(for: message.text) }
       chat.seed = nil
@@ -216,11 +231,12 @@ final class AgentChatController {
                         directory: workspace, toolSocket: socket, toolToken: token)
   }
 
-  private func deliverMidTurn(_ message: AgentUserMessage, images: [Data], to active: Active) {
+  private func deliverMidTurn(_ message: AgentUserMessage, images: [Data], to active: Active, graph: String? = nil) {
     active.references += message.references
     let chat = store.chat(active.chatID)
     active.transport.send(AgentPrompts.userMessage(text: message.text, references: message.references, images: images,
-                                                   context: chat.map { context(for: $0, viewportID: active.viewportID) }, seed: nil))
+                                                   context: chat.map { context(for: $0, viewportID: active.viewportID) }, seed: nil,
+                                                   graph: graph))
     appendBlock(.interjection(message), to: active)
   }
 
@@ -572,6 +588,9 @@ final class AgentChatController {
     }
     self.active = nil
     self.status = nil
+    // The graph as this turn left the app: the next turn's "since your last turn" starts here.
+    let graph = host.graph, key = RendererGraph.endKey(active.chatID)
+    pendingBaseline = Task { @MainActor in await graph.record(key) }
     active.transport.closeInput()
     store.flush()
     // Give the process a moment to exit on its own after its input closes.

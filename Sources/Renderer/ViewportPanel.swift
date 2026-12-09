@@ -17,7 +17,8 @@ final class ViewportPanel: DocumentPanel, @unchecked Sendable {
     super.mount(context)
     AgentHover.shared.changes.add(self, token: 1)
     RendererTools.shared.changes.add(self, token: 2)
-    RendererCameras.shared.register(id: automationID, token: automationToken, camera: storedCamera, options: options) { [weak self] name, arguments in
+    RendererCameras.shared.register(id: automationID, token: automationToken, camera: storedCamera, options: options,
+                                    gpu: gpuReader) { [weak self] name, arguments in
       guard let self, self.context != nil else { throw AutomationError("viewport_unavailable", "Viewport is no longer mounted.") }
       return try self.automateCamera(name, arguments: arguments)
     }
@@ -169,6 +170,8 @@ final class ViewportPanel: DocumentPanel, @unchecked Sendable {
   /// The overlays' fade while the camera is being moved.
   private var fades: [EffectElement] = []
   private var gpuMilliseconds: Double?
+  /// The engine's GPU time, for the app graph.
+  private let gpuReader = GPUTimeReader()
   private var problem = ""
   private var counts = (objects: 0, lights: 0)
 
@@ -181,6 +184,7 @@ final class ViewportPanel: DocumentPanel, @unchecked Sendable {
     super.init()
     do {
       let engine = try SceneGPU(device: GPUDevice.main)
+      gpuReader.engine = engine
       let viewport = RenderViewport { [weak self] size in
         guard let self else { throw CancellationError() }
         let state = self.document.snapshot

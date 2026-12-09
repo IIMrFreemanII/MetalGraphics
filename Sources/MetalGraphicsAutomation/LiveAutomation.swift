@@ -7,7 +7,6 @@ import simd
 /// Automation of the application's real retained windows. Trees and frames are touched only
 /// in their owner's mailbox; AppKit windows and native panels stay on the main actor.
 @MainActor public final class LiveAutomation {
-  private var inspectors: [String: AutomationInspector] = [:]
   /// Key presses are typed on the windows' threads: the key layout is read here, on the main one.
   public init() { HeadlessWindow.prepareKeyLayout() }
 
@@ -139,12 +138,7 @@ import simd
     }
   }
 
-  private func inspector(_ id: String) -> AutomationInspector {
-    if let inspector = inspectors[id] { return inspector }
-    let inspector = AutomationInspector(namespace: id)
-    inspectors[id] = inspector
-    return inspector
-  }
+  private func inspector(_ id: String) -> AutomationInspector { AutomationInspectors.inspector(id) }
 
   /// Every window's labelled elements, for an action's `changes`. Each is read after a frame,
   /// so input and posted model changes have reached its tree.
@@ -169,7 +163,7 @@ import simd
   private func windows() async throws -> AutomationValue {
     let live = WindowRegistry.live
     let ids = Set(live.map(\.automationID))
-    inspectors = inspectors.filter { ids.contains($0.key) }
+    AutomationInspectors.keep(ids)
     var result: [AutomationValue] = []
     for handle in live {
       let view = WindowRegistry.view(for: handle)
@@ -323,17 +317,7 @@ import simd
   }
 
   private func onRenderer(_ handle: WindowHandle, _ work: @escaping @Sendable (RootViewRenderer) throws -> AutomationValue) async throws -> AutomationValue {
-    try await withCheckedThrowingContinuation { continuation in
-      let completion = RendererCompletion(continuation)
-      let timeout = DispatchWorkItem { completion.finish(.failure(AutomationError("window_timeout", "Window did not finish automation within 5 seconds"))) }
-      completion.timeout = timeout
-      DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
-      handle.postAutomation { renderer in
-        guard completion.isPending else { return }
-        guard let renderer else { completion.finish(.failure(AutomationError("window_closed", "Window closed before automation ran"))); return }
-        completion.finish(Result { try work(renderer) })
-      }
-    }
+    try await AutomationRendererHop.run(handle, timeout: 5, work)
   }
 
   private nonisolated static func image(width: Int, height: Int, bgra: [UInt8]) -> CGImage {
@@ -346,22 +330,4 @@ import simd
 private final class SnapshotBox: @unchecked Sendable {
   var snapshot = AutomationSnapshot()
   var scene = ""
-}
-
-private final class RendererCompletion: @unchecked Sendable {
-  private let lock = NSLock()
-  private var continuation: CheckedContinuation<AutomationValue, Error>?
-  var timeout: DispatchWorkItem?
-  init(_ continuation: CheckedContinuation<AutomationValue, Error>) { self.continuation = continuation }
-  var isPending: Bool { lock.withLock { continuation != nil } }
-  func finish(_ result: Result<AutomationValue, Error>) {
-    let (continuation, timeout) = lock.withLock {
-      let value = (self.continuation, self.timeout)
-      self.continuation = nil; self.timeout = nil
-      return value
-    }
-    guard let continuation else { return }
-    timeout?.cancel()
-    continuation.resume(with: result)
-  }
 }
