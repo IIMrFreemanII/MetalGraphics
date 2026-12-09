@@ -42,6 +42,17 @@ import MetalGraphicsLib
         try setArg(name, a["value"])
         return inspect()
       },
+      "storybook.showPanel": { a in
+        guard let name = a["panel"].string?.lowercased(), StorybookDock.kindIDs.contains(name) else {
+          throw invalid("panel must be one of \(StorybookDock.kindIDs.joined(separator: ", ")).")
+        }
+        StorybookCommands.showPanel(name)
+        return inspect()
+      },
+      "storybook.resetLayout": { _ in
+        StorybookCommands.resetLayout()
+        return inspect()
+      },
       "storybook.replay": { _ in
         let model = StorybookModel.shared
         let group = StoryRegistry.catalog().component(model.selection.component)?.group
@@ -85,6 +96,7 @@ import MetalGraphicsLib
       "args": .object(Dictionary(uniqueKeysWithValues: args)),
       "actions": .number(Double(model.actions.count)),
       "replays": .number(Double(model.replays)),
+      "panels": .array(StorybookDock.openKinds().map { .string($0) }),
     ]
   }
 

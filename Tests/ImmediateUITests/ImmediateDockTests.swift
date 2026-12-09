@@ -193,6 +193,26 @@ final class ImmediateDockTests: XCTestCase {
     XCTAssertEqual(m.changes, 1)
   }
 
+  func testAnUnclosableTabHasNoCloseButtonAndStays() {
+    let m = Model()
+    let h = ImmediateHarness(size: float2(400, 300)) { ui in
+      ui.dockArea(
+        "dock", layout: &m.layout, host: "main", panel: { id in ui.text(ImText("content of \(id)")) },
+        panelInfo: { id in ImmediateContext.DockTabInfo(.empty, closable: id != "scene") })
+    }
+    h.step(frames: 3)
+    XCTAssertNil(h.context.node(labelled: "Close Scene"), "no cross on the unclosable tab")
+    XCTAssertNotNil(h.context.node(labelled: "Close Assets"))
+    XCTAssertNotNil(h.rect("Scene"), "the tab is there")
+    h.tap("Scene")
+    h.step(frames: 2)
+    XCTAssertNotNil(m.layout.panels["scene"])
+    h.tap("Close Assets")
+    h.step(frames: 2)
+    XCTAssertNil(m.layout.panels["assets"], "the other closes")
+    XCTAssertNotNil(m.layout.panels["scene"])
+  }
+
   func testDraggingATabOntoAnotherGroupsMiddleJoinsIt() {
     let m = Model()
     let h = harness(m)

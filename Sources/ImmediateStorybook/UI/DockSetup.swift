@@ -28,30 +28,41 @@ enum StoryDock {
     return layout
   }()
 
-  /// Whether `layout` is one this app can show: its panels are the app's, each placed once.
+  /// Whether `layout` is one this app can show: its panels are the app's, each placed once, and
+  /// the canvas is among them (it cannot be closed, so a layout without it is not one this app
+  /// saved). Other panels may be closed: the Panels menu brings them back.
   static func isValid(_ layout: DockLayout) -> Bool {
-    guard layout.host(host) != nil, Set(layout.panels.keys) == Set(ids) else { return false }
-    return ids.allSatisfy { layout.host(containing: $0) != nil }
+    guard layout.host(host) != nil, layout.panels["canvas"] != nil, Set(layout.panels.keys).isSubset(of: ids) else { return false }
+    return layout.panels.keys.allSatisfy { layout.host(containing: $0) != nil }
   }
 
-  /// A panel closed with its tab comes back, in a group of its own along the bottom.
-  static func ensurePanels(_ layout: inout DockLayout) {
-    for (id, title) in zip(ids, titles) where layout.panels[id] == nil || layout.host(containing: id) == nil {
-      _ = layout.addPanel(kind: "storybook", title: title, id: id)
-      _ = layout.place(.group([id]), at: .hostEdge(host, .bottom))
+  /// A tab's info: only the unclosable flag, the title and icon come from the layout.
+  static func info(_ id: String) -> ImmediateContext.DockTabInfo {
+    ImmediateContext.DockTabInfo(.empty, closable: id != "canvas")
+  }
+
+  /// Puts a closed panel back where the default layout has it: a tab of the addon group, or, when
+  /// that group is gone, a group of its own along the bottom. Then shows it.
+  static func show(_ id: String, in layout: inout DockLayout) {
+    guard let index = ids.firstIndex(of: id) else { return }
+    if layout.panels[id] == nil || layout.host(containing: id) == nil {
+      _ = layout.addPanel(kind: "storybook", title: titles[index], id: id)
+      if layout.node("storybook.panels") != nil {
+        _ = layout.place(.group([id]), at: .node("storybook.panels", .center))
+      } else {
+        _ = layout.place(.group([id]), at: .hostEdge(host, .bottom))
+      }
     }
+    layout.select(panel: id)
   }
 
   /// The dock of the main window, and the windows its torn-out panels are in.
   static func frame(_ ui: ImmediateContext, _ s: inout StorybookState) {
     s.dockRoom = ui.lastRect(dockID)
-    let changed = ui.dockArea(dockID, layout: &Store.dock.layout, host: host, .fill()) { id in
+    let changed = ui.dockArea(dockID, layout: &Store.dock.layout, host: host, .fill(), panel: { id in
       panel(ui, id, &s, inMain: true)
-    }
-    if changed {
-      ensurePanels(&Store.dock.layout)
-      ui.requestFrame()
-    }
+    }, panelInfo: info)
+    if changed { ui.requestFrame() }
     let layout = Store.dock.layout
     if layout != s.savedDock {
       s.savedDock = layout
@@ -60,7 +71,7 @@ enum StoryDock {
     // The panels in windows of their own are woken with this frame, as any presented window is.
     ui.dockWindows(Store.dock, home: host, panel: { ui, id in
       Store.state.withLock { panel(ui, id, &$0, inMain: false) }
-    })
+    }, panelInfo: { info($0) })
   }
 
   /// Whether a panel is in a window of its own.
@@ -79,8 +90,20 @@ enum StoryDock {
     }
   }
 
-  /// Shows panel `id`, whichever group it is in (a command's and a test's way of choosing a tab).
+  /// Shows panel `id`, whichever group it is in, putting it back first if it was closed (the
+  /// Panels menu's and `storybook.showPanel`'s way).
   static func show(_ id: String) {
-    Store.dock.layout.select(panel: id)
+    show(id, in: &Store.dock.layout)
+  }
+
+  /// Back to the default layout (Panels > Reset Layout, `storybook.resetLayout`).
+  static func resetLayout() {
+    Store.dock.layout = defaultLayout()
+  }
+
+  /// The panels the layout places, in `ids` order (`storybook.inspect`'s `panels`).
+  static func openPanels() -> [String] {
+    let layout = Store.dock.layout
+    return ids.filter { layout.host(containing: $0) != nil }
   }
 }

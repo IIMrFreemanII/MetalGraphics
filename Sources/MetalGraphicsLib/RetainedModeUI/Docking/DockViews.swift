@@ -430,6 +430,8 @@ final class DockTabItem : MultiChildElement {
   var onPickUp: ((Input) -> Void)?
   /// A click on its cross.
   var onClose: (() -> Void)?
+  /// False for a panel of an unclosable kind: no cross, and a click closes nothing.
+  private(set) var closable = true
   private weak var context: UIContext?
   private let fill = DockTabFill()
   /// The animated glyph, playing as the tab is hovered: drawn 16 square, centred on the
@@ -440,7 +442,7 @@ final class DockTabItem : MultiChildElement {
   private let title: Text
   private let badgeText: Text
   private let press: HittableView
-  private let close: HittableView
+  private let close: DockTabCloseButton
   private var titleString = ""
   private var style: DockTabStyle = .panel
   private var metrics: DockTabMetrics { .of(self.style) }
@@ -463,7 +465,7 @@ final class DockTabItem : MultiChildElement {
     self.badgeText = Text("").font(.system(size: 10, weight: .bold)).foregroundColor(.accentForeground).lineLimit(1)
     self.badgeText.isHidden = true
     self.press = HittableView {}
-    self.close = HittableView {}
+    self.close = DockTabCloseButton { [] }
     super.init()
     self.icon.explicitHost = self.press
     self.closeIcon.explicitHost = self.close
@@ -506,6 +508,7 @@ final class DockTabItem : MultiChildElement {
   func setTitle(_ title: String, _ context: UIContext) {
     guard title != self.titleString else { return }
     self.titleString = title
+    self.close.label = "Close \(title)"
     self.title.setText(title, context)
   }
 
@@ -536,6 +539,13 @@ final class DockTabItem : MultiChildElement {
     }
     let color = info?.icon != nil ? info?.iconColor : fallback?.1
     self.icon.setForegroundColor(color ?? .secondaryLabel, context)
+    let closable = kind?.closable ?? true
+    if closable != self.closable {
+      self.closable = closable
+      self.close.isHidden = !closable
+      self.closeIcon.isHidden = !closable
+      context.invalidate([.layout, .treeOrder])
+    }
     let edited = info?.isEdited ?? false
     if edited != self.isEdited {
       self.isEdited = edited
@@ -577,7 +587,7 @@ final class DockTabItem : MultiChildElement {
   }
 
   private var trailingWidth: Float {
-    self.marksWidth + DockTabMetrics.gap + self.metrics.closeSize + self.metrics.padding * 0.5
+    self.marksWidth + (self.closable ? DockTabMetrics.gap + self.metrics.closeSize : 0) + self.metrics.padding * 0.5
   }
 
   func idealWidth() -> Float {
@@ -1329,4 +1339,11 @@ final class DockDropOverlay : UIRenderableElement {
 extension DockTabItem: AutomationLabelled {
   /// A tab is clicked by its title.
   package var automationLabel: String? { self.titleString.isEmpty ? nil : self.titleString }
+}
+
+/// A tab's cross, clicked by "Close <title>" as the immediate dock's is. Hidden, with no label to
+/// find, on a panel of an unclosable kind.
+final class DockTabCloseButton: HittableView, AutomationLabelled {
+  var label = ""
+  package var automationLabel: String? { self.label.isEmpty || self.isHidden ? nil : self.label }
 }
