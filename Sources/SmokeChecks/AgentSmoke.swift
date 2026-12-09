@@ -33,6 +33,9 @@ enum AgentSmoke {
       let missing = wanted.filter { listed[$0] == nil }
       try expect(missing.isEmpty, "agent.tools lacks \(missing.joined(separator: ", "))")
       try expect(listed["golden_update"] == "files", "golden_update is \(listed["golden_update"] ?? "missing")")
+      try expect(listed["ask_user"] == nil, "ask_user only means something inside a turn")
+      let inspected = try await s.command("chat.inspect")
+      try expect(inspected["pendingQuestion"] == .null, "no question is pending: \(inspected["pendingQuestion"].compact)")
     }
 
     Check("agent read tool") { s in

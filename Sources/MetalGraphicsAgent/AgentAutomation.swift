@@ -8,7 +8,7 @@ public enum AgentAutomation {
   public typealias Command = @MainActor (AutomationValue) async throws -> AutomationValue
 
   public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "decide", "undo",
-                                    "rewind", "runPlan", "events", "accept", "reject", "inline"]
+                                    "rewind", "runPlan", "events", "accept", "reject", "inline", "answer"]
 
   /// Every command, for the session `session()` returns when called.
   @MainActor public static func commands(_ session: @escaping @MainActor () -> AgentSession) -> [String: Command] {
@@ -23,7 +23,7 @@ public enum AgentAutomation {
 
   /// `agent.tools`: the app's tools for a terminal session (the plan and proposal tools are a chat's own).
   public static func tools(_ catalog: AgentToolCatalog) -> AutomationValue {
-    let hidden: Set<String> = ["update_plan", "propose_plan", "propose_change"]
+    let hidden: Set<String> = ["update_plan", "propose_plan", "propose_change", "ask_user"]
     return ["tools": .array(catalog.definitions.filter { !hidden.contains($0.name) }.map { definition in
       ["name": .string(definition.name), "description": .string(definition.description), "inputSchema": definition.schema,
        "effect": .string(definition.effect.rawValue)]
@@ -89,6 +89,10 @@ public enum AgentAutomation {
       }
       guard let pending = controller.pendingApprovalID else { throw AutomationError("no_approval", "Nothing is waiting for approval.") }
       controller.decide(pending, decision)
+    case "answer":
+      guard let pending = controller.pendingQuestionID else { throw AutomationError("no_question", "No question is waiting for an answer.") }
+      let choices = (a["choices"].array ?? a["choice"].string.map { [.string($0)] } ?? []).compactMap(\.string)
+      try controller.answer(pending, choices: choices, text: a["text"].string)
     case "undo", "rewind", "runPlan":
       guard let number = a["turn"].number.map(Int.init), let turn = store.chat(chatID)?.turn(number) else {
         throw AutomationError.invalid("turn must be an existing turn number.")
@@ -113,6 +117,10 @@ public enum AgentAutomation {
      "model": chat.model.map { .string($0) } ?? .null, "running": .bool(controller.runningChatID == chat.id),
      "status": controller.status.map { .string($0) } ?? .null,
      "pendingApproval": .bool(controller.pendingApprovalID != nil),
+     "pendingQuestion": controller.pendingQuestion.map { question in
+       ["question": .string(question.question), "options": .array(question.options.map { .string($0.label) }),
+        "allowOther": .bool(question.allowOther), "multiSelect": .bool(question.multiSelect)]
+     } ?? .null,
      "pendingChange": controller.pendingChange(chat: chat.id).map { .string($0.change.summary) } ?? .null,
      "idleEvents": .array((chat.idleEvents ?? []).map(eventValue)),
      "chats": .array(controller.store.summaries.map { ["id": .string($0.id.uuidString), "title": .string($0.title)] }),
@@ -154,6 +162,16 @@ public enum AgentAutomation {
     case .change(let change):
       return ["type": "change", "kind": .string(change.kind), "summary": .string(change.summary), "state": .string(change.state.rawValue),
               "preview": change.preview]
+    case .question(let question):
+      var value: [String: AutomationValue] = [
+        "type": "question", "question": .string(question.question), "options": .array(question.options.map { .string($0.label) }),
+        "allowOther": .bool(question.allowOther), "multiSelect": .bool(question.multiSelect),
+      ]
+      if let answer = question.answer {
+        value["answer"] = answer.cancelled ? ["cancelled": true]
+          : ["choices": .array(answer.choices.map(AutomationValue.string)), "text": answer.text.map(AutomationValue.string) ?? .null]
+      }
+      return .object(value)
     }
   }
 

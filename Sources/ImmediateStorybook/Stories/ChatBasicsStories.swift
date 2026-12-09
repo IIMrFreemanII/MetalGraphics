@@ -151,6 +151,79 @@ enum ApprovalCardStory {
   }
 }
 
+// MARK: - ChoiceCard
+
+enum ChoiceCardStory {
+  static let question = 0, options = 1, descriptions = 2, allowOther = 3, multiSelect = 4, resolved = 5
+
+  static func register(_ builder: inout CatalogBuilder) {
+    builder.component(
+      .chat, "ChoiceCard",
+      summary: "A question from the agent with the answers it offers: pick one or several, or type your own, then Submit; once answered, the options give way to the answer.",
+      source: "Sources/ImmediateUI/Widgets/ChatBasics.swift",
+      args: args, stories: stories, render: render, snippet: snippet
+    )
+  }
+
+  static let args: [ArgSpec] = [
+    .text("question", "Which style should Save use?", "What is asked."),
+    .lines("options", "Bordered, Prominent, Destructive", "The answers, by commas (2 to 4)."),
+    .bool("descriptions", false, "A line under each answer."),
+    .bool("allowOther", false, "A field for an answer of the user's own."),
+    .bool("multiSelect", false, "Several answers may be picked."),
+    .options("resolved", ["none", "answered", "cancelled"], "none", "How it was settled."),
+  ]
+
+  static let stories: [StorySpec] = [
+    StorySpec("Single choice", play: [.click("Prominent"), .click("Submit"), .expectAction("submit")]),
+    StorySpec("Several, with descriptions", [
+      ("multiSelect", .bool(true)), ("descriptions", .bool(true)), ("question", .text("Which styles should the toolbar offer?")),
+    ]),
+    StorySpec("Other answer", [
+      ("allowOther", .bool(true)), ("question", .text("What should the button say?")), ("options", .text("Save, Save Changes")),
+    ]),
+    StorySpec("Answered", [("resolved", .option("answered"))]),
+    StorySpec("Cancelled", [("resolved", .option("cancelled"))]),
+  ]
+
+  static let descriptionTexts: [ImText] = ["An outline on the page", "Filled with the accent", "Red, for what cannot be undone", "Greyed out"]
+
+  /// What the card holds between frames: the picks, the Other field. They start afresh when the
+  /// canvas moves to another revision (another story, other args) or app.
+  nonisolated(unsafe) static var picked: UInt8 = 0
+  nonisolated(unsafe) static var other = ""
+  nonisolated(unsafe) static var stateRevision = -1
+  nonisolated(unsafe) static var stateOwner: ObjectIdentifier?
+
+  static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
+    if env.revision != stateRevision || ObjectIdentifier(env.replays) != stateOwner {
+      stateRevision = env.revision
+      stateOwner = ObjectIdentifier(env.replays)
+      picked = 0
+      other = ""
+    }
+    let list = args[text: options]
+    let count = min(PickerStory.count(list), 4)
+    let resolution: ImText? = switch args[option: resolved] {
+    case 1: ImText("Answered: " + PickerStory.item(list, 0))
+    case 2: "Cancelled"
+    default: nil
+    }
+    let withDescriptions = args[bool: descriptions]
+    let submitted = ui.choiceCard(
+      ImText(args[text: question]), count: count, picked: &picked, other: &other, allowOther: args[bool: allowOther],
+      multiSelect: args[bool: multiSelect], resolution: resolution, .frame(width: 460)
+    ) { i in
+      ChoiceEntry(ImText(PickerStory.item(list, i)), description: withDescriptions ? descriptionTexts[i % descriptionTexts.count] : .empty)
+    }
+    if submitted { env.action("submit") }
+  }
+
+  static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
+    out.write("if ui.choiceCard(\(swiftString(args[text: question])), count: options.count, picked: &picked, other: &other\(args[bool: allowOther] ? ", allowOther: true" : "")\(args[bool: multiSelect] ? ", multiSelect: true" : ""), option: { options[$0] }) {\n  agent.answer(picked, other)\n}")
+  }
+}
+
 // MARK: - InlinePrompt
 
 enum InlinePromptStory {

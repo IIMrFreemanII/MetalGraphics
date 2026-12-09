@@ -13,6 +13,7 @@ enum ChatStories {
     PlanChecklistStory.register(&builder)
     DiffViewStory.register(&builder)
     ApprovalCardStory.register(&builder)
+    ChoiceCardStory.register(&builder)
     InlinePromptStory.register(&builder)
     ChatComposerStory.register(&builder)
     ReferenceChipStory.register(&builder)

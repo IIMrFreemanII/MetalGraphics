@@ -198,6 +198,9 @@
     "ApprovalCard": {
       "cardMode": "column"
     },
+    "ChoiceCard": {
+      "cardMode": "column"
+    },
     "InlinePrompt": {
       "cardMode": "column"
     },

@@ -20,7 +20,7 @@ final class StoryMount : SingleChildElement {
 
 enum ChatStories {
   static let all: [ComponentStories] = [
-    chatMessage, markdownText, thinkingBlock, toolCallCard, planChecklist, diffView, approvalCard, inlinePrompt, chatComposer, referenceChip,
+    chatMessage, markdownText, thinkingBlock, toolCallCard, planChecklist, diffView, approvalCard, choiceCard, inlinePrompt, chatComposer, referenceChip,
     mentionPopup,
   ]
 
@@ -290,6 +290,56 @@ enum ChatStories {
     },
     snippet: { args in
       "ApprovalCard(title: \(swiftString(args.string("title"))), detail: \(swiftString(args.string("detail")))) { decision in\n  agent.answer(decision)\n}"
+    }
+  )
+
+  // MARK: ChoiceCard
+
+  /// The lines under the sample options, in order.
+  static let choiceDescriptions = ["An outline on the page", "Filled with the accent", "Red, for what cannot be undone", "Greyed out"]
+
+  static let choiceCard = ComponentStories(
+    .chat, "ChoiceCard",
+    summary: "A question from the agent with the answers it offers: pick one or several, or type your own, then Submit; once answered, the options give way to the answer.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Chat/ChoiceCard.swift",
+    args: [
+      ArgType("question", .text, .text("Which style should Save use?"), "What is asked."),
+      ArgType("options", .lines, .text("Bordered, Prominent, Destructive"), "The answers, by commas (2 to 4)."),
+      ArgType("descriptions", .bool, .bool(false), "A line under each answer."),
+      ArgType("allowOther", .bool, .bool(false), "A field for an answer of the user's own."),
+      ArgType("multiSelect", .bool, .bool(false), "Several answers may be picked."),
+      ArgType("resolved", .options(["none", "answered", "cancelled"]), .option("none"), "How it was settled."),
+    ],
+    stories: [
+      Story("Single choice", play: [.click("Prominent"), .click("Submit"), .expectAction("submit")]),
+      Story("Several, with descriptions", ["multiSelect": .bool(true), "descriptions": .bool(true),
+                                           "question": .text("Which styles should the toolbar offer?")]),
+      Story("Other answer", ["allowOther": .bool(true), "question": .text("What should the button say?"),
+                             "options": .text("Save, Save Changes")]),
+      Story("Answered", ["resolved": .option("answered")]),
+      Story("Cancelled", ["resolved": .option("cancelled")]),
+    ],
+    render: { args, context in
+      let submitted = context.action("submit", ChoiceAnswer.self)
+      let labels = Array(args.lines("options").prefix(4))
+      let options = labels.enumerated().map { index, label in
+        ChoiceOption(label, description: args.bool("descriptions") ? choiceDescriptions[index % choiceDescriptions.count] : nil)
+      }
+      let card = ChoiceCard(question: args.string("question"), options: options, allowOther: args.bool("allowOther"),
+                            multiSelect: args.bool("multiSelect")) { submitted($0) }
+      let resolution: ChoiceResolution? = switch args.option("resolved") {
+      case "answered": .answered(ChoiceAnswer(choices: Array(labels.prefix(1))))
+      case "cancelled": .cancelled
+      default: nil
+      }
+      return StoryMount(card.frame(width: 460)) { ui in card.setResolved(resolution, ui) }
+    },
+    snippet: { args in
+      let options = args.lines("options").prefix(4).map { "ChoiceOption(\(swiftString($0)))" }.joined(separator: ", ")
+      var extra = ""
+      if args.bool("allowOther") { extra += ", allowOther: true" }
+      if args.bool("multiSelect") { extra += ", multiSelect: true" }
+      return "ChoiceCard(question: \(swiftString(args.string("question"))), options: [\(options)]\(extra)) { answer in\n  agent.answer(answer)\n}"
     }
   )
 

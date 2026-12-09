@@ -245,6 +245,54 @@ public struct AgentChangeProposal: Codable, Equatable, Sendable {
   }
 }
 
+/// A question the agent asked with `ask_user`, and how the user answered it.
+public struct AgentQuestionRecord: Codable, Equatable, Sendable {
+  public struct Option: Codable, Equatable, Sendable {
+    public var label: String
+    public var description: String?
+
+    public init(label: String, description: String? = nil) {
+      self.label = label
+      self.description = description
+    }
+  }
+
+  /// The user's answer: the labels picked and the text typed, or `cancelled` when the turn
+  /// stopped first.
+  public struct Answer: Codable, Equatable, Sendable {
+    public var choices: [String]
+    public var text: String?
+    public var cancelled: Bool
+
+    public init(choices: [String] = [], text: String? = nil, cancelled: Bool = false) {
+      self.choices = choices
+      self.text = text
+      self.cancelled = cancelled
+    }
+
+    public static let cancelled = Answer(cancelled: true)
+  }
+
+  public var id: UUID
+  public var callID: String
+  public var question: String
+  public var options: [Option]
+  public var allowOther: Bool
+  public var multiSelect: Bool
+  public var answer: Answer?
+
+  public init(id: UUID, callID: String, question: String, options: [Option], allowOther: Bool = false,
+              multiSelect: Bool = false, answer: Answer? = nil) {
+    self.id = id
+    self.callID = callID
+    self.question = question
+    self.options = options
+    self.allowOther = allowOther
+    self.multiSelect = multiSelect
+    self.answer = answer
+  }
+}
+
 public enum AgentBlock: Codable, Equatable, Sendable {
   case text(String)
   case thinking(text: String, tokens: Int?, seconds: Double?, streaming: Bool)
@@ -262,6 +310,8 @@ public enum AgentBlock: Codable, Equatable, Sendable {
   /// The app relaunched between two turns of this chain (the reason).
   case relaunch(String)
   case change(AgentChangeProposal)
+  /// A question the agent asked (`ask_user`), held until the user answers.
+  case question(AgentQuestionRecord)
 }
 
 public struct AgentBlockEntry: Codable, Equatable, Sendable {

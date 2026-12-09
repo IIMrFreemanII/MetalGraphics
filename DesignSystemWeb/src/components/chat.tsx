@@ -438,6 +438,87 @@ export function ApprovalCard({
   );
 }
 
+// ── ChoiceCard ──────────────────────────────────────────────────────────
+
+export interface ChoiceOption {
+  label: string;
+  description?: string;
+}
+
+export interface ChoiceAnswer {
+  choices: string[];
+  text?: string;
+}
+
+export type ChoiceResolution = { answered: ChoiceAnswer } | "cancelled";
+
+function choiceResolvedText(resolution: ChoiceResolution): string {
+  if (resolution === "cancelled") return "Cancelled";
+  const { choices, text } = resolution.answered;
+  const parts = [...choices, ...(text ? [`\u201C${text}\u201D`] : [])];
+  return `Answered: ${parts.length ? parts.join(", ") : "nothing"}`;
+}
+
+/**
+ * A question from an agent with the answers it offers, on a card with a 1 pt accent border (radius 6,
+ * padding 10, gap 8): the question in headline, "Choose one" or "Choose any" in tertiary subheadline,
+ * the options as `ListRow`s (26 tall, 38 with a description; the picked ones `selected`), an optional
+ * Other field, and Submit (prominent, right-aligned, disabled until a choice or text). Once `resolved`,
+ * only the question and "Answered: …" or "Cancelled" in secondary callout remain. Mirrors `ChoiceCard`,
+ * `ChoiceOption`, `ChoiceAnswer`, `ChoiceResolution`.
+ */
+export function ChoiceCard({
+  question,
+  options,
+  allowOther = false,
+  multiSelect = false,
+  selected = [],
+  otherText,
+  resolved,
+  state,
+  className,
+  style,
+}: Common & {
+  question: string;
+  options: ChoiceOption[];
+  allowOther?: boolean;
+  multiSelect?: boolean;
+  selected?: string[];
+  otherText?: string;
+  resolved?: ChoiceResolution;
+}) {
+  const tall = options.some((o) => o.description);
+  const canSubmit = selected.length > 0 || !!(allowOther && otherText?.trim());
+  return (
+    <div className={cx("mg-choice", className)} data-state={state} style={style}>
+      <div className="mg-choice__question">{question}</div>
+      {resolved ? (
+        <div className="mg-choice__resolved">{choiceResolvedText(resolved)}</div>
+      ) : (
+        <>
+          <div className="mg-choice__hint">{multiSelect ? "Choose any" : "Choose one"}</div>
+          <div className="mg-choice__options" role="listbox" aria-multiselectable={multiSelect}>
+            {options.map((o) => (
+              <ListRow
+                key={o.label}
+                label={o.label}
+                subtitle={o.description}
+                selected={selected.includes(o.label)}
+                height={tall ? 38 : 26}
+                margin={0}
+              />
+            ))}
+          </div>
+          {allowOther && <TextField placeholder="Other…" value={otherText} label="Other answer" className="mg-choice__other" />}
+          <div className="mg-choice__actions">
+            <Button variant="prominent" disabled={!canSubmit}>Submit</Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ── InlinePrompt ────────────────────────────────────────────────────────
 
 export type InlinePromptPhase = "idle" | "running" | "diff" | "values" | "accepted" | "rejected";

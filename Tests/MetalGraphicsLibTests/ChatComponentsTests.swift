@@ -277,6 +277,61 @@ final class ChatComponentsTests: XCTestCase {
     XCTAssertEqual(decisions, [.deny])
   }
 
+  // MARK: - ChoiceCard
+
+  func testAChoiceCardWaitsForAPickAndReportsIt() {
+    var answers: [ChoiceAnswer] = []
+    let card = ChoiceCard(question: "Which style?", options: [ChoiceOption("Bordered"), ChoiceOption("Prominent", description: "Filled")]) {
+      answers.append($0)
+    }
+    let h = UIHarness(size: float2(600, 300)) { card }
+    h.settle()
+    XCTAssertTrue(texts(h).contains("Choose one"))
+    XCTAssertTrue(texts(h).contains("Filled"))
+    // Submit waits for a pick.
+    h.click(at: center(text(h, "Submit")))
+    XCTAssertEqual(answers, [])
+    h.click(at: center(text(h, "Bordered")))
+    h.click(at: center(text(h, "Prominent")))
+    XCTAssertEqual(card.selection, ["Prominent"], "one pick replaces the other")
+    h.click(at: center(text(h, "Submit")))
+    XCTAssertEqual(answers, [ChoiceAnswer(choices: ["Prominent"])])
+
+    card.setResolved(.answered(ChoiceAnswer(choices: ["Prominent"])), h.context)
+    h.settle()
+    XCTAssertTrue(texts(h).contains("Answered: Prominent"))
+    XCTAssertFalse(texts(h).contains("Submit"))
+    card.setResolved(.cancelled, h.context)
+    XCTAssertTrue(texts(h).contains("Cancelled"))
+  }
+
+  func testAChoiceCardTakesSeveralPicksInOrder() {
+    var answers: [ChoiceAnswer] = []
+    let card = ChoiceCard(question: "Which?", options: [ChoiceOption("A"), ChoiceOption("B"), ChoiceOption("C")], multiSelect: true) {
+      answers.append($0)
+    }
+    let h = UIHarness(size: float2(600, 300)) { card }
+    h.settle()
+    XCTAssertTrue(texts(h).contains("Choose any"))
+    h.click(at: center(text(h, "C")))
+    h.click(at: center(text(h, "A")))
+    h.click(at: center(text(h, "Submit")))
+    XCTAssertEqual(answers, [ChoiceAnswer(choices: ["A", "C"])])
+  }
+
+  func testAChoiceCardWrapsALongQuestionUnderAOneLineLimit() {
+    let question = "Which style should be the default for the restyled Button stories in both Storybooks?"
+    let card = ChoiceCard(question: question, options: [ChoiceOption("A"), ChoiceOption("B")])
+    let h = UIHarness(size: float2(260, 400)) { VStack { card }.lineLimit(1) }
+    h.settle()
+    XCTAssertGreaterThan(text(h, question).size.y, ChoiceCardMetrics.titleFont.size * 2, "the question wraps onto several lines")
+  }
+
+  func testAChoiceCardResolvedTextSaysWhatWasAnswered() {
+    XCTAssertEqual(ChoiceCardMetrics.resolvedText(.answered(ChoiceAnswer(choices: ["A"], text: "mine"))), "Answered: A, \u{201C}mine\u{201D}")
+    XCTAssertEqual(ChoiceCardMetrics.resolvedText(.cancelled), "Cancelled")
+  }
+
   // MARK: - InlinePrompt
 
   func testAnInlinePromptWalksItsStatesAndReportsItsButtons() {

@@ -177,7 +177,42 @@ public enum AgentCoreTools {
                                required: ["kind", "summary", "arguments"]),
     effect: .readOnly)
 
-  public static var all: [AgentToolDefinition] { graph + plan + [proposeChange] }
+  public static let askUser = AgentToolDefinition(
+    name: "ask_user",
+    description: "Ask the user a question with 2–4 answers to pick from, when a choice is theirs to make (an approach, a name, which of several things they meant) and you cannot settle it from the request, the app or sensible defaults. options: [{label, description?}]; allowOther adds a field for an answer of their own; multiSelect lets them pick several. The chat shows a card and your call waits for the answer: you get {choices, text}, or cancelled if the turn stopped. In Plan mode, settle choices this way before propose_plan. Not available in inline edits.",
+    schema: AgentSchema.object([
+      "question": AgentSchema.string,
+      "options": ["type": "array", "minItems": 2, "maxItems": 4,
+                  "items": AgentSchema.object(["label": AgentSchema.string, "description": AgentSchema.string], required: ["label"])],
+      "allowOther": AgentSchema.boolean, "multiSelect": AgentSchema.boolean,
+    ], required: ["question", "options"]),
+    effect: .readOnly)
+
+  /// An `ask_user` call's question, checked.
+  public static func question(_ a: AutomationValue, id: UUID, callID: String) throws -> AgentQuestionRecord {
+    guard let question = a["question"].string?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty else {
+      throw AutomationError.invalid("question must be a non-empty string.")
+    }
+    let options = (a["options"].array ?? []).compactMap { option -> AgentQuestionRecord.Option? in
+      guard let label = (option["label"].string ?? option.string)?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else { return nil }
+      let description = option["description"].string?.trimmingCharacters(in: .whitespacesAndNewlines)
+      return .init(label: String(label.prefix(80)), description: description?.isEmpty == false ? String(description!.prefix(200)) : nil)
+    }
+    guard (2...4).contains(options.count) else { throw AutomationError.invalid("options must hold 2 to 4 answers, each with a label.") }
+    guard Set(options.map(\.label)).count == options.count else { throw AutomationError.invalid("each option needs its own label.") }
+    return AgentQuestionRecord(id: id, callID: callID, question: String(question.prefix(400)), options: options,
+                               allowOther: a["allowOther"].bool ?? false, multiSelect: a["multiSelect"].bool ?? false)
+  }
+
+  /// What `ask_user` returns for an answer.
+  public static func answerValue(_ answer: AgentQuestionRecord.Answer) -> AutomationValue {
+    if answer.cancelled { return ["cancelled": true] }
+    var value: [String: AutomationValue] = ["choices": .array(answer.choices.map(AutomationValue.string))]
+    if let text = answer.text { value["text"] = .string(text) }
+    return .object(value)
+  }
+
+  public static var all: [AgentToolDefinition] { graph + plan + [askUser, proposeChange] }
 
   /// The baseline keys of a chat's graph: as its last turn ended and as its current turn began.
   public static func endKey(_ chat: UUID) -> String { "chat:\(chat.uuidString):end" }
@@ -192,6 +227,7 @@ public enum AgentCoreTools {
     case "update_plan": return "\(a["items"].array?.count ?? 0) steps"
     case "propose_plan": return a["summary"].string.map { String($0.prefix(80)) } ?? "plan"
     case "propose_change": return a["summary"].string.map { String($0.prefix(80)) } ?? (a["kind"].string ?? "change")
+    case "ask_user": return a["question"].string.map { String($0.prefix(80)) } ?? "question"
     default: return nil
     }
   }

@@ -395,6 +395,9 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       canUndo: { [host] turn in host.canUndo(turn) })
     actions.itemActions = { [host] reference in host.actionTitles(for: [reference]) }
     actions.runItemAction = { [host] title, reference in host.performAction(title, on: [reference]) }
+    actions.answer = { [host] id, answer in
+      Task { @MainActor in try? host.session.answer(id, choices: answer.choices, text: answer.text) }
+    }
     return actions
   }
 

@@ -128,7 +128,7 @@ final class FakeApp: AgentSessionHost {
       AgentToolDefinition(name: "read_counter", description: "Read", schema: AgentSchema.object([:]), effect: .readOnly),
       AgentToolDefinition(name: "add", description: "Add", schema: AgentSchema.object(["n": AgentSchema.number]), effect: .document),
       AgentToolDefinition(name: "reset_everything", description: "Asks always", schema: AgentSchema.object([:]), effect: .files, alwaysAsks: true),
-    ] + AgentCoreTools.plan + [AgentCoreTools.proposeChange], relations: ["add": "changed"])
+    ] + AgentCoreTools.plan + [AgentCoreTools.askUser, AgentCoreTools.proposeChange], relations: ["add": "changed"])
   }
 
   func snapshot(_ reference: AgentReference, chat: AgentChat) async -> (AgentReferenceSnapshot, Data?) {

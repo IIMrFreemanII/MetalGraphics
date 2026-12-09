@@ -41,7 +41,15 @@ A tool is an `AgentToolDefinition` (name, description, JSON schema, effect). The
 it: `readOnly` always runs; `document`, `view`, `files` and `process` wait for approval in Ask mode, are refused in
 Plan mode and in an inline edit, and run in Auto. `alwaysAsks` asks in every mode (Storybook's `golden_update`).
 The session runs the core tools itself: `graph_query`, `graph_explain`, `graph_path`, `graph_report`,
-`update_plan`, `propose_plan` (Plan mode only) and `propose_change` (inline edits only).
+`update_plan`, `propose_plan` (Plan mode only), `propose_change` (inline edits only) and `ask_user`.
+
+**`ask_user`** (read-only, every mode but inline edits): `question`, 2–4 `options` (`label`, optional
+`description`), `allowOther`, `multiSelect`. The session appends a question block, shows "Waiting for your answer" and
+holds the call, as it holds an approval, until the user submits the transcript's `ChoiceCard`
+(`AgentSession.answer(_:choices:text:)`, which checks the labels, and that a single-answer question gets one) or Stop
+cancels it. The tool returns `{choices, text}` or `{cancelled: true}`; the block keeps the answer. In Plan mode it is the
+way to settle a choice before `propose_plan`. Automation answers with `chat.answer` and sees `pendingQuestion` in
+`chat.inspect`; `agent.tools` does not list it (it only means something inside a turn).
 
 ### The app's interface: `ui_*`
 

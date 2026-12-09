@@ -5,11 +5,11 @@
 import CoreGraphics
 import XCTest
 
-/// The CompletionList, StatusBar, ChatMessage, ThinkingBlock, ApprovalCard, InlinePrompt and MentionPopup
+/// The CompletionList, StatusBar, ChatMessage, ThinkingBlock, ApprovalCard, ChoiceCard, InlinePrompt and MentionPopup
 /// stories: each selects and draws in light and dark, each play function passes, a golden of every
 /// component's first story in both appearances, and a tap that logs its action.
 final class ChatBasicsStoryTests: StorybookTestCase {
-  private static let components = ["CompletionList", "StatusBar", "ChatMessage", "ThinkingBlock", "ApprovalCard", "InlinePrompt", "MentionPopup"]
+  private static let components = ["CompletionList", "StatusBar", "ChatMessage", "ThinkingBlock", "ApprovalCard", "ChoiceCard", "InlinePrompt", "MentionPopup"]
 
   private func stories(of component: String) -> [StoryID] {
     Catalog.shared.allStories.filter { $0.component == component }
@@ -28,6 +28,7 @@ final class ChatBasicsStoryTests: StorybookTestCase {
       "ChatMessage": ["Assistant", "User", "System", "Rewound"],
       "ThinkingBlock": ["Open", "Streaming", "Closed", "Empty"],
       "ApprovalCard": ["Pending", "Allowed", "Allowed for the turn", "Denied"],
+      "ChoiceCard": ["Single choice", "Several, with descriptions", "Other answer", "Answered", "Cancelled"],
       "InlinePrompt": ["Idle", "Running", "Diff Proposal", "Values Proposal"],
       "MentionPopup": ["Groups", "Second row", "Filtered", "No matches"],
     ]
@@ -65,7 +66,7 @@ final class ChatBasicsStoryTests: StorybookTestCase {
       }
     }
     XCTAssertEqual(
-      played, 6, "ThinkingBlock/Closed, ApprovalCard/Pending, InlinePrompt/Running, Diff Proposal, Values Proposal, MentionPopup/Second row")
+      played, 7, "ThinkingBlock/Closed, ApprovalCard/Pending, ChoiceCard/Single choice, InlinePrompt/Running, Diff Proposal, Values Proposal, MentionPopup/Second row")
   }
 
   // MARK: Interactions
@@ -161,6 +162,7 @@ final class ChatBasicsStoryTests: StorybookTestCase {
   func testGoldenChatMessage() throws { try self.golden("ChatMessage") }
   func testGoldenThinkingBlock() throws { try self.golden("ThinkingBlock") }
   func testGoldenApprovalCard() throws { try self.golden("ApprovalCard") }
+  func testGoldenChoiceCard() throws { try self.golden("ChoiceCard") }
   func testGoldenInlinePrompt() throws { try self.golden("InlinePrompt") }
   func testGoldenMentionPopup() throws { try self.golden("MentionPopup") }
 }
