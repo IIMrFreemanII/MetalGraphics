@@ -52,7 +52,6 @@ enum Sidebar {
             }
             if row.clicked {
               s.expanded[c].toggle()
-              if s.component != c { s.select(catalog.id(ofStory: Int(component.stories.start))) }
             }
             guard open else { return }
             for story in component.stories.range {
