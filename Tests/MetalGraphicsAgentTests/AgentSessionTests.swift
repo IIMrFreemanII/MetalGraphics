@@ -1,0 +1,327 @@
+import Foundation
+@testable import MetalGraphicsAgent
+import MetalGraphicsAutomationProtocol
+import XCTest
+
+@MainActor
+final class AgentSessionTests: XCTestCase {
+  private var store: AgentChatStore!
+  private var app: FakeApp!
+  private var transports: [FakeClaude] = []
+  private var root: URL!
+
+  override func setUp() async throws {
+    store = AgentChatStore(directory: nil)
+    AgentTests.currentStore = store
+    app = FakeApp()
+    transports = []
+    root = FileManager.default.temporaryDirectory.appendingPathComponent("session-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("Sources/Kit"), withIntermediateDirectories: true)
+  }
+
+  override func tearDown() async throws {
+    try? FileManager.default.removeItem(at: root)
+  }
+
+  private func session(_ scripts: FakeClaude.Script..., builtIns: Bool = false) -> AgentSession {
+    if builtIns {
+      app.root = root
+      app.builtIns = ["Read", "Edit", "Write", "Bash"]
+    }
+    let box = Box()
+    var queue = scripts
+    box.make = { [unowned self] in
+      let finishOnly: FakeClaude.Script = { @Sendable agent in agent.finish() }
+      let transport = FakeClaude(queue.isEmpty ? finishOnly : queue.removeFirst())
+      self.transports.append(transport)
+      return transport
+    }
+    let session = AgentSession(store: store, host: app,
+                               builtInRules: AgentBuiltInRules(writeFolders: ["Sources/Kit"], autoCommands: [#"swift build"#]),
+                               environment: ["METALGRAPHICS_CLAUDE_EXECUTABLE": "/bin/echo", "METALGRAPHICS_AGENT_BRIDGE": "/bin/echo"],
+                               transportFactory: { [box] in MainActor.assumeIsolated { box.make!() } })
+    return session
+  }
+
+  @MainActor private final class Box {
+    var make: (() -> FakeClaude)?
+  }
+
+  private var chat: AgentChat { store.selectedChat }
+
+  private func waitForTurnEnd(_ session: AgentSession, chat: UUID? = nil) async {
+    await waitUntil(!session.isRunning && (self.store.chat(chat ?? self.store.selectedChatID)?.turns.last?.status.isTerminal == true))
+  }
+
+  // MARK: -
+
+  func testATurnRunsAppToolsInOneUndoGroup() async throws {
+    let session = session({ agent in
+      let tools = try agent.toolList()
+      let names = tools["tools"].array?.compactMap { $0["name"].string } ?? []
+      XCTAssertTrue(names.contains("add"))
+      XCTAssertFalse(names.contains("approve"), "No built-ins: no approve tool")
+      XCTAssertFalse(names.contains("propose_change"), "Only inline chats propose changes")
+      try await agent.tool("read_counter", [:])
+      try await agent.tool("add", ["n": 2])
+      try await agent.tool("add", ["n": 3])
+      try await agent.tool("update_plan", ["items": [["text": "Add", "status": "completed"]]])
+      agent.say("Added five.")
+      agent.finish()
+    })
+    try await session.send(.init(text: "Add five", references: [.component("Counter")]), chat: store.selectedChatID)
+    await waitForTurnEnd(session)
+
+    let turn = try XCTUnwrap(chat.turns.last)
+    XCTAssertEqual(turn.status, .completed)
+    XCTAssertEqual(turn.tools.map(\.name), ["read_counter", "add", "add", "update_plan"])
+    XCTAssertEqual(turn.tools[1].summary, "+2")
+    XCTAssertEqual(turn.tools[1].touched, [.component("Counter")])
+    XCTAssertEqual(turn.plan, [AgentPlanStep(text: "Add", status: .completed)])
+    XCTAssertEqual(app.counter, 5)
+    let launch = try XCTUnwrap(transports.first?.launch)
+    XCTAssertTrue(launch.arguments.contains("--restricted"))
+    XCTAssertTrue(launch.arguments.contains { $0.split(separator: ",").contains("mcp__app__add") })
+    let message = try XCTUnwrap(transports.first?.sentTexts.first)
+    XCTAssertTrue(message.contains("<references>") && message.contains("mg://component/Counter"))
+
+    XCTAssertTrue(session.canUndo(turn))
+    try session.undo(turn: turn.id, chat: chat.id)
+    XCTAssertEqual(app.counter, 0)
+    XCTAssertTrue(chat.turns.last?.undone == true)
+  }
+
+  func testAskModeApprovesAndPlanModeRefusesChanges() async throws {
+    store.update(store.selectedChatID) { $0.mode = .ask }
+    let session = session({ agent in
+      let denied = try await agent.tool("add", ["n": 1])
+      XCTAssertEqual(denied["isError"], true)
+      let allowed = try await agent.tool("add", ["n": 1])
+      XCTAssertEqual(allowed["isError"], false)
+      agent.finish()
+    }, { agent in
+      let refused = try await agent.tool("add", ["n": 9])
+      XCTAssertEqual(refused["isError"], true)
+      let plan = try await agent.tool("propose_plan", ["summary": "Add nine", "steps": ["Add"]])
+      XCTAssertEqual(plan["isError"], false)
+      agent.finish()
+    })
+    let chatID = store.selectedChatID
+    try await session.send(.init(text: "Add one"), chat: chatID)
+    await waitUntil(session.pendingApprovalID != nil)
+    session.decide(try XCTUnwrap(session.pendingApprovalID), .deny)
+    await waitUntil(session.pendingApprovalID != nil)
+    session.decide(try XCTUnwrap(session.pendingApprovalID), .allowOnce)
+    await waitForTurnEnd(session)
+    XCTAssertEqual(app.counter, 1)
+    XCTAssertEqual(chat.turns.last?.tools.map(\.status), [.denied, .succeeded])
+
+    session.setMode(.plan, chat: chatID)
+    try await session.send(.init(text: "Add nine"), chat: chatID)
+    await waitForTurnEnd(session)
+    XCTAssertEqual(app.counter, 1)
+    let turn = try XCTUnwrap(chat.turns.last)
+    XCTAssertEqual(turn.tools.first?.status, .denied)
+    XCTAssertTrue(turn.blocks.contains { if case .proposal = $0.block { true } else { false } })
+  }
+
+  func testAToolThatAlwaysAsksAsksInAuto() async throws {
+    let session = session({ agent in
+      try await agent.tool("reset_everything", ["n": 4])
+      agent.finish()
+    })
+    try await session.send(.init(text: "Reset"), chat: store.selectedChatID)
+    await waitUntil(session.pendingApprovalID != nil)
+    session.decide(try XCTUnwrap(session.pendingApprovalID), .allowOnce)
+    await waitForTurnEnd(session)
+    XCTAssertEqual(app.counter, 4)
+  }
+
+  func testBuiltInEditsAreApprovedRecordedAsDiffsAndUndone() async throws {
+    let file = root.appendingPathComponent("Sources/Kit/A.swift")
+    try "let a = 1\n".write(to: file, atomically: true, encoding: .utf8)
+    let path = file.path
+    let outside = root.appendingPathComponent("Package.swift").path
+    store.update(store.selectedChatID) { $0.mode = .ask }
+    let session = session({ agent in
+      let tools = try agent.toolList()
+      XCTAssertTrue(tools["tools"].array?.contains { $0["name"] == "approve" } == true)
+      let edit = try await agent.builtIn("Edit", ["file_path": .string(path), "old_string": "1", "new_string": "2"]) {
+        try "let a = 2\n".write(toFile: path, atomically: true, encoding: .utf8)
+        return "edited"
+      }
+      XCTAssertEqual(edit["behavior"], "allow")
+      let denied = try await agent.builtIn("Write", ["file_path": .string(outside), "content": "x"]) { "never" }
+      XCTAssertEqual(denied["behavior"], "deny")
+      agent.finish()
+    }, builtIns: true)
+    try await session.send(.init(text: "Make a two"), chat: store.selectedChatID)
+    await waitUntil(session.pendingApprovalID != nil)
+    let approval = chat.turns.last?.blocks.compactMap { if case .approval(let a) = $0.block { a } else { nil } }.last
+    XCTAssertEqual(approval?.detail, "Edit: Sources/Kit/A.swift")
+    session.decide(try XCTUnwrap(session.pendingApprovalID), .allowOnce)
+    await waitForTurnEnd(session)
+
+    let turn = try XCTUnwrap(chat.turns.last)
+    let launch = try XCTUnwrap(transports.first?.launch)
+    XCTAssertEqual(launch.directory.standardizedFileURL.path, root.standardizedFileURL.path)
+    XCTAssertTrue(launch.arguments.contains("mcp__app__approve"))
+    XCTAssertEqual(turn.checkpoint?.files?["Sources/Kit/A.swift"]?.old, "let a = 1\n")
+    XCTAssertEqual(turn.checkpoint?.files?["Sources/Kit/A.swift"]?.new, "let a = 2\n")
+    let diff = turn.blocks.compactMap { if case .diff(let d) = $0.block { d } else { nil } }.first
+    XCTAssertEqual(diff?.file, "Sources/Kit/A.swift")
+    XCTAssertEqual(diff?.newText, "let a = 2\n")
+    XCTAssertEqual(turn.tools.first { $0.name == "Edit" }?.touched, [.source("Sources/Kit/A.swift")])
+    XCTAssertEqual(turn.tools.first { $0.name == "Write" }?.status, .denied)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: outside))
+
+    XCTAssertTrue(session.canUndo(turn))
+    try session.undo(turn: turn.id, chat: chat.id)
+    XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "let a = 1\n")
+  }
+
+  func testRewindRestoresTheAppAndFilesAndStartsAFreshSession() async throws {
+    let file = root.appendingPathComponent("Sources/Kit/B.swift")
+    try "one\n".write(to: file, atomically: true, encoding: .utf8)
+    let path = file.path
+    let session = session({ agent in
+      try await agent.tool("add", ["n": 7])
+      try await agent.builtIn("Write", ["file_path": .string(path), "content": "two\n"]) {
+        try "two\n".write(toFile: path, atomically: true, encoding: .utf8)
+        return "ok"
+      }
+      agent.finish()
+    }, builtIns: true)
+    let chatID = store.selectedChatID
+    let before = chat.sessionID
+    try await session.send(.init(text: "Change things"), chat: chatID)
+    await waitForTurnEnd(session)
+    XCTAssertEqual(app.counter, 7)
+    try session.rewind(chat: chatID, toBefore: 1)
+    XCTAssertEqual(app.counter, 0)
+    XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "one\n")
+    XCTAssertTrue(chat.turns[0].rewound)
+    XCTAssertNotEqual(chat.sessionID, before)
+  }
+
+  func testEventsReachOnlyARunningTurnAndOtherwiseWaitAsChips() async throws {
+    let session = session({ agent in
+      try await agent.tool("add", ["n": 1])
+      await agent.waitForMessages(2)
+      agent.finish()
+    })
+    let chatID = store.selectedChatID
+    session.post(kind: "reload", title: "Idle reload", toRunningTurn: true)
+    XCTAssertEqual(chat.idleEvents?.map(\.title), ["Idle reload"], "No turn: kept as a chip")
+
+    try await session.send(.init(text: "Go"), chat: chatID)
+    await waitUntil(self.chat.turns.last?.tools.first?.status == .succeeded)
+    session.post(kind: "reload_failed", title: "Build broke", detail: "A.swift:3: error", subject: .source("Sources/A.swift"))
+    session.post(kind: "check_failed", title: "Golden differs")
+    await waitForTurnEnd(session)
+
+    let texts = try XCTUnwrap(transports.first?.sentTexts)
+    XCTAssertEqual(texts.count, 2, "Two events in 250 ms are one message")
+    XCTAssertTrue(texts[1].hasPrefix("<app_event>") && texts[1].contains("Build broke") && texts[1].contains("Golden differs"))
+    let events = chat.turns.last?.blocks.compactMap { if case .event(let e) = $0.block { e.title } else { nil } }
+    XCTAssertEqual(events, ["Build broke", "Golden differs"])
+    XCTAssertEqual(session.events.recent.count, 3)
+    let idle = try XCTUnwrap(chat.idleEvents?.first)
+    session.dismissEvent(idle.id, chat: chatID)
+    XCTAssertEqual(chat.idleEvents ?? [], [])
+  }
+
+  func testAnInlineEditProposesAChangeTheUserAccepts() async throws {
+    let session = session({ agent in
+      let tools = try agent.toolList()
+      XCTAssertTrue(tools["tools"].array?.contains { $0["name"] == "propose_change" } == true)
+      let refused = try await agent.tool("add", ["n": 5])
+      XCTAssertEqual(refused["isError"], true, "Inline: changes are proposed, not made")
+      let proposed = try await agent.tool("propose_change", ["kind": "count", "summary": "Add five", "arguments": ["n": 5]])
+      XCTAssertEqual(proposed["isError"], false)
+      agent.finish()
+    })
+    let selected = store.selectedChatID
+    let inline = try await session.startInline(text: "Make it five", reference: .component("Counter"))
+    XCTAssertNotEqual(inline, selected)
+    XCTAssertEqual(store.selectedChatID, selected, "The inline chat is hidden")
+    XCTAssertFalse(store.summaries.contains { $0.id == inline })
+    await waitForTurnEnd(session, chat: inline)
+    XCTAssertEqual(app.counter, 0)
+    let pending = try XCTUnwrap(session.pendingChange(chat: inline))
+    XCTAssertEqual(pending.change.summary, "Add five")
+    XCTAssertEqual(pending.change.preview["after"]["counter"], 5)
+    try session.resolveChange(pending.change.id, accept: true, chat: inline)
+    XCTAssertEqual(app.counter, 5)
+    XCTAssertNil(session.pendingChange(chat: inline))
+    XCTAssertThrowsError(try session.resolveChange(pending.change.id, accept: false, chat: inline))
+  }
+
+  func testAutomationCallsRunOutsideATurnAndListTheTools() async throws {
+    let session = session()
+    let tools = AgentAutomation.tools(app.catalog)["tools"].array ?? []
+    XCTAssertEqual(tools.compactMap { $0["name"].string }, ["read_counter", "add", "reset_everything"])
+    XCTAssertEqual(tools[1]["effect"], "document")
+    let result = try await AgentAutomation.call(["tool": "add", "arguments": ["n": 3]], session: session)
+    XCTAssertEqual(result["isError"], false)
+    XCTAssertEqual(result["touched"], ["mg://component/Counter"])
+    XCTAssertEqual(app.counter, 3)
+    let unknown = try await AgentAutomation.call(["tool": "propose_change"], session: session)
+    XCTAssertEqual(unknown["isError"], true)
+  }
+
+  func testARelaunchRequestIsHandedOverAfterTheTurnAndResumes() async throws {
+    let session = session({ agent in
+      try await agent.tool("read_counter", [:])
+      agent.finish()
+    }, { agent in
+      agent.say("Continuing.")
+      agent.finish()
+    })
+    var handed: AgentResumeRecord?
+    session.onRelaunch = { handed = $0 }
+    let chatID = store.selectedChatID
+    try await session.send(.init(text: "Change a stored property"), chat: chatID)
+    await waitUntil(session.runningTurn != nil)
+    XCTAssertNil(session.requestRelaunch(reason: "new stored property", turn: try XCTUnwrap(session.runningTurn)))
+    await waitForTurnEnd(session)
+    let record = try XCTUnwrap(handed)
+    XCTAssertEqual(record.chatID, chatID)
+    XCTAssertEqual(record.relaunches, 1)
+
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("resume-\(UUID().uuidString)")
+    try record.write(to: folder)
+    let read = try XCTUnwrap(AgentResumeRecord.take(from: folder))
+    XCTAssertEqual(read.chatID, record.chatID)
+    XCTAssertNil(AgentResumeRecord.take(from: folder), "A record resumes once")
+
+    try await session.resume(read, message: "Relaunched; continue.")
+    await waitForTurnEnd(session)
+    let turn = try XCTUnwrap(chat.turns.last)
+    XCTAssertEqual(turn.number, 2)
+    guard case .relaunch(let reason) = turn.blocks.first?.block else { return XCTFail("The relaunch row comes first") }
+    XCTAssertEqual(reason, "new stored property")
+    XCTAssertTrue(transports.last?.launch?.arguments.contains("--resume") == true, "The same Claude session continues")
+  }
+
+  func testTheChatGraphHasChecksAndEvents() async throws {
+    let catalog = app.catalog
+    store.update(store.selectedChatID) { chat in
+      var turn = AgentTurn(number: 1, message: AgentUserMessage(text: "Check it"), mode: .auto)
+      turn.blocks = [AgentBlockEntry(block: .check(AgentCheckRecord(index: 1, title: "Golden Button/Primary",
+        items: [.init(title: "light", passed: true), .init(title: "dark", passed: false, detail: "3.2% differ")],
+        subject: .story("Button", "Primary"))))]
+      turn.status = .completed
+      chat.turns = [turn]
+    }
+    let inbox = AgentEventInbox()
+    _ = inbox.add(kind: "reload", title: "Reloaded ListRow.swift", detail: "", subject: .source("Sources/MetalGraphicsLib/ListRow.swift"))
+    let graph = AppGraphSession(providers: [ChatGraphProvider(store: store, catalog: catalog), AgentEventGraphProvider(inbox: inbox)])
+    let explained = await graph.explain("mg://check/1/1").text
+    XCTAssertTrue(explained.contains("--failed_in--> mg://story/Button/Primary"), explained)
+    let event = await graph.explain("mg://event/1").text
+    XCTAssertTrue(event.contains("--about--> mg://source/Sources/MetalGraphicsLib/ListRow.swift"), event)
+  }
+}
+
+import AppGraph
