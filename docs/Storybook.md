@@ -147,8 +147,10 @@ ImmediateStorybook copy and builds components from the design boards. It runs th
   outlines it on the canvas.
 - **Tools.** `story_select`, `story_inspect`, `story_set_args`, `canvas_capture`, `golden_compare`,
   `interactions_run`, `parity_compare`, `design_reference`, `theme_tokens`, `ref_read`, `golden_update` (always
-  asks) and `app_relaunch`, plus the app graph (`graph_*`). It also has Claude Code's Read, Glob, Grep, Edit, Write,
-  Bash and Skill, and loads the project's `CLAUDE.md` and skills.
+  asks) and `app_relaunch`, plus the app graph (`graph_*`), the app's interface (`ui_inspect`, `ui_act`, `ui_wait`,
+  `ui_capture`, `ui_audit`), `ask_user`, and `build` and `run_tests` (`affected: true` runs the suites the chat's edits
+  can break, by `StorybookAgentTools.testSelection`; a whole-suite run asks). It also has Claude Code's Read, Glob,
+  Grep, Edit, Write, Bash and Skill, and loads the project's `CLAUDE.md` and skills.
 - **Goldens.** They are recorded in the tests' window (1280 × 820 at 2×), so when the app's window is another size
   `golden_compare` and `golden_update` run in a headless Storybook of that geometry (started on first use, closed after
   10 idle minutes) and agree with `ComponentGoldenTests`.

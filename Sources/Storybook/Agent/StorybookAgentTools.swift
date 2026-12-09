@@ -50,7 +50,7 @@ enum StorybookAgentTools {
   ]
 
   static var catalog: AgentToolCatalog {
-    AgentToolCatalog(definitions: definitions + AgentUITools.definitions + AgentCoreTools.all,
+    AgentToolCatalog(definitions: definitions + AgentUITools.definitions + AgentDevTools.definitions(defaultProduct: "Storybook") + AgentCoreTools.all,
                      relations: ["story_set_args": "edited", "golden_update": "edited"])
   }
 
@@ -63,15 +63,26 @@ enum StorybookAgentTools {
     case "design_reference": return a["component"].string ?? "shown story"
     case "app_relaunch": return a["reason"].string ?? ""
     case "ref_read": return a["uri"].string ?? ""
-    default: return AgentUITools.summary(tool, a) ?? AgentCoreTools.summary(tool, a) ?? ""
+    default: return AgentUITools.summary(tool, a) ?? AgentDevTools.summary(tool, a) ?? AgentCoreTools.summary(tool, a) ?? ""
     }
   }
+
+  /// Which suites `run_tests {affected: true}` runs for the files this chat edited: the "UI tests"
+  /// table of CLAUDE.md, for the folders the Storybook's agent may write. Anchored, so
+  /// `^StorybookTests\.` does not also run ImmediateStorybookTests (5½ minutes).
+  static let testSelection = AgentTestSelection(rules: [
+    .init("Sources/ImmediateUI/", ["^ImmediateUITests\\.", "^ImmediateStorybookTests\\."]),
+    .init("Sources/ImmediateStorybook/", ["^ImmediateStorybookTests\\."]),
+    .init("Sources/MetalGraphicsLib/", ["^MetalGraphicsLibTests\\.", "^StorybookTests\\."]),
+    .init("Sources/Storybook/", ["^StorybookTests\\."]),
+    .init("DesignSystemWeb/", ["ParityTests"]),
+  ])
 
   /// What `ui_act` may not touch: the chat panel and its cards, and the canvas's inline prompt.
   static let uiRefusals = AgentUITools.Refusals(inside: ["ChatPanel", "InlineEditLayer"])
 
   static func approvalTitle(_ tool: String, _ a: AutomationValue = .null) -> String {
-    if let title = AgentUITools.approvalTitle(tool, a) { return title }
+    if let title = AgentUITools.approvalTitle(tool, a) ?? AgentDevTools.approvalTitle(tool, a) { return title }
     return switch tool {
     case "story_select": "Show another story?"
     case "story_set_args": "Change the story's args?"
@@ -107,6 +118,20 @@ extension StorybookAgent {
         let (snapshot, image) = await host.snapshot(reference, chat: chat)
         let text = AgentPrompts.encode(["uri": .string(uri), "label": .string(snapshot.label), "now": snapshot.snapshot]) ?? "{}"
         return image.map { AgentToolOutcome.image($0, text: text) } ?? .text(text)
+      case "build", "run_tests":
+        guard let root = StorybookAgent.launchProfile.projectRoot else {
+          return .text("This Storybook has no project folder: builds and tests need a debug build run from the package.", isError: true)
+        }
+        let edited = store.chat(turn.chatID)?.editedFiles ?? []
+        let outcome = await AgentDevTools.call(tool, a, root: root, defaultProduct: "Storybook", selection: StorybookAgentTools.testSelection,
+                                               edited: edited, turn: turn) ?? .text("Unknown tool \(tool).", isError: true)
+        // A failure stays on the chat for a later turn (this one has the result already).
+        if outcome.isError, !turn.isStopping {
+          session.post(kind: tool == "build" ? "build_failed" : "tests_failed",
+                       title: tool == "build" ? "Build failed" : "Tests failed",
+                       detail: String(outcome.recordText.prefix(1_500)), toRunningTurn: false)
+        }
+        return outcome
       default:
         if let outcome = await AgentUITools.call(tool, a, refusals: StorybookAgentTools.uiRefusals) { return outcome }
         return .text("Unknown tool \(tool).", isError: true)

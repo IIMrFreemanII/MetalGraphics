@@ -187,6 +187,22 @@ final class AgentSessionTests: XCTestCase {
     XCTAssertEqual(AgentCoreTools.answerValue(.cancelled), ["cancelled": true])
   }
 
+  func testAToolAsksByItsArguments() async throws {
+    let session = session({ agent in
+      let small = try await agent.tool("add_many", ["n": 5])
+      XCTAssertEqual(small["isError"], false, "a small call runs in Auto")
+      let big = try await agent.tool("add_many", ["n": 500])
+      XCTAssertEqual(big["isError"], false)
+      agent.finish()
+    })
+    try await session.send(.init(text: "Add"), chat: store.selectedChatID)
+    await waitUntil(session.pendingApprovalID != nil)
+    XCTAssertEqual(app.counter, 5, "only the call above 100 waited")
+    session.decide(try XCTUnwrap(session.pendingApprovalID), .allowForTurn)
+    await waitForTurnEnd(session)
+    XCTAssertEqual(app.counter, 505)
+  }
+
   func testAToolThatAlwaysAsksAsksInAuto() async throws {
     let session = session({ agent in
       try await agent.tool("reset_everything", ["n": 4])
@@ -322,7 +338,7 @@ final class AgentSessionTests: XCTestCase {
   func testAutomationCallsRunOutsideATurnAndListTheTools() async throws {
     let session = session()
     let tools = AgentAutomation.tools(app.catalog)["tools"].array ?? []
-    XCTAssertEqual(tools.compactMap { $0["name"].string }, ["read_counter", "add", "reset_everything"])
+    XCTAssertEqual(tools.compactMap { $0["name"].string }, ["read_counter", "add", "reset_everything", "add_many"])
     XCTAssertEqual(tools[1]["effect"], "document")
     let result = try await AgentAutomation.call(["tool": "add", "arguments": ["n": 3]], session: session)
     XCTAssertEqual(result["isError"], false)

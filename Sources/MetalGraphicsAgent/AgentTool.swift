@@ -23,13 +23,18 @@ public struct AgentToolDefinition: Sendable {
   public let effect: AgentToolEffect
   /// Asks in every mode, Auto included (e.g. re-recording goldens).
   public let alwaysAsks: Bool
+  /// Whether one call asks in every mode, by its arguments (`run_tests` with no filter runs the
+  /// whole suite). Defaults to `alwaysAsks`.
+  public let asks: @Sendable (AutomationValue) -> Bool
 
-  public init(name: String, description: String, schema: AutomationValue, effect: AgentToolEffect, alwaysAsks: Bool = false) {
+  public init(name: String, description: String, schema: AutomationValue, effect: AgentToolEffect, alwaysAsks: Bool = false,
+              asks: (@Sendable (AutomationValue) -> Bool)? = nil) {
     self.name = name
     self.description = description
     self.schema = schema
     self.effect = effect
     self.alwaysAsks = alwaysAsks
+    self.asks = asks ?? { _ in alwaysAsks }
   }
 
   /// The tool as MCP lists it.

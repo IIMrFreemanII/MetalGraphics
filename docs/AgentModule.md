@@ -71,6 +71,22 @@ ancestors run through its anchor) and a drag that ends there; a key or typed tex
 ⌘ or ⌃ key that would choose a menu item named Quit, Close, Hide, Minimize or Claude. So the agent cannot approve its
 own cards, switch its own mode, send itself a message or close the window.
 
+### Builds and tests: `build`, `run_tests`
+
+`AgentDevTools` (in `MetalGraphicsAgent`, for apps with a project root: the Storybook) runs SwiftPM in the root as a
+child process and parses what comes back. `build` (`product`, default the app's own) returns `succeeded`, `seconds`,
+`errors`, `warnings` and the compiler's diagnostics (`file`, `line`, `column`, `severity`, `message`, and `uri`, an
+`mg://source/<file>#L<n>` reference), plus the last 40 lines on failure. `run_tests` takes `filter` (as `swift test
+--filter` does) or `affected: true`, the suites the files this chat edited can break (`AgentChat.editedFiles` through
+the app's `AgentTestSelection`: path prefixes to anchored filters, a `Tests/<Target>/` file running its target; the
+Storybook's is the "UI tests" table of CLAUDE.md for the folders its agent may write). It returns `passed`, `executed`,
+`failed`, `skipped`, each failure (`test`, `file`, `line`, `message`, `uri`) from XCTest and swift-testing, and
+`buildFailed` with the diagnostics when the tests did not compile. Both are `process` tools (Plan mode refuses them); a
+run with neither filter nor `affected` (the whole suite) asks in every mode, through `AgentToolDefinition.asks`, which
+decides per call from the arguments (`alwaysAsks` is its default). Stop ends the process (`AgentTurnInfo.isStopping`,
+polled ten times a second). A failure is also posted as an app event (`build_failed`, `tests_failed`) kept on the chat
+for a later turn. The runner is replaceable (`AgentProcessRunner`), so the tests run no `swift`.
+
 ## Claude Code's built-in tools
 
 An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]`,

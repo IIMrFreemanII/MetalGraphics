@@ -134,6 +134,11 @@ final class StorybookAgent {
   and leave antialiasing noise. docs/ImmediateStorybookComparison.md lists the current gaps. After changing \
   immediate code, run its story tests and, for a frame pass, the release budgets.
 
+  Building and testing: use build (compiler diagnostics as mg://source references) and run_tests (filter: a target, \
+  class or method; affected: true runs the suites the files you edited can break) instead of swift build or swift \
+  test through Bash: they come back parsed and need no approval in Auto. The whole suite (run_tests with neither) \
+  takes 8–10 minutes and asks the user; run it only when asked.
+
   Building from the design: the design system's boards are DesignSystemWeb/boards/*.html and the components' web \
   versions DesignSystemWeb/src with their entries in DesignSystemWeb/meta.mjs (design_reference reads them; a board \
   the user attaches is an mg://board reference). To build a component: read the board and the closest existing \

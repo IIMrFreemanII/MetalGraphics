@@ -56,6 +56,10 @@ final class StorybookAgentTests: StorybookTestCase {
     XCTAssertEqual(effects["theme_tokens"], "readOnly")
     XCTAssertEqual(effects["golden_update"], "files")
     XCTAssertEqual(effects["app_relaunch"], "process")
+    XCTAssertEqual(effects["build"], "process")
+    XCTAssertEqual(effects["run_tests"], "process")
+    XCTAssertEqual(StorybookAgentTools.testSelection.filters(for: ["Sources/MetalGraphicsLib/RetainedModeUI/Chat/ChoiceCard.swift"]),
+                   ["^MetalGraphicsLibTests\\.", "^StorybookTests\\."])
     for name in AgentCoreTools.graphNames { XCTAssertNotNil(effects[name], name) }
     XCTAssertTrue(StorybookAgentTools.catalog.definition("golden_update")?.alwaysAsks == true)
   }
