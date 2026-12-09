@@ -4,7 +4,8 @@
 web: each component's stories, the args they are drawn with, controls to edit them live, the
 callbacks they make, the Swift for them, their element tree, and play functions that drive them.
 It is an executable target on the library (`Sources/Storybook`), tested headlessly
-(`Tests/StorybookTests`).
+(`Tests/StorybookTests`). It shows only retained components; the immediate-mode widgets have a
+gallery of their own, `swift run ImmediateStorybook` (`docs/ImmediateStorybook.md`).
 
 ## The window
 
@@ -98,16 +99,6 @@ dates in UTC, so goldens hold on any machine. A chart's hovers, brushes and lege
 Actions (`hover`, `brush`, `toggled Series B`); its title is its label, and the `chart.*` commands
 reach it (`docs/Automation.md` ▸ Charts). *StreamingChart/Live* appends for 240 frames, then holds
 still, so the canvas can settle.
-
-## The Immediate group
-
-The **Immediate** group shows the immediate-mode widgets (`Sources/ImmediateUI`, `docs/ImmediateMode.md`),
-one story per family: layout, button, text field, toggles, values, form, lists, overlays and
-animation. Each draws through an `ImmediateRegion` of a fixed height inside the retained canvas,
-with the state its widgets bind to in a small class made per render
-(`Sources/Storybook/Stories/ImmediateStories.swift`). *Retained vs Immediate* puts the retained
-`Button`, `Toggle` and `Slider` beside the immediate ones. The animation story holds still until its
-`running` arg is on, so the canvas can go idle and the goldens stay fixed.
 
 ## Tests
 
