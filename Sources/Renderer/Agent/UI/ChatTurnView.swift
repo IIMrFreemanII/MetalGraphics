@@ -303,6 +303,15 @@ private final class BlockView: SingleChildElement {
       let view = Text(text).font(.callout).foregroundColor(isError ? .destructive : .secondaryLabel)
       notice = view
       return view
+    case .check(let check):
+      let items = check.items.map { PlanItem($0.title + ($0.detail.map { " — " + $0 } ?? ""), status: $0.passed ? .completed : .pending) }
+      return PlanChecklist(title: check.title + (check.passed ? " · passed" : " · failed"), items: items)
+    case .event(let event):
+      return Text("App event · " + event.title).font(.callout).foregroundColor(.secondaryLabel)
+    case .relaunch(let reason):
+      return Text("Relaunched · " + reason).font(.callout).foregroundColor(.secondaryLabel)
+    case .change(let change):
+      return Text("Proposed change · " + change.summary + " (" + change.state.rawValue + ")").font(.callout).foregroundColor(.secondaryLabel)
     }
   }
 
@@ -363,7 +372,7 @@ private final class BlockView: SingleChildElement {
       proposalButton?.setDisabled(proposal.accepted, context)
     case .notice(let text, _):
       notice?.setText(text, context)
-    case .render, .interjection:
+    case .render, .interjection, .check, .event, .relaunch, .change:
       setChild(build(block), context)
     }
   }
