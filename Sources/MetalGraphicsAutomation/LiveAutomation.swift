@@ -129,6 +129,7 @@ import simd
         }
         return try completed(AutomationInspector.png(image), "gpu")
       default:
+        try inspector.checkRefused(request, AutomationTree(renderer), size: renderer.windowSize)
         try Self.act(request, inspector: inspector, renderer: renderer, handle: handle)
         if request["wait"].string == "gpu" {
           guard renderer.automationPixels() != nil else { throw AutomationError("capture_unavailable", "GPU completion is unavailable") }

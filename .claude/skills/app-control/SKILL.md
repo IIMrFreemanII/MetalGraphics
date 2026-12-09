@@ -94,6 +94,7 @@ The Chat column runs Claude Code with the user's sign-in (`claude auth login`; n
 
 - `chat.events` (the run's recent app events and the chat's idle ones), `chat.inline` (`uri`, `text`: an inline edit whose change is proposed), `chat.accept` / `chat.reject` (the latest proposal).
 - `agent.tools` lists the app's agent tools; `agent.call` (`tool`, `arguments`) runs one outside a turn, as Auto, with no Claude usage. `agent.actions` (`uris`) and `agent.act` (`title`, `uris`) list and run the inline actions.
+- The agent's `ui_inspect`, `ui_act`, `ui_wait`, `ui_capture` and `ui_audit` drive the app's own interface (labels, `mg://element/…` ids or points; `ui_act` returns `changes`); `ui_act` answers `refused_target` inside the chat panel, its cards and the inline prompt, and for Quit/Close/Claude menu keys. Automation's `act` takes the same `refuse` field; `inspect` takes `labelled: true` and `labelContains`.
 
 These come from the shared agent module, so the Storybook has the same `chat.*`, `agent.*` and `graph.*` commands. A launched session's agent tools also appear as MCP tools named `<app>_<tool>` (`renderer_scene_inspect`, `storybook_story_select`). A turn costs the user's Claude usage: send one only when the task needs it; prefer `agent.call` to check a tool. More in [Automation.md](../../../docs/Automation.md#chat), [AgentModule.md](../../../docs/AgentModule.md) and [Renderer.md](../../../docs/Renderer.md#chat-with-claude).
 

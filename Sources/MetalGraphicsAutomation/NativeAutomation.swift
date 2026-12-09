@@ -72,7 +72,13 @@ import MetalGraphicsAutomationProtocol
     let modifiers = try AutomationInspector.modifiers(request["modifiers"])
     guard !modifiers.intersection([.command, .control]).isEmpty else { return nil }
     let key = try AutomationInspector.key(request["key"])
-    return menuItem(forKey: key.character, modifiers: modifiers)
+    guard let found = menuItem(forKey: key.character, modifiers: modifiers) else { return nil }
+    if let menus = AutomationInspector.refusal(request)?.menus,
+       let word = menus.first(where: { word in found.path.contains { $0.lowercased().contains(word) } }) {
+      throw AutomationError("refused_target", "That key chooses \(found.path.joined(separator: " › ")), which the agent may not use (\(word)).",
+                            details: ["menu": .array(found.path.map(AutomationValue.string))])
+    }
+    return found
   }
 
   /// A menu item's run: started when its handler is entered, finished when it returned. A

@@ -43,6 +43,26 @@ Plan mode and in an inline edit, and run in Auto. `alwaysAsks` asks in every mod
 The session runs the core tools itself: `graph_query`, `graph_explain`, `graph_path`, `graph_report`,
 `update_plan`, `propose_plan` (Plan mode only) and `propose_change` (inline edits only).
 
+### The app's interface: `ui_*`
+
+`AgentUITools` (in `MetalGraphicsAgentUI`) gives an app's agent the interface the user sees, on the automation
+operations: `ui_inspect` (labelled controls and text with id, type, label, value, state and frame; `label`,
+`labelContains`, `type`, `element`), `ui_act` (`click`, right-click with `button: right`, `hover`, `drag`, `type`,
+`key`, `scroll`, at an element id, a label or a point, returning `changes`), `ui_wait` (an element present, absent or
+with `expected` fields, or `idle`, at most 10 s), `ui_capture` (a window or one control, PNG) and `ui_audit`. They run
+through `AutomationHost.inProcess(_:)`: the session's backend when a headless or live automation session serves the
+process, otherwise a `LiveAutomation` of the app's windows made on the first call (no socket, nothing published; no
+cost until then). Element ids are the graph's too: `mg://element/<window>:e12` and `<window>:e12` name the same
+control. `ui_act` is `view` (Auto runs it, Ask asks, Plan refuses it); the other four are read-only.
+
+An app adds `AgentUITools.definitions` to its catalog and sends unknown names to `AgentUITools.call(_:_:refusals:)`.
+**What `ui_act` refuses** (`AgentUITools.Refusals`, passed to automation as `refuse` on the `act` request and checked
+on the window's thread before any input): a target inside an element of the listed types (`ChatPanel` everywhere,
+plus `InlineEditLayer` in the Storybook), by id, label or point, including popovers they presented (a popover's
+ancestors run through its anchor) and a drag that ends there; a key or typed text while the focus is inside one; and a
+⌘ or ⌃ key that would choose a menu item named Quit, Close, Hide, Minimize or Claude. So the agent cannot approve its
+own cards, switch its own mode, send itself a message or close the window.
+
 ## Claude Code's built-in tools
 
 An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]`,

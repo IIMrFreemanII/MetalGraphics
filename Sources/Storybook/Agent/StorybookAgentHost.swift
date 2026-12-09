@@ -30,7 +30,7 @@ final class StorybookAgentHost: AgentSessionHost {
   }
 
   func summary(_ tool: String, _ arguments: AutomationValue) -> String { StorybookAgentTools.summary(tool, arguments) }
-  func approvalTitle(_ tool: String, _ arguments: AutomationValue) -> String { StorybookAgentTools.approvalTitle(tool) }
+  func approvalTitle(_ tool: String, _ arguments: AutomationValue) -> String { StorybookAgentTools.approvalTitle(tool, arguments) }
 
   /// The story and its args as the turn began, in a file of the chat's folder: what Rewind restores.
   func beginTurn(_ turn: AgentTurnInfo, store: AgentChatStore) -> AgentCheckpoint? {

@@ -187,6 +187,9 @@ final class AutomationInspector: @unchecked Sendable {
         if query[key] != .null && query[key] != row[key] { return false }
       }
       if query["element"] != .null && query["element"] != row["id"] { return false }
+      // `labelled`: only what has a label or takes an action, not the layout around it.
+      if query["labelled"].bool == true && row["label"] == .null && (row["actions"].array?.isEmpty ?? true) { return false }
+      if let part = query["labelContains"].string?.lowercased(), row["label"].string?.lowercased().contains(part) != true { return false }
       return true
     }
     let proposed = query["limit"].number ?? 200

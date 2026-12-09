@@ -51,16 +51,16 @@ final class AgentToolHost {
   // MARK: - Definitions
 
   /// The Renderer's tools as the shared session reads them, with how each affects what it touches.
-  nonisolated static let catalog = AgentToolCatalog(definitions: definitions, relations: [
+  nonisolated static let catalog = AgentToolCatalog(definitions: definitions + AgentUITools.definitions, relations: [
     "add_objects": "created", "duplicate_objects": "created", "add_light": "created",
     "delete_objects": "deleted", "remove_light": "deleted", "shader_edit": "edited", "shader_revert": "edited",
   ])
 
-  nonisolated static func definition(_ name: String) -> AgentToolDefinition? { definitions.first { $0.name == name } }
-  nonisolated static var names: [String] { definitions.map(\.name) }
+  nonisolated static func definition(_ name: String) -> AgentToolDefinition? { catalog.definition(name) }
+  nonisolated static var names: [String] { catalog.names }
 
   nonisolated static var mcpTools: [AutomationValue] {
-    definitions.map { ["name": .string($0.name), "description": .string($0.description), "inputSchema": $0.schema] }
+    catalog.definitions.map { ["name": .string($0.name), "description": .string($0.description), "inputSchema": $0.schema] }
   }
 
   nonisolated private static let string: AutomationValue = ["type": "string"]
@@ -229,11 +229,14 @@ final class AgentToolHost {
       if let start = a["startLine"].number { return "\(file):\(Int(start))-\(Int(a["endLine"].number ?? start + 400))" }
       return file
     case "shader_edit", "shader_revert": return a["file"].string ?? ""
-    default: return ""
+    default: return AgentUITools.summary(name, a) ?? ""
     }
   }
 
   // MARK: - Calls
+
+  /// What `ui_act` may not touch: the chat panel, its cards and what it presents.
+  nonisolated static let uiRefusals = AgentUITools.Refusals.standard
 
   func call(_ name: String, arguments a: AutomationValue, context: AgentToolContext) async -> AgentToolOutcome {
     do {
@@ -258,7 +261,9 @@ final class AgentToolHost {
       case "shader_read": return try shaderRead(a)
       case "shader_edit": return try shaderEdit(a, context)
       case "shader_revert": return try shaderRevert(a, context)
-      default: throw AutomationError("unknown_tool", "Unknown tool \(name).")
+      default:
+        if let outcome = await AgentUITools.call(name, a, refusals: Self.uiRefusals) { return outcome }
+        throw AutomationError("unknown_tool", "Unknown tool \(name).")
       }
     } catch {
       let message = (error as? AutomationError)?.message ?? error.localizedDescription

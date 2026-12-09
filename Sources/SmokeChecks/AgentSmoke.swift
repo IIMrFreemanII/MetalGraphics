@@ -29,7 +29,7 @@ enum AgentSmoke {
     Check("agent tools listed") { s in
       let listed = try await tools(s)
       let wanted = ["story_select", "story_inspect", "story_set_args", "canvas_capture", "golden_compare", "interactions_run",
-                    "design_reference", "theme_tokens", "golden_update", "app_relaunch", "graph_query"]
+                    "design_reference", "theme_tokens", "golden_update", "app_relaunch", "graph_query", "ui_inspect", "ui_act"]
       let missing = wanted.filter { listed[$0] == nil }
       try expect(missing.isEmpty, "agent.tools lacks \(missing.joined(separator: ", "))")
       try expect(listed["golden_update"] == "files", "golden_update is \(listed["golden_update"] ?? "missing")")
@@ -40,6 +40,20 @@ enum AgentSmoke {
       let text = try await call(s, "story_inspect")
       try expect(text.contains("Button/Styles"), "story_inspect does not name the story: \(text.prefix(200))")
       _ = try await call(s, "theme_tokens")
+    }
+
+    Check("agent ui tools") { s in
+      try await s.command("storybook.resetLayout")
+      func call(_ tool: String, _ arguments: AutomationValue) async throws -> AutomationValue {
+        try await s.command("agent.call", ["tool": .string(tool), "arguments": arguments])
+      }
+      let found = try await call("ui_inspect", ["label": "Slider", "type": "ListRow"])
+      try expect(found["isError"].bool != true && (found.compact.contains("ListRow")), "ui_inspect: \(found.compact.prefix(300))")
+      let clicked = try await call("ui_act", ["action": "click", "label": "Slider", "type": "ListRow"])
+      try expect(clicked["isError"].bool != true && clicked.compact.contains("changes"), "ui_act: \(clicked.compact.prefix(300))")
+      try await s.command("storybook.showChat")
+      let refused = try await call("ui_act", ["action": "click", "label": "Send"])
+      try expect(refused["isError"].bool == true && refused.compact.contains("ChatPanel"), "ui_act on Send: \(refused.compact.prefix(300))")
     }
 
     Scenario("storybook graph") {
@@ -69,7 +83,7 @@ enum AgentSmoke {
   @SuiteBuilder static var renderer: [SmokeCheck] {
     Check("agent tools listed") { s in
       let listed = try await tools(s)
-      let missing = ["scene_inspect", "add_objects", "render_view", "graph_query", "shader_edit"].filter { listed[$0] == nil }
+      let missing = ["scene_inspect", "add_objects", "render_view", "graph_query", "shader_edit", "ui_inspect", "ui_act"].filter { listed[$0] == nil }
       try expect(missing.isEmpty, "agent.tools lacks \(missing.joined(separator: ", "))")
       try expect(listed["add_objects"] == "document", "add_objects is \(listed["add_objects"] ?? "missing")")
       try expect(listed["update_plan"] == nil, "a chat's own tools are not offered to automation")

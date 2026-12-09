@@ -50,6 +50,7 @@ The Chat panel's agent is driven by `chat.*` commands, the same paths the panel 
 | `chat.accept`, `chat.reject` | none: the chat's latest pending change proposal |
 | `agent.tools` | none: the app's agent tools (`name`, `description`, `inputSchema`, `effect`) |
 | `agent.call` | `tool`, `arguments`: one tool call outside a chat turn, run as Auto; answers `content`, `isError`, `touched` |
+| (agent `ui_*` tools) | through `agent.call`: `ui_inspect`, `ui_act`, `ui_wait`, `ui_capture`, `ui_audit` drive the app's own interface from its agent, on these same operations in process; `ui_act` refuses the chat panel, its cards, the inline prompt and Quit/Close/Claude menu keys ([AgentModule.md](AgentModule.md#the-apps-interface-ui_)) |
 | `agent.actions`, `agent.act` | optional `uris`; `title` and `uris`: the inline actions for those items, and running one |
 
 These commands come from the shared agent module (`MetalGraphicsAgent`), so every app that adopts it has them; see
@@ -110,8 +111,8 @@ A launched session's preferences are its own, live too: `METALGRAPHICS_DEFAULTS_
 | `relaunch` | Rebuilds the session's product (`build: false` skips), saves its state (`state: false` skips), quits it and launches the new build as before with that state restored. A failed build returns the compiler's `errors` and leaves the session running. Returns the new session. |
 | `logs` | The app's output since the last call (`all: true`: from the start), the latest `lines` (100); `errors: true` keeps lines naming an error, warning or failure, `search` those holding a string. |
 | `windows` | Requires session. Returns window instance IDs, scenes and sizes. |
-| `inspect` | Session, window and optional element/label/type/role filters, visibility and limit. Returns IDs, parent IDs, labels, values, state (`enabled`, `focused`, and `selected` for a list row or a picker's segment), geometry and supported actions. |
-| `act` | Session, window, action and element/label/point. Supports click, type, key, drag and scroll. Returns `changes`. |
+| `inspect` | Session, window and optional element/label/type/role filters, `labelContains`, `labelled: true` (only what has a label or takes an action), visibility and limit. Returns IDs, parent IDs, labels, values, state (`enabled`, `focused`, and `selected` for a list row or a picker's segment), geometry and supported actions. |
+| `act` | Session, window, action and element/label/point. Supports click, type, key, drag and scroll. Returns `changes`. An optional `refuse` (`inside`: element type names, `menus`: menu words) makes it fail with `refused_target` instead of reaching those elements, what they presented, the focus inside them, or such menu items: the agent's `ui_act` passes the chat panel. |
 | `batch` | Session, optional default window and actions. Each action has an op. Stops at first error and reports completed results, and the whole batch's `changes`. |
 | `wait` | A condition, polled until it holds or `timeout` seconds (5) pass; fails with the last observation. See below. |
 | `<app>_<tool>` | An app's agent tools, published per launched session from its `agent.tools` (for example `renderer_scene_inspect`, `storybook_story_select`); a call runs the session's `agent.call`. A second session of the same app gets `<app>_<session prefix>_<tool>`, and every one takes an optional `session`. The list changes as sessions open and close (`notifications/tools/list_changed`). |
