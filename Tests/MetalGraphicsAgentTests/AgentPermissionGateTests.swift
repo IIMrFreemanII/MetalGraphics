@@ -81,13 +81,63 @@ final class AgentPermissionGateTests: XCTestCase {
     XCTAssertEqual(check("swift test --filter 'A|B'", .auto), .allow, "A quoted | is part of the filter")
     guard case .ask = check("swift test --filter A|B", .auto) else { return XCTFail("An unquoted | is a pipe") }
     guard case .ask = check("swift test --filter \"$(rm x)\"", .auto) else { return XCTFail("Substitution in double quotes") }
-    guard case .ask = check("swift build --product Storybook", .ask) else { return XCTFail("Ask mode asks for commands") }
+    guard case .ask = check("swift build --product Storybook", .ask) else { return XCTFail("Ask mode asks for commands that are not read-only") }
     guard case .deny = check("swift build", .plan) else { return XCTFail("Plan mode runs read-only commands only") }
     guard case .deny = check("swift test", .plan) else { return XCTFail() }
     guard case .deny = check("swift build", .auto, inline: true) else { return XCTFail() }
     guard case .deny = gate.check(tool: "WebFetch", input: ["url": "https://example.com"], mode: .auto, inline: false) else {
       return XCTFail("Tools the app does not name are denied")
     }
+  }
+
+  /// Auto runs what agents run every turn: commands piped into filters, with output redirected to
+  /// the terminal or nowhere. Only substitution, writing redirections, commands off every list and
+  /// the always-ask ones still ask.
+  func testAutoRunsPipelinesOfAllowedAndReadOnlyCommands() {
+    func check(_ command: String, _ mode: AgentMode, inline: Bool = false) -> AgentGateDecision {
+      gate.check(tool: "Bash", input: ["command": .string(command)], mode: mode, inline: inline)
+    }
+    for command in [
+      "swift build --product Storybook 2>&1 | tail -3",
+      "swift test --filter StorybookTests 2>&1 | grep -E 'error|failed' | head -20",
+      "cd Sources && grep -rn ToggleChip . | wc -l",
+      "ls -la Sources/Storybook/Stories",
+      "find Sources -name '*.swift' | sort | head",
+      "git log --oneline -5 && git diff --stat",
+      "swift build 2>/dev/null; echo done",
+      "cat Package.swift | sed -n '1,40p'",
+    ] {
+      XCTAssertEqual(check(command, .auto), .allow, command)
+    }
+    // Read-only pipelines run in every mode.
+    XCTAssertEqual(check("grep -rn Foo Sources | head -20", .plan), .allow)
+    XCTAssertEqual(check("ls -la | wc -l", .ask), .allow)
+    XCTAssertEqual(check("git status 2>&1 | head", .auto, inline: true), .allow)
+    for command in [
+      "swift test 2>&1 | tail -5",                 // a full test run, piped, still asks
+      "swift build > build.log",                   // writes a file
+      "echo x >> Sources/Storybook/A.swift",
+      "find Sources -name '*.tmp' -delete",        // find that deletes
+      "find . -exec rm {} \\;",
+      "swift build & sleep 1",                     // a background job
+      "cat <<EOF\nx\nEOF",
+      "ls $(pwd)",
+      "awk '{print > \"out\"}' Package.swift",
+      "rm -rf .build | tail",
+    ] {
+      guard case .ask = check(command, .auto) else { return XCTFail("asks in Auto: \(command)") }
+    }
+    guard case .deny = check("swift build 2>&1 | tail -3", .plan) else { return XCTFail("Plan mode runs read-only commands only") }
+  }
+
+  func testSegmentsSplitPipelinesAndDropHarmlessRedirections() {
+    XCTAssertEqual(AgentPermissionGate.segments("swift build 2>&1 | tail -3"), ["swift build", "tail -3"])
+    XCTAssertEqual(AgentPermissionGate.segments("a && b || c; d"), ["a", "b", "c", "d"])
+    XCTAssertEqual(AgentPermissionGate.segments("grep 'a|b' x &>/dev/null"), ["grep 'a|b' x"])
+    XCTAssertEqual(AgentPermissionGate.segments("echo \"a; b\""), ["echo \"a; b\""])
+    XCTAssertNil(AgentPermissionGate.segments("echo `id`"))
+    XCTAssertNil(AgentPermissionGate.segments("swift build > out.txt"))
+    XCTAssertNil(AgentPermissionGate.segments("echo 'unclosed"))
   }
 
   func testTheAnswerHasThePromptToolShape() {

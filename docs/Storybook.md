@@ -155,7 +155,9 @@ ImmediateStorybook copy and builds components from the design boards. It runs th
 - **Approvals.** Reads anywhere in the package. Edits only in `Sources/MetalGraphicsLib`, `Sources/Storybook`,
   `Sources/ImmediateUI`, `Sources/ImmediateStorybook`, `DesignSystemWeb` and `Tests`: Ask mode asks for each one,
   Auto allows them, Plan refuses them. In Auto, scoped `swift build`, `swift test --filter …`, the release budgets,
-  `Tools/smoke.py` and the comparison report run without asking; a full `swift test` and the benchmarks always ask.
+  `Tools/smoke.py`, the comparison report and read-only commands (`ls`, `grep`, `git diff`…) run without asking, also
+  piped into `tail`, `head` or `grep`; a full `swift test`, the benchmarks, command substitution and redirections that
+  write a file always ask.
   Every edit is in the turn's checkpoint: Undo turn and Rewind put the files back.
 - **Events.** While a turn runs, a hot reload, a failed check and a build reach it as app events; with no turn
   running they wait in the composer as chips.
