@@ -123,6 +123,16 @@ final class StorybookModel {
     self.storeArgs()
   }
 
+  /// Changes one arg from outside the Controls panel (automation, the agent): the story and the
+  /// panel's controls both follow.
+  func setArgFromOutside(_ name: String, _ value: StoryValue) {
+    guard self.args[name] != value else { return }
+    self.args[name] = value
+    self.revision += 1
+    self.formRevision += 1
+    self.storeArgs()
+  }
+
   /// Back to the story's own args.
   func resetArgs(in catalog: StoryCatalog) {
     self.storage?.set(StoredText(rawValue: ""), for: Keys.args(self.selection))

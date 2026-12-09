@@ -1,10 +1,10 @@
 import Foundation
-import MetalGraphicsAutomation
+import MetalGraphicsAutomationProtocol
 
 /// One event of Claude Code's `--output-format stream-json --include-partial-messages` output,
 /// reduced to what the chat shows.
-enum ClaudeEvent: Equatable, Sendable {
-  /// The CLI started: its session ID and whether the renderer tools connected.
+public enum ClaudeEvent: Equatable, Sendable {
+  /// The CLI started: its session ID and whether the app's tools connected.
   case initialized(sessionID: String, tools: [String], toolsConnected: Bool)
   /// A content block began streaming: `text`, `thinking` or `tool_use`.
   case blockStarted(index: Int, kind: BlockKind)
@@ -20,34 +20,44 @@ enum ClaudeEvent: Equatable, Sendable {
   case result(Result)
   case other
 
-  enum BlockKind: Equatable, Sendable {
+  public enum BlockKind: Equatable, Sendable {
     case text, thinking
     case toolUse(id: String, name: String)
   }
 
-  enum AssistantBlock: Equatable, Sendable {
+  public enum AssistantBlock: Equatable, Sendable {
     case text(String)
     case thinking(String)
     case toolUse(id: String, name: String, input: AutomationValue)
   }
 
-  struct Result: Equatable, Sendable {
-    var subtype: String
-    var isError: Bool
-    var text: String?
-    var costUSD: Double?
-    var sessionID: String?
-    var errors: [String]
+  public struct Result: Equatable, Sendable {
+    public var subtype: String
+    public var isError: Bool
+    public var text: String?
+    public var costUSD: Double?
+    public var sessionID: String?
+    public var errors: [String]
+
+    public init(subtype: String, isError: Bool, text: String? = nil, costUSD: Double? = nil, sessionID: String? = nil, errors: [String]) {
+      self.subtype = subtype
+      self.isError = isError
+      self.text = text
+      self.costUSD = costUSD
+      self.sessionID = sessionID
+      self.errors = errors
+    }
   }
 }
 
 /// Frames newline-delimited JSON at byte boundaries and decodes each line.
-struct ClaudeStreamDecoder {
-  static let maxLineBytes = 32 * 1024 * 1024
+public struct ClaudeStreamDecoder {
+  public static let maxLineBytes = 32 * 1024 * 1024
+  public init() {}
   private var line = Data()
   private var discarding = false
 
-  mutating func feed(_ bytes: some Sequence<UInt8>) -> [ClaudeEvent] {
+  public mutating func feed(_ bytes: some Sequence<UInt8>) -> [ClaudeEvent] {
     var events: [ClaudeEvent] = []
     for byte in bytes {
       if byte == 10 {
@@ -67,26 +77,27 @@ struct ClaudeStreamDecoder {
   }
 
   /// The last line, if the stream ended without a newline.
-  mutating func finish() -> [ClaudeEvent] {
+  public mutating func finish() -> [ClaudeEvent] {
     defer { line.removeAll(); discarding = false }
     guard !discarding, !line.isEmpty, let event = Self.decode(line) else { return [] }
     return [event]
   }
 
-  static func decode(_ line: Data) -> ClaudeEvent? {
+  public static func decode(_ line: Data) -> ClaudeEvent? {
     guard let value = try? JSONDecoder().decode(AutomationValue.self, from: line) else { return nil }
     return decode(value)
   }
 
-  static func decode(_ event: AutomationValue) -> ClaudeEvent {
+  public static func decode(_ event: AutomationValue) -> ClaudeEvent {
     switch event["type"].string {
     case "system":
       switch event["subtype"].string {
       case "init":
         let tools = event["tools"].array?.compactMap(\.string) ?? []
-        let connected = event["mcp_servers"].array?.contains {
-          $0["name"].string == "renderer" && $0["status"].string == "connected"
-        } ?? false
+        // The app's own server is the only one (`--strict-mcp-config`): connected when every
+        // server is.
+        let servers = event["mcp_servers"].array ?? []
+        let connected = !servers.isEmpty && servers.allSatisfy { $0["status"].string == "connected" }
         return .initialized(sessionID: event["session_id"].string ?? "", tools: tools, toolsConnected: connected)
       case "thinking_tokens":
         return .thinkingTokens(Int(event["estimated_tokens"].number ?? 0))

@@ -45,6 +45,15 @@ The Chat panel's agent is driven by `chat.*` commands, the same paths the panel 
 | `chat.mode`, `chat.model` | `mode`: `ask`, `auto` or `plan`; `model`: an alias or ID, empty for the default |
 | `chat.decide` | `decision`: `allowOnce`, `allowForTurn` or `deny`, for the pending approval |
 | `chat.undo`, `chat.rewind`, `chat.runPlan` | `turn`: the turn number |
+| `chat.events` | none: the run's `recent` app events and the chat's `idle` ones (events that arrived with no turn running) |
+| `chat.inline` | `uri` (an `mg://` reference), `text`: an inline edit in a hidden chat; its changes are proposed, not made |
+| `chat.accept`, `chat.reject` | none: the chat's latest pending change proposal |
+| `agent.tools` | none: the app's agent tools (`name`, `description`, `inputSchema`, `effect`) |
+| `agent.call` | `tool`, `arguments`: one tool call outside a chat turn, run as Auto; answers `content`, `isError`, `touched` |
+| `agent.actions`, `agent.act` | optional `uris`; `title` and `uris`: the inline actions for those items, and running one |
+
+These commands come from the shared agent module (`MetalGraphicsAgent`), so every app that adopts it has them; see
+[AgentModule.md](AgentModule.md).
 
 A turn runs Claude Code with the user's sign-in; a headless launch works the same way. `Tools/mcp_client.py` can send a message and poll `chat.inspect` until `running` is false. The tools the agent itself calls, its tool bridge and references are described in [Renderer.md](Renderer.md#chat-with-claude).
 
@@ -105,6 +114,7 @@ A launched session's preferences are its own, live too: `METALGRAPHICS_DEFAULTS_
 | `act` | Session, window, action and element/label/point. Supports click, type, key, drag and scroll. Returns `changes`. |
 | `batch` | Session, optional default window and actions. Each action has an op. Stops at first error and reports completed results, and the whole batch's `changes`. |
 | `wait` | A condition, polled until it holds or `timeout` seconds (5) pass; fails with the last observation. See below. |
+| `<app>_<tool>` | An app's agent tools, published per launched session from its `agent.tools` (for example `renderer_scene_inspect`, `storybook_story_select`); a call runs the session's `agent.call`. A second session of the same app gets `<app>_<session prefix>_<tool>`, and every one takes an optional `session`. The list changes as sessions open and close (`notifications/tools/list_changed`). |
 | `audit` | Layout problems in every window (or one): `truncated` text, controls `clipped` by the window, controls that `overlap`, hit areas under `minTarget` (12 pt, `small`), controls with no label an agent could use (`unlabeled`). `kinds` filters. |
 | `perf` | Per window, the frames since the last `perf`: count, drawn, mean and max milliseconds, `slow` (over 16.7 ms), `idle`; and the process's CPU time and percent. A frame's time is its CPU time: it commits its GPU work and goes on, and the next frame waits for that work only before rewriting what it reads (the profiler's `gpuWait`). Live, the first frame drawn after a window was idle runs on a thread and caches gone cold (some 2–13 ms in a debug build): it is counted in `wakes` and `wakeMaxMilliseconds`, not in the mean, max or `slow`. Frames an automation request runs to apply its input are not counted; the frame that draws the result is. `duration` starts the count over and leaves the app alone that long (headless: its own clock) to check that it goes idle; `wait` for `idle` leaves the count alone. |
 | `state` | `save`: the windows, the preferences (dock layouts, `UIStorage`, the windows to reopen) and the app's `state.save` command's result, into a folder. `restore` with `path`: puts them back in this session (preferences only into a session's own suite; `only: "app"` for the command alone). |
@@ -266,6 +276,24 @@ In both Storybooks `storybook.inspect` reports `panels`, the open panels in that
 | `storybook.replay` | none: plays the shown Animation story again, as its `Replay` button does; answers `replays` (the count). `not_replayable` on a story outside the Animation group |
 | `storybook.setArg` | `name`, `value` read as the arg's control reads it (text, bool, number clamped to its range, an option, an ISO 8601 date, an RGBA array) |
 | `state.save`, `state.restore` | the story, mode, appearance, zoom and outline |
+
+### Claude
+
+The Storybook's agent has the shared module's commands (`chat.*`, `agent.*`, `graph.*`, see "Chat" above) and
+these tools, callable through `agent.call` or, from a terminal Claude Code, as `storybook_<tool>` MCP tools:
+`story_select`, `story_inspect`, `story_set_args`, `canvas_capture`, `golden_compare`, `interactions_run`,
+`parity_compare`, `design_reference`, `theme_tokens`, `ref_read`, `golden_update` (always asks) and `app_relaunch`.
+Its graph adds groups, components, stories, args, goldens, parity results and the last hot reload
+(`mg://reload`). How to use it: [Storybook.md](Storybook.md#claude).
+
+| Command | Arguments |
+| --- | --- |
+| `storybook.showChat` | none: shows the Claude panel (Story ▸ Panels ▸ Claude); `storybook.showPanel panel=chat` does too |
+| `storybook.highlight` | `uri`: an `mg://canvas/<Component>/<Story>/<path>` node to outline on the canvas; empty clears. `inspect` reports `highlight` |
+| `storybook.inlineEdit` | `action`: `open` (`uri`, optional `text` to send at once), `send` (`text`), `accept`, `reject`, `stop`, `openInChat` or `close`. `inspect` reports `inline` (`uri`, `state`: idle, running, proposal, accepted, rejected; `chatID`) |
+
+The Claude panel's composer is labelled `Message`; the inline prompt's field `Instruction`, its buttons `Send`,
+`Stop`, `Accept`, `Reject`, `Open in Chat` and `Close`; menu items carry the action titles.
 
 ### Charts
 

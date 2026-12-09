@@ -29,21 +29,42 @@ final class CanvasPanel : ModelWatcher {
     }
     let args = StoryArgs(values: self.model.args)
     let context = StoryContext(model: self.model)
+    let panes: UIElement
     switch self.model.appearance {
     case .window:
-      return self.pane(component, story, args, context, appearance: nil)
+      panes = self.pane(component, story, args, context, appearance: nil)
     case .light:
-      return self.pane(component, story, args, context, appearance: .light)
+      panes = self.pane(component, story, args, context, appearance: .light)
     case .dark:
-      return self.pane(component, story, args, context, appearance: .dark)
+      panes = self.pane(component, story, args, context, appearance: .dark)
     case .sideBySide:
-      return HStack(spacing: 0) {
+      panes = HStack(spacing: 0) {
         self.pane(component, story, args, context, appearance: .light)
         Rectangle(.separator).frame(width: 0.5)
         self.pane(component, story, args, context, appearance: .dark)
       }
     }
+    return self.withOverlay(panes)
   }
+
+  /// The story's panes with the chat's layer over them: the outline of a chip's node, the pick
+  /// catcher, and the right-click menu of the node under the pointer. A right click is told to
+  /// the layer by a hover handler that does nothing else, so an idle canvas does no extra work.
+  private func withOverlay(_ panes: UIElement) -> UIElement {
+    let area = IDElement(Self.areaID) { panes.frame(maxWidth: .infinity, maxHeight: .infinity) }
+    let layer = CanvasOverlayLayer(area: area)
+    let inline = InlineEditLayer(area: area)
+    let secondary = area.onContinuousHover { _ in }
+    secondary.onSecondaryTap = { [weak layer] input in layer?.openMenu(at: input.mousePosition) }
+    return ZStack(alignment: .topLeading) {
+      secondary
+      layer
+      inline
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  static let areaID = "storybook.canvas.area"
 
   /// The story on its background, laid out as it asks, in `appearance` or the window's.
   private func pane(_ component: ComponentStories, _ story: Story, _ args: StoryArgs, _ context: StoryContext, appearance: Appearance?) -> UIElement {

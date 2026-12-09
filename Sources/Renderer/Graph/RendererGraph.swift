@@ -23,9 +23,9 @@ import MetalGraphicsLib
   }
 
   /// The graph as a chat's last turn ended: what "since your last turn" compares with.
-  static func endKey(_ chat: UUID) -> String { "chat:\(chat.uuidString):end" }
+  static func endKey(_ chat: UUID) -> String { AgentCoreTools.endKey(chat) }
   /// The graph as a chat's current turn began.
-  static func startKey(_ chat: UUID) -> String { "chat:\(chat.uuidString):start" }
+  static func startKey(_ chat: UUID) -> String { AgentCoreTools.startKey(chat) }
 
   static var commands: [String: AutomationHost.Command] {
     AppGraphCommands.commands({ shared }, baseline: { endKey(AgentChatStore.shared.selectedChatID) })

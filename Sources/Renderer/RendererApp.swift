@@ -1,5 +1,6 @@
 import MetalGraphicsAutomation
 import AppKit
+import MetalGraphicsAgentUI
 import MetalGraphicsLib
 import MetalGraphicsRendering
 import UniformTypeIdentifiers
@@ -26,6 +27,8 @@ enum RendererApp {
       AgentToolBridge.run()
       return
     }
+    // Reference in Chat brings the Chat panel forward.
+    AgentComposerInbox.shared.onInsert.set { RendererDock.showAgent() }
     // Windows count their frames, for the app graph's frame stats (the chat agent reads them):
     // two clock reads and a few additions per frame. Before any window opens.
     AutomationFrameStats.isRecording = true
@@ -54,7 +57,7 @@ enum RendererApp {
   }
 
   @MainActor static var automationCommands: [String: AutomationHost.Command] {
-    RendererAutomation.commands.merging(AgentAutomation.commands) { _, new in new }
+    RendererAutomation.commands.merging(AgentAutomation.commands) { _, new in new }.merging(RendererActions.commands) { _, new in new }
       .merging(RendererState.commands) { _, new in new }
       .merging(RendererWorkspace.commands) { _, new in new }
       .merging(RendererGraph.commands) { _, new in new }
@@ -81,7 +84,7 @@ enum RendererDock {
     DockPanelKind("view", title: "Viewport", tabStyle: .document, showsBar: false) { panel in
       ViewportPanel(automationID: panel.id, storage: panel.storage)
     },
-    DockPanelKind("agent", title: "Chat", background: .groupedBackground, showsBar: false) { _ in ChatPanel() },
+    DockPanelKind("agent", title: "Chat", background: .groupedBackground, showsBar: false) { _ in ChatPanel(store: .shared, controller: { AgentChatController.shared }) },
   ]) {
     var layout = DockLayout()
     let rail = ["objects": "Outliner", "inspector": "Inspector", "lights": "Lights", "shader": "Shader", "render": "Renders"]
@@ -214,6 +217,8 @@ enum RendererDock {
     scene.addItem(.separator())
     scene.addCommand("Duplicate Selection", key: "d") { document.duplicate() }
     scene.addCommand("Delete Selection", key: "\u{8}", modifiers: [.command]) { document.delete() }
+    scene.addItem(.separator())
+    RendererActions.install(in: scene)
   }
 
   /// File > New Scene, once any unsaved changes are settled: an empty scene, no file, no history.

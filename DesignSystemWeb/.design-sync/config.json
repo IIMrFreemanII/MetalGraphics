@@ -198,6 +198,9 @@
     "ApprovalCard": {
       "cardMode": "column"
     },
+    "InlinePrompt": {
+      "cardMode": "column"
+    },
     "ChatComposer": {
       "cardMode": "column"
     },
