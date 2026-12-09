@@ -249,8 +249,6 @@ Known gaps:
 
 - `CompletionList` and `StatusBar` (the Editor's) and the chat components are not shown, by
   decision.
-- Docs records every story twice whether or not it is in view; the `lastRect` culling the plan
-  suggests is not done.
 - Twelve of the 59 components have a golden of a different enough size from the retained one's
   that the comparison report cannot compare them (`size differs`).
 - The live checks (`perf` idle, MCP) are run by hand after a change, not by the tests.

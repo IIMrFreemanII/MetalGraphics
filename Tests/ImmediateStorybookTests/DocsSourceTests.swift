@@ -95,6 +95,29 @@ final class DocsSourceTests: StorybookTestCase {
     XCTAssertEqual(Store.read { $0.actions.count }, 0)
   }
 
+  /// Docs records only the stories near the scroll view: a long page's last story is not built
+  /// until it scrolls near.
+  func testDocsRecordsOnlyTheStoriesInView() async throws {
+    try self.show("AnimatedIcon/Every glyph")
+    _ = try await self.call("storybook.setMode", ["mode": "docs"])
+    self.settle()
+    let headlines = { (name: String) async -> Bool in
+      await self.items(name).contains { $0["type"].string == "Text" && $0["bounds"]["x"].number.map { $0 < 400 } == true }
+    }
+    let first = await headlines("Every glyph")
+    var last = await headlines("Problems")
+    XCTAssertTrue(first, "the first story is in view")
+    XCTAssertFalse(last, "the last story is not built yet")
+    let point = float2(self.window.size.x / 2, self.window.size.y / 2)
+    // A headless wheel step moves the page a twelfth of its delta.
+    for _ in 0 ..< 40 where !last {
+      self.window.scroll(by: float2(0, -600), at: point)
+      self.settle()
+      last = await headlines("Problems")
+    }
+    XCTAssertTrue(last, "the last story is built once near")
+  }
+
   func testDocsModeSurvivesARelaunch() async throws {
     _ = try await self.call("storybook.setMode", ["mode": "docs"])
     relaunch()
