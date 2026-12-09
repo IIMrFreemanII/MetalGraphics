@@ -28,6 +28,51 @@ final class StorybookE2ETests: StorybookTestCase {
     XCTAssertFalse(toggle.isOn)
   }
 
+  /// Where the sidebar row showing `text` is drawn, top edge: its layout frame and the slide
+  /// it and its containers are drawn offset by while an animated layout moves them.
+  private func drawnY(_ text: String) throws -> Float {
+    let found = try XCTUnwrap(self.window.find(text: text).first)
+    var y = try XCTUnwrap(found.frame).origin.y
+    var element: UIElement? = found.element
+    while let current = element {
+      y += current.slideOffset.y
+      element = current.parent
+    }
+    return y
+  }
+
+  /// A component opening in the sidebar animates: the rows below slide down by its stories, the
+  /// stories fade in, and it settles to idle; closing slides them back and removes the stories.
+  func testOpeningAndClosingAComponentAnimates() throws {
+    let controls = StoryRegistry.catalog().components.filter { $0.group == .controls }
+    let opened = controls[0], below = controls[1].name
+    let firstStory = opened.stories[0].name
+    XCTAssertNotNil(self.app.settle())
+    XCTAssertFalse(self.model.expanded.contains(opened.name))
+    let closedY = try self.drawnY(below)
+    let openY = closedY + Float(opened.stories.count) * NavigationMetrics.sidebarRowHeight
+
+    try self.window.tap(opened.name)
+    self.app.step(frames: 1)
+    let opening = try self.drawnY(below)
+    XCTAssertGreaterThan(opening, closedY + 0.5, "the row below has started to slide")
+    XCTAssertLessThan(opening, openY - 0.5, "and not yet arrived")
+    XCTAssertNotNil(self.app.settle())
+    XCTAssertEqual(try self.drawnY(below), openY, accuracy: 0.5)
+    XCTAssertFalse(self.window.find(text: firstStory).isEmpty, "its stories show")
+    XCTAssertTrue(self.window.isIdle, "settled, the sidebar is idle")
+
+    try self.window.tap(opened.name)
+    self.app.step(frames: 1)
+    let closing = try self.drawnY(below)
+    XCTAssertLessThan(closing, openY - 0.5, "the row below slides back up")
+    XCTAssertGreaterThan(closing, closedY + 0.5)
+    XCTAssertFalse(self.window.find(text: firstStory).isEmpty, "the stories fade out before going")
+    XCTAssertNotNil(self.app.settle())
+    XCTAssertEqual(try self.drawnY(below), closedY, accuracy: 0.5)
+    XCTAssertTrue(self.window.find(text: firstStory).isEmpty, "closed, its stories are gone")
+  }
+
   /// Opening a group or picking a story far down the sidebar keeps the sidebar where it was
   /// scrolled to: it used to be rebuilt with a new scroll view, which jumped to the top.
   func testOpeningAGroupKeepsTheSidebarsScrollPosition() throws {

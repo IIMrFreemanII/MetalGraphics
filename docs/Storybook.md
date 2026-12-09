@@ -11,7 +11,10 @@ gallery of their own, `swift run ImmediateStorybook` (`docs/ImmediateStorybook.m
 
 - **Sidebar**: the components by the design system's groups (Foundations, Controls, Pickers,
   Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat, Charts). A component's row opens and closes
-  its stories; the search keeps the components and stories whose names have it.
+  its stories, animated with the theme's `motion.interaction`: the chevron turns, the stories fade
+  and the rows below slide. The rows are made once and kept (`SidebarList`), so the search and the
+  selection only pick and mark them, without animation. The search keeps the components and
+  stories whose names have it.
 - **Toolbar**, in the title bar's row, with the story's name between its items:
   - Canvas or Docs.
   - Auto (the window's appearance), Light, Dark, or Both: light and dark side by side, each a

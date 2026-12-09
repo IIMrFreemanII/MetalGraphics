@@ -16,7 +16,10 @@ One window, "Storybook (Immediate)", translucent chrome, kept in `UISceneStorage
   Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat, Charts) under a "Storybook"
   title, laid out as the retained one: a component's row, led by a chevron that turns down while it
   is open, opens and closes its stories, indented under it; the search field (`Search Stories`, with
-  a magnifier) keeps what matches. Opening a component keeps the list's scroll position.
+  a magnifier) keeps what matches. Opening a component keeps the list's scroll position, and
+  animates as the retained one does (0.18 s ease out, the theme's `motion.interaction`): its
+  stories sit in a clipped block whose height and opacity follow `ui.animated`, so they fade and
+  the rows below slide. The search, which opens everything it finds, is instant.
 - **Toolbar**, in the title bar's row, the story's name between its items:
   - Canvas or Docs (`Mode`).
   - Appearance: Auto (the window's), Light, Dark, or Both, light and dark side by side, each a
@@ -151,7 +154,7 @@ the panel runs, then answers `storybook.inspect`.
 
 `Tests/ImmediateStorybookTests`, on `HeadlessApp` with the app's own scene (`StorybookTestCase`):
 
-- `StorybookE2ETests`: the sidebar, search, scroll kept, controls, write-back, Actions, relaunch.
+- `StorybookE2ETests`: the sidebar and its open and close animation, search, scroll kept, controls, write-back, Actions, relaunch.
 - `CanvasSettingsTests`: Both, zoom, outline, width, backgrounds, wallpaper; their commands and
   labels; kept over a relaunch.
 - `DocsSourceTests`: the Source panel (read-only, follows the args) and the Docs page.
