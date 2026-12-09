@@ -87,6 +87,13 @@ enum DesignTokenExport {
     root.append(("hue", .object(themes.map { name, theme in
       (name, .object(ThemeHue.allCases.map { hue in ("\(hue)", token("color", .string(hex(theme.palette[hue])))) }))
     })))
+    root.append(("chart", .object(themes.map { name, theme in
+      (name, .object([
+        ("series", .object(theme.chart.series.enumerated().map { ("\($0.offset + 1)", token("color", .string(hex($0.element)))) })),
+        ("sequential", .object(theme.chart.sequential.enumerated().map { ("\($0.offset + 1)", token("color", .string(hex($0.element)))) })),
+        ("diverging", .object(theme.chart.diverging.enumerated().map { ("\($0.offset + 1)", token("color", .string(hex($0.element)))) })),
+      ]))
+    })))
     root.append(("glass", .object(themes.map { name, theme in
       (name, .object(ThemeMaterial.allCases.map { role in
         let glass = theme[role]
@@ -207,6 +214,9 @@ enum DesignTokenExport {
     for hue in ThemeHue.allCases {
       out += "\(indent)--mg-hue-\(kebab("\(hue)")): \(rgba(theme.palette[hue]));\n"
     }
+    for (i, color) in theme.chart.series.enumerated() { out += "\(indent)--mg-chart-\(i + 1): \(rgba(color));\n" }
+    for (i, color) in theme.chart.sequential.enumerated() { out += "\(indent)--mg-chart-seq-\(i + 1): \(rgba(color));\n" }
+    for (i, color) in theme.chart.diverging.enumerated() { out += "\(indent)--mg-chart-div-\(i + 1): \(rgba(color));\n" }
     for role in ThemeMaterial.allCases {
       let glass = theme[role], name = "--mg-glass-\(kebab("\(role)"))"
       out += "\(indent)\(name)-blur: \(px(glass.blurRadius * ShadowState.sigmaPerRadius));\n"

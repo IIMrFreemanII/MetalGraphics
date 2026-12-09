@@ -5,6 +5,7 @@ import MetalGraphicsLib
 @main
 enum DemoApp {
   @MainActor static func main() {
+    FrameStatsModel.install()
     if AutomationHost.runHeadlessIfRequested(scenes: AppScenes.all, configure: { app in
       AppScenes.resetForTesting()
       app.manageDocking(Workspace.space)

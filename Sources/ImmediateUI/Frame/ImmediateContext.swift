@@ -76,6 +76,11 @@ public final class ImmediateContext {
   var calendarTitleRole: TextRole?
   /// `geometry` containers by id: where each was laid out last frame, and the size it handed out.
   @usableFromInline var geometries = Pool<GeometryState>(initial: GeometryState())
+  /// Charts and gauges by id; each slot's `ChartEngine` / `ChartGaugeRenderer` at the same index.
+  @usableFromInline var chartSlots = Pool<ChartSlot>(initial: ChartSlot())
+  @usableFromInline var chartEngines: [ChartEngine] = []
+  var chartTargets: [ImmediateChartTarget?] = []
+  @usableFromInline var gaugeRenderers: [ChartGaugeRenderer] = []
   /// This frame's `geometry` nodes, to compare at the end of the frame.
   @usableFromInline var geometryNodes = Column<Int32>(capacity: 8)
   /// The focused text field's state for input methods, as this frame left it.
@@ -226,6 +231,7 @@ public final class ImmediateContext {
   }
 
   deinit {
+    for case let target? in self.chartTargets { ChartRegistry.shared.unregister(target) }
     self.nodes.deallocate()
     self.stack.deallocate()
     self.idStack.deallocate()
@@ -247,6 +253,7 @@ public final class ImmediateContext {
     self.colorStates.deallocate()
     self.calendars.deallocate()
     self.geometries.deallocate()
+    self.chartSlots.deallocate()
     self.geometryNodes.deallocate()
     self.keyScopes.deallocate()
     self.keyScopeHasFocusable.deallocate()
@@ -367,6 +374,7 @@ public final class ImmediateContext {
       self.toggles.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.fields.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.geometries.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.chartSlots.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.transitions.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.glyphSlots.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.pickers.evict(before: self.frame &- 2, pinned: self.pinnedFrames)

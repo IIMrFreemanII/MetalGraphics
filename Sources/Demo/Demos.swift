@@ -22,6 +22,7 @@ enum DemoPage : String, Identifiable, CaseIterable {
   case navigation
   case modals
   case redraw
+  case frameStats
   case windows
   case docking
   case codeEditor
@@ -53,6 +54,7 @@ enum DemoPage : String, Identifiable, CaseIterable {
     case .navigation: "Navigation"
     case .modals: "Modals"
     case .redraw: "Redraw"
+    case .frameStats: "Frame Stats"
     case .windows: "Windows"
     case .docking: "Docking"
     case .codeEditor: "Code Editor"
@@ -84,6 +86,7 @@ enum DemoPage : String, Identifiable, CaseIterable {
     case .navigation: NavigationDemo()
     case .modals: ModalDemo()
     case .redraw: RedrawDemo()
+    case .frameStats: FrameStatsDemo()
     case .windows: WindowsDemo()
     case .docking: DockingDemo()
     case .codeEditor: CodeEditorDemo()

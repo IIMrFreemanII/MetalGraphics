@@ -88,6 +88,38 @@ public enum ThemeHue: Int, CaseIterable, Sendable {
   case folder
 }
 
+/// Colours for charts: an ordered categorical series palette, told apart for common colour
+/// vision deficiencies, and two ramps for values on a scale (heatmaps, density, deltas).
+public struct ThemeChartColors: Hashable, Sendable {
+  /// Series colours in order: `.chart(0)` is the first series. Eight, then they repeat.
+  public var series: [float4]
+  /// Low to high: a heatmap, a density plot. `.chartRamp(.sequential, t)`.
+  public var sequential: [float4]
+  /// Negative through neutral to positive: deltas, correlation. `.chartRamp(.diverging, t)`.
+  public var diverging: [float4]
+
+  public init(series: [float4], sequential: [float4], diverging: [float4]) {
+    precondition(!series.isEmpty && sequential.count >= 2 && diverging.count >= 2, "ThemeChartColors: empty")
+    self.series = series
+    self.sequential = sequential
+    self.diverging = diverging
+  }
+
+  /// A ramp at `t`, 0...1, mixed linearly between its stops.
+  @inline(__always)
+  public func ramp(_ kind: ChartRamp, _ t: Float) -> float4 {
+    let stops = kind == .sequential ? self.sequential : self.diverging
+    let x = min(max(t, 0), 1) * Float(stops.count - 1)
+    let i = min(Int(x), stops.count - 2)
+    return simd_mix(stops[i], stops[i + 1], float4(repeating: x - Float(i)))
+  }
+}
+
+/// Which of the theme's chart ramps a value is coloured by.
+public enum ChartRamp: Int, Sendable, BitwiseCopyable {
+  case sequential, diverging
+}
+
 /// A glass panel by what it is for, each with a `GlassMaterial` in the current theme.
 public enum ThemeMaterial: Int, CaseIterable, Sendable {
   case popover, menu, tooltip, sheet, floatingPanel, dropMarker, bar
@@ -223,6 +255,8 @@ public final class Theme: Sendable {
   public let appearance: Appearance
   public let colors: ThemeColors
   public let palette: ThemePalette
+  /// Series colours and ramps for charts.
+  public let chart: ThemeChartColors
   public let materials: ThemeMaterials
   public let typography: ThemeTypography
   public let spacing: ThemeSpacing
@@ -233,13 +267,15 @@ public final class Theme: Sendable {
   public let editor: EditorTheme
 
   public init(
-    appearance: Appearance, colors: ThemeColors, palette: ThemePalette, materials: ThemeMaterials,
+    appearance: Appearance, colors: ThemeColors, palette: ThemePalette, chart: ThemeChartColors? = nil,
+    materials: ThemeMaterials,
     typography: ThemeTypography = .standard, spacing: ThemeSpacing = ThemeSpacing(), radii: ThemeRadii = ThemeRadii(),
     shadows: ThemeShadows, motion: ThemeMotion = ThemeMotion(), editor: EditorTheme
   ) {
     self.appearance = appearance
     self.colors = colors
     self.palette = palette
+    self.chart = chart ?? (appearance == .light ? Theme.lightChart : Theme.darkChart)
     self.materials = materials
     self.typography = typography
     self.spacing = spacing
@@ -254,6 +290,7 @@ public final class Theme: Sendable {
     public var appearance: Appearance
     public var colors: ThemeColors
     public var palette: ThemePalette
+    public var chart: ThemeChartColors
     public var materials: ThemeMaterials
     public var typography: ThemeTypography
     public var spacing: ThemeSpacing
@@ -268,13 +305,14 @@ public final class Theme: Sendable {
   ///     let brand = Theme.light.with { $0.colors[.accent] = float4(hex: 0xD97757) }
   public func with(_ change: (inout Values) -> Void) -> Theme {
     var values = Values(
-      appearance: self.appearance, colors: self.colors, palette: self.palette, materials: self.materials,
+      appearance: self.appearance, colors: self.colors, palette: self.palette, chart: self.chart, materials: self.materials,
       typography: self.typography, spacing: self.spacing, radii: self.radii, shadows: self.shadows,
       motion: self.motion, editor: self.editor
     )
     change(&values)
     return Theme(
-      appearance: values.appearance, colors: values.colors, palette: values.palette, materials: values.materials,
+      appearance: values.appearance, colors: values.colors, palette: values.palette, chart: values.chart,
+      materials: values.materials,
       typography: values.typography, spacing: values.spacing, radii: values.radii, shadows: values.shadows,
       motion: values.motion, editor: values.editor
     )
@@ -287,9 +325,13 @@ public final class Theme: Sendable {
   @inline(__always)
   public func resolve(_ color: float4) -> float4 {
     guard color.w < 0 else { return color }
-    var resolved = color.y == 0
-      ? self.colors[ThemeColor(rawValue: Int(color.x)) ?? .label]
-      : self.palette[ThemeHue(rawValue: Int(color.x)) ?? .gray]
+    var resolved: float4
+    switch color.y {
+    case 0: resolved = self.colors[ThemeColor(rawValue: Int(color.x)) ?? .label]
+    case 1: resolved = self.palette[ThemeHue(rawValue: Int(color.x)) ?? .gray]
+    case 2: resolved = self.chart.series[Int(color.x) % self.chart.series.count]
+    default: resolved = self.chart.ramp(ChartRamp(rawValue: Int(color.x)) ?? .sequential, color.z)
+    }
     resolved.w *= -color.w
     return resolved
   }
@@ -316,6 +358,17 @@ public extension float4 {
   /// A palette colour by name, resolved when drawn like a role: `.hue(.teal)`.
   static func hue(_ hue: ThemeHue, alpha: Float = 1) -> float4 {
     float4(Float(hue.rawValue), 1, 0, -alpha)
+  }
+
+  /// The `index`th chart series colour, resolved when drawn like a role: `.chart(0)`. Indices
+  /// past the palette wrap round.
+  static func chart(_ index: Int, alpha: Float = 1) -> float4 {
+    float4(Float(Swift.max(index, 0)), 2, 0, -alpha)
+  }
+
+  /// A chart ramp's colour at `t`, 0...1, resolved when drawn: `.chartRamp(.sequential, 0.4)`.
+  static func chartRamp(_ ramp: ChartRamp, _ t: Float, alpha: Float = 1) -> float4 {
+    float4(Float(ramp.rawValue), 3, Swift.min(Swift.max(t, 0), 1), -alpha)
   }
 
   /// The role this colour stands for, if it is one.

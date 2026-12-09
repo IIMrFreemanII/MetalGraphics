@@ -239,7 +239,11 @@ Each runs what the menu, the keys or the navigator run (`IDE`, `OpenFiles`, `Bui
 | `demo.selectPage` | `page` (its id or title, any case); optional `window` (an id from `demo.inspect`; default: every Demos window); `page_not_found` |
 | `demo.openWindow` | `scene`: `main` (File > New Window), `shared` (Open Shared State Window), `workspace` (Open Workspace Window) or `immediate` (the immediate-mode window) |
 | `demo.immediateState` | none: `clicks`, the immediate window's counter (its `Increment` and `Reset` buttons); `name`, `notifications`, `volume`, its `Name` field, `Notifications` toggle and `Volume` slider; `about`, whether its About sheet (Actions ▸ About) is showing |
+| `framestats.inspect` | none: `paused`, `samples` (taken so far), `attached` (whether the Frame Stats page is shown), `last` (`frames`, `drawn`, `averageMilliseconds`, `maxMilliseconds` of the last tenth of a second) |
+| `framestats.pause` | `paused`: true or false, what the page's `Pause sampling` toggle sets; a resume wakes the page |
 | `state.save`, `state.restore` | the selected page, shown again in every Demos window and in those opened after |
+
+The *Frame Stats* page (`demo.selectPage page: "Frame Stats"`) plots every window's frames with the chart library: the charts `Frame time` (average and slowest per sample, the `60 Hz` rule) and `Frames` (drawn and not drawn), the `fps` gauge and the `Pause sampling` toggle. Its charts answer the `chart.*` commands below.
 
 ## Storybook operations
 
@@ -257,6 +261,27 @@ Each runs the function the Story menu item or the Controls panel runs and return
 | `storybook.toggleOutline`, `storybook.resetArgs`, `storybook.clearActions` | none: the menu items of those names |
 | `storybook.setArg` | `name`, `value` read as the arg's control reads it (text, bool, number clamped to its range, an option, an ISO 8601 date, an RGBA array) |
 | `state.save`, `state.restore` | the story, mode, appearance, zoom and outline |
+
+### Charts
+
+Every app with charts (the Storybooks' *Charts* group, the Demo's *Frame Stats* page) serves the
+`chart.*` commands (`Sources/MetalGraphicsAutomation/ChartAutomation.swift`), for retained and
+immediate charts alike. A chart is found by its title (`chartTitle(_:)`, or `ui.chart`'s label);
+each command runs on the chart's own thread through the paths its input takes (a hover, a legend
+click, a scroll, a drag), reports to the chart's callbacks as that input would, and returns
+`chart.inspect`. By label, a chart's plot is its title (an `Image` in an immediate window, a
+`ChartPlot` in a retained one), its legend entries are the series names (or a pie's slices), and
+its tooltip text is in `chart.inspect`'s `tooltip`.
+
+| Command | Arguments |
+| --- | --- |
+| `chart.list` | none: `charts`, the titles of the charts alive, newest last |
+| `chart.inspect` | `chart`: `xDomain`, `yDomain`, `zoomed`, `series`, `hidden`, `hover` (`series`, `index`, `x`, `y`) or null, `tooltip` (its lines), `brush` or null, `marks`, `inputPoints`, `drawnPoints` (after decimation), `primitives`, `plot` (x, y, width, height in the chart); `chart_not_found` lists the titles |
+| `chart.hover` | `chart`, `series` and `point` (an index), or `at` (`[x, y]` in the chart); `point: -1` ends the hover |
+| `chart.toggleSeries` | `chart`, `name` (a legend entry); optional `isolate` (⌥-click: show only it); `series_not_found` |
+| `chart.setZoom` | `chart`, `from`, `to` in x data units, kept within the data |
+| `chart.resetZoom` | `chart`: a double click's reset |
+| `chart.brush` | `chart`, `from` and `to` in x data units; neither clears it (Escape) |
 
 ### ImmediateStorybook
 

@@ -329,8 +329,18 @@ def demo_checks(s, live):
         eventually(lambda: s.shows("paused"), True, "pausing the graph")
         s.act("click", label="Pause or Resume Graph")
 
+    def frame_stats():
+        # The Frame Stats page: charts of the app's own frames, a pause, and the chart commands.
+        s.command("demo.selectPage", page="Frame Stats")
+        eventually(lambda: "Frame time" in s.command("chart.list")["charts"], True, "the Frame Stats page has no Frame time chart")
+        expect(s.command("framestats.pause", paused=True)["paused"] is True, "framestats.pause true")
+        expect(s.command("framestats.pause", paused=False)["paused"] is False, "framestats.pause false")
+        eventually(lambda: s.command("framestats.inspect")["attached"], True, "the page attached to its model")
+        state = s.command("chart.inspect", chart="Frames")
+        expect(state["series"] == ["Drawn", "Not drawn"], f"chart.inspect Frames: {state['series']}")
+
     return [("sidebar pages open by label", pages), ("⇧⌘K opens a window", shortcut_opens_window),
-            ("immediate region in a retained page", immediate_region),
+            ("immediate region in a retained page", immediate_region), ("frame stats page", frame_stats),
             ("capture", lambda: s.capture("main")), ("page and window commands", page_commands),
             ("immediate window by label", immediate_window),
             ("immediate presentation in its own window", immediate_window_presentation)]
@@ -360,8 +370,24 @@ def storybook_checks(s, live):
         first = s.command("storybook.next")["story"]["id"]
         expect(s.command("storybook.previous")["story"]["id"] != first, "storybook.previous stayed put")
 
+    def charts():
+        # A chart by its title and its legend by series name, then the chart commands.
+        s.command("storybook.setAppearance", appearance="light")  # one copy of the story, not two
+        s.command("storybook.select", story="LineChart/Interactive")
+        s.act("pointer", label="Line chart")
+        eventually(lambda: s.command("chart.inspect", chart="Line chart")["hover"] is not None, True, "hovering the chart")
+        state = s.command("chart.hover", chart="Line chart", series=0, point=10)
+        expect(state["hover"] and state["tooltip"], f"chart.hover: {state['hover']} {state['tooltip']}")
+        s.act("click", label="Series B")
+        eventually(lambda: s.command("chart.inspect", chart="Line chart")["hidden"], ["Series B"], "the legend's Series B")
+        state = s.command("chart.toggleSeries", chart="Line chart", name="Series B")
+        expect(state["hidden"] == [], f"chart.toggleSeries: {state['hidden']}")
+        state = s.command("chart.setZoom", chart="Line chart", **{"from": 100, "to": 200})
+        expect(state["zoomed"], f"chart.setZoom: {state}")
+        s.command("chart.resetZoom", chart="Line chart")
+
     return [("stories open by label", stories), ("Next Story shortcut", next_story),
-            ("capture", lambda: s.capture("story")), ("story commands", story_commands)]
+            ("capture", lambda: s.capture("story")), ("story commands", story_commands), ("charts", charts)]
 
 
 def immediate_storybook_checks(s, live):

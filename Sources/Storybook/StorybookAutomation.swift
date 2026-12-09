@@ -51,6 +51,7 @@ import MetalGraphicsLib
       ("resetArgs", StorybookCommands.resetArgs), ("clearActions", StorybookCommands.clearActions),
     ]
     for (name, action) in plain { commands["storybook." + name] = { _ in action(); return inspect() } }
+    commands.merge(ChartAutomation.commands) { mine, _ in mine }
     return commands
   }
 

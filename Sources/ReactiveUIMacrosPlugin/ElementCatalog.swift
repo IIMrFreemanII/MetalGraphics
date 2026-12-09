@@ -682,6 +682,22 @@ enum ElementCatalog {
       args: [ArgSpec("value", "setValue", animatable: true), ArgSpec("total", "setTotal", animatable: true)],
       arity: .leaf
     ),
+    // The chart presets (`docs/Charts.md`). `Chart` itself takes marks, not elements, so it is
+    // built in code, outside a body.
+    "Gauge": TypeSpec(
+      name: "Gauge",
+      args: [ArgSpec("value", "setValue"), ArgSpec("in", nil), ArgSpec("style", nil), ArgSpec("thresholds", nil),
+             ArgSpec("label", nil), ArgSpec("suffix", nil)],
+      arity: .leaf
+    ),
+    "Sparkline": TypeSpec(
+      name: "Sparkline", args: [ArgSpec(nil, nil), ArgSpec("color", nil), ArgSpec("area", nil)], arity: .leaf
+    ),
+    "StatTile": TypeSpec(
+      name: "StatTile",
+      args: [ArgSpec(nil, nil), ArgSpec("value", nil), ArgSpec("delta", nil), ArgSpec("spark", nil), ArgSpec("color", nil)],
+      arity: .leaf
+    ),
   ]
 
   /// What the text modifiers act on in place.

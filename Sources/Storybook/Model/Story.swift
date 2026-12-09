@@ -131,6 +131,7 @@ enum StoryGroup : String, CaseIterable, Sendable {
   case window = "Window"
   case editor = "Editor"
   case chat = "Chat"
+  case charts = "Charts"
   case immediate = "Immediate"
 }
 

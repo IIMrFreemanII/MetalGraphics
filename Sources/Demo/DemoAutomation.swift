@@ -89,7 +89,7 @@ final class DemoWindows: @unchecked Sendable {
 /// The Demo's automation commands: its state, its pages, its windows, and saved state.
 enum DemoAutomation {
   @MainActor static var commands: [String: AutomationHost.Command] {
-    [
+    let own: [String: AutomationHost.Command] = [
       "demo.inspect": { _ in inspect() },
       "demo.selectPage": { try await selectPage($0) },
       "demo.openWindow": { try openWindow($0) },
@@ -102,6 +102,7 @@ enum DemoAutomation {
       "state.save": { _ in try save() },
       "state.restore": { try await restore($0) },
     ]
+    return own.merging(ChartAutomation.commands) { mine, _ in mine }.merging(FrameStatsAutomation.commands) { mine, _ in mine }
   }
 
   static func invalid(_ message: String) -> AutomationError { AutomationError("invalid_argument", message) }
