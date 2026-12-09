@@ -15,6 +15,8 @@ import MetalGraphicsLib
   static func resetArgs() { StorybookModel.shared.resetArgs(in: StoryRegistry.catalog()) }
   static func clearActions() { StorybookModel.shared.clearActions() }
   static func replay() { StorybookModel.shared.replay() }
+  static func showPanel(_ kind: String) { StorybookDock.show(kind: kind) }
+  static func resetLayout() { StorybookDock.resetLayout() }
 
   static func install(in main: NSMenu) {
     let menu = main.addSubmenu("Story")
@@ -23,6 +25,12 @@ import MetalGraphicsLib
     menu.addItem(.separator())
     menu.addCommand("Canvas", key: "1") { showCanvas() }
     menu.addCommand("Docs", key: "2") { showDocs() }
+    let panels = menu.addSubmenu("Panels")
+    for kind in StorybookDock.addonKinds {
+      panels.addCommand(kind.prefix(1).uppercased() + kind.dropFirst()) { showPanel(kind) }
+    }
+    panels.addItem(.separator())
+    panels.addCommand("Reset Layout") { resetLayout() }
     menu.addItem(.separator())
     menu.addCommand("Cycle Appearance", key: "l", modifiers: [.command, .shift]) { cycleAppearance() }
     menu.addCommand("Actual Size", key: "0") { actualSize() }

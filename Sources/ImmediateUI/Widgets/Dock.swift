@@ -599,7 +599,7 @@ extension ImmediateContext {
       let panelInfo = layout.panels[panelID]
       tabInfo = DockTabInfo(
         ImText(panelInfo?.title ?? panelID), icon: panelInfo?.icon, iconColor: panelInfo?.iconColor,
-        isEdited: panelInfo?.isEdited ?? false, badge: panelInfo?.badge ?? 0)
+        isEdited: panelInfo?.isEdited ?? false, badge: panelInfo?.badge ?? 0, closable: tabInfo.closable)
     }
 
     // A press shows the panel and may start a drag; the cross closes it.
@@ -615,14 +615,14 @@ extension ImmediateContext {
       }
     }
     let state = self.interact(tabID)
-    let close = self.interact(closeID)
-    if close.clicked {
+    let close = tabInfo.closable ? self.interact(closeID) : Interaction(slot: -1, hovered: false, pressed: false, clicked: false)
+    if close.clicked, tabInfo.closable {
       layout.close(panel: panelID)
       walk.changed = true
     }
     let dragged = walk.phase == 2 && walk.drag.offset.y == Float(walk.counter)
     self.recordDockTab(
-      tabInfo, selected: selected, tabStyle: tabStyle, closable: true, dragged: dragged, tabID: tabID, closeID: closeID,
+      tabInfo, selected: selected, tabStyle: tabStyle, closable: tabInfo.closable, dragged: dragged, tabID: tabID, closeID: closeID,
       tab: state, close: close, .none)
   }
 }
@@ -650,7 +650,10 @@ extension ImmediateContext {
   ///
   ///     ui.dockArea("dock", layout: &store.layout, host: "main") { panel(ui, $0) }
   ///     ui.dockWindows(store, home: "main", panel: { ui, id in panel(ui, id) })
-  public func dockWindows(_ store: DockStore, home: String, panel: @escaping @Sendable (ImmediateContext, String) -> Void) {
+  public func dockWindows(
+    _ store: DockStore, home: String, panel: @escaping @Sendable (ImmediateContext, String) -> Void,
+    panelInfo: @escaping @Sendable (String) -> DockTabInfo = { _ in DockTabInfo(.empty) }
+  ) {
     for h in store.layout.hosts where h.isDetached {
       let hostID = h.id
       self.id(hostID) {
@@ -661,7 +664,7 @@ extension ImmediateContext {
             if store.layout.move(.host(hostID), to: .hostEdge(home, .right)) != nil { store.layout.normalize() }
           },
           content: { ui in
-            _ = ui.dockArea("detached", layout: &store.layout, host: hostID, .fill()) { panel(ui, $0) }
+            _ = ui.dockArea("detached", layout: &store.layout, host: hostID, .fill(), panel: { panel(ui, $0) }, panelInfo: panelInfo)
           }
         )
       }

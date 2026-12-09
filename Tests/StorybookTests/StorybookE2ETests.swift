@@ -197,6 +197,48 @@ final class StorybookE2ETests: StorybookTestCase {
     XCTAssertEqual(self.model.playResults, ["pass", "isOn is true", ""])
   }
 
+  private func dockTab(_ panel: String) -> DockTabItem? {
+    self.window.all(DockTabItem.self).first { $0.mounted && $0.panel == panel }
+  }
+
+  private func panelID(_ kind: String) -> String? {
+    StorybookDock.space.layout.panels.first { $0.value.kind == kind }?.key
+  }
+
+  func testTheCanvasTabCannotBeClosed() throws {
+    XCTAssertNotNil(self.app.settle())
+    let canvas = try XCTUnwrap(self.dockTab(try XCTUnwrap(self.panelID("canvas"))))
+    XCTAssertFalse(canvas.closable, "no close cross on Canvas")
+    let controls = try XCTUnwrap(self.dockTab(try XCTUnwrap(self.panelID("controls"))))
+    XCTAssertTrue(controls.closable)
+    StorybookDock.space.close(panel: try XCTUnwrap(self.panelID("canvas")))
+    XCTAssertNotNil(self.panelID("canvas"), "a close request leaves it")
+  }
+
+  func testAClosedPanelComesBackFromThePanelsMenu() throws {
+    XCTAssertNotNil(self.app.settle())
+    StorybookDock.space.close(panel: try XCTUnwrap(self.panelID("controls")))
+    XCTAssertNotNil(self.app.settle())
+    XCTAssertNil(self.panelID("controls"), "closed, and it stays closed")
+    StorybookCommands.showPanel("controls")
+    XCTAssertNotNil(self.app.settle())
+    let id = try XCTUnwrap(self.panelID("controls"))
+    XCTAssertEqual(StorybookDock.space.layout.tabs(holding: id)?.selected, id)
+    XCTAssertNotNil(self.dockTab(id), "its tab is drawn")
+    XCTAssertEqual(
+      StorybookDock.space.layout.tabs(holding: id)?.id, StorybookDock.space.layout.tabs(holding: try XCTUnwrap(self.panelID("actions")))?.id,
+      "beside the other addon panels")
+  }
+
+  func testAStoredLayoutWithoutTheCanvasOpensWithTheCanvas() throws {
+    XCTAssertNotNil(self.app.settle())
+    var broken = StorybookDock.space.layout
+    broken.close(panel: try XCTUnwrap(self.panelID("canvas")))
+    UIStorage.defaults.set(try JSONEncoder().encode(broken), forKey: "Dock.storybook")
+    let space = StorybookDock.makeSpace()
+    XCTAssertNotNil(space.layout.panels.first { $0.value.kind == "canvas" }, "the default layout instead")
+  }
+
   func testNextStoryAndCycleAppearance() {
     self.show(StoryID(component: "Button", story: "Styles"))
     self.model.selectNeighbour(1, in: StoryRegistry.catalog())

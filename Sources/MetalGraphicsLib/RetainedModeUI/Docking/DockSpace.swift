@@ -29,12 +29,15 @@ public struct DockPanelKind: Sendable {
   /// Whether a group showing only a panel of this kind has a tab bar. False for a panel that
   /// draws its own header: the group is then all content.
   public let showsBar: Bool
+  /// Whether the user can close a panel of this kind. False: its tab has no cross, and the dock
+  /// refuses `close(panel:)`, so a layout never loses it.
+  public let closable: Bool
   let make: @Sendable (DockPanel) -> UIElement
 
   public init(
     _ id: String, title: String, background: float4 = .contentBackground, tabStyle: DockTabStyle = .panel,
     tabIcon: (@Sendable (String) -> (ThemeIcon, float4)?)? = nil, showsBar: Bool = true,
-    make: @escaping @Sendable (DockPanel) -> UIElement
+    closable: Bool = true, make: @escaping @Sendable (DockPanel) -> UIElement
   ) {
     self.id = id
     self.title = title
@@ -42,6 +45,7 @@ public struct DockPanelKind: Sendable {
     self.tabStyle = tabStyle
     self.tabIcon = tabIcon
     self.showsBar = showsBar
+    self.closable = closable
     self.make = make
   }
 }
@@ -149,6 +153,8 @@ public final class DockSpace: @unchecked Sendable {
     self.makeDefault = defaultLayout
     self.persists = persists
     var layout = (persists ? Self.load(name) : nil) ?? defaultLayout()
+    // A saved layout without a panel of an unclosable kind is not one this app wrote: the default.
+    if !Self.hasRequiredPanels(layout, kinds: kinds) { layout = defaultLayout() }
     layout.normalize()
     self.current = layout
     if persists {
@@ -216,12 +222,34 @@ public final class DockSpace: @unchecked Sendable {
     self.commit { $0.move(source, to: target) }
   }
 
+  /// Closes `panel`, unless its kind is not `closable`.
   public func close(panel: String) {
-    self.commit { $0.close(panel: panel) }
+    self.commit { layout in
+      if let kind = layout.panels[panel]?.kind, self.kinds[kind]?.closable == false { return }
+      layout.close(panel: panel)
+    }
   }
 
+  /// Closes a host and its panels. A window of its own that holds a panel of a kind that is not
+  /// `closable` docks back into the first host that is not one, along its right edge, as the
+  /// immediate `dockWindows` does, so closing the window never loses that panel.
   public func close(host: String) {
-    self.commit { $0.close(host: host) }
+    self.commit { layout in
+      let panels = layout.host(host).map { ($0.root?.panels ?? []) + $0.floating.flatMap { $0.node.panels } } ?? []
+      guard panels.contains(where: { id in layout.panels[id].flatMap { self.kinds[$0.kind] }?.closable == false }) else {
+        layout.close(host: host)
+        return
+      }
+      guard let home = layout.hosts.first(where: { !$0.isDetached && $0.id != host })?.id,
+            layout.move(.host(host), to: .hostEdge(home, .right)) != nil else { return }
+      layout.normalize()
+    }
+  }
+
+  /// Replaces the layout with the default one.
+  public func resetLayout() {
+    let layout = self.makeDefault()
+    self.update { $0 = layout }
   }
 
   public func select(panel: String) {
@@ -315,6 +343,13 @@ public final class DockSpace: @unchecked Sendable {
 
   private var defaultsKey: String { "Dock.\(self.name)" }
 
+  /// Whether `layout` places a panel of every kind that is not `closable`.
+  private static func hasRequiredPanels(_ layout: DockLayout, kinds: some Sequence<DockPanelKind>) -> Bool {
+    kinds.allSatisfy { kind in
+      kind.closable || layout.panels.contains { $0.value.kind == kind.id && layout.host(containing: $0.key) != nil }
+    }
+  }
+
   private static func load(_ name: String) -> DockLayout? {
     guard let data = UIStorage.defaults.data(forKey: "Dock.\(name)") else { return nil }
     return try? JSONDecoder().decode(DockLayout.self, from: data)
@@ -331,7 +366,8 @@ public final class DockSpace: @unchecked Sendable {
     saveQueue.sync {}
     for space in spaces {
       guard let data = defaults[space.defaultsKey] as? Data,
-            var layout = try? JSONDecoder().decode(DockLayout.self, from: data) else { continue }
+            var layout = try? JSONDecoder().decode(DockLayout.self, from: data),
+            hasRequiredPanels(layout, kinds: space.kinds.values) else { continue }
       space.commit { current in
         layout.windowStyle = current.windowStyle
         current = layout

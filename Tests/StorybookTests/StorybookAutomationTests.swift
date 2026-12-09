@@ -59,6 +59,29 @@ final class StorybookAutomationTests: StorybookTestCase {
     XCTAssertEqual(r["actions"], 0)
   }
 
+  func testShowPanelAndResetLayoutDoWhatTheImmediateAppDoes() async throws {
+    let space = StorybookDock.space
+    func id(_ kind: String) -> String? { space.layout.panels.first { $0.value.kind == kind }?.key }
+    space.close(panel: try XCTUnwrap(id("source")))
+    XCTAssertNil(id("source"))
+    var r = try await run("storybook.showPanel", ["panel": "source"])
+    XCTAssertNotNil(r["story"]["id"].string, "returns storybook.inspect")
+    let source = try XCTUnwrap(id("source"))
+    XCTAssertEqual(space.layout.tabs(holding: source)?.selected, source)
+    r = try await run("storybook.showPanel", ["panel": "Canvas"])
+    XCTAssertNotNil(id("canvas"))
+    space.close(panel: try XCTUnwrap(id("actions")))
+    _ = try await run("storybook.resetLayout")
+    XCTAssertNotNil(id("actions"), "the default layout again")
+    XCTAssertEqual(space.layout.host("main")?.root?.panels.count, 6)
+    do { _ = try await run("storybook.showPanel", ["panel": "nope"]); XCTFail() } catch {
+      XCTAssertEqual((error as? AutomationError)?.code, "invalid_argument")
+    }
+    do { _ = try await run("storybook.showPanel"); XCTFail() } catch {
+      XCTAssertEqual((error as? AutomationError)?.code, "invalid_argument")
+    }
+  }
+
   func testErrors() async throws {
     do { _ = try await run("storybook.select", ["story": "Nope/Nope"]); XCTFail() } catch {
       XCTAssertEqual((error as? AutomationError)?.code, "story_not_found")

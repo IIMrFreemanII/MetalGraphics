@@ -404,9 +404,27 @@ def storybook_checks(s, live):
         except Exception as error:
             expect("not_replayable" in str(error), f"storybook.replay outside Animation: {error}")
 
+    def panels():
+        # The Canvas has no close control; a closed panel comes back from Story > Panels and by command.
+        def open_panels():
+            return s.command("storybook.inspect")["panels"]
+        every = ["canvas", "controls", "actions", "source", "inspector", "interactions"]
+        expect(open_panels() == every, f"panels at start: {open_panels()}")
+        expect(not s.elements(label="Close Canvas"), "the Canvas tab has a close control")
+        s.act("click", label="Close Controls")
+        eventually(lambda: "controls" in open_panels(), False, "closing Controls")
+        s.native("menu", path="Story > Panels > Controls")
+        eventually(lambda: "controls" in open_panels(), True, "Story > Panels > Controls")
+        s.act("click", label="Close Source")
+        eventually(lambda: "source" in open_panels(), False, "closing Source")
+        expect("source" in s.command("storybook.showPanel", panel="source")["panels"], "storybook.showPanel source")
+        s.act("click", label="Close Actions")
+        eventually(lambda: "actions" in open_panels(), False, "closing Actions")
+        expect(s.command("storybook.resetLayout")["panels"] == every, "storybook.resetLayout")
+
     return [("stories open by label", stories), ("Next Story shortcut", next_story),
             ("capture", lambda: s.capture("story")), ("story commands", story_commands), ("charts", charts),
-            ("animation replay", animation)]
+            ("animation replay", animation), ("panels close and come back", panels)]
 
 
 def immediate_storybook_checks(s, live):

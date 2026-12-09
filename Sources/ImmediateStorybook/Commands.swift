@@ -14,6 +14,8 @@ import MetalGraphicsLib
   static func toggleOutline() { Store.edit { $0.setOutline(!$0.outline) } }
   static func resetArgs() { Store.edit { $0.resetArgs() } }
   static func clearActions() { Store.edit { $0.clearActions() } }
+  static func showPanel(_ id: String) { StoryDock.show(id); Store.wake() }
+  static func resetLayout() { StoryDock.resetLayout(); Store.wake() }
 
   static func install(in main: NSMenu) {
     let menu = main.addSubmenu("Story")
@@ -22,6 +24,12 @@ import MetalGraphicsLib
     menu.addItem(.separator())
     menu.addCommand("Canvas", key: "1") { showCanvas() }
     menu.addCommand("Docs", key: "2") { showDocs() }
+    let panels = menu.addSubmenu("Panels")
+    for (id, title) in zip(StoryDock.ids.dropFirst(), StoryDock.titles.dropFirst()) {
+      panels.addCommand(title) { showPanel(id) }
+    }
+    panels.addItem(.separator())
+    panels.addCommand("Reset Layout") { resetLayout() }
     menu.addItem(.separator())
     menu.addCommand("Cycle Appearance", key: "l", modifiers: [.command, .shift]) { cycleAppearance() }
     menu.addCommand("Actual Size", key: "0") { actualSize() }

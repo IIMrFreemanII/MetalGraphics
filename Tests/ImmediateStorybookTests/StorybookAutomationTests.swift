@@ -134,9 +134,13 @@ final class StorybookAutomationTests: StorybookTestCase {
     let story = try XCTUnwrap(main.item(withTitle: "Story")?.submenu)
     let titles = story.items.filter { !$0.isSeparatorItem }.map(\.title)
     XCTAssertEqual(titles, [
-      "Next Story", "Previous Story", "Canvas", "Docs", "Cycle Appearance", "Actual Size", "Zoom In", "Zoom Out",
+      "Next Story", "Previous Story", "Canvas", "Docs", "Panels", "Cycle Appearance", "Actual Size", "Zoom In", "Zoom Out",
       "Toggle Outline", "Reset Args", "Clear Actions",
     ])
+    let panels = try XCTUnwrap(story.item(withTitle: "Panels")?.submenu)
+    XCTAssertEqual(
+      panels.items.filter { !$0.isSeparatorItem }.map(\.title),
+      ["Controls", "Actions", "Source", "Inspector", "Interactions", "Reset Layout"])
     XCTAssertEqual(story.item(withTitle: "Docs")?.keyEquivalent, "2")
     XCTAssertEqual(story.item(withTitle: "Cycle Appearance")?.keyEquivalentModifierMask, [.command, .shift])
   }

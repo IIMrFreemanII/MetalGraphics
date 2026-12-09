@@ -32,7 +32,11 @@ One window, "Storybook (Immediate)", translucent chrome, kept in `UISceneStorage
   - Reset: the story's own args again.
 - **Dock area**: the canvas over the addon panels, tabbed at the bottom, a `DockArea` with a
   `DockStore`. Panels move, split, float and tear out into windows of their own (`DockWindows`);
-  the layout is kept in storage, written on change only.
+  the layout is kept in storage, written on change only. The Canvas tab has no × and is never
+    closed (`DockTabInfo(closable: false)`); a stored layout without it opens as the default. A closed
+    addon panel stays closed until the Story menu's **Panels** submenu (Controls, Actions, Source,
+    Inspector, Interactions, then Reset Layout) or `storybook.showPanel` puts it back as a tab of the
+    addon group (a group along the bottom when that is gone) and shows it.
   - **Controls**: a `form` made from the component's arg types: text and list fields, a toggle, a
     slider, a picker (segments up to four options, a menu past), a date picker, a colour well. An
     edit starts the story afresh (a new `revision`, so its widgets begin with fresh state).
@@ -53,7 +57,7 @@ window's storage (keys prefixed `ImmediateStorybook.`), so a relaunch opens wher
 
 ### Keys
 
-The Story menu calls the same functions as the toolbar and the commands.
+The Story menu calls the same functions as the toolbar and the commands; its Panels submenu is `showPanel` and `resetLayout`.
 
 | Keys | |
 |---|---|

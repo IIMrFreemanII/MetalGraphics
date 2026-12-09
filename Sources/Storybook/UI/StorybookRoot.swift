@@ -57,7 +57,7 @@ enum StorybookDock {
     DockSpace(
       name: "storybook",
       kinds: [
-        DockPanelKind("canvas", title: "Canvas", tabStyle: .document) { _ in CanvasPanel() },
+        DockPanelKind("canvas", title: "Canvas", tabStyle: .document, closable: false) { _ in CanvasPanel() },
         DockPanelKind("controls", title: "Controls", background: .groupedBackground) { _ in ControlsPanel() },
         DockPanelKind("actions", title: "Actions") { _ in ActionsPanel() },
         DockPanelKind("source", title: "Source") { _ in SourcePanel() },
@@ -80,5 +80,38 @@ enum StorybookDock {
       ]
       return layout
     }
+  }
+
+  /// The addon panels' kinds, in the Panels menu's order.
+  static let addonKinds = ["controls", "actions", "source", "inspector", "interactions"]
+  static let kindIDs = ["canvas"] + addonKinds
+
+  /// Shows the panel of `kind`: selects its tab, or, when it was closed, puts it back where the
+  /// default layout has it (a tab beside the other addon panels, else a group along the bottom).
+  static func show(kind: String) {
+    guard let title = space.kind(kind)?.title else { return }
+    space.update { layout in
+      if let id = layout.panels.first(where: { $0.value.kind == kind && layout.host(containing: $0.key) != nil })?.key {
+        layout.select(panel: id)
+        return
+      }
+      let id = layout.addPanel(kind: kind, title: title)
+      let sibling = layout.panels.first { $0.key != id && addonKinds.contains($0.value.kind) && layout.tabs(holding: $0.key) != nil }
+      if let tabs = sibling.flatMap({ layout.tabs(holding: $0.key) }) {
+        _ = layout.place(.group([id]), at: .node(tabs.id, .center))
+      } else {
+        _ = layout.place(.group([id]), at: .hostEdge(host, .bottom))
+      }
+      layout.select(panel: id)
+    }
+  }
+
+  static func resetLayout() { space.resetLayout() }
+
+  /// The kinds of the panels the layout places, in `kindIDs` order (`storybook.inspect`'s `panels`).
+  static func openKinds() -> [String] {
+    let layout = space.layout
+    let open = Set(layout.panels.filter { layout.host(containing: $0.key) != nil }.map(\.value.kind))
+    return kindIDs.filter(open.contains)
   }
 }
