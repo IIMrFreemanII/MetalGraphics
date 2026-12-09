@@ -88,6 +88,10 @@ Guide, costs and limits: `docs/Charts.md`; the design: `docs/ChartsPlan.md`.
 
 `AppGraph` turns a running app into a graph an agent queries like graphify (`query`, `explain`, `path`, `report`): the Renderer's scene, its chat's turns and tool calls, the windows' labelled controls, dock panels and frame stats, built on demand with no per-frame cost. The Renderer's chat agent reads it through the `graph_*` tools and a `<graph>` block per message, and automation through `graph.*` commands. A new model or panel adds its nodes in a provider. Model, queries, costs, providers: `docs/AppGraph.md`.
 
+## Agent module
+
+The Renderer's and the Storybook's Claude agents run on one module: `MetalGraphicsAgent` (Foundation only: the session that runs the `claude` CLI, tools and modes, the permission gate for Claude Code's built-in tools, file checkpoints, app events, relaunch and resume, inline edits and actions, the chat model) and `MetalGraphicsAgentUI` (the retained chat panel). An app adopts it with an `AgentSessionHost` and an `AgentPanelHost`. Every app on it has the `chat.*`, `agent.*` and `graph.*` commands, and `MetalGraphicsMCP` publishes each session's agent tools as `<app>_<tool>` MCP tools. Guide: `docs/AgentModule.md`; plan: `docs/AgentModulePlan.md`; `MetalGraphicsAgentTests` run in under a second.
+
 ## Automation
 
 For interactive app control and offscreen MCP testing, read [.claude/skills/app-control/SKILL.md](.claude/skills/app-control/SKILL.md). `.mcp.json` registers the server (`mcp__metalgraphics__*` tools); build the desired app, or `launch` with `build: true`. After a code change, `relaunch` the session: it rebuilds and comes back with its state. Read an action's `changes`, wait with `until`/`wait`, check layout with `audit` and idle/frame cost with `perf` before taking screenshots. Public integration and tool examples are in [docs/Automation.md](docs/Automation.md).

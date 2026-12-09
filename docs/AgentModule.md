@@ -1,0 +1,122 @@
+# The shared agent module
+
+`MetalGraphicsAgent` puts a Claude Code agent inside any MetalGraphics app: the app runs the `claude` CLI itself
+with the user's sign-in, gives it tools that act on the app's own model, lets it find its way with the
+[App graph](AppGraph.md), and shows the work in its chat panel (`MetalGraphicsAgentUI`). The Renderer and the
+Storybook run on it. The design and its milestones are in [AgentModulePlan.md](AgentModulePlan.md).
+
+## Targets
+
+| Target | Imports | Holds |
+| --- | --- | --- |
+| `MetalGraphicsAgent` | Foundation, `AppGraph`, `MetalGraphicsAutomationProtocol` | `AgentSession` (turns, modes, approvals, stop, steer, rewind, relaunch resume, graph baselines), `ClaudeCLITransport` and the stream decoder, `AgentChatStore` and the chat model, `AgentReference`, `AgentToolCatalog` and the core tools, `AgentPermissionGate`, `AgentFileCheckpoints`, `AgentEventInbox`, `AgentActions`, `ChatGraphProvider`, the `chat.*` / `agent.*` commands |
+| `MetalGraphicsAgentUI` | `MetalGraphicsLib` + the above | the retained chat panel, the inline prompt, chip hues, the store's `ModelObservers` bridge |
+
+`MetalGraphicsAgent` has no UI and no Metal, so `MetalGraphicsAgentTests` build and run in under a second. The chat
+model (`AgentChat`, `AgentTurn`, `AgentBlock`) is plain values revised by a counter: it is what a panel draws, in the
+retained UI today and in an immediate one later.
+
+## Adopting it in an app
+
+1. **A host.** Implement `AgentSessionHost` on the main actor: the app's name (its executable is the tool bridge),
+   an `AgentLaunchProfile`, the system prompt (the app's paragraph, then `AgentPrompts.shared`), an
+   `AgentToolCatalog` (the app's tools plus `AgentCoreTools.all`), the `AppGraphSession`, and the hooks it needs:
+   `turnContext`, `snapshot` (a reference as it is at send), `summary`, `beginTurn` (return what Rewind restores),
+   `call`, `endTurn`, `canUndo`/`undo` (the app's undo groups), `rewind`, `previewChange`/`applyChange` (inline edits).
+   Every hook has a default; the Renderer's is `RendererAgentHost`.
+2. **A session.** `AgentSession(store: .shared, host: host, builtInRules: …)`. Set `AgentChatStore.appFolder` first,
+   so the app's chats have their own folder in Application Support/MetalGraphics.
+3. **The bridge.** First thing in `main`: `if CommandLine.arguments.contains(AgentToolBridge.commandLineFlag) {
+   AgentToolBridge.run(); exit(0) }`. Tests and tools set `METALGRAPHICS_AGENT_BRIDGE` to a built app or
+   `MetalGraphicsMCP` instead.
+4. **Commands.** Merge `AgentAutomation.commands { session }` (the `chat.*` commands, `agent.tools`, `agent.call`),
+   the actions' `agent.actions` / `agent.act`, and `AppGraphCommands` into the app's automation commands.
+5. **The panel.** Mount the chat panel from `MetalGraphicsAgentUI` with an `AgentPanelHost` (chips, what clicking
+   and hovering an item does, the @ popup's candidates).
+
+## Tools and modes
+
+A tool is an `AgentToolDefinition` (name, description, JSON schema, effect). The effect decides how each mode treats
+it: `readOnly` always runs; `document`, `view`, `files` and `process` wait for approval in Ask mode, are refused in
+Plan mode and in an inline edit, and run in Auto. `alwaysAsks` asks in every mode (Storybook's `golden_update`).
+The session runs the core tools itself: `graph_query`, `graph_explain`, `graph_path`, `graph_report`,
+`update_plan`, `propose_plan` (Plan mode only) and `propose_change` (inline edits only).
+
+## Claude Code's built-in tools
+
+An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]`,
+`projectRoot: <package root>`) runs Claude Code without `--restricted`, in the package root, with
+`--permission-prompt-tool mcp__<app>__approve`. Each permission check reaches the session over the turn's bridge;
+`AgentPermissionGate` answers it by the chat's mode and the app's `AgentBuiltInRules`:
+
+| | Read, Glob, Grep, Skill | Edit, Write | Bash |
+| --- | --- | --- | --- |
+| Paths | inside the root (after `..` and symlinks) | inside `writeFolders` | — |
+| Ask | allow | approval card | approval card |
+| Auto | allow | allow | allow when it matches `autoCommands` and does not chain (`&&`, `;`, `|`, `$(`…), else a card |
+| Plan, inline | allow | deny | `readOnlyCommands` only |
+
+`alwaysAskCommands` (a full `swift test`, the benchmarks) ask in Ask and Auto and are denied in Plan. A denial
+reaches the model as a message it can read; the turn goes on. Before an Edit or Write runs, the session stores the
+file's text in the turn's checkpoint; when the tool returns it records a diff block. **Undo turn** puts the files back
+if nothing changed them since, **Rewind** restores the oldest text of every file edited from that turn on, and a
+diff's **Revert** restores one edit.
+
+`--setting-sources project` loads the project's `CLAUDE.md` and `.claude/skills`; hooks stay off
+(`disableAllHooks`) and the project's `.mcp.json` is not loaded (`--strict-mcp-config`).
+
+## App events
+
+`session.post(kind:title:detail:subject:toRunningTurn:)` reports what followed from the agent's work (a hot reload,
+a failed check, a build). While a turn runs, events are sent to it as one `<app_event>` message per 250 ms and shown
+as event rows. With no turn running they wait on the selected chat as chips (newest 20) and are never sent on their
+own. The newest 50 are graph nodes (`mg://event/<n>`, `AgentEventGraphProvider`).
+
+## Relaunch and resume
+
+A tool calls `session.requestRelaunch(reason:turn:)`; when the turn ends, `session.onRelaunch` gets an
+`AgentResumeRecord`. The app builds, saves its state with the record (`record.write(to:)`), and replaces itself;
+the new process reads it back (`AgentResumeRecord.take(from:)`) and calls `session.resume(record, message:)`, which
+starts a turn in the same Claude session (`--resume`) whose first block is the relaunch row.
+
+## Inline edits and actions
+
+`session.startInline(text:reference:)` runs a turn in a hidden chat of its own (not listed, not selected) where
+changes are refused and `propose_change {kind, summary, arguments}` is offered instead. The host's `previewChange`
+checks the change and returns what the prompt previews; `resolveChange(_:accept:chat:)` applies it through
+`applyChange` as one undo step, or drops it. `AgentActions` holds an app's inline actions (title, kinds, mode,
+prompt): `perform` sends the prompt with the items attached, or opens the inline prompt for an inline action.
+
+## Automation
+
+| Command | Does |
+| --- | --- |
+| `chat.inspect`, `new`, `select`, `rename`, `send`, `stop`, `mode`, `model`, `decide`, `undo`, `rewind`, `runPlan` | as the panel does |
+| `chat.events` | the run's recent events and the chat's idle ones |
+| `chat.inline {uri, text}` | an inline edit on an item |
+| `chat.accept`, `chat.reject` | the latest pending change proposal |
+| `agent.tools` | the app's tools: name, description, schema, effect |
+| `agent.call {tool, arguments}` | one call outside a turn, run as Auto |
+| `agent.actions {uris?}`, `agent.act {title, uris}` | the inline actions, and running one |
+
+`MetalGraphicsMCP` publishes each launched session's `agent.tools` as MCP tools named `<app>_<tool>`, so a terminal
+Claude Code calls the same tools the in-app agent does.
+
+## What the CLI does (the M0 spike, 2026-12-09, Claude Code 2.1.337)
+
+- `--permission-prompt-tool mcp__<server>__approve` receives `{tool_name, input, tool_use_id}` and expects a text
+  result holding `{"behavior":"allow","updatedInput":…}` or `{"behavior":"deny","message":…}`. The approve tool is
+  not listed to the model. In `--permission-mode default` every Edit and Write and every command the CLI does not
+  judge read-only reach it; reads inside the working folder and read-only commands (`echo`, `ls`) are allowed by the
+  CLI itself and never reach the app.
+- `--tools "Read,Edit,…"` without `--restricted` gives exactly those built-ins.
+- `--setting-sources project` loads `CLAUDE.md` and the project skills in `-p`.
+- `--resume <id>` continues a session from a new process (after a relaunch).
+- claude.ai connectors are not offered in `-p` here, with or without `--strict-mcp-config`, so the Storybook's
+  design reference reads the repo's boards (`DesignSystemWeb/boards/`) and `DesignSystemWeb`.
+
+## Costs
+
+No turn running: no process, no timer, no per-frame work; the inbox and the gate are idle values and the graph is
+pull-only. During a turn: stream deltas merged once a frame; one socket round trip per tool call and per permission
+check; one graph read at the turn's start and end; events coalesced to one message per 250 ms.

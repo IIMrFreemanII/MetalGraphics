@@ -35,6 +35,26 @@ dock providers are generic, so any app can add a graph.
 Ids that `AgentReference` parses (object, light, viewport, view, shader, render, turn, tool) work
 in chips and every tool. The rest are graph-only: `graph_explain` and `ref_read` read them.
 
+### Nodes of the shared agent module
+
+Every app on the agent module (see [AgentModule.md](AgentModule.md)) gets the chat provider above (it moved into
+`MetalGraphicsAgent`), checks (`mg://check/<turn>/<n>`, linked `failed_in` / `passed_in` to what they checked) and
+app events (`mg://event/<n>`, `AgentEventGraphProvider`, linked `about` their subject). The windows and dock
+providers come from `MetalGraphicsAutomation` as before. The session records the `chat:<id>:start` and
+`chat:<id>:end` baselines and sends the `<graph>` block with each turn's first message.
+
+### Storybook nodes
+
+| Kind | Id | Attributes and links |
+| --- | --- | --- |
+| group | `mg://group/<Name>` | `contains` its components |
+| component | `mg://component/<Name>` | summary, source, web name, golden status; `has_story`, `has_parity` |
+| story | `mg://story/<Component>/<Story>` | layout, play steps; `has_arg`, `has_golden` |
+| arg | `mg://arg/<Component>/<Story>/<name>` | type, control, default, current value |
+| golden | `mg://golden/<Component>/<Story>/<light\|dark>` | last comparison |
+| parity | `mg://parity/<Component>` | the light and dark shares of the last `parity_compare` |
+| reload | `mg://reload` | the last hot reload: files, errors, whether it needs a relaunch |
+
 ## Queries
 
 All output is plain text: one `NODE id "label" kind [attributes] hopN` line per node and one
@@ -102,6 +122,8 @@ another provider's nodes; edges whose ends are missing are dropped when fragment
 - `Sources/AppGraph/`: the engine (Foundation only). `Tests/AppGraphTests`.
 - `Sources/MetalGraphicsAutomation/Graph/`: `WindowsGraphProvider`, `DockGraphProvider`,
   `AppGraphCommands`, the shared window hop and inspector registry. `AutomationGraphTests`.
-- `Sources/Renderer/Graph/`: `SceneGraphProvider`, `ChatGraphProvider`, `RendererGraph`.
+- `Sources/MetalGraphicsAgent/`: `ChatGraphProvider`, `AgentEventGraphProvider`. `MetalGraphicsAgentTests`.
+- `Sources/Storybook/Agent/StorybookGraphProvider.swift`. `StorybookAgentTests`.
+- `Sources/Renderer/Graph/`: `SceneGraphProvider`, `RendererGraph`.
   `AppGraphRendererTests`, and the graph tests in `AgentChatControllerTests`.
 - `Sources/SmokeChecks/RendererSmoke.swift`: "app graph: query, explain, path, report".

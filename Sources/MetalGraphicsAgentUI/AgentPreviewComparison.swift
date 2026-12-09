@@ -4,14 +4,14 @@ import simd
 
 /// Both renders are sized to the same frame. The foreground slice reports a narrower width
 /// to its clip without scaling its image, keeping the scene aligned at every slider position.
-final class AgentPreviewComparison: SingleChildElement {
+public final class AgentPreviewComparison: SingleChildElement {
   private let slider = Slider("Comparison", value: 0.5)
   private let afterLabel = Text("After").font(.caption).foregroundColor(.secondaryLabel)
   private let afterImage = SingleChildElement()
   private let beforeSlice: PreviewSlice
   private weak var context: UIContext?
 
-  init(before: NSImage, after: NSImage) {
+  public init(before: NSImage, after: NSImage) {
     beforeSlice = PreviewSlice(image: Image(nsImage: before).resizable())
     super.init()
     afterImage.child = Image(nsImage: after).resizable()
@@ -40,20 +40,20 @@ final class AgentPreviewComparison: SingleChildElement {
     }
   }
 
-  func updateAfter(_ image: NSImage, _ context: UIContext) {
+  public func updateAfter(_ image: NSImage, _ context: UIContext) {
     afterImage.setChild(Image(nsImage: image).resizable(), context)
   }
 
-  func setUndone(_ undone: Bool, _ context: UIContext) {
+  public func setUndone(_ undone: Bool, _ context: UIContext) {
     afterLabel.setText(undone ? "After · Before undo" : "After", context)
   }
 
-  override func mount(_ context: UIContext) {
+  public override func mount(_ context: UIContext) {
     super.mount(context)
     self.context = context
   }
 
-  override func unmount(_ context: UIContext) {
+  public override func unmount(_ context: UIContext) {
     self.context = nil
     super.unmount(context)
   }

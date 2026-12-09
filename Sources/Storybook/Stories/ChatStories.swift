@@ -20,7 +20,7 @@ final class StoryMount : SingleChildElement {
 
 enum ChatStories {
   static let all: [ComponentStories] = [
-    chatMessage, markdownText, thinkingBlock, toolCallCard, planChecklist, diffView, approvalCard, chatComposer, referenceChip,
+    chatMessage, markdownText, thinkingBlock, toolCallCard, planChecklist, diffView, approvalCard, inlinePrompt, chatComposer, referenceChip,
     mentionPopup,
   ]
 
@@ -290,6 +290,45 @@ enum ChatStories {
     },
     snippet: { args in
       "ApprovalCard(title: \(swiftString(args.string("title"))), detail: \(swiftString(args.string("detail")))) { decision in\n  agent.answer(decision)\n}"
+    }
+  )
+
+  // MARK: InlinePrompt
+
+  static let inlinePrompt = ComponentStories(
+    .chat, "InlinePrompt",
+    summary: "A small popover for editing in place with an agent: an instruction and Send, a spinner and Stop while it works, then the proposed change with Accept, Reject and Open in Chat.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Chat/InlinePrompt.swift",
+    args: [
+      ArgType("placeholder", .text, .text("Ask Claude to change this\u{2026}"), "What the empty field says."),
+      ArgType("status", .text, .text("Reading Scene.metal"), "What the agent is doing, while it runs."),
+      ArgType("state", .options(["idle", "running", "diff", "values"]), .option("idle"), "Where the round trip is."),
+    ],
+    stories: [
+      Story("Idle"),
+      Story("Running", ["state": .option("running")], play: [.click("Stop"), .expectAction("stop")]),
+      Story("Diff Proposal", ["state": .option("diff")], play: [.click("Accept"), .expectAction("accept")]),
+      Story("Values Proposal", ["state": .option("values")], play: [.click("Reject"), .expectAction("reject")]),
+    ],
+    render: { args, context in
+      let state: InlinePromptState = switch args.option("state") {
+      case "running": .running(status: args.string("status").isEmpty ? nil : args.string("status"))
+      case "diff": .proposal(.diff(file: "Scene.metal", old: diffOld, new: diffNew))
+      case "values": .proposal(.values(title: "Cube", rows: [
+        InlineValueRow(name: "color", before: "#808080", after: "#E03030"),
+        InlineValueRow(name: "position.x", before: "0", after: "-2"),
+        InlineValueRow(name: "roughness", before: "0.5", after: "0.2"),
+      ]))
+      default: .idle
+      }
+      let prompt = InlinePrompt(
+        placeholder: args.string("placeholder"), state: state, onSend: context.action("send", String.self),
+        onStop: context.action("stop"), onAccept: context.action("accept"), onReject: context.action("reject"),
+        onOpenInChat: context.action("open in chat"))
+      return StoryMount(prompt.frame(width: 360)) { ui in prompt.setState(state, ui) }
+    },
+    snippet: { args in
+      "InlinePrompt(placeholder: \(swiftString(args.string("placeholder"))), onSend: { instruction in\n  agent.edit(selection, instruction)\n}, onAccept: { apply() }, onReject: { discard() })"
     }
   )
 

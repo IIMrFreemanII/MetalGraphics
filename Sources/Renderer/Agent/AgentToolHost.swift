@@ -5,25 +5,6 @@ import MetalGraphicsAutomation
 import MetalGraphicsRendering
 import simd
 
-/// What a tool does to the app, which decides how each mode treats it.
-enum AgentToolEffect: Sendable {
-  /// Reads only (renders offscreen too).
-  case readOnly
-  /// Changes the scene document.
-  case scene
-  /// Moves a viewport's camera.
-  case view
-  /// Writes files: scene files or shader sources.
-  case files
-}
-
-struct AgentToolDefinition: Sendable {
-  let name: String
-  let description: String
-  let schema: AutomationValue
-  let effect: AgentToolEffect
-}
-
 /// What one call needs to know about its turn.
 struct AgentToolContext: Sendable {
   let chatID: UUID
@@ -40,32 +21,6 @@ struct AgentToolContext: Sendable {
   let sentReferences: [AgentReferenceSnapshot]
   /// Called before a shader file is first written in this turn, with its old text.
   let willEditShader: @Sendable (_ file: String, _ oldText: String) -> Void
-}
-
-/// The result of one call: MCP content for the agent, plus what the chat shows.
-struct AgentToolOutcome: Sendable {
-  var content: [AutomationValue]
-  var isError = false
-  var summary: String?
-  var touched: [AgentReference] = []
-  var render: (png: Data, before: Data?, title: String, camera: AutomationValue, index: Int)?
-  var diff: (file: String, old: String, new: String)?
-  var plan: [AgentPlanStep]?
-  var proposal: AgentPlanProposal?
-
-  static func text(_ text: String, isError: Bool = false) -> Self {
-    Self(content: [["type": "text", "text": .string(text)]], isError: isError)
-  }
-
-  static func json(_ value: AutomationValue) -> Self {
-    .text(AgentPrompts.encode(value) ?? "{}")
-  }
-
-  /// The result as the chat records it (text only, at most 4 KB).
-  var recordText: String {
-    let text = content.compactMap { $0["type"].string == "text" ? $0["text"].string : nil }.joined(separator: "\n")
-    return text.count > 4_096 ? String(text.prefix(4_095)) + "…" : text
-  }
 }
 
 /// The renderer tools the agent calls. Runs on the main actor; scene changes go through
@@ -94,6 +49,12 @@ final class AgentToolHost {
   }
 
   // MARK: - Definitions
+
+  /// The Renderer's tools as the shared session reads them, with how each affects what it touches.
+  nonisolated static let catalog = AgentToolCatalog(definitions: definitions, relations: [
+    "add_objects": "created", "duplicate_objects": "created", "add_light": "created",
+    "delete_objects": "deleted", "remove_light": "deleted", "shader_edit": "edited", "shader_revert": "edited",
+  ])
 
   nonisolated static func definition(_ name: String) -> AgentToolDefinition? { definitions.first { $0.name == name } }
   nonisolated static var names: [String] { definitions.map(\.name) }
@@ -150,25 +111,25 @@ final class AgentToolHost {
           description: "Add 1–64 objects. Each needs shape (cube, sphere, plane); optional name, position, rotation (degrees), scale, baseColor (sRGB 0…1), roughness, metallic, emission, emissionStrength. New non-plane objects default to resting on y = 0.5. Returns their ids.",
           schema: object(["objects": ["type": "array", "minItems": 1, "maxItems": 64, "items": object(
             materialFields.merging(["shape": ["type": "string", "enum": ["cube", "sphere", "plane"]]]) { $1 }, required: ["shape"])]],
-                         required: ["objects"]), effect: .scene),
+                         required: ["objects"]), effect: .document),
     .init(name: "update_objects",
           description: "Change 1–256 objects at once: each update has id and any of name, position, rotation, scale, baseColor, roughness, metallic, emission, emissionStrength. All or nothing: one invalid update rejects the call.",
           schema: object(["updates": ["type": "array", "minItems": 1, "maxItems": 256,
                                       "items": object(materialFields.merging(["id": string]) { $1 }, required: ["id"])]],
-                         required: ["updates"]), effect: .scene),
+                         required: ["updates"]), effect: .document),
     .init(name: "delete_objects", description: "Delete objects by id.",
-          schema: object(["ids": ids], required: ["ids"]), effect: .scene),
+          schema: object(["ids": ids], required: ["ids"]), effect: .document),
     .init(name: "duplicate_objects", description: "Duplicate objects by id; each copy moves by offset (default [0.5, 0, 0]). Returns the new ids.",
-          schema: object(["ids": ids, "offset": vector], required: ["ids"]), effect: .scene),
+          schema: object(["ids": ids, "offset": vector], required: ["ids"]), effect: .document),
     .init(name: "add_light",
           description: "Add a light (at most 8). kind is directional (direction toward the light), point (position, range) or spot (position, direction it shines, spotAngle half-angle in degrees). Optional color, intensity (directional ≈1, point/spot ≈20), castsShadows.",
-          schema: object(lightFields, required: ["kind"]), effect: .scene),
+          schema: object(lightFields, required: ["kind"]), effect: .document),
     .init(name: "update_light", description: "Change a light by id: any light field, including kind.",
-          schema: object(lightFields.merging(["id": string]) { $1 }, required: ["id"]), effect: .scene),
+          schema: object(lightFields.merging(["id": string]) { $1 }, required: ["id"]), effect: .document),
     .init(name: "remove_light", description: "Remove a light by id.",
-          schema: object(["id": string], required: ["id"]), effect: .scene),
+          schema: object(["id": string], required: ["id"]), effect: .document),
     .init(name: "set_shadows", description: "Turn ray-traced shadows on or off for every light.",
-          schema: object(["enabled": boolean], required: ["enabled"]), effect: .scene),
+          schema: object(["enabled": boolean], required: ["enabled"]), effect: .document),
     .init(name: "camera_inspect", description: "A viewport's camera: target, distance, yaw, pitch (radians), eye position. Defaults to the viewport the user last used.",
           schema: object(["viewportID": string]), effect: .readOnly),
     .init(name: "camera_set",

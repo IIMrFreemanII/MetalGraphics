@@ -18,6 +18,8 @@ let package = Package(
     .library(name: "ImmediateUI", targets: ["ImmediateUI"]),
     .library(name: "MetalGraphicsRendering", targets: ["MetalGraphicsRendering"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
+    .library(name: "MetalGraphicsAgent", targets: ["MetalGraphicsAgent"]),
+    .library(name: "MetalGraphicsAgentUI", targets: ["MetalGraphicsAgentUI"]),
     .executable(name: "MetalGraphicsMCP", targets: ["MetalGraphicsMCP"]),
     .executable(name: "Smoke", targets: ["Smoke"]),
     .library(name: "ReactiveUI", targets: ["ReactiveUI"]),
@@ -95,6 +97,18 @@ let package = Package(
     .testTarget(name: "MetalGraphicsSmokeTests", dependencies: ["MetalGraphicsSmoke"], swiftSettings: swiftSettings),
     .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib", "MetalGraphicsCore", "ImmediateUI", "ImmediateBridge", "AppGraph"], swiftSettings: swiftSettings),
 
+    // The chat agent every app can adopt: Claude Code run by the app, its tools, turns, approvals,
+    // the app graph's chat, events, relaunch. Foundation only (no UI, no Metal), so its tests run
+    // in seconds. See docs/AgentModule.md.
+    .target(name: "MetalGraphicsAgent", dependencies: ["AppGraph", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    // The retained chat panel, inline prompt and agent actions, drawing MetalGraphicsAgent's model.
+    .target(
+      name: "MetalGraphicsAgentUI",
+      dependencies: ["MetalGraphicsLib", "MetalGraphicsAgent", "MetalGraphicsAutomation", "AppGraph"],
+      swiftSettings: swiftSettings
+    ),
+    .testTarget(name: "MetalGraphicsAgentTests", dependencies: ["MetalGraphicsAgent", "AppGraph", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
 
@@ -106,7 +120,7 @@ let package = Package(
       plugins: ["MetalShaders"]
     ),
     .executableTarget(
-      name: "Renderer", dependencies: ["MetalGraphicsLib", "MetalGraphicsRendering", "MetalGraphicsAutomation", "AppGraph"],
+      name: "Renderer", dependencies: ["MetalGraphicsLib", "MetalGraphicsRendering", "MetalGraphicsAutomation", "AppGraph", "MetalGraphicsAgent", "MetalGraphicsAgentUI"],
       swiftSettings: swiftSettings
     ),
     .testTarget(
@@ -114,7 +128,7 @@ let package = Package(
       swiftSettings: swiftSettings
     ),
     .testTarget(
-      name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore", "MetalGraphicsAutomation", "AppGraph", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke"],
+      name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore", "MetalGraphicsAutomation", "AppGraph", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAgent", "MetalGraphicsAgentUI"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
@@ -174,7 +188,7 @@ let package = Package(
     // See docs/Storybook.md.
     .executableTarget(
       name: "Storybook",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation"],
+      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "AppGraph"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
@@ -204,7 +218,7 @@ let package = Package(
     ),
     .testTarget(
       name: "StorybookTests",
-      dependencies: ["Storybook", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation"],
+      dependencies: ["Storybook", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "AppGraph"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),

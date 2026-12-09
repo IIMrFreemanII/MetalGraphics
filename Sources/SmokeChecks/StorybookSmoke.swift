@@ -8,7 +8,10 @@ public enum StorybookSmoke {
   public static let suite = SmokeSuite(
     "Storybook", width: 1360, height: 810, scenarios: SmokePaths.scenarios("Storybook"), stateCommands: ["storybook.inspect"],
     isolation: .fresh  // the action log, replay count and open sidebar groups are session-only
-  ) { _ in checks }
+  ) { _ in
+    checks
+    AgentSmoke.storybook
+  }
 
   static let everyPanel: AutomationValue = ["canvas", "controls", "actions", "source", "inspector", "interactions"]
 

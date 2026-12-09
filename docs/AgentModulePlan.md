@@ -9,9 +9,25 @@ a story with its ImmediateStorybook copy.
 
 ## Status
 
-Planned; nothing is built. Revised on 2026-12-09 against `main` at 96895dd (the App graph, ImmediateStorybook,
-charts and the Animation group). The Renderer's agent, which this starts from, is described in
-[RendererAgentPlan.md](RendererAgentPlan.md).
+Built on 2026-12-09 (milestones 0–8); the guide is [AgentModule.md](AgentModule.md). Where the build differs from
+this plan:
+
+- **Connectors:** the M0 spike found that `-p` offers no claude.ai connectors, so the design reference is the repo's
+  boards and `DesignSystemWeb` only, and a board the user attaches.
+- **Approvals:** reads inside the package and commands the CLI judges read-only never reach the app (the CLI allows
+  them itself); every Edit, Write and other command does.
+- **Hot reload events:** InjectionNext shows compile errors in its own window, so `reload_failed` events come only
+  from the app's own build (relaunch); `mg://reload` knows a relaunch is needed only for a new story in the catalog.
+- **Goldens:** `ComponentGoldenTests` records only each component's first story, so `golden_compare` has nothing to
+  compare for the others; and goldens hold the tests' window geometry (1280 × 820 at 2×, the dock's tab bar over tall
+  stories), so in a window of another size the golden tools run in a headless Storybook of that geometry.
+- **Inline edit:** the Storybook's prompt opens over the canvas for every item, the Source panel's lines included;
+  the Renderer registers actions (Object ▸ Claude) but no change kind of its own yet.
+- **The chat panel** is not in the Storybook's default layout; Story ▸ Panels ▸ Claude docks it, and the layout keeps
+  it from then on.
+- **Not built:** `ImmediateAgentUI` (later, as planned), the board-drawing design flow as code (it is the Storybook
+  agent's instructions plus `design_reference`), and the `STORYBOOK_AGENT_LIVE` suite (live turns were checked by
+  hand through MCP).
 
 ## Decisions
 

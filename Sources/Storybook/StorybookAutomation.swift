@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsAgent
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 
@@ -49,6 +50,44 @@ import MetalGraphicsLib
         StorybookCommands.showPanel(name)
         return inspect()
       },
+      "storybook.showChat": { _ in
+        StorybookCommands.showChat()
+        return inspect()
+      },
+      "storybook.highlight": { a in
+        let uri = a["uri"].string ?? ""
+        if uri.isEmpty {
+          StorybookCanvasHighlight.shared.set(nil)
+        } else {
+          guard let reference = AgentReference.parse(uri), reference.kind == .canvas else {
+            throw invalid("uri must be a mg://canvas/<Component>/<Story>/<path> reference, or empty to clear.")
+          }
+          StorybookCanvasHighlight.shared.set(reference)
+        }
+        return inspect()
+      },
+      // The inline edit in place, as its popover does: open on an item, send, accept or reject, close.
+      "storybook.inlineEdit": { a in
+        let edit = StorybookInlineEdit.shared
+        switch a["action"].string ?? "open" {
+        case "open":
+          guard let uri = a["uri"].string, let reference = AgentReference.parse(uri) else {
+            throw invalid("inlineEdit open needs uri: an mg:// reference.")
+          }
+          edit.open(reference)
+          if let text = a["text"].string { try await edit.send(text) }
+        case "send":
+          guard let text = a["text"].string else { throw invalid("inlineEdit send needs text.") }
+          try await edit.send(text)
+        case "accept": try edit.resolve(accept: true)
+        case "reject": try edit.resolve(accept: false)
+        case "stop": edit.stop()
+        case "openInChat": edit.openInChat()
+        case "close": edit.open(nil)
+        default: throw invalid("action must be open, send, accept, reject, stop, openInChat or close.")
+        }
+        return inspect()
+      },
       "storybook.resetLayout": { _ in
         StorybookCommands.resetLayout()
         return inspect()
@@ -97,10 +136,12 @@ import MetalGraphicsLib
       "actions": .number(Double(model.actions.count)),
       "replays": .number(Double(model.replays)),
       "panels": .array(StorybookDock.openKinds().map { .string($0) }),
+      "highlight": StorybookCanvasHighlight.shared.reference.map { .string($0.uri) } ?? .null,
+      "inline": StorybookInlineEdit.shared.inspectValue,
     ]
   }
 
-  private static func value(_ v: StoryValue) -> AutomationValue {
+  static func value(_ v: StoryValue) -> AutomationValue {
     switch v {
     case .text(let s), .option(let s): .string(s)
     case .bool(let b): .bool(b)
@@ -125,7 +166,12 @@ import MetalGraphicsLib
   /// The Controls panel's path: `StorybookModel.setArg`, with the value read as the arg's control does.
   static func setArg(_ name: String, _ raw: AutomationValue) throws {
     let model = StorybookModel.shared
-    guard let (component, _) = StoryRegistry.catalog().find(model.selection),
+    model.setArgFromOutside(name, try parseArg(name, raw, story: model.selection))
+  }
+
+  /// A value as the control of arg `name` of `story` reads it, checked and clamped; nothing is set.
+  static func parseArg(_ name: String, _ raw: AutomationValue, story: StoryID) throws -> StoryValue {
+    guard let (component, _) = StoryRegistry.catalog().find(story),
           let arg = component.argTypes.first(where: { $0.name == name }) else {
       throw invalid("The story has no arg named \(name).")
     }
@@ -141,7 +187,7 @@ import MetalGraphicsLib
       parsed = c.count == 4 ? .color(SIMD4(c[0], c[1], c[2], c[3])) : nil
     }
     guard let parsed else { throw invalid("value does not suit the control of \(name).") }
-    model.setArg(name, parsed)
+    return parsed
   }
 
   static func save(_ a: AutomationValue) throws -> AutomationValue {
@@ -150,6 +196,8 @@ import MetalGraphicsLib
     state["stories"] = nil
     state["actions"] = nil
     state["replays"] = nil
+    state["highlight"] = nil
+    state["inline"] = nil
     state["directory"] = .string(folder)
     return .object(state)
   }

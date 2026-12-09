@@ -160,6 +160,8 @@ public enum RendererSmoke {
 
     Scenario("capture") { Capture("studio") }
 
+    AgentSmoke.renderer
+
     Scenario("scene and panels survive a relaunch", .needs(.process)) {
       let scene = Ref("scene")
       Run.scene.inspect().saved(as: scene)

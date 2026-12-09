@@ -921,6 +921,24 @@
 .mg-approval__buttons { display: flex; gap: 8px; margin-top: 6px; }
 .mg-approval__resolved { margin-top: 4px; font: var(--mg-font-callout); color: var(--mg-color-secondary-label); }
 
+/* InlinePrompt (Chat/InlinePrompt.swift) */
+.mg-inline-prompt { width: 100%; max-width: 360px; box-sizing: border-box; }
+.mg-inline-prompt__body { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+.mg-inline-prompt__field { display: flex; align-items: center; gap: 6px; }
+.mg-inline-prompt__field .mg-text-field { flex: 1; min-width: 0; --field-width: auto; }
+.mg-inline-prompt__resolved, .mg-inline-prompt__status-text { font: var(--mg-font-callout); color: var(--mg-color-secondary-label); }
+.mg-inline-prompt__status { display: flex; align-items: center; gap: 6px; }
+.mg-inline-prompt__status-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mg-inline-prompt__status .mg-button { margin-left: auto; }
+.mg-inline-prompt__values { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: var(--mg-radius-md); background: var(--mg-color-card); box-shadow: 0 0 0 0.5px var(--mg-color-border); }
+.mg-inline-prompt__values-title { font: var(--mg-font-headline); }
+.mg-inline-prompt__value { display: flex; align-items: center; gap: 6px; font: var(--mg-font-callout); }
+.mg-inline-prompt__value-name { flex: 1; min-width: 0; color: var(--mg-color-secondary-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mg-inline-prompt__value-before { color: var(--mg-color-secondary-label); }
+.mg-inline-prompt__value-after { color: var(--mg-color-label); }
+.mg-inline-prompt__decision { display: flex; align-items: center; gap: 6px; }
+.mg-inline-prompt__spacer { flex: 1; }
+
 /* ChatComposer */
 .mg-composer { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--mg-radius-lg); background: var(--mg-color-content-background); box-shadow: 0 0 0 0.5px var(--mg-color-border); }
 .mg-composer[data-targeted] { box-shadow: 0 0 0 1.5px var(--mg-color-accent); }

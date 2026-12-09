@@ -1,0 +1,173 @@
+import Foundation
+import MetalGraphicsAutomationProtocol
+
+/// `chat.*` and `agent.*` automation commands: drive the chat as the panel does (send, stop,
+/// approve, undo, rewind, accept a proposal) and read its transcript; list the app's agent tools
+/// and call one (a terminal Claude Code reaches them so). For MCP clients and tests.
+public enum AgentAutomation {
+  public typealias Command = @MainActor (AutomationValue) async throws -> AutomationValue
+
+  public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "decide", "undo",
+                                    "rewind", "runPlan", "events", "accept", "reject", "inline"]
+
+  /// Every command, for the session `session()` returns when called.
+  @MainActor public static func commands(_ session: @escaping @MainActor () -> AgentSession) -> [String: Command] {
+    var commands: [String: Command] = [:]
+    for name in chatCommands {
+      commands["chat." + name] = { try await perform(name, $0, controller: session()) }
+    }
+    commands["agent.tools"] = { _ in tools(session().host.catalog) }
+    commands["agent.call"] = { a in try await call(a, session: session()) }
+    return commands
+  }
+
+  /// `agent.tools`: the app's tools for a terminal session (the plan and proposal tools are a chat's own).
+  public static func tools(_ catalog: AgentToolCatalog) -> AutomationValue {
+    let hidden: Set<String> = ["update_plan", "propose_plan", "propose_change"]
+    return ["tools": .array(catalog.definitions.filter { !hidden.contains($0.name) }.map { definition in
+      ["name": .string(definition.name), "description": .string(definition.description), "inputSchema": definition.schema,
+       "effect": .string(definition.effect.rawValue)]
+    })]
+  }
+
+  /// `agent.call {tool, arguments}`: one call, run as Auto in its own undo group.
+  @MainActor public static func call(_ a: AutomationValue, session: AgentSession) async throws -> AutomationValue {
+    guard let tool = a["tool"].string else { throw AutomationError.invalid("tool is required.") }
+    let outcome = await session.callFromAutomation(tool, arguments: a["arguments"] == .null ? [:] : a["arguments"])
+    return ["content": .array(outcome.content), "isError": .bool(outcome.isError),
+            "touched": .array(outcome.touched.map { .string($0.uri) })]
+  }
+
+  @MainActor
+  public static func perform(_ name: String, _ a: AutomationValue, controller: AgentSession) async throws -> AutomationValue {
+    let store = controller.store
+    let chatID = try a["chatID"].string.map { value -> UUID in
+      guard let id = UUID(uuidString: value) else { throw AutomationError.invalid("chatID must be a UUID.") }
+      return id
+    } ?? store.selectedChatID
+    switch name {
+    case "inspect": break
+    case "new": store.select(store.newChat())
+    case "select": store.select(chatID)
+    case "rename":
+      guard store.chat(chatID) != nil else { throw AutomationError.invalid("chatID must be an existing chat.") }
+      store.rename(chatID, to: a["title"].string)
+    case "send":
+      guard let text = a["text"].string else { throw AutomationError.invalid("text is required.") }
+      let references = try (a["references"].array ?? []).map { value -> AgentReference in
+        guard let uri = value.string, let reference = AgentReference.parse(uri) else {
+          throw AutomationError.invalid("references must be mg:// URIs.")
+        }
+        return reference
+      }
+      let images = try (a["images"].array ?? []).map { value -> Data in
+        guard let path = value.string, path.hasPrefix("/") else { throw AutomationError.invalid("images must be absolute PNG paths.") }
+        return try Data(contentsOf: URL(fileURLWithPath: path))
+      }
+      try await controller.send(.init(text: text, references: references, images: images), chat: chatID)
+    case "stop": controller.stop()
+    case "mode":
+      guard let mode = a["mode"].string.flatMap(AgentMode.init(rawValue:)) else { throw AutomationError.invalid("mode must be ask, auto or plan.") }
+      controller.setMode(mode, chat: chatID)
+    case "model": controller.setModel(a["model"].string, chat: chatID)
+    case "inline":
+      // An inline edit: a hidden chat with the item attached, whose changes are proposed.
+      guard let text = a["text"].string, let uri = a["uri"].string, let reference = AgentReference.parse(uri) else {
+        throw AutomationError.invalid("inline needs text and an mg:// uri.")
+      }
+      let inline = try await controller.startInline(text: text, reference: reference)
+      return inspect(store.chat(inline) ?? store.selectedChat, controller: controller)
+    case "events":
+      return ["recent": .array(controller.events.recent.map(eventValue)),
+              "idle": .array((store.chat(chatID)?.idleEvents ?? []).map(eventValue))]
+    case "accept", "reject":
+      guard let pending = controller.pendingChange(chat: chatID) else { throw AutomationError("no_proposal", "Nothing is waiting to be accepted.") }
+      try controller.resolveChange(pending.change.id, accept: name == "accept", chat: chatID)
+    case "decide":
+      guard let decision = a["decision"].string.flatMap(AgentApprovalDecision.init(rawValue:)) else {
+        throw AutomationError.invalid("decision must be allowOnce, allowForTurn or deny.")
+      }
+      guard let pending = controller.pendingApprovalID else { throw AutomationError("no_approval", "Nothing is waiting for approval.") }
+      controller.decide(pending, decision)
+    case "undo", "rewind", "runPlan":
+      guard let number = a["turn"].number.map(Int.init), let turn = store.chat(chatID)?.turn(number) else {
+        throw AutomationError.invalid("turn must be an existing turn number.")
+      }
+      switch name {
+      case "undo": try controller.undo(turn: turn.id, chat: chatID)
+      case "rewind": try controller.rewind(chat: chatID, toBefore: number)
+      default:
+        guard let block = turn.blocks.last(where: { if case .proposal = $0.block { true } else { false } }) else {
+          throw AutomationError("no_plan", "That turn proposed no plan.")
+        }
+        try await controller.runPlan(chat: chatID, turn: turn.id, block: block.id)
+      }
+    default: throw AutomationError("unknown_command", "Unknown chat command \(name).")
+    }
+    return inspect(store.chat(chatID) ?? store.selectedChat, controller: controller)
+  }
+
+  @MainActor
+  public static func inspect(_ chat: AgentChat, controller: AgentSession) -> AutomationValue {
+    ["chatID": .string(chat.id.uuidString), "title": .string(chat.displayTitle), "mode": .string(chat.mode.rawValue),
+     "model": chat.model.map { .string($0) } ?? .null, "running": .bool(controller.runningChatID == chat.id),
+     "status": controller.status.map { .string($0) } ?? .null,
+     "pendingApproval": .bool(controller.pendingApprovalID != nil),
+     "pendingChange": controller.pendingChange(chat: chat.id).map { .string($0.change.summary) } ?? .null,
+     "idleEvents": .array((chat.idleEvents ?? []).map(eventValue)),
+     "chats": .array(controller.store.summaries.map { ["id": .string($0.id.uuidString), "title": .string($0.title)] }),
+     "turns": .array(chat.turns.map { turn in
+       ["number": .number(Double(turn.number)), "status": .string(turn.status.rawValue), "message": .string(turn.message.text),
+        "references": .array(turn.message.references.map { .string($0.reference.uri) }),
+        "rewound": .bool(turn.rewound), "undone": .bool(turn.undone), "canUndo": .bool(controller.canUndo(turn)),
+        "plan": .array(turn.plan.map { ["text": .string($0.text), "status": .string($0.status.rawValue)] }),
+        "blocks": .array(turn.blocks.map { blockValue($0.block) })]
+     })]
+  }
+
+  public static func blockValue(_ block: AgentBlock) -> AutomationValue {
+    switch block {
+    case .text(let text): return ["type": "text", "text": .string(text)]
+    case .thinking(let text, let tokens, _, let streaming):
+      return ["type": "thinking", "text": .string(text), "tokens": tokens.map { .number(Double($0)) } ?? .null, "streaming": .bool(streaming)]
+    case .tool(let tool):
+      return ["type": "tool", "name": .string(tool.name), "summary": .string(tool.summary), "status": .string(tool.status.rawValue),
+              "result": tool.result.map { .string(String($0.prefix(400))) } ?? .null,
+              "touched": .array(tool.touched.map { .string($0.uri) })]
+    case .render(let render): return ["type": "render", "index": .number(Double(render.index)), "title": .string(render.title),
+                                      "hasBefore": .bool(render.before != nil)]
+    case .diff(let diff): return ["type": "diff", "file": .string(diff.file), "reverted": .bool(diff.reverted)]
+    case .approval(let approval):
+      return ["type": "approval", "title": .string(approval.title), "detail": .string(approval.detail),
+              "decision": approval.decision.map { .string($0.rawValue) } ?? .null]
+    case .proposal(let proposal):
+      return ["type": "proposal", "summary": .string(proposal.summary), "steps": .array(proposal.steps.map { .string($0) }),
+              "accepted": .bool(proposal.accepted)]
+    case .interjection(let message): return ["type": "interjection", "text": .string(message.text)]
+    case .notice(let text, let isError): return ["type": "notice", "text": .string(text), "isError": .bool(isError)]
+    case .check(let check):
+      return ["type": "check", "index": .number(Double(check.index)), "title": .string(check.title), "passed": .bool(check.passed),
+              "items": .array(check.items.map { ["title": .string($0.title), "passed": .bool($0.passed), "detail": $0.detail.map { .string($0) } ?? .null] }),
+              "subject": check.subject.map { .string($0.uri) } ?? .null, "images": .number(Double(check.images.count))]
+    case .event(let event): return AutomationValue.object(["type": "event"]).merging(eventValue(event))
+    case .relaunch(let reason): return ["type": "relaunch", "reason": .string(reason)]
+    case .change(let change):
+      return ["type": "change", "kind": .string(change.kind), "summary": .string(change.summary), "state": .string(change.state.rawValue),
+              "preview": change.preview]
+    }
+  }
+
+  public static func eventValue(_ event: AgentEventRecord) -> AutomationValue {
+    ["id": .number(Double(event.id)), "uri": .string(event.reference.uri), "kind": .string(event.kind), "title": .string(event.title),
+     "detail": .string(String(event.detail.prefix(2_000))), "subject": event.subject.map { .string($0.uri) } ?? .null]
+  }
+}
+
+extension AutomationValue {
+  /// This object with `other`'s keys added.
+  func merging(_ other: AutomationValue) -> AutomationValue {
+    var fields = object ?? [:]
+    for (key, value) in other.object ?? [:] { fields[key] = value }
+    return .object(fields)
+  }
+}

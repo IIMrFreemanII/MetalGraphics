@@ -1,20 +1,29 @@
 import Darwin
 import Foundation
-import MetalGraphicsAutomation
+import MetalGraphicsAutomationProtocol
 
 /// How one agent turn is launched.
-struct ClaudeLaunch: Sendable {
-  var executable: URL
-  var arguments: [String]
-  var environment: [String: String]
-  var directory: URL
+public struct ClaudeLaunch: Sendable {
+  public var executable: URL
+  public var arguments: [String]
+  public var environment: [String: String]
+  public var directory: URL
   /// The turn's tool socket and token, for transports that call tools themselves (test fakes).
-  var toolSocket: String
-  var toolToken: String
+  public var toolSocket: String
+  public var toolToken: String
+
+  public init(executable: URL, arguments: [String], environment: [String: String], directory: URL, toolSocket: String, toolToken: String) {
+    self.executable = executable
+    self.arguments = arguments
+    self.environment = environment
+    self.directory = directory
+    self.toolSocket = toolSocket
+    self.toolToken = toolToken
+  }
 }
 
 /// The agent process of one turn. Events and the exit arrive on a background queue.
-protocol AgentTransport: AnyObject, Sendable {
+public protocol AgentTransport: AnyObject, Sendable {
   func start(_ launch: ClaudeLaunch, events: @escaping @Sendable ([ClaudeEvent]) -> Void,
              exit: @escaping @Sendable (_ status: Int32, _ diagnostics: String) -> Void) throws
   /// Writes one stream-json message (a user message or a control request) to the agent's stdin.
@@ -27,31 +36,73 @@ protocol AgentTransport: AnyObject, Sendable {
   func terminate()
 }
 
-typealias AgentTransportFactory = @Sendable () -> any AgentTransport
+public typealias AgentTransportFactory = @Sendable () -> any AgentTransport
+
+/// How an app's turns run Claude Code: its tool server's name, the built-in tools it allows (each
+/// approved by the app through its `approve` tool) and whether the project's settings load.
+public struct AgentLaunchProfile: Sendable, Equatable {
+  /// The MCP server name of the app's tools (`mcp__<toolServer>__<tool>`), e.g. "renderer".
+  public var toolServer: String
+  /// Claude Code's built-in tools to offer ("Read", "Edit", "Bash"…). Empty: none, and the CLI runs
+  /// restricted (no command-running tools, no settings files).
+  public var builtIns: [String]
+  /// The package root, when the app loads the project's `CLAUDE.md` and skills and works on its
+  /// files. Nil: isolated in the chat folder.
+  public var projectRoot: URL?
+
+  public init(toolServer: String, builtIns: [String] = [], projectRoot: URL? = nil) {
+    self.toolServer = toolServer
+    self.builtIns = builtIns
+    self.projectRoot = projectRoot
+  }
+
+  /// The MCP name of one of the app's tools.
+  public func qualified(_ tool: String) -> String { "mcp__\(toolServer)__\(tool)" }
+
+  /// A tool name as the stream reports it, without the app's MCP prefix (built-ins unchanged).
+  public func localName(_ name: String) -> String {
+    let prefix = "mcp__\(toolServer)__"
+    return name.hasPrefix(prefix) ? String(name.dropFirst(prefix.count)) : name
+  }
+
+  /// The tool the CLI asks before running a built-in.
+  public static let approveTool = "approve"
+}
 
 /// Builds Claude Code's command line for a turn.
-enum ClaudeCommand {
-  static let toolServer = "renderer"
-
-  static func arguments(session: UUID, resume: Bool, model: String?, systemPrompt: String,
-                        mcpConfig: URL, tools: [String]) -> [String] {
+public enum ClaudeCommand {
+  public static func arguments(profile: AgentLaunchProfile, session: UUID, resume: Bool, model: String?,
+                               systemPrompt: String, mcpConfig: URL, tools: [String]) -> [String] {
     var result = [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--include-partial-messages",
-      // Restricted keeps the CLI's sign-in but drops its command-running tools and the user's
-      // settings files; strict MCP config leaves only the Renderer's tool server. (Safe mode
-      // would drop that server too.)
-      "--restricted", "--tools", "", "--strict-mcp-config", "--mcp-config", mcpConfig.path,
-      "--allowedTools", tools.map { "mcp__\(toolServer)__\($0)" }.joined(separator: ","),
-      "--setting-sources", "", "--settings", "{\"disableAllHooks\":true}", "--disable-slash-commands",
-      "--permission-mode", "dontAsk", "--system-prompt", systemPrompt,
     ]
+    if profile.builtIns.isEmpty {
+      // Restricted keeps the CLI's sign-in but drops its command-running tools and the user's
+      // settings files; strict MCP config leaves only the app's tool server. (Safe mode would
+      // drop that server too.)
+      result += ["--restricted", "--tools", ""]
+    } else {
+      // Built-ins the app allows; each permission check goes to the app's approve tool, which the
+      // model never sees. Reads inside the folder and read-only commands the CLI allows itself.
+      result += ["--tools", profile.builtIns.joined(separator: ","),
+                 "--permission-prompt-tool", profile.qualified(AgentLaunchProfile.approveTool)]
+    }
+    result += [
+      "--strict-mcp-config", "--mcp-config", mcpConfig.path,
+      "--allowedTools", tools.map(profile.qualified).joined(separator: ","),
+      // Project settings bring the project's CLAUDE.md and skills; hooks stay off either way.
+      "--setting-sources", profile.projectRoot == nil ? "" : "project",
+      "--settings", "{\"disableAllHooks\":true}",
+    ]
+    if profile.projectRoot == nil { result.append("--disable-slash-commands") }
+    result += ["--permission-mode", profile.builtIns.isEmpty ? "dontAsk" : "default", "--system-prompt", systemPrompt]
     result += resume ? ["--resume", session.uuidString.lowercased()] : ["--session-id", session.uuidString.lowercased()]
     if let model, !model.isEmpty { result += ["--model", model] }
     return result
   }
 
-  static func environment(base: [String: String]) -> [String: String] {
+  public static func environment(base: [String: String]) -> [String: String] {
     var environment = base
     // A turn is its own CLI session, not a continuation of a parent Claude Code session.
     environment.removeValue(forKey: "CLAUDECODE")
@@ -63,20 +114,20 @@ enum ClaudeCommand {
   }
 
   /// The MCP config naming the bridge, written 0600 so the token is not on a command line.
-  static func mcpConfig(bridge: URL, socket: String, token: String) -> AutomationValue {
+  public static func mcpConfig(server: String, bridge: URL, socket: String, token: String) -> AutomationValue {
     let environment: [String: AutomationValue] = [
       AgentToolBridge.socketEnvironmentKey: .string(socket),
       AgentToolBridge.tokenEnvironmentKey: .string(token),
     ]
-    let server: [String: AutomationValue] = [
+    let entry: [String: AutomationValue] = [
       "type": "stdio", "command": .string(bridge.path),
       "args": [.string(AgentToolBridge.commandLineFlag)], "env": .object(environment),
     ]
-    return ["mcpServers": .object([toolServer: .object(server)])]
+    return ["mcpServers": .object([server: .object(entry)])]
   }
 
   /// Claude Code's executable: an override, PATH, then the usual install folders.
-  static func locate(in environment: [String: String]) -> URL? {
+  public static func locate(in environment: [String: String]) -> URL? {
     let files = FileManager.default
     func isExecutable(_ path: String) -> Bool {
       var directory: ObjCBool = false
@@ -95,15 +146,15 @@ enum ClaudeCommand {
   }
 
   /// The executable the CLI starts as the tool bridge: this app itself (it checks
-  /// `AgentToolBridge.commandLineFlag` before starting its UI), or a sibling Renderer or
+  /// `AgentToolBridge.commandLineFlag` before starting its UI), or a sibling app or
   /// MetalGraphicsMCP when running inside a test bundle.
-  static func bridgeExecutable(environment: [String: String]) -> URL? {
+  public static func bridgeExecutable(environment: [String: String], appName: String) -> URL? {
     let files = FileManager.default
     if let override = environment["METALGRAPHICS_AGENT_BRIDGE"], !override.isEmpty,
        files.isExecutableFile(atPath: override) {
       return URL(fileURLWithPath: override)
     }
-    if let main = Bundle.main.executableURL, main.lastPathComponent == "Renderer" { return main }
+    if let main = Bundle.main.executableURL, main.lastPathComponent == appName { return main }
     var folders: [URL] = []
     if let main = Bundle.main.executableURL { folders.append(main.deletingLastPathComponent()) }
     // An .xctest bundle sits in the build folder beside the products.
@@ -112,7 +163,7 @@ enum ClaudeCommand {
       folders.append(bundle.bundleURL.deletingLastPathComponent())
     }
     for folder in folders {
-      for name in ["Renderer", "MetalGraphicsMCP"] {
+      for name in [appName, "MetalGraphicsMCP"] {
         let url = folder.appendingPathComponent(name)
         if files.isExecutableFile(atPath: url.path) { return url }
       }
@@ -123,7 +174,8 @@ enum ClaudeCommand {
 
 /// Claude Code as a child process. Its stdin stays open for the turn so messages typed while it
 /// runs reach it; the session closes it after the turn's result.
-final class ClaudeCLITransport: AgentTransport, @unchecked Sendable {
+public final class ClaudeCLITransport: AgentTransport, @unchecked Sendable {
+  public init() {}
   private let lock = NSLock()
   private let queue = DispatchQueue(label: "MetalGraphics.ClaudeCLI", qos: .userInitiated)
   private let process = Process()
@@ -134,12 +186,12 @@ final class ClaudeCLITransport: AgentTransport, @unchecked Sendable {
   private var events: (@Sendable ([ClaudeEvent]) -> Void)?
   private var exited = false
 
-  func start(_ launch: ClaudeLaunch, events: @escaping @Sendable ([ClaudeEvent]) -> Void,
+  public func start(_ launch: ClaudeLaunch, events: @escaping @Sendable ([ClaudeEvent]) -> Void,
              exit: @escaping @Sendable (Int32, String) -> Void) throws {
     self.events = events
     let stdin = Pipe()
     let stdout = Pipe()
-    let diagnostics = FileManager.default.temporaryDirectory.appendingPathComponent("renderer-claude-\(UUID().uuidString).log")
+    let diagnostics = FileManager.default.temporaryDirectory.appendingPathComponent("metalgraphics-claude-\(UUID().uuidString).log")
     FileManager.default.createFile(atPath: diagnostics.path, contents: nil, attributes: [.posixPermissions: 0o600])
     self.diagnostics = diagnostics
     let stderr = try FileHandle(forWritingTo: diagnostics)
@@ -197,7 +249,7 @@ final class ClaudeCLITransport: AgentTransport, @unchecked Sendable {
     if !batch.isEmpty { events?(batch) }
   }
 
-  func send(_ message: AutomationValue) {
+  public func send(_ message: AutomationValue) {
     guard var data = try? JSONEncoder().encode(message) else { return }
     data.append(10)
     queue.async { [self] in
@@ -206,12 +258,12 @@ final class ClaudeCLITransport: AgentTransport, @unchecked Sendable {
     }
   }
 
-  func interrupt() {
+  public func interrupt() {
     send(["type": "control_request", "request_id": .string(UUID().uuidString),
           "request": ["subtype": "interrupt"]])
   }
 
-  func closeInput() {
+  public func closeInput() {
     queue.async { [self] in
       let handle = lock.withLock { () -> FileHandle? in
         let handle = input
@@ -222,7 +274,7 @@ final class ClaudeCLITransport: AgentTransport, @unchecked Sendable {
     }
   }
 
-  func terminate() {
+  public func terminate() {
     closeInput()
     guard process.isRunning else { return }
     process.terminate()

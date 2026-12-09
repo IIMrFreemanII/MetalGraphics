@@ -17,6 +17,7 @@ import MetalGraphicsLib
   static func replay() { StorybookModel.shared.replay() }
   static func showPanel(_ kind: String) { StorybookDock.show(kind: kind) }
   static func resetLayout() { StorybookDock.resetLayout() }
+  static func showChat() { StorybookDock.showChat() }
 
   static func install(in main: NSMenu) {
     let menu = main.addSubmenu("Story")
@@ -29,6 +30,7 @@ import MetalGraphicsLib
     for kind in StorybookDock.addonKinds {
       panels.addCommand(kind.prefix(1).uppercased() + kind.dropFirst()) { showPanel(kind) }
     }
+    panels.addCommand("Claude", key: "c", modifiers: [.command, .shift]) { showChat() }
     panels.addItem(.separator())
     panels.addCommand("Reset Layout") { resetLayout() }
     menu.addItem(.separator())
@@ -40,5 +42,11 @@ import MetalGraphicsLib
     menu.addItem(.separator())
     menu.addCommand("Reset Args", key: "r", modifiers: [.command, .option]) { resetArgs() }
     menu.addCommand("Clear Actions", key: "k") { clearActions() }
+    menu.addItem(.separator())
+    // The actions that apply to the shown story's canvas, as a right click on its root offers them.
+    let claude = menu.addSubmenu("Claude")
+    for action in StorybookActions.applicable(to: [StorybookActions.storyRoot()]) {
+      claude.addCommand(action.title) { StorybookActions.run(action, on: [StorybookActions.storyRoot()]) }
+    }
   }
 }

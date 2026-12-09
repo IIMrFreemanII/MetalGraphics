@@ -34,6 +34,7 @@ export {
   PlanChecklist,
   DiffView,
   ApprovalCard,
+  InlinePrompt,
   ChatComposer,
   ReferenceChip,
   MentionPopup,
@@ -47,6 +48,8 @@ export type {
   DiffLine,
   DiffLineKind,
   ApprovalDecision,
+  InlinePromptPhase,
+  InlineValueRow,
   ReferenceChipState,
   MentionItem,
 } from "./components/chat";
