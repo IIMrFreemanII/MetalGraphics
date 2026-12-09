@@ -99,12 +99,52 @@ final class DockPanelsTests: StorybookTestCase {
     await self.expectShows("Floating Source", "and the floating panel is drawn")
   }
 
-  func testAClosedTabComesBack() async throws {
-    try await self.act("click", "Close Interactions")
+  func testTheCanvasTabHasNoCloseControl() async throws {
+    let canvas = await self.items("Close Canvas")
+    XCTAssertTrue(canvas.isEmpty, "the canvas cannot be closed")
+    let controls = await self.items("Close Controls")
+    XCTAssertFalse(controls.isEmpty, "the other tabs can")
+    StoryDock.show("controls")
+    Store.dock.layout.close(panel: "interactions")
+    XCTAssertNotNil(Store.dock.layout.panels["canvas"])
+  }
+
+  func testAClosedPanelComesBackFromThePanelsMenuAndTheCommand() async throws {
+    try await self.act("click", "Close Controls")
     self.settle()
-    XCTAssertNotNil(Store.dock.layout.host(containing: "interactions"), "a panel the dock lost is put back")
-    XCTAssertEqual(Set(Store.dock.layout.panels.keys), Set(StoryDock.ids))
+    XCTAssertNil(Store.dock.layout.host(containing: "controls"), "it stays closed")
     XCTAssertTrue(StoryDock.isValid(Store.dock.layout))
+    StoryCommands.showPanel("controls")
+    self.settle()
+    XCTAssertEqual(Store.dock.layout.tabs(holding: "controls")?.selected, "controls")
+    XCTAssertEqual(Store.dock.layout.tabs(holding: "canvas")?.panels, ["canvas"])
+    await self.expectShows("title", "Controls is drawn again")
+
+    try await self.act("click", "Close Actions")
+    self.settle()
+    XCTAssertNil(Store.dock.layout.host(containing: "actions"))
+    let state = try await self.call("storybook.showPanel", ["panel": "actions"])
+    XCTAssertNotNil(state["story"]["id"].string)
+    XCTAssertEqual(Store.dock.layout.tabs(holding: "actions")?.selected, "actions")
+    XCTAssertEqual(Store.dock.layout.tabs(holding: "actions")?.id, Store.dock.layout.tabs(holding: "source")?.id, "beside the others")
+  }
+
+  func testAPanelComesBackAlongTheBottomWhenItsGroupIsGone() async throws {
+    for id in StoryDock.ids.dropFirst() { Store.dock.layout.close(panel: id) }
+    self.settle()
+    StoryCommands.showPanel("source")
+    self.settle()
+    XCTAssertNotNil(Store.dock.layout.host(containing: "source"))
+    XCTAssertTrue(StoryDock.isValid(Store.dock.layout))
+  }
+
+  func testAStoredLayoutWithoutTheCanvasOpensWithTheDefault() async throws {
+    Store.dock.layout.close(panel: "canvas")
+    Persistence.setDock(Store.dock.layout)
+    XCTAssertFalse(StoryDock.isValid(Store.dock.layout))
+    self.relaunch()
+    XCTAssertNotNil(Store.dock.layout.host(containing: "canvas"), "Canvas is back")
+    XCTAssertEqual(Store.dock.layout, StoryDock.defaultLayout())
   }
 
   func testResetLayoutRestoresTheDefault() async throws {

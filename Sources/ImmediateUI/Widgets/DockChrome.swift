@@ -70,10 +70,13 @@ extension ImmediateContext {
     /// style): document tabs for an editor's files, panel tabs for a navigator. nil: the area's
     /// `tabStyle`. A group takes the style of the panel it shows.
     public var style: DockTabStyle?
+    /// False: the tab has no cross ("Close <title>" is not there) and `dockArea` never closes the
+    /// panel. For a panel the app cannot do without.
+    public var closable: Bool
 
     public init(
       _ title: ImText, icon: ThemeIcon? = nil, iconColor: float4? = nil, isEdited: Bool = false, badge: Int = 0,
-      style: DockTabStyle? = nil
+      style: DockTabStyle? = nil, closable: Bool = true
     ) {
       self.title = title
       self.icon = icon
@@ -81,6 +84,7 @@ extension ImmediateContext {
       self.isEdited = isEdited
       self.badge = badge
       self.style = style
+      self.closable = closable
     }
   }
 
@@ -143,8 +147,9 @@ extension ImmediateContext {
 
   /// A tab of a standalone `dockTab` or `dockTabBar`: its own interactions, a click selects.
   private func recordPressedTab(
-    _ info: DockTabInfo, selected: Bool, tabStyle: DockTabStyle, closable: Bool, _ style: Style
+    _ info: DockTabInfo, selected: Bool, tabStyle: DockTabStyle, closable closableArg: Bool, _ style: Style
   ) -> (select: Bool, close: Bool) {
+    let closable = closableArg && info.closable
     let tabID = self.id(info.title)
     let closeID = IDHash.hash(0xC10, seed: tabID)
     let tab = self.interact(tabID)

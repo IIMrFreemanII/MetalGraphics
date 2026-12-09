@@ -26,7 +26,11 @@ gallery of their own, `swift run ImmediateStorybook` (`docs/ImmediateStorybook.m
   - Outline: a hairline round everything laid out (`.layoutOutline()`).
   - Reset: back to the story's own args.
 - **Dock area**: the canvas over the addon panels, tabbed at the bottom. They can be moved,
-  split or torn out into windows of their own, as any `DockArea`'s, and the layout is kept.
+  split or torn out into windows of their own, as any `DockArea`'s, and the layout is kept. The Canvas
+  cannot be closed (`DockPanelKind("canvas", ..., closable: false)`: its tab has no ×, and a saved layout
+  without it opens as the default). The other panels can; the Story menu's **Panels** submenu
+  (Controls, Actions, Source, Inspector, Interactions, then Reset Layout) puts a closed one back beside the
+  others and shows it, as `storybook.showPanel` and `storybook.resetLayout` do.
   - **Controls**: a form made from the component's arg types (text, a list, a toggle, a number, an
     option, a date, a colour). An edit redraws the story.
   - **Actions**: what the story's callbacks reported, newest first, up to 200.

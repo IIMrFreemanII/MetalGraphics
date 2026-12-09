@@ -84,6 +84,14 @@ A panel can refuse to close from its tab: `panel.shouldClose` is asked first, on
 window thread, and returning false keeps it open while the panel asks the user itself (an
 unsaved document's alert). `panel.close()` from code, and closing a detached window, do not ask.
 
+A kind can be unclosable, `DockPanelKind(..., closable: false)`: its tab has no cross, and the
+space refuses `close(panel:)` for it; closing the window of a host holding one (`close(host:)`)
+docks that host back along the right edge of the main one instead of closing its panels. A saved layout
+that places no panel of an unclosable kind is not loaded (the default layout is used), so closing
+cannot take the panel away across a relaunch. `DockSpace.resetLayout()` puts the default back. The
+immediate dock has the same option: `DockTabInfo(..., closable: false)` from `panelInfo` (and
+`dockWindows(_:home:panel:panelInfo:)` for torn-out windows).
+
 ## Tabs
 
 A group's tabs take the style of the kind of panel it shows, `DockPanelKind(..., tabStyle:)`:

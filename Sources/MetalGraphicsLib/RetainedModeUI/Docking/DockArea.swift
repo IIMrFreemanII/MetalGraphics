@@ -503,6 +503,7 @@ public final class DockArea : MultiChildElement {
   }
 
   func closePanel(_ panel: String) {
+    if let kind = self.layout.panels[panel]?.kind, self.space.kind(kind)?.closable == false { return }
     if let shouldClose = self.panelViews[panel]?.panel.shouldClose, !shouldClose() { return }
     withAnimation(DockMetrics.animation) {
       self.space.close(panel: panel)

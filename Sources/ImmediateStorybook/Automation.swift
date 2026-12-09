@@ -62,13 +62,11 @@ import MetalGraphicsCore
         guard let name = a["panel"].string?.lowercased(), StoryDock.ids.contains(name) else {
           throw invalid("panel must be one of \(StoryDock.ids.joined(separator: ", ")).")
         }
-        StoryDock.show(name)
-        Store.wake()
+        StoryCommands.showPanel(name)
         return inspect()
       },
       "storybook.resetLayout": { _ in
-        Store.dock.layout = StoryDock.defaultLayout()
-        Store.wake()
+        StoryCommands.resetLayout()
         return inspect()
       },
       "storybook.replay": { _ in
@@ -134,6 +132,7 @@ import MetalGraphicsCore
         "args": .object(args),
         "actions": .number(Double(s.actions.count)),
         "replays": .number(Double(s.replays)),
+        "panels": .array(StoryDock.openPanels().map { .string($0) }),
         "inspector": .number(Double(s.inspector.count)),
         "play": .array(s.play.story == s.story ? s.play.results.map { .string($0) } : []),
       ]

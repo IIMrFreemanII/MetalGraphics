@@ -42,6 +42,14 @@ private func makeSpace() -> DockSpace {
   }
 }
 
+private func makeAB() -> DockLayout {
+  var layout = DockLayout()
+  layout.addPanel(kind: "a", title: "A", id: "a")
+  layout.addPanel(kind: "b", title: "B", id: "b")
+  layout.hosts = [DockHost(id: "main", root: .group(["a", "b"]))]
+  return layout
+}
+
 @MainActor
 final class DockingTests: XCTestCase {
   override func setUp() {
@@ -319,6 +327,64 @@ final class DockingTests: XCTestCase {
     h.click(at: self.center(tab.closeRect))
     XCTAssertNil(space.layout.panels["a"])
     XCTAssertEqual(self.groups(space.layout.host("main")?.root), [["b"], ["c"], ["d"]])
+  }
+
+  func testAnUnclosableKindHasNoCloseControlAndRefusesClosing() {
+    let kinds = makeKinds().map { kind in
+      kind.id == "a" ? DockPanelKind("a", title: "A", closable: false) { _ in Rectangle(.white) } : kind
+    }
+    let space = DockSpace(name: "test", kinds: kinds, persists: false) { makeSpace().layout }
+    let h = UIHarness(size: float2(400, 300)) { DockArea(space, host: "main") }
+    let a = self.tab("a", in: h)
+    let b = self.tab("b", in: h)
+    XCTAssertFalse(a.closable)
+    XCTAssertTrue(b.closable)
+    XCTAssertLessThan(a.idealWidth(), b.idealWidth(), "no room kept for a cross")
+    h.move(to: self.center(of: a))
+    h.click(at: self.center(a.closeRect))
+    XCTAssertNotNil(space.layout.panels["a"], "a click where the cross would be closes nothing")
+    try! XCTUnwrap(h.all(DockArea.self).first).closePanel("a")
+    space.close(panel: "a")
+    space.close(host: "main")
+    XCTAssertNotNil(space.layout.panels["a"], "no path closes it")
+    XCTAssertNotNil(space.layout.host("main"))
+    space.close(panel: "b")
+    XCTAssertNil(space.layout.panels["b"], "the others close")
+  }
+
+  func testClosingTheWindowOfAnUnclosablePanelDocksItBack() {
+    let kinds = [
+      DockPanelKind("a", title: "A", closable: false) { _ in Rectangle(.white) },
+      DockPanelKind("b", title: "B") { _ in Rectangle(.white) },
+    ]
+    let space = DockSpace(name: "test", kinds: kinds, persists: false, defaultLayout: makeAB)
+    space.move(.panel("a"), to: .newHost("w"))
+    XCTAssertEqual(space.layout.host("w")?.isDetached, true)
+    space.close(host: "w")
+    XCTAssertNil(space.layout.host("w"), "the window's host is gone")
+    XCTAssertNotNil(space.layout.host(containing: "a"), "the panel is still placed")
+    XCTAssertEqual(space.layout.host(containing: "a")?.id, "main", "docked back into the main host")
+    space.move(.panel("b"), to: .newHost("w2"))
+    space.close(host: "w2")
+    XCTAssertNil(space.layout.panels["b"], "a window of closable panels closes with them")
+  }
+
+  func testASavedLayoutWithoutAnUnclosablePanelOpensWithTheDefault() {
+    let name = "test-required-\(UUID().uuidString)"
+    defer { UIStorage.defaults.removeObject(forKey: "Dock.\(name)") }
+    let kinds = [
+      DockPanelKind("a", title: "A", closable: false) { _ in Rectangle(.white) },
+      DockPanelKind("b", title: "B") { _ in Rectangle(.white) },
+    ]
+    var saved = makeAB()
+    saved.close(panel: "a")
+    UIStorage.defaults.set(try! JSONEncoder().encode(saved), forKey: "Dock.\(name)")
+    let space = DockSpace(name: name, kinds: kinds, defaultLayout: makeAB)
+    XCTAssertEqual(space.layout.host("main")?.root?.panels, ["a", "b"], "the default, with the canvas")
+    var withA = makeAB()
+    withA.close(panel: "b")
+    UIStorage.defaults.set(try! JSONEncoder().encode(withA), forKey: "Dock.\(name)")
+    XCTAssertEqual(DockSpace(name: name, kinds: kinds, defaultLayout: makeAB).layout.host("main")?.root?.panels, ["a"], "a saved layout that has it is kept")
   }
 
   func testAPanelMovedInItsWindowKeepsItsElement() {
