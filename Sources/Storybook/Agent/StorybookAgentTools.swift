@@ -1,5 +1,6 @@
 import Foundation
 import MetalGraphicsAgent
+import MetalGraphicsAgentUI
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 
@@ -49,7 +50,7 @@ enum StorybookAgentTools {
   ]
 
   static var catalog: AgentToolCatalog {
-    AgentToolCatalog(definitions: definitions + AgentCoreTools.all,
+    AgentToolCatalog(definitions: definitions + AgentUITools.definitions + AgentCoreTools.all,
                      relations: ["story_set_args": "edited", "golden_update": "edited"])
   }
 
@@ -62,12 +63,16 @@ enum StorybookAgentTools {
     case "design_reference": return a["component"].string ?? "shown story"
     case "app_relaunch": return a["reason"].string ?? ""
     case "ref_read": return a["uri"].string ?? ""
-    default: return AgentCoreTools.summary(tool, a) ?? ""
+    default: return AgentUITools.summary(tool, a) ?? AgentCoreTools.summary(tool, a) ?? ""
     }
   }
 
-  static func approvalTitle(_ tool: String) -> String {
-    switch tool {
+  /// What `ui_act` may not touch: the chat panel and its cards, and the canvas's inline prompt.
+  static let uiRefusals = AgentUITools.Refusals(inside: ["ChatPanel", "InlineEditLayer"])
+
+  static func approvalTitle(_ tool: String, _ a: AutomationValue = .null) -> String {
+    if let title = AgentUITools.approvalTitle(tool, a) { return title }
+    return switch tool {
     case "story_select": "Show another story?"
     case "story_set_args": "Change the story's args?"
     case "golden_update": "Re-record the goldens?"
@@ -102,7 +107,9 @@ extension StorybookAgent {
         let (snapshot, image) = await host.snapshot(reference, chat: chat)
         let text = AgentPrompts.encode(["uri": .string(uri), "label": .string(snapshot.label), "now": snapshot.snapshot]) ?? "{}"
         return image.map { AgentToolOutcome.image($0, text: text) } ?? .text(text)
-      default: return .text("Unknown tool \(tool).", isError: true)
+      default:
+        if let outcome = await AgentUITools.call(tool, a, refusals: StorybookAgentTools.uiRefusals) { return outcome }
+        return .text("Unknown tool \(tool).", isError: true)
       }
     } catch {
       return .text((error as? AutomationError)?.message ?? "\(error)", isError: true)

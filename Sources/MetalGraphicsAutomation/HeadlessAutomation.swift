@@ -274,6 +274,9 @@ import simd
 
   private func act(_ request: AutomationValue, window: HeadlessWindow, inspector: AutomationInspector) throws {
     let action = request["action"].string ?? ""
+    if AutomationInspector.refusal(request) != nil {
+      try window.perform { try inspector.checkRefused(request, AutomationTree(window.renderer), size: window.size) }
+    }
     func target() throws -> float2 {
       if request["point"] != .null { return try AutomationInspector.point(request["point"]) }
       return try window.perform {

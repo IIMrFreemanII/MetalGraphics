@@ -125,7 +125,8 @@ final class RendererAgentHost: AgentSessionHost {
   func summary(_ tool: String, _ arguments: AutomationValue) -> String { tools.summary(tool, arguments) }
 
   func approvalTitle(_ tool: String, _ arguments: AutomationValue) -> String {
-    switch AgentToolHost.definition(tool)?.effect {
+    if let title = AgentUITools.approvalTitle(tool, arguments) { return title }
+    return switch AgentToolHost.definition(tool)?.effect {
     case .view: "Move the camera?"
     case .files: tool.hasPrefix("shader") ? "Change the shader?" : "Change scene files?"
     default: "Change the scene?"

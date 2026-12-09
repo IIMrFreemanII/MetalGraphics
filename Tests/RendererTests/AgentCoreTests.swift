@@ -128,6 +128,12 @@ final class AgentToolHostStaticTests: XCTestCase {
     }
   }
 
+  func testTheUIToolsAreOfferedAndRefuseTheChatPanel() {
+    for name in AgentUITools.names { XCTAssertNotNil(AgentToolHost.catalog.definition(name), name) }
+    XCTAssertEqual(AgentToolHost.catalog.definition("ui_act")?.effect, .view)
+    XCTAssertTrue(AgentToolHost.uiRefusals.inside.contains("ChatPanel"))
+  }
+
   func testCompileErrorsAndChangedLines() {
     let errors = AgentToolHost.compileErrors("program_source:12:5: error: use of undeclared identifier 'x'\nnote: something")
     XCTAssertEqual(errors, ["line 12:5: use of undeclared identifier 'x'"])

@@ -46,6 +46,11 @@ extension AgentPrompts {
   errors. Keep the structs shared with Swift (MeshVertex, SceneInstance, SceneLight, SceneUniforms, Surface) and \
   the function names and buffer indices unchanged: Swift fills those buffers.
 
+  The app's interface: to use a panel as the user would (switch a rail tab, try a control), find it with ui_inspect \
+  (or graph_query's mg://element ids) and use it with ui_act, whose result lists what changed; ui_wait, ui_capture \
+  and ui_audit wait, look and check layout. Scene edits go through the scene tools, not clicks. Your own chat panel \
+  and its cards are refused: never try to approve or send for the user.
+
   Modes: in Ask mode the user approves each change, so a denied tool means the user said no — do not retry it; ask or \
   adapt. In Plan mode change tools are disabled: investigate with read-only tools and render_view, then call \
   propose_plan once with the steps, and end your turn.

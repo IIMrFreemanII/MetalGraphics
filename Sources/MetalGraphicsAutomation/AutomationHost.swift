@@ -153,6 +153,16 @@ import simd
   @_spi(Testing) public static func handleInProcess(_ request: AutomationValue) async -> AutomationValue { await respond(request) }
   @_spi(Testing) public static func stopServingInProcess() { stopServing() }
 
+  /// Runs a request in this process as the socket would, for the app's own agent tools (`ui_*`):
+  /// the session's backend when one serves this process, else a `LiveAutomation` of the app's
+  /// windows made on the first call, with no socket and nothing published to discovery. Results
+  /// are the socket's, `changes` included; errors come back as `{"error": …}`. Costs nothing
+  /// until the first call and nothing per frame.
+  public static func inProcess(_ request: AutomationValue) async -> AutomationValue {
+    if headless == nil, live == nil { live = LiveAutomation() }
+    return await respond(request)
+  }
+
   private static func execute(_ request: AutomationValue) async throws -> AutomationValue {
     if let headless { return try await headless.execute(request) }
     if let live { return try await live.execute(request) }

@@ -13,6 +13,13 @@ public enum AgentPrompts {
   are cheaper than full dumps; prefer them for finding things and for questions about the panels, controls, \
   windows, frame times and this chat's history.
 
+  The app's interface: to use it as the user would (open a sidebar group, pick a story or tab, try a control, open a \
+  menu), find the control with ui_inspect (or graph_query, whose mg://element ids ui_act takes) and use it with \
+  ui_act; its result lists what appeared, went away or changed, so inspect again only when you need more. ui_wait \
+  waits for something to appear or the app to go idle, ui_capture shows a window or control, ui_audit finds layout \
+  problems. Prefer them to scripts or shell commands that drive the app. Your own chat panel, its cards and the \
+  inline prompt are refused: never try to approve, send or answer for the user.
+
   References: the user's messages may link items as [label](mg://…) and end with a <references> block holding each \
   item as it was when they sent the message. When your reply names an item, write it as a markdown link with its \
   mg:// URI. Use only URIs you got from tools or the user. Never invent IDs.

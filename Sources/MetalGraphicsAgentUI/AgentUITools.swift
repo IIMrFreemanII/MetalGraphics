@@ -1,0 +1,273 @@
+import Foundation
+import MetalGraphicsAgent
+import MetalGraphicsAutomation
+
+/// The agent's hands on the app's own interface: `ui_inspect`, `ui_act`, `ui_wait`, `ui_capture`
+/// and `ui_audit`, on the operations automation offers (`AutomationHost.inProcess`), so a click
+/// is the real input path a user's click takes and every action reports its `changes`.
+///
+/// What the agent may not touch (`Refusals`): its own chat panel and everything it presents
+/// (approval and plan cards, the composer, the mode menu), the app's inline prompt, and menu items
+/// that quit, close or hide, or that start the agent itself. A refused action is a message the
+/// model reads, and nothing is sent.
+public enum AgentUITools {
+  public static let names = ["ui_inspect", "ui_act", "ui_wait", "ui_capture", "ui_audit"]
+
+  /// What `ui_act` refuses.
+  public struct Refusals: Sendable, Equatable {
+    /// Element type names: the element, what is inside it and what it presented.
+    public var inside: [String]
+    /// Words of menu items a ⌘ or ⌃ key may not choose.
+    public var menus: [String]
+
+    public init(inside: [String], menus: [String] = Refusals.standardMenus) {
+      self.inside = inside
+      self.menus = menus
+    }
+
+    public static let standardMenus = ["Quit", "Close", "Hide", "Minimize", "Claude"]
+    /// The chat panel and its cards: every app with the panel refuses at least these.
+    public static let standard = Refusals(inside: ["ChatPanel"])
+
+    var value: AutomationValue {
+      ["inside": .array(inside.map(AutomationValue.string)), "menus": .array(menus.map(AutomationValue.string))]
+    }
+  }
+
+  typealias S = AgentSchema
+
+  private static let target: [String: AutomationValue] = [
+    "element": ["type": "string", "description": "An element id from ui_inspect (\"<window>:e12\") or the graph (mg://element/<window>:e12)."],
+    "label": ["type": "string", "description": "The element's label: its text, a field's prompt or an icon's tooltip."],
+    "type": ["type": "string", "description": "Narrows a label to one type, e.g. ListRow or Button."],
+    "window": ["type": "string", "description": "A window id (default: the key window, or the element's)."],
+  ]
+
+  public static let definitions: [AgentToolDefinition] = [
+    .init(name: "ui_inspect",
+          description: "The app's interface as automation sees it: visible elements with id, type, label, value, selected/focused/enabled state, frame [x, y, w, h] in points and the actions they take. Filter by label, labelContains, type or element (an id from here or an mg://element reference from the graph); limit (default 60). Use it to find what to click; the graph finds things across the app.",
+          schema: S.object(target.merging(["labelContains": S.string, "limit": S.integer, "hidden": ["type": "boolean", "description": "Include elements out of view."]]) { a, _ in a }),
+          effect: .readOnly),
+    .init(name: "ui_act",
+          description: "Act on the app's interface with real input, as a user would: action click (button: right for a context menu), hover, drag (to [x, y]), type (text, into the focused field or the target), key (key: return, escape, tab, up, a…, modifiers: [command, shift, option, control]) or scroll (delta [dx, dy]). Target an element (id), a label (with type), or a point [x, y]. Returns changes: what appeared, went away or changed, and focus. Refused inside the chat panel, its cards and the inline prompt, and for menu items that quit, close or start Claude.",
+          schema: S.object(target.merging([
+            "action": S.oneOf(["click", "hover", "drag", "type", "key", "scroll"]),
+            "point": ["type": "array", "items": S.number, "minItems": 2, "maxItems": 2],
+            "to": ["type": "array", "items": S.number, "minItems": 2, "maxItems": 2],
+            "delta": ["type": "array", "items": S.number, "minItems": 2, "maxItems": 2],
+            "button": S.oneOf(["left", "right"]),
+            "text": S.string, "key": S.string, "modifiers": S.strings,
+          ]) { a, _ in a }, required: ["action"]),
+          effect: .view),
+    .init(name: "ui_wait",
+          description: "Wait until an element is present (label, labelContains, type or element; expected: {field: value} of its record, e.g. {\"selected\": true}), absent (absent: true), or the app is idle (idle: true). timeout seconds, at most 10 (default 3). Returns whether it held and what was last seen.",
+          schema: S.object(target.merging(["labelContains": S.string, "expected": ["type": "object"], "absent": S.boolean, "idle": S.boolean, "timeout": S.number]) { a, _ in a }),
+          effect: .readOnly),
+    .init(name: "ui_capture",
+          description: "A PNG of a window as it is on screen, or of one element (element or label, with margin points around it).",
+          schema: S.object(target.merging(["margin": S.number]) { a, _ in a }), effect: .readOnly),
+    .init(name: "ui_audit",
+          description: "Layout problems in the app's windows (or one window): overlapping controls, clipped text, hit targets too small to click, unlabelled controls. Each issue names the elements and their frames.",
+          schema: S.object(["window": S.string]), effect: .readOnly),
+  ]
+
+  public static func summary(_ tool: String, _ a: AutomationValue) -> String? {
+    guard names.contains(tool) else { return nil }
+    let target = a["label"].string ?? a["labelContains"].string ?? a["element"].string.map(elementID)
+      ?? a["point"].array.map { "(\($0.compactMap(\.number).map { String(Int($0)) }.joined(separator: ", ")))" }
+    switch tool {
+    case "ui_act":
+      let action = a["action"].string ?? "act"
+      switch action {
+      case "type": return "type \"\((a["text"].string ?? "").prefix(40))\"" + (target.map { " into \($0)" } ?? "")
+      case "key": return ((a["modifiers"].array ?? []).compactMap(\.string) + [a["key"].string ?? "?"]).joined(separator: "+")
+      default: return [action == "click" && a["button"].string == "right" ? "right-click" : action, target].compactMap { $0 }.joined(separator: " ")
+      }
+    case "ui_wait":
+      if a["idle"].bool == true { return "idle" }
+      return (a["absent"].bool == true ? "until gone: " : "until ") + (target ?? "?")
+    default: return target ?? a["window"].string ?? "window"
+    }
+  }
+
+  public static func approvalTitle(_ tool: String, _ a: AutomationValue) -> String? {
+    tool == "ui_act" ? "Use the app's interface (\(summary(tool, a) ?? "act"))?" : nil
+  }
+
+  /// An element id from either spelling.
+  static func elementID(_ text: String) -> String {
+    text.hasPrefix("mg://element/") ? String(text.dropFirst("mg://element/".count)) : text
+  }
+
+  /// Runs a `ui_*` tool; nil for any other name. `execute` is the automation entry point
+  /// (`AutomationHost.inProcess` in an app; tests pass their own).
+  @MainActor
+  public static func call(
+    _ tool: String, _ a: AutomationValue, refusals: Refusals,
+    execute: @MainActor (AutomationValue) async -> AutomationValue = { await AutomationHost.inProcess($0) }
+  ) async -> AgentToolOutcome? {
+    guard names.contains(tool) else { return nil }
+    do {
+      guard a == .null || a.object != nil else { throw AutomationError.invalid("Arguments must be an object.") }
+      switch tool {
+      case "ui_inspect": return try await inspect(a, execute)
+      case "ui_act": return try await act(a, refusals, execute)
+      case "ui_wait": return try await wait(a, execute)
+      case "ui_capture": return try await capture(a, execute)
+      default: return try await audit(a, execute)
+      }
+    } catch {
+      return .text((error as? AutomationError)?.message ?? "\(error)", isError: true)
+    }
+  }
+
+  // MARK: - Tools
+
+  /// The target fields of a request, with the window an element id names.
+  private static func targeted(_ a: AutomationValue, into request: inout [String: AutomationValue]) {
+    for key in ["label", "type", "window"] where a[key] != .null { request[key] = a[key] }
+    if let element = a["element"].string {
+      let id = elementID(element)
+      request["element"] = .string(id)
+      if a["window"] == .null, let range = id.range(of: ":e") { request["window"] = .string(String(id[..<range.lowerBound])) }
+    }
+  }
+
+  private static func run(_ request: [String: AutomationValue], _ execute: @MainActor (AutomationValue) async -> AutomationValue) async throws -> AutomationValue {
+    let result = await execute(.object(request))
+    if result["error"] != .null {
+      let error = result["error"]
+      var message = error["message"].string ?? "The app refused the request."
+      if let candidates = error["details"].array, error["code"].string == "ambiguous_element" {
+        message += " Candidates: " + (AgentPrompts.encode(.array(candidates.prefix(8).map(compact))) ?? "")
+      }
+      throw AutomationError(error["code"].string ?? "operation_failed", message)
+    }
+    return result
+  }
+
+  /// An element record without what the model does not need.
+  static func compact(_ record: AutomationValue) -> AutomationValue {
+    var row: [String: AutomationValue] = ["id": record["id"], "type": record["type"]]
+    if record["label"] != .null { row["label"] = record["label"] }
+    if record["value"] != .null, record["value"] != record["label"] { row["value"] = record["value"] }
+    if record["selected"] != .null { row["selected"] = record["selected"] }
+    if record["focused"].bool == true { row["focused"] = true }
+    if record["enabled"].bool == false { row["enabled"] = false }
+    if record["visible"].bool == false { row["visible"] = false }
+    let b = record["bounds"]
+    if let x = b["x"].number, let y = b["y"].number, let w = b["width"].number, let h = b["height"].number {
+      row["frame"] = .array([x, y, w, h].map { .number(($0 * 10).rounded() / 10) })
+    }
+    if let actions = record["actions"].array, !actions.isEmpty { row["actions"] = .array(actions) }
+    return .object(row)
+  }
+
+  private static func inspect(_ a: AutomationValue, _ execute: @MainActor (AutomationValue) async -> AutomationValue) async throws -> AgentToolOutcome {
+    let limit = max(1, min(Int(a["limit"].number ?? 60), 300))
+    var request: [String: AutomationValue] = ["op": "inspect", "limit": .number(Double(limit))]
+    if a["hidden"].bool != true { request["visible"] = true }
+    targeted(a, into: &request)
+    if a["labelContains"] != .null { request["labelContains"] = a["labelContains"] }
+    // Without a type or id, the controls and labelled text, not the layout around them.
+    if a["type"] == .null, a["element"] == .null { request["labelled"] = true }
+    let result = try await run(request, execute)
+    let elements = result["elements"].array ?? []
+    let total = Int(result["total"].number ?? Double(elements.count))
+    let shown = elements.map(compact)
+    var value: [String: AutomationValue] = ["window": result["window"], "count": .number(Double(total)), "elements": .array(shown)]
+    if total > elements.count { value["truncated"] = .string("\(total - elements.count) more: narrow with label, labelContains or type") }
+    var outcome = AgentToolOutcome.json(.object(value))
+    outcome.summary = "\(total) element\(total == 1 ? "" : "s")"
+    return outcome
+  }
+
+  private static func act(_ a: AutomationValue, _ refusals: Refusals, _ execute: @MainActor (AutomationValue) async -> AutomationValue) async throws -> AgentToolOutcome {
+    guard let action = a["action"].string else { throw AutomationError.invalid("action is required.") }
+    var request: [String: AutomationValue] = ["op": "act", "refuse": refusals.value]
+    targeted(a, into: &request)
+    if a["point"] != .null { request["point"] = a["point"] }
+    switch action {
+    case "click":
+      request["action"] = "click"
+      if a["button"].string == "right" { request["button"] = "right" }
+      if a["modifiers"] != .null { request["modifiers"] = a["modifiers"] }
+    case "hover": request["action"] = "pointer"
+    case "drag":
+      guard a["to"] != .null else { throw AutomationError.invalid("drag needs to: [x, y].") }
+      request["action"] = "drag"; request["to"] = a["to"]
+    case "type":
+      guard let text = a["text"].string else { throw AutomationError.invalid("type needs text.") }
+      request["action"] = "type"; request["text"] = .string(text)
+    case "key":
+      guard a["key"].string != nil else { throw AutomationError.invalid("key needs key.") }
+      request["action"] = "key"; request["key"] = a["key"]
+      if a["modifiers"] != .null { request["modifiers"] = a["modifiers"] }
+    case "scroll":
+      guard a["delta"] != .null else { throw AutomationError.invalid("scroll needs delta: [dx, dy].") }
+      request["action"] = "scroll"; request["delta"] = a["delta"]
+    default: throw AutomationError.invalid("action must be click, hover, drag, type, key or scroll.")
+    }
+    if ["click", "hover", "drag", "scroll"].contains(action), request["point"] == nil, request["element"] == nil, request["label"] == nil {
+      throw AutomationError.invalid("\(action) needs a target: element, label or point.")
+    }
+    // The target's label for the card, when the agent named it by id.
+    var named = a
+    if a["label"] == .null, let id = request["element"] {
+      let found = await execute(["op": "inspect", "element": id, "window": request["window"] ?? .null, "limit": 1])
+      if let label = found["elements"].array?.first?["label"], label != .null { named = merged(a, ["label": label]) }
+    }
+    let result = try await run(request, execute)
+    var value: [String: AutomationValue] = ["done": true]
+    if result["menu"] != .null { value["menu"] = result["menu"] }
+    if result["changes"] != .null { value["changes"] = result["changes"] }
+    if result["settled"].bool == false { value["settled"] = false }
+    var outcome = AgentToolOutcome.json(.object(value))
+    outcome.summary = summary("ui_act", named)
+    return outcome
+  }
+
+  private static func merged(_ a: AutomationValue, _ extra: [String: AutomationValue]) -> AutomationValue {
+    .object((a.object ?? [:]).merging(extra) { _, new in new })
+  }
+
+  private static func wait(_ a: AutomationValue, _ execute: @MainActor (AutomationValue) async -> AutomationValue) async throws -> AgentToolOutcome {
+    let timeout = a["timeout"].number ?? 3
+    guard timeout.isFinite, timeout >= 0, timeout <= 10 else { throw AutomationError.invalid("timeout must be between 0 and 10 seconds.") }
+    var request: [String: AutomationValue] = ["op": "wait", "timeout": .number(timeout)]
+    targeted(a, into: &request)
+    for key in ["labelContains", "expected", "absent", "idle"] where a[key] != .null { request[key] = a[key] }
+    let result = await execute(.object(request))
+    if result["error"]["code"].string == "wait_timeout" {
+      return .json(["satisfied": false, "seconds": .number(timeout), "observed": result["error"]["details"]["observed"]])
+    }
+    if result["error"] != .null { return .text(result["error"]["message"].string ?? "The wait failed.", isError: true) }
+    var observed = result["observed"]
+    if observed["id"] != .null { observed = compact(observed) }
+    return .json(["satisfied": true, "seconds": result["seconds"], "observed": observed])
+  }
+
+  private static func capture(_ a: AutomationValue, _ execute: @MainActor (AutomationValue) async -> AutomationValue) async throws -> AgentToolOutcome {
+    var request: [String: AutomationValue] = ["op": "capture"]
+    targeted(a, into: &request)
+    if a["margin"] != .null { request["margin"] = a["margin"] }
+    let result = try await run(request, execute)
+    guard let base64 = result["image"].string, let png = Data(base64Encoded: base64) else {
+      throw AutomationError("capture_failed", "The app returned no image.")
+    }
+    let size = "\(Int(result["width"].number ?? 0))×\(Int(result["height"].number ?? 0)) px"
+    var outcome = AgentToolOutcome.image(png, text: "Captured \(summary("ui_capture", a) ?? "window"), \(size).")
+    outcome.summary = summary("ui_capture", a)
+    return outcome
+  }
+
+  private static func audit(_ a: AutomationValue, _ execute: @MainActor (AutomationValue) async -> AutomationValue) async throws -> AgentToolOutcome {
+    var request: [String: AutomationValue] = ["op": "audit"]
+    if a["window"] != .null { request["window"] = a["window"] }
+    let result = try await run(request, execute)
+    var outcome = AgentToolOutcome.json(result)
+    let count = result["issues"].array?.count ?? 0
+    outcome.summary = "\(count) issue\(count == 1 ? "" : "s")"
+    return outcome
+  }
+}
