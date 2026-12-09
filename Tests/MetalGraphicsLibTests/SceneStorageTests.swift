@@ -6,6 +6,10 @@ private enum Tab: String {
   case home, text, windows
 }
 
+private struct Stored: RawRepresentable {
+  var rawValue: String
+}
+
 @MainActor
 final class SceneStorageTests: XCTestCase {
   private var saved: UserDefaults!
@@ -31,6 +35,28 @@ final class SceneStorageTests: XCTestCase {
     storage.set(Tab.windows, for: "tab")
     UIStorage.set(Tab.text, for: "tab")
     XCTAssertEqual(storage.value("tab", default: Tab.home), .windows)
+  }
+
+  /// The main thread (a command) and a window's thread (a panel saving its settings) set values
+  /// at the same moment: the Storybook crashed live on this.
+  func testSetFromSeveralThreadsAtOnce() {
+    let persisted = Persisted()
+    let lock = NSLock()
+    let storage = UISceneStorage(persist: { encoded in lock.withLock { persisted.values.append(encoded) } }, sharesLastUsed: false)
+    DispatchQueue.concurrentPerform(iterations: 8) { thread in
+      for index in 0 ..< 500 {
+        storage.set(Stored(rawValue: "\(index)"), for: "key\(thread).\(index % 20)")
+        _ = storage.value("key\((thread + 1) % 8).\(index % 20)", default: Stored(rawValue: ""))
+        _ = storage.encoded
+      }
+    }
+    for thread in 0 ..< 8 {
+      for slot in 0 ..< 20 {
+        XCTAssertEqual(storage.value("key\(thread).\(slot)", default: Stored(rawValue: "")).rawValue, "\(480 + slot)")
+      }
+    }
+    // The last save holds every value: saves reach the host in the order they were made.
+    XCTAssertEqual(UISceneStorage(restoring: persisted.values.last ?? "", sharesLastUsed: false).encoded, storage.encoded)
   }
 
   func testSetWritesBothLevelsAndPersistsOnlyChanges() {
