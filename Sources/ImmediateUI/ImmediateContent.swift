@@ -119,7 +119,7 @@ public final class ImmediateContent: WindowContent {
   /// the wheel turned, a key or text arrived.
   private static func hasActivity(_ input: Input) -> Bool {
     input.mouseDelta != .zero || input.leftMouseDown || input.leftMouseUp || input.leftMousePressed
-      || input.rightMouseDown || input.rightMouseUp || input.mouseScroll != .zero
+      || input.rightMouseDown || input.rightMouseUp || input.scrollDelta != .zero
       || !input.keyPresses.isEmpty || !input.textInputs.isEmpty || !input.keysDown.isEmpty
   }
 }

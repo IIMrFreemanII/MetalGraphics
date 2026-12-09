@@ -291,6 +291,7 @@ public final class ImmediateContext {
     self.blockedByWindow = !self.windows.isEmpty && self.isBlockedByWindow
     // Last frame's layout is still in the columns: what the pointer hits now.
     self.resolveHover()
+    self.routeWheel()
     if self.hoverID != self.lastHoverID {
       self.lastHoverID = self.hoverID
       self.hoverStart = time
