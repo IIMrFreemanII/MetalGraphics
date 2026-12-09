@@ -98,7 +98,7 @@ Chats are saved under `~/Library/Application Support/MetalGraphics/Chats` (`META
 | `METALGRAPHICS_CHAT_DIRECTORY` | Folder for saved chats |
 | `METALGRAPHICS_SOURCE_ROOT` | Repository root for the shader tools, when not built from this checkout |
 
-The model picker offers the CLI's default, Sonnet, Opus, Haiku or a custom model ID. Automation drives the chat with `chat.*` commands (see [Automation.md](Automation.md)). The design is in [RendererAgentPlan.md](RendererAgentPlan.md).
+The model picker offers the CLI's default, Sonnet, Opus, Haiku or a custom model ID. Automation drives the chat with `chat.*` commands (see [Automation.md](Automation.md)). The design is in [RendererAgentPlan.md](RendererAgentPlan.md); the plan to share it with other apps is [AgentModulePlan.md](AgentModulePlan.md).
 
 ## Embed the viewport
 
