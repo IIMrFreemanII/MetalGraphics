@@ -8,7 +8,7 @@ public final class Sparkline: SingleChildElement {
   public let plot: ChartPlot
   public static let idealSize = float2(120, 32)
 
-  public init(_ series: ChartSeriesStore, color: float4 = .chart(0), area: Bool = false) {
+  public init(_ series: ChartSeriesStore, color: float4 = .chart(0), area: Bool = false, size: float2 = Sparkline.idealSize) {
     var config = ChartConfig()
     config.showsXAxis = false
     config.showsYAxis = false
@@ -22,7 +22,7 @@ public final class Sparkline: SingleChildElement {
     plot.title = series.name
     self.plot = plot
     super.init()
-    self.applyContent([plot.frame(width: Self.idealSize.x, height: Self.idealSize.y)])
+    self.applyContent([plot.frame(width: size.x, height: size.y)])
   }
 }
 
@@ -30,36 +30,47 @@ public final class Sparkline: SingleChildElement {
 public enum StatTileMetrics {
   public static let padding: Float = 12
   public static let radius: Float = 10
-  public static let titleFont = TextFont.system(size: 11)
+  public static let titleFont = ThemeTypography.standard.subheadline
   public static let valueFont = ThemeTypography.standard.title2
-  public static let deltaFont = TextFont.system(size: 11, weight: .medium)
-  public static let width: Float = 180
+  public static let deltaFont = ThemeTypography.standard.footnote
+  public static let width: Float = 210
+  /// The sparkline, right of the text.
+  public static let sparkSize = float2(72, 32)
+  public static let spacing: Float = 12
 }
 
-/// A key figure on a card: its title, value, change (▲ in the success colour, ▼ in the
-/// destructive one) and, if given, a sparkline of its trend.
+/// A key figure on a card: its title, value and change (▲ in the success colour, ▼ in the
+/// destructive one) stacked on the left and, if given, a sparkline of its trend on the right,
+/// as the Charts board lays it out.
 ///
 ///     StatTile("Requests", value: "12.4k", delta: 3.2, spark: requests)
 public final class StatTile: SingleChildElement {
-  public init(_ title: String, value: String, delta: Double? = nil, spark: ChartSeriesStore? = nil, color: float4 = .chart(0)) {
+  public init(_ title: String, value: String, delta: Double? = nil, spark: ChartSeriesStore? = nil, color: float4 = .chart(0), width: Float = StatTileMetrics.width) {
     super.init()
     let deltaText: Text? = delta.map { d in
       let up = d >= 0
       let formatted = String(format: "%@%.1f%%", up ? "▲ " : "▼ ", abs(d))
       return Text(formatted).font(StatTileMetrics.deltaFont).foregroundColor(up ? .success : .destructive)
     }
-    let content = VStack(alignment: .leading, spacing: 4) {
+    let text = VStack(alignment: .leading, spacing: 2) {
       Text(title).font(StatTileMetrics.titleFont).foregroundColor(.secondaryLabel)
-      HStack(alignment: .lastTextBaseline, spacing: 8) {
-        Text(value).font(StatTileMetrics.valueFont).foregroundColor(.label)
-        if let deltaText { deltaText }
-      }
-      if let spark { Sparkline(spark, color: color, area: true) }
+      Text(value).font(StatTileMetrics.valueFont).foregroundColor(.label)
+      if let deltaText { deltaText }
+    }
+    // Found by the tile's title, as the immediate tile's is: series names repeat.
+    let line = spark.map { series -> Sparkline in
+      let line = Sparkline(series, color: color, area: true, size: StatTileMetrics.sparkSize)
+      line.plot.title = title
+      return line
+    }
+    let content = HStack(alignment: .center, spacing: StatTileMetrics.spacing) {
+      text.frame(maxWidth: .infinity, alignment: .leading)
+      if let line { line }
     }
     self.applyContent([
       content
         .padding(StatTileMetrics.padding)
-        .frame(width: StatTileMetrics.width, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .background(.card, in: .rect(cornerRadius: StatTileMetrics.radius))
         .border(.separator, width: 0.5, in: .rect(cornerRadius: StatTileMetrics.radius)),
     ])

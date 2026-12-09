@@ -440,7 +440,7 @@ public final class Chart: SingleChildElement {
 /// series when clicked (⌥-click shows only it) if the chart lets it.
 final class ChartLegend: SingleChildElement {
   weak var plot: ChartPlot?
-  private let row = HStack(spacing: 12)
+  private let row = LayoutView(ChartLegendFlow())
   private var items: [ChartLegendItem] = []
 
   override init() {
@@ -468,10 +468,46 @@ final class ChartLegend: SingleChildElement {
   }
 }
 
+/// Legend entries in a row, starting a new row where the next would not fit the width offered.
+struct ChartLegendFlow: Layout {
+  func sizeThatFits(proposal: ProposedSize, subviews: LayoutSubviews, cache: inout Void) -> float2 {
+    self.arrange(proposal.width, subviews) { _, _ in }
+  }
+
+  func placeSubviews(in bounds: ClipRect, proposal: ProposedSize, subviews: LayoutSubviews, cache: inout Void) {
+    _ = self.arrange(bounds.max.x - bounds.min.x, subviews) { index, origin in
+      subviews[index].place(at: bounds.min + origin, proposal: .unspecified)
+    }
+  }
+
+  /// Puts each subview at its ideal size, left to right, wrapping before one that would cross
+  /// `width`; returns the size taken.
+  private func arrange(_ width: Float?, _ subviews: LayoutSubviews, _ place: (Int, float2) -> Void) -> float2 {
+    let limit = width ?? .infinity
+    var x: Float = 0, y: Float = 0, rowHeight: Float = 0, widest: Float = 0
+    for index in subviews.indices {
+      let size = subviews[index].sizeThatFits(.unspecified)
+      if x > 0, x + size.x > limit + 0.5 {
+        y += rowHeight + ChartLegendMetrics.rowSpacing
+        x = 0
+        rowHeight = 0
+      }
+      place(index, float2(x, y))
+      widest = max(widest, x + size.x)
+      x += size.x + ChartLegendMetrics.entrySpacing
+      rowHeight = max(rowHeight, size.y)
+    }
+    return float2(widest, y + rowHeight)
+  }
+}
+
 /// The legend's sizes: the Charts board's.
 public enum ChartLegendMetrics {
   public static let swatch: Float = 8
   public static let spacing: Float = 6
+  /// Between entries in a row, and between rows when they wrap.
+  public static let entrySpacing: Float = 12
+  public static let rowSpacing: Float = 4
   public static let font = TextFont.system(size: 11)
   public static let hiddenOpacity: Float = 0.4
 }

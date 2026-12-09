@@ -600,10 +600,10 @@ enum DashboardStory {
 
     ui.vstack(.spacing(12).alignment(.topLeading)) {
       ui.hstack(.spacing(12).alignment(.top)) {
-        ui.statTile("Requests", value: "201k", delta: 3.2, spark: d.sparks[0])
-        ui.statTile("Errors", value: "1,284", delta: -4.8, spark: d.sparks[1], color: .chart(3))
-        ui.statTile("p95 latency", value: "182 ms", delta: 1.1, spark: d.sparks[2], color: .chart(2))
-        ui.statTile("Uptime", value: "99.98%", delta: 0.0)
+        ui.statTile("Requests", value: "201k", delta: 3.2, spark: d.sparks[0], width: 191)
+        ui.statTile("Errors", value: "1,284", delta: -4.8, spark: d.sparks[1], color: .chart(3), width: 191)
+        ui.statTile("p95 latency", value: "182 ms", delta: 1.1, spark: d.sparks[2], color: .chart(2), width: 191)
+        ui.statTile("Uptime", value: "99.98%", delta: 0.0, width: 191)
       }
       ui.hstack(.spacing(12).alignment(.top)) {
         self.card(ui, "Requests") {
