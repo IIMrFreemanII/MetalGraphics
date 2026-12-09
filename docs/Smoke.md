@@ -154,6 +154,8 @@ swift run Smoke --app Demo --app Editor           # some apps
 swift run Smoke --check rail                      # checks whose name contains "rail"
 swift run Smoke --scenario Tests/SmokeScenarios/Editor/welcome.json
 swift run Smoke --live --app Demo                 # real windows, one copy
+swift run Smoke --watch                           # live and slowed down, every check and step printed
+swift run Smoke --watch 1.5 --app Renderer        # 1.5 s after each step
 swift run Smoke --workers 3 --jobs 2 --profile
 swift run Smoke --fresh                           # a new copy for every check
 swift run Smoke --strict                          # layout problems fail

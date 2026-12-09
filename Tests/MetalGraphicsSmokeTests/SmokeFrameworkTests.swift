@@ -1,3 +1,4 @@
+import Synchronization
 import Foundation
 import MetalGraphicsAutomationProtocol
 @testable import MetalGraphicsSmoke
@@ -177,6 +178,20 @@ final class FakeDriver: SmokeDriver, @unchecked Sendable {
     #expect(result.steps.map(\.number) == [1, 2, 3, 4, 5])
   }
 
+  @Test func watchingRunsEveryStepAloneAndNamesIt() async {
+    let driver = FakeDriver()
+    let lines = Mutex<[String]>([])
+    let session = SmokeSession(driver: driver)
+    try? await driver.launch(app: "Fake", arguments: [:])
+    let result = await SmokeRunner.run(Scenario("watched") {
+      Click("Lights")
+      Expect(.shown("Outliner"))
+    }, in: session, pace: 0.001, narrate: { line in lines.withLock { $0.append(line) } })
+    #expect(result.status == .passed, "\(result.message ?? "")")
+    #expect(!driver.requests.contains { $0.0 == "batch" })
+    #expect(lines.withLock { $0 } == ["    1/2 Click “Lights”", "    2/2 Expect “Outliner” shown"])
+  }
+
   @Test func theFirstFailureNamesItsStepAndCleanupStillRuns() async {
     let driver = FakeDriver()
     let result = await run(Scenario("broken") {
@@ -233,6 +248,7 @@ final class FakeDriver: SmokeDriver, @unchecked Sendable {
     let first: AutomationValue = ["scene.inspect": ["revision": 1, "id": "1F5F2B4A-2C3B-4E5D-9F00-000000000001", "objects": ["Cube"]]]
     let later: AutomationValue = ["scene.inspect": ["revision": 9, "id": "2F5F2B4A-2C3B-4E5D-9F00-000000000002", "objects": ["Cube"]]]
     try SmokeRunner.compare(SmokeRunner.normalized(first), SmokeRunner.normalized(later))
+    try SmokeRunner.compare(SmokeRunner.normalized(["label": "GPU 4.20 ms · 3 objects"]), SmokeRunner.normalized(["label": "GPU — · 3 objects"]))
     let leaked: AutomationValue = ["scene.inspect": ["objects": ["Cube", "Smoke Ball"]]]
     #expect(throws: SmokeFailure.self) { try SmokeRunner.compare(SmokeRunner.normalized(first), SmokeRunner.normalized(leaked)) }
   }
