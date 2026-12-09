@@ -37,6 +37,11 @@ A `Theme` (`Theme.light`, `Theme.dark`) holds:
   - Chrome: `sidebarTint`, `barTint`, `barOverContent`, `gapTint`.
   - Overlays: `scrim`, `scrollIndicator`, `shadow`.
 - `palette`: hues for badges and swatches.
+- `chart`: a chart's colours (`ThemeChartColors`): eight series colours in order, `.chart(0)` …
+  `.chart(7)` (then they wrap), built from the hues and kept apart for common colour vision
+  deficiencies, and two ramps, `.chartRamp(.sequential, t)` (heatmaps, density) and
+  `.chartRamp(.diverging, t)` (deltas), each in light and dark. Resolved when drawn, like roles;
+  exported as `--mg-chart-1…8`, `--mg-chart-seq-1…7`, `--mg-chart-div-1…9`.
 - `materials`: a `GlassMaterial` per `ThemeMaterial` (`popover`, `menu`, `tooltip`, `sheet`,
   `floatingPanel`, `dropMarker`, `bar`).
 - `typography`: JetBrains Mono throughout, with its ligatures, as the design canvas and the web
@@ -112,6 +117,13 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   tile collapses it to the column (`DockRail` story, `docs/Docking.md`). Its icons: `ThemeIcon`
   `layers`, `inspector`, `sun`, `photo`, `plus`, `ellipsis`, `sparkle`, `shading`, `refresh`.
 - **`KindBadge("S", color: .hue(.badgeStruct))`**: a symbol's kind, 16 pt, white letter.
+- **`Chart { LineMark(…); BarMark(…) }`** (and `ui.chart`): the marks grammar of `docs/Charts.md`:
+  plot padding 8, grid lines 1 pt in `.separator`, tick labels in footnote type in
+  `.tertiaryLabel`, data lines 1.5 pt, bars rounded 3 at the end they grow to, sectors 1.5 pt apart,
+  a donut's hole 0.6 of its radius, the tooltip on `.glass(.tooltip)` rounded 6, legend swatches
+  8 pt (`ChartMetrics`, `ChartLegendMetrics`). With `Sparkline`, `StatTile` (a card rounded 10,
+  ▲ in `.success`, ▼ in `.destructive`) and `Gauge` (accent, or success, warning, destructive past
+  its thresholds). Board: *Charts* (`DesignSystemWeb/boards/ChartsBoard.html`).
 - **`Image(icon: .folder)`**: the design's glyphs (`ThemeIcon`: chevrons, folder, document,
   magnifier, cross, up-down arrows, check), SVGs baked once into the atlas and tinted like text.
 - **`AnimatedIcon(.folder)`**: the 63 animated glyphs (`AnimatedGlyph`) of the Claude Design

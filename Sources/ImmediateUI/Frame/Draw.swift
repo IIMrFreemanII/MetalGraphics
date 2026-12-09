@@ -247,6 +247,8 @@ extension ImmediateContext {
       self.drawGlyph(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
     } else if kind == .canvas, dim > 0 {
       self.drawCanvas(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
+    } else if kind == .chart, dim > 0 {
+      self.drawChart(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
     }
 
     if f.contains(.clips), i > 0 {
@@ -463,6 +465,13 @@ extension ImmediateContext {
       }
       k -= 1
     }
+    // A zoomable chart under the pointer, inside that scroll view (or with none round it), takes
+    // the wheel itself, as it is recorded.
+    k = hi - 1
+    while k > max(inner, lo - 1) {
+      if flags[k].contains(.takesWheel), !flags[k].contains(.hidden), under(k) { return }
+      k -= 1
+    }
     guard inner >= 0 else { return }
 
     // It and the scroll views around it, innermost first, each taking what it can.
@@ -564,6 +573,11 @@ extension ImmediateContext {
         let player = self.glyphPlayers[Int(g.slot)]
         add(player.isMoving ? self.time.bitPattern : UInt64(player.active == true ? 1 : player.active == false ? 2 : 3))
       }
+      if kind[i] == .chart, payload[i] >= 0 {
+        let (a, b) = self.hashChart(self.nodes.charts[payload[i]])
+        add(a)
+        add(b)
+      }
       if kind[i] == .canvas {
         let c = self.nodes.canvases[payload[i]]
         add(UInt64(UInt32(bitPattern: c.count)) | UInt64(c.mode.rawValue) << 32)
@@ -631,6 +645,7 @@ extension ImmediateContext {
       case .custom: hue = .red
       case .image: hue = .badgeMethod
       case .canvas: hue = .badgeClass
+      case .chart: hue = .teal
       case .fits: hue = .badgeEnum
       }
       self.useTheme(nodes.themeIndex[i], graphics)

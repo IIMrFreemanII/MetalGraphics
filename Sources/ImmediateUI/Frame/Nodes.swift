@@ -4,6 +4,8 @@ import simd
 /// What a node is. One `switch` on it per pass.
 public enum NodeKind: UInt8, BitwiseCopyable, Sendable {
   case root, vstack, hstack, zstack, spacer, text, shape, scroll, list, divider, icon, custom, image, canvas
+  /// A chart's plot or a gauge, drawn by `ChartEngine` / `ChartGaugeRenderer`.
+  case chart
   /// The candidates of `firstThatFits`: only the first that fits is laid out and shown.
   case fits
 }
@@ -42,6 +44,8 @@ struct NodeFlags: OptionSet, BitwiseCopyable, Sendable {
   @usableFromInline static let firstBaseline = NodeFlags(rawValue: 1 << 11)
   @usableFromInline static let lastBaseline = NodeFlags(rawValue: 1 << 12)
   @usableFromInline static let baselines: NodeFlags = [.firstBaseline, .lastBaseline]
+  /// Takes the wheel before the scroll views around it: a zoomable chart.
+  @usableFromInline static let takesWheel = NodeFlags(rawValue: 1 << 13)
 }
 
 /// How a node sizes along one axis.
@@ -367,6 +371,7 @@ struct Nodes {
   @usableFromInline var glyphs = Column<GlyphPayload>(capacity: 16)
   @usableFromInline var canvases = Column<CanvasPayload>(capacity: 4)
   @usableFromInline var canvasRows = Column<CanvasRow>(capacity: 64)
+  @usableFromInline var charts = Column<ChartPayload>(capacity: 8)
 
   @inlinable init() {}
 
@@ -378,7 +383,7 @@ struct Nodes {
     self.spec.removeAll(); self.size.removeAll(); self.minSize.removeAll(); self.rect.removeAll(); self.clip.removeAll()
     self.paint.removeAll(); self.payload.removeAll(); self.interact.removeAll(); self.meta.removeAll()
     self.effect.removeAll(); self.themeIndex.removeAll(); self.effects.removeAll(); self.glyphs.removeAll()
-    self.canvases.removeAll(); self.canvasRows.removeAll()
+    self.canvases.removeAll(); self.canvasRows.removeAll(); self.charts.removeAll()
     self.paints.removeAll(); self.texts.removeAll(); self.metas.removeAll(); self.overlays.removeAll()
     self.images.removeAll(); self.richs.removeAll(); self.richPaints.removeAll()
   }
@@ -389,7 +394,7 @@ struct Nodes {
     self.spec.deallocate(); self.size.deallocate(); self.minSize.deallocate(); self.rect.deallocate(); self.clip.deallocate()
     self.paint.deallocate(); self.payload.deallocate(); self.interact.deallocate(); self.meta.deallocate()
     self.effect.deallocate(); self.themeIndex.deallocate(); self.effects.deallocate(); self.glyphs.deallocate()
-    self.canvases.deallocate(); self.canvasRows.deallocate()
+    self.canvases.deallocate(); self.canvasRows.deallocate(); self.charts.deallocate()
     self.paints.deallocate(); self.texts.deallocate(); self.metas.deallocate(); self.overlays.deallocate()
     self.images.deallocate(); self.richs.deallocate(); self.richPaints.deallocate()
   }

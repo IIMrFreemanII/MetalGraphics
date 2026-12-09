@@ -89,7 +89,8 @@ struct VectorItem {
   float4 clip;
   // half width, trim from, trim to, length of the path
   float4 stroke;
-  // 0 - baked fill, 1 - baked stroke, 2 - ellipse, 3 - rounded box
+  // 0 - baked fill, 1 - baked stroke, 2 - ellipse, 3 - rounded box, 4 - wave, 5 - annular sector,
+  // 6 - area strip
   uint kind;
   // bit 0 - closed path, bit 1 - stroke
   uint flags;
@@ -406,6 +407,53 @@ static float vectorDistance(VectorItem item, float2 p, texture2d<float> atlas, s
       d = max(d - item.params0.w, max(-p.x, p.x - len));
       return d;
     }
+    case 5: {
+      // A ring's sector (a chart's pie, donut or gauge): params0 center, inner and outer
+      // radius; params1 its middle angle and sweepHalf its sweep (radians, clockwise from 12 o'clock,
+      // y down), sweepHalf the gap left at each straight edge, in points.
+      float2 q = p - item.params0.xy;
+      float r = length(q);
+      float d = max(r - item.params0.w, item.params0.z - r);
+      float sweepHalf = item.params1.y;
+      if (sweepHalf < M_PI_F - 1e-4) {
+        // Turn the sector's middle onto +y; fold onto the right sweepHalf.
+        float c = cos(item.params1.x), s = sin(item.params1.x);
+        float2 local = float2(c * q.x + s * q.y, s * q.x - c * q.y);
+        local.x = abs(local.x);
+        float2 n = float2(sin(sweepHalf), cos(sweepHalf));
+        // Distance to the edge ray: the line through the center along n, positive outside.
+        float edge = local.x * n.y - local.y * n.x;
+        float angular;
+        if (sweepHalf <= 0.5 * M_PI_F) {
+          angular = dot(local, n) >= 0 ? edge : length(local);
+        } else {
+          // A sweep past a sweepHalf turn: inside is everything but the opposite wedge.
+          float2 m = float2(sin(M_PI_F - sweepHalf), cos(M_PI_F - sweepHalf));
+          float2 opposite = float2(local.x, -local.y);
+          float edgeOpp = opposite.x * m.y - opposite.y * m.x;
+          angular = -edgeOpp;
+        }
+        d = max(d, angular + item.params1.z);
+      }
+      return d;
+    }
+    case 6: {
+      // A vertical strip of a chart's area, x0...x1, between a top edge from (x0, params0.z) to
+      // (x1, params0.w) and a bottom edge from (x0, params1.x) to (x1, params1.y). Its vertical
+      // edges are hard and half open, so strips side by side butt with no seam.
+      float x0 = item.params0.x, x1 = item.params0.y;
+      if (p.x < x0 || p.x >= x1) {
+        return kVectorOutside;
+      }
+      float t = (p.x - x0) / max(x1 - x0, 1e-6);
+      float top = mix(item.params0.z, item.params0.w, t);
+      float bottom = mix(item.params1.x, item.params1.y, t);
+      float topSlope = (item.params0.w - item.params0.z) / max(x1 - x0, 1e-6);
+      float bottomSlope = (item.params1.y - item.params1.x) / max(x1 - x0, 1e-6);
+      float dTop = (top - p.y) * rsqrt(1 + topSlope * topSlope);
+      float dBottom = (p.y - bottom) * rsqrt(1 + bottomSlope * bottomSlope);
+      return max(dTop, dBottom);
+    }
   }
   return kVectorOutside;
 }
@@ -640,6 +688,10 @@ static float4 shadeScene(
           ? shadowCoverage(dist * item.row0.w, item.blur)
           : saturate(0.5 - dist * item.row0.w * pixelsPerPoint);
         shapeColor = item.color;
+        if (item.kind == 6 && item.params1.w > item.params1.z) {
+          // an area strip's gradient: its colour at params1.z down to `stroke` at params1.w
+          shapeColor = mix(item.color, item.stroke, saturate((local.y - item.params1.z) / (item.params1.w - item.params1.z)));
+        }
 
         break;
       }

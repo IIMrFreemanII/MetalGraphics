@@ -89,7 +89,7 @@ extension ImmediateContext {
         let (natural, shrinkable) = self.measureText(payload[i], axis: axis, width: size[i].x - (s.padding.y + s.padding.w))
         fit = natural
         least = shrinkable ? 0 : natural
-      case .spacer, .shape, .divider, .icon:
+      case .spacer, .shape, .divider, .icon, .chart:
         fit = 0
         least = 0
       case .image, .canvas:

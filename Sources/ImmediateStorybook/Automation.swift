@@ -80,6 +80,7 @@ import MetalGraphicsCore
       ("resetArgs", StoryCommands.resetArgs), ("clearActions", StoryCommands.clearActions),
     ]
     for (name, action) in plain { commands["storybook." + name] = { _ in action(); return inspect() } }
+    commands.merge(ChartAutomation.commands) { mine, _ in mine }
     return commands
   }
 

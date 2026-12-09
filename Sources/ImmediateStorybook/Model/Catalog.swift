@@ -9,7 +9,7 @@ import simd
 
 /// Where a component sits in the sidebar: the design system's groups, in order.
 enum StoryGroup: UInt8, CaseIterable, BitwiseCopyable {
-  case foundations, controls, pickers, lists, forms, surfaces, navigation, docking, window, editor, chat
+  case foundations, controls, pickers, lists, forms, surfaces, navigation, docking, window, editor, chat, charts
 
   var title: ImText {
     switch self {
@@ -24,6 +24,7 @@ enum StoryGroup: UInt8, CaseIterable, BitwiseCopyable {
     case .window: "Window"
     case .editor: "Editor"
     case .chat: "Chat"
+    case .charts: "Charts"
     }
   }
 }
@@ -183,6 +184,7 @@ final class Catalog: @unchecked Sendable {
     WindowStories.register(&builder)
     EditorStories.register(&builder)
     ChatStories.register(&builder)
+    ChartStories.register(&builder)
     return builder.build()
   }()
 

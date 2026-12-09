@@ -999,4 +999,80 @@ export const components = [
   { id: "scene", group: "Shaders", letter: "S", hue: "badgeMethod", label: "Scene.metal" },
 ]} />`,
   },
+  {
+    name: "Chart",
+    group: "Charts",
+    swift: "Chart { LineMark(...) } (retained) / ui.chart(...) (immediate) — Sources/MetalGraphicsLib/RetainedModeUI/Charts",
+    summary: "A marks grammar over shared scales and axes, drawn as inline SVG. Children are marks (`LineMark`, `AreaMark`, `BarMark`, `PointMark`, `RectMark`, `RuleMark`, `SectorMark`) and several can share one chart. Series take `--mg-chart-1…8` in order, heatmaps `--mg-chart-seq-*` or `--mg-chart-div-*`. Grid lines 1px separator, tick labels footnote in the tertiary label (no tick marks), line 1.5, bar radius 3 (top corners only), plot padding 8, donut inner radius 0.6, sector gap 1.5. `hoverIndex` draws the hover state: a crosshair, a dot per line and a tooltip card (radius 6, padding 6×8). `brush` selects an x range, `hidden` dims series in the legend, `state` shows empty, loading or error.",
+    props: [
+      ["width, height", "number", "Outer size in px, legend included."],
+      ["data", "{ name: string; values: number[] | { x: number; y: number; size?: number }[] }[]", "One entry per series; plain numbers take their index as x."],
+      ["categories", "string[]", "Names for bands (bars), heatmap columns and sector slices."],
+      ["xScale", `"linear" | "time" | "band"`, "Bars always use a band scale."],
+      ["yDomain", "[number, number]", "Fixed value range; nice numbers over the data when left out."],
+      ["legend", `"top" | "bottom" | "none"`, "A row of chips: an 8px swatch and the name."],
+      ["grid", "boolean", "1px separator lines at the ticks."],
+      ["hoverIndex", "number", "Draw the hover state at this index."],
+      ["brush", "[number, number]", "A selected x range, in data units."],
+      ["hidden", "string[]", "Series hidden through the legend: dimmed chip, hollow swatch."],
+      ["state", `"ready" | "empty" | "loading" | "error"`, `"No data", a shimmer bar over the plot, or a message.`],
+      ["LineMark", `{ series?, curve?: "linear" | "monotone" | "step" }`, "All series when `series` is left out."],
+      ["AreaMark", `{ series?, stacking?: "none" | "stacked" | "normalized", gradient? }`, ""],
+      ["BarMark", `{ series?, stacking?: "grouped" | "stacked", orientation?: "vertical" | "horizontal" }`, "A histogram is a BarMark over binned data."],
+      ["PointMark", "{ series?, sizeScale?: [number, number] }", "Scatter; a point with `size` is a bubble."],
+      ["RectMark", `{ matrix: number[][], ramp?: "sequential" | "diverging", rowLabels? }`, "A heatmap; `categories` label the columns."],
+      ["RuleMark", "{ y: number, label?: string, color?: string }", "A dashed horizontal line."],
+      ["SectorMark", "{ innerRadius?: number }", "Pie (0) or donut (0.6); slices are the first series, named by `categories`. Percentages inside slices over 8%."],
+    ],
+    jsx: `<Chart width={360} height={200} xScale="time" hoverIndex={6}
+  data={[
+    { name: "CPU", values: [22, 31, 28, 44, 52, 47, 61, 58, 66] },
+    { name: "Memory", values: [40, 41, 43, 42, 48, 50, 49, 55, 57] },
+  ]}>
+  <AreaMark series="CPU" gradient />
+  <LineMark curve="monotone" />
+  <RuleMark y={80} label="limit" />
+</Chart>`,
+  },
+  {
+    name: "Sparkline",
+    group: "Charts",
+    swift: "Sparkline",
+    summary: "A line with no axes, for a row or a tile. Monotone curve, 1.5 wide, in a series colour; optionally filled below with a fading gradient.",
+    props: [
+      ["values", "number[]", ""],
+      ["width, height", "number", "96 × 28 by default."],
+      ["color", "number", "Series colour index, 0 to 7."],
+      ["area", "boolean", "Fill below the line."],
+    ],
+    jsx: "<Sparkline values={[3, 5, 4, 8, 7, 11, 9, 14]} color={2} area />",
+  },
+  {
+    name: "StatTile",
+    group: "Charts",
+    swift: "StatTile",
+    summary: "A figure on a card (radius 10): the title in the secondary label, the value large, its change as ▲ in success or ▼ in destructive, and an optional sparkline.",
+    props: [
+      ["title", "string", ""],
+      ["value", "string", "Formatted by the caller."],
+      ["delta", "number", "Percent change; negative draws ▼."],
+      ["spark", "number[]", "A sparkline at the trailing edge."],
+      ["width", "number", ""],
+    ],
+    jsx: `<StatTile title="Requests" value="12.4k" delta={8.2} spark={[4, 6, 5, 8, 7, 10, 12]} width={200} />`,
+  },
+  {
+    name: "Gauge",
+    group: "Charts",
+    swift: "Gauge",
+    summary: "One value in a range: a 270° radial arc with the value inside, or a linear bar with its label and value above. Thresholds split the range into zones and the fill takes success, warning or destructive as the value crosses them; without thresholds it is the first series colour.",
+    props: [
+      ["value, min, max", "number", "min 0 and max 100 by default."],
+      ["style", `"radial" | "linear"`, "Radial by default."],
+      ["thresholds", "number[]", "Zone boundaries in value units, e.g. [60, 85]."],
+      ["label", "string", ""],
+      ["size", "number", "Radial: the box side (120). Linear: the width (200)."],
+    ],
+    jsx: `<Gauge value={72} thresholds={[60, 85]} label="Disk" />`,
+  },
 ];

@@ -50,3 +50,5 @@ export type {
   ReferenceChipState,
   MentionItem,
 } from "./components/chat";
+export { Chart, LineMark, AreaMark, BarMark, PointMark, RectMark, RuleMark, SectorMark, Sparkline, StatTile, Gauge, seriesColor } from "./components/charts";
+export type { ChartProps, ChartSeries, ChartPoint, ChartCurve, ChartState, ChartScaleKind } from "./components/charts";

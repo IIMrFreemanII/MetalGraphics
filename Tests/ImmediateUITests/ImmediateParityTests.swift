@@ -40,6 +40,10 @@ final class ImmediateParityTests: XCTestCase {
     "MenuItem": "menuItem(_:checked:shortcut:)",
     "MenuSeparator": "menuDivider()",
     "Tooltip": "Style.help(_:)",
+    "Chart": "chart(_:_:config:locale:timeZone:content:)",
+    "Sparkline": "sparkline(_:_:color:area:_:)",
+    "StatTile": "statTile(_:value:delta:spark:color:)",
+    "Gauge": "gauge(_:value:in:style:thresholds:suffix:_:)",
     "Scrim": "sheet(_:isPresented:onDismiss:content:)",
     "Sheet": "sheet(_:isPresented:onDismiss:content:)",
     "Alert": "alert(_:message:isPresented:onDismiss:actions:)",
@@ -112,6 +116,7 @@ final class ImmediateParityTests: XCTestCase {
       var tint = float4(0.2, 0.4, 0.9, 1)  // design: test data
       var due = Date(timeIntervalSinceReferenceDate: 800_000_000)
       var shown = false
+      let series = ChartSeriesStore(name: "s", values: [1, 3, 2])
       var path: [Int] = []
       var layout = DockLayout(hosts: [DockHost(id: "main", root: .tabs(DockTabs(id: "t", panels: ["a"], selected: "a")))])
     }
@@ -124,6 +129,10 @@ final class ImmediateParityTests: XCTestCase {
             ui.animatedIcon(.chevronRight, active: true)
             ui.image(ui.loadImage(svg: "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4' viewBox='0 0 4 4'><rect width='4' height='4'/></svg>"))
             ui.canvas("c", width: 10, height: 10) { c in c.circle(center: float2(5, 5), radius: 4).fill(.accent) }
+            ui.chart("Chart", .frame(width: 120, height: 60)) { c in c.line(m.series) }
+            ui.sparkline("Spark", m.series)
+            ui.statTile("Tile", value: "1", delta: 1, spark: m.series)
+            ui.gauge("Gauge", value: 0.5)
             ui.picker("Level", selection: &m.level, count: 2, title: { _ in "Option" })
             ui.colorPicker("Tint", color: &m.tint)
             ui.datePicker("Due", date: &m.due)

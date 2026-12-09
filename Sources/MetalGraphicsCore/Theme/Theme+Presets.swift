@@ -194,4 +194,17 @@ extension Theme {
     badgeProperty: float4(hex: 0x1B7F93), badgeMethod: float4(hex: 0x2F66D8), badgeVariable: float4(hex: 0x3A8445),
     folder: float4(hex: 0x64A8F5)
   )
+
+  // design: the chart palette's values, light and dark; DesignTokenExportTests exports them.
+  static let lightChart = ThemeChartColors(
+    series: [0x2E78D6, 0x1A9BAA, 0xE8820C, 0xD94A7A, 0x8E5BD6, 0x3E9C4B, 0xB8920A, 0x8A8A90].map { float4(hex: $0) },
+    sequential: [0xE3EEFB, 0xBFD7F6, 0x92BBEF, 0x629BE5, 0x3A7DD6, 0x2160B5, 0x14448A].map { float4(hex: $0) },
+    diverging: [0xB2342F, 0xD9653F, 0xEFA37A, 0xF6D5C2, 0xEDEDED, 0xC6DAF2, 0x86B2E6, 0x4A86D4, 0x1F5BAE].map { float4(hex: $0) }
+  )
+
+  static let darkChart = ThemeChartColors(
+    series: [0x4C9BFF, 0x3FC6D6, 0xFFA03A, 0xFF6F9E, 0xB18CFF, 0x5CCB6B, 0xF2C94C, 0xA3A3A9].map { float4(hex: $0) },
+    sequential: [0x1B2A40, 0x1F3D66, 0x24548F, 0x2C6DBA, 0x4189DE, 0x6AA8F0, 0xA5CCF8].map { float4(hex: $0) },
+    diverging: [0xFF6B5E, 0xE5774F, 0xB8664A, 0x6E4A40, 0x3A3A3E, 0x3E5470, 0x4F78AE, 0x5E97E0, 0x8DBBF5].map { float4(hex: $0) }
+  )
 }

@@ -26,6 +26,12 @@ package struct VectorItem {
     /// A wavy underline from the local origin along +x. `params0`: length, amplitude,
     /// wavelength, half thickness.
     case wave = 4
+    /// A ring's sector: `params0` center, inner and outer radius; `params1` middle angle, half
+    /// sweep (radians, clockwise from 12 o'clock), half the gap at each edge in points.
+    case annularSector = 5
+    /// A vertical strip of an area: `params0` x0, x1, top at x0, top at x1; `params1` bottom at
+    /// x0, bottom at x1, and a gradient from `color` at y `params1.z` to `stroke` at `params1.w`.
+    case areaSlice = 6
   }
 
   static package let closedFlag: UInt32 = 1

@@ -9,7 +9,7 @@ It is an executable target on the library (`Sources/Storybook`), tested headless
 ## The window
 
 - **Sidebar**: the components by the design system's groups (Foundations, Controls, Pickers,
-  Lists, Forms, Surfaces, Navigation, Docking, Window, Editor). A component's row opens and closes
+  Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat, Charts). A component's row opens and closes
   its stories; the search keeps the components and stories whose names have it.
 - **Toolbar**, in the title bar's row, with the story's name between its items:
   - Canvas or Docs.
@@ -87,6 +87,17 @@ and reported. A failure stops the run.
 
 Stories draw with fixed values (`StoryFixtures`: a date, and `CalendarView`'s today), so their
 goldens never follow the wall clock.
+
+## The Charts group
+
+Every chart kind of `docs/Charts.md`: `LineChart`, `AreaChart`, `BarChart`, `Histogram`,
+`ScatterChart`, `Heatmap`, `PieChart`, `Gauge`, `Sparkline`, `StatTile`, `StreamingChart` and
+`Dashboard` (`Sources/Storybook/Stories/ChartStories.swift`), with the same names, stories and args in
+the immediate Storybook. Data is seeded (`ChartSamples`), numbers are written in en_US_POSIX and
+dates in UTC, so goldens hold on any machine. A chart's hovers, brushes and legend toggles go to
+Actions (`hover`, `brush`, `toggled Series B`); its title is its label, and the `chart.*` commands
+reach it (`docs/Automation.md` ▸ Charts). *StreamingChart/Live* appends for 240 frames, then holds
+still, so the canvas can settle.
 
 ## The Immediate group
 

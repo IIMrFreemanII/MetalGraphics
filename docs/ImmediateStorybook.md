@@ -13,9 +13,9 @@ its catalog by a parity test and compared with it by a report.
 One window, "Storybook (Immediate)", translucent chrome, kept in `UISceneStorage`.
 
 - **Sidebar**: the components by the design system's groups (Foundations, Controls, Pickers,
-  Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat) under a "Storybook" title,
-  laid out as the retained one: a component's row, led by a chevron that turns down while it is
-  open, opens and closes its stories, indented under it; the search field (`Search Stories`, with
+  Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat, Charts) under a "Storybook"
+  title, laid out as the retained one: a component's row, led by a chevron that turns down while it
+  is open, opens and closes its stories, indented under it; the search field (`Search Stories`, with
   a magnifier) keeps what matches. Opening a component keeps the list's scroll position.
 - **Toolbar**, in the title bar's row, the story's name between its items:
   - Canvas or Docs (`Mode`).
@@ -160,7 +160,8 @@ the panel runs, then answers `storybook.inspect`.
 - `StorybookAutomationTests`: every command does what its menu item does; errors; save and restore.
 - The group tests (`FoundationStoryTests`, `ControlStoryTests`, `SurfaceStoryTests`,
   `ChromeStoryTests`, and for the Chat group and the editor chrome `ChatBasicsStoryTests`,
-  `ChatCardStoryTests`, `ChatTextStoryTests`): every story draws in light and dark, and each component's first story has a
+  `ChatCardStoryTests`, `ChatTextStoryTests`, and for the Charts group `ChartStoryTests`, which also
+  drives the `chart.*` commands): every story draws in light and dark, and each component's first story has a
   golden in both looks under `__Snapshots__/<Group>StoryTests/`. Re-record with
   `RECORD_SNAPSHOTS=1 swift test --filter ImmediateStorybookTests` and look at each diff.
 - `ParityTests`: the catalog has the retained catalog's components (every group bar

@@ -64,6 +64,15 @@ indices, linear passes, no allocation in steady state): keep it so, and keep
 `docs/ImmediateMode.md`; plan and benchmark comparison: `docs/ImmediateModePlan.md`; what is
 the port of the rest of the retained UI (icons, effects, pickers, canvas, navigation, windows, gestures): `docs/ImmediateParityPlan.md`.
 
+## Charts
+
+Both UIs draw charts with one engine (`MetalGraphicsCore/Charts`, `ChartEngine`): the retained
+`Chart { LineMark(…); BarMark(…) }` and the immediate `ui.chart("CPU") { c in c.line(…) }`, a marks
+grammar (line, area, bar, rect, point, rule, sector), hover, zoom, pan, brush, legend toggles,
+morphs, and decimated live series of 100k+ points. Colours from the theme's `chart` palette
+(`.chart(i)`, `.chartRamp`). Every chart is reachable through the `chart.*` commands by its title.
+Guide, costs and limits: `docs/Charts.md`; the design: `docs/ChartsPlan.md`.
+
 ## App graph
 
 `AppGraph` turns a running app into a graph an agent queries like graphify (`query`, `explain`, `path`, `report`): the Renderer's scene, its chat's turns and tool calls, the windows' labelled controls, dock panels and frame stats, built on demand with no per-frame cost. The Renderer's chat agent reads it through the `graph_*` tools and a `<graph>` block per message, and automation through `graph.*` commands. A new model or panel adds its nodes in a provider. Model, queries, costs, providers: `docs/AppGraph.md`.
