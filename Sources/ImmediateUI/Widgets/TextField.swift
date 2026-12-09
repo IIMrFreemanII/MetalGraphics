@@ -165,7 +165,9 @@ extension ImmediateContext {
     }
     if focused, field.anchor != field.caret {
       let lo = min(caretX, anchorX), hi = max(caretX, anchorX)
-      self.append(.shape, Style().frame(width: hi - lo, height: font.lineHeightApprox).offset(x: lo - field.scroll).background(.selection))
+      // The selection and the caret take the line's height and ask for none: the text alone sets
+      // the field's height, so a blink never changes it.
+      self.append(.shape, Style().frame(width: hi - lo).fill(.vertical).offset(x: lo - field.scroll).background(.selection))
     }
     if text.isEmpty, !prompt.isEmpty, !focused {
       self.appendText(prompt, role: role, color: .tertiaryLabel, lineLimit: 1, style: Style())
@@ -176,7 +178,7 @@ extension ImmediateContext {
       // The caret blinks: on for half a second, off for half, from the last move.
       let phase = (self.time - field.blinkStart).truncatingRemainder(dividingBy: 1)
       if phase < 0.5 {
-        self.append(.shape, Style().frame(width: 1.5, height: font.lineHeightApprox).offset(x: caretX - field.scroll).background(.accent))
+        self.append(.shape, Style().frame(width: 1.5).fill(.vertical).offset(x: caretX - field.scroll).background(.accent))
       }
       self.wake(at: field.blinkStart + ((self.time - field.blinkStart) / 0.5).rounded(.down) * 0.5 + 0.5)
     }

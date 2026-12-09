@@ -68,6 +68,30 @@ final class ImmediateTextFieldTests: XCTestCase {
     XCTAssertGreaterThan(h.content.textInputSnapshot().caretRect.minX - afterSpace, 3, "a second space moves it again")
   }
 
+  /// The field is one line tall whatever its caret does: the caret and the selection take the
+  /// line's height and ask for none, so a blink, a focus or an empty field never moves what is
+  /// under it.
+  func testCaretBlinkKeepsTheFieldsHeight() throws {
+    let model = Model()
+    let h = harness(model)
+    h.step()
+    let unfocused = try XCTUnwrap(h.rect("Name")).w
+    h.tap("Name")
+    var heights: [Float] = []
+    // Empty, then with text, then with it selected: the caret on and off in each.
+    for step in 0 ..< 3 {
+      if step == 1 { type(h, "Ada") }
+      if step == 2 { press(h, KeyEquivalent("a"), characters: "a", modifiers: .command) }
+      for _ in 0 ..< 4 {
+        h.step(0.25)
+        heights.append(try XCTUnwrap(h.rect("Name")).w)
+      }
+    }
+    for height in heights { XCTAssertEqual(height, unfocused, accuracy: 0.01, "the field kept its height: \(heights)") }
+    let ada = try XCTUnwrap(h.rect("Other"))
+    XCTAssertEqual(ada.w, unfocused, accuracy: 0.01, "as tall as a field with text and no focus")
+  }
+
   func testSelectAllReplacesAndShiftArrowsSelect() {
     let model = Model()
     model.name = "hello"
