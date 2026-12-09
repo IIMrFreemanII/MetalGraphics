@@ -151,6 +151,68 @@ enum ApprovalCardStory {
   }
 }
 
+// MARK: - InlinePrompt
+
+enum InlinePromptStory {
+  static let placeholder = 0, status = 1, state = 2
+
+  static func register(_ builder: inout CatalogBuilder) {
+    builder.component(
+      .chat, "InlinePrompt",
+      summary: "A small popover for editing in place with an agent: an instruction and Send, a spinner and Stop while it works, then the proposed change with Accept, Reject and Open in Chat.",
+      source: "Sources/ImmediateUI/Widgets/ChatInline.swift",
+      args: args, stories: stories, render: render, snippet: snippet
+    )
+  }
+
+  static let args: [ArgSpec] = [
+    .text("placeholder", "Ask Claude to change this\u{2026}", "What the empty field says."),
+    .text("status", "Reading Scene.metal", "What the agent is doing, while it runs."),
+    .options("state", ["idle", "running", "diff", "values"], "idle", "Where the round trip is."),
+  ]
+
+  static let stories: [StorySpec] = [
+    StorySpec("Idle"),
+    StorySpec("Running", [("state", .option("running"))], play: [.click("Stop"), .expectAction("stop")]),
+    StorySpec("Diff Proposal", [("state", .option("diff"))], play: [.click("Accept"), .expectAction("accept")]),
+    StorySpec("Values Proposal", [("state", .option("values"))], play: [.click("Reject"), .expectAction("reject")]),
+  ]
+
+  /// What the field holds; the sample values.
+  nonisolated(unsafe) static var instruction = ""
+  static let rows: [(name: ImText, before: ImText, after: ImText)] = [
+    ("color", "#808080", "#E03030"), ("position.x", "0", "-2"), ("roughness", "0.5", "0.2"),
+  ]
+
+  static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
+    let phase: InlinePromptPhase = switch args[option: state] {
+    case 1: .running
+    case 2: .diff
+    case 3: .values
+    default: .idle
+    }
+    let action = ui.inlinePrompt(
+      "Inline prompt", text: &Self.instruction, placeholder: ImText(args[text: placeholder]), phase: phase,
+      status: ImText(args[text: status]), diffTitle: "Scene.metal", diff: DiffViewStory.short, valuesTitle: "Cube",
+      valueCount: Self.rows.count, .frame(width: 360)
+    ) { i in
+      InlineValueEntry(name: Self.rows[i].name, before: Self.rows[i].before, after: Self.rows[i].after)
+    }
+    switch action {
+    case .send: env.action("send", Self.instruction)
+    case .stop: env.action("stop")
+    case .accept: env.action("accept")
+    case .reject: env.action("reject")
+    case .openInChat: env.action("open in chat")
+    case nil: break
+    }
+  }
+
+  static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
+    out.write("switch ui.inlinePrompt(\"edit\", text: &instruction, placeholder: \(swiftString(args[text: placeholder])), phase: phase) {\ncase .send: agent.edit(selection, instruction)\ncase .accept: apply()\ncase .reject: discard()\ndefault: break\n}")
+  }
+}
+
 // MARK: - MentionPopup
 
 enum MentionPopupStory {

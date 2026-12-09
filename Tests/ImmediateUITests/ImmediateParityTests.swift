@@ -55,6 +55,7 @@ final class ImmediateParityTests: XCTestCase {
     "CodeEditor": "textEditor(_:editor:)",
     "FindBar": "findBar(query:matches:current:)",
     "ToggleChip": "toggleChip(_:isOn:)",
+    "InlinePrompt": "inlinePrompt(_:text:placeholder:phase:status:diffTitle:diff:valuesTitle:valueCount:_:value:)",
     "Window": "the core's window host (AppScene, MetalWindowView), shared with the retained UI",
     "TitleBar": "the core's window host (TitleBarInsets), shared with the retained UI",
     "TrafficLights": "the core's window host, shared with the retained UI",
