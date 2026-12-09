@@ -34,11 +34,7 @@ enum RendererApp {
       MainActor.assumeIsolated { AgentChatController.shared.shutDown() }
     }
     defer { NotificationCenter.default.removeObserver(termination); AgentChatController.shared.shutDown() }
-    if AutomationHost.runHeadlessIfRequested(scenes: [scene], configure: { app in
-      SceneDocument.shared.replace(with: .starter)
-      RendererDock.space.reset()
-      app.manageDocking(RendererDock.space)
-    }, commands: automationCommands, menus: installMenus) { return }
+    if AutomationHost.runHeadlessIfRequested(automation) { return }
     RetainedApplication.run(
       scenes: [scene], shouldClose: { _ in RendererFiles.confirmReplacement() },
       shouldQuit: { RendererFiles.confirmReplacement() }
@@ -46,6 +42,22 @@ enum RendererApp {
       DockWindows.manage(RendererDock.space)
       AutomationHost.enableLiveIfRequested(commands: automationCommands)
     } menus: { installMenus($0, $1) }
+  }
+
+  /// The app as automation launches it headless: a session, or a smoke check in a test.
+  @MainActor static var automation: AutomationApp {
+    AutomationApp(scenes: [scene], configure: { app in
+      resetForTesting()
+      app.manageDocking(RendererDock.space)
+    }, commands: automationCommands, menus: installMenus)
+  }
+
+  /// What a new process starts from: the starter scene, the default dock layout and the Move
+  /// tool. Cameras and viewport options belong to mounted viewports and start afresh with them.
+  @MainActor static func resetForTesting() {
+    SceneDocument.shared.replace(with: .starter)
+    RendererDock.space.reset()
+    RendererTools.shared.setTool(.move)
   }
 
   /// The menu bar's own items, live and in headless sessions.

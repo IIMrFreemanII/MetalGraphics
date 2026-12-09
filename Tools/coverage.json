@@ -5,7 +5,8 @@
   ],
   "docsRequire": "any",
   "exercised": [
-    "Tools/smoke.py",
+    "Sources/SmokeChecks/**/*.swift",
+    "Tests/SmokeScenarios/**/*.json",
     "Tests/**/*.swift"
   ],
   "require": [
@@ -92,7 +93,13 @@
         "Story > Zoom Out": "storybook.zoom",
         "Story > Toggle Outline": "storybook.toggleOutline",
         "Story > Reset Args": "storybook.resetArgs",
-        "Story > Clear Actions": "storybook.clearActions"
+        "Story > Clear Actions": "storybook.clearActions",
+        "Story > Panels > Controls": "storybook.showPanel",
+        "Story > Panels > Actions": "storybook.showPanel",
+        "Story > Panels > Source": "storybook.showPanel",
+        "Story > Panels > Inspector": "storybook.showPanel",
+        "Story > Panels > Interactions": "storybook.showPanel",
+        "Story > Panels > Reset Layout": "storybook.resetLayout"
       }
     },
     "ImmediateStorybook": {
@@ -107,7 +114,13 @@
         "Story > Zoom Out": "storybook.zoom",
         "Story > Toggle Outline": "storybook.toggleOutline",
         "Story > Reset Args": "storybook.resetArgs",
-        "Story > Clear Actions": "storybook.clearActions"
+        "Story > Clear Actions": "storybook.clearActions",
+        "Story > Panels > Controls": "storybook.showPanel",
+        "Story > Panels > Actions": "storybook.showPanel",
+        "Story > Panels > Source": "storybook.showPanel",
+        "Story > Panels > Inspector": "storybook.showPanel",
+        "Story > Panels > Interactions": "storybook.showPanel",
+        "Story > Panels > Reset Layout": "storybook.resetLayout"
       }
     }
   }

@@ -38,10 +38,16 @@ import simd
   /// Call before creating native windows. Returns false unless headless mode was requested;
   /// when enabled, serves requests on the AppKit run loop without showing a window.
   public static func runHeadlessIfRequested(
-    scenes: [RetainedScene], configure: (HeadlessApp) -> Void = { _ in },
+    scenes: [RetainedScene], configure: @escaping @MainActor (HeadlessApp) -> Void = { _ in },
     commands: [String: Command] = [:],
-    menus: @MainActor (NSMenu, NSMenu) -> Void = { _, _ in }
+    menus: @escaping @MainActor (NSMenu, NSMenu) -> Void = { _, _ in }
   ) -> Bool {
+    runHeadlessIfRequested(AutomationApp(scenes: scenes, configure: configure, commands: commands, menus: menus))
+  }
+
+  /// `runHeadlessIfRequested` for an app described once as an `AutomationApp`, which the
+  /// in-process smoke driver launches the same way.
+  public static func runHeadlessIfRequested(_ automationApp: AutomationApp) -> Bool {
     let environment = ProcessInfo.processInfo.environment
     guard environment["METALGRAPHICS_AUTOMATION_MODE"] == "headless" else { return false }
     do {
@@ -55,32 +61,17 @@ import simd
       let width = try dimension("METALGRAPHICS_AUTOMATION_WIDTH", fallback: 900, maximum: 8192)
       let height = try dimension("METALGRAPHICS_AUTOMATION_HEIGHT", fallback: 600, maximum: 8192)
       let scale = try dimension("METALGRAPHICS_AUTOMATION_SCALE", fallback: 1, maximum: 4)
-      guard width * height * scale * scale <= 16_777_216 else {
-        throw AutomationError("invalid_configuration", "The headless target must not exceed 16 million pixels.")
-      }
-      let resizedScenes = scenes.map { $0.withDefaultSize(CGSize(width: width, height: height)) }
+      let theme = environment["METALGRAPHICS_AUTOMATION_THEME"]
       let nativeApp = NSApplication.shared
       nativeApp.setActivationPolicy(.accessory)
-      let app = HeadlessApp(scenes: resizedScenes, pixelsPerPoint: Float(scale), defaultsSuite: AutomationPreferences.suiteName)
-      configure(app)
-      // The live app's menu bar, so a ⌘ or ⌃ key reaches the same commands. An accessory app
-      // shows no menu bar.
-      AppMenus.install(scenes: scenes, customize: menus)
-      if let theme = environment["METALGRAPHICS_AUTOMATION_THEME"] {
-        guard theme == "light" || theme == "dark" else { app.close(); throw AutomationError("invalid_configuration", "Theme must be light or dark.") }
-        app.setAppearance(theme == "dark" ? .dark : .light)
-      }
-      // A saved state's dock layouts and windows, over whatever `configure` set up.
-      if let state = SavedState.launching {
-        DockSpace.restoreAll(from: state.defaults)
-        app.launch(restoring: state.windows)
-      } else {
-        app.launch()
-      }
-      app.settle(maxFrames: 120)
+      let state = SavedState.launching
+      let app = try makeHeadless(
+        automationApp, width: width, height: height, scale: scale, theme: theme,
+        defaultsSuite: AutomationPreferences.suiteName,
+        restoring: state.map { ($0.defaults, $0.windows) })
       let backend = HeadlessAutomation(app: app)
       headless = backend
-      self.commands = commands
+      self.commands = automationApp.commands
       server = try AutomationSocketServer(app: ProcessInfo.processInfo.processName, mode: "headless") { request in
         await respond(request)
       }
@@ -93,6 +84,38 @@ import simd
       server?.stop(); server = nil
     }
     return true
+  }
+
+  /// The headless app a session serves, built one way for the socket host and the in-process
+  /// smoke driver: scenes at the session's size, the app's `configure`, its menu bar (so a ⌘
+  /// key reaches the same items), the theme, a saved state's dock layouts and windows, then
+  /// launched and settled.
+  @_spi(Testing) public static func makeHeadless(
+    _ automationApp: AutomationApp, width: Double, height: Double, scale: Double = 1, theme: String? = nil,
+    defaultsSuite: String? = nil, restoring state: (defaults: [String: Any], windows: [(sceneID: String, storage: String)])? = nil
+  ) throws -> HeadlessApp {
+    guard width > 0, height > 0, scale > 0, width * height * scale * scale <= 16_777_216 else {
+      throw AutomationError("invalid_configuration", "The headless target must not exceed 16 million pixels.")
+    }
+    if let theme, theme != "light", theme != "dark" {
+      throw AutomationError("invalid_configuration", "Theme must be light or dark.")
+    }
+    let resizedScenes = automationApp.scenes.map { $0.withDefaultSize(CGSize(width: width, height: height)) }
+    let app = HeadlessApp(scenes: resizedScenes, pixelsPerPoint: Float(scale), defaultsSuite: defaultsSuite)
+    automationApp.configure(app)
+    // The live app's menu bar, so a ⌘ or ⌃ key reaches the same commands. An accessory app
+    // shows no menu bar.
+    AppMenus.install(scenes: automationApp.scenes, customize: automationApp.menus)
+    if let theme { app.setAppearance(theme == "dark" ? .dark : .light) }
+    // A saved state's dock layouts and windows, over whatever `configure` set up.
+    if let state {
+      DockSpace.restoreAll(from: state.defaults)
+      app.launch(restoring: state.windows)
+    } else {
+      app.launch()
+    }
+    app.settle(maxFrames: 120)
+    return app
   }
 
   /// Call once during native app startup. Only live mode enables this endpoint.
@@ -121,6 +144,14 @@ import simd
   /// The app a headless session serves, whose windows the app graph reads; nil in a live app.
   static var headlessApp: HeadlessApp? { headless?.app }
   static func stopServing() { headless = nil; commands = [:] }
+
+  /// `serve`, `handle` and `stopServing` for the in-process smoke driver
+  /// (`MetalGraphicsSmokeInProcess`): one session per process at a time.
+  @_spi(Testing) public static func serveInProcess(_ app: HeadlessApp, commands: [String: Command]) {
+    serve(HeadlessAutomation(app: app), commands: commands)
+  }
+  @_spi(Testing) public static func handleInProcess(_ request: AutomationValue) async -> AutomationValue { await respond(request) }
+  @_spi(Testing) public static func stopServingInProcess() { stopServing() }
 
   private static func execute(_ request: AutomationValue) async throws -> AutomationValue {
     if let headless { return try await headless.execute(request) }
@@ -221,18 +252,40 @@ import simd
     guard timeout.isFinite, timeout >= 0, timeout <= 120 else { throw AutomationError("invalid_argument", "timeout must be between 0 and 120 seconds.") }
     let start = ProcessInfo.processInfo.systemUptime
     var polls = 0
+    // Headless, time is the app's own: a poll while the app has work advances one frame of
+    // fake time and does not sleep, so waiting on an animation is deterministic and quick. A
+    // poll while it is idle waits on something outside it (a process, a file) and lets real
+    // time pass, still stepping a frame so what was posted to it runs.
+    var fake = 0.0, idleReal = 0.0
     while true {
       polls += 1
-      let (satisfied, observed) = try await check(condition, window: condition["window"] != .null ? condition["window"] : window)
-      let elapsed = ProcessInfo.processInfo.systemUptime - start
+      let satisfied: Bool, observed: AutomationValue
+      do {
+        (satisfied, observed) = try await check(condition, window: condition["window"] != .null ? condition["window"] : window)
+      } catch let error as AutomationError where error.code == "window_not_found" {
+        // A window still opening (live windows open on their own thread): not yet.
+        (satisfied, observed) = (false, ["window": "not open"])
+      }
+      let elapsed = headless != nil ? fake + idleReal : ProcessInfo.processInfo.systemUptime - start
       if satisfied {
         return ["satisfied": true, "seconds": .number((elapsed * 1000).rounded() / 1000), "polls": .number(Double(polls)), "observed": observed]
       }
       if elapsed >= timeout {
         throw AutomationError("wait_timeout", "The condition did not hold within \(timeout) s.", details: ["condition": condition, "observed": observed, "polls": .number(Double(polls))])
       }
-      headless?.advance()
-      try await Task.sleep(nanoseconds: 16_000_000)
+      if let headless {
+        let busy = !headless.app.isIdle
+        headless.advance()
+        if busy {
+          fake += 1.0 / 60
+        } else {
+          let before = ProcessInfo.processInfo.systemUptime
+          try await Task.sleep(nanoseconds: 2_000_000)
+          idleReal += ProcessInfo.processInfo.systemUptime - before
+        }
+      } else {
+        try await Task.sleep(nanoseconds: 16_000_000)
+      }
     }
   }
 

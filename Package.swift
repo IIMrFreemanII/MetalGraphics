@@ -19,6 +19,7 @@ let package = Package(
     .library(name: "MetalGraphicsRendering", targets: ["MetalGraphicsRendering"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
     .executable(name: "MetalGraphicsMCP", targets: ["MetalGraphicsMCP"]),
+    .executable(name: "Smoke", targets: ["Smoke"]),
     .library(name: "ReactiveUI", targets: ["ReactiveUI"]),
     .executable(name: "Demo", targets: ["Demo"]),
     .executable(name: "Editor", targets: ["Editor"]),
@@ -83,6 +84,15 @@ let package = Package(
     .target(name: "MetalGraphicsAutomationProtocol", swiftSettings: swiftSettings),
     .target(name: "MetalGraphicsAutomation", dependencies: ["MetalGraphicsLib", "MetalGraphicsAutomationProtocol", "AppGraph"], swiftSettings: swiftSettings),
     .executableTarget(name: "MetalGraphicsMCP", dependencies: ["MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    // Smoke checks, written once (steps in a result builder, or JSON) and run two ways: over
+    // MCP against the built apps (`swift run Smoke`) and in memory in each app's tests
+    // (`MetalGraphicsSmokeInProcess`). The core and the checks speak only the automation
+    // protocol, so the runner builds in seconds. docs/Smoke.md.
+    .target(name: "MetalGraphicsSmoke", dependencies: ["MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    .target(name: "MetalGraphicsSmokeInProcess", dependencies: ["MetalGraphicsSmoke", "MetalGraphicsAutomation", "MetalGraphicsLib"], swiftSettings: swiftSettings),
+    .target(name: "SmokeChecks", dependencies: ["MetalGraphicsSmoke"], swiftSettings: swiftSettings),
+    .executableTarget(name: "Smoke", dependencies: ["SmokeChecks", "MetalGraphicsSmoke"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsSmokeTests", dependencies: ["MetalGraphicsSmoke"], swiftSettings: swiftSettings),
     .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib", "MetalGraphicsCore", "ImmediateUI", "ImmediateBridge", "AppGraph"], swiftSettings: swiftSettings),
 
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
@@ -104,7 +114,7 @@ let package = Package(
       swiftSettings: swiftSettings
     ),
     .testTarget(
-      name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore", "MetalGraphicsAutomation", "AppGraph"],
+      name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore", "MetalGraphicsAutomation", "AppGraph", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
@@ -188,26 +198,26 @@ let package = Package(
     ),
     .testTarget(
       name: "DemoTests",
-      dependencies: ["Demo", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI"],
+      dependencies: ["Demo", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(
       name: "StorybookTests",
-      dependencies: ["Storybook", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI"],
+      dependencies: ["Storybook", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(
       name: "ImmediateStorybookTests",
-      dependencies: ["ImmediateStorybook", "Storybook", "ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "MetalGraphicsAutomation"],
+      dependencies: ["ImmediateStorybook", "Storybook", "ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "MetalGraphicsAutomation", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(name: "EditorCoreTests", dependencies: ["EditorCore", "SwiftCodeModel"], swiftSettings: swiftSettings),
     .testTarget(
       name: "EditorTests",
-      dependencies: ["Editor", "EditorCore", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI"],
+      dependencies: ["Editor", "EditorCore", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),

@@ -1,0 +1,7 @@
+{
+  "name": "the welcome screen has no tabs (JSON)",
+  "steps": [
+    {"expect": {"shown": "Open Folder…"}},
+    {"run": "editor.inspect", "expectResult": [{"path": "tabs.count", "equals": 0}, {"path": "folder", "equals": ""}]}
+  ]
+}
