@@ -90,6 +90,10 @@ public final class ImmediateContext {
   /// innermost rounded clip at or above it (0 for none), which a clip inside it chains to.
   var scratchClipGPU = Column<Int32>(capacity: 16)
   var scratchClipRounded = Column<Int32>(capacity: 16)
+  /// Per clip on the draw stack: the scroll bar to draw as the scan leaves it (top left and size,
+  /// in the renderer's centred space) and its colour, clear for a clip that is not a scroll view.
+  var scratchClipBar = Column<float4>(capacity: 16)
+  var scratchClipBarColor = Column<float4>(capacity: 16)
   var scratchOverlays = Column<Int32>(capacity: 8)
   var scratchEffects = Column<EffectFrame>(capacity: 8)
   /// Last frame's columns, kept one frame so a subtree removed with a transition can be copied out.
@@ -258,6 +262,8 @@ public final class ImmediateContext {
     self.scratchClipEnds.deallocate()
     self.scratchClipGPU.deallocate()
     self.scratchClipRounded.deallocate()
+    self.scratchClipBar.deallocate()
+    self.scratchClipBarColor.deallocate()
     self.scratchOverlays.deallocate()
     self.scratchEffects.deallocate()
     self.previousNodes.deallocate()
@@ -291,7 +297,6 @@ public final class ImmediateContext {
     self.blockedByWindow = !self.windows.isEmpty && self.isBlockedByWindow
     // Last frame's layout is still in the columns: what the pointer hits now.
     self.resolveHover()
-    self.routeWheel()
     if self.hoverID != self.lastHoverID {
       self.lastHoverID = self.hoverID
       self.hoverStart = time
@@ -299,6 +304,8 @@ public final class ImmediateContext {
     }
     self.time = time
     self.deltaTime = deltaTime
+    // On last frame's layout too, with this frame's time for the scroll bars it shows.
+    self.routeWheel()
     if theme !== self.theme {
       self.theme = theme
       self.fonts.resolve(theme)

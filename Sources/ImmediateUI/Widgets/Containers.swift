@@ -116,7 +116,11 @@ extension ImmediateContext {
   /// Scrolls the view with `id` to `offset` (clamped to its content next frame).
   public func setScrollOffset(_ id: ImText, _ offset: float2) {
     let slot = self.scrolls.slot(for: self.id(id), frame: self.frame)
-    self.scrolls.values[slot].offset = offset
+    if self.scrolls.values[slot].offset != offset {
+      self.scrolls.values[slot].offset = offset
+      // Moving it shows its bar, as the retained `scrollTo` does.
+      self.scrolls.values[slot].flash = self.time
+    }
     self.wantsFrame = true
   }
 
@@ -129,6 +133,15 @@ extension ImmediateContext {
     let limit = max(0, state.contentSize[main] - state.viewport[main])
     state.offset[main] = min(max(state.offset[main], 0), limit)
     state.offset[1 - main] = 0
+    // Its bar: a frame when it starts to fade, and every frame while it does.
+    if state.flash >= 0 {
+      let t = self.time - state.flash
+      if t < Self.scrollBarHold {
+        self.wake(at: state.flash + Self.scrollBarHold)
+      } else if t < Self.scrollBarHold + Self.scrollBarFade {
+        self.wantsFrame = true
+      }
+    }
     self.scrolls.values[slot] = state
   }
 

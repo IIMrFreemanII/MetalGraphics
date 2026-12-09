@@ -123,6 +123,36 @@ final class ImmediateLayoutTests: XCTestCase {
     XCTAssertEqual(h.context.scrollOffset("inner").y, 100, accuracy: 0.01)
   }
 
+  /// Scrolling shows the scroll bar over the content at its edge; it holds still, drawing no
+  /// frames, then fades out and the window goes idle, as the retained ScrollView's does.
+  func testScrollBarShowsWhileScrollingThenFadesOut() {
+    let h = ImmediateHarness(size: float2(200, 100)) { ui in
+      ui.zstack(.fill().background(.windowBackground)) {
+        ui.scroll("list") {
+          ui.vstack { ui.box(.frame(width: 200, height: 400)) }
+        }
+      }
+    }
+    h.step()
+    // Where the bar runs: 5 wide, 2 in from the right; 60 of 300 down puts it near the top.
+    let point = float2(200 - 2 - 2.5, 28)
+    let background = h.pixel(at: point)
+    h.scroll(by: float2(0, -60), at: float2(100, 50))
+    XCTAssertNotEqual(h.pixel(at: point), background, "the bar shows")
+    XCTAssertEqual(h.pixel(at: float2(195.5, 90)), background, "only where the bar is, a fifth of the way down")
+    // Holding still: no frames drawn until it starts to fade.
+    let renders = h.renders
+    for _ in 0..<6 { h.step(0.1) }
+    XCTAssertEqual(h.renders, renders, "nothing drawn while the bar holds")
+    XCTAssertNotNil(h.context.nextWake, "a wake waits for the fade")
+    for _ in 0..<40 { h.step(1.0 / 60) }
+    XCTAssertGreaterThan(h.renders, renders, "the fade draws")
+    XCTAssertEqual(h.pixel(at: point), background, "faded out")
+    h.step()
+    XCTAssertTrue(h.isIdle, "idle once it has faded")
+    XCTAssertNil(h.context.nextWake)
+  }
+
   /// A horizontal scroll view passes the vertical part of the wheel to the vertical one around it.
   func testHorizontalScrollPassesTheVerticalWheelOn() {
     let h = ImmediateHarness(size: float2(200, 100)) { ui in
