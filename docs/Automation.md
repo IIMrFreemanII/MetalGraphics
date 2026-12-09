@@ -316,6 +316,8 @@ A presentation in a window of its own (`presentInWindow`, a torn-out dock panel)
 
 A `pressable` (any content that takes clicks and drags) is a `Button` item by its label; a `firstThatFits` candidate that is not shown is not an item.
 
+In a translucent immediate window (`chrome: .translucent`) a press on the title bar's empty parts drags the window, as in a retained one: a control in the bar's row keeps its press. Headless, `HeadlessWindow.isTitleBarDragRegion(_:)` says where, and such a press is counted in `titleBarPresses` instead of reaching the frame.
+
 An `ImmediateRegion` inside a retained window is read the same way: its items join the window's
 elements in `inspect`, are found by label for `act`, `assert` and `capture`, and appear in an
 action's `changes`. The Demo's *Immediate* page (`demo.selectPage page: Immediate`) has one.

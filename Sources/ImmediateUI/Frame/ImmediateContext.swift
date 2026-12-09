@@ -100,6 +100,11 @@ public final class ImmediateContext {
   var scratchClipBar = Column<float4>(capacity: 16)
   var scratchClipBarColor = Column<float4>(capacity: 16)
   var scratchOverlays = Column<Int32>(capacity: 8)
+  /// The x spans the title bar's strip is blocked over this frame (`titleBarDragRegions`).
+  var scratchTitleSpans = Column<float2>(capacity: 8)
+  /// The empty parts of the title bar's strip as last worked out, window points from the top left:
+  /// a press there drags a translucent window. Empty with no title bar over the content.
+  package internal(set) var titleBarDragRegions: [float4] = []
   var scratchEffects = Column<EffectFrame>(capacity: 8)
   /// Last frame's columns, kept one frame so a subtree removed with a transition can be copied out.
   @usableFromInline var previousNodes = Nodes()
@@ -272,6 +277,7 @@ public final class ImmediateContext {
     self.scratchClipBar.deallocate()
     self.scratchClipBarColor.deallocate()
     self.scratchOverlays.deallocate()
+    self.scratchTitleSpans.deallocate()
     self.scratchEffects.deallocate()
     self.previousNodes.deallocate()
     self.ghostNodes.deallocate()

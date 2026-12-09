@@ -32,6 +32,12 @@ the window (`WindowHandle.post`), while something animates and on resize or them
 otherwise the window sleeps, as a retained one does. `.continuous` runs every display refresh,
 for content driven by outside state that changes every frame.
 
+**Translucent chrome.** With `chrome: .translucent` the content runs under the title bar, as in a
+retained window. After each frame the window learns the title bar's empty parts (its row less
+every interactive item and overlay that crosses it, none under a modal overlay), and a press there
+drags the window, or a double click zooms it; a control in the row keeps its press. Lay content
+in the row clear of the traffic lights (`TitleBarInsets.standard.leading`).
+
 ## A region in a retained tree
 
 `ImmediateRegion` (target `ImmediateBridge`) puts an immediate frame inside a retained tree, for
@@ -248,6 +254,10 @@ paints, texts, images) into the ghost columns, which keep their size across remo
 removal allocates nothing. Node columns are kept one frame for that copy: twice the column memory,
 no extra work. An animated icon at rest draws from its settled pose; a moving one steps its player
 (parts × properties) each frame until it settles.
+
+A window under a title bar scans its nodes once more after layout for the bar's empty parts: a
+flag test per node, a few compares per item in the bar's row, no allocation; only a frame that
+changes them builds a new list and hands it to the window. With no title bar it is a compare.
 
 A theme scope costs one node (its container) and one `Int8` per node in the frame (`themeIndex`);
 the draw scan compares it with the theme last set and swaps `graphics.theme` only where it changes,
