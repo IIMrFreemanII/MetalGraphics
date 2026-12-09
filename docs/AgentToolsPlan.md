@@ -157,8 +157,9 @@ fixes that.
   replaces it and reconnects. A tool call made meanwhile waits for the link (up to the build's time, shown in the
   footer), so the turn goes on in the same Claude Code process: no resume record, no `--resume`, no empty panel. A
   failed build returns its diagnostics to the call that asked for it.
-- **Hot reload** is unchanged in the target; the agent app is not reloaded with it, so editing the agent's own
-  sources no longer resets the chat either.
+- **Hot reload** is unchanged in the target; the agent app is not reloaded with it. The agent never edits its own
+  code (the protected paths of the permission gate cover the module, the agent app and the apps' agent folders), so
+  only the user's own changes to it rebuild the agent app.
 - **What stays in the target app:** the canvas outline, picking and the inline prompt are drawn on the target's
   canvas. Picking sends the reference to the agent app over the link (`agent.compose.insert`); the inline prompt is a
   thin client that sends its instruction and shows the proposal the agent app sends back (`agent.inline.*`); context

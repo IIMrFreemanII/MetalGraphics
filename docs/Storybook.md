@@ -158,7 +158,8 @@ ImmediateStorybook copy and builds components from the design boards. It runs th
   `swift run Smoke` (with `--app`, `--check`), the comparison report and read-only commands (`ls`, `grep`, `git diff`…) run without asking, also
   piped into `tail`, `head` or `grep`; a full `swift test`, the benchmarks, command substitution and redirections that
   write a file always ask.
-  Every edit is in the turn's checkpoint: Undo turn and Rewind put the files back.
+  Never its own code, in any mode: `Sources/Storybook/Agent`, its canvas layers, its tests, the agent module and
+  the library's chat components. Every edit is in the turn's checkpoint: Undo turn and Rewind put the files back.
 - **Events.** While a turn runs, a hot reload, a failed check and a build reach it as app events; with no turn
   running they wait in the composer as chips.
 - **Relaunch.** When hot reload cannot apply a change (a new stored property, a new story in the catalog), the

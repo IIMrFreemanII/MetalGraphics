@@ -102,7 +102,14 @@ final class StorybookAgent {
       #"WRITE_COMPARISON=1 swift test --filter GoldenComparisonTests"#,
     ],
     readOnlyCommands: [#"git (status|diff|log)( .*)?"#, #"ls( .*)?"#],
-    alwaysAskCommands: [#"swift test"#, #"python3 Tools/bench/run\.py.*"#]
+    alwaysAskCommands: [#"swift test"#, #"python3 Tools/bench/run\.py.*"#],
+    // The Storybook's agent code outside Sources/Storybook/Agent and its tests: the chat panel's
+    // canvas layers and the agent's test files.
+    protectedPaths: AgentBuiltInRules.agentOwnPaths + [
+      "Sources/Storybook/UI/CanvasOverlay.swift", "Sources/Storybook/UI/InlineEditLayer.swift",
+      "Tests/StorybookTests/StorybookAgentTests.swift", "Tests/StorybookTests/StorybookChatTests.swift",
+      "Tests/StorybookTests/StorybookInlineEditTests.swift", "Tests/StorybookTests/StorybookParityTests.swift",
+    ]
   )
 
   static let systemPrompt = """
