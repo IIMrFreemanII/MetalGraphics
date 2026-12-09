@@ -31,6 +31,8 @@ public final class ImmediateContent: WindowContent {
   private var start: Double?
   private var lastTime: Double = 0
   private var titleBar = TitleBarInsets.zero
+  /// The window, told the title bar's empty parts when a frame changes them.
+  private weak var handle: WindowHandle?
 
   public init(mode: Mode = .onDemand, frame: @escaping @Sendable (ImmediateContext) -> Void) {
     self.mode = mode
@@ -39,6 +41,7 @@ public final class ImmediateContent: WindowContent {
 
   public func mount(in renderer: RootViewRenderer, handle: WindowHandle) {
     self.renderer = renderer
+    self.handle = handle
     self.context.presenter = PresenterLink(content: self, handle: handle, storage: renderer.scene.storage)
     ImmediateThemeWaker.add(handle)
     self.onMount?(renderer)
@@ -85,6 +88,10 @@ public final class ImmediateContent: WindowContent {
     profiler.add(.immediateRecord, since: recordStart)
     let layoutStart = profiler.start()
     self.context.endFrame()
+    // Under a translucent window's title bar: where a press drags the window.
+    if self.context.updateTitleBarDragRegions(top: self.titleBar.top, width: size.x) {
+      self.handle?.setTitleBarDragRegions(self.context.titleBarDragRegions)
+    }
     profiler.add(.immediateLayout, since: layoutStart)
   }
 

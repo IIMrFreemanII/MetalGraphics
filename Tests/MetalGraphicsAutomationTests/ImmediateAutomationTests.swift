@@ -41,6 +41,23 @@ private final class RegionFixture: @unchecked Sendable {
   }
 }
 
+/// A translucent immediate window with a button in its title bar's row.
+private final class TitleBarFixture: @unchecked Sendable {
+  var shares = 0
+  func scene() -> AppScene {
+    AppScene("Bar", id: "bar", defaultSize: CGSize(width: 320, height: 240), chrome: .translucent, mode: .onDemand) { [self] ui in
+      ui.vstack(.fill()) {
+        ui.hstack(.padding(4).fill(.horizontal)) {
+          ui.spacer()
+          if ui.button("Share") { self.shares += 1 }
+        }
+        ui.text("Body")
+        ui.spacer()
+      }
+    }
+  }
+}
+
 /// MCP on an immediate-mode window: inspect, act by label, assert, capture and `changes` read its
 /// item list instead of an element tree.
 @MainActor final class ImmediateAutomationTests: XCTestCase {
@@ -103,5 +120,37 @@ private final class RegionFixture: @unchecked Sendable {
     app.step(frames: 30, 1.0 / 60)
     XCTAssertEqual(fixture.frames, frames, "an idle region runs no frames")
     XCTAssertTrue(app.isIdle)
+  }
+
+  /// A translucent immediate window drags from its title bar's empty parts, not from a control
+  /// in the bar nor from below it.
+  func testATranslucentWindowDragsFromItsTitleBarsEmptyParts() async throws {
+    let fixture = TitleBarFixture()
+    let app = HeadlessApp(scenes: [fixture.scene()])
+    defer { app.close() }
+    app.launch()
+    app.step(frames: 3, 1.0 / 60)
+    let window = try XCTUnwrap(app.window("bar"))
+    let found = try await HeadlessAutomation(app: app).execute(["op": "inspect", "label": "Share"])
+    let bounds = try XCTUnwrap(found["elements"].array?.first?["bounds"])
+    let share = float2(Float(bounds["x"].number ?? 0) + Float(bounds["width"].number ?? 0) / 2,
+                       Float(bounds["y"].number ?? 0) + Float(bounds["height"].number ?? 0) / 2)
+    XCTAssertLessThan(share.y, TitleBarInsets.standard.top, "the button sits in the title bar's row")
+
+    XCTAssertTrue(window.isTitleBarDragRegion(float2(160, 12)), "the empty middle of the bar")
+    XCTAssertFalse(window.isTitleBarDragRegion(share), "a control is not a drag region")
+    XCTAssertFalse(window.isTitleBarDragRegion(float2(160, TitleBarInsets.standard.top + 20)), "below the bar")
+
+    window.click(at: float2(160, 12))
+    XCTAssertEqual(window.titleBarPresses, 1, "a press on the empty bar drags the window")
+    window.click(at: share)
+    XCTAssertEqual(window.titleBarPresses, 1)
+    app.step(frames: 2, 1.0 / 60)
+    XCTAssertEqual(fixture.shares, 1, "the button still takes its press")
+
+    // Without a title bar over the content (full screen), nothing drags.
+    window.setTitleBar(.zero)
+    app.step(frames: 3, 1.0 / 60)
+    XCTAssertFalse(window.isTitleBarDragRegion(float2(160, 12)))
   }
 }
