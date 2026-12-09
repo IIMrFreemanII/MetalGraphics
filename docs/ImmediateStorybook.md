@@ -12,7 +12,7 @@ its catalog by a parity test and compared with it by a report.
 
 One window, "Storybook (Immediate)", translucent chrome, kept in `UISceneStorage`.
 
-- **Sidebar**: the components by the design system's groups (Foundations, Controls, Pickers,
+- **Sidebar**: the components by the design system's groups (Foundations, Animation, Controls, Pickers,
   Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat, Charts) under a "Storybook"
   title, laid out as the retained one: a component's row, led by a chevron that turns down while it
   is open, opens and closes its stories, indented under it; the search field (`Search Stories`, with
@@ -135,19 +135,51 @@ reported. One step per frame, then its check the next frame; an `expect` waits u
 A failure ends the run and Interactions shows why. A zoomed story takes no input, so its play
 function fails with that reason.
 
+## The Animation group
+
+`Sources/ImmediateStorybook/Stories/AnimationStories.swift`: the retained group's five components,
+stories and args (`docs/Storybook.md` ▸ The Animation group), on `ImmediateUI`'s animation API
+(`docs/ImmediateMode.md`, the Animation and Effects rows). `Curves` plots the curve as a `ui.chart`
+line (`UIAnimation.sample` at 60 points, a spring until it arrives, at most 2 s) with a rule at the
+current time while it plays, over a track and dot driven by `ui.play`; `Transitions` is a card under
+`ui.transition` with the row below in a `ui.slidingStack`; `StateChanges` is `ui.animated(_:to:animation:)`
+(hover scope, size and opacity, restyled text, its size from whole-point fonts and its colour mixed
+from two theme roles) and a list of rows under `slidingStack` and `transition(.opacity)`; `Keyframes`
+is `ui.keyframes` (shake, pop, pulse) and `animatedIcon`; `AnimationStress` is `count` dots in rows,
+offset by 32 phases of one sampled curve, and a `glass(.popover)` card of frame time and FPS over the
+last 30 frame intervals, written as interpolated `ImText`, so a running frame allocates nothing.
+
+- **Replay.** The `Replay` button logs `replayed` and bumps the app's `ReplayCounter` (`StoryEnv.replays`,
+  kept in the state as `replays`); `storybook.replay` does the same. A story keeps its own clock in an
+  `AnimationState` (one per component) that sees the counter move, and turns it, and each lap of
+  `running`, into a `trigger` for `play` and `keyframes`, or a change of its scene. The state starts
+  afresh with the canvas's `revision` and with a new app.
+- **At rest nothing asks for a frame**: the window idles and the goldens hold. `running` loops a
+  curve with `.repeatForever(autoreverses:)`, the others play again as each play ends, the stress
+  dots move.
+- What depends on the curve args (the `UIAnimation`, the plotted points, the chart's config) is a
+  `CurveModel`, made when they change and kept by their values (a few at once, for the Docs page);
+  the value keyframes are rebuilt when `duration` changes. A frame only looks them up.
+- `transition` takes the four eased curves and a duration: Transitions and the StateChanges list ease a
+  spring or keyframed `curve` over the time it takes to settle. Their slides use the real `UIAnimation`.
+- `AnimationStoryTests` (every story records, lays out and idles at rest; Replay and `storybook.replay`;
+  Hide, then Show; List append and remove with a row drawn away from its laid-out place for a frame,
+  then settled; `running` keeps frames coming; goldens) and, in release, the stress story in
+  `BudgetTests`.
+
 ## Automation
 
 The retained Storybook's `storybook.*` commands, with the same names, arguments, errors and
 `storybook.inspect` result, so `Tools/smoke.py --app ImmediateStorybook` runs the same checks
 (`Sources/ImmediateStorybook/Automation.swift`; the list and every label in `docs/Automation.md`):
 
-`storybook.inspect`, `select` (`story`), `setMode` (`canvas`, `docs`), `setAppearance` (`auto`,
+`storybook.inspect` (with `replays`), `select` (`story`), `setMode` (`canvas`, `docs`), `setAppearance` (`auto`,
 `light`, `dark`, `both`), `setBackground` (`content`, `grouped`, `window`, `card`, `wallpaper`),
 `setWidth` (`fit`, `320` ... `1024`), `zoom` (`to`: `actual`, `in`, `out`), `setArg` (`name`,
 `value`), `play` (runs the play function, stepping the app until it ends; at most 5 s live),
 `showPanel` (`canvas`, `controls`, `actions`, `source`, `inspector`, `interactions`),
 `resetLayout`, `next`, `previous`, `cycleAppearance`, `toggleOutline`, `resetArgs`,
-`clearActions`, and `state.save` / `state.restore`. Each runs the function the Story menu item or
+`clearActions`, `replay` (plays the shown Animation story again; answers `{"replays": n}`, or fails with `not_replayable` outside the group), and `state.save` / `state.restore`. Each runs the function the Story menu item or
 the panel runs, then answers `storybook.inspect`.
 
 ## Tests
@@ -167,6 +199,7 @@ the panel runs, then answers `storybook.inspect`.
   drives the `chart.*` commands): every story draws in light and dark, and each component's first story has a
   golden in both looks under `__Snapshots__/<Group>StoryTests/`. Re-record with
   `RECORD_SNAPSHOTS=1 swift test --filter ImmediateStorybookTests` and look at each diff.
+- `AnimationStoryTests` for the Animation group (above).
 - `ParityTests`: the catalog has the retained catalog's components (every group bar
   Immediate, with no exemptions), in the same groups and order, with the same
   story names in the same order and the same arg names; every `source` file exists; every story

@@ -348,7 +348,9 @@ def demo_checks(s, live):
 
 def storybook_checks(s, live):
     def stories():
+        # Each opened and closed again, so the next stays in view below the groups above it.
         for story in ["Button", "Toggle", "TextField"]:
+            s.act("click", label=story)
             s.act("click", label=story)
 
     def next_story():
@@ -386,8 +388,25 @@ def storybook_checks(s, live):
         expect(state["zoomed"], f"chart.setZoom: {state}")
         s.command("chart.resetZoom", chart="Line chart")
 
+    def animation():
+        # An Animation story replays by command and by its Replay button, then settles to idle.
+        s.command("storybook.setAppearance", appearance="light")
+        s.command("storybook.select", story="Curves/Spring")
+        before = s.command("storybook.inspect")["replays"]
+        expect(s.command("storybook.replay")["replays"] == before + 1, "storybook.replay counts")
+        s.act("click", label="Replay")
+        eventually(lambda: s.command("storybook.inspect")["replays"], before + 2, "the Replay button")
+        eventually(lambda: s.perf(duration=0.3).get("idle"), True, "the spring settles to idle", timeout=4.0)
+        s.command("storybook.select", story="Colors/Roles")
+        try:
+            s.command("storybook.replay")
+            expect(False, "storybook.replay outside Animation should fail")
+        except Exception as error:
+            expect("not_replayable" in str(error), f"storybook.replay outside Animation: {error}")
+
     return [("stories open by label", stories), ("Next Story shortcut", next_story),
-            ("capture", lambda: s.capture("story")), ("story commands", story_commands), ("charts", charts)]
+            ("capture", lambda: s.capture("story")), ("story commands", story_commands), ("charts", charts),
+            ("animation replay", animation)]
 
 
 def immediate_storybook_checks(s, live):

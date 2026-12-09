@@ -92,7 +92,7 @@ enum Canvas {
     let catalog = Catalog.shared
     let render = catalog.runners[Int(catalog.components[s.component].render)].run
     let layout = catalog.stories[s.story].layout
-    let env = StoryEnv(log: s.actions)
+    let env = StoryEnv(log: s.actions, replays: s.replayCounter, revision: s.revision)
     let width = widths[Int(s.width)]
     let zoomed = s.zoom != 1
     let scale = Float(s.zoom)

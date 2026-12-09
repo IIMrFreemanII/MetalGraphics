@@ -64,6 +64,17 @@ public final class ImmediateContext {
   @usableFromInline var scrolls = Pool<ScrollState>(initial: ScrollState())
   @usableFromInline var animations = Pool<AnimationState>(initial: AnimationState())
   @usableFromInline var toggles = Pool<Bool>(initial: false)
+  /// `play` and `keyframes` by id: the trigger last seen, when the play started, how it stands.
+  var plays = Pool<PlayState>(initial: PlayState())
+  /// `slidingStack`: one slot per child (by node id) with where it was laid out and drawn, and this
+  /// frame's stacks (node index, and the animation each was given), consumed after layout.
+  var slides = Pool<SlideSlot>(initial: SlideSlot())
+  var slideStacks = Column<Int32>(capacity: 4)
+  /// The open sliding stack a node is being appended to (-1 for none) and the id seed it was opened
+  /// under: its direct children without an id of their own take the seed of their `ui.id` scope.
+  @usableFromInline var slideParent: Int32 = -1
+  @usableFromInline var slideSeed: UInt64 = 0
+  var slideAnimations: [UIAnimation] = []
   @usableFromInline var fields = Pool<FieldState>(initial: FieldState())
   /// The pickers' state: a menu picker's open flag and highlight, a colour panel's hue,
   /// saturation and brightness, a calendar's shown month.
@@ -257,6 +268,9 @@ public final class ImmediateContext {
     self.scrolls.deallocate()
     self.animations.deallocate()
     self.toggles.deallocate()
+    self.plays.deallocate()
+    self.slides.deallocate()
+    self.slideStacks.deallocate()
     self.fields.deallocate()
     self.pickers.deallocate()
     self.colorStates.deallocate()
@@ -374,6 +388,7 @@ public final class ImmediateContext {
     self.nodes.end[0] = Int32(self.nodes.count)
     self.isRecording = false
     self.layout()
+    self.applySlides()
     self.resolveInteraction()
     self.resolveFocus()
     self.resolveGeometry()
@@ -385,6 +400,8 @@ public final class ImmediateContext {
       self.scrolls.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.animations.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.toggles.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.plays.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.slides.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.fields.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.geometries.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.chartSlots.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
@@ -486,6 +503,11 @@ public final class ImmediateContext {
     var nodeFlags = style.flags.union(flags)
     // Not hit: inherited down the subtree as it is recorded, so widgets and `resolveHover` check one flag.
     if self.nodes.flags[parent].contains(.noHit) { nodeFlags.insert(.noHit) }
+    var id = id
+    if parent == self.slideParent, id == 0 {
+      let seed = self.idStack[self.idStack.count - 1]
+      if seed != self.slideSeed { id = seed }
+    }
     let index = self.nodes.append(
       kind: kind, parent: parent, id: id, spec: spec, flags: nodeFlags,
       paint: paint, payload: payload, interact: interact, meta: meta, effect: effect, themeIndex: self.currentThemeIndex

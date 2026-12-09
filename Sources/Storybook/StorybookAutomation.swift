@@ -42,6 +42,15 @@ import MetalGraphicsLib
         try setArg(name, a["value"])
         return inspect()
       },
+      "storybook.replay": { _ in
+        let model = StorybookModel.shared
+        let group = StoryRegistry.catalog().component(model.selection.component)?.group
+        guard group == .animation else {
+          throw AutomationError("not_replayable", "\(model.selection.rawValue) is not an Animation story.")
+        }
+        StorybookCommands.replay()
+        return ["replays": .number(Double(model.replays))]
+      },
       "state.save": { try save($0) },
       "state.restore": { try restore($0) },
     ]
@@ -75,6 +84,7 @@ import MetalGraphicsLib
       "outline": .bool(model.outline),
       "args": .object(Dictionary(uniqueKeysWithValues: args)),
       "actions": .number(Double(model.actions.count)),
+      "replays": .number(Double(model.replays)),
     ]
   }
 
@@ -127,6 +137,7 @@ import MetalGraphicsLib
     var state = inspect().object ?? [:]
     state["stories"] = nil
     state["actions"] = nil
+    state["replays"] = nil
     state["directory"] = .string(folder)
     return .object(state)
   }

@@ -9,11 +9,12 @@ import simd
 
 /// Where a component sits in the sidebar: the design system's groups, in order.
 enum StoryGroup: UInt8, CaseIterable, BitwiseCopyable {
-  case foundations, controls, pickers, lists, forms, surfaces, navigation, docking, window, editor, chat, charts
+  case foundations, animation, controls, pickers, lists, forms, surfaces, navigation, docking, window, editor, chat, charts
 
   var title: ImText {
     switch self {
     case .foundations: "Foundations"
+    case .animation: "Animation"
     case .controls: "Controls"
     case .pickers: "Pickers"
     case .lists: "Lists"
@@ -153,8 +154,29 @@ struct StoryID: Hashable, Codable, RawRepresentable, CustomStringConvertible {
 /// What a story callback reaches: the Actions log. Valid for the frame it was made in.
 struct StoryEnv {
   let log: ActionLog
+  /// The Animation group's Replay counter, and the revision the canvas is on (a story's own state
+  /// starts afresh when it moves).
+  let replays: ReplayCounter
+  let revision: Int
+
+  init(log: ActionLog, replays: ReplayCounter = .detached, revision: Int = 0) {
+    self.log = log
+    self.replays = replays
+    self.revision = revision
+  }
 
   func action(_ name: String, _ value: String = "") { self.log.append(name, value) }
+}
+
+/// How many times the Animation stories were asked to play again (Replay, `storybook.replay`).
+/// One per app, in the state; read by a story's frame, bumped by its Replay button or a command,
+/// both under the state's lock.
+final class ReplayCounter: @unchecked Sendable {
+  /// What a Docs page's specimens read: they never replay.
+  static let detached = ReplayCounter()
+  private(set) var value = 0
+
+  func bump() { self.value += 1 }
 }
 
 typealias StoryRender = @Sendable (inout StoryArgs, StoryEnv, ImmediateContext) -> Void
@@ -174,6 +196,7 @@ final class Catalog: @unchecked Sendable {
     var builder = CatalogBuilder()
     // In the sidebar's group order: a component's place in the catalog is its place in the sidebar.
     FoundationStories.register(&builder)
+    AnimationStories.register(&builder)
     ControlStories.register(&builder)
     PickerStories.register(&builder)
     ListStories.register(&builder)

@@ -251,7 +251,7 @@ Each runs the function the Story menu item or the Controls panel runs and return
 
 | Command | Arguments |
 | --- | --- |
-| `storybook.inspect` | none: `story` (`component`, `name`, `id`), `stories`, `mode`, `appearance`, `zoom`, `outline`, `args`, `actions` (a count) |
+| `storybook.inspect` | none: `story` (`component`, `name`, `id`), `stories`, `mode`, `appearance`, `zoom`, `outline`, `args`, `actions` (a count), `replays` |
 | `storybook.select` | `story`: `Component/Story`, or a story name only one story has; `story_not_found` lists them |
 | `storybook.next`, `storybook.previous` | none: Next Story, Previous Story |
 | `storybook.setMode` | `mode`: `canvas` or `docs` |
@@ -259,6 +259,7 @@ Each runs the function the Story menu item or the Controls panel runs and return
 | `storybook.cycleAppearance` | none: Cycle Appearance |
 | `storybook.zoom` | `to`: `actual`, `in` or `out` (Actual Size, Zoom In, Zoom Out) |
 | `storybook.toggleOutline`, `storybook.resetArgs`, `storybook.clearActions` | none: the menu items of those names |
+| `storybook.replay` | none: plays the shown Animation story again, as its `Replay` button does; answers `replays` (the count). `not_replayable` on a story outside the Animation group |
 | `storybook.setArg` | `name`, `value` read as the arg's control reads it (text, bool, number clamped to its range, an option, an ISO 8601 date, an RGBA array) |
 | `state.save`, `state.restore` | the story, mode, appearance, zoom and outline |
 

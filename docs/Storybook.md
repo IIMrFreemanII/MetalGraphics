@@ -9,7 +9,7 @@ gallery of their own, `swift run ImmediateStorybook` (`docs/ImmediateStorybook.m
 
 ## The window
 
-- **Sidebar**: the components by the design system's groups (Foundations, Controls, Pickers,
+- **Sidebar**: the components by the design system's groups (Foundations, Animation, Controls, Pickers,
   Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat, Charts). A component's row opens and closes
   its stories, animated with the theme's `motion.interaction`: the chevron turns, the stories fade
   and the rows below slide. The rows are made once and kept (`SidebarList`), so the search and the
@@ -102,6 +102,34 @@ dates in UTC, so goldens hold on any machine. A chart's hovers, brushes and lege
 Actions (`hover`, `brush`, `toggled Series B`); its title is its label, and the `chart.*` commands
 reach it (`docs/Automation.md` ▸ Charts). *StreamingChart/Live* appends for 240 frames, then holds
 still, so the canvas can settle.
+
+## The Animation group
+
+What the retained UI can animate (`Sources/Storybook/Stories/AnimationStories.swift`): `Curves` (a dot
+crossing a track beside the curve plotted as a `LineMark` with a `RuleMark` playhead, the `Curve`
+chart), `Transitions` (a card inserted and removed with each `UITransition`, the row below it
+sliding), `StateChanges` (a hover scope, `withAnimation`, a list whose rows slide, restyled text),
+`Keyframes` (value keyframes: shake, pop, pulse, `AnimatedIcon`s) and `AnimationStress` (`count`
+dots moving with the curve, in a stats card of the frame time and FPS over the last 30 frames).
+The immediate Storybook has the same components, stories and args.
+
+- The shared args (`curve`, `duration`, `response`, `damping`, `delay`, `running`) and the curve they
+  make (`AnimationCurves.animation`) are the same everywhere: the eased curves, a spring, or progress
+  keyframes (0 → 1.12 → 0.96 → 1), then `.delay`.
+- **Replay.** A canvas's `Replay` button logs `replayed` and moves `StorybookModel.replays`, which
+  every canvas in the group watches (`AnimationCanvas`, a `ModelWatcher`); it plays again. The
+  `storybook.replay` command does the same and returns `{"replays": n}`; on a story outside the group
+  it fails with `not_replayable`. `storybook.inspect` shows `replays`.
+- **At rest nothing animates**: no frame is asked for, so the window idles and the goldens hold.
+  `running` loops: `Curves` repeats forever (`.repeatForever(autoreverses:)`), the others play again
+  as each play ends, and `AnimationStress` moves its dots; the canvas then asks for a frame each
+  frame, until the arg is turned off.
+- `Curves` samples `UIAnimation.sample` at 60 points for its plot (a spring until it arrives, at most
+  2 s), once per build; only the playhead is redone per frame. The dot is driven from the same
+  samples, so the plot and the dot agree.
+- Plays: Replay → `replayed` (Curves, Keyframes); Hide → `hidden`, Show → `shown`; hover →
+  `hover`; Grow → `grew`.
+- Replay is also on `StateChanges` (it makes the scene's change once); `AnimationStress` has none.
 
 ## Tests
 

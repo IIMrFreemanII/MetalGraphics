@@ -109,6 +109,23 @@ final class BudgetTests: StorybookTestCase {
     XCTAssertEqual(offenders, [:], "a steady frame allocates nothing")
   }
 
+  /// The Animation group's stress story, running: 100 dots moving with the curve and the frame
+  /// statistics, a steady frame allocates nothing (it never idles, so it is not settled).
+  func testSteadyFramesAllocateNothingWhileTheStressStoryRuns() throws {
+    try self.requireRelease()
+    var offenders: [String: Int] = [:]
+    for appearance in Self.appearances {
+      try StorybookAutomation.select("AnimationStress/100")
+      Store.edit { $0.setAppearance(appearance) }
+      try StorybookAutomation.setArg("running", true)
+      self.app.step(frames: 30)
+      try self.warm()
+      let count = try self.allocations()
+      if count != 0 { offenders["appearance \(StorybookState.appearances[appearance])"] = count }
+    }
+    XCTAssertEqual(offenders, [:], "a running stress frame allocates nothing")
+  }
+
   func testSteadyFramesAllocateNothingInDocs() throws {
     try self.requireRelease()
     try StorybookAutomation.select("Toggle/On")

@@ -47,6 +47,10 @@ struct StorybookState {
   /// The dock layout as last written to storage.
   var savedDock = StoryDock.defaultLayout()
   var actions = ActionLog()
+  /// How many times the shown Animation story was asked to play again; its canvas animates when
+  /// it moves.
+  let replayCounter = ReplayCounter()
+  var replays: Int { self.replayCounter.value }
   /// The Source panel's editor, and what the Docs page keeps for its component.
   let source = SnippetEditor()
   let docs = DocsCache()
@@ -178,6 +182,11 @@ struct StorybookState {
   mutating func setMode(_ value: Int) {
     self.mode = UInt8(min(max(value, 0), Self.modes.count - 1))
     Persistence.set(Persistence.Keys.mode, Self.modes[Int(self.mode)])
+  }
+
+  /// Plays the shown Animation story again: what its Replay button and `storybook.replay` do.
+  mutating func replay() {
+    self.replayCounter.bump()
   }
 
   mutating func clearActions() {
