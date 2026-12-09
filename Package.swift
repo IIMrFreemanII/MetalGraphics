@@ -164,7 +164,7 @@ let package = Package(
     // See docs/Storybook.md.
     .executableTarget(
       name: "Storybook",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation", "ImmediateUI", "ImmediateBridge"],
+      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]

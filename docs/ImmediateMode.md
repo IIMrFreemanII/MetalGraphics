@@ -222,7 +222,6 @@ to the rounded clip around it. Hit testing stays rectangular.
 - **MCP**: an immediate window serves its labelled items (`AutomationItemSource`); `inspect`,
   `act` by label, `assert`, `capture`, `audit` and `changes` work on it as on a retained one
   (`docs/Automation.md`, *Immediate-mode windows*). The Demo's `immediate` scene is one.
-- **Storybook**: its Immediate group shows every widget family through `ImmediateRegion`, and the retained controls beside the immediate ones (`docs/Storybook.md`).
 - **Immediate Storybook**: `swift run ImmediateStorybook`, the whole gallery written in immediate mode, with its parity test, golden comparison report and whole-app allocation budget (`docs/ImmediateStorybook.md`).
 - **Headless**: `ImmediateHarness` (`Tests/ImmediateUITests/Support`) runs a frame closure with
   synthetic input, a fake clock and offscreen Metal; `HeadlessApp` runs immediate scenes.

@@ -37,16 +37,16 @@ final class StorybookE2ETests: StorybookTestCase {
     let over = row.origin + float2(20, 6)
     for _ in 0..<40 { self.window.scroll(by: float2(0, -300), at: over) }
     XCTAssertNotNil(self.app.settle())
-    let before = try XCTUnwrap(self.window.element(text: "Layout").frame, "the Layout group's row")
+    let before = try XCTUnwrap(self.window.element(text: "StatTile").frame, "the StatTile row, near the bottom")
     XCTAssertLessThan(before.origin.y, self.window.size.y, "scrolled into view")
-    try self.window.tap("Layout")
+    try self.window.tap("StatTile")
     XCTAssertNotNil(self.app.settle())
-    let after = try XCTUnwrap(self.window.element(text: "Layout").frame)
-    XCTAssertEqual(after.origin.y, before.origin.y, accuracy: 1, "opening the group kept the sidebar where it was")
-    try self.window.tap("Tight")
+    let after = try XCTUnwrap(self.window.element(text: "StatTile").frame)
+    XCTAssertEqual(after.origin.y, before.origin.y, accuracy: 1, "opening the component kept the sidebar where it was")
+    try self.window.tap("Down")
     XCTAssertNotNil(self.app.settle())
-    XCTAssertEqual(self.model.selection, StoryID(component: "Layout", story: "Tight"))
-    let picked = try XCTUnwrap(self.window.element(text: "Layout").frame)
+    XCTAssertEqual(self.model.selection, StoryID(component: "StatTile", story: "Down"))
+    let picked = try XCTUnwrap(self.window.element(text: "StatTile").frame)
     XCTAssertEqual(picked.origin.y, before.origin.y, accuracy: 1, "picking a story kept it too")
   }
 
