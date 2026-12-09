@@ -450,7 +450,26 @@ def storybook_agent_checks(s, live):
         expect("mg://story/Button/" in result["text"], f"graph.query lacks Button stories: {result['text'][:200]}")
         expect("recent" in s.command("chat.events"), "chat.events")
 
-    return [("agent tools listed", tools), ("agent read tool", read_tool), ("storybook graph", graph)]
+    def chat_panel():
+        s.command("storybook.resetLayout")
+        expect("chat" not in s.command("storybook.inspect")["panels"], "the chat panel is not in the default layout")
+        s.native("menu", path="Story > Panels > Claude")
+        eventually(lambda: "chat" in s.command("storybook.inspect")["panels"], True, "Story > Panels > Claude")
+        expect(s.elements(label="Message"), "the chat composer, labelled Message")
+        s.command("storybook.resetLayout")
+        expect("chat" in s.command("storybook.showChat")["panels"], "storybook.showChat")
+
+    def inline_actions():
+        s.command("storybook.select", story="Button/Styles")
+        uri = "mg://canvas/Button/Styles/root"
+        titles = [a["title"] for a in s.command("agent.actions", uris=[uri])["actions"]]
+        expect("Why is this misaligned?" in titles and "Edit in place" in titles, f"canvas actions: {titles}")
+        expect(s.command("storybook.highlight", uri=uri)["highlight"] == uri, "storybook.highlight sets the outline")
+        expect(s.command("storybook.highlight", uri="")["highlight"] is None, "storybook.highlight clears it")
+        s.command("storybook.resetLayout")
+
+    return [("agent tools listed", tools), ("agent read tool", read_tool), ("storybook graph", graph),
+            ("chat panel by menu and label", chat_panel), ("inline actions and outline", inline_actions)]
 
 
 def immediate_storybook_checks(s, live):

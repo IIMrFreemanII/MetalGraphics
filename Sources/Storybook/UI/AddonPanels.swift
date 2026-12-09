@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsAgent
 import MetalGraphicsLib
 import simd
 
@@ -24,8 +25,10 @@ final class ControlsPanel : ModelWatcher {
     if component.argTypes.isEmpty {
       rows.append(LabeledContent("Props", value: "This component takes none."))
     }
+    let story = self.model.selection
     for arg in component.argTypes {
-      rows.append(Self.control(for: arg, model))
+      let reference = AgentReference.arg(story.component, story.story, arg.name)
+      rows.append(Self.control(for: arg, model).contextMenu { () -> [UIElement] in return StorybookActions.menuItems(for: [reference]) })
     }
     let form = Form {
       Section { () -> [UIElement] in return rows }
@@ -119,17 +122,31 @@ final class ActionsPanel : ModelWatcher {
 /// The Swift that makes the story with its args, as it is edited.
 final class SourcePanel : ModelWatcher {
   private let document = TextDocument("")
+  private let editor: TextEditor
 
   override var watched: [String] { ["revision", "formRevision"] }
 
   override init() {
-    super.init()
-    self.document.setText(self.source())
-    self.child = TextEditor(document: self.document)
+    self.editor = TextEditor(document: self.document)
       .styler(SwiftStyler())
       .lineNumbers(true)
       .editable(false)
+    super.init()
+    self.document.setText(self.source())
+    self.child = self.editor
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .contextMenu { [weak self] () -> [UIElement] in return self.map { StorybookActions.menuItems(for: [$0.reference()]) } ?? [] }
+  }
+
+  /// What a right click offers actions on: the component's source file, with the lines selected in
+  /// the panel (counted in the snippet shown); the whole file when no line is selected.
+  func reference() -> AgentReference {
+    let file = StoryRegistry.catalog().find(self.model.selection)?.0.source ?? "Sources/Storybook"
+    let selection = self.editor.state.selection.primary
+    guard selection.lowerBound != selection.upperBound else { return .source(file) }
+    let first = self.document.line(containing: selection.lowerBound) + 1
+    let last = self.document.line(containing: max(selection.lowerBound, selection.upperBound - 1)) + 1
+    return .source(file, lines: first...max(first, last))
   }
 
   override func update(_ token: Int, _ context: UIContext) {
@@ -182,19 +199,25 @@ final class InspectorPanel : ModelWatcher {
     guard let story = StoryFrame.shown, story.mounted else { return Self.placeholder }
     let infos = ElementInspector.snapshot(of: story)
     let origin = infos.first?.frame?.origin ?? .zero
-    let rows: [UIElement] = infos.dropFirst().map { info in
+    // The same tree as the agent's canvas paths, when both list the same elements.
+    let nodes = StorybookCanvas.nodes(under: story)
+    let id = StorybookModel.shared.selection
+    let rows: [UIElement] = infos.enumerated().dropFirst().map { index, info in
       var line = info.type
       if let text = info.text { line += "  “\(text)”" }
       let frame = info.frame.map { rect -> String in
         let at = rect.origin - origin
         return String(format: "%.0f, %.0f   %.0f × %.0f", at.x, at.y, rect.size.x, rect.size.y)
       } ?? ""
-      return HStack(spacing: 12) {
+      let row = HStack(spacing: 12) {
         Text(line).font(Self.font).lineLimit(1)
         Spacer()
         Text(frame).font(Self.font).foregroundColor(.secondaryLabel)
       }
       .padding(Inset(left: 12 + Float(info.depth - 1) * Self.indent, top: 2, right: 12, bottom: 2))
+      guard nodes.count == infos.count else { return row }
+      let reference = CanvasOverlayLayer.reference(for: nodes[index], story: id)
+      return row.contextMenu { () -> [UIElement] in return StorybookActions.menuItems(for: [reference]) } as UIElement
     }
     let size = infos.first?.frame.map { String(format: "%.0f × %.0f", $0.size.x, $0.size.y) } ?? ""
     let list = VStack(alignment: .leading, spacing: 0) { () -> [UIElement] in return rows }

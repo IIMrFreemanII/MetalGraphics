@@ -16,6 +16,8 @@ final class StorybookAgent {
   let store: AgentChatStore
   let host: StorybookAgentHost
   let session: AgentSession
+  /// The inline actions menus and the command palette offer (`StorybookActions`), and the hooks that show the chat.
+  let actions = AgentActions()
 
   /// The comparisons of the last `golden_compare` per story, by appearance, for the graph.
   var lastGolden: [String: [String: StorybookGolden.Result]] = [:]
@@ -44,6 +46,7 @@ final class StorybookAgent {
     session = AgentSession(store: store, host: host, builtInRules: Self.builtInRules, environment: environment,
                            transportFactory: transportFactory)
     host.agent = self
+    StorybookActions.install(actions)
     session.onRelaunch = { [weak self] record in
       Task { @MainActor in await self?.relaunch(record) }
     }
@@ -56,6 +59,7 @@ final class StorybookAgent {
   /// The agent's automation commands: `chat.*`, `agent.*` and `graph.*`, merged into the app's.
   static var commands: [String: AutomationHost.Command] {
     AgentAutomation.commands { shared.session }
+      .merging(shared.actions.commands { shared.session }) { mine, _ in mine }
       .merging(AppGraphCommands.commands({ shared.graph }, baseline: { AgentCoreTools.endKey(shared.store.selectedChatID) })) { mine, _ in mine }
   }
 

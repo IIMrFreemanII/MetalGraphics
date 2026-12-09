@@ -1,3 +1,4 @@
+import MetalGraphicsAgentUI
 import MetalGraphicsLib
 import simd
 
@@ -68,6 +69,7 @@ enum StorybookDock {
         DockPanelKind("source", title: "Source") { _ in SourcePanel() },
         DockPanelKind("inspector", title: "Inspector") { _ in InspectorPanel() },
         DockPanelKind("interactions", title: "Interactions") { _ in InteractionsPanel() },
+        DockPanelKind("chat", title: "Claude", background: .groupedBackground) { _ in ChatPanel(host: StorybookPanelHost.shared) },
       ]
     ) {
       var layout = DockLayout()
@@ -89,11 +91,14 @@ enum StorybookDock {
 
   /// The addon panels' kinds, in the Panels menu's order.
   static let addonKinds = ["controls", "actions", "source", "inspector", "interactions"]
-  static let kindIDs = ["canvas"] + addonKinds
+  /// The chat panel is not in the default layout: it is shown on demand (`showChat`), a group at the
+  /// right of the canvas, and kept by the saved layout from then on.
+  static let kindIDs = ["canvas"] + addonKinds + ["chat"]
 
   /// Shows the panel of `kind`: selects its tab, or, when it was closed, puts it back where the
   /// default layout has it (a tab beside the other addon panels, else a group along the bottom).
   static func show(kind: String) {
+    if kind == "chat" { return showChat() }
     guard let title = space.kind(kind)?.title else { return }
     space.update { layout in
       if let id = layout.panels.first(where: { $0.value.kind == kind && layout.host(containing: $0.key) != nil })?.key {
@@ -112,6 +117,35 @@ enum StorybookDock {
   }
 
   static func resetLayout() { space.resetLayout() }
+
+  /// Shows the chat panel: selects its tab, or docks a group of ~340 pt at the right edge of the main host.
+  static func showChat() {
+    if let panel = space.layout.panels.first(where: { $0.value.kind == "chat" && space.layout.host(containing: $0.key) != nil }) {
+      space.select(panel: panel.key)
+      return
+    }
+    space.update { layout in
+      guard let host = layout.hosts.firstIndex(where: { $0.id == StorybookDock.host }) else { return }
+      let id = layout.addPanel(kind: "chat", title: "Claude")
+      let chat = DockNode.group([id])
+      let share: Float = 0.27
+      if case .split(var split)? = layout.hosts[host].root, split.axis == .horizontal {
+        split.children.append(chat)
+        split.fractions = split.fractions.map { $0 * (1 - share) } + [share]
+        layout.hosts[host].root = .split(split)
+      } else if let root = layout.hosts[host].root {
+        layout.hosts[host].root = .row([root, chat], fractions: [1 - share, share])
+      } else {
+        layout.hosts[host].root = chat
+      }
+      layout.select(panel: id)
+    }
+  }
+
+  static var isChatShown: Bool {
+    let layout = space.layout
+    return layout.panels.contains { $0.value.kind == "chat" && layout.host(containing: $0.key) != nil }
+  }
 
   /// The kinds of the panels the layout places, in `kindIDs` order (`storybook.inspect`'s `panels`).
   static func openKinds() -> [String] {
