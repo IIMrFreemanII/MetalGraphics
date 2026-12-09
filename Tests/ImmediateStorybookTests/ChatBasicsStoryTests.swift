@@ -5,11 +5,11 @@
 import CoreGraphics
 import XCTest
 
-/// The CompletionList, StatusBar, ChatMessage, ThinkingBlock, ApprovalCard and MentionPopup
+/// The CompletionList, StatusBar, ChatMessage, ThinkingBlock, ApprovalCard, InlinePrompt and MentionPopup
 /// stories: each selects and draws in light and dark, each play function passes, a golden of every
 /// component's first story in both appearances, and a tap that logs its action.
 final class ChatBasicsStoryTests: StorybookTestCase {
-  private static let components = ["CompletionList", "StatusBar", "ChatMessage", "ThinkingBlock", "ApprovalCard", "MentionPopup"]
+  private static let components = ["CompletionList", "StatusBar", "ChatMessage", "ThinkingBlock", "ApprovalCard", "InlinePrompt", "MentionPopup"]
 
   private func stories(of component: String) -> [StoryID] {
     Catalog.shared.allStories.filter { $0.component == component }
@@ -28,6 +28,7 @@ final class ChatBasicsStoryTests: StorybookTestCase {
       "ChatMessage": ["Assistant", "User", "System", "Rewound"],
       "ThinkingBlock": ["Open", "Streaming", "Closed", "Empty"],
       "ApprovalCard": ["Pending", "Allowed", "Allowed for the turn", "Denied"],
+      "InlinePrompt": ["Idle", "Running", "Diff Proposal", "Values Proposal"],
       "MentionPopup": ["Groups", "Second row", "Filtered", "No matches"],
     ]
     for name in Self.components {
@@ -47,7 +48,7 @@ final class ChatBasicsStoryTests: StorybookTestCase {
         }
       }
     }
-    XCTAssertGreaterThanOrEqual(drawn, 2 * 19)
+    XCTAssertGreaterThanOrEqual(drawn, 2 * 23)
   }
 
   func testEveryPlayFunctionPasses() async throws {
@@ -63,7 +64,8 @@ final class ChatBasicsStoryTests: StorybookTestCase {
         played += 1
       }
     }
-    XCTAssertEqual(played, 3, "ThinkingBlock/Closed, ApprovalCard/Pending, MentionPopup/Second row")
+    XCTAssertEqual(
+      played, 6, "ThinkingBlock/Closed, ApprovalCard/Pending, InlinePrompt/Running, Diff Proposal, Values Proposal, MentionPopup/Second row")
   }
 
   // MARK: Interactions
@@ -113,6 +115,27 @@ final class ChatBasicsStoryTests: StorybookTestCase {
     await self.expectShows("Denied")
   }
 
+  func testAnInlinePromptShowsEachStateAndLogsItsButtons() async throws {
+    try StorybookAutomation.select("InlinePrompt/Idle")
+    self.settle()
+    await self.expectShows("Send")
+    try StorybookAutomation.select("InlinePrompt/Running")
+    self.settle()
+    await self.expectShows("Reading Scene.metal")
+    try await self.tap("Stop")
+    XCTAssertEqual(Store.read { $0.actions.newestName }, "stop")
+    try StorybookAutomation.select("InlinePrompt/Diff Proposal")
+    self.settle()
+    await self.expectShows("Open in Chat")
+    try await self.tap("Open in Chat")
+    XCTAssertEqual(Store.read { $0.actions.newestName }, "open in chat")
+    try StorybookAutomation.select("InlinePrompt/Values Proposal")
+    self.settle()
+    await self.expectShows("position.x")
+    try await self.tap("Accept")
+    XCTAssertEqual(Store.read { $0.actions.newestName }, "accept")
+  }
+
   func testAMentionRowLogsTheChoice() async throws {
     try StorybookAutomation.select("MentionPopup/Groups")
     self.settle()
@@ -138,5 +161,6 @@ final class ChatBasicsStoryTests: StorybookTestCase {
   func testGoldenChatMessage() throws { try self.golden("ChatMessage") }
   func testGoldenThinkingBlock() throws { try self.golden("ThinkingBlock") }
   func testGoldenApprovalCard() throws { try self.golden("ApprovalCard") }
+  func testGoldenInlinePrompt() throws { try self.golden("InlinePrompt") }
   func testGoldenMentionPopup() throws { try self.golden("MentionPopup") }
 }

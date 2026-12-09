@@ -1,7 +1,7 @@
 import { React, cx, hue, type Common } from "../react";
 import { Icon } from "./foundation";
 import { AnimatedIcon } from "./motion";
-import { Button } from "./controls";
+import { Button, TextField } from "./controls";
 import { KindBadge, ListRow } from "./lists";
 import { Popover } from "./containers";
 
@@ -435,6 +435,91 @@ export function ApprovalCard({
         </div>
       )}
     </div>
+  );
+}
+
+// ── InlinePrompt ────────────────────────────────────────────────────────
+
+export type InlinePromptPhase = "idle" | "running" | "diff" | "values" | "accepted" | "rejected";
+
+export interface InlineValueRow {
+  name: string;
+  before: string;
+  after: string;
+}
+
+/**
+ * A small popover for editing in place with an agent, on popover glass (radius 10, padding 8, at most
+ * 360 wide): a one-line instruction field and Send; while `running` the field is locked and a spinner,
+ * the `status` and Stop show; a `diff` or `values` proposal shows the change over Accept (prominent),
+ * Reject (bordered) and Open in Chat (borderless); `accepted` and `rejected` show the answer over the
+ * free field. Mirrors `InlinePrompt`, `InlinePromptState`.
+ */
+export function InlinePrompt({
+  phase = "idle",
+  placeholder = "Ask Claude to change this…",
+  value,
+  status,
+  diff,
+  values,
+  state,
+  className,
+  style,
+}: Common & {
+  phase?: InlinePromptPhase;
+  placeholder?: string;
+  value?: string;
+  status?: string;
+  diff?: { file: string; lines: DiffLine[] };
+  values?: { title: string; rows: InlineValueRow[] };
+}) {
+  const locked = phase === "running" || phase === "diff" || phase === "values";
+  const proposal = phase === "diff" || phase === "values";
+  return (
+    <Popover className={cx("mg-inline-prompt", className)} style={style}>
+      <div className="mg-inline-prompt__body" data-state={state}>
+        {(phase === "accepted" || phase === "rejected") && (
+          <div className="mg-inline-prompt__resolved">{phase === "accepted" ? "Accepted" : "Rejected"}</div>
+        )}
+        <div className="mg-inline-prompt__field">
+          <TextField placeholder={placeholder} value={value} label="Instruction" state={locked ? "disabled" : undefined} />
+          {!locked && (
+            <Button variant="prominent" disabled={!value}>
+              Send
+            </Button>
+          )}
+        </div>
+        {phase === "running" && (
+          <div className="mg-inline-prompt__status">
+            <AnimatedIcon glyph="spinner" loop size={14} color="accent" />
+            {status && <span className="mg-inline-prompt__status-text">{status}</span>}
+            <Button variant="bordered">Stop</Button>
+          </div>
+        )}
+        {phase === "diff" && diff && <DiffView title={diff.file} lines={diff.lines} maxVisibleLines={12} />}
+        {phase === "values" && values && (
+          <div className="mg-inline-prompt__values">
+            <div className="mg-inline-prompt__values-title">{values.title}</div>
+            {values.rows.map((row) => (
+              <div key={row.name} className="mg-inline-prompt__value">
+                <span className="mg-inline-prompt__value-name">{row.name}</span>
+                <span className="mg-inline-prompt__value-before">{row.before}</span>
+                <Icon name="chevronRight" color="tertiaryLabel" />
+                <span className="mg-inline-prompt__value-after">{row.after}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {proposal && (
+          <div className="mg-inline-prompt__decision">
+            <Button variant="prominent">Accept</Button>
+            <Button variant="bordered">Reject</Button>
+            <span className="mg-inline-prompt__spacer" />
+            <Button variant="borderless">Open in Chat</Button>
+          </div>
+        )}
+      </div>
+    </Popover>
   );
 }
 

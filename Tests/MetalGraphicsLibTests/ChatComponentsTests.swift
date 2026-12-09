@@ -277,6 +277,51 @@ final class ChatComponentsTests: XCTestCase {
     XCTAssertEqual(decisions, [.deny])
   }
 
+  // MARK: - InlinePrompt
+
+  func testAnInlinePromptWalksItsStatesAndReportsItsButtons() {
+    var sent: [String] = []
+    var log: [String] = []
+    let prompt = InlinePrompt(
+      onSend: { sent.append($0) }, onStop: { log.append("stop") }, onAccept: { log.append("accept") },
+      onReject: { log.append("reject") }, onOpenInChat: { log.append("chat") })
+    let h = UIHarness(size: float2(600, 500)) { prompt }
+    h.settle()
+    XCTAssertTrue(texts(h).contains("Send"))
+    XCTAssertFalse(texts(h).contains("Stop"))
+    // Send waits for text.
+    h.click(at: center(text(h, "Send")))
+    XCTAssertEqual(sent, [])
+
+    prompt.setState(.running(status: "Reading Scene.metal"), h.context)
+    h.settle()
+    XCTAssertTrue(texts(h).contains("Reading Scene.metal"))
+    XCTAssertFalse(texts(h).contains("Send"))
+    h.click(at: center(text(h, "Stop")))
+    XCTAssertEqual(log, ["stop"])
+
+    prompt.setState(.proposal(.diff(file: "Scene.metal", old: "a\nb", new: "a\nc")), h.context)
+    h.settle()
+    XCTAssertTrue(texts(h).contains("Scene.metal"))
+    h.click(at: center(text(h, "Accept")))
+    h.click(at: center(text(h, "Reject")))
+    h.click(at: center(text(h, "Open in Chat")))
+    XCTAssertEqual(log, ["stop", "accept", "reject", "chat"])
+
+    prompt.setState(.proposal(.values(title: "Cube", rows: [InlineValueRow(name: "color", before: "grey", after: "red")])), h.context)
+    h.settle()
+    XCTAssertTrue(texts(h).contains("color") && texts(h).contains("red") && texts(h).contains("Cube"))
+
+    prompt.setState(.resolved(accepted: true), h.context)
+    h.settle()
+    XCTAssertTrue(texts(h).contains("Accepted"))
+    XCTAssertTrue(texts(h).contains("Send"))
+    XCTAssertEqual(prompt.text, "")
+    prompt.setState(.idle, h.context)
+    h.settle()
+    XCTAssertFalse(texts(h).contains("Accepted"))
+  }
+
   // MARK: - ChatComposer
 
   func testAComposerClampsItsEditorAndSwapsSendForStop() {
