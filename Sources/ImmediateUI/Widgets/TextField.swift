@@ -350,14 +350,10 @@ extension ImmediateContext {
     return (text as NSString).substring(with: NSRange(location: lo, length: hi - lo))
   }
 
-  /// The width of `text`'s first `offset` UTF-16 units in `font`.
+  /// Where a caret after `text`'s first `offset` UTF-16 units goes in `font`. Trailing spaces
+  /// count: a laid-out width leaves them out, so a typed space would not move the caret.
   private static func width(of text: String, upTo offset: Int32, font: TextFont) -> Float {
-    guard offset > 0 else { return 0 }
-    let prefix = (text as NSString).substring(to: Int(offset))
-    return layoutText(
-      runs: [TextRunInput(string: prefix, style: TextRunStyle(font: font))], paragraph: TextParagraph(lineLimit: 1),
-      maxSize: nil, keepsFirstLine: true
-    ).size.x
+    caretOffset(text, utf16: Int(offset), font: font)
   }
 
   /// The UTF-16 offset nearest to `x` points into `text`, by bisection over prefix widths.
