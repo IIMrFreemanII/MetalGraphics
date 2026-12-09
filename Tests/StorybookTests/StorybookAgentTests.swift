@@ -271,7 +271,7 @@ final class StorybookAgentTests: StorybookTestCase {
       gate.check(tool: "Edit", input: ["file_path": .string(path)], mode: .auto, inline: false)
     }
     XCTAssertEqual(edit("Sources/Storybook/StorybookApp.swift"), .allow)
-    XCTAssertEqual(edit("Tests/StorybookTests/StorybookAgentTests.swift"), .allow)
+    XCTAssertEqual(edit("Tests/StorybookTests/ComponentGoldenTests.swift"), .allow)
     XCTAssertEqual(edit("DesignSystemWeb/meta.mjs"), .allow)
     for path in ["Package.swift", "Sources/Renderer/RendererApp.swift", "Sources/MetalGraphicsAgent/AgentSession.swift", "../outside.swift"] {
       guard case .deny = edit(path) else { return XCTFail("\(path) must be denied") }
@@ -312,6 +312,27 @@ final class StorybookAgentTests: StorybookTestCase {
       "file": .string(file), "old_string": "no such text anywhere", "new_string": "b",
     ])) { error in XCTAssertEqual((error as? AutomationError)?.code, "old_string_mismatch") }
     XCTAssertThrowsError(try host.previewChange(kind: "scene", arguments: [:]))
+  }
+
+  /// Inside the allowlisted folders, the agent's own code is still out of reach: an edit in place
+  /// cannot propose a change to it, and the built-in tools are denied it in every mode.
+  func testTheAgentCannotChangeItsOwnCode() throws {
+    let host = StorybookAgent.shared.host
+    let root = try XCTUnwrap(StorybookAgent.sourceRoot)
+    let gate = AgentPermissionGate(root: root, rules: StorybookAgent.builtInRules)
+    for file in ["Sources/Storybook/Agent/StorybookAgent.swift", "Sources/Storybook/UI/InlineEditLayer.swift",
+                 "Sources/Storybook/UI/CanvasOverlay.swift", "Tests/StorybookTests/StorybookChatTests.swift",
+                 "Sources/MetalGraphicsLib/RetainedModeUI/Chat/ApprovalCard.swift"] {
+      XCTAssertThrowsError(try host.previewChange(kind: "source", arguments: [
+        "file": .string(file), "old_string": "import", "new_string": "import",
+      ]), file) { error in XCTAssertEqual((error as? AutomationError)?.code, "file_not_allowed") }
+      for mode in AgentMode.allCases {
+        guard case .deny = gate.check(tool: "Edit", input: ["file_path": .string(file)], mode: mode, inline: false) else {
+          return XCTFail("\(file) must be denied in \(mode)")
+        }
+      }
+    }
+    XCTAssertEqual(gate.check(tool: "Edit", input: ["file_path": "Sources/Storybook/Stories/ControlStories.swift"], mode: .auto, inline: false), .allow)
   }
 
   func testArgsChangePreviewsAndApplies() throws {

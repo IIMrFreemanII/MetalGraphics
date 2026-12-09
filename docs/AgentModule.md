@@ -63,7 +63,13 @@ A command is judged part by part: the commands of a pipeline and of an `&&`, `||
 without `-exec` or `-delete`, `sed -n`, `git status/diff/log/show`, `cd`…) or the app's `readOnlyCommands`.
 `2>&1`, `>/dev/null` and `2>/dev/null` are harmless; command substitution (`$(…)`, backticks), heredocs, a
 redirection that writes a file and a background `&` always get a card. `alwaysAskCommands` (a full `swift test`, the
-benchmarks) ask in Ask and Auto, piped or not, and are denied in Plan. A denial
+benchmarks) ask in Ask and Auto, piped or not, and are denied in Plan.
+
+**The agent's own code is out of reach.** `AgentBuiltInRules.protectedPaths` (default `agentOwnPaths`: the module and
+its UI, their tests, the apps' `Agent` folders, the library's chat components, `.claude`, `CLAUDE.md`, `.mcp.json` and
+`Package.swift`; an app adds its own) are denied to Edit and Write in every mode, even with approval, and so is any
+command that is not read-only and names one. Edit-in-place proposals go through the same check. Reading them is
+allowed, and the shared system prompt tells the agent to leave such changes to the user. A denial
 reaches the model as a message it can read; the turn goes on. Before an Edit or Write runs, the session stores the
 file's text in the turn's checkpoint; when the tool returns it records a diff block. **Undo turn** puts the files back
 if nothing changed them since, **Rewind** restores the oldest text of every file edited from that turn on, and a

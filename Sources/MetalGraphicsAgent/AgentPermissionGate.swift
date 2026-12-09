@@ -11,14 +11,29 @@ public struct AgentBuiltInRules: Sendable, Equatable {
   public var readOnlyCommands: [String]
   /// Regular expressions of commands that ask in every mode (long or costly runs).
   public var alwaysAskCommands: [String]
+  /// Paths (relative to the project root; a folder covers what is inside it) the agent may never
+  /// change, in any mode and even with the user's approval: its own code, its tests and the
+  /// project's agent settings. Reading them is allowed.
+  public var protectedPaths: [String]
 
   public init(writeFolders: [String] = [], autoCommands: [String] = [], readOnlyCommands: [String] = [],
-              alwaysAskCommands: [String] = []) {
+              alwaysAskCommands: [String] = [], protectedPaths: [String] = AgentBuiltInRules.agentOwnPaths) {
     self.writeFolders = writeFolders
     self.autoCommands = autoCommands
     self.readOnlyCommands = readOnlyCommands
     self.alwaysAskCommands = alwaysAskCommands
+    self.protectedPaths = protectedPaths
   }
+
+  /// The agent's own code in this package, and the files that configure Claude Code and the build.
+  /// Apps add their own agent folders.
+  public static let agentOwnPaths = [
+    "Sources/MetalGraphicsAgent", "Sources/MetalGraphicsAgentUI", "Tests/MetalGraphicsAgentTests",
+    // The chat components the panel draws its approval, choice and change cards with.
+    "Sources/MetalGraphicsLib/RetainedModeUI/Chat",
+    "Sources/Renderer/Agent", "Sources/Storybook/Agent",
+    ".claude", "CLAUDE.md", ".mcp.json", "Package.swift",
+  ]
 
   public static let none = AgentBuiltInRules()
 }
@@ -58,6 +73,9 @@ public struct AgentPermissionGate: Sendable {
       guard let raw = Self.path(of: input), let path = relative(raw) else {
         return .deny("\(tool) needs a file inside the project (\(root.path)).")
       }
+      if let owner = protectedPath(path) {
+        return .deny("\(path) is part of the agent itself (\(owner)); the agent may not change its own code or settings, in any mode.")
+      }
       guard let folder = writeFolder(path) else {
         return .deny("\(path) is outside the folders this app may change: \(rules.writeFolders.joined(separator: ", ")).")
       }
@@ -90,6 +108,11 @@ public struct AgentPermissionGate: Sendable {
           : "Inline edit: only read-only commands run.")
       }
       if readOnly { return .allow }
+      // A command that changes things and names the agent's own code is refused: the agent may
+      // not change itself, through Bash either.
+      if let owner = rules.protectedPaths.first(where: { mentions(command, $0) }) {
+        return .deny("This command touches the agent's own code or settings (\(owner)); the agent may not change itself, in any mode.")
+      }
       if mode == .auto, let parts, !parts.isEmpty,
          parts.allSatisfy({ matches($0, readOnlyPatterns) || matches($0, rules.autoCommands) }) {
         return .allow
@@ -122,6 +145,20 @@ public struct AgentPermissionGate: Sendable {
     if path == root.path { return "" }
     guard path.hasPrefix(base) else { return nil }
     return String(path.dropFirst(base.count))
+  }
+
+  /// The protected path a relative path is in, if any.
+  public func protectedPath(_ path: String) -> String? {
+    rules.protectedPaths.first { owner in
+      let folder = owner.hasSuffix("/") ? String(owner.dropLast()) : owner
+      return path == folder || path.hasPrefix(folder + "/")
+    }
+  }
+
+  /// Whether a command names a protected path (relative, or absolute under the root).
+  func mentions(_ command: String, _ owner: String) -> Bool {
+    let folder = owner.hasSuffix("/") ? String(owner.dropLast()) : owner
+    return command.contains(folder) || command.contains(root.appendingPathComponent(folder).path)
   }
 
   /// The allowlisted folder a relative path is in.

@@ -122,7 +122,7 @@ final class AgentPermissionGateTests: XCTestCase {
       "swift build & sleep 1",                     // a background job
       "cat <<EOF\nx\nEOF",
       "ls $(pwd)",
-      "awk '{print > \"out\"}' Package.swift",
+      "awk '{print > \"out\"}' README.md",
       "rm -rf .build | tail",
     ] {
       guard case .ask = check(command, .auto) else { return XCTFail("asks in Auto: \(command)") }
@@ -138,6 +138,40 @@ final class AgentPermissionGateTests: XCTestCase {
     XCTAssertNil(AgentPermissionGate.segments("echo `id`"))
     XCTAssertNil(AgentPermissionGate.segments("swift build > out.txt"))
     XCTAssertNil(AgentPermissionGate.segments("echo 'unclosed"))
+  }
+
+  /// The agent never changes its own code, tests or settings: not in Auto, not with approval, not
+  /// through Bash. It may still read them.
+  func testTheAgentsOwnCodeIsNeverWritable() throws {
+    let rules = AgentBuiltInRules(writeFolders: ["Sources", "Tests"], autoCommands: [#"swift build"#, #"cp .*"#])
+    let gate = AgentPermissionGate(root: root, rules: rules)
+    func path(_ relative: String) -> AutomationValue { .string(root.appendingPathComponent(relative).path) }
+    for file in ["Sources/MetalGraphicsAgent/AgentSession.swift", "Sources/MetalGraphicsAgentUI/ChatPanel.swift",
+                 "Sources/Storybook/Agent/StorybookAgent.swift", "Sources/Renderer/Agent/AgentToolHost.swift",
+                 "Sources/MetalGraphicsLib/RetainedModeUI/Chat/ApprovalCard.swift", "Tests/MetalGraphicsAgentTests/X.swift",
+                 "CLAUDE.md", ".claude/settings.json", "Package.swift"] {
+      for mode in AgentMode.allCases {
+        for tool in ["Edit", "Write"] {
+          guard case .deny(let message) = gate.check(tool: tool, input: ["file_path": path(file)], mode: mode, inline: false,
+                                                     allowedForTurn: ["\(tool):Sources", "\(tool):Tests"]) else {
+            return XCTFail("\(tool) \(file) in \(mode) must be denied")
+          }
+          XCTAssertTrue(message.contains("its own code"), message)
+        }
+      }
+      XCTAssertEqual(gate.check(tool: "Read", input: ["file_path": path(file)], mode: .plan, inline: false), .allow, "reading is fine")
+    }
+    XCTAssertEqual(gate.check(tool: "Edit", input: ["file_path": path("Sources/Storybook/Stories/X.swift")], mode: .auto, inline: false), .allow,
+                   "the rest of the allowlist stays writable")
+    guard case .deny = gate.check(tool: "Bash", input: ["command": "cp /tmp/x Sources/MetalGraphicsAgent/AgentSession.swift"], mode: .auto, inline: false) else {
+      return XCTFail("a command that writes the agent's code is denied, even when it matches an auto command")
+    }
+    guard case .deny = gate.check(tool: "Bash", input: ["command": .string("rm -rf \(root.path)/Sources/Storybook/Agent")], mode: .ask, inline: false) else {
+      return XCTFail("absolute paths count too")
+    }
+    XCTAssertEqual(gate.check(tool: "Bash", input: ["command": "grep -rn Session Sources/MetalGraphicsAgent | head"], mode: .auto, inline: false), .allow,
+                   "read-only commands may read it")
+    XCTAssertEqual(gate.check(tool: "Bash", input: ["command": "swift build"], mode: .auto, inline: false), .allow)
   }
 
   func testTheAnswerHasThePromptToolShape() {
