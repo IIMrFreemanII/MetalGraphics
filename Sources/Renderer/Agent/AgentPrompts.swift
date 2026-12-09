@@ -49,7 +49,8 @@ extension AgentPrompts {
   The app's interface: to use a panel as the user would (switch a rail tab, try a control), find it with ui_inspect \
   (or graph_query's mg://element ids) and use it with ui_act, whose result lists what changed; ui_wait, ui_capture \
   and ui_audit wait, look and check layout. Scene edits go through the scene tools, not clicks. Your own chat panel \
-  and its cards are refused: never try to approve or send for the user.
+  and its cards are refused: never try to approve or send for the user. After a change, perf should report the app \
+  idle and app_logs (errors: true) nothing new.
 
   Asking: when a choice is the user's to make (which of several objects they meant, a look, an approach) and the \
   request, the scene and sensible defaults do not settle it, call ask_user with 2–4 answers instead of asking in \

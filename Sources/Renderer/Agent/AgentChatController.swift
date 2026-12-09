@@ -144,6 +144,7 @@ final class RendererAgentHost: AgentSessionHost {
   }
 
   func call(_ tool: String, arguments: AutomationValue, turn: AgentTurnInfo) async -> AgentToolOutcome {
+    if let logs = AgentLogCapture.shared.call(tool, arguments, chatID: turn.chatID, turnStart: turn.started) { return logs }
     let context = AgentToolContext(
       chatID: turn.chatID, turnNumber: turn.turnNumber, undoGroup: turn.undoGroup, viewportID: turn.scope,
       nextRender: { [weak turn] in MainActor.assumeIsolated { turn?.nextImage() ?? 1 } },

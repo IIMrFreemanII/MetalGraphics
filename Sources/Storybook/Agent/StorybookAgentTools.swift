@@ -50,7 +50,7 @@ enum StorybookAgentTools {
   ]
 
   static var catalog: AgentToolCatalog {
-    AgentToolCatalog(definitions: definitions + AgentUITools.definitions + AgentDevTools.definitions(defaultProduct: "Storybook") + AgentCoreTools.all,
+    AgentToolCatalog(definitions: definitions + AgentUITools.definitions + [AgentLogCapture.definition] + AgentDevTools.definitions(defaultProduct: "Storybook") + AgentCoreTools.all,
                      relations: ["story_set_args": "edited", "golden_update": "edited"])
   }
 
@@ -63,7 +63,7 @@ enum StorybookAgentTools {
     case "design_reference": return a["component"].string ?? "shown story"
     case "app_relaunch": return a["reason"].string ?? ""
     case "ref_read": return a["uri"].string ?? ""
-    default: return AgentUITools.summary(tool, a) ?? AgentDevTools.summary(tool, a) ?? AgentCoreTools.summary(tool, a) ?? ""
+    default: return AgentUITools.summary(tool, a) ?? AgentLogCapture.summary(tool, a) ?? AgentDevTools.summary(tool, a) ?? AgentCoreTools.summary(tool, a) ?? ""
     }
   }
 
@@ -118,6 +118,8 @@ extension StorybookAgent {
         let (snapshot, image) = await host.snapshot(reference, chat: chat)
         let text = AgentPrompts.encode(["uri": .string(uri), "label": .string(snapshot.label), "now": snapshot.snapshot]) ?? "{}"
         return image.map { AgentToolOutcome.image($0, text: text) } ?? .text(text)
+      case "app_logs":
+        return AgentLogCapture.shared.call(tool, a, chatID: turn.chatID, turnStart: turn.started) ?? .text("Unknown tool \(tool).", isError: true)
       case "build", "run_tests":
         guard let root = StorybookAgent.launchProfile.projectRoot else {
           return .text("This Storybook has no project folder: builds and tests need a debug build run from the package.", isError: true)

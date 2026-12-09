@@ -32,6 +32,8 @@ enum RendererApp {
     // Windows count their frames, for the app graph's frame stats (the chat agent reads them):
     // two clock reads and a few additions per frame. Before any window opens.
     AutomationFrameStats.isRecording = true
+    // What the app prints, for the agent's app_logs; still shown in the terminal.
+    AgentLogCapture.shared.start()
     // A running chat turn is stopped, and every chat saved, when the app quits.
     let termination = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
       MainActor.assumeIsolated { AgentChatController.shared.shutDown() }

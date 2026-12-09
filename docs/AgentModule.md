@@ -71,6 +71,18 @@ ancestors run through its anchor) and a drag that ends there; a key or typed tex
 ⌘ or ⌃ key that would choose a menu item named Quit, Close, Hide, Minimize or Claude. So the agent cannot approve its
 own cards, switch its own mode, send itself a message or close the window.
 
+### Watching the app run: `app_logs`, `perf`
+
+`AgentLogCapture` (in `MetalGraphicsAgent`): at launch an app calls `AgentLogCapture.shared.start()`, which puts stdout
+and stderr through pipes into a ring of the last 2,000 lines, timestamped, and on to the original descriptors, so the
+terminal still shows them (stdout becomes line-buffered). It never starts under XCTest. `app_logs` (read-only):
+`since` `turn_start` (default, `AgentTurnInfo.started`), `last_call` (the chat's previous `app_logs`) or `all`;
+`errors: true` keeps lines naming an error, warning, failure, assertion, fatal error, exception or crash; `search`;
+`lines` (default 100). stderr lines are marked `!`. `perf` (read-only, in `AgentUITools`): automation's `perf` in
+process for `duration` seconds (default 1, at most 5): per window the frames, how many drew, mean and max ms, slow
+frames and idle, and the process's CPU. Both apps record frame stats from launch (`AutomationFrameStats.isRecording`:
+two clock reads and a few additions per frame). The shared prompt says to check both after a change.
+
 ### Builds and tests: `build`, `run_tests`
 
 `AgentDevTools` (in `MetalGraphicsAgent`, for apps with a project root: the Storybook) runs SwiftPM in the root as a
