@@ -52,11 +52,17 @@ An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "
 | | Read, Glob, Grep, Skill | Edit, Write | Bash |
 | --- | --- | --- | --- |
 | Paths | inside the root (after `..` and symlinks) | inside `writeFolders` | — |
-| Ask | allow | approval card | approval card |
-| Auto | allow | allow | allow when it matches `autoCommands` and does not chain (`&&`, `;`, `|`, `$(`…), else a card |
-| Plan, inline | allow | deny | `readOnlyCommands` only |
+| Ask | allow | approval card | read-only commands run, others get a card |
+| Auto | allow | allow | runs when every part is read-only or matches `autoCommands`, else a card |
+| Plan, inline | allow | deny | read-only commands only |
 
-`alwaysAskCommands` (a full `swift test`, the benchmarks) ask in Ask and Auto and are denied in Plan. A denial
+A command is judged part by part: the commands of a pipeline and of an `&&`, `||` or `;` chain each have to pass, so
+`swift build --product Storybook 2>&1 | tail -3` runs in Auto. Read-only means
+`AgentPermissionGate.standardReadOnlyCommands` (`ls`, `cat`, `head`, `tail`, `grep`, `rg`, `wc`, `sort`, `find`
+without `-exec` or `-delete`, `sed -n`, `git status/diff/log/show`, `cd`…) or the app's `readOnlyCommands`.
+`2>&1`, `>/dev/null` and `2>/dev/null` are harmless; command substitution (`$(…)`, backticks), heredocs, a
+redirection that writes a file and a background `&` always get a card. `alwaysAskCommands` (a full `swift test`, the
+benchmarks) ask in Ask and Auto, piped or not, and are denied in Plan. A denial
 reaches the model as a message it can read; the turn goes on. Before an Edit or Write runs, the session stores the
 file's text in the turn's checkpoint; when the tool returns it records a diff block. **Undo turn** puts the files back
 if nothing changed them since, **Rewind** restores the oldest text of every file edited from that turn on, and a

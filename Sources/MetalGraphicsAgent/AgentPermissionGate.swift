@@ -74,18 +74,26 @@ public struct AgentPermissionGate: Sendable {
     if tool == "Bash" {
       let command = input["command"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       guard !command.isEmpty else { return .deny("Bash needs a command.") }
-      let readOnly = matches(command, rules.readOnlyCommands)
       let scope = "Bash:" + command.split(separator: " ").prefix(2).joined(separator: " ")
-      if matches(command, rules.alwaysAskCommands) {
+      // Each part of a pipeline or chain is judged on its own; nil when the command does what no
+      // pattern can vouch for (substitution, a redirection that writes a file, a background job).
+      let parts = Self.segments(command)
+      let readOnlyPatterns = Self.standardReadOnlyCommands + rules.readOnlyCommands
+      if matches(command, rules.alwaysAskCommands) || (parts ?? []).contains(where: { matches($0, rules.alwaysAskCommands) }) {
         if mode == .plan || inline { return .deny("This command needs the user's approval; it is not available in Plan mode or an inline edit.") }
         return .ask(title: "Run a long command?", detail: command, scope: "\(scope)#\(command)")
       }
+      let readOnly = parts.map { !$0.isEmpty && $0.allSatisfy { matches($0, readOnlyPatterns) } } ?? false
       if mode == .plan || inline {
         return readOnly ? .allow : .deny(mode == .plan
-          ? "Plan mode: only read-only commands run (\(rules.readOnlyCommands.isEmpty ? "none" : "git status, git diff…")). Investigate, then call propose_plan."
+          ? "Plan mode: only read-only commands run (ls, grep, git status, git diff…). Investigate, then call propose_plan."
           : "Inline edit: only read-only commands run.")
       }
-      if mode == .auto, readOnly || (!Self.chains(command) && matches(command, rules.autoCommands)) { return .allow }
+      if readOnly { return .allow }
+      if mode == .auto, let parts, !parts.isEmpty,
+         parts.allSatisfy({ matches($0, readOnlyPatterns) || matches($0, rules.autoCommands) }) {
+        return .allow
+      }
       if allowedForTurn.contains(scope) { return .allow }
       return .ask(title: "Run a command?", detail: command, scope: scope)
     }
@@ -127,21 +135,94 @@ public struct AgentPermissionGate: Sendable {
     }
   }
 
-  /// Whether a command chains or substitutes others, which a pattern cannot vouch for. Text in
-  /// single quotes is literal (`--filter 'A|B'`); in double quotes only substitution counts.
-  static func chains(_ command: String) -> Bool {
+  /// Read-only utilities every app's agent may run in any mode, alone or in a pipeline: listing,
+  /// searching, reading and filtering output. Whole-command regular expressions.
+  public static let standardReadOnlyCommands = [
+    #"(cat|head|tail|wc|sort|uniq|cut|tr|nl|column|file|stat|du|df|which|pwd|echo|printf|true|date|basename|dirname|realpath|tree|cmp|diff|jq)( .*)?"#,
+    #"(grep|egrep|fgrep|rg)( .*)?"#,
+    #"ls( .*)?"#,
+    #"cd( .*)?"#,
+    #"find(?!.*\s-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)\b)( .*)?"#,
+    #"sed -n( .*)?"#,
+    #"awk(?!.*(system|>|\|))( .*)?"#,
+    #"git (status|diff|log|show|blame|rev-parse|ls-files|grep|shortlog|describe)( .*)?"#,
+    #"swift (--version|package (describe|dump-package|show-dependencies))( .*)?"#,
+  ]
+
+  /// A shell command split into its simple commands (the parts of pipelines and of `&&`, `||`
+  /// and `;` chains), with harmless redirections removed (`2>&1`, `>/dev/null`, `2>/dev/null`).
+  /// Nil when it does something a pattern cannot vouch for: command or process substitution, a
+  /// heredoc or input redirection, a redirection that writes a file, a background `&`, an
+  /// unclosed quote or a newline. Text in single quotes is literal; in double quotes only
+  /// substitution counts.
+  static func segments(_ command: String) -> [String]? {
+    var parts: [String] = []
+    var current = ""
     var single = false, double = false
-    var previous: Character = " "
-    for character in command {
-      defer { previous = character }
-      if character == "'" && !double { single.toggle(); continue }
-      if character == "\"" && !single { double.toggle(); continue }
-      if single { continue }
-      if character == "`" || (previous == "$" && character == "(") { return true }
-      if double { continue }
-      if ";|&<>\n".contains(character) { return true }
+    let characters = Array(command)
+    var index = 0
+    func flush() {
+      let trimmed = current.trimmingCharacters(in: .whitespaces)
+      if !trimmed.isEmpty { parts.append(trimmed) }
+      current = ""
     }
-    return single || double
+    while index < characters.count {
+      let character = characters[index]
+      let next: Character? = index + 1 < characters.count ? characters[index + 1] : nil
+      if character == "'" && !double { single.toggle(); current.append(character); index += 1; continue }
+      if character == "\"" && !single { double.toggle(); current.append(character); index += 1; continue }
+      if single { current.append(character); index += 1; continue }
+      if character == "`" || (character == "$" && next == "(") { return nil }
+      if character == "\\", let next { current.append(character); current.append(next); index += 2; continue }
+      if double { current.append(character); index += 1; continue }
+      switch character {
+      case "\n", "\r": return nil
+      case ";": flush(); index += 1
+      case "|":
+        flush()
+        index += next == "|" ? 2 : 1
+      case "&":
+        if next == "&" { flush(); index += 2 }
+        else if next == ">" {
+          // `&>/dev/null`: both streams to nowhere.
+          guard let end = Self.redirectionTarget(characters, from: index + 2) else { return nil }
+          index = end
+        } else { return nil }
+      case "<": return nil
+      case ">":
+        // A file descriptor right before it (`2>`) belongs to the redirection.
+        if let last = current.last, last.isNumber,
+           current.dropLast().last.map({ $0 == " " }) ?? true { current.removeLast() }
+        var start = index + 1
+        if start < characters.count, characters[start] == ">" { start += 1 }
+        guard let end = Self.redirectionTarget(characters, from: start) else { return nil }
+        index = end
+      default:
+        current.append(character)
+        index += 1
+      }
+    }
+    guard !single, !double else { return nil }
+    flush()
+    return parts
+  }
+
+  /// The end of a harmless redirection target starting at `start` (`&1`, `&2` or `/dev/null`),
+  /// or nil when it writes somewhere else.
+  private static func redirectionTarget(_ characters: [Character], from start: Int) -> Int? {
+    var index = start
+    while index < characters.count, characters[index] == " " { index += 1 }
+    var target = ""
+    while index < characters.count, !" ;|&<>".contains(characters[index]) {
+      target.append(characters[index])
+      index += 1
+    }
+    if target == "/dev/null" { return index }
+    if target.isEmpty, index < characters.count, characters[index] == "&" {
+      let digit = index + 1 < characters.count ? characters[index + 1] : " "
+      return digit == "1" || digit == "2" ? index + 2 : nil
+    }
+    return nil
   }
 
   /// The answer the CLI expects from the permission prompt tool.
