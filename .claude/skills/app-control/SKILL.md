@@ -92,7 +92,10 @@ The Chat column runs Claude Code with the user's sign-in (`claude auth login`; n
 - `chat.stop`; `chat.mode` (`ask`, `auto`, `plan`); `chat.model` (an alias or ID, empty for the default).
 - `chat.decide` (`allowOnce`, `allowForTurn`, `deny`) answers a pending approval; `chat.undo`, `chat.rewind`, `chat.runPlan` take a `turn` number.
 
-A turn costs the user's Claude usage: send one only when the task needs it. More in [Automation.md](../../../docs/Automation.md#chat) and [Renderer.md](../../../docs/Renderer.md#chat-with-claude).
+- `chat.events` (the run's recent app events and the chat's idle ones), `chat.inline` (`uri`, `text`: an inline edit whose change is proposed), `chat.accept` / `chat.reject` (the latest proposal).
+- `agent.tools` lists the app's agent tools; `agent.call` (`tool`, `arguments`) runs one outside a turn, as Auto, with no Claude usage. `agent.actions` (`uris`) and `agent.act` (`title`, `uris`) list and run the inline actions.
+
+These come from the shared agent module, so the Storybook has the same `chat.*`, `agent.*` and `graph.*` commands. A launched session's agent tools also appear as MCP tools named `<app>_<tool>` (`renderer_scene_inspect`, `storybook_story_select`). A turn costs the user's Claude usage: send one only when the task needs it; prefer `agent.call` to check a tool. More in [Automation.md](../../../docs/Automation.md#chat), [AgentModule.md](../../../docs/AgentModule.md) and [Renderer.md](../../../docs/Renderer.md#chat-with-claude).
 
 To test navigation through real input, use `act` with right-button `mouseDown`, `pointer` motion, and `keyDown`/`keyUp` for WASD/QE. Headless `step` advances held movement; release keys and the mouse in cleanup. Held inputs default to zero settling frames. Click and drag accept `modifiers` and `button`, so Command-click tests actual multi-selection. The viewport only flies while right mouse is captured; prompt typing must not move it.
 
