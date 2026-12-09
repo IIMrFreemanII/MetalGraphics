@@ -228,6 +228,16 @@ public func caretOffsets(_ text: String, font: TextFont) -> [Float] {
   return offsets
 }
 
+/// Where a caret at UTF-16 `offset` goes in `text` set on one line, in points from the leading
+/// edge: one shaping, no array. Trailing spaces count, as in `caretOffsets`.
+public func caretOffset(_ text: String, utf16 offset: Int, font: TextFont) -> Float {
+  guard offset > 0, !text.isEmpty, font.size > 0, font.size.isFinite else { return 0 }
+  let ctFont = FontManager.shared.face(for: font).font
+  let string = NSAttributedString(string: text, attributes: [.init(kCTFontAttributeName as String): ctFont])
+  let line = CTLineCreateWithAttributedString(string)
+  return Float(CTLineGetOffsetForStringIndex(line, min(offset, string.length), nil))
+}
+
 public func caretOffsets(_ text: String, style: TextStyle = TextStyle()) -> [Float] {
   caretOffsets(text, font: style.textFont)
 }

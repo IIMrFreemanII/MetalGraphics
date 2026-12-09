@@ -49,6 +49,25 @@ final class ImmediateTextFieldTests: XCTestCase {
     XCTAssertEqual(h.context.automationNodes().first { $0.label == "Name" }?.text, "AXd")
   }
 
+  /// A typed space moves the caret, and so draws a frame, before the next character: a laid-out
+  /// width leaves trailing spaces out, so the caret once stayed put until the next letter.
+  func testTypedSpaceMovesTheCaretAtOnce() {
+    let model = Model()
+    let h = harness(model)
+    h.tap("Name")
+    type(h, "Ada")
+    h.step()
+    let before = h.content.textInputSnapshot().caretRect.minX
+    let renders = h.renders
+    type(h, " ")
+    XCTAssertEqual(model.name, "Ada ")
+    let afterSpace = h.content.textInputSnapshot().caretRect.minX
+    XCTAssertGreaterThan(afterSpace - before, 3, "the caret moved a space's width")
+    XCTAssertGreaterThan(h.renders, renders, "and the field drew it")
+    type(h, " ")
+    XCTAssertGreaterThan(h.content.textInputSnapshot().caretRect.minX - afterSpace, 3, "a second space moves it again")
+  }
+
   func testSelectAllReplacesAndShiftArrowsSelect() {
     let model = Model()
     model.name = "hello"
