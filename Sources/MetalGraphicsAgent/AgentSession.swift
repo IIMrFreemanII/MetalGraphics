@@ -541,12 +541,13 @@ public final class AgentSession {
       if mode == .plan {
         return refuse(.denied, "Plan mode: changes are disabled. Investigate with read-only tools, then call propose_plan.")
       }
-      if definition.alwaysAsks || (mode == .ask && !active.allowForTurn) {
+      let asksAlways = definition.asks(arguments)
+      if asksAlways || (mode == .ask && !active.allowForTurn) {
         let decision = await approval(for: callID, title: host.approvalTitle(name, arguments),
                                       detail: "\(name): \(summary(name, arguments))", in: active)
         switch decision {
         case .deny: return refuse(.denied, active.stopping ? "The user stopped this turn." : "The user denied this action. Do not retry it; ask or adapt.")
-        case .allowForTurn: if !definition.alwaysAsks { active.allowForTurn = true }
+        case .allowForTurn: if !asksAlways { active.allowForTurn = true }
         case .allowOnce: break
         }
         updateTool(callID, in: active) { $0.status = .running }
@@ -819,6 +820,7 @@ public final class AgentSession {
   public func stop() {
     guard let active, !active.finished else { return }
     active.stopping = true
+    active.info.isStopping = true
     status = "Stopping…"
     for (_, continuation) in active.approvals { continuation.resume(returning: .deny) }
     active.approvals.removeAll()

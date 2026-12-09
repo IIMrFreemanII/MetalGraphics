@@ -29,7 +29,7 @@ enum AgentSmoke {
     Check("agent tools listed") { s in
       let listed = try await tools(s)
       let wanted = ["story_select", "story_inspect", "story_set_args", "canvas_capture", "golden_compare", "interactions_run",
-                    "design_reference", "theme_tokens", "golden_update", "app_relaunch", "graph_query", "ui_inspect", "ui_act"]
+                    "design_reference", "theme_tokens", "golden_update", "app_relaunch", "graph_query", "ui_inspect", "ui_act", "build", "run_tests"]
       let missing = wanted.filter { listed[$0] == nil }
       try expect(missing.isEmpty, "agent.tools lacks \(missing.joined(separator: ", "))")
       try expect(listed["golden_update"] == "files", "golden_update is \(listed["golden_update"] ?? "missing")")

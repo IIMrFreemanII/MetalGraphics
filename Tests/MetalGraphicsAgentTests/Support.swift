@@ -128,6 +128,8 @@ final class FakeApp: AgentSessionHost {
       AgentToolDefinition(name: "read_counter", description: "Read", schema: AgentSchema.object([:]), effect: .readOnly),
       AgentToolDefinition(name: "add", description: "Add", schema: AgentSchema.object(["n": AgentSchema.number]), effect: .document),
       AgentToolDefinition(name: "reset_everything", description: "Asks always", schema: AgentSchema.object([:]), effect: .files, alwaysAsks: true),
+      AgentToolDefinition(name: "add_many", description: "Asks above 100", schema: AgentSchema.object(["n": AgentSchema.number]), effect: .document,
+                          asks: { ($0["n"].number ?? 0) > 100 }),
     ] + AgentCoreTools.plan + [AgentCoreTools.askUser, AgentCoreTools.proposeChange], relations: ["add": "changed"])
   }
 
@@ -146,7 +148,7 @@ final class FakeApp: AgentSessionHost {
   func call(_ tool: String, arguments: AutomationValue, turn: AgentTurnInfo) async -> AgentToolOutcome {
     switch tool {
     case "read_counter": return .json(["counter": .number(Double(counter))])
-    case "add", "reset_everything":
+    case "add", "reset_everything", "add_many":
       let n = Int(arguments["n"].number ?? 0)
       counter += n
       groups.append((turn.undoGroup, n))
