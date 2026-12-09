@@ -3,7 +3,8 @@
 `MetalGraphicsAgent` puts a Claude Code agent inside any MetalGraphics app: the app runs the `claude` CLI itself
 with the user's sign-in, gives it tools that act on the app's own model, lets it find its way with the
 [App graph](AppGraph.md), and shows the work in its chat panel (`MetalGraphicsAgentUI`). The Renderer and the
-Storybook run on it. The design and its milestones are in [AgentModulePlan.md](AgentModulePlan.md).
+Storybook run on it. The design and its milestones are in [AgentModulePlan.md](AgentModulePlan.md); the next tools and a separate agent
+app are planned in [AgentToolsPlan.md](AgentToolsPlan.md).
 
 ## Targets
 
