@@ -360,6 +360,7 @@ final class RendererCameras: @unchecked Sendable {
     var camera: OrbitCamera
     var revision = 0
     var options = ViewportOptions()
+    var gpu: GPUTimeReader?
 
     func snapshot(id: String) -> AutomationValue {
       ["viewportID": .string(id), "registrationID": .string(registrationID.uuidString),
@@ -403,6 +404,27 @@ final class RendererCameras: @unchecked Sendable {
   }
 
   func options(id: String) -> ViewportOptions? { lock.withLock { entries[id]?.options } }
+
+  /// A mounted viewport, as the app graph shows it.
+  struct Viewport: Sendable {
+    let id: String
+    let camera: OrbitCamera
+    let revision: Int
+    let options: ViewportOptions
+    let isActive: Bool
+    let gpu: GPUTimeReader?
+  }
+
+  /// Every mounted viewport, by id. The GPU time is read by the caller, outside the lock.
+  var viewports: [Viewport] {
+    lock.withLock {
+      let active = activeID.flatMap { entries[$0] == nil ? nil : $0 } ?? (entries.count == 1 ? entries.keys.first : nil)
+      return entries.keys.sorted().map { id in
+        let entry = entries[id]!
+        return Viewport(id: id, camera: entry.camera, revision: entry.revision, options: entry.options, isActive: id == active, gpu: entry.gpu)
+      }
+    }
+  }
 
   func updateOptions(id: String, options: ViewportOptions, token: UUID) {
     lock.withLock {
@@ -466,6 +488,7 @@ final class RendererCameras: @unchecked Sendable {
   }
 
   func register(id: String, token: UUID, camera: OrbitCamera = .init(), options: ViewportOptions = .init(),
+                gpu: GPUTimeReader? = nil,
                 perform: @escaping @Sendable (String, AutomationValue) throws -> AutomationValue) {
     let executor = ThreadState.current.executor
     let onMainThread = Thread.isMainThread
@@ -475,7 +498,7 @@ final class RendererCameras: @unchecked Sendable {
       entries[id] = Entry(token: token, registrationID: sameRegistration?.registrationID ?? UUID(),
                           executor: executor, onMainThread: onMainThread, perform: perform,
                           camera: sameRegistration?.camera ?? camera, revision: sameRegistration?.revision ?? 0,
-                          options: sameRegistration?.options ?? options)
+                          options: sameRegistration?.options ?? options, gpu: gpu)
       activeID = id
     }
   }
@@ -556,4 +579,11 @@ final class RendererCameras: @unchecked Sendable {
       continuation?.resume(with: result)
     }
   }
+}
+
+/// Reads a viewport's last GPU frame time when asked (the app graph), so nothing is written per
+/// frame. `SceneGPU` keeps the time under its own lock.
+final class GPUTimeReader: @unchecked Sendable {
+  weak var engine: SceneGPU?
+  var milliseconds: Double? { engine?.lastGPUTimeMilliseconds }
 }

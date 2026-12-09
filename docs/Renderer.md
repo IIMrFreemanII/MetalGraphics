@@ -75,10 +75,13 @@ Each turn runs Claude Code (`claude`) with your existing sign-in. Renderer passe
 | `add_light`, `update_light`, `remove_light`, `set_shadows` | Lights and the global shadows switch |
 | `camera_inspect`, `camera_set`, `camera_frame` | The viewport you last used, or one by ID; `camera_set` can return to a saved view |
 | `render_view` | A 640 × 400 offscreen render (primary, right, rear, top, front or a custom camera), shown in the chat and returned to Claude |
-| `ref_read` | What a reference names now, and what changed since you sent it |
+| `ref_read` | What a reference names now, and what changed since you sent it; graph-only ids (panels, controls, materials) read as `graph_explain` |
+| `graph_query`, `graph_explain`, `graph_path`, `graph_report` | The live app graph: the scene, this chat's turns and tool calls, the windows, panels and their controls, frame stats. Words or `mg://` ids in, NODE/EDGE lines out, within a token budget ([AppGraph.md](AppGraph.md)) |
 | `update_plan`, `propose_plan` | The plan checklist; in Plan mode, a plan to approve |
 | `scene_save`, `scene_save_as`, `scene_open` | Only in folders you opened or saved a scene in |
 | `shader_list`, `shader_read`, `shader_edit`, `shader_revert` | The renderer's Metal sources (Debug builds from the source tree); `Scene.metal` is editable |
+
+**The app graph.** Each turn's first message ends with a `<graph>` block: the scene's counts and selection, the viewports, the shown panels, the windows' state, and what changed since Claude's last turn (your edits in between included). Claude drills in with the `graph_*` tools instead of dumping the scene. See [AppGraph.md](AppGraph.md).
 
 **Modes** (the picker in the composer, per chat): **Auto** applies changes as they happen; **Ask** runs read-only tools and shows an **Allow / Allow for This Turn / Deny** card before each change; **Plan** refuses changes, and Claude ends with a proposed plan you run with **Run Plan** (which switches the chat to Auto).
 

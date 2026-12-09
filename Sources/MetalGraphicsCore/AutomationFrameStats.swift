@@ -25,9 +25,25 @@ package final class AutomationFrameStats {
     /// waits for the GPU to clock up again, and takes some 15–35 ms whatever it draws.
     package var wakes = 0
     package var wakeMaxMilliseconds = 0.0
+
+    mutating func add(_ milliseconds: Double, drawn: Bool, waking: Bool) {
+      self.frames += 1
+      if drawn { self.drawn += 1 }
+      if waking {
+        self.wakes += 1
+        self.wakeMaxMilliseconds = max(self.wakeMaxMilliseconds, milliseconds)
+        return
+      }
+      self.totalMilliseconds += milliseconds
+      self.maxMilliseconds = max(self.maxMilliseconds, milliseconds)
+      if milliseconds > 1000.0 / 60 { self.slow += 1 }
+    }
   }
 
   private var report = Report()
+  /// The same counts for the app graph (`AppGraph`'s perf nodes), taken on their own, so a
+  /// graph read never takes the frames a `perf` reports.
+  private var graphReport = Report()
   private let millisecondsPerTick: Double
 
   package init() {
@@ -39,21 +55,19 @@ package final class AutomationFrameStats {
   package func add(since start: UInt64, drawn: Bool, waking: Bool = false) {
     let milliseconds = Double(mach_absolute_time() - start) * self.millisecondsPerTick
     Self.frameSink?(milliseconds, drawn, waking)
-    self.report.frames += 1
-    if drawn { self.report.drawn += 1 }
-    if waking {
-      self.report.wakes += 1
-      self.report.wakeMaxMilliseconds = max(self.report.wakeMaxMilliseconds, milliseconds)
-      return
-    }
-    self.report.totalMilliseconds += milliseconds
-    self.report.maxMilliseconds = max(self.report.maxMilliseconds, milliseconds)
-    if milliseconds > 1000.0 / 60 { self.report.slow += 1 }
+    self.report.add(milliseconds, drawn: drawn, waking: waking)
+    self.graphReport.add(milliseconds, drawn: drawn, waking: waking)
   }
 
   /// What was counted since the last call, starting over.
   package func take() -> Report {
     defer { self.report = Report() }
     return self.report
+  }
+
+  /// What was counted since the app graph last asked, starting over; `take` is unaffected.
+  package func takeForGraph() -> Report {
+    defer { self.graphReport = Report() }
+    return self.graphReport
   }
 }

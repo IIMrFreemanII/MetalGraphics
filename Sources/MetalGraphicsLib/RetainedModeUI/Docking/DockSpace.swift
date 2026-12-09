@@ -423,7 +423,7 @@ public final class DockSpace: @unchecked Sendable {
   }
 
   /// Which hosts are shown now, and in which window.
-  func shownAreas() -> [(host: String, window: WindowHandle?)] {
+  package func shownAreas() -> [(host: String, window: WindowHandle?)] {
     self.lock.withLock {
       self.areas.compactMap { host, entry in entry.area == nil ? nil : (host, entry.window) }
     }

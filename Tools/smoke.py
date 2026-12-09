@@ -36,7 +36,8 @@ def renderer_checks(s, live):
         registered = set(s.call("command", session=s.id)["commands"])
         wanted = {"scene.inspect", "scene.add", "scene.duplicate", "scene.renameObject", "scene.addLight",
                   "viewport.setShading", "viewport.setProjection", "viewport.setOverlays", "view.snap",
-                  "camera.inspect", "camera.set", "chat.inspect", "chat.rename"}
+                  "camera.inspect", "camera.set", "chat.inspect", "chat.rename",
+                  "graph.query", "graph.explain", "graph.path", "graph.report", "graph.inspect"}
         missing = sorted(wanted - registered)
         expect(not missing, f"commands not registered: {', '.join(missing)}")
 
@@ -172,6 +173,24 @@ def renderer_checks(s, live):
         expect(extra, "state.restore did not bring the scene back")
         s.command("scene.delete", id=extra[0]["id"])
 
+    def app_graph():
+        found = s.command("graph.query", query="Viewport", budget=1200)["text"]
+        expect("mg://panel/" in found and "mg://viewport/" in found, f"graph.query Viewport: {found[:300]}")
+        first = objects()[0]
+        uri = "mg://object/" + first["id"]
+        explained = s.command("graph.explain", id=uri)["text"]
+        expect("--has_material-->" in explained, f"graph.explain {first['name']}: {explained[:300]}")
+        viewport = next(n["id"] for n in s.command("graph.query", query="viewport", kinds=["viewport"])["nodes"])
+        path = s.command("graph.path", **{"from": uri, "to": viewport})["text"]
+        expect("--renders--" in path, f"graph.path object → viewport: {path[:300]}")
+        report = s.command("graph.report")["text"]
+        expect(f"object {len(objects())}" in report, f"graph.report counts: {report[:300]}")
+        button = s.command("graph.query", query="Send", kinds=["element"], depth=1)["nodes"]
+        expect(button, "graph.query found no Send control")
+        window = {"window": s.window} if s.window else {}
+        inspected = s.call("inspect", session=s.id, element=button[0]["id"].removeprefix("mg://element/"), **window)
+        expect(inspected.get("elements"), f"a graph element id is not an inspect id: {button[0]['id']}")
+
     def capture():
         s.capture("studio")
 
@@ -180,7 +199,8 @@ def renderer_checks(s, live):
               ("tool segments report selected", tool_segments), ("light editor controls are named", light_editor),
               ("viewport commands", viewport_commands), ("renaming shows in the Outliner", rename),
               ("actions report changes; until and wait", changes), ("workspace commands", workspace),
-              ("scene.new refuses edits; state.save and restore", new_scene), ("capture", capture)]
+              ("scene.new refuses edits; state.save and restore", new_scene),
+              ("app graph: query, explain, path, report", app_graph), ("capture", capture)]
     if not live:  # a live relaunch works too, but opens a second window on the screen for a moment
         checks.append(("scene and panels survive a relaunch", relaunch))
     return checks

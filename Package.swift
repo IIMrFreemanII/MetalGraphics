@@ -75,10 +75,15 @@ let package = Package(
       swiftSettings: swiftSettings
     ),
 
+    // The live app graph: what a running app holds (its scene, panels, controls, frame stats)
+    // as nodes and links an agent queries like graphify. Foundation only. See docs/AppGraph.md.
+    .target(name: "AppGraph", swiftSettings: swiftSettings),
+    .testTarget(name: "AppGraphTests", dependencies: ["AppGraph"], swiftSettings: swiftSettings),
+
     .target(name: "MetalGraphicsAutomationProtocol", swiftSettings: swiftSettings),
-    .target(name: "MetalGraphicsAutomation", dependencies: ["MetalGraphicsLib", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    .target(name: "MetalGraphicsAutomation", dependencies: ["MetalGraphicsLib", "MetalGraphicsAutomationProtocol", "AppGraph"], swiftSettings: swiftSettings),
     .executableTarget(name: "MetalGraphicsMCP", dependencies: ["MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
-    .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib", "MetalGraphicsCore", "ImmediateUI", "ImmediateBridge"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsAutomationTests", dependencies: ["MetalGraphicsAutomation", "MetalGraphicsLib", "MetalGraphicsCore", "ImmediateUI", "ImmediateBridge", "AppGraph"], swiftSettings: swiftSettings),
 
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
@@ -91,7 +96,7 @@ let package = Package(
       plugins: ["MetalShaders"]
     ),
     .executableTarget(
-      name: "Renderer", dependencies: ["MetalGraphicsLib", "MetalGraphicsRendering", "MetalGraphicsAutomation"],
+      name: "Renderer", dependencies: ["MetalGraphicsLib", "MetalGraphicsRendering", "MetalGraphicsAutomation", "AppGraph"],
       swiftSettings: swiftSettings
     ),
     .testTarget(
@@ -99,7 +104,7 @@ let package = Package(
       swiftSettings: swiftSettings
     ),
     .testTarget(
-      name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore", "MetalGraphicsAutomation"],
+      name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore", "MetalGraphicsAutomation", "AppGraph"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),

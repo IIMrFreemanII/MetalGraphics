@@ -64,6 +64,10 @@ indices, linear passes, no allocation in steady state): keep it so, and keep
 `docs/ImmediateMode.md`; plan and benchmark comparison: `docs/ImmediateModePlan.md`; what is
 the port of the rest of the retained UI (icons, effects, pickers, canvas, navigation, windows, gestures): `docs/ImmediateParityPlan.md`.
 
+## App graph
+
+`AppGraph` turns a running app into a graph an agent queries like graphify (`query`, `explain`, `path`, `report`): the Renderer's scene, its chat's turns and tool calls, the windows' labelled controls, dock panels and frame stats, built on demand with no per-frame cost. The Renderer's chat agent reads it through the `graph_*` tools and a `<graph>` block per message, and automation through `graph.*` commands. A new model or panel adds its nodes in a provider. Model, queries, costs, providers: `docs/AppGraph.md`.
+
 ## Automation
 
 For interactive app control and offscreen MCP testing, read [.claude/skills/app-control/SKILL.md](.claude/skills/app-control/SKILL.md). `.mcp.json` registers the server (`mcp__metalgraphics__*` tools); build the desired app, or `launch` with `build: true`. After a code change, `relaunch` the session: it rebuilds and comes back with its state. Read an action's `changes`, wait with `until`/`wait`, check layout with `audit` and idle/frame cost with `perf` before taking screenshots. Public integration and tool examples are in [docs/Automation.md](docs/Automation.md).

@@ -6,7 +6,6 @@ import simd
 /// Deterministic automation session backed by the application's actual retained scenes.
 @MainActor public final class HeadlessAutomation {
   public let app: HeadlessApp
-  private var inspectors: [String: AutomationInspector] = [:]
   private var revision = 0
   private var closed = false
 
@@ -26,11 +25,7 @@ import simd
   }
 
   private func inspector(_ window: HeadlessWindow) -> AutomationInspector {
-    let id = window.scene.id.uuidString
-    if let value = inspectors[id] { return value }
-    let value = AutomationInspector(namespace: id)
-    inspectors[id] = value
-    return value
+    AutomationInspectors.inspector(window.scene.id.uuidString)
   }
 
   private func metadata(_ result: AutomationValue) -> AutomationValue {
@@ -217,7 +212,7 @@ import simd
   /// Closes every window and opens those a saved state lists, with their storage.
   func reopen(_ windows: [(sceneID: String, storage: String)]) {
     for window in app.windows.reversed() where window.isOpen { window.close() }
-    inspectors.removeAll()
+    AutomationInspectors.keep([])
     app.launch(restoring: windows)
     app.settle(maxFrames: 120)
     revision += 1

@@ -73,6 +73,8 @@ Scene (`scene.*`), all on the shared document and its undo history:
 
 Workspace (`workspace.*`), the Workspace menu's paths: `inspect` (`chat`, `railPanel`, `railFolded`, `panels`, `viewports`), `setChat` (`visible`), `toggleChat`, `showPanel` (`panel`: Outliner, Inspector, Lights, Shader, Renders), `newViewport` (returns `viewportID`), `resetLayout`.
 
+App graph (`graph.*`, [AppGraph.md](../../../docs/AppGraph.md)), the live app as nodes and links, cheaper than dumping `scene.inspect`, `inspect` or `chat.inspect`: `query` (`query` words or `mg://` ids, `kinds`, `depth` 1–3, `budget` tokens) returns NODE/EDGE lines and `nodes`; `explain` (`id`), `path` (`from`, `to`), `report` (`since: true` diffs against the chat's last turn), `inspect` (counts, providers). Element ids are `mg://element/<inspect id>`, so a found control can be passed to `act` as `element`.
+
 Viewport and camera, routed to a viewport (`viewportID` from `camera.inspect`, optional with one viewport):
 
 - `viewport.setShading` `{"shading": "lit|unlit|normals|wireframe|clay"}`, `viewport.setProjection` `{"projection": "perspective|orthographic"}`, `viewport.setOverlays` with any of `grid`, `gizmos`, `hover`.

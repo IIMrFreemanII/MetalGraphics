@@ -353,6 +353,65 @@ final class AgentChatControllerTests: XCTestCase {
     await waitUntil(!controller.isRunning)
   }
 
+  func testTheAgentQueriesTheAppGraphAndEachMessageCarriesItsSummary() async throws {
+    let cube = try XCTUnwrap(document.snapshot.scene.objects.first)
+    let controller = controller({ agent in
+      let query = try await agent.tool("graph_query", ["query": .string(cube.name), "depth": 1])
+      let text = query["content"].array?.first?["text"].string ?? ""
+      XCTAssertTrue(text.contains("NODE " + AgentReference.object(cube.id).uri), text)
+      let explain = try await agent.tool("graph_explain", ["id": .string(AgentReference.object(cube.id).uri)])
+      XCTAssertTrue((explain["content"].array?.first?["text"].string ?? "").contains("--has_material-->"))
+      let path = try await agent.tool("graph_path", ["from": .string(AgentReference.object(cube.id).uri), "to": "mg://viewport/view-1"])
+      XCTAssertTrue((path["content"].array?.first?["text"].string ?? "").contains("--renders--"))
+      let report = try await agent.tool("graph_report", [:])
+      XCTAssertTrue((report["content"].array?.first?["text"].string ?? "").contains("kinds: "))
+      // A graph-only item reads through ref_read too.
+      let material = try await agent.tool("ref_read", ["uri": .string("mg://material/" + cube.id.uuidString)])
+      XCTAssertTrue((material["content"].array?.first?["text"].string ?? "").hasPrefix("NODE mg://material/"))
+      let bad = try await agent.tool("graph_query", ["query": "cube", "depth": 9])
+      XCTAssertEqual(bad["isError"], true)
+      agent.finish()
+    })
+    try await controller.send(.init(text: "What is in the scene?"), chat: store.selectedChatID)
+    await waitForTurnEnd(controller)
+    let turn = try XCTUnwrap(chat.turns.last)
+    XCTAssertEqual(turn.tools.map(\.status), [.succeeded, .succeeded, .succeeded, .succeeded, .succeeded, .failed])
+    XCTAssertEqual(turn.tools.first?.summary, cube.name)
+    let message = transports[0].sent[0]["message"]["content"].array?.first?["text"].string ?? ""
+    XCTAssertTrue(message.contains("<graph>\nscene \"Untitled\" rev 0"), message)
+    XCTAssertFalse(message.contains("since your last turn"), "The first turn has nothing to compare with")
+    XCTAssertTrue(AgentToolHost.names.contains("graph_query"))
+    for name in ["graph_query", "graph_explain", "graph_path", "graph_report"] {
+      XCTAssertEqual(AgentToolHost.definition(name)?.effect, .readOnly, name)
+    }
+  }
+
+  func testTheNextTurnsGraphNamesWhatTheUserChangedBetweenTurns() async throws {
+    let sphere = try XCTUnwrap(document.snapshot.scene.objects.first { $0.shape == .sphere })
+    let controller = controller({ agent in
+      try await agent.tool("delete_objects", ["ids": [.string(sphere.id.uuidString)]])
+      agent.finish()
+    }, { agent in
+      // What turn 1 deleted, from the chat's part of the graph.
+      let query = try await agent.tool("graph_query", ["query": "delete_objects", "depth": 1])
+      let text = query["content"].array?.first?["text"].string ?? ""
+      XCTAssertTrue(text.contains("--deleted--> " + AgentReference.object(sphere.id).uri), text)
+      let report = try await agent.tool("graph_report", ["since": "last_turn"])
+      XCTAssertTrue((report["content"].array?.first?["text"].string ?? "").contains("+Crate (object)"))
+      agent.finish()
+    })
+    try await controller.send(.init(text: "Delete the sphere"), chat: store.selectedChatID)
+    await waitForTurnEnd(controller)
+    // The user edits between turns.
+    document.add(.cube) { $0.name = "Crate" }
+    try await controller.send(.init(text: "What changed?"), chat: store.selectedChatID)
+    await waitForTurnEnd(controller)
+    let message = transports[1].sent[0]["message"]["content"].array?.first?["text"].string ?? ""
+    XCTAssertTrue(message.contains("since your last turn: +Crate (object)"), message)
+    XCTAssertFalse(message.contains("−\(sphere.name)"), "The agent's own deletion was before its last turn ended")
+    XCTAssertEqual(chat.turns.last?.tools.map(\.status), [.succeeded, .succeeded])
+  }
+
   func testChatsPersistAndReloadWithRunningWorkMarkedFailed() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("chat-store-\(UUID())")
     defer { try? FileManager.default.removeItem(at: directory) }

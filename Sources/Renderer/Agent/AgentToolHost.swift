@@ -1,3 +1,4 @@
+import AppGraph
 import Foundation
 import Metal
 import MetalGraphicsAutomation
@@ -74,6 +75,8 @@ final class AgentToolHost {
   let document: SceneDocument
   let cameras: RendererCameras
   let store: AgentChatStore
+  /// The live app graph the graph_* tools query.
+  let graph: AppGraphSession
   /// Renders a scene from a camera to a 640 × 400 PNG. Injectable for tests.
   var renderPNG: @Sendable (RenderScene, AutomationValue) async throws -> Data = AgentScenePreview.render
   /// Folders the agent may open and save scenes in: the document's and those the user chose.
@@ -81,10 +84,13 @@ final class AgentToolHost {
   /// Shader texts as they were when the app first read them: what `shader_revert` to launch restores.
   private var launchShaders: [String: String] = [:]
 
-  init(document: SceneDocument = .shared, cameras: RendererCameras = .shared, store: AgentChatStore = .shared) {
+  init(document: SceneDocument = .shared, cameras: RendererCameras = .shared, store: AgentChatStore = .shared,
+       graph: AppGraphSession? = nil) {
     self.document = document
     self.cameras = cameras
     self.store = store
+    self.graph = graph ?? (document === SceneDocument.shared && store === AgentChatStore.shared
+      ? RendererGraph.shared : RendererGraph.make(document: document, cameras: cameras, store: store))
   }
 
   // MARK: - Definitions
@@ -119,6 +125,22 @@ final class AgentToolHost {
   }
 
   nonisolated static let definitions: [AgentToolDefinition] = [
+    .init(name: "graph_query",
+          description: "Search the live app graph — the scene's objects, materials, lights, selection, viewports and cameras, shader files and errors, this chat's turns, tool calls, renders and views, the windows, dock panels and their controls, and frame stats — by words or an mg:// id. Returns the best matches and their neighbours within depth links as NODE / EDGE lines with full mg:// ids, cut at budget tokens. kinds limits the matches (object, material, light, viewport, shader, turn, tool, render, panel, element, window, perf…).",
+          schema: object(["query": string, "depth": ["type": "integer", "minimum": 1, "maximum": 3],
+                          "budget": ["type": "integer", "minimum": 300, "maximum": 6000],
+                          "kinds": ["type": "array", "items": ["type": "string"]]], required: ["query"]),
+          effect: .readOnly),
+    .init(name: "graph_explain",
+          description: "One item of the app graph (an mg:// id, or words naming it) with all its attributes and every link it has, by relation.",
+          schema: object(["id": string], required: ["id"]), effect: .readOnly),
+    .init(name: "graph_path",
+          description: "How two items of the app graph are connected: the shortest chain of links between them (mg:// ids or words).",
+          schema: object(["from": string, "to": string], required: ["from", "to"]), effect: .readOnly),
+    .init(name: "graph_report",
+          description: "An overview of the app graph: counts by kind, the summary lines, the most connected items, groups, the items that tie groups together, and what changed since your last turn (since: last_turn, the default) or since this turn began (turn_start).",
+          schema: object(["since": ["type": "string", "enum": ["last_turn", "turn_start"]],
+                          "budget": ["type": "integer", "minimum": 300, "maximum": 6000]]), effect: .readOnly),
     .init(name: "scene_inspect",
           description: "The live scene: objects (id, name, shape, transform, material), lights, the global shadows switch, the user's current selection, the document revision, and the mounted viewports with their cameras. Pass ids to list only those objects.",
           schema: object(["ids": ids]), effect: .readOnly),
@@ -233,6 +255,10 @@ final class AgentToolHost {
       return list(a["target"].array)
     case "render_view": return a["title"].string ?? a["view"].string ?? (a["camera"] != .null ? "custom camera" : "primary view")
     case "ref_read": return a["uri"].string ?? ""
+    case "graph_query": return a["query"].string.map { String($0.prefix(80)) } ?? ""
+    case "graph_explain": return a["id"].string ?? ""
+    case "graph_path": return "\(a["from"].string ?? "?") → \(a["to"].string ?? "?")"
+    case "graph_report": return a["since"].string == "turn_start" ? "since turn start" : "overview"
     case "update_plan": return "\(a["items"].array?.count ?? 0) steps"
     case "propose_plan": return a["summary"].string.map { String($0.prefix(80)) } ?? "plan"
     case "scene_save": return document.url?.lastPathComponent ?? "untitled"
@@ -263,6 +289,7 @@ final class AgentToolHost {
       case "camera_set", "camera_frame": return try moveCamera(name, a, context)
       case "render_view": return try await render(a, context)
       case "ref_read": return try await readReference(a, context)
+      case "graph_query", "graph_explain", "graph_path", "graph_report": return try await graphTool(name, a, context)
       case "update_plan": return try updatePlan(a)
       case "propose_plan": return try proposePlan(a)
       case "scene_save", "scene_save_as", "scene_open": return try files(name, a)
@@ -275,6 +302,40 @@ final class AgentToolHost {
     } catch {
       let message = (error as? AutomationError)?.message ?? error.localizedDescription
       return .text(message, isError: true)
+    }
+  }
+
+  // MARK: Graph
+
+  private func graphTool(_ name: String, _ a: AutomationValue, _ context: AgentToolContext) async throws -> AgentToolOutcome {
+    func integer(_ key: String, _ range: ClosedRange<Int>) throws -> Int? {
+      guard a[key] != .null else { return nil }
+      guard let value = a[key].number, value.isFinite, range.contains(Int(value)) else {
+        throw RendererAutomation.invalid("\(key) must be an integer in \(range.lowerBound)…\(range.upperBound).")
+      }
+      return Int(value)
+    }
+    switch name {
+    case "graph_query":
+      guard let query = a["query"].string, !query.trimmingCharacters(in: .whitespaces).isEmpty else {
+        throw RendererAutomation.invalid("query must be a non-empty string.")
+      }
+      let kinds = Set((a["kinds"].array ?? []).compactMap(\.string))
+      let result = await graph.query(query, depth: try integer("depth", 1...3) ?? 2, budget: try integer("budget", 300...6000) ?? 1500,
+                                     kinds: kinds)
+      return .text(result.text)
+    case "graph_explain":
+      guard let id = a["id"].string, !id.isEmpty else { throw RendererAutomation.invalid("id must be a string.") }
+      return .text(await graph.explain(id).text)
+    case "graph_path":
+      guard let from = a["from"].string, let to = a["to"].string else { throw RendererAutomation.invalid("from and to must be strings.") }
+      return .text(await graph.path(from: from, to: to).text)
+    default:
+      let start = a["since"].string == "turn_start"
+      let key = start ? RendererGraph.startKey(context.chatID) : RendererGraph.endKey(context.chatID)
+      let text = await graph.report(since: key, label: start ? "this turn began" : "your last turn",
+                                    budget: try integer("budget", 300...6000) ?? 1500)
+      return .text(text)
     }
   }
 
@@ -585,6 +646,10 @@ final class AgentToolHost {
 
   private func readReference(_ a: AutomationValue, _ context: AgentToolContext) async throws -> AgentToolOutcome {
     guard let uri = a["uri"].string, let reference = AgentReference.parse(uri) else {
+      // Graph-only items (panels, windows, controls, materials, frame stats) read as the graph explains them.
+      if let uri = a["uri"].string, uri.hasPrefix("mg://"), await graph.current().node(uri) != nil {
+        return .text(await graph.explain(uri).text)
+      }
       throw RendererAutomation.invalid("uri must be an mg:// reference.")
     }
     let resolver = AgentReferenceResolver(document: document, cameras: cameras, store: store)
@@ -779,5 +844,7 @@ final class AgentShaderErrors: @unchecked Sendable {
   private var errors: [String: [String]] = [:]
 
   func errors(_ file: String) -> [String] { lock.withLock { errors[file] ?? [] } }
+  /// Every file's errors, for the app graph.
+  var all: [String: [String]] { lock.withLock { errors } }
   func set(_ file: String, _ value: [String]?) { lock.withLock { errors[file] = value } }
 }
