@@ -19,7 +19,8 @@ this plan:
 - **Hot reload events:** InjectionNext shows compile errors in its own window, so `reload_failed` events come only
   from the app's own build (relaunch); `mg://reload` knows a relaunch is needed only for a new story in the catalog.
 - **Goldens:** `ComponentGoldenTests` records only each component's first story, so `golden_compare` has nothing to
-  compare for the others.
+  compare for the others; and goldens hold the tests' window geometry (1280 × 820 at 2×, the dock's tab bar over tall
+  stories), so in a window of another size the golden tools run in a headless Storybook of that geometry.
 - **Inline edit:** the Storybook's prompt opens over the canvas for every item, the Source panel's lines included;
   the Renderer registers actions (Object ▸ Claude) but no change kind of its own yet.
 - **The chat panel** is not in the Storybook's default layout; Story ▸ Panels ▸ Claude docks it, and the layout keeps
