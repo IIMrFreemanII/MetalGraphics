@@ -66,6 +66,28 @@ import MetalGraphicsLib
         }
         return inspect()
       },
+      // The inline edit in place, as its popover does: open on an item, send, accept or reject, close.
+      "storybook.inlineEdit": { a in
+        let edit = StorybookInlineEdit.shared
+        switch a["action"].string ?? "open" {
+        case "open":
+          guard let uri = a["uri"].string, let reference = AgentReference.parse(uri) else {
+            throw invalid("inlineEdit open needs uri: an mg:// reference.")
+          }
+          edit.open(reference)
+          if let text = a["text"].string { try await edit.send(text) }
+        case "send":
+          guard let text = a["text"].string else { throw invalid("inlineEdit send needs text.") }
+          try await edit.send(text)
+        case "accept": try edit.resolve(accept: true)
+        case "reject": try edit.resolve(accept: false)
+        case "stop": edit.stop()
+        case "openInChat": edit.openInChat()
+        case "close": edit.open(nil)
+        default: throw invalid("action must be open, send, accept, reject, stop, openInChat or close.")
+        }
+        return inspect()
+      },
       "storybook.resetLayout": { _ in
         StorybookCommands.resetLayout()
         return inspect()
@@ -115,6 +137,7 @@ import MetalGraphicsLib
       "replays": .number(Double(model.replays)),
       "panels": .array(StorybookDock.openKinds().map { .string($0) }),
       "highlight": StorybookCanvasHighlight.shared.reference.map { .string($0.uri) } ?? .null,
+      "inline": StorybookInlineEdit.shared.inspectValue,
     ]
   }
 
@@ -174,6 +197,7 @@ import MetalGraphicsLib
     state["actions"] = nil
     state["replays"] = nil
     state["highlight"] = nil
+    state["inline"] = nil
     state["directory"] = .string(folder)
     return .object(state)
   }

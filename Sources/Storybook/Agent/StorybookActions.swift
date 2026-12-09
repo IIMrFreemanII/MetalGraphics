@@ -59,11 +59,9 @@ enum StorybookActions {
     actions.openInline = { reference in openInlinePrompt(on: reference) }
   }
 
-  /// The inline prompt popover comes later: for now an inline action opens the chat with the item
-  /// attached as a chip.
+  /// Opens the inline prompt over the canvas on the item (an edit in place).
   @MainActor static func openInlinePrompt(on reference: AgentReference) {
-    AgentComposerInbox.shared.insert([reference])
-    StorybookDock.showChat()
+    StorybookInlineEdit.shared.open(reference)
   }
 
   // MARK: - Menus

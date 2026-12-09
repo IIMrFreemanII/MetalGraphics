@@ -53,11 +53,13 @@ final class CanvasPanel : ModelWatcher {
   private func withOverlay(_ panes: UIElement) -> UIElement {
     let area = IDElement(Self.areaID) { panes.frame(maxWidth: .infinity, maxHeight: .infinity) }
     let layer = CanvasOverlayLayer(area: area)
+    let inline = InlineEditLayer(area: area)
     let secondary = area.onContinuousHover { _ in }
     secondary.onSecondaryTap = { [weak layer] input in layer?.openMenu(at: input.mousePosition) }
     return ZStack(alignment: .topLeading) {
       secondary
       layer
+      inline
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }

@@ -250,11 +250,13 @@ final class StorybookChatTests: StorybookTestCase {
     } catch {}
   }
 
-  func testInlineActionOpensTheChatWithTheItemAsAChip() async throws {
+  func testInlineActionOpensTheInlinePromptOnTheItem() async throws {
     let (reference, _) = try await self.canvasNode()
     _ = try await self.command("agent.act", ["title": "Edit in place", "uris": [.string(reference.uri)]])
     XCTAssertNotNil(self.app.settle())
-    XCTAssertTrue(StorybookDock.isChatShown)
+    XCTAssertEqual(StorybookInlineEdit.shared.reference, reference)
+    XCTAssertFalse(StorybookDock.isChatShown, "an edit in place does not need the chat panel")
+    StorybookInlineEdit.shared.open(nil)
   }
 
   func testRightClickOnTheCanvasOffersTheNodeActionsByLabel() async throws {
