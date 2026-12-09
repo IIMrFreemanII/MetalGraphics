@@ -12,13 +12,10 @@ final class ParityTests: XCTestCase {
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
   /// Retained components with no immediate story, and why.
-  private static let exempt: Set<String> = [
-    "CompletionList",  // the Editor's LSP completion; the immediate editor has no LSP
-    "StatusBar",  // the Editor app's status bar
-  ]
-  /// Retained groups the immediate app does not have: the Renderer's chat, and the retained
-  /// Storybook's own showcase of the immediate UI.
-  private static let skippedGroups: Set<String> = ["Chat", "Immediate"]
+  private static let exempt: Set<String> = []
+  /// Retained groups the immediate app does not have: the retained Storybook's own showcase of
+  /// the immediate UI.
+  private static let skippedGroups: Set<String> = ["Immediate"]
 
   private struct Retained {
     var group: String

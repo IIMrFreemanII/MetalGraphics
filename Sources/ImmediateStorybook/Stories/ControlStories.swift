@@ -176,7 +176,8 @@ enum TextFieldStory {
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     var value = args[text: text]
     let caption = args[text: label]
-    let style = Style.frame(width: caption.isEmpty ? 320 : 260).disabled(args[bool: disabled])
+    // The retained story: 240 wide alone, 420 with a label beside it.
+    let style = Style.frame(width: caption.isEmpty ? 240 : 420).disabled(args[bool: disabled])
     let glyph: ThemeIcon? = args[option: icon] == 0 ? nil : icons[args[option: icon] - 1]
     // The field is found by its label; without one, by "Input".
     let changed: Bool
@@ -184,9 +185,12 @@ enum TextFieldStory {
       changed = ui.textField("Input", text: &value, prompt: ImText(args[text: prompt]), icon: glyph, style)
     } else {
       var edited = false
-      ui.hstack(.spacing(ui.theme.spacing.md).alignment(.leading)) {
+      // The label and the field share the 420.
+      ui.hstack(.frame(width: 420).spacing(ui.theme.spacing.md).alignment(.leading)) {
         ui.text(ImText(caption), .frame(width: 120, alignment: .leading))
-        edited = ui.textField(ImText(caption), text: &value, prompt: ImText(args[text: prompt]), icon: glyph, style)
+        edited = ui.textField(
+          ImText(caption), text: &value, prompt: ImText(args[text: prompt]), icon: glyph,
+          Style.frame(maxWidth: .infinity).disabled(args[bool: disabled]))
       }
       changed = edited
     }
@@ -413,10 +417,13 @@ enum DisclosureStory {
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     var open = args[bool: isExpanded]
     let toggled = ui.disclosure(ImText(args[text: label]), isExpanded: &open, .frame(width: 320)) {
-      // Two fixed switches, as the retained story's `.constant` bindings.
+      // Two fixed switches, as the retained story's `.constant` bindings, each a row as the
+      // retained group lays its content: a hairline above, 9 points above and below.
       var debug = false, verbose = true
-      ui.toggle("Debug overlay", isOn: &debug)
-      ui.toggle("Verbose logging", isOn: &verbose)
+      ui.divider(thickness: 0.5)
+      ui.toggle("Debug overlay", isOn: &debug, .padding(vertical: 9))
+      ui.divider(thickness: 0.5)
+      ui.toggle("Verbose logging", isOn: &verbose, .padding(vertical: 9))
     }
     if toggled { args[bool: isExpanded] = open }
   }

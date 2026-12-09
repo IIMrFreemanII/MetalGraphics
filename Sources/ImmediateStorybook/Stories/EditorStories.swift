@@ -4,7 +4,7 @@ import MetalGraphicsCore
 import simd
 
 /// The editor group's components, with the retained Storybook's component, story and arg
-/// names, drawn with ImmediateUI. CompletionList and StatusBar are the Editor app's own chrome.
+/// names, drawn with ImmediateUI.
 enum EditorStories {
   static func register(_ builder: inout CatalogBuilder) {
     builder.component(
@@ -19,6 +19,8 @@ enum EditorStories {
       source: "Sources/ImmediateUI/Widgets/Overlays.swift",
       args: FindBarStory.args, stories: FindBarStory.stories, render: FindBarStory.render, snippet: FindBarStory.snippet
     )
+    CompletionListStory.register(&builder)
+    StatusBarStory.register(&builder)
   }
 }
 

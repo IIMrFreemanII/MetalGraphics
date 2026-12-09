@@ -1,0 +1,215 @@
+import Foundation
+import ImmediateUI
+import MetalGraphicsCore
+import simd
+
+// MARK: - ChatMessage
+
+enum ChatMessageStory {
+  static let role = 0, title = 1, detail = 2, body = 3, dimmed = 4
+
+  static func register(_ builder: inout CatalogBuilder) {
+    builder.component(
+      .chat, "ChatMessage",
+      summary: "One turn of a conversation: a title row and content. A user turn sits on a bubble, an assistant's on the page, a system note is centred.",
+      source: "Sources/ImmediateUI/Widgets/ChatBasics.swift",
+      args: args, stories: stories, render: render, snippet: snippet
+    )
+  }
+
+  static let args: [ArgSpec] = [
+    .options("role", ["user", "assistant", "system"], "assistant", "Who it is from."),
+    .text("title", "Claude", "The header's title."),
+    .text("detail", "", "A trailing note in the header; empty for none."),
+    .text("body", "Done. The cube is red now.", "The message's text."),
+    .bool("dimmed", false, "Half faded: a rewound turn."),
+  ]
+
+  static let stories: [StorySpec] = [
+    StorySpec("Assistant"),
+    StorySpec("User", [
+      ("role", .option("user")), ("title", .text("You")), ("detail", .text("sent mid-turn")),
+      ("body", .text("Make the cube red and move it left.")),
+    ]),
+    StorySpec("System", [("role", .option("system")), ("body", .text("Conversation compacted"))]),
+    StorySpec("Rewound", [("dimmed", .bool(true))]),
+  ]
+
+  static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
+    let kind: ChatMessageRole = switch args[option: role] {
+    case 0: .user
+    case 2: .system
+    default: .assistant
+    }
+    let text = ImText(args[text: body])
+    ui.chatMessage(
+      role: kind, title: ImText(args[text: title]), detail: ImText(args[text: detail]), dimmed: args[bool: dimmed], .frame(width: 420)
+    ) {
+      if kind == .system {
+        ui.text(text, role: .callout, color: .tertiaryLabel, .frame(maxWidth: .infinity, alignment: .center))
+      } else {
+        ui.text(text)
+      }
+    }
+  }
+
+  static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
+    let kind = ["user", "assistant", "system"][args[option: role]]
+    out.write("ui.chatMessage(role: .\(kind), title: \(swiftString(args[text: title]))) {\n  ui.text(\(swiftString(args[text: body])))\n}")
+  }
+}
+
+// MARK: - ThinkingBlock
+
+enum ThinkingBlockStory {
+  static let text = 0, streaming = 1, summary = 2, expanded = 3
+
+  static func register(_ builder: inout CatalogBuilder) {
+    builder.component(
+      .chat, "ThinkingBlock",
+      summary: "The model's reasoning, folded under a row that says it is thinking, or for how long it did.",
+      source: "Sources/ImmediateUI/Widgets/ChatBasics.swift",
+      args: args, stories: stories, render: render, snippet: snippet
+    )
+  }
+
+  static let args: [ArgSpec] = [
+    .text("text", "The cube is at the origin. Moving it left means a negative x, so I will set x to -2 and leave y and z.", "What it thought."),
+    .bool("streaming", false, "Still thinking."),
+    .text("summary", "Thought for 4 s \u{00B7} ~250 tokens", "The row once it is done."),
+    .bool("expanded", true, "Open."),
+  ]
+
+  static let stories: [StorySpec] = [
+    StorySpec("Open"),
+    StorySpec("Streaming", [("streaming", .bool(true)), ("expanded", .bool(false))]),
+    StorySpec(
+      "Closed", [("expanded", .bool(false))],
+      play: [.click("Thought for 4 s \u{00B7} ~250 tokens"), .expect("The cube is at the origin. Moving it left means a negative x, so I will set x to -2 and leave y and z.")]),
+    StorySpec("Empty", [("text", .text(""))]),
+  ]
+
+  static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
+    var open = args[bool: expanded]
+    if ui.thinkingBlock(
+      ImText(args[text: text]), streaming: args[bool: streaming], summary: ImText(args[text: summary]), expanded: &open, .frame(width: 420))
+    {
+      args[bool: expanded] = open
+    }
+  }
+
+  static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
+    out.write("ui.thinkingBlock(\(swiftString(args[text: text])), streaming: \(args[bool: streaming]), summary: \(swiftString(args[text: summary])), expanded: &open)")
+  }
+}
+
+// MARK: - ApprovalCard
+
+enum ApprovalCardStory {
+  static let title = 0, detail = 1, resolved = 2
+
+  static func register(_ builder: inout CatalogBuilder) {
+    builder.component(
+      .chat, "ApprovalCard",
+      summary: "A request for permission with its three answers; once answered, the buttons give way to the answer.",
+      source: "Sources/ImmediateUI/Widgets/ChatBasics.swift",
+      args: args, stories: stories, render: render, snippet: snippet
+    )
+  }
+
+  static let args: [ArgSpec] = [
+    .text("title", "Run a shell command?", "What is asked."),
+    .text("detail", "xcodebuild -scheme Renderer build", "The details."),
+    .options("resolved", ["none", "allowOnce", "allowForTurn", "deny"], "none", "The answer, once given."),
+  ]
+
+  static let stories: [StorySpec] = [
+    StorySpec("Pending", play: [.click("Deny"), .expectAction("decision")]),
+    StorySpec("Allowed", [("resolved", .option("allowOnce"))]),
+    StorySpec("Allowed for the turn", [("resolved", .option("allowForTurn"))]),
+    StorySpec("Denied", [("resolved", .option("deny"))]),
+  ]
+
+  static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
+    let answered: ApprovalAnswer? = switch args[option: resolved] {
+    case 1: .allowOnce
+    case 2: .allowForTurn
+    case 3: .deny
+    default: nil
+    }
+    if let answer = ui.approvalCard(title: ImText(args[text: title]), detail: ImText(args[text: detail]), resolved: answered, .frame(width: 460)) {
+      switch answer {
+      case .allowOnce: env.action("decision", "allowOnce")
+      case .allowForTurn: env.action("decision", "allowForTurn")
+      case .deny: env.action("decision", "deny")
+      }
+    }
+  }
+
+  static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
+    out.write("if let answer = ui.approvalCard(title: \(swiftString(args[text: title])), detail: \(swiftString(args[text: detail])), resolved: answered) {\n  agent.answer(answer)\n}")
+  }
+}
+
+// MARK: - MentionPopup
+
+enum MentionPopupStory {
+  static let query = 0, selected = 1
+
+  static func register(_ builder: inout CatalogBuilder) {
+    builder.component(
+      .chat, "MentionPopup",
+      summary: "The @-autocomplete list: items grouped under small headers, one selected; the pointer selects, a click chooses.",
+      source: "Sources/ImmediateUI/Widgets/ChatBasics.swift",
+      args: args, stories: stories, render: render, snippet: snippet
+    )
+  }
+
+  static let args: [ArgSpec] = [
+    .text("query", "", "Keeps the items whose label has this in it."),
+    .number("selected", 0 ... 4, step: 1, 0, "The selected row."),
+  ]
+
+  static let stories: [StorySpec] = [
+    StorySpec("Groups"),
+    StorySpec("Second row", [("selected", .number(2))], play: [.click("Key Light"), .expectAction("chose")]),
+    StorySpec("Filtered", [("query", .text("light"))]),
+    StorySpec("No matches", [("query", .text("zzz"))]),
+  ]
+
+  static let labels = ["Cube", "Sphere", "Key Light", "Fill Light", "Scene.metal"]
+
+  static let entries: [MentionEntry] = [
+    MentionEntry(group: "Objects", letter: "O", hue: .orange, label: "Cube", detail: "Mesh"),
+    MentionEntry(group: "Objects", letter: "O", hue: .orange, label: "Sphere", detail: "Mesh"),
+    MentionEntry(group: "Lights", letter: "L", hue: .yellow, label: "Key Light", detail: "Directional"),
+    MentionEntry(group: "Lights", letter: "L", hue: .yellow, label: "Fill Light", detail: "Point"),
+    MentionEntry(group: "Shaders", letter: "S", hue: .indigo, label: "Scene.metal", detail: "Fragment"),
+  ]
+
+  /// The entries the `query` keeps, found when it changes and kept: the frame only reads them.
+  nonisolated(unsafe) static var matchedQuery = ""
+  nonisolated(unsafe) static var matched = [0, 1, 2, 3, 4]
+
+  static func refresh(_ query: String) {
+    guard query != matchedQuery else { return }
+    matchedQuery = query
+    let needle = query.lowercased()
+    matched = labels.indices.filter { needle.isEmpty || labels[$0].lowercased().contains(needle) }
+  }
+
+  static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
+    refresh(args[text: query])
+    let count = matched.count
+    let shown = count > 0 ? Int(args[number: selected]) % count : 0
+    var current = shown
+    if let index = ui.mentionPopup(count: count, selected: &current, item: { entries[matched[$0]] }) {
+      env.action("chose", labels[matched[index]])
+    }
+    if current != shown { args[number: selected] = Double(current) }
+  }
+
+  static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
+    out.write("if let i = ui.mentionPopup(count: matches.count, selected: &selected, item: { matches[$0] }) {\n  insertChip(for: matches[i])\n}")
+  }
+}

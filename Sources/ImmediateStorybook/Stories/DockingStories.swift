@@ -294,7 +294,7 @@ enum DockRailStory {
 
   static let args: [ArgSpec] = [.bool("collapsed", false, "The rail group folded to its column.")]
 
-  static let stories: [StorySpec] = [StorySpec("Open"), StorySpec("Collapsed", [("collapsed", .bool(true))])]
+  static let stories: [StorySpec] = [StorySpec("Open", layout: .padded), StorySpec("Collapsed", layout: .padded, [("collapsed", .bool(true))])]
 
   /// The panel the rail shows, which its tiles change.
   nonisolated(unsafe) static var shown = 0
@@ -305,7 +305,7 @@ enum DockRailStory {
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     let folded = args[bool: collapsed]
     let selection = shown
-    ui.hstack(.frame(width: 560, height: 260).spacing(0).background(.contentBackground).border(.separator, width: 0.5)) {
+    ui.hstack(.frame(maxWidth: .infinity, minHeight: 260, maxHeight: 260).spacing(0).background(.contentBackground).border(.separator, width: 0.5)) {
       if let i = ui.dockRail("rail", count: 3, selection: selection, collapsed: folded, .frame(height: 260), item: { i in
         .init(titles[i], icon: icons[i])
       }) {

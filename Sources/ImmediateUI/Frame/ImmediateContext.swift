@@ -117,6 +117,11 @@ public final class ImmediateContext {
   /// While drawing: the end of the disabled subtree being drawn, 0 for none.
   var disabledUntil = 0
   var fonts = FontTable()
+  /// Rich text: the layout slot each rich text node (by id) was measured at last, the runs handed
+  /// to a shaping on a cache miss, and the paints handed to a draw. All reused, never rebuilt.
+  var richSlots = IDTable(capacity: 16)
+  var richInputs: [TextRunInput] = []
+  var richPaintScratch: [TextRunPaint] = []
   /// Every image and theme icon drawn so far, loaded once: what an image node's slot points at.
   @usableFromInline var images = ImageTable()
 
@@ -257,6 +262,7 @@ public final class ImmediateContext {
     self.scratchEffects.deallocate()
     self.previousNodes.deallocate()
     self.ghostNodes.deallocate()
+    self.richSlots.deallocate()
     self.ghosts.deallocate()
     self.transitions.deallocate()
     self.glyphSlots.deallocate()

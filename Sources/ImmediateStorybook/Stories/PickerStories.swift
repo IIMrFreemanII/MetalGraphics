@@ -66,11 +66,12 @@ enum ColorWellStory {
 
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     var c = args[color: color]
-    if ui.colorWell("Color", color: &c, showsLabel: true) { args[color: color] = c }
+    // The retained story draws the swatch alone; the well is found by its label, "Color".
+    if ui.colorWell("Color", color: &c) { args[color: color] = c }
   }
 
   static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
-    out.write("ui.colorWell(\"Color\", color: &\(colorLiteral(args[color: color])), showsLabel: true)")
+    out.write("ui.colorWell(\"Color\", color: &\(colorLiteral(args[color: color])))")
   }
 }
 

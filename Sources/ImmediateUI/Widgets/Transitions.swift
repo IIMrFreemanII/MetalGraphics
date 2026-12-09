@@ -193,7 +193,16 @@ extension ImmediateContext {
       let paint: Int32 = prev.paint[j] >= 0 ? self.ghostNodes.paints.append(prev.paints[prev.paint[j]]) : -1
       var payload: Int32 = -1
       switch prev.kind[j] {
-      case .text: payload = self.ghostNodes.texts.append(prev.texts[prev.payload[j]])
+      case .text:
+        var text = prev.texts[prev.payload[j]]
+        if text.rich >= 0 {
+          var rich = prev.richs[text.rich]
+          let paints = Int32(self.ghostNodes.richPaints.count)
+          for r in 0..<Int(rich.count) { self.ghostNodes.richPaints.append(prev.richPaints[rich.paintStart + Int32(r)]) }
+          rich.paintStart = paints
+          text.rich = self.ghostNodes.richs.append(rich)
+        }
+        payload = self.ghostNodes.texts.append(text)
       case .image: payload = self.ghostNodes.images.append(prev.images[prev.payload[j]])
       case .icon: payload = self.ghostNodes.glyphs.append(prev.glyphs[prev.payload[j]])
       case .canvas:

@@ -245,10 +245,15 @@ Closed after I6: rounded clips that clip images, first/last text baseline alignm
 `colorWell(showsLabel:)`, `stepper(showsValue:id:)`, `contextMenu` keeping its anchor's click and
 a per-panel dock tab style (#80). The stories use them.
 
+Closed after that: Docs records only the stories near the view (`measured`,
+`scrollViewport`, #82); the Chat group and the editor chrome (`CompletionList`, `StatusBar`) with
+a rich-text node in the frame passes for `MarkdownText` and the markdown and diff parsers moved
+to the core; nine of the twelve size mismatches (the stories and `findBar`, `sidebarLink` matched
+to the retained layout).
+
 Known gaps:
 
-- `CompletionList` and `StatusBar` (the Editor's) and the chat components are not shown, by
-  decision.
-- Twelve of the 59 components have a golden of a different enough size from the retained one's
-  that the comparison report cannot compare them (`size differs`).
-- The live checks (`perf` idle, MCP) are run by hand after a change, not by the tests.
+- `Form`, `Scrim` and `Toolbar` are still `size differs`: the retained fullscreen goldens take in
+  the dock chrome around the canvas.
+- A live-window `perf` check is run by hand; the headless idle and MCP checks are in
+  `Tools/smoke.py`.
