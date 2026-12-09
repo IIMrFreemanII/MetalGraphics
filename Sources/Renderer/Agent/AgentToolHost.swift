@@ -51,7 +51,7 @@ final class AgentToolHost {
   // MARK: - Definitions
 
   /// The Renderer's tools as the shared session reads them, with how each affects what it touches.
-  nonisolated static let catalog = AgentToolCatalog(definitions: definitions + AgentUITools.definitions, relations: [
+  nonisolated static let catalog = AgentToolCatalog(definitions: definitions + AgentUITools.definitions + [AgentCoreTools.askUser], relations: [
     "add_objects": "created", "duplicate_objects": "created", "add_light": "created",
     "delete_objects": "deleted", "remove_light": "deleted", "shader_edit": "edited", "shader_revert": "edited",
   ])
@@ -229,7 +229,7 @@ final class AgentToolHost {
       if let start = a["startLine"].number { return "\(file):\(Int(start))-\(Int(a["endLine"].number ?? start + 400))" }
       return file
     case "shader_edit", "shader_revert": return a["file"].string ?? ""
-    default: return AgentUITools.summary(name, a) ?? ""
+    default: return AgentUITools.summary(name, a) ?? AgentCoreTools.summary(name, a) ?? ""
     }
   }
 

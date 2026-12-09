@@ -23,6 +23,8 @@ public struct ChatTurnActions {
   /// The app's agent actions for an item (a failed check's "Fix with Claude"), and running one.
   public var itemActions: (AgentReference) -> [String] = { _ in [] }
   public var runItemAction: (String, AgentReference) -> Void = { _, _ in }
+  /// The user answered a choice card (`ask_user`): the labels picked and the text typed.
+  public var answer: (UUID, ChoiceAnswer) -> Void = { _, _ in }
 
   public init(
     openReference: @escaping (AgentReference, AgentTurn) -> Void, hoverReference: @escaping (AgentReference?) -> Void,
@@ -259,6 +261,7 @@ private final class BlockView: SingleChildElement {
   private var thinking: ThinkingBlock?
   private(set) var toolCard: ToolCallCard?
   private var approval: ApprovalCard?
+  private var choice: ChoiceCard?
   private var diff: DiffView?
   private var revertButton: Button?
   private var chips: [ReferenceChip] = []
@@ -309,6 +312,14 @@ private final class BlockView: SingleChildElement {
         actions.decide(record.id, Self.decision(decision))
       }
       approval = card
+      return card
+    case .question(let record):
+      let card = ChoiceCard(question: record.question, options: record.options.map { ChoiceOption($0.label, description: $0.description) },
+                            allowOther: record.allowOther, multiSelect: record.multiSelect) { [weak self] answer in
+        guard let self else { return }
+        actions.answer(record.id, answer)
+      }
+      choice = card
       return card
     case .proposal(let proposal):
       let button = Button(proposal.accepted ? "Running Plan" : "Run Plan") { [weak self] in
@@ -398,6 +409,8 @@ private final class BlockView: SingleChildElement {
       if let revertButton { revertButton.setDisabled(record.reverted, context) }
     case .approval(let record):
       approval?.setResolved(record.decision.map(Self.decision), context)
+    case .question(let record):
+      choice?.setResolved(record.answer.map(Self.resolution), context)
     case .proposal(let proposal):
       proposalButton?.setDisabled(proposal.accepted, context)
     case .notice(let text, _):
@@ -405,6 +418,10 @@ private final class BlockView: SingleChildElement {
     case .render, .interjection, .check, .event, .relaunch, .change:
       setChild(build(block), context)
     }
+  }
+
+  static func resolution(_ answer: AgentQuestionRecord.Answer) -> ChoiceResolution {
+    answer.cancelled ? .cancelled : .answered(ChoiceAnswer(choices: answer.choices, text: answer.text))
   }
 
   override func onMount(_ context: UIContext) {

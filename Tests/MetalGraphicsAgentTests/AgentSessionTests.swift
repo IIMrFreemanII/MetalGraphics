@@ -125,6 +125,68 @@ final class AgentSessionTests: XCTestCase {
     XCTAssertTrue(turn.blocks.contains { if case .proposal = $0.block { true } else { false } })
   }
 
+  // MARK: Asking the user
+
+  nonisolated private static func text(_ reply: AutomationValue) -> String { reply["content"].array?.first?["text"].string ?? "" }
+
+  func testAskUserHoldsTheCallUntilTheUserAnswers() async throws {
+    let session = session({ agent in
+      let reply = try await agent.tool("ask_user", [
+        "question": "Which style?", "options": [["label": "Bordered"], ["label": "Prominent", "description": "Filled"]],
+        "allowOther": true,
+      ])
+      XCTAssertEqual(reply["isError"], false)
+      let answer = try JSONDecoder().decode(AutomationValue.self, from: Data(AgentSessionTests.text(reply).utf8))
+      XCTAssertEqual(answer["choices"], ["Prominent"])
+      XCTAssertEqual(answer["text"], "with an icon")
+      agent.say("Prominent it is.")
+      agent.finish()
+    })
+    try await session.send(.init(text: "Style the button"), chat: store.selectedChatID)
+    await waitUntil(session.pendingQuestion != nil)
+    let question = try XCTUnwrap(session.pendingQuestion)
+    XCTAssertEqual(question.options.map(\.label), ["Bordered", "Prominent"])
+    XCTAssertEqual(session.status, "Waiting for your answer")
+    // A label that is not an option, or two for a single answer, is refused and the call keeps waiting.
+    XCTAssertThrowsError(try session.answer(question.id, choices: ["Flat"], text: nil))
+    XCTAssertThrowsError(try session.answer(question.id, choices: ["Bordered", "Prominent"], text: nil))
+    XCTAssertThrowsError(try session.answer(question.id, choices: [], text: "  "))
+    try session.answer(question.id, choices: ["Prominent"], text: " with an icon ")
+    await waitForTurnEnd(session)
+    let turn = try XCTUnwrap(chat.turns.last)
+    XCTAssertEqual(turn.status, .completed)
+    XCTAssertEqual(turn.tools.first?.status, .succeeded)
+    let recorded = turn.blocks.compactMap { if case .question(let record) = $0.block { record } else { nil } }
+    XCTAssertEqual(recorded.first?.answer, .init(choices: ["Prominent"], text: "with an icon"))
+  }
+
+  func testStopCancelsAQuestion() async throws {
+    let session = session({ agent in
+      let reply = try await agent.tool("ask_user", ["question": "A or B?", "options": [["label": "A"], ["label": "B"]]])
+      XCTAssertEqual(reply["isError"], true)
+      XCTAssertTrue(AgentSessionTests.text(reply).contains("cancelled"))
+      agent.finish()
+    })
+    try await session.send(.init(text: "Choose"), chat: store.selectedChatID)
+    await waitUntil(session.pendingQuestion != nil)
+    session.stop()
+    await waitForTurnEnd(session)
+    XCTAssertNil(session.pendingQuestion)
+    let recorded = chat.turns.last?.blocks.compactMap { if case .question(let record) = $0.block { record } else { nil } }
+    XCTAssertEqual(recorded?.first?.answer?.cancelled, true)
+  }
+
+  func testAskUserChecksItsOptions() throws {
+    XCTAssertThrowsError(try AgentCoreTools.question(["question": "Only one?", "options": [["label": "A"]]], id: UUID(), callID: "c"))
+    XCTAssertThrowsError(try AgentCoreTools.question(["question": "Twins?", "options": [["label": "A"], ["label": "A"]]], id: UUID(), callID: "c"))
+    XCTAssertThrowsError(try AgentCoreTools.question(["question": " ", "options": [["label": "A"], ["label": "B"]]], id: UUID(), callID: "c"))
+    let record = try AgentCoreTools.question(["question": "Pick", "options": [["label": "A"], ["label": "B", "description": ""]], "multiSelect": true],
+                                             id: UUID(), callID: "c")
+    XCTAssertTrue(record.multiSelect)
+    XCTAssertNil(record.options[1].description, "an empty description is none")
+    XCTAssertEqual(AgentCoreTools.answerValue(.cancelled), ["cancelled": true])
+  }
+
   func testAToolThatAlwaysAsksAsksInAuto() async throws {
     let session = session({ agent in
       try await agent.tool("reset_everything", ["n": 4])

@@ -30,6 +30,17 @@ public struct MentionEntry: Sendable {
   }
 }
 
+/// One answer a `choiceCard` offers: the retained `ChoiceOption` (an empty `description` for none).
+public struct ChoiceEntry: Sendable {
+  public var label: ImText
+  public var description: ImText
+
+  public init(_ label: ImText, description: ImText = .empty) {
+    self.label = label
+    self.description = description
+  }
+}
+
 /// The sizes of the chat components in this file, as the retained `…Metrics`.
 enum ChatChromeMetrics {
   static let mentionWidth: Float = 300
@@ -42,6 +53,9 @@ enum ChatChromeMetrics {
   static let approvalPadding: Float = 10
   static let approvalSpacing: Float = 8
   static let approvalButtonSpacing: Float = 6
+  static let choiceOptionSpacing: Float = 2
+  static let choiceRowHeight: Float = 26
+  static let choiceTallRowHeight: Float = 38
   static let messagePadding: Float = 10
   static let dimmedOpacity: Float = 0.5
   static let thinkingHeaderHeight: Float = 22
@@ -172,6 +186,70 @@ extension ImmediateContext {
     }
     self.close()
     return answer
+  }
+
+  // MARK: Choice card
+
+  /// A question from an agent with the answers it offers, the retained `ChoiceCard`: a card with
+  /// an accent border, the `question`, "Choose one" or "Choose any", `count` options as rows
+  /// (`option(i)`: a label and a line under it), an Other field when `allowOther` (its text in
+  /// `other`), and Submit, which waits for a pick or text. `picked` holds the picked options as
+  /// bits (option i is bit i; at most 8). A typed answer clears a single pick. Pass `resolution`
+  /// ("Answered: …" or "Cancelled") once it is settled: only the question and that line show.
+  /// Returns true on the frame Submit is clicked. Not in SwiftUI.
+  ///
+  ///     if ui.choiceCard("Which style should Save use?", count: 3, picked: &picked, other: &other, option: { entries[$0] }) {
+  ///       agent.answer(picked, other)
+  ///     }
+  @discardableResult
+  public func choiceCard(
+    _ question: ImText, count: Int, picked: inout UInt8, other: inout String, allowOther: Bool = false,
+    multiSelect: Bool = false, resolution: ImText? = nil, _ style: Style = .none, option: (Int) -> ChoiceEntry
+  ) -> Bool {
+    let theme = self.theme
+    self.idStack.append(self.id(question))
+    defer { self.idStack.count -= 1 }
+    var card = Self.fillWidth(style).padding(ChatChromeMetrics.approvalPadding).spacing(ChatChromeMetrics.approvalSpacing)
+      .background(.card).border(.accent, width: 1).cornerRadius(theme.radii.md)
+    card.spec.align = float2(0, 0)
+    self.open(.vstack, card, align: float2(0, 0))
+    self.appendText(question, role: .headline, color: .label, lineLimit: 0, style: Style())
+    if let resolution {
+      self.appendText(resolution, role: .callout, color: .secondaryLabel, lineLimit: 0, style: Style())
+      self.close()
+      return false
+    }
+    self.appendText(multiSelect ? "Choose any" : "Choose one", role: .subheadline, color: .tertiaryLabel, lineLimit: 1, style: Style())
+    let shown = min(count, 8)
+    var tall = false
+    for i in 0..<shown where !option(i).description.isEmpty { tall = true }
+    self.open(.vstack, Style().spacing(ChatChromeMetrics.choiceOptionSpacing).fill(.horizontal), align: float2(0, 0))
+    for i in 0..<shown {
+      let entry = option(i)
+      let bit = UInt8(1) << UInt8(i)
+      let row = self.listRow(
+        entry.label, subtitle: entry.description, selected: picked & bit != 0,
+        height: tall ? ChatChromeMetrics.choiceTallRowHeight : ChatChromeMetrics.choiceRowHeight)
+      if row.clicked {
+        picked = multiSelect ? picked ^ bit : (picked == bit ? 0 : bit)
+        self.wantsFrame = true
+      }
+    }
+    self.close()
+    let typed = allowOther && !other.allSatisfy(\.isWhitespace)
+    if allowOther {
+      let before = typed
+      self.textField("Other answer", text: &other, prompt: "Other\u{2026}", .fill(.horizontal))
+      // A typed answer replaces a single pick.
+      if !multiSelect, !before, !other.allSatisfy(\.isWhitespace), picked != 0 { picked = 0; self.wantsFrame = true }
+    }
+    let ready = picked != 0 || (allowOther && !other.allSatisfy(\.isWhitespace))
+    self.open(.hstack, Style().spacing(ChatChromeMetrics.approvalButtonSpacing).fill(.horizontal), align: float2(0, 0.5))
+    self.spacer()
+    let submitted = self.button("Submit", style: .borderedProminent, .disabled(!ready)) && ready
+    self.close()
+    self.close()
+    return submitted
   }
 
   // MARK: Chat message

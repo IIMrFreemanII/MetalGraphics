@@ -90,7 +90,7 @@ The Chat column runs Claude Code with the user's sign-in (`claude auth login`; n
 - `chat.inspect` (optional `chatID`), `chat.new`, `chat.select` (`chatID`), `chat.rename` (`chatID`, `title`; no title restores the automatic one).
 - `chat.send` `{"text", "references": ["mg://…"], "images": ["/abs.png"]}` starts a turn, or reaches the running one at its next step. Poll `chat.inspect` until `running` is false.
 - `chat.stop`; `chat.mode` (`ask`, `auto`, `plan`); `chat.model` (an alias or ID, empty for the default).
-- `chat.decide` (`allowOnce`, `allowForTurn`, `deny`) answers a pending approval; `chat.undo`, `chat.rewind`, `chat.runPlan` take a `turn` number.
+- `chat.decide` (`allowOnce`, `allowForTurn`, `deny`) answers a pending approval; `chat.answer` (`choices`, `text`) answers the agent's `ask_user` question (`chat.inspect`'s `pendingQuestion`), as the choice card's rows and Submit do; `chat.undo`, `chat.rewind`, `chat.runPlan` take a `turn` number.
 
 - `chat.events` (the run's recent app events and the chat's idle ones), `chat.inline` (`uri`, `text`: an inline edit whose change is proposed), `chat.accept` / `chat.reject` (the latest proposal).
 - `agent.tools` lists the app's agent tools; `agent.call` (`tool`, `arguments`) runs one outside a turn, as Auto, with no Claude usage. `agent.actions` (`uris`) and `agent.act` (`title`, `uris`) list and run the inline actions.

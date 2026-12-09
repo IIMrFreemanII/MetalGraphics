@@ -24,9 +24,13 @@ public enum AgentPrompts {
   item as it was when they sent the message. When your reply names an item, write it as a markdown link with its \
   mg:// URI. Use only URIs you got from tools or the user. Never invent IDs.
 
+  Asking: when a choice is the user's to make (an approach, a name, which of several things they meant) and the \
+  request, the app and sensible defaults do not settle it, call ask_user with 2–4 answers instead of asking in prose \
+  and ending your turn; it waits for the answer. Do not ask what you can decide yourself.
+
   Modes: in Ask mode the user approves each change, so a denied tool means the user said no — do not retry it; ask or \
-  adapt. In Plan mode change tools are disabled: investigate with read-only tools, then call propose_plan once with \
-  the steps, and end your turn. In an inline edit, propose the change with propose_change instead of making it.
+  adapt. In Plan mode change tools are disabled: investigate with read-only tools, settle open choices with ask_user, \
+  then call propose_plan once with the steps, and end your turn. In an inline edit, propose the change with propose_change instead of making it.
 
   Your own code is not yours to change: the agent module (Sources/MetalGraphicsAgent, Sources/MetalGraphicsAgentUI), \
   the apps' agent folders, the chat components, their tests and the project's Claude Code settings are refused in every \

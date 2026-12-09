@@ -72,6 +72,8 @@ public final class AgentSession {
     /// Tool calls the MCP side has already claimed.
     var claimed: Set<String> = []
     var approvals: [UUID: CheckedContinuation<AgentApprovalDecision, Never>] = [:]
+    /// `ask_user` calls waiting for the user's answer.
+    var questions: [UUID: CheckedContinuation<AgentQuestionRecord.Answer, Never>] = [:]
     var exitWatchdog: Task<Void, Never>?
     /// Built-in edits allowed and not yet reported: tool use ID → (file key, text before).
     var pendingEdits: [String: (key: String, old: String?)] = [:]
@@ -518,6 +520,20 @@ public final class AgentSession {
     if name == "propose_change", !active.info.isInline {
       return refuse(.failed, "propose_change is only for inline edits. Make the change with the app's tools instead.")
     }
+    if name == "ask_user" {
+      if active.info.isInline {
+        return refuse(.failed, "ask_user is not available in inline edits: propose the most likely change instead.")
+      }
+      let asked: AgentQuestionRecord
+      do { asked = try AgentCoreTools.question(arguments, id: UUID(), callID: callID) }
+      catch { return refuse(.failed, (error as? AutomationError)?.message ?? "\(error)") }
+      let answer = await question(asked, in: active)
+      var outcome = AgentToolOutcome.json(AgentCoreTools.answerValue(answer))
+      if answer.cancelled { outcome.isError = true }
+      outcome.summary = String(asked.question.prefix(80))
+      record(outcome, callID: callID, started: started, in: active)
+      return outcome
+    }
     if definition.effect != .readOnly {
       if active.info.isInline {
         return refuse(.denied, "Inline edit: changes are proposed, not made. Call propose_change with the change instead.")
@@ -599,6 +615,56 @@ public final class AgentSession {
     status = nil
     resolveApprovalBlock(id, decision, in: active)
     return decision
+  }
+
+  private func question(_ asked: AgentQuestionRecord, in active: Active) async -> AgentQuestionRecord.Answer {
+    updateTool(asked.callID, in: active) { $0.status = .waiting }
+    appendBlock(.question(asked), to: active)
+    status = "Waiting for your answer"
+    let answer = await withCheckedContinuation { continuation in active.questions[asked.id] = continuation }
+    status = nil
+    resolveQuestionBlock(asked.id, answer, in: active)
+    updateTool(asked.callID, in: active) { $0.status = .running }
+    return answer
+  }
+
+  /// The pending `ask_user` question of the running turn, if any.
+  public var pendingQuestionID: UUID? { active?.questions.keys.first }
+
+  /// The question a pending `ask_user` call asks, as the chat holds it.
+  public var pendingQuestion: AgentQuestionRecord? {
+    guard let active, let id = active.questions.keys.first else { return nil }
+    for entry in store.chat(active.chatID)?.turns.first(where: { $0.id == active.turnID })?.blocks ?? [] {
+      if case .question(let record) = entry.block, record.id == id { return record }
+    }
+    return nil
+  }
+
+  /// The user answered a choice card: labels of its options, text of their own, or both.
+  public func answer(_ questionID: UUID, choices: [String], text: String?) throws {
+    guard let active, active.questions[questionID] != nil, let asked = pendingQuestion, asked.id == questionID else {
+      throw AutomationError("no_question", "No question is waiting for an answer.")
+    }
+    let labels = Set(asked.options.map(\.label))
+    let unknown = choices.filter { !labels.contains($0) }
+    guard unknown.isEmpty else { throw AutomationError.invalid("Not an option: \(unknown.joined(separator: ", ")).") }
+    let typed = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let other = asked.allowOther && typed?.isEmpty == false ? typed : nil
+    guard !choices.isEmpty || other != nil else {
+      throw AutomationError.invalid(asked.allowOther ? "Pick an option or type an answer." : "Pick an option.")
+    }
+    guard asked.multiSelect || choices.count <= 1 else { throw AutomationError.invalid("This question takes one answer.") }
+    let ordered = asked.options.map(\.label).filter { choices.contains($0) }
+    active.questions.removeValue(forKey: questionID)?.resume(returning: .init(choices: ordered, text: other))
+  }
+
+  private func resolveQuestionBlock(_ id: UUID, _ answer: AgentQuestionRecord.Answer, in active: Active) {
+    guard let entry = store.chat(active.chatID)?.turns.first(where: { $0.id == active.turnID })?.blocks.first(where: {
+      if case .question(let record) = $0.block { record.id == id } else { false }
+    }) else { return }
+    updateBlock(entry.id, in: active) { block in
+      if case .question(var record) = block { record.answer = answer; block = .question(record) }
+    }
   }
 
   /// The user answered an approval card.
@@ -729,7 +795,7 @@ public final class AgentSession {
   /// One call of an app tool outside a chat turn (`agent.call`), run as Auto in its own undo group.
   public func callFromAutomation(_ name: String, arguments: AutomationValue) async -> AgentToolOutcome {
     guard let definition = host.catalog.definition(name),
-          !["update_plan", "propose_plan", "propose_change"].contains(name) else {
+          !["update_plan", "propose_plan", "propose_change", "ask_user"].contains(name) else {
       return .text("Unknown tool \(name). agent.tools lists them.", isError: true)
     }
     _ = definition
@@ -756,6 +822,8 @@ public final class AgentSession {
     status = "Stopping…"
     for (_, continuation) in active.approvals { continuation.resume(returning: .deny) }
     active.approvals.removeAll()
+    for (_, continuation) in active.questions { continuation.resume(returning: .cancelled) }
+    active.questions.removeAll()
     active.transport.interrupt()
     // A CLI that does not answer the interrupt is stopped.
     active.exitWatchdog = Task { @MainActor [weak self, weak active] in
@@ -784,6 +852,8 @@ public final class AgentSession {
     active.eventFlush?.cancel()
     for (_, continuation) in active.approvals { continuation.resume(returning: .deny) }
     active.approvals.removeAll()
+    for (_, continuation) in active.questions { continuation.resume(returning: .cancelled) }
+    active.questions.removeAll()
     let changed = host.endTurn(active.info, status: turnStatus)
     let root = host.projectRoot
     store.updateTurn(active.chatID, turn: active.turnID) { turn in
@@ -799,6 +869,9 @@ public final class AgentSession {
         case .approval(var approval) where approval.decision == nil:
           approval.decision = .deny
           turn.blocks[index].block = .approval(approval)
+        case .question(var question) where question.answer == nil:
+          question.answer = .cancelled
+          turn.blocks[index].block = .question(question)
         default: break
         }
       }

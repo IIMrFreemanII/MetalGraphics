@@ -10,7 +10,8 @@ panel.
 ## Status
 
 Planned on 2026-12-10 against `main` at 56b6ef2. Built: milestone 1 (the `ui_*` tools; `ui_act` has no double-click,
-and `ui_audit` audits whole windows, as automation's `audit` does). Seen in use: the Storybook agent could find the
+and `ui_audit` audits whole windows, as automation's `audit` does) and milestone 2 (`ask_user`, `ChoiceCard` retained,
+immediate and web, `chat.answer`; the board is `DesignSystemWeb/boards/ChoiceCardBoard.html`, not yet on the canvas). Seen in use: the Storybook agent could find the
 Button row of the sidebar in the app graph but not click it, and drove the app from outside with a Python script and
 two approval cards; builds and tests run through Bash and come back as raw output.
 

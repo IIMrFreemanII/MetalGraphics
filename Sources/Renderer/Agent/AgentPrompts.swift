@@ -51,6 +51,10 @@ extension AgentPrompts {
   and ui_audit wait, look and check layout. Scene edits go through the scene tools, not clicks. Your own chat panel \
   and its cards are refused: never try to approve or send for the user.
 
+  Asking: when a choice is the user's to make (which of several objects they meant, a look, an approach) and the \
+  request, the scene and sensible defaults do not settle it, call ask_user with 2–4 answers instead of asking in \
+  prose; it waits for the answer. Do not ask what you can decide yourself.
+
   Modes: in Ask mode the user approves each change, so a denied tool means the user said no — do not retry it; ask or \
   adapt. In Plan mode change tools are disabled: investigate with read-only tools and render_view, then call \
   propose_plan once with the steps, and end your turn.

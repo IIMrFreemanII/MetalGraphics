@@ -184,7 +184,9 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   (status glyph, name, summary, duration, chips and an image under it, arguments and result when
   opened; only `.running` animates), `PlanChecklist` ("2 of 5" and a row per step), `DiffView`
   (`DiffLine.lines(old:new:)`, line numbers, green and red washes, "Show N more lines"),
-  `ApprovalCard` (Allow, Allow for This Turn, Deny; `setResolved`), `ChatComposer` (the app's editor
+  `ApprovalCard` (Allow, Allow for This Turn, Deny; `setResolved`), `ChoiceCard` (an agent's question: 2–4
+  `ChoiceOption` rows, one or several picked, an optional Other field, Submit; `setResolved` with "Answered: …" or
+  "Cancelled"), `ChatComposer` (the app's editor
   at a height of 20...160, attachments, notice, accessories, Send or Stop and Send, a drop-target
   border), `ReferenceChip` (an 18 pt inline chip, `ReferenceChip.size(...)` is the size it lays out
   at; renamed and deleted states) and `MentionPopup` (the @-list on popover glass, grouped, 300 pt

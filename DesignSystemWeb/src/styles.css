@@ -921,6 +921,15 @@
 .mg-approval__buttons { display: flex; gap: 8px; margin-top: 6px; }
 .mg-approval__resolved { margin-top: 4px; font: var(--mg-font-callout); color: var(--mg-color-secondary-label); }
 
+/* ChoiceCard */
+.mg-choice { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: var(--mg-radius-md); background: var(--mg-color-card); box-shadow: 0 0 0 1px var(--mg-color-accent); }
+.mg-choice__question { font: var(--mg-font-headline); }
+.mg-choice__hint { font: var(--mg-font-subheadline); color: var(--mg-color-tertiary-label); }
+.mg-choice__options { display: flex; flex-direction: column; gap: 2px; }
+.mg-choice .mg-choice__other { --field-width: auto; width: 100%; box-sizing: border-box; }
+.mg-choice__actions { display: flex; justify-content: flex-end; gap: 6px; }
+.mg-choice__resolved { font: var(--mg-font-callout); color: var(--mg-color-secondary-label); }
+
 /* InlinePrompt (Chat/InlinePrompt.swift) */
 .mg-inline-prompt { width: 100%; max-width: 360px; box-sizing: border-box; }
 .mg-inline-prompt__body { display: flex; flex-direction: column; gap: 8px; padding: 8px; }

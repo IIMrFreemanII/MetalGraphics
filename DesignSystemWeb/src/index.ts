@@ -34,6 +34,7 @@ export {
   PlanChecklist,
   DiffView,
   ApprovalCard,
+  ChoiceCard,
   InlinePrompt,
   ChatComposer,
   ReferenceChip,

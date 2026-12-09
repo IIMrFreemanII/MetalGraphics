@@ -464,6 +464,12 @@ enum ElementCatalog {
              ArgSpec("onDecision", nil, handler: HandlerSpec(property: "onDecision", placeholder: ""))],
       arity: .leaf
     ),
+    "ChoiceCard": TypeSpec(
+      name: "ChoiceCard",
+      args: [ArgSpec("question", "setQuestion"), ArgSpec("options", "setOptions"), ArgSpec("allowOther", nil), ArgSpec("multiSelect", nil),
+             ArgSpec("onSubmit", nil, handler: HandlerSpec(property: "onSubmit", placeholder: ""))],
+      arity: .leaf
+    ),
     "ChatComposer": TypeSpec(
       name: "ChatComposer",
       args: [ArgSpec("editor", nil), ArgSpec("accessories", "setAccessories"),
