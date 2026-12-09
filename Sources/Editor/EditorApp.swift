@@ -13,7 +13,14 @@ enum EditorApp {
       IDE.ensureOutlinePanel()
       app.manageDocking(IDE.space)
     }, commands: EditorAutomation.commands,
-       menus: { _, file in file.addCommand("Open Folder…") { IDE.chooseFolder() } })
+       menus: installMenus)
+  }
+
+  /// The File menu's own items, live and in headless sessions. IDERoot handles ⌘O and the other
+  /// editor shortcuts in the focused window.
+  @MainActor static func installMenus(_ main: NSMenu, _ file: NSMenu) {
+    file.addCommand("Open Folder…") { IDE.chooseFolder() }
+    file.addCommand("Close Folder", key: "w", modifiers: [.command, .control]) { IDE.closeFolder() }
   }
 
   @MainActor static func main() {
@@ -29,9 +36,6 @@ enum EditorApp {
       NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
         LanguageClient.shared.shutdown()
       }
-    } menus: { _, file in
-      // IDERoot handles ⌘O and the other editor shortcuts in the focused window.
-      file.addCommand("Open Folder…") { IDE.chooseFolder() }
-    }
+    } menus: { installMenus($0, $1) }
   }
 }

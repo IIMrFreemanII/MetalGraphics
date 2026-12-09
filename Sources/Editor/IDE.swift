@@ -99,13 +99,36 @@ enum IDE {
     BuildController.shared.loadProducts(path)
   }
 
-  /// Closes the tabs of files not in `root`, as another folder opens. Unsaved edits in them are
-  /// saved first.
-  private static func closeFiles(outside root: String) {
-    let prefix = root + "/"
+  /// File > Close Folder (⌃⌘W): back to no folder, as at a first launch. Unsaved edits are saved
+  /// first, as when another folder opens; every file's tab closes and the welcome tab takes their
+  /// place, a build or run stops, the navigator, outline, console and problems empty, and the
+  /// next launch opens no folder.
+  static func closeFolder() {
+    guard !WorkspaceModel.shared.rootPath.isEmpty else { return }
+    BuildController.shared.stop()
+    self.closeFiles(outside: nil)
+    self.space.update { layout in
+      guard !layout.panels.values.contains(where: { $0.kind == welcomeKind }) else { return }
+      let welcome = layout.addPanel(kind: welcomeKind, title: "Welcome")
+      if !self.placeBesideSideColumn(.group([welcome]), in: &layout) {
+        layout.place(.group([welcome]), at: .hostEdge(host, .center))
+      }
+    }
+    self.watcherLock.withLock { self.watcher = nil }
+    UIStorage.set(StoredText(rawValue: ""), for: rootKey)
+    WorkspaceModel.shared.reset()
+    OutlineModel.shared.reset()
+    BuildController.shared.log.reset()
+    BuildModel.shared.reset()
+  }
+
+  /// Closes the tabs of files not in `root` (every file's, for nil), as another folder opens or
+  /// the folder closes. Unsaved edits in them are saved first.
+  private static func closeFiles(outside root: String?) {
+    let prefix = root.map { $0 + "/" }
     OpenFiles.shared.saveAll()
     self.space.update { layout in
-      for (id, info) in layout.panels where info.kind == fileKind && !self.path(of: info).hasPrefix(prefix) {
+      for (id, info) in layout.panels where info.kind == fileKind && !(prefix.map { self.path(of: info).hasPrefix($0) } ?? false) {
         layout.close(panel: id)
       }
     }

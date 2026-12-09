@@ -12,6 +12,10 @@ enum EditorAutomation {
     [
       "editor.inspect": { _ in await inspect() },
       "editor.openFolder": { try await openFolder($0) },
+      "editor.closeFolder": { _ in
+        IDE.closeFolder()
+        return await inspect()
+      },
       "editor.openFile": { try await openFile($0) },
       "editor.selectTab": { try await selectTab($0) },
       "editor.save": { try await save($0) },
@@ -166,6 +170,8 @@ enum EditorAutomation {
   }
 
   @MainActor static func restoreState(_ a: AutomationValue) async throws -> AutomationValue {
+    // A state with no folder closes the one open since.
+    if a["folder"].string?.isEmpty == true { IDE.closeFolder() }
     if let folder = a["folder"].string, !folder.isEmpty {
       var isDirectory: ObjCBool = false
       if FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory), isDirectory.boolValue,
