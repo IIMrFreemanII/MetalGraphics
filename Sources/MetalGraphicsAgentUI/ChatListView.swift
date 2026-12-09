@@ -1,13 +1,14 @@
 import Foundation
+import MetalGraphicsAgent
 import MetalGraphicsLib
 
 /// The chat list that unfolds under the Chat column's header: a search field, a row per chat
 /// (title, and the time of its last change as the detail), the 4 newest first and "Show all n".
 /// A click selects a chat; a right click renames it in place or deletes it after a
 /// confirmation. Rows are rebuilt only when what they show changes, never per frame.
-final class ChatListView: SingleChildElement {
-  static let collapsedCount = 4
-  static let rowHeight: Float = 26
+public final class ChatListView: SingleChildElement {
+  public static let collapsedCount = 4
+  public static let rowHeight: Float = 26
 
   /// What one row shows, to tell whether it needs rebuilding.
   struct Row: Equatable {
@@ -18,10 +19,10 @@ final class ChatListView: SingleChildElement {
     var editing: Bool
   }
 
-  var onSelect: ((UUID) -> Void)?
+  public var onSelect: ((UUID) -> Void)?
   /// A rename was committed; nil or empty clears the custom title.
-  var onRename: ((UUID, String?) -> Void)?
-  var onDelete: ((UUID) -> Void)?
+  public var onRename: ((UUID, String?) -> Void)?
+  public var onDelete: ((UUID) -> Void)?
 
   private let search = TextField("", text: "", prompt: "Search chats").leadingIcon(.magnifier)
   private let rows = VStack(alignment: .leading, spacing: 0)
@@ -45,7 +46,7 @@ final class ChatListView: SingleChildElement {
   private let dayFormatter = DateFormatter()
   private let weekdayFormatter = DateFormatter()
 
-  override init() {
+  public override init() {
     super.init()
     let spacing = Theme.current.spacing
     formatter.allowedUnits = [.minute, .hour]
@@ -95,12 +96,12 @@ final class ChatListView: SingleChildElement {
     child = dialog
   }
 
-  override func mount(_ context: UIContext) {
+  public override func mount(_ context: UIContext) {
     self.context = context
     super.mount(context)
   }
 
-  override func unmount(_ context: UIContext) {
+  public override func unmount(_ context: UIContext) {
     self.context = nil
     super.unmount(context)
   }
@@ -108,14 +109,14 @@ final class ChatListView: SingleChildElement {
   // MARK: - Showing
 
   /// Takes the store's chats. `now` dates the relative times.
-  func update(_ summaries: [AgentChatStore.ChatSummary], selected: UUID, now: Date, _ context: UIContext) {
+  public func update(_ summaries: [AgentChatStore.ChatSummary], selected: UUID, now: Date, _ context: UIContext) {
     self.summaries = summaries
     selectedID = selected
     rebuild(context, now: now)
   }
 
   /// Folds the list back to its start: no search, the newest 4, nothing being renamed.
-  func reset(_ context: UIContext) {
+  public func reset(_ context: UIContext) {
     query = ""
     search.setText("", context)
     showsAll = false
@@ -124,11 +125,11 @@ final class ChatListView: SingleChildElement {
   }
 
   /// Focuses the search field.
-  func focusSearch(_ context: UIContext) {
+  public func focusSearch(_ context: UIContext) {
     search.setFocused(true, context)
   }
 
-  var isRenaming: Bool { editing != nil }
+  public var isRenaming: Bool { editing != nil }
 
   /// The chats a search and "Show all" leave: newest first.
   private func visible() -> (chats: [AgentChatStore.ChatSummary], hidden: Int) {
@@ -190,7 +191,7 @@ final class ChatListView: SingleChildElement {
 
   // MARK: - Rename and delete
 
-  func beginRename(_ id: UUID) {
+  public func beginRename(_ id: UUID) {
     guard let context, let chat = summaries.first(where: { $0.id == id }) else { return }
     editing = id
     renameFocused = false
@@ -218,7 +219,7 @@ final class ChatListView: SingleChildElement {
     rebuild(context, now: Date())
   }
 
-  func askDelete(_ id: UUID) {
+  public func askDelete(_ id: UUID) {
     guard let context, let chat = summaries.first(where: { $0.id == id }) else { return }
     pendingDelete = id
     dialog.setTitle("Delete “\(chat.title)”?", context)
@@ -228,7 +229,7 @@ final class ChatListView: SingleChildElement {
   // MARK: - Times
 
   /// "now", "2 min", "3 hr", "Yesterday", a weekday within the week, else a short date.
-  func timeLabel(_ date: Date, now: Date) -> String {
+  public func timeLabel(_ date: Date, now: Date) -> String {
     let seconds = now.timeIntervalSince(date)
     if seconds < 60 { return "now" }
     let calendar = Calendar.current

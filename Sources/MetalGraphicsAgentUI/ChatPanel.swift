@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import MetalGraphicsAgent
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 import UniformTypeIdentifiers
@@ -9,15 +10,16 @@ extension AgentTurn: Identifiable {}
 
 /// The agent chat: a transcript of turns streaming in, and a composer whose references are
 /// chips. Runs on its window's thread; anything that drives the agent hops to the main actor
-/// (`AgentChatController`), and the transcript follows the chat store's changes.
-final class ChatPanel: DocumentPanel, @unchecked Sendable {
-  private enum Token { static let store = 1, picking = 2, inbox = 3 }
+/// (`AgentPanelHost.session`), and the transcript follows the chat store's changes. What is the
+/// app's own (how a chip looks, what a click opens, the @ items, the selection bar) is the host's.
+public final class ChatPanel: SingleChildElement, @unchecked Sendable {
+  private enum Token { static let host = 0, store = 1, picking = 2, inbox = 3 }
   fileprivate enum ModelChoice: Hashable { case custom }
   fileprivate static let models: [(id: String, title: String)] = [("", "Default model"), ("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")]
 
   private let store: AgentChatStore
-  private let controller: @MainActor @Sendable () -> AgentChatController
-  private let resolver: AgentReferenceResolver
+  public let host: any AgentPanelHost
+  private(set) weak var context: UIContext?
   private var executor: ThreadExecutor?
 
   // Header
@@ -36,10 +38,9 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   // Transcript
   private var list: VList<AgentTurn>!
   private var transcript: ScrollView!
-  private let emptyState = ChatEmptyState()
+  private let emptyState: ChatEmptyState
   private let emptySlot = SingleChildElement()
   private var showsEmptyState = false
-  private var firstObjectName: String?
   private var turnViews: [UUID: ChatTurnView] = [:]
   private var displayedTurns: [AgentTurn] = []
   private var displayedChat: UUID?
@@ -49,8 +50,8 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   private let noticeAction = SingleChildElement()
   private let noticeSlot = SingleChildElement()
   // Composer
-  let composerDocument = TextDocument("")
-  private(set) var editor: TextEditor!
+  public let composerDocument = TextDocument("")
+  public private(set) var editor: TextEditor!
   private let editorController = EditorController()
   private var composer: ChatComposer!
   private let chips = ComposerChips()
@@ -58,10 +59,10 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   private let modePicker = Picker("", selection: AgentMode.auto, content: {
     return AgentMode.allCases.map { Text($0.title).tag($0) as UIElement }
   })
-  private let selectionBar = SelectionBar()
-  private var selectedIDs: [UUID] = []
-  private var selectedName: String?
-  private var pickButton: ToggleChip!
+  private let selectionSlot = SingleChildElement()
+  private let idleSlot = SingleChildElement()
+  private var shownIdle: [AgentEventRecord] = []
+  private var pickButton: ToggleChip?
   private let mentionSlot = SingleChildElement()
   private var mention: (range: Range<Int>, query: String)?
   private var mentionDismissedAt: Int?
@@ -69,16 +70,12 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   private var popup: MentionPopup!
   private var running = false
 
-  convenience override init() {
-    self.init(store: .shared, controller: { AgentChatController.shared })
-  }
-
-  init(store: AgentChatStore, controller: @escaping @MainActor @Sendable () -> AgentChatController,
-       document: SceneDocument = .shared, cameras: RendererCameras = .shared) {
-    self.store = store
-    self.controller = controller
-    resolver = AgentReferenceResolver(document: document, cameras: cameras, store: store)
-    super.init(document: document)
+  public init(host: any AgentPanelHost) {
+    self.host = host
+    store = host.store
+    emptyState = ChatEmptyState(content: host.emptyContent())
+    super.init()
+    let store = self.store
     let spacing = Theme.current.spacing
 
     header = ChatHeader(modelPicker: modelPicker, onToggleList: { [weak self] in self?.toggleList() }, onNewChat: { [weak self] in
@@ -96,7 +93,6 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     listView.onRename = { [store] id, title in store.rename(id, to: title) }
     listView.onDelete = { [store] id in store.delete(id) }
     emptyState.onChoose = { [weak self] prompt in self?.fillComposer(prompt) }
-    selectionBar.onReference = { [weak self] in self?.referenceSelection() }
     modelPicker.onSelectionChange = { [weak self] value in
       guard let self, let context else { return }
       modelPicker.setSelection(value, context)
@@ -144,19 +140,25 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
       composer.setEditorHeight(height, context)
     }
     chips.onRemove = { [weak self] id in self?.removeChip(id) }
+    chips.onHover = { [host] reference in host.highlight(reference) }
     popup = MentionPopup { [weak self] item in self?.choose(item) }
 
     modePicker.onSelectionChange = { [weak self] value in
       guard let self, let context, let mode = value.base as? AgentMode, let chat = displayedChat else { return }
       modePicker.setSelection(mode, context)
-      Task { @MainActor [controller] in controller().setMode(mode, chat: chat) }
+      Task { @MainActor [host] in host.session.setMode(mode, chat: chat) }
     }
-    pickButton = ToggleChip("Pick", isOn: false) { on in AgentPicking.shared.setArmed(on) }
+    var accessories: [UIElement] = [modePicker.help("Ask: approve each change · Auto: changes apply live · Plan: read-only until you run the plan")]
+    if let pickHelp = host.pickHelp {
+      let button = ToggleChip("Pick", isOn: false) { on in AgentPicking.shared.setArmed(on) }
+      pickButton = button
+      accessories.append(button.help(pickHelp))
+    }
     let attachButton = Button("Image…") { [weak self] in self?.chooseImage() }.buttonStyle(.borderless)
       .help("Attach an image (or paste or drop one)")
     composer = ChatComposer(
       editor: editor.font(.system(size: 13)),
-      accessories: [modePicker.help("Ask: approve each change · Auto: changes apply live · Plan: read-only until you run the plan"), pickButton.help("Click an object in a viewport to reference it"), attachButton],
+      accessories: accessories + [attachButton],
       onSend: { [weak self] in self?.send() },
       onStop: { [weak self] in self?.stop() })
 
@@ -185,12 +187,14 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
       noticeSlot
       mentionSlot.padding(Inset(horizontal: spacing.sm))
-      selectionBar
+      selectionSlot
+      idleSlot.padding(Inset(horizontal: spacing.sm))
       composerArea.padding(spacing.sm)
     }
     listSlot.child = EmptyElement()
     statusSlot.child = EmptyElement()
-    selectionBar.child = EmptyElement()
+    selectionSlot.child = host.makeSelectionBar(insert: { [weak self] references in self?.insertReferences(references) }) ?? EmptyElement()
+    idleSlot.child = EmptyElement()
     noticeSlot.child = EmptyElement()
     mentionSlot.child = EmptyElement()
     customSlot.child = EmptyElement()
@@ -199,33 +203,36 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
 
   // MARK: - Mounting and observing
 
-  override func mount(_ context: UIContext) {
-    super.mount(context)
+  public override func mount(_ context: UIContext) {
+    self.context = context
+    host.changes?.add(self, token: Token.host)
     executor = ThreadState.current.executor
     store.changes.add(self, token: Token.store)
     AgentPicking.shared.changes.add(self, token: Token.picking)
     AgentComposerInbox.shared.changes.add(self, token: Token.inbox)
   }
 
-  override func onMount(_ context: UIContext) {
-    super.onMount(context)
+  public override func onMount(_ context: UIContext) {
+    refreshFromHost(context)
     refreshChat(context)
   }
 
-  override func unmount(_ context: UIContext) {
+  public override func unmount(_ context: UIContext) {
     store.changes.remove(self)
+    host.changes?.remove(self)
     AgentPicking.shared.changes.remove(self)
     AgentComposerInbox.shared.changes.remove(self)
-    AgentHover.shared.set(nil)
-    super.unmount(context)
+    host.highlight(nil)
+    self.context = nil
   }
 
-  override func __modelDidChange(_ token: Int, _ animated: Bool) {
+  public override func __modelDidChange(_ token: Int, _ animated: Bool) {
     guard let context else { return }
     switch token {
+    case Token.host: refreshFromHost(context)
     case Token.store: refreshChat(context)
     case Token.picking:
-      pickButton.setIsOn(AgentPicking.shared.armed, context)
+      pickButton?.setIsOn(AgentPicking.shared.armed, context)
       for reference in AgentPicking.shared.take() { insertChip(reference, context) }
     case Token.inbox:
       for reference in AgentComposerInbox.shared.take() { insertChip(reference, context) }
@@ -233,41 +240,21 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     }
   }
 
-  /// The scene changed: chips show current names and deleted items.
-  override func refresh(_ state: SceneDocument.State, _ context: UIContext) {
+  /// The app's state changed: chips show current names and deleted items, and the empty state its prompts.
+  private func refreshFromHost(_ context: UIContext) {
     for view in turnViews.values { view.refreshReferences(context) }
-    chips.refresh(resolver: resolver, chat: store.chat(displayedChat ?? store.selectedChatID), context)
-    let first = state.scene.objects.first?.name
-    if first != firstObjectName {
-      firstObjectName = first
-      emptyState.setObjectName(first, context)
-    }
-    updateSelectionBar(state, context)
+    chips.refresh(host: host, chat: store.chat(displayedChat ?? store.selectedChatID), context)
+    emptyState.setPrompts(host.emptyContent().prompts, context)
   }
 
-  /// The selection bar follows the selected objects and their names, and nothing else.
-  private func updateSelectionBar(_ state: SceneDocument.State, _ context: UIContext) {
-    let ids = state.selectedIDs
-    let name = state.selectedObject?.name
-    guard ids != selectedIDs || name != selectedName else { return }
-    selectedIDs = ids
-    selectedName = name
-    guard let primary = state.selection, state.selectedObject != nil else {
-      selectionBar.setContent(nil, context)
-      return
-    }
-    let display = resolver.display(.object(primary), chat: nil)
-    selectionBar.setContent(.init(count: ids.count, letter: display.letter, hue: display.hue, label: display.label), context)
-  }
-
-  /// + Reference: chips for every selected object, in selection order.
-  func referenceSelection() {
+  /// Puts a chip for each reference in the composer, in order.
+  func insertReferences(_ references: [AgentReference]) {
     guard let context else { return }
-    for id in selectedIDs { insertChip(.object(id), context) }
+    for reference in references { insertChip(reference, context) }
   }
 
   /// A starter prompt: replaces the composer's text, focuses it, sends nothing.
-  func fillComposer(_ text: String) {
+  public func fillComposer(_ text: String) {
     guard let context else { return }
     chips.removeAll()
     composerDocument.setText(text)
@@ -280,7 +267,7 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
 
   private func toggleList() { setListOpen(!listOpen) }
 
-  func setListOpen(_ open: Bool) {
+  public func setListOpen(_ open: Bool) {
     guard let context, open != listOpen else { return }
     listOpen = open
     if open {
@@ -317,6 +304,11 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     running = chat.runningTurn != nil
     composer.setRunning(running, context)
     updateSendButton(context)
+    let idle = chat.idleEvents ?? []
+    if idle != shownIdle {
+      shownIdle = idle
+      updateIdleEvents(idle, context)
+    }
     let status = running ? (store.status ?? "Working…") : (store.persistenceError ?? "")
     if status != shownStatus {
       shownStatus = status
@@ -357,43 +349,64 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     }
   }
 
+  // MARK: - Idle events
+
+  /// App events that arrived while no turn ran, as chips above the composer. A click puts the event
+  /// in the draft as a reference and removes the chip.
+  private func updateIdleEvents(_ events: [AgentEventRecord], _ context: UIContext) {
+    guard !events.isEmpty else {
+      idleSlot.setChild(EmptyElement(), context)
+      return
+    }
+    let spacing = Theme.current.spacing
+    let chips: [UIElement] = events.suffix(6).map { event in
+      let chip = ReferenceChip(letter: AgentReferenceKind.event.letter, hue: AgentReferenceKind.event.hue, label: event.title)
+      chip.onTap = { [weak self] in self?.attachEvent(event) }
+      return chip
+    }
+    idleSlot.setChild(HStack(spacing: spacing.xs) { return chips }.padding(Inset(vertical: spacing.xxs)), context)
+  }
+
+  private func attachEvent(_ event: AgentEventRecord) {
+    guard let context, let chat = displayedChat else { return }
+    insertChip(.event(event.id), label: event.title, context)
+    Task { @MainActor [host] in host.session.dismissEvent(event.id, chat: chat) }
+  }
+
   // MARK: - Actions on turns
 
   private var turnActions: ChatTurnActions {
     ChatTurnActions(
       openReference: { [weak self] reference, turn in self?.open(reference, from: turn) },
-      hoverReference: { reference in
-        AgentHover.shared.set(reference.flatMap { $0.kind == .object ? $0.uuid : nil })
-      },
-      decide: { [controller] id, decision in Task { @MainActor in controller().decide(id, decision) } },
-      undo: { [weak self] turn in self?.onMain { controller, chat in try controller.undo(turn: turn.id, chat: chat) } },
-      rewind: { [weak self] turn in self?.onMain { controller, chat in try controller.rewind(chat: chat, toBefore: turn.number) } },
-      runPlan: { [weak self] turn, block in self?.onMainAsync { controller, chat in try await controller.runPlan(chat: chat, turn: turn.id, block: block) } },
-      revert: { [weak self] turn, block in self?.onMain { controller, chat in try controller.revertDiff(chat: chat, turn: turn.id, block: block) } },
+      hoverReference: { [host] reference in host.highlight(reference) },
+      decide: { [host] id, decision in Task { @MainActor in host.session.decide(id, decision) } },
+      undo: { [weak self] turn in self?.onMain { session, chat in try session.undo(turn: turn.id, chat: chat) } },
+      rewind: { [weak self] turn in self?.onMain { session, chat in try session.rewind(chat: chat, toBefore: turn.number) } },
+      runPlan: { [weak self] turn, block in self?.onMainAsync { session, chat in try await session.runPlan(chat: chat, turn: turn.id, block: block) } },
+      revert: { [weak self] turn, block in self?.onMain { session, chat in try session.revertDiff(chat: chat, turn: turn.id, block: block) } },
+      resolveChange: { [weak self] id, accept in self?.onMain { session, chat in try session.resolveChange(id, accept: accept, chat: chat) } },
       display: { [weak self] reference, sent in
-        guard let self else { return AgentReferenceResolver.Display(letter: "?", hue: .gray, label: "?", state: .normal) }
+        guard let self else { return AgentChipDisplay(letter: "?", hue: .gray, label: "?", state: .normal) }
         let chat = store.chat(displayedChat ?? store.selectedChatID)
         let label = sent ?? chat?.turns.lazy.flatMap(\.message.references).first { $0.reference == reference }?.label
-        return resolver.display(reference, chat: chat, sentLabel: label)
+        return host.display(reference, chat: chat, sentLabel: label)
       },
       fileURL: { [store, weak self] name in store.fileURL(chat: self?.displayedChat ?? store.selectedChatID, name: name) },
-      canUndo: { [resolver] turn in
-        turn.status.isTerminal && !turn.undone && turn.undoGroup.map(resolver.document.agentGroupIsLatest) == true
-      })
+      canUndo: { [host] turn in host.canUndo(turn) })
   }
 
-  /// Runs `body` on the main actor with the controller and the shown chat; errors become the notice.
-  private func onMain(_ body: @escaping @MainActor (AgentChatController, UUID) throws -> Void) {
+  /// Runs `body` on the main actor with the session and the shown chat; errors become the notice.
+  private func onMain(_ body: @escaping @MainActor (AgentSession, UUID) throws -> Void) {
     guard let chat = displayedChat else { return }
-    Task { @MainActor [controller, weak self] in
-      do { try body(controller(), chat) } catch { self?.post(error) }
+    Task { @MainActor [host, weak self] in
+      do { try body(host.session, chat) } catch { self?.post(error) }
     }
   }
 
-  private func onMainAsync(_ body: @escaping @MainActor (AgentChatController, UUID) async throws -> Void) {
+  private func onMainAsync(_ body: @escaping @MainActor (AgentSession, UUID) async throws -> Void) {
     guard let chat = displayedChat else { return }
-    Task { @MainActor [controller, weak self] in
-      do { try await body(controller(), chat) } catch { self?.post(error) }
+    Task { @MainActor [host, weak self] in
+      do { try await body(host.session, chat) } catch { self?.post(error) }
     }
   }
 
@@ -408,48 +421,14 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   private func open(_ reference: AgentReference, from turn: AgentTurn) {
     guard let context else { return }
     let chat = store.chat(displayedChat ?? store.selectedChatID)
-    let display = resolver.display(reference, chat: chat)
+    let display = host.display(reference, chat: chat, sentLabel: nil)
     if case .deleted(let note, let deletingTurn) = display.state, let deletingTurn {
       showNotice(note + ".", action: ("Rewind to Before Turn \(deletingTurn)", { [weak self] in
-        self?.onMain { controller, chat in try controller.rewind(chat: chat, toBefore: deletingTurn) }
+        self?.onMain { session, chat in try session.rewind(chat: chat, toBefore: deletingTurn) }
       }), context)
       return
     }
     switch reference.kind {
-    case .object:
-      guard let id = reference.uuid else { return }
-      document.select(id)
-      Task { @MainActor in
-        let viewport = RendererCameras.shared.contextSnapshot["viewportID"]
-        _ = try? await RendererCameras.shared.perform("frame", arguments: viewport == .null ? [:] : ["viewportID": viewport])
-      }
-    case .light:
-      DispatchQueue.main.async { RendererDock.show(kind: "inspector", title: "Inspector") }
-    case .viewport:
-      let id = reference.id
-      DispatchQueue.main.async { RendererDock.space.select(panel: id) }
-    case .view:
-      guard let camera = chat?.turn(reference.turn ?? 0)?.renders.first(where: { $0.index == reference.index })?.camera else { return }
-      Task { @MainActor in
-        var arguments = camera.object ?? [:]
-        let viewport = RendererCameras.shared.contextSnapshot["viewportID"]
-        if viewport != .null { arguments["viewportID"] = viewport }
-        _ = try? await RendererCameras.shared.perform("set", arguments: .object(arguments))
-      }
-    case .shader:
-      var lines = reference.lines
-      if let index = reference.index {
-        let error = AgentShaderErrors.shared.errors(reference.id)
-        if error.indices.contains(index - 1),
-           let match = error[index - 1].firstMatch(of: /line (\d+)/), let line = Int(match.1) { lines = line...line }
-      }
-      AgentViewers.shared.showShader(reference.id, lines: lines)
-    case .render:
-      guard let render = chat?.turn(reference.turn ?? 0)?.renders.first(where: { $0.index == reference.index }) else { return }
-      AgentViewers.shared.showRender(path: store.fileURL(chat: chat!.id, name: render.image).path,
-                                     title: "\(render.title) · \(reference.turn ?? 0).\(render.index)")
-    case .image:
-      AgentViewers.shared.showRender(path: store.fileURL(chat: chat?.id ?? store.selectedChatID, name: reference.id).path, title: "Image")
     case .turn:
       guard let target = chat?.turn(reference.turn ?? 0), let view = turnViews[target.id] else { return }
       scroll(to: view, context)
@@ -457,9 +436,8 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
       guard let target = chat?.turn(reference.turn ?? 0), let view = turnViews[target.id] else { return }
       if let card = view.toolCard(reference.id) { card.setIsExpanded(true, context) }
       scroll(to: view, context)
-    case .check, .event, .component, .story, .canvas, .arg, .golden, .parity, .source, .board:
-      // Not the Renderer's kinds.
-      break
+    default:
+      host.open(reference, chat: chat)
     }
   }
 
@@ -507,7 +485,7 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
 
   private func setModel(_ model: String?) {
     guard let chat = displayedChat else { return }
-    Task { @MainActor [controller] in controller().setModel(model, chat: chat) }
+    Task { @MainActor [host] in host.session.setModel(model, chat: chat) }
   }
 
   private func composerChanged() {
@@ -568,7 +546,7 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     mentionDismissedAt = nil
     mention = (offset..<caret, query)
     guard let chat = store.chat(displayedChat ?? store.selectedChatID) else { return }
-    let results = resolver.mentionItems(query, chat: chat)
+    let results = host.referenceCandidates(query: query, chat: chat)
     mentionItems = Dictionary(results.map { ($0.item.id, $0.reference) }, uniquingKeysWith: { first, _ in first })
     popup.setItems(results.map(\.item), context)
     mentionSlot.setChild(popup, context)
@@ -590,7 +568,7 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   /// Puts a chip for `reference` at the caret, followed by a space.
   private func insertChip(_ reference: AgentReference, label: String? = nil, _ context: UIContext) {
     let chat = store.chat(displayedChat ?? store.selectedChatID)
-    let display = resolver.display(reference, chat: chat)
+    let display = host.display(reference, chat: chat, sentLabel: nil)
     let id = chips.add(reference, label: label ?? display.label, letter: display.letter, hue: display.hue)
     editor.insertAttachment(id)
     _ = editor.perform(.insertText(" "))
@@ -604,7 +582,7 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   }
 
   /// The composer's text with each chip written as a markdown link, and the chips' references.
-  func composedMessage() -> (text: String, references: [AgentReference]) {
+  public func composedMessage() -> (text: String, references: [AgentReference]) {
     let text = composerDocument.string as NSString
     var result = ""
     var references: [AgentReference] = []
@@ -634,14 +612,14 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
     closeMention()
     clearNotice()
     updateSendButton(context)
-    Task { @MainActor [controller, weak self] in
-      do { try await controller().send(.init(text: text, references: references, images: images), chat: chat) }
+    Task { @MainActor [host, weak self] in
+      do { try await host.session.send(.init(text: text, references: references, images: images), chat: chat) }
       catch { self?.post(error) }
     }
   }
 
   private func stop() {
-    Task { @MainActor [controller] in controller().stop() }
+    Task { @MainActor [host] in host.session.stop() }
   }
 
   // MARK: - Images
@@ -651,7 +629,7 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   private func attach(_ items: [ExternalItem]) -> Bool {
     guard let context else { return false }
     var added = false
-    for item in items where attachedImages.count < AgentChatController.maxImagesPerMessage {
+    for item in items where attachedImages.count < AgentSession.maxImagesPerMessage {
       let data: Data?
       switch item {
       case .image(let png): data = Self.normalizedPNG(png)
@@ -693,7 +671,7 @@ final class ChatPanel: DocumentPanel, @unchecked Sendable {
   }
 
   /// PNG, at most 1568 px on the long edge, at most 5 MB.
-  static func normalizedPNG(_ data: Data) -> Data? {
+  public static func normalizedPNG(_ data: Data) -> Data? {
     guard data.count <= 20 * 1_024 * 1_024, let source = CGImageSourceCreateWithData(data as CFData, nil),
           let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1568,
@@ -720,6 +698,7 @@ final class ComposerChips: TextAttachmentProvider {
   private var views: [TextAttachmentID: ReferenceChip] = [:]
   private var next = 1
   var onRemove: ((TextAttachmentID) -> Void)?
+  var onHover: ((AgentReference?) -> Void)?
 
   var isEmpty: Bool { entries.isEmpty }
 
@@ -740,8 +719,8 @@ final class ComposerChips: TextAttachmentProvider {
   func makeElement(for id: TextAttachmentID, source: String?) -> UIElement {
     guard let entry = entries[id] else { return EmptyElement() }
     let chip = ReferenceChip(letter: entry.letter, hue: entry.hue, label: entry.label)
-    chip.onHoverChange = { hovering in
-      AgentHover.shared.set(hovering && entry.reference.kind == .object ? entry.reference.uuid : nil)
+    chip.onHoverChange = { [weak self] hovering in
+      self?.onHover?(hovering ? entry.reference : nil)
     }
     views[id] = chip
     return chip
@@ -753,10 +732,10 @@ final class ComposerChips: TextAttachmentProvider {
   }
 
   /// Deleted items show struck through in the composer too.
-  func refresh(resolver: AgentReferenceResolver, chat: AgentChat?, _ context: UIContext) {
+  func refresh(host: any AgentPanelHost, chat: AgentChat?, _ context: UIContext) {
     for (id, view) in views {
       guard let entry = entries[id] else { continue }
-      let display = resolver.display(entry.reference, chat: chat, sentLabel: entry.label)
+      let display = host.display(entry.reference, chat: chat, sentLabel: entry.label)
       switch display.state {
       case .deleted(let note, _): view.setState(.deleted(note: note), context)
       default: view.setState(.normal, context)
