@@ -240,6 +240,11 @@ counter because the test targets share no code. The budget test found and fixed 
 the app: the renderer read from an array of closures (a reabstraction thunk per read; now
 `Catalog.runners`) and the Controls panel's `title` closure kept in a `let`.
 
+Closed after I6: rounded clips that clip images, first/last text baseline alignment and
+`divider(thickness:)` (#79); `datePicker(today:)`, `animatedIcon(trigger: .click)`,
+`colorWell(showsLabel:)`, `stepper(showsValue:id:)`, `contextMenu` keeping its anchor's click and
+a per-panel dock tab style (#80). The stories use them.
+
 Known gaps:
 
 - `CompletionList` and `StatusBar` (the Editor's) and the chat components are not shown, by
