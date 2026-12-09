@@ -54,7 +54,7 @@ window's thread from the scene (`AppScene.makeContent`). Each frame the renderer
 | Thread | What runs there |
 |---|---|
 | Main | AppKit windows and menus, `RetainedLayerView` events, resizing, key status, occlusion, cursor updates, `openWindow`, the pasteboard, hot reload watchers, and system appearance changes published to `ThemeStore.shared` |
-| A window's `WindowThread` | Everything of that window's tree: its elements, `UIContext`, `Input`, `Graphics2D`, `UISceneStorage`, `RootViewRenderer`. Its frames, driven by a `CAMetalDisplayLink` on the thread's run loop. And the windows of the presentations shown from it, each with a renderer and display link of its own |
+| A window's `WindowThread` | Everything of that window's tree: its elements, `UIContext`, `Input`, `Graphics2D`, `RootViewRenderer`. Its `UISceneStorage` too, which takes a lock, so the main thread may also set a value (a command, a menu item saving a setting). Its frames, driven by a `CAMetalDisplayLink` on the thread's run loop. And the windows of the presentations shown from it, each with a renderer and display link of its own |
 | The shared bake queue | Glyph and icon bakes into the shared SDF atlas, and image uploads (`SharedGPUWork`) |
 
 The main thread never waits for a window thread, and a window thread never waits for the main

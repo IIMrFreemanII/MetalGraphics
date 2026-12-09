@@ -17,7 +17,7 @@ let usage = """
                       (default 0.7) after each step, to watch what the checks do
     --strict          layout problems found by audit fail instead of warn
     --workers N       copies of each app checks are spread over (default 2)
-    --jobs N          apps checked at once (default: all)
+    --jobs N          apps checked at once (default: all; 1 with --live)
     --fresh           a new copy of the app for every check, instead of restoring the first launch
     --no-batch        every step a request of its own (to compare with --profile)
     --profile         time by phase: launch, isolation, requests, frames
@@ -60,7 +60,11 @@ while let argument = arguments.popFirst() {
   default: FileHandle.standardError.write(Data("unknown option \(argument)\n\(usage)\n".utf8)); exit(2)
   }
 }
-if live { options.workers = 1 }  // real windows: one copy at a time on the screen
+// Real windows: one copy, and one app, at a time on the screen. Five live apps at once time out.
+if live {
+  options.workers = 1
+  if jobs == Int.max { jobs = 1 }
+}
 
 let root = FileManager.default.fileExists(atPath: FileManager.default.currentDirectoryPath + "/Package.swift")
   ? URL(fileURLWithPath: FileManager.default.currentDirectoryPath) : SmokePaths.root
