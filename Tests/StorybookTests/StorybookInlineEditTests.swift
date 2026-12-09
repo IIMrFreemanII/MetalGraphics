@@ -119,3 +119,26 @@ final class StorybookInlineEditTests: StorybookTestCase {
     XCTAssertEqual(StorybookCanvasHighlight.shared.reference, node, "the node is outlined while it is edited")
   }
 }
+
+/// Goldens compare where they were recorded, and args set from outside reach the Controls panel.
+final class StorybookGoldenGeometryTests: StorybookTestCase {
+  func testTheTestWindowIsTheGoldenGeometryAndOthersUseTheReference() {
+    StorybookCanvas.headlessApp = self.app
+    defer { StorybookCanvas.headlessApp = nil }
+    XCTAssertTrue(StorybookGoldenReference.isAtGoldenGeometry, "the tests' window compares in place")
+    StorybookCanvas.headlessApp = nil
+    XCTAssertFalse(StorybookGoldenReference.isAtGoldenGeometry, "a live window compares in a reference session")
+    XCTAssertEqual(StorybookGoldenReference.windowSize, CGSize(width: 1280, height: 820))
+    XCTAssertNil(StorybookGoldenReference.executable(environment: ["METALGRAPHICS_STORYBOOK": "/nonexistent/Storybook"]))
+  }
+
+  func testArgsSetByAutomationShowInTheControls() async throws {
+    show(StoryID(component: "Button", story: "Styles"))
+    let command = try XCTUnwrap(StorybookApp.automationCommands["storybook.setArg"])
+    _ = try await command(["name": "disabled", "value": true])
+    XCTAssertNotNil(app.settle())
+    let story = try XCTUnwrap(window.all(IDElement.self).first { $0.mounted && $0.id == AnyHashable(StoryFrame.storyID) })
+    let controls = window.all(Toggle.self).filter { $0.mounted && !$0.isInside(story) }
+    XCTAssertTrue(controls.contains { $0.isOn }, "the Controls panel's disabled toggle follows the arg")
+  }
+}

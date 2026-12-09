@@ -185,7 +185,7 @@ extension StorybookAgent {
       }
       // Every value is read before any is set, so a bad one changes nothing.
       let parsed = try values.sorted { $0.key < $1.key }.map { ($0.key, try StorybookAutomation.parseArg($0.key, $0.value, story: id)) }
-      for (name, value) in parsed { model.setArg(name, value) }
+      for (name, value) in parsed { model.setArgFromOutside(name, value) }
     }
     var outcome = AgentToolOutcome.json(["story": .string(id.rawValue),
                                          "args": .object(Dictionary(uniqueKeysWithValues: model.args.map { ($0.key, StorybookAutomation.value($0.value)) }))])
@@ -244,6 +244,7 @@ extension StorybookAgent {
       let first = StoryRegistry.catalog().component(id.component)?.stories.first?.name ?? "the first story"
       return .text("\(id.rawValue) has no golden: ComponentGoldenTests records only the first story of each component (\(id.component)/\(first)).")
     }
+    guard StorybookGoldenReference.isAtGoldenGeometry else { return await compareGoldensInReference(id) }
     var results: [StorybookGolden.Result] = []
     for appearance in ["light", "dark"] {
       results.append(await StorybookGolden.compare(id, appearance: appearance, root: root))
@@ -262,6 +263,39 @@ extension StorybookAgent {
     outcome.touched = [.story(id.component, id.story)]
     checked("Golden mismatch: \(id.rawValue)", story: id, passed: passed,
             detail: results.filter { !$0.passed }.map { "\($0.appearance): \($0.detail)" }.joined(separator: "\n"))
+    return outcome
+  }
+
+  /// The text of an `agent.call` reply.
+  static func text(of reply: AutomationValue) -> String {
+    (reply["content"].array ?? []).compactMap { $0["text"].string }.joined(separator: "\n")
+  }
+
+  /// `golden_compare` in a window of the golden tests' geometry (this one is another size).
+  private func compareGoldensInReference(_ id: StoryID) async -> AgentToolOutcome {
+    let reply: AutomationValue
+    do {
+      reply = try await StorybookGoldenReference.shared.call("golden_compare", story: id, args: model.args)
+    } catch {
+      return .text("The golden reference Storybook could not compare: \((error as? AutomationError)?.message ?? "\(error)")", isError: true)
+    }
+    let text = Self.text(of: reply)
+    guard let value = try? JSONDecoder().decode(AutomationValue.self, from: Data(text.utf8)), value["results"].array != nil else {
+      return .text(text, isError: reply["isError"].bool ?? false)
+    }
+    let results = value["results"].array ?? []
+    let items = results.map { r in
+      AgentCheckRecord.Item(title: r["appearance"].string ?? "?", passed: r["status"].string == "match",
+                            detail: "\(r["status"].string ?? ""): \(r["detail"].string ?? "")")
+    }
+    let passed = value["passed"].bool ?? false
+    var fields = value.object ?? [:]
+    fields["comparedIn"] = .string("a headless Storybook of the golden tests' window (\(Int(StorybookGoldenReference.windowSize.width))×\(Int(StorybookGoldenReference.windowSize.height)) at 2×)")
+    var outcome = AgentToolOutcome.json(.object(fields))
+    outcome.check = (title: "Golden: \(id.rawValue)", items: items, images: [], subject: .story(id.component, id.story))
+    outcome.touched = [.story(id.component, id.story)]
+    checked("Golden mismatch: \(id.rawValue)", story: id, passed: passed,
+            detail: items.filter { !$0.passed }.map { "\($0.title): \($0.detail ?? "")" }.joined(separator: "\n"))
     return outcome
   }
 
@@ -318,6 +352,16 @@ extension StorybookAgent {
   func updateGoldens(turn: AgentTurnInfo) async throws -> AgentToolOutcome {
     let id = model.selection
     guard let root = Self.sourceRoot else { throw AutomationError("no_sources", "Goldens are in the source tree, which this build does not have.") }
+    if !StorybookGoldenReference.isAtGoldenGeometry {
+      // Recorded where the tests compare them: a window of the tests' size and scale.
+      let reply = try await StorybookGoldenReference.shared.call("golden_update", story: id, args: model.args)
+      if reply["isError"].bool == true { throw AutomationError("golden_update", Self.text(of: reply)) }
+      lastGolden[id.rawValue] = nil
+      checkRevision += 1
+      var outcome = AgentToolOutcome.text(Self.text(of: reply))
+      outcome.touched = [.story(id.component, id.story)]
+      return outcome
+    }
     var files: [String] = []
     for appearance in ["light", "dark"] {
       files.append(try await StorybookGolden.record(id, appearance: appearance, root: root))

@@ -166,7 +166,7 @@ import MetalGraphicsLib
   /// The Controls panel's path: `StorybookModel.setArg`, with the value read as the arg's control does.
   static func setArg(_ name: String, _ raw: AutomationValue) throws {
     let model = StorybookModel.shared
-    model.setArg(name, try parseArg(name, raw, story: model.selection))
+    model.setArgFromOutside(name, try parseArg(name, raw, story: model.selection))
   }
 
   /// A value as the control of arg `name` of `story` reads it, checked and clamped; nothing is set.

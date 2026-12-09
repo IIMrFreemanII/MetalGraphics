@@ -61,7 +61,7 @@ final class StorybookAgentHost: AgentSessionHost {
     @MainActor func restore() throws {
       let model = StorybookModel.shared
       try StorybookAutomation.select(story)
-      for (name, value) in args where model.args[name] != value { model.setArg(name, value) }
+      for (name, value) in args where model.args[name] != value { model.setArgFromOutside(name, value) }
     }
   }
 
@@ -210,7 +210,7 @@ final class StorybookAgentHost: AgentSessionHost {
       let (id, values) = try argsChange(change.arguments)
       if model.selection != id { try StorybookAutomation.select(id.rawValue) }
       // The model has no undo stack; the change is made as the Controls panel makes it.
-      for (name, value) in values.sorted(by: { $0.key < $1.key }) { model.setArg(name, value) }
+      for (name, value) in values.sorted(by: { $0.key < $1.key }) { model.setArgFromOutside(name, value) }
     default:
       throw AutomationError("unsupported_change", "Storybook has source and args changes, not \(change.kind).")
     }
