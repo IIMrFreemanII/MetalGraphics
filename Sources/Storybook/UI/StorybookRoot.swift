@@ -40,6 +40,11 @@ final class StorybookRoot : ModelWatcher {
 
   static func title(_ id: StoryID) -> String { "\(id.component) — \(id.story)" }
 
+  override func mount(_ context: UIContext) {
+    super.mount(context)
+    StoryPlayer.windowContext = context
+  }
+
   override func update(_ token: Int, _ context: UIContext) {
     self.title.setTitle(Self.title(self.model.selection), context)
   }

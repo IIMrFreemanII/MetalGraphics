@@ -409,6 +409,32 @@ def storybook_checks(s, live):
             ("animation replay", animation)]
 
 
+def storybook_agent_checks(s, live):
+    def tools():
+        listed = {t["name"]: t["effect"] for t in s.command("agent.tools")["tools"]}
+        wanted = ["story_select", "story_inspect", "story_set_args", "canvas_capture", "golden_compare", "interactions_run",
+                  "design_reference", "theme_tokens", "golden_update", "app_relaunch", "graph_query"]
+        missing = [name for name in wanted if name not in listed]
+        expect(not missing, f"agent.tools lacks {', '.join(missing)}")
+        expect(listed["golden_update"] == "files", f"golden_update is {listed['golden_update']}")
+
+    def read_tool():
+        s.command("storybook.select", story="Button/Styles")
+        result = s.command("agent.call", tool="story_inspect")
+        expect(not result["isError"], f"story_inspect: {result}")
+        text = " ".join(c.get("text", "") for c in result["content"])
+        expect("Button/Styles" in text, f"story_inspect does not name the story: {text[:200]}")
+        tokens = s.command("agent.call", tool="theme_tokens")
+        expect(not tokens["isError"], f"theme_tokens: {tokens}")
+
+    def graph():
+        result = s.command("graph.query", query="Button stories")
+        expect("mg://story/Button/" in result["text"], f"graph.query lacks Button stories: {result['text'][:200]}")
+        expect("recent" in s.command("chat.events"), "chat.events")
+
+    return [("agent tools listed", tools), ("agent read tool", read_tool), ("storybook graph", graph)]
+
+
 def immediate_storybook_checks(s, live):
     checks = storybook_checks(s, live)
 
@@ -420,7 +446,8 @@ def immediate_storybook_checks(s, live):
     return checks + [("play function passes", play)]
 
 
-CHECKS = {"Renderer": renderer_checks, "Editor": editor_checks, "Demo": demo_checks, "Storybook": storybook_checks,
+CHECKS = {"Renderer": renderer_checks, "Editor": editor_checks, "Demo": demo_checks,
+          "Storybook": lambda s, live: storybook_checks(s, live) + storybook_agent_checks(s, live),
           "ImmediateStorybook": immediate_storybook_checks}
 
 

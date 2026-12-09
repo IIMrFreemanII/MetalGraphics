@@ -7,6 +7,9 @@ import simd
 final class StoryPlayer : WakeTarget {
   /// The window the canvas is in: what the clicks are sent to. Set by `StorybookRoot`.
   nonisolated(unsafe) static var handle: WindowHandle?
+  /// The window's context, for runs started from outside the Interactions panel (the agent's
+  /// `interactions_run`). Set by `StorybookRoot` as it mounts.
+  nonisolated(unsafe) static weak var windowContext: UIContext?
   nonisolated(unsafe) static let shared = StoryPlayer()
 
   static let stepDelay: Double = 0.15
