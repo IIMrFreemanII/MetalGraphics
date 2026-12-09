@@ -1,5 +1,6 @@
 import Foundation
 import MetalGraphicsAgent
+import MetalGraphicsAgentUI
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 
@@ -14,6 +15,8 @@ enum StorybookApp {
     }
     // The agent's chats live in their own folder; before anything reads the shared store.
     AgentChatStore.appFolder = "StorybookChats"
+    // Reference in Chat (and any inline action's chip) brings the chat panel forward.
+    AgentComposerInbox.shared.onInsert.set { StorybookDock.showChat() }
     if AutomationHost.runHeadlessIfRequested(scenes: StorybookScenes.all, configure: { app in
       StorybookScenes.resetForTesting()
       app.manageDocking(StorybookDock.space)

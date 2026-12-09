@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsAgent
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 
@@ -49,6 +50,22 @@ import MetalGraphicsLib
         StorybookCommands.showPanel(name)
         return inspect()
       },
+      "storybook.showChat": { _ in
+        StorybookCommands.showChat()
+        return inspect()
+      },
+      "storybook.highlight": { a in
+        let uri = a["uri"].string ?? ""
+        if uri.isEmpty {
+          StorybookCanvasHighlight.shared.set(nil)
+        } else {
+          guard let reference = AgentReference.parse(uri), reference.kind == .canvas else {
+            throw invalid("uri must be a mg://canvas/<Component>/<Story>/<path> reference, or empty to clear.")
+          }
+          StorybookCanvasHighlight.shared.set(reference)
+        }
+        return inspect()
+      },
       "storybook.resetLayout": { _ in
         StorybookCommands.resetLayout()
         return inspect()
@@ -97,6 +114,7 @@ import MetalGraphicsLib
       "actions": .number(Double(model.actions.count)),
       "replays": .number(Double(model.replays)),
       "panels": .array(StorybookDock.openKinds().map { .string($0) }),
+      "highlight": StorybookCanvasHighlight.shared.reference.map { .string($0.uri) } ?? .null,
     ]
   }
 
@@ -155,6 +173,7 @@ import MetalGraphicsLib
     state["stories"] = nil
     state["actions"] = nil
     state["replays"] = nil
+    state["highlight"] = nil
     state["directory"] = .string(folder)
     return .object(state)
   }
