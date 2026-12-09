@@ -13,9 +13,10 @@ its catalog by a parity test and compared with it by a report.
 One window, "Storybook (Immediate)", translucent chrome, kept in `UISceneStorage`.
 
 - **Sidebar**: the components by the design system's groups (Foundations, Controls, Pickers,
-  Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat, Charts). A component's row opens and closes
-  its stories; the search field (`Search Stories`) keeps what matches. Opening a component keeps
-  the list's scroll position.
+  Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat, Charts) under a "Storybook"
+  title, laid out as the retained one: a component's row, led by a chevron that turns down while it
+  is open, opens and closes its stories, indented under it; the search field (`Search Stories`, with
+  a magnifier) keeps what matches. Opening a component keeps the list's scroll position.
 - **Toolbar**, in the title bar's row, the story's name between its items:
   - Canvas or Docs (`Mode`).
   - Appearance: Auto (the window's), Light, Dark, or Both, light and dark side by side, each a
