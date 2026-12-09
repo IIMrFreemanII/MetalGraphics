@@ -87,17 +87,25 @@ extension ImmediateContext {
   }
 
   /// A menu at the pointer when the widget recorded just before is right-clicked (or
-  /// Control-clicked): `.contextMenu` immediate. That widget becomes interactive for it.
+  /// Control-clicked): `.contextMenu` immediate. A widget that takes the pointer already (a
+  /// button, a row) keeps it, so its own click still reports; any other becomes interactive for
+  /// the menu.
   public func contextMenu(_ id: ImText, content: () -> Void) {
     let key = self.id(id)
     let anchor = self.lastSibling
     guard anchor >= 0 else { return }
-    // The anchor takes the pointer: right presses on it open the menu.
-    let anchorKey = IDHash.hash(2, seed: key)
-    let anchorSlot = self.interactions.slot(for: anchorKey, frame: self.frame)
-    self.nodes.flags[anchor].insert(.interactive)
-    self.nodes.id[anchor] = anchorKey
-    self.nodes.interact[anchor] = anchorSlot
+    let anchorKey: UInt64
+    if self.nodes.interact[anchor] >= 0, self.nodes.flags[anchor].contains(.interactive) {
+      // Its own id and interaction stay: it reports its clicks as ever.
+      anchorKey = self.nodes.id[anchor]
+    } else {
+      // The anchor takes the pointer: right presses on it open the menu.
+      anchorKey = IDHash.hash(2, seed: key)
+      let anchorSlot = self.interactions.slot(for: anchorKey, frame: self.frame)
+      self.nodes.flags[anchor].insert(.interactive)
+      self.nodes.id[anchor] = anchorKey
+      self.nodes.interact[anchor] = anchorSlot
+    }
     let state = self.toggles.slot(for: key, frame: self.frame)
     let point = self.scrolls.slot(for: key, frame: self.frame)  // the pointer where it opened, kept
     if self.hoverID == anchorKey, self.input.rightMouseDown || (self.input.leftMouseDown && self.input.modifierFlags?.contains(.control) == true) {

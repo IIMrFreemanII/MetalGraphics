@@ -112,13 +112,15 @@ extension ImmediateContext {
   /// time (opening a `timePanel`), or, graphical, the calendar inline. A day or time outside
   /// `range` cannot be picked; picking a day keeps the time of day and changing the time keeps
   /// the day. Found by `label`; its value is the date as `yyyy-MM-dd'T'HH:mm`. True on the frame
-  /// `date` changes. `DatePicker`'s immediate counterpart.
+  /// `date` changes. `today` is the day the calendars mark as today (nil: the real one), for a
+  /// page that shows a fixed date. `DatePicker`'s immediate counterpart.
   ///
   ///     ui.datePicker("Due", date: &due, in: today...end)
   @discardableResult
   public func datePicker(
     _ label: ImText, date: inout Date, in range: ClosedRange<Date>? = nil,
-    components: DatePickerComponents = [.date, .hourAndMinute], style datePickerStyle: DatePickerStyle = .compact, _ style: Style = .none
+    components: DatePickerComponents = [.date, .hourAndMinute], style datePickerStyle: DatePickerStyle = .compact,
+    today: Date? = nil, _ style: Style = .none
   ) -> Bool {
     let id = self.id(label)
     let disabled = style.flags.contains(.disabled)
@@ -137,19 +139,19 @@ extension ImmediateContext {
       if !label.isEmpty { self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style()) }
       self.spacer()
       self.open(.hstack, Style(), spacing: self.theme.spacing.sm)
-      if showDate { self.datePill(showDate: true, entry: entry, label: label, range: range, date: &new, disabled: disabled) }
-      if showTime { self.datePill(showDate: false, entry: entry, label: label, range: range, date: &new, disabled: disabled) }
+      if showDate { self.datePill(showDate: true, entry: entry, label: label, range: range, today: today, date: &new, disabled: disabled) }
+      if showTime { self.datePill(showDate: false, entry: entry, label: label, range: range, today: today, date: &new, disabled: disabled) }
       self.close()
       self.close()
     case .graphical:
       self.open(.vstack, Self.fillWidth(style), id: id, spacing: self.theme.spacing.sm, align: float2(0, 0), flags: .interactive, interact: row.slot, meta: meta)
       if !label.isEmpty { self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style()) }
-      if showDate { self.calendar("calendar", date: &new, in: range) }
+      if showDate { self.calendar("calendar", date: &new, in: range, today: today) }
       if showTime {
         self.open(.hstack, Style().frame(maxWidth: .infinity), spacing: ControlMetrics.labelSpacing)
         self.appendText("Time", role: .body, color: .secondaryLabel, lineLimit: 1, style: Style())
         self.spacer()
-        self.datePill(showDate: false, entry: entry, label: label, range: range, date: &new, disabled: disabled)
+        self.datePill(showDate: false, entry: entry, label: label, range: range, today: today, date: &new, disabled: disabled)
         self.close()
       }
       self.close()
@@ -164,7 +166,7 @@ extension ImmediateContext {
   /// A pill with the date's or the time's title that opens its popover: the calendar, or the time
   /// panel. A day picked in a compact date picker's calendar closes it.
   private func datePill(
-    showDate: Bool, entry: DateCache.Entry, label: ImText, range: ClosedRange<Date>?, date: inout Date, disabled: Bool
+    showDate: Bool, entry: DateCache.Entry, label: ImText, range: ClosedRange<Date>?, today: Date?, date: inout Date, disabled: Bool
   ) {
     let pillID = self.id(showDate ? 3 : 4)
     let state = self.interact(pillID, disabled: disabled)
@@ -193,7 +195,7 @@ extension ImmediateContext {
     if isOpen {
       self.popover(showDate ? "date" : "time", isPresented: true, onDismiss: { isOpen = false }, content: {
         if showDate {
-          if self.calendar("calendar", date: &date, in: range) { isOpen = false }
+          if self.calendar("calendar", date: &date, in: range, today: today) { isOpen = false }
         } else {
           self.timePanel("time", date: &date)
         }

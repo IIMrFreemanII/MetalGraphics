@@ -361,12 +361,15 @@ enum StepperStory {
 
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     var v = Int(args[number: value])
-    // The stepper draws its value itself, so the label is the bare name.
-    if ui.stepper(ImText(args[text: label]), value: &v, in: 1 ... 9, .frame(width: 300)) { args[number: value] = Double(v) }
+    // The label carries the value, as the retained `Stepper("Lives: 3")` does.
+    let title: ImText = "\(args[text: label]): \(v)"
+    if ui.stepper(title, value: &v, in: 1 ... 9, showsValue: false, id: "Lives", .frame(width: 300)) {
+      args[number: value] = Double(v)
+    }
   }
 
   static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
-    out.write("ui.stepper(\"\(args[text: label]): \\(lives)\", value: &lives, in: 1 ... 9)")
+    out.write("ui.stepper(\"\(args[text: label]): \\(lives)\", value: &lives, in: 1 ... 9, showsValue: false, id: \"Lives\")")
   }
 }
 

@@ -282,7 +282,8 @@ enum AnimatedIconStory {
     let factor = args[float: scale], rate = args[float: speed]
     func icon(_ g: AnimatedGlyph, _ scale: Float) {
       ui.animatedIcon(
-        g, active: held, loop: looping || g == .spinner, mount: mounting, speed: rate, size: size(g, scale), color: tint)
+        g, active: held, loop: looping || g == .spinner, mount: mounting, speed: rate, size: size(g, scale), color: tint,
+        trigger: g.isStateful ? .click : .hover)
     }
     switch args[option: show] {
     case 1:
@@ -312,8 +313,8 @@ enum AnimatedIconStory {
     case 3:
       ui.vstack(.frame(width: 220).spacing(0)) {
         ui.listRow("Sources", detail: "3") {
-          ui.animatedIcon(.chevronRight, active: true, color: .secondaryLabel)
-          ui.animatedIcon(.folder, active: true, color: .hue(.folder))
+          ui.animatedIcon(.chevronRight, active: true, color: .secondaryLabel, trigger: .click)
+          ui.animatedIcon(.folder, active: true, color: .hue(.folder), trigger: .click)
         }
         ui.listRow("Renderer.swift", selected: true, indent: 26) {
           ui.animatedIcon(.swift, size: size(.swift, 0.9), color: .secondaryLabel)
@@ -322,8 +323,8 @@ enum AnimatedIconStory {
           ui.animatedIcon(.langMetal, size: size(.langMetal, 0.9), color: .secondaryLabel)
         }
         ui.listRow("Resources", detail: "12") {
-          ui.animatedIcon(.chevronRight, active: false, color: .secondaryLabel)
-          ui.animatedIcon(.folder, active: false, color: .hue(.folder))
+          ui.animatedIcon(.chevronRight, active: false, color: .secondaryLabel, trigger: .click)
+          ui.animatedIcon(.folder, active: false, color: .hue(.folder), trigger: .click)
         }
       }
     case 4:
@@ -336,7 +337,7 @@ enum AnimatedIconStory {
             ui.text("Delete", color: .destructive, lineLimit: 1)
           }
           ui.button("Copy path") {
-            ui.animatedIcon(.copyCheck, active: false, tints: checkSuccess)
+            ui.animatedIcon(.copyCheck, active: false, tints: checkSuccess, trigger: .click)
             ui.text("Copy path", lineLimit: 1)
           }
           ui.button("Refresh") {
@@ -372,7 +373,8 @@ enum AnimatedIconStory {
     tints: GlyphTints = GlyphTints()
   ) {
     ui.button(label, style: .borderless) {
-      ui.animatedIcon(glyph, active: active, tints: tints, size: size(glyph, scale), color: .accent)
+      ui.animatedIcon(
+        glyph, active: active, tints: tints, size: size(glyph, scale), color: .accent, trigger: active == nil ? .hover : .click)
     }
   }
 

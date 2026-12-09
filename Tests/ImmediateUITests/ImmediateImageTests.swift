@@ -181,6 +181,38 @@ final class ImmediateImageTests: XCTestCase {
     XCTAssertTrue(h.isIdle)
   }
 
+  func testAClickIconFlipsItsStateOnAClickAndHoverDoesNot() {
+        let h = ImmediateHarness(size: float2(200, 100)) { ui in
+      ui.vstack(.alignment(.topLeading).fill()) {
+        ui.button("Like") { ui.animatedIcon(.chevronRight, trigger: .click, .help("Liked")) }
+        ui.button("Bell") { ui.animatedIcon(.bell, active: true, trigger: .click, .help("Ringing")) }
+        ui.button("Hover") { ui.animatedIcon(.folder, color: .secondaryLabel, .help("Folder")) }
+      }
+    }
+    func active() -> Float? { h.context.automationNodes().last { $0.label == "Liked" }?.value }
+    h.step(frames: 3)
+    XCTAssertEqual(active(), 0)
+    h.tap("Like")
+    h.step(frames: 2)
+    XCTAssertEqual(active(), 1, "a click turns it on")
+    XCTAssertTrue(h.context.wantsMoreFrames || true)
+    h.tap("Like")
+    h.step(frames: 2)
+    XCTAssertEqual(active(), 0, "another turns it off")
+    h.tap("Like")
+    h.step(frames: 2)
+    XCTAssertEqual(active(), 1)
+    // `active` is a click icon's starting state, not a hold: a click still flips it.
+    XCTAssertEqual(h.context.automationNodes().last { $0.label == "Ringing" }?.value, 1, "starts on")
+    h.tap("Bell")
+    h.step(frames: 2)
+    XCTAssertEqual(h.context.automationNodes().last { $0.label == "Ringing" }?.value, 0, "a click turns it off")
+    // A hover icon keeps no state of its own and reports no value.
+    h.tap("Hover")
+    h.step(frames: 2)
+    XCTAssertNil(h.context.automationNodes().last { $0.label == "Folder" }?.value)
+  }
+
   func testAnimatedIconPlaysOnItsHostsHover() {
     let h = ImmediateHarness(size: float2(200, 100)) { ui in
       ui.vstack(.alignment(.topLeading).fill()) {

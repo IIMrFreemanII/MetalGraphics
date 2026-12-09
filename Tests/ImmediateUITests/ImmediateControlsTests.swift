@@ -243,6 +243,21 @@ final class ImmediateControlsTests: XCTestCase {
     XCTAssertEqual(node(h, "Lives")?.value, 1)
   }
 
+  func testStepperWithoutItsValueDrawsNoValueText() {
+    let m = Model()
+    let h = column { ui in
+      ui.stepper("Lives", value: &m.count, in: 1...4)
+      ui.stepper("Lives: \(m.count)", value: &m.count, in: 1...4, showsValue: false)
+    }
+    let ctx = h.context
+    var values = 0
+    for i in 0..<ctx.nodes.count where ctx.nodes.kind[i] == .text {
+      if ctx.string(ctx.nodes.texts[Int(ctx.nodes.payload[i])].text) == "\(m.count)" { values += 1 }
+    }
+    XCTAssertEqual(values, 1, "only the first shows its value")
+    XCTAssertNotNil(node(h, "Lives: \(m.count)"), "the label carries it")
+  }
+
   func testStepperArrowsWhenFocusedAndStep() {
     let m = Model()
     let h = column { ui in

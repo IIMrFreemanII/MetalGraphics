@@ -304,7 +304,35 @@ final class ImmediateDockChromeTests: XCTestCase {
     #endif
     let sanity = AllocationCounter.measure { _ = UnsafeMutableRawPointer.allocate(byteCount: 64, alignment: 8).deallocate() } ?? 0
     try XCTSkipIf(sanity == 0, "the counter sees no allocations here")
+    // The options added with the Storybook port: a fixed today, a colour well's label, a stepper
+    // without its value, a click icon, a context menu on a row, a dock group of documents.
+    let model = Box()
+    var dockLayout = DockLayout()
+    dockLayout.addPanel(kind: "t", title: "Doc.swift", id: "doc")
+    dockLayout.addPanel(kind: "t", title: "Notes", id: "notes")
+    dockLayout.hosts = [DockHost(id: "main", root: .row([.group(["doc"]), .group(["notes"])], fractions: [0.5, 0.5]))]
+    model.layout = dockLayout
+    final class Values: @unchecked Sendable {
+      var date = Date(timeIntervalSinceReferenceDate: 800_000_000)
+      var color = float4(0.2, 0.4, 0.8, 1)
+      var lives = 3
+    }
+    let values = Values()
     let parts: [(String, @Sendable (ImmediateContext) -> Void)] = [
+      ("graphical date picker with today", { ui in
+        ui.datePicker("Due", date: &values.date, style: .graphical, today: Date(timeIntervalSinceReferenceDate: 800_100_000))
+      }),
+      ("colour well with its label", { ui in ui.colorWell("Tint", color: &values.color, showsLabel: true) }),
+      ("stepper without its value", { ui in ui.stepper("Lives: 3", value: &values.lives, in: 1...9, showsValue: false) }),
+      ("click icon", { ui in ui.button("Like") { ui.animatedIcon(.chevronRight, trigger: .click) } }),
+      ("row with a context menu", { ui in
+        _ = ui.listRow("Row", .frame(width: 200)) { ui.icon(.document) }
+        ui.contextMenu("row menu") { _ = ui.menuItem("Open") }
+      }),
+      ("dock with a document group", { ui in
+        _ = ui.dockArea("dock", layout: &model.layout, host: "main", .frame(width: 400, height: 160), panel: { id in ui.text(ImText(id)) },
+          panelInfo: { id in DockTabInfo(.empty, style: id == "doc" ? .document : nil) })
+      }),
       ("panel bar", { ui in ui.dockTabBar("p", count: 4, selection: 0, .frame(width: 400)) { DockTabInfoSample.panel($0) } }),
       ("document bar", { ui in ui.dockTabBar("d", count: 3, selection: 1, style: .document, .frame(width: 400)) { DockTabInfoSample.document($0) } }),
       ("tab", { ui in _ = ui.dockTab(.init("Tab", isEdited: true, badge: 3), selected: true) }),
