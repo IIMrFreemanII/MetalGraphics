@@ -1,29 +1,53 @@
 import AppKit
 import Foundation
+import MetalGraphicsAgent
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 
 /// What a turn view asks its panel to do. The panel runs them on the main actor.
-struct ChatTurnActions {
-  var openReference: (AgentReference, AgentTurn) -> Void
-  var hoverReference: (AgentReference?) -> Void
-  var decide: (UUID, AgentApprovalDecision) -> Void
-  var undo: (AgentTurn) -> Void
-  var rewind: (AgentTurn) -> Void
-  var runPlan: (AgentTurn, UUID) -> Void
-  var revert: (AgentTurn, UUID) -> Void
+public struct ChatTurnActions {
+  public var openReference: (AgentReference, AgentTurn) -> Void
+  public var hoverReference: (AgentReference?) -> Void
+  public var decide: (UUID, AgentApprovalDecision) -> Void
+  public var undo: (AgentTurn) -> Void
+  public var rewind: (AgentTurn) -> Void
+  public var runPlan: (AgentTurn, UUID) -> Void
+  public var revert: (AgentTurn, UUID) -> Void
+  /// Accepts (true) or rejects a proposed change.
+  public var resolveChange: (UUID, Bool) -> Void
   /// How a reference looks now, for chips and links.
-  var display: (AgentReference, String?) -> AgentReferenceResolver.Display
+  public var display: (AgentReference, String?) -> AgentChipDisplay
   /// A file beside the chat (renders, images).
-  var fileURL: (String) -> URL
-  var canUndo: (AgentTurn) -> Bool
+  public var fileURL: (String) -> URL
+  public var canUndo: (AgentTurn) -> Bool
+
+  public init(
+    openReference: @escaping (AgentReference, AgentTurn) -> Void, hoverReference: @escaping (AgentReference?) -> Void,
+    decide: @escaping (UUID, AgentApprovalDecision) -> Void, undo: @escaping (AgentTurn) -> Void,
+    rewind: @escaping (AgentTurn) -> Void, runPlan: @escaping (AgentTurn, UUID) -> Void,
+    revert: @escaping (AgentTurn, UUID) -> Void, resolveChange: @escaping (UUID, Bool) -> Void,
+    display: @escaping (AgentReference, String?) -> AgentChipDisplay, fileURL: @escaping (String) -> URL,
+    canUndo: @escaping (AgentTurn) -> Bool
+  ) {
+    self.openReference = openReference
+    self.hoverReference = hoverReference
+    self.decide = decide
+    self.undo = undo
+    self.rewind = rewind
+    self.runPlan = runPlan
+    self.revert = revert
+    self.resolveChange = resolveChange
+    self.display = display
+    self.fileURL = fileURL
+    self.canUndo = canUndo
+  }
 }
 
 /// One turn of the transcript: the user's message, the plan, then the agent's blocks in the
 /// order they streamed. Each block keeps its view while the turn updates, so streaming text,
 /// a tool card's status or an approval changes only that view.
-final class ChatTurnView: SingleChildElement {
-  private(set) var turn: AgentTurn
+public final class ChatTurnView: SingleChildElement {
+  public private(set) var turn: AgentTurn
   private let actions: ChatTurnActions
   private let userMessage: ChatMessage
   private let userText: MarkdownText
@@ -40,7 +64,7 @@ final class ChatTurnView: SingleChildElement {
   private weak var context: UIContext?
   private var displayedImages: [String] = []
 
-  init(_ turn: AgentTurn, actions: ChatTurnActions) {
+  public init(_ turn: AgentTurn, actions: ChatTurnActions) {
     self.turn = turn
     self.actions = actions
     userText = MarkdownText(turn.message.text)
@@ -71,17 +95,17 @@ final class ChatTurnView: SingleChildElement {
     }.padding(.bottom, spacing.md)
   }
 
-  override func mount(_ context: UIContext) {
+  public override func mount(_ context: UIContext) {
     super.mount(context)
     self.context = context
   }
 
-  override func unmount(_ context: UIContext) {
+  public override func unmount(_ context: UIContext) {
     self.context = nil
     super.unmount(context)
   }
 
-  override func onMount(_ context: UIContext) {
+  public override func onMount(_ context: UIContext) {
     super.onMount(context)
     apply(turn, force: true, context)
   }
@@ -116,13 +140,13 @@ final class ChatTurnView: SingleChildElement {
     text.onLinkHover = { url in actions.hoverReference(url.flatMap(AgentReference.parse)) }
   }
 
-  func update(_ turn: AgentTurn, _ context: UIContext) {
+  public func update(_ turn: AgentTurn, _ context: UIContext) {
     guard turn != self.turn else { return }
     apply(turn, force: false, context)
   }
 
   /// Chips may show a different name or state after scene edits.
-  func refreshReferences(_ context: UIContext) {
+  public func refreshReferences(_ context: UIContext) {
     userText.refreshLinks(context)
     for view in blockViews.values { view.refreshReferences(context) }
   }
@@ -151,13 +175,13 @@ final class ChatTurnView: SingleChildElement {
     updateFooter(turn, context)
   }
 
-  func updateFooter(_ turn: AgentTurn, _ context: UIContext) {
+  public func updateFooter(_ turn: AgentTurn, _ context: UIContext) {
     footerStatus.setText(Self.statusLine(turn), context)
     undoButton.setDisabled(!actions.canUndo(turn), context)
     rewindButton.setDisabled(turn.status == .running || turn.rewound || turn.checkpoint == nil, context)
   }
 
-  static func statusLine(_ turn: AgentTurn) -> String {
+  public static func statusLine(_ turn: AgentTurn) -> String {
     let tools = turn.toolCount
     let seconds = (turn.finished ?? Date()).timeIntervalSince(turn.started)
     var parts: [String] = []
@@ -214,7 +238,7 @@ final class ChatTurnView: SingleChildElement {
   }
 
   /// The view of one tool card, to expand it when its chip is clicked.
-  func toolCard(_ callID: String) -> ToolCallCard? {
+  public func toolCard(_ callID: String) -> ToolCallCard? {
     for (id, view) in blockViews where turn.blocks.first(where: { $0.id == id }).map({ if case .tool(let t) = $0.block { t.callID == callID } else { false } }) == true {
       return view.toolCard
     }
@@ -304,14 +328,13 @@ private final class BlockView: SingleChildElement {
       notice = view
       return view
     case .check(let check):
-      let items = check.items.map { PlanItem($0.title + ($0.detail.map { " — " + $0 } ?? ""), status: $0.passed ? .completed : .pending) }
-      return PlanChecklist(title: check.title + (check.passed ? " · passed" : " · failed"), items: items)
+      return ChatBlockViews.check(check, fileURL: actions.fileURL)
     case .event(let event):
-      return Text("App event · " + event.title).font(.callout).foregroundColor(.secondaryLabel)
+      return ChatBlockViews.event(event)
     case .relaunch(let reason):
-      return Text("Relaunched · " + reason).font(.callout).foregroundColor(.secondaryLabel)
+      return ChatBlockViews.relaunch(reason)
     case .change(let change):
-      return Text("Proposed change · " + change.summary + " (" + change.state.rawValue + ")").font(.callout).foregroundColor(.secondaryLabel)
+      return ChatBlockViews.change(change, resolve: actions.resolveChange)
     }
   }
 
@@ -406,7 +429,7 @@ private final class BlockView: SingleChildElement {
     }
   }
 
-  static func chipState(_ state: AgentReferenceResolver.ChipState) -> ReferenceChipState {
+  static func chipState(_ state: AgentChipState) -> ReferenceChipState {
     switch state {
     case .normal: .normal
     case .renamed(let previous): .renamed(previous: previous)

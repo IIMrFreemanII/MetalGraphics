@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsAgentUI
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 import MetalGraphicsRendering
@@ -17,19 +18,8 @@ struct AgentReferenceResolver {
     self.store = store
   }
 
-  enum ChipState: Equatable {
-    case normal
-    case renamed(previous: String)
-    /// The note says which turn deleted it, if one did.
-    case deleted(note: String, turn: Int?)
-  }
-
-  struct Display: Equatable {
-    var letter: String
-    var hue: ThemeHue
-    var label: String
-    var state: ChipState
-  }
+  typealias ChipState = AgentChipState
+  typealias Display = AgentChipDisplay
 
   // MARK: - Display
 
