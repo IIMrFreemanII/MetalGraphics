@@ -299,6 +299,65 @@ final class ImmediatePickerTests: XCTestCase {
     XCTAssertTrue(h.context.node(labelled: "15")?.selected == true)
   }
 
+  /// The colour a day's number is drawn in, from the text under its cell.
+  private func dayInk(_ h: ImmediateHarness, _ day: String) -> float4? {
+    guard let cell = h.context.node(labelled: day) else { return nil }
+    let end = Int(h.context.nodes.end[cell.index])
+    for i in (cell.index + 1)..<end where h.context.nodes.kind[i] == .text {
+      return h.context.nodes.texts[Int(h.context.nodes.payload[i])].color
+    }
+    return nil
+  }
+
+  func testAGraphicalPickerMarksTheTodayItIsGiven() {
+    final class Box: @unchecked Sendable { var today = ImmediatePickerTests.date(2026, 3, 20, 9, 0) }
+    let m = Model()
+    let box = Box()
+    let h = ImmediateHarness(size: float2(400, 400)) { ui in
+      ui.datePicker("Due", date: &m.date, style: .graphical, today: box.today)
+    }
+    h.step(frames: 2)
+    XCTAssertEqual(dayInk(h, "20"), float4.accent, "the given day is in the accent")
+    XCTAssertEqual(dayInk(h, "21"), float4.label)
+    box.today = Self.date(2026, 3, 22, 9, 0)
+    h.step(frames: 2)
+    XCTAssertEqual(dayInk(h, "22"), float4.accent, "and moves with it")
+    XCTAssertEqual(dayInk(h, "20"), float4.label)
+  }
+
+  func testACompactPickersCalendarMarksTheTodayItIsGiven() {
+    let m = Model()
+    let h = ImmediateHarness(size: float2(400, 400)) { ui in
+      ui.datePicker("Due", date: &m.date, today: Self.today)
+    }
+    h.step(frames: 2)
+    h.tap("Due date")
+    h.step(frames: 2)
+    XCTAssertEqual(dayInk(h, "20"), float4.accent)
+  }
+
+  func testAColourWellDrawsItsLabelOnlyWhenAsked() {
+    let m = Model()
+    final class Flag: @unchecked Sendable { var shows = false }
+    let flag = Flag()
+    let h = ImmediateHarness(size: float2(300, 100)) { ui in
+      ui.vstack(.padding(16).alignment(.topLeading).fill()) {
+        ui.colorWell("Tint", color: &m.color, showsLabel: flag.shows)
+      }
+    }
+    h.step(frames: 2)
+    func labels() -> Int { h.context.automationNodes().filter { $0.label == "Tint" && $0.role == .text }.count }
+    XCTAssertEqual(labels(), 0)
+    flag.shows = true
+    h.content.invalidateRender()
+    h.step(frames: 2)
+    XCTAssertEqual(labels(), 1, "the label is text beside the swatch")
+    let text = h.context.automationNodes().first { $0.label == "Tint" && $0.role == .text }!
+    let well = h.context.node(labelled: "Tint")!
+    XCTAssertLessThan(text.rect.x, well.rect.x)
+    XCTAssertEqual(well.text, "#3366ccff", "the swatch is still found by its label")
+  }
+
   func testAnExternalChangeBringsItsMonthIntoView() {
     let m = Model()
     let h = dateHarness(m, style: .graphical, components: [.date])

@@ -112,7 +112,8 @@ extension ImmediateContext {
   /// Tabs are the standalone `dockTab` and `dockTabBar` (one look): a panel's icon (document
   /// style only), unsaved dot and count come from its `DockPanelInfo` in `layout`, or from
   /// `panelInfo` (called while recording, for each tab; an empty title falls back to the layout's).
-  /// `tabStyle` is the look of every group's tabs. The markers, the drop tint and the floats' cards
+  /// `tabStyle` is the look of every group's tabs, unless the panel a group shows says otherwise
+  /// (`DockTabInfo.style`: document tabs for an editor's files, panel tabs for a navigator). The markers, the drop tint and the floats' cards
   /// are `dropMarkers`' `dropPreview`'s and `floatingPanel`'s builders.
   ///
   /// Not covered, as the retained dock does and this one does not yet: resizing a float, and
@@ -229,7 +230,7 @@ extension ImmediateContext {
             let floatSize = simd_clamp(
               walk.dragGroupSize, ImmediateDockMetrics.minFloat,
               simd_max(size * 0.7, ImmediateDockMetrics.minFloat))
-            let grab = float2(min(40, floatSize.x * 0.5), ImmediateTabMetrics.of(walk.tabStyle).barHeight * 0.5)
+            let grab = float2(min(40, floatSize.x * 0.5), ImmediateTabMetrics.of(info(dragged).style ?? walk.tabStyle).barHeight * 0.5)
             let origin = Self.clampedOrigin(rel - grab, size: floatSize, area: size)
             if layout.move(.panel(dragged), to: .float(host, DockRect(origin: origin, size: floatSize))) != nil {
               layout.normalize()
@@ -382,20 +383,22 @@ extension ImmediateContext {
     _ tabs: DockTabs, origin: float2, size: float2, layout: inout DockLayout, walk: inout DockWalk, panel: (String) -> Void,
     info: (String) -> DockTabInfo
   ) {
-    let tabMetrics = ImmediateTabMetrics.of(walk.tabStyle)
+    // The group's look is its shown panel's (the retained dock's by-kind style), else the area's.
+    let groupStyle = tabs.shown.flatMap { info($0).style } ?? walk.tabStyle
+    let tabMetrics = ImmediateTabMetrics.of(groupStyle)
     let barHeight = min(tabMetrics.barHeight, size.y)
     self.open(.zstack, Style().frame(width: size.x, height: size.y).clipped(), align: float2(0, 0))
     var body = Style().frame(width: size.x, height: size.y)
     if !walk.inFloat { body = body.background(.contentBackground) }
     self.open(.vstack, body, align: float2(0, 0))
 
-    self.openDockTabBar(walk.tabStyle, onSidebar: false, Style().frame(width: size.x, height: barHeight))
+    self.openDockTabBar(groupStyle, onSidebar: false, Style().frame(width: size.x, height: barHeight))
     let shown = tabs.shown
     for panelID in tabs.panels {
-      self.dockTab(panelID, selected: panelID == shown, layout: &layout, walk: &walk, info: info)
+      self.dockTab(panelID, selected: panelID == shown, tabStyle: groupStyle, layout: &layout, walk: &walk, info: info)
       walk.counter += 1
     }
-    self.closeDockTabBar(walk.tabStyle)
+    self.closeDockTabBar(groupStyle)
 
     self.open(.zstack, Style().frame(width: size.x, height: max(size.y - barHeight, 0)).clipped(), align: float2(0, 0))
     if let shown {
@@ -556,7 +559,9 @@ extension ImmediateContext {
     // Several groups: a grip strip on top to take hold of; one group: its tab bar is the handle.
     var grip: Float = 0
     if case .split = float.node { grip = min(metrics.gripHeight, size.y) }
-    let handleHeight = grip > 0 ? grip : min(ImmediateTabMetrics.of(walk.tabStyle).barHeight, size.y)
+    var handleStyle = walk.tabStyle
+    if case .tabs(let tabs) = float.node, let shown = tabs.shown, let own = info(shown).style { handleStyle = own }
+    let handleHeight = grip > 0 ? grip : min(ImmediateTabMetrics.of(handleStyle).barHeight, size.y)
     let handleMeta = self.nodes.metas.append(NodeMeta(label: "Move \(title)", role: .button))
     self.open(
       .zstack, Style().frame(width: size.x, height: handleHeight), id: handleID, align: float2(0.5, 0.5),
@@ -583,7 +588,8 @@ extension ImmediateContext {
   // MARK: Tabs
 
   private func dockTab(
-    _ panelID: String, selected: Bool, layout: inout DockLayout, walk: inout DockWalk, info: (String) -> DockTabInfo
+    _ panelID: String, selected: Bool, tabStyle: DockTabStyle, layout: inout DockLayout, walk: inout DockWalk,
+    info: (String) -> DockTabInfo
   ) {
     let tabID = self.id(UInt64(truncatingIfNeeded: panelID.hashValue))
     let closeID = IDHash.hash(0xC10, seed: tabID)
@@ -616,7 +622,7 @@ extension ImmediateContext {
     }
     let dragged = walk.phase == 2 && walk.drag.offset.y == Float(walk.counter)
     self.recordDockTab(
-      tabInfo, selected: selected, tabStyle: walk.tabStyle, closable: true, dragged: dragged, tabID: tabID, closeID: closeID,
+      tabInfo, selected: selected, tabStyle: tabStyle, closable: true, dragged: dragged, tabID: tabID, closeID: closeID,
       tab: state, close: close, .none)
   }
 }

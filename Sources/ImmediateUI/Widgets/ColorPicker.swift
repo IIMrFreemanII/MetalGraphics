@@ -46,12 +46,24 @@ extension ImmediateContext {
 
   /// A swatch of `color` (over a checkerboard when translucent) that opens a popover with the
   /// colour panel when clicked, or on Space or Return while focused. `label` is what automation
-  /// finds it by: its value is the colour as `#rrggbbaa`. `ColorWell` with its popover, immediate.
-  /// True on the frame the colour changes.
+  /// finds it by: its value is the colour as `#rrggbbaa`. `showsLabel` draws `label` as text
+  /// before the swatch. `ColorWell` with its popover, immediate. True on the frame the colour
+  /// changes.
   ///
-  ///     ui.colorWell("Tint", color: &tint)
+  ///     ui.colorWell("Tint", color: &tint, showsLabel: true)
   @discardableResult
-  public func colorWell(_ label: ImText, color: inout float4, supportsOpacity: Bool = true, _ style: Style = .none) -> Bool {
+  public func colorWell(
+    _ label: ImText, color: inout float4, supportsOpacity: Bool = true, showsLabel: Bool = false, _ style: Style = .none
+  ) -> Bool {
+    guard showsLabel, !label.isEmpty else { return self.colorWellSwatch(label, color: &color, supportsOpacity: supportsOpacity, style) }
+    self.open(.hstack, Style(), spacing: ControlMetrics.labelSpacing)
+    self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style())
+    let changed = self.colorWellSwatch(label, color: &color, supportsOpacity: supportsOpacity, style)
+    self.close()
+    return changed
+  }
+
+  private func colorWellSwatch(_ label: ImText, color: inout float4, supportsOpacity: Bool, _ style: Style) -> Bool {
     let id = self.id(label)
     let disabled = style.flags.contains(.disabled)
     var state = self.interact(id, disabled: disabled)

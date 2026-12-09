@@ -227,6 +227,15 @@ struct GlyphTintColumns: BitwiseCopyable {
   }
 }
 
+/// What plays an `animatedIcon` from its host, as the retained `AnimatedIcon.Trigger`.
+public enum AnimatedIconTrigger: UInt8, Sendable, BitwiseCopyable {
+  /// The host's hover and press (the default).
+  case hover
+  /// The same, and a click on the host flips `active` and plays it, the state kept by the
+  /// icon's id; `active` is only its starting state, as the retained `AnimatedIcon(trigger: .click)`.
+  case click
+}
+
 extension ImmediateContext {
   /// One of the design system's animated glyphs, played as the retained `AnimatedIcon` plays it:
   /// its host (the innermost button, row or other control it is recorded in) plays a one-shot as
@@ -234,13 +243,19 @@ extension ImmediateContext {
   /// `loop` repeats a motion; `mount` plays an entrance when it first appears; `speed` scales how
   /// fast it plays (0.5 is half speed); `tints` colours the parts the page may colour (a split's
   /// fill, the bell's badge, the checkmark…). At its natural box, or scaled so the longer side is
-  /// `size`. Frames are asked for only while it moves.
+  /// `size`. Frames are asked for only while it moves. `trigger: .click` makes a click on the host
+  /// flip `active` (held by the icon's id, so the page keeps no state) and play; an icon with it
+  /// reports `active` as its automation value (1 or 0), labelled by its `.help` ("Animated icon"
+  /// without one).
   ///
   ///     ui.animatedIcon(.chevronRight, active: isOpen, size: 10, color: .secondaryLabel)
+  ///     ui.button("Like") { … ui.animatedIcon(.heart, trigger: .click) … }
   public func animatedIcon(
     _ glyph: AnimatedGlyph, active: Bool? = nil, loop: Bool = false, mount: Bool = false, speed: Float = 1,
-    tints: GlyphTints = GlyphTints(), size: Float? = nil, color: float4 = .label, _ style: Style = .none
+    tints: GlyphTints = GlyphTints(), size: Float? = nil, color: float4 = .label, trigger: AnimatedIconTrigger = .hover,
+    _ style: Style = .none
   ) {
+    let playerTrigger: AnimatedGlyphTrigger = trigger == .click ? .click : .hover
     // Its id: the glyph under the innermost container that has one (the control it sits in).
     // Two of one glyph in one control share a player; wrap one in `ui.id` to part them.
     var host: UInt64 = 0
@@ -250,11 +265,11 @@ extension ImmediateContext {
     let isNew = self.glyphSlots.existing(id) < 0
     let slot = Int(self.glyphSlots.slot(for: id, frame: self.frame))
     if slot >= self.glyphPlayers.count {
-      self.glyphPlayers.append(AnimatedGlyphPlayer(glyph, active: active, loop: loop, speed: speed, playsMount: mount, now: self.time))
+      self.glyphPlayers.append(AnimatedGlyphPlayer(glyph, trigger: playerTrigger, active: active, loop: loop, speed: speed, playsMount: mount, now: self.time))
       if mount { _ = self.glyphPlayers[slot].playEntrance(now: self.time) }
     } else if isNew || self.glyphPlayers[slot].glyph != glyph {
       self.glyphPlayers[slot].release()
-      self.glyphPlayers[slot] = AnimatedGlyphPlayer(glyph, active: active, loop: loop, speed: speed, playsMount: mount, now: self.time)
+      self.glyphPlayers[slot] = AnimatedGlyphPlayer(glyph, trigger: playerTrigger, active: active, loop: loop, speed: speed, playsMount: mount, now: self.time)
       if mount { _ = self.glyphPlayers[slot].playEntrance(now: self.time) }
     }
     // The host: the innermost open container that takes pointer input.
@@ -271,8 +286,10 @@ extension ImmediateContext {
       k -= 1
     }
     if self.glyphPlayers[slot].speed != speed { self.glyphPlayers[slot].setSpeed(speed) }
+    if self.glyphPlayers[slot].trigger != playerTrigger { self.glyphPlayers[slot].trigger = playerTrigger }
     _ = self.glyphPlayers[slot].setHost(hovered: hovered, pressed: pressed, now: self.time)
-    _ = self.glyphPlayers[slot].setActive(active, now: self.time)
+    // A click icon keeps its own state: `active` only started it (the player was made with it).
+    if trigger == .hover { _ = self.glyphPlayers[slot].setActive(active, now: self.time) }
     _ = self.glyphPlayers[slot].setLoop(loop, now: self.time)
     _ = self.glyphPlayers[slot].advance(to: self.time)
     if self.glyphPlayers[slot].isMoving, !loop { self.wantsFrame = true }
@@ -285,9 +302,10 @@ extension ImmediateContext {
     if s.spec.y.mode == .fit { s.spec.y.mode = .fixed; s.spec.y.value = extent.y + s.spec.padding.x + s.spec.padding.z }
     let payload = self.nodes.glyphs.append(GlyphPayload(slot: Int32(slot), color: color, tints: GlyphTintColumns(tints)))
     var meta: Int32 = -1
-    if !style.help.isEmpty {
-      var m = NodeMeta(label: style.help, role: .image)
-      m.tooltip = true
+    if !style.help.isEmpty || trigger == .click {
+      var m = NodeMeta(label: style.help.isEmpty ? "Animated icon" : style.help, role: .image)
+      m.tooltip = !style.help.isEmpty
+      if trigger == .click { m.value = (self.glyphPlayers[slot].active ?? false) ? 1 : 0 }
       meta = self.nodes.metas.append(m)
     }
     self.append(.icon, s, payload: payload, meta: meta)

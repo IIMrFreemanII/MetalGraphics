@@ -264,7 +264,8 @@ enum DockAreaStory {
   }()
 
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
-    ui.dockArea("dock", layout: &layout, host: "main", .frame(maxWidth: .infinity).frame(height: 380)) { id in
+    // The files are documents, so their group shows document tabs; the rest, panel tabs.
+    ui.dockArea("dock", layout: &layout, host: "main", .frame(maxWidth: .infinity).frame(height: 380), panel: { id in
       switch id {
       case "outline":
         ui.vstack(.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(vertical: 6)) {
@@ -276,11 +277,13 @@ enum DockAreaStory {
       default:
         ui.text("struct Greeter { … }", role: .monoSmall, .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(12))
       }
-    }
+    }, panelInfo: { id in
+      ImmediateContext.DockTabInfo(.empty, style: id == "greeter" || id == "main" ? .document : nil)
+    })
   }
 
   static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
-    out.write("var layout = DockLayout()  // addPanel, then hosts = [DockHost(id: \"main\", root: .row([…]))]\nui.dockArea(\"dock\", layout: &layout, host: \"main\") { id in … }")
+    out.write("var layout = DockLayout()  // addPanel, then hosts = [DockHost(id: \"main\", root: .row([…]))]\nui.dockArea(\"dock\", layout: &layout, host: \"main\", panel: { id in … },\n  panelInfo: { id in .init(.empty, style: isFile(id) ? .document : nil) })")
   }
 }
 

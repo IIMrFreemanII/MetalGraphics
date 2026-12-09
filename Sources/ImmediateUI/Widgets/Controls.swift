@@ -245,13 +245,21 @@ extension ImmediateContext {
   // MARK: Stepper
 
   /// A label, the value, and − and + keys that step it by `step` within `range`; Up and Down do
-  /// the same while it is focused. A key dims at its end of the range. True on the frame the
-  /// value changes. `Stepper`'s immediate counterpart.
+  /// the same while it is focused. A key dims at its end of the range. `showsValue: false` leaves
+  /// the value text out, for a label that carries it ("Lives: 3"), as the retained `Stepper`
+  /// does. True on the frame the value changes. `Stepper`'s immediate counterpart.
   ///
   ///     ui.stepper("Lives", value: &lives, in: 1...9)
+  ///     ui.stepper("Lives: \(lives)", value: &lives, in: 1...9, showsValue: false, id: "Lives")
+  ///
+  /// `id` names it when the label changes with the value, so its focus and pressed state stay
+  /// (by default the label is its id).
   @discardableResult
-  public func stepper(_ label: ImText, value: inout Int, in range: ClosedRange<Int>, step: Int = 1, _ style: Style = .none) -> Bool {
-    let id = self.id(label)
+  public func stepper(
+    _ label: ImText, value: inout Int, in range: ClosedRange<Int>, step: Int = 1, showsValue: Bool = true,
+    id key: ImText? = nil, _ style: Style = .none
+  ) -> Bool {
+    let id = self.id(key ?? label)
     let disabled = style.flags.contains(.disabled)
     let row = self.interact(id, disabled: disabled)
     let decID = self.id(id &+ 1), incID = self.id(id &+ 2)
@@ -273,7 +281,7 @@ extension ImmediateContext {
     self.open(.hstack, Self.fillWidth(style), id: id, spacing: ControlMetrics.labelSpacing, flags: .interactive, interact: row.slot, meta: meta)
     if !label.isEmpty { self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style()) }
     self.spacer()
-    self.appendText("\(value)", role: .body, color: .secondaryLabel, lineLimit: 1, style: Style())
+    if showsValue { self.appendText("\(value)", role: .body, color: .secondaryLabel, lineLimit: 1, style: Style()) }
     var keys = Style().padding(1).spacing(1).background(.fill).cornerRadius(ControlMetrics.stepperRadius)
     if focused { keys = keys.border(.accent, width: 1.5) }
     self.open(.hstack, keys)

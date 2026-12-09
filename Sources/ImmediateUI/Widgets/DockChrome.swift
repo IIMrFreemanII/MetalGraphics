@@ -66,13 +66,21 @@ extension ImmediateContext {
     public var isEdited: Bool
     /// A count capsule after the title; none for 0.
     public var badge: Int
+    /// How the tab's group looks when this panel is its shown one (the retained dock's by-kind
+    /// style): document tabs for an editor's files, panel tabs for a navigator. nil: the area's
+    /// `tabStyle`. A group takes the style of the panel it shows.
+    public var style: DockTabStyle?
 
-    public init(_ title: ImText, icon: ThemeIcon? = nil, iconColor: float4? = nil, isEdited: Bool = false, badge: Int = 0) {
+    public init(
+      _ title: ImText, icon: ThemeIcon? = nil, iconColor: float4? = nil, isEdited: Bool = false, badge: Int = 0,
+      style: DockTabStyle? = nil
+    ) {
       self.title = title
       self.icon = icon
       self.iconColor = iconColor
       self.isEdited = isEdited
       self.badge = badge
+      self.style = style
     }
   }
 

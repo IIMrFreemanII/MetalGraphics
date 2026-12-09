@@ -75,6 +75,34 @@ final class ImmediateDockTests: XCTestCase {
     h.step(frames: 2)
   }
 
+  /// A group shows the tabs of the panel it shows: document tabs (a 28 pt pill on a 40 pt bar) for
+  /// a document panel, panel tabs (22 on 30) for the others, whatever the area's own style.
+  func testAGroupsTabsFollowTheStyleOfItsShownPanel() {
+    let m = Model()
+    func heights(_ h: ImmediateHarness) -> (left: Float, right: Float) {
+      (nodes(h, "Scene").first!.rect.w, nodes(h, "Inspector").first!.rect.w)
+    }
+    final class Flag: @unchecked Sendable { var documents = true }
+    let flag = Flag()
+    let h = ImmediateHarness(size: float2(500, 300)) { ui in
+      _ = ui.dockArea("dock", layout: &m.layout, host: "main", panel: { id in ui.text(ImText("content of \(id)")) }, panelInfo: { id in
+        ImmediateContext.DockTabInfo(.empty, style: flag.documents && (id == "scene" || id == "assets") ? .document : nil)
+      })
+    }
+    h.step(frames: 4)
+    XCTAssertEqual(heights(h).left, 28, "the document group's pills")
+    XCTAssertEqual(heights(h).right, 22, "the panel group's")
+    XCTAssertEqual(nodes(h, "Assets").first!.rect.w, 28, "every tab of the group")
+    // The group's bar: documents 40, panels 30 (the content starts under it).
+    let top = nodes(h, "content of scene").first!.rect.y - nodes(h, "dock").first!.rect.y
+    let other = nodes(h, "content of inspector").first!.rect.y - nodes(h, "dock").first!.rect.y
+    XCTAssertEqual(top - other, 10, accuracy: 4, "the bars differ by 10 pt")
+    flag.documents = false
+    h.content.invalidateRender()
+    h.step(frames: 3)
+    XCTAssertEqual(heights(h).left, 22, "no style on a panel: the area's")
+  }
+
   /// A dock in a flexible parent (a split view's detail, under a toolbar) takes what it is
   /// offered: its groups' fixed sizes do not hold the pane open past the window.
   func testDockInSplitViewDetailFillsWhatIsLeftUnderAToolbar() {

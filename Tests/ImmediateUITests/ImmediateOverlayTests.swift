@@ -90,6 +90,33 @@ final class ImmediateOverlayTests: XCTestCase {
     XCTAssertNil(h.context.node(labelled: "Copy"))
   }
 
+  func testAContextMenuLeavesTheRowsOwnClickAlone() {
+    let m = Model()
+    let h = ImmediateHarness(size: float2(400, 300)) { ui in
+      ui.vstack(.padding(20).alignment(.topLeading).fill()) {
+        let row = ui.listRow("Right-click me", .frame(width: 200))
+        if row.clicked { m.clicks += 1 }
+        ui.contextMenu("row menu") {
+          if ui.menuItem("Copy") { m.copied += 1 }
+        }
+      }
+    }
+    h.step()
+    let row = h.rect("Right-click me")!
+    let middle = float2(row.x + row.z * 0.5, row.y + row.w * 0.5)
+    h.click(at: middle)
+    h.step()
+    XCTAssertEqual(m.clicks, 1, "a left click still reports")
+    XCTAssertNil(h.context.node(labelled: "Copy"), "and opens no menu")
+    h.rightClick(at: middle)
+    h.step()
+    XCTAssertNotNil(h.context.node(labelled: "Copy"), "a right click opens it")
+    XCTAssertEqual(m.clicks, 1, "without a click")
+    h.tap("Copy")
+    h.step()
+    XCTAssertEqual(m.copied, 1)
+  }
+
   func testASheetBlocksWhatIsUnderIt() {
     let m = Model()
     let h = ImmediateHarness(size: float2(400, 300)) { ui in

@@ -66,11 +66,11 @@ enum ColorWellStory {
 
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     var c = args[color: color]
-    if ui.colorWell("Color", color: &c) { args[color: color] = c }
+    if ui.colorWell("Color", color: &c, showsLabel: true) { args[color: color] = c }
   }
 
   static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
-    out.write("ui.colorWell(\"Color\", color: &\(colorLiteral(args[color: color])))")
+    out.write("ui.colorWell(\"Color\", color: &\(colorLiteral(args[color: color])), showsLabel: true)")
   }
 }
 
@@ -204,7 +204,7 @@ enum DatePickerStory {
     var date = args[date: selection]
     let parts: ImmediateContext.DatePickerComponents = args[bool: time] ? [.date, .hourAndMinute] : .date
     let look: ImmediateContext.DatePickerStyle = args[option: style] == 1 ? .graphical : .compact
-    if ui.datePicker(ImText(args[text: label]), date: &date, components: parts, style: look, .frame(width: 380)) {
+    if ui.datePicker(ImText(args[text: label]), date: &date, components: parts, style: look, today: StoryFixtures.now, .frame(width: 380)) {
       args[date: selection] = date
     }
   }
