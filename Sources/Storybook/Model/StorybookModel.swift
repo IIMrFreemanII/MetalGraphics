@@ -88,6 +88,9 @@ final class StorybookModel {
   /// The play function's steps' results, in order: "" not run yet, "running", "pass", or why it
   /// failed.
   var playResults: [String] = []
+  /// How many times the shown Animation story was asked to play again (its Replay button, or
+  /// `storybook.replay`). Its canvas animates when it changes.
+  var replays: Int = 0
 
   static let maxActions = 200
   static let zooms: [Double] = [0.5, 0.75, 1, 1.25, 1.5, 2]
@@ -138,6 +141,11 @@ final class StorybookModel {
     actions.insert(entry, at: 0)
     if actions.count > Self.maxActions { actions.removeLast(actions.count - Self.maxActions) }
     self.actions = actions
+  }
+
+  /// Plays the shown Animation story again: what Replay and `storybook.replay` do.
+  func replay() {
+    self.replays += 1
   }
 
   func clearActions() {
@@ -237,6 +245,7 @@ final class StorybookModel {
     self.search = ""
     self.expanded = []
     self.playResults = []
+    self.replays = 0
     self.nextAction = 0
     self.storage = nil
   }

@@ -121,6 +121,7 @@ struct Story : Sendable {
 /// Where a component sits in the sidebar: the design system's groups.
 enum StoryGroup : String, CaseIterable, Sendable {
   case foundations = "Foundations"
+  case animation = "Animation"
   case controls = "Controls"
   case pickers = "Pickers"
   case lists = "Lists"

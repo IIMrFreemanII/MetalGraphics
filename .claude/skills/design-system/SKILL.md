@@ -7,7 +7,8 @@ description: Frosted-glass design system checklist for MetalGraphics. Use before
 
 One theme draws everything: frosted glass, light and dark, following the system. The visual
 reference is the design canvas **"MetalGraphics Frosted Glass"**
-(https://claude.ai/artifact/27FDcRBjxHEG9urVj5gKKV): an **Editor**, a **Demo** and a
+(https://claude.ai/artifact/MxLvtzovjjZmjCcsg5ntF7, a Design System artifact: each board is a file
+`project/components/<Name>/preview.html`, read with `list_files`/`read_file`): an **Editor**, a **Demo** and a
 **Components** board, each in light and dark. The tokens and how they reach the screen are in
 `docs/DesignSystem.md`; read the section a rule points at when it applies.
 

@@ -202,7 +202,7 @@ final class StorybookE2ETests: StorybookTestCase {
     self.model.selectNeighbour(1, in: StoryRegistry.catalog())
     XCTAssertEqual(self.model.selection, StoryID(component: "Button", story: "Bordered"))
     self.model.selectNeighbour(-2, in: StoryRegistry.catalog())
-    XCTAssertEqual(self.model.selection.component, "ColorScheme")
+    XCTAssertEqual(self.model.selection.component, "AnimationStress", "the group before Controls is Animation")
     self.model.appearance = .window
     self.model.cycleAppearance()
     XCTAssertEqual(self.model.appearance, .light)

@@ -14,6 +14,7 @@ import MetalGraphicsLib
   static func toggleOutline() { StorybookModel.shared.setOutline(!StorybookModel.shared.outline) }
   static func resetArgs() { StorybookModel.shared.resetArgs(in: StoryRegistry.catalog()) }
   static func clearActions() { StorybookModel.shared.clearActions() }
+  static func replay() { StorybookModel.shared.replay() }
 
   static func install(in main: NSMenu) {
     let menu = main.addSubmenu("Story")

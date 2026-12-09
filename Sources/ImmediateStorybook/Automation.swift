@@ -71,6 +71,17 @@ import MetalGraphicsCore
         Store.wake()
         return inspect()
       },
+      "storybook.replay": { _ in
+        let group = Store.read { Catalog.shared.components[$0.component].group }
+        guard group == .animation else {
+          throw AutomationError("not_replayable", "\(Store.read { $0.selection.rawValue }) is not an Animation story.")
+        }
+        let replays = Store.edit { s -> Int in
+          s.replay()
+          return s.replays
+        }
+        return ["replays": .number(Double(replays))]
+      },
       "state.save": { try save($0) },
       "state.restore": { try restore($0) },
     ]
@@ -122,6 +133,7 @@ import MetalGraphicsCore
         "outline": .bool(s.outline),
         "args": .object(args),
         "actions": .number(Double(s.actions.count)),
+        "replays": .number(Double(s.replays)),
         "inspector": .number(Double(s.inspector.count)),
         "play": .array(s.play.story == s.story ? s.play.results.map { .string($0) } : []),
       ]
@@ -191,6 +203,7 @@ import MetalGraphicsCore
     var state = inspect().object ?? [:]
     state["stories"] = nil
     state["actions"] = nil
+    state["replays"] = nil
     state["directory"] = .string(folder)
     return .object(state)
   }
