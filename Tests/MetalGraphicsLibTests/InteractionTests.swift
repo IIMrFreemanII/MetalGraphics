@@ -61,6 +61,28 @@ final class InteractionTests: XCTestCase {
     XCTAssertEqual(name, "Hi ther")
   }
 
+  /// A typed space moves the caret, and the field draws it, before the next character: the
+  /// caret offsets count trailing spaces (a laid-out width would leave them out).
+  func testTypedSpaceMovesTheCaretAtOnce() throws {
+    var name = ""
+    let field = TextField("Name", text: Binding(get: { name }, set: { name = $0 }))
+    let h = UIHarness { field }
+    h.click(on: h.first(FocusableElement.self)!)
+    h.type("Ada")
+    h.settle()
+    let box = try XCTUnwrap(h.first(FieldBox.self))
+    let before = box.caretRect(field.caret).minX
+    let pixels = h.targetPixels()
+    h.type(" ")
+    h.step()
+    XCTAssertEqual(name, "Ada ")
+    let afterSpace = box.caretRect(field.caret).minX
+    XCTAssertGreaterThan(afterSpace - before, 3, "the caret moved a space's width")
+    XCTAssertNotEqual(h.targetPixels(), pixels, "and the field drew it")
+    h.type(" ")
+    XCTAssertGreaterThan(box.caretRect(field.caret).minX - afterSpace, 3, "a second space moves it again")
+  }
+
   func testTabMovesFocusInTreeOrder() {
     var textA = "", textB = ""
     let a = TextField("A", text: Binding(get: { textA }, set: { textA = $0 }))
