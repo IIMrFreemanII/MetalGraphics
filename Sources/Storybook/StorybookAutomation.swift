@@ -100,7 +100,7 @@ import MetalGraphicsLib
     ]
   }
 
-  private static func value(_ v: StoryValue) -> AutomationValue {
+  static func value(_ v: StoryValue) -> AutomationValue {
     switch v {
     case .text(let s), .option(let s): .string(s)
     case .bool(let b): .bool(b)
@@ -125,7 +125,12 @@ import MetalGraphicsLib
   /// The Controls panel's path: `StorybookModel.setArg`, with the value read as the arg's control does.
   static func setArg(_ name: String, _ raw: AutomationValue) throws {
     let model = StorybookModel.shared
-    guard let (component, _) = StoryRegistry.catalog().find(model.selection),
+    model.setArg(name, try parseArg(name, raw, story: model.selection))
+  }
+
+  /// A value as the control of arg `name` of `story` reads it, checked and clamped; nothing is set.
+  static func parseArg(_ name: String, _ raw: AutomationValue, story: StoryID) throws -> StoryValue {
+    guard let (component, _) = StoryRegistry.catalog().find(story),
           let arg = component.argTypes.first(where: { $0.name == name }) else {
       throw invalid("The story has no arg named \(name).")
     }
@@ -141,7 +146,7 @@ import MetalGraphicsLib
       parsed = c.count == 4 ? .color(SIMD4(c[0], c[1], c[2], c[3])) : nil
     }
     guard let parsed else { throw invalid("value does not suit the control of \(name).") }
-    model.setArg(name, parsed)
+    return parsed
   }
 
   static func save(_ a: AutomationValue) throws -> AutomationValue {
