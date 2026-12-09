@@ -102,10 +102,14 @@ public final class ChartEngine {
   /// Over the marks: rules, their labels, a pie's shares.
   private var foreground: [ChartPrim] = []
   private var markPrims: [ChartPrim] = []
+  /// Under the marks, inside the plot: the brush (as the web board draws it).
+  private var underlay: [ChartPrim] = []
   private var overlay: [ChartPrim] = []
   private var texts: [TextLayout] = []
   private var overlayTexts: [TextLayout] = []
   private var labelCache: [String: TextLayout] = [:]
+  private var legendWidths: [String: Float] = [:]
+  private var legendFont: TextFont?
   private var tooltipCache: [String: TextLayout] = [:]
 
   // Animation: marks morph from `fromPrims` to `markPrims`.
@@ -302,6 +306,24 @@ public final class ChartEngine {
     var n = 0
     for (i, m) in self.marks.enumerated() where self.isLegendLead(i, m) { n += 1 }
     return n
+  }
+
+  /// How wide legend entry `index`'s name is, set in `font`: what a legend that wraps its entries
+  /// into rows measures. Cached by name, so a steady frame lays out no text.
+  public func legendNameWidth(_ index: Int, font: TextFont) -> Float {
+    if self.legendFont != font {
+      self.legendFont = font
+      self.legendWidths.removeAll(keepingCapacity: true)
+    }
+    let name = self.legendItem(index).name
+    if let width = self.legendWidths[name] { return width }
+    if self.legendWidths.count > 256 { self.legendWidths.removeAll(keepingCapacity: true) }
+    let layout = layoutText(
+      runs: [TextRunInput(string: name, style: TextRunStyle(font: font))], paragraph: TextParagraph(),
+      maxSize: nil, keepsFirstLine: true
+    )
+    self.legendWidths[name] = layout.size.x
+    return layout.size.x
   }
 
   /// Legend entry `index`, without making the list.
@@ -753,7 +775,11 @@ public final class ChartEngine {
       switch self.config.xDomain {
       case .automatic: break
       case .fixed(let a, let b): lo = a; hi = b
-      case .follow(let span): hi = lastX.isFinite ? lastX : hi; lo = hi - span
+      case .follow(let span):
+        // Until the data spans the window it fills it from the left (no axis before the first
+        // point); then the window follows the last point. The two agree where one hands over.
+        let last = lastX.isFinite ? lastX : hi
+        if last - lo < span { hi = lo + span } else { hi = last; lo = last - span }
       }
       self.dataXDomain = (lo, hi)
       if let z = self.zoomDomain { lo = z.lower; hi = z.upper }
@@ -1301,13 +1327,14 @@ public final class ChartEngine {
   private func rebuildOverlay() {
     self.overlay.removeAll(keepingCapacity: true)
     self.overlayTexts.removeAll(keepingCapacity: true)
+    self.underlay.removeAll(keepingCapacity: true)
     let r = self.plotRect
     if let b = self.brush {
       let x0 = max(self.xScale.map(b.lower), r.x), x1 = min(self.xScale.map(b.upper), r.x + r.z)
       if x1 > x0 {
-        self.overlay.append(.rect(float4(x0, r.y, x1 - x0, r.w), radii: .zero, color: .selection))
-        self.overlay.append(.segment(float4(x0, r.y, x0, r.y + r.w), width: 1, color: .accent))
-        self.overlay.append(.segment(float4(x1, r.y, x1, r.y + r.w), width: 1, color: .accent))
+        self.underlay.append(.rect(float4(x0, r.y, x1 - x0, r.w), radii: .zero, color: .selection))
+        self.underlay.append(.segment(float4(x0, r.y, x0, r.y + r.w), width: 1, color: .accent))
+        self.underlay.append(.segment(float4(x1, r.y, x1, r.y + r.w), width: 1, color: .accent))
       }
     }
     guard let h = self.hover, Int(h.mark) < self.marks.count else { return }
@@ -1551,6 +1578,7 @@ public final class ChartEngine {
     } else {
       g.setClip(min: lo, max: hi)
     }
+    for p in self.underlay { self.emit(p, g, origin, opacity, self.texts) }
     let t = self.progress(now)
     if t < 1, self.fromPrims.count == self.markPrims.count {
       for i in 0..<self.markPrims.count { self.emit(ChartPrim.lerp(self.fromPrims[i], self.markPrims[i], t), g, origin, opacity, self.texts) }
@@ -1638,7 +1666,7 @@ public final class ChartEngine {
       tooltip: self.tooltipLines(),
       brush: self.brush.map { [$0.lower, $0.upper] },
       marks: self.marks.count, inputPoints: self.inputPoints, drawnPoints: self.drawnPoints,
-      primitives: self.chrome.count + self.foreground.count + self.markPrims.count + self.overlay.count,
+      primitives: self.chrome.count + self.foreground.count + self.markPrims.count + self.underlay.count + self.overlay.count,
       plot: [self.plotRect.x, self.plotRect.y, self.plotRect.z, self.plotRect.w]
     )
   }

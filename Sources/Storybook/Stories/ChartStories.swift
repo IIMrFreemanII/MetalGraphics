@@ -494,10 +494,10 @@ enum ChartStories {
     .chartTitle("Activity chart")
     return VStack(alignment: .leading, spacing: 12) {
       HStack(alignment: .top, spacing: 12) {
-        StatTile("Requests", value: "201k", delta: 3.2, spark: Self.trend(up: true, points: 30))
-        StatTile("Errors", value: "1,284", delta: -4.8, spark: Self.trend(up: false, points: 30, seed: 10), color: .chart(3))
-        StatTile("p95 latency", value: "182 ms", delta: 1.1, spark: Self.trend(up: true, points: 30, seed: 12), color: .chart(2))
-        StatTile("Uptime", value: "99.98%", delta: 0.0, spark: nil)
+        StatTile("Requests", value: "201k", delta: 3.2, spark: Self.trend(up: true, points: 30), width: 191)
+        StatTile("Errors", value: "1,284", delta: -4.8, spark: Self.trend(up: false, points: 30, seed: 10), color: .chart(3), width: 191)
+        StatTile("p95 latency", value: "182 ms", delta: 1.1, spark: Self.trend(up: true, points: 30, seed: 12), color: .chart(2), width: 191)
+        StatTile("Uptime", value: "99.98%", delta: 0.0, spark: nil, width: 191)
       }
       HStack(alignment: .top, spacing: 12) {
         Self.card("Requests", VStack(alignment: .leading, spacing: 6) { line.frame(width: 440, height: 220); range })

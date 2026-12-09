@@ -206,7 +206,9 @@ extension ImmediateContext {
     if outer.spec.x.mode == .fit, outer.spec.x.max == .infinity { outer.spec.x.mode = .grow }
     if outer.spec.y.mode == .fit, outer.spec.y.max == .infinity { outer.spec.y = Style.frame(height: ChartPlotDefaults.height).spec.y }
     self.open(.vstack, outer.spacing(ChartPlotDefaults.legendSpacing), align: float2(0, 0.5))
-    if legend == .top { self.chartLegend(engine, id: id, &response) }
+    // Entries wrap into rows at a fixed width, as the retained legend's flow does.
+    let legendWidth: Float = outer.spec.x.mode == .fixed ? outer.spec.x.value : .infinity
+    if legend == .top { self.chartLegend(engine, id: id, width: legendWidth, &response) }
 
     // The plot.
     let state = self.interact(id)
@@ -268,7 +270,7 @@ extension ImmediateContext {
       engine.isFocused = false
     }
 
-    if legend == .bottom { self.chartLegend(engine, id: id, &response) }
+    if legend == .bottom { self.chartLegend(engine, id: id, width: legendWidth, &response) }
     self.close()
 
     if change.contains(.redraw) || engine.isAnimating(at: self.time) { self.wantsFrame = true }
@@ -281,25 +283,42 @@ extension ImmediateContext {
   /// A chart's legend: an entry per series (or slice), its swatch hollow and the entry dimmed
   /// when hidden; a click hides or shows it, ⌥-click shows only it.
   @usableFromInline
-  func chartLegend(_ engine: ChartEngine, id: UInt64, _ response: inout ChartResponse) {
+  func chartLegend(_ engine: ChartEngine, id: UInt64, width: Float, _ response: inout ChartResponse) {
     let toggles = engine.config.interactions.contains(.legendToggle)
+    let count = engine.legendCount
+    let font = self.fonts.font(.subheadline)
+    let gap: Float = 12
     self.idStack.append(id)
-    self.hstack(.spacing(12)) {
-      for k in 0..<engine.legendCount {
-        let item = engine.legendItem(k)
-        let r = self.pressable(ImText(item.name), .opacity(item.isHidden ? ChartPlotDefaults.hiddenOpacity : 1).spacing(6)) {
-          if item.isHidden {
-            self.circle(.clear, .frame(width: ChartPlotDefaults.swatch, height: ChartPlotDefaults.swatch).border(item.color, width: 1.5))
-          } else {
-            self.circle(item.color, .frame(width: ChartPlotDefaults.swatch, height: ChartPlotDefaults.swatch))
+    self.vstack(.spacing(4).alignment(.leading)) {
+      var k = 0
+      while k < count {
+        // The entries that fit this row; at least one.
+        var end = k, x: Float = 0
+        while end < count {
+          let w = ChartPlotDefaults.swatch + 6 + engine.legendNameWidth(end, font: font)
+          if end > k, x + w > width + 0.5 { break }
+          x += w + gap
+          end += 1
+        }
+        self.hstack(.spacing(gap)) {
+          for i in k..<end {
+            let item = engine.legendItem(i)
+            let r = self.pressable(ImText(item.name), .opacity(item.isHidden ? ChartPlotDefaults.hiddenOpacity : 1).spacing(6)) {
+              if item.isHidden {
+                self.circle(.clear, .frame(width: ChartPlotDefaults.swatch, height: ChartPlotDefaults.swatch).border(item.color, width: 1.5))
+              } else {
+                self.circle(item.color, .frame(width: ChartPlotDefaults.swatch, height: ChartPlotDefaults.swatch))
+              }
+              self.text(ImText(item.name), role: .subheadline, color: .secondaryLabel)
+            }
+            if r.clicked, toggles {
+              _ = engine.toggleSeries(item.series, isolate: self.input.heldModifiers.contains(.option))
+              response.toggled = item.series
+              self.wantsFrame = true
+            }
           }
-          self.text(ImText(item.name), role: .subheadline, color: .secondaryLabel)
         }
-        if r.clicked, toggles {
-          _ = engine.toggleSeries(item.series, isolate: self.input.heldModifiers.contains(.option))
-          response.toggled = item.series
-          self.wantsFrame = true
-        }
+        k = end
       }
     }
     self.idStack.count -= 1
@@ -316,20 +335,20 @@ extension ImmediateContext {
     }
   }
 
-  /// A key figure on a card: its title, value, change (▲ success, ▼ destructive) and, given
-  /// `spark`, a sparkline of its trend.
-  public func statTile(_ title: ImText, value: ImText, delta: Double? = nil, spark: ChartSeriesStore? = nil, color: float4 = .chart(0)) {
-    self.vstack(
-      .padding(12).spacing(4).alignment(.leading).frame(width: 180).background(.card).cornerRadius(10).border(.separator, width: 0.5)
+  /// A key figure on a card: its title, value and change (▲ success, ▼ destructive) on the
+  /// left and, given `spark`, a sparkline of its trend on the right, as the Charts board lays it out.
+  public func statTile(_ title: ImText, value: ImText, delta: Double? = nil, spark: ChartSeriesStore? = nil, color: float4 = .chart(0), width: Float = 210) {
+    self.hstack(
+      .padding(12).spacing(12).alignment(.center).frame(width: width).background(.card).cornerRadius(10).border(.separator, width: 0.5)
     ) {
-      self.text(title, role: .subheadline, color: .secondaryLabel)
-      self.hstack(.spacing(8).alignment(.lastTextBaseline)) {
+      self.vstack(.spacing(2).alignment(.leading).fill(.horizontal)) {
+        self.text(title, role: .subheadline, color: .secondaryLabel)
         self.text(value, role: .title2, color: .label)
         if let delta {
-          self.text(delta >= 0 ? "▲ \(abs(delta), precision: 1)%" : "▼ \(abs(delta), precision: 1)%", role: .subheadline, color: delta >= 0 ? .success : .destructive)
+          self.text(delta >= 0 ? "▲ \(abs(delta), precision: 1)%" : "▼ \(abs(delta), precision: 1)%", role: .footnote, color: delta >= 0 ? .success : .destructive)
         }
       }
-      if let spark { self.sparkline(title, spark, color: color, area: true) }
+      if let spark { self.sparkline(title, spark, color: color, area: true, .frame(width: 72, height: 32)) }
     }
   }
 

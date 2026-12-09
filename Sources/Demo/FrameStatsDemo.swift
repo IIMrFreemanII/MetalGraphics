@@ -15,7 +15,16 @@ final class FrameStatsModel: @unchecked Sendable {
     var wakes = 0
     var totalMilliseconds = 0.0
     var maxMilliseconds = 0.0
-    var averageMilliseconds: Double { self.frames - self.wakes > 0 ? self.totalMilliseconds / Double(self.frames - self.wakes) : 0 }
+    /// The frames that were the first after the window was idle: each waits for the GPU to clock
+    /// up (15–35 ms). Left out while other frames ran; alone (an idle app, where the page's own
+    /// redraws are all wakes) they are what the window spent.
+    var wakeTotalMilliseconds = 0.0
+    var wakeMaxMilliseconds = 0.0
+    var averageMilliseconds: Double {
+      if self.frames > self.wakes { return self.totalMilliseconds / Double(self.frames - self.wakes) }
+      return self.wakes > 0 ? self.wakeTotalMilliseconds / Double(self.wakes) : 0
+    }
+    var slowestMilliseconds: Double { self.frames > self.wakes ? self.maxMilliseconds : self.wakeMaxMilliseconds }
   }
 
   private let lock = NSLock()
@@ -37,6 +46,8 @@ final class FrameStatsModel: @unchecked Sendable {
       if drawn { self.pending.drawn += 1 }
       if waking {
         self.pending.wakes += 1
+        self.pending.wakeTotalMilliseconds += milliseconds
+        self.pending.wakeMaxMilliseconds = max(self.pending.wakeMaxMilliseconds, milliseconds)
         return
       }
       self.pending.totalMilliseconds += milliseconds
@@ -75,7 +86,7 @@ final class FrameStatsModel: @unchecked Sendable {
         "paused": .bool(self.isPaused), "samples": .number(Double(self.sampleCount)), "attached": .bool(self.resume != nil),
         "last": [
           "frames": .number(Double(self.lastSample.frames)), "drawn": .number(Double(self.lastSample.drawn)),
-          "averageMilliseconds": .number(self.lastSample.averageMilliseconds), "maxMilliseconds": .number(self.lastSample.maxMilliseconds),
+          "averageMilliseconds": .number(self.lastSample.averageMilliseconds), "maxMilliseconds": .number(self.lastSample.slowestMilliseconds), "wakes": .number(Double(self.lastSample.wakes)),
         ],
       ]
     }
@@ -134,7 +145,7 @@ final class FrameStatsDemo: SingleChildElement, WakeTarget {
       HStack(alignment: .center, spacing: 16) {
         Text("Frame Stats").font(ThemeTypography.standard.title2)
         Spacer()
-        toggle
+        toggle.fixedSize()
       }
       Text("Every window's frames, sampled ten times a second; the page's own redraws are in them.")
         .font(ThemeTypography.standard.footnote).foregroundColor(.secondaryLabel)
@@ -170,7 +181,7 @@ final class FrameStatsDemo: SingleChildElement, WakeTarget {
     let sample = FrameStatsModel.shared.drain()
     self.elapsed += Self.interval
     self.average.append(x: self.elapsed, y: sample.averageMilliseconds)
-    self.slowest.append(x: self.elapsed, y: sample.maxMilliseconds)
+    self.slowest.append(x: self.elapsed, y: sample.slowestMilliseconds)
     self.drawn.append(x: self.elapsed, y: Double(sample.drawn))
     self.idle.append(x: self.elapsed, y: Double(sample.frames - sample.drawn))
     self.gauge.setValue((Double(sample.drawn) / Self.interval).rounded(), context)

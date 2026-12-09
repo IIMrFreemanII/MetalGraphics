@@ -298,3 +298,7 @@ noted).
 - **Focus ring**: the immediate chart draws one when it has keyboard focus; the retained one does
   not (its canvas focus has no change notice), though its keys work after a click.
 - **Frame Stats** counts every window's frames together, through the one frame sink.
+- **The legend wraps** into rows when its entries do not fit; the board's legend is one row that
+  clips. Found by a check in real windows: a donut's six entries wrapped letter by letter.
+- **The StatTile title font** is the theme's `subheadline`/`title2`/`footnote` (11/17/10), not the
+  board's 11/22 bold/10.

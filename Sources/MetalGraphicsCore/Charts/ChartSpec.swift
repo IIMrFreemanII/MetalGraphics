@@ -53,7 +53,8 @@ public enum ChartDomain: Equatable, Sendable {
   /// The data's, widened to nice steps (and to 0 for bars and areas).
   case automatic
   case fixed(Double, Double)
-  /// The last `span` of the data on x: a live feed's window, which moves as points arrive.
+  /// The last `span` of the data on x: a live feed's window, which moves as points arrive. Until
+  /// the data spans it, the window starts at the first point and fills from the left.
   case follow(Double)
 }
 

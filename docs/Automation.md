@@ -239,7 +239,7 @@ Each runs what the menu, the keys or the navigator run (`IDE`, `OpenFiles`, `Bui
 | `demo.selectPage` | `page` (its id or title, any case); optional `window` (an id from `demo.inspect`; default: every Demos window); `page_not_found` |
 | `demo.openWindow` | `scene`: `main` (File > New Window), `shared` (Open Shared State Window), `workspace` (Open Workspace Window) or `immediate` (the immediate-mode window) |
 | `demo.immediateState` | none: `clicks`, the immediate window's counter (its `Increment` and `Reset` buttons); `name`, `notifications`, `volume`, its `Name` field, `Notifications` toggle and `Volume` slider; `about`, whether its About sheet (Actions ▸ About) is showing |
-| `framestats.inspect` | none: `paused`, `samples` (taken so far), `attached` (whether the Frame Stats page is shown), `last` (`frames`, `drawn`, `averageMilliseconds`, `maxMilliseconds` of the last tenth of a second) |
+| `framestats.inspect` | none: `paused`, `samples` (taken so far), `attached` (whether the Frame Stats page is shown), `last` (`frames`, `drawn`, `wakes`, `averageMilliseconds`, `maxMilliseconds` of the last tenth of a second; the first frames after idle are left out unless no other frame ran, as in an idle app, whose redraws are all wakes) |
 | `framestats.pause` | `paused`: true or false, what the page's `Pause sampling` toggle sets; a resume wakes the page |
 | `state.save`, `state.restore` | the selected page, shown again in every Demos window and in those opened after |
 

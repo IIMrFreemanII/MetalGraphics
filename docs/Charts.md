@@ -39,8 +39,14 @@ Every mark takes `.series(i)` (its colour and legend entry; by default its data'
 `.onBrush`, `.onSeriesToggle`. `chart.update { … }` replaces the marks (a morph when they are the
 same kinds). `ChartPlot` is the plot alone, without a legend.
 
-Presets: `Sparkline(series, area:)`, `StatTile(title, value:, delta:, spark:)`,
-`Gauge(value:, in:, style: .radial / .linear, thresholds:, label:)`.
+Presets: `Sparkline(series, area:, size:)`, `StatTile(title, value:, delta:, spark:, width:)` (the
+title, value and change on the left, a 72 × 32 sparkline found by the tile's title on the right, as
+the board lays it out), `Gauge(value:, in:, style: .radial / .linear, thresholds:, label:)`.
+
+The legend wraps its entries into rows where they would not fit the chart's width (a flow layout
+in the retained UI, rows measured by `ChartEngine.legendNameWidth` in the immediate one). A
+`.follow(span)` window starts at the first point and fills from the left until the data spans it,
+then follows the last point. The brush is drawn under the marks, as on the board.
 
 ## Immediate
 

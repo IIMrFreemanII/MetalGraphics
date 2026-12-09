@@ -691,11 +691,11 @@ enum ElementCatalog {
       arity: .leaf
     ),
     "Sparkline": TypeSpec(
-      name: "Sparkline", args: [ArgSpec(nil, nil), ArgSpec("color", nil), ArgSpec("area", nil)], arity: .leaf
+      name: "Sparkline", args: [ArgSpec(nil, nil), ArgSpec("color", nil), ArgSpec("area", nil), ArgSpec("size", nil)], arity: .leaf
     ),
     "StatTile": TypeSpec(
       name: "StatTile",
-      args: [ArgSpec(nil, nil), ArgSpec("value", nil), ArgSpec("delta", nil), ArgSpec("spark", nil), ArgSpec("color", nil)],
+      args: [ArgSpec(nil, nil), ArgSpec("value", nil), ArgSpec("delta", nil), ArgSpec("spark", nil), ArgSpec("color", nil), ArgSpec("width", nil)],
       arity: .leaf
     ),
   ]
