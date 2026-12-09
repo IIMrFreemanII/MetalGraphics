@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import MetalGraphicsAutomation
 @testable import ImmediateStorybook
 @testable import ImmediateUI
 import XCTest
@@ -23,84 +24,19 @@ final class GoldenComparisonTests: XCTestCase {
 
   // MARK: Pixels
 
-  private struct Pixels {
-    var width: Int
-    var height: Int
-    var bytes: [UInt8]
-
-    init?(url: URL) {
-      guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
-        return nil
-      }
-      self.width = image.width
-      self.height = image.height
-      self.bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
-      let context = CGContext(
-        data: &self.bytes, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-      context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    }
-
-    /// The box of what is not the background, taken as the image's commonest colour (a sample of
-    /// every seventh pixel), leaving out the outermost two pixels (the window's hairline): the
-    /// margins of a crop trimmed away.
-    func contentBox() -> (x: Int, y: Int, width: Int, height: Int) {
-      var minX = self.width, minY = self.height, maxX = -1, maxY = -1
-      self.bytes.withUnsafeBufferPointer { p in
-        var counts: [UInt32: Int] = [:]
-        for y in stride(from: 0, to: self.height, by: 7) {
-          for x in stride(from: 0, to: self.width, by: 7) {
-            let i = (y * self.width + x) * 4
-            counts[UInt32(p[i]) << 24 | UInt32(p[i + 1]) << 16 | UInt32(p[i + 2]) << 8 | UInt32(p[i + 3]), default: 0] += 1
-          }
-        }
-        let background = counts.max { $0.value < $1.value }?.key ?? 0
-        let b0 = Int(background >> 24), b1 = Int((background >> 16) & 255), b2 = Int((background >> 8) & 255), b3 = Int(background & 255)
-        let inset = min(2, self.width / 2, self.height / 2)
-        for y in inset ..< (self.height - inset) {
-          var i = (y * self.width + inset) * 4
-          for x in inset ..< (self.width - inset) {
-            if abs(Int(p[i]) - b0) > 8 || abs(Int(p[i + 1]) - b1) > 8 || abs(Int(p[i + 2]) - b2) > 8 || abs(Int(p[i + 3]) - b3) > 8 {
-              if x < minX { minX = x }
-              if x > maxX { maxX = x }
-              if y < minY { minY = y }
-              maxY = y
-            }
-            i += 4
-          }
-        }
-      }
-      guard maxX >= minX, maxY >= minY else { return (0, 0, self.width, self.height) }
-      return (minX, minY, maxX - minX + 1, maxY - minY + 1)
-    }
-  }
-
   /// The share of the retained content box's pixels that differ from the immediate content, scaled
-  /// (nearest pixel) to that box; nil, with a note, when the boxes are not alike in size.
+  /// (nearest pixel) to that box; nil, with a note, when the boxes are not alike in size. The
+  /// comparison is the shared `ImageComparison` (the MCP server's and any in-app tool's).
   private static func compare(immediate: URL, retained: URL) -> (share: Double?, note: String) {
-    guard let a = Pixels(url: immediate) else { return (nil, "no immediate golden") }
-    guard let b = Pixels(url: retained) else { return (nil, "no retained golden") }
-    let boxA = a.contentBox(), boxB = b.contentBox()
-    let ratioW = Double(boxA.width) / Double(boxB.width), ratioH = Double(boxA.height) / Double(boxB.height)
-    guard abs(ratioW - 1) <= sizeSlack, abs(ratioH - 1) <= sizeSlack else {
-      return (nil, "size differs (\(boxA.width)x\(boxA.height) vs \(boxB.width)x\(boxB.height))")
+    let options = ImageComparison.Options(tolerance: Double(tolerance), mode: .content(sizeSlack: sizeSlack))
+    do {
+      let result = try ImageComparison.compare(actual: immediate, reference: retained, options: options)
+      return (result.share, result.note)
+    } catch ImageComparison.Failure.undecodable(let name) {
+      return (nil, name == immediate.path ? "no immediate golden" : "no retained golden")
+    } catch {
+      return (nil, "\(error)")
     }
-    var differing = 0
-    a.bytes.withUnsafeBufferPointer { pa in
-      b.bytes.withUnsafeBufferPointer { pb in
-        for y in 0 ..< boxB.height {
-          let sy = boxA.y + min(boxA.height - 1, y * boxA.height / boxB.height)
-          for x in 0 ..< boxB.width {
-            let sx = boxA.x + min(boxA.width - 1, x * boxA.width / boxB.width)
-            let i = (sy * a.width + sx) * 4, j = ((boxB.y + y) * b.width + boxB.x + x) * 4
-            if abs(Int(pa[i]) - Int(pb[j])) > tolerance || abs(Int(pa[i + 1]) - Int(pb[j + 1])) > tolerance
-              || abs(Int(pa[i + 2]) - Int(pb[j + 2])) > tolerance
-            { differing += 1 }
-          }
-        }
-      }
-    }
-    return (Double(differing) / Double(boxB.width * boxB.height) * 100, "")
   }
 
   // MARK: Goldens
