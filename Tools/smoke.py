@@ -472,6 +472,29 @@ def storybook_agent_checks(s, live):
             ("chat panel by menu and label", chat_panel), ("inline actions and outline", inline_actions)]
 
 
+def renderer_agent_checks(s, live):
+    def tools():
+        listed = {t["name"]: t["effect"] for t in s.command("agent.tools")["tools"]}
+        for name in ["scene_inspect", "add_objects", "render_view", "graph_query", "shader_edit"]:
+            expect(name in listed, f"agent.tools lacks {name}")
+        expect(listed["add_objects"] == "document", f"add_objects is {listed['add_objects']}")
+        expect("update_plan" not in listed, "a chat's own tools are not offered to automation")
+
+    def read_tool():
+        result = s.command("agent.call", tool="scene_inspect")
+        expect(not result["isError"], f"scene_inspect: {result}")
+        text = " ".join(c.get("text", "") for c in result["content"])
+        expect("objects" in text, f"scene_inspect: {text[:200]}")
+
+    def actions():
+        uri = "mg://object/00000000-0000-0000-0000-000000000001"
+        titles = [a["title"] for a in s.command("agent.actions", uris=[uri])["actions"]]
+        expect(titles == ["Explain this", "Improve the look", "Light this"], f"object actions: {titles}")
+        expect("recent" in s.command("chat.events"), "chat.events")
+
+    return [("agent tools listed", tools), ("agent read tool", read_tool), ("agent actions", actions)]
+
+
 def immediate_storybook_checks(s, live):
     checks = storybook_checks(s, live)
 
@@ -483,7 +506,7 @@ def immediate_storybook_checks(s, live):
     return checks + [("play function passes", play)]
 
 
-CHECKS = {"Renderer": renderer_checks, "Editor": editor_checks, "Demo": demo_checks,
+CHECKS = {"Renderer": lambda s, live: renderer_checks(s, live) + renderer_agent_checks(s, live), "Editor": editor_checks, "Demo": demo_checks,
           "Storybook": lambda s, live: storybook_checks(s, live) + storybook_agent_checks(s, live),
           "ImmediateStorybook": immediate_storybook_checks}
 
