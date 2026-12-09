@@ -4,12 +4,7 @@ import MetalGraphicsSmoke
 
 /// The Editor's welcome screen, menu bar, and a folder's files and tabs by command.
 public enum EditorSmoke {
-  public static let suite = SmokeSuite(
-    "Editor", width: 1360, height: 810, scenarios: SmokePaths.scenarios("Editor"),
-    // A saved state without a folder cannot close one opened since: the Editor has no Close
-    // Folder. A new copy per check instead.
-    isolation: .fresh
-  ) { _ in
+  public static let suite = SmokeSuite("Editor", width: 1360, height: 810, scenarios: SmokePaths.scenarios("Editor")) { _ in
     Scenario("welcome shows Open Folder…") { Expect(.shown("Open Folder…")) }
 
     Check("menu bar has its commands") { s in
@@ -22,6 +17,28 @@ public enum EditorSmoke {
     Scenario("capture") { Capture("welcome") }
 
     folderAndTabs
+    closeFolder
+  }
+
+  static var closeFolder: SmokeCheck {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("smoke-close-" + UUID().uuidString, isDirectory: true)
+    return Scenario("Close Folder by its key and by command") {
+      Custom("a folder with a file") { _ in
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try "hello\n".write(to: folder.appendingPathComponent("Notes.md"), atomically: true, encoding: .utf8)
+      }
+      Run.editor.openFolder(path: .string(folder.path))
+      Run.editor.openFile(path: "Notes.md").expect { $0.tabs.count == 1 }
+      Press("⌃⌘W").ran("File › Close Folder")
+      Run.editor.inspect().expect {
+        $0.folder == ""
+        $0.tabs.count == 0
+      }
+      Expect(.shown("No Folder"))
+      Expect(.shown("Open Folder…"))
+      Run.editor.openFolder(path: .string(folder.path))
+      Run.editor.closeFolder().expect { $0.folder == "" }
+    }
   }
 
   static var folderAndTabs: SmokeCheck {

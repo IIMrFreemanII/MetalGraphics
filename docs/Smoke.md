@@ -110,8 +110,7 @@ Steps: `click`/`hover` (a label, or `{"label", "type"}`), `type` (`{"into", "tex
 Each check starts from the app's first launch. Over MCP a worker saves the first launch's state
 (`state save`) and restores it before each check; an app whose session-only state a saved state
 deliberately leaves out uses `isolation: .fresh`, a new copy per check (both Storybooks: the
-action log, the replay count, open sidebar groups; the Editor: a saved state without a folder
-cannot close one, the Editor has no Close Folder). Live runs always use new copies (a restore
+action log, the replay count, open sidebar groups). Live runs always use new copies (a restore
 cannot close windows). In memory every check gets a new copy, after the app's `resetForTesting`.
 `.continuesFromPrevious` keeps a check on the previous one's worker and state.
 

@@ -31,7 +31,7 @@ final class EditorAutomationTests: EditorAppTestCase {
 
   func testEveryCommandIsRegistered() {
     let names = Set(EditorAutomation.commands.keys)
-    for name in ["editor.inspect", "editor.openFolder", "editor.openFile", "editor.selectTab", "editor.save",
+    for name in ["editor.inspect", "editor.openFolder", "editor.closeFolder", "editor.openFile", "editor.selectTab", "editor.save",
                  "editor.saveAll", "editor.closeTab", "editor.build", "editor.run", "editor.test", "editor.stop",
                  "state.save", "state.restore"] {
       XCTAssertTrue(names.contains(name), name)
@@ -132,5 +132,66 @@ final class EditorAutomationTests: EditorAppTestCase {
     XCTAssertEqual(state["folder"], .string(self.root.path))
     XCTAssertEqual(state["tabs"].array?.count, 2)
     XCTAssertEqual(state["activeFile"], .string(self.path("Sources/App/Greeter.swift")))
+  }
+}
+
+/// File > Close Folder: back to no folder, edits saved, tabs closed, a build stopped, and no
+/// folder at the next launch.
+final class CloseFolderTests: EditorAppTestCase {
+  override func setUp() {
+    super.setUp()
+    AutomationHost.settleForTesting = { [unowned self] in _ = self.app.settle(maxFrames: 120) }
+  }
+
+  override func tearDown() {
+    AutomationHost.settleForTesting = nil
+    super.tearDown()
+  }
+
+  private func run(_ name: String, _ arguments: AutomationValue = .null) async throws -> AutomationValue {
+    let result = try await XCTUnwrap(EditorAutomation.commands[name], name)(arguments)
+    self.app.step()
+    return result
+  }
+
+  func testClosingTheFolderSavesClosesAndForgetsIt() async throws {
+    self.openPackage()
+    try self.openInNavigator("Sources/App/Greeter.swift")
+    self.window.type("// kept\n")
+    XCTAssertTrue(self.window.shows("Greeter.swift"))
+    self.builds.finishesAtOnce = false
+    BuildController.shared.start(.build)
+    self.app.step()
+    XCTAssertTrue(BuildModel.shared.state.isActive)
+
+    let state = try await self.run("editor.closeFolder")
+    XCTAssertEqual(state["folder"], "")
+    XCTAssertEqual(state["scanned"], false)
+    XCTAssertEqual(state["tabs"].array?.count, 0)
+    XCTAssertTrue(self.filePanels.isEmpty)
+    XCTAssertTrue(self.contents("Sources/App/Greeter.swift").hasPrefix("// kept\n"), "the edit was saved first")
+    XCTAssertFalse(self.builds.isRunning, "the build stopped")
+    XCTAssertEqual(BuildModel.shared.state, .idle, "and its stop reports nothing to a cleared console")
+    XCTAssertEqual(BuildModel.shared.summary, "")
+    self.app.settle()
+    XCTAssertTrue(self.window.shows("No Folder"))
+    XCTAssertTrue(self.window.shows("Open Folder…"))
+    XCTAssertEqual(OutlineModel.shared.path, "", "the outline shows no file")
+
+    // Nothing to close: no change, no error.
+    _ = try await self.run("editor.closeFolder")
+    // The next launch opens no folder.
+    IDE.openFolderAtLaunch(arguments: ["Editor"], environment: [:])
+    XCTAssertEqual(WorkspaceModel.shared.rootPath, "")
+  }
+
+  func testRestoringAStateWithNoFolderClosesTheOpenOne() async throws {
+    let empty = try await self.run("state.save", ["directory": "/tmp"])
+    XCTAssertEqual(empty["folder"], "")
+    _ = try await self.run("editor.openFolder", ["path": .string(self.root.path)])
+    _ = try await self.run("editor.openFile", ["path": "README.md"])
+    let state = try await self.run("state.restore", empty)
+    XCTAssertEqual(state["folder"], "")
+    XCTAssertEqual(state["tabs"].array?.count, 0)
   }
 }

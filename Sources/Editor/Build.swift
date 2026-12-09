@@ -77,10 +77,16 @@ final class BuildController: @unchecked Sendable {
     OpenFiles.shared.saveAll { [self] in
       let service = Services.makeBuildService()
       self.lock.withLock { self.service = service }
+      // A build of a folder closed (or replaced) since reports nothing: its console was cleared.
       service.start(task, in: root, output: { [self] text, isError in
+        guard WorkspaceModel.shared.rootPath == root else { return }
         self.log.append(text, isError: isError)
         self.scheduleFlush()
       }, finished: { [self] status in
+        guard WorkspaceModel.shared.rootPath == root else {
+          self.lock.withLock { self.service = nil }
+          return
+        }
         self.log.finish()
         self.flush()
         self.finished(task, status: status)

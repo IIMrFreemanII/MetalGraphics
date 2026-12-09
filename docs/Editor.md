@@ -30,14 +30,17 @@ Tabs are dock panels, so they split, float, and move to windows of their own lik
 (`docs/Docking.md`). The layout is saved, and open tabs come back after a relaunch.
 
 The AppKit host opens the Editor scene as a single window. File ▸ Open Folder… changes the
-workspace in that window. The optional folder argument to `swift run Editor` selects the
-workspace at launch.
+workspace in that window, and File ▸ Close Folder (⌃⌘W) goes back to none: unsaved edits are
+saved first (as when another folder opens), every file's tab closes, a running build or run
+stops, the outline, console and problems clear, and the next launch opens no folder. The optional
+folder argument to `swift run Editor` selects the workspace at launch.
 
 ## Keys
 
 | Keys | Does | Where |
 |---|---|---|
 | ⌘O | Open a folder | `IDERoot` |
+| ⌃⌘W | Close the folder (File ▸ Close Folder) | the menu bar |
 | ⌘P | Open a file by name (`QuickOpenSheet`, `FuzzyMatcher`); Return opens the first, Escape closes | `IDERoot` |
 | ⌘S | Save the file | its `FileEditorPanel` |
 | ⌘⌥S | Save every file, in every window | `IDERoot`, `FileEditorPanel` |

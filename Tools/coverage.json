@@ -77,7 +77,8 @@
     },
     "Editor": {
       "menus": {
-        "File > Open Folder…": "editor.openFolder"
+        "File > Open Folder…": "editor.openFolder",
+        "File > Close Folder": "editor.closeFolder"
       }
     },
     "Demo": {

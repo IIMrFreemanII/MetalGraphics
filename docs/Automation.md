@@ -232,6 +232,7 @@ Each runs what the menu, the keys or the navigator run (`IDE`, `OpenFiles`, `Bui
 | --- | --- |
 | `editor.inspect` | none: `folder`, `scanned`, `activeFile`, `cursor` (`line`, `column`, from 1), `dirty`, `tabs` (`id`, `path`, `title`, `dirty`, `selected`, `active`), `build` (`state`, `summary`) |
 | `editor.openFolder` | `path` (absolute): File > Open Folder… without the picker; `folder_not_found` |
+| `editor.closeFolder` | none: File > Close Folder (⌃⌘W): edits saved, every file tab closed, a build or run stopped, the navigator, outline, console and problems emptied, and no folder at the next launch; no folder open: nothing |
 | `editor.openFile` | `path`; optional `line`, `column` (from 1) for the caret; `file_not_found` |
 | `editor.selectTab` | `path` of an open tab; `file_not_open` |
 | `editor.save` | optional `path` (default: the active tab): ⌘S; `save_failed`, `file_not_open` |

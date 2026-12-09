@@ -103,7 +103,7 @@ To test navigation through real input, use `act` with right-button `mouseDown`, 
 
 Each returns its app's `inspect`; arguments in [Automation.md](../../../docs/Automation.md#editor-operations).
 
-- Editor: `editor.inspect` (folder, tabs, active file, caret, build), `editor.openFolder` (absolute `path`), `editor.openFile` (`path`, optional `line`, `column`), `editor.selectTab`, `editor.save`, `editor.saveAll`, `editor.closeTab` (an edited tab needs `save` or `discard`), `editor.build`, `editor.run`, `editor.test`, `editor.stop`.
+- Editor: `editor.inspect` (folder, tabs, active file, caret, build), `editor.openFolder` (absolute `path`), `editor.closeFolder` (File > Close Folder, ⌃⌘W; saves edits first), `editor.openFile` (`path`, optional `line`, `column`), `editor.selectTab`, `editor.save`, `editor.saveAll`, `editor.closeTab` (an edited tab needs `save` or `discard`), `editor.build`, `editor.run`, `editor.test`, `editor.stop`.
 - Demo: `demo.inspect` (pages, scenes, windows), `demo.selectPage` (`page`, optional `window`), `demo.openWindow` (`scene`: main, shared, workspace, immediate), `demo.immediateState` (the immediate window's `clicks`, `name`, `notifications`, `volume`, `about`).
 
 Immediate-mode windows (`ImmediateUI`) and `ImmediateRegion`s inside retained windows have no element tree: automation reads their labelled items, and `inspect`, `act`, `assert`, `capture`, `audit` and `changes` work on them the same way (find controls by label; types `Button`, `Text`, `Toggle`, `Slider`, `TextField`, `ListRow`, `Tab`…). The Demo's `immediate` window and its *Immediate* page are the examples. A translucent immediate window (the ImmediateStorybook's) drags from its title bar's empty parts like a retained one.
