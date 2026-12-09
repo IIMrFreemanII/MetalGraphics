@@ -44,6 +44,9 @@ struct StorybookState {
   /// Where the dock was laid out last frame, in window points (x, y, width, height): what tests
   /// and the Inspector's checks read; nothing lays out from it.
   var dockRoom: float4?
+  /// The canvas panel's content as last laid out, in window points (x, y, width, height): what
+  /// `storybook.canvasFrame` reports so a caller can crop a window capture to the canvas.
+  var canvasArea: float4?
   /// The dock layout as last written to storage.
   var savedDock = StoryDock.defaultLayout()
   var actions = ActionLog()

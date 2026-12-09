@@ -127,7 +127,21 @@ final class StorybookAgentHost: AgentSessionHost {
       } else { value = ["missing": true, "note": "No golden image for this story and appearance."] }
     case .parity:
       label = reference.id
-      value = ["note": "No parity comparison has run in this build."]
+      if let last = StorybookParity.shared.results[reference.id] {
+        var fields: [String: AutomationValue] = [
+          "compared": true, "story": .string(last.story), "detail": .string(last.detail),
+          "checked": .string(ISO8601DateFormatter().string(from: last.date)),
+          "unit": "share is the percent of pixels that differ",
+        ]
+        for appearance in ["light", "dark"] {
+          if last.sizeDiffered.contains(appearance) { fields[appearance] = "size differs" }
+          else if let share = last.shares[appearance] { fields[appearance] = .number((share * 100).rounded() / 100) }
+        }
+        value = .object(fields)
+        image = last.diff
+      } else {
+        value = ["compared": false]
+      }
     case .source:
       label = reference.id + (reference.lines.map { ":\($0.lowerBound)-\($0.upperBound)" } ?? "")
       value = sourceValue(reference)

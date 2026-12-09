@@ -30,6 +30,7 @@ enum Canvas {
       DocsPage.frame(ui, &s)
     } else {
       ui.geometry(areaID, .fill()) { _ in story(ui, &s, inMain: inMain) }
+      if inMain { s.canvasArea = ui.lastRect(areaID) }
     }
   }
 
