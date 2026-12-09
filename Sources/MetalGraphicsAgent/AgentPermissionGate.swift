@@ -127,9 +127,21 @@ public struct AgentPermissionGate: Sendable {
     }
   }
 
-  /// Whether a command chains or substitutes others, which a pattern cannot vouch for.
+  /// Whether a command chains or substitutes others, which a pattern cannot vouch for. Text in
+  /// single quotes is literal (`--filter 'A|B'`); in double quotes only substitution counts.
   static func chains(_ command: String) -> Bool {
-    ["&&", "||", ";", "|", "`", "$(", ">", "<", "\n"].contains { command.contains($0) }
+    var single = false, double = false
+    var previous: Character = " "
+    for character in command {
+      defer { previous = character }
+      if character == "'" && !double { single.toggle(); continue }
+      if character == "\"" && !single { double.toggle(); continue }
+      if single { continue }
+      if character == "`" || (previous == "$" && character == "(") { return true }
+      if double { continue }
+      if ";|&<>\n".contains(character) { return true }
+    }
+    return single || double
   }
 
   /// The answer the CLI expects from the permission prompt tool.

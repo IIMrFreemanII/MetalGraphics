@@ -37,6 +37,9 @@ enum StorybookAgentTools {
     .init(name: "golden_update",
           description: "Re-record the shown story's goldens, light and dark, from the canvas as it is now. Always asks the user.",
           schema: S.object([:]), effect: .files, alwaysAsks: true),
+    .init(name: "ref_read",
+          description: "Read what an mg:// reference names now: a component, story, canvas node (with a crop), arg, golden (with its image), source lines, board, check or app event.",
+          schema: S.object(["uri": S.string], required: ["uri"]), effect: .readOnly),
     .init(name: "app_relaunch",
           description: "Build Storybook and relaunch it after this turn, then continue this chat. Use it when a hot reload cannot apply the change (a new stored property, a new override in a non-final class, a new story in the catalog). Then end your turn.",
           schema: S.object(["reason": S.string], required: ["reason"]), effect: .process),
@@ -54,6 +57,7 @@ enum StorybookAgentTools {
     case "canvas_capture": return [a["appearance"].string, a["node"].string].compactMap { $0 }.joined(separator: " · ")
     case "design_reference": return a["component"].string ?? "shown story"
     case "app_relaunch": return a["reason"].string ?? ""
+    case "ref_read": return a["uri"].string ?? ""
     default: return AgentCoreTools.summary(tool, a) ?? ""
     }
   }
@@ -85,6 +89,14 @@ extension StorybookAgent {
       case "theme_tokens": return .json(StorybookDesignInfo.themeTokens())
       case "golden_update": return try await updateGoldens(turn: turn)
       case "app_relaunch": return relaunchRequest(a, turn: turn)
+      case "ref_read":
+        guard let uri = a["uri"].string, let reference = AgentReference.parse(uri) else {
+          throw AutomationError.invalid("uri must be an mg:// reference.")
+        }
+        let chat = store.chat(turn.chatID) ?? store.selectedChat
+        let (snapshot, image) = await host.snapshot(reference, chat: chat)
+        let text = AgentPrompts.encode(["uri": .string(uri), "label": .string(snapshot.label), "now": snapshot.snapshot]) ?? "{}"
+        return image.map { AgentToolOutcome.image($0, text: text) } ?? .text(text)
       default: return .text("Unknown tool \(tool).", isError: true)
       }
     } catch {

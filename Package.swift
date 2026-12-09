@@ -178,7 +178,7 @@ let package = Package(
     // See docs/Storybook.md.
     .executableTarget(
       name: "Storybook",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation", "MetalGraphicsAgent", "AppGraph"],
+      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "AppGraph"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
@@ -208,7 +208,7 @@ let package = Package(
     ),
     .testTarget(
       name: "StorybookTests",
-      dependencies: ["Storybook", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsAgent", "MetalGraphicsAutomation", "AppGraph"],
+      dependencies: ["Storybook", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "MetalGraphicsAutomation", "AppGraph"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),

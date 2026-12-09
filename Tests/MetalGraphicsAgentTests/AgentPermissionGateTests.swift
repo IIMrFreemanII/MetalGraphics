@@ -78,6 +78,9 @@ final class AgentPermissionGateTests: XCTestCase {
     guard case .ask = check("python3 Tools/bench/run.py --matrix quick", .auto) else { return XCTFail("Benchmarks always ask") }
     guard case .ask = check("rm -rf .build", .auto) else { return XCTFail("Commands off the list ask in Auto") }
     guard case .ask = check("swift build && rm -rf /", .auto) else { return XCTFail("A chained command is not vouched for by a pattern") }
+    XCTAssertEqual(check("swift test --filter 'A|B'", .auto), .allow, "A quoted | is part of the filter")
+    guard case .ask = check("swift test --filter A|B", .auto) else { return XCTFail("An unquoted | is a pipe") }
+    guard case .ask = check("swift test --filter \"$(rm x)\"", .auto) else { return XCTFail("Substitution in double quotes") }
     guard case .ask = check("swift build --product Storybook", .ask) else { return XCTFail("Ask mode asks for commands") }
     guard case .deny = check("swift build", .plan) else { return XCTFail("Plan mode runs read-only commands only") }
     guard case .deny = check("swift test", .plan) else { return XCTFail() }
