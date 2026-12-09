@@ -6,13 +6,18 @@ import MetalGraphicsLib
 /// The Swift editor: `swift run Editor [folder]`. See docs/Editor.md.
 @main
 enum EditorApp {
-  @MainActor static func main() {
-    if AutomationHost.runHeadlessIfRequested(scenes: EditorScenes.all, configure: { app in
+  /// The app as automation launches it headless: a session, or a smoke check in a test.
+  @MainActor static var automation: AutomationApp {
+    AutomationApp(scenes: EditorScenes.all, configure: { app in
       EditorScenes.resetForTesting()
       IDE.ensureOutlinePanel()
       app.manageDocking(IDE.space)
     }, commands: EditorAutomation.commands,
-       menus: { _, file in file.addCommand("Open Folder…") { IDE.chooseFolder() } }) { return }
+       menus: { _, file in file.addCommand("Open Folder…") { IDE.chooseFolder() } })
+  }
+
+  @MainActor static func main() {
+    if AutomationHost.runHeadlessIfRequested(automation) { return }
     UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": false])
     RetainedApplication.run(scenes: EditorScenes.all) {
       IDE.ensureOutlinePanel()

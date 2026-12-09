@@ -17,11 +17,7 @@ enum StorybookApp {
     AgentChatStore.appFolder = "StorybookChats"
     // Reference in Chat (and any inline action's chip) brings the chat panel forward.
     AgentComposerInbox.shared.onInsert.set { StorybookDock.showChat() }
-    if AutomationHost.runHeadlessIfRequested(scenes: StorybookScenes.all, configure: { app in
-      StorybookScenes.resetForTesting()
-      app.manageDocking(StorybookDock.space)
-      StorybookCanvas.headlessApp = app
-    }, commands: automationCommands, menus: { main, _ in StorybookCommands.install(in: main) }) { return }
+    if AutomationHost.runHeadlessIfRequested(automation) { return }
     RetainedApplication.run(scenes: StorybookScenes.all) {
       DockWindows.manage(StorybookDock.space)
       AutomationHost.enableLiveIfRequested(commands: automationCommands)
@@ -30,6 +26,15 @@ enum StorybookApp {
     } menus: { main, _ in
       StorybookCommands.install(in: main)
     }
+  }
+
+  /// The app as automation launches it headless: a session, or a smoke check in a test.
+  @MainActor static var automation: AutomationApp {
+    AutomationApp(scenes: StorybookScenes.all, configure: { app in
+      StorybookScenes.resetForTesting()
+      app.manageDocking(StorybookDock.space)
+      StorybookCanvas.headlessApp = app
+    }, commands: automationCommands, menus: { main, _ in StorybookCommands.install(in: main) })
   }
 
   /// The app's commands and the agent's (`chat.*`, `agent.*`, `graph.*`).

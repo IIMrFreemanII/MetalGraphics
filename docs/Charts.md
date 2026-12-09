@@ -163,7 +163,7 @@ frames, then holds still) and `Dashboard`. Stories pin numbers to en_US_POSIX an
 - `StorybookTests/ChartAutomationTests`, `ImmediateStorybookTests/ChartStoryTests`: every story in
   light and dark, play functions, goldens, and the `chart.*` commands.
 - `DemoTests/FrameStatsE2ETests`: the Frame Stats page samples, pauses and goes idle.
-- `Tools/smoke.py`: the Storybooks' charts by label and command; the Demo's Frame Stats page.
+- `Sources/SmokeChecks`: the Storybooks' charts by label and command; the Demo's Frame Stats page.
 
 ## Web
 

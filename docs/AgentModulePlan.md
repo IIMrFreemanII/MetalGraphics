@@ -202,7 +202,7 @@ exist. Storybook needs Claude Code's file tools and some Bash, approved by the a
   Storybook's command list follows the test table in `CLAUDE.md`: `swift build --product …`,
   `swift test --filter <suite>` (StorybookTests, MetalGraphicsLibTests, ImmediateStorybookTests and ImmediateUITests
   suites), the release budgets (`swift test -c release --filter 'ImmediateBudgetTests|ImmediatePassBenchTests'`),
-  `python3 Tools/smoke.py`, and `WRITE_COMPARISON=1 swift test --filter GoldenComparisonTests`. A full `swift test`
+  `swift run Smoke`, and `WRITE_COMPARISON=1 swift test --filter GoldenComparisonTests`. A full `swift test`
   (8–10 minutes) and `Tools/bench/run.py` always ask.
   Anything outside these paths is denied with a message the model can read. A denied call never stalls the turn.
 - **File checkpoints:** the gate sees each Edit and Write before it runs, so `AgentFileCheckpoints` stores the

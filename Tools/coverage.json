@@ -5,7 +5,8 @@
   ],
   "docsRequire": "any",
   "exercised": [
-    "Tools/smoke.py",
+    "Sources/SmokeChecks/**/*.swift",
+    "Tests/SmokeScenarios/**/*.json",
     "Tests/**/*.swift"
   ],
   "require": [
@@ -65,7 +66,13 @@
         "chat.decide": "needs a pending approval from a real Claude turn",
         "chat.undo": "needs a finished Claude turn",
         "chat.rewind": "needs a finished Claude turn",
-        "chat.runPlan": "needs a plan from a real Claude turn"
+        "chat.runPlan": "needs a plan from a real Claude turn",
+        "chat.inline": "starts a real Claude turn for an inline edit",
+        "chat.accept": "needs a change proposed by a real inline turn",
+        "chat.reject": "needs a change proposed by a real inline turn"
+      },
+      "ignoreMenus": {
+        "Object > Claude > *": "an agent action: starts a real Claude turn, which costs the user's usage (agent.actions lists the same actions; the smoke checks read them)"
       }
     },
     "Editor": {
@@ -92,7 +99,27 @@
         "Story > Zoom Out": "storybook.zoom",
         "Story > Toggle Outline": "storybook.toggleOutline",
         "Story > Reset Args": "storybook.resetArgs",
-        "Story > Clear Actions": "storybook.clearActions"
+        "Story > Clear Actions": "storybook.clearActions",
+        "Story > Panels > Controls": "storybook.showPanel",
+        "Story > Panels > Actions": "storybook.showPanel",
+        "Story > Panels > Source": "storybook.showPanel",
+        "Story > Panels > Inspector": "storybook.showPanel",
+        "Story > Panels > Interactions": "storybook.showPanel",
+        "Story > Panels > Reset Layout": "storybook.resetLayout",
+        "Story > Panels > Claude": "storybook.showChat"
+      },
+      "ignoreMenus": {
+        "Story > Claude > *": "an agent action: starts a real Claude turn, which costs the user's usage (agent.actions lists the same actions; the smoke checks read them)"
+      },
+      "unexercised": {
+        "chat.stop": "needs a running Claude turn",
+        "chat.decide": "needs a pending approval from a real Claude turn",
+        "chat.undo": "needs a finished Claude turn",
+        "chat.rewind": "needs a finished Claude turn",
+        "chat.runPlan": "needs a plan from a real Claude turn",
+        "chat.inline": "starts a real Claude turn for an inline edit",
+        "chat.accept": "needs a change proposed by a real inline turn",
+        "chat.reject": "needs a change proposed by a real inline turn"
       }
     },
     "ImmediateStorybook": {
@@ -107,7 +134,13 @@
         "Story > Zoom Out": "storybook.zoom",
         "Story > Toggle Outline": "storybook.toggleOutline",
         "Story > Reset Args": "storybook.resetArgs",
-        "Story > Clear Actions": "storybook.clearActions"
+        "Story > Clear Actions": "storybook.clearActions",
+        "Story > Panels > Controls": "storybook.showPanel",
+        "Story > Panels > Actions": "storybook.showPanel",
+        "Story > Panels > Source": "storybook.showPanel",
+        "Story > Panels > Inspector": "storybook.showPanel",
+        "Story > Panels > Interactions": "storybook.showPanel",
+        "Story > Panels > Reset Layout": "storybook.resetLayout"
       }
     }
   }

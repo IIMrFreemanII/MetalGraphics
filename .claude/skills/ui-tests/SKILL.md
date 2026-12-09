@@ -39,7 +39,7 @@ Run what the change can break, not everything: the full `swift test` takes about
 
 | Change | Run |
 |---|---|
-| Inside one widget (a caret, a row's look) | its test file, the story test file of its group (`--filter ImmediateStorybookTests.ControlStoryTests`, or the retained `StorybookTests` one), `python3 Tools/smoke.py`. About a minute. |
+| Inside one widget (a caret, a row's look) | its test file, the story test file of its group (`--filter ImmediateStorybookTests.ControlStoryTests`, or the retained `StorybookTests` one), `swift run Smoke --app <App>` (or `--filter <App>Tests.SmokeTests`). About a minute. |
 | Immediate frame passes (layout, draw, input routing, scroll, hashing) | the above, all of `ImmediateUITests`, the release budgets. |
 | `MetalGraphicsCore` (text, theme, renderer, input) | the full `swift test`: every UI sits on it. |
 | Retained UI only | `MetalGraphicsLibTests`, `StorybookTests`, smoke. |

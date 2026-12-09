@@ -126,4 +126,4 @@ another provider's nodes; edges whose ends are missing are dropped when fragment
 - `Sources/Storybook/Agent/StorybookGraphProvider.swift`. `StorybookAgentTests`.
 - `Sources/Renderer/Graph/`: `SceneGraphProvider`, `RendererGraph`.
   `AppGraphRendererTests`, and the graph tests in `AgentChatControllerTests`.
-- `Tools/smoke.py`: "app graph: query, explain, path, report".
+- `Sources/SmokeChecks/RendererSmoke.swift`: "app graph: query, explain, path, report".

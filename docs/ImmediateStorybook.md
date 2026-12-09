@@ -174,7 +174,7 @@ last 30 frame intervals, written as interpolated `ImText`, so a running frame al
 ## Automation
 
 The retained Storybook's `storybook.*` commands, with the same names, arguments, errors and
-`storybook.inspect` result, so `Tools/smoke.py --app ImmediateStorybook` runs the same checks
+`storybook.inspect` result, so its smoke suite (`ImmediateStorybookSmoke`, `swift run Smoke --app ImmediateStorybook`) runs the same checks
 (`Sources/ImmediateStorybook/Automation.swift`; the list and every label in `docs/Automation.md`):
 
 `storybook.inspect` (with `replays`), `select` (`story`), `setMode` (`canvas`, `docs`), `setAppearance` (`auto`,
@@ -257,6 +257,6 @@ counted. `BUDGET_TRACE=1` prints the call stacks of the first allocations of an 
   whole image; the immediate golden is the bare canvas. `DockRail` compares in light only: the
   retained dark golden's content box is narrower than its light one. The report is for looking
   at, not a gate.
-- Idle cost and the MCP commands are checked headless by `Tools/smoke.py` (every app must go idle
+- Idle cost and the MCP commands are checked headless by `swift run Smoke` and in memory by `ImmediateStorybookTests.SmokeTests` (every app must go idle
   alone); a check of the live window (`perf` on real frames) is still run by hand through
   `Tools/mcp_client.py` after a change.

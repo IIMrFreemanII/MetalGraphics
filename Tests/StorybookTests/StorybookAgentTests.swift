@@ -241,7 +241,7 @@ final class StorybookAgentTests: StorybookTestCase {
       gate.check(tool: "Bash", input: ["command": .string(command)], mode: mode, inline: false)
     }
     for command in ["swift build", "swift build --product Storybook", "swift test --filter StorybookTests",
-                    "swift test --filter ImmediateStorybookTests.ControlStoryTests", "python3 Tools/smoke.py",
+                    "swift test --filter ImmediateStorybookTests.ControlStoryTests", "swift run Smoke", "swift run Smoke --app Storybook --check charts",
                     "WRITE_COMPARISON=1 swift test --filter GoldenComparisonTests"] {
       XCTAssertEqual(check(command), .allow, command)
     }

@@ -98,7 +98,7 @@ final class StorybookAgent {
       #"swift build( --product [A-Za-z]+)?"#,
       #"swift test --filter [A-Za-z0-9_.|'"-]+"#,
       #"swift test -c release --filter '?ImmediateBudgetTests\|ImmediatePassBenchTests'?"#,
-      #"python3 Tools/smoke\.py"#,
+      #"swift run Smoke( --(app|check) [A-Za-z0-9_.-]+)*"#,
       #"WRITE_COMPARISON=1 swift test --filter GoldenComparisonTests"#,
     ],
     readOnlyCommands: [#"git (status|diff|log)( .*)?"#, #"ls( .*)?"#],

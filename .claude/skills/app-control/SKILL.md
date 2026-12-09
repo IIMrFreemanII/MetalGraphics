@@ -7,7 +7,7 @@ description: Control and test MetalGraphics applications through their MCP autom
 
 Use MCP for app interaction when the bridge is available. Headless is the default for retained UI, layout, input, and rendering verification. Use live mode for AppKit windows, native menus/dialogs, and visible presentation. Follow an explicitly requested mode.
 
-The general rules (the contract, what a new feature ships with, the verify loop) are the global `automation-first` skill's; this repository is its reference implementation. This page is what is particular to these four apps. Before landing a feature, run `python3 Tools/smoke.py` and `python3 Tools/coverage.py`: the latter fails when a menu item has no command, or a command is undocumented here or in `docs/Automation.md`, or no smoke check or test calls it.
+The general rules (the contract, what a new feature ships with, the verify loop) are the global `automation-first` skill's; this repository is its reference implementation. This page is what is particular to these five apps (Renderer, Editor, Demo, Storybook, ImmediateStorybook). Before landing a feature, run `swift run Smoke` (or `swift test --filter <App>Tests.SmokeTests` in memory) and `python3 Tools/coverage.py`: the latter fails when a menu item has no command, or a command is undocumented here or in `docs/Automation.md`, or no smoke check or test calls it.
 
 ## Connect
 
@@ -39,7 +39,7 @@ Call `apps` first. Attach to the appropriate enabled session, or call `launch` w
 
 Labels come from a control's text, a text field's prompt, a list row's label, or, for an icon with no text of its own, its tooltip (`.help`). Dock tabs are named by their titles and text editors by their `label` (the chat composer is "Message"). When a label matches several elements, `type` narrows them first (`"type": "ListRow"`); then a control wins, then something that takes a press (or a tooltip-labelled icon), then a list row, over plain text, and nested wrappers resolve to the innermost; otherwise use the ID from `inspect`. `act` with action `pointer` and a `point` hovers (tooltips show after 0.6 s).
 
-`python3 Tools/smoke.py` checks all four apps headless through MCP in about 5 s (`--app`, `--live`, `--build`, `--strict`); run it after changing an app's UI, commands or menus, and give a new feature a check there.
+`swift run Smoke` checks all five apps headless through MCP in about 6 s (`--app`, `--check`, `--scenario`, `--live`, `--build`, `--strict`, `--workers`, `--profile`, `--json`); the same checks run in memory as `swift test --filter SmokeTests`. Run it after changing an app's UI, commands or menus, and give a new feature a check in its suite in `Sources/SmokeChecks` (a `Scenario` of steps: `Click`, `Run.<group>.<name>(…)`, `Expect`, `Wait`…) or a JSON scenario in `Tests/SmokeScenarios/<App>/`. A failure names its step and keeps a capture and the element tree. Guide: `docs/Smoke.md`.
 
 MCP is the fast path: a live click or key takes ~1–20 ms (with `changes` ~2–6 ms more; `"changes": false` skips them), `inspect` ~8 ms, a live capture ~250 ms and a headless one ~30 ms, against ~230 ms a click with `uidrive`. Keep one session (and one `Tools/mcp_client.py` process) for a whole check.
 

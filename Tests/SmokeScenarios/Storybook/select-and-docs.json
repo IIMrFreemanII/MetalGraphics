@@ -1,0 +1,8 @@
+{
+  "name": "a story selected, then its docs (JSON)",
+  "steps": [
+    {"run": "storybook.select", "arguments": {"story": "Toggle/On"}, "expectResult": [{"path": "story.id", "equals": "Toggle/On"}]},
+    {"run": "storybook.setMode", "arguments": {"mode": "docs"}, "expectResult": [{"path": "mode", "equals": "docs"}]},
+    {"run": "storybook.setMode", "arguments": {"mode": "canvas"}, "expectResult": [{"path": "mode", "equals": "canvas"}]}
+  ]
+}

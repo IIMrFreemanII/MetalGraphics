@@ -21,6 +21,7 @@ import simd
   }
 
   public func execute(_ request: AutomationValue) async throws -> AutomationValue {
+    let request = try await resolvingScene(request)
     switch request["op"].string {
     case "windows": return try await windows()
     case "native": return try NativeAutomation.execute(request)
@@ -184,6 +185,24 @@ import simd
       }
     }
     return ["windows": .array(result), "capabilities": ["inspect", "act", "batch", "capture", "assert", "native", "window"]]
+  }
+
+  /// A `window` that names a scene with one open window (`"immediate"`) instead of a window ID,
+  /// as headless sessions take it: rewritten to that window's ID.
+  private func resolvingScene(_ request: AutomationValue) async throws -> AutomationValue {
+    guard let id = request["window"].string, var fields = request.object else { return request }
+    let live = WindowRegistry.live
+    guard !live.contains(where: { $0.automationID == id }) else { return request }
+    var matching: [String] = []
+    for handle in live {
+      if let scene = try? await onRenderer(handle, { renderer in AutomationValue.string(renderer.scene.sceneID) }), scene.string == id {
+        matching.append(handle.automationID)
+      }
+    }
+    if matching.count > 1 { throw AutomationError("ambiguous_window", "Several windows share this scene. Use the window id.") }
+    guard let only = matching.first else { return request }
+    fields["window"] = .string(only)
+    return .object(fields)
   }
 
   private func selectWindow(_ request: AutomationValue) throws -> WindowHandle {

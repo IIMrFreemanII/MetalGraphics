@@ -1,0 +1,8 @@
+{
+  "name": "a page picked by label and by command (JSON)",
+  "steps": [
+    {"click": "Text"},
+    {"run": "demo.inspect", "expectResult": [{"path": "selectedPage", "equals": "text"}]},
+    {"run": "demo.selectPage", "arguments": {"page": "Layout"}, "expectResult": [{"path": "selectedPage", "equals": "layout"}]}
+  ]
+}

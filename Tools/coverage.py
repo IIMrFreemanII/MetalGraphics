@@ -7,7 +7,7 @@ Tools/coverage.json:
     {
       "docs": ["docs/Automation.md", ".claude/skills/app-control/SKILL.md"],
       "docsRequire": "any",                       // a command must appear in "any" or "all" docs
-      "exercised": ["Tools/smoke.py", "Tests/**/*.swift"],
+      "exercised": ["Sources/SmokeChecks/**/*.swift", "Tests/**/*.swift", "Tests/SmokeScenarios/**/*.json"],
       "require": ["*.inspect", "state.save", "state.restore"],
       "ignoreMenus": {"{app} > *": "the app menu", "Window > *": "system window menu"},
       "apps": {
@@ -63,6 +63,11 @@ def matches(text, patterns, app):
 def mentioned(name, text):
     """`name` appears as a whole command name (scene.add, not scene.addLight)."""
     return re.search(r"(?<![\w.])" + re.escape(name) + r"(?![\w])", text) is not None
+
+
+def spelled_out(text):
+    """The Swift smoke DSL's `Run.scene.add(…)` written as the name it calls, `"scene.add"(…)`."""
+    return re.sub(r"\bRun((?:\.\w+)+)\s*\(", lambda m: '"' + m.group(1)[1:] + '"(', text)
 
 
 def read_files(root, patterns):
@@ -131,7 +136,7 @@ def check_app(client, root, config, app, spec, strict):
         for pattern in config.get("docs", []):
             if not glob.glob(str(root / pattern), recursive=True):
                 gaps.append(f"docs: {pattern} doesn't exist")
-        exercised = "\n".join(read_files(root, config.get("exercised", [])).values())
+        exercised = spelled_out("\n".join(read_files(root, config.get("exercised", [])).values()))
         need_all = config.get("docsRequire", "any") == "all"
         for name in commands:
             if name in ignored_commands:
