@@ -11,6 +11,9 @@ struct ScrollState: BitwiseCopyable {
   @usableFromInline var viewport = float2.zero
   /// Its top left in the window, last frame.
   @usableFromInline var origin = float2.zero
+  /// When the wheel or `setScrollOffset` last moved it, on the frame clock; negative if never.
+  /// Its scroll bar shows from then, and fades out shortly after (`scrollBarOpacity`).
+  @usableFromInline var flash: Double = -1
   @inlinable init() {}
 }
 

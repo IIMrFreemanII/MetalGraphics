@@ -61,7 +61,7 @@ Demo's *Immediate* page is one.
 
 | | |
 |---|---|
-| Containers | `vstack`, `hstack`, `zstack`, `box`, `scroll(_ id:axis:)` (the wheel and trackpad move it by the same points the retained `ScrollView` does; the innermost one under the pointer takes them, and what it cannot use, past its end or along the other axis, goes on to the ones around it; an overlay under the pointer, or a modal one anywhere, keeps the wheel from what is under it) |
+| Containers | `vstack`, `hstack`, `zstack`, `box`, `scroll(_ id:axis:)` (the wheel and trackpad move it by the same points the retained `ScrollView` does; the innermost one under the pointer takes them, and what it cannot use, past its end or along the other axis, goes on to the ones around it; an overlay under the pointer, or a modal one anywhere, keeps the wheel from what is under it; when the wheel or `setScrollOffset` moves it, its scroll bar shows along its edge, holds for 0.8 s drawing nothing, then fades out over 0.3 s, as the retained `ScrollViewIndicator` does) |
 | Lists | `list(_ id:count:rowHeight:spacing:padding:) { i in }` (records only the rows in view), `grid(count:columns:spacing:) { i in }` |
 | Animation | `repeating(period:autoreverses:curve:phase:)` (0 → 1 → 0 forever), `animated(_ id:to:duration:curve:)` (eases to a new target) |
 | Primitives | `text(_:role:color:lineLimit:)`, `rect(_ color:)`, `circle(_ color:)`, `divider(thickness:_ style:)` (1 pt by default; across a vstack, down an hstack), `spacer(minLength:)` |

@@ -24,6 +24,8 @@ extension ImmediateContext {
     clipEnds.removeAll()
     self.scratchClipGPU.removeAll()
     self.scratchClipRounded.removeAll()
+    self.scratchClipBar.removeAll()
+    self.scratchClipBarColor.removeAll()
     effects.removeAll()
     defer { self.scratchClips = clips; self.scratchClipEnds = clipEnds; self.scratchEffects = effects }
     // The clip around the content: the window for a window's content; for an embedded region,
@@ -38,6 +40,8 @@ extension ImmediateContext {
     graphics.setClip(min: float2(root.x, root.y), max: float2(max(root.z, root.x), max(root.w, root.y)))
     self.scratchClipGPU.append(graphics.currentClipIndex)
     self.scratchClipRounded.append(0)
+    self.scratchClipBar.append(.zero)
+    self.scratchClipBarColor.append(.zero)
     defer { graphics.setClip(outerClip) }
 
     let nodes = self.nodes
@@ -88,6 +92,8 @@ extension ImmediateContext {
       }
       self.popEffects(to: Int.max, graphics, &effects)
     }
+    // Scroll views still open at the end of the scan draw their bars.
+    self.popClips(to: 0, graphics, &clips, &clipEnds, force: true)
     if self.debugOutline { self.drawOutline(graphics, outerClip: outerClip, range: 0..<n) }
     for r in 0..<self.outlineRequests.count {
       for k in 0..<self.captures.count where self.captures[k].id == self.outlineRequests[r] {
@@ -101,6 +107,16 @@ extension ImmediateContext {
     var popped = false
     // The content's own clip (the first) stays until the scan ends.
     while clipEnds.count > 1, force || Int(clipEnds[clipEnds.count - 1]) <= i {
+      // A scroll view's bar, over its content, inside its own clip.
+      let top = clipEnds.count - 1
+      let barColor = self.scratchClipBarColor[top]
+      if barColor.w > 0 {
+        let bar = self.scratchClipBar[top]
+        graphics.setClip(self.scratchClipGPU[top])
+        graphics.draw(roundedRect: float2(bar.x, bar.y), size: float2(bar.z, bar.w), radii: .zero, color: barColor)
+      }
+      self.scratchClipBar.count -= 1
+      self.scratchClipBarColor.count -= 1
       clipEnds.count -= 1
       clips.count -= 1
       self.scratchClipGPU.count -= 1
@@ -269,7 +285,56 @@ extension ImmediateContext {
       clipEnds.append(nodes.end[i])
       self.scratchClipGPU.append(gpu)
       self.scratchClipRounded.append(chain)
+      // A scroll view of this frame's (not a removed one's ghost) draws its bar as the scan
+      // leaves it: the retained `ScrollViewIndicator`, along the edge of the axis it scrolls.
+      var bar = float4.zero, barColor = float4.zero
+      let slot = nodes.payload[i]
+      if kind == .scroll, dim > 0, nodes.kind.base == self.nodes.kind.base, slot >= 0, slot < self.scrolls.values.count {
+        let state = self.scrolls.values[slot]
+        let opacity = self.scrollBarOpacity(state)
+        let main = f.contains(.horizontal) ? 0 : 1, cross = 1 - main
+        let inset = Self.scrollBarInset, thickness = Self.scrollBarThickness
+        let limit = state.contentSize[main] - state.viewport[main]
+        let track = layoutSize[main] - inset * 2
+        if opacity > 0, limit > 0, track > 0, state.contentSize[main] > 0 {
+          let length = min(max(track * state.viewport[main] / state.contentSize[main], Self.scrollBarMinLength), track)
+          let progress = min(max(state.offset[main] / limit, 0), 1)
+          var origin = float2.zero, extent = float2.zero
+          origin[main] = layoutPosition[main] + inset + (track - length) * progress
+          origin[cross] = layoutPosition[cross] + layoutSize[cross] - inset - thickness
+          extent[main] = length
+          extent[cross] = thickness
+          let drawn = e.apply(origin)
+          bar = float4(drawn.x, drawn.y, extent.x * k, extent.y * k)
+          // The theme's role, in this node's scoped theme.
+          barColor = graphics.resolve(.scrollIndicator)
+          barColor.w *= opacity * dim
+        }
+      }
+      self.scratchClipBar.append(bar)
+      self.scratchClipBarColor.append(barColor)
     }
+  }
+
+  /// A scroll bar: as thick and as far from the edge as the retained one, and never shorter
+  /// than `scrollBarMinLength`.
+  @usableFromInline static var scrollBarThickness: Float { 5 }
+  @usableFromInline static var scrollBarInset: Float { 2 }
+  @usableFromInline static var scrollBarMinLength: Float { 20 }
+  /// How long a scroll bar stays after the scroll view last moved, then how long it takes to
+  /// fade out, in seconds: the retained one's.
+  @usableFromInline static var scrollBarHold: Double { 0.8 }
+  @usableFromInline static var scrollBarFade: Double { 0.3 }
+
+  /// How opaque a scroll view's bar is this frame: 1 while it moves and for `scrollBarHold`
+  /// after, then easing out to 0 over `scrollBarFade`.
+  @inlinable
+  func scrollBarOpacity(_ state: ScrollState) -> Float {
+    guard state.flash >= 0 else { return 0 }
+    let t = self.time - state.flash
+    if t < Self.scrollBarHold { return 1 }
+    let u = Float((t - Self.scrollBarHold) / Self.scrollBarFade)
+    return u >= 1 ? 0 : 1 - Curve.easeOut(u)
   }
 
   // MARK: Interaction
@@ -412,6 +477,7 @@ extension ImmediateContext {
           let old = state.offset[main]
           let target = min(max(old - remaining[main], 0), limit)
           state.offset[main] = target
+          if target != old { state.flash = self.time }
           self.scrolls.values[slot] = state
           remaining[main] -= old - target
           // Less than a point left over is rounding, not a push past the end.
@@ -468,6 +534,10 @@ extension ImmediateContext {
         continue
       }
       add(rect[i])
+      if kind[i] == .scroll, payload[i] >= 0, payload[i] < self.scrolls.values.count {
+        // Its bar, fading.
+        add(UInt64(self.scrollBarOpacity(self.scrolls.values[payload[i]]).bitPattern))
+      }
       if paint[i] >= 0 {
         let p = self.nodes.paints[paint[i]]
         add(p.fill)
