@@ -32,6 +32,25 @@ synthetic pointer and keys (`tap(label)`, `click(at:)`, `press(_:)`, `scroll`), 
 offscreen goldens (`assertSnapshot`, light and dark). Its allocation and per-pass budgets run in
 release builds: `swift test -c release -Xswiftc -enable-testing --filter "ImmediateBudgetTests|ImmediatePassBenchTests"`.
 
+## Which tests to run after a change
+
+Run what the change can break, not everything: the full `swift test` takes about 8–10 minutes
+(ImmediateStorybookTests about 5½ of them), and the release budgets add a release build.
+
+| Change | Run |
+|---|---|
+| Inside one widget (a caret, a row's look) | its test file, the story test file of its group (`--filter ImmediateStorybookTests.ControlStoryTests`, or the retained `StorybookTests` one), `python3 Tools/smoke.py`. About a minute. |
+| Immediate frame passes (layout, draw, input routing, scroll, hashing) | the above, all of `ImmediateUITests`, the release budgets. |
+| `MetalGraphicsCore` (text, theme, renderer, input) | the full `swift test`: every UI sits on it. |
+| Retained UI only | `MetalGraphicsLibTests`, `StorybookTests`, smoke. |
+
+- The release budgets only for changes to per-frame passes or that add per-frame work.
+- A live check through MCP only for a visual change or what the headless tests cannot reach.
+- A new test run against the old code (red, then green) only when the bug is subtle.
+- `ImmediateUI` never imports `MetalGraphicsLib`: an immediate-only change cannot break the
+  retained, Editor or Renderer bundles.
+- The repo has no CI: say in the summary what was not run.
+
 ## Write a test
 
 New files go in `Tests/MetalGraphicsLibTests/`; SwiftPM picks them up, so there is nothing to register. A test class is `@MainActor final class ...: XCTestCase` with `@testable import MetalGraphicsLib` (or not `@MainActor`, when it drives harnesses on other threads).
