@@ -29,7 +29,7 @@ final class StorybookGraphProvider: AppGraphProvider {
     let model = StorybookModel.shared
     return AppGraphStamp(Self.catalogRevision(StoryRegistry.catalog()), model.selection, model.revision, model.formRevision,
                          model.mode.rawValue, model.appearance.rawValue, agent.checkRevision,
-                         StorybookReloadStatus.shared.revision)
+                         StorybookReloadStatus.shared.revision, StorybookParity.shared.revision)
   }
 
   func contribute(into builder: inout AppGraphBuilder) async {
@@ -53,6 +53,18 @@ final class StorybookGraphProvider: AppGraphProvider {
         ("golden", hasGolden ? "light, dark" : "none"), ("stories", "\(component.stories.count)"),
       ])
       builder.edge(groupID, componentID, "contains")
+      if let parity = StorybookParity.shared.results[component.name] {
+        let parityID = AgentReference.parity(component.name).uri
+        func percent(_ appearance: String) -> String {
+          if parity.sizeDiffered.contains(appearance) { return "size differs" }
+          return parity.shares[appearance].map { String(format: "%.2f%%", $0) } ?? ""
+        }
+        builder.node(parityID, kind: "parity", label: "\(component.name) parity", group: component.group.rawValue, attributes: [
+          ("story", parity.story), ("light", percent("light")), ("dark", percent("dark")),
+          ("checked", ISO8601DateFormatter().string(from: parity.date)),
+        ])
+        builder.edge(componentID, parityID, "has_parity")
+      }
       for story in component.stories {
         stories += 1
         let id = component.id(of: story)

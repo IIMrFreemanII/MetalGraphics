@@ -74,6 +74,20 @@ final class StorybookAutomationTests: StorybookTestCase {
     XCTAssertEqual(r["actions"], 0)
   }
 
+  func testCanvasFrameIsTheCanvasPanelInWindowPoints() async throws {
+    let frame = try await self.call("storybook.canvasFrame")
+    let x = try XCTUnwrap(frame["x"].number), y = try XCTUnwrap(frame["y"].number)
+    let w = try XCTUnwrap(frame["width"].number), h = try XCTUnwrap(frame["height"].number)
+    XCTAssertGreaterThan(w, 100)
+    XCTAssertGreaterThan(h, 100)
+    // Inside the dock, under the canvas tab bar.
+    let room = self.dockRoom
+    XCTAssertGreaterThanOrEqual(x, Double(room.x))
+    XCTAssertGreaterThan(y, Double(room.y))
+    XCTAssertLessThanOrEqual(x + w, Double(room.x + room.z) + 1)
+    XCTAssertLessThanOrEqual(y + h, Double(room.y + room.w) + 1)
+  }
+
   func testSetArgReadsEachControlKind() async throws {
     var r = try await self.call("storybook.select", ["story": "Button/Styles"])
     r = try await self.call("storybook.setArg", ["name": "style", "value": "plain"])

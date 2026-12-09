@@ -9,6 +9,12 @@ import MetalGraphicsCore
   static var commands: [String: AutomationHost.Command] {
     var commands: [String: AutomationHost.Command] = [
       "storybook.inspect": { _ in inspect() },
+      "storybook.canvasFrame": { _ in
+        guard let r = Store.read({ $0.canvasArea }) else {
+          throw AutomationError("canvas_not_shown", "The canvas panel is not laid out (Docs mode, closed or in another window).")
+        }
+        return ["x": .number(Double(r.x)), "y": .number(Double(r.y)), "width": .number(Double(r.z)), "height": .number(Double(r.w))]
+      },
       "storybook.select": { a in
         guard let name = a["story"].string else { throw invalid("storybook.select needs story: a name or Component/Name.") }
         try select(name)

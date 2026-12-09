@@ -25,6 +25,9 @@ enum StorybookAgentTools {
     .init(name: "golden_compare",
           description: "The shown story against its golden images, light and dark, by the method of ComponentGoldenTests: per appearance the share of differing pixels and the diff image. Only the first story of each component has goldens.",
           schema: S.object([:]), effect: .readOnly),
+    .init(name: "parity_compare",
+          description: "Compares the retained story with its ImmediateStorybook copy, same args and appearance, by the method of the golden tests: returns both images, the share of differing pixels (percent) and the differing regions. appearance: light (default), dark or both. story: \"Component/Story\" (default: the shown story). The first call starts a headless ImmediateStorybook (a few seconds); later calls reuse it.",
+          schema: S.object(["appearance": S.oneOf(["light", "dark", "both"]), "story": S.string]), effect: .process),
     .init(name: "interactions_run",
           description: "Run the shown story's play function with real pointer events, as the Interactions panel does. One result per step: passed, or why it failed.",
           schema: S.object([:]), effect: .readOnly),
@@ -55,6 +58,7 @@ enum StorybookAgentTools {
     case "story_select": return a["story"].string ?? ""
     case "story_set_args": return a["reset"].bool == true ? "reset" : (a["values"].object?.keys.sorted().joined(separator: ", ") ?? "")
     case "canvas_capture": return [a["appearance"].string, a["node"].string].compactMap { $0 }.joined(separator: " · ")
+    case "parity_compare": return [a["story"].string, a["appearance"].string].compactMap { $0 }.joined(separator: " · ")
     case "design_reference": return a["component"].string ?? "shown story"
     case "app_relaunch": return a["reason"].string ?? ""
     case "ref_read": return a["uri"].string ?? ""
@@ -84,6 +88,7 @@ extension StorybookAgent {
       case "story_set_args": return try setArgs(a)
       case "canvas_capture": return try await capture(a, turn: turn)
       case "golden_compare": return await compareGoldens()
+      case "parity_compare": return try await parityCompare(a)
       case "interactions_run": return await runInteractions()
       case "design_reference": return designReference(a)
       case "theme_tokens": return .json(StorybookDesignInfo.themeTokens())
