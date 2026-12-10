@@ -28,9 +28,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mcp_client import MCPClient, MCPError, find_project  # noqa: E402
 
 TABS = ["flame", "stats", "redraws", "allocations", "compare"]
-# Known and outside the Profiler: the library Table (Stats, Compare) has 8 pt column grips that
-# its header cells partly cover. Reported, not failed; any other issue fails.
-KNOWN = {("stats", "small"), ("stats", "overlap"), ("compare", "small"), ("compare", "overlap")}
 
 
 class Check:
@@ -93,12 +90,7 @@ def main():
             for tab in TABS:
                 client.tool("command", session=session, name="profiler.tab", arguments={"tab": tab})
                 issues = audit_issues(client, session)
-                known = [i for i in issues if (tab, i.get("kind")) in KNOWN]
-                problems = [i for i in issues if (tab, i.get("kind")) not in KNOWN]
-                check.expect(not problems, f"{tab}: audit clean" + (f" ({json.dumps(problems)[:300]})" if problems else ""))
-                if known:
-                    kinds = ", ".join(sorted({i.get("kind", "?") for i in known}))
-                    print(f"  ! {tab}: {len(known)} known Table issue(s) ({kinds})")
+                check.expect(not issues, f"{tab}: audit clean" + (f" ({json.dumps(issues)[:300]})" if issues else ""))
                 quiet, report = idle(client, session)
                 check.expect(quiet, f"{tab}: goes idle" + ("" if quiet else f" ({json.dumps(report)[:300]})"))
                 save_png(client.call("capture", session=session), out / f"tab-{tab}-{args.theme}.png")

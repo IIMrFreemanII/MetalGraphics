@@ -21,7 +21,7 @@ public enum ListMetrics {
   static let cellPadding = float2(6, 3)
   /// A column never narrows below this when its header divider is dragged.
   static let minColumnWidth: Float = 24
-  /// How wide a header divider's grab area is: `TableMetrics.handleWidth` is 8 and centred on
+  /// How wide a header divider's grab area is: `TableMetrics.handleWidth` is 12 and centred on
   /// the edge; here it sits just inside the column's trailing edge.
   static let handleWidth: Float = 6
   /// From a row highlight's edge to its content: `ListRowFace.padding`.
