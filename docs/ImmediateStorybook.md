@@ -159,8 +159,9 @@ last 30 frame intervals, written as interpolated `ImText`, so a running frame al
   `running`, into a `trigger` for `play` and `keyframes`, or a change of its scene. The state starts
   afresh with the canvas's `revision` and with a new app.
 - **At rest nothing asks for a frame**: the window idles and the goldens hold. `running` loops a
-  curve with `.repeatForever(autoreverses:)`, the others play again as each play ends, the stress
-  dots move.
+  curve with `.repeatForever(autoreverses:)` and the others play again as each play ends. The stress
+  story starts `running` and moves its dots for `frames` frames (240), then holds still with its last
+  statistics; Replay runs it again.
 - What depends on the curve args (the `UIAnimation`, the plotted points, the chart's config) is a
   `CurveModel`, made when they change and kept by their values (a few at once, for the Docs page);
   the value keyframes are rebuilt when `duration` changes. A frame only looks them up.

@@ -253,6 +253,8 @@ final class AnimationState: @unchecked Sendable {
   var cursor = 0
   var filled = 0
   var progress = [Float](repeating: 0, count: 32)
+  /// Frames the stress story ran since it started or was replayed.
+  var ran = 0
 
   init() { self.rows.reserveCapacity(32) }
 
@@ -282,6 +284,7 @@ final class AnimationState: @unchecked Sendable {
     self.cursor = 0
     self.filled = 0
     for i in 0 ..< self.progress.count { self.progress[i] = 0 }
+    self.ran = 0
   }
 
   /// The frame's clock: how many times the story must play again, a Replay and, while `running`,
@@ -788,13 +791,15 @@ enum KeyframesStory {
 // MARK: - AnimationStress
 
 enum StressStory {
-  static let count = 0, curve = 1, duration = 2, running = 3
+  static let count = 0, curve = 1, duration = 2, running = 3, frames = 4
   static let state = AnimationState()
   static let phases = 32
 
   static let args: [ArgSpec] = [
     .number("count", 10 ... 10000, step: 10, 100, "How many dots."),
-    AnimationStories.curveArg, AnimationStories.durationArg, AnimationStories.runningArg,
+    AnimationStories.curveArg, AnimationStories.durationArg,
+    .bool("running", true, "Moves the dots; off, they stand still."),
+    .number("frames", 1 ... 100_000, step: 1, 240, "How many frames it runs for, then holds still; Replay runs it again."),
   ]
 
   static let stories: [StorySpec] = [
@@ -807,14 +812,20 @@ enum StressStory {
     let s = self.state
     s.begin(env)
     let dots = Int(args[number: count])
-    let loops = args[bool: running]
+    // Runs `frames` frames as it shows, then holds still so the window idles; Replay runs it again.
+    if env.replays.value != s.seen {
+      s.seen = env.replays.value
+      s.ran = 0
+    }
+    let loops = args[bool: running] && s.ran < max(1, Int(args[number: frames]))
     if loops {
       let model = CurveModels.model(curve: args[option: curve], duration: args[number: duration], running: false)
       let now = ui.time
-      if s.age == 0 {
+      if s.ran == 0 {
         s.start = now
         s.last = now
       }
+      s.ran += 1
       let interval = now - s.last
       s.last = now
       if interval > 0 {
@@ -846,10 +857,10 @@ enum StressStory {
           index += n
         }
       }
-      ui.vstack(.fill().alignment(.topTrailing).padding(12).hitTesting(false)) {
+      ui.vstack(.fill().alignment(.topTrailing).padding(12)) {
         ui.vstack(.padding(10).spacing(2).alignment(.leading).glass(.popover).cornerRadius(radius)) {
           ui.text("Dots \(dots)", role: .footnote)
-          if loops, s.filled > 0 {
+          if s.filled > 0 {
             var sum = 0.0
             for i in 0 ..< s.filled { sum += s.intervals[i] }
             let average = sum / Double(s.filled)
@@ -859,6 +870,7 @@ enum StressStory {
             ui.text("Frame —", role: .footnote)
             ui.text("FPS —", role: .footnote)
           }
+          ui.vstack(.padding(top: 6)) { AnimationStories.replayButton(ui, env) }
         }
       }
     }

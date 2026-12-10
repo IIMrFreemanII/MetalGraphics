@@ -125,15 +125,19 @@ The immediate Storybook has the same components, stories and args.
   `storybook.replay` command does the same and returns `{"replays": n}`; on a story outside the group
   it fails with `not_replayable`. `storybook.inspect` shows `replays`.
 - **At rest nothing animates**: no frame is asked for, so the window idles and the goldens hold.
-  `running` loops: `Curves` repeats forever (`.repeatForever(autoreverses:)`), the others play again
-  as each play ends, and `AnimationStress` moves its dots; the canvas then asks for a frame each
-  frame, until the arg is turned off.
+  `running` loops: `Curves` repeats forever (`.repeatForever(autoreverses:)`) and the others play
+  again as each play ends; the canvas then asks for a frame each frame, until the arg is turned off.
+- **`AnimationStress` runs as it shows**: its `running` is on by default, and it moves its dots for
+  `frames` frames (240 by default, about 4 s), as `StreamingChart/Live` appends, then holds still
+  with its last statistics so the window idles. Its card's Replay, or `storybook.replay`, runs it
+  again; off, the dots stand still.
 - `Curves` samples `UIAnimation.sample` at 60 points for its plot (a spring until it arrives, at most
   2 s), once per build; only the playhead is redone per frame. The dot is driven from the same
   samples, so the plot and the dot agree.
 - Plays: Replay → `replayed` (Curves, Keyframes); Hide → `hidden`, Show → `shown`; hover →
   `hover`; Grow → `grew`.
-- Replay is also on `StateChanges` (it makes the scene's change once); `AnimationStress` has none.
+- Replay is also on `StateChanges` (it makes the scene's change once) and on `AnimationStress` (it
+  runs its frames again).
 
 ## Claude
 

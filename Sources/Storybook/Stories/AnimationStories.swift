@@ -175,14 +175,16 @@ enum AnimationStories {
     source: "Sources/MetalGraphicsLib/RetainedModeUI/Animation/Animator.swift",
     args: [
       ArgType("count", .number(10...10000, step: 10), .number(100), "How many dots."),
-      curveArg, durationArg, runningArg,
+      curveArg, durationArg,
+      ArgType("running", .bool, .bool(true), "Moves the dots; off, they stand still."),
+      ArgType("frames", .number(1...100_000, step: 1), .number(240), "How many frames it runs for, then holds still; Replay runs it again."),
     ],
     stories: [
       Story("100", layout: .fullscreen, ["count": .number(100)]),
       Story("1 000", layout: .fullscreen, ["count": .number(1000)]),
       Story("5 000", layout: .fullscreen, ["count": .number(5000)]),
     ],
-    render: { args, _ in StressCanvas(args: args) },
+    render: { args, context in StressCanvas(args: args, context: context) },
     snippet: { args in
       "for i in 0..<\(Int(args.number("count"))) {\n  Dot(i).offset(x: progress(at: time - phase(i)) * travel)\n}\n// \(AnimationCurves.snippet(args)).repeatForever()"
     }
@@ -873,7 +875,8 @@ final class KeyframesCanvas : AnimationCanvas {
 }
 
 /// `count` dots moving across their cells with the curve, each in phase by its index, and a
-/// card of frame statistics.
+/// card of frame statistics. It runs for `frames` frames as it shows, then holds still so the
+/// window idles; Replay runs it again.
 final class StressCanvas : AnimationCanvas {
   private static let cell: Float = 12
   private static let dot: Float = 6
@@ -881,6 +884,9 @@ final class StressCanvas : AnimationCanvas {
 
   private let count: Int
   private let running: Bool
+  private let frames: Int
+  /// Frames run since it started or was replayed.
+  private var ran = 0
   private let animation: UIAnimation
   private let dots: [EffectElement]
   private let frameText: Text
@@ -896,10 +902,11 @@ final class StressCanvas : AnimationCanvas {
   /// Each phase's progress this frame.
   private var progress = [Float](repeating: 0, count: StressCanvas.phases)
 
-  init(args: StoryArgs) {
+  init(args: StoryArgs, context: StoryContext) {
     let count = Int(args.number("count"))
     self.count = count
     self.running = args.bool("running")
+    self.frames = args.values["frames"] == nil ? 240 : max(1, Int(args.number("frames")))
     self.animation = AnimationCurves.animation(args).repeatForever(autoreverses: true)
     let columns = min(80, Int((Double(count) * 4).squareRoot().rounded(.up)))
     var dots: [EffectElement] = []
@@ -929,6 +936,7 @@ final class StressCanvas : AnimationCanvas {
       Text("Dots \(count)").font(font).foregroundColor(.label)
       frameText
       fpsText
+      AnimationStories.replayButton(context).padding(.top, 6)
     }
     .padding(10)
     .glass(.popover, in: .rect(cornerRadius: Theme.current.radii.lg))
@@ -941,17 +949,25 @@ final class StressCanvas : AnimationCanvas {
   }
 
   override func didMount(_ context: UIContext) {
-    if self.running {
-      self.start = context.clock()
-      self.last = self.start
-      context.requestFrame()
-    }
+    self.restart(context)
   }
 
-  override func replay(_ context: UIContext) {}
+  override func replay(_ context: UIContext) {
+    self.restart(context)
+  }
+
+  /// Runs `frames` frames from the curve's start.
+  private func restart(_ context: UIContext) {
+    guard self.running else { return }
+    self.ran = 0
+    self.start = context.clock()
+    self.last = self.start
+    context.requestFrame()
+  }
 
   override func tick(_ context: UIContext) {
-    guard self.running else { return }
+    guard self.running, self.ran < self.frames else { return }
+    self.ran += 1
     let now = context.clock()
     let interval = now - self.last
     self.last = now
@@ -984,6 +1000,6 @@ final class StressCanvas : AnimationCanvas {
       }
     }
     context.invalidate()
-    context.requestFrame()
+    if self.ran < self.frames { context.requestFrame() }
   }
 }

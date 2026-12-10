@@ -118,6 +118,7 @@ final class BudgetTests: StorybookTestCase {
       try StorybookAutomation.select("AnimationStress/100")
       Store.edit { $0.setAppearance(appearance) }
       try StorybookAutomation.setArg("running", true)
+      try StorybookAutomation.setArg("frames", 100_000)
       self.app.step(frames: 30)
       try self.warm()
       let count = try self.allocations()

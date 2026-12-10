@@ -151,14 +151,20 @@ final class AnimationStoryTests: StorybookTestCase {
     XCTAssertNotNil(self.app.settle(), "off, the window idles")
   }
 
-  func testStressRunsAndStopsWhenOff() async throws {
-    self.show(StoryID(component: "AnimationStress", story: "100"))
-    XCTAssertTrue(self.window.isIdle)
-    _ = try await run("storybook.setArg", ["name": "running", "value": true])
+  /// The stress story runs as it shows, for `frames` frames, then holds still with its
+  /// statistics; Replay runs it again, and off it stands still.
+  func testStressRunsAsItShowsThenRestsAndReplays() async throws {
+    self.model.select(StoryID(component: "AnimationStress", story: "100"), in: StoryRegistry.catalog())
     self.app.step(frames: 40)
-    XCTAssertFalse(self.window.isIdle)
-    XCTAssertTrue(self.window.shownTexts.contains { $0.hasPrefix("FPS ") && $0 != "FPS —" }, "\(self.window.shownTexts.filter { $0.contains("FPS") })")
+    XCTAssertFalse(self.window.isIdle, "the stress story moves its dots without a click")
+    let fps = { self.window.shownTexts.contains { $0.hasPrefix("FPS ") && $0 != "FPS —" } }
+    XCTAssertTrue(fps(), "\(self.window.shownTexts.filter { $0.contains("FPS") })")
+    XCTAssertNotNil(self.app.settle(), "after its frames, the window idles")
+    XCTAssertTrue(fps(), "at rest, the last statistics stay")
+    _ = try await run("storybook.replay")
+    self.app.step(frames: 5)
+    XCTAssertFalse(self.window.isIdle, "Replay runs it again")
     _ = try await run("storybook.setArg", ["name": "running", "value": false])
-    XCTAssertNotNil(self.app.settle())
+    XCTAssertNotNil(self.app.settle(), "off, the window idles")
   }
 }

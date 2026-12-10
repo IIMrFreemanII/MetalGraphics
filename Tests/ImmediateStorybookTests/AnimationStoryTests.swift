@@ -224,6 +224,22 @@ final class AnimationStoryTests: StorybookTestCase {
     }
   }
 
+  /// The stress story runs as it shows, for `frames` frames, then holds still with its
+  /// statistics; Replay runs it again, and off it stands still.
+  func testStressRunsAsItShowsThenRestsAndReplays() async throws {
+    try StorybookAutomation.select("AnimationStress/100")
+    self.app.step(frames: 40)
+    XCTAssertFalse(self.app.isIdle, "the stress story moves its dots without a click")
+    await self.expectShows("FPS 60")
+    self.settle()
+    await self.expectShows("FPS 60", "at rest, the last statistics stay")
+    try await self.clickAndStep("Replay")
+    XCTAssertFalse(self.app.isIdle, "Replay runs it again")
+    try StorybookAutomation.setArg("running", false)
+    self.settle()
+    XCTAssertTrue(self.app.isIdle)
+  }
+
   func testStressCountsItsDots() async throws {
     try self.show("AnimationStress/1 000")
     await self.expectShows("Dots 1000")
