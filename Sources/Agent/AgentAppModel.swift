@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import MetalGraphicsAgent
@@ -101,6 +102,8 @@ final class AgentAppModel {
     var remember: @MainActor (String) -> Void = { UIStorage.defaults.set($0, forKey: "agent.lastApp") }
     /// How often the app's inbox is read while connected (0: never; tests read it by hand).
     var pollInterval: TimeInterval = 0.5
+    /// Brings the Agent app's window forward.
+    var activate: @MainActor () -> Void = { NSApplication.shared.activate(ignoringOtherApps: true) }
   }
 
   /// The package root: `METALGRAPHICS_SOURCE_ROOT`, else this file's place in the tree. Debug builds
@@ -219,7 +222,7 @@ final class AgentAppModel {
     try? connection.remote.refresh()
     _ = try? connection.link.send(["op": "agent.attach", "attached": true])
     // The new process's earlier events are not this agent's to answer: start after them.
-    let earlier = (try? connection.link.send(["op": "agent.inbox.take", "afterEvent": 0])).flatMap { try? AgentLinkWire.decode([AgentEventRecord].self, $0["events"]) }
+    let earlier = (try? connection.link.send(["op": "agent.inbox.take", "afterEvent": 0, "eventsOnly": true])).flatMap { try? AgentLinkWire.decode([AgentEventRecord].self, $0["events"]) }
     connection.lastEvent = earlier?.map(\.id).max() ?? 0
     set(.connected)
   }
@@ -250,12 +253,28 @@ final class AgentAppModel {
     connectionNumber += 1
     _ = try? link.send(["op": "agent.attach", "attached": true])
     // The app's earlier events are not this agent's to answer: start after them.
-    let earlier = (try? link.send(["op": "agent.inbox.take", "afterEvent": 0])).flatMap { try? AgentLinkWire.decode([AgentEventRecord].self, $0["events"]) }
+    let earlier = (try? link.send(["op": "agent.inbox.take", "afterEvent": 0, "eventsOnly": true])).flatMap { try? AgentLinkWire.decode([AgentEventRecord].self, $0["events"]) }
     connection.lastEvent = earlier?.map(\.id).max() ?? 0
     phase = .connected
     startPolling()
     changed()
     environment.remember(name)
+    // What the app queued before this attach runs now, without waiting for the poll timer.
+    if environment.pollInterval > 0 { Task { @MainActor in await self.pollOnce() } }
+  }
+
+  /// Answers a request on the Agent app's own socket (mode "agent-app"): an app with no Agent app
+  /// attached asks it to connect (`agent.connectTo`). The reply is immediate: the asking app waits
+  /// on the socket, and connecting sends requests back to it.
+  func handleAgentAppRequest(_ r: AutomationValue) -> AutomationValue {
+    guard r["op"].string == "agent.connectTo", let app = r["app"].string else {
+      return ["error": AutomationError.invalid("unknown op").value]
+    }
+    Task { @MainActor in
+      if self.connection?.app.app != app { try? await self.launch(app: app) }
+      self.environment.activate()
+    }
+    return ["accepted": true]
   }
 
   func disconnect() {

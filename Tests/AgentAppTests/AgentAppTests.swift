@@ -141,6 +141,29 @@ final class AgentAppTests: XCTestCase {
     XCTAssertTrue(AgentComposerInbox.shared.take().contains(.component("Picked")))
   }
 
+  func testAnActionQueuedBeforeTheAgentAppAttachedRunsAfterItConnects() async throws {
+    target.link.servesForTesting = true
+    target.link.openAgentApp = { true }
+    XCTAssertTrue(target.link.forward(text: "Explain", mode: .ask, references: []))
+    try model.connect(app: "Tiny")
+    await model.pollOnce()
+    let session = try XCTUnwrap(model.connection?.session)
+    let sent = session.store.summaries.compactMap { session.store.chat($0.id) }.flatMap(\.turns).map(\.message.text)
+    XCTAssertTrue(sent.contains("Explain"), "\(sent)")
+  }
+
+  func testConnectToRequestConnectsAndActivates() async throws {
+    var activated = 0
+    model.environment.activate = { activated += 1 }
+    let reply = model.handleAgentAppRequest(["op": "agent.connectTo", "app": "Tiny"])
+    XCTAssertEqual(reply["accepted"], true)
+    for _ in 0..<100 where activated == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+    XCTAssertEqual(model.phase, .connected)
+    XCTAssertEqual(model.connection?.app.app, "Tiny")
+    XCTAssertEqual(activated, 1)
+    XCTAssertNotNil(model.handleAgentAppRequest(["op": "nope"])["error"].object)
+  }
+
   func testRelaunchReplacesTheAppAndRestoresItsStateInTheSameCall() async throws {
     try model.connect(app: "Tiny")
     tiny.counter = 7

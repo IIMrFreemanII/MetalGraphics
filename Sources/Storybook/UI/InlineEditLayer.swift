@@ -20,10 +20,12 @@ final class StorybookInlineEdit: @unchecked Sendable {
   /// While the Agent app drives the Storybook, the edit runs there: its id on the link.
   private var remote: String?
 
-  /// The agent link, while attached: the edit runs in the Agent app.
+  /// The agent link when the edit runs in the Agent app: while it is attached, or when it is
+  /// served and asks an Agent app to open (the edit is queued for it, which takes it on attach).
   @MainActor private var attachedLink: AgentLinkServer? {
     let link = StorybookAgent.shared.session.link
-    return link.attached ? link : nil
+    if link.attached { return link }
+    return link.isServing && link.openAgentApp?() == true ? link : nil
   }
 
   /// The item the prompt is open on, or nil when it is closed.

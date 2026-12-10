@@ -195,6 +195,15 @@ in-app sessions stay, driven by `chat.*` automation, but the apps no longer dock
 is the only view of the chat. Reference in Chat and Open in Chat put items in the composer inbox, which the Agent app
 takes over the link.
 
+**Opening the Agent app from an app.** When a served link has no Agent app attached, an item action, an inline edit,
+Reference in Chat or Open in Chat calls `AgentLinkServer.openAgentApp`: `AgentAppOpener` asks a running Agent app
+(its own discovery record, mode `agent-app`, `AutomationDiscovery.agentApps()`) to connect to this app
+(`agent.connectTo`: it answers at once, then connects, launching the app if needed, and comes to the front), or starts
+`.build/debug/Agent` (else `swift run Agent`) with `METALGRAPHICS_AGENT_APP` set, at most once per 30 s. The prompt or
+item waits in the link's queue (the newest 50); the Agent app reads the app's earlier events with `eventsOnly` on
+attach, so the queue survives, and polls once at once. A link that is not served (tests, headless automation, release
+builds without `METALGRAPHICS_AGENT_LINK=1`) keeps the old path: the app's own session runs the action.
+
 ## Claude Code's built-in tools
 
 An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]`,

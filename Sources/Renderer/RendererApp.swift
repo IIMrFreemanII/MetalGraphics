@@ -1,5 +1,6 @@
 import MetalGraphicsAutomation
 import AppKit
+import MetalGraphicsAgent
 import MetalGraphicsAgentUI
 import MetalGraphicsLib
 import MetalGraphicsRendering
@@ -48,8 +49,29 @@ enum RendererApp {
       let link = AgentChatController.shared.session.link
       AgentPanelLink.serve(RendererPanelHost(store: .shared, controller: { AgentChatController.shared }), on: link)
       RendererActions.shared.forward = { text, mode, references in link.forward(text: text, mode: mode, references: references) }
+      link.openAgentApp = { AgentAppOpener.open(app: "Renderer", sourceRoot: sourceRoot) }
+      AgentComposerInbox.shared.onInsert.set { MainActor.assumeIsolated { if !link.attached, link.isServing { _ = link.openAgentApp?() } } }
       link.serveIfEnabled(app: "Renderer")
     } menus: { installMenus($0, $1) }
+  }
+
+  /// The package root: `METALGRAPHICS_SOURCE_ROOT`, else this file's place in the tree. Debug builds
+  /// only; nil in Release or when the sources are not there.
+  static var sourceRoot: URL? {
+    #if DEBUG
+    func valid(_ url: URL) -> URL? {
+      FileManager.default.fileExists(atPath: url.appendingPathComponent("Package.swift").path) ? url : nil
+    }
+    if let root = ProcessInfo.processInfo.environment["METALGRAPHICS_SOURCE_ROOT"], !root.isEmpty {
+      return valid(URL(fileURLWithPath: root, isDirectory: true))
+    }
+    // This file is Sources/Renderer/RendererApp.swift.
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent()
+    return valid(url)
+    #else
+    return nil
+    #endif
   }
 
   /// The app as automation launches it headless: a session, or a smoke check in a test.
