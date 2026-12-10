@@ -17,6 +17,14 @@ final class StorybookInlineEdit: @unchecked Sendable {
   private var chat: UUID?
   private var shown: InlinePromptState = .idle
   private var observing = false
+  /// While the Agent app drives the Storybook, the edit runs there: its id on the link.
+  private var remote: String?
+
+  /// The agent link, while attached: the edit runs in the Agent app.
+  @MainActor private var attachedLink: AgentLinkServer? {
+    let link = StorybookAgent.shared.session.link
+    return link.attached ? link : nil
+  }
 
   /// The item the prompt is open on, or nil when it is closed.
   var reference: AgentReference? { lock.withLock { target } }
@@ -30,6 +38,7 @@ final class StorybookInlineEdit: @unchecked Sendable {
       target = reference
       chat = nil
       shown = .idle
+      remote = nil
     }
     if let reference, reference.kind == .canvas { StorybookCanvasHighlight.shared.set(reference) }
     if reference == nil { StorybookCanvasHighlight.shared.set(nil) }
@@ -44,6 +53,12 @@ final class StorybookInlineEdit: @unchecked Sendable {
     guard !trimmed.isEmpty else { throw AutomationError.invalid("text must not be empty.") }
     lock.withLock { shown = .running(status: nil) }
     changes.notify()
+    if let link = attachedLink {
+      let id = UUID().uuidString
+      lock.withLock { remote = id }
+      link.queue(["kind": "inline", "id": .string(id), "uri": .string(reference.uri), "text": .string(trimmed)])
+      return
+    }
     do {
       let id = try await StorybookAgent.shared.session.startInline(text: trimmed, reference: reference)
       lock.withLock { chat = id }
@@ -55,10 +70,23 @@ final class StorybookInlineEdit: @unchecked Sendable {
     }
   }
 
-  @MainActor func stop() { StorybookAgent.shared.session.stop() }
+  @MainActor func stop() {
+    if let id = lock.withLock({ remote }), let link = attachedLink {
+      link.queue(["kind": "inlineStop", "id": .string(id)])
+      return
+    }
+    StorybookAgent.shared.session.stop()
+  }
 
   /// Accepts or rejects the proposal: accepting applies it (a source edit is hot-reloaded).
   @MainActor func resolve(accept: Bool) throws {
+    if let id = lock.withLock({ remote }) {
+      guard case .proposal = state, let link = attachedLink else {
+        throw AutomationError("no_proposal", "The inline edit has no proposal waiting.")
+      }
+      link.queue(["kind": "inlineResolve", "id": .string(id), "accept": .bool(accept)])
+      return
+    }
     let session = StorybookAgent.shared.session
     guard let chat = chatID, let pending = session.pendingChange(chat: chat) else {
       throw AutomationError("no_proposal", "The inline edit has no proposal waiting.")
@@ -93,7 +121,29 @@ final class StorybookInlineEdit: @unchecked Sendable {
 
   /// The prompt's state from the hidden chat: running while its turn runs, then the proposal, then
   /// what the user answered.
+  /// The Agent app's report of the edit it runs for this prompt (`agent.inline.update`).
+  @MainActor func remoteUpdate(_ value: AutomationValue) {
+    guard let id = value["id"].string, id == lock.withLock({ remote }) else { return }
+    let next: InlinePromptState
+    switch value["state"].string {
+    case "running": next = .running(status: value["status"].string)
+    case "proposal":
+      guard let change = try? AgentLinkWire.decode(AgentChangeProposal.self, value["change"]) else { return }
+      next = .proposal(Self.proposal(change))
+    case "accepted": next = .resolved(accepted: true)
+    case "rejected": next = .resolved(accepted: false)
+    default: next = .idle
+    }
+    let changed = lock.withLock { () -> Bool in
+      guard shown != next else { return false }
+      shown = next
+      return true
+    }
+    if changed { changes.notify() }
+  }
+
   @MainActor func recompute() {
+    guard lock.withLock({ remote }) == nil else { return }
     guard let chat = chatID else { return }
     let session = StorybookAgent.shared.session
     let next: InlinePromptState

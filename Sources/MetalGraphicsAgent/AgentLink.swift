@@ -161,11 +161,22 @@ public final class AgentLinkServer {
   /// While attached, queues a message for the agent side (an item action's prompt) and returns
   /// true; otherwise returns false and the app sends it to its own chat.
   public func forward(text: String, mode: AgentMode?, references: [AgentReference]) -> Bool {
+    queue(["kind": "message", "text": .string(text), "mode": mode.map { .string($0.rawValue) } ?? .null,
+           "uris": .array(references.map { .string($0.uri) })])
+  }
+
+  /// While attached, queues an item for the agent side's next `agent.inbox.take` (a message, or an
+  /// inline edit's instruction, answer or stop: `AgentInlineRelay`) and returns true.
+  @discardableResult
+  public func queue(_ item: AutomationValue) -> Bool {
     guard attached else { return false }
-    forwarded.append(["text": .string(text), "mode": mode.map { .string($0.rawValue) } ?? .null,
-                      "uris": .array(references.map { .string($0.uri) })])
+    forwarded.append(item)
     return true
   }
+
+  /// What the agent side reports of an inline edit the app sent it (`agent.inline.update`): the
+  /// app's inline prompt shows it.
+  public var onInlineUpdate: (@MainActor (AutomationValue) -> Void)?
 
   /// The published link's socket, if serving.
   public var socketPath: String? { socket?.metadata["socket"].string }
@@ -253,7 +264,12 @@ public final class AgentLinkServer {
     case "agent.attach":
       attached = r["attached"].bool ?? true
       if !attached { forwarded = [] }
+      // The app's own chat steps aside while the Agent app drives it.
+      store.setStatus(attached ? "Claude runs in the Agent app for this app now: chat there." : nil)
       return .bool(attached)
+    case "agent.inline.update":
+      onInlineUpdate?(r)
+      return true
     case "agent.inbox.take":
       // The events after the agent side's last, and the messages queued while attached.
       let after = Int(r["afterEvent"].number ?? 0)

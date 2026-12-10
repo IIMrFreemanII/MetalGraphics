@@ -161,6 +161,18 @@ Claude Code process: no resume record, no empty panel. The Agent app is the tool
 (`Agent --agent-tool-bridge`). Automation: `chat.*` (the connected app's session), `agent.apps`, `agent.connect`,
 `agent.disconnect`, `agent.status`; smoke suite `AgentAppSmoke`.
 
+**Inline edits over the link.** While attached, an app's inline prompt is a client: it queues its instruction, its
+Accept or Reject and its Stop on the link (`AgentLinkServer.queue`, items of kind `inline`, `inlineResolve`,
+`inlineStop` with the edit's id), and shows the state the Agent app sends back (`agent.inline.update`: running with
+its status, the proposal with its change, accepted, rejected, idle; `onInlineUpdate`). `AgentInlineRelay` runs them in
+the Agent app's session (a hidden inline chat; accepting applies the change through the remote host, one undo step in
+the app). The Storybook does this; the Renderer has no inline prompt.
+
+**The app's own chat steps aside.** While attached, the app's session refuses to send (`attached`) and its chat's status
+reads "Claude runs in the Agent app for this app now: chat there." It comes back when the Agent app disconnects. The
+in-app sessions stay as the fallback when no Agent app runs (release builds serve no link unless asked), rather than
+being retired: a docked view of the Agent app's chat inside the app was not built, the Agent app's window is the view.
+
 ## Claude Code's built-in tools
 
 An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]`,
