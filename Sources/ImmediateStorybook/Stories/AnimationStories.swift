@@ -224,8 +224,9 @@ enum CurveModels {
 /// scene has done. Starts afresh when the canvas moves to a new `revision`.
 final class AnimationState: @unchecked Sendable {
   var revision = -1
-  /// The app's replay counter this state is of: a new app (a relaunch, a test) starts afresh.
-  var owner: ObjectIdentifier?
+  /// The generation of the app's replay counter this state is of: a new app (a relaunch, a test)
+  /// starts afresh.
+  var owner = -1
   /// The replay count last seen, frames since it started (to 2), and what its plays are keyed by.
   var seen = 0
   var age = 0
@@ -257,9 +258,9 @@ final class AnimationState: @unchecked Sendable {
 
   /// Starts afresh when the canvas is on another revision.
   func begin(_ env: StoryEnv) {
-    guard env.revision != self.revision || self.owner != ObjectIdentifier(env.replays) else { return }
+    guard env.revision != self.revision || self.owner != env.replays.generation else { return }
     self.revision = env.revision
-    self.owner = ObjectIdentifier(env.replays)
+    self.owner = env.replays.generation
     self.seen = env.replays.value
     self.age = 0
     self.trigger = 0

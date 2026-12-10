@@ -175,6 +175,20 @@ final class ReplayCounter: @unchecked Sendable {
   /// What a Docs page's specimens read: they never replay.
   static let detached = ReplayCounter()
   private(set) var value = 0
+  /// Which counter this is, never reused in the process: what a story's own state checks it
+  /// still belongs to, so a new app (a relaunch, a test) starts it afresh. Not the object's
+  /// address (`ObjectIdentifier`): a freed counter's is often handed to the next one.
+  let generation: Int
+
+  private static let issuing = NSLock()
+  nonisolated(unsafe) private static var issued = 0
+
+  init() {
+    self.generation = Self.issuing.withLock {
+      Self.issued += 1
+      return Self.issued
+    }
+  }
 
   func bump() { self.value += 1 }
 }
