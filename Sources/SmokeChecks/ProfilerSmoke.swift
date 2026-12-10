@@ -5,6 +5,15 @@ import MetalGraphicsSmoke
 /// The Profiler app: its empty state, a synthetic capture selected frame and zone by command, a
 /// save and reopen, the header and its details, and the bottom tabs.
 public enum ProfilerSmoke {
+  /// The bounds of the widget labelled `label` (not a text of the same name): x, y, width, height.
+  static func bounds(of label: String, in s: SmokeSession) async throws -> (x: Double, y: Double, w: Double, h: Double) {
+    let found = try await s.elements(label: label).first { $0["type"].string != "Text" && $0["bounds"] != .null }
+    guard let b = found?["bounds"], let x = b["x"].number, let y = b["y"].number, let w = b["width"].number, let h = b["height"].number else {
+      throw SmokeFailure("no widget labelled \(label)")
+    }
+    return (x, y, w, h)
+  }
+
   public static let suite = SmokeSuite(
     "Profiler", width: 1240, height: 840, stateCommands: ["profiler.inspect"],
     isolation: .fresh  // the session is the app's: every check starts from an empty one
@@ -28,6 +37,27 @@ public enum ProfilerSmoke {
       try expect(zone["selectedZone"]["name"].string == "layout", "selected zone: \(zone.compact)")
       let shown = try await s.elements(label: "layout")
       try expect(!shown.isEmpty, "the inspector shows layout")
+    }
+
+    Check("frame strip by pointer") { s in
+      _ = try await s.command("profiler.synthetic")
+      _ = try await s.command("profiler.selectFrames", ["frame": 0])
+      let strip = try await bounds(of: "Frames", in: s)
+      // The bars start 40 points in, 7 apart: the fourth bar.
+      _ = try await s.act("click", ["point": [.number(strip.x + 40 + 3 * 7 + 3), .number(strip.y + strip.h - 6)]])
+      try await s.eventually("the fourth frame is picked", equals: 3) { Int(try await s.command("profiler.inspect")["selectedFrame"].number ?? -1) }
+    }
+
+    Check("timeline zone by pointer") { s in
+      _ = try await s.command("profiler.synthetic")
+      _ = try await s.command("profiler.selectFrames", ["frame": 120])
+      let track = try await bounds(of: "Window Editor", in: s)
+      // The frame is fitted with 10 % to spare each side; its first zone, update, starts there.
+      _ = try await s.act("click", ["point": [.number(track.x + track.w * 0.15), .number(track.y + 9)]])
+      try await s.eventually("update is selected", equals: "update") {
+        try await s.command("profiler.inspect")["selectedZone"]["name"].string ?? ""
+      }
+      try await s.eventually("the inspector shows its duration", equals: true) { try await s.shows("Duration") }
     }
 
     Check("save and open") { s in
