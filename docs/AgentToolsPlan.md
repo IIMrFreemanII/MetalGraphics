@@ -15,7 +15,8 @@ immediate and web, `chat.answer`; the board is `DesignSystemWeb/boards/ChoiceCar
 milestone 3 (`build`, `run_tests` with `affected`, `asks(arguments)`) and milestone 4 (`AgentLogCapture`, `app_logs`, `perf`;
 frame stats are recorded from launch rather than only while a chat is open, since a window's stats exist only if
 recording was on when it opened) and milestone 5 (`board_capture`, sections in `design_reference`; the Choice card
-board's captions became `<h2>`s so its states are sections). Seen in use: the Storybook agent could find the
+board's captions became `<h2>`s so its states are sections) and milestone 6 (`MetalGraphicsAgentCode`,
+`LanguageService.references`, the four `code_*` tools). Seen in use: the Storybook agent could find the
 Button row of the sidebar in the app graph but not click it, and drove the app from outside with a Python script and
 two approval cards; builds and tests run through Bash and come back as raw output.
 

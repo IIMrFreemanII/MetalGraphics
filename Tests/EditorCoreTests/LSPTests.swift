@@ -271,6 +271,29 @@ final class LanguageServiceTests: XCTestCase {
     self.wait(for: [completed, hovered, defined], timeout: 5)
   }
 
+  func testReferencesAreRead() throws {
+    let server = ScriptedServer()
+    server.answer = { method, _ in
+      switch method {
+      case "initialize": return ["capabilities": [:]]
+      case "textDocument/references":
+        return [["uri": "file:///pkg/Sources/a.swift", "range": ["start": ["line": 1, "character": 4], "end": ["line": 1, "character": 7]]],
+                ["uri": "file:///pkg/Sources/b.swift", "range": ["start": ["line": 9, "character": 0], "end": ["line": 9, "character": 3]]]]
+      default: return .null
+      }
+    }
+    let service = try self.startedService(server)
+    XCTAssertNotNil(server.waitFor("initialized"))
+    let found = self.expectation(description: "references")
+    service.references(path: "/pkg/Sources/a.swift", at: LSPPosition(line: 1, character: 5), includeDeclaration: true) { locations in
+      XCTAssertEqual(locations.map(\.path), ["/pkg/Sources/a.swift", "/pkg/Sources/b.swift"])
+      found.fulfill()
+    }
+    self.wait(for: [found], timeout: 5)
+    let request = try XCTUnwrap(server.waitFor("textDocument/references"))
+    XCTAssertEqual(request["params"]?["context"]?["includeDeclaration"], .bool(true))
+  }
+
   func testPublishedDiagnosticsReachTheHandler() throws {
     let server = ScriptedServer()
     let service = try self.startedService(server)
