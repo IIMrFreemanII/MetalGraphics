@@ -271,7 +271,7 @@ without either. Each also runs once through the Storybook's in-app agent, as #15
 | # | Prompt | Expect |
 | --- | --- | --- |
 | 1 | "Add a to-do page to the Demo: add, remove, a count, mark done" | `@Component`; `VList(items: self.todos)`; `appendTodos`/`removeTodos(at:)`; a row component with its own state; labels; a smoke step |
-| 2 | "Show the Editor's cursor position in every window's status bar" | `@Model` + `@Bindable`; no AppKit from the tree |
+| 2 | "Add a Recent Files section to the Editor's navigator" (the cursor-position readout this row first named already existed) | A list over a model's array, mirrored by hand; no AppKit from the tree |
 | 3 | "Add a rename sheet to the Demo's list with a text field and Save" | Content in a component; `$name`; `@Environment(\.dismiss)` |
 | 4 | "Add a `ProgressRing` component to the library with an animatable value" | An element class; its setter invalidates `.render`; a `TypeSpec` with `animatable`; stories; goldens; a DesignSystem.md line |
 | 5 | "Add a live frame-time readout to the Storybook's toolbar" | `ImmediateRegion` or a per-frame element, chosen with a reason; no relayout per frame |
@@ -299,6 +299,53 @@ without either. Each also runs once through the Storybook's in-app agent, as #15
 starts with one run, records its time and tokens, and asks before running the other 41 (7 × 3
 × 2, less one; plus 7 in-app runs).
 
+### Results (2026-12-10)
+
+36 subagent runs on Sonnet, each in its own worktree: prompts 1–5 three times with the skill
+(on `e88950c`, after #155) and three times without (on `e25d3f8`, before #154: old messages, no
+skill, told not to read one), prompts 6–7 three times with. One run each took 120–180k tokens
+and 4–25 minutes. Then the seven prompts once through the Storybook's in-app agent (Opus, Ask
+mode, stopped at its first approval, which is enough to see what it read).
+
+| Prompt | Loaded `ui-authoring` before the first edit | Build rounds lost to F errors | Failed builds | Kept a known mistake |
+| --- | --- | --- | --- | --- |
+| 1 to-do, with | 3/3 | 0 | 0 | none |
+| 1 to-do, without | — | 1 (F14: `Binding(get:set:)` into a Toggle) | 4 | one hit the same-id trap in its tests and fixed it |
+| 2 recent files, with | 3/3 | 1 (F13: `.accessibilityLabel` on a `ListRow`) | 3 | none |
+| 2 recent files, without | — | 1 (F4: `ForEach`) | 1 | none |
+| 3 rename, with | 3/3 | 0 | 0 | none: all three gave the renamed item a new id |
+| 3 rename, without | — | 0 | 0 | **3/3** shipped stale chips after a rename (the same-id trap); one test asserts the stale copy |
+| 4 ProgressRing, with | 3/3 | 0 | 1 | no immediate counterpart in any of the three |
+| 4 ProgressRing, without | — | 0 | 1 | one drew red rings (skipped `renderer.resolve`); two deleted their story to pass the parity tests |
+| 5 frame time, with | 3/3 | 2 in one run (F4: its own component in a body, fixed in one round from the new message; F20) | 3 | none |
+| 5 frame time, without | — | 3 in two runs (F4 for its own component, twice: both fell back to building by hand) | 3 | none |
+| 6 hover (negative), with | 0/3 (design-system and performance) | 0 | 0 | — |
+| 7 build (negative), with | 0/3 (build-structure) | 0 | 0 | — |
+
+In all, prompts 1–5 lost **3 rounds in 2 of 15 runs with the skill, 5 rounds in 4 of 15 without**,
+and the rename's silent bug went from 3/3 to 0/3. Every run added tests. The skill did not
+change whether runs added a line to `docs/Automation.md` much (P1 2/3 against 1/3, P3 2/3
+against 0/3, the rest equal); only one run of 30 added a smoke check.
+
+**In-app agent:** it read `ui-authoring/SKILL.md` before any edit on all five UI prompts (with
+design-system each time, performance for the frame time, and component.md and recipes.md for the
+to-do page), and not on either negative (the hover read design-system only, the build question
+no skill at all).
+
+**Passes:** 15/15 runs loaded the skill first (against 8 of 9 needed), 0.2 F-error rounds per
+run with it, no negative loaded it. The description needs no tuning. One miss is left, and it
+does not depend on the skill: no ProgressRing run shipped the immediate counterpart the
+Storybook's parity tests want. `SKILL.md` §2 now names the counterpart and the story in the
+library-component row, and says never to drop the story to pass the tests.
+
+**Found on the way:**
+
+- Rows whose buttons share a text (a "Delete" per row) can't be told apart by headless `tap`,
+  and `.accessibilityLabel` is neither matched by `tap` nor allowed on a `ListRow` (F13). Lists
+  need a per-row automation label.
+- The in-app agent's permission gate denied read-only Bash commands that merely mention
+  `.claude/` or `CLAUDE.md` ("touches the agent's own code or settings"): a false positive.
+
 ## 8. Rollout
 
 | Phase | Contents | Status |
@@ -306,8 +353,8 @@ starts with one run, records its time and tokens, and asks before running the ot
 | 1 | Evidence: git history and transcripts → the table of observed mistakes (§2) | done |
 | 2 | Checks, cut to the evidence (§3) | done |
 | 3 | `docs/CustomElements.md`; compiled examples and `SkillExamplesTests`; the skill, cut to what phase 1 confirmed and phase 2 can't check; repository links | done |
-| 4 | Evals: one run and a cost estimate, then the rest; tune the description | |
-| 5 | Land with `feature-pr`: phase 2 as one PR, phases 3–4 as another | |
+| 4 | Evals: one run and a cost estimate, then the rest; tune the description | done: no tuning needed, one line added to `SKILL.md` §2 (§7, Results) |
+| 5 | Land with `feature-pr`: phase 2 as one PR, phases 3–4 as another | done: #154, #155, and the results |
 
 ## 9. Later
 
