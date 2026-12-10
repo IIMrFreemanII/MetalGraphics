@@ -4,7 +4,8 @@
 with the user's sign-in, gives it tools that act on the app's own model, lets it find its way with the
 [App graph](AppGraph.md), and shows the work in a chat panel (`MetalGraphicsAgentUI`). The Renderer and the
 Storybook run on it; their chat panel is shown by the Agent app (`swift run Agent`, below), not docked in the apps. The design and its milestones are in [AgentModulePlan.md](AgentModulePlan.md); the next tools and a separate agent
-app are planned in [AgentToolsPlan.md](AgentToolsPlan.md).
+app are planned in [AgentToolsPlan.md](AgentToolsPlan.md); what comes next for the chat (launching apps, turn summaries,
+usage, steering, more apps, one chat across apps, background sweeps) in [AgentChatNextPlan.md](AgentChatNextPlan.md).
 
 ## Targets
 
