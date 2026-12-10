@@ -204,6 +204,16 @@ item waits in the link's queue (the newest 50); the Agent app reads the app's ea
 attach, so the queue survives, and polls once at once. A link that is not served (tests, headless automation, release
 builds without `METALGRAPHICS_AGENT_LINK=1`) keeps the old path: the app's own session runs the action.
 
+## Apps with no tools of their own
+
+The ImmediateStorybook, the Editor and the Demo serve an agent link through `AgentCommandHost`
+(`MetalGraphicsAgentUI`): the shared interface tools (`ui_*`, `perf`), `app_logs`, the core tools, `build` and
+`run_tests` in debug builds, and their automation commands as two tools, `app_commands` (the names) and
+`app_command` (`name`, `arguments`: runs one, a document change, so Ask mode asks). `AgentCommandApp` adopts it in a few
+lines (the tool bridge flag, the chats folder, `serve`); `AgentCommandPanelHost` answers the panel hooks generically.
+They have no app graph, no `chat.*` commands of their own and no inline edits; the Agent app lists them as
+launchable.
+
 ## Usage and context
 
 `ClaudeStream` reads each assistant message's `usage` (input, output, cache read and write tokens, by message id) and the

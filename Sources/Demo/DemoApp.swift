@@ -1,15 +1,26 @@
 import AppKit
+import MetalGraphicsAgentUI
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 
 @main
 enum DemoApp {
+  /// Keeps the agent link's session and hosts alive.
+  @MainActor static var agent: AgentCommandApp?
+
   @MainActor static func main() {
+    AgentCommandApp.runToolBridgeIfRequested()
+    AgentCommandApp.prepare(chatsFolder: "DemoChats")
     FrameStatsModel.install()
     if AutomationHost.runHeadlessIfRequested(automation) { return }
     RetainedApplication.run(scenes: AppScenes.all) {
       DockWindows.manage(Workspace.space)
       AutomationHost.enableLiveIfRequested(commands: DemoAutomation.commands)
+      // The agent link: the Agent app drives this demo through its commands (debug builds).
+      agent = AgentCommandApp.serve(
+        app: "Demo", toolServer: "demo",
+        about: "the demo app of the UI library (demo.* commands select pages and open windows).",
+        commands: { DemoAutomation.commands }, sourceRoot: AgentCommandApp.sourceRoot())
     } menus: { installMenus($0, $1) }
   }
 

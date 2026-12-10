@@ -1,3 +1,4 @@
+import MetalGraphicsAgentUI
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 
@@ -11,10 +12,20 @@ enum ImmediateStorybookApp {
     }, commands: StorybookAutomation.commands, menus: { main, _ in StoryCommands.install(in: main) })
   }
 
+  /// Keeps the agent link's session and hosts alive.
+  @MainActor static var agent: AgentCommandApp?
+
   @MainActor static func main() {
+    AgentCommandApp.runToolBridgeIfRequested()
+    AgentCommandApp.prepare(chatsFolder: "ImmediateStorybookChats")
     if AutomationHost.runHeadlessIfRequested(automation) { return }
     RetainedApplication.run(scenes: Scenes.all) {
       AutomationHost.enableLiveIfRequested(commands: StorybookAutomation.commands)
+      // The agent link: the Agent app drives this Storybook through its commands (debug builds).
+      agent = AgentCommandApp.serve(
+        app: "ImmediateStorybook", toolServer: "immediatestorybook",
+        about: "the immediate-mode component gallery (storybook.* commands select stories, set args, switch panels).",
+        commands: { StorybookAutomation.commands }, sourceRoot: AgentCommandApp.sourceRoot())
     } menus: { main, _ in
       StoryCommands.install(in: main)
     }
