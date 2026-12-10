@@ -8,9 +8,25 @@ final class AttachSheet: SessionObserver {
   private let commandText = Text("").font(.system(size: 11, design: .monospaced)).foregroundColor(.tertiaryLabel).lineLimit(2)
   private var rows: [(row: ListRow, target: ProfilerTarget)] = []
   private var chosen: ProfilerTarget?
+  /// Controlled by the session: a click reports the choice, `sessionDidChange` shows it.
+  private let appPicker: Picker
+  private let configurationPicker: Picker
+  private let samplerToggle: Toggle
 
   override init() {
     let s = ProfilerSession.shared
+    let appOptions: [UIElement] = Launcher.apps.map { Text($0).tag($0) }
+    appPicker = Picker(
+      "App", selection: s.launchApp, onSelectionChange: Picker.adapt { (value: String) in s.setLaunch(app: value) }
+    , content: elements(appOptions)).pickerStyle(.menu)
+    configurationPicker = Picker(
+      "Configuration", selection: s.launchConfiguration,
+      onSelectionChange: Picker.adapt { (value: String) in s.setLaunch(configuration: value) }
+    ) {
+      Text("Debug").tag("debug")
+      Text("Release").tag("release")
+    }.pickerStyle(.segmented)
+    samplerToggle = Toggle("Stack sampler", isOn: s.launchSampler, onIsOnChange: { s.setLaunch(sampler: $0) })
     super.init()
     let targets = s.targets()
     chosen = targets.first
@@ -26,20 +42,21 @@ final class AttachSheet: SessionObserver {
     for entry in rows {
       entry.row.action = { [unowned self] in self.choose(entry.target) }
     }
-    let appOptions: [UIElement] = Launcher.apps.map { Text($0).tag($0) }
-    let appPicker = Picker(
-      "App", selection: s.launchApp, onSelectionChange: Picker.adapt { (value: String) in s.setLaunch(app: value) }
-    , content: elements(appOptions)).pickerStyle(.menu)
-    let configurationPicker = Picker(
-      "Configuration", selection: s.launchConfiguration,
-      onSelectionChange: Picker.adapt { (value: String) in s.setLaunch(configuration: value) }
-    ) {
-      Text("Debug").tag("debug")
-      Text("Release").tag("release")
-    }.pickerStyle(.segmented)
-    let samplerToggle = Toggle("Stack sampler", isOn: s.launchSampler, onIsOnChange: { s.setLaunch(sampler: $0) })
-    self.child = VStack(alignment: .leading, spacing: 10) {
-      Text("Attach to an App").font(.headline)
+    // With nothing running, building is the way forward; with a build running, attaching to it.
+    let nothingRunning = targets.isEmpty
+    let launchButton = Button("Build & Launch") {
+      s.setAttachSheet(false)
+      let (app, configuration, sampler) = s.withLock { (s.launchApp, s.launchConfiguration, s.launchSampler) }
+      s.launch(app: app, configuration: configuration, sampler: sampler)
+    }
+    let attachButton = Button("Attach") { [unowned self] in
+      s.setAttachSheet(false)
+      if let target = self.chosen {
+        inBackground { try s.attach(target) }
+      }
+    }.disabled(nothingRunning)
+    _ = (nothingRunning ? launchButton : attachButton).buttonStyle(.borderedProminent)
+    self.child = SheetLayout(title: "Attach to an App") {
       Text("A profiling build serves a socket while it runs. Attach to one that is running, or build one here and launch it.")
         .font(.callout).foregroundColor(.secondaryLabel).lineLimit(3)
       Text("Running").font(.subheadline).foregroundColor(.secondaryLabel)
@@ -49,20 +66,10 @@ final class AttachSheet: SessionObserver {
       configurationPicker
       samplerToggle
       commandText
-      HStack(spacing: 8) {
-        Spacer()
-        Button("Cancel") { s.setAttachSheet(false) }
-        Button("Build & Launch") {
-          s.setAttachSheet(false)
-          s.launch(app: s.launchApp, configuration: s.launchConfiguration, sampler: s.launchSampler)
-        }
-        Button("Attach") { [unowned self] in
-          s.setAttachSheet(false)
-          if let target = self.chosen {
-            inBackground { try s.attach(target) }
-          }
-        }.buttonStyle(.borderedProminent)
-      }
+    } actions: {
+      Button("Cancel", role: .cancel) { s.setAttachSheet(false) }
+      launchButton
+      attachButton
     }
     .frame(width: 460)
   }
@@ -80,7 +87,10 @@ final class AttachSheet: SessionObserver {
 
   override func sessionDidChange(_ context: UIContext) {
     let s = ProfilerSession.shared
-    let (app, configuration) = s.withLock { (s.launchApp, s.launchConfiguration) }
+    let (app, configuration, sampler) = s.withLock { (s.launchApp, s.launchConfiguration, s.launchSampler) }
+    appPicker.setSelection(app, context)
+    configurationPicker.setSelection(configuration, context)
+    samplerToggle.setIsOn(sampler, context)
     commandText.setText(Launcher.commandLine(app: app, configuration: configuration), context)
   }
 }

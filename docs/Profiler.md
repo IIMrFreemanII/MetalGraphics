@@ -29,8 +29,12 @@ Without the flag they compile to nothing: no check, no call. A profiling build:
 - works in debug and release (`-c release`);
 - serves a socket the Profiler finds.
 
-The Profiler's **Launch…** builds and starts one for you. `METALGRAPHICS_PROFILER=0` turns the
-socket off. `FrameProfiler` (`METALGRAPHICS_PROFILE=1`, phase averages printed every 2 s) is
+The Profiler's **Launch…** builds and starts one for you (the first build of a scratch path takes
+minutes; later ones are incremental), then attaches and records. The app runs live, in a window
+of its own, even when MCP launched the Profiler headless: it takes none of the Profiler's
+automation identity (`METALGRAPHICS_AUTOMATION_*`, the agent tool socket), only its isolation
+(the preferences suite, the chat folder, the profiler's socket folder). `METALGRAPHICS_PROFILER=0`
+turns the socket off. `FrameProfiler` (`METALGRAPHICS_PROFILE=1`, phase averages printed every 2 s) is
 separate and unchanged.
 
 ```swift
@@ -52,7 +56,7 @@ Names are `StaticString`s. Each is interned once per thread by its address, so a
 | GPU | `frame` (the whole command buffer), plus `shapes` and `present` from timestamp samples at stage boundaries, where the GPU supports them. The Renderer's Metal 4 viewport adds `scene`. Vector bakes are not timed separately. |
 | Redraws | Each `invalidateLayout(of:)`, with the element and its type. Each property set through the animator, with the property as cause, or `animation` while it animates. Each `@State` write, with the property's name (the ReactiveUI macro wraps `__update_<name>` in `__profilerCause`). Each `@Model` write is `model write`. An immediate window's frame-hash change is `frame hash`. |
 | Element trees | Each retained window's tree (id, parent, type, label, frame), sent when recording starts, on request, and after the tree order is rebuilt. Immediate windows send none. |
-| Samples | With the sampler on, about 1,000 stacks a second from each window thread and the main thread, walked by frame pointer. The Profiler symbolicates them with `atos`, from the images the app sends. |
+| Samples | With the sampler on, about 1,000 stacks a second from each window thread and the main thread, walked by frame pointer. The Profiler symbolicates them with `atos`, from the images the app sends, in the background and only for samples that arrived since the last pass. The samples flame graph counts the samples inside the chosen frames on their threads, so an app that sat idle shows an empty one. |
 
 ## The Profiler app
 
@@ -62,7 +66,7 @@ Names are `StaticString`s. Each is interned once per thread by its address, so a
 | Frame strip | A bar per frame, stacked by phase, with budget lines at 120 and 60 Hz. Wakes are dashed and frames over 16.7 ms get a red dot. Click a frame to pick it, drag to select a range, scroll to move through frames. |
 | Timeline | The picked frame on every thread: zones nested by depth, GPU passes, samples coloured by category, and the allocation and dirty-cell lanes. Drag or scroll to pan; ⌥-scroll or pinch to zoom. Click a zone to select it. |
 | Zone panel | The selected zone: its duration and self time, statistics and a histogram over the selection, its children, and this frame's redraws. |
-| Dock | **Flame graph** (zones or samples), **Stats** (a sortable table), **Redraws** (the element tree and a wireframe tinted by cost, and the selected element's trail), **Allocations**, **Compare** (against a baseline), **Claude** (the agent). |
+| Dock | **Flame graph** (zones or samples), **Stats** (a sortable table), **Redraws** (the element tree and a wireframe tinted by cost, and the selected element's trail), **Allocations**, **Compare** (against a baseline). The agent is the Agent app's, over the Profiler's agent link. |
 
 ## Automation
 

@@ -154,6 +154,9 @@ final class ProfilerSession: @unchecked Sendable {
   private var cachedSymbolicator: (images: Int, value: Symbolicator)?
   private var symbolicating = false
   private var symbolsDone = 0
+  /// How many sample addresses of each thread (by index: threads are only appended) background
+  /// symbolication has taken, so the next takes only what arrived since, and none when nothing did.
+  private var prefetchedAddresses: [Int] = []
   /// The derived data windows draw from, cached by what it depends on (see ProfilerSession+Data).
   var cache = DerivedCache()
   /// The same for the bottom dock's tabs (see ProfilerSession+Dock).
@@ -172,6 +175,8 @@ final class ProfilerSession: @unchecked Sendable {
       self.detach()
       self.reconnectToken = UUID()
       self.capture = Capture()
+      self.prefetchedAddresses = []
+      self.cachedSymbolicator = nil
       self.captureName = "Untitled"
       self.captureURL = nil
       self.status = .idle
@@ -456,6 +461,8 @@ final class ProfilerSession: @unchecked Sendable {
   /// selected.
   private func adopt(_ capture: Capture, name: String, url: URL?) {
     self.capture = capture
+    self.prefetchedAddresses = []
+    self.cachedSymbolicator = nil
     self.captureName = name
     self.captureURL = url
     self.phases = PhaseCache()
@@ -781,6 +788,8 @@ final class ProfilerSession: @unchecked Sendable {
       if let cached = self.cachedSymbolicator, cached.images == self.capture.images.count { return cached.value }
       let value = Symbolicator(images: self.capture.images)
       self.cachedSymbolicator = (self.capture.images.count, value)
+      // A new symbolicator starts with nothing resolved: every address is to fetch again.
+      self.prefetchedAddresses = []
       return value
     }
   }
@@ -799,17 +808,28 @@ final class ProfilerSession: @unchecked Sendable {
   /// again with the resolved ones.
   var symbolRevision: Int { self.lock.withLock { self.symbolsDone } }
 
-  /// Resolves every sample address of the capture not resolved yet, in batches (`atos` once per
-  /// image and 400 addresses), off the main thread and the windows' threads. Does nothing for a
-  /// synthetic capture, while one is running, or when everything is resolved.
+  /// Resolves the sample addresses that arrived since the last call and are not resolved yet, in
+  /// batches (`atos` once per image and 400 addresses), off the main thread and the windows'
+  /// threads. Does nothing for a synthetic capture, while one is running, or when no sample
+  /// arrived since: a caller may ask on every frame or every poll.
   func prefetchSymbols() {
     guard let symbolicator = self.symbols as? Symbolicator else { return }
-    // Copy the address columns under the lock (a memcpy each); dedupe and resolve off it.
-    let columns: [[UInt64]] = self.lock.withLock {
+    // Copy the new part of each address column under the lock; dedupe and resolve off it.
+    let columns: [ArraySlice<UInt64>] = self.lock.withLock {
       guard !self.symbolicating else { return [] }
-      let all = self.capture.threads.map(\.samples.addresses).filter { !$0.isEmpty }
-      if !all.isEmpty { self.symbolicating = true }
-      return all
+      let threads = self.capture.threads
+      if self.prefetchedAddresses.count < threads.count {
+        self.prefetchedAddresses += Array(repeating: 0, count: threads.count - self.prefetchedAddresses.count)
+      }
+      var fresh: [ArraySlice<UInt64>] = []
+      for (i, thread) in threads.enumerated() {
+        let addresses = thread.samples.addresses
+        let taken = min(self.prefetchedAddresses[i], addresses.count)
+        if taken < addresses.count { fresh.append(addresses[taken...]) }
+        self.prefetchedAddresses[i] = addresses.count
+      }
+      if !fresh.isEmpty { self.symbolicating = true }
+      return fresh
     }
     guard !columns.isEmpty else { return }
     DispatchQueue.global(qos: .utility).async { [self] in
