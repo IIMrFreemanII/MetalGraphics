@@ -225,6 +225,18 @@ but the newest one not rewound, unless `AgentTurn.folded` says otherwise; `chat.
 turns and scrolls to one; ⌥⌘↑ / ⌥⌘↓ step between turns. A fold is one tree-order change per click; scrolling builds
 nothing.
 
+## Steering
+
+- **Queue**: ⌥↩ while a turn runs queues the composer's message (`AgentChat.queued`, `AgentSession.queue`, `chat.queue`);
+  the queue shows above the composer (Edit puts one back in the composer, × removes it), and each completed turn sends
+  the next queued message. A stopped or failed turn leaves the queue alone.
+- A turn's footer keeps Undo Turn and puts Rewind to Here, Edit and Branch in its ⋯ menu (a 380 pt panel has no room
+  for four buttons).
+- **Edit and resend**: a turn's Edit rewinds to before it and puts its message and chips back in the composer
+  (`AgentSession.resend` / `chat.resend` sends it at once, or a replacement).
+- **Branch**: a new chat with the turns up to one, in a fresh session seeded like a rewind, its files copied, Undo
+  turn not offered; the original stays (`AgentSession.branch`, `chat.branch`). A "Branched from …" caption leads back.
+
 ## The turn summary
 
 When a turn ends, the session builds its `AgentTurnSummary` from facts, never from Claude's words

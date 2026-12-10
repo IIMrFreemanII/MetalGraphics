@@ -69,6 +69,14 @@ enum AgentSmoke {
       try await s(command("chat.summarize").fails(with: "invalid_arguments"))
     }
 
+    Check("chat steering of missing entries") { s in
+      let chat = try await s.command("chat.new")
+      let object = chat.object ?? [:]
+      try expect(object.keys.contains("queued") && object.keys.contains("parent"), "chat.inspect lacks queued or parent: \(chat.compact.prefix(300))")
+      try await s(command("chat.unqueue", ["index": 5]).fails(with: "invalid_arguments"))
+      try await s(command("chat.branch", ["turn": 999]).fails(with: "invalid_arguments"))
+    }
+
     Check("agent read tool") { s in
       try await s.command("storybook.select", ["story": "Button/Styles"])
       let text = try await call(s, "story_inspect")

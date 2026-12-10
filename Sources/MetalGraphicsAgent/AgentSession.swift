@@ -1044,6 +1044,19 @@ public final class AgentSession {
     if active.relaunch == nil { store.update(active.chatID) { $0.relaunches = nil } }
     self.active = nil
     self.status = nil
+    // A completed turn starts the chat's next queued message; a stopped or failed one leaves the queue to the user.
+    if turnStatus == .completed, let next = store.chat(active.chatID)?.queued.first {
+      let chatID = active.chatID
+      store.update(chatID) { $0.queued.removeAll { $0.id == next.id } }
+      Task { @MainActor [weak self] in
+        do {
+          try await self?.send(.init(text: next.text, references: next.references), chat: chatID)
+        } catch {
+          // Not lost: it goes back to the front of the queue.
+          self?.store.update(chatID) { $0.queued.insert(next, at: 0) }
+        }
+      }
+    }
     // The graph as this turn left the app: the next turn's "since your last turn" starts here.
     let key = AgentCoreTools.endKey(active.chatID)
     pendingBaseline = Task { @MainActor [host] in await host.graphRecord(key) }
@@ -1119,6 +1132,58 @@ public final class AgentSession {
       chat.sessionID = UUID()
       chat.sessionStarted = false
     }
+  }
+
+  // MARK: - Steering
+
+  /// Queues a message to be sent when the running turn completes. With no turn running it is sent at once.
+  /// Images are not queued (they are dropped here).
+  public func queue(_ draft: Draft, chat chatID: UUID) {
+    guard active != nil else {
+      Task { @MainActor [weak self] in try? await self?.send(draft, chat: chatID) }
+      return
+    }
+    store.update(chatID) { $0.queued.append(AgentQueuedMessage(text: draft.text, references: draft.references)) }
+  }
+
+  /// Removes a queued message and returns it; nil when `index` is out of range.
+  @discardableResult
+  public func unqueue(at index: Int, chat chatID: UUID) -> AgentQueuedMessage? {
+    store.update(chatID) { chat -> AgentQueuedMessage? in
+      guard chat.queued.indices.contains(index) else { return nil }
+      return chat.queued.remove(at: index)
+    } ?? nil
+  }
+
+  /// Rewinds to before turn `number` and sends its message again, or `text` in its place.
+  /// The turn's images are not sent again.
+  public func resend(chat chatID: UUID, turn number: Int, text: String? = nil) async throws {
+    guard let message = store.chat(chatID)?.turn(number)?.message else { throw SessionError.notFound }
+    try rewind(chat: chatID, toBefore: number)
+    try await send(.init(text: text ?? message.text, references: message.references.map(\.reference)), chat: chatID)
+  }
+
+  /// A new chat with the turns up to `number` (those not rewound), in a fresh Claude Code session
+  /// seeded with them. The original chat is untouched. The new chat is selected.
+  @discardableResult
+  public func branch(chat chatID: UUID, turn number: Int) throws -> UUID {
+    guard let old = store.chat(chatID), old.turn(number) != nil else { throw SessionError.notFound }
+    var copied = old.turns.filter { $0.number <= number && !$0.rewound }
+    for index in copied.indices { copied[index].undoGroup = nil }
+    let id = store.newChat()
+    store.copyFiles(from: chatID, to: id)
+    store.update(id) { chat in
+      chat.turns = copied
+      chat.parent = AgentChatParent(chatID: chatID, title: old.displayTitle, turn: number)
+      chat.mode = old.mode
+      chat.model = old.model
+      chat.effort = old.effort
+      chat.seed = copied.isEmpty ? nil : AgentPrompts.seed(from: copied, catalog: host.catalog)
+      chat.sessionID = UUID()
+      chat.sessionStarted = false
+    }
+    store.select(id)
+    return id
   }
 
   /// Runs an accepted plan: switches the chat to Auto and asks the agent to proceed.
