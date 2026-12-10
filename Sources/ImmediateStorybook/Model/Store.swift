@@ -47,6 +47,10 @@ struct StorybookState {
   /// The canvas panel's content as last laid out, in window points (x, y, width, height): what
   /// `storybook.canvasFrame` reports so a caller can crop a window capture to the canvas.
   var canvasArea: float4?
+  /// The shown story itself as last laid out, in window points: the canvas's `story` capture,
+  /// which `storybook.canvasFrame` reports as `story` so a capture can be cropped to it as the
+  /// retained Storybook crops its own (`parity_compare`).
+  var storyRect: float4?
   /// The dock layout as last written to storage.
   var savedDock = StoryDock.defaultLayout()
   var actions = ActionLog()

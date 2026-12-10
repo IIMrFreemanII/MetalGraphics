@@ -134,6 +134,15 @@ final class StorybookParity {
       .integral.intersection(CGRect(origin: .zero, size: imageSize))
   }
 
+  /// What to crop the immediate capture to, in window points: the story with `margin` around it,
+  /// kept inside the canvas, as the retained side crops its own (`StorybookCanvas.capture`); the
+  /// whole canvas when the immediate Storybook did not report the story.
+  nonisolated static func storyCrop(canvas: CGRect, story: CGRect?, margin: CGFloat) -> CGRect {
+    guard let story, !story.isEmpty else { return canvas }
+    let around = story.insetBy(dx: -margin, dy: -margin).intersection(canvas)
+    return around.isEmpty ? canvas : around
+  }
+
   /// A check item for one appearance of a comparison.
   nonisolated static func item(_ appearance: String, _ result: ImageComparison.Result) -> AgentCheckRecord.Item {
     item(appearance, share: result.share, regions: result.regions.count, sizeDiffers: result.sizeDiffers,
@@ -190,7 +199,7 @@ final class StorybookParity {
     let scale = Double(retained.first?.2 ?? 1)
     let plan = Plan(executable: executable.path, build: needsBuild, scale: scale, story: id.rawValue,
                     args: args.sorted { $0.key < $1.key }.map { ($0.key, StorybookAutomation.value($0.value)) },
-                    appearances: appearances)
+                    appearances: appearances, margin: Double(StorybookCanvas.margin))
     let backend = backend
     let (immediates, skipped) = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<([String: Data], [String]), Error>) in
       queue.async {
@@ -245,6 +254,8 @@ final class StorybookParity {
     var story: String
     var args: [(String, AutomationValue)]
     var appearances: [String]
+    /// Points kept around the story when cropping, as the retained capture keeps (`StorybookCanvas.margin`).
+    var margin: Double = 16
   }
 
   /// The launcher and its one session. Every call runs on `StorybookParity.queue`, one at a time
@@ -332,7 +343,11 @@ final class StorybookParity {
               let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
           throw AutomationError("capture_failed", "ImmediateStorybook returned no picture.")
         }
-        let crop = StorybookParity.cropRect(frame: CGRect(x: x, y: y, width: w, height: h), windowSize: CGSize(width: width, height: height),
+        let s = frame["story"]
+        let story = s["x"].number.flatMap { sx in s["y"].number.flatMap { sy in s["width"].number.flatMap { sw in s["height"].number.map { sh in
+          CGRect(x: sx, y: sy, width: sw, height: sh) } } } }
+        let area = StorybookParity.storyCrop(canvas: CGRect(x: x, y: y, width: w, height: h), story: story, margin: CGFloat(plan.margin))
+        let crop = StorybookParity.cropRect(frame: area, windowSize: CGSize(width: width, height: height),
                                             imageSize: CGSize(width: image.width, height: image.height))
         guard !crop.isEmpty, let cropped = image.cropping(to: crop), let png = StorybookCanvas.png(cropped) else {
           throw AutomationError("no_geometry", "The canvas lies outside ImmediateStorybook's window.")

@@ -13,7 +13,14 @@ import MetalGraphicsCore
         guard let r = Store.read({ $0.canvasArea }) else {
           throw AutomationError("canvas_not_shown", "The canvas panel is not laid out (Docs mode, closed or in another window).")
         }
-        return ["x": .number(Double(r.x)), "y": .number(Double(r.y)), "width": .number(Double(r.z)), "height": .number(Double(r.w))]
+        var frame: [String: AutomationValue] = ["x": .number(Double(r.x)), "y": .number(Double(r.y)), "width": .number(Double(r.z)), "height": .number(Double(r.w))]
+        // The story itself, inside the canvas: what a capture is cropped to, as the retained
+        // Storybook crops its own.
+        if let story = Store.read({ $0.storyRect }) {
+          frame["story"] = ["x": .number(Double(story.x)), "y": .number(Double(story.y)),
+                            "width": .number(Double(story.z)), "height": .number(Double(story.w))]
+        }
+        return .object(frame)
       },
       "storybook.select": { a in
         guard let name = a["story"].string else { throw invalid("storybook.select needs story: a name or Component/Name.") }

@@ -134,6 +134,28 @@ extension ImmediateContext {
     self.captures.append(CaptureEntry(id: key, start: index, end: self.nodes.end[index]))
   }
 
+  /// The bounds of the capture `id`'s content from last frame, in window points (x, y, width,
+  /// height): the union of its group's visible children, which may be narrower than the group
+  /// (a stack fills the width it is offered); nil before it has been drawn or when it is empty.
+  /// Called at the id nesting the capture was recorded at, as the other lookups are. A walk of
+  /// the group's direct children, no allocation.
+  public func capturedRect(_ id: ImText) -> float4? {
+    guard let entry = self.lastCapture(id) else { return nil }
+    let nodes = self.lastNodes
+    var minX = Float.infinity, minY = Float.infinity, maxX = -Float.infinity, maxY = -Float.infinity
+    var i = Int(entry.start) + 1
+    let end = Int(entry.end)
+    while i < end {
+      defer { i = Int(nodes.end[i]) }
+      if nodes.flags[i].contains(.hidden) { continue }
+      let r = nodes.rect[i]
+      guard r.z > 0 || r.w > 0 else { continue }
+      minX = min(minX, r.x); minY = min(minY, r.y); maxX = max(maxX, r.x + r.z); maxY = max(maxY, r.y + r.w)
+    }
+    guard minX <= maxX, minY <= maxY else { return nil }
+    return float4(minX, minY, maxX - minX, maxY - minY)
+  }
+
   /// Draws the layout outline (the `debugOutline` strokes) over the nodes of the capture `id`
   /// only, on top of the frame.
   public func outline(captured id: ImText) {
