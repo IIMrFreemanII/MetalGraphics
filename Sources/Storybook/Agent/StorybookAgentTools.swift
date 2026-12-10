@@ -16,8 +16,8 @@ enum StorybookAgentTools {
           description: "Show a story on the canvas: \"Component/Story\" (e.g. Button/Styles) or a story name when only one has it. Returns the story id.",
           schema: S.object(["story": S.string], required: ["story"]), effect: .view),
     .init(name: "story_inspect",
-          description: "The shown story in exact values: its args with type, control, default and current value, the canvas mode, appearance and zoom, its layout and play steps, and the canvas's node tree (path, type, text, frame relative to the story). Finding things is the graph's job; use this for the values.",
-          schema: S.object([:]), effect: .readOnly),
+          description: "The shown story in exact values: its args with type, control, default and current value, the canvas mode, appearance and zoom, its layout and play steps, and the canvas's nodes (path, type, text, frame [x, y, w, h] relative to the story): by default those with a frame or text, tree: \"full\" for every wrapper too. Finding things is the graph's job; use this for the values.",
+          schema: S.object(["tree": S.oneOf(["laid-out", "full"])]), effect: .readOnly),
     .init(name: "story_set_args",
           description: "Set args of the shown story as the Controls panel does: {values: {name: value}} (strings for text and options, numbers, booleans, [r,g,b,a] for colours, ISO dates), or {reset: true} for the story's own args.",
           schema: S.object(["values": ["type": "object"], "reset": S.boolean]), effect: .document),
@@ -109,7 +109,7 @@ extension StorybookAgent {
     do {
       switch tool {
       case "story_select": return try select(a)
-      case "story_inspect": return await inspect()
+      case "story_inspect": return await inspect(full: a["tree"].string == "full")
       case "story_set_args": return try setArgs(a)
       case "canvas_capture": return try await capture(a, turn: turn)
       case "golden_compare": return await compareGoldens()
@@ -250,11 +250,15 @@ extension StorybookAgent {
     }
   }
 
-  func inspect() async -> AgentToolOutcome {
+  /// The shown story's values. Its canvas nodes are those laid out (with a frame) or holding
+  /// text unless `full`: the wrappers between them (borders, clips, empty frames) are most of
+  /// the tree and tell the model nothing; the paths still say where each node sits.
+  func inspect(full: Bool = false) async -> AgentToolOutcome {
     let id = model.selection
     let catalog = StoryRegistry.catalog()
     guard let (component, story) = catalog.find(id) else { return .text("No story is shown.", isError: true) }
-    let tree = await StorybookCanvas.tree()
+    let all = await StorybookCanvas.tree()
+    let tree = full ? all : all.filter { $0.frame != nil || $0.label != nil }
     let shown = tree.prefix(150)
     var value: [String: AutomationValue] = [
       "story": .string(id.rawValue), "component": .string(component.name), "group": .string(component.group.rawValue),
@@ -264,10 +268,10 @@ extension StorybookAgent {
       "mode": .string(model.mode.rawValue.lowercased()), "appearance": .string(model.appearance.rawValue.lowercased()),
       "zoom": .number(model.zoom),
       "canvas": .array(shown.map { node in
-        var item: [String: AutomationValue] = ["path": .string(node.path), "type": .string(node.type), "depth": .number(Double(node.depth))]
+        var item: [String: AutomationValue] = ["path": .string(node.path), "type": .string(node.type)]
         if let label = node.label { item["text"] = .string(label) }
         if let f = node.frame {
-          item["frame"] = ["x": .number(f.minX), "y": .number(f.minY), "width": .number(f.width), "height": .number(f.height)]
+          item["frame"] = .array([f.minX, f.minY, f.width, f.height].map { .number((Double($0) * 10).rounded() / 10) })
         }
         return .object(item)
       }),

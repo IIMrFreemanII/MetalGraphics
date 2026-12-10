@@ -62,7 +62,9 @@ way to settle a choice before `propose_plan`. Automation answers with `chat.answ
 
 `AgentUITools` (in `MetalGraphicsAgentUI`) gives an app's agent the interface the user sees, on the automation
 operations: `ui_inspect` (labelled controls and text with id, type, label, value, state and frame; `label`,
-`labelContains`, `type`, `element`), `ui_act` (`click`, right-click with `button: right`, `hover`, `drag`, `type`,
+`labelContains`, `type`, `element`, `limit`, default 30; ids are short, `e12`, within the `window` the result names once,
+and a control's hit area and text, which automation lists beside it with its label inside its frame, are folded into
+it with their actions), `ui_act` (`click`, right-click with `button: right`, `hover`, `drag`, `type`,
 `key`, `scroll`, at an element id, a label or a point, returning `changes`), `ui_wait` (an element present, absent or
 with `expected` fields, or `idle`, at most 10 s), `ui_capture` (a window or one control, PNG) and `ui_audit`. They run
 through `AutomationHost.inProcess(_:)`: the session's backend when a headless or live automation session serves the
@@ -259,6 +261,27 @@ chat header shows how full the session is (`AgentChat.contextUsage`: the last tu
 (`AgentChatContinuation.prompt`, no tools) and a new chat starts with the same model, effort and mode, whose first turn
 carries the summary to Claude as a `<previous-chat>` block (not shown in the message). A "Continues …" caption leads
 back to the old chat. Claude Code's own compaction is not reachable from `-p`, hence this.
+
+### Smaller results
+
+Claude Code caches the prompt: tools, system prompt and earlier messages are read back at a tenth of the input price,
+and a new message is written to the cache at twice that, then re-read on every later model call. In saved Renderer
+chats 87 % of the prompt was cache reads, and cache writes, new tool results above all, were about three quarters of
+what was left. So tool results are kept short:
+
+- A read-only result the same as an earlier call's, with the same arguments, in the same Claude session, is answered
+  "Unchanged: the same as your earlier … call" (`AgentResultMemo`, in `AgentSession.call`); asked again right after,
+  the full result comes back. Results under 400 characters, errors, results with a card (render, check, diff, plan),
+  and `perf`, `ui_wait`, `app_logs` and `profile_self` are always sent. The memo is per `AgentChat.sessionID`, so a
+  rewind, a branch or a summary starts it afresh, and a compaction (`compact_boundary` in the stream,
+  `ClaudeEvent.compacted`) forgets the session. The tool card's summary reads "unchanged".
+- `ui_inspect` sends short ids and folds a control's hit area and text into it (above): about 60 % smaller for the
+  same controls.
+- `story_inspect` lists the canvas nodes laid out or holding text, frames as `[x, y, w, h]`; `tree: "full"` adds
+  the wrappers between them. About 40 % smaller.
+
+Tool definitions (about 4k tokens for the Storybook, 4.6k for the Renderer) stay as they are: cached, they cost
+about 450 tokens' worth per model call, less than the extra call a lazily loaded tool list would take.
 
 ## Reading long chats
 

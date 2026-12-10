@@ -67,7 +67,7 @@ An app's agent session is driven by `chat.*` commands, the same paths the Agent 
 | `chat.accept`, `chat.reject` | none: the chat's latest pending change proposal |
 | `agent.tools` | none: the app's agent tools (`name`, `description`, `inputSchema`, `effect`) |
 | `agent.call` | `tool`, `arguments`: one tool call outside a chat turn, run as Auto; answers `content`, `isError`, `touched` |
-| (agent `ui_*` tools) | through `agent.call`: `ui_inspect`, `ui_act`, `ui_wait`, `ui_capture`, `ui_audit` drive the app's own interface from its agent, on these same operations in process; `ui_act` refuses the chat panel, its cards, the inline prompt and Quit/Close/Claude menu keys ([AgentModule.md](AgentModule.md#the-apps-interface-ui_)) |
+| (agent `ui_*` tools) | through `agent.call`: `ui_inspect`, `ui_act`, `ui_wait`, `ui_capture`, `ui_audit` drive the app's own interface from its agent, on these same operations in process (`ui_inspect` ids are short, `e12`, within the `window` it names, and the other tools take them back); `ui_act` refuses the chat panel, its cards, the inline prompt and Quit/Close/Claude menu keys ([AgentModule.md](AgentModule.md#the-apps-interface-ui_)) |
 | `agent.actions`, `agent.act` | optional `uris`; `title` and `uris`: the inline actions for those items, and running one |
 
 These commands come from the shared agent module (`MetalGraphicsAgent`), so every app that adopts it has them; see
@@ -349,6 +349,9 @@ The Storybook's agent has the shared module's commands (`chat.*`, `agent.*`, `gr
 these tools, callable through `agent.call` or, from a terminal Claude Code, as `storybook_<tool>` MCP tools:
 `story_select`, `story_inspect`, `story_set_args`, `canvas_capture`, `golden_compare`, `interactions_run`,
 `parity_compare`, `design_reference`, `theme_tokens`, `ref_read`, `golden_update` (always asks) and `app_relaunch`.
+`story_inspect` lists the canvas nodes laid out or holding text; `tree: "full"` adds the wrappers. In a Claude turn,
+a repeated read-only call with the same result answers "Unchanged" (`AgentModule.md` ▸ Smaller results); `agent.call`
+always returns the full result.
 Its graph adds groups, components, stories, args, goldens, parity results and the last hot reload
 (`mg://reload`). How to use it: [Storybook.md](Storybook.md#claude).
 

@@ -147,7 +147,10 @@ final class FakeApp: AgentSessionHost {
 
   func call(_ tool: String, arguments: AutomationValue, turn: AgentTurnInfo) async -> AgentToolOutcome {
     switch tool {
-    case "read_counter": return .json(["counter": .number(Double(counter))])
+    case "read_counter":
+      // verbose: a result long enough for the session to answer a repeat with "unchanged".
+      if arguments["verbose"].bool == true { return .text(String(repeating: "The counter is \(counter). ", count: 30)) }
+      return .json(["counter": .number(Double(counter))])
     case "add", "reset_everything", "add_many":
       let n = Int(arguments["n"].number ?? 0)
       counter += n
