@@ -45,7 +45,9 @@ An app's agent session is driven by `chat.*` commands, the same paths the Agent 
 | `chat.mode`, `chat.model`, `chat.effort` | `mode`: `ask`, `auto` or `plan`; `model`: an alias or ID, empty for the default (`claude-opus-5-5`, Opus 5.5); `effort`: `low`, `medium`, `high`, `xhigh` or `max`, empty or `default` for the CLI's own. `chat.inspect` reports `model` (as set, or null), `runsModel` (what turns run) and `effort`; a new chat takes both from the one before |
 | `chat.decide` | `decision`: `allowOnce`, `allowForTurn` or `deny`, for the pending approval |
 | `agent.apps` (Agent app) | the apps serving an agent link (`app`, `pid`), the connected one and the status |
-| `agent.connect` / `agent.disconnect` (Agent app) | `app`: work on that app (its own session and chats); `agent.status` reports `phase` (disconnected, connected, building, relaunching, waiting: the app quit and it reattaches to its next instance, failed), `status`, `connected`, `tools` |
+| `agent.launchable` (Agent app) | the apps it can build and start (Storybook, Renderer) plus any other serving a link: `app`, `running`, `pid` |
+| `agent.launch` (Agent app) | `app`: connect to it, building (`swift build --product`) and starting it first when it is not running; fails with `build_failed` (the build's summary), `launch_failed`, `launch_timeout`, `not_launchable` or `no_source` (a release build) |
+| `agent.connect` / `agent.disconnect` (Agent app) | `app`: work on that app (its own session and chats); `agent.status` reports `phase` (disconnected, launching, connected, building, relaunching, waiting: the app quit and it reattaches to its next instance, failed), `status`, `connected`, `launching`, `tools` |
 | `chat.answer` | `choices` (labels of the options) and/or `text` (when the question allows an answer of the user's own), for the pending `ask_user` question; `chat.inspect` reports it as `pendingQuestion` (`question`, `options`, `allowOther`, `multiSelect`) |
 | `chat.undo`, `chat.rewind`, `chat.runPlan` | `turn`: the turn number |
 | `chat.events` | none: the run's `recent` app events and the chat's `idle` ones (events that arrived with no turn running) |

@@ -15,6 +15,9 @@ public enum AgentAppSmoke {
     Check("apps and chat commands") { s in
       let apps = try await s.command("agent.apps")
       try expect(apps["apps"].array != nil, "agent.apps: \(apps.compact)")
+      let launchable = try await s.command("agent.launchable")
+      let names = (launchable["apps"].array ?? []).compactMap { $0["app"].string }
+      try expect(names.contains("Storybook") && names.contains("Renderer"), "agent.launchable: \(launchable.compact)")
       let chat = try await s.command("chat.inspect")
       try expect(chat["chatID"].string != nil, "chat.inspect: \(chat.compact)")
       do {

@@ -17,6 +17,8 @@ final class AgentAppTests: XCTestCase {
   private var pids: [Int32] = [100]
   private var terminated: [Int32] = []
   private var reconnected: [Int32] = []
+  private var remembered: String?
+  private var launchedExecutables: [String] = []
   private final class Build: @unchecked Sendable { var status: Int32 = 0 }
   private let build = Build()
   private var buildStatus: Int32 {
@@ -38,14 +40,74 @@ final class AgentAppTests: XCTestCase {
     environment.pollInterval = 0
     environment.relaunchTimeout = 2
     let build = self.build
+    environment.launchable = ["Tiny"]
+    environment.sourceRoot = URL(fileURLWithPath: "/tmp/tiny-root")
+    environment.rememberedApp = { [unowned self] in self.remembered }
+    environment.remember = { [unowned self] in self.remembered = $0 }
+    let counter = BuildCounter.shared
+    counter.count = 0
     environment.run = AgentProcessRunner { arguments, _, _ in
+      counter.count += 1
       XCTAssertEqual(arguments, ["swift", "build", "--product", "Tiny"])
       return build.status == 0 ? .init(output: "Build complete!", status: 0, seconds: 1.5)
         : .init(output: "/tmp/tiny/Sources/A.swift:3:7: error: cannot find 'x' in scope", status: 1, seconds: 0.5)
     }
-    environment.launch = { [unowned self] _, _ in self.pids = [200]; return 200 }
+    environment.launch = { [unowned self] executable, _ in self.launchedExecutables.append(executable); self.pids = [200]; return 200 }
     environment.terminate = { [unowned self] pid in self.terminated.append(pid) }
     model.environment = environment
+  }
+
+  private final class BuildCounter: @unchecked Sendable {
+    static let shared = BuildCounter()
+    var count = 0
+  }
+
+  func testLaunchBuildsStartsAndConnectsToAnAppThatIsNotRunning() async throws {
+    pids = []
+    try await model.launch(app: "Tiny")
+    XCTAssertEqual(model.phase, .connected)
+    XCTAssertEqual(launchedExecutables, ["/tmp/tiny-root/.build/debug/Tiny"])
+    XCTAssertEqual(remembered, "Tiny")
+    XCTAssertEqual(model.launchableApps, [AgentAppModel.LaunchableApp(app: "Tiny", pid: 200)])
+  }
+
+  func testLaunchOfARunningAppOnlyConnects() async throws {
+    pids = [100]
+    try await model.launch(app: "Tiny")
+    XCTAssertEqual(BuildCounter.shared.count, 0)
+    XCTAssertEqual(model.phase, .connected)
+    XCTAssertEqual(model.connection?.app.pid, 100)
+    XCTAssertEqual(launchedExecutables, [])
+  }
+
+  func testAFailedLaunchBuildSaysSoAndStartsNothing() async throws {
+    pids = []
+    buildStatus = 1
+    do {
+      try await model.launch(app: "Tiny")
+      XCTFail("launch should throw")
+    } catch let error as AutomationError {
+      XCTAssertEqual(error.code, "build_failed")
+    }
+    guard case .failed(let message) = model.phase else { return XCTFail("phase \(model.phase)") }
+    XCTAssertTrue(message.contains("did not build"), message)
+    XCTAssertEqual(launchedExecutables, [])
+  }
+
+  func testLaunchRefusesAnAppItDoesNotKnow() async throws {
+    pids = []
+    do {
+      try await model.launch(app: "Nope")
+      XCTFail("launch should throw")
+    } catch let error as AutomationError {
+      XCTAssertEqual(error.code, "not_launchable")
+    }
+  }
+
+  func testLaunchableAppsListsNotRunningApps() {
+    pids = []
+    model.refreshApps()
+    XCTAssertEqual(model.launchableApps, [AgentAppModel.LaunchableApp(app: "Tiny", pid: nil)])
   }
 
   override func tearDown() async throws { model.disconnect() }

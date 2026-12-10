@@ -37,14 +37,27 @@ final class AgentRoot: SingleChildElement {
   }
 
   static func rows(_ view: AgentAppModel.View) -> [UIElement] {
-    guard !view.apps.isEmpty else {
+    guard !view.launchable.isEmpty else {
       return [Text("No apps").font(.callout).foregroundColor(.tertiaryLabel).padding(Inset(left: 10, top: 4, right: 10, bottom: 4))]
     }
-    return view.apps.map { app in
-      SidebarLink(app.app, selected: view.connected == app.app) {
+    var rows: [UIElement] = []
+    for app in view.launchable {
+      guard let pid = app.pid else { continue }
+      rows.append(SidebarLink(app.app, selected: view.connected == app.app) {
         Task { @MainActor in try? AgentAppModel.shared.connect(app: app.app) }
-      }.help("Work on \(app.app) (process \(app.pid))")
+      }.help("Work on \(app.app) (process \(pid))"))
     }
+    let stopped = view.launchable.filter { $0.pid == nil }
+    if !stopped.isEmpty {
+      rows.append(Text("Not running").font(.subheadline).foregroundColor(.tertiaryLabel)
+        .padding(Inset(left: 10, top: 10, right: 10, bottom: 2)))
+      for app in stopped {
+        rows.append(SidebarLink(app.app) {
+          Task { @MainActor in try? await AgentAppModel.shared.launch(app: app.app) }
+        }.help("Launch \(app.app): build it and start it"))
+      }
+    }
+    return rows
   }
 
   static func content(_ view: AgentAppModel.View) -> UIElement {
@@ -52,7 +65,9 @@ final class AgentRoot: SingleChildElement {
     let spacing = Theme.current.spacing
     return VStack(alignment: .center, spacing: spacing.sm) {
       Text("No app connected").font(.headline)
-      Text(view.apps.isEmpty
+      Text(!view.launchable.isEmpty
+           ? "Pick an app on the left: a running one connects, one that is not running is built and started first."
+           : view.apps.isEmpty
            ? "Launch a debug build of the Storybook or the Renderer: it serves an agent link, and it shows up on the left."
            : "Pick an app on the left to work on it.")
         .font(.callout).foregroundColor(.secondaryLabel).lineLimit(nil).multilineTextAlignment(.center)
@@ -77,7 +92,7 @@ final class AgentRoot: SingleChildElement {
     guard let context else { return }
     let view = AgentAppModel.view
     statusText.setText(view.status, context)
-    if view.apps != shown.apps || view.connected != shown.connected {
+    if view.launchable != shown.launchable || view.apps != shown.apps || view.connected != shown.connected {
       appsList.replaceChildren(Self.rows(view), context)
     }
     if view.connection != shown.connection {

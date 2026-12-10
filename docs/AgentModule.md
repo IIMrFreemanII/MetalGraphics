@@ -156,8 +156,11 @@ CLI's default. Each turn records the model and effort it ran with. Automation: `
 ## The Agent app
 
 `swift run Agent` (target `Agent`, tests `AgentAppTests`) owns the chats and Claude Code apart from the apps. Its window
-lists the apps serving an agent link in a sidebar (a click connects; it connects to the first one at launch, or
-`METALGRAPHICS_AGENT_APP`'s) with the status under them, and the connected app's `ChatPanel` (on a
+lists the apps serving an agent link in a sidebar (a click connects) and, under "Not running", the apps it can launch
+(Storybook and Renderer): a click builds the app (`swift build --product`, in the package root: `METALGRAPHICS_SOURCE_ROOT`
+or the source tree of a debug build), starts `.build/debug/<App>`, waits for its link and connects. At launch it goes
+back to `METALGRAPHICS_AGENT_APP`'s app, else the last one it connected to (`UIStorage` key `agent.lastApp`),
+launching it if needed, else the first running one. The status sits under the list, and the connected app's `ChatPanel` (on a
 `RemoteAgentPanelHost`) beside them. `AgentAppModel` holds, per connected app, a `SocketAgentLink`, a `RemoteAppHost`,
 an `AgentSession` with chats of its own (`AgentChats/<app>`) and the app's built-in rules, and attaches to the app
 (`agent.attach`): the app's item actions then queue their prompts for it (`AgentActions.forward`), and every 0.5 s it
