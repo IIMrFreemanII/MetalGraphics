@@ -32,6 +32,18 @@ final class StorybookParityTests: StorybookTestCase {
                                             imageSize: CGSize(width: 10, height: 10)), .zero)
   }
 
+  func testTheImmediateSideIsCroppedToItsStoryWithTheRetainedMargin() {
+    let canvas = CGRect(x: 240, y: 69, width: 860, height: 340)
+    // The story with 16 points around it, as the retained capture keeps.
+    XCTAssertEqual(StorybookParity.storyCrop(canvas: canvas, story: CGRect(x: 600, y: 100, width: 16, height: 16), margin: 16),
+                   CGRect(x: 584, y: 84, width: 48, height: 48))
+    // Kept inside the canvas.
+    XCTAssertEqual(StorybookParity.storyCrop(canvas: canvas, story: CGRect(x: 245, y: 75, width: 100, height: 20), margin: 16),
+                   CGRect(x: 240, y: 69, width: 121, height: 42))
+    // No story reported (an older ImmediateStorybook): the whole canvas, as before.
+    XCTAssertEqual(StorybookParity.storyCrop(canvas: canvas, story: nil, margin: 16), canvas)
+  }
+
   func testCheckItemPassesUnderTheThresholdAndSaysWhy() {
     func item(_ share: Double?, _ regions: Int = 0, sizeDiffers: Bool = false, _ name: String = "light") -> AgentCheckRecord.Item {
       StorybookParity.item(name, share: share, regions: regions, sizeDiffers: sizeDiffers, immediate: (320, 180), retained: (300, 200))
@@ -118,7 +130,12 @@ final class StorybookParityTests: StorybookTestCase {
     let text = (result["content"].array ?? []).compactMap { $0["type"].string == "text" ? $0["text"].string : nil }.joined(separator: "\n")
     XCTAssertEqual(result["isError"], false, text)
     XCTAssertEqual(result["touched"].array?.contains("mg://parity/Button"), true)
-    XCTAssertEqual((result["content"].array ?? []).filter { $0["type"].string == "image" }.count, 2, "both pictures come back")
+    let pictures = (result["content"].array ?? []).filter { $0["type"].string == "image" }
+    XCTAssertEqual(pictures.count, 2, "both pictures come back")
+    // Both cropped to the story: about the same size, not the immediate window's whole canvas.
+    let widths = pictures.compactMap { $0["data"].string.flatMap { Data(base64Encoded: $0) }.flatMap(NSImage.init(data:))?.representations.first?.pixelsWide }
+    XCTAssertEqual(widths.count, 2)
+    if widths.count == 2 { XCTAssertLessThan(Double(max(widths[0], widths[1])) / Double(max(1, min(widths[0], widths[1]))), 1.25, "\(widths)") }
     print("PARITY LIVE: \(text)")
     XCTAssertTrue(text.contains("\"share\""), text)
     let last = try XCTUnwrap(parity.results["Button"])

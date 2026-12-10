@@ -58,7 +58,7 @@ final class ImmediateBudgetTests: XCTestCase {
     #if DEBUG
     throw XCTSkip("allocations are counted in release builds: swift test -c release -Xswiftc -enable-testing")
     #endif
-    final class Box: @unchecked Sendable { var snapshot = NodeSnapshot(); var center: float2? }
+    final class Box: @unchecked Sendable { var snapshot = NodeSnapshot(); var center: float2?; var rect: float4? }
     let box = Box()
     let h = ImmediateHarness(size: float2(480, 640), mode: .continuous) { [box] ui in
       ui.vstack(.padding(16).spacing(8).fill()) {
@@ -75,11 +75,13 @@ final class ImmediateBudgetTests: XCTestCase {
         ui.outline(captured: "Specimen")
         ui.snapshot(captured: "Specimen", into: &box.snapshot)
         box.center = ui.nodeCenter(captured: "Specimen", label: "Go")
+        box.rect = ui.capturedRect("Specimen")
       }
     }
     h.step(frames: 10)
     XCTAssertGreaterThan(box.snapshot.count, 0)
     XCTAssertNotNil(box.center)
+    XCTAssertNotNil(box.rect)
     let growths = ColumnStats.growths
     let graphics = h.graphics
     let input = h.input

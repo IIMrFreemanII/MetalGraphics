@@ -136,6 +136,7 @@ enum Canvas {
     ui.capture(id, style) { render(&s.args, env, ui) }
     if s.outline { ui.outline(captured: id) }
     guard observed else { return }
+    if inMain { s.storyRect = ui.capturedRect(id) }
     if s.snapshotWanted {
       let model = s.inspector
       if model.revision != s.revision {

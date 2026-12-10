@@ -88,6 +88,20 @@ final class StorybookAutomationTests: StorybookTestCase {
     XCTAssertLessThanOrEqual(y + h, Double(room.y + room.w) + 1)
   }
 
+  func testCanvasFrameNamesTheStoryInsideTheCanvas() async throws {
+    _ = try await self.call("storybook.select", ["story": "KindBadge/Struct"])
+    let frame = try await self.call("storybook.canvasFrame")
+    let story = frame["story"]
+    let x = try XCTUnwrap(story["x"].number), y = try XCTUnwrap(story["y"].number)
+    let w = try XCTUnwrap(story["width"].number), h = try XCTUnwrap(story["height"].number)
+    // The badge's 16-point tile, not the canvas around it.
+    XCTAssertEqual(w, 16, accuracy: 1)
+    XCTAssertEqual(h, 16, accuracy: 1)
+    let cx = try XCTUnwrap(frame["x"].number), cy = try XCTUnwrap(frame["y"].number)
+    let cw = try XCTUnwrap(frame["width"].number), ch = try XCTUnwrap(frame["height"].number)
+    XCTAssertTrue(x >= cx && y >= cy && x + w <= cx + cw && y + h <= cy + ch, "inside the canvas: \(frame)")
+  }
+
   func testSetArgReadsEachControlKind() async throws {
     var r = try await self.call("storybook.select", ["story": "Button/Styles"])
     r = try await self.call("storybook.setArg", ["name": "style", "value": "plain"])

@@ -43,6 +43,27 @@ final class ImmediateStorybookSupportTests: XCTestCase {
 
   private func luminance(_ p: SIMD4<UInt8>) -> Int { Int(p.x) + Int(p.y) + Int(p.z) }
 
+  func testACapturedRectIsItsContentNotTheStretchedGroup() {
+    final class Rects: @unchecked Sendable { var rect: float4?; var missing: float4? = float4(1, 1, 1, 1) }
+    let rects = Rects()
+    let h = ImmediateHarness(size: float2(300, 120), theme: .light) { [rects] ui in
+      ui.vstack(.fill().alignment(.center)) {
+        // The group fills the width it is offered; its content is 60 x 20.
+        ui.capture("Specimen", .frame(maxWidth: .infinity)) {
+          ui.rect(.label, .frame(width: 60, height: 20))
+        }
+      }
+      rects.rect = ui.capturedRect("Specimen")
+      rects.missing = ui.capturedRect("Nothing")
+    }
+    h.step(frames: 2)
+    let r = try! XCTUnwrap(rects.rect)
+    XCTAssertEqual(r.z, 60, accuracy: 0.5)
+    XCTAssertEqual(r.w, 20, accuracy: 0.5)
+    XCTAssertEqual(r.x, 120, accuracy: 0.5, "centred in the 300-wide window")
+    XCTAssertNil(rects.missing)
+  }
+
   func testLightAndDarkSideBySideInALightWindow() {
     let h = ImmediateHarness(size: float2(300, 190), theme: .light, Self.schemes)
     h.step(frames: 2)
