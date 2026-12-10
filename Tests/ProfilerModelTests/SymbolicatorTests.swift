@@ -58,4 +58,23 @@ final class SymbolicatorTests: XCTestCase {
     XCTAssertEqual(symbols.symbol(1), "one")
     XCTAssertEqual(symbols.symbol(255), "0xff")
   }
+
+  /// An address in no recorded image counts as resolved (to its hex) once prefetched, so a caller
+  /// that prefetches until nothing is left stops (the Profiler's flame graph did not, and redrew
+  /// every frame).
+  func testAnAddressOutsideEveryImageIsResolvedToItsHex() {
+    let symbols = Symbolicator(images: [.init(path: "/nonexistent", uuid: "", address: 0x1_0000_0000, size: 0x1000)])
+    let outside: UInt64 = 0x42
+    XCTAssertEqual(symbols.unresolved([outside]), [outside])
+    symbols.prefetch([outside])
+    XCTAssertEqual(symbols.unresolved([outside]), [])
+    XCTAssertEqual(symbols.cacheOnly.symbol(outside), "0x42")
+  }
+
+  func testTheCacheOnlyResolverNeverRunsAtos() {
+    let symbols = Symbolicator(images: [.init(path: "/usr/lib/dyld", uuid: "", address: 0x1000, size: 0x10_0000)])
+    // Not prefetched: the cache-only resolver answers with the hex at once.
+    XCTAssertEqual(symbols.cacheOnly.symbol(0x2000), "0x2000")
+    XCTAssertNil(symbols.cachedSymbol(0x2000))
+  }
 }

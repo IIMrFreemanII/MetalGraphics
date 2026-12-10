@@ -30,8 +30,14 @@ public final class Symbolicator: SymbolResolving, @unchecked Sendable {
   public func prefetch(_ addresses: [UInt64]) {
     var groups: [Int: [UInt64]] = [:]
     let known = self.lock.withLock { Set(self.cache.keys) }
+    var outside: [UInt64] = []
     for a in Set(addresses) where !known.contains(a) {
-      if let i = self.imageIndex(a) { groups[i, default: []].append(a) }
+      if let i = self.imageIndex(a) { groups[i, default: []].append(a) } else { outside.append(a) }
+    }
+    // An address in no recorded image is named by its hex, and remembered as such, so asking again
+    // finds it resolved rather than trying (and reporting progress) forever.
+    if !outside.isEmpty {
+      self.lock.withLock { for a in outside { self.cache[a] = Self.hex(a) } }
     }
     for (i, list) in groups {
       let sorted = list.sorted()
@@ -44,6 +50,20 @@ public final class Symbolicator: SymbolResolving, @unchecked Sendable {
     }
   }
 
+  /// The name of `address` if it is already resolved; never runs `atos`.
+  public func cachedSymbol(_ address: UInt64) -> String? {
+    self.lock.withLock { self.cache[address] }
+  }
+
+  /// A resolver that only reads what is already resolved (an address not yet resolved reads as its
+  /// hex), for drawing and anything else that must not wait for `atos`. `prefetch` fills it.
+  public var cacheOnly: SymbolResolving { CachedSymbols(symbolicator: self) }
+
+  /// Of `addresses`, those not resolved yet.
+  public func unresolved(_ addresses: Set<UInt64>) -> [UInt64] {
+    self.lock.withLock { addresses.filter { self.cache[$0] == nil } }
+  }
+
   public func symbol(_ address: UInt64) -> String {
     if let hit = self.lock.withLock({ self.cache[address] }) { return hit }
     guard let i = self.imageIndex(address) else { return Self.hex(address) }
@@ -52,6 +72,11 @@ public final class Symbolicator: SymbolResolving, @unchecked Sendable {
   }
 
   static func hex(_ address: UInt64) -> String { "0x" + String(address, radix: 16) }
+
+  private struct CachedSymbols: SymbolResolving {
+    let symbolicator: Symbolicator
+    func symbol(_ address: UInt64) -> String { self.symbolicator.cachedSymbol(address) ?? Symbolicator.hex(address) }
+  }
 
   /// The image holding `address`: the last one loaded at or below it, within its size (a size of
   /// 0 means unknown).

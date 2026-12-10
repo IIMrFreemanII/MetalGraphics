@@ -222,10 +222,19 @@ enum ProfilerAutomation {
     }
     c["profiler.flame"] = { a in
       let source = try flameSource(a) ?? session.flameSource
+      // Samples are named from what is resolved so far (never waiting for atos); the rest is
+      // resolved in the background, and `symbolicating` says whether that is still going.
+      if source == .samples { session.prefetchSymbols() }
       let rows = session.withLock {
-        source == .samples ? session.capture.sampleFlameRows(session.frameRange, symbols: session.symbols) : session.capture.flameRows(session.frameRange)
+        source == .samples ? session.capture.sampleFlameRows(session.frameRange, symbols: session.displaySymbols) : session.capture.flameRows(session.frameRange)
       }
-      return ["source": .string(source.rawValue), "rows": .array(rows.map {
+      // The widest rows first, at most `limit` (default 200): a deep sampled graph has thousands.
+      let limit = max(1, a["limit"].number.map { Int($0) } ?? 200)
+      let shown = rows.count <= limit ? rows : Array(rows.enumerated().sorted {
+        ($0.element.x1 - $0.element.x0, -$0.offset) > ($1.element.x1 - $1.element.x0, -$1.offset)
+      }.prefix(limit).sorted { $0.offset < $1.offset }.map(\.element))
+      return ["source": .string(source.rawValue), "symbolicating": .bool(session.symbolsPending),
+              "total": .number(Double(rows.count)), "rows": .array(shown.map {
         ["depth": .number(Double($0.depth)), "name": .string($0.name), "x0": .number($0.x0), "x1": .number($0.x1),
          "totalMs": .number($0.totalMs), "selfMs": .number($0.selfMs)]
       })]

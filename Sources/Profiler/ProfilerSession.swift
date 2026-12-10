@@ -152,6 +152,8 @@ final class ProfilerSession: @unchecked Sendable {
   private var notifyScheduled = false
   private var syntheticSymbols = false
   private var cachedSymbolicator: (images: Int, value: Symbolicator)?
+  private var symbolicating = false
+  private var symbolsDone = 0
   /// The derived data windows draw from, cached by what it depends on (see ProfilerSession+Data).
   var cache = DerivedCache()
   /// The same for the bottom dock's tabs (see ProfilerSession+Dock).
@@ -780,6 +782,46 @@ final class ProfilerSession: @unchecked Sendable {
       let value = Symbolicator(images: self.capture.images)
       self.cachedSymbolicator = (self.capture.images.count, value)
       return value
+    }
+  }
+
+  /// What the flame graph and the commands name samples with: never runs `atos` (an address not
+  /// resolved yet reads as its hex). `prefetchSymbols` resolves them in the background.
+  var displaySymbols: SymbolResolving {
+    let resolver = self.symbols
+    return (resolver as? Symbolicator)?.cacheOnly ?? resolver
+  }
+
+  /// Whether a background symbolication is running.
+  var symbolsPending: Bool { self.lock.withLock { self.symbolicating } }
+
+  /// Advances when a background symbolication finishes, so what was drawn with hex names is made
+  /// again with the resolved ones.
+  var symbolRevision: Int { self.lock.withLock { self.symbolsDone } }
+
+  /// Resolves every sample address of the capture not resolved yet, in batches (`atos` once per
+  /// image and 400 addresses), off the main thread and the windows' threads. Does nothing for a
+  /// synthetic capture, while one is running, or when everything is resolved.
+  func prefetchSymbols() {
+    guard let symbolicator = self.symbols as? Symbolicator else { return }
+    // Copy the address columns under the lock (a memcpy each); dedupe and resolve off it.
+    let columns: [[UInt64]] = self.lock.withLock {
+      guard !self.symbolicating else { return [] }
+      let all = self.capture.threads.map(\.samples.addresses).filter { !$0.isEmpty }
+      if !all.isEmpty { self.symbolicating = true }
+      return all
+    }
+    guard !columns.isEmpty else { return }
+    DispatchQueue.global(qos: .utility).async { [self] in
+      var unique = Set<UInt64>()
+      for column in columns { unique.formUnion(column) }
+      let wanted = symbolicator.unresolved(unique)
+      if !wanted.isEmpty { symbolicator.prefetch(wanted) }
+      self.lock.withLock {
+        self.symbolicating = false
+        if !wanted.isEmpty { self.symbolsDone += 1 }
+      }
+      if !wanted.isEmpty { self.withLock { self.changed() } }
     }
   }
 

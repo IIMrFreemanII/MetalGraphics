@@ -91,6 +91,8 @@ struct DockCache {
     var capture: CaptureKey
     var source: FlameSource
     var focus: [String]?
+    /// `symbolRevision`: samples drawn with hex names are made again once resolved.
+    var symbols: Int
   }
   struct RedrawKey: Equatable {
     var capture: CaptureKey
@@ -136,7 +138,9 @@ extension ProfilerSession {
   /// The aggregated rows the flame graph draws, for the selected frames and focus; cached.
   func flameModel() -> FlameModel {
     self.withLock {
-      let key = DockCache.FlameKey(capture: self.captureKey(), source: self.flameSource, focus: self.flameFocus)
+      let key = DockCache.FlameKey(
+        capture: self.captureKey(), source: self.flameSource, focus: self.flameFocus,
+        symbols: self.flameSource == .samples ? self.symbolRevision : 0)
       if let cached = self.dock.flame, cached.key == key { return cached.model }
       let model = self.buildFlame()
       self.dock.flame = (key, model)
@@ -146,8 +150,9 @@ extension ProfilerSession {
 
   private func buildFlame() -> FlameModel {
     let samples = self.flameSource == .samples
+    if samples { self.prefetchSymbols() }
     var all = samples
-      ? self.capture.sampleFlameRows(self.frameRange, symbols: self.symbols)
+      ? self.capture.sampleFlameRows(self.frameRange, symbols: self.displaySymbols)
       : self.capture.flameRows(self.frameRange)
     // Without frames or zones the graph is a lone root: nothing to show.
     if all.count == 1, all[0].totalMs == 0 { all = [] }
@@ -213,6 +218,7 @@ extension ProfilerSession {
   /// "frame › update › layout": the focused subtree's path, empty without a focus.
   var flameFocusText: String {
     self.withLock {
+      if self.flameSource == .samples, self.symbolsPending { return "Symbolicating…" }
       guard let focus = self.flameFocus else { return "" }
       return ([self.flameSource == .samples ? "all samples" : "frame"] + focus).joined(separator: " › ")
     }
