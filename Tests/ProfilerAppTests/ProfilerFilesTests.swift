@@ -21,20 +21,20 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
 
   override func setUp() {
     super.setUp()
-    ProfilerFiles.chooseToOpen = { [unowned self] panel in
+    ProfilerFiles.chooseToOpen = { [unowned self] panel, done in
       self.opened.append(panel)
-      return self.answerOpen
+      done(self.answerOpen)
     }
-    ProfilerFiles.chooseToSave = { [unowned self] panel in
+    ProfilerFiles.chooseToSave = { [unowned self] panel, done in
       self.saved.append(panel)
-      return self.answerSave
+      done(self.answerSave)
     }
     ProfilerFiles.reveal = { [unowned self] url in self.revealed.append(url) }
   }
 
   override func tearDown() {
-    ProfilerFiles.chooseToOpen = { AutomationFileDialogs.runModal($0)?.first }
-    ProfilerFiles.chooseToSave = { AutomationFileDialogs.runModal($0) }
+    ProfilerFiles.chooseToOpen = { panel, done in AutomationFileDialogs.begin(panel) { done($0?.first) } }
+    ProfilerFiles.chooseToSave = { panel, done in AutomationFileDialogs.begin(panel) { done($0) } }
     ProfilerFiles.reveal = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     for file in files { try? FileManager.default.removeItem(at: file) }
     super.tearDown()

@@ -87,6 +87,21 @@ final class ProfilerServerTests: XCTestCase {
     super.tearDown()
   }
 
+  /// `METALGRAPHICS_PROFILER_DIRECTORY` moves where builds publish (and the Profiler looks):
+  /// an isolated Profiler finds the apps it launches.
+  func testTheDirectoryFollowsTheEnvironment() {
+    let saved = ProcessInfo.processInfo.environment["METALGRAPHICS_PROFILER_DIRECTORY"]
+    defer {
+      if let saved { setenv("METALGRAPHICS_PROFILER_DIRECTORY", saved, 1) } else { unsetenv("METALGRAPHICS_PROFILER_DIRECTORY") }
+    }
+    unsetenv("METALGRAPHICS_PROFILER_DIRECTORY")
+    XCTAssertEqual(ProfilerServer.directory.path, "/tmp/metalgraphics-profiler-\(getuid())")
+    setenv("METALGRAPHICS_PROFILER_DIRECTORY", "/tmp/mgp-isolated", 1)
+    XCTAssertEqual(ProfilerServer.directory.path, "/tmp/mgp-isolated")
+    setenv("METALGRAPHICS_PROFILER_DIRECTORY", "", 1)
+    XCTAssertEqual(ProfilerServer.directory.path, "/tmp/metalgraphics-profiler-\(getuid())", "empty is unset")
+  }
+
   func testPublishesItsFilesAndRemovesThemOnStop() throws {
     try ProfilerServer.start(app: "ServerTest", directory: self.directory)
     let pid = getpid()

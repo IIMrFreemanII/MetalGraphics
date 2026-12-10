@@ -130,9 +130,8 @@ final class ProfilerSession: @unchecked Sendable {
   private(set) var baselineName: String?
   /// Advances on any change a window must draw again for.
   private(set) var revision = 0
-  var discoveryDirectory: URL = ProcessInfo.processInfo.environment["METALGRAPHICS_PROFILER_DIRECTORY"].map {
-    URL(fileURLWithPath: $0, isDirectory: true)
-  } ?? ProfilerServer.directory
+  /// Where profiling builds are looked for: the folder they publish in.
+  var discoveryDirectory: URL = ProfilerServer.directory
   private(set) var phases = PhaseCache()
   /// Bytes of recording received from the app (a loaded file counts its size).
   private(set) var bytesReceived = 0

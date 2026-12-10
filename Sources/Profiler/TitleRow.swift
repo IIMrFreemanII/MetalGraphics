@@ -9,17 +9,24 @@ import UniformTypeIdentifiers
 enum ProfilerFiles {
   static let traceType = UTType(filenameExtension: "mgtrace") ?? .data
 
-  /// What runs the panels and shows a file in the Finder: a test answers them in its place.
-  @MainActor static var chooseToOpen: (NSOpenPanel) -> URL? = { AutomationFileDialogs.runModal($0)?.first }
-  @MainActor static var chooseToSave: (NSSavePanel) -> URL? = { AutomationFileDialogs.runModal($0) }
+  /// What shows the panels and a file in the Finder: a test answers them in its place. The
+  /// panels are not modal (`begin`, not `runModal`), so the app keeps answering automation while
+  /// one is up, and `native` can accept or cancel it.
+  @MainActor static var chooseToOpen: (NSOpenPanel, @escaping @MainActor (URL?) -> Void) -> Void = { panel, done in
+    AutomationFileDialogs.begin(panel) { done($0?.first) }
+  }
+  @MainActor static var chooseToSave: (NSSavePanel, @escaping @MainActor (URL?) -> Void) -> Void = { panel, done in
+    AutomationFileDialogs.begin(panel) { done($0) }
+  }
   @MainActor static var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
   @MainActor static func open(baseline: Bool = false) {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [Self.traceType, .data]
     panel.allowsMultipleSelection = false
-    guard let url = self.chooseToOpen(panel) else { return }
-    self.open(url, baseline: baseline)
+    self.chooseToOpen(panel) { url in
+      if let url { self.open(url, baseline: baseline) }
+    }
   }
 
   /// Opens the file the panel chose, as the capture or the baseline; a failure is the notice.
@@ -38,8 +45,9 @@ enum ProfilerFiles {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [Self.traceType]
     panel.nameFieldStringValue = session.captureName.hasSuffix(".mgtrace") ? session.captureName : session.captureName + ".mgtrace"
-    guard let url = self.chooseToSave(panel) else { return }
-    self.save(to: url)
+    self.chooseToSave(panel) { url in
+      if let url { self.save(to: url) }
+    }
   }
 
   /// Saves the capture where the panel chose; a failure is the notice.
@@ -198,14 +206,15 @@ final class TitleRow: SessionObserver {
       detailText
     })
     super.init()
-    let chip = ChipMenu(items: { Self.menuItems() }) {
+    // Labelled: the chip shows the target's name, so its `.help` alone would not name it.
+    let chip = Labelled("Target", ChipMenu(items: { Self.menuItems() }) {
       badge
       VStack(alignment: .leading, spacing: 1) {
         nameText
         detailGate
       }
       Image(icon: .chevronDown).foregroundColor(.secondaryLabel)
-    }.help("Target")
+    }.help("Target"))
     leftProbe = TitleProbe(chip, clearsTrafficLights: true)
     middleProbe = TitleProbe(HStack(spacing: 10) {
       recordButton

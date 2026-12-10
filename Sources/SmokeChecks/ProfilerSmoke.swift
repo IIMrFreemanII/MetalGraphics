@@ -48,6 +48,13 @@ public enum ProfilerSmoke {
       try await s.eventually("the fourth frame is picked", equals: 3) { Int(try await s.command("profiler.inspect")["selectedFrame"].number ?? -1) }
     }
 
+    Check("target menu by label") { s in
+      _ = try await s.command("profiler.synthetic")
+      try await s.act("click", label: "Target")
+      try await s.eventually("the Target menu", equals: true) { try await s.shows("Open Baseline…") }
+      try await s.act("key", ["key": "escape"])
+    }
+
     Check("timeline zone by pointer") { s in
       _ = try await s.command("profiler.synthetic")
       _ = try await s.command("profiler.selectFrames", ["frame": 120])

@@ -10,9 +10,13 @@ import Foundation
 /// `start` (`sampler`, `allocations`, `samplerHz`), `stop`, `tree`, `images`.
 public enum ProfilerServer {
   /// Where running profiling builds publish `<pid>.json` (their socket and name):
-  /// `/tmp/metalgraphics-profiler-<uid>`.
+  /// `METALGRAPHICS_PROFILER_DIRECTORY` (an isolated folder: a Profiler launched for automation
+  /// and the apps it launches share it), else `/tmp/metalgraphics-profiler-<uid>`.
   public static var directory: URL {
-    URL(fileURLWithPath: "/tmp/metalgraphics-profiler-\(getuid())", isDirectory: true)
+    if let path = ProcessInfo.processInfo.environment["METALGRAPHICS_PROFILER_DIRECTORY"], !path.isEmpty {
+      return URL(fileURLWithPath: path, isDirectory: true)
+    }
+    return URL(fileURLWithPath: "/tmp/metalgraphics-profiler-\(getuid())", isDirectory: true)
   }
 
   private static let lock = NSLock()
