@@ -38,6 +38,11 @@ class ProfilerWindowTestCase: XCTestCase {
   }
 
   override func tearDown() {
+    // Emitters still running would send their frames into the next test's recording.
+    for thread in emitters { thread.cancel() }
+    let deadline = Date().addingTimeInterval(5)
+    while emitters.contains(where: { !$0.isFinished }), Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
+    emitters.removeAll()
     ProfilerSession.shared.detach()
     ProfilerServer.stop()
     AutomationHost.settleForTesting = nil
@@ -145,7 +150,7 @@ class ProfilerWindowTestCase: XCTestCase {
     let thread = Thread {
       let recorder = ProfilerRecorder.shared
       _ = recorder.registerCurrentThread(name: name, sampled: false)
-      for _ in 0..<count {
+      for _ in 0..<count where !Thread.current.isCancelled {
         recorder.emit(.frameBegin, nameID: 0, value: 1)
         recorder.emit(.zoneBegin, "update")
         recorder.emit(.zoneBegin, "layout")
@@ -157,8 +162,12 @@ class ProfilerWindowTestCase: XCTestCase {
       }
     }
     thread.start()
+    emitters.append(thread)
     return thread
   }
+
+  /// The emitters started, stopped at the end of the test.
+  private var emitters: [Thread] = []
 
   /// Runs the main run loop (and the app's frames) until `condition` holds, at most `seconds`.
   func waitFor(_ seconds: Double, _ condition: () -> Bool) -> Bool {

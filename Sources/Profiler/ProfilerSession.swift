@@ -136,7 +136,12 @@ final class ProfilerSession: @unchecked Sendable {
   private(set) var phases = PhaseCache()
   /// Bytes of recording received from the app (a loaded file counts its size).
   private(set) var bytesReceived = 0
-  private(set) var recordingStartedAt: Date?
+  private(set) var recordingStartedAt: Date? {
+    didSet { if recordingStartedAt != oldValue { self.restartClock() } }
+  }
+  /// While recording, a change once a second, so the elapsed time in Stop counts even when the
+  /// app sends nothing (an idle app draws no frames).
+  private var clock: DispatchSourceTimer?
   private(set) var attachSheetOpen = false
   /// Whether the header's details popover is open.
   private(set) var statusDetailsOpen = false
@@ -219,6 +224,19 @@ final class ProfilerSession: @unchecked Sendable {
   }
 
   // MARK: Notifying
+
+  /// Starts the clock's ticks a whole second after the recording started, or stops them.
+  private func restartClock() {
+    self.clock?.cancel()
+    self.clock = nil
+    guard let started = self.recordingStartedAt else { return }
+    let timer = DispatchSource.makeTimerSource(queue: .main)
+    let first = max(1 - Date().timeIntervalSince(started), 0)
+    timer.schedule(deadline: .now() + first + 0.01, repeating: 1, leeway: .milliseconds(20))
+    timer.setEventHandler { [weak self] in self?.changed() }
+    timer.resume()
+    self.clock = timer
+  }
 
   /// Something the user or a command changed: windows redraw now.
   func changed() {

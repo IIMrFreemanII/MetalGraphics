@@ -64,10 +64,7 @@ final class ProfilerHeaderPointerTests: ProfilerWindowTestCase {
     XCTAssertTrue(window.shows("Stop"), "\(window.shownTexts)")
     XCTAssertTrue(window.shows("0:00"), "the elapsed time starts at zero: \(window.shownTexts)")
     // The elapsed time is the wall clock's: a second later it reads 0:01.
-    XCTAssertTrue(waitFor(2.5) {
-      self.session.changed()
-      return self.window.shows("0:01")
-    }, "\(window.shownTexts)")
+    XCTAssertTrue(waitFor(2.5) { self.window.shows("0:01") }, "\(window.shownTexts)")
 
     try window.tap("Stop")
     XCTAssertTrue(waitFor(3) { self.session.status == .attached }, "\(session.status)")
