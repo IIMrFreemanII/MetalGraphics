@@ -14,6 +14,6 @@ public enum SmokePaths {
 /// Every app's suite, by name.
 public enum SmokeSuites {
   public static var all: [SmokeSuite] {
-    [RendererSmoke.suite, EditorSmoke.suite, DemoSmoke.suite, StorybookSmoke.suite, ImmediateStorybookSmoke.suite]
+    [RendererSmoke.suite, EditorSmoke.suite, DemoSmoke.suite, StorybookSmoke.suite, ImmediateStorybookSmoke.suite, AgentAppSmoke.suite]
   }
 }

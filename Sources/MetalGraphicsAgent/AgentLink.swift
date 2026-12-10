@@ -126,6 +126,12 @@ public final class AgentLinkServer {
   public let store: AgentChatStore
   /// Handlers of other operations (the panel hooks, which are UI types), by op.
   public var extra: [String: @MainActor (AutomationValue) throws -> AutomationValue] = [:]
+  /// The app's events (hot reloads, failed checks), handed to the agent side by `agent.inbox.take`.
+  public var events: AgentEventInbox?
+  /// Whether an agent in another process drives this app now (`agent.attach`): the app's actions
+  /// then go to it (`forward`) instead of its own chat.
+  public private(set) var attached = false
+  private var forwarded: [AutomationValue] = []
   private var turns: [UUID: AgentTurnInfo] = [:]
   private var edited: [UUID: [String: String]] = [:]
   private var socket: AutomationSocketServer?
@@ -150,6 +156,15 @@ public final class AgentLinkServer {
       await MainActor.run { self }?.handle(request) ?? ["error": AutomationError("closed", "The app's link closed.").value]
     }
     return socket != nil
+  }
+
+  /// While attached, queues a message for the agent side (an item action's prompt) and returns
+  /// true; otherwise returns false and the app sends it to its own chat.
+  public func forward(text: String, mode: AgentMode?, references: [AgentReference]) -> Bool {
+    guard attached else { return false }
+    forwarded.append(["text": .string(text), "mode": mode.map { .string($0.rawValue) } ?? .null,
+                      "uris": .array(references.map { .string($0.uri) })])
+    return true
   }
 
   /// The published link's socket, if serving.
@@ -233,7 +248,18 @@ public final class AgentLinkServer {
     case "agent.host.describe":
       return ["appName": .string(host.appName), "systemPrompt": .string(host.systemPrompt), "profile": AgentLinkWire.profile(host.launchProfile),
               "catalog": .array(host.catalog.definitions.map(AgentLinkWire.definition)), "relations": AgentLinkWire.encode(host.catalog.relations),
-              "rules": AgentLinkWire.rules(rules), "pid": .number(Double(getpid()))]
+              "rules": AgentLinkWire.rules(rules), "pid": .number(Double(getpid())),
+              "executable": .string(Bundle.main.executablePath ?? CommandLine.arguments[0])]
+    case "agent.attach":
+      attached = r["attached"].bool ?? true
+      if !attached { forwarded = [] }
+      return .bool(attached)
+    case "agent.inbox.take":
+      // The events after the agent side's last, and the messages queued while attached.
+      let after = Int(r["afterEvent"].number ?? 0)
+      let fresh = (events?.recent ?? []).filter { $0.id > after }
+      defer { forwarded = [] }
+      return ["events": AgentLinkWire.encode(fresh), "messages": .array(forwarded)]
     case "agent.host.context":
       let turn = r["turn"] == .null ? nil : try mirror(r["turn"])
       return host.turnContext(chat: try chat(r["chat"]), turn: turn)
@@ -352,6 +378,16 @@ public final class RemoteAppHost: AgentSessionHost {
   public private(set) var rules: AgentBuiltInRules
   /// What a failed hook did, last: for the agent app's status row.
   public private(set) var lastError: String?
+  /// The app's process and executable, from its description.
+  public private(set) var pid: Int32 = 0
+  public private(set) var executable: String?
+  /// Tools the agent side answers itself instead of the app (the Agent app's `app_relaunch`).
+  public var intercept: (@MainActor (String, AutomationValue, AgentTurnInfo) async -> AgentToolOutcome?)?
+  /// Descriptions the agent side gives some tools instead of the app's.
+  public var descriptions: [String: String] = [:] {
+    didSet { if let description = lastDescription { catalog = Self.catalog(description, link: link, descriptions: descriptions) } }
+  }
+  private var lastDescription: AutomationValue?
 
   public init(link: AgentLinkTransport) throws {
     self.link = link
@@ -361,7 +397,14 @@ public final class RemoteAppHost: AgentSessionHost {
     launchProfile = AgentLinkWire.profile(from: description["profile"])
     rules = AgentLinkWire.rules(from: description["rules"])
     catalog = AgentToolCatalog(definitions: [])
-    catalog = Self.catalog(description, link: link)
+    catalog = Self.catalog(description, link: link, descriptions: [:])
+    read(description)
+  }
+
+  private func read(_ description: AutomationValue) {
+    lastDescription = description
+    pid = Int32(description["pid"].number ?? 0)
+    executable = description["executable"].string
   }
 
   /// Reads the app's description again (after it relaunched with new tools).
@@ -370,10 +413,11 @@ public final class RemoteAppHost: AgentSessionHost {
     systemPrompt = description["systemPrompt"].string ?? systemPrompt
     launchProfile = AgentLinkWire.profile(from: description["profile"])
     rules = AgentLinkWire.rules(from: description["rules"])
-    catalog = Self.catalog(description, link: link)
+    catalog = Self.catalog(description, link: link, descriptions: descriptions)
+    read(description)
   }
 
-  private static func catalog(_ description: AutomationValue, link: AgentLinkTransport) -> AgentToolCatalog {
+  private static func catalog(_ description: AutomationValue, link: AgentLinkTransport, descriptions: [String: String]) -> AgentToolCatalog {
     var definitions: [AgentToolDefinition] = []
     for v in description["catalog"].array ?? [] {
       guard let name = v["name"].string, let effect = v["effect"].string.flatMap(AgentToolEffect.init(rawValue:)) else { continue }
@@ -382,7 +426,7 @@ public final class RemoteAppHost: AgentSessionHost {
       if v["asks"].string == "arguments" {
         byArguments = { arguments in Self.asks(name, arguments, link: link) }
       }
-      definitions.append(AgentToolDefinition(name: name, description: v["description"].string ?? "", schema: v["schema"], effect: effect,
+      definitions.append(AgentToolDefinition(name: name, description: descriptions[name] ?? v["description"].string ?? "", schema: v["schema"], effect: effect,
                                              alwaysAsks: always, asks: byArguments))
     }
     let relations = (try? AgentLinkWire.decode([String: String].self, description["relations"])) ?? [:]
@@ -432,6 +476,7 @@ public final class RemoteAppHost: AgentSessionHost {
   }
 
   public func call(_ tool: String, arguments: AutomationValue, turn: AgentTurnInfo) async -> AgentToolOutcome {
+    if let intercept, let outcome = await intercept(tool, arguments, turn) { return outcome }
     let request: AutomationValue = ["op": "agent.host.call", "tool": .string(tool), "arguments": arguments, "turn": AgentLinkWire.turn(turn)]
     do {
       let reply = try await link.sendAsync(request)

@@ -26,6 +26,7 @@ let package = Package(
     .executable(name: "Demo", targets: ["Demo"]),
     .executable(name: "Editor", targets: ["Editor"]),
     .executable(name: "Storybook", targets: ["Storybook"]),
+    .executable(name: "Agent", targets: ["Agent"]),
     .executable(name: "ImmediateStorybook", targets: ["ImmediateStorybook"]),
     .executable(name: "Renderer", targets: ["Renderer"]),
     .executable(name: "BenchMetalGraphics", targets: ["BenchMetalGraphics"]),
@@ -185,6 +186,20 @@ let package = Package(
       dependencies: ["MetalGraphicsLib", "ReactiveUI", "EditorCore", "SwiftCodeModel", "MetalGraphicsAutomation"],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
+    ),
+
+    // The chats and Claude Code for the apps, apart from them, driving one over its agent link:
+    // `swift run Agent`. See docs/AgentModule.md ▸ The Agent app.
+    .executableTarget(
+      name: "Agent",
+      dependencies: ["MetalGraphicsLib", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "MetalGraphicsAutomation"],
+      swiftSettings: swiftSettings
+    ),
+    .testTarget(
+      name: "AgentAppTests",
+      dependencies: ["Agent", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "MetalGraphicsAutomation", "MetalGraphicsLib",
+                     "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke"],
+      swiftSettings: swiftSettings
     ),
 
     // A gallery of every design-system component, as Storybook: `swift run Storybook`.

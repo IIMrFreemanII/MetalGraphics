@@ -1,0 +1,90 @@
+import AppKit
+import Foundation
+import MetalGraphicsAgent
+import MetalGraphicsAgentUI
+import MetalGraphicsAutomation
+import MetalGraphicsLib
+
+/// `swift run Agent`: the chats and Claude Code for the apps, apart from them. It finds the apps
+/// serving an agent link (debug builds of the Storybook and the Renderer do), works on one at a
+/// time, and keeps going when that app rebuilds or relaunches. docs/AgentModule.md ▸ The Agent app.
+@main
+enum AgentApp {
+  @MainActor static func main() {
+    // Started by Claude Code as the chat's tool server: relay, never start the UI.
+    if CommandLine.arguments.contains(AgentToolBridge.commandLineFlag) {
+      AgentToolBridge.run()
+      exit(0)
+    }
+    AgentChatStore.appFolder = "AgentChats"
+    AgentLogCapture.shared.start()
+    AutomationFrameStats.isRecording = true
+    if AutomationHost.runHeadlessIfRequested(automation) { return }
+    RetainedApplication.run(scenes: [scene]) {
+      AutomationHost.enableLiveIfRequested(commands: automationCommands)
+      start()
+    } menus: { _, _ in }
+  }
+
+  static let scene = RetainedScene("Agent", id: "agent", kind: .single, defaultSize: CGSize(width: 980, height: 760), chrome: .translucent) { _ in
+    AgentRoot()
+  }
+
+  /// Watches for apps and connects to the first one (or `METALGRAPHICS_AGENT_APP`'s).
+  @MainActor static func start() {
+    let model = AgentAppModel.shared
+    model.refreshApps()
+    let wanted = ProcessInfo.processInfo.environment["METALGRAPHICS_AGENT_APP"]
+    if model.connection == nil, let app = wanted.flatMap({ name in model.apps.first { $0.app == name } }) ?? model.apps.first {
+      try? model.connect(app: app.app)
+    }
+    Task { @MainActor in
+      while true {
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        model.refreshApps()
+        if model.connection == nil, model.phase == .disconnected, let app = model.apps.first(where: { wanted == nil || $0.app == wanted }) {
+          try? model.connect(app: app.app)
+        }
+      }
+    }
+  }
+
+  /// The app as automation launches it headless.
+  @MainActor static var automation: AutomationApp {
+    AutomationApp(scenes: [scene], configure: { _ in }, commands: automationCommands)
+  }
+
+  /// `chat.*` and `agent.*` for the connected app's session, and the Agent app's own:
+  /// `agent.apps`, `agent.connect`, `agent.disconnect`, `agent.status`.
+  @MainActor static var automationCommands: [String: AutomationHost.Command] {
+    var commands = AgentAutomation.commands { AgentAppModel.shared.session }
+    commands["agent.apps"] = { _ in
+      let model = AgentAppModel.shared
+      model.refreshApps()
+      return ["apps": .array(model.apps.map { ["app": .string($0.app), "pid": .number(Double($0.pid))] }),
+              "connected": model.connection.map { .string($0.app.app) } ?? .null, "status": .string(model.status)]
+    }
+    commands["agent.connect"] = { a in
+      guard let app = a["app"].string else { throw AutomationError.invalid("app is required.") }
+      try AgentAppModel.shared.connect(app: app)
+      return ["connected": .string(app), "status": .string(AgentAppModel.shared.status)]
+    }
+    commands["agent.disconnect"] = { _ in
+      AgentAppModel.shared.disconnect()
+      return ["status": .string(AgentAppModel.shared.status)]
+    }
+    commands["agent.status"] = { _ in
+      let model = AgentAppModel.shared
+      let phase: String = switch model.phase {
+      case .disconnected: "disconnected"
+      case .connected: "connected"
+      case .building: "building"
+      case .relaunching: "relaunching"
+      case .failed: "failed"
+      }
+      return ["phase": .string(phase), "status": .string(model.status), "connected": model.connection.map { .string($0.app.app) } ?? .null,
+              "tools": .number(Double(model.connection?.remote.catalog.definitions.count ?? 0))]
+    }
+    return commands
+  }
+}

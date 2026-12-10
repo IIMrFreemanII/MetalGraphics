@@ -37,6 +37,9 @@ public final class AgentActions {
   public var showChat: (() -> Void)?
   /// Called when an inline action is chosen: the UI opens the inline prompt on the reference.
   public var openInline: ((AgentReference) -> Void)?
+  /// Sends an action's prompt to an agent in another process instead (the agent link, while
+  /// attached): returns true when it took it.
+  public var forward: (@MainActor (_ text: String, _ mode: AgentMode?, _ references: [AgentReference]) -> Bool)?
 
   public init(_ actions: [AgentAction] = []) {
     self.actions = actions
@@ -63,6 +66,8 @@ public final class AgentActions {
       openInline?(references[0])
       return
     }
+    // An agent in another process drives the app: the prompt goes to it.
+    if let forward, forward(action.prompt(references), action.mode, references) { return }
     let store = session.store
     var chatID = store.selectedChatID
     if let running = session.runningChatID, running != chatID { chatID = store.newChat() }
