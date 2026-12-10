@@ -174,7 +174,7 @@ let package = Package(
     // The demo app: `swift run Demo`.
     .executableTarget(
       name: "Demo",
-      dependencies: ["MetalGraphicsLib", "ImmediateUI", "ImmediateBridge", "ReactiveUI", "MetalGraphicsAutomation"],
+      dependencies: ["MetalGraphicsLib", "ImmediateUI", "ImmediateBridge", "ReactiveUI", "MetalGraphicsAutomation", "MetalGraphicsAgent", "MetalGraphicsAgentUI"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       // Lets InjectionNext interpose hot-reloaded functions. See docs/HotReload.md.
@@ -199,7 +199,7 @@ let package = Package(
     // The Swift editor: `swift run Editor [folder]`. See docs/Editor.md.
     .executableTarget(
       name: "Editor",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI", "EditorCore", "SwiftCodeModel", "MetalGraphicsAutomation"],
+      dependencies: ["MetalGraphicsLib", "ReactiveUI", "EditorCore", "SwiftCodeModel", "MetalGraphicsAutomation", "MetalGraphicsAgent", "MetalGraphicsAgentUI"],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
     ),
@@ -247,7 +247,7 @@ let package = Package(
     // The same gallery written entirely with the immediate-mode UI: `swift run ImmediateStorybook`.
     .executableTarget(
       name: "ImmediateStorybook",
-      dependencies: ["ImmediateUI", "MetalGraphicsCore", "MetalGraphicsAutomation", "MetalGraphicsLib"],
+      dependencies: ["ImmediateUI", "MetalGraphicsCore", "MetalGraphicsAutomation", "MetalGraphicsLib", "MetalGraphicsAgent", "MetalGraphicsAgentUI"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]

@@ -94,7 +94,7 @@ final class AgentAppModel {
     /// How long a relaunched app may take to serve its link again.
     var relaunchTimeout: TimeInterval = 60
     /// The apps it knows how to build and start.
-    var launchable: [String] = ["Storybook", "Renderer"]
+    var launchable: [String] = ["Storybook", "Renderer", "ImmediateStorybook", "Editor", "Demo"]
     /// The package root to build in (nil: nothing can be launched).
     var sourceRoot: URL? = AgentAppModel.defaultSourceRoot
     /// The app it worked on last.

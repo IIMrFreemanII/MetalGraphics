@@ -4,7 +4,8 @@
 entirely in immediate mode (`ImmediateUI`, `docs/ImmediateMode.md`): every component's stories,
 the args they are drawn with, controls to edit them live, the callbacks they make, the Swift for
 them, their node tree and play functions that drive them. It is an executable target
-(`Sources/ImmediateStorybook`) that never imports `MetalGraphicsLib`, tested headlessly
+(`Sources/ImmediateStorybook`) whose stories and UI never import `MetalGraphicsLib` (only its app shell does: the menus,
+and the agent link through `AgentCommandHost`, which the Agent app drives), tested headlessly
 (`Tests/ImmediateStorybookTests`). The retained Storybook stays as it is; this one is held to
 its catalog by a parity test and compared with it by a report.
 

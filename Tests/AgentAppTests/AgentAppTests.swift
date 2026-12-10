@@ -26,6 +26,10 @@ final class AgentAppTests: XCTestCase {
     set { build.status = newValue }
   }
 
+  func testTheAgentAppLaunchesEveryAppThatServesALink() {
+    XCTAssertEqual(AgentAppModel.Environment().launchable, ["Storybook", "Renderer", "ImmediateStorybook", "Editor", "Demo"])
+  }
+
   override func setUp() async throws {
     tiny = TinyHost()
     target = AgentSession(store: AgentChatStore(directory: nil), host: tiny)
