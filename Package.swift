@@ -228,7 +228,7 @@ let package = Package(
     ),
     .testTarget(
       name: "ProfilerAppTests",
-      dependencies: ["Profiler", "ProfilerModel", "ProfilerRuntime", "MetalGraphicsLib", "MetalGraphicsCore", "ImmediateUI", "MetalGraphicsAutomation",
+      dependencies: ["Profiler", "ProfilerModel", "ProfilerRuntime", "MetalGraphicsLib", "MetalGraphicsCore", "ImmediateUI", "ImmediateBridge", "MetalGraphicsAutomation",
                      "MetalGraphicsAgent", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "AppGraph"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
