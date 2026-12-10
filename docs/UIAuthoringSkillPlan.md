@@ -346,7 +346,9 @@ library-component row, and says never to drop the story to pass the tests.
   `tap(_:in:)` on `HeadlessWindow` pick a row's button by the row's title, and `HeadlessWindow`
   finds controls by `.accessibilityLabel` (docs/Automation.md).
 - The in-app agent's permission gate denied read-only Bash commands that merely mention
-  `.claude/` or `CLAUDE.md` ("touches the agent's own code or settings"): a false positive.
+  `.claude/` or `CLAUDE.md` ("touches the agent's own code or settings"): a false positive. The
+  commands were read-only, but built with a `for` loop, `$(…)` and `xargs`, which the gate could
+  not vouch for. Fixed: it now judges those by the commands inside them (docs/AgentModule.md).
 
 ## 8. Rollout
 
