@@ -85,7 +85,7 @@ public enum AgentLinkWire {
   public static func outcome(from v: AutomationValue) -> AgentToolOutcome {
     var o = AgentToolOutcome(content: v["content"].array ?? [], isError: v["isError"].bool ?? false)
     o.summary = v["summary"].string
-    o.touched = (v["touched"].array ?? []).compactMap { $0.string.flatMap(AgentReference.parse) }
+    o.touched = (v["touched"].array ?? []).compactMap { $0.string.flatMap { AgentReference.parse($0) } }
     let r = v["render"]
     if r != .null, let png = data(r["png"]) {
       o.render = (png, data(r["before"]), r["title"].string ?? "", r["camera"], Int(r["index"].number ?? 0))
@@ -307,6 +307,10 @@ public final class AgentLinkServer {
       turns[turn.turnID] = nil
       edited[turn.turnID] = nil
       return .bool(changed)
+    case "agent.expectedChecks":
+      let files = (r["files"].array ?? []).compactMap(\.string)
+      let items = (r["items"].array ?? []).compactMap { $0.string.flatMap { AgentReference.parse($0) } }
+      return ["expected": AgentLinkWire.encode(host.expectedChecks(changedFiles: files, items: items))]
     case "agent.host.canUndo": return .bool(r["group"].string.flatMap(UUID.init).map(host.canUndo) ?? false)
     case "agent.host.undo": return .bool(r["group"].string.flatMap(UUID.init).map(host.undo) ?? false)
     case "agent.host.rewind":
@@ -518,6 +522,13 @@ public final class RemoteAppHost: AgentSessionHost {
 
   public func endTurn(_ turn: AgentTurnInfo, status: AgentTurnStatus) -> Bool {
     send(["op": "agent.host.endTurn", "turn": AgentLinkWire.turn(turn), "status": .string(status.rawValue)])?.bool ?? false
+  }
+
+  public func expectedChecks(changedFiles: [String], items: [AgentReference]) -> [AgentTurnSummary.Expected] {
+    let request: AutomationValue = ["op": "agent.expectedChecks", "files": .array(changedFiles.map(AutomationValue.string)),
+                                    "items": .array(items.map { .string($0.uri) })]
+    guard let reply = send(request), let expected = try? AgentLinkWire.decode([AgentTurnSummary.Expected].self, reply["expected"]) else { return [] }
+    return expected
   }
 
   public func canUndo(group: UUID) -> Bool { send(["op": "agent.host.canUndo", "group": .string(group.uuidString)])?.bool ?? false }

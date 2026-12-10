@@ -29,6 +29,29 @@ final class StorybookAgentHost: AgentSessionHost {
      "catalogRevision": .number(Double(StorybookGraphProvider.catalogRevision(StoryRegistry.catalog())))]
   }
 
+  /// The checks a turn that changed these files should have run (see `rules(changedFiles:)`).
+  func expectedChecks(changedFiles: [String], items: [AgentReference]) -> [AgentTurnSummary.Expected] {
+    Self.rules(changedFiles: changedFiles)
+  }
+
+  /// The Storybook's rules: Swift sources want a build and the affected tests; the library and the
+  /// stories want goldens; the immediate UI wants parity. Both compare tools act on the shown story.
+  nonisolated static func rules(changedFiles: [String]) -> [AgentTurnSummary.Expected] {
+    func changed(_ prefixes: String...) -> Bool { changedFiles.contains { file in prefixes.contains { file.hasPrefix($0) } } }
+    var expected: [AgentTurnSummary.Expected] = []
+    if changedFiles.contains(where: { $0.hasSuffix(".swift") && ($0.hasPrefix("Sources/") || $0.hasPrefix("Tests/")) }) {
+      expected.append(.init(tool: "build", title: "Build", reason: "Swift sources changed", arguments: [:]))
+      expected.append(.init(tool: "run_tests", title: "Tests", reason: "Swift sources changed", arguments: ["affected": true]))
+    }
+    if changed("Sources/MetalGraphicsLib/", "Sources/Storybook/Stories/") {
+      expected.append(.init(tool: "golden_compare", title: "Goldens", reason: "a component's look may have changed", arguments: [:]))
+    }
+    if changed("Sources/ImmediateUI/", "Sources/ImmediateStorybook/") {
+      expected.append(.init(tool: "parity_compare", title: "Immediate parity", reason: "the immediate UI changed", arguments: [:]))
+    }
+    return expected
+  }
+
   func summary(_ tool: String, _ arguments: AutomationValue) -> String { StorybookAgentTools.summary(tool, arguments) }
   func approvalTitle(_ tool: String, _ arguments: AutomationValue) -> String { StorybookAgentTools.approvalTitle(tool, arguments) }
 

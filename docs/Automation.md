@@ -51,6 +51,7 @@ An app's agent session is driven by `chat.*` commands, the same paths the Agent 
 | `agent.connect` / `agent.disconnect` (Agent app) | `app`: work on that app (its own session and chats); `agent.status` reports `phase` (disconnected, launching, connected, building, relaunching, waiting: the app quit and it reattaches to its next instance, failed), `status`, `connected`, `launching`, `tools` |
 | `chat.answer` | `choices` (labels of the options) and/or `text` (when the question allows an answer of the user's own), for the pending `ask_user` question; `chat.inspect` reports it as `pendingQuestion` (`question`, `options`, `allowOther`, `multiSelect`) |
 | `chat.undo`, `chat.rewind`, `chat.runPlan` | `turn`: the turn number |
+| `chat.verify` | `turn`: runs the checks that turn's summary lists as not run (through the app's tools, no Claude turn) and moves each into its checks; `busy` while a turn runs, `invalid_arguments` when there is nothing to verify. Each turn in `chat.inspect` has `summary`: null, or `files` (`path`, `added`, `removed`, `created`), `items` (URIs), `checks` (`tool`, `title`, `passed`: true, false or null for a capture or render, `detail`), `unchecked` (`tool`, `title`, `reason`), `verifying` |
 | `chat.events` | none: the run's `recent` app events and the chat's `idle` ones (events that arrived with no turn running) |
 | `chat.inline` | `uri` (an `mg://` reference), `text`: an inline edit in a hidden chat; its changes are proposed, not made |
 | `chat.accept`, `chat.reject` | none: the chat's latest pending change proposal |

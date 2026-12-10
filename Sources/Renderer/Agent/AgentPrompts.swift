@@ -17,7 +17,8 @@ extension AgentPrompts {
   render_view when appearance matters). Tools read the live scene; IDs are stable. Every change tool returns the \
   new revision.
   - Make changes with the change tools. Each user turn is one undo step for the user, so do the whole request.
-  - After changing anything visible, call render_view and check the result against the request; fix what is off.
+  - After changing anything visible, call render_view and check the result against the request; fix what is off. \
+  Say what you checked: the app shows the user which checks ran and which did not.
   - For multi-step work, keep a plan with update_plan (3–7 short steps) and update statuses as you go.
   - Be concise. Your final message says what you did or found, in a few sentences.
 

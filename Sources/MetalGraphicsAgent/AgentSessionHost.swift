@@ -104,6 +104,10 @@ public protocol AgentSessionHost: AnyObject {
   func graphSummary(since key: String?, label: String) async -> String?
   func graphRecord(_ key: String) async
   func graphTool(_ name: String, _ arguments: AutomationValue, chatID: UUID) async throws -> AgentToolOutcome
+
+  /// The checks the app's rules expect for what a turn changed (files by path from the project
+  /// root, and the items its tools touched); the turn summary lists those it did not run.
+  func expectedChecks(changedFiles: [String], items: [AgentReference]) -> [AgentTurnSummary.Expected]
 }
 
 public extension AgentSessionHost {
@@ -112,6 +116,7 @@ public extension AgentSessionHost {
   func turnContext(chat: AgentChat, turn: AgentTurnInfo?) -> AutomationValue {
     ["mode": .string(chat.mode.rawValue), "turn": .number(Double(chat.nextTurnNumber))]
   }
+  func expectedChecks(changedFiles: [String], items: [AgentReference]) -> [AgentTurnSummary.Expected] { [] }
   func summary(_ tool: String, _ arguments: AutomationValue) -> String { "" }
   func approvalTitle(_ tool: String, _ arguments: AutomationValue) -> String { "Allow \(tool)?" }
   func beginTurn(_ turn: AgentTurnInfo, store: AgentChatStore) -> AgentCheckpoint? { nil }

@@ -125,6 +125,18 @@ final class RendererAgentHost: AgentSessionHost {
 
   func summary(_ tool: String, _ arguments: AutomationValue) -> String { tools.summary(tool, arguments) }
 
+  /// A render is expected after a shader or the scene (an object or a light) changed.
+  func expectedChecks(changedFiles: [String], items: [AgentReference]) -> [AgentTurnSummary.Expected] {
+    Self.rules(changedFiles: changedFiles, items: items)
+  }
+
+  nonisolated static func rules(changedFiles: [String], items: [AgentReference]) -> [AgentTurnSummary.Expected] {
+    let shader = changedFiles.contains { $0.contains("/Shaders/") || $0.hasSuffix(".metal") }
+    let scene = items.contains { $0.kind == .object || $0.kind == .light }
+    guard shader || scene else { return [] }
+    return [.init(tool: "render_view", title: "Render", reason: "the scene or a shader changed", arguments: [:])]
+  }
+
   func approvalTitle(_ tool: String, _ arguments: AutomationValue) -> String {
     if let title = AgentUITools.approvalTitle(tool, arguments) { return title }
     return switch AgentToolHost.definition(tool)?.effect {

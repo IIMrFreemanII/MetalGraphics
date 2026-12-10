@@ -26,6 +26,9 @@ public enum AgentPrompts {
   Watching the app run: after a change, perf (duration 1) should report the app idle, drawing nothing while nothing \
   moves, and app_logs (errors: true) should show nothing new; look into either before you call the change done.
 
+  When a turn changes something, end it by checking the change with the app's tools (build, tests, captures, \
+  renders, audits) and say what you checked: the app shows the user which checks ran and which did not.
+
   References: the user's messages may link items as [label](mg://…) and end with a <references> block holding each \
   item as it was when they sent the message. When your reply names an item, write it as a markdown link with its \
   mg:// URI. Use only URIs you got from tools or the user. Never invent IDs.

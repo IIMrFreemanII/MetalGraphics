@@ -411,6 +411,14 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     actions.answer = { [host] id, answer in
       Task { @MainActor in try? host.session.answer(id, choices: answer.choices, text: answer.text) }
     }
+    actions.verify = { [weak self] turn in
+      self?.onMainAsync { session, chat in try await session.verify(chat: chat, turn: turn.number) }
+    }
+    // The session is main-actor; a frame thread reads the store: no turn of the chat is running.
+    actions.canVerify = { [store, weak self] _ in
+      guard let chat = store.chat(self?.displayedChat ?? store.selectedChatID) else { return false }
+      return !chat.turns.contains { $0.status == .running }
+    }
     return actions
   }
 

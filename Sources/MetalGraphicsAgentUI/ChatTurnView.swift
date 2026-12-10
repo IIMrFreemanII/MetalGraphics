@@ -25,6 +25,9 @@ public struct ChatTurnActions {
   public var runItemAction: (String, AgentReference) -> Void = { _, _ in }
   /// The user answered a choice card (`ask_user`): the labels picked and the text typed.
   public var answer: (UUID, ChoiceAnswer) -> Void = { _, _ in }
+  /// Runs the checks a turn's summary lists as not run, and whether that can start now.
+  public var verify: (AgentTurn) -> Void = { _ in }
+  public var canVerify: (AgentTurn) -> Bool = { _ in false }
 
   public init(
     openReference: @escaping (AgentReference, AgentTurn) -> Void, hoverReference: @escaping (AgentReference?) -> Void,
@@ -60,6 +63,7 @@ public final class ChatTurnView: SingleChildElement {
   private let planSlot = SingleChildElement()
   private let plan = PlanChecklist(items: [])
   private let reply: ChatMessage
+  private let summarySlot = SingleChildElement()
   private let blocksStack = VStack(alignment: .leading, spacing: Theme.current.spacing.sm)
   private let footerStatus = Text("").font(.caption).foregroundColor(.secondaryLabel)
   private var undoButton: Button!
@@ -91,12 +95,16 @@ public final class ChatTurnView: SingleChildElement {
       header
       planSlot
       reply
-      HStack(spacing: spacing.sm) {
-        footerStatus
-        Spacer()
-        undoButton.help("Revert every change this turn made, as one step")
-        rewindButton.help("Restore the scene and shaders to before this turn and continue the chat from here")
-      }.padding(Inset(horizontal: 10))
+      // The slot and the footer share a zero-spacing stack, so an empty slot adds no gap.
+      VStack(alignment: .leading, spacing: 0) {
+        summarySlot
+        HStack(spacing: spacing.sm) {
+          footerStatus
+          Spacer()
+          undoButton.help("Revert every change this turn made, as one step")
+          rewindButton.help("Restore the scene and shaders to before this turn and continue the chat from here")
+        }.padding(Inset(horizontal: 10))
+      }
     }.padding(.bottom, spacing.md)
   }
 
@@ -177,6 +185,14 @@ public final class ChatTurnView: SingleChildElement {
       reply.setDimmed(turn.rewound, context)
     }
     updateBlocks(turn, force: force, context)
+    if force || old.summary != turn.summary || old.status != turn.status {
+      if turn.status != .running, let summary = turn.summary {
+        summarySlot.setChild(TurnSummaryView.make(summary, turn: turn, actions: actions, canVerify: actions.canVerify(turn))
+          .padding(Inset(left: 10, right: 10, bottom: Theme.current.spacing.sm)), context)
+      } else {
+        summarySlot.setChild(EmptyElement(), context)
+      }
+    }
     updateFooter(turn, context)
   }
 
@@ -240,6 +256,15 @@ public final class ChatTurnView: SingleChildElement {
       reply.setContent(views.isEmpty ? [Text(turn.status == .running ? "Working…" : "No reply.").font(.callout).foregroundColor(.secondaryLabel)] : views,
                        context)
     }
+  }
+
+  /// A chip for a reference: its look now, opening it on tap, highlighting it on hover.
+  static func chip(_ reference: AgentReference, turn: AgentTurn, actions: ChatTurnActions) -> ReferenceChip {
+    let display = actions.display(reference, nil)
+    let chip = ReferenceChip(letter: display.letter, hue: display.hue, label: display.label, state: BlockView.chipState(display.state))
+    chip.onTap = { actions.openReference(reference, turn) }
+    chip.onHoverChange = { hovering in actions.hoverReference(hovering ? reference : nil) }
+    return chip
   }
 
   /// The view of one tool card, to expand it when its chip is clicked.

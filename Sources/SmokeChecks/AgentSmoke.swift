@@ -54,6 +54,10 @@ enum AgentSmoke {
       try expect(inspected["pendingQuestion"] == .null, "no question is pending: \(inspected["pendingQuestion"].compact)")
     }
 
+    Check("chat verify of a missing turn") { s in
+      try await s(command("chat.verify", ["turn": 999]).fails(with: "invalid_arguments"))
+    }
+
     Check("agent read tool") { s in
       try await s.command("storybook.select", ["story": "Button/Styles"])
       let text = try await call(s, "story_inspect")

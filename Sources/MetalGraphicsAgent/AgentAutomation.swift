@@ -7,7 +7,7 @@ import MetalGraphicsAutomationProtocol
 public enum AgentAutomation {
   public typealias Command = @MainActor (AutomationValue) async throws -> AutomationValue
 
-  public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "decide", "undo",
+  public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "verify", "decide", "undo",
                                     "rewind", "runPlan", "events", "accept", "reject", "inline", "answer"]
 
   /// Every command, for the session `session()` returns when called.
@@ -81,6 +81,9 @@ public enum AgentAutomation {
         }
         controller.setEffort(effort, chat: chatID)
       }
+    case "verify":
+      guard let number = a["turn"].number.map(Int.init) else { throw AutomationError.invalid("turn must be a turn number.") }
+      try await controller.verify(chat: chatID, turn: number)
     case "inline":
       // An inline edit: a hidden chat with the item attached, whose changes are proposed.
       guard let text = a["text"].string, let uri = a["uri"].string, let reference = AgentReference.parse(uri) else {
@@ -141,8 +144,21 @@ public enum AgentAutomation {
         "references": .array(turn.message.references.map { .string($0.reference.uri) }),
         "rewound": .bool(turn.rewound), "undone": .bool(turn.undone), "canUndo": .bool(controller.canUndo(turn)),
         "plan": .array(turn.plan.map { ["text": .string($0.text), "status": .string($0.status.rawValue)] }),
+        "summary": turn.summary.map(summaryValue) ?? .null,
         "blocks": .array(turn.blocks.map { blockValue($0.block) })]
      })]
+  }
+
+  public static func summaryValue(_ summary: AgentTurnSummary) -> AutomationValue {
+    ["files": .array(summary.files.map {
+       ["path": .string($0.path), "added": .number(Double($0.added)), "removed": .number(Double($0.removed)), "created": .bool($0.created)]
+     }),
+     "items": .array(summary.items.map { .string($0.uri) }),
+     "checks": .array(summary.checks.map {
+       ["tool": .string($0.tool), "title": .string($0.title), "passed": $0.passed.map { .bool($0) } ?? .null, "detail": .string($0.detail)]
+     }),
+     "unchecked": .array(summary.unchecked.map { ["tool": .string($0.tool), "title": .string($0.title), "reason": .string($0.reason)] }),
+     "verifying": .bool(summary.verifying)]
   }
 
   public static func blockValue(_ block: AgentBlock) -> AutomationValue {
