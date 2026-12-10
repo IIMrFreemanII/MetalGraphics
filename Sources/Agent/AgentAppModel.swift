@@ -47,6 +47,8 @@ final class AgentAppModel {
     let inline: AgentInlineRelay
     /// The newest app event handed over.
     var lastEvent = 0
+    /// Where this connection is, apart from the others.
+    var phase: Phase = .connected
 
     init(app: LinkedApp, link: AgentLinkTransport, remote: RemoteAppHost, session: AgentSession, panel: RemoteAgentPanelHost) {
       self.app = app
@@ -135,7 +137,10 @@ final class AgentAppModel {
     var apps: [LinkedApp] = []
     var launchable: [LaunchableApp] = []
     var status = "No app is serving an agent link"
+    /// The selected app: the one whose chats the window shows.
     var connected: String?
+    /// Every connected app, in connect order.
+    var connectedApps: [String] = []
     var connection = 0
     var panel: RemoteAgentPanelHost?
   }
@@ -149,25 +154,55 @@ final class AgentAppModel {
 
   /// Publishes the window's view and tells the window.
   private func changed() {
-    let view = View(apps: apps, launchable: launchableApps, status: status, connected: connection?.app.app, connection: connection == nil ? 0 : connectionNumber,
+    let view = View(apps: apps, launchable: launchableApps, status: status, connected: connection?.app.app,
+                    connectedApps: connections.map(\.app.app), connection: connection == nil ? 0 : connectionNumber,
                     panel: connection?.panel)
     Self.box.lock.withLock { Self.box.value = view }
     Self.changes.notify()
   }
   private(set) var apps: [LinkedApp] = []
-  private(set) var connection: Connection?
-  private(set) var phase: Phase = .disconnected
+  /// Every connected app, in connect order.
+  private(set) var connections: [Connection] = []
+  /// The app whose chats the window shows and the `chat.*` commands drive.
+  private(set) var selectedApp: String?
+  /// The selected app's connection.
+  var connection: Connection? { selectedApp.flatMap { name in connections.first { $0.app.app == name } } }
+  /// The app being built and started by `launch`.
+  private var launchingApp: String?
+  /// Why the last launch failed; shown while no connection is selected.
+  var lastFailure: String?
+  /// `.launching` while an app is built and started, else the selected connection's phase. With
+  /// nothing selected, the last launch's failure (`.failed`), else `.disconnected`.
+  var phase: Phase {
+    if let launchingApp { return .launching(launchingApp) }
+    if let connection { return connection.phase }
+    if let lastFailure { return .failed(lastFailure) }
+    return .disconnected
+  }
   /// What the status row says.
   var status: String {
-    switch phase {
-    case .disconnected: apps.isEmpty ? "No app is serving an agent link" : "Not connected"
-    case .connected: "\(connection?.app.app ?? "App") · connected"
-    case .building: "Building \(connection?.app.app ?? "the app")…"
-    case .relaunching: "Relaunching \(connection?.app.app ?? "the app")…"
-    case .launching(let app): "Building and starting \(app)…"
-    case .waiting: "\(connection?.app.app ?? "The app") quit · waiting for it to come back"
-    case .failed(let message): message
+    if let connection {
+      let name = connection.app.app
+      switch connection.phase {
+      case .disconnected: return apps.isEmpty ? "No app is serving an agent link" : "Not connected"
+      case .connected: return "\(name) · connected"
+      case .building: return "Building \(name)…"
+      case .relaunching: return "Relaunching \(name)…"
+      case .launching(let app): return "Building and starting \(app)…"
+      case .waiting: return "\(name) quit · waiting for it to come back"
+      case .failed(let message): return message
+      }
     }
+    if let launchingApp { return "Building and starting \(launchingApp)…" }
+    if let lastFailure { return lastFailure }
+    return apps.isEmpty ? "No app is serving an agent link" : "Not connected"
+  }
+
+  /// Selects `name`'s connection (nil: none); the window swaps its chat when the selection changes.
+  private func select(_ name: String?) {
+    guard selectedApp != name else { return }
+    selectedApp = name
+    connectionNumber += 1
   }
   /// An app the Agent app can show: one it can launch, or one serving a link.
   struct LaunchableApp: Equatable, Sendable {
@@ -203,16 +238,19 @@ final class AgentAppModel {
     followConnectedApp()
   }
 
-  /// The connected app's process no longer serves its link (discovery skips dead processes):
+  /// A connected app's process no longer serves its link (discovery skips dead processes):
   /// reattach to the app's newest instance if one serves a link, else wait for one. Only while
   /// connected or waiting: `app_relaunch` replaces the process itself while building or relaunching.
+  /// Each connection follows its own app.
   private func followConnectedApp() {
-    guard let connection, phase == .connected || phase == .waiting, !apps.contains(connection.app) else { return }
-    guard let next = apps.last(where: { $0.app == connection.app.app }) else {
-      if phase != .waiting { set(.waiting) }
-      return
+    for connection in connections {
+      guard connection.phase == .connected || connection.phase == .waiting, !apps.contains(connection.app) else { continue }
+      guard let next = apps.last(where: { $0.app == connection.app.app }) else {
+        if connection.phase != .waiting { set(.waiting, for: connection) }
+        continue
+      }
+      reattach(connection, to: next)
     }
-    reattach(connection, to: next)
   }
 
   /// Points the connection at another process of its app: the same session, chats and turn.
@@ -224,7 +262,7 @@ final class AgentAppModel {
     // The new process's earlier events are not this agent's to answer: start after them.
     let earlier = (try? connection.link.send(["op": "agent.inbox.take", "afterEvent": 0, "eventsOnly": true])).flatMap { try? AgentLinkWire.decode([AgentEventRecord].self, $0["events"]) }
     connection.lastEvent = earlier?.map(\.id).max() ?? 0
-    set(.connected)
+    set(.connected, for: connection)
   }
 
   /// Connects to `app` (the newest instance serving one): its own session and chats.
@@ -233,11 +271,15 @@ final class AgentAppModel {
     guard let app = apps.last(where: { $0.app == name }) else {
       throw AutomationError("no_app", "\(name) is not serving an agent link. Launch a debug build of it.")
     }
-    if connection?.app == app {
+    // Already connected to this app (whichever process): select it. A newer instance is picked up
+    // by `followConnectedApp` once the old one is gone.
+    if connections.contains(where: { $0.app.app == name }) {
+      select(name)
+      changed()
       environment.remember(name)
       return
     }
-    disconnect()
+    lastFailure = nil
     let link = environment.makeLink(app)
     let remote = try RemoteAppHost(link: link)
     remote.descriptions["app_relaunch"] = "Build \(remote.appName) and relaunch it now, then continue: the turn goes on in this chat once it is back with its state (story, args). Use it when a hot reload cannot apply the change (a new stored property, a new story in the catalog). On a build failure you get the diagnostics."
@@ -245,17 +287,16 @@ final class AgentAppModel {
                                environment: environment.sessionEnvironment, transportFactory: environment.transportFactory)
     let connection = Connection(app: app, link: link, remote: remote, session: session,
                                 panel: RemoteAgentPanelHost(session: session, link: link))
-    remote.intercept = { [weak self] tool, arguments, turn in
-      guard tool == "app_relaunch", let self else { return nil }
-      return await self.relaunch(reason: arguments["reason"].string ?? "", turn: turn)
+    remote.intercept = { [weak self, weak connection] tool, arguments, turn in
+      guard tool == "app_relaunch", let self, let connection else { return nil }
+      return await self.relaunch(connection, reason: arguments["reason"].string ?? "", turn: turn)
     }
-    self.connection = connection
-    connectionNumber += 1
+    connections.append(connection)
+    select(name)
     _ = try? link.send(["op": "agent.attach", "attached": true])
     // The app's earlier events are not this agent's to answer: start after them.
     let earlier = (try? link.send(["op": "agent.inbox.take", "afterEvent": 0, "eventsOnly": true])).flatMap { try? AgentLinkWire.decode([AgentEventRecord].self, $0["events"]) }
     connection.lastEvent = earlier?.map(\.id).max() ?? 0
-    phase = .connected
     startPolling()
     changed()
     environment.remember(name)
@@ -271,29 +312,45 @@ final class AgentAppModel {
       return ["error": AutomationError.invalid("unknown op").value]
     }
     Task { @MainActor in
-      if self.connection?.app.app != app { try? await self.launch(app: app) }
+      if self.connections.contains(where: { $0.app.app == app }) {
+        try? self.connect(app: app)
+      } else {
+        try? await self.launch(app: app)
+      }
       self.environment.activate()
     }
     return ["accepted": true]
   }
 
+  /// Disconnects the selected app.
   func disconnect() {
-    poller?.cancel()
-    poller = nil
-    if let connection {
+    guard let selectedApp else {
+      changed()
+      return
+    }
+    disconnect(app: selectedApp)
+  }
+
+  /// Disconnects `app` only. If it was selected, the last remaining connection is.
+  func disconnect(app name: String) {
+    if let connection = connections.first(where: { $0.app.app == name }) {
       connection.session.stop()
       _ = try? connection.link.send(["op": "agent.attach", "attached": false])
+      connections.removeAll { $0 === connection }
+      if selectedApp == name { select(connections.last?.app.app) }
     }
-    connection = nil
-    phase = .disconnected
+    if connections.isEmpty {
+      poller?.cancel()
+      poller = nil
+    }
     changed()
   }
 
   // MARK: - The inbox
 
+  /// One poller for all connections: started with the first, cancelled when none remain.
   private func startPolling() {
-    poller?.cancel()
-    guard environment.pollInterval > 0 else { return }
+    guard poller == nil, environment.pollInterval > 0 else { return }
     let interval = environment.pollInterval
     poller = Task { @MainActor [weak self] in
       while !Task.isCancelled {
@@ -308,9 +365,14 @@ final class AgentAppModel {
   /// and item actions' prompts (sent as the app would have).
   /// A failed read, or waiting, looks for the app's process again (`followConnectedApp`).
   func pollOnce() async {
-    guard let connection else { return }
-    if phase == .waiting { refreshApps(); return }
-    guard phase == .connected else { return }
+    for connection in connections where connections.contains(where: { $0 === connection }) {
+      await poll(connection)
+    }
+  }
+
+  private func poll(_ connection: Connection) async {
+    if connection.phase == .waiting { refreshApps(); return }
+    guard connection.phase == .connected else { return }
     guard let inbox = try? await connection.link.sendAsync(["op": "agent.inbox.take", "afterEvent": .number(Double(connection.lastEvent))]) else {
       refreshApps()
       return
@@ -343,35 +405,40 @@ final class AgentAppModel {
   /// reconnects and puts the state back. The turn goes on in the same Claude Code process.
   func relaunch(reason: String, turn: AgentTurnInfo) async -> AgentToolOutcome {
     guard let connection else { return .text("No app is connected.", isError: true) }
+    return await relaunch(connection, reason: reason, turn: turn)
+  }
+
+  /// `app_relaunch` of one connection: its phase, remote, link and app.
+  func relaunch(_ connection: Connection, reason: String, turn: AgentTurnInfo) async -> AgentToolOutcome {
     let remote = connection.remote
     guard let root = remote.launchProfile.projectRoot, let executable = remote.executable else {
       return .text("\(remote.appName) has no project folder or executable to rebuild.", isError: true)
     }
     let started = Date()
-    set(.building)
+    set(.building, for: connection)
     let stopped: @Sendable () async -> Bool = { [weak turn] in await MainActor.run { turn?.isStopping ?? true } }
     let build = await environment.run.run(["swift", "build", "--product", remote.appName], root, stopped)
     let report = AgentBuildReport.parse(build.output, root: root, status: build.status, seconds: build.seconds, cancelled: build.cancelled)
     guard report.succeeded else {
-      set(.connected)
+      set(.connected, for: connection)
       var outcome = AgentToolOutcome.json(report.value)
       outcome.isError = true
       outcome.summary = report.summary(remote.appName) + "; still running the old build"
       return outcome
     }
     let state = try? remote.captureState()
-    set(.relaunching)
+    set(.relaunching, for: connection)
     let oldPID = connection.app.pid
     await environment.terminate(oldPID)
     let pid: Int32
     do { pid = try environment.launch(executable, root) } catch {
-      set(.failed("\(remote.appName) did not start: \(error)"))
+      set(.failed("\(remote.appName) did not start: \(error)"), for: connection)
       return .text("\(remote.appName) was built but did not start: \(error)", isError: true)
     }
     // Wait for the new process's link.
     let found = await waitForLink(app: connection.app.app, pid: pid)
     guard let found else {
-      set(.failed("\(remote.appName) did not come back"))
+      set(.failed("\(remote.appName) did not come back"), for: connection)
       return .text("\(remote.appName) was relaunched (pid \(pid)) but did not serve its link within \(Int(environment.relaunchTimeout)) s.", isError: true)
     }
     environment.reconnect(connection.link, found)
@@ -381,7 +448,7 @@ final class AgentAppModel {
     var restored = false
     if let state { restored = (try? remote.restoreState(state, turn: turn)) != nil }
     _ = try? connection.link.send(["op": "agent.attach", "attached": true])
-    set(.connected)
+    set(.connected, for: connection)
     var outcome = AgentToolOutcome.json([
       "relaunched": true, "app": .string(remote.appName), "reason": .string(reason), "pid": .number(Double(pid)),
       "seconds": .number((Date().timeIntervalSince(started) * 10).rounded() / 10), "buildSeconds": .number((build.seconds * 10).rounded() / 10),
@@ -422,31 +489,40 @@ final class AgentAppModel {
     guard let root = environment.sourceRoot else {
       throw AutomationError("no_source", "The Agent app has no source tree to build \(name) in (a release build, or METALGRAPHICS_SOURCE_ROOT unset).")
     }
-    if case .launching(let other) = phase {
+    if let other = launchingApp {
       throw AutomationError("busy", "\(other) is being built and started; wait for it.")
     }
-    if connection != nil { disconnect() }
-    set(.launching(name))
+    lastFailure = nil
+    launchingApp = name
+    changed()
     let build = await environment.run.run(["swift", "build", "--product", name], root, { false })
     let report = AgentBuildReport.parse(build.output, root: root, status: build.status, seconds: build.seconds, cancelled: build.cancelled)
     guard report.succeeded else {
-      set(.failed("\(name) did not build: " + report.summary(name)))
+      endLaunch(failure: "\(name) did not build: " + report.summary(name))
       throw AutomationError("build_failed", report.summary(name))
     }
     let pid: Int32
     do { pid = try environment.launch(root.appendingPathComponent(".build/debug/\(name)").path, root) } catch {
-      set(.failed("\(name) did not start: \(error)"))
+      endLaunch(failure: "\(name) did not start: \(error)")
       throw AutomationError("launch_failed", "\(name) was built but did not start: \(error)")
     }
     guard await waitForLink(app: name, pid: pid) != nil else {
-      set(.failed("\(name) did not serve its link"))
+      endLaunch(failure: "\(name) did not serve its link")
       throw AutomationError("launch_timeout", "\(name) started (pid \(pid)) but did not serve its agent link within \(Int(environment.relaunchTimeout)) s.")
     }
+    endLaunch(failure: nil)
     try connect(app: name)
   }
 
-  private func set(_ phase: Phase) {
-    self.phase = phase
+  /// Ends `launch`: clears the busy mark and records why it failed, if it did.
+  private func endLaunch(failure: String?) {
+    launchingApp = nil
+    lastFailure = failure
+    changed()
+  }
+
+  private func set(_ phase: Phase, for connection: Connection) {
+    connection.phase = phase
     changed()
   }
 }

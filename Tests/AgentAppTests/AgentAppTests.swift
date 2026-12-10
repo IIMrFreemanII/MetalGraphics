@@ -15,6 +15,12 @@ final class AgentAppTests: XCTestCase {
   private var target: AgentSession!
   private var model: AgentAppModel!
   private var pids: [Int32] = [100]
+  /// A second app, "Tool2": it appears in `discover` only in the tests that fill `pids2`.
+  private var tiny2: TinyHost!
+  private var target2: AgentSession!
+  private var pids2: [Int32] = []
+  private final class Built: @unchecked Sendable { var product = "" }
+  private let built = Built()
   private var terminated: [Int32] = []
   private var reconnected: [Int32] = []
   private var remembered: String?
@@ -34,10 +40,16 @@ final class AgentAppTests: XCTestCase {
     tiny = TinyHost()
     target = AgentSession(store: AgentChatStore(directory: nil), host: tiny)
     let server = target.link
+    tiny2 = TinyHost(name: "Tool2")
+    target2 = AgentSession(store: AgentChatStore(directory: nil), host: tiny2)
+    let server2 = target2.link
     model = AgentAppModel()
     var environment = AgentAppModel.Environment()
-    environment.discover = { [unowned self] in self.pids.map { AgentAppModel.LinkedApp(app: "Tiny", pid: $0, socket: "tiny-\($0)") } }
-    environment.makeLink = { _ in InProcessAgentLink(server) }
+    environment.discover = { [unowned self] in
+      self.pids.map { AgentAppModel.LinkedApp(app: "Tiny", pid: $0, socket: "tiny-\($0)") }
+        + self.pids2.map { AgentAppModel.LinkedApp(app: "Tool2", pid: $0, socket: "tool2-\($0)") }
+    }
+    environment.makeLink = { InProcessAgentLink($0.app == "Tool2" ? server2 : server) }
     environment.reconnect = { [unowned self] _, app in self.reconnected.append(app.pid) }
     environment.store = { _ in AgentChatStore(directory: nil) }
     environment.sessionEnvironment = ["METALGRAPHICS_CLAUDE_EXECUTABLE": "/bin/echo", "METALGRAPHICS_AGENT_BRIDGE": "/bin/echo"]
@@ -45,6 +57,7 @@ final class AgentAppTests: XCTestCase {
     environment.relaunchTimeout = 2
     let build = self.build
     environment.launchable = ["Tiny"]
+    let built = self.built
     environment.sourceRoot = URL(fileURLWithPath: "/tmp/tiny-root")
     environment.rememberedApp = { [unowned self] in self.remembered }
     environment.remember = { [unowned self] in self.remembered = $0 }
@@ -52,11 +65,20 @@ final class AgentAppTests: XCTestCase {
     counter.count = 0
     environment.run = AgentProcessRunner { arguments, _, _ in
       counter.count += 1
-      XCTAssertEqual(arguments, ["swift", "build", "--product", "Tiny"])
+      XCTAssertEqual(arguments.prefix(3), ["swift", "build", "--product"])
+      built.product = arguments.last ?? ""
       return build.status == 0 ? .init(output: "Build complete!", status: 0, seconds: 1.5)
         : .init(output: "/tmp/tiny/Sources/A.swift:3:7: error: cannot find 'x' in scope", status: 1, seconds: 0.5)
     }
-    environment.launch = { [unowned self] executable, _ in self.launchedExecutables.append(executable); self.pids = [200]; return 200 }
+    environment.launch = { [unowned self] executable, _ in
+      self.launchedExecutables.append(executable)
+      if built.product == "Tool2" {
+        self.pids2 = [201]
+        return 201
+      }
+      self.pids = [200]
+      return 200
+    }
     environment.terminate = { [unowned self] pid in self.terminated.append(pid) }
     model.environment = environment
   }
@@ -114,7 +136,9 @@ final class AgentAppTests: XCTestCase {
     XCTAssertEqual(model.launchableApps, [AgentAppModel.LaunchableApp(app: "Tiny", pid: nil)])
   }
 
-  override func tearDown() async throws { model.disconnect() }
+  override func tearDown() async throws {
+    while !model.connections.isEmpty { model.disconnect() }
+  }
 
   func testConnectingGivesTheAppItsOwnSessionOnItsHost() throws {
     try model.connect(app: "Tiny")
@@ -231,6 +255,118 @@ final class AgentAppTests: XCTestCase {
     XCTAssertEqual(model.connection?.app.pid, 400)
   }
 
+  // MARK: - Several connections
+
+  private func connectBoth() throws -> (a: AgentAppModel.Connection, b: AgentAppModel.Connection) {
+    pids2 = [101]
+    try model.connect(app: "Tiny")
+    try model.connect(app: "Tool2")
+    return (try XCTUnwrap(model.connections.first { $0.app.app == "Tiny" }), try XCTUnwrap(model.connections.first { $0.app.app == "Tool2" }))
+  }
+
+  func testConnectingToAnotherAppKeepsTheFirstAndSelectsTheNew() throws {
+    let (a, b) = try connectBoth()
+    XCTAssertEqual(model.connections.count, 2)
+    XCTAssertEqual(model.selectedApp, "Tool2")
+    XCTAssertTrue(model.connection === b)
+    XCTAssertTrue(model.session === b.session)
+    XCTAssertEqual(AgentAppModel.view.connectedApps, ["Tiny", "Tool2"])
+    XCTAssertEqual(AgentAppModel.view.connected, "Tool2")
+    XCTAssertEqual(a.phase, .connected)
+    XCTAssertTrue(target.link.attached)
+    XCTAssertTrue(target2.link.attached)
+    let before = AgentAppModel.view.connection
+
+    try model.connect(app: "Tiny")
+    XCTAssertEqual(model.connections.count, 2, "no new connection")
+    XCTAssertTrue(model.connection === a)
+    XCTAssertEqual(model.selectedApp, "Tiny")
+    XCTAssertNotEqual(AgentAppModel.view.connection, before, "the window swaps its chat when the selection changes")
+    XCTAssertEqual(remembered, "Tiny")
+  }
+
+  func testPollOnceHandsEachAppItsOwnMessages() async throws {
+    let (a, b) = try connectBoth()
+    XCTAssertTrue(target.link.forward(text: "for Tiny", mode: .ask, references: []))
+    XCTAssertTrue(target2.link.forward(text: "for Tool2", mode: .ask, references: []))
+    await model.pollOnce()
+    func sent(_ session: AgentSession) -> [String] {
+      session.store.summaries.compactMap { session.store.chat($0.id) }.flatMap(\.turns).map(\.message.text)
+    }
+    XCTAssertEqual(sent(a.session).filter { $0.hasPrefix("for ") }, ["for Tiny"])
+    XCTAssertEqual(sent(b.session).filter { $0.hasPrefix("for ") }, ["for Tool2"])
+  }
+
+  func testDisconnectingOneAppLeavesTheOtherConnectedAndSelected() throws {
+    let (a, _) = try connectBoth()
+    model.disconnect(app: "Tool2")
+    XCTAssertEqual(model.connections.count, 1)
+    XCTAssertTrue(model.connection === a)
+    XCTAssertEqual(model.selectedApp, "Tiny")
+    XCTAssertEqual(model.phase, .connected)
+    XCTAssertFalse(target2.link.attached)
+    XCTAssertTrue(target.link.attached)
+    model.disconnect(app: "Tiny")
+    XCTAssertNil(model.selectedApp)
+    XCTAssertEqual(model.phase, .disconnected)
+  }
+
+  func testRelaunchThroughOneAppsInterceptRelaunchesOnlyThatApp() async throws {
+    let (a, b) = try connectBoth()
+    let intercept = try XCTUnwrap(b.remote.intercept)
+    let turn = AgentTurnInfo(chatID: UUID(), turnID: UUID(), turnNumber: 1, mode: .auto, isInline: false)
+    let result = await intercept("app_relaunch", ["reason": "x"], turn)
+    let outcome = try XCTUnwrap(result)
+    XCTAssertFalse(outcome.isError, outcome.recordText)
+    XCTAssertEqual(b.app.pid, 201)
+    XCTAssertEqual(b.phase, .connected)
+    XCTAssertEqual(terminated, [101])
+    XCTAssertEqual(a.app.pid, 100, "the other app is untouched")
+    XCTAssertEqual(a.phase, .connected)
+  }
+
+  func testOneAppQuittingWaitsWhileTheOtherStaysConnected() throws {
+    let (a, b) = try connectBoth()
+    pids2 = []
+    model.refreshApps()
+    XCTAssertEqual(b.phase, .waiting)
+    XCTAssertEqual(a.phase, .connected)
+    XCTAssertEqual(model.connections.count, 2)
+  }
+
+  func testAgentStatusListsEveryConnection() async throws {
+    let shared = AgentAppModel.shared
+    let saved = shared.environment
+    shared.environment = model.environment
+    defer {
+      while !shared.connections.isEmpty { shared.disconnect() }
+      shared.environment = saved
+    }
+    pids2 = [101]
+    try shared.connect(app: "Tiny")
+    try shared.connect(app: "Tool2")
+    try shared.connect(app: "Tiny")
+    let commands = AgentApp.automationCommands
+    let status = try await XCTUnwrap(commands["agent.status"])(.null)
+    let rows = status["connections"].array ?? []
+    XCTAssertEqual(rows.compactMap { $0["app"].string }, ["Tiny", "Tool2"])
+    XCTAssertEqual(rows.compactMap { $0["selected"].bool }, [true, false])
+    XCTAssertEqual(rows.compactMap { $0["phase"].string }, ["connected", "connected"])
+    XCTAssertEqual(status["connected"].string, "Tiny")
+    let apps = try await XCTUnwrap(commands["agent.apps"])(.null)
+    XCTAssertEqual((apps["connections"].array ?? []).compactMap(\.string), ["Tiny", "Tool2"])
+
+    _ = try await XCTUnwrap(commands["agent.disconnect"])(["app": "Tiny"])
+    XCTAssertEqual(shared.connections.map(\.app.app), ["Tool2"])
+    XCTAssertEqual(shared.selectedApp, "Tool2")
+    do {
+      _ = try await XCTUnwrap(commands["agent.disconnect"])(["app": "Nope"])
+      XCTFail("an unknown app is invalid")
+    } catch {}
+    _ = try await XCTUnwrap(commands["agent.disconnect"])(.null)
+    XCTAssertTrue(shared.connections.isEmpty)
+  }
+
   func testTheAutomationCommandsReportTheApps() async throws {
     let apps = try await XCTUnwrap(AgentApp.automationCommands["agent.apps"])(.null)
     XCTAssertNotNil(apps["apps"].array)
@@ -244,9 +380,11 @@ final class AgentAppTests: XCTestCase {
 final class TinyHost: AgentSessionHost {
   var counter = 0
   var restored: [Int] = []
+  let name: String
+  init(name: String = "Tiny") { self.name = name }
   let root = FileManager.default.temporaryDirectory.appendingPathComponent("tiny", isDirectory: true)
-  var appName: String { "Tiny" }
-  var launchProfile: AgentLaunchProfile { AgentLaunchProfile(toolServer: "tiny", projectRoot: root) }
+  var appName: String { name }
+  var launchProfile: AgentLaunchProfile { AgentLaunchProfile(toolServer: name.lowercased(), projectRoot: root) }
   var systemPrompt: String { "Tiny." }
   var catalog: AgentToolCatalog {
     AgentToolCatalog(definitions: [

@@ -43,9 +43,17 @@ final class AgentRoot: SingleChildElement {
     var rows: [UIElement] = []
     for app in view.launchable {
       guard let pid = app.pid else { continue }
-      rows.append(SidebarLink(app.app, selected: view.connected == app.app) {
+      let isConnected = view.connectedApps.contains(app.app)
+      let link = SidebarLink(app.app, icon: isConnected ? .checkmark : nil, selected: view.connected == app.app) {
         Task { @MainActor in try? AgentAppModel.shared.connect(app: app.app) }
-      }.help("Work on \(app.app) (process \(pid))"))
+      }.help("Work on \(app.app) (process \(pid))" + (isConnected ? " · connected" : ""))
+      if isConnected {
+        rows.append(link.contextMenu {
+          MenuItem("Disconnect") { Task { @MainActor in AgentAppModel.shared.disconnect(app: app.app) } }
+        })
+      } else {
+        rows.append(link)
+      }
     }
     let stopped = view.launchable.filter { $0.pid == nil }
     if !stopped.isEmpty {
@@ -92,7 +100,8 @@ final class AgentRoot: SingleChildElement {
     guard let context else { return }
     let view = AgentAppModel.view
     statusText.setText(view.status, context)
-    if view.launchable != shown.launchable || view.apps != shown.apps || view.connected != shown.connected {
+    if view.launchable != shown.launchable || view.apps != shown.apps || view.connected != shown.connected
+        || view.connectedApps != shown.connectedApps {
       appsList.replaceChildren(Self.rows(view), context)
     }
     if view.connection != shown.connection {

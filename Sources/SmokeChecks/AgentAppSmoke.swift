@@ -10,6 +10,7 @@ public enum AgentAppSmoke {
       try await s(Wait(.shown("Agent")))
       let status = try await s.command("agent.status")
       try expect(status["phase"].string != nil && status["status"].string != nil, "agent.status: \(status.compact)")
+      try expect(status["connections"].array?.isEmpty == true, "agent.status connections: \(status.compact)")
     }
 
     Check("apps and chat commands") { s in
@@ -23,6 +24,12 @@ public enum AgentAppSmoke {
       do {
         _ = try await s.command("agent.connect", ["app": "NoSuchApp"])
         throw SmokeFailure("agent.connect to a missing app did not fail")
+      } catch let error as SmokeFailure where error.message.contains("did not fail") {
+        throw error
+      } catch {}
+      do {
+        _ = try await s.command("agent.disconnect", ["app": "Nope"])
+        throw SmokeFailure("agent.disconnect of an app that is not connected did not fail")
       } catch let error as SmokeFailure where error.message.contains("did not fail") {
         throw error
       } catch {}

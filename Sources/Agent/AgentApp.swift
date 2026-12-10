@@ -41,7 +41,7 @@ enum AgentApp {
     }
     model.refreshApps()
     let wanted = ProcessInfo.processInfo.environment["METALGRAPHICS_AGENT_APP"] ?? model.environment.rememberedApp()
-    if model.connection == nil {
+    if model.connections.isEmpty {
       if let app = wanted.flatMap({ name in model.apps.first { $0.app == name } }) {
         try? model.connect(app: app.app)
       } else if let wanted, model.environment.launchable.contains(wanted), model.environment.sourceRoot != nil {
@@ -54,7 +54,7 @@ enum AgentApp {
       while true {
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         model.refreshApps()
-        if model.connection == nil, model.phase == .disconnected, let app = model.apps.first(where: { wanted == nil || $0.app == wanted }) {
+        if model.connections.isEmpty, model.phase == .disconnected, let app = model.apps.first(where: { wanted == nil || $0.app == wanted }) {
           try? model.connect(app: app.app)
         }
       }
@@ -66,8 +66,9 @@ enum AgentApp {
     AutomationApp(scenes: [scene], configure: { _ in }, commands: automationCommands)
   }
 
-  /// `chat.*` and `agent.*` for the connected app's session, and the Agent app's own:
-  /// `agent.apps`, `agent.connect`, `agent.disconnect`, `agent.status`, `agent.launchable` (the apps it
+  /// `chat.*` and `agent.*` for the selected app's session, and the Agent app's own:
+  /// `agent.apps`, `agent.connect` (adds a connection and selects it), `agent.disconnect` (the
+  /// selected one, or `app`), `agent.status`, `agent.launchable` (the apps it
   /// can launch and which run) and `agent.launch` (build and start one that is not running, then connect).
   @MainActor static var automationCommands: [String: AutomationHost.Command] {
     var commands = AgentAutomation.commands { AgentAppModel.shared.session }
@@ -75,7 +76,8 @@ enum AgentApp {
       let model = AgentAppModel.shared
       model.refreshApps()
       return ["apps": .array(model.apps.map { ["app": .string($0.app), "pid": .number(Double($0.pid))] }),
-              "connected": model.connection.map { .string($0.app.app) } ?? .null, "status": .string(model.status)]
+              "connected": model.connection.map { .string($0.app.app) } ?? .null,
+              "connections": .array(model.connections.map { .string($0.app.app) }), "status": .string(model.status)]
     }
     commands["agent.connect"] = { a in
       guard let app = a["app"].string else { throw AutomationError.invalid("app is required.") }
@@ -95,25 +97,39 @@ enum AgentApp {
       try await AgentAppModel.shared.launch(app: app)
       return ["connected": .string(app), "status": .string(AgentAppModel.shared.status)]
     }
-    commands["agent.disconnect"] = { _ in
-      AgentAppModel.shared.disconnect()
-      return ["status": .string(AgentAppModel.shared.status)]
+    commands["agent.disconnect"] = { a in
+      let model = AgentAppModel.shared
+      if let app = a["app"].string {
+        guard model.connections.contains(where: { $0.app.app == app }) else {
+          throw AutomationError.invalid("\(app) is not connected.")
+        }
+        model.disconnect(app: app)
+      } else {
+        model.disconnect()
+      }
+      return ["status": .string(model.status)]
     }
     commands["agent.status"] = { _ in
       let model = AgentAppModel.shared
-      let phase: String = switch model.phase {
-      case .disconnected: "disconnected"
-      case .connected: "connected"
-      case .building: "building"
-      case .relaunching: "relaunching"
-      case .launching: "launching"
-      case .waiting: "waiting"
-      case .failed: "failed"
+      func name(_ phase: AgentAppModel.Phase) -> String {
+        switch phase {
+        case .disconnected: "disconnected"
+        case .connected: "connected"
+        case .building: "building"
+        case .relaunching: "relaunching"
+        case .launching: "launching"
+        case .waiting: "waiting"
+        case .failed: "failed"
+        }
+      }
+      let phase = name(model.phase)
+      let connections = model.connections.map { connection -> AutomationValue in
+        ["app": .string(connection.app.app), "phase": .string(name(connection.phase)), "selected": .bool(connection.app.app == model.selectedApp)]
       }
       var launching = AutomationValue.null
       if case .launching(let app) = model.phase { launching = .string(app) }
       return ["phase": .string(phase), "status": .string(model.status), "connected": model.connection.map { .string($0.app.app) } ?? .null,
-              "launching": launching,
+              "launching": launching, "connections": .array(connections),
               "tools": .number(Double(model.connection?.remote.catalog.definitions.count ?? 0))]
     }
     return commands
