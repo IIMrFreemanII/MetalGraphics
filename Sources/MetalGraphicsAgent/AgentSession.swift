@@ -282,7 +282,7 @@ public final class AgentSession {
     }
     let arguments = ClaudeCommand.arguments(profile: profile, session: chat.sessionID, resume: chat.sessionStarted,
                                             model: AgentModels.resolved(chat.model), effort: chat.effort,
-                                            systemPrompt: host.systemPrompt, mcpConfig: config, tools: offeredTools(for: chat).map(\.name))
+                                            systemPrompt: host.systemPrompt + (profile.projectRoot.map(AgentPrompts.repository) ?? ""), mcpConfig: config, tools: offeredTools(for: chat).map(\.name))
     return ClaudeLaunch(executable: executable, arguments: arguments, environment: ClaudeCommand.environment(base: environment),
                         directory: directory, toolSocket: socket, toolToken: token)
   }

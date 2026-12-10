@@ -290,7 +290,7 @@ final class StorybookAgentTests: StorybookTestCase {
     let profile = StorybookAgent.launchProfile
     XCTAssertEqual(profile.toolServer, "storybook")
     XCTAssertNotNil(profile.projectRoot)
-    XCTAssertEqual(profile.builtIns, ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "Skill"])
+    XCTAssertEqual(profile.builtIns, ["Read", "Edit", "Write", "Glob", "Grep", "Bash"])
     XCTAssertTrue(StorybookAgent.shared.host.systemPrompt.contains("component agent inside Storybook"))
     XCTAssertTrue(StorybookAgent.shared.host.systemPrompt.contains("The app graph:"))
   }

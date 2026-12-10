@@ -179,17 +179,17 @@ final class AgentPermissionGateTests: XCTestCase {
     XCTAssertEqual(AgentPermissionGate.answer(false, input: [:], message: "no"), ["behavior": "deny", "message": "no"])
   }
 
-  func testCommandLineForBuiltInsUsesThePromptToolAndProjectSettings() {
+  func testCommandLineForBuiltInsUsesThePromptToolAndNoSettingsFiles() {
     let profile = AgentLaunchProfile(toolServer: "storybook", builtIns: ["Read", "Edit"], projectRoot: root)
     let arguments = ClaudeCommand.arguments(profile: profile, session: UUID(), resume: false, model: nil, systemPrompt: "x",
                                             mcpConfig: URL(fileURLWithPath: "/tmp/m.json"), tools: ["story_select"])
     XCTAssertFalse(arguments.contains("--restricted"))
     XCTAssertEqual(arguments[arguments.firstIndex(of: "--tools")! + 1], "Read,Edit")
     XCTAssertEqual(arguments[arguments.firstIndex(of: "--permission-prompt-tool")! + 1], "mcp__storybook__approve")
-    XCTAssertEqual(arguments[arguments.firstIndex(of: "--setting-sources")! + 1], "project")
+    XCTAssertEqual(arguments[arguments.firstIndex(of: "--setting-sources")! + 1], "", "CLAUDE.md and skills are named in the prompt, not loaded")
     XCTAssertEqual(arguments[arguments.firstIndex(of: "--permission-mode")! + 1], "default")
     XCTAssertTrue(arguments.contains("mcp__storybook__story_select"))
-    XCTAssertFalse(arguments.contains("--disable-slash-commands"), "Project skills stay available")
+    XCTAssertTrue(arguments.contains("--disable-slash-commands"))
 
     let isolated = ClaudeCommand.arguments(profile: AgentLaunchProfile(toolServer: "renderer"), session: UUID(), resume: true, model: "sonnet",
                                            systemPrompt: "x", mcpConfig: URL(fileURLWithPath: "/tmp/m.json"), tools: ["a"])

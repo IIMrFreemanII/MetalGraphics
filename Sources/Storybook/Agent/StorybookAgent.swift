@@ -87,7 +87,7 @@ final class StorybookAgent {
   static var launchProfile: AgentLaunchProfile {
     let root = sourceRoot
     return AgentLaunchProfile(toolServer: "storybook",
-                              builtIns: root == nil ? [] : ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "Skill"],
+                              builtIns: root == nil ? [] : ["Read", "Edit", "Write", "Glob", "Grep", "Bash"],
                               projectRoot: root)
   }
 

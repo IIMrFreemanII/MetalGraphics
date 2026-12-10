@@ -54,6 +54,27 @@ public enum AgentPrompts {
   """
 
   /// The stream-json user message for a turn (or a message sent while one runs).
+  /// The system prompt's last part for an agent working in a source folder: the project's
+  /// `CLAUDE.md` and skills are not loaded up front (they cost every turn), so this names them
+  /// to read with Read when the work needs them. Empty when the folder has neither.
+  public static func repository(root: URL) -> String {
+    let files = FileManager.default
+    let hasGuide = files.fileExists(atPath: root.appendingPathComponent("CLAUDE.md").path)
+    let skillsFolder = root.appendingPathComponent(".claude/skills")
+    let skills = ((try? files.contentsOfDirectory(atPath: skillsFolder.path)) ?? [])
+      .filter { files.fileExists(atPath: skillsFolder.appendingPathComponent("\($0)/SKILL.md").path) }
+      .sorted()
+    guard hasGuide || !skills.isEmpty else { return "" }
+    var lines = ["", "", "## The repository",
+                 "Your working folder is the project's source. Its guidance is not loaded up front; read it with Read when the work needs it:"]
+    if hasGuide { lines.append("- CLAUDE.md: how to build and test, and the project's rules. Read it before you change code or add a feature.") }
+    if !skills.isEmpty {
+      lines.append("- Checklists, one per area, in .claude/skills/<name>/SKILL.md: " + skills.joined(separator: ", ")
+                   + ". Read the one for the area before you change it.")
+    }
+    return lines.joined(separator: "\n")
+  }
+
   public static func userMessage(text: String, references: [AgentReferenceSnapshot], images: [Data],
                                  context: AutomationValue?, seed: String?, graph: String? = nil) -> AutomationValue {
     var body = ""
