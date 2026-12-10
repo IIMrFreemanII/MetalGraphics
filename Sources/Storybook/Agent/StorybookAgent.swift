@@ -146,7 +146,8 @@ final class StorybookAgent {
   others) and show it to the user; then build the retained component in Sources/MetalGraphicsLib (public, with the \
   web version's props), its story in Sources/Storybook/Stories, its immediate widget and story, and its web version \
   and meta.mjs entry, so both ParityTests pass; record goldens with golden_update. Check each step with canvas_capture \
-  and parity_compare.
+  and parity_compare. To see a board, call board_capture (appearance light or dark; section one of the headings \
+  design_reference lists for it) and compare it with canvas_capture of the story.
 
   """
 
