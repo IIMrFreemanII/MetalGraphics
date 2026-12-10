@@ -135,6 +135,13 @@ public final class AgentLinkServer {
   private var turns: [UUID: AgentTurnInfo] = [:]
   private var edited: [UUID: [String: String]] = [:]
   private var socket: AutomationSocketServer?
+  /// Called when an item is queued while no Agent app is attached: asks a running Agent app to
+  /// connect to this app, or starts one. Returns true if it did either.
+  public var openAgentApp: (@MainActor () -> Bool)?
+  /// Whether the link is served (published for the Agent app to find).
+  public var isServing: Bool { socket != nil || servesForTesting }
+  /// Makes `isServing` true without a socket, for tests.
+  var servesForTesting = false
 
   public init(host: AgentSessionHost, rules: AgentBuiltInRules = .none, store: AgentChatStore) {
     self.host = host
@@ -165,12 +172,17 @@ public final class AgentLinkServer {
            "uris": .array(references.map { .string($0.uri) })])
   }
 
-  /// While attached, queues an item for the agent side's next `agent.inbox.take` (a message, or an
-  /// inline edit's instruction, answer or stop: `AgentInlineRelay`) and returns true.
+  /// Queues an item for the agent side's next `agent.inbox.take` (a message, or an inline edit's
+  /// instruction, answer or stop: `AgentInlineRelay`) and returns true. While no Agent app is
+  /// attached it first asks `openAgentApp` to bring one (only a served link does); false when
+  /// there is none, and the app runs the action itself. The newest 50 items are kept.
   @discardableResult
   public func queue(_ item: AutomationValue) -> Bool {
-    guard attached else { return false }
+    if !attached {
+      guard isServing, let openAgentApp, openAgentApp() else { return false }
+    }
     forwarded.append(item)
+    if forwarded.count > 50 { forwarded.removeFirst(forwarded.count - 50) }
     return true
   }
 
@@ -274,6 +286,7 @@ public final class AgentLinkServer {
       // The events after the agent side's last, and the messages queued while attached.
       let after = Int(r["afterEvent"].number ?? 0)
       let fresh = (events?.recent ?? []).filter { $0.id > after }
+      if r["eventsOnly"].bool == true { return ["events": AgentLinkWire.encode(fresh), "messages": []] }
       defer { forwarded = [] }
       return ["events": AgentLinkWire.encode(fresh), "messages": .array(forwarded)]
     case "agent.host.context":

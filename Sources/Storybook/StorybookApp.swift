@@ -31,6 +31,8 @@ enum StorybookApp {
       AgentPanelLink.serve(StorybookPanelHost.shared, on: link)
       StorybookAgent.shared.actions.forward = { text, mode, references in link.forward(text: text, mode: mode, references: references) }
       link.onInlineUpdate = { StorybookInlineEdit.shared.remoteUpdate($0) }
+      link.openAgentApp = { AgentAppOpener.open(app: "Storybook", sourceRoot: StorybookAgent.sourceRoot) }
+      AgentComposerInbox.shared.onInsert.set { MainActor.assumeIsolated { if !link.attached, link.isServing { _ = link.openAgentApp?() } } }
       link.serveIfEnabled(app: "Storybook")
     } menus: { main, _ in
       StorybookCommands.install(in: main)

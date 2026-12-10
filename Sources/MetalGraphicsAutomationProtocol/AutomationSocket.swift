@@ -36,9 +36,15 @@ public final class AutomationConnection: @unchecked Sendable {
 
 public enum AutomationDiscovery {
   public static var directory: URL { URL(fileURLWithPath: "/tmp/metalgraphics-automation-\(getuid())", isDirectory: true) }
-  /// The automation sessions running now (agent links are not sessions: see `agentLinks()`).
+  /// The automation sessions running now (agent links and Agent apps are not sessions: see
+  /// `agentLinks()` and `agentApps()`).
   public static func sessions() -> [AutomationValue] {
-    published().filter { $0["mode"].string != "agent-link" }
+    published().filter { $0["mode"].string != "agent-link" && $0["mode"].string != "agent-app" }
+  }
+
+  /// The Agent apps running now (mode "agent-app"), for an app that wants one to connect to it.
+  public static func agentApps() -> [AutomationValue] {
+    published().filter { $0["mode"].string == "agent-app" }
   }
 
   /// The apps serving an agent link now (mode "agent-link"), for the Agent app.

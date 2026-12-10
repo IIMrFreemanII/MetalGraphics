@@ -30,9 +30,15 @@ enum AgentApp {
     AgentRoot()
   }
 
+  /// The Agent app's own socket (mode "agent-app"): apps ask it to connect to them.
+  @MainActor private static var requestServer: AutomationSocketServer?
+
   /// Watches for apps and connects to the first one (or `METALGRAPHICS_AGENT_APP`'s).
   @MainActor static func start() {
     let model = AgentAppModel.shared
+    requestServer = try? AutomationSocketServer(app: "Agent", mode: "agent-app") { request in
+      await MainActor.run { AgentAppModel.shared.handleAgentAppRequest(request) }
+    }
     model.refreshApps()
     let wanted = ProcessInfo.processInfo.environment["METALGRAPHICS_AGENT_APP"] ?? model.environment.rememberedApp()
     if model.connection == nil {
