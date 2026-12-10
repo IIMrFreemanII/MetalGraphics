@@ -6,6 +6,13 @@ import XCTest
 /// Token usage per turn, the context meter's numbers, and Summarize and continue.
 @MainActor
 final class AgentUsageTests: XCTestCase {
+  func testTheCachedShareIsTheCacheReadsOverThePromptRoundedDown() {
+    XCTAssertEqual(AgentTurnUsage(input: 400, cacheRead: 11_000, cacheCreation: 1_000).cachedPercent, 88)
+    XCTAssertEqual(AgentTurnUsage(input: 1, cacheRead: 999).cachedPercent, 99, "not 100 while some input was new")
+    XCTAssertNil(AgentTurnUsage(input: 400, cacheCreation: 1_000).cachedPercent, "writes are not reads")
+    XCTAssertNil(AgentTurnUsage().cachedPercent)
+  }
+
   private var store: AgentChatStore!
   private var app: FakeApp!
   private var transports: [FakeClaude] = []

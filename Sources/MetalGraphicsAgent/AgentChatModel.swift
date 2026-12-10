@@ -409,6 +409,13 @@ public struct AgentTurnUsage: Codable, Equatable, Sendable {
 
   /// What the model read across the turn's calls.
   public var prompt: Int { input + cacheRead + cacheCreation }
+
+  /// The share of `prompt` read from the prompt cache, in whole percent rounded down (so 100
+  /// means all of it), billed at a tenth of new input; nil when nothing came from it.
+  public var cachedPercent: Int? {
+    guard cacheRead > 0, prompt > 0 else { return nil }
+    return cacheRead * 100 / prompt
+  }
 }
 
 public struct AgentTurn: Codable, Equatable, Sendable {
