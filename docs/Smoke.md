@@ -148,7 +148,7 @@ The two Storybooks dominate: their sidebar and canvas animations are stepped fra
 ## The CLI
 
 ```bash
-swift run Smoke                                   # all six apps, headless
+swift run Smoke                                   # all seven apps, headless
 swift run Smoke --build                           # swift build first
 swift run Smoke --app Demo --app Editor           # some apps
 swift run Smoke --check rail                      # checks whose name contains "rail"

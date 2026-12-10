@@ -8,12 +8,37 @@ averages printed every two seconds) and `AutomationFrameStats` (the MCP `perf` n
 
 ## Status
 
-Planned on 2026-12-10 against `main` at 59ba8e4. Milestone 0 drawn, awaiting review: the design is the **Profiler**
-page (group Screens) on the "MetalGraphics Frosted Glass" canvas (https://claude.ai/artifact/MxLvtzovjjZmjCcsg5ntF7,
-`project/components/Profiler/preview.html`), in light and dark. It shows the window, attach and launch, the frame
-strip, the timeline, the flame graph and stats, redraws and heatmap, compare, and specs for the three new components.
-Phases, zones and sample categories are told apart by palette hues (`--mg-hue-*`), because the canvas has no chart
-palette tokens yet. The status line is drawn inline, because `StatusBar` is the editor's.
+Planned on 2026-12-10 against `main` at 59ba8e4, and built the same day, milestones 0–10. The design is the
+**Profiler** page (group Screens) on the "MetalGraphics Frosted Glass" canvas
+(https://claude.ai/artifact/MxLvtzovjjZmjCcsg5ntF7). How to use it is in `docs/Profiler.md`.
+
+It was checked live: a profiling build of the Demo (`MG_PROFILER=1`) was attached, recorded, driven, stopped, saved
+and reopened, all through MCP. That run showed:
+
+- zones from every frame pass, GPU passes, samples symbolicated to Swift names, allocation and dirty-cell counters;
+- redraws with their causes: `selected`, an `@State` name from the macro, and `opacity`, an animated property.
+
+Departures from the plan:
+
+- **Transport.** One socket per process carries both the control requests and the data, all as chunks
+  (`control`/`reply` kinds), instead of a control socket plus a data socket. Discovery is its own folder,
+  `/tmp/metalgraphics-profiler-<uid>`, not the automation one.
+- **`.mgtrace` files.** A file is the magic followed by the chunks as they arrived, with no footer index. Loading
+  it builds the index in one pass (1M events in about 0.7 s in debug).
+- **The flag.** Only the call sites are behind `MG_PROFILER`. The recording machinery (`ProfilerRuntime`) is
+  always compiled, so its tests run in normal builds.
+- **GPU passes.** Timed passes are `frame`, `shapes` and `present` in `Graphics2D`, and `scene` in `SceneGPU`.
+  `SceneGPU` reports its whole command buffer from Metal 4 feedback, not a counter heap. Vector bakes are not
+  timed separately: that needs `VectorBaker` to take a pass descriptor.
+- **Element trees.** Only retained windows send them. Immediate windows send none, and headless windows (not in
+  `WindowRegistry`) are not asked.
+- **Widgets.** The three widgets are one engine (`MetalGraphicsCore/Profiling`, like `ChartEngine`), drawn by both
+  `ui.frameStrip`/`ui.timelineTrack`/`ui.flameGraph` and the retained `FrameStrip`/`TimelineTrack`/`FlameGraph`.
+  Their stories sit in a "Profiling" group in both storybooks.
+- **Chat.** The Profiler has no in-app chat panel. As `main` now does for every app, it serves an agent link and
+  the Agent app holds the chat. Its `profile_*` tools are published over MCP as `profiler_<tool>`.
+- **Symbolication.** It runs in the background, from the images the app sends. Until it is done, a sample reads as
+  its address.
 
 ## Decisions
 
