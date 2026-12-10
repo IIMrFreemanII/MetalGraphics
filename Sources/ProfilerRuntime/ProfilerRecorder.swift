@@ -81,6 +81,11 @@ public final class ProfilerThreadBuffer: @unchecked Sendable {
   public let mallocs = Atomic<Int>(0)
   public let frees = Atomic<Int>(0)
   public let mallocBytes = Atomic<Int>(0)
+  /// What the last frame report sent (`ProfilerAllocations.reportFrame`); touched only by the
+  /// owning thread at frame end.
+  public var reportedMallocs = 0
+  public var reportedFrees = 0
+  public var reportedBytes = 0
 
   init(id: UInt32, name: String, sampled: Bool, capacity: Int) {
     self.id = id
@@ -271,8 +276,11 @@ public final class ProfilerRecorder: @unchecked Sendable {
 
   /// Stops recording: drains what the threads wrote, writes `end` and closes the sink.
   public func stop() {
-    guard self.recording.exchange(false, ordering: .acquiringAndReleasing) else { return }
+    guard self.isRecording else { return }
+    // The hooks run while still recording, so what they flush on the way out (the sampler's last
+    // samples) still goes in.
     for hook in self.onStop { hook() }
+    guard self.recording.exchange(false, ordering: .acquiringAndReleasing) else { return }
     self.drain()
     var tail: [UInt8] = []
     ProfilerFormat.appendChunk(.end, payload: [], to: &tail)

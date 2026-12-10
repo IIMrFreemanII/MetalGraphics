@@ -19,6 +19,7 @@ or the committed seed `Tools/test-times.json` before the first (`--update-seed` 
     python3 Tools/test.py StorybookTests       # some targets (or Target.Class), still sharded
     python3 Tools/test.py --plan               # the shards, without running them
     python3 Tools/test.py -c release           # release build (-Xswiftc -enable-testing)
+    python3 Tools/test.py --profiler Profiler  # a profiling build (MG_PROFILER=1, .build/profiler)
 
 Exits 1 when a test fails, a shard crashes, or fewer tests ran than were listed.
 """
@@ -304,10 +305,17 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true", help="keep every shard's log and temporary folder")
     parser.add_argument("--no-save", action="store_true", help="leave the recorded times as they are")
     parser.add_argument("--update-seed", action="store_true", help="also rewrite the committed Tools/test-times.json")
+    parser.add_argument("--profiler", action="store_true",
+                        help="build and test with the profiler compiled in (MG_PROFILER=1, in .build/profiler; docs/Profiler.md)")
     args = parser.parse_args()
 
     jobs = args.jobs or max(2, min(12, (os.cpu_count() or 4) * 3 // 4))
     config = ["-c", "release", "-Xswiftc", "-enable-testing"] if args.configuration == "release" else []
+    if args.profiler:
+        # Every swift invocation below (and every shard, which copies this environment) builds and
+        # tests the profiling build, in its own scratch path so the normal one is left alone.
+        os.environ["MG_PROFILER"] = "1"
+        config = ["--scratch-path", str(ROOT / ".build" / "profiler"), *config]
     started = time.monotonic()
 
     if not args.skip_build and not args.plan:
