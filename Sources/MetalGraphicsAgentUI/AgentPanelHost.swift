@@ -89,6 +89,10 @@ public protocol AgentPanelHost: AnyObject, Sendable {
   func actionTitles(for references: [AgentReference]) -> [String]
   /// Runs the action of that title on the items.
   func performAction(_ title: String, on references: [AgentReference])
+  /// The other connected apps a chat can also use (the Agent app); empty elsewhere. Read on the window thread.
+  var attachableApps: [String] { get }
+  /// Attaches or detaches an app for a chat's turns. Called from the window thread; the host hops to the main actor.
+  func setAttached(_ app: String, _ on: Bool, chat: UUID)
 }
 
 extension AgentPanelHost {
@@ -105,4 +109,6 @@ extension AgentPanelHost {
   public var pickHelp: String? { nil }
   public func actionTitles(for references: [AgentReference]) -> [String] { [] }
   public func performAction(_ title: String, on references: [AgentReference]) {}
+  public var attachableApps: [String] { [] }
+  public func setAttached(_ app: String, _ on: Bool, chat: UUID) {}
 }

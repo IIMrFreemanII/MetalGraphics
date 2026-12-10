@@ -94,8 +94,12 @@ public struct AgentReference: Hashable, Sendable {
   public let index: Int?
   /// shader, source: the line range (1-based, inclusive).
   public let lines: ClosedRange<Int>?
+  /// The app the item is in, as `?app=<name>` after the path; nil is the chat's own app.
+  public let app: String?
 
-  private init(kind: AgentReferenceKind, id: String = "", turn: Int? = nil, index: Int? = nil, lines: ClosedRange<Int>? = nil) {
+  private init(kind: AgentReferenceKind, id: String = "", turn: Int? = nil, index: Int? = nil, lines: ClosedRange<Int>? = nil,
+               app: String? = nil) {
+    self.app = app
     self.kind = kind
     self.id = id
     self.turn = turn
@@ -132,12 +136,25 @@ public struct AgentReference: Hashable, Sendable {
   public static func source(_ path: String, lines: ClosedRange<Int>? = nil) -> Self { Self(kind: .source, id: path, lines: lines) }
   public static func board(canvas: String, board: String) -> Self { Self(kind: .board, id: canvas + "/" + board) }
 
+  /// A copy that names `app` (nil: the chat's own app).
+  public func withApp(_ app: String?) -> AgentReference {
+    Self(kind: kind, id: id, turn: turn, index: index, lines: lines, app: app)
+  }
+
   public var uuid: UUID? { UUID(uuidString: id) }
   public var isShaderError: Bool { kind == .shader && index != nil }
   /// The id's segments, for path kinds (`story`: component and story).
   public var segments: [String] { id.split(separator: "/", omittingEmptySubsequences: false).map(String.init) }
 
   public var uri: String {
+    guard let app else { return bareURI }
+    let query = "?app=" + Self.escapeQuery(app)
+    let bare = bareURI
+    guard let hash = bare.firstIndex(of: "#") else { return bare + query }
+    return String(bare[..<hash]) + query + String(bare[hash...])
+  }
+
+  private var bareURI: String {
     let base = "\(Self.scheme)://\(kind.rawValue)/"
     switch kind {
     case .object, .light, .image, .viewport, .component, .parity: return base + Self.escape(id)
@@ -161,6 +178,13 @@ public struct AgentReference: Hashable, Sendable {
   }
 
   public static func parse(_ url: URL) -> AgentReference? {
+    guard let bare = parseBare(url) else { return nil }
+    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+    guard let app = items?.first(where: { $0.name == "app" })?.value, !app.isEmpty else { return bare }
+    return bare.withApp(app)
+  }
+
+  private static func parseBare(_ url: URL) -> AgentReference? {
     guard url.scheme == scheme, let host = url.host, let kind = AgentReferenceKind(rawValue: host) else { return nil }
     let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map { $0.removingPercentEncoding ?? String($0) }
     func number(_ text: String) -> Int? { Int(text).flatMap { $0 > 0 && $0 < 1_000_000 ? $0 : nil } }
@@ -226,6 +250,10 @@ public struct AgentReference: Hashable, Sendable {
     let end = pieces.count == 2 ? Int(pieces[1]) : start
     guard let end, end >= start, end - start < 100_000 else { return nil }
     return start...end
+  }
+
+  private static func escapeQuery(_ text: String) -> String {
+    text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#?/"))) ?? text
   }
 
   private static func escape(_ text: String) -> String {

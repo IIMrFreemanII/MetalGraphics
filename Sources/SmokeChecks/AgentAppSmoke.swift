@@ -28,6 +28,12 @@ public enum AgentAppSmoke {
         throw error
       } catch {}
       do {
+        _ = try await s.command("chat.attach", ["app": "Nope"])
+        throw SmokeFailure("chat.attach of an app that is not connected did not fail")
+      } catch let error as SmokeFailure where error.message.contains("did not fail") {
+        throw error
+      } catch {}
+      do {
         _ = try await s.command("agent.disconnect", ["app": "Nope"])
         throw SmokeFailure("agent.disconnect of an app that is not connected did not fail")
       } catch let error as SmokeFailure where error.message.contains("did not fail") {

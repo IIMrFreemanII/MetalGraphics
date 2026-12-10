@@ -173,6 +173,15 @@ session, chats, polling, reattach and relaunch; one is selected (`selectedApp`):
 the sidebar, whose menu has Disconnect (`agent.disconnect {app}`). One app's `app_relaunch` or quit leaves the others
 connected. `agent.status` lists `connections` (`app`, `phase`, `selected`).
 
+**One chat, several apps.** A chat can attach other connected apps (`AgentChat.attachedApps`; the "Also use" toggles
+above the composer; `chat.attach`, `chat.detach`). Its session runs on an `AgentMultiAppHost`: the chat's own app's
+tools as they are, each attached app's tools as `<app>_<tool>` (`renderer_render_view`) with `[Renderer]` descriptions
+(core tools stay the session's), the attached apps' guidance appended to the prompt, and calls, summaries and snapshots
+routed by name. References to an attached app's items carry it: `mg://object/<id>?app=Renderer` (`AgentReference.app`;
+a bare URI is the chat's own app, so old chats read as before), and `AgentMultiAppPanelHost` routes chips, opening,
+hovering, candidates and actions by it. An attached app's `<app>_app_relaunch` relaunches that app only. Its changes are
+not in the turn's checkpoint (undo and rewind cover the chat's own app). All attached tools are listed every turn.
+
 **Relaunch without ending the turn.** The app's `app_relaunch` is answered here (`RemoteAppHost.intercept`, with its
 own description): it builds the app's product while it runs (a failed build returns the diagnostics and leaves it
 running), keeps its state (`captureState`), ends its process, starts the new build, waits for its link (by app and

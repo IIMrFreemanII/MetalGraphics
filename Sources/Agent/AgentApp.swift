@@ -72,6 +72,15 @@ enum AgentApp {
   /// can launch and which run) and `agent.launch` (build and start one that is not running, then connect).
   @MainActor static var automationCommands: [String: AutomationHost.Command] {
     var commands = AgentAutomation.commands { AgentAppModel.shared.session }
+    // Attach only an app that is connected and is not the chat's own.
+    let attach = commands["chat.attach"]
+    commands["chat.attach"] = { a in
+      let model = AgentAppModel.shared
+      guard let app = a["app"].string, !app.isEmpty else { throw AutomationError.invalid("app is required.") }
+      guard model.connections.contains(where: { $0.app.app == app }) else { throw AutomationError.invalid("\(app) is not connected.") }
+      guard app != model.selectedApp else { throw AutomationError.invalid("\(app) is the chat's own app.") }
+      return try await attach?(a) ?? .null
+    }
     commands["agent.apps"] = { _ in
       let model = AgentAppModel.shared
       model.refreshApps()
