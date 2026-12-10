@@ -550,6 +550,9 @@ public struct AgentChat: Codable, Equatable, Sendable {
   public var relaunches: Int? = nil
   /// The chat this one continues, with its summary (Summarize and continue). Old saved chats have none.
   public var continues: AgentChatContinuation? = nil
+  /// Other connected apps whose tools this chat uses besides its own (Agent app). Old saved chats have none.
+  public var attachedApps: [String]? = nil
+  public var attached: [String] { attachedApps ?? [] }
   /// The chat this one was branched from. Old saved chats have none.
   public var parent: AgentChatParent? = nil
   /// Stored optional so old saved chats, which lack the key, still decode; read and write `queued`.

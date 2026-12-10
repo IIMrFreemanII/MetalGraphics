@@ -8,7 +8,7 @@ public enum AgentAutomation {
   public typealias Command = @MainActor (AutomationValue) async throws -> AutomationValue
 
   public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "verify", "fold", "summarize", "decide", "undo",
-                                    "rewind", "runPlan", "events", "accept", "reject", "inline", "answer", "queue", "unqueue", "resend", "branch", "prompts", "savePrompt", "deletePrompt", "export"]
+                                    "rewind", "runPlan", "events", "accept", "reject", "inline", "answer", "queue", "unqueue", "resend", "branch", "prompts", "savePrompt", "deletePrompt", "export", "attach", "detach"]
 
   /// Every command, for the session `session()` returns when called.
   @MainActor public static func commands(_ session: @escaping @MainActor () -> AgentSession) -> [String: Command] {
@@ -111,6 +111,14 @@ public enum AgentAutomation {
         throw AutomationError.invalid("name must be the name of a saved prompt.")
       }
       return promptsValue(controller.prompts)
+    case "attach", "detach":
+      guard let app = a["app"].string, !app.isEmpty else { throw AutomationError.invalid("app is required.") }
+      guard store.chat(chatID) != nil else { throw AutomationError.invalid("chatID must be an existing chat.") }
+      store.update(chatID) { chat in
+        var apps = chat.attached.filter { $0 != app }
+        if name == "attach" { apps.append(app) }
+        chat.attachedApps = apps.isEmpty ? nil : apps
+      }
     case "stop": controller.stop()
     case "mode":
       guard let mode = a["mode"].string.flatMap(AgentMode.init(rawValue:)) else { throw AutomationError.invalid("mode must be ask, auto or plan.") }
@@ -201,6 +209,7 @@ public enum AgentAutomation {
      "context": chat.contextUsage.map { ["used": .number(Double($0.used)), "window": .number(Double($0.window))] } ?? .null,
      "continues": chat.continues.map { ["chatID": .string($0.chatID.uuidString), "title": .string($0.title)] } ?? .null,
      "parent": chat.parent.map { ["chatID": .string($0.chatID.uuidString), "title": .string($0.title), "turn": .number(Double($0.turn))] } ?? .null,
+     "apps": .array(chat.attached.map { .string($0) }),
      "queued": .array(chat.queued.map { ["text": .string($0.text), "references": .array($0.references.map { .string($0.uri) })] }),
      "chats": .array(controller.store.summaries.map { ["id": .string($0.id.uuidString), "title": .string($0.title)] }),
      "turns": .array(chat.turns.map { turn in

@@ -42,7 +42,9 @@ final class AgentAppModel {
     let link: AgentLinkTransport
     let remote: RemoteAppHost
     let session: AgentSession
-    let panel: RemoteAgentPanelHost
+    let panel: AgentMultiAppPanelHost
+    /// The host the session runs on: `remote`, plus the apps the selected chat attaches. The session holds it unowned.
+    let host: AgentMultiAppHost
     /// The app's inline edits, run in this session.
     let inline: AgentInlineRelay
     /// The newest app event handed over.
@@ -50,8 +52,10 @@ final class AgentAppModel {
     /// Where this connection is, apart from the others.
     var phase: Phase = .connected
 
-    init(app: LinkedApp, link: AgentLinkTransport, remote: RemoteAppHost, session: AgentSession, panel: RemoteAgentPanelHost) {
+    init(app: LinkedApp, link: AgentLinkTransport, remote: RemoteAppHost, host: AgentMultiAppHost, session: AgentSession,
+         panel: AgentMultiAppPanelHost) {
       self.app = app
+      self.host = host
       self.link = link
       self.remote = remote
       self.session = session
@@ -142,7 +146,7 @@ final class AgentAppModel {
     /// Every connected app, in connect order.
     var connectedApps: [String] = []
     var connection = 0
-    var panel: RemoteAgentPanelHost?
+    var panel: AgentMultiAppPanelHost?
   }
   private final class ViewBox: @unchecked Sendable {
     let lock = NSLock()
@@ -151,6 +155,30 @@ final class AgentAppModel {
   private nonisolated static let box = ViewBox()
   nonisolated static var view: View { box.lock.withLock { box.value } }
   private var connectionNumber = 0
+
+  /// A connection a closure made before it exists reaches, without keeping it alive.
+  private final class ConnectionReference {
+    weak var connection: Connection?
+  }
+
+  /// The connected apps' panels by app name, readable from a window thread (a chat panel asks which apps it can also use).
+  private final class PanelRegistry: @unchecked Sendable {
+    private let lock = NSLock()
+    private var panels: [String: RemoteAgentPanelHost] = [:]
+    var value: [String: RemoteAgentPanelHost] {
+      get { lock.withLock { panels } }
+      set { lock.withLock { panels = newValue } }
+    }
+  }
+  private let panelRegistry = PanelRegistry()
+
+  /// Publishes the panels of the connected apps and tells every chat panel, which rebuilds its "Also use" row.
+  private func publishPanels() {
+    var published: [String: RemoteAgentPanelHost] = [:]
+    for connection in connections { published[connection.app.app] = connection.panel.primary }
+    panelRegistry.value = published
+    for connection in connections { connection.panel.observers.notify() }
+  }
 
   /// Publishes the window's view and tells the window.
   private func changed() {
@@ -283,15 +311,33 @@ final class AgentAppModel {
     let link = environment.makeLink(app)
     let remote = try RemoteAppHost(link: link)
     remote.descriptions["app_relaunch"] = "Build \(remote.appName) and relaunch it now, then continue: the turn goes on in this chat once it is back with its state (story, args). Use it when a hot reload cannot apply the change (a new stored property, a new story in the catalog). On a build failure you get the diagnostics."
-    let session = AgentSession(store: environment.store(remote.appName), host: remote, builtInRules: remote.rules,
+    let reference = ConnectionReference()
+    // The apps the chat of the running turn (else the selected chat) attaches, among those connected.
+    let host = AgentMultiAppHost(primary: remote, others: { [weak self, reference] in
+      guard let self, let connection = reference.connection else { return [] }
+      let store = connection.session.store
+      let chat = connection.session.runningChatID.flatMap { store.chat($0) } ?? store.selectedChat
+      return chat.attached.compactMap { name in
+        guard name != connection.app.app, let other = self.connections.first(where: { $0.app.app == name }) else { return nil }
+        return (app: name, host: other.remote)
+      }
+    })
+    let session = AgentSession(store: environment.store(remote.appName), host: host, builtInRules: remote.rules,
                                environment: environment.sessionEnvironment, transportFactory: environment.transportFactory)
-    let connection = Connection(app: app, link: link, remote: remote, session: session,
-                                panel: RemoteAgentPanelHost(session: session, link: link))
+    let own = name
+    let registry = panelRegistry
+    let panel = AgentMultiAppPanelHost(
+      primary: RemoteAgentPanelHost(session: session, link: link),
+      others: { registry.value.filter { $0.key != own } },
+      attachable: { registry.value.keys.filter { $0 != own }.sorted() })
+    let connection = Connection(app: app, link: link, remote: remote, host: host, session: session, panel: panel)
+    reference.connection = connection
     remote.intercept = { [weak self, weak connection] tool, arguments, turn in
       guard tool == "app_relaunch", let self, let connection else { return nil }
       return await self.relaunch(connection, reason: arguments["reason"].string ?? "", turn: turn)
     }
     connections.append(connection)
+    publishPanels()
     select(name)
     _ = try? link.send(["op": "agent.attach", "attached": true])
     // The app's earlier events are not this agent's to answer: start after them.
@@ -337,6 +383,7 @@ final class AgentAppModel {
       connection.session.stop()
       _ = try? connection.link.send(["op": "agent.attach", "attached": false])
       connections.removeAll { $0 === connection }
+      publishPanels()
       if selectedApp == name { select(connections.last?.app.app) }
     }
     if connections.isEmpty {

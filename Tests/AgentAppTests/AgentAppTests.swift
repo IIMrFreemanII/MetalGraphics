@@ -380,6 +380,10 @@ final class AgentAppTests: XCTestCase {
 final class TinyHost: AgentSessionHost {
   var counter = 0
   var restored: [Int] = []
+  /// What every call reports it touched, the references it was asked a snapshot of, and the tools it ran.
+  var touched: [AgentReference] = []
+  var snapshots: [AgentReference] = []
+  var calls: [String] = []
   let name: String
   init(name: String = "Tiny") { self.name = name }
   let root = FileManager.default.temporaryDirectory.appendingPathComponent("tiny", isDirectory: true)
@@ -393,11 +397,15 @@ final class TinyHost: AgentSessionHost {
     ] + AgentCoreTools.state)
   }
   func snapshot(_ reference: AgentReference, chat: AgentChat) async -> (AgentReferenceSnapshot, Data?) {
-    (AgentReferenceSnapshot(reference: reference, label: reference.id, snapshot: [:]), nil)
+    snapshots.append(reference)
+    return (AgentReferenceSnapshot(reference: reference, label: reference.id, snapshot: [:]), nil)
   }
   func call(_ tool: String, arguments: AutomationValue, turn: AgentTurnInfo) async -> AgentToolOutcome {
     counter += 1
-    return .json(["counter": .number(Double(counter))])
+    calls.append(tool)
+    var outcome = AgentToolOutcome.json(["counter": .number(Double(counter))])
+    outcome.touched = touched
+    return outcome
   }
   func captureState() throws -> AutomationValue { ["counter": .number(Double(counter))] }
   func restoreState(_ state: AutomationValue, turn: AgentTurnInfo) throws { restored.append(Int(state["counter"].number ?? 0)) }

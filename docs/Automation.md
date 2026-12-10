@@ -53,6 +53,7 @@ An app's agent session is driven by `chat.*` commands, the same paths the Agent 
 | `chat.undo`, `chat.rewind`, `chat.runPlan` | `turn`: the turn number |
 | `chat.export` | `path` (absolute): writes the chat as Markdown (messages, replies, tool lines, diffs, checks, the summary), its renders and images in a `<name> files/` folder beside it; returns `path` |
 | `chat.prompts`, `chat.savePrompt`, `chat.deletePrompt` | the saved prompts (`name`, `text`; `prompts.json` beside the app's chats); `savePrompt` takes `text` and optional `name` (default: the text's first line; an existing name is replaced); `deletePrompt` takes `name` |
+| `chat.attach` / `chat.detach` | `app`: another connected app whose tools this chat uses, as `<app>_<tool>` (the Agent app refuses an app that is not connected or is the chat's own); `chat.inspect` reports `apps` |
 | `chat.queue` / `chat.unqueue` | `text`, optional `references`: queues a message to start the next turn once the running one completes (sent at once when none runs; a stopped or failed turn leaves the queue); `index`: removes one. `chat.inspect` reports `queued` (`text`, `references`) |
 | `chat.resend` | `turn`, optional `text`: rewinds to before that turn and sends its message again, or `text` instead |
 | `chat.branch` | `turn`: a new chat holding the turns up to it in a fresh Claude Code session (seeded as a rewind is), with the same mode, model and effort; the chat itself stays. Returns the new chat; `chat.inspect` reports `parent` (`chatID`, `title`, `turn`) |

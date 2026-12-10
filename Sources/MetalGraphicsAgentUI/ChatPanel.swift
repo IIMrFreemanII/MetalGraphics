@@ -74,6 +74,9 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   })
   .menuIndicator(.hidden)
   private let selectionSlot = SingleChildElement()
+  /// "Also use" toggles for the other connected apps (the Agent app); empty with none.
+  private let appsSlot = SingleChildElement()
+  private var shownApps: (attachable: [String], attached: [String]) = ([], [])
   private let idleSlot = SingleChildElement()
   private var shownIdle: [AgentEventRecord] = []
   private var pickButton: ToggleChip?
@@ -238,6 +241,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       noticeSlot
       mentionSlot.padding(Inset(horizontal: spacing.sm))
       selectionSlot
+      appsSlot.padding(Inset(horizontal: spacing.sm))
       queueSlot.padding(Inset(horizontal: spacing.sm))
       idleSlot.padding(Inset(horizontal: spacing.sm))
       composerArea.padding(spacing.sm)
@@ -268,6 +272,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     continuesSlot.child = EmptyElement()
     queueSlot.child = EmptyElement()
     selectionSlot.child = host.makeSelectionBar(insert: { [weak self] references in self?.insertReferences(references) }) ?? EmptyElement()
+    appsSlot.child = EmptyElement()
     idleSlot.child = EmptyElement()
     noticeSlot.child = EmptyElement()
     mentionSlot.child = EmptyElement()
@@ -320,6 +325,28 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     for view in turnViews.values { view.refreshReferences(context) }
     chips.refresh(host: host, chat: store.chat(displayedChat ?? store.selectedChatID), context)
     emptyState.setPrompts(host.emptyContent().prompts, context)
+    updateApps(store.chat(displayedChat ?? store.selectedChatID) ?? store.selectedChat, context)
+  }
+
+  /// The "Also use" row: rebuilt only when the attachable apps or the chat's attached ones change.
+  /// Both are read on this thread: the host's list is thread-safe, the attached ones come from the store.
+  private func updateApps(_ chat: AgentChat, _ context: UIContext) {
+    let attachable = host.attachableApps
+    let attached = chat.attached
+    guard attachable != shownApps.attachable || attached != shownApps.attached else { return }
+    shownApps = (attachable, attached)
+    guard !attachable.isEmpty else {
+      appsSlot.setChild(EmptyElement(), context)
+      return
+    }
+    let spacing = Theme.current.spacing
+    let chatID = chat.id
+    var row: [UIElement] = [Text("Also use").font(.caption).foregroundColor(.secondaryLabel)]
+    for app in attachable {
+      let on = attached.contains(app)
+      row.append(ToggleChip(app, isOn: on) { [host] value in host.setAttached(app, value, chat: chatID) })
+    }
+    appsSlot.setChild(HStack(spacing: spacing.xs) { return row }.padding(Inset(vertical: spacing.xxs)), context)
   }
 
   /// Puts a chip for each reference in the composer, in order.
@@ -404,6 +431,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       customSlot.setChild(customModel, context)
     }
 
+    updateApps(chat, context)
     running = chat.runningTurn != nil
     if chat.queued != shownQueued {
       shownQueued = chat.queued
