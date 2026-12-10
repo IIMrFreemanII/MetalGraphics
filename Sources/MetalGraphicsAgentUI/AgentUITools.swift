@@ -11,7 +11,7 @@ import MetalGraphicsAutomation
 /// that quit, close or hide, or that start the agent itself. A refused action is a message the
 /// model reads, and nothing is sent.
 public enum AgentUITools {
-  public static let names = ["ui_inspect", "ui_act", "ui_wait", "ui_capture", "ui_audit", "perf"]
+  public static let names = ["ui_inspect", "ui_act", "ui_wait", "ui_capture", "ui_audit", "perf", "profile_self"]
 
   /// What `ui_act` refuses.
   public struct Refusals: Sendable, Equatable {
@@ -69,6 +69,7 @@ public enum AgentUITools {
     .init(name: "perf",
           description: "How the app is running: leaves it alone for duration seconds (default 1, at most 5) and returns per window the frames, how many drew, mean and max milliseconds, slow frames (over 16.7 ms) and whether it is idle, plus the process's CPU. After a change, check that the app goes idle and draws nothing while nothing moves.",
           schema: S.object(["duration": S.number]), effect: .readOnly),
+    ProfileSelfTool.definition,
     .init(name: "ui_audit",
           description: "Layout problems in the app's windows (or one window): overlapping controls, clipped text, hit targets too small to click, unlabelled controls. Each issue names the elements and their frames.",
           schema: S.object(["window": S.string]), effect: .readOnly),
@@ -89,6 +90,7 @@ public enum AgentUITools {
     case "ui_wait":
       if a["idle"].bool == true { return "idle" }
       return (a["absent"].bool == true ? "until gone: " : "until ") + (target ?? "?")
+    case "profile_self": return ProfileSelfTool.summary(tool, a)
     case "perf": return "\(a["duration"].number.map { String(format: "%g", $0) } ?? "1") s"
     default: return target ?? a["window"].string ?? "window"
     }
@@ -111,6 +113,7 @@ public enum AgentUITools {
     execute: @MainActor (AutomationValue) async -> AutomationValue = { await AutomationHost.inProcess($0) }
   ) async -> AgentToolOutcome? {
     guard names.contains(tool) else { return nil }
+    if let outcome = await ProfileSelfTool.call(tool, a) { return outcome }
     do {
       guard a == .null || a.object != nil else { throw AutomationError.invalid("Arguments must be an object.") }
       switch tool {

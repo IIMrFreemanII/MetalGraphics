@@ -144,7 +144,13 @@ public final class BenchRun: @unchecked Sendable {
 
   // MARK: The timeline, on the main thread
 
+  /// Called on the main thread as the measured period begins, and as it ends (before the results
+  /// are written): where an app starts and stops a profiler recording.
+  public var onMeasuringStarted: (() -> Void)?
+  public var onMeasuringEnded: (() -> Void)?
+
   @MainActor private func beginMeasuring() {
+    self.onMeasuringStarted?()
     self.quietTimer?.invalidate()
     self.quietTimer = nil
     self.windowServerBefore = WindowServer.cpuMilliseconds()
@@ -180,6 +186,7 @@ public final class BenchRun: @unchecked Sendable {
   }
 
   @MainActor private func endMeasuring() {
+    self.onMeasuringEnded?()
     self.measuring.store(false, ordering: .relaxed)
     self.driving.store(false, ordering: .relaxed)
     let after = ProcessSnapshot.now()

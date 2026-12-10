@@ -69,11 +69,16 @@ public struct BenchOptions: Sendable, Equatable {
   public var warmup: Double
   public var variant: String
   public var out: String?
+  /// Where to save a profiler recording (`.mgtrace`) of the measured period; nil: none. Only the
+  /// MetalGraphics and immediate apps, and only in a build made with `MG_PROFILER=1`.
+  public var capture: String?
   /// How the windows keep out of the user's way (`BenchWindows`).
   public var quiet: QuietMode
 
   public init(scenario: Scenario, n: Int? = nil, windows: Int? = nil, duration: Double = 20,
-              warmup: Double = 5, variant: String = "", out: String? = nil, quiet: QuietMode = .off) {
+              warmup: Double = 5, variant: String = "", out: String? = nil, capture: String? = nil,
+              quiet: QuietMode = .off) {
+    self.capture = capture
     self.scenario = scenario
     self.n = n ?? scenario.defaultN
     self.windows = windows ?? scenario.defaultWindows
@@ -90,7 +95,7 @@ public struct BenchOptions: Sendable, Equatable {
 
   public static let usage = """
     usage: <app> --scenario <\(Scenario.allCases.map(\.rawValue).joined(separator: "|"))> \
-    [--n N] [--windows N] [--duration S] [--warmup S] [--variant NAME] [--out PATH] [--quiet off|transparent|offscreen]
+    [--n N] [--windows N] [--duration S] [--warmup S] [--variant NAME] [--out PATH] [--capture PATH.mgtrace] [--quiet off|transparent|offscreen]
     """
 
   /// Parses `arguments`, without the executable's own path.
@@ -105,7 +110,7 @@ public struct BenchOptions: Sendable, Equatable {
       values[String(key.dropFirst(2))] = arguments[index + 1]
       index += 2
     }
-    let known: Set = ["scenario", "n", "windows", "duration", "warmup", "variant", "out", "quiet"]
+    let known: Set = ["scenario", "n", "windows", "duration", "warmup", "variant", "out", "capture", "quiet"]
     if let unknown = values.keys.first(where: { !known.contains($0) }) {
       throw ParseError(description: "unknown option --\(unknown)\n\(usage)")
     }
@@ -121,6 +126,7 @@ public struct BenchOptions: Sendable, Equatable {
       scenario: scenario, n: try number("n"), windows: try number("windows"),
       duration: try number("duration") ?? 20, warmup: try number("warmup") ?? 5,
       variant: values["variant"] ?? "", out: values["out"],
+      capture: values["capture"],
       quiet: try QuietMode(argument: values["quiet"] ?? "off")
     )
     options.n = max(options.n, 0)

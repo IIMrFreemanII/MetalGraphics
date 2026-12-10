@@ -5,12 +5,18 @@ check of the two MetalGraphics UIs (`--check`). See docs/SwiftUIComparisonPlan.m
     python3 Tools/bench/run.py --dry-run --matrix full
     python3 Tools/bench/run.py --matrix quick
     python3 Tools/bench/run.py --check [--update-baseline]
+    python3 Tools/bench/run.py --capture --matrix quick
+
+`--capture` builds the MetalGraphics and immediate apps with the profiler (`MG_PROFILER=1`, in
+`.build/profiler`) and saves a profiler recording of each run's measured period as a `.mgtrace`
+next to its JSON result (SwiftUI runs have none). Open one with `swift run Profiler`.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
@@ -166,8 +172,25 @@ def result_path(out_dir, run):
     return Path(out_dir) / run.app / (run_stem(run) + ".json")
 
 
+# Set by `--capture`: the MetalGraphics and immediate apps are built with the profiler, in their
+# own scratch path, and write a `.mgtrace` per run.
+CAPTURE = False
+CAPTURE_APPS = (MG, IM)
+PROFILER_SCRATCH = ".build/profiler"
+
+
+def captures(app):
+    return CAPTURE and app in CAPTURE_APPS
+
+
 def binary_path(app):
+    if captures(app):
+        return REPO / PROFILER_SCRATCH / "release" / PRODUCTS[app]
     return REPO / ".build" / "release" / PRODUCTS[app]
+
+
+def capture_path(out_dir, run):
+    return Path(out_dir) / run.app / (run_stem(run) + ".mgtrace")
 
 
 # How the apps keep out of the way (BenchKit's `BenchWindows`): "transparent" (default: on screen,
@@ -178,7 +201,7 @@ def binary_path(app):
 QUIET = "transparent"
 
 
-def app_args(run, duration, warmup, out):
+def app_args(run, duration, warmup, out, capture=None):
     c = run.config
     a = ["--scenario", c.scenario, "--n", str(c.n), "--windows", str(c.windows),
          "--duration", str(duration), "--warmup", str(warmup)]
@@ -186,6 +209,8 @@ def app_args(run, duration, warmup, out):
         a += ["--variant", c.variant]
     if QUIET != "off":
         a += ["--quiet", QUIET]
+    if capture:
+        a += ["--capture", str(capture)]
     return a + ["--out", str(out)]
 
 
@@ -212,7 +237,12 @@ def hw_model():
 def build(apps):
     for app in apps:
         print("building %s ..." % PRODUCTS[app], flush=True)
-        r = subprocess.run(["swift", "build", "-c", "release", "--product", PRODUCTS[app]], cwd=str(REPO))
+        cmd = ["swift", "build", "-c", "release", "--product", PRODUCTS[app]]
+        env = None
+        if captures(app):
+            cmd += ["--scratch-path", PROFILER_SCRATCH]
+            env = dict(os.environ, MG_PROFILER="1")
+        r = subprocess.run(cmd, cwd=str(REPO), env=env)
         if r.returncode != 0:
             sys.exit("build of %s failed" % PRODUCTS[app])
     verify_no_coverage(apps)
@@ -304,7 +334,10 @@ def run_one(run, out_dir, duration, warmup, trace=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         path.unlink()
-    cmd = [str(binary_path(run.app))] + app_args(run, duration, warmup, path)
+    capture = capture_path(out_dir, run) if captures(run.app) else None
+    if capture and capture.exists():
+        capture.unlink()
+    cmd = [str(binary_path(run.app))] + app_args(run, duration, warmup, path, capture)
     timeout = warmup + duration + 90
     if trace:
         trace_dir = Path(out_dir) / "traces"
@@ -691,6 +724,9 @@ def matrix_main(args):
         argv += ["--write", str(REPO / "docs" / "Benchmarks.md"),
                  "--charts-dir", str(REPO / "docs" / "benchmarks")]
     compare.main(argv)
+    if CAPTURE:
+        found = sorted(out.glob("*/*.mgtrace"))
+        print("%d profiler capture(s) written under %s (open one with `swift run Profiler`)" % (len(found), out))
     return 0
 
 
@@ -719,6 +755,9 @@ def make_parser():
     p.add_argument("--no-build", action="store_true", help="skip `swift build -c release` (the coverage check still runs)")
     p.add_argument("--trace", choices=sorted(TRACE_TEMPLATES),
                    help="wrap each run in `xctrace record` (metal: Metal System Trace, hitches: Animation Hitches, time: Time Profiler)")
+    p.add_argument("--capture", action="store_true",
+                   help="build metalgraphics and immediate with the profiler (MG_PROFILER=1, .build/profiler) and save "
+                        "a .mgtrace of each run's measured period next to its JSON result (not for swiftui)")
     p.add_argument("--dry-run", action="store_true", help="print the planned runs and the time estimate, then exit")
     p.add_argument("--check", action="store_true",
                    help="regression check: the --check-apps, compared with the stored baseline "
@@ -731,7 +770,12 @@ def make_parser():
 
 def main(argv=None):
     args = make_parser().parse_args(argv)
-    global QUIET
+    global QUIET, CAPTURE
+    CAPTURE = args.capture
+    if CAPTURE and (args.check or args.trace):
+        # A capture runs a profiling build with the sampler on: its numbers are not comparable with
+        # the baselines, and an Instruments trace on top would measure both profilers.
+        sys.exit("--capture can't be combined with --check or --trace")
     QUIET = "off" if args.visible else ("offscreen" if args.offscreen else "transparent")
     if args.update_baseline and not args.check:
         sys.exit("--update-baseline needs --check")

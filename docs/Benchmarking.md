@@ -83,6 +83,14 @@ swift build -c release --product BenchMetalGraphics && .build/release/BenchMetal
 All three apps take `--scenario --n --windows --duration --warmup --variant --out` and print their
 result as JSON when `--out` is not given. SwiftPM needs the sandbox off.
 
+Profiler captures: `python3 Tools/bench/run.py --capture …` builds the MetalGraphics and immediate
+apps with the profiler (`MG_PROFILER=1`, in `.build/profiler`) and saves a `.mgtrace` of each run's
+measured period next to its JSON result (`results/<stamp>/<app>/<run>.mgtrace`; SwiftUI runs have
+none). Open one in the Profiler (`swift run Profiler`, File ▸ Open, or the `profiler.open`
+command). By hand, those two apps take `--capture PATH`; in a build without the profiler they print
+a note and write nothing. The profiler's sampler adds a little cost, so timings of a capturing run
+are for looking at, not for the tables.
+
 ## The scenarios
 
 `Benchmarks/SCENARIOS.md` says exactly what each draws. In short:
