@@ -535,11 +535,25 @@ struct CodeGen {
   }
 
   /// The shared shape of every applier: capture the context or note a missed update, then
-  /// straight-line assignments.
-  private func applier(_ name: String, _ parameters: String, _ dependents: Dependents) -> DeclSyntax {
+  /// straight-line assignments. With a `cause`, the whole body runs inside `__profilerCause`, so a
+  /// profiling build attributes the redraws it makes to that state.
+  private func applier(_ name: String, _ parameters: String, _ dependents: Dependents, cause: String? = nil) -> DeclSyntax {
     var lines = dependents.lines
     if dependents.usesTransaction {
       lines.insert("let \(Naming.transaction) = animated ? UITransaction.animation : nil", at: 0)
+    }
+    if let cause {
+      return """
+      private func \(raw: name)(\(raw: parameters)) {
+        __profilerCause("\(raw: cause)") {
+          guard let context = self.\(raw: Naming.context) else {
+            self.\(raw: Naming.needsRefresh) = true
+            return
+          }
+          \(raw: lines.joined(separator: "\n    "))
+        }
+      }
+      """
     }
     return """
     private func \(raw: name)(\(raw: parameters)) {
@@ -572,7 +586,7 @@ struct CodeGen {
         }
         """
       }
-      return applier(Naming.update(stateName), Self.animatedParameter, dependents)
+      return applier(Naming.update(stateName), Self.animatedParameter, dependents, cause: stateName)
     }
   }
 

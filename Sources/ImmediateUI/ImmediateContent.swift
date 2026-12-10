@@ -83,24 +83,37 @@ public final class ImmediateContent: WindowContent {
     let theme = CoreThreadState.current.theme(ThemeStore.shared.theme)
     let profiler = graphics.profiler
     let recordStart = profiler.start()
+    Profiler.begin("record")
     self.context.beginFrame(size: size, input: input, theme: theme, time: time, deltaTime: delta)
     self.body(self.context)
+    Profiler.end("record")
     profiler.add(.immediateRecord, since: recordStart)
     let layoutStart = profiler.start()
+    Profiler.begin("immediateLayout")
     self.context.endFrame()
     // Under a translucent window's title bar: where a press drags the window.
     if self.context.updateTitleBarDragRegions(top: self.titleBar.top, width: size.x) {
       self.handle?.setTitleBarDragRegions(self.context.titleBarDragRegions)
     }
+    Profiler.end("immediateLayout")
     profiler.add(.immediateLayout, since: layoutStart)
+    // An immediate frame has no elements to blame: the frame is redrawn when its hash changed.
+    if Profiler.isRecording, self.context.needsRender {
+      Profiler.redraw(element: 0, type: ImmediateContent.self, flags: [], cause: "frame hash")
+    }
   }
 
   public var needsRender: Bool { self.context.needsRender }
 
   public func render(_ graphics: Graphics2D) {
+    Profiler.begin("draw")
     self.context.render(graphics)
+    Profiler.end("draw")
     self.context.didRender()
   }
+
+  // `profilerTree()` is the protocol's default, an empty tree: an immediate frame keeps no
+  // element objects to list (its widgets are rows of flat columns that last one frame).
 
   public func invalidateRender() {
     self.context.invalidateRender()

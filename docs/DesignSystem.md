@@ -124,6 +124,17 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   8 pt (`ChartMetrics`, `ChartLegendMetrics`). With `Sparkline`, `StatTile` (a card rounded 10,
   ▲ in `.success`, ▼ in `.destructive`) and `Gauge` (accent, or success, warning, destructive past
   its thresholds). Board: *Charts* (`DesignSystemWeb/boards/ChartsBoard.html`).
+- **`FrameStrip(phases:phaseCount:kinds:hues:)`** (and `ui.frameStrip`): a bar per frame stacked by
+  phase hue, 5 pt wide 7 apart right of a 40 pt gutter, dashed 120 Hz and 60 Hz budget rules in
+  `.tertiaryLabel`, a `.destructive` dot over a frame past 60 Hz, idle frames at 35 %, wakes as a
+  dashed outline, the others dimmed to 55 % while one is hovered, a 1.5 pt `.accent` outline on
+  the selected one, `.accent` at 12 % behind a range. One engine, `FrameStripEngine`, in `MetalGraphicsCore/Profiling`.
+- **`TimelineTrack(zones:)`** (and `ui.timelineTrack`): one thread's zones on a time axis, boxes
+  18 pt tall in rows 2 pt apart, rounded `radii.xs`, the zone's hue at 30 % (46 % hovered), a
+  1.5 pt `.accent` outline when selected, the name in footnote type in a box wider than 34 pt and
+  its duration in `.secondaryLabel` past 110 pt (`TimelineTrackEngine`).
+- **`FlameGraph(nodes:)`** (and `ui.flameGraph`): an icicle of aggregated zones, drawn and
+  labelled as the track's boxes are (`FlameGraphEngine`).
 - **`Image(icon: .folder)`**: the design's glyphs (`ThemeIcon`: chevrons, folder, document,
   magnifier, cross, up-down arrows, check), SVGs baked once into the atlas and tinted like text.
 - **`AnimatedIcon(.folder)`**: the 63 animated glyphs (`AnimatedGlyph`) of the Claude Design

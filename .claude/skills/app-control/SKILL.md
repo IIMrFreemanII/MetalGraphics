@@ -116,7 +116,14 @@ Immediate-mode windows (`ImmediateUI`) and `ImmediateRegion`s inside retained wi
 - ImmediateStorybook (`.build/debug/ImmediateStorybook`, the immediate-mode Storybook): the same `storybook.*` commands, plus `storybook.setBackground` (content, grouped, window, card, wallpaper), `storybook.setWidth` (fit, 320…1024), `storybook.play` (runs the shown story's play function, returns each step's result), `storybook.showPanel` (Controls, Actions, Source, Inspector, Interactions) and `storybook.resetLayout`; `inspect` adds `background`, `width`, `inspector` and `play`. Its window is immediate: find controls and sidebar rows by label.
 - Charts (both Storybooks' *Charts* group, the Demo's *Frame Stats* page): `chart.list`, `chart.inspect` (`chart`: a title; domains, series, hidden, hover, tooltip lines, brush, point counts), `chart.hover` (`series` + `point`, or `at`), `chart.toggleSeries` (`name`, optional `isolate`), `chart.setZoom` (`from`, `to`), `chart.resetZoom`, `chart.brush` (`from`, `to`, or neither to clear). By label a chart is its title and its legend entries are series names; set the Storybook's appearance to light first, since Both draws every story twice. The Demo adds `framestats.inspect` and `framestats.pause` (`paused`). [docs/Charts.md](../../../docs/Charts.md).
 
-All five register `state.save` and `state.restore`, so `state` and `relaunch` keep what each shows.
+- Profiler (`.build/debug/Profiler`, docs/Profiler.md):
+  - **Reading:** `profiler.inspect` (the capture as `frameCount`, status, target, selection, tab), `profiler.list` (running profiling builds), `profiler.frames`, `profiler.zones`, `profiler.flame` (`source`, `limit`), `profiler.spikes`, `profiler.redraws` (`element`), `profiler.compare`.
+  - **Driving:** `profiler.attach` (`pid` or `app`), `profiler.detach`, `profiler.launch` (`app`, `configuration`, `sampler`: builds with `MG_PROFILER=1` in `.build/profiler`, starts it and records; wait on `status`), `profiler.record`, `profiler.stop`, `profiler.follow` (`on`), `profiler.open`, `profiler.save`, `profiler.openBaseline` (`path`), `profiler.useAsBaseline`, `profiler.selectFrames` (`frame`, or `from` and `to`), `profiler.selectZone` (`name`, `frame`), `profiler.timeline` (`start`, `end` ms), `profiler.tab`, `profiler.flameSource`, `profiler.flameFocus`, `profiler.selectElement`.
+  - **Fixtures:** `profiler.synthetic` (`frames`, `seed`, `baseline`) loads a generated capture.
+  - **Live check:** launch a profiling build of an app (`MG_PROFILER=1 swift build --scratch-path .build/profiler --product Demo`, then `launch` `.build/profiler/debug/Demo`) and the Profiler, `profiler.attach` and `record`, drive the app (headless: `act` and `step`), then `stop` and read `profiler.zones`.
+  - **Agent tools** (published as `profiler_<tool>`): `profile_summary`, `profile_frame`, `profile_spikes`, `profile_redraws`, `profile_compare`, `profile_select`. Every app's agent has `profile_self` (it needs a profiling build).
+
+All six register `state.save` and `state.restore`, so `state` and `relaunch` keep what each shows.
 
 ## Native windows and dialogs
 

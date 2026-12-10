@@ -50,6 +50,7 @@ import simd
   public static func runHeadlessIfRequested(_ automationApp: AutomationApp) -> Bool {
     let environment = ProcessInfo.processInfo.environment
     guard environment["METALGRAPHICS_AUTOMATION_MODE"] == "headless" else { return false }
+    ProfilerSetup.install()
     do {
       func dimension(_ name: String, fallback: Double, maximum: Double) throws -> Double {
         guard let text = environment[name] else { return fallback }

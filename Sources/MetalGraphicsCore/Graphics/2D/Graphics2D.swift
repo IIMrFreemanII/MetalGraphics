@@ -209,6 +209,15 @@ public class Graphics2D {
   
   /// This window's frame timings. See `FrameProfiler`.
   public let profiler = FrameProfiler()
+  /// This window's id in profiler recordings (set by its renderer); 0 for a graphics context
+  /// with no window.
+  public var profilerWindow: UInt32 = 0
+  #if MG_PROFILER
+  /// Timestamps of the passes of the frame in flight, while recording.
+  fileprivate var gpuPassTimer: GPUPassTimer?
+  /// Set when the device cannot sample timestamps, so each frame does not try again.
+  fileprivate var gpuPassTimerFailed = false
+  #endif
   /// This window's vector path atlas. See `VectorBaker`.
   package let vectorBaker = VectorBaker()
   /// What a UI layer caches per window for itself, made on first use: the retained UI's
@@ -822,9 +831,12 @@ public class Graphics2D {
     // shapes' buffers, the glass textures. That frame has had this one's input, update, layout
     // and draw calls to finish in, so this rarely waits.
     let waitStart = profiler.start()
+    Profiler.begin("gpuWait")
     self.waitForGPU()
+    Profiler.end("gpuWait")
     profiler.add(.gpuWait, since: waitStart)
     let mappingStart = profiler.start()
+    Profiler.begin("gridMapping")
     if let cb = self.resizeCb {
       cb()
       self.resizeCb = nil
@@ -863,14 +875,25 @@ public class Graphics2D {
       self.mapToGrid(item.bounds(pixelsPerPoint: self.pixelsPerPoint), index: i, type: .Glass, depth: item.depth, contentHash: item.contentHash, run: &run)
     }
 
+    Profiler.end("gridMapping")
     profiler.add(.gridMapping, since: mappingStart)
 
     let buffersStart = profiler.start()
+    Profiler.begin("gridBuffers")
     self.grid.updateBuffers()
     // Before the damage, which needs to know whether the atlas still holds last frame's backdrops.
     self.growGlassTextures()
     self.damageGlasses()
+    Profiler.end("gridBuffers")
     profiler.add(.gridBuffers, since: buffersStart)
+    if Profiler.isRecording {
+      Profiler.counter("shapes", self.circles.count + self.squares.count + self.lines.count + self.glyphs.count + self.images.count + self.vectors.count + self.glasses.count)
+      Profiler.counter("glyphs", self.glyphs.count)
+      Profiler.counter("vectors", self.vectors.count)
+      Profiler.counter("filedShapes", self.grid.shapesPerCellCount)
+      Profiler.counter("dirtyCells", self.grid.dirtyCells.count)
+      Profiler.counter("maxPerCell", self.grid.maxShapesPerCell)
+    }
     if profiler.isEnabled {
       profiler.set(.shapes, self.circles.count + self.squares.count + self.lines.count + self.glyphs.count + self.images.count + self.vectors.count + self.glasses.count)
       profiler.set(.glyphs, self.glyphs.count)
@@ -881,6 +904,7 @@ public class Graphics2D {
     }
 
     let uploadStart = profiler.start()
+    Profiler.begin("upload")
     do {
       if self.circleBufferCount < self.circles.count {
         self.circleBufferCount += self.circles.count + 10
@@ -992,6 +1016,7 @@ public class Graphics2D {
     shapeArgPointer.pointee.clipsCount = Int32(self.clips.count)
     shapeArgPointer.pointee.glasses = self.glassBuffer.gpuAddress
     shapeArgPointer.pointee.glassesCount = Int32(self.glasses.count)
+    Profiler.end("upload")
     profiler.add(.upload, since: uploadStart)
   }
 
@@ -1001,20 +1026,27 @@ public class Graphics2D {
     let profiler = self.profiler
     defer { profiler.frameEnded() }
     let encodeStart = profiler.start()
+    Profiler.begin("encode")
     guard let drawableTexture = target.drawable?.texture else {
       // What this frame shaded never reached the canvas.
       self.needsFullDamage = true
+      Profiler.end("encode")
       return
     }
     let canvas = self.canvas(width: drawableTexture.width, height: drawableTexture.height, format: drawableTexture.pixelFormat)
-    guard let canvas else { return }
+    guard let canvas else {
+      Profiler.end("encode")
+      return
+    }
     let damage = self.takeDamage(for: canvas)
     guard let commandBuffer = self.commandQueue.makeCommandBuffer() else {
       self.needsFullDamage = true
+      Profiler.end("encode")
       return
     }
     let stamps = self.damageStamps(like: canvas, commandBuffer)
     guard damage != .none || (stamps != nil && self.needsDamageFrames) else {
+      Profiler.end("encode")
       // Bakes and uploads queued for anything not drawn yet still run. The vector bakes reuse
       // their segment buffer next frame, so this one is waited for too, as a frame is.
       _ = SharedGPUWork.shared.flush()
@@ -1027,8 +1059,12 @@ public class Graphics2D {
     if damage == .none {
       self.encodePendingWork(commandBuffer)
     } else {
-      guard self.encodeFrame(into: canvas, commandBuffer, damage: damage) else { return }
+      guard self.encodeFrame(into: canvas, commandBuffer, damage: damage) else {
+        Profiler.end("encode")
+        return
+      }
     }
+    Profiler.end("encode")
     profiler.add(.encode, since: encodeStart)
     let drawable = target.drawable
     if let stamps {
@@ -1046,7 +1082,7 @@ public class Graphics2D {
       if let drawable {
         commandBuffer.present(drawable)
       }
-    } else if let drawable, let blit = commandBuffer.makeBlitCommandEncoder() {
+    } else if let drawable, let blit = self.makeBlitEncoder(commandBuffer, pass: "present") {
       // Without a drawable this time the canvas is still up to date; the next frame copies it.
       let target = drawable.texture
       blit.label = "Canvas to drawable"
@@ -1184,7 +1220,7 @@ public class Graphics2D {
         commandBuffer.encodeWaitForEvent(event, value: value)
       }
     }
-    guard damage != .none, let commandEncoder = commandBuffer.makeComputeCommandEncoder() else {
+    guard damage != .none, let commandEncoder = self.makeComputeEncoder(commandBuffer, pass: "shapes") else {
       // The bakes are already dequeued, so they still have to run, and the vector bakes'
       // buffer is reused next frame: waited for as a frame is.
       self.submit(commandBuffer, isFrame: false)
@@ -1225,6 +1261,9 @@ public class Graphics2D {
     }
     if self.profiler.isEnabled {
       self.profiler.set(.glassPasses, self.lastGlassPasses)
+    }
+    if Profiler.isRecording {
+      Profiler.counter("glassPasses", self.lastGlassPasses)
     }
 
     if damage == .full {
@@ -1316,6 +1355,7 @@ public class Graphics2D {
     guard self.inFlightIsFrame else { return }
     self.vectorBaker.frameCompleted(gpuTime: commandBuffer.gpuEndTime - commandBuffer.gpuStartTime)
     self.profiler.addGPUTime(commandBuffer.gpuEndTime - commandBuffer.gpuStartTime)
+    self.recordGPUPasses(of: commandBuffer)
 
     if commandBuffer.status == .error {
       // The target may hold part of this frame; shade all of it next time.
@@ -1512,9 +1552,11 @@ public class Graphics2D {
       self.needsFullDamage = true
       return
     }
+    Profiler.begin("encode")
     if self.encodeFrame(into: texture, commandBuffer, damage: damage) {
       self.finishFrame(commandBuffer)
     }
+    Profiler.end("encode")
     if waitsForGPU {
       self.waitForGPU()
     }
@@ -1991,5 +2033,150 @@ public struct TextRunPaint: Equatable, Sendable {
     self.text = text
     self.underline = underline
     self.strikethrough = strikethrough
+  }
+}
+
+// MARK: - Profiler: GPU pass timing
+
+/// Host `mach_absolute_time` ticks of a time in seconds on `CACurrentMediaTime`'s clock, which is
+/// what a command buffer's `gpuStartTime` and `gpuEndTime` are on.
+#if MG_PROFILER
+@inline(__always)
+private func profilerTicks(seconds: Double) -> UInt64 {
+  var info = mach_timebase_info_data_t()
+  mach_timebase_info(&info)
+  return UInt64(max(seconds, 0) * 1e9 * Double(info.denom) / Double(info.numer))
+}
+
+/// Timestamp samples for the passes of one frame: two per pass (start and end of its encoder),
+/// reused every frame, since a frame is waited for before the next encodes.
+fileprivate final class GPUPassTimer {
+  static let capacity = 16
+  let samples: MTLCounterSampleBuffer
+  /// Samples reserved so far this frame.
+  var used = 0
+  var passes: [(name: StaticString, first: Int)] = []
+  /// A CPU and GPU timestamp taken together when the frame's first pass was encoded.
+  var cpuAtEncode: MTLTimestamp = 0
+  var gpuAtEncode: MTLTimestamp = 0
+
+  init?(device: MTLDevice) {
+    guard device.supportsCounterSampling(.atStageBoundary),
+      let set = device.counterSets?.first(where: { $0.name == MTLCommonCounterSet.timestamp.rawValue }) else { return nil }
+    let descriptor = MTLCounterSampleBufferDescriptor()
+    descriptor.counterSet = set
+    descriptor.storageMode = .shared
+    descriptor.sampleCount = Self.capacity
+    descriptor.label = "Profiler pass timestamps"
+    guard let samples = try? device.makeCounterSampleBuffer(descriptor: descriptor) else { return nil }
+    self.samples = samples
+  }
+
+  func reset() {
+    self.used = 0
+    self.passes.removeAll(keepingCapacity: true)
+  }
+}
+#endif
+
+extension Graphics2D {
+  /// `commandBuffer.makeComputeCommandEncoder()`; in a recording frame of a profiling build, one
+  /// that also stamps the pass's start and end for `recordGPUPasses`.
+  @inline(__always)
+  fileprivate func makeComputeEncoder(_ commandBuffer: MTLCommandBuffer, pass: StaticString) -> MTLComputeCommandEncoder? {
+    #if MG_PROFILER
+    if Profiler.isRecording, let timer = self.passTimer(), let first = self.reservePassSamples(timer) {
+      let descriptor = MTLComputePassDescriptor()
+      let attachment = descriptor.sampleBufferAttachments[0]
+      attachment?.sampleBuffer = timer.samples
+      attachment?.startOfEncoderSampleIndex = first
+      attachment?.endOfEncoderSampleIndex = first + 1
+      if let encoder = commandBuffer.makeComputeCommandEncoder(descriptor: descriptor) {
+        timer.passes.append((pass, first))
+        return encoder
+      }
+    }
+    #endif
+    return commandBuffer.makeComputeCommandEncoder()
+  }
+
+  /// `makeComputeEncoder` for a blit.
+  @inline(__always)
+  fileprivate func makeBlitEncoder(_ commandBuffer: MTLCommandBuffer, pass: StaticString) -> MTLBlitCommandEncoder? {
+    #if MG_PROFILER
+    if Profiler.isRecording, let timer = self.passTimer(), let first = self.reservePassSamples(timer) {
+      let descriptor = MTLBlitPassDescriptor()
+      let attachment = descriptor.sampleBufferAttachments[0]
+      attachment?.sampleBuffer = timer.samples
+      attachment?.startOfEncoderSampleIndex = first
+      attachment?.endOfEncoderSampleIndex = first + 1
+      if let encoder = commandBuffer.makeBlitCommandEncoder(descriptor: descriptor) {
+        timer.passes.append((pass, first))
+        return encoder
+      }
+    }
+    #endif
+    return commandBuffer.makeBlitCommandEncoder()
+  }
+
+  #if MG_PROFILER
+  /// The sample buffer, made the first time a recording frame encodes; nil where the device
+  /// cannot sample timestamps at stage boundaries (only the whole frame is timed then).
+  private func passTimer() -> GPUPassTimer? {
+    if let timer = self.gpuPassTimer { return timer }
+    guard !self.gpuPassTimerFailed else { return nil }
+    guard let timer = GPUPassTimer(device: self.device) else {
+      self.gpuPassTimerFailed = true
+      return nil
+    }
+    self.gpuPassTimer = timer
+    return timer
+  }
+
+  /// The first of two samples for a pass, taking the CPU/GPU clock pair with the frame's first.
+  private func reservePassSamples(_ timer: GPUPassTimer) -> Int? {
+    guard timer.used + 2 <= GPUPassTimer.capacity else { return nil }
+    if timer.used == 0 {
+      (timer.cpuAtEncode, timer.gpuAtEncode) = self.device.sampleTimestamps()
+    }
+    defer { timer.used += 2 }
+    return timer.used
+  }
+  #endif
+
+  /// Reports the completed frame `commandBuffer` to the profiler: the whole frame, and each pass
+  /// that was stamped. Called by `waitForGPU` once it has completed.
+  fileprivate func recordGPUPasses(of commandBuffer: MTLCommandBuffer) {
+    #if MG_PROFILER
+    let timer = self.gpuPassTimer
+    defer { timer?.reset() }
+    guard Profiler.isRecording else { return }
+    let window = self.profilerWindow
+    Profiler.gpuPass("frame", start: profilerTicks(seconds: commandBuffer.gpuStartTime), end: profilerTicks(seconds: commandBuffer.gpuEndTime), window: window)
+
+    guard let timer, !timer.passes.isEmpty, commandBuffer.status == .completed,
+      let data = try? timer.samples.resolveCounterRange(0 ..< timer.used) else { return }
+    let (cpuNow, gpuNow) = self.device.sampleTimestamps()
+    var info = mach_timebase_info_data_t()
+    mach_timebase_info(&info)
+    let gpuSpan = Double(Int64(bitPattern: gpuNow &- timer.gpuAtEncode))
+    let cpuSpan = Double(Int64(bitPattern: cpuNow &- timer.cpuAtEncode))
+    // The GPU clock may tick at another rate: map by the two pairs, linearly.
+    let slope = gpuSpan > 0 && cpuSpan > 0 ? cpuSpan / gpuSpan : 1
+    // Nanoseconds on the mach clock → ticks.
+    let toTicks = { (gpu: UInt64) -> UInt64 in
+      let ns = Double(timer.cpuAtEncode) + Double(Int64(bitPattern: gpu &- timer.gpuAtEncode)) * slope
+      return UInt64(max(ns, 0) * Double(info.denom) / Double(info.numer))
+    }
+    data.withUnsafeBytes { raw in
+      for (name, first) in timer.passes where (first + 2) * MemoryLayout<UInt64>.stride <= raw.count {
+        let start = raw.load(fromByteOffset: first * MemoryLayout<UInt64>.stride, as: UInt64.self)
+        let end = raw.load(fromByteOffset: (first + 1) * MemoryLayout<UInt64>.stride, as: UInt64.self)
+        // `MTLCounterErrorValue` marks a sample the GPU did not take.
+        guard start != UInt64.max, end != UInt64.max, end > start else { continue }
+        Profiler.gpuPass(name, start: toTicks(start), end: toTicks(end), window: window)
+      }
+    }
+    #endif
   }
 }

@@ -55,6 +55,7 @@ package final class MetalApplication: NSObject, NSApplicationDelegate, NSWindowD
     setup: @MainActor () -> Void,
     menus: @MainActor (NSMenu, NSMenu) -> Void
   ) {
+    ProfilerSetup.install()
     let app = NSApplication.shared
     app.setActivationPolicy(Self.launchesInBackground ? .accessory : .regular)
     let delegate = MetalApplication(scenes: scenes, defaults: UIStorage.defaults, shouldClose: shouldClose, shouldQuit: shouldQuit)

@@ -4,10 +4,13 @@ import CompilerPluginSupport
 import PackageDescription
 
 /// Every Swift target: Swift 6 with approachable concurrency.
+/// `MG_PROFILER=1 swift build --scratch-path .build/profiler …` compiles the profiler's call sites in
+/// (docs/Profiler.md); without it they compile to nothing.
+let profiling = Context.environment["MG_PROFILER"] == "1"
 let swiftSettings: [SwiftSetting] = [
   .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
   .enableUpcomingFeature("InferIsolatedConformances"),
-]
+] + (profiling ? [.define("MG_PROFILER")] : [])
 
 let package = Package(
   name: "MetalGraphics",
@@ -29,6 +32,9 @@ let package = Package(
     .executable(name: "Agent", targets: ["Agent"]),
     .executable(name: "ImmediateStorybook", targets: ["ImmediateStorybook"]),
     .executable(name: "Renderer", targets: ["Renderer"]),
+    .executable(name: "Profiler", targets: ["Profiler"]),
+    .library(name: "ProfilerRuntime", targets: ["ProfilerRuntime"]),
+    .library(name: "ProfilerModel", targets: ["ProfilerModel"]),
     .executable(name: "BenchMetalGraphics", targets: ["BenchMetalGraphics"]),
     .executable(name: "BenchSwiftUI", targets: ["BenchSwiftUI"]),
     .executable(name: "BenchImmediate", targets: ["BenchImmediate"]),
@@ -44,8 +50,18 @@ let package = Package(
     // text, the theme, input, the window host and the UI-free models (`TextDocument`, the dock
     // layout tree). `Shaders/` is compiled into the target's `default.metallib` (in
     // `Bundle.module`) by the `MetalShaders` plugin. Imports no UI.
+    // The profiler's recording machinery: per-thread rings, the collector, sinks, the socket the
+    // Profiler attaches to, the stack sampler and the allocation counter. No dependencies; its call
+    // sites (`Profiler.zone`, …) compile to nothing unless built with MG_PROFILER=1. docs/Profiler.md.
+    .target(name: "ProfilerRuntime", swiftSettings: swiftSettings),
+    .testTarget(name: "ProfilerRuntimeTests", dependencies: ["ProfilerRuntime"], swiftSettings: swiftSettings),
+    // A recording read back: frames, zones, samples, redraws, statistics, compare, the connection to
+    // a profiling build. Foundation only.
+    .target(name: "ProfilerModel", dependencies: ["ProfilerRuntime"], swiftSettings: swiftSettings),
+    .testTarget(name: "ProfilerModelTests", dependencies: ["ProfilerModel", "ProfilerRuntime"], swiftSettings: swiftSettings),
     .target(
       name: "MetalGraphicsCore",
+      dependencies: ["ProfilerRuntime"],
       exclude: ["Shaders"],
       // JetBrains Mono, the design system's type (SIL OFL 1.1, `Fonts/OFL.txt`).
       resources: [.copy("Resources/Fonts")],
@@ -55,14 +71,14 @@ let package = Package(
     // The retained-mode UI, on the core (which it re-exports).
     .target(
       name: "MetalGraphicsLib",
-      dependencies: ["MetalGraphicsCore"],
+      dependencies: ["MetalGraphicsCore", "ProfilerRuntime"],
       swiftSettings: swiftSettings
     ),
     // The immediate-mode UI, on the core alone: the app's code runs every frame and describes
     // what is on screen. See docs/ImmediateMode.md. Never imports MetalGraphicsLib.
     .target(
       name: "ImmediateUI",
-      dependencies: ["MetalGraphicsCore"],
+      dependencies: ["MetalGraphicsCore", "ProfilerRuntime"],
       swiftSettings: swiftSettings
     ),
     // The bridge: an immediate region (`ImmediateRegion`) inside a retained tree.
@@ -101,7 +117,7 @@ let package = Package(
     // The chat agent every app can adopt: Claude Code run by the app, its tools, turns, approvals,
     // the app graph's chat, events, relaunch. Foundation only (no UI, no Metal), so its tests run
     // in seconds. See docs/AgentModule.md.
-    .target(name: "MetalGraphicsAgent", dependencies: ["AppGraph", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    .target(name: "MetalGraphicsAgent", dependencies: ["AppGraph", "MetalGraphicsAutomationProtocol", "ProfilerRuntime", "ProfilerModel"], swiftSettings: swiftSettings),
     // The retained chat panel, inline prompt and agent actions, drawing MetalGraphicsAgent's model.
     .target(
       name: "MetalGraphicsAgentUI",
@@ -111,7 +127,7 @@ let package = Package(
     // The agent's code navigation (code_definition, code_references, code_hover, code_diagnostics) on
     // the Editor's sourcekit-lsp client: apart, so MetalGraphicsAgent stays free of EditorCore.
     .target(name: "MetalGraphicsAgentCode", dependencies: ["MetalGraphicsAgent", "EditorCore", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
-    .testTarget(name: "MetalGraphicsAgentTests", dependencies: ["MetalGraphicsAgent", "MetalGraphicsAgentCode", "EditorCore", "AppGraph", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsAgentTests", dependencies: ["MetalGraphicsAgent", "MetalGraphicsAgentCode", "EditorCore", "AppGraph", "MetalGraphicsAutomationProtocol", "ProfilerRuntime", "ProfilerModel"], swiftSettings: swiftSettings),
 
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
@@ -199,6 +215,22 @@ let package = Package(
       name: "AgentAppTests",
       dependencies: ["Agent", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "MetalGraphicsAutomation", "MetalGraphicsLib",
                      "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke"],
+      swiftSettings: swiftSettings
+    ),
+
+    // The profiler: attaches to a profiling build (or opens a `.mgtrace`) and shows its frames,
+    // zones, samples, GPU passes, redraws and allocations. `swift run Profiler`. docs/Profiler.md.
+    .executableTarget(
+      name: "Profiler",
+      dependencies: ["MetalGraphicsLib", "ImmediateUI", "ImmediateBridge", "ProfilerModel", "ProfilerRuntime", "MetalGraphicsAutomation",
+                     "MetalGraphicsAgent", "MetalGraphicsAgentUI", "AppGraph"],
+      swiftSettings: swiftSettings
+    ),
+    .testTarget(
+      name: "ProfilerAppTests",
+      dependencies: ["Profiler", "ProfilerModel", "ProfilerRuntime", "MetalGraphicsLib", "MetalGraphicsCore", "ImmediateUI", "MetalGraphicsAutomation",
+                     "MetalGraphicsAgent", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "AppGraph"],
+      exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
 

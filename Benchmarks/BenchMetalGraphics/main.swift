@@ -1,6 +1,7 @@
 import AppKit
 import BenchKit
 import MetalGraphicsLib
+import ProfilerRuntime
 
 // The benchmark's MetalGraphics app: what `Benchmarks/SCENARIOS.md` says, drawn with the library.
 
@@ -13,6 +14,25 @@ AutomationFrameStats.frameSink = { milliseconds, drawn, waking in
 }
 
 let run = BenchRun.start(app: "metalgraphics", options: options)
+
+// `--capture PATH`: a profiler recording of the measured period, in a build made with MG_PROFILER=1.
+if let path = options.capture {
+  if !Profiler.isCompiledIn {
+    FileHandle.standardError.write(Data("--capture needs a profiling build (MG_PROFILER=1); no capture written\n".utf8))
+  } else {
+    ProfilerSampler.install()
+    ProfilerAllocations.install()
+    run.onMeasuringStarted = {
+      do {
+        let sink = try ProfilerFileSink(url: URL(fileURLWithPath: path))
+        ProfilerRecorder.shared.start(sink: sink, options: .init(sampler: true, allocations: true))
+      } catch {
+        FileHandle.standardError.write(Data("--capture: cannot write \(path): \(error)\n".utf8))
+      }
+    }
+    run.onMeasuringEnded = { ProfilerRecorder.shared.stop() }
+  }
+}
 
 // No window restoration: every launch opens the same one window.
 let defaults = UserDefaults(suiteName: "MetalGraphics.Bench")!

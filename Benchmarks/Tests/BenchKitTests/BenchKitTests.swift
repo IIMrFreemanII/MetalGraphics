@@ -17,6 +17,12 @@ import Testing
     #expect(throws: BenchOptions.ParseError.self) { try BenchOptions.parse(["--scenario", "s1-static", "--quiet", "x"]) }
   }
 
+  @Test func parsesCapture() throws {
+    #expect(try BenchOptions.parse(["--scenario", "s1-static", "--capture", "/tmp/x.mgtrace"]).capture == "/tmp/x.mgtrace")
+    #expect(try BenchOptions.parse(["--scenario", "s1-static"]).capture == nil)
+    #expect(throws: BenchOptions.ParseError.self) { try BenchOptions.parse(["--scenario", "s1-static", "--capture"]) }
+  }
+
   @Test func rejectsBadOptions() {
     #expect(throws: BenchOptions.ParseError.self) { try BenchOptions.parse(["--scenario", "nope"]) }
     #expect(throws: BenchOptions.ParseError.self) { try BenchOptions.parse(["--scenario", "s1-static", "--n", "x"]) }

@@ -16,7 +16,8 @@ struct ChartSlot: BitwiseCopyable {
 @usableFromInline
 struct ChartPayload: BitwiseCopyable {
   @usableFromInline var slot: Int32
-  /// 0 a chart, 1 a gauge.
+  /// 0 a chart, 1 a gauge, 2 a frame strip, 3 a timeline track, 4 a flame graph (the last three
+  /// drawn by the `ProfilingEngine` at `slot` of `profilingEngines`).
   @usableFromInline var kind: UInt8
   @usableFromInline var style: ChartGaugeStyle = .radial
   @usableFromInline var value = 0.0
@@ -386,6 +387,11 @@ extension ImmediateContext {
     guard p >= 0, Int(p) < nodes.charts.count else { return }
     let payload = nodes.charts[p]
     let slot = Int(payload.slot)
+    if payload.kind >= 2 {
+      guard slot < self.profilingEngines.count, let engine = self.profilingEngines[slot] else { return }
+      engine.draw(graphics, origin: position, opacity: dim, scale: scale)
+      return
+    }
     if payload.kind == 1 {
       guard slot < self.gaugeRenderers.count else { return }
       self.gaugeRenderers[slot].draw(
@@ -403,6 +409,10 @@ extension ImmediateContext {
   func hashChart(_ payload: ChartPayload) -> (UInt64, UInt64) {
     if payload.kind == 1 { return (payload.value.bitPattern, UInt64(payload.style.rawValue) | 1 << 8) }
     let slot = Int(payload.slot)
+    if payload.kind >= 2 {
+      guard slot < self.profilingEngines.count, let engine = self.profilingEngines[slot] else { return (0, 0) }
+      return (engine.revision, UInt64(payload.kind))
+    }
     guard slot < self.chartEngines.count else { return (0, 0) }
     let engine = self.chartEngines[slot]
     return (engine.revision, engine.isAnimating(at: self.time) ? self.time.bitPattern : 0)

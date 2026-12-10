@@ -281,12 +281,14 @@ struct DragDropMacroTests {
           }
 
           private func __update_chip(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            if let n = self.__n0_0b {
-                n.setDragPayload(self._chip, context)
+            __profilerCause("chip") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              if let n = self.__n0_0b {
+                  n.setDragPayload(self._chip, context)
+              }
             }
           }
 
@@ -297,13 +299,15 @@ struct DragDropMacroTests {
           }
 
           private func __update_rows(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_2a {
-                n.setItems(self._rows, context, animation: transaction)
+            __profilerCause("rows") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_2a {
+                  n.setItems(self._rows, context, animation: transaction)
+              }
             }
           }
 

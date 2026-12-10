@@ -218,6 +218,10 @@ public class UIContext {
   private(set) var hitGridRebuilds = 0
   /// How many layout passes ran. For tests.
   private(set) var layoutPasses = 0
+  #if MG_PROFILER
+  /// The tree order was rebuilt since a recording last got the element tree.
+  private var profilerTreeStale = false
+  #endif
   private var lastSize: float2 = .zero
   private var afterLayoutWork: [() -> Void] = []
 
@@ -426,6 +430,7 @@ public class UIContext {
   /// subtree that is offered what it was last time. Prefer it to `invalidate(.layout)`, which
   /// sizes the whole window again, wherever the change is that element's own.
   public func invalidateLayout(of element: UIElement, animation: UIAnimation? = nil) -> Void {
+    Profiler.redraw(element: element.profilerID, type: type(of: element), flags: .layout)
     element.markNeedsLayout()
     if let animation {
       self.layoutAnimation = animation
@@ -693,6 +698,7 @@ public class UIContext {
       prepareInputGrid()
       self.hitGrid.handleMiddleDrag(input, blocked: blocked)
     }
+    if pointerEvent { Profiler.begin("hitTest") }
     if pointerEvent, blocked {
       // Under a presentation's window: nothing new is hovered, pressed or tapped, and a press
       // begun before it opened still ends — the click that opened it, released.
@@ -711,6 +717,7 @@ public class UIContext {
       self.hitGrid.handlePointer(input, time: time, canvasBlocked: canvasBlocked)
       self.pointerStyleStale = false
     }
+    if pointerEvent { Profiler.end("hitTest") }
 
     // After the click, so a click and the typing after it that land in one frame go together.
     if !input.keyPresses.isEmpty, !blocked {
@@ -737,7 +744,9 @@ public class UIContext {
     }
     self.hitGrid.updateCanvasMotion(input, time: time, blocked: canvasBlocked, allowsKeys: self.focused == nil)
 
+    Profiler.begin("animations")
     self.animator.tick(time, self)
+    Profiler.end("animations")
     if !self.wakes.isEmpty {
       self.fireWakes(time)
     }
@@ -750,10 +759,15 @@ public class UIContext {
       self.layoutPasses &+= 1
       self.isLayingOut = true
       defer { self.isLayingOut = false }
+      Profiler.begin("layout")
       root.size = size
       // A new pass: sizes measured in the last one may be stale.
       LayoutPass.generation &+= 1
       let thread = ThreadState.current
+      #if MG_PROFILER
+      let sizingsBefore = thread.layoutSizings
+      let skipsBefore = thread.layoutSkips
+      #endif
       thread.titleBar = self.titleBar
       thread.titleBarDragRegions.removeAll(keepingCapacity: true)
       thread.positionMarkEpoch &+= 1
@@ -800,6 +814,12 @@ public class UIContext {
       if gridPredatesLayout {
         self.invalidate(.hitGrid)
       }
+      Profiler.end("layout")
+      #if MG_PROFILER
+      // The thread's counters run on; this frame's share is the difference.
+      Profiler.counter("layout.sized", thread.layoutSizings &- sizingsBefore)
+      Profiler.counter("layout.skipped", thread.layoutSkips &- skipsBefore)
+      #endif
     }
 
     // Last, so what it changes is laid out on the next frame rather than inside this one.
@@ -910,6 +930,7 @@ public class UIContext {
       self.rebuildTreeOrder(root)
     }
     renderer.profiler.set(.elements, self.paintOrder.count)
+    if Profiler.isRecording { Profiler.counter("elements", self.paintOrder.count) }
 
     if !self.effectOrder.isEmpty {
       self.resolveEffects()
@@ -936,6 +957,7 @@ public class UIContext {
     let culls = Self.cullsOutsideClips
     let window = ClipRect(min: .zero, max: renderer.size)
     var culled = 0
+    Profiler.begin("paintOrder")
     if self.clipOrder.isEmpty {
       for index in self.paintOrder.indices {
         if culls, !(hasShadows && self.paintShadows[index] >= 0), !(hasBlurs && self.paintBlurs[index] >= 0),
@@ -1003,6 +1025,7 @@ public class UIContext {
       }
       renderer.resetClip()
     }
+    Profiler.end("paintOrder")
     self.paintsCulled = culled
     if let drag = self.drag, self.ghostID != nil, drag.ghostEnd > drag.ghostStart,
        drag.ghostEnd <= self.paintOrder.count {
@@ -1044,6 +1067,15 @@ public class UIContext {
     if !self.pending.contains(.layout) {
       self.pending.remove(.render)
     }
+    #if MG_PROFILER
+    // The tree was rebuilt: a recording gets the new one (and a profiler attached later asks).
+    if self.profilerTreeStale {
+      self.profilerTreeStale = false
+      if ProfilerRecorder.shared.isRecording {
+        ProfilerRecorder.shared.emitTree(.init(window: renderer.profilerWindow, time: mach_absolute_time(), nodes: self.profilerTreeNodes(root: root)))
+      }
+    }
+    #endif
   }
 
   private func setForeground(_ foreground: Int, _ renderer: Graphics2D) -> Void {
@@ -1466,6 +1498,9 @@ public class UIContext {
   // MARK: - Tree order
 
   private func rebuildTreeOrder(_ root: UIElement) -> Void {
+    #if MG_PROFILER
+    self.profilerTreeStale = true
+    #endif
     self.paintOrder.removeAll(keepingCapacity: true)
     self.paintEffects.removeAll(keepingCapacity: true)
     self.paintShadows.removeAll(keepingCapacity: true)

@@ -91,6 +91,8 @@ public final class ImmediateContext {
   @usableFromInline var chartSlots = Pool<ChartSlot>(initial: ChartSlot())
   @usableFromInline var chartEngines: [ChartEngine] = []
   var chartTargets: [ImmediateChartTarget?] = []
+  /// The profiling widgets' engines, at their chart slot (`Widgets/Profiling.swift`).
+  var profilingEngines: [ProfilingEngine?] = []
   @usableFromInline var gaugeRenderers: [ChartGaugeRenderer] = []
   /// This frame's `geometry` nodes, to compare at the end of the frame.
   @usableFromInline var geometryNodes = Column<Int32>(capacity: 8)
@@ -387,13 +389,19 @@ public final class ImmediateContext {
     self.recordTooltip()
     self.nodes.end[0] = Int32(self.nodes.count)
     self.isRecording = false
+    Profiler.begin("layout")
     self.layout()
+    Profiler.end("layout")
     self.applySlides()
+    Profiler.begin("interaction")
     self.resolveInteraction()
     self.resolveFocus()
+    Profiler.end("interaction")
     self.resolveGeometry()
     self.updateGhosts()
+    Profiler.begin("hash")
     self.frameHash = self.hashFrame()
+    Profiler.end("hash")
     self.flushWindows()
     if self.frame % 60 == 0 {
       self.interactions.evict(before: self.frame &- 2, pinned: self.pinnedFrames)

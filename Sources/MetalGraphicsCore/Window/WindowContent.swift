@@ -43,4 +43,12 @@ public protocol WindowContent: AnyObject {
   var pointerStyle: PointerStyle { get }
   /// The focused text, for input methods, as the last update left it.
   func textInputSnapshot() -> TextInputSnapshot
+
+  /// The content's element tree for the profiler's tree view (a build with `MG_PROFILER=1` asks
+  /// for it while recording). Empty by default.
+  func profilerTree() -> [ProfilerChunk.TreeNode]
+}
+
+extension WindowContent {
+  public func profilerTree() -> [ProfilerChunk.TreeNode] { [] }
 }

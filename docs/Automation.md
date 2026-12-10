@@ -264,6 +264,51 @@ Each runs what the menu, the keys or the navigator run (`IDE`, `OpenFiles`, `Bui
 
 The *Frame Stats* page (`demo.selectPage page: "Frame Stats"`) plots every window's frames with the chart library: the charts `Frame time` (average and slowest per sample, the `60 Hz` rule) and `Frames` (drawn and not drawn), the `fps` gauge and the `Pause sampling` toggle. Its charts answer the `chart.*` commands below.
 
+## Profiler operations
+
+The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling build (one made with `MG_PROFILER=1`) or opens a `.mgtrace`. Each command runs the function its control runs. `profiler.inspect` reports the capture as `frameCount`, because the automation host adds its own `frames`.
+
+| Command | Arguments |
+| --- | --- |
+| `profiler.inspect` | none: `status` (idle, attached, recording, launching, reconnecting, failed), `target` (`app`, `pid`), `captureName`, `captureURL`, `frameCount`, `drawn`, `sessions`, `threads`, `selectedFrame`, `range` (`from`, `to`), `selectedZone` (`thread`, `index`, `name`), `follow`, `tab`, `visible` (`start`, `end` ms), `baseline`, `flameSource`, `flameFocus`, `selectedElement`, `redrawMetric`, `dropped`, `revision` |
+| `profiler.list` | none: `targets`, the running profiling builds (`app`, `pid`, `configuration`, `socket`) |
+| `profiler.attach` / `profiler.detach` | `pid` or `app`; `target_not_found` |
+| `profiler.launch` | `app`, optional `configuration` (`debug`/`release`) and `sampler`: builds it with `MG_PROFILER=1` in `.build/profiler`, starts it, attaches and records. It returns at once; watch `status` with `wait` |
+| `profiler.record` / `profiler.stop` | `record` takes optional `sampler` and `allocations` (both on by default) |
+| `profiler.follow` | `on`: Live (true) or Paused |
+| `profiler.open` / `profiler.save` / `profiler.openBaseline` | `path` of a `.mgtrace` |
+| `profiler.synthetic` | optional `frames`, `seed`, and `baseline` (true loads it as the baseline): a generated capture, for demos and tests |
+| `profiler.useAsBaseline` | none: the capture on screen becomes the baseline |
+| `profiler.selectFrames` | `frame`, or `from` and `to` (inclusive); none clears the range |
+| `profiler.selectZone` | `name`, optional `frame` (default: the selected one); `zone_not_found` |
+| `profiler.timeline` | `start`, `end` (ms from the capture's start) |
+| `profiler.tab` | `tab`: `flame`, `stats`, `redraws`, `allocations`, `compare` |
+| `profiler.flameSource` / `profiler.flameFocus` | `source` (`zones`/`samples`); `path`, an array of names (empty resets) |
+| `profiler.selectElement` | `element`, an element id from `profiler.redraws` |
+| `profiler.frames` | optional `from`, `to`: frame statistics (`count`, `drawn`, `meanMs`, `p50Ms`, `p95Ms`, `maxMs`, `slow`, `wakes`, `histogram`) |
+| `profiler.zones` | optional `from`, `to`, `top`: per zone `count`, `totalMs`, `selfMs`, `meanMs`, `p95Ms`, `maxMs` |
+| `profiler.flame` | optional `source`, `limit` (200): rows (`depth`, `name`, `x0`, `x1`, `totalMs`, `selfMs`), widest first when cut, with `total` and `symbolicating` (samples are named in the background) |
+| `profiler.spikes` | optional `count`: the slowest frames and the zones that grew in them |
+| `profiler.redraws` | optional `element`: per-element counts (`type`, `count`, `layouts`, `renders`, `lastCause`), or that element's trail |
+| `profiler.compare` | none: the baseline against the capture (`a`, `b` frame stats; `rows` with `aMeanMs`, `bMeanMs`, `deltaPercent`); `no_baseline` |
+| `state.save`, `state.restore` | the capture file, the selection, the tab and Live/Paused |
+
+Controls are found by their labels:
+
+- **Title bar:** `Target` (a menu with `Attach…`, `Launch…`, `Open Capture…`, `Save Capture…`, `Open Baseline…` and each running build), `Record`/`Stop`, `Live`, `Paused`, `Compare…`, `Save…`.
+- **Frames and timeline:** the `Frames` strip, the `Timeline` with a track per thread, `GPU`, `Samples`, `Allocations`, `Dirty cells`.
+- **Dock tabs:** `Flame graph`, `Stats`, `Redraws`, `Allocations`, `Compare`.
+- **In the tabs:** `Source` (`Zones`/`Samples`), `Reset`, `Metric` (`Layout`/`Draw`/`Redraws`), `Window wireframe`, `Why it redrew`, `Open Baseline…`, `Use This Capture as Baseline`, `Only ±5%`, `Swap`.
+- **Attach sheet:** `Attach to an App`, `App`, `Configuration`, `Build & Launch`, `Attach`.
+
+The Profiler serves an agent link like the other apps; the chat itself is the Agent app's. An MCP launch of the Profiler publishes these tools as `profiler_<tool>`:
+
+- `profile_summary`, `profile_frame` (`frame`), `profile_spikes`, `profile_redraws` (`element`) and `profile_compare` read the capture;
+- `profile_select` (`frame`, `zone`, `tab`) shows something in the window;
+- the shared `ui_*`, `perf`, `profile_self`, `app_logs` and `graph_*` tools come with them.
+
+Every app on the agent module has `profile_self` (`seconds`, 0.2–10): it records its own frames in process and returns a summary. It needs a build made with `MG_PROFILER=1`.
+
 ## Storybook operations
 
 Each runs the function the Story menu item or the Controls panel runs and returns `storybook.inspect`.
@@ -402,10 +447,10 @@ In an app launched for automation each window also times its frames for `perf` (
 
 ## Smoke check
 
-`swift run Smoke` runs every app's smoke checks against the built apps through `MetalGraphicsMCP`, headless, the way an agent drives them: by label, through registered commands and menu shortcuts. The same checks run in memory under `swift test` (`swift test --filter SmokeTests`, each a Swift Testing case on a new copy of the app). They live in `Sources/SmokeChecks` (one suite per app: scenarios of steps written with a result builder, and plain Swift checks) and `Tests/SmokeScenarios/<App>/*.json` (scenarios as data). Each app is first checked to go idle when left alone; every check starts from the first launch (a `state.restore`, or a new copy for the apps whose session-only state a saved state leaves out); a freshness check proves a fresh copy looks like the first launch; then `audit` lists layout problems (warnings, failures with `--strict`). About 6 s for all six apps with two copies of each; a failure names its step and keeps a capture and the element tree.
+`swift run Smoke` runs every app's smoke checks against the built apps through `MetalGraphicsMCP`, headless, the way an agent drives them: by label, through registered commands and menu shortcuts. The same checks run in memory under `swift test` (`swift test --filter SmokeTests`, each a Swift Testing case on a new copy of the app). They live in `Sources/SmokeChecks` (one suite per app: scenarios of steps written with a result builder, and plain Swift checks) and `Tests/SmokeScenarios/<App>/*.json` (scenarios as data). Each app is first checked to go idle when left alone; every check starts from the first launch (a `state.restore`, or a new copy for the apps whose session-only state a saved state leaves out); a freshness check proves a fresh copy looks like the first launch; then `audit` lists layout problems (warnings, failures with `--strict`). About 6 s for all seven apps with two copies of each; a failure names its step and keeps a capture and the element tree.
 
 ```bash
-swift run Smoke --build                    # build, then check all six apps
+swift run Smoke --build                    # build, then check all seven apps
 swift run Smoke --app Renderer --check rail
 swift run Smoke --scenario Tests/SmokeScenarios/Editor/welcome.json
 swift run Smoke --live --app Demo          # real windows, with preferences of their own

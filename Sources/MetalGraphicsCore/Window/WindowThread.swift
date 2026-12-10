@@ -21,6 +21,7 @@ public final class WindowThread: Thread, @unchecked Sendable {
   }
 
   override public func main() {
+    Profiler.registerThread(self.name ?? "Window", sampled: true)
     autoreleasepool {
       CoreThreadState.current.executor = self.executor
       self.executor.attach(to: CFRunLoopGetCurrent())
