@@ -1,7 +1,8 @@
 import MetalGraphicsLib
 import ReactiveUI
 
-/// The toolbar's leading items, in the detail column's bar: Canvas or Docs, and the appearance.
+/// The toolbar's items, in the detail column's bar beside the story's name: Canvas or Docs, and
+/// the appearance.
 @Component
 final class StorybookToolbarLeading : SingleChildElement {
   @Bindable let model: StorybookModel = .shared
@@ -24,14 +25,35 @@ final class StorybookToolbarLeading : SingleChildElement {
   }
 }
 
-/// The toolbar's trailing items: the background, the width, the zoom, the layout outline, and
-/// Reset. Each is bound to the model; the canvas keeps them in the window's storage.
+/// The canvas's own settings, in a row over it (as Storybook on the web keeps its canvas tools
+/// over the preview): the background, the width, the zoom, the layout outline and, at the
+/// trailing edge, Reset. Not in the title row, which is too narrow for them beside the title.
+enum CanvasToolbar {
+  static func make() -> UIElement {
+    CanvasToolbarItems()
+      .padding(FindBarMetrics.inset)
+      .frame(maxWidth: .infinity, minHeight: FindBarMetrics.height, maxHeight: FindBarMetrics.height, alignment: .leading)
+      .background(FindBarMetrics.background)
+  }
+
+  /// The row, its hairline and the canvas under it: the canvas panel's content.
+  static func over(_ canvas: UIElement) -> UIElement {
+    VStack(spacing: 0) {
+      Self.make()
+      Rectangle(.separator).frame(maxWidth: .infinity, minHeight: 0.5, maxHeight: 0.5)
+      canvas.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+}
+
+/// The canvas row's items. Each is bound to the model; the canvas keeps them in the window's
+/// storage.
 @Component
-final class StorybookToolbarTrailing : SingleChildElement {
+final class CanvasToolbarItems : SingleChildElement {
   @Bindable let model: StorybookModel = .shared
 
   @UIElementBuilder var body: [UIElement] {
-    HStack(spacing: 10) {
+    HStack(spacing: FindBarMetrics.spacing) {
       Picker("", selection: $model.background) {
         Text("Content").tag(CanvasBackground.content)
         Text("Grouped").tag(CanvasBackground.grouped)
@@ -56,6 +78,7 @@ final class StorybookToolbarTrailing : SingleChildElement {
         Text("200%").tag(2.0)
       }
       ToggleChip("Outline", isOn: $model.outline)
+      Spacer()
       Button("Reset") { self.model.resetArgs(in: StoryRegistry.catalog()) }
         .buttonStyle(.bordered)
     }

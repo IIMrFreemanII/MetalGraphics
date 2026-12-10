@@ -33,8 +33,6 @@ final class StorybookRoot : ModelWatcher {
     } detail: {
       title.toolbar {
         StorybookToolbarLeading()
-      } trailing: {
-        StorybookToolbarTrailing()
       }
     }
   }
@@ -63,7 +61,7 @@ enum StorybookDock {
     DockSpace(
       name: "storybook",
       kinds: [
-        DockPanelKind("canvas", title: "Canvas", tabStyle: .document, closable: false) { _ in CanvasPanel() },
+        DockPanelKind("canvas", title: "Canvas", tabStyle: .document, closable: false) { _ in CanvasToolbar.over(CanvasPanel()) },
         DockPanelKind("controls", title: "Controls", background: .groupedBackground) { _ in ControlsPanel() },
         DockPanelKind("actions", title: "Actions") { _ in ActionsPanel() },
         DockPanelKind("source", title: "Source") { _ in SourcePanel() },

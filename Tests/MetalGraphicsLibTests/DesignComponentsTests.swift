@@ -149,6 +149,76 @@ final class DesignComponentsTests: XCTestCase {
     XCTAssertEqual(taps, 1)
   }
 
+  private func barWithItems(width: Float, outline: @escaping () -> Void = {}) -> UIHarness {
+    UIHarness(size: float2(width, 200)) {
+      NavigationStack {
+        Text("Page")
+          .navigationTitle("AnimationStress — 100")
+          .toolbar {
+            Button("Canvas") {}
+            Button("Docs") {}
+          } trailing: {
+            Button("Outline", action: outline)
+            Button("Reset") {}
+          }
+      }
+    }
+  }
+
+  func testANarrowBarLeavesOutWhatHasNoRoomRatherThanOverlapIt() throws {
+    // Wide: the title and every item, none over another.
+    let wide = self.barWithItems(width: 720)
+    wide.settle()
+    var bar = try XCTUnwrap(wide.first(StackNavigationBar.self))
+    XCTAssertTrue(bar.showsTitle)
+    XCTAssertEqual(bar.shownTrailingItems.count, 2)
+    XCTAssertFalse(try XCTUnwrap(wide.all(Text.self).first { $0.text == "AnimationStress — 100" }).isTruncated)
+
+    // Narrower: the title is cut to the room between the items, and then not drawn; the items stay.
+    for width: Float in [300, 280, 260] {
+      let narrow = self.barWithItems(width: width)
+      narrow.settle()
+      bar = try XCTUnwrap(narrow.first(StackNavigationBar.self))
+      XCTAssertEqual(bar.shownTrailingItems.count, 2, "at \(width)")
+      try self.assertNoOverlap(narrow)
+    }
+    let narrow = self.barWithItems(width: 250)
+    narrow.settle()
+    XCTAssertFalse(try XCTUnwrap(narrow.first(StackNavigationBar.self)).showsTitle, "less than its minimum room")
+
+    // Too narrow for all the items: the innermost trailing item goes first, then the next;
+    // the leading ones stay.
+    var outlineTaps = 0
+    let tight = self.barWithItems(width: 210) { outlineTaps += 1 }
+    tight.settle()
+    bar = try XCTUnwrap(tight.first(StackNavigationBar.self))
+    XCTAssertFalse(bar.showsTitle)
+    let shown = bar.shownTrailingItems.compactMap { ($0 as? Button)?.title?.text }
+    XCTAssertEqual(shown, ["Reset"], "the outermost kept")
+    try self.assertNoOverlap(tight)
+    // An item left out is not hit either.
+    let outline = try XCTUnwrap(tight.all(Text.self).first { $0.text == "Outline" })
+    tight.click(at: outline.position + outline.size * 0.5)
+    XCTAssertEqual(outlineTaps, 0)
+  }
+
+  /// The drawn items' boxes do not meet.
+  private func assertNoOverlap(_ h: UIHarness, file: StaticString = #filePath, line: UInt = #line) throws {
+    let bar = try XCTUnwrap(h.first(StackNavigationBar.self))
+    let leading = ["Canvas", "Docs"].compactMap { name in h.all(Text.self).first { $0.text == name } }
+    let trailing = bar.shownTrailingItems.compactMap { $0 as? Button }.compactMap(\.title)
+    var boxes = (leading + trailing).map { ($0.position.x, $0.position.x + $0.size.x) }
+    if bar.showsTitle {
+      XCTAssertGreaterThanOrEqual(bar.titleFrame.size.x, StackNavigationBar.minimumTitleWidth, file: file, line: line)
+      boxes.append((bar.titleFrame.position.x, bar.titleFrame.position.x + bar.titleFrame.size.x))
+    }
+    boxes.sort { $0.0 < $1.0 }
+    for (a, b) in zip(boxes, boxes.dropFirst()) {
+      XCTAssertLessThanOrEqual(a.1, b.0, "items overlap: \(boxes)", file: file, line: line)
+    }
+    XCTAssertLessThanOrEqual(boxes.last?.1 ?? 0, bar.size.x, file: file, line: line)
+  }
+
   func testSidebarAndNavigationBarInPlace() {
     let link = SidebarLink("Form", icon: .document, selected: true)
     let h = UIHarness(size: float2(480, 300)) {
