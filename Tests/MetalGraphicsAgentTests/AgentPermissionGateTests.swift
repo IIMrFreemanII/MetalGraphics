@@ -121,13 +121,60 @@ final class AgentPermissionGateTests: XCTestCase {
       "find . -exec rm {} \\;",
       "swift build & sleep 1",                     // a background job
       "cat <<EOF\nx\nEOF",
-      "ls $(pwd)",
+      "ls $(rm x)",
       "awk '{print > \"out\"}' README.md",
       "rm -rf .build | tail",
     ] {
       guard case .ask = check(command, .auto) else { return XCTFail("asks in Auto: \(command)") }
     }
     guard case .deny = check("swift build 2>&1 | tail -3", .plan) else { return XCTFail("Plan mode runs read-only commands only") }
+  }
+
+  /// What an agent writes to measure or survey the code: read-only commands in `for` loops,
+  /// `$(…)` and `xargs`. They run in every mode, even when they name the agent's own files (the
+  /// in-app eval's build question was refused for mentioning `.claude` and `CLAUDE.md`). A value
+  /// the gate cannot see never reaches a command an argument could make write.
+  func testLoopsSubstitutionsAndXargsOfReadOnlyCommandsRunEvenOverTheAgentsFiles() {
+    func check(_ command: String, _ mode: AgentMode) -> AgentGateDecision {
+      gate.check(tool: "Bash", input: ["command": .string(command)], mode: mode, inline: false)
+    }
+    let measured = #"for d in Editor EditorCore MetalGraphicsAgent; do printf "%-24s files=%4s lines=%7s\n" $d $(find Sources/$d -name '*.swift' | wc -l) $(find Sources/$d -name '*.swift' -print0 | xargs -0 cat | wc -l); done; echo; find Sources/Editor -name '*.swift' -print0 | xargs -0 wc -l | sort -n | tail -12; echo; grep -rn -i "build time\|compile time" docs CLAUDE.md .claude/skills 2>/dev/null | grep -v node_modules | head -30"#
+    for mode in AgentMode.allCases {
+      XCTAssertEqual(check(measured, mode), .allow, "\(mode)")
+      XCTAssertEqual(check("cat $(ls .claude/skills/*/SKILL.md | head -3)", mode), .allow, "\(mode)")
+      XCTAssertEqual(check("grep -l Gate $(find Sources -name '*.swift') | wc -l", mode), .allow, "\(mode)")
+      XCTAssertEqual(check(#"for f in CLAUDE.md AGENTS.md; do echo "== $f"; head -5 "$f"; done"#, mode), .allow, "\(mode)")
+    }
+    for command in [
+      "find . $(echo -delete)",                         // a flag from a substitution
+      "find . -name x $X",                              // a variable the gate cannot see
+      "for f in -delete; do find . $f; done",           // a loop word that is a flag
+      "for f in *; do cat $f; done",                    // a glob could name a file "-…"
+      "for f in a b; do rm $f; done",
+      "echo -delete | xargs find .",                    // xargs hands its input to find
+      "ls | xargs rm",
+      "for a in x; do for b in y; do ls; done; done",   // nested
+      "for d in a b; do ls $d",                         // unclosed
+      "sort $(cat files)",                              // sort -o writes
+    ] {
+      guard case .ask = check(command, .auto) else { return XCTFail("asks in Auto: \(command)") }
+      guard case .deny = check(command, .plan) else { return XCTFail("denied in Plan: \(command)") }
+    }
+    // Writing the agent's own files is still refused, however the command is built.
+    for command in ["for f in a b; do rm .claude/$f; done", "cp $(cat list) CLAUDE.md", "ls | xargs rm -rf .claude"] {
+      guard case .deny(let message) = check(command, .auto) else { return XCTFail("denied: \(command)") }
+      XCTAssertTrue(message.contains("read-only commands"), "the refusal says how to read them: \(message)")
+    }
+  }
+
+  func testSegmentsUnrollLoopsAndStandForWhatTheyCannotSee() {
+    let unseen = AgentPermissionGate.unseenValue
+    XCTAssertEqual(AgentPermissionGate.segments("for d in A B; do wc -l Sources/$d; done"), ["wc -l Sources/A", "wc -l Sources/B"])
+    XCTAssertEqual(AgentPermissionGate.segments("for d in A; do echo \"${d}\"; done"), ["echo \"A\""])
+    XCTAssertEqual(AgentPermissionGate.segments("echo $(pwd | head -1)"), ["pwd", "head -1", "echo \(unseen)"])
+    XCTAssertEqual(AgentPermissionGate.segments("echo '$HOME' $HOME"), ["echo '$HOME' \(unseen)"])
+    XCTAssertNil(AgentPermissionGate.segments("echo $(rm x > y)"))
+    XCTAssertNil(AgentPermissionGate.segments("for f in 'a b'; do ls; done"))
   }
 
   func testSegmentsSplitPipelinesAndDropHarmlessRedirections() {

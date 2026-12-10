@@ -101,20 +101,21 @@ public struct AgentPermissionGate: Sendable {
         if mode == .plan || inline { return .deny("This command needs the user's approval; it is not available in Plan mode or an inline edit.") }
         return .ask(title: "Run a long command?", detail: command, scope: "\(scope)#\(command)")
       }
-      let readOnly = parts.map { !$0.isEmpty && $0.allSatisfy { matches($0, readOnlyPatterns) } } ?? false
+      let readOnly = parts.map { !$0.isEmpty && $0.allSatisfy { isReadOnly($0, readOnlyPatterns) } } ?? false
       if mode == .plan || inline {
         return readOnly ? .allow : .deny(mode == .plan
           ? "Plan mode: only read-only commands run (ls, grep, git status, git diff…). Investigate, then call propose_plan."
           : "Inline edit: only read-only commands run.")
       }
       if readOnly { return .allow }
-      // A command that changes things and names the agent's own code is refused: the agent may
-      // not change itself, through Bash either.
+      // A command that may change things and names the agent's own code is refused: the agent
+      // may not change itself, through Bash either. Read-only commands (loops, `$(…)` and
+      // `xargs` of them included) were allowed above, so this is a command the gate cannot vouch for.
       if let owner = rules.protectedPaths.first(where: { mentions(command, $0) }) {
-        return .deny("This command touches the agent's own code or settings (\(owner)); the agent may not change itself, in any mode.")
+        return .deny("This command may change files and names the agent's own code or settings (\(owner)); the agent may not change itself, in any mode. To read them, use Read or Grep, or read-only commands (cat, grep, find, wc… in pipelines, for loops, $(…) or xargs).")
       }
       if mode == .auto, let parts, !parts.isEmpty,
-         parts.allSatisfy({ matches($0, readOnlyPatterns) || matches($0, rules.autoCommands) }) {
+         parts.allSatisfy({ isReadOnly($0, readOnlyPatterns) || (!$0.contains(Self.unseenValue) && matches($0, rules.autoCommands)) }) {
         return .allow
       }
       if allowedForTurn.contains(scope) { return .allow }
@@ -172,6 +173,43 @@ public struct AgentPermissionGate: Sendable {
     }
   }
 
+  /// Stands, in a segment, for a value the gate cannot see: the output of `$(…)`, a variable
+  /// other than a `for` loop's.
+  static let unseenValue = "\u{1A}"
+
+  /// Read-only commands no argument can turn into one that writes or runs something: the only
+  /// ones given values the gate cannot see (`unseenValue`) or arguments from `xargs`'s input.
+  /// (`find` can be given `-delete`, `sort` `-o`, `rg` `--pre`, `git diff` `--output`…)
+  static let argumentSafeCommands: Set<String> = [
+    "cat", "head", "tail", "wc", "ls", "echo", "printf", "grep", "egrep", "fgrep", "basename",
+    "dirname", "du", "stat", "file", "realpath", "nl", "true",
+  ]
+
+  /// Whether one segment only reads: it matches a read-only pattern, and a value the gate cannot
+  /// see reaches only an argument-safe command. `xargs` is judged by the command it runs.
+  func isReadOnly(_ part: String, _ patterns: [String]) -> Bool {
+    if let run = Self.xargsCommand(part) {
+      // A bare xargs echoes its input.
+      guard let name = run.split(separator: " ").first.map(String.init) else { return true }
+      return Self.argumentSafeCommands.contains(name) && matches(run, patterns)
+    }
+    if part.contains(Self.unseenValue) {
+      guard let name = part.split(separator: " ").first.map(String.init), Self.argumentSafeCommands.contains(name) else { return false }
+    }
+    return matches(part, patterns)
+  }
+
+  /// The command an `xargs` segment runs (empty for a bare `xargs`), or nil when it is not one.
+  static func xargsCommand(_ part: String) -> String? {
+    let words = part.split(separator: " ").map(String.init)
+    guard words.first == "xargs" else { return nil }
+    var index = 1
+    while index < words.count, words[index].hasPrefix("-") {
+      index += ["-n", "-P", "-L", "-I", "-d", "-s", "-E", "-a"].contains(words[index]) ? 2 : 1
+    }
+    return index < words.count ? words[index...].joined(separator: " ") : ""
+  }
+
   /// Read-only utilities every app's agent may run in any mode, alone or in a pipeline: listing,
   /// searching, reading and filtering output. Whole-command regular expressions.
   public static let standardReadOnlyCommands = [
@@ -188,11 +226,18 @@ public struct AgentPermissionGate: Sendable {
 
   /// A shell command split into its simple commands (the parts of pipelines and of `&&`, `||`
   /// and `;` chains), with harmless redirections removed (`2>&1`, `>/dev/null`, `2>/dev/null`).
-  /// Nil when it does something a pattern cannot vouch for: command or process substitution, a
-  /// heredoc or input redirection, a redirection that writes a file, a background `&`, an
-  /// unclosed quote or a newline. Text in single quotes is literal; in double quotes only
-  /// substitution counts.
+  /// A `$(…)` adds the commands inside it, and stands as `unseenValue` where it was. A `for` loop
+  /// over plain words is unrolled: its body once per word, with the word for its variable. Any
+  /// other variable is `unseenValue`. Nil when it does something a pattern cannot vouch for:
+  /// backticks, a heredoc or input redirection, a redirection that writes a file, a background
+  /// `&`, an unclosed quote, a newline, a nested or unclosed loop, a loop over anything but
+  /// plain words. Text in single quotes is literal.
   static func segments(_ command: String) -> [String]? {
+    rawSegments(command).flatMap(unrolled)
+  }
+
+  /// `segments` before loops are unrolled and variables replaced.
+  private static func rawSegments(_ command: String) -> [String]? {
     var parts: [String] = []
     var current = ""
     var single = false, double = false
@@ -209,7 +254,16 @@ public struct AgentPermissionGate: Sendable {
       if character == "'" && !double { single.toggle(); current.append(character); index += 1; continue }
       if character == "\"" && !single { double.toggle(); current.append(character); index += 1; continue }
       if single { current.append(character); index += 1; continue }
-      if character == "`" || (character == "$" && next == "(") { return nil }
+      if character == "`" { return nil }
+      if character == "$" && next == "(" {
+        // Its commands are judged as the others are; its output is a value the gate cannot see.
+        guard let close = Self.closingParen(characters, from: index + 2),
+              let inner = Self.rawSegments(String(characters[(index + 2)..<close])) else { return nil }
+        parts.append(contentsOf: inner)
+        current.append(Self.unseenValue)
+        index = close + 1
+        continue
+      }
       if character == "\\", let next { current.append(character); current.append(next); index += 2; continue }
       if double { current.append(character); index += 1; continue }
       switch character {
@@ -242,6 +296,102 @@ public struct AgentPermissionGate: Sendable {
     guard !single, !double else { return nil }
     flush()
     return parts
+  }
+
+  /// The index of the `)` that closes a `$(` whose contents start at `start`.
+  private static func closingParen(_ characters: [Character], from start: Int) -> Int? {
+    var depth = 1, single = false, double = false, index = start
+    while index < characters.count {
+      let character = characters[index]
+      if character == "\\" && !single { index += 2; continue }
+      if character == "'" && !double { single.toggle() }
+      else if character == "\"" && !single { double.toggle() }
+      else if !single && !double {
+        if character == "(" { depth += 1 }
+        if character == ")" { depth -= 1; if depth == 0 { return index } }
+      }
+      index += 1
+    }
+    return nil
+  }
+
+  /// Unrolls `for NAME in words; do …; done` and replaces variables (see `segments`).
+  private static func unrolled(_ raw: [String]) -> [String]? {
+    var result: [String] = []
+    var loop: (name: String, words: [String])?
+    for var part in raw {
+      if part == "done" {
+        guard loop != nil else { return nil }
+        loop = nil
+        continue
+      }
+      if part == "for" || part.hasPrefix("for ") {
+        guard loop == nil, let parsed = Self.forLoop(part) else { return nil }
+        loop = parsed
+        continue
+      }
+      if part == "do" { continue }
+      if part.hasPrefix("do ") { part = part.dropFirst(3).trimmingCharacters(in: .whitespaces) }
+      if let loop {
+        for word in loop.words { result.append(Self.substituted(part, name: loop.name, word: word)) }
+      } else {
+        result.append(Self.substituted(part, name: nil, word: nil))
+      }
+    }
+    return loop == nil ? result : nil
+  }
+
+  /// A `for` loop's variable and words, when every word is plain: no quote, glob, variable,
+  /// substitution or leading `-`, which could turn into a flag. At most 32.
+  private static func forLoop(_ part: String) -> (name: String, words: [String])? {
+    let words = part.split(separator: " ").map(String.init)
+    guard words.count >= 4, words.count <= 35, words[0] == "for", words[2] == "in",
+          words[1].range(of: #"^[A-Za-z_][A-Za-z0-9_]*$"#, options: .regularExpression) != nil else { return nil }
+    let items = Array(words[3...])
+    for item in items where item.range(of: #"^[A-Za-z0-9_./+:@%,=][A-Za-z0-9_./+:@%,=-]*$"#, options: .regularExpression) == nil {
+      return nil
+    }
+    return (words[1], items)
+  }
+
+  /// `part` with `$name`/`${name}` (outside single quotes) replaced by `word`, and every other
+  /// variable by `unseenValue`.
+  private static func substituted(_ part: String, name: String?, word: String?) -> String {
+    let characters = Array(part)
+    var result = "", single = false, double = false, index = 0
+    while index < characters.count {
+      let character = characters[index]
+      if character == "\\", !single, index + 1 < characters.count {
+        result.append(character); result.append(characters[index + 1]); index += 2; continue
+      }
+      if character == "'" && !double { single.toggle() }
+      if character == "\"" && !single { double.toggle() }
+      guard character == "$", !single, index + 1 < characters.count else {
+        result.append(character)
+        index += 1
+        continue
+      }
+      let next = characters[index + 1]
+      var variable = "", end = index + 1
+      if next == "{" {
+        guard let close = characters[(index + 2)...].firstIndex(of: "}") else { result.append(Self.unseenValue); index = characters.count; continue }
+        variable = String(characters[(index + 2)..<close])
+        end = close + 1
+      } else if next.isLetter || next == "_" {
+        end = index + 1
+        while end < characters.count, characters[end].isLetter || characters[end].isNumber || characters[end] == "_" { end += 1 }
+        variable = String(characters[(index + 1)..<end])
+      } else if next.isNumber || "?@#*!$-".contains(next) {
+        end = index + 2
+      } else {
+        result.append(character)
+        index += 1
+        continue
+      }
+      result.append(variable == name && !variable.isEmpty ? word ?? Self.unseenValue : Self.unseenValue)
+      index = end
+    }
+    return result
   }
 
   /// The end of a harmless redirection target starting at `start` (`&1`, `&2` or `/dev/null`),
