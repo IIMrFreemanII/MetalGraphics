@@ -34,6 +34,8 @@ public final class AgentSession {
   }
 
   public let store: AgentChatStore
+  /// The user's saved prompts, shared by every chat of this store.
+  public private(set) lazy var prompts = AgentPromptLibrary(directory: store.directory)
   public unowned let host: any AgentSessionHost
   public var transportFactory: AgentTransportFactory
   public var environment: [String: String]
