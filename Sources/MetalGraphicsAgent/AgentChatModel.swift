@@ -19,6 +19,42 @@ public enum AgentMode: String, Codable, CaseIterable, Sendable {
   }
 }
 
+/// How hard Claude thinks before it answers: Claude Code's `--effort`. A chat with none uses the
+/// CLI's own default.
+public enum AgentEffort: String, Codable, CaseIterable, Sendable {
+  case low, medium, high, xhigh, max
+
+  public var title: String {
+    switch self {
+    case .low: "Low"
+    case .medium: "Medium"
+    case .high: "High"
+    case .xhigh: "Extra high"
+    case .max: "Max"
+    }
+  }
+
+  /// The title in a narrow picker.
+  public var shortTitle: String { self == .xhigh ? "X-High" : title }
+}
+
+/// The models a chat offers by name. A chat with no model runs `defaultModel`; any other model ID
+/// (an alias such as `opus`, a dated ID) can be set as a custom one.
+public enum AgentModels {
+  /// What a chat runs when it names no model.
+  public static let defaultModel = "claude-opus-5-5"
+  /// The latest of each family, the default first.
+  public static let known: [(id: String, title: String)] = [
+    ("claude-opus-5-5", "Opus 5.5"), ("claude-fable-5-2", "Fable 5.2"), ("claude-sonnet-5-5", "Sonnet 5.5"), ("claude-haiku-5-5", "Haiku 5.5"),
+  ]
+
+  /// The model a chat's turns run: its own, or the default.
+  public static func resolved(_ model: String?) -> String {
+    guard let model, !model.isEmpty else { return defaultModel }
+    return model
+  }
+}
+
 public enum AgentTurnStatus: String, Codable, Sendable {
   case running, completed, stopped, failed
   public var isTerminal: Bool { self != .running }
@@ -366,7 +402,10 @@ public struct AgentTurn: Codable, Equatable, Sendable {
   public var started = Date()
   public var finished: Date?
   public var mode: AgentMode
+  /// The model it ran, as the chat named it (nil: the default).
   public var model: String?
+  /// The effort it ran at (nil: the CLI's default).
+  public var effort: AgentEffort?
   public var costUSD: Double?
   /// Later turns rewound to before this one: shown dimmed, never sent again.
   public var rewound = false
@@ -429,7 +468,10 @@ public struct AgentChat: Codable, Equatable, Sendable {
   /// Prior conversation to send with the next turn, after a rewind started a fresh session.
   public var seed: String?
   public var mode: AgentMode = .auto
+  /// The model the chat's turns run; nil is `AgentModels.defaultModel`.
   public var model: String?
+  /// How hard its turns think; nil is the CLI's default. Old saved chats have none.
+  public var effort: AgentEffort?
   public var turns: [AgentTurn] = []
   /// Bumped on every change, so a view can tell what changed without comparing turns.
   public var revision = 0

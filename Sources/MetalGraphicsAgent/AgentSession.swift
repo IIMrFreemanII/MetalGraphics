@@ -196,6 +196,7 @@ public final class AgentSession {
     let number = chat.nextTurnNumber
     let mode = chat.mode
     var turn = AgentTurn(number: number, message: message, mode: mode, model: chat.model)
+    turn.effort = chat.effort
     let info = AgentTurnInfo(chatID: chat.id, turnID: turn.id, turnNumber: number, mode: mode, isInline: chat.isInline)
     info.references = message.references
     let transport = transportFactory()
@@ -270,7 +271,8 @@ public final class AgentSession {
       directory = store.directory.appendingPathComponent("workspace", isDirectory: true)
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
-    let arguments = ClaudeCommand.arguments(profile: profile, session: chat.sessionID, resume: chat.sessionStarted, model: chat.model,
+    let arguments = ClaudeCommand.arguments(profile: profile, session: chat.sessionID, resume: chat.sessionStarted,
+                                            model: AgentModels.resolved(chat.model), effort: chat.effort,
                                             systemPrompt: host.systemPrompt, mcpConfig: config, tools: offeredTools(for: chat).map(\.name))
     return ClaudeLaunch(executable: executable, arguments: arguments, environment: ClaudeCommand.environment(base: environment),
                         directory: directory, toolSocket: socket, toolToken: token)
@@ -1090,6 +1092,11 @@ public final class AgentSession {
 
   public func setModel(_ model: String?, chat chatID: UUID) {
     store.update(chatID) { $0.model = model?.isEmpty == true ? nil : model }
+  }
+
+  /// How hard the chat's next turns think; nil for the CLI's default.
+  public func setEffort(_ effort: AgentEffort?, chat chatID: UUID) {
+    store.update(chatID) { $0.effort = effort }
   }
 
   // MARK: - Store helpers

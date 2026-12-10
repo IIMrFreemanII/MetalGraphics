@@ -142,6 +142,15 @@ block for the socket round trip, well under a millisecond on one machine). The s
 hooks (`graphSummary`, `graphRecord`, `graphTool`, defaulting to the host's `graph`), so a remote host forwards them.
 Requests on one link run one at a time: a long tool call (a build) holds the others until it returns.
 
+## Model and effort
+
+Each chat keeps a model and an effort (`AgentChat.model`, `.effort`), and a new chat takes both from the one before.
+A chat with no model runs `AgentModels.defaultModel`, Opus 5.5 (`claude-opus-5-5`); the panel's model picker
+(header) offers `AgentModels.known` (Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5) or a custom ID. The effort picker,
+a pill after it (`Effort` for the default, then Low… Max), sets `AgentEffort` (low, medium, high, xhigh, max), passed as `--effort`; none leaves the
+CLI's default. Each turn records the model and effort it ran with. Automation: `chat.model`, `chat.effort`;
+`chat.inspect` reports `model`, `runsModel` and `effort`.
+
 ## The Agent app
 
 `swift run Agent` (target `Agent`, tests `AgentAppTests`) owns the chats and Claude Code apart from the apps. Its window

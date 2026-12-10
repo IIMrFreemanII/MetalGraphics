@@ -25,7 +25,23 @@ enum AgentSmoke {
     (try await s.command("agent.actions", ["uris": [.string(uri)]])["actions"].array ?? []).compactMap { $0["title"].string }
   }
 
+  /// A chat with no model runs Opus 5.5; the model and effort commands set and clear them.
+  static var modelAndEffort: SmokeCheck {
+    Check("chat model and effort") { s in
+      try await s.command("chat.model", ["model": ""])
+      var chat = try await s.command("chat.effort", ["effort": "default"])
+      try expect(chat["runsModel"] == "claude-opus-5-5" && chat["effort"] == .null, "defaults: \(chat.compact)")
+      chat = try await s.command("chat.effort", ["effort": "high"])
+      try expect(chat["effort"] == "high", "chat.effort: \(chat.compact)")
+      chat = try await s.command("chat.model", ["model": "claude-sonnet-5-5"])
+      try expect(chat["runsModel"] == "claude-sonnet-5-5", "chat.model: \(chat.compact)")
+      try await s.command("chat.model", ["model": ""])
+      try await s.command("chat.effort", ["effort": "default"])
+    }
+  }
+
   @SuiteBuilder static var storybook: [SmokeCheck] {
+    modelAndEffort
     Check("agent tools listed") { s in
       let listed = try await tools(s)
       let wanted = ["story_select", "story_inspect", "story_set_args", "canvas_capture", "golden_compare", "interactions_run",
@@ -69,6 +85,7 @@ enum AgentSmoke {
       Menu("Story › Panels › Claude")
       Wait(Run.storybook.inspect()) { $0.panels.contains("chat") }
       Expect(.shown("Message"))
+      Expect(.shown("Effort"))
       Run.storybook.resetLayout()
       Run.storybook.showChat().expect { $0.panels.contains("chat") }
     }
@@ -84,6 +101,7 @@ enum AgentSmoke {
   }
 
   @SuiteBuilder static var renderer: [SmokeCheck] {
+    modelAndEffort
     Check("agent tools listed") { s in
       let listed = try await tools(s)
       let missing = ["scene_inspect", "add_objects", "render_view", "graph_query", "shader_edit", "ui_inspect", "ui_act", "perf", "app_logs"].filter { listed[$0] == nil }

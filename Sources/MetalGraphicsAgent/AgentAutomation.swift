@@ -7,7 +7,7 @@ import MetalGraphicsAutomationProtocol
 public enum AgentAutomation {
   public typealias Command = @MainActor (AutomationValue) async throws -> AutomationValue
 
-  public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "decide", "undo",
+  public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "decide", "undo",
                                     "rewind", "runPlan", "events", "accept", "reject", "inline", "answer"]
 
   /// Every command, for the session `session()` returns when called.
@@ -70,6 +70,17 @@ public enum AgentAutomation {
       guard let mode = a["mode"].string.flatMap(AgentMode.init(rawValue:)) else { throw AutomationError.invalid("mode must be ask, auto or plan.") }
       controller.setMode(mode, chat: chatID)
     case "model": controller.setModel(a["model"].string, chat: chatID)
+    case "effort":
+      // A level, or null / "" / "default" for the CLI's own.
+      let value = a["effort"].string ?? ""
+      if value.isEmpty || value == "default" {
+        controller.setEffort(nil, chat: chatID)
+      } else {
+        guard let effort = AgentEffort(rawValue: value) else {
+          throw AutomationError.invalid("effort must be low, medium, high, xhigh, max or default.")
+        }
+        controller.setEffort(effort, chat: chatID)
+      }
     case "inline":
       // An inline edit: a hidden chat with the item attached, whose changes are proposed.
       guard let text = a["text"].string, let uri = a["uri"].string, let reference = AgentReference.parse(uri) else {
@@ -114,7 +125,8 @@ public enum AgentAutomation {
   @MainActor
   public static func inspect(_ chat: AgentChat, controller: AgentSession) -> AutomationValue {
     ["chatID": .string(chat.id.uuidString), "title": .string(chat.displayTitle), "mode": .string(chat.mode.rawValue),
-     "model": chat.model.map { .string($0) } ?? .null, "running": .bool(controller.runningChatID == chat.id),
+     "model": chat.model.map { .string($0) } ?? .null, "runsModel": .string(AgentModels.resolved(chat.model)),
+     "effort": chat.effort.map { .string($0.rawValue) } ?? .null, "running": .bool(controller.runningChatID == chat.id),
      "status": controller.status.map { .string($0) } ?? .null,
      "pendingApproval": .bool(controller.pendingApprovalID != nil),
      "pendingQuestion": controller.pendingQuestion.map { question in

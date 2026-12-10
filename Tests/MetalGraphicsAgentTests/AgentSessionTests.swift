@@ -91,6 +91,46 @@ final class AgentSessionTests: XCTestCase {
     XCTAssertTrue(chat.turns.last?.undone == true)
   }
 
+  func testTurnsRunOpus55ByDefaultAndTheChatsModelAndEffort() async throws {
+    let session = self.session()
+    // No model, no effort: Opus 5.5 at the CLI's own effort.
+    try await session.send(.init(text: "One"), chat: store.selectedChatID)
+    await waitForTurnEnd(session)
+    var arguments = try XCTUnwrap(transports.last?.launch?.arguments)
+    XCTAssertEqual(arguments[arguments.firstIndex(of: "--model")! + 1], "claude-opus-5-5")
+    XCTAssertFalse(arguments.contains("--effort"))
+
+    // Through the commands, as the panel's pickers do.
+    let commands = AgentAutomation.commands { session }
+    var inspect = try await XCTUnwrap(commands["chat.inspect"])([:])
+    XCTAssertEqual(inspect["model"], .null)
+    XCTAssertEqual(inspect["runsModel"], "claude-opus-5-5")
+    XCTAssertEqual(inspect["effort"], .null)
+    _ = try await XCTUnwrap(commands["chat.model"])(["model": "claude-sonnet-5-5"])
+    inspect = try await XCTUnwrap(commands["chat.effort"])(["effort": "xhigh"])
+    XCTAssertEqual(inspect["runsModel"], "claude-sonnet-5-5")
+    XCTAssertEqual(inspect["effort"], "xhigh")
+    do {
+      _ = try await XCTUnwrap(commands["chat.effort"])(["effort": "extreme"])
+      XCTFail("an unknown effort is refused")
+    } catch {}
+
+    try await session.send(.init(text: "Two"), chat: store.selectedChatID)
+    await waitForTurnEnd(session)
+    arguments = try XCTUnwrap(transports.last?.launch?.arguments)
+    XCTAssertEqual(arguments[arguments.firstIndex(of: "--model")! + 1], "claude-sonnet-5-5")
+    XCTAssertEqual(arguments[arguments.firstIndex(of: "--effort")! + 1], "xhigh")
+    XCTAssertEqual(chat.turns.last?.effort, .xhigh, "the turn records its effort")
+    XCTAssertEqual(chat.turns.last?.model, "claude-sonnet-5-5")
+
+    // A new chat takes both; "default" clears the effort.
+    store.select(store.newChat())
+    XCTAssertEqual(chat.effort, .xhigh)
+    XCTAssertEqual(chat.model, "claude-sonnet-5-5")
+    inspect = try await XCTUnwrap(commands["chat.effort"])(["effort": "default"])
+    XCTAssertEqual(inspect["effort"], .null)
+  }
+
   func testAskModeApprovesAndPlanModeRefusesChanges() async throws {
     store.update(store.selectedChatID) { $0.mode = .ask }
     let session = session({ agent in

@@ -166,7 +166,9 @@ public final class AgentChatStore: @unchecked Sendable {
       var chat = AgentChat()
       chat.inline = true
       chat.mode = .auto
-      chat.model = model ?? chats.first { $0.id == selectedID }?.model
+      let selected = chats.first { $0.id == selectedID }
+      chat.model = model ?? selected?.model
+      chat.effort = selected?.effort
       chats.insert(chat, at: 0)
       dirty.insert(chat.id)
       return chat.id
@@ -187,6 +189,7 @@ public final class AgentChatStore: @unchecked Sendable {
       let previous = chats.first { $0.id == selectedID }
       chat.mode = mode ?? previous?.mode ?? .auto
       chat.model = model ?? previous?.model
+      chat.effort = previous?.effort
       chats.append(chat)
       selectedID = chat.id
       dirty.insert(chat.id)

@@ -42,7 +42,7 @@ The Chat panel's agent is driven by `chat.*` commands, the same paths the panel 
 | `chat.new`, `chat.select` | `chatID` for select |
 | `chat.send` | `text`; optional `references` (`mg://` URIs) and `images` (absolute PNG paths). Starts a turn, or reaches the running turn of that chat at its next step |
 | `chat.stop` | Interrupts the running turn |
-| `chat.mode`, `chat.model` | `mode`: `ask`, `auto` or `plan`; `model`: an alias or ID, empty for the default |
+| `chat.mode`, `chat.model`, `chat.effort` | `mode`: `ask`, `auto` or `plan`; `model`: an alias or ID, empty for the default (`claude-opus-5-5`, Opus 5.5); `effort`: `low`, `medium`, `high`, `xhigh` or `max`, empty or `default` for the CLI's own. `chat.inspect` reports `model` (as set, or null), `runsModel` (what turns run) and `effort`; a new chat takes both from the one before |
 | `chat.decide` | `decision`: `allowOnce`, `allowForTurn` or `deny`, for the pending approval |
 | `agent.apps` (Agent app) | the apps serving an agent link (`app`, `pid`), the connected one and the status |
 | `agent.connect` / `agent.disconnect` (Agent app) | `app`: work on that app (its own session and chats); `agent.status` reports `phase` (disconnected, connected, building, relaunching, waiting: the app quit and it reattaches to its next instance, failed), `status`, `connected`, `tools` |

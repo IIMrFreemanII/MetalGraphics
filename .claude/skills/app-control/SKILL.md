@@ -89,7 +89,7 @@ The Chat column runs Claude Code with the user's sign-in (`claude auth login`; n
 
 - `chat.inspect` (optional `chatID`), `chat.new`, `chat.select` (`chatID`), `chat.rename` (`chatID`, `title`; no title restores the automatic one).
 - `chat.send` `{"text", "references": ["mg://…"], "images": ["/abs.png"]}` starts a turn, or reaches the running one at its next step. Poll `chat.inspect` until `running` is false.
-- `chat.stop`; `chat.mode` (`ask`, `auto`, `plan`); `chat.model` (an alias or ID, empty for the default).
+- `chat.stop`; `chat.mode` (`ask`, `auto`, `plan`); `chat.model` (an alias or ID, empty for the default, Opus 5.5); `chat.effort` (`low`…`max`, empty for the CLI's default). In the chat panel's header the model picker (labelled by its model, `Opus 5.5`) is followed by the effort pill (labelled `Effort` for the default, else `Low`, `Medium`, `High`, `X-High`, `Max`).
 - `chat.decide` (`allowOnce`, `allowForTurn`, `deny`) answers a pending approval; `chat.answer` (`choices`, `text`) answers the agent's `ask_user` question (`chat.inspect`'s `pendingQuestion`), as the choice card's rows and Submit do; `chat.undo`, `chat.rewind`, `chat.runPlan` take a `turn` number.
 
 - `chat.events` (the run's recent app events and the chat's idle ones), `chat.inline` (`uri`, `text`: an inline edit whose change is proposed), `chat.accept` / `chat.reject` (the latest proposal).

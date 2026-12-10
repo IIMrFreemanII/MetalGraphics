@@ -15,7 +15,9 @@ extension AgentTurn: Identifiable {}
 public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private enum Token { static let host = 0, store = 1, picking = 2, inbox = 3 }
   fileprivate enum ModelChoice: Hashable { case custom }
-  fileprivate static let models: [(id: String, title: String)] = [("", "Default model"), ("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")]
+  /// The effort picker's entry for a chat with none: the CLI's default.
+  fileprivate enum EffortChoice: Hashable { case `default` }
+  fileprivate static let models = AgentModels.known
 
   private let store: AgentChatStore
   public let host: any AgentPanelHost
@@ -27,7 +29,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private let listView = ChatListView()
   private let listSlot = SingleChildElement()
   private var listOpen = false
-  private let modelPicker = Picker("", selection: "", content: {
+  private let modelPicker = Picker("", selection: AgentModels.defaultModel, content: {
     return ChatPanel.models.map { Text($0.title).tag($0.id) as UIElement } + [Text("Custom…").tag(ModelChoice.custom)]
   })
   private let customModel = TextField("Model ID", text: "", prompt: "Model ID")
@@ -59,6 +61,10 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private let modePicker = Picker("", selection: AgentMode.auto, content: {
     return AgentMode.allCases.map { Text($0.title).tag($0) as UIElement }
   })
+  private let effortPicker = Picker("", selection: EffortChoice.default, content: {
+    return [Text("Effort").tag(EffortChoice.default) as UIElement] + AgentEffort.allCases.map { Text($0.shortTitle).tag($0) as UIElement }
+  })
+  .menuIndicator(.hidden)
   private let selectionSlot = SingleChildElement()
   private let idleSlot = SingleChildElement()
   private var shownIdle: [AgentEventRecord] = []
@@ -78,7 +84,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     let store = self.store
     let spacing = Theme.current.spacing
 
-    header = ChatHeader(modelPicker: modelPicker, onToggleList: { [weak self] in self?.toggleList() }, onNewChat: { [weak self] in
+    header = ChatHeader(modelPicker: modelPicker, effortPicker: effortPicker.help("Effort: how long Claude thinks before it answers"), onToggleList: { [weak self] in self?.toggleList() }, onNewChat: { [weak self] in
       guard let self else { return }
       clearNotice()
       store.select(store.newChat())
@@ -147,6 +153,12 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       guard let self, let context, let mode = value.base as? AgentMode, let chat = displayedChat else { return }
       modePicker.setSelection(mode, context)
       Task { @MainActor [host] in host.session.setMode(mode, chat: chat) }
+    }
+    effortPicker.onSelectionChange = { [weak self] value in
+      guard let self, let context, let chat = displayedChat else { return }
+      effortPicker.setSelection(value, context)
+      let effort = value.base as? AgentEffort
+      Task { @MainActor [host] in host.session.setEffort(effort, chat: chat) }
     }
     var accessories: [UIElement] = [modePicker.help("Ask: approve each change · Auto: changes apply live · Plan: read-only until you run the plan")]
     if let pickHelp = host.pickHelp {
@@ -292,9 +304,10 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       list.setItems([], context)
     }
     modePicker.setSelection(chat.mode, context)
-    let modelID = chat.model ?? ""
+    effortPicker.setSelection(chat.effort.map(AnyHashable.init) ?? AnyHashable(EffortChoice.default), context)
+    let modelID = AgentModels.resolved(chat.model)
     if Self.models.contains(where: { $0.id == modelID }) {
-      if modelPicker.selection != AnyHashable(ModelChoice.custom) || modelID.isEmpty { modelPicker.setSelection(modelID, context) }
+      if modelPicker.selection != AnyHashable(ModelChoice.custom) || chat.model == nil { modelPicker.setSelection(modelID, context) }
     } else {
       modelPicker.setSelection(ModelChoice.custom, context)
       customModel.setText(modelID, context)
