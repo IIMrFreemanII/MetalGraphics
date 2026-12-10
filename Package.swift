@@ -107,7 +107,10 @@ let package = Package(
       dependencies: ["MetalGraphicsLib", "MetalGraphicsAgent", "MetalGraphicsAutomation", "AppGraph"],
       swiftSettings: swiftSettings
     ),
-    .testTarget(name: "MetalGraphicsAgentTests", dependencies: ["MetalGraphicsAgent", "AppGraph", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    // The agent's code navigation (code_definition, code_references, code_hover, code_diagnostics) on
+    // the Editor's sourcekit-lsp client: apart, so MetalGraphicsAgent stays free of EditorCore.
+    .target(name: "MetalGraphicsAgentCode", dependencies: ["MetalGraphicsAgent", "EditorCore", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsAgentTests", dependencies: ["MetalGraphicsAgent", "MetalGraphicsAgentCode", "EditorCore", "AppGraph", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
 
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
@@ -188,7 +191,7 @@ let package = Package(
     // See docs/Storybook.md.
     .executableTarget(
       name: "Storybook",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "AppGraph"],
+      dependencies: ["MetalGraphicsLib", "ReactiveUI", "MetalGraphicsAutomation", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "MetalGraphicsAgentCode", "AppGraph"],
       resources: [.process("Resources")],
       swiftSettings: swiftSettings,
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]

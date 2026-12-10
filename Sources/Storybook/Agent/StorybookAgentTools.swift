@@ -1,5 +1,6 @@
 import Foundation
 import MetalGraphicsAgent
+import MetalGraphicsAgentCode
 import MetalGraphicsAgentUI
 import MetalGraphicsAutomation
 import MetalGraphicsLib
@@ -50,7 +51,8 @@ enum StorybookAgentTools {
   ]
 
   static var catalog: AgentToolCatalog {
-    AgentToolCatalog(definitions: definitions + AgentUITools.definitions + [AgentLogCapture.definition, StorybookBoards.definition] + AgentDevTools.definitions(defaultProduct: "Storybook") + AgentCoreTools.all,
+    AgentToolCatalog(definitions: definitions + AgentUITools.definitions + [AgentLogCapture.definition, StorybookBoards.definition] + AgentDevTools.definitions(defaultProduct: "Storybook")
+                     + AgentCodeTools.definitions + AgentCoreTools.all,
                      relations: ["story_set_args": "edited", "golden_update": "edited"])
   }
 
@@ -64,7 +66,9 @@ enum StorybookAgentTools {
     case "board_capture": return [a["board"].string, a["section"].string, a["appearance"].string].compactMap { $0 }.joined(separator: " · ")
     case "app_relaunch": return a["reason"].string ?? ""
     case "ref_read": return a["uri"].string ?? ""
-    default: return AgentUITools.summary(tool, a) ?? AgentLogCapture.summary(tool, a) ?? AgentDevTools.summary(tool, a) ?? AgentCoreTools.summary(tool, a) ?? ""
+    default:
+      return AgentUITools.summary(tool, a) ?? AgentLogCapture.summary(tool, a) ?? AgentDevTools.summary(tool, a) ?? AgentCodeTools.summary(tool, a)
+        ?? AgentCoreTools.summary(tool, a) ?? ""
     }
   }
 
@@ -119,6 +123,11 @@ extension StorybookAgent {
         let (snapshot, image) = await host.snapshot(reference, chat: chat)
         let text = AgentPrompts.encode(["uri": .string(uri), "label": .string(snapshot.label), "now": snapshot.snapshot]) ?? "{}"
         return image.map { AgentToolOutcome.image($0, text: text) } ?? .text(text)
+      case "code_definition", "code_references", "code_hover", "code_diagnostics":
+        guard let code = Self.codeTools else {
+          return .text("This Storybook has no project folder, so no code navigation.", isError: true)
+        }
+        return await code.call(tool, a) ?? .text("Unknown tool \(tool).", isError: true)
       case "board_capture": return try await StorybookBoards.shared.capture(a, root: Self.sourceRoot)
       case "app_logs":
         return AgentLogCapture.shared.call(tool, a, chatID: turn.chatID, turnStart: turn.started) ?? .text("Unknown tool \(tool).", isError: true)
@@ -146,6 +155,10 @@ extension StorybookAgent {
   }
 
   private var model: StorybookModel { StorybookModel.shared }
+
+  /// The code navigation tools on the project root, made on the first call (sourcekit-lsp starts
+  /// then, not at launch).
+  static let codeTools: AgentCodeTools? = sourceRoot.map { AgentCodeTools(root: $0) }
 
   func select(_ a: AutomationValue) throws -> AgentToolOutcome {
     guard let name = a["story"].string else { throw AutomationError.invalid("story is required.") }

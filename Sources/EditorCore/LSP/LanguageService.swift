@@ -21,6 +21,8 @@ public protocol LanguageService: AnyObject, Sendable {
   func hover(path: String, at position: LSPPosition, reply: @escaping @Sendable (String?) -> Void)
   /// Where the symbol at `position` is declared.
   func definition(path: String, at position: LSPPosition, reply: @escaping @Sendable ([LSPLocation]) -> Void)
+  /// Where the symbol at `position` is used (and declared, with `includeDeclaration`).
+  func references(path: String, at position: LSPPosition, includeDeclaration: Bool, reply: @escaping @Sendable ([LSPLocation]) -> Void)
   func cancel(_ request: Int)
   func shutdown()
 
@@ -32,6 +34,13 @@ public protocol LanguageService: AnyObject, Sendable {
   var onLog: (@Sendable (String) -> Void)? { get set }
   /// Whether it still runs.
   var isAlive: Bool { get }
+}
+
+extension LanguageService {
+  /// A service that cannot find uses finds none.
+  public func references(path: String, at position: LSPPosition, includeDeclaration: Bool, reply: @escaping @Sendable ([LSPLocation]) -> Void) {
+    reply([])
+  }
 }
 
 /// sourcekit-lsp, or any server speaking the protocol, over a transport.
@@ -106,6 +115,7 @@ public final class LSPLanguageService: LanguageService, @unchecked Sendable {
           "completion": ["completionItem": ["snippetSupport": false], "contextSupport": true],
           "hover": ["contentFormat": ["plaintext", "markdown"]],
           "definition": ["linkSupport": false],
+          "references": ["dynamicRegistration": false],
           "publishDiagnostics": ["versionSupport": true],
         ],
         "window": ["workDoneProgress": false],
@@ -205,6 +215,16 @@ public final class LSPLanguageService: LanguageService, @unchecked Sendable {
       guard case .success(let json) = result else { return reply([]) }
       let locations = json.array?.compactMap(LSPLocation.init) ?? LSPLocation(json).map { [$0] } ?? []
       reply(locations)
+    }
+  }
+
+  public func references(path: String, at position: LSPPosition, includeDeclaration: Bool, reply: @escaping @Sendable ([LSPLocation]) -> Void) {
+    guard self.lock.withLock({ self.ready }) else { return reply([]) }
+    let params: JSON = ["textDocument": self.document(path), "position": position.json,
+                        "context": ["includeDeclaration": .bool(includeDeclaration)]]
+    self.connection.request("textDocument/references", params) { result in
+      guard case .success(let json) = result else { return reply([]) }
+      reply(json.array?.compactMap(LSPLocation.init) ?? [])
     }
   }
 

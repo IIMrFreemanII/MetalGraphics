@@ -99,6 +99,19 @@ decides per call from the arguments (`alwaysAsks` is its default). Stop ends the
 polled ten times a second). A failure is also posted as an app event (`build_failed`, `tests_failed`) kept on the chat
 for a later turn. The runner is replaceable (`AgentProcessRunner`), so the tests run no `swift`.
 
+### Code navigation: `code_*`
+
+`MetalGraphicsAgentCode` (its own target, on `MetalGraphicsAgent` and `EditorCore`, so the module stays free of the
+Editor's code) gives an app with a project root `code_definition`, `code_references` (declaration included),
+`code_hover` and `code_diagnostics`, on the Editor's sourcekit-lsp client (`LanguageService`, which gained
+`references`). `AgentCodeTools(root:)` starts the server on the first call, keeps it and stops it after 10 idle
+minutes. Each call takes `file` (from the root; files outside it are refused) and `line` with `column`, or a `symbol`
+found as a whole word on the line (or the first line that has it); the file is opened with the server, and sent again
+when it changed on disk. Locations come back with their line's text and an `mg://source/<file>#L<n>` reference;
+diagnostics wait up to 10 s for the server to publish. sourcekit-lsp answers from its index (in this package it builds
+one in `.build/index-build` in the background, a few minutes the first time): until then results are empty and say so,
+with the server's last log lines. The Storybook opts in.
+
 ## Claude Code's built-in tools
 
 An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]`,
