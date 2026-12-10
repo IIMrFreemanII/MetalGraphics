@@ -91,27 +91,13 @@ final class StorybookChatTests: StorybookTestCase {
 
   // MARK: - The panel
 
-  func testChatPanelMountsAndItsComposerIsFoundByLabel() async throws {
-    XCTAssertFalse(StorybookDock.isChatShown, "not in the default layout")
+  func testTheChatIsNotAPanelOfTheStorybook() async throws {
+    XCTAssertFalse(StorybookDock.kindIDs.contains("chat"))
     XCTAssertTrue(self.window.all(ChatPanel.self).isEmpty)
-    let result = try await self.command("storybook.showChat")
-    XCTAssertEqual(result["panels"].array?.contains("chat"), true)
-    XCTAssertNotNil(self.app.settle())
-    XCTAssertTrue(StorybookDock.isChatShown)
-    XCTAssertFalse(self.window.find(TextEditor.self, where: { $0.label == "Message" }).isEmpty, "the composer, labelled Message")
-    // Showing it again only selects it.
-    _ = try await self.command("storybook.showChat")
-    XCTAssertEqual(StorybookDock.space.layout.panels.values.filter { $0.kind == "chat" }.count, 1)
-    // The panel menu names the same panel.
-    let shown = try await self.command("storybook.showPanel", ["panel": "chat"])
-    XCTAssertEqual(shown["panels"].array?.contains("chat"), true)
-  }
-
-  func testShowChatHookOfTheActionsBringsThePanelForward() async throws {
-    XCTAssertFalse(StorybookDock.isChatShown)
-    self.agent.actions.showChat?()
-    XCTAssertNotNil(self.app.settle())
-    XCTAssertTrue(StorybookDock.isChatShown)
+    do {
+      _ = try await self.command("storybook.showPanel", ["panel": "chat"])
+      XCTFail("the chat is the Agent app's")
+    } catch {}
   }
 
   func testPanelHostShowsADeletedStoryAsDeleted() {
@@ -243,7 +229,6 @@ final class StorybookChatTests: StorybookTestCase {
     XCTAssertTrue(turn.message.text.contains(reference.uri), "the prompt links the node: \(turn.message.text)")
     XCTAssertEqual(turn.message.references.map(\.reference), [reference])
     XCTAssertEqual(result["mode"], "ask")
-    XCTAssertTrue(StorybookDock.isChatShown, "the chat comes forward")
     do {
       _ = try await self.command("agent.act", ["title": "Fix with Claude", "uris": [.string(reference.uri)]])
       XCTFail("a check action does not apply to a canvas node")
@@ -255,7 +240,6 @@ final class StorybookChatTests: StorybookTestCase {
     _ = try await self.command("agent.act", ["title": "Edit in place", "uris": [.string(reference.uri)]])
     XCTAssertNotNil(self.app.settle())
     XCTAssertEqual(StorybookInlineEdit.shared.reference, reference)
-    XCTAssertFalse(StorybookDock.isChatShown, "an edit in place does not need the chat panel")
     StorybookInlineEdit.shared.open(nil)
   }
 

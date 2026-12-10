@@ -22,11 +22,7 @@ enum RendererActions {
       },
   ]
 
-  static let shared: AgentActions = {
-    let actions = AgentActions(all)
-    actions.showChat = { RendererDock.showAgent() }
-    return actions
-  }()
+  static let shared = AgentActions(all)
 
   nonisolated static func titles(for references: [AgentReference]) -> [String] {
     guard !references.isEmpty else { return [] }

@@ -23,8 +23,8 @@ final class RendererCommandCoverageTests: XCTestCase {
 
   func testSceneCommandsRegisteredByName() throws {
     for name in ["scene.new", "scene.add", "scene.select", "scene.transform", "scene.delete", "scene.duplicate",
-                 "scene.undo", "scene.redo", "scene.save", "scene.open", "workspace.inspect", "workspace.setChat",
-                 "workspace.toggleChat", "workspace.showPanel", "workspace.newViewport", "workspace.resetLayout"] {
+                 "scene.undo", "scene.redo", "scene.save", "scene.open", "workspace.inspect",
+                 "workspace.showPanel", "workspace.newViewport", "workspace.resetLayout"] {
       XCTAssertNotNil(RendererApp.automationCommands[name], name)
     }
   }
@@ -134,21 +134,13 @@ final class RendererCommandCoverageTests: XCTestCase {
     XCTAssertEqual(result["path"], .null)
   }
 
-  func testWorkspaceChatPanelsViewportsAndReset() async throws {
+  func testWorkspacePanelsViewportsAndReset() async throws {
     var state = try await run("workspace.inspect")
-    XCTAssertEqual(state["chat"], true)
+    XCTAssertEqual(state["chat"], .null, "no Chat panel: the chat is the Agent app's")
+    XCTAssertFalse(state["panels"].array?.contains("Chat") ?? true)
     XCTAssertEqual(state["railPanel"], "Outliner")
     XCTAssertEqual(state["railFolded"], false)
     XCTAssertEqual(state["viewports"].array?.count, 1)
-
-    state = try await run("workspace.setChat", ["visible": false])
-    XCTAssertEqual(state["chat"], false)
-    XCTAssertFalse(RendererDock.isAgentShown)
-    state = try await run("workspace.toggleChat")
-    XCTAssertEqual(state["chat"], true)
-    state = try await run("workspace.setChat", ["visible": true])
-    XCTAssertEqual(state["chat"], true)
-    await assertInvalid("workspace.setChat", ["visible": "no"])
 
     for title in ["Lights", "Shader", "Renders", "Inspector", "Outliner"] {
       state = try await run("workspace.showPanel", ["panel": .string(title)])
@@ -170,9 +162,7 @@ final class RendererCommandCoverageTests: XCTestCase {
     XCTAssertEqual(state["viewports"].array?.count, 2)
     XCTAssertTrue(state["viewports"].array?.contains(.string(id)) == true)
 
-    _ = try await run("workspace.setChat", ["visible": false])
     state = try await run("workspace.resetLayout")
-    XCTAssertEqual(state["chat"], true)
     XCTAssertEqual(state["railPanel"], "Outliner")
     XCTAssertEqual(state["viewports"].array?.count, 1)
   }

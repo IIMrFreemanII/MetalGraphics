@@ -51,16 +51,15 @@ import XCTest
 
   // MARK: Layout
 
-  func testDefaultLayoutHasTheRailTheViewportAndChat() throws {
+  func testDefaultLayoutHasTheRailAndTheViewport() throws {
     let width = window.frame.size.x
     let objects = try XCTUnwrap(panelID(of: "objects"))
     let rail = try group(holding: objects)
     XCTAssertEqual(rail.panels.count, 5)
     XCTAssertEqual(rail.size.x, width * 0.235, accuracy: 6, "the rail group: 40 + the side panel")
-    let chat = try group(holding: try XCTUnwrap(panelID(of: "agent")))
-    XCTAssertEqual(chat.size.x, width * 0.28, accuracy: 6)
     let view = try XCTUnwrap(window.first(RenderViewport.self))
-    XCTAssertGreaterThan(view.getSize().x, width * 0.4)
+    XCTAssertEqual(view.getSize().x, width * 0.765, accuracy: 8, "the viewport fills the rest: the chat is the Agent app's")
+    XCTAssertNil(window.first(ChatPanel.self))
     // The title row is 52 tall above the dock area.
     XCTAssertEqual(rail.rect.min.y, RendererTitleBar.height, accuracy: 1)
     XCTAssertTrue(window.shows("Untitled Scene"))
@@ -93,25 +92,6 @@ import XCTest
     RendererDock.show(kind: "lights", title: "Lights")
     XCTAssertFalse(RendererDock.space.isCollapsed(group: groupID))
     XCTAssertEqual(RendererDock.space.layout.tabs(holding: objects)?.selected, panelID(of: "lights"))
-  }
-
-  func testHideAndShowChat() throws {
-    XCTAssertNotNil(window.first(ChatPanel.self))
-    RendererDock.hideAgent()
-    XCTAssertNotNil(app.settle())
-    XCTAssertNil(window.first(ChatPanel.self))
-    XCTAssertNil(panelID(of: "agent"))
-    RendererDock.showAgent()
-    XCTAssertNotNil(app.settle())
-    XCTAssertNotNil(window.first(ChatPanel.self))
-    let chat = try group(holding: try XCTUnwrap(panelID(of: "agent")))
-    XCTAssertEqual(chat.size.x, window.frame.size.x * 0.28, accuracy: 8)
-    XCTAssertEqual(chat.rect.max.x, window.frame.size.x, accuracy: 1, "docked at the right edge")
-    // Toggling twice is the same.
-    RendererDock.toggleAgent()
-    XCTAssertFalse(RendererDock.isAgentShown)
-    RendererDock.toggleAgent()
-    XCTAssertTrue(RendererDock.isAgentShown)
   }
 
   // MARK: Title row

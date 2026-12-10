@@ -15,8 +15,6 @@ enum StorybookApp {
     }
     // The agent's chats live in their own folder; before anything reads the shared store.
     AgentChatStore.appFolder = "StorybookChats"
-    // Reference in Chat (and any inline action's chip) brings the chat panel forward.
-    AgentComposerInbox.shared.onInsert.set { StorybookDock.showChat() }
     // What the app prints, for the agent's app_logs; still shown in the terminal.
     AgentLogCapture.shared.start()
     // Windows count their frames, for the agent's perf and the graph's frame stats: two clock

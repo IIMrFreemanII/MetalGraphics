@@ -50,10 +50,6 @@ import MetalGraphicsLib
         StorybookCommands.showPanel(name)
         return inspect()
       },
-      "storybook.showChat": { _ in
-        StorybookCommands.showChat()
-        return inspect()
-      },
       "storybook.highlight": { a in
         let uri = a["uri"].string ?? ""
         if uri.isEmpty {

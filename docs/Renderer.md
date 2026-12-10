@@ -9,11 +9,11 @@ The Renderer is a translucent window (`chrome: .translucent`, 1360 × 810; the i
 `DockArea` (`DockSpace` `renderer.v2`).
 
 - **Default layout**: an icon rail group on the left (Outliner, Inspector, Lights, Shader, Renders:
-  40 pt of icons plus the shown panel, 23.5 % of the width), the viewport (48.5 %) and Chat on the
-  right (28 %, no tab bar). Clicking the selected rail icon folds the group to the 40 pt rail;
-  `RendererDock.show(kind:title:)` selects a panel and unfolds its group. Workspace menu: Hide
-  Chat / Show Chat (⌘⌥C; showing docks a new Chat at the right edge), Show Outliner, Inspector,
-  Lights, Shader, Renders, New Viewport, Reset Panel Layout.
+  40 pt of icons plus the shown panel, 23.5 % of the width) and the viewport (the rest). There is no
+  Chat panel: the chat is the Agent app's (below). Clicking the selected rail icon folds the group to
+  the 40 pt rail; `RendererDock.show(kind:title:)` selects a panel and unfolds its group. Workspace
+  menu: Show Outliner, Inspector, Lights, Shader, Renders, New Viewport, Reset Panel Layout. A saved
+  layout from an older build drops its Chat panel when loaded.
 - **Title row** (`RendererTitleBar`): the scene name (the file name, "Untitled Scene") with
   "Edited" while unsaved, opening a menu of Rename…, Open… ⌘O, the recent scenes (up to 10, in
   `UserDefaults` key `renderer.recentScenes`, missing files dropped), Save ⌘S, Save As… ⇧⌘S and
@@ -64,7 +64,9 @@ All selected shapes are highlighted. The most recently selected object is primar
 
 ## Chat with Claude
 
-Open **Chat** (Workspace ▸ Chat, or **Open Chat** above the viewport). Claude works on the open scene with the Renderer's tools while you watch: its reply streams in, thinking shows as a collapsible block, every tool call is a card (arguments, result, duration, and the items it touched as chips), renders appear inline with a **Before / After** slider, shader edits as diffs with **Revert**, and a plan checklist sits at the top of the turn while it works.
+The chat is in the Agent app: run `swift run Agent` beside a debug Renderer and pick the Renderer in its sidebar
+([AgentModule.md](AgentModule.md#the-agent-app)); the Renderer has no chat panel of its own. **Reference in Chat**
+(the Outliner's and Lights' menus, the Shader panel's +) puts the item in the Agent app's composer. Claude works on the open scene with the Renderer's tools while you watch: its reply streams in, thinking shows as a collapsible block, every tool call is a card (arguments, result, duration, and the items it touched as chips), renders appear inline with a **Before / After** slider, shader edits as diffs with **Revert**, and a plan checklist sits at the top of the turn while it works.
 
 Each turn runs Claude Code (`claude`) with your existing sign-in. Renderer passes it an MCP config naming the Renderer itself as a tool server (`Renderer --agent-tool-bridge`), which relays every tool call over a private socket (mode 0600, a per-turn token) to the running app. Claude Code runs with `--restricted --strict-mcp-config`, no built-in tools and no user settings, hooks or other MCP servers; only the Renderer tools are allowed. Nothing runs between turns. Turns of a chat continue one Claude Code session (`--resume`). If `claude` is missing or signed out the turn says so; run `claude auth login` in Terminal.
 

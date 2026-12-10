@@ -58,10 +58,9 @@ enum StorybookActions {
     ]
   }()
 
-  /// Registers the actions and the hooks that show the chat, into `actions`.
+  /// Registers the actions and the inline prompt's hook, into `actions`.
   @MainActor static func install(_ actions: AgentActions) {
     for action in all { actions.register(action) }
-    actions.showChat = { StorybookDock.showChat() }
     actions.openInline = { reference in openInlinePrompt(on: reference) }
   }
 

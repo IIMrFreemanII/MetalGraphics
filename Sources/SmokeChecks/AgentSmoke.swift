@@ -70,9 +70,6 @@ enum AgentSmoke {
       try expect(found["isError"].bool != true && (found.compact.contains("ListRow")), "ui_inspect: \(found.compact.prefix(300))")
       let clicked = try await call("ui_act", ["action": "click", "label": "Slider", "type": "ListRow"])
       try expect(clicked["isError"].bool != true && clicked.compact.contains("changes"), "ui_act: \(clicked.compact.prefix(300))")
-      try await s.command("storybook.showChat")
-      let refused = try await call("ui_act", ["action": "click", "label": "Send"])
-      try expect(refused["isError"].bool == true && refused.compact.contains("ChatPanel"), "ui_act on Send: \(refused.compact.prefix(300))")
     }
 
     Scenario("storybook graph") {
@@ -80,14 +77,9 @@ enum AgentSmoke {
       Run.chat.events().expect { $0.recent != nil }
     }
 
-    Scenario("chat panel by menu and label") {
+    Scenario("no chat panel in the app") {
       Run.storybook.resetLayout().expect { $0.panels.doesNotContain("chat") }
-      Menu("Story › Panels › Claude")
-      Wait(Run.storybook.inspect()) { $0.panels.contains("chat") }
-      Expect(.shown("Message"))
-      Expect(.shown("Effort"))
-      Run.storybook.resetLayout()
-      Run.storybook.showChat().expect { $0.panels.contains("chat") }
+      Expect(.gone("Message"))
     }
 
     Check("inline actions and outline") { s in
