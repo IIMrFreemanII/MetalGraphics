@@ -303,6 +303,34 @@ final class DockingTests: XCTestCase {
     XCTAssertEqual(after.size, simd_max(before.size + float2(-30, -20), DockMetrics.minFloat))
   }
 
+  /// `onChange` hears each change once, with the new layout: a tab clicked, a drop, a reset; not
+  /// a change that changes nothing, nor a panel's storage, which no area shows. A handler may
+  /// change the space again.
+  func testOnChangeHearsEachChangeOnce() {
+    let space = makeSpace()
+    let heard = Mutex<[String?]>([])
+    space.onChange { layout in heard.withLock { $0.append(layout.tabs(holding: "a")?.shown) } }
+    space.select(panel: "b")
+    space.select(panel: "b")
+    XCTAssertEqual(heard.withLock { $0 }, ["b"])
+    space.setStorage("x", ofPanel: "a")
+    XCTAssertEqual(heard.withLock { $0 }.count, 1)
+    let h = UIHarness(size: float2(400, 300)) { DockArea(space, host: "main") }
+    let target = self.marker(.center, onGroupOf: "a", in: h)
+    self.pickUp("d", to: target, in: h)
+    h.mouseUp(at: target)
+    XCTAssertEqual(heard.withLock { $0 }.last, "d")
+    // A handler that changes the space again: heard as a change of its own.
+    space.onChange { layout in
+      if layout.tabs(holding: "a")?.shown == "d" { space.select(panel: "a") }
+    }
+    space.resetLayout()
+    XCTAssertEqual(space.layout.tabs(holding: "a")?.shown, "a")
+    space.select(panel: "d")
+    XCTAssertEqual(space.layout.tabs(holding: "a")?.shown, "a", "the handler put a back in front")
+    XCTAssertEqual(heard.withLock { $0 }.suffix(2), ["d", "a"])
+  }
+
   func testASashResizesTheSplit() {
     let space = makeSpace()
     let h = UIHarness(size: float2(400, 300)) { DockArea(space, host: "main") }

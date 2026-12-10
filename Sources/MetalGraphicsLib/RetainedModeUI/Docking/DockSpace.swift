@@ -143,6 +143,8 @@ public final class DockSpace: @unchecked Sendable {
 
   /// Every window's areas, told of each change.
   let observers = ModelObservers()
+  /// What `onChange` registered.
+  private var changeHandlers: [@Sendable (DockLayout) -> Void] = []
 
   public init(
     name: String, kinds: [DockPanelKind], persists: Bool = true,
@@ -191,20 +193,31 @@ public final class DockSpace: @unchecked Sendable {
   /// saves. `notifies: false` for what no area shows, such as a window's screen frame.
   @discardableResult
   private func commit<R>(notifies: Bool = true, _ edit: (inout DockLayout) -> R) -> R {
-    let (result, changed): (R, Bool) = self.lock.withLock {
+    let (result, changed, handlers): (R, DockLayout?, [@Sendable (DockLayout) -> Void]) = self.lock.withLock {
       var layout = self.current
       let result = edit(&layout)
-      guard layout != self.current else { return (result, false) }
+      guard layout != self.current else { return (result, nil, []) }
       self.current = layout
       self.currentGeneration &+= 1
-      return (result, true)
+      return (result, layout, notifies ? self.changeHandlers : [])
     }
-    guard changed else { return result }
+    guard let changed else { return result }
     if notifies {
       self.observers.notify()
     }
+    for handler in handlers {
+      handler(changed)
+    }
     self.save()
     return result
+  }
+
+  /// Calls `body` with the new layout after each change the areas are told of: a drop, a tab
+  /// clicked, a sash let go, a reset. For app state kept in step with the layout, such as which
+  /// panel is in front. It runs on the thread that made the change, outside the dock's lock, so
+  /// it may read the space or change it again; never per frame. Handlers stay for the space's life.
+  public func onChange(_ body: @escaping @Sendable (DockLayout) -> Void) {
+    self.lock.withLock { self.changeHandlers.append(body) }
   }
 
   /// Applies `edit` to the layout, then normalizes it: for what the other changes do not cover,

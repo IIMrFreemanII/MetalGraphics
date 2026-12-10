@@ -278,7 +278,7 @@ The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling bu
 
 | Command | Arguments |
 | --- | --- |
-| `profiler.inspect` | none: `status` (idle, attached, recording, launching, reconnecting, failed), `target` (`app`, `pid`), `captureName`, `captureURL`, `frameCount`, `drawn`, `sessions`, `threads`, `selectedFrame`, `range` (`from`, `to`), `selectedZone` (`thread`, `index`, `name`), `follow`, `tab`, `visible` (`start`, `end` ms), `baseline`, `flameSource`, `flameFocus`, `selectedElement`, `redrawMetric`, `dropped`, `revision` |
+| `profiler.inspect` | none: `status` (idle, attached, recording, launching, reconnecting, failed), `target` (`app`, `pid`), `captureName`, `captureURL`, `frameCount`, `drawn`, `sessions`, `threads`, `selectedFrame`, `range` (`from`, `to`), `selectedZone` (`thread`, `index`, `name`), `follow`, `tab`, `visible` (`start`, `end` ms), `baseline`, `flameSource`, `flameFocus`, `selectedElement`, `redrawMetric`, `dropped`, `revision`, `panels` (`details`, `inspector`; null once the panels are moved out of the default arrangement), `tabGroups` (each dock group holding a tab: `host`, its `tabs` in order, the `front` one) |
 | `profiler.list` | none: `targets`, the running profiling builds (`app`, `pid`, `configuration`, `socket`) |
 | `profiler.attach` / `profiler.detach` | `pid` or `app`; `target_not_found` |
 | `profiler.launch` | `app`, optional `configuration` (`debug`/`release`) and `sampler`: builds it with `MG_PROFILER=1` in `.build/profiler`, starts it, attaches and records. It returns at once; watch `status` with `wait` |
@@ -290,9 +290,10 @@ The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling bu
 | `profiler.selectFrames` | `frame`, or `from` and `to` (inclusive); none clears the range |
 | `profiler.selectZone` | `name`, optional `frame` (default: the selected one); `zone_not_found` |
 | `profiler.timeline` | `start`, `end` (ms from the capture's start) |
-| `profiler.tab` | `tab`: `flame`, `stats`, `redraws`, `allocations`, `compare` |
-| `profiler.panels` | `details` (the tabs' share of the height) and/or `inspector` (the zone inspector's share of the width), each 0.1–0.9: what dragging the sashes does; `profiler.inspect` reports both as `panels` |
-| `profiler.resetLayout` | none: the default panel sizes |
+| `profiler.tab` | `tab`: `flame`, `stats`, `redraws`, `allocations`, `compare`: brings it to the front of its dock group, as clicking its tab does |
+| `profiler.moveTab` | `tab`, and `to` (another tab, `timeline` or `inspector`) with optional `zone` (`center`, the default, joins that group; `left`, `right`, `top`, `bottom` docks beside it), or `window: true` (a window of its own): what dragging the tab does; the moved tab becomes `tab`. `invalid_argument` for an unknown tab, target or zone |
+| `profiler.panels` | `details` (the tabs' share of the height) and/or `inspector` (the zone inspector's share of the width), each 0.1–0.9: what dragging the sashes does; `profiler.inspect` reports both as `panels`. `layout_changed` once the panels are moved out of the default arrangement (`profiler.resetLayout` first) |
+| `profiler.resetLayout` | none: the default layout: the tabs in one group under the timeline, the default sizes, no tab in a window of its own |
 | `profiler.flameSource` / `profiler.flameFocus` | `source` (`zones`/`samples`); `path`, an array of names (empty resets) |
 | `profiler.selectElement` | `element`, an element id from `profiler.redraws` |
 | `profiler.frames` | optional `from`, `to`: frame statistics (`count`, `drawn`, `meanMs`, `p50Ms`, `p95Ms`, `maxMs`, `slow`, `wakes`, `histogram`) |
@@ -307,7 +308,7 @@ Controls are found by their labels:
 
 - **Title bar:** `Target` (a menu with `Attach…`, `Launch…`, `Open Capture…`, `Save Capture…`, `Open Baseline…` and each running build), `Record`/`Stop`, `Live`, `Paused`, `Compare…`, `Save…`.
 - **Frames and timeline:** the `Frames` strip, the `Timeline` with a track per thread, `GPU`, `Samples`, `Allocations`, `Dirty cells`.
-- **Dock tabs:** `Flame graph`, `Stats`, `Redraws`, `Allocations`, `Compare`.
+- **Dock tabs:** `Flame graph`, `Stats`, `Redraws`, `Allocations`, `Compare` (item type `Tab`), each a dock panel of its own: drag a tab (`act drag` from its label) to reorder it, onto another group's middle or edge marker, or out of the window into a window of its own (`profiler.moveTab` does the same). None can be closed.
 - **Panels:** the timeline, the tabs and the zone inspector are dock panels; the sash between two resizes them (drag it, `act drag`; it has no label).
 - **In the tabs:** `Source` (`Zones`/`Samples`), `Reset`, `Metric` (`Layout`/`Draw`/`Redraws`), `Window wireframe`, `Why it redrew`, `Open Baseline…`, `Use This Capture as Baseline`, `Only ±5%`, `Swap`.
 - **Attach sheet:** `Attach to an App`, `App`, `Configuration`, `Build & Launch`, `Attach`.
