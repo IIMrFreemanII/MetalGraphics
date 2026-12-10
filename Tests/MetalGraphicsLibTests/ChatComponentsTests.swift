@@ -216,8 +216,9 @@ final class ChatComponentsTests: XCTestCase {
     let lines = DiffLine.lines(old: old, new: new, context: 2)
     XCTAssertEqual(lines.first, DiffLine(kind: .hunk, text: "@@ -8,5 +8,5 @@"))
     XCTAssertEqual(lines.map(\.kind), [.hunk, .context, .context, .removed, .added, .context, .context])
-    XCTAssertEqual(lines[3], DiffLine(kind: .removed, text: "line 10", oldLine: 10))
-    XCTAssertEqual(lines[4], DiffLine(kind: .added, text: "LINE 10", newLine: 10))
+    // A changed pair marks the word that differs.
+    XCTAssertEqual(lines[3], DiffLine(kind: .removed, text: "line 10", oldLine: 10, changes: [0..<4]))
+    XCTAssertEqual(lines[4], DiffLine(kind: .added, text: "LINE 10", newLine: 10, changes: [0..<4]))
     XCTAssertEqual(lines.last, DiffLine(kind: .context, text: "line 12", oldLine: 12, newLine: 12))
   }
 

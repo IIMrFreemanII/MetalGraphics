@@ -10,12 +10,17 @@ public struct DiffLine: Equatable, Sendable {
   public var text: String
   public var oldLine: Int?
   public var newLine: Int?
+  /// Character offsets (`Character` counts) into `text` of the words that differ from the line
+  /// this one is paired with: a removed line's changed words, an added line's. Empty is "no
+  /// word-level detail".
+  public var changes: [Range<Int>] = []
 
-  public init(kind: Kind, text: String, oldLine: Int? = nil, newLine: Int? = nil) {
+  public init(kind: Kind, text: String, oldLine: Int? = nil, newLine: Int? = nil, changes: [Range<Int>] = []) {
     self.kind = kind
     self.text = text
     self.oldLine = oldLine
     self.newLine = newLine
+    self.changes = changes
   }
 }
 
@@ -79,6 +84,104 @@ extension DiffLine {
       result.append(DiffLine(kind: .hunk, text: "@@ -\(oldStart),\(oldCount) +\(newStart),\(newCount) @@"))
       result.append(contentsOf: hunk.map(\.line))
       index = end
+    }
+    Self.pairWords(&result)
+    return result
+  }
+
+  /// The longest line, in characters, that gets word-level detail.
+  static let wordDiffLimit = 400
+  /// The least share of a pair's characters that unchanged tokens must cover.
+  static let wordDiffMinimumShared = 0.3
+
+  /// Within each run of removed lines followed by a run of added lines, pairs them in order and
+  /// sets the `changes` of each pair.
+  private static func pairWords(_ lines: inout [DiffLine]) {
+    var i = 0
+    while i < lines.count {
+      guard lines[i].kind == .removed else {
+        i += 1
+        continue
+      }
+      var removedEnd = i
+      while removedEnd < lines.count, lines[removedEnd].kind == .removed { removedEnd += 1 }
+      var addedEnd = removedEnd
+      while addedEnd < lines.count, lines[addedEnd].kind == .added { addedEnd += 1 }
+      for k in 0..<min(removedEnd - i, addedEnd - removedEnd) {
+        let r = i + k
+        let a = removedEnd + k
+        if let (old, new) = Self.wordChanges(lines[r].text, lines[a].text) {
+          lines[r].changes = old
+          lines[a].changes = new
+        }
+      }
+      i = max(addedEnd, i + 1)
+    }
+  }
+
+  private struct Token {
+    var range: Range<Int>
+    var text: Substring
+    var isSpace: Bool
+  }
+
+  private static func tokens(_ chars: [Character]) -> [Token] {
+    func klass(_ c: Character) -> Int {
+      if c.isLetter || c.isNumber || c == "_" { return 1 }
+      return c.isWhitespace ? 2 : 0
+    }
+    var result: [Token] = []
+    var start = 0
+    while start < chars.count {
+      let k = klass(chars[start])
+      var end = start + 1
+      if k != 0 { while end < chars.count, klass(chars[end]) == k { end += 1 } }
+      result.append(Token(range: start..<end, text: Substring(String(chars[start..<end])), isSpace: k == 2))
+      start = end
+    }
+    return result
+  }
+
+  /// The changed ranges of each line of a pair, or nil when the pair is too long or too unlike.
+  private static func wordChanges(_ old: String, _ new: String) -> ([Range<Int>], [Range<Int>])? {
+    let oldChars = Array(old)
+    let newChars = Array(new)
+    guard oldChars.count <= Self.wordDiffLimit, newChars.count <= Self.wordDiffLimit,
+      !oldChars.isEmpty, !newChars.isEmpty
+    else { return nil }
+    let oldTokens = Self.tokens(oldChars)
+    let newTokens = Self.tokens(newChars)
+    let difference = newTokens.map(\.text).difference(from: oldTokens.map(\.text))
+    var removed: [Range<Int>] = []
+    var inserted: [Range<Int>] = []
+    var removedChars = 0
+    var insertedChars = 0
+    for change in difference {
+      switch change {
+      case .remove(let offset, _, _):
+        removed.append(oldTokens[offset].range)
+        removedChars += oldTokens[offset].range.count
+      case .insert(let offset, _, _):
+        inserted.append(newTokens[offset].range)
+        insertedChars += newTokens[offset].range.count
+      }
+    }
+    let shared = min(oldChars.count - removedChars, newChars.count - insertedChars)
+    guard Double(shared) >= Self.wordDiffMinimumShared * Double(max(oldChars.count, newChars.count)) else { return nil }
+    return (Self.merged(removed, oldChars), Self.merged(inserted, newChars))
+  }
+
+  /// Ranges that touch, or are apart only by whitespace, become one.
+  private static func merged(_ ranges: [Range<Int>], _ chars: [Character]) -> [Range<Int>] {
+    var result: [Range<Int>] = []
+    for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+      if let last = result.last,
+        range.lowerBound <= last.upperBound || chars[last.upperBound..<range.lowerBound].allSatisfy(\.isWhitespace)
+      {
+        result[result.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+      } else {
+        result.append(range)
+      }
     }
     return result
   }
