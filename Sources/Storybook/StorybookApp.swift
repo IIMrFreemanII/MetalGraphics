@@ -32,6 +32,7 @@ enum StorybookApp {
       let link = StorybookAgent.shared.session.link
       AgentPanelLink.serve(StorybookPanelHost.shared, on: link)
       StorybookAgent.shared.actions.forward = { text, mode, references in link.forward(text: text, mode: mode, references: references) }
+      link.onInlineUpdate = { StorybookInlineEdit.shared.remoteUpdate($0) }
       link.serveIfEnabled(app: "Storybook")
     } menus: { main, _ in
       StorybookCommands.install(in: main)

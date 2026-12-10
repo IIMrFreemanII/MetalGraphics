@@ -41,11 +41,21 @@ public final class AgentSession {
   public var builtInRules: AgentBuiltInRules
   /// This app's host served over the agent link, for an agent in another process (the Agent
   /// app): `link.serveIfEnabled(app:)` at launch.
-  public lazy var link: AgentLinkServer = {
+  public var link: AgentLinkServer {
+    if let linkServer { return linkServer }
     let server = AgentLinkServer(host: host, rules: builtInRules, store: store)
     server.events = events
+    linkServer = server
     return server
-  }()
+  }
+  private var linkServer: AgentLinkServer?
+
+  /// While an agent in another process drives the app, its own chat sends nothing.
+  private func refuseWhileAttached() throws {
+    if linkServer?.attached == true {
+      throw AutomationError("attached", "Claude runs in the Agent app for this app now: send from there.")
+    }
+  }
   /// Called after a turn that asked for a relaunch ends normally (Storybook's `app_relaunch`).
   public var onRelaunch: ((AgentResumeRecord) -> Void)?
   /// Called whenever an event is posted, for the graph and the composer's chips.
@@ -117,6 +127,7 @@ public final class AgentSession {
 
   /// Starts a turn, or delivers the message to the running turn of that chat.
   public func send(_ draft: Draft, chat chatID: UUID) async throws {
+    try refuseWhileAttached()
     let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty || !draft.images.isEmpty else { throw SessionError.empty }
     guard let chat = store.chat(chatID) else { throw SessionError.notFound }
@@ -1039,6 +1050,7 @@ public final class AgentSession {
   /// are proposed (`propose_change`) instead of made. Returns the hidden chat's ID.
   @discardableResult
   public func startInline(text: String, reference: AgentReference) async throws -> UUID {
+    try refuseWhileAttached()
     guard active == nil else { throw SessionError.busy }
     let chatID = store.newInlineChat()
     let label = "[\(reference.id.isEmpty ? reference.kind.rawValue : reference.id)](\(reference.uri))"

@@ -31,12 +31,14 @@ final class AgentAppModel {
   }
 
   /// One connected app: its link, host, session and panel host.
-  final class Connection {
+  @MainActor final class Connection {
     var app: LinkedApp
     let link: AgentLinkTransport
     let remote: RemoteAppHost
     let session: AgentSession
     let panel: RemoteAgentPanelHost
+    /// The app's inline edits, run in this session.
+    let inline: AgentInlineRelay
     /// The newest app event handed over.
     var lastEvent = 0
 
@@ -46,6 +48,7 @@ final class AgentAppModel {
       self.remote = remote
       self.session = session
       self.panel = panel
+      self.inline = AgentInlineRelay(session: session, link: link)
     }
   }
 
@@ -215,6 +218,8 @@ final class AgentAppModel {
       connection.session.post(kind: event.kind, title: event.title, detail: event.detail, subject: event.subject)
     }
     for message in inbox["messages"].array ?? [] {
+      // An inline edit's instruction, answer or stop: run in this session, its state sent back.
+      if await connection.inline.handle(message) { continue }
       let references = (message["uris"].array ?? []).compactMap { $0.string.flatMap(AgentReference.parse) }
       let session = connection.session
       var chat = session.store.selectedChatID
@@ -222,6 +227,7 @@ final class AgentAppModel {
       if let mode = message["mode"].string.flatMap(AgentMode.init(rawValue:)) { session.setMode(mode, chat: chat) }
       try? await session.send(.init(text: message["text"].string ?? "", references: references), chat: chat)
     }
+    await connection.inline.sync()
     if let picked = try? await connection.link.sendAsync(["op": "agent.panel.takeComposer"]) {
       let references = (picked.array ?? []).compactMap { $0.string.flatMap(AgentReference.parse) }
       if !references.isEmpty { AgentComposerInbox.shared.insert(references) }

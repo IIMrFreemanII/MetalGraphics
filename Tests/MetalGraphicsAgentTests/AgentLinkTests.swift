@@ -87,6 +87,49 @@ final class AgentLinkTests: XCTestCase {
     XCTAssertEqual(back.change?.summary, "Flip")
   }
 
+  func testAnInlineEditFromTheAppRunsOnTheAgentSideAndAcceptingAppliesItInTheApp() async throws {
+    var updates: [AutomationValue] = []
+    server.onInlineUpdate = { updates.append($0) }
+    let link = InProcessAgentLink(server)
+    _ = try link.send(["op": "agent.attach", "attached": true])
+    let remote = try RemoteAppHost(link: link)
+    let session = session(remote) { agent in
+      let proposed = try await agent.tool("propose_change", ["kind": "count", "summary": "Add five", "arguments": ["n": 5]])
+      XCTAssertEqual(proposed["isError"], false)
+      agent.finish()
+    }
+    let relay = AgentInlineRelay(session: session, link: link)
+    // The app's prompt queued it; the agent side took it from the inbox.
+    XCTAssertTrue(server.queue(["kind": "inline", "id": "e1", "uri": "mg://component/Counter", "text": "Make it five"]))
+    let items = try link.send(["op": "agent.inbox.take", "afterEvent": 0])["messages"].array ?? []
+    XCTAssertEqual(items.count, 1)
+    _ = await relay.handle(items[0])
+    await waitUntil(session.runningChatID == nil && relay.editIDs == ["e1"] && session.store.summaries.isEmpty == false)
+    await relay.sync()
+    let proposal = try XCTUnwrap(updates.last { $0["state"] == "proposal" }, "\(updates)")
+    XCTAssertEqual(try AgentLinkWire.decode(AgentChangeProposal.self, proposal["change"]).summary, "Add five")
+    XCTAssertEqual(app.counter, 0, "proposed, not made")
+
+    _ = await relay.handle(["kind": "inlineResolve", "id": "e1", "accept": true])
+    XCTAssertEqual(app.counter, 5, "applied in the app")
+    XCTAssertEqual(updates.last?["state"], "accepted")
+    XCTAssertEqual(relay.editIDs, [], "an answered edit is forgotten")
+  }
+
+  func testTheAppsOwnChatStepsAsideWhileAttached() async throws {
+    let target = AgentSession(store: appStore, host: app)
+    _ = try InProcessAgentLink(target.link).send(["op": "agent.attach", "attached": true])
+    XCTAssertEqual(appStore.status, "Claude runs in the Agent app for this app now: chat there.")
+    do {
+      try await target.send(.init(text: "Hi"), chat: appStore.selectedChatID)
+      XCTFail("an attached app's own chat sends nothing")
+    } catch let error as AutomationError {
+      XCTAssertEqual(error.code, "attached")
+    }
+    _ = try InProcessAgentLink(target.link).send(["op": "agent.attach", "attached": false])
+    XCTAssertNil(appStore.status)
+  }
+
   func testTheLinkSocketServesToolCalls() async throws {
     let socket = AutomationSocketServerForTests.make(server)
     defer { socket.stop() }
