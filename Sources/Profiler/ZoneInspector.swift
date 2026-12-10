@@ -5,7 +5,6 @@ import ProfilerModel
 /// The right panel: the selected zone's numbers, its statistics over the selected frames as a
 /// histogram, its children, and the redraws in its frame. Rebuilt when the zone it shows changes.
 final class ZoneInspector: SingleChildElement {
-  static let width: Float = 300
 
   private let slot: SessionSlot<ZoneInspectorModel?>
 

@@ -291,6 +291,8 @@ The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling bu
 | `profiler.selectZone` | `name`, optional `frame` (default: the selected one); `zone_not_found` |
 | `profiler.timeline` | `start`, `end` (ms from the capture's start) |
 | `profiler.tab` | `tab`: `flame`, `stats`, `redraws`, `allocations`, `compare` |
+| `profiler.panels` | `details` (the tabs' share of the height) and/or `inspector` (the zone inspector's share of the width), each 0.1–0.9: what dragging the sashes does; `profiler.inspect` reports both as `panels` |
+| `profiler.resetLayout` | none: the default panel sizes |
 | `profiler.flameSource` / `profiler.flameFocus` | `source` (`zones`/`samples`); `path`, an array of names (empty resets) |
 | `profiler.selectElement` | `element`, an element id from `profiler.redraws` |
 | `profiler.frames` | optional `from`, `to`: frame statistics (`count`, `drawn`, `meanMs`, `p50Ms`, `p95Ms`, `maxMs`, `slow`, `wakes`, `histogram`) |
@@ -306,6 +308,7 @@ Controls are found by their labels:
 - **Title bar:** `Target` (a menu with `Attach…`, `Launch…`, `Open Capture…`, `Save Capture…`, `Open Baseline…` and each running build), `Record`/`Stop`, `Live`, `Paused`, `Compare…`, `Save…`.
 - **Frames and timeline:** the `Frames` strip, the `Timeline` with a track per thread, `GPU`, `Samples`, `Allocations`, `Dirty cells`.
 - **Dock tabs:** `Flame graph`, `Stats`, `Redraws`, `Allocations`, `Compare`.
+- **Panels:** the timeline, the tabs and the zone inspector are dock panels; the sash between two resizes them (drag it, `act drag`; it has no label).
 - **In the tabs:** `Source` (`Zones`/`Samples`), `Reset`, `Metric` (`Layout`/`Draw`/`Redraws`), `Window wireframe`, `Why it redrew`, `Open Baseline…`, `Use This Capture as Baseline`, `Only ±5%`, `Swap`.
 - **Attach sheet:** `Attach to an App`, `App`, `Configuration`, `Build & Launch`, `Attach`.
 

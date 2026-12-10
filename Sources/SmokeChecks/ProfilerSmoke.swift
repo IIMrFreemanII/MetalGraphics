@@ -40,6 +40,14 @@ public enum ProfilerSmoke {
       try expect(opened["frameCount"].number == 240, "reopened frames: \(opened.compact)")
     }
 
+    Check("panel sizes") { s in
+      let resized = try await s.command("profiler.panels", ["details": 0.55, "inspector": 0.3])
+      try expect(abs((resized["panels"]["details"].number ?? 0) - 0.55) < 0.001, "details: \(resized.compact)")
+      try expect(abs((resized["panels"]["inspector"].number ?? 0) - 0.3) < 0.001, "inspector: \(resized.compact)")
+      let reset = try await s.command("profiler.resetLayout")
+      try expect(abs((reset["panels"]["details"].number ?? 0) - 0.4) < 0.001, "reset: \(reset.compact)")
+    }
+
     Check("follow toggle") { s in
       _ = try await s.command("profiler.synthetic")
       try await s.act("click", label: "Paused")
