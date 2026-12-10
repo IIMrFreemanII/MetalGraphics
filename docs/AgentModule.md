@@ -230,6 +230,10 @@ nothing.
 - **Queue**: ⌥↩ while a turn runs queues the composer's message (`AgentChat.queued`, `AgentSession.queue`, `chat.queue`);
   the queue shows above the composer (Edit puts one back in the composer, × removes it), and each completed turn sends
   the next queued message. A stopped or failed turn leaves the queue alone.
+- **Slash commands**: `/` at the start of the composer opens a popup (the `@` popup's) of commands (`/new`, `/mode …`,
+  `/model …`, `/effort …`, `/verify`, `/branch`, `/summarize`, `/fold all`, `/unfold all`), the app's actions for the
+  chips in the composer, and saved prompts (`AgentPromptLibrary`, `prompts.json` in the store's folder; "Save as
+  Prompt" in a turn's ⋯ menu, `chat.savePrompt`). A prompt is inserted as text; its `mg://` links become chips.
 - A turn's footer keeps Undo Turn and puts Rewind to Here, Edit and Branch in its ⋯ menu (a 380 pt panel has no room
   for four buttons).
 - **Edit and resend**: a turn's Edit rewinds to before it and puts its message and chips back in the composer

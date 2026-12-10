@@ -69,6 +69,17 @@ enum AgentSmoke {
       try await s(command("chat.summarize").fails(with: "invalid_arguments"))
     }
 
+    Check("saved prompts") { s in
+      let saved = try await s.command("chat.savePrompt", ["text": "Smoke prompt"])
+      let names = (saved["prompts"].array ?? []).compactMap { $0["name"].string }
+      try expect(names.contains("Smoke prompt"), "chat.savePrompt did not save it: \(saved.compact.prefix(300))")
+      let listed = try await s.command("chat.prompts")
+      try expect((listed["prompts"].array ?? []).contains { $0["name"].string == "Smoke prompt" }, "chat.prompts lacks it: \(listed.compact.prefix(300))")
+      let deleted = try await s.command("chat.deletePrompt", ["name": "Smoke prompt"])
+      try expect(!(deleted["prompts"].array ?? []).contains { $0["name"].string == "Smoke prompt" }, "chat.deletePrompt left it")
+      try await s(command("chat.deletePrompt", ["name": "No such prompt"]).fails(with: "invalid_arguments"))
+    }
+
     Check("chat steering of missing entries") { s in
       let chat = try await s.command("chat.new")
       let object = chat.object ?? [:]

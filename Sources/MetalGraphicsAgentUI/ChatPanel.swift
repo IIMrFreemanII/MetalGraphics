@@ -80,6 +80,15 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private let mentionSlot = SingleChildElement()
   private var mention: (range: Range<Int>, query: String)?
   private var mentionDismissedAt: Int?
+  /// The `/` popup's state, apart from `mention`'s: the text after the slash, the entries by id, the
+  /// app's actions for the chips (read when it opens), and the text it was dismissed at.
+  private var slash: String?
+  private var slashItems: [String: SlashItem] = [:]
+  private var slashActions: [String]?
+  private var slashDismissed: String?
+  /// The saved prompts, shared by every chat of the store: fetched from the session once, then
+  /// read through its thread-safe `snapshot`.
+  private var promptLibrary: AgentPromptLibrary?
   private var mentionItems: [String: AgentReference] = [:]
   private var popup: MentionPopup!
   private var running = false
@@ -245,6 +254,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     store.changes.add(self, token: Token.store)
     AgentPicking.shared.changes.add(self, token: Token.picking)
     AgentComposerInbox.shared.changes.add(self, token: Token.inbox)
+    fetchPromptLibrary()
   }
 
   public override func onMount(_ context: UIContext) {
@@ -493,6 +503,16 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     guard let context else { return }
     chips.removeAll()
     composerDocument.setText("")
+    var used = insertConverted(text, context)
+    for reference in references where used.insert(reference).inserted { insertChip(reference, context) }
+    editorController.focus()
+    updateSendButton(context)
+  }
+
+  /// Inserts `text` at the caret, its markdown reference links turned into chips; returns the references
+  /// that became chips.
+  @discardableResult
+  private func insertConverted(_ text: String, _ context: UIContext) -> Set<AgentReference> {
     var used: Set<AgentReference> = []
     let source = text as NSString
     var cursor = 0
@@ -508,9 +528,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     }
     let rest = source.substring(from: cursor)
     if !rest.isEmpty { _ = editor.perform(.insertText(rest)) }
-    for reference in references where used.insert(reference).inserted { insertChip(reference, context) }
-    editorController.focus()
-    updateSendButton(context)
+    return used
   }
 
   /// ↩ sends (a message sent while Claude works reaches it at its next step); ⌥↩ while a turn
@@ -585,6 +603,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       self?.onMainAsync { session, chat in try await session.verify(chat: chat, turn: turn.number) }
     }
     actions.edit = { [weak self] turn in self?.edit(turn) }
+    actions.savePrompt = { [weak self] turn in self?.savePrompt(turn) }
     actions.branch = { [weak self] turn in
       self?.onMain { session, chat in _ = try session.branch(chat: chat, turn: turn.number) }
     }
@@ -598,6 +617,19 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       return !chat.turns.contains { $0.status == .running }
     }
     return actions
+  }
+
+  /// Saves the turn's message in the prompt library under its first line, and says how to use it.
+  private func savePrompt(_ turn: AgentTurn) {
+    let text = turn.message.text
+    Task { @MainActor [host, weak self] in
+      let prompt = host.session.prompts.save(name: "", text: text)
+      guard !prompt.text.isEmpty else { return }
+      self?.executor?.post { [weak self] in
+        guard let self, let context else { return }
+        showNotice("Saved as prompt “\(prompt.name)”: type / to use it", action: nil, isError: false, context)
+      }
+    }
   }
 
   private func setFolded(_ turn: AgentTurn, _ folded: Bool) {
@@ -699,8 +731,9 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
 
   // MARK: - Notices
 
-  private func showNotice(_ message: String, action: (title: String, run: () -> Void)?, _ context: UIContext) {
+  private func showNotice(_ message: String, action: (title: String, run: () -> Void)?, isError: Bool = true, _ context: UIContext) {
     noticeText.setText(message, context)
+    noticeText.setForegroundColor(isError ? .destructive : .secondaryLabel, context)
     if let action {
       noticeAction.setChild(Button(action.title) { [weak self] in
         action.run()
@@ -752,16 +785,18 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       stepTurn(forward: forward)
       return true
     }
-    if mention != nil {
+    // The `/` popup with nothing to choose leaves ↩ and the arrows to the composer: "/usr/bin broke" sends.
+    if mention != nil || slash != nil {
+      let empty = slash != nil && popup.selectedItem == nil
       switch command {
-      case .move(.visualLine, let forward, false):
+      case .move(.visualLine, let forward, false) where !empty:
         if let context { popup.moveSelection(by: forward ? 1 : -1, context) }
         return true
-      case .insertNewline, .insertTab:
+      case .insertNewline where !empty, .insertTab where !empty:
         popup.chooseSelected()
         return true
       case .cancel:
-        mentionDismissedAt = mention?.range.lowerBound
+        if let slash { slashDismissed = slash } else { mentionDismissedAt = mention?.range.lowerBound }
         closeMention()
         return true
       default:
@@ -785,6 +820,9 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     let selection = editor.state.selection.primary.range
     guard selection.isEmpty else { closeMention(); return }
     let caret = selection.lowerBound
+    if caret <= SlashCommands.maxQueryLength + 1, updateSlash(caret: caret, context) { return }
+    slashDismissed = nil
+    if slash != nil { closeMention() }
     let start = max(0, caret - 64)
     let before = composerDocument.substring(start..<caret)
     guard let at = before.lastIndex(of: "@") else { closeMention(); return }
@@ -804,12 +842,106 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   }
 
   private func closeMention() {
-    guard mention != nil, let context else { return }
+    guard mention != nil || slash != nil, let context else { return }
     mention = nil
+    slash = nil
+    slashActions = nil
     mentionSlot.setChild(EmptyElement(), context)
   }
 
+  // MARK: - Slash commands
+
+  /// "/query" from the start of the composer to the caret: shows the `/` popup in the `@` popup's place.
+  /// False when the text is not a slash command (it holds a line break, a chip or an @).
+  private func updateSlash(caret: Int, _ context: UIContext) -> Bool {
+    let before = composerDocument.substring(0..<caret)
+    guard before.hasPrefix("/"), !before.contains(where: { $0 == "\n" || $0 == "\u{FFFC}" || $0 == "@" }) else { return false }
+    let query = String(before.dropFirst())
+    if slashDismissed == query {
+      if slash != nil { closeMention() }
+      return true
+    }
+    slashDismissed = nil
+    mention = nil
+    guard let chat = store.chat(displayedChat ?? store.selectedChatID) else { return true }
+    if promptLibrary == nil { fetchPromptLibrary() }
+    // The app's actions are read when the popup opens: they depend on the chips, not on the query.
+    let actions = slashActions ?? host.actionTitles(for: composedMessage().references)
+    slashActions = actions
+    slash = query
+    let results = SlashCommands.items(query: query, chat: chat, actions: actions, prompts: promptLibrary?.snapshot ?? [], models: Self.models)
+    slashItems = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    popup.setItems(results.map {
+      MentionItem(id: $0.id, group: $0.group, letter: "/", hue: .gray, label: $0.label, detail: $0.detail)
+    }, context)
+    mentionSlot.setChild(popup, context)
+    return true
+  }
+
+  /// Takes the saved prompts' library from the session (main actor), then refreshes an open popup.
+  private func fetchPromptLibrary() {
+    Task { @MainActor [host, weak self] in
+      let library = host.session.prompts
+      self?.executor?.post { [weak self] in
+        guard let self else { return }
+        promptLibrary = library
+        if slash != nil { updateMention() }
+      }
+    }
+  }
+
+  private func chooseSlash(_ entry: SlashItem) {
+    guard let context, let query = slash else { return }
+    let chat = store.chat(displayedChat ?? store.selectedChatID)
+    let last = chat?.turns.last
+    let references = composedMessage().references
+    // The "/query" goes first, whatever the entry does.
+    composerDocument.replace(0..<(query.utf16.count + 1), with: "", origin: .user)
+    closeMention()
+    switch entry.kind {
+    case .newChat:
+      clearNotice()
+      store.select(store.newChat())
+      setListOpen(false)
+    case .mode(let mode):
+      guard let chat = displayedChat else { return }
+      Task { @MainActor [host] in host.session.setMode(mode, chat: chat) }
+    case .model(let model):
+      setModel(model)
+    case .effort(let effort):
+      guard let chat = displayedChat else { return }
+      Task { @MainActor [host] in host.session.setEffort(effort, chat: chat) }
+    case .verify:
+      guard let number = last?.number else { return }
+      onMainAsync { session, chat in try await session.verify(chat: chat, turn: number) }
+    case .branch:
+      guard let number = last?.number else { return }
+      onMain { session, chat in _ = try session.branch(chat: chat, turn: number) }
+    case .summarize:
+      onMainAsync { session, chat in _ = try await session.summarizeAndContinue(chat: chat) }
+    case .fold(let folded):
+      onMain { session, chat in
+        for turn in session.store.chat(chat)?.turns ?? [] where turn.status.isTerminal {
+          session.store.updateTurn(chat, turn: turn.id) { $0.folded = folded }
+        }
+      }
+    case .action(let title):
+      chips.removeAll()
+      composerDocument.setText("")
+      updateSendButton(context)
+      host.performAction(title, on: references)
+    case .prompt(let prompt):
+      insertConverted(prompt.text, context)
+      editorController.focus()
+    }
+    updateSendButton(context)
+  }
+
   private func choose(_ item: MentionItem) {
+    if slash != nil {
+      if let entry = slashItems[item.id] { chooseSlash(entry) }
+      return
+    }
     guard let context, let mention, let reference = mentionItems[item.id] else { return }
     editor.select(mention.range)
     closeMention()

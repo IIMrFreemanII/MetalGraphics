@@ -34,6 +34,8 @@ public struct ChatTurnActions {
   /// Rewinds to before the turn and puts its message back in the composer; a new chat with the turns up to it.
   public var edit: (AgentTurn) -> Void = { _ in }
   public var branch: (AgentTurn) -> Void = { _ in }
+  /// Saves the turn's message as a prompt to use again with `/`.
+  public var savePrompt: (AgentTurn) -> Void = { _ in }
 
   public init(
     openReference: @escaping (AgentReference, AgentTurn) -> Void, hoverReference: @escaping (AgentReference?) -> Void,
@@ -108,6 +110,7 @@ public final class ChatTurnView: SingleChildElement {
         MenuItem("Rewind to Here", disabled: running || turn.rewound || turn.checkpoint == nil) { [weak self] in self?.actions.rewind(turn) } as UIElement,
         MenuItem("Edit", disabled: running || turn.rewound) { [weak self] in self?.actions.edit(turn) } as UIElement,
         MenuItem("Branch", disabled: running) { [weak self] in self?.actions.branch(turn) } as UIElement,
+        MenuItem("Save as Prompt", disabled: turn.message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) { [weak self] in self?.actions.savePrompt(turn) } as UIElement,
       ]
     }
     more.action = { [unowned moreMenu] in moreMenu.open() }

@@ -8,7 +8,7 @@ public enum AgentAutomation {
   public typealias Command = @MainActor (AutomationValue) async throws -> AutomationValue
 
   public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "verify", "fold", "summarize", "decide", "undo",
-                                    "rewind", "runPlan", "events", "accept", "reject", "inline", "answer", "queue", "unqueue", "resend", "branch"]
+                                    "rewind", "runPlan", "events", "accept", "reject", "inline", "answer", "queue", "unqueue", "resend", "branch", "prompts", "savePrompt", "deletePrompt"]
 
   /// Every command, for the session `session()` returns when called.
   @MainActor public static func commands(_ session: @escaping @MainActor () -> AgentSession) -> [String: Command] {
@@ -90,6 +90,18 @@ public enum AgentAutomation {
       }
       let created = try controller.branch(chat: chatID, turn: number)
       return inspect(store.chat(created) ?? store.selectedChat, controller: controller)
+    case "prompts": return promptsValue(controller.prompts)
+    case "savePrompt":
+      guard let text = a["text"].string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        throw AutomationError.invalid("text is required.")
+      }
+      controller.prompts.save(name: a["name"].string ?? "", text: text)
+      return promptsValue(controller.prompts)
+    case "deletePrompt":
+      guard let name = a["name"].string, controller.prompts.delete(name: name) else {
+        throw AutomationError.invalid("name must be the name of a saved prompt.")
+      }
+      return promptsValue(controller.prompts)
     case "stop": controller.stop()
     case "mode":
       guard let mode = a["mode"].string.flatMap(AgentMode.init(rawValue:)) else { throw AutomationError.invalid("mode must be ask, auto or plan.") }
@@ -157,6 +169,11 @@ public enum AgentAutomation {
     default: throw AutomationError("unknown_command", "Unknown chat command \(name).")
     }
     return inspect(store.chat(chatID) ?? store.selectedChat, controller: controller)
+  }
+
+  @MainActor
+  static func promptsValue(_ library: AgentPromptLibrary) -> AutomationValue {
+    ["prompts": .array(library.prompts.map { ["name": .string($0.name), "text": .string($0.text)] })]
   }
 
   @MainActor
