@@ -244,3 +244,26 @@ final class AnimationStoryTests: StorybookTestCase {
     }
   }
 }
+
+/// A story's own state belongs to one app's replay counter. A new app (a relaunch, the next test)
+/// starts it afresh even when its counter lands at the address of the one freed before it, as it
+/// often does in a release build: an `ObjectIdentifier` there kept the last test's hidden card.
+final class StoryStateOwnerTests: XCTestCase {
+  func testANewAppsCounterStartsTheStateAfreshEvenAtAFreedOnesAddress() {
+    let state = ImmediateStorybook.AnimationState()
+    let log = ActionLog()
+    var addressReused = false
+    var previous: ObjectIdentifier?
+    for _ in 0 ..< 50 {
+      // The counter of an app, freed when the app goes (`Store.reset`).
+      let counter = ReplayCounter()
+      if ObjectIdentifier(counter) == previous { addressReused = true }
+      previous = ObjectIdentifier(counter)
+      state.begin(StoryEnv(log: log, replays: counter, revision: 0))
+      XCTAssertTrue(state.shown, "each app starts with the card shown")
+      state.shown = false
+    }
+    XCTAssertNotEqual(ReplayCounter().generation, ReplayCounter().generation)
+    print("StoryStateOwnerTests: a counter landed at a freed one's address: \(addressReused)")
+  }
+}

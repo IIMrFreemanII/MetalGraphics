@@ -193,12 +193,12 @@ enum ChoiceCardStory {
   nonisolated(unsafe) static var picked: UInt8 = 0
   nonisolated(unsafe) static var other = ""
   nonisolated(unsafe) static var stateRevision = -1
-  nonisolated(unsafe) static var stateOwner: ObjectIdentifier?
+  nonisolated(unsafe) static var stateOwner = -1
 
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
-    if env.revision != stateRevision || ObjectIdentifier(env.replays) != stateOwner {
+    if env.revision != stateRevision || env.replays.generation != stateOwner {
       stateRevision = env.revision
-      stateOwner = ObjectIdentifier(env.replays)
+      stateOwner = env.replays.generation
       picked = 0
       other = ""
     }
