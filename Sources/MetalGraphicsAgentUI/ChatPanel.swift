@@ -49,6 +49,9 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private var displayedTurns: [AgentTurn] = []
   private var displayedChat: UUID?
   private var displayedRevision = -1
+  /// What the header's turn index and the folds were last made from.
+  private var indexedTurns: (chat: UUID, count: Int, last: UUID?)?
+  private var newestFinished: UUID?
   // Notices
   private let noticeText = Text("").font(.callout).foregroundColor(.destructive)
   private let noticeAction = SingleChildElement()
@@ -95,7 +98,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       self?.onMainAsync { session, chat in
         _ = try await session.summarizeAndContinue(chat: chat)
       }
-    })
+    }, onJump: { [weak self] number in self?.jump(toTurn: number) })
     listView.onSelect = { [weak self] id in
       guard let self else { return }
       clearNotice()
@@ -194,7 +197,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
         composer.setTargeted(targeted, context)
       }
 
-    child = VStack(alignment: .leading, spacing: 0) {
+    let column = VStack(alignment: .leading, spacing: 0) {
       header
       customSlot.padding(Inset(horizontal: spacing.md))
       listSlot
@@ -210,6 +213,13 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       idleSlot.padding(Inset(horizontal: spacing.sm))
       composerArea.padding(spacing.sm)
     }
+    // ⌥⌘↑ and ⌥⌘↓ step between turns, from anywhere in the panel but the composer (its own handler
+    // is nearer and takes them as moves to the document's ends: see `handle(_ command:)`).
+    child = KeyPressElement(phases: [.down, .repeat], action: { [weak self] press in
+      guard let self, Self.isTurnStep(press) else { return .ignored }
+      stepTurn(forward: press.key == .downArrow)
+      return .handled
+    }) { column }
     listSlot.child = EmptyElement()
     statusSlot.child = EmptyElement()
     continuesSlot.child = EmptyElement()
@@ -322,6 +332,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     let switched = displayedChat != chat.id
     if switched {
       displayedChat = chat.id
+      newestFinished = nil
       turnViews.removeAll()
       displayedTurns = []
       displayedRevision = -1
@@ -372,11 +383,25 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       }
     }
     let previous = Dictionary(uniqueKeysWithValues: displayedTurns.map { ($0.id, $0) })
+    // The default fold depends on which turn is the newest finished one: when that moves (a turn
+    // finished, or was added after one), the turns it moved between re-apply their fold.
+    let newest = chat.turns.last { $0.status.isTerminal && !$0.rewound }?.id
+    var refold: Set<UUID> = []
+    if newest != newestFinished {
+      refold = Set([newestFinished, newest].compactMap { $0 })
+      newestFinished = newest
+    }
+    if oldIDs != newIDs, oldIDs.count < newIDs.count, let before = oldIDs.last { refold.insert(before) }
     for turn in chat.turns {
       guard let view = turnViews[turn.id] else { continue }
-      if turn != previous[turn.id] { view.update(turn, context) } else { view.updateFooter(turn, context) }
+      if turn != previous[turn.id] || refold.contains(turn.id) { view.update(turn, context) } else { view.updateFooter(turn, context) }
     }
     displayedTurns = chat.turns
+    let last = chat.turns.last?.id
+    if indexedTurns?.chat != chat.id || indexedTurns?.count != chat.turns.count || indexedTurns?.last != last {
+      indexedTurns = (chat.id, chat.turns.count, last)
+      header.setTurns(chat.turns.map { (number: $0.number, title: Self.indexTitle($0.message.text)) }, context)
+    }
     if switched || wasAtBottom {
       context.afterLayout { [weak self, weak context] in
         guard let self, let context, self.context === context else { return }
@@ -438,12 +463,53 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     actions.verify = { [weak self] turn in
       self?.onMainAsync { session, chat in try await session.verify(chat: chat, turn: turn.number) }
     }
+    actions.isFolded = { [store, weak self] turn in
+      store.chat(self?.displayedChat ?? store.selectedChatID)?.isFolded(turn) ?? false
+    }
+    actions.setFolded = { [weak self] turn, folded in self?.setFolded(turn, folded) }
     // The session is main-actor; a frame thread reads the store: no turn of the chat is running.
     actions.canVerify = { [store, weak self] _ in
       guard let chat = store.chat(self?.displayedChat ?? store.selectedChatID) else { return false }
       return !chat.turns.contains { $0.status == .running }
     }
     return actions
+  }
+
+  private func setFolded(_ turn: AgentTurn, _ folded: Bool) {
+    onMain { session, chat in session.store.updateTurn(chat, turn: turn.id) { $0.folded = folded } }
+  }
+
+  /// The first line of a message, cut to 40 characters, for the turn index.
+  static func indexTitle(_ message: String) -> String {
+    let line = message.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+    return line.count > 40 ? String(line.prefix(39)) + "…" : line
+  }
+
+  /// The turn index: unfolds the turn if it is folded, and scrolls to it.
+  private func jump(toTurn number: Int) {
+    guard let context, let chat = store.chat(displayedChat ?? store.selectedChatID), let turn = chat.turn(number),
+          let view = turnViews[turn.id] else { return }
+    if chat.isFolded(turn) { setFolded(turn, false) }
+    scroll(to: view, context)
+  }
+
+  /// ⌥⌘↑ and ⌥⌘↓: the turn above or below the one nearest the top of the view. Only scrolls.
+  func stepTurn(forward: Bool) {
+    guard let context else { return }
+    let spacing = Theme.current.spacing
+    var top = spacing.sm
+    var tops: [(view: ChatTurnView, top: Float)] = []
+    for turn in displayedTurns {
+      guard let view = turnViews[turn.id] else { continue }
+      tops.append((view, top))
+      top += view.getSize().y + spacing.sm
+    }
+    guard !tops.isEmpty else { return }
+    let offset = transcript.offset.y
+    // The turn whose top is nearest the top of the view.
+    let current = tops.indices.min { abs(tops[$0].top - offset) < abs(tops[$1].top - offset) } ?? 0
+    let next = forward ? min(tops.count - 1, current + 1) : max(0, current - 1)
+    scroll(to: tops[next].view, context)
   }
 
   /// Runs `body` on the main actor with the session and the shown chat; errors become the notice.
@@ -551,7 +617,16 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     composer.setNotice(running ? "Messages you send now reach Claude at its next step." : nil, context)
   }
 
+  private static func isTurnStep(_ press: KeyPress) -> Bool {
+    (press.key == .upArrow || press.key == .downArrow) && press.modifiers.intersection([.command, .option, .shift, .control]) == [.command, .option]
+  }
+
   private func handle(_ command: EditorCommand) -> Bool {
+    // ⌥⌘↑ and ⌥⌘↓ reach the composer as ⌘↑ and ⌘↓ (move to the document's ends): the held keys tell them apart.
+    if case .move(.document, let forward, false) = command, NSEvent.modifierFlags.contains([.command, .option]) {
+      stepTurn(forward: forward)
+      return true
+    }
     if mention != nil {
       switch command {
       case .move(.visualLine, let forward, false):

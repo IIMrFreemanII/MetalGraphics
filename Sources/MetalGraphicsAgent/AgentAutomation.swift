@@ -7,7 +7,7 @@ import MetalGraphicsAutomationProtocol
 public enum AgentAutomation {
   public typealias Command = @MainActor (AutomationValue) async throws -> AutomationValue
 
-  public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "verify", "summarize", "decide", "undo",
+  public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "verify", "fold", "summarize", "decide", "undo",
                                     "rewind", "runPlan", "events", "accept", "reject", "inline", "answer"]
 
   /// Every command, for the session `session()` returns when called.
@@ -84,6 +84,12 @@ public enum AgentAutomation {
     case "verify":
       guard let number = a["turn"].number.map(Int.init) else { throw AutomationError.invalid("turn must be a turn number.") }
       try await controller.verify(chat: chatID, turn: number)
+    case "fold":
+      guard let number = a["turn"].number.map(Int.init), let turn = store.chat(chatID)?.turn(number) else {
+        throw AutomationError.invalid("turn must be an existing turn number.")
+      }
+      guard let folded = a["folded"].bool else { throw AutomationError.invalid("folded must be true or false.") }
+      store.updateTurn(chatID, turn: turn.id) { $0.folded = folded }
     case "summarize":
       let created = try await controller.summarizeAndContinue(chat: chatID)
       return inspect(store.chat(created) ?? store.selectedChat, controller: controller)
@@ -147,7 +153,7 @@ public enum AgentAutomation {
      "turns": .array(chat.turns.map { turn in
        ["number": .number(Double(turn.number)), "status": .string(turn.status.rawValue), "message": .string(turn.message.text),
         "references": .array(turn.message.references.map { .string($0.reference.uri) }),
-        "rewound": .bool(turn.rewound), "undone": .bool(turn.undone), "canUndo": .bool(controller.canUndo(turn)),
+        "rewound": .bool(turn.rewound), "folded": .bool(chat.isFolded(turn)), "undone": .bool(turn.undone), "canUndo": .bool(controller.canUndo(turn)),
         "plan": .array(turn.plan.map { ["text": .string($0.text), "status": .string($0.status.rawValue)] }),
         "summary": turn.summary.map(summaryValue) ?? .null,
         "usage": turn.usage.map { usage in
