@@ -1,4 +1,5 @@
 import SwiftSyntax
+import SwiftDiagnostics
 
 // A `@State` declaration, reduced to what both macros need.
 struct StateProperty {
@@ -45,6 +46,36 @@ struct StateProperty {
       return (nil, ("F5", "@State requires an explicit type annotation, e.g. 'var \(identifier): Bool = …'.", Syntax(binding)))
     }
     return (StateProperty(name: identifier, type: type, binding: binding), nil)
+  }
+
+  /// F5's fix-it for a missing type: written in for a literal whose type is not in doubt
+  /// (`= false`, `= ""`, `= 0`). A float literal is left alone: here it is as often a `Float`
+  /// as a `Double`.
+  static func typeAnnotationFixIt(_ decl: VariableDeclSyntax) -> FixIt? {
+    guard decl.bindings.count == 1, let binding = decl.bindings.first, binding.typeAnnotation == nil,
+          binding.accessorBlock == nil, let pattern = binding.pattern.as(IdentifierPatternSyntax.self),
+          let value = binding.initializer?.value
+    else { return nil }
+    let type: String
+    if value.is(BooleanLiteralExprSyntax.self) {
+      type = "Bool"
+    } else if value.is(StringLiteralExprSyntax.self) {
+      type = "String"
+    } else if value.is(IntegerLiteralExprSyntax.self) {
+      type = "Int"
+    } else {
+      return nil
+    }
+    let annotated = binding
+      .with(\.pattern, PatternSyntax(pattern.with(\.identifier, pattern.identifier.trimmed)))
+      .with(\.typeAnnotation, TypeAnnotationSyntax(
+        colon: .colonToken(trailingTrivia: .space),
+        type: TypeSyntax(IdentifierTypeSyntax(name: .identifier(type, trailingTrivia: .space)))
+      ))
+    return FixIt(
+      message: ReactiveUIFixIt("F5", "Annotate it as '\(type)'"),
+      changes: [.replace(oldNode: Syntax(binding), newNode: Syntax(annotated))]
+    )
   }
 
   /// Every `@State` in a type's member block. Malformed ones are skipped; `@State` itself

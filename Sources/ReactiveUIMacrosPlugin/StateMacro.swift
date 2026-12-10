@@ -28,7 +28,9 @@ extension StateMacro: AccessorMacro {
     }
     let (property, error) = StateProperty.parse(decl)
     guard let property else {
-      if let error { context.error(error.id, error.message, at: error.node) }
+      if let error {
+        context.error(error.id, error.message, at: error.node, fixIts: StateProperty.typeAnnotationFixIt(decl).map { [$0] } ?? [])
+      }
       return []
     }
 
