@@ -174,7 +174,8 @@ ImmediateStorybook copy and builds components from the design boards. It runs th
   `state_restore` (the story, args and appearance), `record_play` (this turn's `ui_act` clicks and hovers by label, plus
   `expectArg` for args that changed and `expectAction` for the newest action, as Swift for both Storybooks), and `build` and `run_tests` (`affected: true` runs the suites the chat's edits
   can break, by `StorybookAgentTools.testSelection`; a whole-suite run asks). It also has Claude Code's Read, Glob,
-  Grep, Edit, Write, Bash and Skill, and loads the project's `CLAUDE.md` and skills.
+  Grep, Edit, Write and Bash; the project's `CLAUDE.md` and skills are named in its prompt, to read when needed, not
+  loaded (`AgentModule.md` ▸ Smaller results).
 - **Goldens.** They are recorded in the tests' window (1280 × 820 at 2×), so when the app's window is another size
   `golden_compare` and `golden_update` run in a headless Storybook of that geometry (started on first use, closed after
   10 idle minutes) and agree with `ComponentGoldenTests`.

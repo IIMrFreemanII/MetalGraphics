@@ -91,11 +91,12 @@ public enum ClaudeCommand {
     result += [
       "--strict-mcp-config", "--mcp-config", mcpConfig.path,
       "--allowedTools", tools.map(profile.qualified).joined(separator: ","),
-      // Project settings bring the project's CLAUDE.md and skills; hooks stay off either way.
-      "--setting-sources", profile.projectRoot == nil ? "" : "project",
+      // No settings files: the project's CLAUDE.md and skills cost 6–7k tokens on every turn, so
+      // the system prompt names them to read when needed (`AgentPrompts.repository`); hooks off.
+      "--setting-sources", "",
       "--settings", "{\"disableAllHooks\":true}",
+      "--disable-slash-commands",
     ]
-    if profile.projectRoot == nil { result.append("--disable-slash-commands") }
     result += ["--permission-mode", profile.builtIns.isEmpty ? "dontAsk" : "default", "--system-prompt", systemPrompt]
     result += resume ? ["--resume", session.uuidString.lowercased()] : ["--session-id", session.uuidString.lowercased()]
     if let model, !model.isEmpty { result += ["--model", model] }

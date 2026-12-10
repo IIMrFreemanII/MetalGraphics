@@ -24,7 +24,7 @@ public final class AgentCommandHost: AgentSessionHost {
     self.projectRoot = projectRoot
     self.builtInRules = builtInRules
     launchProfile = AgentLaunchProfile(toolServer: toolServer,
-                                       builtIns: projectRoot == nil ? [] : ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "Skill"],
+                                       builtIns: projectRoot == nil ? [] : ["Read", "Edit", "Write", "Glob", "Grep", "Bash"],
                                        projectRoot: projectRoot)
   }
 

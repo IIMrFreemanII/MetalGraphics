@@ -280,8 +280,20 @@ what was left. So tool results are kept short:
 - `story_inspect` lists the canvas nodes laid out or holding text, frames as `[x, y, w, h]`; `tree: "full"` adds
   the wrappers between them. About 40 % smaller.
 
-Tool definitions (about 4k tokens for the Storybook, 4.6k for the Renderer) stay as they are: cached, they cost
-about 450 tokens' worth per model call, less than the extra call a lazily loaded tool list would take.
+Measured on live turns (low effort, a one-word reply), the fixed part every chat starts with:
+
+| | Storybook before | Storybook now | Renderer |
+| --- | --- | --- | --- |
+| Claude Code's built-ins (Read, Edit, Write, Glob, Grep, Bash; Skill before) | 8.5k | ~5.2k | — |
+| The app's own tools (MCP) | ~7.1k | ~7.1k | ~7–8k with its prompt |
+| The project's `CLAUDE.md`, settings and skills list | 6.8k | ~0.1k (named, not loaded) | — |
+| System prompt | 2.2k | 2.2k | (above) |
+| Claude Code's own and the first message | 1.8k | 1.8k | ~0.9k |
+| **Total** | **26.5k** | **16.5k** | **11.9k** |
+
+It is written to the cache once per chat (per hour) at 2× and re-read on every model call at 0.1×, so in short chats
+it costs more than the tool results; a tool turn adds 0.4–3k. The app's tool definitions stay as they are: cached,
+they cost less per call than the extra call a lazily loaded tool list would take.
 
 ## Reading long chats
 
@@ -338,7 +350,7 @@ An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "
 `--permission-prompt-tool mcp__<app>__approve`. Each permission check reaches the session over the turn's bridge;
 `AgentPermissionGate` answers it by the chat's mode and the app's `AgentBuiltInRules`:
 
-| | Read, Glob, Grep, Skill | Edit, Write | Bash |
+| | Read, Glob, Grep | Edit, Write | Bash |
 | --- | --- | --- | --- |
 | Paths | inside the root (after `..` and symlinks) | inside `writeFolders` | — |
 | Ask | allow | approval card | read-only commands run, others get a card |
@@ -363,8 +375,11 @@ file's text in the turn's checkpoint; when the tool returns it records a diff bl
 if nothing changed them since, **Rewind** restores the oldest text of every file edited from that turn on, and a
 diff's **Revert** restores one edit.
 
-`--setting-sources project` loads the project's `CLAUDE.md` and `.claude/skills`; hooks stay off
-(`disableAllHooks`) and the project's `.mcp.json` is not loaded (`--strict-mcp-config`).
+No settings files are loaded (`--setting-sources ""`, `--disable-slash-commands`): the project's `CLAUDE.md` and
+skills would cost about 6.8k tokens on every turn, and the Skill tool 3k more, so `AgentPrompts.repository(root:)`
+ends the system prompt with a few lines naming `CLAUDE.md` and each `.claude/skills/<name>/SKILL.md`, which the agent
+reads with Read when the work needs it. Hooks stay off (`disableAllHooks`) and the project's `.mcp.json` is not
+loaded (`--strict-mcp-config`).
 
 ## App events
 
@@ -411,7 +426,7 @@ Claude Code calls the same tools the in-app agent does.
   judge read-only reach it; reads inside the working folder and read-only commands (`echo`, `ls`) are allowed by the
   CLI itself and never reach the app.
 - `--tools "Read,Edit,…"` without `--restricted` gives exactly those built-ins.
-- `--setting-sources project` loads `CLAUDE.md` and the project skills in `-p`.
+- `--setting-sources project` loads `CLAUDE.md` and the project skills in `-p` (no longer used: see above).
 - `--resume <id>` continues a session from a new process (after a relaunch).
 - claude.ai connectors are not offered in `-p` here, with or without `--strict-mcp-config`, so the Storybook's
   design reference reads the repo's boards (`DesignSystemWeb/boards/`) and `DesignSystemWeb`.
