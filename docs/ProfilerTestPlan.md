@@ -36,9 +36,10 @@ Departures from the plan below:
   read), the samples graph's "symbolicating" state (synthetic captures resolve at once; the
   end-to-end test covers real symbolication), and a model-side reconnect test (the app tests
   restart a real server).
-- The live check's audit reports the library `Table`'s column grips (8 pt, partly under the
-  header cells, in Stats and Compare) as known, not failures: a component issue to fix in
-  `MetalGraphicsLib`.
+- The live check's audit found the library `Table`'s column grips too small (8 pt) and partly
+  under the sort areas beside them, in Stats and Compare. Fixed in `MetalGraphicsLib`: the grips
+  are 12 pt and the sort areas stop at their edges (`TableHeaderAuditTests`); every tab now
+  audits clean.
 - Not reached: the Renderer's traffic lights and a real mouse in the title-bar strip. Captures
   hold window content only, so these need a screenshot or `uidrive`.
 

@@ -6,8 +6,9 @@ import simd
 enum TableMetrics {
   /// Between a cell's edges and its content.
   static let cellPadding = float2(6, 3)
-  /// How wide the grab area of a header divider is, centred on the column edge.
-  static let handleWidth: Float = 8
+  /// How wide the grab area of a header divider is, centred on the column edge: the smallest
+  /// target the automation audit accepts. The sort areas beside it stop at its edges.
+  static let handleWidth: Float = 12
   static let headerColor: float4 = .barOverContent
   static let dividerColor: float4 = .separator
   static var headerFont: TextFont { Theme.current.typography.callout }
@@ -129,6 +130,12 @@ final class TableRowHighlight<T: Identifiable> : Background {
   }
 }
 
+/// The area around a column edge that a drag resizes from, named for automation after the
+/// column it resizes ("Resize Name"), as it holds no text of its own.
+final class TableColumnGrip : HittableView, AutomationLabelled {
+  var automationLabel: String? = nil
+}
+
 /// A column edge in the header: a thin line, and the area around it that a drag resizes from.
 final class TableColumnDivider : UIRenderableElement {
   private var position: float2 = .zero
@@ -174,16 +181,17 @@ final class TableColumnDivider : UIRenderableElement {
 /// The header: a row of titles, with an area over each that sorts by its column when tapped,
 /// and a divider on each column edge but the last that resizes the column when dragged.
 ///
-/// Children, in paint and hit order: the titles row, the tap areas, then the dividers, which
-/// are drawn and hit over the tap areas.
+/// Children, in paint and hit order: the titles row, the tap areas, then the dividers. Each tap
+/// area stops where the dividers beside it start, so a press near a column edge always resizes
+/// and never sorts, and no two of them overlap.
 final class TableHeader : MultiChildElement {
   unowned let columns: TableColumnLayout
   let titles: TableCells
   let tapAreas: [HittableView]
-  let dividers: [HittableView]
+  let dividers: [TableColumnGrip]
   private(set) var size: float2 = .zero
 
-  init(_ columns: TableColumnLayout, titles: TableCells, tapAreas: [HittableView], dividers: [HittableView]) {
+  init(_ columns: TableColumnLayout, titles: TableCells, tapAreas: [HittableView], dividers: [TableColumnGrip]) {
     self.columns = columns
     self.titles = titles
     self.tapAreas = tapAreas
@@ -203,7 +211,7 @@ final class TableHeader : MultiChildElement {
   override func calcSize(_ proposal: ProposedSize) -> float2 {
     self.size = self.titles.layoutSize(proposal)
     for (index, area) in self.tapAreas.enumerated() {
-      _ = area.layoutSize(ProposedSize(width: self.columns.widths[index], height: self.size.y))
+      _ = area.layoutSize(ProposedSize(width: self.tapSpan(index).y, height: self.size.y))
     }
     for divider in self.dividers {
       _ = divider.layoutSize(ProposedSize(width: TableMetrics.handleWidth, height: self.size.y))
@@ -214,11 +222,20 @@ final class TableHeader : MultiChildElement {
   override func calcPosition(_ position: float2) {
     self.place(self.titles, at: position, in: position)
     for (index, area) in self.tapAreas.enumerated() {
-      self.place(area, at: position + float2(self.columns.offsets[index], 0), in: position)
+      self.place(area, at: position + float2(self.tapSpan(index).x, 0), in: position)
     }
     for (index, divider) in self.dividers.enumerated() {
       let edge = self.columns.offsets[index] + self.columns.widths[index]
       self.place(divider, at: position + float2(edge - TableMetrics.handleWidth * 0.5, 0), in: position)
     }
+  }
+
+  /// Column `index`'s tap area, as its x within the header and its width: the column less half a
+  /// divider on each edge that has one.
+  private func tapSpan(_ index: Int) -> float2 {
+    let half = TableMetrics.handleWidth * 0.5
+    let leading = index > 0 && index - 1 < self.dividers.count ? half : 0
+    let trailing = index < self.dividers.count ? half : 0
+    return float2(self.columns.offsets[index] + leading, max(self.columns.widths[index] - leading - trailing, 0))
   }
 }
