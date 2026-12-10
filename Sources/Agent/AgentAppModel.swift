@@ -27,6 +27,8 @@ final class AgentAppModel {
     case connected
     case building
     case relaunching
+    /// An app that was not running is being built and started (its name).
+    case launching(String)
     /// The connected app's process is gone (it quit or crashed, not `app_relaunch`): the
     /// connection and its turn stay, and reattach to the app's next instance serving a link.
     case waiting
@@ -90,8 +92,34 @@ final class AgentAppModel {
     }
     /// How long a relaunched app may take to serve its link again.
     var relaunchTimeout: TimeInterval = 60
+    /// The apps it knows how to build and start.
+    var launchable: [String] = ["Storybook", "Renderer"]
+    /// The package root to build in (nil: nothing can be launched).
+    var sourceRoot: URL? = AgentAppModel.defaultSourceRoot
+    /// The app it worked on last.
+    var rememberedApp: @MainActor () -> String? = { UIStorage.defaults.string(forKey: "agent.lastApp") }
+    var remember: @MainActor (String) -> Void = { UIStorage.defaults.set($0, forKey: "agent.lastApp") }
     /// How often the app's inbox is read while connected (0: never; tests read it by hand).
     var pollInterval: TimeInterval = 0.5
+  }
+
+  /// The package root: `METALGRAPHICS_SOURCE_ROOT`, else this file's place in the tree. Debug builds
+  /// only; nil in Release or when the sources are not there.
+  nonisolated static var defaultSourceRoot: URL? {
+    #if DEBUG
+    func valid(_ url: URL) -> URL? {
+      FileManager.default.fileExists(atPath: url.appendingPathComponent("Package.swift").path) ? url : nil
+    }
+    if let root = ProcessInfo.processInfo.environment["METALGRAPHICS_SOURCE_ROOT"], !root.isEmpty {
+      return valid(URL(fileURLWithPath: root, isDirectory: true))
+    }
+    // This file is Sources/Agent/AgentAppModel.swift.
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent()
+    return valid(url)
+    #else
+    return nil
+    #endif
   }
 
   var environment = Environment()
@@ -102,6 +130,7 @@ final class AgentAppModel {
   /// thread of its own): published on every change.
   struct View: Sendable {
     var apps: [LinkedApp] = []
+    var launchable: [LaunchableApp] = []
     var status = "No app is serving an agent link"
     var connected: String?
     var connection = 0
@@ -117,7 +146,7 @@ final class AgentAppModel {
 
   /// Publishes the window's view and tells the window.
   private func changed() {
-    let view = View(apps: apps, status: status, connected: connection?.app.app, connection: connection == nil ? 0 : connectionNumber,
+    let view = View(apps: apps, launchable: launchableApps, status: status, connected: connection?.app.app, connection: connection == nil ? 0 : connectionNumber,
                     panel: connection?.panel)
     Self.box.lock.withLock { Self.box.value = view }
     Self.changes.notify()
@@ -132,9 +161,25 @@ final class AgentAppModel {
     case .connected: "\(connection?.app.app ?? "App") · connected"
     case .building: "Building \(connection?.app.app ?? "the app")…"
     case .relaunching: "Relaunching \(connection?.app.app ?? "the app")…"
+    case .launching(let app): "Building and starting \(app)…"
     case .waiting: "\(connection?.app.app ?? "The app") quit · waiting for it to come back"
     case .failed(let message): message
     }
+  }
+  /// An app the Agent app can show: one it can launch, or one serving a link.
+  struct LaunchableApp: Equatable, Sendable {
+    var app: String
+    /// The running instance's process id; nil when it is not running.
+    var pid: Int32?
+  }
+
+  /// The apps it can launch, in order, then the other apps serving a link.
+  var launchableApps: [LaunchableApp] {
+    var result = environment.launchable.map { name in LaunchableApp(app: name, pid: apps.last(where: { $0.app == name })?.pid) }
+    for app in apps where !result.contains(where: { $0.app == app.app }) {
+      result.append(LaunchableApp(app: app.app, pid: apps.last(where: { $0.app == app.app })?.pid))
+    }
+    return result
   }
   private var poller: Task<Void, Never>?
   /// The session used while no app is connected (its commands answer, its chats are empty).
@@ -185,7 +230,10 @@ final class AgentAppModel {
     guard let app = apps.last(where: { $0.app == name }) else {
       throw AutomationError("no_app", "\(name) is not serving an agent link. Launch a debug build of it.")
     }
-    if connection?.app == app { return }
+    if connection?.app == app {
+      environment.remember(name)
+      return
+    }
     disconnect()
     let link = environment.makeLink(app)
     let remote = try RemoteAppHost(link: link)
@@ -207,6 +255,7 @@ final class AgentAppModel {
     phase = .connected
     startPolling()
     changed()
+    environment.remember(name)
   }
 
   func disconnect() {
@@ -301,13 +350,7 @@ final class AgentAppModel {
       return .text("\(remote.appName) was built but did not start: \(error)", isError: true)
     }
     // Wait for the new process's link.
-    let deadline = Date().addingTimeInterval(environment.relaunchTimeout)
-    var found: LinkedApp?
-    while found == nil, Date() < deadline {
-      apps = environment.discover()
-      found = apps.last { $0.app == connection.app.app && $0.pid == pid }
-      if found == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
-    }
+    let found = await waitForLink(app: connection.app.app, pid: pid)
     guard let found else {
       set(.failed("\(remote.appName) did not come back"))
       return .text("\(remote.appName) was relaunched (pid \(pid)) but did not serve its link within \(Int(environment.relaunchTimeout)) s.", isError: true)
@@ -327,6 +370,60 @@ final class AgentAppModel {
     ])
     outcome.summary = "\(remote.appName) relaunched"
     return outcome
+  }
+
+  /// Waits (at most `relaunchTimeout`) for the process `pid` of `app` to serve its link.
+  private func waitForLink(app: String, pid: Int32) async -> LinkedApp? {
+    let deadline = Date().addingTimeInterval(environment.relaunchTimeout)
+    var found: LinkedApp?
+    while found == nil, Date() < deadline {
+      let discovered = environment.discover()
+      if discovered != apps {
+        apps = discovered
+        changed()
+      }
+      found = apps.last { $0.app == app && $0.pid == pid }
+      if found == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+    return found
+  }
+
+  // MARK: - Launch
+
+  /// Connects to `name`, building and starting it first when it is not running.
+  func launch(app name: String) async throws {
+    refreshApps()
+    if apps.contains(where: { $0.app == name }) {
+      try connect(app: name)
+      return
+    }
+    guard environment.launchable.contains(name) else {
+      throw AutomationError("not_launchable", "\(name) is not one of \(environment.launchable.joined(separator: ", ")).")
+    }
+    guard let root = environment.sourceRoot else {
+      throw AutomationError("no_source", "The Agent app has no source tree to build \(name) in (a release build, or METALGRAPHICS_SOURCE_ROOT unset).")
+    }
+    if case .launching(let other) = phase {
+      throw AutomationError("busy", "\(other) is being built and started; wait for it.")
+    }
+    if connection != nil { disconnect() }
+    set(.launching(name))
+    let build = await environment.run.run(["swift", "build", "--product", name], root, { false })
+    let report = AgentBuildReport.parse(build.output, root: root, status: build.status, seconds: build.seconds, cancelled: build.cancelled)
+    guard report.succeeded else {
+      set(.failed("\(name) did not build: " + report.summary(name)))
+      throw AutomationError("build_failed", report.summary(name))
+    }
+    let pid: Int32
+    do { pid = try environment.launch(root.appendingPathComponent(".build/debug/\(name)").path, root) } catch {
+      set(.failed("\(name) did not start: \(error)"))
+      throw AutomationError("launch_failed", "\(name) was built but did not start: \(error)")
+    }
+    guard await waitForLink(app: name, pid: pid) != nil else {
+      set(.failed("\(name) did not serve its link"))
+      throw AutomationError("launch_timeout", "\(name) started (pid \(pid)) but did not serve its agent link within \(Int(environment.relaunchTimeout)) s.")
+    }
+    try connect(app: name)
   }
 
   private func set(_ phase: Phase) {

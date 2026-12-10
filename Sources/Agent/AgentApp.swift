@@ -34,9 +34,15 @@ enum AgentApp {
   @MainActor static func start() {
     let model = AgentAppModel.shared
     model.refreshApps()
-    let wanted = ProcessInfo.processInfo.environment["METALGRAPHICS_AGENT_APP"]
-    if model.connection == nil, let app = wanted.flatMap({ name in model.apps.first { $0.app == name } }) ?? model.apps.first {
-      try? model.connect(app: app.app)
+    let wanted = ProcessInfo.processInfo.environment["METALGRAPHICS_AGENT_APP"] ?? model.environment.rememberedApp()
+    if model.connection == nil {
+      if let app = wanted.flatMap({ name in model.apps.first { $0.app == name } }) {
+        try? model.connect(app: app.app)
+      } else if let wanted, model.environment.launchable.contains(wanted), model.environment.sourceRoot != nil {
+        Task { @MainActor in try? await model.launch(app: wanted) }
+      } else if let app = model.apps.first {
+        try? model.connect(app: app.app)
+      }
     }
     Task { @MainActor in
       while true {
@@ -55,7 +61,8 @@ enum AgentApp {
   }
 
   /// `chat.*` and `agent.*` for the connected app's session, and the Agent app's own:
-  /// `agent.apps`, `agent.connect`, `agent.disconnect`, `agent.status`.
+  /// `agent.apps`, `agent.connect`, `agent.disconnect`, `agent.status`, `agent.launchable` (the apps it
+  /// can launch and which run) and `agent.launch` (build and start one that is not running, then connect).
   @MainActor static var automationCommands: [String: AutomationHost.Command] {
     var commands = AgentAutomation.commands { AgentAppModel.shared.session }
     commands["agent.apps"] = { _ in
@@ -69,6 +76,19 @@ enum AgentApp {
       try AgentAppModel.shared.connect(app: app)
       return ["connected": .string(app), "status": .string(AgentAppModel.shared.status)]
     }
+    commands["agent.launchable"] = { _ in
+      let model = AgentAppModel.shared
+      model.refreshApps()
+      return ["apps": .array(model.launchableApps.map {
+                ["app": .string($0.app), "running": .bool($0.pid != nil), "pid": $0.pid.map { .number(Double($0)) } ?? .null]
+              }),
+              "connected": model.connection.map { .string($0.app.app) } ?? .null, "status": .string(model.status)]
+    }
+    commands["agent.launch"] = { a in
+      guard let app = a["app"].string else { throw AutomationError.invalid("app is required.") }
+      try await AgentAppModel.shared.launch(app: app)
+      return ["connected": .string(app), "status": .string(AgentAppModel.shared.status)]
+    }
     commands["agent.disconnect"] = { _ in
       AgentAppModel.shared.disconnect()
       return ["status": .string(AgentAppModel.shared.status)]
@@ -80,10 +100,14 @@ enum AgentApp {
       case .connected: "connected"
       case .building: "building"
       case .relaunching: "relaunching"
+      case .launching: "launching"
       case .waiting: "waiting"
       case .failed: "failed"
       }
+      var launching = AutomationValue.null
+      if case .launching(let app) = model.phase { launching = .string(app) }
       return ["phase": .string(phase), "status": .string(model.status), "connected": model.connection.map { .string($0.app.app) } ?? .null,
+              "launching": launching,
               "tools": .number(Double(model.connection?.remote.catalog.definitions.count ?? 0))]
     }
     return commands
