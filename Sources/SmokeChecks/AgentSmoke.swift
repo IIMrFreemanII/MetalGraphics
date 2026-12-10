@@ -58,6 +58,13 @@ enum AgentSmoke {
       try await s(command("chat.verify", ["turn": 999]).fails(with: "invalid_arguments"))
     }
 
+    Check("chat usage and summarize") { s in
+      let chat = try await s.command("chat.new")
+      let object = chat.object ?? [:]
+      try expect(object.keys.contains("context") && object.keys.contains("continues"), "chat.inspect lacks context or continues: \(chat.compact.prefix(300))")
+      try await s(command("chat.summarize").fails(with: "invalid_arguments"))
+    }
+
     Check("agent read tool") { s in
       try await s.command("storybook.select", ["story": "Button/Styles"])
       let text = try await call(s, "story_inspect")

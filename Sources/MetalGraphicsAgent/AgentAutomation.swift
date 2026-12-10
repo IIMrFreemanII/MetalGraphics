@@ -7,7 +7,7 @@ import MetalGraphicsAutomationProtocol
 public enum AgentAutomation {
   public typealias Command = @MainActor (AutomationValue) async throws -> AutomationValue
 
-  public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "verify", "decide", "undo",
+  public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "verify", "summarize", "decide", "undo",
                                     "rewind", "runPlan", "events", "accept", "reject", "inline", "answer"]
 
   /// Every command, for the session `session()` returns when called.
@@ -84,6 +84,9 @@ public enum AgentAutomation {
     case "verify":
       guard let number = a["turn"].number.map(Int.init) else { throw AutomationError.invalid("turn must be a turn number.") }
       try await controller.verify(chat: chatID, turn: number)
+    case "summarize":
+      let created = try await controller.summarizeAndContinue(chat: chatID)
+      return inspect(store.chat(created) ?? store.selectedChat, controller: controller)
     case "inline":
       // An inline edit: a hidden chat with the item attached, whose changes are proposed.
       guard let text = a["text"].string, let uri = a["uri"].string, let reference = AgentReference.parse(uri) else {
@@ -138,6 +141,8 @@ public enum AgentAutomation {
      } ?? .null,
      "pendingChange": controller.pendingChange(chat: chat.id).map { .string($0.change.summary) } ?? .null,
      "idleEvents": .array((chat.idleEvents ?? []).map(eventValue)),
+     "context": chat.contextUsage.map { ["used": .number(Double($0.used)), "window": .number(Double($0.window))] } ?? .null,
+     "continues": chat.continues.map { ["chatID": .string($0.chatID.uuidString), "title": .string($0.title)] } ?? .null,
      "chats": .array(controller.store.summaries.map { ["id": .string($0.id.uuidString), "title": .string($0.title)] }),
      "turns": .array(chat.turns.map { turn in
        ["number": .number(Double(turn.number)), "status": .string(turn.status.rawValue), "message": .string(turn.message.text),
@@ -145,6 +150,11 @@ public enum AgentAutomation {
         "rewound": .bool(turn.rewound), "undone": .bool(turn.undone), "canUndo": .bool(controller.canUndo(turn)),
         "plan": .array(turn.plan.map { ["text": .string($0.text), "status": .string($0.status.rawValue)] }),
         "summary": turn.summary.map(summaryValue) ?? .null,
+        "usage": turn.usage.map { usage in
+          ["input": .number(Double(usage.input)), "output": .number(Double(usage.output)), "cacheRead": .number(Double(usage.cacheRead)),
+           "cacheCreation": .number(Double(usage.cacheCreation)), "context": .number(Double(usage.context)),
+           "contextWindow": usage.contextWindow.map { .number(Double($0)) } ?? .null]
+        } ?? .null,
         "blocks": .array(turn.blocks.map { blockValue($0.block) })]
      })]
   }
