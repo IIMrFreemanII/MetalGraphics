@@ -99,6 +99,21 @@ enum StorybookDesignInfo {
     return nil
   }
 
+  /// A board's section headings (its `<h2>`s, once each, in order): what `board_capture`'s
+  /// `section` takes.
+  static func sections(of html: String) -> [String] {
+    var found: [String] = []
+    var rest = Substring(html)
+    while let open = rest.range(of: "<h2") {
+      guard let start = rest[open.upperBound...].firstIndex(of: ">"), let close = rest[start...].range(of: "</h2>") else { break }
+      let raw = rest[rest.index(after: start)..<close.lowerBound]
+      let text = raw.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !text.isEmpty, !found.contains(text) { found.append(text) }
+      rest = rest[close.upperBound...]
+    }
+    return found
+  }
+
   /// `design_reference`: the component's meta entry and the boards that mention it.
   static func reference(component name: String, web: String?, root: URL?) -> AutomationValue {
     guard let root else {
@@ -124,8 +139,10 @@ enum StorybookDesignInfo {
     var boards: [AutomationValue] = []
     for file in ((try? FileManager.default.contentsOfDirectory(atPath: boardsDirectory.path)) ?? []).sorted() where file.hasSuffix(".html") {
       guard let html = try? String(contentsOf: boardsDirectory.appendingPathComponent(file), encoding: .utf8) else { continue }
-      if html.contains(webName) || html.contains(name) {
-        boards.append(["name": .string((file as NSString).deletingPathExtension), "path": .string("DesignSystemWeb/boards/" + file)])
+      let boardName = (file as NSString).deletingPathExtension
+      if html.contains(webName) || html.contains(name) || boardName == name + "Board" || boardName == webName + "Board" {
+        boards.append(["name": .string((file as NSString).deletingPathExtension), "path": .string("DesignSystemWeb/boards/" + file),
+                       "sections": .array(Self.sections(of: html).map(AutomationValue.string))])
       }
     }
     result["boards"] = .array(boards)

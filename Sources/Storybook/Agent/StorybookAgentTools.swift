@@ -50,7 +50,7 @@ enum StorybookAgentTools {
   ]
 
   static var catalog: AgentToolCatalog {
-    AgentToolCatalog(definitions: definitions + AgentUITools.definitions + [AgentLogCapture.definition] + AgentDevTools.definitions(defaultProduct: "Storybook") + AgentCoreTools.all,
+    AgentToolCatalog(definitions: definitions + AgentUITools.definitions + [AgentLogCapture.definition, StorybookBoards.definition] + AgentDevTools.definitions(defaultProduct: "Storybook") + AgentCoreTools.all,
                      relations: ["story_set_args": "edited", "golden_update": "edited"])
   }
 
@@ -61,6 +61,7 @@ enum StorybookAgentTools {
     case "canvas_capture": return [a["appearance"].string, a["node"].string].compactMap { $0 }.joined(separator: " · ")
     case "parity_compare": return [a["story"].string, a["appearance"].string].compactMap { $0 }.joined(separator: " · ")
     case "design_reference": return a["component"].string ?? "shown story"
+    case "board_capture": return [a["board"].string, a["section"].string, a["appearance"].string].compactMap { $0 }.joined(separator: " · ")
     case "app_relaunch": return a["reason"].string ?? ""
     case "ref_read": return a["uri"].string ?? ""
     default: return AgentUITools.summary(tool, a) ?? AgentLogCapture.summary(tool, a) ?? AgentDevTools.summary(tool, a) ?? AgentCoreTools.summary(tool, a) ?? ""
@@ -118,6 +119,7 @@ extension StorybookAgent {
         let (snapshot, image) = await host.snapshot(reference, chat: chat)
         let text = AgentPrompts.encode(["uri": .string(uri), "label": .string(snapshot.label), "now": snapshot.snapshot]) ?? "{}"
         return image.map { AgentToolOutcome.image($0, text: text) } ?? .text(text)
+      case "board_capture": return try await StorybookBoards.shared.capture(a, root: Self.sourceRoot)
       case "app_logs":
         return AgentLogCapture.shared.call(tool, a, chatID: turn.chatID, turnStart: turn.started) ?? .text("Unknown tool \(tool).", isError: true)
       case "build", "run_tests":

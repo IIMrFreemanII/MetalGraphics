@@ -23,8 +23,9 @@ enum StorybookActions {
           + "check the layout code that places it, and explain the cause. Do not change anything."
       },
       AgentAction("Match the design board", kinds: canvasKinds, mode: .auto) { refs in
-        "Make \(links(refs)) match its design board: call design_reference for the component, compare "
-          + "the canvas with the board, and fix the source so it uses the theme's roles, sizes and fonts. Verify with golden_compare."
+        "Make \(links(refs)) match its design board: call design_reference for the component, then board_capture of its board "
+          + "(the section that shows it, light and dark) and canvas_capture of the story, compare them, and fix the source so it "
+          + "uses the theme's roles, sizes and fonts. Verify with golden_compare."
       },
       AgentAction("Compare with Immediate", kinds: canvasKinds, mode: .ask) { refs in
         "Compare the shown story with its Immediate version: call parity_compare for the story of \(links(refs)) "
