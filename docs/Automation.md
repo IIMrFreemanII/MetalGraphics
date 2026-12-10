@@ -45,7 +45,7 @@ The Chat panel's agent is driven by `chat.*` commands, the same paths the panel 
 | `chat.mode`, `chat.model` | `mode`: `ask`, `auto` or `plan`; `model`: an alias or ID, empty for the default |
 | `chat.decide` | `decision`: `allowOnce`, `allowForTurn` or `deny`, for the pending approval |
 | `agent.apps` (Agent app) | the apps serving an agent link (`app`, `pid`), the connected one and the status |
-| `agent.connect` / `agent.disconnect` (Agent app) | `app`: work on that app (its own session and chats); `agent.status` reports `phase` (disconnected, connected, building, relaunching, failed), `status`, `connected`, `tools` |
+| `agent.connect` / `agent.disconnect` (Agent app) | `app`: work on that app (its own session and chats); `agent.status` reports `phase` (disconnected, connected, building, relaunching, waiting: the app quit and it reattaches to its next instance, failed), `status`, `connected`, `tools` |
 | `chat.answer` | `choices` (labels of the options) and/or `text` (when the question allows an answer of the user's own), for the pending `ask_user` question; `chat.inspect` reports it as `pendingQuestion` (`question`, `options`, `allowOther`, `multiSelect`) |
 | `chat.undo`, `chat.rewind`, `chat.runPlan` | `turn`: the turn number |
 | `chat.events` | none: the run's `recent` app events and the chat's `idle` ones (events that arrived with no turn running) |

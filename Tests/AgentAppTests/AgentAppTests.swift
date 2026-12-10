@@ -106,6 +106,42 @@ final class AgentAppTests: XCTestCase {
     XCTAssertEqual(model.phase, .connected)
   }
 
+  func testWhenTheAppQuitsTheConnectionWaitsAndReattachesToItsNextInstance() async throws {
+    try model.connect(app: "Tiny")
+    let session = try XCTUnwrap(model.connection?.session)
+    model.refreshApps()
+    XCTAssertEqual(model.phase, .connected, "the app still serves its link")
+
+    pids = []
+    model.refreshApps()
+    XCTAssertEqual(model.phase, .waiting)
+    XCTAssertEqual(model.status, "Tiny quit · waiting for it to come back")
+    XCTAssertTrue(model.session === session, "the connection and its chats stay")
+    let status = try await XCTUnwrap(AgentApp.automationCommands["agent.status"])(.null)
+    XCTAssertNotNil(status["phase"].string)
+
+    target.post(kind: "reload", title: "Before reattaching", toRunningTurn: false)
+    pids = [300]
+    await model.pollOnce()  // headless: the poller looks again while waiting
+    XCTAssertEqual(model.phase, .connected)
+    XCTAssertEqual(reconnected, [300])
+    XCTAssertEqual(model.connection?.app.pid, 300)
+    XCTAssertTrue(model.session === session, "the same session: a running turn goes on")
+    XCTAssertTrue(target.link.attached)
+    target.post(kind: "reload_failed", title: "After reattaching", toRunningTurn: false)
+    await model.pollOnce()
+    XCTAssertEqual((session.store.selectedChat.idleEvents ?? []).map(\.title), ["After reattaching"],
+                   "only the new process's events after reattaching")
+  }
+
+  func testAQuitAppIsReplacedByAnotherInstanceAtOnce() throws {
+    try model.connect(app: "Tiny")
+    pids = [400]
+    model.refreshApps()
+    XCTAssertEqual(model.phase, .connected, "no waiting when another instance serves a link")
+    XCTAssertEqual(model.connection?.app.pid, 400)
+  }
+
   func testTheAutomationCommandsReportTheApps() async throws {
     let apps = try await XCTUnwrap(AgentApp.automationCommands["agent.apps"])(.null)
     XCTAssertNotNil(apps["apps"].array)

@@ -161,6 +161,13 @@ Claude Code process: no resume record, no empty panel. The Agent app is the tool
 (`Agent --agent-tool-bridge`). Automation: `chat.*` (the connected app's session), `agent.apps`, `agent.connect`,
 `agent.disconnect`, `agent.status`; smoke suite `AgentAppSmoke`.
 
+**When the app quits.** Discovery skips records of dead processes, so when the connected app's process goes (it quit or
+crashed, outside `app_relaunch`) its link drops out of the list. `refreshApps` (every second in the window, and on a
+failed or waiting poll) notices and keeps the connection: it reattaches at once to the app's newest instance serving a
+link, or waits (`phase` waiting, "Storybook quit · waiting for it to come back") and reattaches when one appears. The
+session, its chats and a running turn stay; the reattached process's earlier events are skipped, as on connect. A click on
+another app in the sidebar still connects to that one instead.
+
 **Inline edits over the link.** While attached, an app's inline prompt is a client: it queues its instruction, its
 Accept or Reject and its Stop on the link (`AgentLinkServer.queue`, items of kind `inline`, `inlineResolve`,
 `inlineStop` with the edit's id), and shows the state the Agent app sends back (`agent.inline.update`: running with

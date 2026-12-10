@@ -80,6 +80,7 @@ enum AgentApp {
       case .connected: "connected"
       case .building: "building"
       case .relaunching: "relaunching"
+      case .waiting: "waiting"
       case .failed: "failed"
       }
       return ["phase": .string(phase), "status": .string(model.status), "connected": model.connection.map { .string($0.app.app) } ?? .null,
