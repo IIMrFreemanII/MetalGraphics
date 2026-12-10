@@ -28,7 +28,7 @@ Shipping steps (story, goldens, smoke check, docs) are in CLAUDE.md and those sk
 | An app's screen, page or panel, with state | `@Component final class X: SingleChildElement` | `references/component.md` |
 | State shared by components or windows | `@Model` class, `@Bindable let model: M` in each reader | `docs/CompileTimeState.md` ▸ Shared models |
 | A list over a model's array | A `@State` mirror, subscribed by hand | `docs/CompileTimeState.md` ▸ A list over a model's array |
-| A reusable library component | An element class + `TypeSpec` in `ElementCatalog.swift` | `references/custom-element.md` |
+| A reusable library component | An element class + `TypeSpec` in `ElementCatalog.swift`, a story **and** its immediate counterpart and story (the parity tests fail without them; never drop the story to pass them) | `references/custom-element.md` |
 | Custom drawing | A `UIRenderableElement` subclass | `docs/CustomElements.md` |
 | Something that changes every frame | An immediate `AppScene`, or `ImmediateRegion` in a retained tree | §7 |
 | A window | `RetainedScene` in the app's scenes (`Sources/Demo/AppScenes.swift`) | `docs/Threading.md` ▸ Hosting in AppKit |
