@@ -544,10 +544,14 @@ final class NavigationPages : UIElement {
 // MARK: - Bar and layout
 
 /// The bar over a stack's pages: the top page's title, centred, and a back button titled after
-/// the page under it.
+/// the page under it. Nothing in it is drawn over anything else: when the items leave the title
+/// too little room it is not drawn, and trailing items that would reach the leading ones are not
+/// drawn or hit, the innermost first.
 final class StackNavigationBar : UIRenderableElement {
   let back: Button
   let title: Text
+  /// Holds the title: nothing of it drawn when it has no room.
+  private let titleSlot: BarSlot
 
   private(set) var position: float2 = .zero
   private(set) var size: float2 = .zero
@@ -561,9 +565,14 @@ final class StackNavigationBar : UIRenderableElement {
   /// The top page's toolbar items: after the back button, and at the trailing edge.
   private var leadingItems: [UIElement] = []
   private var trailingItems: [UIElement] = []
+  /// Each trailing item in a slot of its own, so one without room is neither drawn nor hit.
+  private var trailingSlots: [BarSlot] = []
   private var leadingSizes: [float2] = []
+  /// The trailing slots' sizes: zero for an item left out for want of room.
   private var trailingSizes: [float2] = []
   private static let itemSpacing: Float = 8
+  /// Less room than this and the title is not drawn: a few letters and an ellipsis say nothing.
+  static let minimumTitleWidth: Float = 48
 
   private static let inset: Float = 10
 
@@ -575,7 +584,9 @@ final class StackNavigationBar : UIRenderableElement {
 
   override init() {
     self.back = Button("‹ Back")
-    self.title = Text("").font(NavigationMetrics.titleFont).foregroundColor(NavigationMetrics.titleColor).lineLimit(1)
+    let title = Text("").font(NavigationMetrics.titleFont).foregroundColor(NavigationMetrics.titleColor).lineLimit(1)
+    self.title = title
+    self.titleSlot = BarSlot { title }
     super.init()
     self.back.isHidden = true
   }
@@ -594,9 +605,9 @@ final class StackNavigationBar : UIRenderableElement {
 
   override func forEachChild(_ body: (UIElement) -> Void) {
     body(self.back)
-    body(self.title)
+    body(self.titleSlot)
     self.leadingItems.forEach(body)
-    self.trailingItems.forEach(body)
+    self.trailingSlots.forEach(body)
   }
 
   /// Shows `leading` and `trailing` beside the title: a page's `.toolbar`. Mounted here, while
@@ -605,16 +616,35 @@ final class StackNavigationBar : UIRenderableElement {
     let old = self.leadingItems + self.trailingItems
     let new = leading + trailing
     guard old.count != new.count || zip(old, new).contains(where: { $0 !== $1 }) else { return }
-    let kept = Set(new.map(ObjectIdentifier.init))
-    for item in old where !kept.contains(ObjectIdentifier(item)) {
+    // A kept trailing item keeps its slot.
+    var slots: [ObjectIdentifier: BarSlot] = [:]
+    for (item, slot) in zip(self.trailingItems, self.trailingSlots) { slots[ObjectIdentifier(item)] = slot }
+    let newSlots = trailing.map { item in slots[ObjectIdentifier(item)] ?? BarSlot { item } }
+    let keptLeading = Set(leading.map(ObjectIdentifier.init))
+    let keptSlots = Set(newSlots.map(ObjectIdentifier.init))
+    for item in self.leadingItems where !keptLeading.contains(ObjectIdentifier(item)) {
       item.handleUnmount(context)
+    }
+    for slot in self.trailingSlots where !keptSlots.contains(ObjectIdentifier(slot)) {
+      slot.handleUnmount(context)
     }
     self.leadingItems = leading
     self.trailingItems = trailing
+    self.trailingSlots = newSlots
     if self.mounted {
-      for item in new { item.handleMount(context, in: self) }
+      for item in leading { item.handleMount(context, in: self) }
+      for slot in newSlots { slot.handleMount(context, in: self) }
     }
     context.invalidate([.layout, .treeOrder])
+  }
+
+  /// Whether the title has room to be drawn, as of the last layout.
+  var showsTitle: Bool { self.titleSize.x > 0 }
+  /// Where the title is drawn, as of the last layout: nothing of it outside.
+  var titleFrame: (position: float2, size: float2) { (self.titleSlot.position, self.titleSize) }
+  /// The trailing items drawn, as of the last layout: the rest had no room.
+  var shownTrailingItems: [UIElement] {
+    zip(self.trailingItems, self.trailingSizes).compactMap { $1.x > 0 ? $0 : nil }
   }
 
   /// The items' extent from each edge, with the back button's.
@@ -625,7 +655,7 @@ final class StackNavigationBar : UIRenderableElement {
   }
 
   private var trailingExtent: Float {
-    self.trailingSizes.reduce(0) { $0 + $1.x + Self.itemSpacing }
+    self.trailingSizes.reduce(0) { $1.x > 0 ? $0 + $1.x + Self.itemSpacing : $0 }
   }
 
   override func mount(_ context: UIContext) {
@@ -651,12 +681,30 @@ final class StackNavigationBar : UIRenderableElement {
     self.size = self.sizeThatFits(proposal)
     self.backSize = self.back.layoutSize(.unspecified)
     self.leadingSizes = self.leadingItems.map { $0.layoutSize(.unspecified) }
-    self.trailingSizes = self.trailingItems.map { $0.layoutSize(.unspecified) }
-    // Centred in the bar, so it keeps clear of the back button and the items on both sides.
+    // Trailing items from the edge in, while they stay clear of the leading ones; the first
+    // that would reach them and every one inside it get no room. (Measured whole first, then
+    // again at no width when left out: a slot at no width draws and hits nothing.)
+    let leadingEnd = self.leading + self.leadingExtent
+    var end = self.size.x - Self.inset
+    var fits = true
+    self.trailingSizes = Array(repeating: .zero, count: self.trailingSlots.count)
+    for index in self.trailingSlots.indices.reversed() {
+      let slot = self.trailingSlots[index]
+      let size = slot.layoutSize(.unspecified)
+      fits = fits && end - size.x >= leadingEnd
+      if fits {
+        self.trailingSizes[index] = size
+        end -= size.x + Self.itemSpacing
+      } else {
+        self.trailingSizes[index] = slot.layoutSize(ProposedSize(width: 0, height: nil))
+      }
+    }
+    // Centred in the bar, so it keeps clear of the back button and the items on both sides; not
+    // drawn at all when that leaves it too little room.
     let side = max(self.back.isHidden ? Self.inset : self.backSize.x + 2 * Self.inset,
                    self.leadingExtent + Self.inset, self.trailingExtent + Self.inset)
     let room = max(self.size.x - 2 * side, 0)
-    self.titleSize = self.title.layoutSize(ProposedSize(width: room, height: self.size.y))
+    self.titleSize = self.titleSlot.layoutSize(ProposedSize(width: room < Self.minimumTitleWidth ? 0 : room, height: self.size.y))
     return self.size
   }
 
@@ -664,21 +712,25 @@ final class StackNavigationBar : UIRenderableElement {
     self.position = position
     let leading = self.leading
     self.back.layoutPosition(position + float2(leading, ((self.size.y - self.backSize.y) * 0.5).rounded()))
-    self.title.layoutPosition(position + ((self.size - self.titleSize) * 0.5).rounded(.toNearestOrAwayFromZero))
+    self.titleSlot.layoutPosition(position + ((self.size - self.titleSize) * 0.5).rounded(.toNearestOrAwayFromZero))
     var x = leading + (self.back.isHidden ? 0 : self.backSize.x + Self.itemSpacing)
     for (item, size) in zip(self.leadingItems, self.leadingSizes) {
       item.layoutPosition(position + float2(x, ((self.size.y - size.y) * 0.5).rounded()))
       x += size.x + Self.itemSpacing
     }
     var end = self.size.x - Self.inset
-    for (item, size) in zip(self.trailingItems, self.trailingSizes).reversed() {
+    for (slot, size) in zip(self.trailingSlots, self.trailingSizes).reversed() {
+      guard size.x > 0 else {
+        slot.layoutPosition(position + float2(end, 0))
+        continue
+      }
       end -= size.x
-      item.layoutPosition(position + float2(end, ((self.size.y - size.y) * 0.5).rounded()))
+      slot.layoutPosition(position + float2(end, ((self.size.y - size.y) * 0.5).rounded()))
       end -= Self.itemSpacing
     }
     if self.inTitleBar {
       let start = self.leadingItems.isEmpty ? (self.back.isHidden ? 0 : leading + self.backSize.x) : x
-      let stop = self.trailingItems.isEmpty ? self.size.x : end
+      let stop = self.trailingSizes.allSatisfy({ $0.x == 0 }) ? self.size.x : end
       TitleBarInsets.addDragRegion(float4(position.x + start, position.y, max(stop - start, 0), self.size.y))
     }
   }
@@ -694,6 +746,41 @@ final class StackNavigationBar : UIRenderableElement {
     line.w *= effect.opacity
     let lineSize = float2(size.x, 0.5)
     renderer.draw(square: Square(position: origin + float2(size.x * 0.5, size.y - 0.25), size: lineSize, color: line))
+  }
+}
+
+/// One thing in a navigation bar: its child whole, or, offered no width, nothing of it drawn or
+/// hit (its clip is empty). So the bar leaves out what has no room without changing the tree.
+final class BarSlot : SingleChildElement {
+  private(set) var position: float2 = .zero
+  private var size: float2 = .zero
+
+  init(@UIElementBuilder content: () -> [UIElement]) {
+    super.init()
+    self.applyContent(content())
+  }
+
+  override func getSize() -> float2 {
+    self.size
+  }
+
+  override func calcSize(_ proposal: ProposedSize) -> float2 {
+    if proposal.width == 0 {
+      self.size = .zero
+      return self.size
+    }
+    let child = self.child?.layoutSize(proposal) ?? .zero
+    self.size = float2(min(child.x, proposal.width ?? .infinity), child.y)
+    return self.size
+  }
+
+  override func calcPosition(_ position: float2) {
+    self.position = position
+    self.child?.layoutPosition(position)
+  }
+
+  override var clipRect: ClipRect? {
+    ClipRect(position: self.position, size: self.size)
   }
 }
 

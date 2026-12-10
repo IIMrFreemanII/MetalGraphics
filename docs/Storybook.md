@@ -15,10 +15,14 @@ gallery of their own, `swift run ImmediateStorybook` (`docs/ImmediateStorybook.m
   and the rows below slide. The rows are made once and kept (`SidebarList`), so the search and the
   selection only pick and mark them, without animation. The search keeps the components and
   stories whose names have it.
-- **Toolbar**, in the title bar's row, with the story's name between its items:
+- **Toolbar**, in the title bar's row, beside the story's name (left out when the row is too
+  narrow for it, `StackNavigationBar`):
   - Canvas or Docs.
   - Auto (the window's appearance), Light, Dark, or Both: light and dark side by side, each a
     `.colorScheme` scope.
+- **Canvas row**, over the canvas in its panel (as Storybook on the web keeps its canvas tools
+  over the preview; `CanvasToolbar`, the find bar's height, inset and tint), so it moves with the
+  canvas into another window:
   - The background: content, grouped, window, card, or a wallpaper for glass to blur.
   - The width: fit, or 320 to 1024.
   - The zoom, 50–200 %. Zoomed, the story is drawn scaled and takes no input, since hit testing

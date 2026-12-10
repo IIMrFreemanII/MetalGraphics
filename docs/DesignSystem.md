@@ -175,7 +175,9 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   `ColorPicker` and a `DatePicker` open; `Picker.menuIndicator(.hidden)` for a pill.
 - **Navigation**: `Sidebar(title:)`, `SidebarTitle`, `SidebarLink`, `NavigationBar` in place, and
   `.toolbar(leading:trailing:)` for a page's items in its stack's bar, in the title bar's row
-  when the bar is at the window's top.
+  when the bar is at the window's top. Nothing in the bar is drawn over anything else: with too
+  little room (`StackNavigationBar.minimumTitleWidth`, 48) the title is not drawn, and trailing
+  items that would reach the leading ones are neither drawn nor hit, the innermost first.
 - **Chat** (`Chat/`), for an agent's transcript: `ChatMessage(role:title:detail:)` (a user bubble, an
   assistant turn on the page, a centred system note; `setDimmed` for a rewound turn),
   `MarkdownText` (a markdown subset; streamed text keeps the blocks that did not change; links are
