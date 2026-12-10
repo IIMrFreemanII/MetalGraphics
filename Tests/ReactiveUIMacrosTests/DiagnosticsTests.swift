@@ -48,7 +48,7 @@ struct DiagnosticsTests {
       diagnostics: [
         DiagnosticSpec(
           message: "@Component resolves state at compile time and cannot see inside 'row'. "
-            + "Write the element inline, or extract it into its own @Component.",
+            + "Write the element inline, or extract it into its own @Component." + DiagnosticReference.suffix("F1"),
           line: 6, column: 5
         )
       ],
@@ -65,7 +65,7 @@ struct DiagnosticsTests {
       diagnostics: [
         DiagnosticSpec(
           message: "a local binding in a component body captures its value once and will never "
-            + "update. Use the state directly in the element argument instead.",
+            + "update. Use the state directly in the element argument instead." + DiagnosticReference.suffix("F3"),
           line: 6, column: 5
         )
       ],
@@ -81,8 +81,11 @@ struct DiagnosticsTests {
       expandedSource: stubsOnly("    Triangle(.red)"),
       diagnostics: [
         DiagnosticSpec(
-          message: "'Triangle' is not known to @Component. Add it to ElementCatalog.swift, "
-            + "or extract it into its own @Component.",
+          message: "'Triangle' is not an element @Component knows: a body holds only the library's elements "
+            + "(ElementCatalog.swift). Build a component of your own where code runs: a list's row closure "
+            + "('VList(items: self.rows) { row in Triangle(…) }'), or a presentation's or navigation "
+            + "destination's content. A new library element needs a TypeSpec in ElementCatalog.swift."
+            + DiagnosticReference.suffix("F4"),
           line: 6, column: 5
         )
       ],
@@ -99,7 +102,7 @@ struct DiagnosticsTests {
       diagnostics: [
         DiagnosticSpec(
           message: "'.frame' is not known to @Component with these arguments. "
-            + "Add the overload to ElementCatalog.swift.",
+            + "Add the overload to ElementCatalog.swift." + DiagnosticReference.suffix("F4"),
           line: 6, column: 21
         )
       ],
@@ -115,7 +118,7 @@ struct DiagnosticsTests {
       expandedSource: stubsOnly("    Rectangle(self._color)"),
       diagnostics: [
         DiagnosticSpec(
-          message: "'_color' is generated storage. Write 'self.color' instead.",
+          message: "'_color' is generated storage. Write 'self.color' instead." + DiagnosticReference.suffix("F8"),
           line: 6, column: 15
         )
       ],
@@ -209,7 +212,7 @@ struct DiagnosticsTests {
       """,
       diagnostics: [
         DiagnosticSpec(
-          message: "'VList' needs its 'items:' to be a @State array property, written directly as 'self.<name>' \u{2014} 'self.rows.filter { $0.visible }' is an expression, not a property.",
+          message: "'VList' needs its 'items:' to be a @State array property, written directly as 'self.<name>' \u{2014} 'self.rows.filter { $0.visible }' is an expression, not a property." + DiagnosticReference.suffix("F10"),
           line: 6, column: 18
         )
       ],
@@ -254,7 +257,7 @@ struct DiagnosticsTests {
       """,
       diagnostics: [
         DiagnosticSpec(
-          message: "'VList' needs its 'items:' to be a @State array property, written directly as 'self.<name>' \u{2014} 'rows' is annotated 'Set<Item>', which is not an array.",
+          message: "'VList' needs its 'items:' to be a @State array property, written directly as 'self.<name>' \u{2014} 'rows' is annotated 'Set<Item>', which is not an array." + DiagnosticReference.suffix("F10"),
           line: 6, column: 18
         )
       ],
@@ -341,7 +344,7 @@ struct DiagnosticsTests {
       """,
       diagnostics: [
         DiagnosticSpec(
-          message: "@Component generates 'appendRows' for the @State array 'rows'. Rename your own method, or the property.",
+          message: "@Component generates 'appendRows' for the @State array 'rows'. Rename your own method, or the property." + DiagnosticReference.suffix("F11"),
           line: 2, column: 13
         )
       ],
@@ -358,7 +361,7 @@ struct DiagnosticsTests {
       diagnostics: [
         DiagnosticSpec(
           message: "'.animation(_:value:)' animates the changes a write to the states 'value:' reads "
-            + "makes, so 'value:' must read a @State property or a @Bindable model's, e.g. 'value: self.isOn'.",
+            + "makes, so 'value:' must read a @State property or a @Bindable model's, e.g. 'value: self.isOn'." + DiagnosticReference.suffix("F12"),
           line: 6, column: 49
         )
       ],
@@ -374,7 +377,7 @@ struct DiagnosticsTests {
       expandedSource: stubsOnly("    Rectangle(.red).animation(.spring())"),
       diagnostics: [
         DiagnosticSpec(
-          message: "write '.animation(<animation>, value: self.<state>)'.",
+          message: "write '.animation(<animation>, value: self.<state>)'." + DiagnosticReference.suffix("F12"),
           line: 6, column: 5
         )
       ],
@@ -390,7 +393,7 @@ struct DiagnosticsTests {
       expandedSource: stubsOnly("    Button(\"a\").padding(Inset(all: 1)).buttonStyle(.bordered)"),
       diagnostics: [
         DiagnosticSpec(
-          message: "'.buttonStyle' applies to Button or NavigationLink only; call it directly on the Button or NavigationLink, before 'Padding' wraps it.",
+          message: "'.buttonStyle' applies to Button or NavigationLink only; call it directly on the Button or NavigationLink, before 'Padding' wraps it." + DiagnosticReference.suffix("F13"),
           line: 6, column: 40
         )
       ],
@@ -406,7 +409,7 @@ struct DiagnosticsTests {
       expandedSource: stubsOnly("    Image(\"a\").padding(Inset(all: 1)).resizable()"),
       diagnostics: [
         DiagnosticSpec(
-          message: "'.resizable' applies to Image or VectorCanvas only; call it directly on the Image or VectorCanvas, before 'Padding' wraps it.",
+          message: "'.resizable' applies to Image or VectorCanvas only; call it directly on the Image or VectorCanvas, before 'Padding' wraps it." + DiagnosticReference.suffix("F13"),
           line: 6, column: 39
         )
       ],
@@ -422,7 +425,7 @@ struct DiagnosticsTests {
       expandedSource: stubsOnly("    Circle(center: float2(1, 1), radius: 1).padding(Inset(all: 1)).trim(to: 0.5)"),
       diagnostics: [
         DiagnosticSpec(
-          message: "'.trim' applies to Capsule or Circle or Ellipse or Path or RoundedRectangle only; call it directly on the Capsule or Circle or Ellipse or Path or RoundedRectangle, before 'Padding' wraps it.",
+          message: "'.trim' applies to Capsule or Circle or Ellipse or Path or RoundedRectangle only; call it directly on the Capsule or Circle or Ellipse or Path or RoundedRectangle, before 'Padding' wraps it." + DiagnosticReference.suffix("F13"),
           line: 6, column: 68
         )
       ],

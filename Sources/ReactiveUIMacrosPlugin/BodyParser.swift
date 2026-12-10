@@ -94,7 +94,12 @@ struct BodyParser {
 
   private func parseBranch(_ ifExpr: IfExprSyntax, path: String) -> BranchIR? {
     guard ifExpr.conditions.count == 1, let condition = ifExpr.conditions.first else {
-      context.error("F2", "a component body supports a single condition per 'if'.", at: ifExpr.conditions)
+      context.error(
+        "F2",
+        "a component body supports a single condition per 'if': join them with '&&' ('if self.a && self.b') "
+          + "or nest the 'if's.",
+        at: ifExpr.conditions
+      )
       return nil
     }
 
@@ -109,7 +114,7 @@ struct BodyParser {
 
     case .optionalBinding(let binding):
       guard let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else {
-        context.error("F2", "'if let' requires a simple name.", at: binding.pattern)
+        context.error("F2", "'if let' requires a simple name: write 'if let value = self.<state>'.", at: binding.pattern)
         return nil
       }
       // `if let x { … }` is shorthand for `if let x = x`.
@@ -119,7 +124,12 @@ struct BodyParser {
       reads = scanned.reads
 
     default:
-      context.error("F2", "only 'if' and 'if let' conditions are supported in a component body.", at: condition)
+      context.error(
+        "F2",
+        "only 'if' and 'if let' conditions are supported in a component body: write the condition as an "
+          + "expression over state ('if self.mode == .editing'), or keep it in a @State Bool.",
+        at: condition
+      )
       return nil
     }
 
@@ -277,10 +287,15 @@ struct BodyParser {
       return nil
     }
     guard let typeSpec = ElementCatalog.types[ctorName] else {
+      // The most common F4: a component (or a SwiftUI-style view) of the author's own written
+      // into a body. A body is resolved at compile time and holds only catalog elements; a
+      // component is built in a closure that runs later.
       context.error(
         "F4",
-        "'\(ctorName)' is not known to @Component. Add it to ElementCatalog.swift, "
-          + "or extract it into its own @Component.",
+        "'\(ctorName)' is not an element @Component knows: a body holds only the library's elements "
+          + "(ElementCatalog.swift). Build a component of your own where code runs: a list's row closure "
+          + "('VList(items: self.rows) { row in \(ctorName)(…) }'), or a presentation's or navigation "
+          + "destination's content. A new library element needs a TypeSpec in ElementCatalog.swift.",
         at: ctorCall
       )
       return nil
@@ -493,6 +508,19 @@ struct BodyParser {
     }
 
     guard let name else {
+      // `self.model.notes`: a model's array, the case F10 is most often met with. Say how to
+      // show one rather than only that it is not allowed.
+      if let member = expr.as(MemberAccessExprSyntax.self), let base = member.base?.as(MemberAccessExprSyntax.self),
+         base.base?.as(DeclReferenceExprSyntax.self)?.baseName.tokenKind == .keyword(.self),
+         models.contains(base.declName.baseName.text)
+      {
+        return reject(
+          "'\(expr.trimmedDescription)' is a model's array, which a list cannot show yet. Keep the rows in a "
+            + "@State array and refresh it from the model: subscribe in 'onMount', not through @Bindable "
+            + "(the doc shows how). Assigning the whole array is fine: rows are kept by id",
+          at: expr
+        )
+      }
       return reject("'\(expr.trimmedDescription)' is an expression, not a property", at: expr)
     }
     guard let property = stateProperties.first(where: { $0.name == name }) else {

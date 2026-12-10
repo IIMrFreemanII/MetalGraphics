@@ -116,9 +116,48 @@ struct StateMacroTests {
       """,
       diagnostics: [
         DiagnosticSpec(
-          message: "@State requires an explicit type annotation, e.g. 'var isLoggedIn: Bool = …'.",
+          message: "@State requires an explicit type annotation, e.g. 'var isLoggedIn: Bool = …'." + DiagnosticReference.suffix("F5"),
           line: 2,
-          column: 14
+          column: 14,
+          fixIts: [FixItSpec(message: "Annotate it as 'Bool'")]
+        )
+      ],
+      macros: testMacros,
+      applyFixIts: ["Annotate it as 'Bool'"],
+      fixedSource: """
+      class C {
+        @State var isLoggedIn: Bool = false
+      }
+      """
+    )
+  }
+
+  @Test("F5's fix-it writes in only a type no literal leaves in doubt")
+  func typeFixItOnlyForUnambiguousLiterals() {
+    for (value, type) in [("\"\"", "String"), ("0", "Int")] {
+      assertMacroExpansion(
+        "class C {\n  @State var x = \(value)\n}",
+        expandedSource: "class C {\n  var x = \(value)\n}",
+        diagnostics: [
+          DiagnosticSpec(
+            message: "@State requires an explicit type annotation, e.g. 'var x: Bool = …'." + DiagnosticReference.suffix("F5"),
+            line: 2, column: 14,
+            fixIts: [FixItSpec(message: "Annotate it as '\(type)'")]
+          )
+        ],
+        macros: testMacros,
+        applyFixIts: ["Annotate it as '\(type)'"],
+        fixedSource: "class C {\n  @State var x: \(type) = \(value)\n}"
+      )
+    }
+    // A float literal is as often a Float as a Double here: no fix-it.
+    assertMacroExpansion(
+      "class C {\n  @State var x = 0.5\n}",
+      expandedSource: "class C {\n  var x = 0.5\n}",
+      diagnostics: [
+        DiagnosticSpec(
+          message: "@State requires an explicit type annotation, e.g. 'var x: Bool = …'." + DiagnosticReference.suffix("F5"),
+          line: 2, column: 14
         )
       ],
       macros: testMacros
@@ -140,7 +179,7 @@ struct StateMacroTests {
       """,
       diagnostics: [
         DiagnosticSpec(
-          message: "@State requires a stored 'var'; 'let' can never change.",
+          message: "@State requires a stored 'var'; 'let' can never change." + DiagnosticReference.suffix("F5"),
           line: 2,
           column: 10
         )

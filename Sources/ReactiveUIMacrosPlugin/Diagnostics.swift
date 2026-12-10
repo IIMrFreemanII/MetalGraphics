@@ -24,12 +24,27 @@ struct ReactiveUIFixIt: FixItMessage {
   }
 }
 
+/// Where an F code is explained: the compiler prints only the message, never the code, so the
+/// message carries both. `docs/CompileTimeState.md` §7 has an anchor per code.
+enum DiagnosticReference {
+  static func suffix(_ id: String) -> String {
+    guard id.hasPrefix("F"), id.dropFirst().allSatisfy(\.isNumber) else { return "" }
+    return " [\(id): docs/CompileTimeState.md#\(id.lowercased())]"
+  }
+}
+
 extension MacroExpansionContext {
-  func error(_ id: String, _ message: String, at node: some SyntaxProtocol) {
-    diagnose(Diagnostic(node: Syntax(node), message: ReactiveUIDiagnostic(id, message)))
+  func error(_ id: String, _ message: String, at node: some SyntaxProtocol, fixIts: [FixIt] = []) {
+    diagnose(Diagnostic(
+      node: Syntax(node), message: ReactiveUIDiagnostic(id, message + DiagnosticReference.suffix(id)), fixIts: fixIts
+    ))
   }
 
-  func warning(_ id: String, _ message: String, at node: some SyntaxProtocol) {
-    diagnose(Diagnostic(node: Syntax(node), message: ReactiveUIDiagnostic(id, message, severity: .warning)))
+  func warning(_ id: String, _ message: String, at node: some SyntaxProtocol, fixIts: [FixIt] = []) {
+    diagnose(Diagnostic(
+      node: Syntax(node),
+      message: ReactiveUIDiagnostic(id, message + DiagnosticReference.suffix(id), severity: .warning),
+      fixIts: fixIts
+    ))
   }
 }

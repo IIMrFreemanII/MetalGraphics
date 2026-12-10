@@ -290,6 +290,62 @@ Not supported yet:
 - a `var` model (F21), which is subscribed once, at mount;
 - reads in closures, as with states.
 
+### A list over a model's array
+
+A list's `items:` must be a `@State` array (F10), so a list cannot read `self.model.notes`
+yet. Keep the rows in a `@State` array and refresh it from the model, subscribed by hand. Hold the
+model as a plain `let`, not `@Bindable`, since the macro generates `__modelDidChange` for
+`@Bindable` models (F7). `NavigatorPanel` in the Editor does this:
+
+<!-- skill-example: model-list -->
+```swift
+struct Memo: Identifiable, Equatable {
+  let id: Int
+  var title: String
+}
+
+@Model
+final class MemosModel {
+  var memos: [Memo] = []
+}
+
+@Component
+final class MemoList: SingleChildElement {
+  let model: MemosModel  // a plain `let`: subscribed by hand, not @Bindable
+  @State var memos: [Memo] = []
+
+  init(model: MemosModel) {
+    self.model = model
+    super.init()
+  }
+
+  @UIElementBuilder var body: [UIElement] {
+    VList(spacing: 0, items: self.memos) { memo in
+      Text(memo.title)
+    }
+  }
+
+  override func onMount(_ context: UIContext) {
+    self.model.__observers(named: "memos").add(self, token: 0)
+    self.memos = self.model.memos
+  }
+
+  override func onUnmount(_ context: UIContext) {
+    self.model.__observers(named: "memos").remove(self)
+  }
+
+  override func __modelDidChange(_ token: Int, _ animated: Bool) {
+    if self.memos != self.model.memos { self.memos = self.model.memos }
+  }
+}
+```
+
+Assigning the whole array is correct and O(n): the list keeps each row's element by `ID`, so
+unchanged rows are reused, not rebuilt. One thing follows from that: **a row whose item changed
+but whose `id` did not keeps its old element**, built from the old value. Give a row that shows
+changing data either an `id` that changes with it (the navigator's expanded folders), or the
+model to read from.
+
 ## 6. Composition, not helper methods
 
 The macro cannot see inside a method, so a helper that returns an element is a compile error
@@ -307,31 +363,51 @@ final class RowView: SingleChildElement {
 
 From the outside `RowView(item:onRemove:)` is an ordinary constructor call, opaque to the parent.
 
+### Where a component can be built
+
+A body is resolved when it is compiled, and holds only the library's elements (the keys of
+`ElementCatalog`). A component of your own is built where code runs, at runtime:
+
+- a list's row closure, `VList(items: self.notes) { note in NoteRow(note: note) }`;
+- a presentation's content, `.sheet(isPresented: $editing) { RenameSheet(name: $name) }`;
+- a navigation destination, `.navigationDestination(for: Route.self) { RouteView(route: $0) }`
+  or `NavigationLink { Detail() } label: { … }`;
+- outside any body: a scene's root closure, a `NavigationSplitView`'s pages made by a function
+  (`Demos.make()`), a hand-built tree.
+
+Writing `NoteList()` straight into a body is F4. To reuse a piece of UI inside one screen
+without its own state, write it inline; to give it state or reuse it across screens, make it a
+component and build it in one of the places above; to make it part of the library, make it an
+element with a `TypeSpec` (`docs/CustomElements.md`).
+
 ## 7. Diagnostics
+
+Each message ends with its code and a link here (`[F4: docs/CompileTimeState.md#f4]`): the
+compiler prints the message, not the code.
 
 | # | Rejected |
 |---|---|
-| F1 | a helper method in element position |
-| F2 | `for` / `while` / `switch` in a body — use `VList`/`HList` |
-| F3 | a local binding (`let c = self.color`) — it captures once and never updates |
-| F4 | a constructor or modifier not in `ElementCatalog`, or a labelled trailing closure (`content:`) the element has no door for |
-| F5 | `@State` on a `let`, a `static`, a computed property, or without a type annotation |
-| F6 | `@Component` on a non-class, or a missing/ill-formed `body` |
-| F7 | a component declaring `mount`/`unmount` — use `onMount`/`onUnmount` |
-| F8 | writing `self._color` in a body |
-| F10 | a list's `items:` that is not a direct `@State` array reference |
-| F11 | a generated mutation method colliding with one the component declares |
-| F12 | `.animation(_:value:)` whose `value:` reads no `@State` or model property, or written without `value:` |
-| F13 | an in-place-only modifier (`.resizable`, `.fill`, `.trim`, `.buttonStyle`, …) called on something other than the element it styles. The text modifiers wrap anything else instead |
-| F14 | a binding argument (`isOn:`, `text:`, `selection:`, a presentation's `isPresented:`, …) that is neither `$state[.member…]`, `$model.property[.member…]` nor `.constant(v)` |
-| F15 | an operator other than `+` between texts, or a `+` operand that is not `Text(string)` / `Text(verbatim:)` with run modifiers |
-| F16 | a paragraph modifier (`.lineLimit`, `.multilineTextAlignment`, …) on an operand of `+` |
-| F17 | a literal a text modifier cannot take: `.lineLimit` below 1, `.minimumScaleFactor` outside (0, 1] |
-| F18 | *(warning)* a constant text style over a subtree with no `Text` in it |
-| F19 | a `for:` argument that types an element (`.navigationDestination`, `.onGeometryChange`, `.dropDestination`) not written `<Type>.self` |
-| F20 | `@Model` on a non-class or a `@MainActor` class; a tracked property without a type annotation, with `willSet`/`didSet`, or declaring several properties at once |
-| F21 | `@Bindable` on a `var`, a `static`, or without a type annotation |
-| F22 | `.sheet(item:)` or `.fullScreenCover(item:)` whose `item:` is not `$<state>` of a `@State` declared optional, whose type types the element |
+| <a id="f1"></a>F1 | a helper method in element position |
+| <a id="f2"></a>F2 | `for` / `while` / `switch` in a body — use `VList`/`HList` |
+| <a id="f3"></a>F3 | a local binding (`let c = self.color`) — it captures once and never updates |
+| <a id="f4"></a>F4 | a constructor or modifier not in `ElementCatalog`, or a labelled trailing closure (`content:`) the element has no door for. Most often a component of your own written into a body: a body holds only catalog elements, and a component is built in a closure that runs later (§6, *Where a component can be built*) |
+| <a id="f5"></a>F5 | `@State` on a `let`, a `static`, a computed property, or without a type annotation |
+| <a id="f6"></a>F6 | `@Component` on a non-class, or a missing/ill-formed `body` |
+| <a id="f7"></a>F7 | a component declaring `mount`/`unmount` — use `onMount`/`onUnmount`; or `__modelDidChange` beside a `@Bindable` model, which the macro generates (subscribe by hand with a plain `let` model: §5, *A list over a model's array*) |
+| <a id="f8"></a>F8 | writing `self._color` in a body |
+| <a id="f10"></a>F10 | a list's `items:` that is not a direct `@State` array reference. For a model's array, see §5, *A list over a model's array* |
+| <a id="f11"></a>F11 | a generated mutation method colliding with one the component declares |
+| <a id="f12"></a>F12 | `.animation(_:value:)` whose `value:` reads no `@State` or model property, or written without `value:` |
+| <a id="f13"></a>F13 | an in-place-only modifier (`.resizable`, `.fill`, `.trim`, `.buttonStyle`, …) called on something other than the element it styles. The text modifiers wrap anything else instead |
+| <a id="f14"></a>F14 | a binding argument (`isOn:`, `text:`, `selection:`, a presentation's `isPresented:`, …) that is neither `$state[.member…]`, `$model.property[.member…]` nor `.constant(v)` |
+| <a id="f15"></a>F15 | an operator other than `+` between texts, or a `+` operand that is not `Text(string)` / `Text(verbatim:)` with run modifiers |
+| <a id="f16"></a>F16 | a paragraph modifier (`.lineLimit`, `.multilineTextAlignment`, …) on an operand of `+` |
+| <a id="f17"></a>F17 | a literal a text modifier cannot take: `.lineLimit` below 1, `.minimumScaleFactor` outside (0, 1] |
+| <a id="f18"></a>F18 | *(warning)* a constant text style over a subtree with no `Text` in it |
+| <a id="f19"></a>F19 | a `for:` argument that types an element (`.navigationDestination`, `.onGeometryChange`, `.dropDestination`) not written `<Type>.self` |
+| <a id="f20"></a>F20 | `@Model` on a non-class or a `@MainActor` class; a tracked property without a type annotation, with `willSet`/`didSet`, or declaring several properties at once |
+| <a id="f21"></a>F21 | `@Bindable` on a `var`, a `static`, or without a type annotation |
+| <a id="f22"></a>F22 | `.sheet(item:)` or `.fullScreenCover(item:)` whose `item:` is not `$<state>` of a `@State` declared optional, whose type types the element |
 
 F9 is retired, not missing: it warned that a handler capturing `self` strongly leaks, which stopped
 being true once the macro started clearing handlers on unmount. The numbers are not reused.
