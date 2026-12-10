@@ -311,6 +311,9 @@ public final class AgentLinkServer {
       let files = (r["files"].array ?? []).compactMap(\.string)
       let items = (r["items"].array ?? []).compactMap { $0.string.flatMap { AgentReference.parse($0) } }
       return ["expected": AgentLinkWire.encode(host.expectedChecks(changedFiles: files, items: items))]
+    case "agent.sweepTemplates": return ["templates": AgentLinkWire.encode(host.sweepTemplates)]
+    case "agent.sweepItems":
+      return ["items": .array(host.sweepItems(template: r["id"].string ?? "").map { .string($0.uri) })]
     case "agent.host.canUndo": return .bool(r["group"].string.flatMap(UUID.init).map(host.canUndo) ?? false)
     case "agent.host.undo": return .bool(r["group"].string.flatMap(UUID.init).map(host.undo) ?? false)
     case "agent.host.rewind":
@@ -529,6 +532,15 @@ public final class RemoteAppHost: AgentSessionHost {
                                     "items": .array(items.map { .string($0.uri) })]
     guard let reply = send(request), let expected = try? AgentLinkWire.decode([AgentTurnSummary.Expected].self, reply["expected"]) else { return [] }
     return expected
+  }
+
+  public var sweepTemplates: [AgentSweepTemplate] {
+    send(["op": "agent.sweepTemplates"]).flatMap { try? AgentLinkWire.decode([AgentSweepTemplate].self, $0["templates"]) } ?? []
+  }
+
+  public func sweepItems(template id: String) -> [AgentReference] {
+    guard let reply = send(["op": "agent.sweepItems", "id": .string(id)]) else { return [] }
+    return (reply["items"].array ?? []).compactMap { $0.string.flatMap { AgentReference.parse($0) } }
   }
 
   public func canUndo(group: UUID) -> Bool { send(["op": "agent.host.canUndo", "group": .string(group.uuidString)])?.bool ?? false }
