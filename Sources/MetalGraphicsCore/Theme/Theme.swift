@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 /// Light or dark, as the system appearance is.
@@ -265,6 +266,13 @@ public final class Theme: Sendable {
   public let motion: ThemeMotion
   /// What a `TextEditor` looks like unless it was given a theme of its own.
   public let editor: EditorTheme
+  /// Which theme this is, never reused in the process: what a cache or a frame hash keys a
+  /// theme by. Not its address (`ObjectIdentifier`): a freed theme's address is often handed to
+  /// the next one made, which may look different.
+  public let serial: UInt64
+
+  private static let issuing = NSLock()
+  nonisolated(unsafe) private static var issued: UInt64 = 0
 
   public init(
     appearance: Appearance, colors: ThemeColors, palette: ThemePalette, chart: ThemeChartColors? = nil,
@@ -283,6 +291,10 @@ public final class Theme: Sendable {
     self.shadows = shadows
     self.motion = motion
     self.editor = editor
+    self.serial = Self.issuing.withLock {
+      Self.issued += 1
+      return Self.issued
+    }
   }
 
   /// Everything a theme is made of, to change in `with(_:)`.

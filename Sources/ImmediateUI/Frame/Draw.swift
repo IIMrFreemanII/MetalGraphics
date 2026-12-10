@@ -593,8 +593,9 @@ extension ImmediateContext {
       }
       if effect[i] >= 0 { addEffect(self.nodes.effects[effect[i]]) }
     }
-    // The scopes' themes by identity (a new theme from the store redraws), and the outlines asked for.
-    for k in 1..<max(self.scopedThemes.count, 1) { add(UInt64(UInt(bitPattern: ObjectIdentifier(self.scopedThemes[k]).hashValue))) }
+    // The scopes' themes by serial (a new theme from the store redraws, even one made where a
+    // freed one was), and the outlines asked for.
+    for k in 1..<max(self.scopedThemes.count, 1) { add(self.scopedThemes[k].serial) }
     for r in 0..<self.outlineRequests.count { add(self.outlineRequests[r]) }
     add(UInt64(self.size.x.bitPattern) | UInt64(self.size.y.bitPattern) << 32)
     return h

@@ -95,6 +95,34 @@ final class ImmediateStorybookSupportTests: XCTestCase {
     XCTAssertLessThan(luminance(h.pixel(at: float2(100, 70))), 200)
   }
 
+  /// A theme made in the frame often lands at the address of the last frame's, freed as the
+  /// frame began. The frame's hash keys a scope's theme by its serial, not its address, so a
+  /// theme that looks different always redraws.
+  func testANewThemeWhereAFreedOneWasRedraws() {
+    final class Shade: @unchecked Sendable {
+      var dark = false
+      var addresses: [ObjectIdentifier] = []
+    }
+    let shade = Shade()
+    let h = ImmediateHarness(size: float2(120, 80), theme: .light) { [shade] ui in
+      let look = shade.dark ? Theme.dark : Theme.light
+      let theme = Theme.light.with { $0.colors[.windowBackground] = look.colors[.windowBackground] }
+      shade.addresses.append(ObjectIdentifier(theme))
+      ui.theme(theme, .fill().background(.windowBackground)) { ui.text("Hi") }
+    }
+    for _ in 0 ..< 12 {
+      shade.dark.toggle()
+      h.step()
+      let shown = luminance(h.pixel(at: float2(100, 70)))
+      if shade.dark {
+        XCTAssertLessThan(shown, 100, "the dark background is drawn")
+      } else {
+        XCTAssertGreaterThan(shown, 200, "the light background is drawn")
+      }
+    }
+    print("testANewThemeWhereAFreedOneWasRedraws: \(Set(shade.addresses).count) addresses for \(shade.addresses.count) themes")
+  }
+
   func testAScopeFollowsTheStoresThemes() {
     let box = Box()
     let h = ImmediateHarness(size: float2(120, 80), theme: .light) { ui in

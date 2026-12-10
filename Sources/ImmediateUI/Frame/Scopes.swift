@@ -30,7 +30,9 @@ extension ImmediateContext {
     self.theme(ThemeStore.shared.theme(for: appearance), style, content)
   }
 
-  /// Its content drawn in `theme`. As `colorScheme(_:_:_:)`, for a theme of your own.
+  /// Its content drawn in `theme`. As `colorScheme(_:_:_:)`, for a theme of your own. Keep the
+  /// theme (or take it from `ThemeStore`): one made in the frame is a new theme each frame, and
+  /// the window redraws every frame.
   public func theme(_ theme: Theme, _ style: Style = .none, _ content: () -> Void) {
     let slot = self.themeSlot(theme)
     let savedSlot = self.currentThemeIndex
