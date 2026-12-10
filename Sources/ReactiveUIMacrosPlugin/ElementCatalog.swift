@@ -704,6 +704,26 @@ enum ElementCatalog {
       args: [ArgSpec(nil, nil), ArgSpec("value", nil), ArgSpec("delta", nil), ArgSpec("spark", nil), ArgSpec("color", nil), ArgSpec("width", nil)],
       arity: .leaf
     ),
+    // The profiler's widgets (`MetalGraphicsCore/Profiling`). The data and the view's state are
+    // reactive; the callbacks are modifiers of the element, set in code.
+    "FrameStrip": TypeSpec(
+      name: "FrameStrip",
+      args: [ArgSpec("phases", "setPhases"), ArgSpec("phaseCount", nil), ArgSpec("kinds", "setKinds"), ArgSpec("hues", nil),
+             ArgSpec("first", "setFirst"), ArgSpec("selected", "setSelected"), ArgSpec("range", "setRange"),
+             ArgSpec("maxMilliseconds", "setMaxMilliseconds"), ArgSpec("label", nil)],
+      arity: .leaf
+    ),
+    "TimelineTrack": TypeSpec(
+      name: "TimelineTrack",
+      args: [ArgSpec("zones", "setZones"), ArgSpec("visibleStart", "setVisibleStart"), ArgSpec("visibleEnd", "setVisibleEnd"),
+             ArgSpec("selected", "setSelected"), ArgSpec("label", nil)],
+      arity: .leaf
+    ),
+    "FlameGraph": TypeSpec(
+      name: "FlameGraph",
+      args: [ArgSpec("nodes", "setNodes"), ArgSpec("selected", "setSelected"), ArgSpec("label", nil)],
+      arity: .leaf
+    ),
   ]
 
   /// What the text modifiers act on in place.

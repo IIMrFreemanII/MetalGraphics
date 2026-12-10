@@ -10,7 +10,7 @@ gallery of their own, `swift run ImmediateStorybook` (`docs/ImmediateStorybook.m
 ## The window
 
 - **Sidebar**: the components by the design system's groups (Foundations, Animation, Controls, Pickers,
-  Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat, Charts). A component's row opens and closes
+  Lists, Forms, Surfaces, Navigation, Docking, Window, Editor, Chat, Charts, Profiling). A component's row opens and closes
   its stories, animated with the theme's `motion.interaction`: the chevron turns, the stories fade
   and the rows below slide. The rows are made once and kept (`SidebarList`), so the search and the
   selection only pick and mark them, without animation. The search keeps the components and
@@ -106,6 +106,16 @@ dates in UTC, so goldens hold on any machine. A chart's hovers, brushes and lege
 Actions (`hover`, `brush`, `toggled Series B`); its title is its label, and the `chart.*` commands
 reach it (`docs/Automation.md` ▸ Charts). *StreamingChart/Live* appends for 240 frames, then holds
 still, so the canvas can settle.
+
+## The Profiling group
+
+The profiler's three data widgets, `FrameStrip`, `TimelineTrack` and `FlameGraph`
+(`Sources/Storybook/Stories/ProfilingStories.swift`), named *Frame strip*, *Timeline track* and
+*Flame graph*, with the same stories and args in the immediate Storybook (`ui.frameStrip`,
+`ui.timelineTrack`, `ui.flameGraph`). Both draw with one engine each in
+`MetalGraphicsCore/Profiling` and read the same seeded data (`ProfilingSampleData`). Hovers, clicks
+and drags go to Actions (`hover`, `click`, `range`, `open`); each widget's label is its name to
+automation.
 
 ## The Animation group
 

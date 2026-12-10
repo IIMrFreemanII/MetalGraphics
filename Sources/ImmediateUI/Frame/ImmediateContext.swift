@@ -91,6 +91,8 @@ public final class ImmediateContext {
   @usableFromInline var chartSlots = Pool<ChartSlot>(initial: ChartSlot())
   @usableFromInline var chartEngines: [ChartEngine] = []
   var chartTargets: [ImmediateChartTarget?] = []
+  /// The profiling widgets' engines, at their chart slot (`Widgets/Profiling.swift`).
+  var profilingEngines: [ProfilingEngine?] = []
   @usableFromInline var gaugeRenderers: [ChartGaugeRenderer] = []
   /// This frame's `geometry` nodes, to compare at the end of the frame.
   @usableFromInline var geometryNodes = Column<Int32>(capacity: 8)

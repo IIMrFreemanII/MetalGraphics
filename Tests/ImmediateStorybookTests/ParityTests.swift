@@ -16,9 +16,6 @@ final class ParityTests: XCTestCase {
   /// Retained groups the immediate app does not have: the retained Storybook's own showcase of
   /// the immediate UI.
   private static let skippedGroups: Set<String> = ["Immediate"]
-  /// Immediate groups the retained app does not have: widgets made for immediate regions (the
-  /// Profiler's frame strip, timeline track and flame graph, drawn in an `ImmediateRegion`).
-  private static let immediateOnlyGroups: Set<String> = ["Profiling"]
 
   private struct Retained {
     var group: String
@@ -56,8 +53,7 @@ final class ParityTests: XCTestCase {
     for component in retained {
       XCTAssertEqual(immediate[component.name], component.group, "\(component.name): group")
     }
-    let immediateOnly = Set(immediate.filter { Self.immediateOnlyGroups.contains($0.value) }.keys)
-    let extra = Set(immediate.keys).subtracting(retained.map(\.name)).subtracting(immediateOnly)
+    let extra = Set(immediate.keys).subtracting(retained.map(\.name))
     XCTAssertEqual(extra, [], "components the retained Storybook does not have")
   }
 
@@ -76,7 +72,7 @@ final class ParityTests: XCTestCase {
     let catalog = ImmediateStorybook.Catalog.shared
     let groups = catalog.components.map { Self.string($0.group.title) }
     var order: [String] = []
-    for group in groups where order.last != group && !Self.immediateOnlyGroups.contains(group) { order.append(group) }
+    for group in groups where order.last != group { order.append(group) }
     XCTAssertEqual(order.count, Set(order).count, "a group's components are together")
     let expected = Storybook.StoryGroup.allCases.map(\.rawValue).filter { !Self.skippedGroups.contains($0) }
     XCTAssertEqual(order, expected)

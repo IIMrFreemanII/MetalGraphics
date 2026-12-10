@@ -183,11 +183,13 @@ final class ImmediateProfilingWidgetTests: XCTestCase {
     XCTAssertEqual(model.track.zoom, 1)
   }
 
-  /// The boxes drawn: filled rows 18 high.
+  /// The boxes the track and the flame graph draw (their engines'): the strip's bars are not boxes.
   private func boxes(_ h: ImmediateHarness) -> Int {
-    let rows = h.context.nodes.canvasRows
     var n = 0
-    for i in 0..<rows.count where rows[i].kind == .rect && !rows[i].isStroke && rows[i].a.w == 18 { n += 1 }
+    for case let engine? in h.context.profilingEngines {
+      if let track = engine as? TimelineTrackEngine { n += track.boxCount }
+      if let flame = engine as? FlameGraphEngine { n += flame.boxCount }
+    }
     return n
   }
 
