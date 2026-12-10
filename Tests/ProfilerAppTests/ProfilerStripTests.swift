@@ -133,4 +133,26 @@ final class ProfilerStripTests: ProfilerWindowTestCase {
     app.settle()
     XCTAssertTrue(session.follow)
   }
+
+  /// The frames header's statistics follow a capture opened at once, and after Stop: only a
+  /// recording's stream of frames is throttled (to four updates a second).
+  func testTheFramesHeaderShowsTheCapturesStatisticsAtOnce() async throws {
+    XCTAssertTrue(window.shows("no frames"))
+    try await run("profiler.synthetic")
+    let expected = session.frameStatsText
+    XCTAssertTrue(expected.hasPrefix("mean "), expected)
+    XCTAssertTrue(window.shows(expected), "\(window.shownTexts)")
+    // A range changes them at once too.
+    try await run("profiler.selectFrames", ["from": 10, "to": 19])
+    XCTAssertTrue(window.shows(session.frameStatsText), "\(window.shownTexts)")
+  }
+
+  func testTheFramesHeaderIsCurrentAfterStop() throws {
+    try startRecording()
+    emitFrames(30, interval: 0.001)
+    XCTAssertTrue(waitFor(5) { self.frameCount >= 30 })
+    try session.stop()
+    app.settle()
+    XCTAssertTrue(window.shows(session.frameStatsText), "\(session.frameStatsText) in \(window.shownTexts)")
+  }
 }

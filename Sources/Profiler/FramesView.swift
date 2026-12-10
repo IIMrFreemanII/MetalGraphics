@@ -46,8 +46,10 @@ final class FramesView: SessionObserver {
     let s = ProfilerSession.shared
     let key = s.withLock { [s.capture.frames.count, s.frameRange?.lowerBound ?? -1, s.frameRange?.upperBound ?? -1] }
     let now = ProcessInfo.processInfo.systemUptime
-    // The statistics sort the frames: while frames stream in, once every quarter second.
-    if key == statsKey || (key[1...] == statsKey[1...] && now - statsTime < 0.25) { return }
+    // The statistics sort the frames: while a recording streams them in, once every quarter
+    // second. Anything else (a capture opened, a range, Stop) shows at once, so the last update
+    // is never the one dropped.
+    if key == statsKey || (s.isRecording && key[1...] == statsKey[1...] && now - statsTime < 0.25) { return }
     statsKey = key
     statsTime = now
     statsText.setText(s.frameStatsText, context)
