@@ -201,4 +201,35 @@ final class ProfilerRecorderTests: XCTestCase {
     let b = Profiler.newWindow(title: "B")
     XCTAssertNotEqual(a, b)
   }
+
+  func testAStopForAnotherSinkLeavesTheRecordingRunning() {
+    let recorder = ProfilerRecorder()
+    let old = ProfilerMemorySink()
+    let current = ProfilerMemorySink()
+    recorder.start(sink: old)
+    recorder.start(sink: current)
+    // The first owner going away late must not end the recording that replaced its own.
+    recorder.stop(only: old)
+    XCTAssertTrue(recorder.isRecording)
+    recorder.stop(only: current)
+    XCTAssertFalse(recorder.isRecording)
+    XCTAssertTrue(old.isClosed && current.isClosed)
+  }
+
+  func testAStopRacingAStartNeverEndsTheNewRecording() {
+    // A slow stop hook (the sampler's can wait for its thread) must not let a stop that began
+    // before a start end the recording that start made.
+    let recorder = ProfilerRecorder()
+    recorder.onStop.append { usleep(50_000) }
+    let first = ProfilerMemorySink()
+    recorder.start(sink: first)
+    let stopping = Thread { recorder.stop(only: first) }
+    stopping.start()
+    usleep(10_000)
+    let second = ProfilerMemorySink()
+    recorder.start(sink: second)
+    usleep(100_000)
+    XCTAssertTrue(recorder.isRecording)
+    recorder.stop()
+  }
 }

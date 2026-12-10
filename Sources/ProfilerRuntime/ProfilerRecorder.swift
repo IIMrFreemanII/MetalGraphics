@@ -199,6 +199,7 @@ public final class ProfilerRecorder: @unchecked Sendable {
 
   private let lock = NSLock()
   private let drainLock = NSLock()
+  private let lifecycle = NSLock()
   private var buffers: [ProfilerThreadBuffer] = []
   private var nextThreadID: UInt32 = 1
   private var stringIDs: [String: UInt32] = [:]
@@ -244,7 +245,11 @@ public final class ProfilerRecorder: @unchecked Sendable {
   /// Starts recording into `sink`: writes the `hello`, every thread and string known so far, then
   /// what each thread records from now on, until `stop`. A recording already running is stopped.
   public func start(sink: ProfilerSink, options: Options = Options()) {
-    if self.isRecording { self.stop() }
+    // Starts and stops take turns: a stop that is still running its hooks must not end the
+    // recording a start makes meanwhile.
+    self.lifecycle.lock()
+    defer { self.lifecycle.unlock() }
+    if self.isRecording { self.stopLocked() }
     var head: [UInt8] = []
     var tb = mach_timebase_info_data_t()
     mach_timebase_info(&tb)
@@ -274,8 +279,17 @@ public final class ProfilerRecorder: @unchecked Sendable {
     self.ensureCollector()
   }
 
-  /// Stops recording: drains what the threads wrote, writes `end` and closes the sink.
-  public func stop() {
+  /// Stops recording: drains what the threads wrote, writes `end` and closes the sink. With
+  /// `only`, only a recording into that sink: a client that went away stops its own recording,
+  /// never the one another client started since.
+  public func stop(only expected: ProfilerSink? = nil) {
+    self.lifecycle.lock()
+    defer { self.lifecycle.unlock() }
+    if let expected, self.lock.withLock({ self.sink }) !== expected { return }
+    self.stopLocked()
+  }
+
+  private func stopLocked() {
     guard self.isRecording else { return }
     // The hooks run while still recording, so what they flush on the way out (the sampler's last
     // samples) still goes in.

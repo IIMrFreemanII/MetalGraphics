@@ -206,7 +206,8 @@ private final class ClientSession: ProfilerSink, @unchecked Sendable {
       self.recording = false
       return r
     }
-    if ours { ProfilerRecorder.shared.stop() }
+    // Only the recording into this session: another client may have started one since.
+    if ours { ProfilerRecorder.shared.stop(only: self) }
   }
 
   // MARK: ProfilerSink
