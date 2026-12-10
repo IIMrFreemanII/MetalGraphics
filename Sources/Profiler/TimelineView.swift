@@ -59,7 +59,7 @@ final class TimelineView: SingleChildElement {
   // MARK: Frame
 
   private static let header: Float = 168
-  private static let laneHeight: Float = 34
+  static let laneHeight: Float = 34
 
   /// One frame of the timeline from the session's window.
   static func frame(_ ui: ImmediateContext, _ s: ProfilerSession) {

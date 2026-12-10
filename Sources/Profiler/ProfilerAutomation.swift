@@ -65,10 +65,48 @@ enum ProfilerAutomation {
       }
       if let name = s.baselineName { out["baseline"] = .string(name) }
       if let notice = s.notice { out["notice"] = .string(notice) }
+      out["header"] = headerJSON()
       out["panels"] = panelsJSON()
       out["tabGroups"] = tabGroupsJSON()
       return .object(out)
     }
+  }
+
+  /// What the header shows: the state and any notice, and its numbers (the last second's while
+  /// recording, else the capture's or the selected range's; null with no frames).
+  private static func headerJSON() -> AutomationValue {
+    let s = session
+    var out: [String: AutomationValue] = [
+      "state": .string(s.status.name), "notice": s.notice.map { .string($0) } ?? .null,
+      "follow": .bool(s.follow), "followEnabled": .bool(s.isRecording), "detailsOpen": .bool(s.statusDetailsOpen),
+    ]
+    if let h = s.headerStats() {
+      out["summaryOf"] = .string(h.source.rawValue)
+      out["live"] = [
+        "meanMs": .number(h.meanMs), "p95Ms": .number(h.p95Ms), "fps": .number(Double(h.fps)), "frames": .number(Double(h.frames)),
+        "total": .number(Double(h.total)), "notDrawn": .number(Double(h.notDrawn)), "elapsedSeconds": .number(s.elapsedSeconds),
+        "bytes": .number(Double(h.bytes)), "dropped": .number(Double(h.dropped)), "sparkPoints": .number(Double(h.spark.count)),
+        "text": .string(h.meanText + h.restText(short: false)), "second": .string(h.secondText + h.droppedText),
+      ]
+    } else {
+      out["summaryOf"] = .null
+      out["live"] = .null
+    }
+    return .object(out)
+  }
+
+  /// The details popover's fields.
+  static func statusDetailsJSON() -> AutomationValue {
+    let d = session.statusDetails()
+    return [
+      "state": .string(d.state), "elapsed": d.elapsed.map { .string($0) } ?? .null, "notice": d.notice.map { .string($0) } ?? .null,
+      "open": .bool(session.statusDetailsOpen),
+      "sections": .array(d.sections.map { section in
+        ["title": .string(section.title), "rows": .array(section.rows.map { row in
+          ["title": .string(row.title), "value": .string(row.value), "warns": .bool(row.warns)]
+        })]
+      }),
+    ]
   }
 
   /// The tabs' share of the window's height and the inspector's of its width; null once the
@@ -208,6 +246,14 @@ enum ProfilerAutomation {
       do { try session.stop() } catch { throw AutomationError("stop_failed", "\(error)") }
       await AutomationHost.settle()
       return inspect()
+    }
+    c["profiler.statusDetails"] = { a in
+      if let open = a["open"].bool {
+        guard !open || !session.capture.frames.isEmpty else { throw AutomationError("no_frames", "The details need a capture with frames.") }
+        session.setStatusDetailsOpen(open)
+        await AutomationHost.settle()
+      }
+      return statusDetailsJSON()
     }
     c["profiler.follow"] = { a in
       guard let on = a["on"].bool else { throw invalid("on must be true or false.") }

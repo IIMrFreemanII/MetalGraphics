@@ -52,7 +52,7 @@ final class ProfilerAppTests: XCTestCase {
     XCTAssertTrue(window.shows("Frames"))
     XCTAssertTrue(window.shows("Click a zone in the timeline"))
     XCTAssertTrue(window.shows("Record"))
-    XCTAssertTrue(window.shows("0 dropped"))
+    XCTAssertTrue(window.shows("Not attached"))
   }
 
   func testASyntheticCaptureFillsTheWindowAndTheTabsAndFollowSwitchWork() async throws {
@@ -65,9 +65,9 @@ final class ProfilerAppTests: XCTestCase {
     XCTAssertTrue(window.shows("update › layout"))
     try window.tap("Stats")
     XCTAssertEqual(ProfilerSession.shared.bottomTab, .stats)
-    try window.tap("Paused")
+    _ = try await run("profiler.follow", ["on": false])
     XCTAssertFalse(ProfilerSession.shared.follow)
-    try window.tap("Live")
+    _ = try await run("profiler.follow", ["on": true])
     XCTAssertTrue(ProfilerSession.shared.follow)
   }
 
@@ -325,6 +325,23 @@ final class ProfilerAppTests: XCTestCase {
     _ = try await run("profiler.resetLayout")
     let set = try await run("profiler.panels", ["details": 0.5])
     XCTAssertEqual(set["panels"]["details"].number ?? 0, 0.5, accuracy: 1e-4)
+  }
+
+  /// In a short timeline panel the frames header stays at the panel's top, whole, and the lanes
+  /// take what is left (they scroll): nothing is centred out of the panel.
+  func testAShortTimelinePanelKeepsTheFramesHeaderInside() async throws {
+    _ = try await run("profiler.synthetic")
+    _ = try await run("profiler.panels", ["details": 0.9])
+    let group = try self.group(of: ProfilerDock.timelineKind)
+    let top = group.positionedOrigin.y, bottom = top + group.getSize().y
+    let title = try XCTUnwrap(window.find(text: "Frames").first { $0.isShown }?.frame, "\(window.shownTexts)")
+    XCTAssertGreaterThanOrEqual(title.origin.y, top, "the Frames title starts inside the panel")
+    XCTAssertLessThanOrEqual(title.max.y, bottom)
+    let frames = try XCTUnwrap(window.first(FramesView.self))
+    XCTAssertEqual(frames.positionedOrigin.y, top, accuracy: 0.5, "the frames sit at the panel's top")
+    var clip = frames.parent
+    while let element = clip, !(element is ClipElement), element !== group { clip = element.parent }
+    XCTAssertTrue(clip is ClipElement, "the panel clips what does not fit")
   }
 
   /// The tab in front is the dock's, so it survives a reset of the session (a relaunch).

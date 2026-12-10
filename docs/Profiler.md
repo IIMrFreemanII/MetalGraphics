@@ -62,7 +62,7 @@ Names are `StaticString`s. Each is interned once per thread by its address, so a
 
 | Area | Does |
 | --- | --- |
-| Title bar | The target (attach, launch, open, save, baseline), Record / Stop, Live / Paused, Compare…, Save… |
+| Header | The 52 pt row sharing the title bar (the Profiler board's Header). The target chip: what is profiled, with a state dot and line ("Recording · pid 4120 · release", "Capture · Demo · release", a notice with ▲), and its menu (attach, launch, open, save, baseline). Record / Stop with the elapsed time inside Stop. The Follow chip (while recording: keep the newest frame selected). The status group: a sparkline of frame times (the last 3 s while recording, else the capture) and the numbers, the last second's mean (coloured against 8.3 and 16.7 ms), p95 and fps while recording, else the capture's or the selected range's, dimmed; under them frames, size, frames not drawn and dropped events. Clicking it opens the details: target, build and sampler, connection, frame time and the capture file. On the right, Compare with Baseline and Save Capture. Narrow windows drop the sparkline, then the second lines, then the p95. The numbers change at most four times a second. |
 | Frame strip | A bar per frame, stacked by phase, with budget lines at 120 and 60 Hz. Wakes are dashed and frames over 16.7 ms get a red dot. Click a frame to pick it, drag to select a range, scroll to move through frames. |
 | Panels | The frames and timeline, the tabs under them and the zone inspector beside both are dock panels: drag the sash between two to resize them. Each tab is a panel of its own: drag it along the bar to reorder it, onto a drop marker to show it beside another tab, the timeline or the inspector (Stats next to the flame graph), or out of the window into one of its own. None can be closed; the tab last brought forward is the one `profiler.tab` and the agent report. The layout is saved with the window's dock layout. |
 | Timeline | The picked frame on every thread: zones nested by depth, GPU passes, samples coloured by category, and the allocation and dirty-cell lanes. Drag or scroll to pan; ⌥-scroll or pinch to zoom. Click a zone to select it. |
@@ -97,7 +97,7 @@ builds, so budget tests run with `python3 Tools/test.py --profiler <targets>`.
   remapped.
 - **Recording:** each thread writes into its own preallocated ring of 32k events, and a
   collector thread drains them every 10 ms. When a ring is full its events are dropped, and the
-  drops are reported (the status line shows them). See `Sources/ProfilerRuntime/ProfilerFormat.swift`.
+  drops are reported (the header shows them, with ▲). See `Sources/ProfilerRuntime/ProfilerFormat.swift`.
 
 ## Costs
 

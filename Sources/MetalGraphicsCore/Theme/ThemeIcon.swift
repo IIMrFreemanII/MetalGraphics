@@ -36,6 +36,10 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
   case shading
   /// 12 × 12, stroked: a circular arrow.
   case refresh
+  /// 16 × 16, stroked: two columns side by side, one higher: a comparison of two captures.
+  case compare
+  /// 16 × 16, stroked: an arrow down into a tray: saving to a file.
+  case save
 
   /// The icon's markup.
   public var svg: String {
@@ -122,6 +126,10 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
       <path d="M11.5 2 V5 H8.5 M10.245 7.5 A4.5 4.5 0 1 1 9.185 2.82 L11.5 5" fill="none" \
       stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       """
+    case .compare:
+      Self.stroked(16, 16, "M2.5 4.5 H7 V13 H2.5 Z M9 3 H13.5 V11.5 H9 Z", width: 1.4, rounded: true)
+    case .save:
+      Self.stroked(16, 16, "M8 2 V10 M4.5 6.5 L8 10 L11.5 6.5 M2.5 10.5 V13.5 H13.5 V10.5", width: 1.4, rounded: true)
     }
   }
 
@@ -138,7 +146,7 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
 
 extension AnimatedGlyph {
   /// The animated glyph of the same name as `icon`, for an icon that has one: `plus` and
-  /// `refresh` do; `layers`, `inspector`, `sun`, `photo`, `ellipsis`, `sparkle` and `shading` do not yet.
+  /// `refresh` do; `layers`, `inspector`, `sun`, `photo`, `ellipsis`, `sparkle`, `shading`, `compare` and `save` do not yet.
   public init?(matching icon: ThemeIcon) {
     self.init(rawValue: "\(icon)")
   }

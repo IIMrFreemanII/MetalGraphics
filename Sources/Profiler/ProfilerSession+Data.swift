@@ -60,6 +60,8 @@ struct DerivedCache {
   var inspectorKey: [Int]?
   var inspector: ZoneInspectorModel?
   var sampleHues: [UInt64: ThemeHue] = [:]
+  /// The header's numbers, what they were made from and when (see ProfilerSession+Header).
+  var header: (key: [Int], time: Double, value: HeaderStats?)?
   var pendingAddresses: Set<UInt64> = []
   var resolving = false
 }

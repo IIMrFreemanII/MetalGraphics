@@ -28,6 +28,8 @@ public final class MetalWindowView: NSView {
   private var sentSize = float2(-1, -1)
   private var sentScale: Float = 0
   private var sentTitleBar = TitleBarInsets.zero
+  /// The bar's height the traffic lights were last centred in, or 0 where AppKit placed them.
+  private var placedRow: CGFloat = 0
 
   /// `background` is what shows before the first frame is drawn: what the content is drawn on.
   public init(handle: WindowHandle, background: CGColor? = nil, chrome: WindowChrome = .standard) {
@@ -85,6 +87,7 @@ public final class MetalWindowView: NSView {
   override public func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
     self.sendSize()
+    self.placeTrafficLights()
     self.sendTitleBar()
   }
 
@@ -102,7 +105,8 @@ public final class MetalWindowView: NSView {
     // look has a title bar of its own above it.
     let mask = window.styleMask
     if !mask.contains(.fullScreen), mask.contains(.titled), mask.contains(.fullSizeContentView) {
-      let top = window.frame.height - window.contentLayoutRect.maxY
+      // The whole bar the traffic lights were centred in: a press anywhere in it is the content's.
+      let top = max(window.frame.height - window.contentLayoutRect.maxY, self.placedRow)
       var leading: CGFloat = 0
       for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
         guard let button = window.standardWindowButton(kind), !button.isHidden else { continue }
@@ -118,6 +122,35 @@ public final class MetalWindowView: NSView {
     self.sentTitleBar = insets
     let sent = insets
     self.handle.post { $0.setTitleBar(sent) }
+  }
+
+  /// Centres the traffic lights in the bar the tree draws in the title bar's row
+  /// (`WindowHandle.titleBarRowHeight`) where it is taller than the system's title bar, as the
+  /// design canvas does: AppKit keeps them where a standard title bar has them, near the top of a
+  /// 52 pt header. The title bar's container grows to the bar, so the buttons stay whole and
+  /// clickable. AppKit lays the title bar out again on a resize and around full screen, so this
+  /// runs after each; in full screen AppKit's place stands.
+  private func placeTrafficLights() {
+    guard self.chrome == .translucent, let window = self.window,
+          let close = window.standardWindowButton(.closeButton), !close.isHidden,
+          let bar = close.superview, let container = bar.superview, let themeFrame = container.superview
+    else { return }
+    let mask = window.styleMask
+    guard !mask.contains(.fullScreen), mask.contains(.titled), mask.contains(.fullSizeContentView) else { return }
+    let standard = NSWindow.frameRect(forContentRect: .zero, styleMask: [.titled]).height
+    let row = CGFloat(self.handle.titleBarRowHeight)
+    let target: CGFloat = row > standard + 0.5 ? row : 0
+    // Never moved and nothing to move them for: AppKit's place, untouched.
+    guard target > 0 || self.placedRow > 0 else { return }
+    let height = target > 0 ? target : standard
+    let top = themeFrame.isFlipped ? 0 : themeFrame.bounds.height - height
+    container.frame = NSRect(x: container.frame.minX, y: top, width: container.frame.width, height: height)
+    bar.frame = container.bounds
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      guard let button = window.standardWindowButton(kind) else { continue }
+      button.setFrameOrigin(NSPoint(x: button.frame.minX, y: ((height - button.frame.height) / 2).rounded()))
+    }
+    self.placedRow = target
   }
 
   /// A press on the empty title bar the tree reported: drags the window, or on a double click
@@ -510,7 +543,23 @@ public final class MetalWindowView: NSView {
     observe(NSWindow.didBecomeKeyNotification) { $0.windowDidBecomeKey() }
     observe(NSWindow.didChangeOcclusionStateNotification) { $0.windowOcclusionDidChange() }
     observe(NSWindow.didEnterFullScreenNotification) { $0.sendTitleBar() }
-    observe(NSWindow.didExitFullScreenNotification) { $0.sendTitleBar() }
+    observe(NSWindow.didExitFullScreenNotification) {
+      $0.placeTrafficLights()
+      $0.sendTitleBar()
+    }
+    observe(NSWindow.didResizeNotification) {
+      $0.placeTrafficLights()
+      $0.sendTitleBar()
+    }
+    if self.chrome == .translucent {
+      let view = WeakWindowView(self)
+      self.handle.onTitleBarRowHeightChange {
+        MainActor.assumeIsolated {
+          view.view?.placeTrafficLights()
+          view.view?.sendTitleBar()
+        }
+      }
+    }
 
     // Occlusion is left to its notification: a window not yet on screen reads as occluded.
     if !window.isKeyWindow {
@@ -521,7 +570,11 @@ public final class MetalWindowView: NSView {
     // AppKit finishes ordering the content and title bar after this callback returns.
     DispatchQueue.main.async { [weak self, weak window] in
       guard let self, let window, self.window === window else { return }
-      if self.chrome == .translucent { self.installBackdrop(in: window) }
+      if self.chrome == .translucent {
+        self.installBackdrop(in: window)
+        self.placeTrafficLights()
+        self.sendTitleBar()
+      }
       self.claimKeyboard()
     }
   }
@@ -718,4 +771,10 @@ extension MetalWindowView: @preconcurrency NSTextInputClient {
   public func characterIndex(for point: NSPoint) -> Int {
     NSNotFound
   }
+}
+
+/// The window's view, for the window's thread to reach on the main thread without keeping it.
+private final class WeakWindowView: @unchecked Sendable {
+  weak var view: MetalWindowView?
+  init(_ view: MetalWindowView) { self.view = view }
 }
