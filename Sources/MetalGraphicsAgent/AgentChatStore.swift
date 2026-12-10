@@ -155,6 +155,44 @@ public final class AgentChatStore: @unchecked Sendable {
 
   public func chat(_ id: UUID) -> AgentChat? { lock.withLock { chats.first { $0.id == id } } }
 
+  /// A chat's searchable text, folded, as of a revision and title.
+  private struct SearchEntry {
+    var revision: Int
+    var title: String
+    var text: String
+  }
+  private var searchIndex: [UUID: SearchEntry] = [:]
+
+  /// The chats whose title or any turn's text contains `query`, ignoring case and diacritics.
+  /// Reads the chats the store holds in memory (it loads all of them at start); each chat's folded
+  /// text is cached and rebuilt only when its revision or title changed, so a keystroke costs one
+  /// `contains` per chat. Safe from any thread.
+  public func chatIDs(matching query: String) -> Set<UUID> {
+    let needle = AgentChatSearch.folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
+    guard !needle.isEmpty else { return [] }
+    let (stale, live): ([AgentChat], Set<UUID>) = lock.withLock {
+      let live = Set(chats.map(\.id))
+      for id in searchIndex.keys where !live.contains(id) { searchIndex[id] = nil }
+      return (chats.filter { chat in
+        guard !chat.isInline, let entry = searchIndex[chat.id] else { return !chat.isInline }
+        return entry.revision != chat.revision || entry.title != chat.displayTitle
+      }, live)
+    }
+    // Built outside the lock: a chat is a value, and a writer must not wait on a long chat.
+    let built = stale.map { chat in
+      (chat.id, SearchEntry(revision: chat.revision, title: chat.displayTitle,
+                            text: AgentChatSearch.folded(chat.turns.map(AgentChatSearch.text(of:)).joined(separator: "\n"))))
+    }
+    return lock.withLock {
+      for (id, entry) in built where live.contains(id) { searchIndex[id] = entry }
+      var found: Set<UUID> = []
+      for (id, entry) in searchIndex where live.contains(id) {
+        if AgentChatSearch.folded(entry.title).contains(needle) || entry.text.contains(needle) { found.insert(id) }
+      }
+      return found
+    }
+  }
+
   /// The chat with a turn running, if any (one at a time across chats).
   public var runningChatID: UUID? { lock.withLock { chats.first { $0.runningTurn != nil }?.id } }
 

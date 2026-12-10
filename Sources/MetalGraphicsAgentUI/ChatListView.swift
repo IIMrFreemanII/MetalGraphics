@@ -23,6 +23,10 @@ public final class ChatListView: SingleChildElement {
   /// A rename was committed; nil or empty clears the custom title.
   public var onRename: ((UUID, String?) -> Void)?
   public var onDelete: ((UUID) -> Void)?
+  /// "Export as Markdown…" was chosen for a chat.
+  public var onExport: ((UUID) -> Void)?
+  /// The chats whose messages contain the search text (`AgentChatStore.chatIDs(matching:)`).
+  private let contentMatches: @Sendable (String) -> Set<UUID>
 
   private let search = TextField("", text: "", prompt: "Search chats").leadingIcon(.magnifier)
   private let rows = VStack(alignment: .leading, spacing: 0)
@@ -46,7 +50,8 @@ public final class ChatListView: SingleChildElement {
   private let dayFormatter = DateFormatter()
   private let weekdayFormatter = DateFormatter()
 
-  public override init() {
+  public init(contentMatches: @escaping @Sendable (String) -> Set<UUID> = { _ in [] }) {
+    self.contentMatches = contentMatches
     super.init()
     let spacing = Theme.current.spacing
     formatter.allowedUnits = [.minute, .hour]
@@ -132,20 +137,28 @@ public final class ChatListView: SingleChildElement {
   public var isRenaming: Bool { editing != nil }
 
   /// The chats a search and "Show all" leave: newest first.
-  private func visible() -> (chats: [AgentChatStore.ChatSummary], hidden: Int) {
+  private func visible() -> (chats: [AgentChatStore.ChatSummary], hidden: Int, inMessages: Set<UUID>) {
     let sorted = summaries.sorted { $0.updated > $1.updated }
     let needle = query.trimmingCharacters(in: .whitespaces)
     if !needle.isEmpty {
-      return (sorted.filter { $0.title.localizedCaseInsensitiveContains(needle) }, 0)
+      let inText = contentMatches(needle)
+      var inMessages: Set<UUID> = []
+      let kept = sorted.filter { chat in
+        if chat.title.localizedCaseInsensitiveContains(needle) { return true }
+        guard inText.contains(chat.id) else { return false }
+        inMessages.insert(chat.id)
+        return true
+      }
+      return (kept, 0, inMessages)
     }
-    guard !showsAll, sorted.count > Self.collapsedCount else { return (sorted, 0) }
-    return (Array(sorted.prefix(Self.collapsedCount)), sorted.count)
+    guard !showsAll, sorted.count > Self.collapsedCount else { return (sorted, 0, []) }
+    return (Array(sorted.prefix(Self.collapsedCount)), sorted.count, [])
   }
 
   private func rebuild(_ context: UIContext, now: Date) {
-    let (chats, total) = visible()
+    let (chats, total, inMessages) = visible()
     let next = chats.map {
-      Row(id: $0.id, title: $0.title, detail: timeLabel($0.updated, now: now), selected: $0.id == selectedID, editing: $0.id == editing)
+      Row(id: $0.id, title: $0.title, detail: inMessages.contains($0.id) ? "in messages" : timeLabel($0.updated, now: now), selected: $0.id == selectedID, editing: $0.id == editing)
     }
     if next != shown {
       shown = next
@@ -185,6 +198,7 @@ public final class ChatListView: SingleChildElement {
       self?.onSelect?(id)
     }).contextMenu { [weak self] in
       MenuItem("Rename…") { self?.beginRename(id) }
+      MenuItem("Export as Markdown…") { self?.onExport?(id) }
       MenuItem("Delete…", role: .destructive) { self?.askDelete(id) }
     }
   }
