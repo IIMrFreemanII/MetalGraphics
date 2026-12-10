@@ -67,9 +67,10 @@ These live in `HeadlessQuery.swift`. The labels they match are the `Text`s a use
 | `find(text:)`, `element(text:)` | A `Text` showing exactly that. `element` takes the first one shown, and prefers one inside something pressable. |
 | `find(id:)`, `element(id:)` | An element tagged `.id(_:)`. |
 | `find(T.self, where:)` | Elements by type. |
-| `control(labelled:)` | The `FormControl` whose label is that text, or the text field whose prompt is. |
+| `control(labelled:)` | The `FormControl` named that by `.accessibilityLabel` or whose label is that text, or the text field whose prompt is. |
+| `element(_:in:)` | The shown text, or the element named by `.accessibilityLabel`; with `in:`, the one beside what that names: `element("Delete", in: "Milk")` in a list where every row has a "Delete". |
 | `panel(_ id:)` | A dock panel's tab. |
-| `tap(_:)`, `type(_:into:)`, `toggle(_:)` | The query, then the action. |
+| `tap(_:in:)`, `type(_:into:)`, `toggle(_:)` | The query, then the action. `tap` takes the first of several matches; `in:` names the row's title to pick one (`tap("Delete", in: "Milk")`). |
 | `shows(_:)`, `shownTexts`, `describeTree()` | What is on screen. |
 
 An element counts as shown when:

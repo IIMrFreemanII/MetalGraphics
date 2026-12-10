@@ -252,7 +252,8 @@ import simd
   /// Polls a condition until it holds or `timeout` seconds (5) pass. Headless, each poll
   /// advances the fake clock one frame, so animations and timers run.
   ///
-  /// - An element: `label`, `labelContains`, `type`, `element` (an ID), optionally `expected`
+  /// - An element: `label`, `labelContains`, `type`, `element` (an ID), `within` (the label of
+  ///   what is beside it, a row's title), optionally `expected`
   ///   fields; `absent: true` waits for no such element to be visible.
   /// - A command: `command` and `arguments`, with `expected` fields of its result (dotted paths:
   ///   `"running": false`, `"selectedIDs.0"`).
@@ -313,7 +314,7 @@ import simd
       return (idle, ["idle": .bool(idle)])
     }
     var query: [String: AutomationValue] = ["op": "inspect", "visible": true, "limit": 1000, "window": window]
-    for key in ["label", "type", "role", "element"] where condition[key] != .null { query[key] = condition[key] }
+    for key in ["label", "type", "role", "element", "within"] where condition[key] != .null { query[key] = condition[key] }
     guard query["label"] != nil || query["element"] != nil || query["type"] != nil || condition["labelContains"] != .null else {
       throw AutomationError("invalid_argument", "until needs label, labelContains, type, element, command or idle.")
     }

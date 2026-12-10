@@ -40,6 +40,7 @@ public enum AgentUITools {
     "element": ["type": "string", "description": "An element id from ui_inspect (\"e12\", in the window it named) or the graph (mg://element/<window>:e12)."],
     "label": ["type": "string", "description": "The element's label: its text, a field's prompt or an icon's tooltip."],
     "type": ["type": "string", "description": "Narrows a label to one type, e.g. ListRow or Button."],
+    "within": ["type": "string", "description": "Picks one of several elements with the same label by the label beside it: the Delete in the row titled Milk is label Delete, within Milk."],
     "window": ["type": "string", "description": "A window id (default: the key window, or the element's)."],
   ]
 
@@ -133,7 +134,7 @@ public enum AgentUITools {
 
   /// The target fields of a request, with the window an element id names.
   private static func targeted(_ a: AutomationValue, into request: inout [String: AutomationValue]) {
-    for key in ["label", "type", "window"] where a[key] != .null { request[key] = a[key] }
+    for key in ["label", "type", "within", "window"] where a[key] != .null { request[key] = a[key] }
     if let element = a["element"].string {
       var id = elementID(element)
       if isShortID(id), let window = a["window"].string ?? shortIDs.window(of: id) { id = window + ":" + id }
