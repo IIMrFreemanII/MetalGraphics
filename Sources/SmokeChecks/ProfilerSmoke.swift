@@ -3,7 +3,7 @@ import MetalGraphicsAutomationProtocol
 import MetalGraphicsSmoke
 
 /// The Profiler app: its empty state, a synthetic capture selected frame and zone by command, a
-/// save and reopen, Live and Paused, and the bottom tabs.
+/// save and reopen, the header and its details, and the bottom tabs.
 public enum ProfilerSmoke {
   public static let suite = SmokeSuite(
     "Profiler", width: 1240, height: 840, stateCommands: ["profiler.inspect"],
@@ -58,12 +58,20 @@ public enum ProfilerSmoke {
       try expect(reset["tabGroups"].array?.count == 1, "one group again: \(reset.compact)")
     }
 
-    Check("follow toggle") { s in
+    Check("header") { s in
+      let empty = try await s.command("profiler.inspect")
+      try expect(empty["header"]["live"] == .null, "no numbers without frames: \(empty.compact)")
       _ = try await s.command("profiler.synthetic")
-      try await s.act("click", label: "Paused")
+      let loaded = try await s.command("profiler.inspect")
+      try expect(loaded["header"]["summaryOf"].string == "capture", "a capture's summary: \(loaded.compact)")
+      try expect(loaded["header"]["followEnabled"].bool == false, "Follow waits for a recording: \(loaded.compact)")
+      try await s.act("click", label: "Status")
+      try await s.eventually("details open", equals: true) { try await s.command("profiler.statusDetails")["open"].bool ?? false }
+      try await s.eventually("the details list the frame times", equals: true) { try await s.shows("Frame time · whole capture") }
+      _ = try await s.command("profiler.statusDetails", ["open": false])
+      _ = try await s.command("profiler.follow", ["on": false])
       try await s.eventually("follow off", equals: false) { try await s.command("profiler.inspect")["follow"].bool ?? true }
-      try await s.act("click", label: "Live")
-      try await s.eventually("follow on", equals: true) { try await s.command("profiler.inspect")["follow"].bool ?? false }
+      _ = try await s.command("profiler.follow", ["on": true])
     }
 
     Check("tabs") { s in

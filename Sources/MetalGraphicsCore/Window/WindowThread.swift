@@ -163,6 +163,9 @@ public final class WindowHandle: @unchecked Sendable {
   private var events: [InputEvent] = []
   /// See `titleBarDragRegions`.
   private var dragRegions: [float4] = []
+  /// See `titleBarRowHeight`, and who is told when it changes.
+  private var rowHeight: Float = 0
+  private var rowHeightChanged: (@Sendable () -> Void)?
   private var isClosed = false
   /// The window's thread's alone: set once the renderer is made there, cleared as it closes.
   fileprivate var renderer: RootViewRenderer?
@@ -185,11 +188,32 @@ public final class WindowHandle: @unchecked Sendable {
     return self.dragRegions
   }
 
+  /// The height of the bar the tree draws in the title bar's row: the bottom of the lowest drag
+  /// region that starts at the window's top (a 52 pt header, a dock's 40 pt row), or 0 with none.
+  /// A translucent window's view centres the traffic lights in it.
+  public var titleBarRowHeight: Float {
+    self.lock.lock()
+    defer { self.lock.unlock() }
+    return self.rowHeight
+  }
+
+  /// `body` runs on the main thread after `titleBarRowHeight` changed.
+  package func onTitleBarRowHeightChange(_ body: @escaping @Sendable () -> Void) {
+    self.lock.lock()
+    self.rowHeightChanged = body
+    self.lock.unlock()
+  }
+
   /// On the window's thread, after a layout that changed them.
   package func setTitleBarDragRegions(_ regions: [float4]) {
+    var row: Float = 0
+    for r in regions where r.y < 0.5 { row = max(row, r.y + r.w) }
     self.lock.lock()
     self.dragRegions = regions
+    let notify = row != self.rowHeight ? self.rowHeightChanged : nil
+    self.rowHeight = row
     self.lock.unlock()
+    if let notify { DispatchQueue.main.async(execute: notify) }
   }
 
   /// A window with no thread of its own: `start` makes its renderer at once, on the calling

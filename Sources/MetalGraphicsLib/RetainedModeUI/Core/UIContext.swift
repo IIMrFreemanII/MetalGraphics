@@ -442,6 +442,14 @@ public class UIContext {
     self.addPending([.layout, .hitGrid, .render])
   }
 
+  /// For an element that changes what is inside it while it is being sized (the parts a narrow
+  /// window drops, decided from the width it is offered), before it sizes its children: the sizes
+  /// measured so far in this pass, through `measure`, are measured again where asked. Mark what
+  /// changed with `invalidateLayout(of:)` too. Costs the re-measures, in this pass only.
+  public func discardMeasurementsOfThisPass() {
+    LayoutPass.generation &+= 1
+  }
+
   public func invalidate(_ kinds: Invalidation = .render) -> Void {
     if kinds.contains(.layout) {
       // Not said what changed: everything is sized again (`UIElement.layoutSize`).

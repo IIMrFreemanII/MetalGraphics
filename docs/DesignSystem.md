@@ -136,7 +136,7 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
 - **`FlameGraph(nodes:)`** (and `ui.flameGraph`): an icicle of aggregated zones, drawn and
   labelled as the track's boxes are (`FlameGraphEngine`).
 - **`Image(icon: .folder)`**: the design's glyphs (`ThemeIcon`: chevrons, folder, document,
-  magnifier, cross, up-down arrows, check), SVGs baked once into the atlas and tinted like text.
+  magnifier, cross, up-down arrows, check, `compare` and `save` among them), SVGs baked once into the atlas and tinted like text.
 - **`AnimatedIcon(.folder)`**: the 63 animated glyphs (`AnimatedGlyph`) of the Claude Design
   template "Animated icons": its 56 (chevrons, folder, document, trash, bell, lock, eye,
   play/pause, sort, splits, sidebars, the Swift and file-type documents, language badges…) and
@@ -260,6 +260,13 @@ title bar's row.
   main thread (`WindowHandle.titleBarDragRegions`), and `RetainedLayerView.mouseDown` drags the
   window from there (`performDrag`), or zooms it on a double click; the tree never hears of that
   press. Everything else in the row takes clicks as usual.
+- **Traffic lights in a taller bar.** The drag regions also say how tall the bar in the title
+  bar's row is (`WindowHandle.titleBarRowHeight`: the bottom of the lowest region starting at the
+  window's top, a 52 pt header or a dock's 40 pt row). Where it is taller than the system's title
+  bar, the window's view centres the traffic lights in it, as the canvas does, growing the title
+  bar's container to the bar so the buttons stay whole and clickable, and claims presses in the
+  whole bar for the tree. It runs again after each resize and on leaving full screen; in full
+  screen AppKit's place stands. Headless windows have no traffic lights.
 - A headless translucent window has `TitleBarInsets.standard` (32, 78); `HeadlessWindow` counts
   presses on the drag regions (`titleBarPresses`).
 

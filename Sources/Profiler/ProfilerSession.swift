@@ -138,6 +138,8 @@ final class ProfilerSession: @unchecked Sendable {
   private(set) var bytesReceived = 0
   private(set) var recordingStartedAt: Date?
   private(set) var attachSheetOpen = false
+  /// Whether the header's details popover is open.
+  private(set) var statusDetailsOpen = false
   /// The last thing that went wrong (a file that would not open, a refused request); the status
   /// line shows it until something succeeds.
   private(set) var notice: String?
@@ -204,6 +206,7 @@ final class ProfilerSession: @unchecked Sendable {
       self.bytesReceived = 0
       self.recordingStartedAt = nil
       self.attachSheetOpen = false
+      self.statusDetailsOpen = false
       self.notice = nil
       self.timelineMoved = false
       self.syntheticSymbols = false
@@ -722,6 +725,14 @@ final class ProfilerSession: @unchecked Sendable {
     self.lock.withLock {
       guard self.attachSheetOpen != open else { return }
       self.attachSheetOpen = open
+      self.changed()
+    }
+  }
+
+  func setStatusDetailsOpen(_ open: Bool) {
+    self.lock.withLock {
+      guard self.statusDetailsOpen != open else { return }
+      self.statusDetailsOpen = open
       self.changed()
     }
   }

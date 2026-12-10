@@ -283,6 +283,15 @@ extension UIElementWrapping where Self: UIElement {
     return self
   }
 
+  /// Hides or shows this element after it was built, as `hidden()` does: still laid out, neither
+  /// drawn nor hit. Rebuilds the window's draw order, so for a change now and then (a part a
+  /// narrow window drops), not per frame.
+  public func setHidden(_ hidden: Bool, _ context: UIContext) {
+    guard hidden != self.isHidden else { return }
+    self.isHidden = hidden
+    context.invalidate([.treeOrder, .hitGrid, .render])
+  }
+
   /// With false, the pointer passes through this element and everything in it — no hover, tap,
   /// press, scroll or drop — to what is underneath. It is still drawn, and still reached with
   /// Tab.

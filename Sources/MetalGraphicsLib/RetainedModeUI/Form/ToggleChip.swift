@@ -63,6 +63,19 @@ public final class ToggleChip : SingleChildElement {
     self.fill.setColor(value ? ToggleChipMetrics.onColor : ToggleChipMetrics.offColor, context, animation: animation)
   }
 
+  /// Dimmed and not pressable, as a disabled button.
+  public var isDisabled: Bool { self.button.isDisabled }
+
+  public func setDisabled(_ value: Bool, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
+    self.button.setDisabled(value, context, animation: animation)
+  }
+
+  /// Built disabled: `.disabled(true)`.
+  public func disabled(_ value: Bool) -> Self {
+    _ = self.button.disabled(value)
+    return self
+  }
+
   public func setTitle(_ value: String, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.button.setTitle(value, context, animation: animation)
   }

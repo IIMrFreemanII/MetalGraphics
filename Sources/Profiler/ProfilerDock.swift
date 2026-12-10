@@ -27,11 +27,16 @@ enum ProfilerDock {
     }
     let space = DockSpace(name: "profiler", kinds: tabs + [
       DockPanelKind(timelineKind, title: "Timeline", showsBar: false, closable: false) { _ in
+        // The frames at the top at their own height, the lanes (which scroll) under them in what
+        // is left, at least one lane tall; in a panel shorter than that, the bottom is cut, never
+        // the frames header.
         VStack(spacing: 0) {
           FramesView()
           Rectangle(.separator).frame(height: 0.5)
-          TimelineView().frame(maxWidth: .infinity, maxHeight: .infinity)
+          TimelineView().frame(minHeight: TimelineView.laneHeight, maxHeight: .infinity).frame(maxWidth: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .clipped()
       },
       DockPanelKind(inspectorKind, title: "Zone", showsBar: false, closable: false) { _ in ZoneInspector() },
     ]) {

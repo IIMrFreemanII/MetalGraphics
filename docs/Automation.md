@@ -278,12 +278,13 @@ The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling bu
 
 | Command | Arguments |
 | --- | --- |
-| `profiler.inspect` | none: `status` (idle, attached, recording, launching, reconnecting, failed), `target` (`app`, `pid`), `captureName`, `captureURL`, `frameCount`, `drawn`, `sessions`, `threads`, `selectedFrame`, `range` (`from`, `to`), `selectedZone` (`thread`, `index`, `name`), `follow`, `tab`, `visible` (`start`, `end` ms), `baseline`, `flameSource`, `flameFocus`, `selectedElement`, `redrawMetric`, `dropped`, `revision`, `panels` (`details`, `inspector`; null once the panels are moved out of the default arrangement), `tabGroups` (each dock group holding a tab: `host`, its `tabs` in order, the `front` one) |
+| `profiler.inspect` | none: `status` (idle, attached, recording, launching, reconnecting, failed), `target` (`app`, `pid`), `captureName`, `captureURL`, `frameCount`, `drawn`, `sessions`, `threads`, `selectedFrame`, `range` (`from`, `to`), `selectedZone` (`thread`, `index`, `name`), `follow`, `tab`, `visible` (`start`, `end` ms), `baseline`, `flameSource`, `flameFocus`, `selectedElement`, `redrawMetric`, `dropped`, `revision`, `panels` (`details`, `inspector`; null once the panels are moved out of the default arrangement), `header` (what the header shows: `state`, `notice`, `follow`, `followEnabled` (only while recording), `detailsOpen`, `summaryOf` (`live`, `capture` or `range`; null with no frames) and `live`: `meanMs`, `p95Ms`, `fps`, `frames`, `total`, `notDrawn`, `elapsedSeconds`, `bytes`, `dropped`, `sparkPoints`, and the two lines as `text` and `second`), `tabGroups` (each dock group holding a tab: `host`, its `tabs` in order, the `front` one) |
 | `profiler.list` | none: `targets`, the running profiling builds (`app`, `pid`, `configuration`, `socket`) |
 | `profiler.attach` / `profiler.detach` | `pid` or `app`; `target_not_found` |
 | `profiler.launch` | `app`, optional `configuration` (`debug`/`release`) and `sampler`: builds it with `MG_PROFILER=1` in `.build/profiler`, starts it, attaches and records. It returns at once; watch `status` with `wait` |
 | `profiler.record` / `profiler.stop` | `record` takes optional `sampler` and `allocations` (both on by default) |
-| `profiler.follow` | `on`: Live (true) or Paused |
+| `profiler.follow` | `on`: follow the newest frame while recording (true) or stay (false), what the `Follow` chip does |
+| `profiler.statusDetails` | optional `open` (true or false: the header's details popover, what clicking `Status` does; `no_frames` with nothing captured): the popover's fields, `state`, `elapsed`, `notice`, `open` and `sections` (`Target`, `Connection`, `Frame time · …`, `Capture`), each with `rows` (`title`, `value`, `warns`) |
 | `profiler.open` / `profiler.save` / `profiler.openBaseline` | `path` of a `.mgtrace` |
 | `profiler.synthetic` | optional `frames`, `seed`, and `baseline` (true loads it as the baseline): a generated capture, for demos and tests |
 | `profiler.useAsBaseline` | none: the capture on screen becomes the baseline |
@@ -302,11 +303,11 @@ The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling bu
 | `profiler.spikes` | optional `count`: the slowest frames and the zones that grew in them |
 | `profiler.redraws` | optional `element`: per-element counts (`type`, `count`, `layouts`, `renders`, `lastCause`), or that element's trail |
 | `profiler.compare` | none: the baseline against the capture (`a`, `b` frame stats; `rows` with `aMeanMs`, `bMeanMs`, `deltaPercent`); `no_baseline` |
-| `state.save`, `state.restore` | the capture file, the selection, the tab and Live/Paused |
+| `state.save`, `state.restore` | the capture file, the selection, the tab and Follow |
 
 Controls are found by their labels:
 
-- **Title bar:** `Target` (a menu with `Attach…`, `Launch…`, `Open Capture…`, `Save Capture…`, `Open Baseline…` and each running build), `Record`/`Stop`, `Live`, `Paused`, `Compare…`, `Save…`.
+- **Title bar:** `Target` (a menu with `Attach…`, `Launch…`, `Open Capture…`, `Save Capture…`, `Open Baseline…` and each running build), `Record`/`Stop` (the elapsed time inside Stop), `Follow` (a chip, enabled while recording), `Status` (the sparkline `Frame time`, a chart, and the numbers: opens the details popover, whose rows are found by their titles and which has `Save Capture…` and `Reveal in Finder`), and the icon buttons `Compare with Baseline…` and `Save Capture…` (by their `.help`). Narrow windows drop the sparkline (under 900 pt), the second lines (under 800) and the p95 (under 680); the buttons stay.
 - **Frames and timeline:** the `Frames` strip, the `Timeline` with a track per thread, `GPU`, `Samples`, `Allocations`, `Dirty cells`.
 - **Dock tabs:** `Flame graph`, `Stats`, `Redraws`, `Allocations`, `Compare` (item type `Tab`), each a dock panel of its own: drag a tab (`act drag` from its label) to reorder it, onto another group's middle or edge marker, or out of the window into a window of its own (`profiler.moveTab` does the same). None can be closed.
 - **Panels:** the timeline, the tabs and the zone inspector are dock panels; the sash between two resizes them (drag it, `act drag`; it has no label).
