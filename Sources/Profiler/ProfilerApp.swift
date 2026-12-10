@@ -1,6 +1,48 @@
+import AppKit
+import Foundation
+import MetalGraphicsAutomation
 import MetalGraphicsLib
 
+/// `swift run Profiler [capture.mgtrace]`: attaches to a running profiling build (or builds and
+/// launches one, or opens a saved capture), records live, and shows a frame strip, a timeline per
+/// thread and the selected zone. docs/ProfilerPlan.md.
 @main
 enum ProfilerApp {
-  static func main() {}
+  @MainActor static func main() {
+    AutomationFrameStats.isRecording = true
+    if AutomationHost.runHeadlessIfRequested(automation) { return }
+    RetainedApplication.run(scenes: [scene]) {
+      AutomationHost.enableLiveIfRequested(commands: automationCommands)
+      start()
+    } menus: { _, _ in }
+  }
+
+  static let scene = RetainedScene(
+    "Profiler", id: "profiler", kind: .single, defaultSize: CGSize(width: 1240, height: 840), chrome: .translucent
+  ) { _ in
+    ProfilerRoot()
+  }
+
+  /// A capture named on the command line opens at launch.
+  @MainActor static func start() {
+    if let path = CommandLine.arguments.dropFirst().first(where: { $0.hasSuffix(".mgtrace") }) {
+      do {
+        try ProfilerSession.shared.open(URL(fileURLWithPath: path))
+      } catch {
+        ProfilerSession.shared.setNotice("Could not open \(path): \(error)")
+      }
+    }
+  }
+
+  /// The app as automation launches it headless: each launch starts from an empty session.
+  @MainActor static var automation: AutomationApp {
+    AutomationApp(scenes: [scene], configure: { _ in ProfilerSession.shared.reset() }, commands: automationCommands)
+  }
+
+  /// `profiler.*` and `state.*`.
+  @MainActor static var automationCommands: [String: AutomationHost.Command] {
+    let commands = ProfilerAutomation.commands
+    // next: agent commands (`chat.*`, `agent.*`, `graph.*`) merge here.
+    return commands
+  }
 }

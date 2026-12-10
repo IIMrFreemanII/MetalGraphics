@@ -1,0 +1,239 @@
+import Foundation
+import MetalGraphicsAutomation
+import MetalGraphicsLib
+import ProfilerModel
+import ProfilerRuntime
+
+/// The `profiler.*` commands: each one calls the session method the window's own controls call.
+/// Their results read the session after the windows have taken in the change.
+enum ProfilerAutomation {
+  private static var session: ProfilerSession { .shared }
+
+  static func invalid(_ message: String) -> AutomationError {
+    AutomationError("invalid_argument", message)
+  }
+
+  private static func int(_ a: AutomationValue, _ key: String) -> Int? {
+    a[key].number.map { Int($0) }
+  }
+
+  private static func url(_ a: AutomationValue, _ key: String = "path") throws -> URL {
+    guard let path = a[key].string, path.hasPrefix("/") else { throw invalid("\(key) must be an absolute path.") }
+    return URL(fileURLWithPath: path)
+  }
+
+  private static func target(_ a: AutomationValue) throws -> ProfilerTarget {
+    let targets = session.targets()
+    if let pid = int(a, "pid") {
+      guard let found = targets.first(where: { Int($0.pid) == pid }) else { throw AutomationError("not_found", "No profiling build with pid \(pid) is running.") }
+      return found
+    }
+    if let app = a["app"].string {
+      guard let found = targets.first(where: { $0.app == app }) else { throw AutomationError("not_found", "No profiling build of \(app) is running.") }
+      return found
+    }
+    throw invalid("attach needs a pid or an app.")
+  }
+
+  private static func targetJSON(_ t: ProfilerTarget) -> AutomationValue {
+    ["app": .string(t.app), "pid": .number(Double(t.pid)), "configuration": .string(t.configuration), "socket": .string(t.socket)]
+  }
+
+  /// (The host adds `frames`, `time` and `idle` to every result, so the capture's frame count is `frameCount`.)
+  static func inspect() -> AutomationValue {
+    session.withLock {
+      let s = session
+      var out: [String: AutomationValue] = [
+        "status": .string(s.status.name), "statusText": .string(s.status.text), "captureName": .string(s.captureName),
+        "frameCount": .number(Double(s.capture.frames.count)),
+        "drawn": .number(Double(s.capture.frames.filter(\.drawn).count)),
+        "sessions": .number(Double(s.capture.sessions.count)), "threads": .number(Double(s.capture.threads.count)),
+        "follow": .bool(s.follow), "tab": .string(s.bottomTab.rawValue),
+        "visible": ["start": .number(s.visibleStart), "end": .number(s.visibleEnd)],
+        "revision": .number(Double(s.revision)), "dropped": .number(Double(s.capture.dropped)),
+        "attachSheet": .bool(s.attachSheetOpen),
+      ]
+      if let t = s.target { out["target"] = ["app": .string(t.app), "pid": .number(Double(t.pid))] }
+      if let url = s.captureURL { out["captureURL"] = .string(url.path) }
+      if let frame = s.selectedFrame { out["selectedFrame"] = .number(Double(frame)) }
+      if let r = s.frameRange { out["range"] = ["from": .number(Double(r.lowerBound)), "to": .number(Double(r.upperBound - 1))] }
+      if let z = s.selectedZone, let thread = s.capture.thread(id: z.thread), z.index < thread.zones.count {
+        out["selectedZone"] = ["thread": .number(Double(z.thread)), "index": .number(Double(z.index)), "name": .string(s.capture.name(thread.zones.name[z.index]))]
+      }
+      if let name = s.baselineName { out["baseline"] = .string(name) }
+      if let notice = s.notice { out["notice"] = .string(notice) }
+      return .object(out)
+    }
+  }
+
+  private static func statsJSON(_ s: FrameStats) -> AutomationValue {
+    [
+      "count": .number(Double(s.frames)), "drawn": .number(Double(s.drawn)), "meanMs": .number(s.meanMs), "p50Ms": .number(s.p50Ms),
+      "p95Ms": .number(s.p95Ms), "maxMs": .number(s.maxMs), "slow": .number(Double(s.slow)), "wakes": .number(Double(s.wakes)),
+    ]
+  }
+
+  /// `from`/`to` (inclusive frame indices) as a range; nil when neither is given.
+  private static func range(_ a: AutomationValue) throws -> Range<Int>? {
+    let from = int(a, "from"), to = int(a, "to")
+    guard from != nil || to != nil else { return nil }
+    let count = session.capture.frames.count
+    let lo = from ?? 0
+    let hi = (to ?? count - 1) + 1
+    guard lo >= 0, hi > lo, hi <= count else { throw invalid("from and to must be frames of the capture (0...\(count - 1)).") }
+    return lo..<hi
+  }
+
+  @MainActor static var commands: [String: AutomationHost.Command] {
+    var c: [String: AutomationHost.Command] = [:]
+    c["profiler.inspect"] = { _ in inspect() }
+    c["profiler.list"] = { _ in ["targets": .array(session.targets().map(targetJSON))] }
+    c["profiler.attach"] = { a in
+      let target = try target(a)
+      do { try session.attach(target) } catch { throw AutomationError("attach_failed", "\(error)") }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.detach"] = { _ in
+      session.detach()
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.launch"] = { a in
+      guard let app = a["app"].string, Launcher.apps.contains(app) else { throw invalid("app must be one of \(Launcher.apps.joined(separator: ", ")).") }
+      let configuration = a["configuration"].string ?? "debug"
+      guard ["debug", "release"].contains(configuration) else { throw invalid("configuration must be debug or release.") }
+      session.launch(app: app, configuration: configuration, sampler: a["sampler"].bool ?? true)
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.record"] = { a in
+      do { try session.record(sampler: a["sampler"].bool ?? true, allocations: a["allocations"].bool ?? true) } catch {
+        throw AutomationError("record_failed", "\(error)")
+      }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.stop"] = { _ in
+      do { try session.stop() } catch { throw AutomationError("stop_failed", "\(error)") }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.follow"] = { a in
+      guard let on = a["on"].bool else { throw invalid("on must be true or false.") }
+      session.setFollow(on)
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.open"] = { a in
+      do { try session.open(try url(a)) } catch let error as AutomationError { throw error } catch {
+        throw AutomationError("open_failed", "\(error)")
+      }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.save"] = { a in
+      do { try session.save(to: try url(a)) } catch let error as AutomationError { throw error } catch {
+        throw AutomationError("save_failed", "\(error)")
+      }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.openBaseline"] = { a in
+      do { try session.openBaseline(try url(a)) } catch let error as AutomationError { throw error } catch {
+        throw AutomationError("open_failed", "\(error)")
+      }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.synthetic"] = { a in
+      let frames = int(a, "frames") ?? 240
+      guard (1...20000).contains(frames) else { throw invalid("frames must be 1...20000.") }
+      let seed = UInt64(a["seed"].number ?? 1)
+      if a["baseline"].bool == true {
+        session.setBaseline(SyntheticCapture.make(frames: frames, seed: seed), name: "Synthetic baseline")
+      } else {
+        session.loadSynthetic(frames: frames, seed: seed)
+      }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.selectFrames"] = { a in
+      let count = session.capture.frames.count
+      if let frame = int(a, "frame") {
+        guard (0..<count).contains(frame) else { throw invalid("frame must be 0..<\(count).") }
+        session.selectFrame(frame)
+      } else if a["from"] != .null || a["to"] != .null {
+        session.selectRange(try range(a))
+      } else {
+        session.selectRange(nil)
+        session.selectFrame(nil)
+      }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.selectZone"] = { a in
+      guard let name = a["name"].string else { throw invalid("name is required.") }
+      let frame = int(a, "frame")
+      guard session.selectZone(named: name, in: frame) else {
+        throw AutomationError("not_found", "No zone named \(name) in \(frame.map { "frame \($0)" } ?? "the selected frame").")
+      }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.timeline"] = { a in
+      guard let start = a["start"].number, let end = a["end"].number, end > start else { throw invalid("start and end are milliseconds with end > start.") }
+      session.setTimeline(start: start, end: end)
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.tab"] = { a in
+      guard let name = a["tab"].string, let tab = BottomTab(rawValue: name) else {
+        throw invalid("tab must be one of \(BottomTab.allCases.map(\.rawValue).joined(separator: ", ")).")
+      }
+      session.setTab(tab)
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.frames"] = { a in statsJSON(session.capture.frameStats(try range(a))) }
+    c["profiler.zones"] = { a in
+      let top = int(a, "top") ?? 20
+      let stats = session.capture.zoneStats(try range(a)).prefix(max(top, 0))
+      return ["zones": .array(stats.map {
+        ["name": .string($0.name), "count": .number(Double($0.count)), "totalMs": .number($0.totalMs), "selfMs": .number($0.selfMs),
+         "meanMs": .number($0.meanMs), "p95Ms": .number($0.p95Ms), "maxMs": .number($0.maxMs)]
+      })]
+    }
+    c["profiler.spikes"] = { a in
+      let spikes = session.capture.spikes(count: int(a, "count") ?? 5)
+      return ["spikes": .array(spikes.map { spike in
+        ["frame": .number(Double(spike.frame)), "ms": .number(spike.ms),
+         "zones": .array(spike.zones.map { ["name": .string($0.name), "ms": .number($0.ms), "medianMs": .number($0.medianMs)] })]
+      })]
+    }
+    c["state.save"] = { _ in
+      session.withLock {
+        var out: [String: AutomationValue] = ["tab": .string(session.bottomTab.rawValue), "follow": .bool(session.follow)]
+        if let url = session.captureURL { out["captureURL"] = .string(url.path) }
+        if let frame = session.selectedFrame { out["selectedFrame"] = .number(Double(frame)) }
+        if let r = session.frameRange { out["range"] = ["from": .number(Double(r.lowerBound)), "to": .number(Double(r.upperBound - 1))] }
+        return .object(out)
+      }
+    }
+    c["state.restore"] = { a in
+      if let path = a["captureURL"].string, FileManager.default.fileExists(atPath: path) {
+        try? session.open(URL(fileURLWithPath: path))
+      }
+      let count = session.capture.frames.count
+      if let frame = int(a, "selectedFrame"), (0..<count).contains(frame) { session.selectFrame(frame) }
+      if a["range"] != .null, let from = int(a["range"], "from"), let to = int(a["range"], "to"), from >= 0, to >= from, to < count {
+        session.selectRange(from..<(to + 1))
+      }
+      if let name = a["tab"].string, let tab = BottomTab(rawValue: name) { session.setTab(tab) }
+      if let follow = a["follow"].bool { session.setFollow(follow) }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    return c
+  }
+}
