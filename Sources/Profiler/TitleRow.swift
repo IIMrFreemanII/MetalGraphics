@@ -60,6 +60,8 @@ final class TitleRow: SessionObserver {
   private let nameText = Text("No target").font(.headline).lineLimit(1)
   private let detailText = Text("Not attached").font(.footnote).foregroundColor(.secondaryLabel).lineLimit(1)
   private let recordButton: Button
+  private let recordText: Text
+  private var recordShown: Bool?
   private let elapsedText = Text("").font(.system(size: 12, design: .monospaced)).foregroundColor(.destructive)
   private let followPicker: Picker
   private let compareButton: Button
@@ -71,15 +73,23 @@ final class TitleRow: SessionObserver {
 
   override init() {
     let session = ProfilerSession.shared
-    recordButton = Button("Record") {
-      if session.isRecording {
-        inBackground { try session.stop() }
-      } else if session.target != nil {
-        inBackground { try session.record(sampler: session.launchSampler) }
-      } else {
-        session.setAttachSheet(true)
+    let recordText = Text("Record")
+    self.recordText = recordText
+    recordButton = Button(
+      action: {
+        if session.isRecording {
+          inBackground { try session.stop() }
+        } else if session.target != nil {
+          inBackground { try session.record(sampler: session.launchSampler) }
+        } else {
+          session.setAttachSheet(true)
+        }
+      },
+      label: {
+        Self.recordMark(recording: false)
+        recordText
       }
-    }
+    ).buttonStyle(.bordered)
     followPicker = Picker(
       "Follow", selection: "Live",
       onSelectionChange: Picker.adapt { (value: String) in session.setFollow(value == "Live") }
@@ -103,7 +113,6 @@ final class TitleRow: SessionObserver {
     leftProbe = TitleProbe(chip, clearsTrafficLights: true)
     middleProbe = TitleProbe(HStack(spacing: 12) {
       recordButton
-      elapsedText
       followPicker.frame(width: 250)
     })
     rightProbe = TitleProbe(HStack(spacing: 8) {
@@ -146,10 +155,21 @@ final class TitleRow: SessionObserver {
       nameText.setText(hasFrames ? name : "No target", context)
       detailText.setText(status == .idle ? (hasFrames ? "Capture" : "Not attached") : status.text, context)
     }
-    recordButton.setTitle(recording ? "Stop" : "Record", context)
-    elapsedText.setText(recording ? "\(seconds) s" : "", context)
+    recordText.setText(recording ? "Stop" : "Record", context)
+    elapsedText.setText("\(seconds) s", context)
+    if recordShown != recording {
+      recordShown = recording
+      let mark = Self.recordMark(recording: recording)
+      recordButton.replaceChildren(recording ? [mark, recordText, elapsedText] : [mark, recordText], context)
+    }
     followPicker.setSelection(follow ? "Live" : "Paused", context)
     saveButton.setDisabled(!hasFrames, context)
+  }
+
+  /// The board's mark: a 9 pt dot in the destructive colour to record, a square in the label colour to stop.
+  private static func recordMark(recording: Bool) -> UIElement {
+    Rectangle(.clear).frame(width: 9, height: 9)
+      .background(recording ? .label : .destructive, in: UIShape.rect(cornerRadius: recording ? 1.5 : 4.5))
   }
 
   // MARK: Menu

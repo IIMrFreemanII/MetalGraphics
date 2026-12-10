@@ -31,6 +31,19 @@ enum FlameSource: String {
   case zones, samples
 }
 
+/// What the Redraws tab counts per element.
+enum RedrawMetric: String, CaseIterable {
+  case layout, draw, redraws
+
+  var title: String {
+    switch self {
+    case .layout: "Layout"
+    case .draw: "Draw"
+    case .redraws: "Redraws"
+    }
+  }
+}
+
 /// The profiler's single source of truth: the capture on screen, where it came from (a live
 /// connection, a file, a synthetic one), what is selected and which part of the timeline shows.
 /// The window and the `profiler.*` commands both change it through the same methods.
@@ -102,6 +115,15 @@ final class ProfilerSession: @unchecked Sendable {
   private(set) var bottomTab = BottomTab.flame
   private(set) var flameSource = FlameSource.zones
   private(set) var selectedElement: UInt64?
+  /// The zone the flame graph shows only the subtree of, as names from the outermost down; nil for all.
+  private(set) var flameFocus: [String]?
+  private(set) var redrawMetric = RedrawMetric.redraws
+  /// The Stats table's sort: a column's id and its direction.
+  private(set) var statsSort = "total"
+  private(set) var statsAscending = false
+  /// Whether Compare shows only zones that changed by more than 5 %, and which capture is A.
+  private(set) var compareOnlyChanged = false
+  private(set) var compareSwapped = false
   private(set) var baseline: Capture?
   private(set) var baselineName: String?
   /// Advances on any change a window must draw again for.
@@ -132,6 +154,8 @@ final class ProfilerSession: @unchecked Sendable {
   private var cachedSymbolicator: (images: Int, value: Symbolicator)?
   /// The derived data windows draw from, cached by what it depends on (see ProfilerSession+Data).
   var cache = DerivedCache()
+  /// The same for the bottom dock's tabs (see ProfilerSession+Dock).
+  var dock = DockCache()
 
   init() {}
 
@@ -159,6 +183,12 @@ final class ProfilerSession: @unchecked Sendable {
       self.bottomTab = .flame
       self.flameSource = .zones
       self.selectedElement = nil
+      self.flameFocus = nil
+      self.redrawMetric = .redraws
+      self.statsSort = "total"
+      self.statsAscending = false
+      self.compareOnlyChanged = false
+      self.compareSwapped = false
       self.baseline = nil
       self.baselineName = nil
       self.phases = PhaseCache()
@@ -169,6 +199,7 @@ final class ProfilerSession: @unchecked Sendable {
       self.timelineMoved = false
       self.syntheticSymbols = false
       self.cache = DerivedCache()
+      self.dock = DockCache()
       self.changed()
     }
   }
@@ -431,6 +462,8 @@ final class ProfilerSession: @unchecked Sendable {
     self.selectedFrame = nil
     self.frameRange = nil
     self.selectedZone = nil
+    self.selectedElement = nil
+    self.flameFocus = nil
     self.firstVisibleFrame = 0
     self.timelineMoved = false
     self.bytesReceived = 0
@@ -480,6 +513,7 @@ final class ProfilerSession: @unchecked Sendable {
 
   func setBaseline(_ capture: Capture, name: String) {
     self.lock.withLock {
+      self.compareSwapped = false
       self.baseline = capture
       self.baselineName = name
       self.changed()
@@ -576,7 +610,65 @@ final class ProfilerSession: @unchecked Sendable {
 
   func setFlameSource(_ source: FlameSource) {
     self.lock.withLock {
+      guard source != self.flameSource else { return }
       self.flameSource = source
+      self.flameFocus = nil
+      self.changed()
+    }
+  }
+
+  /// Shows only the subtree at `path` in the flame graph (nil: all of it).
+  func setFlameFocus(_ path: [String]?) {
+    self.lock.withLock {
+      let path = path?.isEmpty == true ? nil : path
+      guard path != self.flameFocus else { return }
+      self.flameFocus = path
+      self.changed()
+    }
+  }
+
+  func setRedrawMetric(_ metric: RedrawMetric) {
+    self.lock.withLock {
+      guard metric != self.redrawMetric else { return }
+      self.redrawMetric = metric
+      self.changed()
+    }
+  }
+
+  func setStatsSort(_ column: String, ascending: Bool) {
+    self.lock.withLock {
+      guard column != self.statsSort || ascending != self.statsAscending else { return }
+      self.statsSort = column
+      self.statsAscending = ascending
+      self.changed()
+    }
+  }
+
+  func setCompareOnlyChanged(_ on: Bool) {
+    self.lock.withLock {
+      guard on != self.compareOnlyChanged else { return }
+      self.compareOnlyChanged = on
+      self.changed()
+    }
+  }
+
+  func setCompareSwapped(_ on: Bool) {
+    self.lock.withLock {
+      guard on != self.compareSwapped else { return }
+      self.compareSwapped = on
+      self.changed()
+    }
+  }
+
+  /// Keeps a copy of the capture on screen as the baseline to compare against.
+  func useCaptureAsBaseline() throws {
+    try self.lock.withLock {
+      let url = FileManager.default.temporaryDirectory.appendingPathComponent("profiler-baseline-\(UUID().uuidString).mgtrace")
+      defer { try? FileManager.default.removeItem(at: url) }
+      try self.capture.save(to: url)
+      self.baseline = try Capture.load(url)
+      self.baselineName = self.captureName
+      self.compareSwapped = false
       self.changed()
     }
   }

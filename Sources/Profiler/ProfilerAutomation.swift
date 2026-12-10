@@ -51,8 +51,11 @@ enum ProfilerAutomation {
         "follow": .bool(s.follow), "tab": .string(s.bottomTab.rawValue),
         "visible": ["start": .number(s.visibleStart), "end": .number(s.visibleEnd)],
         "revision": .number(Double(s.revision)), "dropped": .number(Double(s.capture.dropped)),
-        "attachSheet": .bool(s.attachSheetOpen),
+        "attachSheet": .bool(s.attachSheetOpen), "flameSource": .string(s.flameSource.rawValue),
+        "redrawMetric": .string(s.redrawMetric.rawValue),
       ]
+      if let focus = s.flameFocus { out["flameFocus"] = .array(focus.map { .string($0) }) }
+      if let element = s.selectedElement { out["selectedElement"] = .number(Double(element)) }
       if let t = s.target { out["target"] = ["app": .string(t.app), "pid": .number(Double(t.pid))] }
       if let url = s.captureURL { out["captureURL"] = .string(url.path) }
       if let frame = s.selectedFrame { out["selectedFrame"] = .number(Double(frame)) }
@@ -71,6 +74,12 @@ enum ProfilerAutomation {
       "count": .number(Double(s.frames)), "drawn": .number(Double(s.drawn)), "meanMs": .number(s.meanMs), "p50Ms": .number(s.p50Ms),
       "p95Ms": .number(s.p95Ms), "maxMs": .number(s.maxMs), "slow": .number(Double(s.slow)), "wakes": .number(Double(s.wakes)),
     ]
+  }
+
+  private static func flameSource(_ a: AutomationValue) throws -> FlameSource? {
+    guard let name = a["source"].string else { return nil }
+    guard let source = FlameSource(rawValue: name) else { throw invalid("source must be zones or samples.") }
+    return source
   }
 
   /// `from`/`to` (inclusive frame indices) as a range; nil when neither is given.
@@ -210,6 +219,43 @@ enum ProfilerAutomation {
         ["frame": .number(Double(spike.frame)), "ms": .number(spike.ms),
          "zones": .array(spike.zones.map { ["name": .string($0.name), "ms": .number($0.ms), "medianMs": .number($0.medianMs)] })]
       })]
+    }
+    c["profiler.flame"] = { a in
+      let source = try flameSource(a) ?? session.flameSource
+      let rows = session.withLock {
+        source == .samples ? session.capture.sampleFlameRows(session.frameRange, symbols: session.symbols) : session.capture.flameRows(session.frameRange)
+      }
+      return ["source": .string(source.rawValue), "rows": .array(rows.map {
+        ["depth": .number(Double($0.depth)), "name": .string($0.name), "x0": .number($0.x0), "x1": .number($0.x1),
+         "totalMs": .number($0.totalMs), "selfMs": .number($0.selfMs)]
+      })]
+    }
+    c["profiler.flameSource"] = { a in
+      guard let source = try flameSource(a) else { throw invalid("source must be zones or samples.") }
+      session.setFlameSource(source)
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.flameFocus"] = { a in
+      let path = a["path"].array?.compactMap(\.string)
+      session.setFlameFocus(path)
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.redraws"] = { a in
+      try ProfilerQueries.redraws(element: a["element"].number.map { UInt64($0) })
+    }
+    c["profiler.selectElement"] = { a in
+      guard let element = a["element"].number, element >= 0 else { throw invalid("element must be an element id from profiler.redraws.") }
+      session.selectElement(UInt64(element))
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.compare"] = { _ in try ProfilerQueries.compare() }
+    c["profiler.useAsBaseline"] = { _ in
+      do { try session.useCaptureAsBaseline() } catch { throw AutomationError("baseline_failed", "\(error)") }
+      await AutomationHost.settle()
+      return inspect()
     }
     c["state.save"] = { _ in
       session.withLock {

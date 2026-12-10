@@ -53,5 +53,35 @@ public enum ProfilerSmoke {
       try await s.act("click", label: "Stats")
       try await s.eventually("the Stats tab", equals: "stats") { try await s.command("profiler.inspect")["tab"].string ?? "" }
     }
+
+    Check("dock tabs") { s in
+      _ = try await s.command("profiler.synthetic")
+      try await s.act("click", label: "Stats")
+      try await s.eventually("Stats lists layout", equals: true) { try await s.shows("layout") }
+      try await s.act("click", label: "Redraws")
+      try await s.eventually("the Redraws tab", equals: "redraws") { try await s.command("profiler.inspect")["tab"].string ?? "" }
+      try await s.eventually("Redraws lists Toolbar", equals: true) { try await s.shows("Toolbar") }
+      try await s.act("click", label: "Compare")
+      try await s.eventually("Compare offers a baseline", equals: true) { try await s.shows("Open Baseline…") }
+      try await s.act("click", label: "Flame graph")
+      try await s.eventually("the flame graph", equals: true) { try await s.shows("Source") }
+    }
+
+    Check("compare") { s in
+      _ = try await s.command("profiler.synthetic")
+      _ = try await s.command("profiler.synthetic", ["baseline": true, "seed": 2])
+      let compare = try await s.command("profiler.compare")
+      try expect((compare["rows"].array ?? []).count > 0, "compare rows: \(compare.compact)")
+      try expect(compare["a"].string == "Synthetic baseline", "A is the baseline: \(compare.compact)")
+    }
+
+    Check("agent tools") { s in
+      _ = try await s.command("profiler.synthetic")
+      let tools = try await s.command("agent.tools")["tools"].array ?? []
+      try expect(tools.contains { $0["name"].string == "profile_summary" }, "tools: \(tools.count) without profile_summary")
+      let called = try await s.command("agent.call", ["tool": "profile_summary", "arguments": [:]])
+      let text = (called["content"].array ?? []).compactMap { $0["text"].string }.joined()
+      try expect(text.contains("\"frames\":240") || text.contains("\"frames\" : 240"), "summary: \(text.prefix(200))")
+    }
   }
 }

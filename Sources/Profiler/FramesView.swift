@@ -15,16 +15,17 @@ final class FramesView: SessionObserver {
     var entries: [UIElement] = Phase.allCases.map { Self.legendEntry($0.title, color: .hue($0.hue)) }
     entries.append(Self.legendEntry("wake", color: .tertiaryLabel))
     entries.append(Self.legendEntry("over 16.7 ms", color: .destructive))
-    let legend = HStack(spacing: 8, content: elements(entries))
+    // On a row of its own, so no name is cut short for room.
+    let legend = HStack(spacing: 12, content: elements(entries)).padding(Inset(left: 14, top: 0, right: 14, bottom: 4))
     let header = HStack(spacing: 10) {
       Text("Frames").font(.headline)
       statsText
       Spacer()
-      legend
-    }.padding(Inset(left: 14, top: 8, right: 14, bottom: 4))
+    }.padding(Inset(left: 14, top: 8, right: 14, bottom: 2))
     let strip = SessionRegion(Self.stripFrame).help("Frame strip").frame(height: Self.stripHeight)
     self.child = VStack(spacing: 0) {
       header
+      legend
       strip.padding(Inset(horizontal: 6))
     }
   }

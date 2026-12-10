@@ -57,15 +57,20 @@ final class ZoneInspector: SingleChildElement {
       if !model.children.isEmpty {
         items.append(section("Children"))
         for child in model.children {
-          items.append(ListRow(child.name, detail: ms(child.milliseconds), action: { session.selectZone(child.ref) }))
+          // The click hands the selection over to the next turn: it rebuilds this list, so not while the row handles the click.
+          let ref = child.ref
+          items.append(
+            ListRow(child.name, detail: ms(child.milliseconds), action: { deferred { session.selectZone(ref) } }).font(.callout))
         }
       }
       if !model.redraws.isEmpty {
         items.append(section("Redraws in this frame"))
         for redraw in model.redraws {
-          items.append(ListRow(
-            redraw.title, detail: redraw.detail, action: nil,
-            content: { KindBadge(redraw.letter, color: redraw.letter == "L" ? .hue(.orange) : .hue(.blue)) }))
+          items.append(
+            ListRow(
+              redraw.title, detail: redraw.detail, action: nil,
+              content: { KindBadge(redraw.letter, color: redraw.letter == "L" ? .hue(.orange) : .hue(.blue)) }
+            ).font(.callout))
         }
       }
       body = VStack(alignment: .leading, spacing: 6, content: elements(items))
