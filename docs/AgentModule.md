@@ -43,6 +43,11 @@ Plan mode and in an inline edit, and run in Auto. `alwaysAsks` asks in every mod
 The session runs the core tools itself: `graph_query`, `graph_explain`, `graph_path`, `graph_report`,
 `update_plan`, `propose_plan` (Plan mode only), `propose_change` (inline edits only) and `ask_user`.
 
+**`state_snapshot`** (read-only; `name`, or none to list) and **`state_restore`** (`document`): the session keeps up
+to 20 named snapshots per chat in memory, taken with the host's `captureState()` and put back with
+`restoreState(_:turn:)` (defaults throw). The Storybook's holds the story, its args and the canvas appearance; the
+Renderer's the scene, restored inside the turn's undo group. Neither is listed by `agent.tools`.
+
 **`ask_user`** (read-only, every mode but inline edits): `question`, 2–4 `options` (`label`, optional
 `description`), `allowOther`, `multiSelect`. The session appends a question block, shows "Waiting for your answer" and
 holds the call, as it holds an approval, until the user submits the transcript's `ChoiceCard`

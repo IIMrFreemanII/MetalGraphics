@@ -191,6 +191,22 @@ final class AgentChatControllerTests: XCTestCase {
     XCTAssertTrue(chat.sessionStarted)
   }
 
+  func testASnapshotPutsTheSceneBackInsideTheTurnsUndoStep() async throws {
+    let before = document.snapshot.scene
+    let controller = controller({ agent in
+      try await agent.tool("state_snapshot", ["name": "empty"])
+      try await agent.tool("add_objects", ["objects": [["shape": "cube", "name": "Try"]]])
+      let restored = try await agent.tool("state_restore", ["name": "empty"])
+      XCTAssertEqual(restored["isError"], false)
+      agent.finish()
+    })
+    try await controller.send(.init(text: "Try a cube, then put it back"), chat: store.selectedChatID)
+    await waitForTurnEnd(controller)
+    XCTAssertEqual(document.snapshot.scene, before)
+    let turn = try XCTUnwrap(chat.turns.last)
+    XCTAssertEqual(turn.tools.map(\.status), [.succeeded, .succeeded, .succeeded], "\(turn.tools.map { ($0.name, $0.result) })")
+  }
+
   func testAskModeWaitsForApprovalAndADenialChangesNothing() async throws {
     let before = document.snapshot.scene
     let controller = controller({ agent in

@@ -45,6 +45,9 @@ enum StorybookAgentTools {
     .init(name: "ref_read",
           description: "Read what an mg:// reference names now: a component, story, canvas node (with a crop), arg, golden (with its image), source lines, board, check or app event.",
           schema: S.object(["uri": S.string], required: ["uri"]), effect: .readOnly),
+    .init(name: "record_play",
+          description: "Turn this turn's ui_act clicks and hovers on the canvas into play steps for the shown story, with expectations for the args that now differ from the story's and for the newest action: Swift for the story's play: in both Storybooks. Propose the edit with it, so a behaviour you reproduced becomes an Interactions test. Check each step is on the canvas.",
+          schema: S.object([:]), effect: .readOnly),
     .init(name: "app_relaunch",
           description: "Build Storybook and relaunch it after this turn, then continue this chat. Use it when a hot reload cannot apply the change (a new stored property, a new override in a non-final class, a new story in the catalog). Then end your turn.",
           schema: S.object(["reason": S.string], required: ["reason"]), effect: .process),
@@ -65,6 +68,7 @@ enum StorybookAgentTools {
     case "design_reference": return a["component"].string ?? "shown story"
     case "board_capture": return [a["board"].string, a["section"].string, a["appearance"].string].compactMap { $0 }.joined(separator: " · ")
     case "app_relaunch": return a["reason"].string ?? ""
+    case "record_play": return "this turn's steps"
     case "ref_read": return a["uri"].string ?? ""
     default:
       return AgentUITools.summary(tool, a) ?? AgentLogCapture.summary(tool, a) ?? AgentDevTools.summary(tool, a) ?? AgentCodeTools.summary(tool, a)
@@ -128,6 +132,7 @@ extension StorybookAgent {
           return .text("This Storybook has no project folder, so no code navigation.", isError: true)
         }
         return await code.call(tool, a) ?? .text("Unknown tool \(tool).", isError: true)
+      case "record_play": return recordPlay(turn: turn)
       case "board_capture": return try await StorybookBoards.shared.capture(a, root: Self.sourceRoot)
       case "app_logs":
         return AgentLogCapture.shared.call(tool, a, chatID: turn.chatID, turnStart: turn.started) ?? .text("Unknown tool \(tool).", isError: true)
@@ -159,6 +164,56 @@ extension StorybookAgent {
   /// The code navigation tools on the project root, made on the first call (sourcekit-lsp starts
   /// then, not at launch).
   static let codeTools: AgentCodeTools? = sourceRoot.map { AgentCodeTools(root: $0) }
+
+  /// `record_play`: this turn's clicks and hovers by label, then what they left behind.
+  func recordPlay(turn: AgentTurnInfo) -> AgentToolOutcome {
+    let tools = store.chat(turn.chatID)?.turns.first { $0.id == turn.turnID }?.tools ?? []
+    var steps: [String] = []
+    var skipped: [String] = []
+    for record in tools where record.name == "ui_act" && record.status == .succeeded {
+      let a = record.arguments
+      let action = a["action"].string ?? ""
+      // The card's summary names the target by label ("click Save"), when the agent used an id.
+      let fromSummary = record.summary.split(separator: " ", maxSplits: 1).dropFirst().first.map(String.init)
+      guard ["click", "hover"].contains(action), a["button"].string != "right",
+            let label = a["label"].string ?? fromSummary, !label.contains(":e") else {
+        skipped.append(record.summary.isEmpty ? action : record.summary)
+        continue
+      }
+      steps.append(action == "click" ? ".click(\(swiftString(label)))" : ".hover(\(swiftString(label)))")
+    }
+    let id = model.selection
+    if let (component, story) = StoryRegistry.catalog().find(id) {
+      let defaults = component.args(for: story).values
+      for name in model.args.keys.sorted() {
+        guard let value = model.args[name], defaults[name] != value else { continue }
+        if let literal = Self.literal(value) { steps.append(".expectArg(\(swiftString(name)), \(literal))") }
+        else { skipped.append("arg \(name) (a date or colour: check it by hand)") }
+      }
+    }
+    if let action = model.actions.last { steps.append(".expectAction(\(swiftString(action.name)))") }
+    let swift = "play: [" + steps.joined(separator: ", ") + "]"
+    var value: [String: AutomationValue] = ["story": .string(id.rawValue), "steps": .array(steps.map(AutomationValue.string)),
+                                            "retained": .string("Story(\(swiftString(id.story)), \(swift))"),
+                                            "immediate": .string("StorySpec(\(swiftString(id.story)), \(swift))")]
+    if !skipped.isEmpty { value["skipped"] = .array(skipped.map(AutomationValue.string)) }
+    if steps.isEmpty { value["note"] = "No clicks or hovers by label in this turn, and nothing changed: use ui_act on the canvas first." }
+    var outcome = AgentToolOutcome.json(.object(value))
+    outcome.summary = "\(steps.count) step\(steps.count == 1 ? "" : "s")"
+    outcome.touched = [.story(id.component, id.story)]
+    return outcome
+  }
+
+  /// A story value as Swift, as a play step writes it; nil for dates and colours.
+  static func literal(_ value: StoryValue) -> String? {
+    switch value {
+    case .text(let text): ".text(\(swiftString(text)))"
+    case .bool(let flag): ".bool(\(flag))"
+    case .number(let number): ".number(\(number.rounded() == number ? String(Int(number)) : String(number)))"
+    case .option(let option): ".option(\(swiftString(option)))"
+    case .date, .color: nil
+    }
+  }
 
   func select(_ a: AutomationValue) throws -> AgentToolOutcome {
     guard let name = a["story"].string else { throw AutomationError.invalid("story is required.") }

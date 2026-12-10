@@ -203,6 +203,28 @@ final class AgentSessionTests: XCTestCase {
     XCTAssertEqual(app.counter, 505)
   }
 
+  func testSnapshotsPutTheAppBackAsOneStepOfTheTurn() async throws {
+    let session = session({ agent in
+      let saved = try await agent.tool("state_snapshot", ["name": "start"])
+      XCTAssertEqual(saved["isError"], false)
+      try await agent.tool("add", ["n": 7])
+      let restored = try await agent.tool("state_restore", ["name": "start"])
+      XCTAssertEqual(restored["isError"], false)
+      let missing = try await agent.tool("state_restore", ["name": "nope"])
+      XCTAssertEqual(missing["isError"], true)
+      XCTAssertTrue(AgentSessionTests.text(missing).contains("start"), "the error lists the snapshots")
+      let listed = try await agent.tool("state_snapshot", [:])
+      XCTAssertTrue(AgentSessionTests.text(listed).contains("start"))
+      agent.finish()
+    })
+    try await session.send(.init(text: "Try and undo"), chat: store.selectedChatID)
+    await waitForTurnEnd(session)
+    XCTAssertEqual(app.counter, 0)
+    let turn = try XCTUnwrap(chat.turns.last)
+    XCTAssertEqual(turn.tools.map(\.name), ["state_snapshot", "add", "state_restore", "state_restore", "state_snapshot"])
+    XCTAssertTrue(app.groups.allSatisfy { $0.0 == turn.undoGroup }, "the restore is in the turn's undo group")
+  }
+
   func testAToolThatAlwaysAsksAsksInAuto() async throws {
     let session = session({ agent in
       try await agent.tool("reset_everything", ["n": 4])

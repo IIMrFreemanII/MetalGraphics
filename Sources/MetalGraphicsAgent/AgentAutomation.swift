@@ -23,7 +23,7 @@ public enum AgentAutomation {
 
   /// `agent.tools`: the app's tools for a terminal session (the plan and proposal tools are a chat's own).
   public static func tools(_ catalog: AgentToolCatalog) -> AutomationValue {
-    let hidden: Set<String> = ["update_plan", "propose_plan", "propose_change", "ask_user"]
+    let hidden: Set<String> = ["update_plan", "propose_plan", "propose_change", "ask_user", "state_snapshot", "state_restore"]
     return ["tools": .array(catalog.definitions.filter { !hidden.contains($0.name) }.map { definition in
       ["name": .string(definition.name), "description": .string(definition.description), "inputSchema": definition.schema,
        "effect": .string(definition.effect.rawValue)]

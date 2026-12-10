@@ -130,7 +130,7 @@ final class FakeApp: AgentSessionHost {
       AgentToolDefinition(name: "reset_everything", description: "Asks always", schema: AgentSchema.object([:]), effect: .files, alwaysAsks: true),
       AgentToolDefinition(name: "add_many", description: "Asks above 100", schema: AgentSchema.object(["n": AgentSchema.number]), effect: .document,
                           asks: { ($0["n"].number ?? 0) > 100 }),
-    ] + AgentCoreTools.plan + [AgentCoreTools.askUser, AgentCoreTools.proposeChange], relations: ["add": "changed"])
+    ] + AgentCoreTools.plan + AgentCoreTools.state + [AgentCoreTools.askUser, AgentCoreTools.proposeChange], relations: ["add": "changed"])
   }
 
   func snapshot(_ reference: AgentReference, chat: AgentChat) async -> (AgentReferenceSnapshot, Data?) {
@@ -160,6 +160,13 @@ final class FakeApp: AgentSessionHost {
   }
 
   func endTurn(_ turn: AgentTurnInfo, status: AgentTurnStatus) -> Bool { groups.contains { $0.0 == turn.undoGroup } }
+
+  func captureState() throws -> AutomationValue { ["counter": .number(Double(counter))] }
+  func restoreState(_ state: AutomationValue, turn: AgentTurnInfo) throws {
+    let target = Int(state["counter"].number ?? 0)
+    groups.append((turn.undoGroup, target - counter))
+    counter = target
+  }
   func canUndo(group: UUID) -> Bool { groups.last?.0 == group }
   func undo(group: UUID) -> Bool {
     let undone = groups.filter { $0.0 == group }.reduce(0) { $0 + $1.1 }

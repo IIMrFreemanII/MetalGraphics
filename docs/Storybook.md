@@ -151,7 +151,9 @@ ImmediateStorybook copy and builds components from the design boards. It runs th
   `ui_capture`, `ui_audit`), `ask_user`, `app_logs` and `perf`, `board_capture` (a design board as a picture: its light
   or dark half, cropped to one of its `<h2>` sections, which `design_reference` lists; an offscreen `WKWebView` with the
   bundled JetBrains Mono injected, closed after 10 idle minutes), `code_definition`, `code_references`, `code_hover` and
-  `code_diagnostics` (sourcekit-lsp on the package; empty until its background index is built), and `build` and `run_tests` (`affected: true` runs the suites the chat's edits
+  `code_diagnostics` (sourcekit-lsp on the package; empty until its background index is built), `state_snapshot` and
+  `state_restore` (the story, args and appearance), `record_play` (this turn's `ui_act` clicks and hovers by label, plus
+  `expectArg` for args that changed and `expectAction` for the newest action, as Swift for both Storybooks), and `build` and `run_tests` (`affected: true` runs the suites the chat's edits
   can break, by `StorybookAgentTools.testSelection`; a whole-suite run asks). It also has Claude Code's Read, Glob,
   Grep, Edit, Write, Bash and Skill, and loads the project's `CLAUDE.md` and skills.
 - **Goldens.** They are recorded in the tests' window (1280 × 820 at 2×), so when the app's window is another size
