@@ -342,7 +342,9 @@ library-component row, and says never to drop the story to pass the tests.
 
 - Rows whose buttons share a text (a "Delete" per row) can't be told apart by headless `tap`,
   and `.accessibilityLabel` is neither matched by `tap` nor allowed on a `ListRow` (F13). Lists
-  need a per-row automation label.
+  need a per-row automation label. Fixed: `within` on automation's requests and
+  `tap(_:in:)` on `HeadlessWindow` pick a row's button by the row's title, and `HeadlessWindow`
+  finds controls by `.accessibilityLabel` (docs/Automation.md).
 - The in-app agent's permission gate denied read-only Bash commands that merely mention
   `.claude/` or `CLAUDE.md` ("touches the agent's own code or settings"): a false positive.
 

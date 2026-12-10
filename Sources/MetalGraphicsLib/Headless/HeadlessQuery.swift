@@ -87,6 +87,38 @@ public extension HeadlessWindow {
     return found
   }
 
+  /// The shown element `label` names: the text a button, link or list row shows (as
+  /// `element(text:)` finds it), else a control named `.accessibilityLabel(label)` or another
+  /// self-named element. With `scope`, only the one beside what `scope` names: in a list where
+  /// every row has a "Delete", `element("Delete", in: "Milk")` is the Milk row's.
+  func element(_ label: String, in scope: String? = nil) throws -> ElementRef {
+    let query = scope.map { "\"\(label)\" in \"\($0)\"" } ?? "\"\(label)\""
+    var texts = self.find(text: label).filter(\.isShown).map(\.element)
+    var named = self.namedElements(label)
+    if let scope {
+      let anchors = self.find(text: scope).filter(\.isShown).map(\.element) + self.namedElements(scope)
+        + self.all(ListRow.self).filter { $0.label == scope && HeadlessQuery.isShown($0, in: self) }
+      guard !anchors.isEmpty else { throw HeadlessError(query: "Scope \"\(scope)\"", window: self.sceneID, shown: self.shownTexts) }
+      texts = AutomationScope.beside(anchors, texts)
+      named = AutomationScope.beside(anchors, named)
+      if texts.count + named.count > 1 {
+        throw HeadlessError(query: "One element \(query) (found \(texts.count + named.count))", window: self.sceneID, shown: self.shownTexts)
+      }
+    }
+    if let found = texts.first(where: HeadlessQuery.isInsideHittable) ?? texts.first ?? named.first {
+      return ElementRef(element: found, window: self)
+    }
+    throw HeadlessError(query: "Element \(query)", window: self.sceneID, shown: self.shownTexts)
+  }
+
+  /// The shown elements that name themselves `label` for automation (`.accessibilityLabel`).
+  private func namedElements(_ label: String) -> [UIElement] {
+    self.all(UIElement.self).filter { element in
+      guard let named = element as? any AutomationLabelled, named.automationLabel == label else { return false }
+      return HeadlessQuery.isShown(element, in: self)
+    }
+  }
+
   /// The first shown element tagged `.id(id)`.
   func element(id: AnyHashable) throws -> ElementRef {
     guard let found = self.find(id: id).first(where: \.isShown) else {
@@ -95,9 +127,13 @@ public extension HeadlessWindow {
     return found
   }
 
-  /// The shown form control — button, link, toggle, field, stepper, slider, picker — whose label
-  /// is `label`, or the text field whose prompt is.
+  /// The shown form control — button, link, toggle, field, stepper, slider, picker — named
+  /// `label` by `.accessibilityLabel` or its own text, or the text field whose prompt it is.
   func control(labelled label: String) throws -> ElementRef {
+    if let named = self.all(FormControl.self).first(where: { $0.mounted && $0.accessibilityLabel == label }) {
+      let ref = ElementRef(element: named, window: self)
+      if ref.isShown { return ref }
+    }
     if let field = self.all(TextField.self).first(where: { $0.mounted && $0.prompt == label }) {
       let ref = ElementRef(element: field, window: self)
       if ref.isShown { return ref }
@@ -132,9 +168,11 @@ public extension HeadlessWindow {
 
   // MARK: - Acting
 
-  /// Taps the shown text `label`: a button's, a link's, a list row's.
-  func tap(_ label: String) throws {
-    try self.element(text: label).tap()
+  /// Taps the shown text `label` (a button's, a link's, a list row's) or the control named it
+  /// by `.accessibilityLabel`. Several rows with a "Delete" each: `tap("Delete", in: "Milk")`
+  /// taps the one beside "Milk"; without `in:` the first is tapped.
+  func tap(_ label: String, in scope: String? = nil) throws {
+    try self.element(label, in: scope).tap()
   }
 
   /// Focuses the text field labelled or prompted `label` by clicking it, and types `text`.

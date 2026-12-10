@@ -150,7 +150,7 @@ final class SharedStateE2ETests: AppTestCase {        // launches the app; `main
 
 - New files go in `Tests/DemoTests/`, with `@testable import Demo` next to `@testable import MetalGraphicsLib`. A new app source file in `Sources/Demo/` is visible to the tests without anything to register.
 - Every action on a `HeadlessWindow` steps the whole app. Use `app.step()`, `app.settle()` or `app.advance(_:)` to move time without input.
-- Find by what the user reads: `tap("Form")`, `type("Ada", into: "Name")`, `toggle("Highlight")`, `control(labelled:)`, `panel(id)`, `shows("…")`. When a query finds nothing, it throws with every text the window shows. `window.describeTree()` prints the whole tree.
+- Find by what the user reads: `tap("Form")`, `type("Ada", into: "Name")`, `toggle("Highlight")`, `control(labelled:)`, `panel(id)`, `shows("…")`. A control named by `.accessibilityLabel` is found by that name. `tap` takes the first of several matches, so rows that each have a "Delete" are told apart by their title: `tap("Delete", in: "Milk")`. When a query finds nothing, it throws with every text the window shows. `window.describeTree()` prints the whole tree.
 - `self.relaunch()` quits and relaunches: each window reopens from its scene storage, and dock layouts are kept.
 - Docking: `panel(id).drag(toScreen:)` tears a tab out into a `"dock"` window, and dragging it over a group docks it back. Windows sit on a virtual screen; `window.origin` is the top left of the window's content.
 - Snapshots work as above; `assertSnapshot` is shared by a symlink.

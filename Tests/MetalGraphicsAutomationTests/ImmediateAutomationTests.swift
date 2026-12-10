@@ -58,6 +58,24 @@ private final class TitleBarFixture: @unchecked Sendable {
   }
 }
 
+/// Immediate rows that each hold a "Delete".
+private final class ImmediateRows: @unchecked Sendable {
+  var deleted: [String] = []
+  func scene() -> AppScene {
+    AppScene("Rows", id: "rows", defaultSize: CGSize(width: 320, height: 240), mode: .onDemand) { [self] ui in
+      ui.vstack(.padding(16).spacing(8)) {
+        for (index, name) in ["Milk", "Eggs"].enumerated() {
+          ui.id(index: index) {
+            ui.listRow("\(name)") {
+              if ui.button("Delete") { self.deleted.append(name) }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 /// MCP on an immediate-mode window: inspect, act by label, assert, capture and `changes` read its
 /// item list instead of an element tree.
 @MainActor final class ImmediateAutomationTests: XCTestCase {
@@ -82,6 +100,20 @@ private final class TitleBarFixture: @unchecked Sendable {
 
     let capture = try await backend.execute(["op": "capture", "label": "Count"])
     XCTAssertNotNil(capture["png"].string ?? capture["image"].string ?? capture["data"].string, "a crop of the button")
+  }
+
+  func testWithinPicksTheButtonInTheRowSoNamed() async throws {
+    let rows = ImmediateRows()
+    let app = HeadlessApp(scenes: [rows.scene()])
+    defer { app.close() }
+    app.launch()
+    let backend = HeadlessAutomation(app: app)
+    let all = try await backend.execute(["op": "inspect", "label": "Delete"])
+    XCTAssertEqual(all["total"], 2)
+    let eggs = try await backend.execute(["op": "inspect", "label": "Delete", "within": "Eggs"])
+    XCTAssertEqual(eggs["total"], 1)
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Delete", "within": "Eggs"])
+    XCTAssertEqual(rows.deleted, ["Eggs"])
   }
 
   func testUnknownLabelIsNotFound() async throws {

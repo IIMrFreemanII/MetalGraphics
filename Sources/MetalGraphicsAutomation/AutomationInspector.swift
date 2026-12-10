@@ -182,7 +182,8 @@ final class AutomationInspector: @unchecked Sendable {
   }
 
   func inspect(root: UIElement, context: UIContext, size: float2, query: AutomationValue) -> AutomationValue {
-    let records = nodes(root, context).map { record($0.0, depth: $0.1, context: context, size: size) }.filter { row in
+    let all = nodes(root, context)
+    var rows = all.map { ($0.0, record($0.0, depth: $0.1, context: context, size: size)) }.filter { _, row in
       for key in ["label", "type", "role", "id", "visible", "enabled", "focused"] {
         if query[key] != .null && query[key] != row[key] { return false }
       }
@@ -192,6 +193,13 @@ final class AutomationInspector: @unchecked Sendable {
       if let part = query["labelContains"].string?.lowercased(), row["label"].string?.lowercased().contains(part) != true { return false }
       return true
     }
+    // `within`: only those beside the element so named, as `act` narrows them.
+    if let scope = query["within"].string {
+      let anchors = all.map(\.0).filter { Self.label($0) == scope && Self.visible($0, size: size) }
+      let kept = Set(AutomationScope.beside(anchors, rows.map(\.0)).map(ObjectIdentifier.init))
+      rows = rows.filter { kept.contains(ObjectIdentifier($0.0)) }
+    }
+    let records = rows.map(\.1)
     let proposed = query["limit"].number ?? 200
     let limit = Int(min(1000, max(1, proposed.isFinite ? proposed : 200)))
     return ["elements": .array(Array(records.prefix(limit))), "total": .number(Double(records.count)), "truncated": .bool(records.count > limit)]
@@ -208,6 +216,12 @@ final class AutomationInspector: @unchecked Sendable {
     var matches = nodes.filter { Self.label($0) == label && Self.visible($0, size: size) }
     // A type narrows the matches before any is preferred: `type: "ListRow"` picks the row.
     if let type = request["type"].string { matches = matches.filter { String(describing: Swift.type(of: $0)) == type } }
+    // `within` too: the "Delete" beside "Milk", where every row has a "Delete".
+    if let scope = request["within"].string {
+      let anchors = nodes.filter { Self.label($0) == scope && Self.visible($0, size: size) }
+      guard !anchors.isEmpty else { throw AutomationError("element_not_found", "No visible element matches within: \"\(scope)\".") }
+      matches = AutomationScope.beside(anchors, matches)
+    }
     // The thing to act on before the text inside or beside it: a control, then something that
     // takes a press (or an icon named by its tooltip), then a list row over its own label.
     for tier in [{ $0 is FormControl }, { $0 is any Hittable || $0 is HelpElement }, { $0 is ListRow || $0 is any AutomationLabelled }] as [(UIElement) -> Bool] {
@@ -218,7 +232,7 @@ final class AutomationInspector: @unchecked Sendable {
     // every match encloses the innermost one, that one is meant.
     if matches.count > 1, let innermost = Self.innermost(of: matches) { matches = [innermost] }
     guard !matches.isEmpty else { throw AutomationError("element_not_found", "No visible element matches \"\(label)\".") }
-    guard matches.count == 1 else { throw AutomationError("ambiguous_element", "More than one element matches \"\(label)\". Use an ID.", details: .array(matches.map { record($0, depth: 0, context: context, size: size) })) }
+    guard matches.count == 1 else { throw AutomationError("ambiguous_element", "More than one element matches \"\(label)\". Use an ID, or within: the label of what is beside the one you mean (its row's title).", details: .array(matches.map { record($0, depth: 0, context: context, size: size) })) }
     return matches[0]
   }
 

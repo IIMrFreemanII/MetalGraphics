@@ -53,6 +53,22 @@ private func makeDockSpace() -> DockSpace {
   }
 }
 
+/// Rows with a "Delete" each, an icon button named by `.accessibilityLabel`, and a slider whose
+/// caption sits beside it.
+private final class RowLog: @unchecked Sendable {
+  var taps: [String] = []
+  func scene() -> RetainedScene {
+    RetainedScene("Rows", id: "rows", defaultSize: CGSize(width: 320, height: 240)) { [self] _ in
+      VStack(spacing: 8) {
+        HStack(spacing: 8) { Text("Milk"); Button("Delete") { self.taps.append("Milk") } }
+        HStack(spacing: 8) { Text("Eggs"); Button("Delete") { self.taps.append("Eggs") } }
+        Button("×") { self.taps.append("Clear") }.accessibilityLabel("Clear")
+        HStack(spacing: 8) { Text("Volume"); Slider("", value: 0.5).accessibilityLabel("Volume level") }
+      }
+    }
+  }
+}
+
 @MainActor
 final class HeadlessAppTests: XCTestCase {
   private var app: HeadlessApp?
@@ -72,6 +88,22 @@ final class HeadlessAppTests: XCTestCase {
     let app = HeadlessApp(scenes: scenes)
     self.app = app
     return app
+  }
+
+  // MARK: - Finding
+
+  func testTapInPicksTheRowAndAccessibilityLabelsAreFound() throws {
+    let log = RowLog()
+    let app = self.makeApp([log.scene()])
+    let window = try XCTUnwrap(app.launch())
+    try window.tap("Delete", in: "Eggs")
+    try window.tap("Delete", in: "Milk")
+    XCTAssertEqual(log.taps, ["Eggs", "Milk"])
+    // Named by `.accessibilityLabel`, not by the text it shows.
+    try window.tap("Clear")
+    XCTAssertEqual(log.taps.last, "Clear")
+    XCTAssertTrue(try window.control(labelled: "Volume level").element is Slider)
+    XCTAssertThrowsError(try window.tap("Delete", in: "Butter"))
   }
 
   // MARK: - Windows
