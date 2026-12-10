@@ -14,6 +14,11 @@ public final class ChatHeader: SingleChildElement {
   private var meterHelp: HelpElement!
   private let meterSlot = SingleChildElement()
   private var meterShown = false
+  private let jumpSlot = SingleChildElement()
+  private var jumpMenu: UIElement!
+  private var jumpShown = false
+  private var turns: [(number: Int, title: String)] = []
+  private let onJump: (Int) -> Void
   /// From this share of the window the meter warns and offers to summarize.
   public static let contextWarning = 0.8
 
@@ -23,8 +28,10 @@ public final class ChatHeader: SingleChildElement {
   ///   - onToggleList: the title button: unfold or fold the chat list.
   ///   - onNewChat: the + button.
   ///   - onSummarize: the context meter, from 80 %: summarize the chat and continue in a new one.
+  ///   - onJump: the turn index: scroll to the turn with this number.
   public init(modelPicker: UIElement, effortPicker: UIElement? = nil, onToggleList: @escaping () -> Void, onNewChat: @escaping () -> Void,
-              onSummarize: @escaping () -> Void = {}) {
+              onSummarize: @escaping () -> Void = {}, onJump: @escaping (Int) -> Void = { _ in }) {
+    self.onJump = onJump
     super.init()
     let spacing = Theme.current.spacing
     chevron.child = Image(icon: .chevronDown).foregroundColor(.secondaryLabel)
@@ -38,6 +45,18 @@ public final class ChatHeader: SingleChildElement {
     meterButton.disabled(true)
     meterHelp = meterButton.help("")
     meterSlot.child = EmptyElement()
+    // The index: a button that opens a menu of the turns, made afresh each time it opens, so
+    // `setTurns` only keeps the list.
+    let jumpButton = Button(label: { Image(icon: .ellipsis).frame(width: 24, height: 24) }).buttonStyle(.borderless)
+    let jumpPopup = jumpButton.contextMenu { [weak self] in
+      guard let self else { return [] }
+      return self.turns.map { turn in
+        MenuItem("Turn \(turn.number) · \(turn.title)") { [weak self] in self?.onJump(turn.number) } as UIElement
+      }
+    }
+    jumpButton.action = { [unowned jumpPopup] in jumpPopup.open() }
+    jumpMenu = jumpPopup.help("Jump to a turn").padding(Inset(left: spacing.xs))
+    jumpSlot.child = EmptyElement()
     let newChat = Button(action: onNewChat) {
       Image(icon: .plus).frame(width: 24, height: 24)
     }.buttonStyle(.borderless).help("New Chat")
@@ -50,9 +69,13 @@ public final class ChatHeader: SingleChildElement {
           HStack(spacing: 0) {
             effortPicker
             meterSlot
+            jumpSlot
           }
         } else {
-          meterSlot
+          HStack(spacing: 0) {
+            meterSlot
+            jumpSlot
+          }
         }
         newChat
       }
@@ -68,6 +91,16 @@ public final class ChatHeader: SingleChildElement {
 }
 
 extension ChatHeader {
+  /// The turn index: one menu item per turn ("Turn 3 · first line"); hidden with no turns. The list
+  /// is read when the menu opens.
+  public func setTurns(_ turns: [(number: Int, title: String)], _ context: UIContext) {
+    self.turns = turns
+    let shown = !turns.isEmpty
+    guard shown != jumpShown else { return }
+    jumpShown = shown
+    jumpSlot.setChild(shown ? jumpMenu : EmptyElement(), context)
+  }
+
   /// The context meter: how full the chat's session is; nothing when the chat has no usage yet.
   public func setContext(_ usage: (used: Int, window: Int)?, _ context: UIContext) {
     guard let usage, usage.window > 0 else {

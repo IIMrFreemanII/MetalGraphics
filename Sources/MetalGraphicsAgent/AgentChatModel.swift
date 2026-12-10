@@ -437,6 +437,8 @@ public struct AgentTurn: Codable, Equatable, Sendable {
   public var summary: AgentTurnSummary? = nil
   /// Tokens the turn used and the session's context after it (nil: not reported). Old saved turns have none.
   public var usage: AgentTurnUsage? = nil
+  /// Whether the turn shows only its essentials; nil follows the chat's default (`AgentChat.isFolded`). Old saved turns have none.
+  public var folded: Bool? = nil
 
   public var toolCount: Int {
     blocks.reduce(0) { count, entry in if case .tool = entry.block { count + 1 } else { count } }
@@ -541,6 +543,15 @@ public struct AgentChat: Codable, Equatable, Sendable {
   public var nextTurnNumber: Int { (turns.last?.number ?? 0) + 1 }
 
   public func turn(_ number: Int) -> AgentTurn? { turns.first { $0.number == number } }
+
+  /// Whether a turn shows folded: its own choice, else open while it runs and for the newest finished turn
+  /// that was not rewound, folded for every other finished turn.
+  public func isFolded(_ turn: AgentTurn) -> Bool {
+    if let folded = turn.folded { return folded }
+    guard turn.status.isTerminal else { return false }
+    let newest = turns.last { $0.status.isTerminal && !$0.rewound }
+    return newest?.id != turn.id
+  }
 
   public init(customTitle: String? = nil, seed: String? = nil, mode: AgentMode = .auto, model: String? = nil, turns: [AgentTurn] = []) {
     self.customTitle = customTitle

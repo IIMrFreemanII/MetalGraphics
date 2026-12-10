@@ -216,6 +216,15 @@ chat header shows how full the session is (`AgentChat.contextUsage`: the last tu
 carries the summary to Claude as a `<previous-chat>` block (not shown in the message). A "Continues …" caption leads
 back to the old chat. Claude Code's own compaction is not reachable from `-p`, hence this.
 
+## Reading long chats
+
+A finished turn folds to its message, its final reply and its summary card (`AgentChat.isFolded`: every terminal turn
+but the newest one not rewound, unless `AgentTurn.folded` says otherwise; `chat.fold`); "Show n steps" opens it,
+"Hide steps" closes it again. In an open turn, three or more consecutive succeeded tool cards collapse into one line
+("4 tool calls: scene_inspect ×3, graph_query") that opens in place. The header's ⋯ menu ("Jump to a turn") lists the
+turns and scrolls to one; ⌥⌘↑ / ⌥⌘↓ step between turns. A fold is one tree-order change per click; scrolling builds
+nothing.
+
 ## The turn summary
 
 When a turn ends, the session builds its `AgentTurnSummary` from facts, never from Claude's words

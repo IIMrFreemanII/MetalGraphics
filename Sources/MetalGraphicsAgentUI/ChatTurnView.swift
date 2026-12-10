@@ -28,6 +28,9 @@ public struct ChatTurnActions {
   /// Runs the checks a turn's summary lists as not run, and whether that can start now.
   public var verify: (AgentTurn) -> Void = { _ in }
   public var canVerify: (AgentTurn) -> Bool = { _ in false }
+  /// Folds or unfolds a turn (its steps), and whether the chat shows it folded now.
+  public var setFolded: (AgentTurn, Bool) -> Void = { _, _ in }
+  public var isFolded: (AgentTurn) -> Bool = { _ in false }
 
   public init(
     openReference: @escaping (AgentReference, AgentTurn) -> Void, hoverReference: @escaping (AgentReference?) -> Void,
@@ -70,6 +73,11 @@ public final class ChatTurnView: SingleChildElement {
   private var rewindButton: Button!
   private var blockViews: [UUID: BlockView] = [:]
   private var blockOrder: [UUID] = []
+  /// What the reply holds now, to rebuild it only when this changes.
+  private var shownPieces: [Piece] = []
+  private var isFoldedNow = false
+  /// Runs of tool calls the user opened, by the run's first block. Not saved.
+  private var expandedRuns: Set<UUID> = []
   private weak var context: UIContext?
   private var displayedImages: [String] = []
 
@@ -154,8 +162,34 @@ public final class ChatTurnView: SingleChildElement {
   }
 
   public func update(_ turn: AgentTurn, _ context: UIContext) {
-    guard turn != self.turn else { return }
+    guard turn != self.turn else {
+      // Nothing of the turn changed, but the chat's default may have: a newer turn finished.
+      refreshFold(context)
+      return
+    }
     apply(turn, force: false, context)
+  }
+
+  /// Whether the turn shows folded: its own choice, else the chat's default (the panel's).
+  private func resolveFolded(_ turn: AgentTurn) -> Bool {
+    if let folded = turn.folded { return folded }
+    if turn.status == .running { return false }
+    return actions.isFolded(turn)
+  }
+
+  private func refreshFold(_ context: UIContext) {
+    let folded = resolveFolded(turn)
+    guard folded != isFoldedNow else { return }
+    isFoldedNow = folded
+    applyPlan(turn, context)
+    rebuildContent(turn, context)
+  }
+
+  /// The plan checklist: a folded turn shows it only while a step is unfinished.
+  private func applyPlan(_ turn: AgentTurn, _ context: UIContext) {
+    plan.setItems(turn.plan.map { PlanItem($0.text, status: Self.planStatus($0.status)) }, context)
+    let visible = !turn.plan.isEmpty && (!isFoldedNow || turn.plan.contains { $0.status != .completed })
+    planSlot.setChild(visible ? plan : EmptyElement(), context)
   }
 
   /// Chips may show a different name or state after scene edits.
@@ -167,6 +201,9 @@ public final class ChatTurnView: SingleChildElement {
   private func apply(_ turn: AgentTurn, force: Bool, _ context: UIContext) {
     let old = self.turn
     self.turn = turn
+    let folded = resolveFolded(turn)
+    let foldChanged = folded != isFoldedNow
+    isFoldedNow = folded
     if force || old.message != turn.message {
       userText.setMarkdown(turn.message.text, context)
       updateImages(turn, context)
@@ -176,9 +213,8 @@ public final class ChatTurnView: SingleChildElement {
       userMessage.setDetail(turn.mode == .auto ? nil : turn.mode.title + " mode", context)
       reply.setTitle("Claude" + (turn.model.map { " · " + $0.capitalized } ?? ""), context)
     }
-    if force || old.plan != turn.plan {
-      plan.setItems(turn.plan.map { PlanItem($0.text, status: Self.planStatus($0.status)) }, context)
-      planSlot.setChild(turn.plan.isEmpty ? EmptyElement() : plan, context)
+    if force || old.plan != turn.plan || foldChanged {
+      applyPlan(turn, context)
     }
     if force || old.rewound != turn.rewound {
       userMessage.setDimmed(turn.rewound, context)
@@ -252,7 +288,9 @@ public final class ChatTurnView: SingleChildElement {
     let ids = turn.blocks.map(\.id)
     for entry in turn.blocks {
       if let view = blockViews[entry.id] {
-        view.update(entry.block, turn: turn, context)
+        // A view outside the tree (folded away) takes the block without touching its elements:
+        // it applies everything when it is mounted.
+        if view.mounted { view.update(entry.block, turn: turn, context) } else { view.stage(entry.block, turn: turn) }
       } else {
         let view = BlockView(entry, turn: turn, actions: actions)
         blockViews[entry.id] = view
@@ -261,11 +299,115 @@ public final class ChatTurnView: SingleChildElement {
     if force || ids != blockOrder {
       let present = Set(ids)
       blockViews = blockViews.filter { present.contains($0.key) }
+      expandedRuns.formIntersection(present)
       blockOrder = ids
-      let views: [UIElement] = ids.compactMap { blockViews[$0] }
-      reply.setContent(views.isEmpty ? [Text(turn.status == .running ? "Working…" : "No reply.").font(.callout).foregroundColor(.secondaryLabel)] : views,
-                       context)
     }
+    rebuildContent(turn, context, force: force)
+  }
+
+  /// One entry of the reply, in order. Views are kept; only this list is compared and, when it
+  /// changed, the reply's children are replaced.
+  private enum Piece: Equatable {
+    case block(UUID)
+    case placeholder(String)
+    case showSteps(Int)
+    case hideSteps
+    case run(UUID, count: Int, label: String)
+    case hideRun(UUID)
+  }
+
+  /// A run of this many succeeded tool calls in a row shows as one line.
+  static let minimumRun = 3
+
+  private func pieces(_ turn: AgentTurn) -> [Piece] {
+    let blocks = turn.blocks
+    guard !blocks.isEmpty else {
+      return isFoldedNow ? [] : [.placeholder(turn.status == .running ? "Working…" : "No reply.")]
+    }
+    if isFoldedNow {
+      var result: [Piece] = []
+      var hidden = blocks.count
+      if let last = blocks.last(where: { if case .text = $0.block { true } else { false } }) {
+        result.append(.block(last.id))
+        hidden -= 1
+      }
+      if hidden > 0 { result.append(.showSteps(hidden)) }
+      return result
+    }
+    var result: [Piece] = []
+    var i = 0
+    while i < blocks.count {
+      var end = i
+      while end < blocks.count, Self.isSucceededTool(blocks[end].block) { end += 1 }
+      if end - i >= Self.minimumRun {
+        let first = blocks[i].id
+        if expandedRuns.contains(first) {
+          result.append(.hideRun(first))
+          result.append(contentsOf: blocks[i..<end].map { .block($0.id) })
+        } else {
+          result.append(.run(first, count: end - i, label: Self.runLabel(blocks[i..<end])))
+        }
+        i = end
+      } else {
+        result.append(.block(blocks[i].id))
+        i += 1
+      }
+    }
+    if turn.status.isTerminal, blocks.count >= 2 { result.append(.hideSteps) }
+    return result
+  }
+
+  private static func isSucceededTool(_ block: AgentBlock) -> Bool {
+    if case .tool(let tool) = block, tool.status == .succeeded { true } else { false }
+  }
+
+  /// "4 tool calls: scene_inspect ×3, graph_query", cut to 60 characters of names.
+  private static func runLabel(_ run: ArraySlice<AgentBlockEntry>) -> String {
+    var order: [String] = []
+    var counts: [String: Int] = [:]
+    for entry in run {
+      guard case .tool(let tool) = entry.block else { continue }
+      if counts[tool.name] == nil { order.append(tool.name) }
+      counts[tool.name, default: 0] += 1
+    }
+    var names = order.map { counts[$0]! > 1 ? "\($0) ×\(counts[$0]!)" : $0 }.joined(separator: ", ")
+    if names.count > 60 { names = String(names.prefix(59)) + "…" }
+    return "\(run.count) tool calls: \(names)"
+  }
+
+  private func rebuildContent(_ turn: AgentTurn, _ context: UIContext, force: Bool = false) {
+    let pieces = pieces(turn)
+    guard force || pieces != shownPieces else { return }
+    shownPieces = pieces
+    let elements: [UIElement] = pieces.compactMap { piece -> UIElement? in
+      switch piece {
+      case .block(let id): return blockViews[id]
+      case .placeholder(let text): return Text(text).font(.callout).foregroundColor(.secondaryLabel)
+      case .showSteps(let count):
+        return Button(count == 1 ? "Show 1 step" : "Show \(count) steps") { [weak self] in
+          guard let self else { return }
+          actions.setFolded(self.turn, false)
+        }.buttonStyle(.borderless).help("Show everything this turn did")
+      case .hideSteps:
+        return Button("Hide steps") { [weak self] in
+          guard let self else { return }
+          actions.setFolded(self.turn, true)
+        }.buttonStyle(.borderless).help("Show only the reply")
+      case .run(let first, _, let label):
+        return Button(label) { [weak self] in self?.setRun(first, expanded: true) }.buttonStyle(.borderless)
+          .help("Show these tool calls")
+      case .hideRun(let first):
+        return Button("Hide tool calls") { [weak self] in self?.setRun(first, expanded: false) }.buttonStyle(.borderless)
+          .help("Collapse these tool calls")
+      }
+    }
+    reply.setContent(elements, context)
+  }
+
+  private func setRun(_ first: UUID, expanded: Bool) {
+    guard let context else { return }
+    if expanded { expandedRuns.insert(first) } else { expandedRuns.remove(first) }
+    rebuildContent(turn, context)
   }
 
   /// A chip for a reference: its look now, opening it on tap, highlighting it on hover.
@@ -414,6 +556,12 @@ private final class BlockView: SingleChildElement {
         body
       }
     }
+  }
+
+  /// Takes a new block while the view is outside the tree: the elements catch up in `onMount`.
+  func stage(_ block: AgentBlock, turn: AgentTurn) {
+    self.block = block
+    self.turn = turn
   }
 
   func update(_ block: AgentBlock, turn: AgentTurn, _ context: UIContext) {

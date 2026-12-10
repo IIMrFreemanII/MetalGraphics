@@ -58,6 +58,10 @@ enum AgentSmoke {
       try await s(command("chat.verify", ["turn": 999]).fails(with: "invalid_arguments"))
     }
 
+    Check("chat fold of a missing turn") { s in
+      try await s(command("chat.fold", ["turn": 999, "folded": true]).fails(with: "invalid_arguments"))
+    }
+
     Check("chat usage and summarize") { s in
       let chat = try await s.command("chat.new")
       let object = chat.object ?? [:]
