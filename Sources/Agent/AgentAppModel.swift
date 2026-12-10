@@ -27,6 +27,9 @@ final class AgentAppModel {
     case connected
     case building
     case relaunching
+    /// The connected app's process is gone (it quit or crashed, not `app_relaunch`): the
+    /// connection and its turn stay, and reattach to the app's next instance serving a link.
+    case waiting
     case failed(String)
   }
 
@@ -129,6 +132,7 @@ final class AgentAppModel {
     case .connected: "\(connection?.app.app ?? "App") · connected"
     case .building: "Building \(connection?.app.app ?? "the app")…"
     case .relaunching: "Relaunching \(connection?.app.app ?? "the app")…"
+    case .waiting: "\(connection?.app.app ?? "The app") quit · waiting for it to come back"
     case .failed(let message): message
     }
   }
@@ -141,12 +145,38 @@ final class AgentAppModel {
   /// The session the window and the `chat.*` commands drive.
   var session: AgentSession { connection?.session ?? idleSession }
 
-  /// Reads which apps serve a link now.
+  /// Reads which apps serve a link now, and follows the connected app if its process is gone.
   func refreshApps() {
     let found = environment.discover()
-    guard found != apps else { return }
-    apps = found
-    changed()
+    if found != apps {
+      apps = found
+      changed()
+    }
+    followConnectedApp()
+  }
+
+  /// The connected app's process no longer serves its link (discovery skips dead processes):
+  /// reattach to the app's newest instance if one serves a link, else wait for one. Only while
+  /// connected or waiting: `app_relaunch` replaces the process itself while building or relaunching.
+  private func followConnectedApp() {
+    guard let connection, phase == .connected || phase == .waiting, !apps.contains(connection.app) else { return }
+    guard let next = apps.last(where: { $0.app == connection.app.app }) else {
+      if phase != .waiting { set(.waiting) }
+      return
+    }
+    reattach(connection, to: next)
+  }
+
+  /// Points the connection at another process of its app: the same session, chats and turn.
+  private func reattach(_ connection: Connection, to app: LinkedApp) {
+    environment.reconnect(connection.link, app)
+    connection.app = app
+    try? connection.remote.refresh()
+    _ = try? connection.link.send(["op": "agent.attach", "attached": true])
+    // The new process's earlier events are not this agent's to answer: start after them.
+    let earlier = (try? connection.link.send(["op": "agent.inbox.take", "afterEvent": 0])).flatMap { try? AgentLinkWire.decode([AgentEventRecord].self, $0["events"]) }
+    connection.lastEvent = earlier?.map(\.id).max() ?? 0
+    set(.connected)
   }
 
   /// Connects to `app` (the newest instance serving one): its own session and chats.
@@ -208,9 +238,13 @@ final class AgentAppModel {
 
   /// Hands over what the app queued: its events (to the session), items picked for the composer,
   /// and item actions' prompts (sent as the app would have).
+  /// A failed read, or waiting, looks for the app's process again (`followConnectedApp`).
   func pollOnce() async {
-    guard let connection, phase == .connected else { return }
+    guard let connection else { return }
+    if phase == .waiting { refreshApps(); return }
+    guard phase == .connected else { return }
     guard let inbox = try? await connection.link.sendAsync(["op": "agent.inbox.take", "afterEvent": .number(Double(connection.lastEvent))]) else {
+      refreshApps()
       return
     }
     for event in (try? AgentLinkWire.decode([AgentEventRecord].self, inbox["events"])) ?? [] {
