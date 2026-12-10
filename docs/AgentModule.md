@@ -117,6 +117,31 @@ diagnostics wait up to 10 s for the server to publish. sourcekit-lsp answers fro
 one in `.build/index-build` in the background, a few minutes the first time): until then results are empty and say so,
 with the server's last log lines. The Storybook opts in.
 
+## The agent link
+
+An app's host can be driven from another process (the Agent app, milestone 9 of
+[AgentToolsPlan.md](AgentToolsPlan.md)). The app serves it with `session.link`, an `AgentLinkServer`:
+`link.serveIfEnabled(app:)` opens a user-only socket published in the automation discovery folder with mode
+`agent-link` (debug builds at launch unless `METALGRAPHICS_AGENT_LINK=0`; release builds only with
+`METALGRAPHICS_AGENT_LINK=1`; never under XCTest). `AgentPanelLink.serve(panelHost, on: link)` adds the panel's hooks.
+The Storybook and the Renderer do both at launch.
+
+Requests are automation values: `agent.host.describe` (name, prompt, launch profile, catalog with each tool's effect
+and whether it asks always, never or by its `arguments`, relations, built-in rules), `context`, `snapshot`, `summary`,
+`approvalTitle`, `asks`, `beginTurn`, `call`, `endTurn`, `canUndo`, `undo`, `rewind`, `revertDiff`, `previewChange`,
+`applyChange`, `captureState`, `restoreState`, `graphSummary`, `graphRecord`, `graphTool`, and `agent.panel.display`,
+`open`, `highlight`, `candidates`, `emptyContent`, `actionTitles`, `performAction`, `pickHelp`. The app keeps a mirror
+of each turn the agent side began (its scope, app state and counters stay there) and writes checkpoint files into its
+own store; a Renderer shader edit's first text comes back with the call (`willEdit`) for the agent's checkpoint.
+
+The agent's side is `RemoteAppHost(link:)`, an `AgentSessionHost` built from `describe`: `AgentSession` runs on it
+unchanged, its built-in rules are the app's (`remote.rules`), and a tool that asks by its arguments asks the app.
+`RemoteAgentPanelHost(session:link:)` is the panel's. Transports: `InProcessAgentLink` (tests: synchronous hooks
+answer at once through `handleNow`) and `SocketAgentLink` (`discover(app:)`, `reconnect(path:)`; synchronous hooks
+block for the socket round trip, well under a millisecond on one machine). The session reads the graph through host
+hooks (`graphSummary`, `graphRecord`, `graphTool`, defaulting to the host's `graph`), so a remote host forwards them.
+Requests on one link run one at a time: a long tool call (a build) holds the others until it returns.
+
 ## Claude Code's built-in tools
 
 An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]`,

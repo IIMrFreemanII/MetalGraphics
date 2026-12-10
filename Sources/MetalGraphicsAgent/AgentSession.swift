@@ -39,6 +39,9 @@ public final class AgentSession {
   public var environment: [String: String]
   /// The app's rules for Claude Code's built-in tools.
   public var builtInRules: AgentBuiltInRules
+  /// This app's host served over the agent link, for an agent in another process (the Agent
+  /// app): `link.serveIfEnabled(app:)` at launch.
+  public lazy var link = AgentLinkServer(host: host, rules: builtInRules, store: store)
   /// Called after a turn that asked for a relaunch ends normally (Storybook's `app_relaunch`).
   public var onRelaunch: ((AgentResumeRecord) -> Void)?
   /// Called whenever an event is posted, for the graph and the composer's chips.
@@ -116,7 +119,7 @@ public final class AgentSession {
     let (message, images) = try await compose(text: text, draft: draft, chat: chat)
     await pendingBaseline?.value
     if let active, active.chatID == chatID, !active.finished {
-      let graph = await host.graph?.summary(since: AgentCoreTools.startKey(chatID), label: "this turn began")
+      let graph = await host.graphSummary(since: AgentCoreTools.startKey(chatID), label: "this turn began")
       deliverMidTurn(message, images: images, to: active, graph: graph)
       return
     }
@@ -130,9 +133,8 @@ public final class AgentSession {
   /// The `<graph>` block of a turn's first message: the app now, and what changed since the
   /// chat's last turn ended. Records the graph as this turn begins, for `graph_report`.
   private func graphBlock(chat: UUID) async -> String? {
-    guard let graph = host.graph else { return nil }
-    let summary = await graph.summary(since: AgentCoreTools.endKey(chat))
-    await graph.record(AgentCoreTools.startKey(chat))
+    let summary = await host.graphSummary(since: AgentCoreTools.endKey(chat), label: "your last turn")
+    await host.graphRecord(AgentCoreTools.startKey(chat))
     return summary
   }
 
@@ -563,8 +565,7 @@ public final class AgentSession {
     do {
       switch name {
       case _ where AgentCoreTools.graphNames.contains(name):
-        guard let graph = host.graph else { return .text("This app has no graph.", isError: true) }
-        return try await AgentCoreTools.graphTool(name, arguments, graph: graph, chatID: turn.chatID)
+        return try await host.graphTool(name, arguments, chatID: turn.chatID)
       case "update_plan": return try AgentCoreTools.updatePlan(arguments)
       case "propose_plan": return try AgentCoreTools.proposePlan(arguments)
       case "propose_change": return try proposeChange(arguments)
@@ -920,10 +921,8 @@ public final class AgentSession {
     self.active = nil
     self.status = nil
     // The graph as this turn left the app: the next turn's "since your last turn" starts here.
-    if let graph = host.graph {
-      let key = AgentCoreTools.endKey(active.chatID)
-      pendingBaseline = Task { @MainActor in await graph.record(key) }
-    }
+    let key = AgentCoreTools.endKey(active.chatID)
+    pendingBaseline = Task { @MainActor [host] in await host.graphRecord(key) }
     active.transport.closeInput()
     store.flush()
     if let relaunch = active.relaunch, turnStatus == .completed {

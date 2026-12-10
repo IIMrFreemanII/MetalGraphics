@@ -46,6 +46,10 @@ enum RendererApp {
     ) {
       DockWindows.manage(RendererDock.space)
       AutomationHost.enableLiveIfRequested(commands: automationCommands)
+      // The agent link: the Agent app drives this Renderer's tools and panel hooks (debug builds).
+      let link = AgentChatController.shared.session.link
+      AgentPanelLink.serve(RendererPanelHost(store: .shared, controller: { AgentChatController.shared }), on: link)
+      link.serveIfEnabled(app: "Renderer")
     } menus: { installMenus($0, $1) }
   }
 
