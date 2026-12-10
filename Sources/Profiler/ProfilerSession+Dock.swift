@@ -107,6 +107,25 @@ struct DockCache {
   var flame: (key: FlameKey, model: FlameModel)?
   var redraws: (key: RedrawKey, model: RedrawModel)?
   var compare: (key: CompareKey, model: CompareModel)?
+  struct PhaseKey: Equatable {
+    var capture: CaptureKey
+    var symbols: Int
+  }
+  struct BaselinePhaseKey: Equatable {
+    var baseline: ObjectIdentifier
+    var symbols: Int
+  }
+  var phases: (key: PhaseKey, model: PhaseBreakdown)?
+  var baselinePhases: (key: BaselinePhaseKey, model: PhaseBreakdown)?
+}
+
+/// One phase of the Stats tab's Phases view.
+struct PhaseRow: Identifiable, Sendable {
+  var id: String { self.phase }
+  var phase: String
+  var samples: Int
+  var share: Double
+  var msPerFrame: Double
 }
 
 extension ProfilerSession {
@@ -359,6 +378,58 @@ extension ProfilerSession {
   func compareRows(_ model: CompareModel) -> [CompareRow] {
     self.withLock {
       self.compareOnlyChanged ? model.rows.filter { abs($0.deltaPercent) > 5 } : model.rows
+    }
+  }
+
+  // MARK: Phases
+
+  /// The capture's UI-thread CPU time by phase over the selected frames, named with what is
+  /// resolved so far (`prefetchSymbols` resolves the rest and draws again).
+  func phaseBreakdown() -> PhaseBreakdown {
+    self.prefetchSymbols()
+    let symbols = self.displaySymbols
+    let revision = self.symbolRevision
+    return self.withLock {
+      let key = DockCache.PhaseKey(capture: self.captureKey(), symbols: revision)
+      if let cached = self.dock.phases, cached.key == key { return cached.model }
+      let model = self.capture.phaseBreakdown(self.frameRange, symbols: symbols)
+      self.dock.phases = (key, model)
+      return model
+    }
+  }
+
+  /// The baseline's, over all its frames; nil with no baseline.
+  func baselinePhaseBreakdown() -> PhaseBreakdown? {
+    guard let symbols = self.baselineDisplaySymbols else { return nil }
+    let revision = self.symbolRevision
+    return self.withLock {
+      guard let baseline = self.baseline else { return nil }
+      let key = DockCache.BaselinePhaseKey(baseline: ObjectIdentifier(baseline), symbols: revision)
+      if let cached = self.dock.baselinePhases, cached.key == key { return cached.model }
+      let model = baseline.phaseBreakdown(nil, symbols: symbols)
+      self.dock.baselinePhases = (key, model)
+      return model
+    }
+  }
+
+  func phaseRows() -> [PhaseRow] {
+    self.phaseBreakdown().rows.map { PhaseRow(phase: $0.phase.rawValue, samples: $0.samples, share: $0.share, msPerFrame: $0.msPerFrame) }
+  }
+
+  /// Compare by phase: each phase's milliseconds per frame in A and in B (A is the baseline
+  /// unless swapped), phases with no samples on either side left out; with Only ±5%, only
+  /// those that moved more.
+  func comparePhaseRows() -> [CompareTableRow] {
+    guard let baseline = self.baselinePhaseBreakdown() else { return [] }
+    let capture = self.phaseBreakdown()
+    let (swapped, only) = self.withLock { (self.compareSwapped, self.compareOnlyChanged) }
+    let (a, b) = swapped ? (capture, baseline) : (baseline, capture)
+    return FramePhase.allCases.compactMap { phase in
+      let x = a.row(phase)?.msPerFrame ?? 0, y = b.row(phase)?.msPerFrame ?? 0
+      guard (a.row(phase)?.samples ?? 0) + (b.row(phase)?.samples ?? 0) > 0 else { return nil }
+      let delta = x == 0 ? (y > 0 ? 100 : 0) : (y - x) / x * 100
+      if only && abs(delta) <= 5 { return nil }
+      return CompareTableRow(zone: phase.rawValue, a: x, b: y, delta: delta)
     }
   }
 }

@@ -67,6 +67,16 @@ public enum ProfilerSmoke {
       try await s.eventually("the inspector shows its duration", equals: true) { try await s.shows("Duration") }
     }
 
+    Check("CPU by phase") { s in
+      _ = try await s.command("profiler.synthetic")
+      let phases = try await s.command("profiler.phases")
+      try expect((phases["running"].number ?? 0) > 0, "running samples: \(phases.compact)")
+      _ = try await s.command("profiler.tab", ["tab": "stats"])
+      try await s.act("click", label: "Phases")
+      try await s.eventually("the Phases view", equals: "phases") { try await s.command("profiler.inspect")["statsView"].string ?? "" }
+      try await s.eventually("its table", equals: true) { try await s.shows("ms / frame") }
+    }
+
     Check("save and open") { s in
       _ = try await s.command("profiler.synthetic")
       let path = FileManager.default.temporaryDirectory.appendingPathComponent("profiler-smoke-\(UUID().uuidString).mgtrace").path

@@ -19,6 +19,9 @@ final class CompareTab: SingleChildElement {
     var baseline: String?
     var only: Bool
     var swapped: Bool
+    var by: CompareBy
+    /// By phase only: drawn again as symbols resolve.
+    var symbols: Int
   }
 
   private let slot: DockSlot<Key>
@@ -28,7 +31,8 @@ final class CompareTab: SingleChildElement {
       key: {
         let s = ProfilerSession.shared
         return s.withLock {
-          Key(capture: s.captureKey(), baseline: s.baseline.map { "\(ObjectIdentifier($0).hashValue)" }, only: s.compareOnlyChanged, swapped: s.compareSwapped)
+          Key(capture: s.captureKey(), baseline: s.baseline.map { "\(ObjectIdentifier($0).hashValue)" }, only: s.compareOnlyChanged,
+              swapped: s.compareSwapped, by: s.compareBy, symbols: s.compareBy == .phases ? s.symbolRevision : 0)
         }
       },
       build: { Self.build() })
@@ -41,14 +45,14 @@ final class CompareTab: SingleChildElement {
   private static func build() -> UIElement {
     let s = ProfilerSession.shared
     guard let model = s.compareModel() else { return noBaseline() }
-    let rows = s.compareRows(model)
+    let byPhase = s.withLock { s.compareBy == .phases }
     let separator = 0.5 as Float
     return VStack(spacing: 0) {
       header(model).padding(Inset(left: 14, top: 8, right: 14, bottom: 6))
       HStack(spacing: 0) {
         summary(model).frame(width: 380).frame(maxHeight: .infinity)
         Rectangle(.separator).frame(width: separator)
-        table(rows).frame(maxWidth: .infinity, maxHeight: .infinity)
+        (byPhase ? phaseTable(s.comparePhaseRows()) : table(s.compareRows(model))).frame(maxWidth: .infinity, maxHeight: .infinity)
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
   }
@@ -80,10 +84,14 @@ final class CompareTab: SingleChildElement {
     let s = ProfilerSession.shared
     let only = s.withLock { s.compareOnlyChanged }
     let chipToggle = ToggleChip("Only ±5%", isOn: only) { on in deferred { ProfilerSession.shared.setCompareOnlyChanged(on) } }
+    let byPhase = s.withLock { s.compareBy == .phases }
+    let phaseToggle = ToggleChip("By phase", isOn: byPhase) { on in deferred { ProfilerSession.shared.setCompareBy(on ? .phases : .zones) } }
+      .help("Compare CPU time by phase, from samples: works across UIs with no zones in common")
     return HStack(spacing: 14) {
       chip("A", model.aName, color: .hue(.gray))
       chip("B", model.bName, color: .accent)
       Spacer()
+      phaseToggle
       chipToggle
       Button("Swap") { deferred { ProfilerSession.shared.setCompareSwapped(!ProfilerSession.shared.compareSwapped) } }.buttonStyle(.bordered)
     }
@@ -130,6 +138,23 @@ final class CompareTab: SingleChildElement {
   }
 
   // MARK: Table
+
+  /// Compare by phase: milliseconds per frame of each phase in A and in B.
+  private static func phaseTable(_ rows: [CompareTableRow]) -> UIElement {
+    guard !rows.isEmpty else {
+      return emptyTab("No phase to compare", "Both captures need running stack samples; with Only ±5% on, none moved that much.")
+    }
+    func ms(_ value: Double) -> UIElement { Text(String(format: "%.3f", value)).font(.body).lineLimit(1) }
+    return Table(items: rows, selection: [], sortOrder: [], onSelectionChange: nil, onSortOrderChange: nil) {
+      TableColumn("Phase") { Text($0.zone).font(.body).lineLimit(1) }
+      TableColumn("A ms/frame") { ms($0.a) }.width(90).alignment(.trailing)
+      TableColumn("B ms/frame") { ms($0.b) }.width(90).alignment(.trailing)
+      TableColumn("Δ %") { row in
+        Text(String(format: "%+.1f", row.delta)).font(.body).lineLimit(1)
+          .foregroundColor(abs(row.delta) < 0.05 ? .secondaryLabel : (row.delta < 0 ? .success : .destructive))
+      }.width(80).alignment(.trailing)
+    }
+  }
 
   private static func table(_ rows: [CompareRow]) -> UIElement {
     guard !rows.isEmpty else { return emptyTab("No zone moved by more than 5 %", "Switch off Only ±5% to see every zone.") }

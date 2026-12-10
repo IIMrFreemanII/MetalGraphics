@@ -99,6 +99,9 @@ final class ProfilerCommandTableTests: ProfilerWindowTestCase {
       "profiler.spikes": Row(valid: { _ in ["count": 3] }, invalid: [(["count": -1], "invalid_argument")]),
       "profiler.redraws": Row(valid: { $0.firstElement() }),
       "profiler.compare": Row(setup: .captureAndBaseline, invalid: [(.null, "no_baseline")], invalidSetup: .capture),
+      "profiler.phases": Row(valid: { _ in ["from": 0, "to": 9] }, invalid: [(["from": 300], "invalid_argument"), (["baseline": true], "no_baseline")]),
+      "profiler.statsView": Row(valid: { _ in ["view": "phases"] }, invalid: [(.null, "invalid_argument"), (["view": "flames"], "invalid_argument")]),
+      "profiler.compareBy": Row(valid: { _ in ["by": "phases"] }, invalid: [(.null, "invalid_argument"), (["by": "names"], "invalid_argument")]),
     ]
   }
 

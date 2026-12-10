@@ -8,12 +8,13 @@ import ProfilerRuntime
 //                               object per file, in a list
 //   mgtrace leaves FILE [--top N]
 //                               the hottest leaf symbols of the UI threads' running samples
-//   mgtrace stacks FILE [--phase NAME] [--top N]
-//                               the commonest whole stacks of one phase (default: other)
+//   mgtrace stacks FILE [--phase NAME] [--top N] [--json]
+//                               the commonest whole stacks (of one phase); --json: the top N of
+//                               every phase as test fixtures
 //
 // Symbols come from the images each recording lists (`atos`), so the recorded app need not run.
 
-let usage = "usage: mgtrace phases FILE... | mgtrace leaves FILE [--top N] | mgtrace stacks FILE [--phase NAME] [--top N]\n"
+let usage = "usage: mgtrace phases FILE... | mgtrace leaves FILE [--top N] | mgtrace stacks FILE [--phase NAME] [--top N] [--json]\n"
 let args = Array(CommandLine.arguments.dropFirst())
 guard args.count >= 2 else { FileHandle.standardError.write(Data(usage.utf8)); exit(2) }
 
@@ -89,19 +90,35 @@ case "leaves":
   print("frames \(capture.frames.count); UI threads \(capture.frameThreads.map(\.name))")
   for r in rows { print(String(format: "%6d  %5.1f%%  %@", r.samples, 100 * Double(r.samples) / Double(total), String(r.symbol.prefix(140)))) }
 case "stacks":
-  // The commonest whole stacks (outermost first) of the running samples in one phase.
+  // The commonest whole stacks (outermost first) of the running samples in one phase; with
+  // --json, the commonest of every phase as fixtures: {phase, zone, stack (innermost first)}.
   let (capture, symbols) = load(args[1])
-  let wanted = args.firstIndex(of: "--phase").flatMap { $0 + 1 < args.count ? FramePhase(rawValue: args[$0 + 1]) : nil } ?? .other
+  let wanted = args.firstIndex(of: "--phase").flatMap { $0 + 1 < args.count ? FramePhase(rawValue: args[$0 + 1]) : nil }
   let top = args.firstIndex(of: "--top").flatMap { $0 + 1 < args.count ? Int(args[$0 + 1]) : nil } ?? 5
   symbols.prefetch(capture.frameThreadAddresses)
-  var counts: [[String]: Int] = [:]
-  for (phase, stack) in capture.phaseStacks(symbols: symbols) where phase == wanted {
-    counts[stack.reversed().map { String($0.prefix(110)) }, default: 0] += 1
+  struct Key: Hashable { var phase: FramePhase; var zone: String?; var stack: [String] }
+  var counts: [Key: Int] = [:]
+  for s in capture.phaseStacks(symbols: symbols) where wanted == nil || s.phase == wanted {
+    counts[Key(phase: s.phase, zone: s.zone, stack: s.stack.map { String($0.prefix(160)) }), default: 0] += 1
   }
-  let sorted: [(key: [String], value: Int)] = counts.sorted { a, b in a.value > b.value }
-  for (stack, n) in sorted.prefix(top) {
-    print("\(n) samples")
-    for frame in stack { print("    " + frame) }
+  let sorted: [(key: Key, value: Int)] = counts.sorted { a, b in a.value != b.value ? a.value > b.value : a.key.stack.count < b.key.stack.count }
+  if args.contains("--json") {
+    struct Fixture: Encodable { var phase: String; var zone: String?; var samples: Int; var stack: [String] }
+    var perPhase: [FramePhase: Int] = [:]
+    var out: [Fixture] = []
+    for (key, n) in sorted where (perPhase[key.phase] ?? 0) < top {
+      perPhase[key.phase, default: 0] += 1
+      out.append(Fixture(phase: key.phase.rawValue, zone: key.zone, samples: n, stack: key.stack))
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    FileHandle.standardOutput.write(try encoder.encode(out))
+    FileHandle.standardOutput.write(Data("\n".utf8))
+  } else {
+    for (key, n) in sorted.prefix(top) {
+      print("\(n) samples, \(key.phase.rawValue)" + (key.zone.map { " in zone \($0)" } ?? ""))
+      for frame in key.stack.reversed() { print("    " + frame) }
+    }
   }
 default:
   FileHandle.standardError.write(Data(usage.utf8))

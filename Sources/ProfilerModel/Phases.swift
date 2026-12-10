@@ -154,13 +154,16 @@ extension Capture {
   /// open on its thread at its time; else the innermost symbol of the most specific tier
   /// (`PhaseTable.rules`); else a coarse zone; else `other`. Samples outside frames count too
   /// (the driver runs between them), as the thread's CPU time does.
-  public func phaseBreakdown(symbols: SymbolResolving, unmatchedTop: Int = 15) -> PhaseBreakdown {
+  /// `frames` narrows it to the time from the first of those frames' start to the last one's
+  /// end; nil: the whole recording.
+  public func phaseBreakdown(_ frames: Range<Int>? = nil, symbols: SymbolResolving, unmatchedTop: Int = 15) -> PhaseBreakdown {
     let threads = self.frameThreads
+    let span = self.phaseSpan(frames)
     var counts: [FramePhase: Int] = [:]
     var running = 0, allocationARC = 0
     var unmatched: [UInt64: Int] = [:]
     var categoryOf: [UInt64: SampleCategory] = [:]
-    let classified = self.classifySamples(threads: threads, symbols: symbols) { phase, table, i in
+    let classified = self.classifySamples(threads: threads, span: span, symbols: symbols) { phase, _, table, i in
       running += 1
       counts[phase, default: 0] += 1
       let leaf = table.addresses[Int(table.first[i])]
@@ -173,7 +176,7 @@ extension Capture {
       if phase == .other { unmatched[leaf, default: 0] += 1 }
     }
     let interval = classified.intervalMs
-    let frames = self.frames.filter { f in threads.contains { $0.id == f.thread } }.count
+    let frames = self.phaseFrameCount(threads, span)
     let rows = FramePhase.allCases.map { phase -> PhaseBreakdown.Row in
       let n = counts[phase] ?? 0
       return .init(phase: phase, samples: n, share: running > 0 ? Double(n) / Double(running) : 0,
@@ -188,22 +191,38 @@ extension Capture {
       unmatched: sorted.prefix(unmatchedTop).map { .init(symbol: $0.key, samples: $0.value) })
   }
 
-  /// Each running sample on the UI threads with its phase and its stack's symbols (innermost
-  /// first): what `mgtrace stacks` groups, to extend the rules.
-  public func phaseStacks(symbols: SymbolResolving) -> [(phase: FramePhase, stack: [String])] {
-    var out: [(phase: FramePhase, stack: [String])] = []
-    _ = self.classifySamples(threads: self.frameThreads, symbols: symbols) { phase, table, i in
+  /// Each running sample on the UI threads with its phase, the innermost mapped zone open at
+  /// it (if any) and its stack's symbols (innermost first): what `mgtrace stacks` groups, to
+  /// extend the rules, and what the rule tests' fixtures are cut from.
+  public func phaseStacks(symbols: SymbolResolving) -> [(phase: FramePhase, zone: String?, stack: [String])] {
+    var out: [(phase: FramePhase, zone: String?, stack: [String])] = []
+    _ = self.classifySamples(threads: self.frameThreads, span: nil, symbols: symbols) { phase, zone, table, i in
       let first = Int(table.first[i])
-      out.append((phase, (0..<Int(table.depth[i])).map { symbols.symbol(table.addresses[first + $0]) }))
+      out.append((phase, zone, (0..<Int(table.depth[i])).map { symbols.symbol(table.addresses[first + $0]) }))
     }
     return out
+  }
+
+  /// The ticks from the first of `frames`' start to the last one's end; nil for everything.
+  func phaseSpan(_ frames: Range<Int>?) -> (UInt64, UInt64)? {
+    guard let frames else { return nil }
+    let r = self.clamp(frames)
+    guard !r.isEmpty else { return (1, 0) }
+    return (self.frames[r.lowerBound].start, self.frames[r.upperBound - 1].end)
+  }
+
+  /// How many frames ran on `threads` within `span`.
+  func phaseFrameCount(_ threads: [CaptureThread], _ span: (UInt64, UInt64)?) -> Int {
+    self.frames.filter { f in
+      threads.contains { $0.id == f.thread } && (span.map { f.start >= $0.0 && f.end <= $0.1 } ?? true)
+    }.count
   }
 
   /// Calls `body` with the phase of every running sample on `threads`; returns the waiting
   /// samples' count and the median sampling interval.
   private func classifySamples(
-    threads: [CaptureThread], symbols: SymbolResolving,
-    _ body: (FramePhase, SampleTable, Int) -> Void
+    threads: [CaptureThread], span: (UInt64, UInt64)?, symbols: SymbolResolving,
+    _ body: (FramePhase, String?, SampleTable, Int) -> Void
   ) -> (waiting: Int, intervalMs: Double) {
     var waiting = 0
     var ruleOf: [UInt64: (phase: FramePhase, tier: PhaseTable.Tier)?] = [:]
@@ -232,6 +251,7 @@ extension Capture {
         if i > 0, time > table.time[i - 1] { gaps.append(time - table.time[i - 1]) }
         while nextZone < zones.count, zones.start[nextZone] <= time { open.append(nextZone); nextZone += 1 }
         open.removeAll { zones.end[$0] <= time }
+        if let span, time < span.0 || time > span.1 { continue }
         if i < table.waiting.count, table.waiting[i] { waiting += 1; continue }
         guard table.depth[i] > 0 else { continue }
         let first = Int(table.first[i]), depth = Int(table.depth[i])
@@ -245,8 +265,9 @@ extension Capture {
           if best == nil || r.tier < best!.tier { best = r }
         }
         var zonePhase: (phase: FramePhase, precise: Bool)?
+        var zoneName: String?
         for z in open.reversed() {
-          if let p = zone(zones.name[z]) { zonePhase = p; break }
+          if let p = zone(zones.name[z]) { zonePhase = p; zoneName = self.name(zones.name[z]); break }
         }
         let phase: FramePhase
         if let overriding {
@@ -262,7 +283,7 @@ extension Capture {
         } else {
           phase = .other
         }
-        body(phase, table, i)
+        body(phase, zoneName, table, i)
       }
     }
     return (waiting, gaps.isEmpty ? 0 : self.milliseconds(gaps.sorted()[gaps.count / 2]))
@@ -284,12 +305,13 @@ extension Capture {
 
   /// Exact milliseconds per frame by phase from the UI threads' zones: each zone's self time
   /// goes to its phase, or to its nearest mapped ancestor's.
-  public func zonePhaseTimes() -> ZonePhaseTimes {
+  public func zonePhaseTimes(_ frames: Range<Int>? = nil) -> ZonePhaseTimes {
     let threads = self.frameThreads
+    let span = self.phaseSpan(frames)
     var totals: [String: Double] = [:]
     for t in threads {
       let z = t.zones
-      for i in 0..<z.count where z.end[i] != UInt64.max {
+      for i in 0..<z.count where z.end[i] != UInt64.max && (span.map { z.start[i] >= $0.0 && z.end[i] <= $0.1 } ?? true) {
         var own = self.milliseconds(from: z.start[i], to: z.end[i])
         // Less the children's time: a zone's self time.
         var j = i + 1
@@ -306,7 +328,7 @@ extension Capture {
         if let phase { totals[phase.rawValue, default: 0] += max(own, 0) }
       }
     }
-    let frames = self.frames.filter { f in threads.contains { $0.id == f.thread } }.count
-    return ZonePhaseTimes(frames: frames, msPerFrame: totals.mapValues { frames > 0 ? $0 / Double(frames) : 0 })
+    let count = self.phaseFrameCount(threads, span)
+    return ZonePhaseTimes(frames: count, msPerFrame: totals.mapValues { count > 0 ? $0 / Double(count) : 0 })
   }
 }

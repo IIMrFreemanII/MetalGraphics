@@ -302,7 +302,9 @@ The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling bu
 | `profiler.flame` | optional `source`, `limit` (200): rows (`depth`, `name`, `x0`, `x1`, `totalMs`, `selfMs`), widest first when cut, with `total` and `symbolicating` (samples are named in the background) |
 | `profiler.spikes` | optional `count` (1–100, default 5): the slowest frames and the zones that grew in them |
 | `profiler.redraws` | optional `element`: per-element counts (`type`, `count`, `layouts`, `renders`, `lastCause`), or that element's trail |
-| `profiler.compare` | none: the baseline against the capture (`a`, `b` frame stats; `rows` with `aMeanMs`, `bMeanMs`, `deltaPercent`); `no_baseline` |
+| `profiler.compare` | none: the baseline against the capture (`a`, `b` frame stats; `rows` with `aMeanMs`, `bMeanMs`, `deltaPercent`); `by: "phases"`: `rows` of `phase`, `aMsPerFrame`, `bMsPerFrame`, `deltaPercent` (CPU by phase, so captures with no zones in common compare); `no_baseline` |
+| `profiler.phases` | optional `from`, `to` (default: the selected frames), `baseline: true` for the baseline's: the UI threads' CPU time by phase from the samples (`threads`, `frames`, `running`, `waiting`, `intervalMs`, `allocationARCShare`, `rows` of `phase`, `samples`, `share`, `msPerFrame`, `unmatched` symbols of `other`); every symbol resolved first; `no_baseline` |
+| `profiler.statsView` / `profiler.compareBy` | `view` / `by`: `zones` or `phases`: what the Stats tab lists and what Compare matches by (`inspect`'s `statsView`, `compareBy`; kept by `state.save`) |
 | `state.save`, `state.restore` | the capture file, the selection, the tab and Follow |
 
 Controls are found by their labels:

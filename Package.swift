@@ -58,7 +58,7 @@ let package = Package(
     // A recording read back: frames, zones, samples, redraws, statistics, compare, the connection to
     // a profiling build. Foundation only.
     .target(name: "ProfilerModel", dependencies: ["ProfilerRuntime"], swiftSettings: swiftSettings),
-    .testTarget(name: "ProfilerModelTests", dependencies: ["ProfilerModel", "ProfilerRuntime"], swiftSettings: swiftSettings),
+    .testTarget(name: "ProfilerModelTests", dependencies: ["ProfilerModel", "ProfilerRuntime"], exclude: ["Fixtures"], swiftSettings: swiftSettings),
     .target(
       name: "MetalGraphicsCore",
       dependencies: ["ProfilerRuntime"],

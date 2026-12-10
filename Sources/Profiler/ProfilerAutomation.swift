@@ -53,6 +53,7 @@ enum ProfilerAutomation {
         "revision": .number(Double(s.revision)), "dropped": .number(Double(s.capture.dropped)),
         "attachSheet": .bool(s.attachSheetOpen), "flameSource": .string(s.flameSource.rawValue),
         "redrawMetric": .string(s.redrawMetric.rawValue),
+        "statsView": .string(s.statsView.rawValue), "compareBy": .string(s.compareBy.rawValue),
       ]
       if let focus = s.flameFocus { out["flameFocus"] = .array(focus.map { .string($0) }) }
       if let element = s.selectedElement { out["selectedElement"] = .number(Double(element)) }
@@ -392,7 +393,35 @@ enum ProfilerAutomation {
       await AutomationHost.settle()
       return inspect()
     }
-    c["profiler.compare"] = { _ in try ProfilerQueries.compare() }
+    c["profiler.compare"] = { a in
+      guard let by = a["by"].string else { return try ProfilerQueries.compare() }
+      guard let value = CompareBy(rawValue: by) else { throw invalid("by must be zones or phases.") }
+      guard value == .phases else { return try ProfilerQueries.compare() }
+      guard session.withLock({ session.baseline }) != nil else {
+        throw AutomationError("no_baseline", "No baseline is loaded. Open one with Compare ▸ Open Baseline…, or keep this capture as the baseline.")
+      }
+      // Resolved in full first, as `profiler.phases` does, so the rows name no hex addresses.
+      _ = try ProfilerQueries.phases(frames: nil, baseline: true)
+      _ = try ProfilerQueries.phases(frames: session.withLock { session.frameRange }, baseline: false)
+      return ["rows": .array(session.comparePhaseRows().map {
+        ["phase": .string($0.zone), "aMsPerFrame": .number($0.a), "bMsPerFrame": .number($0.b), "deltaPercent": .number($0.delta)]
+      })]
+    }
+    c["profiler.phases"] = { a in
+      try ProfilerQueries.phases(frames: try range(a) ?? session.withLock { session.frameRange }, baseline: a["baseline"].bool ?? false)
+    }
+    c["profiler.statsView"] = { a in
+      guard let value = a["view"].string.flatMap(StatsView.init(rawValue:)) else { throw invalid("view must be zones or phases.") }
+      session.setStatsView(value)
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.compareBy"] = { a in
+      guard let value = a["by"].string.flatMap(CompareBy.init(rawValue:)) else { throw invalid("by must be zones or phases.") }
+      session.setCompareBy(value)
+      await AutomationHost.settle()
+      return inspect()
+    }
     c["profiler.useAsBaseline"] = { _ in
       do { try session.useCaptureAsBaseline() } catch { throw AutomationError("baseline_failed", "\(error)") }
       await AutomationHost.settle()
@@ -400,7 +429,8 @@ enum ProfilerAutomation {
     }
     c["state.save"] = { _ in
       session.withLock {
-        var out: [String: AutomationValue] = ["tab": .string(session.bottomTab.rawValue), "follow": .bool(session.follow)]
+        var out: [String: AutomationValue] = ["tab": .string(session.bottomTab.rawValue), "follow": .bool(session.follow),
+                                              "statsView": .string(session.statsView.rawValue), "compareBy": .string(session.compareBy.rawValue)]
         if let url = session.captureURL { out["captureURL"] = .string(url.path) }
         if let frame = session.selectedFrame { out["selectedFrame"] = .number(Double(frame)) }
         if let r = session.frameRange { out["range"] = ["from": .number(Double(r.lowerBound)), "to": .number(Double(r.upperBound - 1))] }
@@ -418,6 +448,8 @@ enum ProfilerAutomation {
       }
       if let name = a["tab"].string, let tab = BottomTab(rawValue: name) { session.setTab(tab) }
       if let follow = a["follow"].bool { session.setFollow(follow) }
+      if let view = a["statsView"].string.flatMap(StatsView.init(rawValue:)) { session.setStatsView(view) }
+      if let by = a["compareBy"].string.flatMap(CompareBy.init(rawValue:)) { session.setCompareBy(by) }
       await AutomationHost.settle()
       return inspect()
     }
