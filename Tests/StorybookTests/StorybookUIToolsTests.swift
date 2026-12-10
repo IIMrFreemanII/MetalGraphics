@@ -47,9 +47,13 @@ final class StorybookUIToolsTests: StorybookTestCase {
     XCTAssertEqual(row["type"], "ListRow")
     XCTAssertNotNil(row["frame"].array)
     let id = try XCTUnwrap(row["id"].string)
+    // Short within the window named once at the top; the row's hit area and text fold into it.
+    XCTAssertTrue(AgentUITools.isShortID(id), id)
+    let window = try XCTUnwrap(found.json["window"].string, found.text)
+    XCTAssertEqual(found.json["elements"].array?.count, 1, found.text)
 
     // By the graph's spelling of the id, as the agent finds it there.
-    let clicked = try await call("ui_act", ["action": "click", "element": .string("mg://element/" + id)])
+    let clicked = try await call("ui_act", ["action": "click", "element": .string("mg://element/\(window):\(id)")])
     XCTAssertFalse(clicked.isError, clicked.text)
     XCTAssertEqual(clicked.json["done"], true)
     XCTAssertNotEqual(clicked.json["changes"], .null, clicked.text)
@@ -62,6 +66,22 @@ final class StorybookUIToolsTests: StorybookTestCase {
     XCTAssertEqual(model.selection.rawValue, "Button/Disabled", story.text)
     let waited = try await call("ui_wait", ["label": "Disabled", "type": "ListRow", "expected": ["selected": true], "timeout": 2])
     XCTAssertEqual(waited.json["satisfied"], true, waited.text)
+  }
+
+  func testInspectFoldsAControlsHitAreaAndTextAndActTakesTheShortID() async throws {
+    let found = try await call("ui_inspect", ["labelContains": "Button"])
+    XCTAssertFalse(found.isError, found.text)
+    let rows = found.json["elements"].array ?? []
+    let labels = rows.compactMap { $0["label"].string }
+    XCTAssertEqual(labels.filter { $0 == "Button" }.count, 1, "one row for the sidebar's Button, not its hit area and text too: \(found.text)")
+    XCTAssertFalse(rows.contains { $0["type"] == "HittableView" && $0["label"] == "Button" }, found.text)
+    XCTAssertEqual(rows.first { $0["label"] == "Button" }?["actions"].array?.contains("click"), true, "the hit area's actions: \(found.text)")
+    let id = try XCTUnwrap(rows.first { $0["label"] == "Button" }?["id"].string)
+
+    let clicked = try await call("ui_act", ["action": "click", "element": .string(id)])
+    XCTAssertFalse(clicked.isError, clicked.text)
+    let added = (clicked.json["changes"]["added"].array ?? []).compactMap { $0["label"].string }
+    XCTAssertTrue(added.contains("Disabled"), clicked.text)
   }
 
   func testActReportsAnAmbiguousLabelWithItsCandidates() async throws {

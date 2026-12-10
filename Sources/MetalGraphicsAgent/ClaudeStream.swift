@@ -17,6 +17,8 @@ public enum ClaudeEvent: Equatable, Sendable {
   case toolResult(toolUseID: String, isError: Bool, text: String)
   case thinkingTokens(Int)
   case retrying(attempt: Int, error: String)
+  /// The CLI compacted the conversation: earlier tool results may no longer be in it.
+  case compacted
   case result(Result)
   case other
 
@@ -135,6 +137,8 @@ public struct ClaudeStreamDecoder {
         return .initialized(sessionID: event["session_id"].string ?? "", tools: tools, toolsConnected: connected)
       case "thinking_tokens":
         return .thinkingTokens(Int(event["estimated_tokens"].number ?? 0))
+      case "compact_boundary":
+        return .compacted
       case "api_retry":
         return .retrying(attempt: Int(event["attempt"].number ?? 0),
                          error: event["error"].string ?? event["error_status"].number.map { "HTTP \(Int($0))" } ?? "unknown")

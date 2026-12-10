@@ -352,6 +352,8 @@ public final class AgentSession {
         if let usage { record(usage, messageID: messageID ?? UUID().uuidString, in: active) }
       case .toolResult(let callID, let isError, let text):
         finishTool(callID, isError: isError, text: text, in: active)
+      case .compacted:
+        if let session = store.chat(active.chatID)?.sessionID { resultMemo.forget(session: session) }
       case .retrying(let attempt, let error):
         if error.contains("authentication") {
           active.transport.terminate()
@@ -610,10 +612,16 @@ public final class AgentSession {
         updateTool(callID, in: active) { $0.status = .running }
       }
     }
-    let outcome = await run(name, arguments: arguments, turn: active.info)
+    var outcome = await run(name, arguments: arguments, turn: active.info)
+    if definition.effect == .readOnly, let session = chat?.sessionID {
+      outcome = resultMemo.filter(outcome, tool: name, arguments: arguments, session: session)
+    }
     record(outcome, callID: callID, started: started, in: active)
     return outcome
   }
+
+  /// Read-only results already in a Claude session, answered "unchanged" when repeated.
+  private var resultMemo = AgentResultMemo()
 
   /// Runs a tool: the module's own here, the app's through its host.
   private func run(_ name: String, arguments: AutomationValue, turn: AgentTurnInfo) async -> AgentToolOutcome {

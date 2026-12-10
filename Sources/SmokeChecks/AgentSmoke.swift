@@ -111,7 +111,11 @@ enum AgentSmoke {
       }
       let found = try await call("ui_inspect", ["label": "Slider", "type": "ListRow"])
       try expect(found["isError"].bool != true && (found.compact.contains("ListRow")), "ui_inspect: \(found.compact.prefix(300))")
-      let clicked = try await call("ui_act", ["action": "click", "label": "Slider", "type": "ListRow"])
+      // Ids are short ("e12") within the window the result names once, and ui_act takes them back.
+      let text = found["content"].array?.first?["text"].string ?? ""
+      let id = text.range(of: #""id":"e[0-9]+""#, options: .regularExpression).map { String(text[$0].dropFirst(6).dropLast()) }
+      try expect(id != nil, "ui_inspect ids are not short: \(text.prefix(300))")
+      let clicked = try await call("ui_act", ["action": "click", "element": .string(id ?? "")])
       try expect(clicked["isError"].bool != true && clicked.compact.contains("changes"), "ui_act: \(clicked.compact.prefix(300))")
     }
 

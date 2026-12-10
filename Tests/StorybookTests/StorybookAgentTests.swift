@@ -85,6 +85,10 @@ final class StorybookAgentTests: StorybookTestCase {
     let canvas = try XCTUnwrap(inspected["canvas"].array)
     XCTAssertFalse(canvas.isEmpty, "the canvas's node tree is read")
     XCTAssertTrue(canvas.contains { $0["path"].string?.contains("label:") == true })
+    // By default only what is laid out or holds text, frames as [x, y, w, h].
+    XCTAssertTrue(canvas.allSatisfy { $0["frame"].array?.count == 4 || $0["text"] != .null }, "\(canvas.prefix(5))")
+    let full = try self.json(try await self.call("story_inspect", ["tree": "full"]))
+    XCTAssertGreaterThanOrEqual(full["canvas"].array?.count ?? 0, canvas.count, "tree: full keeps the wrappers too")
 
     let name = try XCTUnwrap(textArg["name"].string)
     result = try await self.call("story_set_args", ["values": [name: "Changed by the agent"]])

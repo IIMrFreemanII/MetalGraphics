@@ -37,7 +37,7 @@ public enum AgentUITools {
   typealias S = AgentSchema
 
   private static let target: [String: AutomationValue] = [
-    "element": ["type": "string", "description": "An element id from ui_inspect (\"<window>:e12\") or the graph (mg://element/<window>:e12)."],
+    "element": ["type": "string", "description": "An element id from ui_inspect (\"e12\", in the window it named) or the graph (mg://element/<window>:e12)."],
     "label": ["type": "string", "description": "The element's label: its text, a field's prompt or an icon's tooltip."],
     "type": ["type": "string", "description": "Narrows a label to one type, e.g. ListRow or Button."],
     "window": ["type": "string", "description": "A window id (default: the key window, or the element's)."],
@@ -45,7 +45,7 @@ public enum AgentUITools {
 
   public static let definitions: [AgentToolDefinition] = [
     .init(name: "ui_inspect",
-          description: "The app's interface as automation sees it: visible elements with id, type, label, value, selected/focused/enabled state, frame [x, y, w, h] in points and the actions they take. Filter by label, labelContains, type or element (an id from here or an mg://element reference from the graph); limit (default 60). Use it to find what to click; the graph finds things across the app.",
+          description: "The app's interface as automation sees it: visible elements with id (\"e12\": short, within the window named at the top), type, label, value, selected/focused/enabled state, frame [x, y, w, h] in points and the actions they take; a control's own text and hit area are folded into it. Filter by label, labelContains, type or element (an id from here or an mg://element reference from the graph); limit (default 30). Use it to find what to click; the graph finds things across the app.",
           schema: S.object(target.merging(["labelContains": S.string, "limit": S.integer, "hidden": ["type": "boolean", "description": "Include elements out of view."]]) { a, _ in a }),
           effect: .readOnly),
     .init(name: "ui_act",
@@ -135,7 +135,8 @@ public enum AgentUITools {
   private static func targeted(_ a: AutomationValue, into request: inout [String: AutomationValue]) {
     for key in ["label", "type", "window"] where a[key] != .null { request[key] = a[key] }
     if let element = a["element"].string {
-      let id = elementID(element)
+      var id = elementID(element)
+      if isShortID(id), let window = a["window"].string ?? shortIDs.window(of: id) { id = window + ":" + id }
       request["element"] = .string(id)
       if a["window"] == .null, let range = id.range(of: ":e") { request["window"] = .string(String(id[..<range.lowerBound])) }
     }
@@ -171,9 +172,71 @@ public enum AgentUITools {
     return .object(row)
   }
 
+  /// Element ids `ui_inspect` gave without their window ("e12"), to the window each belongs to,
+  /// so `ui_act`, `ui_wait` and `ui_capture` take them back as they are.
+  final class ShortIDs: @unchecked Sendable {
+    private let lock = NSLock()
+    private var windows: [String: String] = [:]
+
+    func window(of id: String) -> String? { lock.withLock { windows[id] } }
+
+    func remember(_ id: String, in window: String) {
+      lock.withLock {
+        if windows.count > 4000 { windows.removeAll(keepingCapacity: true) }
+        windows[id] = window
+      }
+    }
+  }
+
+  static let shortIDs = ShortIDs()
+
+  public static func isShortID(_ id: String) -> Bool {
+    id.count > 1 && id.first == "e" && id.dropFirst().allSatisfy { $0.isASCII && $0.isNumber }
+  }
+
+  /// `ui_inspect`'s rows: compact records with ids short within `window` and frames in whole
+  /// points. A labelled element inside an earlier one with the same label (a row's hit area and
+  /// its text, a field's placeholder) is folded into it, its actions added to the earlier's:
+  /// automation lists all three, and the model needs one.
+  static func inspectRows(_ elements: [AutomationValue], window: String?) -> [AutomationValue] {
+    typealias Frame = (x: Double, y: Double, w: Double, h: Double)
+    func inside(_ f: Frame, _ k: Frame) -> Bool {
+      f.x >= k.x - 1 && f.y >= k.y - 1 && f.x + f.w <= k.x + k.w + 1 && f.y + f.h <= k.y + k.h + 1
+    }
+    var rows: [[String: AutomationValue]] = []
+    var frames: [Frame?] = []
+    for record in elements {
+      guard var row = compact(record).object else { continue }
+      let b = record["bounds"]
+      var frame: Frame?
+      if let x = b["x"].number, let y = b["y"].number, let w = b["width"].number, let h = b["height"].number {
+        frame = (x, y, w, h)
+        row["frame"] = .array([x, y, w, h].map { .number($0.rounded()) })
+      }
+      if let window, let id = row["id"]?.string, id.hasPrefix(window + ":") {
+        let short = String(id.dropFirst(window.count + 1))
+        row["id"] = .string(short)
+        shortIDs.remember(short, in: window)
+      }
+      if let label = row["label"]?.string, let frame,
+         let index = rows.indices.first(where: { rows[$0]["label"]?.string == label && frames[$0].map { inside(frame, $0) } == true }) {
+        let have = rows[index]["actions"]?.array ?? []
+        let added = (row["actions"]?.array ?? []).filter { !have.contains($0) }
+        if !added.isEmpty { rows[index]["actions"] = .array(have + added) }
+        for key in ["value", "selected", "focused"] where rows[index][key] == nil && row[key] != nil { rows[index][key] = row[key] }
+        continue
+      }
+      rows.append(row)
+      frames.append(frame)
+    }
+    return rows.map { .object($0) }
+  }
+
   private static func inspect(_ a: AutomationValue, _ execute: @MainActor (AutomationValue) async -> AutomationValue) async throws -> AgentToolOutcome {
-    let limit = max(1, min(Int(a["limit"].number ?? 60), 300))
-    var request: [String: AutomationValue] = ["op": "inspect", "limit": .number(Double(limit))]
+    let limit = max(1, min(Int(a["limit"].number ?? 30), 300))
+    // Three records a control on average (the control, its hit area, its text) fold into one:
+    // ask for enough to show `limit` after folding.
+    var request: [String: AutomationValue] = ["op": "inspect", "limit": .number(Double(min(limit * 3, 900)))]
     if a["hidden"].bool != true { request["visible"] = true }
     targeted(a, into: &request)
     if a["labelContains"] != .null { request["labelContains"] = a["labelContains"] }
@@ -182,11 +245,20 @@ public enum AgentUITools {
     let result = try await run(request, execute)
     let elements = result["elements"].array ?? []
     let total = Int(result["total"].number ?? Double(elements.count))
-    let shown = elements.map(compact)
-    var value: [String: AutomationValue] = ["window": result["window"], "count": .number(Double(total)), "elements": .array(shown)]
-    if total > elements.count { value["truncated"] = .string("\(total - elements.count) more: narrow with label, labelContains or type") }
+    // The window the ids belong to: automation names it in each id, so it is said once here.
+    let ids = elements.compactMap { record -> String? in
+      guard let id = record["id"].string, let range = id.range(of: ":e") else { return nil }
+      return String(id[..<range.lowerBound])
+    }
+    let window = result["window"].string ?? ids.first.flatMap { first in ids.allSatisfy { $0 == first } ? first : nil }
+    let rows = inspectRows(elements, window: window)
+    let shown = Array(rows.prefix(limit))
+    // Folding is known only for what was fetched; the rest is counted as automation lists it.
+    let count = total - (elements.count - rows.count)
+    var value: [String: AutomationValue] = ["window": window.map { .string($0) } ?? .null, "count": .number(Double(count)), "elements": .array(shown)]
+    if count > shown.count { value["truncated"] = .string("\(count - shown.count) more: narrow with label, labelContains or type") }
     var outcome = AgentToolOutcome.json(.object(value))
-    outcome.summary = "\(total) element\(total == 1 ? "" : "s")"
+    outcome.summary = "\(count) element\(count == 1 ? "" : "s")"
     return outcome
   }
 
