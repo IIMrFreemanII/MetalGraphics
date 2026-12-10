@@ -8,7 +8,7 @@ public enum AgentAutomation {
   public typealias Command = @MainActor (AutomationValue) async throws -> AutomationValue
 
   public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "verify", "fold", "summarize", "decide", "undo",
-                                    "rewind", "runPlan", "events", "accept", "reject", "inline", "answer", "queue", "unqueue", "resend", "branch", "prompts", "savePrompt", "deletePrompt"]
+                                    "rewind", "runPlan", "events", "accept", "reject", "inline", "answer", "queue", "unqueue", "resend", "branch", "prompts", "savePrompt", "deletePrompt", "export"]
 
   /// Every command, for the session `session()` returns when called.
   @MainActor public static func commands(_ session: @escaping @MainActor () -> AgentSession) -> [String: Command] {
@@ -90,6 +90,15 @@ public enum AgentAutomation {
       }
       let created = try controller.branch(chat: chatID, turn: number)
       return inspect(store.chat(created) ?? store.selectedChat, controller: controller)
+    case "export":
+      guard let path = a["path"].string, path.hasPrefix("/") else { throw AutomationError.invalid("path must be an absolute path.") }
+      guard let chat = store.chat(chatID) else { throw AutomationError.invalid("chatID must be an existing chat.") }
+      do {
+        let written = try AgentChatExport.write(chat, store: store, to: URL(fileURLWithPath: path))
+        return ["path": .string(written.path)]
+      } catch {
+        throw AutomationError("export_failed", error.localizedDescription)
+      }
     case "prompts": return promptsValue(controller.prompts)
     case "savePrompt":
       guard let text = a["text"].string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

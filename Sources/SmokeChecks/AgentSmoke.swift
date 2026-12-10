@@ -80,6 +80,15 @@ enum AgentSmoke {
       try await s(command("chat.deletePrompt", ["name": "No such prompt"]).fails(with: "invalid_arguments"))
     }
 
+    Check("chat export") { s in
+      let path = NSTemporaryDirectory() + "smoke-chat-\(UUID().uuidString).md"
+      defer { try? FileManager.default.removeItem(atPath: path) }
+      let result = try await s.command("chat.export", ["path": .string(path)])
+      let written = result["path"].string ?? ""
+      try expect(!written.isEmpty && FileManager.default.fileExists(atPath: written), "chat.export wrote no file: \(result.compact.prefix(300))")
+      try await s(command("chat.export", ["path": "relative.md"]).fails(with: "invalid_arguments"))
+    }
+
     Check("chat steering of missing entries") { s in
       let chat = try await s.command("chat.new")
       let object = chat.object ?? [:]

@@ -26,7 +26,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
 
   // Header
   private var header: ChatHeader!
-  private let listView = ChatListView()
+  private let listView: ChatListView
   private let listSlot = SingleChildElement()
   private var listOpen = false
   private let modelPicker = Picker("", selection: AgentModels.defaultModel, content: {
@@ -92,10 +92,23 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private var mentionItems: [String: AgentReference] = [:]
   private var popup: MentionPopup!
   private var running = false
+  /// ⌘K: the `/` popup also lists the other chats, until it closes.
+  private var paletteMode = false
+  // Find in chat (⌘F)
+  private let findSlot = SingleChildElement()
+  private let findField = TextField("", text: "", prompt: "Find in chat").leadingIcon(.magnifier)
+  private let findCount = Text("").font(.caption).foregroundColor(.secondaryLabel).lineLimit(1)
+  private var findBar: UIElement!
+  private var findOpen = false
+  private var findQuery = ""
+  private var findMatches: [Int] = []
+  private var findIndex = 0
 
   public init(host: any AgentPanelHost) {
     self.host = host
-    store = host.store
+    let chatStore = host.store
+    store = chatStore
+    listView = ChatListView(contentMatches: { chatStore.chatIDs(matching: $0) })
     emptyState = ChatEmptyState(content: host.emptyContent())
     super.init()
     let store = self.store
@@ -119,6 +132,8 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     }
     listView.onRename = { [store] id, title in store.rename(id, to: title) }
     listView.onDelete = { [store] id in store.delete(id) }
+    listView.onExport = { [weak self] id in self?.chooseExport(id) }
+    makeFindBar()
     emptyState.onChoose = { [weak self] prompt in self?.fillComposer(prompt) }
     modelPicker.onSelectionChange = { [weak self] value in
       guard let self, let context else { return }
@@ -215,6 +230,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       listSlot
       statusSlot.padding(Inset(horizontal: spacing.md))
       continuesSlot.padding(Inset(horizontal: spacing.md))
+      findSlot
       ZStack(alignment: .topLeading) {
         transcript.frame(maxWidth: .infinity, maxHeight: .infinity)
         emptySlot
@@ -228,11 +244,25 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     }
     // ⌥⌘↑ and ⌥⌘↓ step between turns, from anywhere in the panel but the composer (its own handler
     // is nearer and takes them as moves to the document's ends: see `handle(_ command:)`).
+    // ⌘F, ⌘K and ⌘L are the panel's too, the composer included.
     child = KeyPressElement(phases: [.down, .repeat], action: { [weak self] press in
-      guard let self, Self.isTurnStep(press) else { return .ignored }
-      stepTurn(forward: press.key == .downArrow)
-      return .handled
+      guard let self else { return .ignored }
+      if Self.isTurnStep(press) {
+        stepTurn(forward: press.key == .downArrow)
+        return .handled
+      }
+      if Self.isCommandKey(press) {
+        switch press.key.character.lowercased() {
+        case "f": openFind()
+        case "k": openPalette()
+        case "l": focusComposer()
+        default: return .ignored
+        }
+        return .handled
+      }
+      return .ignored
     }) { column }
+    findSlot.child = EmptyElement()
     listSlot.child = EmptyElement()
     statusSlot.child = EmptyElement()
     continuesSlot.child = EmptyElement()
@@ -399,6 +429,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
 
     guard switched || chat.revision != displayedRevision else { return }
     displayedRevision = chat.revision
+    if findOpen { refreshFind(chat, keepingTurn: !switched, context) }
     let wasAtBottom = transcript.scrollableSize.y - transcript.offset.y <= Theme.current.spacing.lg
     let oldIDs = displayedTurns.map(\.id)
     let newIDs = chat.turns.map(\.id)
@@ -775,6 +806,10 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     composer.setNotice(running ? "Messages you send now reach Claude at its next step. ⌥↩ queues one for after this turn." : nil, context)
   }
 
+  private static func isCommandKey(_ press: KeyPress) -> Bool {
+    press.modifiers.intersection([.command, .option, .shift, .control]) == [.command]
+  }
+
   private static func isTurnStep(_ press: KeyPress) -> Bool {
     (press.key == .upArrow || press.key == .downArrow) && press.modifiers.intersection([.command, .option, .shift, .control]) == [.command, .option]
   }
@@ -846,7 +881,150 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     mention = nil
     slash = nil
     slashActions = nil
+    paletteMode = false
     mentionSlot.setChild(EmptyElement(), context)
+  }
+
+  // MARK: - ⌘K, ⌘L
+
+  /// ⌘L: the composer takes the keys.
+  public func focusComposer() {
+    editorController.focus()
+  }
+
+  /// ⌘K: the composer's `/` popup with the other chats listed first. A composer with text keeps it
+  /// and only takes focus.
+  public func openPalette() {
+    guard let context else { return }
+    editorController.focus()
+    guard composerDocument.string.isEmpty, chips.isEmpty else { return }
+    paletteMode = true
+    composerDocument.setText("/")
+    editor.select(1..<1)
+    updateMention()
+    if slash == nil { paletteMode = false }
+    updateSendButton(context)
+  }
+
+  /// The chats the palette offers: all but the shown one, newest first, with the time of the last change.
+  private func paletteChats(except current: UUID) -> [(id: UUID, title: String, detail: String)] {
+    let now = Date()
+    return store.summaries.filter { $0.id != current }.sorted { $0.updated > $1.updated }
+      .map { (id: $0.id, title: $0.title, detail: listView.timeLabel($0.updated, now: now)) }
+  }
+
+  // MARK: - Find in chat
+
+  private func makeFindBar() {
+    let spacing = Theme.current.spacing
+    findField.onTextChange = { [weak self] value in
+      guard let self, let context else { return }
+      findField.setText(value, context)
+      findQuery = value
+      runFind(jump: true, context)
+    }
+    findField.onSubmit = { [weak self] in self?.stepFind(forward: !NSEvent.modifierFlags.contains(.shift)) }
+    let previous = Button(action: { [weak self] in self?.stepFind(forward: false) }) { AnimatedIcon(.chevronLeft) }
+      .buttonStyle(.borderless).help("Previous match")
+    let next = Button(action: { [weak self] in self?.stepFind(forward: true) }) { AnimatedIcon(.chevronRight) }
+      .buttonStyle(.borderless).help("Next match")
+    findBar = VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: spacing.xs) {
+        findField.frame(maxWidth: .infinity)
+        findCount.frame(width: 64, alignment: .leading)
+        previous
+        next
+      }.padding(Inset(vertical: spacing.xs, horizontal: spacing.md))
+      Divider(thickness: 0.5)
+    }.frame(maxWidth: .infinity, alignment: .leading).background(.windowBackground)
+      .onKeyPress(.escape) { [weak self] in
+        self?.closeFind()
+        return .handled
+      }
+  }
+
+  /// ⌘F: shows the find bar over the transcript and focuses its field.
+  public func openFind() {
+    guard let context else { return }
+    if !findOpen {
+      findOpen = true
+      findSlot.setChild(findBar, context)
+    }
+    context.afterLayout { [weak self, weak context] in
+      guard let self, let context, findOpen else { return }
+      findField.setFocused(true, context)
+    }
+  }
+
+  /// Esc: hides the bar and gives the composer the keys.
+  public func closeFind() {
+    guard let context, findOpen else { return }
+    findOpen = false
+    findSlot.setChild(EmptyElement(), context)
+    findField.setText("", context)
+    findQuery = ""
+    findMatches = []
+    findIndex = 0
+    findCount.setText("", context)
+    editorController.focus()
+  }
+
+  /// Return or ›: the next matching turn; ⇧Return or ‹: the one before. Wraps around.
+  public func stepFind(forward: Bool) {
+    guard let context, !findMatches.isEmpty else { return }
+    findIndex = (findIndex + (forward ? 1 : -1) + findMatches.count) % findMatches.count
+    showFindCount(context)
+    jump(toTurn: findMatches[findIndex])
+  }
+
+  private func runFind(jump shouldJump: Bool, _ context: UIContext) {
+    guard let chat = store.chat(displayedChat ?? store.selectedChatID) else { return }
+    findMatches = AgentChatSearch.matches(chat, query: findQuery)
+    findIndex = 0
+    showFindCount(context)
+    if shouldJump, let first = findMatches.first { jump(toTurn: first) }
+  }
+
+  /// The chat changed under an open bar: the matches again, staying on the same turn when it still matches.
+  private func refreshFind(_ chat: AgentChat, keepingTurn: Bool, _ context: UIContext) {
+    let current = keepingTurn && findIndex < findMatches.count ? findMatches[findIndex] : nil
+    let matches = AgentChatSearch.matches(chat, query: findQuery)
+    guard matches != findMatches else { return }
+    findMatches = matches
+    findIndex = current.flatMap { matches.firstIndex(of: $0) } ?? 0
+    showFindCount(context)
+  }
+
+  private func showFindCount(_ context: UIContext) {
+    let blank = findQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    findCount.setText(blank ? "" : findMatches.isEmpty ? "No matches" : "\(findIndex + 1) of \(findMatches.count)", context)
+  }
+
+  // MARK: - Export
+
+  /// "Export as Markdown…" in the chat list: asks where, then writes the chat.
+  private func chooseExport(_ id: UUID) {
+    guard let chat = store.chat(id) else { return }
+    let name = chat.displayTitle.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+    Task { @MainActor [weak self] in
+      let panel = NSSavePanel()
+      panel.nameFieldStringValue = name + ".md"
+      if let type = UTType(filenameExtension: "md") { panel.allowedContentTypes = [type] }
+      panel.canCreateDirectories = true
+      guard panel.runModal() == .OK, let url = panel.url else { return }
+      self?.executor?.post { [weak self] in self?.exportChat(id, to: url) }
+    }
+  }
+
+  /// Writes the chat as Markdown to `url` and says so in the notice.
+  func exportChat(_ id: UUID, to url: URL) {
+    guard let context, let chat = store.chat(id) else { return }
+    do {
+      let written = try AgentChatExport.write(chat, store: store, to: url)
+      showNotice("Exported to \(written.lastPathComponent)", action: nil, isError: false, context)
+    } catch {
+      showNotice("Could not export the chat: \(error.localizedDescription)", action: nil, isError: true, context)
+    }
   }
 
   // MARK: - Slash commands
@@ -869,7 +1047,8 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     let actions = slashActions ?? host.actionTitles(for: composedMessage().references)
     slashActions = actions
     slash = query
-    let results = SlashCommands.items(query: query, chat: chat, actions: actions, prompts: promptLibrary?.snapshot ?? [], models: Self.models)
+    let results = SlashCommands.items(query: query, chat: chat, actions: actions, prompts: promptLibrary?.snapshot ?? [], models: Self.models,
+                                      chats: paletteMode ? paletteChats(except: chat.id) : [])
     slashItems = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     popup.setItems(results.map {
       MentionItem(id: $0.id, group: $0.group, letter: "/", hue: .gray, label: $0.label, detail: $0.detail)
@@ -933,6 +1112,11 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     case .prompt(let prompt):
       insertConverted(prompt.text, context)
       editorController.focus()
+    case .chat(let id):
+      guard store.chat(id) != nil else { break }
+      clearNotice()
+      store.select(id)
+      setListOpen(false)
     }
     updateSendButton(context)
   }

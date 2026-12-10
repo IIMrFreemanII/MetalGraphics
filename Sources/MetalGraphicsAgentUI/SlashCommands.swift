@@ -12,6 +12,7 @@ struct SlashItem: Equatable {
     case fold(Bool)
     case action(String)
     case prompt(AgentSavedPrompt)
+    case chat(UUID)
   }
 
   var id: String
@@ -29,8 +30,12 @@ enum SlashCommands {
   static let maxQueryLength = 30
 
   static func items(query: String, chat: AgentChat, actions: [String], prompts: [AgentSavedPrompt],
-                    models: [(id: String, title: String)]) -> [SlashItem] {
+                    models: [(id: String, title: String)], chats: [(id: UUID, title: String, detail: String)] = []) -> [SlashItem] {
     var all: [SlashItem] = []
+    // The palette's chats come first.
+    for other in chats {
+      all.append(SlashItem(id: "chat:" + other.id.uuidString, group: "Chats", label: "Chat: " + other.title, detail: other.detail, kind: .chat(other.id)))
+    }
     func command(_ label: String, _ detail: String, _ kind: SlashItem.Kind) {
       all.append(SlashItem(id: "cmd:" + label, group: "Commands", label: label, detail: detail, kind: kind))
     }
@@ -58,7 +63,11 @@ enum SlashCommands {
                            detail: String(line.prefix(60)), kind: .prompt(prompt)))
     }
     let needle = query.trimmingCharacters(in: .whitespaces)
-    let kept = needle.isEmpty ? all : all.filter { $0.label.dropFirst().range(of: needle, options: .caseInsensitive) != nil }
+    // A label starts with the slash, which is not searched; a chat's does not.
+    let kept = needle.isEmpty ? all : all.filter { item in
+      if case .chat = item.kind { return item.label.range(of: needle, options: .caseInsensitive) != nil }
+      return item.label.dropFirst().range(of: needle, options: .caseInsensitive) != nil
+    }
     return Array(kept.prefix(maxItems))
   }
 }

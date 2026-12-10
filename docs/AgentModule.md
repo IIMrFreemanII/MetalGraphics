@@ -241,6 +241,14 @@ nothing.
 - **Branch**: a new chat with the turns up to one, in a fresh session seeded like a rewind, its files copied, Undo
   turn not offered; the original stays (`AgentSession.branch`, `chat.branch`). A "Branched from …" caption leads back.
 
+## Finding and exporting
+
+⌘F in the chat panel opens "Find in chat": the turns whose message, replies, tool summaries or notices contain the
+words (`AgentChatSearch.matches`), "1 of n", Return and ⇧Return to step (each unfolds and scrolls to its turn), Esc to
+close. The chat list's search also matches message text (`AgentChatStore.chatIDs(matching:)`, a lowercased text per chat
+cached by revision; such rows say "in messages"). A row's menu has **Export as Markdown…** (`AgentChatExport`,
+`chat.export`). ⌘K opens the slash popup as a palette with the other chats first ("Chat: …"); ⌘L focuses the composer.
+
 ## The turn summary
 
 When a turn ends, the session builds its `AgentTurnSummary` from facts, never from Claude's words
