@@ -13,6 +13,7 @@ struct SlashItem: Equatable {
     case action(String)
     case prompt(AgentSavedPrompt)
     case chat(UUID)
+    case sweep(String)
   }
 
   var id: String
@@ -30,7 +31,8 @@ enum SlashCommands {
   static let maxQueryLength = 30
 
   static func items(query: String, chat: AgentChat, actions: [String], prompts: [AgentSavedPrompt],
-                    models: [(id: String, title: String)], chats: [(id: UUID, title: String, detail: String)] = []) -> [SlashItem] {
+                    models: [(id: String, title: String)], chats: [(id: UUID, title: String, detail: String)] = [],
+                    sweeps: [(id: String, title: String)] = []) -> [SlashItem] {
     var all: [SlashItem] = []
     // The palette's chats come first.
     for other in chats {
@@ -54,6 +56,7 @@ enum SlashCommands {
       command("/fold all", "Fold every finished turn", .fold(true))
       command("/unfold all", "Unfold every turn", .fold(false))
     }
+    for sweep in sweeps { command("/sweep \(sweep.title)", "Run a read-only sweep: \(sweep.title)", .sweep(sweep.id)) }
     for title in actions {
       all.append(SlashItem(id: "action:" + title, group: "Actions", label: "/" + title, detail: "On the items in the message", kind: .action(title)))
     }

@@ -242,6 +242,12 @@ and ends with a Markdown report of the findings by severity in the store's `repo
 its board", "Every golden against its story" and "Immediate parity"; the Renderer "Every object's look". One sweep runs
 at a time per app.
 
+In the Agent app each connection has a sweeper (on its `RemoteAppHost`). `/sweep <template>` in the composer starts
+one; the sidebar lists running and paused sweeps ("Every golden… · 23/165 · $0.41", Pause or Resume and Cancel in
+its menu; a click opens the sweep chat), and a sweep chat shows its report card: progress, Pause/Resume/Cancel or
+Open Report, and the findings by severity (the first 8; the report has them all), each with **Fix with Claude** (a new chat with the item in the composer and
+"Fix this: …", not sent).
+
 ## Usage and context
 
 `ClaudeStream` reads each assistant message's `usage` (input, output, cache read and write tokens, by message id) and the

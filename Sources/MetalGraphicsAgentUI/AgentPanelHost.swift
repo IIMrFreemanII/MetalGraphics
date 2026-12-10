@@ -93,6 +93,14 @@ public protocol AgentPanelHost: AnyObject, Sendable {
   var attachableApps: [String] { get }
   /// Attaches or detaches an app for a chat's turns. Called from the window thread; the host hops to the main actor.
   func setAttached(_ app: String, _ on: Bool, chat: UUID)
+  /// The app's sweep templates (the `/sweep` entries), read on the window thread.
+  var sweepTemplates: [(id: String, title: String)] { get }
+  /// Starts the template's sweep over its items, in a chat of its own (throws when it cannot start).
+  @MainActor func startSweep(template: String) throws
+  /// Pauses, resumes or cancels the run of that id.
+  @MainActor func pauseSweep(_ id: UUID)
+  @MainActor func resumeSweep(_ id: UUID)
+  @MainActor func cancelSweep(_ id: UUID)
 }
 
 extension AgentPanelHost {
@@ -111,4 +119,9 @@ extension AgentPanelHost {
   public func performAction(_ title: String, on references: [AgentReference]) {}
   public var attachableApps: [String] { [] }
   public func setAttached(_ app: String, _ on: Bool, chat: UUID) {}
+  public var sweepTemplates: [(id: String, title: String)] { [] }
+  @MainActor public func startSweep(template: String) throws {}
+  @MainActor public func pauseSweep(_ id: UUID) {}
+  @MainActor public func resumeSweep(_ id: UUID) {}
+  @MainActor public func cancelSweep(_ id: UUID) {}
 }
