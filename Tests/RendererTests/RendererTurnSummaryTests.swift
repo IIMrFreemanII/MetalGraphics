@@ -23,4 +23,18 @@ final class RendererTurnSummaryTests: XCTestCase {
     XCTAssertEqual(RendererAgentHost.rules(changedFiles: [], items: []), [])
     XCTAssertEqual(RendererAgentHost.rules(changedFiles: ["Sources/Renderer/App.swift"], items: [.viewport("main"), .view(turn: 1, index: 1)]), [])
   }
+
+  func testTheObjectsLookSweepRunsOverEveryObject() {
+    let cameras = RendererCameras()
+    let document = SceneDocument(cameras: cameras)
+    let store = AgentChatStore(directory: nil)
+    let host = RendererAgentHost(document: document, cameras: cameras, store: store,
+                                 tools: AgentToolHost(document: document, cameras: cameras, store: store))
+    XCTAssertEqual(host.sweepTemplates.map(\.id), ["objects-look"])
+    XCTAssertEqual(host.sweepTemplates.first?.batch, 5)
+    let objects = document.capture.state.scene.objects
+    XCTAssertFalse(objects.isEmpty)
+    XCTAssertEqual(host.sweepItems(template: "objects-look"), objects.map { AgentReference.object($0.id) })
+    XCTAssertEqual(host.sweepItems(template: "other"), [])
+  }
 }

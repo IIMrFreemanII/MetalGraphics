@@ -34,6 +34,34 @@ final class StorybookAgentHost: AgentSessionHost {
     Self.rules(changedFiles: changedFiles)
   }
 
+  // MARK: - Sweeps
+
+  var sweepTemplates: [AgentSweepTemplate] {
+    [
+      AgentSweepTemplate(
+        id: "stories-vs-boards", title: "Every story against its board",
+        prompt: "For each story below: select it (story_select), capture its canvas (canvas_capture), and compare it with its design board (design_reference, board_capture). Report the differences in size, colour, type, radius and spacing.", batch: 5),
+      AgentSweepTemplate(
+        id: "goldens", title: "Every golden against its story",
+        prompt: "For each story below, run golden_compare and report the stories whose canvas differs from its golden.", batch: 10),
+      AgentSweepTemplate(
+        id: "immediate-parity", title: "Immediate parity",
+        prompt: "For each component below, run parity_compare on its stories and report the differences between the retained and the immediate version.", batch: 5),
+    ]
+  }
+
+  func sweepItems(template id: String) -> [AgentReference] {
+    let catalog = StoryRegistry.catalog()
+    switch id {
+    case "stories-vs-boards", "goldens":
+      return catalog.components.flatMap { component in component.stories.map { AgentReference.story(component.name, $0.name) } }
+    case "immediate-parity":
+      return catalog.components.map { AgentReference.component($0.name) }
+    default:
+      return []
+    }
+  }
+
   /// The Storybook's rules: Swift sources want a build and the affected tests; the library and the
   /// stories want goldens; the immediate UI wants parity. Both compare tools act on the shown story.
   nonisolated static func rules(changedFiles: [String]) -> [AgentTurnSummary.Expected] {

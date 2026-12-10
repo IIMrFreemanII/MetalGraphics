@@ -553,6 +553,8 @@ public struct AgentChat: Codable, Equatable, Sendable {
   /// Other connected apps whose tools this chat uses besides its own (Agent app). Old saved chats have none.
   public var attachedApps: [String]? = nil
   public var attached: [String] { attachedApps ?? [] }
+  /// Marks a sweep's chat and holds the sweep's state. Old saved chats have none.
+  public var sweep: AgentSweepRun? = nil
   /// The chat this one was branched from. Old saved chats have none.
   public var parent: AgentChatParent? = nil
   /// Stored optional so old saved chats, which lack the key, still decode; read and write `queued`.

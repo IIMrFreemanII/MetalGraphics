@@ -125,6 +125,17 @@ final class RendererAgentHost: AgentSessionHost {
 
   func summary(_ tool: String, _ arguments: AutomationValue) -> String { tools.summary(tool, arguments) }
 
+  var sweepTemplates: [AgentSweepTemplate] {
+    [AgentSweepTemplate(
+      id: "objects-look", title: "Every object's look",
+      prompt: "For each object below, inspect its material and lighting with scene_inspect and render_view, and report what reads poorly.", batch: 5)]
+  }
+
+  func sweepItems(template id: String) -> [AgentReference] {
+    guard id == "objects-look" else { return [] }
+    return document.capture.state.scene.objects.map { AgentReference.object($0.id) }
+  }
+
   /// A render is expected after a shader or the scene (an object or a light) changed.
   func expectedChecks(changedFiles: [String], items: [AgentReference]) -> [AgentTurnSummary.Expected] {
     Self.rules(changedFiles: changedFiles, items: items)

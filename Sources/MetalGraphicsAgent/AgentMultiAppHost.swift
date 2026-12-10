@@ -141,4 +141,6 @@ public final class AgentMultiAppHost: AgentSessionHost {
   public func expectedChecks(changedFiles: [String], items: [AgentReference]) -> [AgentTurnSummary.Expected] {
     primary.expectedChecks(changedFiles: changedFiles, items: items)
   }
+  public var sweepTemplates: [AgentSweepTemplate] { primary.sweepTemplates }
+  public func sweepItems(template id: String) -> [AgentReference] { primary.sweepItems(template: id) }
 }

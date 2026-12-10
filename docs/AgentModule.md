@@ -229,6 +229,19 @@ lines (the tool bridge flag, the chats folder, `serve`); `AgentCommandPanelHost`
 They have no app graph, no `chat.*` commands of their own and no inline edits; the Agent app lists them as
 launchable.
 
+## Sweeps
+
+A sweep runs one read-only prompt over many items and reports, with no one watching (`AgentSweeper`): batch after
+batch, each a turn in a session of its own on an `AgentSweepHost` (the app's tools that read, move what is shown or run
+a checking process, never one that changes a document or a file; no `ask_user` or proposals; plus
+`sweep_report {findings: [{uri, severity: info|warning|error|needsCheck, note}]}`; anything else is refused; Claude
+Code's built-ins limited to Read, Glob and Grep). The run lives in its chat (`AgentChat.sweep`: items, done, turns,
+spent, state, findings), stops at a budget (USD) or a turn limit, pauses (redoing the batch it stopped) and cancels,
+and ends with a Markdown report of the findings by severity in the store's `reports/` folder. Apps offer templates
+(`AgentSessionHost.sweepTemplates`, `sweepItems`, over the link for the Agent app): the Storybook "Every story against
+its board", "Every golden against its story" and "Immediate parity"; the Renderer "Every object's look". One sweep runs
+at a time per app.
+
 ## Usage and context
 
 `ClaudeStream` reads each assistant message's `usage` (input, output, cache read and write tokens, by message id) and the
