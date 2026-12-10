@@ -98,6 +98,8 @@ public final class AgentSession {
     var pendingEvents: [AgentEventRecord] = []
     var eventFlush: Task<Void, Never>?
     var relaunch: AgentResumeRecord?
+    /// Token usage of the turn's model calls by message ID (several assistant events share one message).
+    var usages: [String: ClaudeTokenUsage] = [:]
 
     init(info: AgentTurnInfo, transport: any AgentTransport) {
       self.info = info
@@ -212,7 +214,12 @@ public final class AgentSession {
     turn.undoGroup = info.undoGroup
     if let leading { turn.blocks.append(AgentBlockEntry(block: leading)) }
     let seed = chat.seed
-    let userMessage = AgentPrompts.userMessage(text: message.text, references: message.references, images: images,
+    // A chat that continues another carries its summary into its first turn, outside the shown message.
+    var sentText = message.text
+    if chat.turns.isEmpty, let previous = chat.continues {
+      sentText = "<previous-chat title=\"\(previous.title)\">\n\(previous.summary)\n</previous-chat>\n\n" + sentText
+    }
+    let userMessage = AgentPrompts.userMessage(text: sentText, references: message.references, images: images,
                                                context: host.turnContext(chat: chat, turn: info), seed: seed, graph: graph)
     store.update(chat.id) { chat in
       if chat.turns.isEmpty { chat.title = AgentPrompts.title(for: message.text) }
@@ -338,8 +345,9 @@ public final class AgentSession {
             block = .thinking(text: text, tokens: tokens, seconds: Date().timeIntervalSince(started), streaming: false)
           }
         }
-      case .assistant(let blocks):
+      case .assistant(let blocks, let usage, let messageID):
         reconcile(blocks, in: active)
+        if let usage { record(usage, messageID: messageID ?? UUID().uuidString, in: active) }
       case .toolResult(let callID, let isError, let text):
         finishTool(callID, isError: isError, text: text, in: active)
       case .retrying(let attempt, let error):
@@ -352,12 +360,40 @@ public final class AgentSession {
       case .result(let result):
         let failed = result.isError && !active.stopping
         let message = failed ? ([result.text].compactMap { $0 } + result.errors).joined(separator: "\n") : nil
-        store.updateTurn(active.chatID, turn: active.turnID) { $0.costUSD = result.costUSD }
+        store.updateTurn(active.chatID, turn: active.turnID) { turn in
+          turn.costUSD = result.costUSD
+          guard result.usage != nil || result.contextWindow != nil else { return }
+          var usage = turn.usage ?? AgentTurnUsage()
+          if let totals = result.usage {
+            if turn.usage == nil { usage.context = totals.prompt + totals.output }
+            usage.input = totals.input
+            usage.output = totals.output
+            usage.cacheRead = totals.cacheRead
+            usage.cacheCreation = totals.cacheCreation
+          }
+          if let window = result.contextWindow { usage.contextWindow = window }
+          if turn.usage != usage { turn.usage = usage }
+        }
         finish(active, status: active.stopping ? .stopped : (failed ? .failed : .completed),
                error: message?.isEmpty == false ? message : (failed ? "Claude reported an error." : nil))
       case .other:
         break
       }
+    }
+  }
+
+  /// Adds a model call's tokens to the turn: totals over its messages, and the context as that call left it.
+  private func record(_ usage: ClaudeTokenUsage, messageID: String, in active: Active) {
+    active.usages[messageID] = usage
+    let all = active.usages.values
+    store.updateTurn(active.chatID, turn: active.turnID) { turn in
+      var next = turn.usage ?? AgentTurnUsage()
+      next.input = all.reduce(0) { $0 + $1.input }
+      next.output = all.reduce(0) { $0 + $1.output }
+      next.cacheRead = all.reduce(0) { $0 + $1.cacheRead }
+      next.cacheCreation = all.reduce(0) { $0 + $1.cacheCreation }
+      next.context = usage.prompt + usage.output
+      if turn.usage != next { turn.usage = next }
     }
   }
 
@@ -878,6 +914,39 @@ public final class AgentSession {
     }
     store.updateTurn(chatID, turn: turnID) { $0.summary?.verifying = false }
     store.flush()
+  }
+
+  // MARK: - Summarize and continue
+
+  /// Has Claude summarize the chat in a short turn, then starts a new chat that carries the summary
+  /// into its first turn. Returns the new chat, which is selected.
+  public func summarizeAndContinue(chat chatID: UUID) async throws -> UUID {
+    guard active == nil else { throw AutomationError("busy", "A turn is running; summarize when it ends.") }
+    guard let old = store.chat(chatID), !old.turns.isEmpty else { throw AutomationError.invalid("The chat has no turns to summarize.") }
+    try await send(.init(text: AgentChatContinuation.prompt, references: []), chat: chatID)
+    // `send` returns once the turn has started.
+    let deadline = Date().addingTimeInterval(180)
+    while active != nil {
+      if Date() > deadline {
+        stop()
+        throw AutomationError("summary_failed", "Claude did not write a summary in time.")
+      }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    guard let turn = store.chat(chatID)?.turns.last, turn.status == .completed else {
+      throw AutomationError("summary_failed", "The summary turn did not finish.")
+    }
+    let summary = turn.replyText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !summary.isEmpty else { throw AutomationError("summary_failed", "Claude wrote no summary.") }
+    let id = store.newChat()
+    store.update(id) { chat in
+      chat.continues = AgentChatContinuation(chatID: chatID, title: old.displayTitle, summary: summary)
+      chat.model = old.model
+      chat.effort = old.effort
+      chat.mode = old.mode
+    }
+    store.select(id)
+    return id
   }
 
   // MARK: - Ending a turn

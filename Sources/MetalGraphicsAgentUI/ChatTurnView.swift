@@ -202,6 +202,13 @@ public final class ChatTurnView: SingleChildElement {
     rewindButton.setDisabled(turn.status == .running || turn.rewound || turn.checkpoint == nil, context)
   }
 
+  /// A token count in a footer or a tooltip: "950", "12.4k", "1.2M".
+  public static func tokens(_ n: Int) -> String {
+    if n < 1_000 { return "\(n)" }
+    if n < 1_000_000 { return String(format: "%.1fk", Double(n) / 1_000) }
+    return String(format: "%.1fM", Double(n) / 1_000_000)
+  }
+
   public static func statusLine(_ turn: AgentTurn) -> String {
     let tools = turn.toolCount
     let seconds = (turn.finished ?? Date()).timeIntervalSince(turn.started)
@@ -213,6 +220,9 @@ public final class ChatTurnView: SingleChildElement {
     case .failed: parts.append("Failed")
     }
     if tools > 0 { parts.append("\(tools) tool\(tools == 1 ? "" : "s")") }
+    if let usage = turn.usage, usage.prompt + usage.output > 0 {
+      parts.append("\(tokens(usage.prompt)) in · \(tokens(usage.output)) out")
+    }
     if turn.status != .running { parts.append(seconds < 10 ? String(format: "%.1f s", seconds) : "\(Int(seconds)) s") }
     if let cost = turn.costUSD, cost > 0 { parts.append(String(format: "$%.3f", cost)) }
     if turn.undone { parts.append("undone") }

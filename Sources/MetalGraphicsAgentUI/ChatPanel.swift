@@ -37,6 +37,8 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private let statusText = Text("").font(.caption).foregroundColor(.secondaryLabel).lineLimit(1)
   private let statusSlot = SingleChildElement()
   private var shownStatus = ""
+  private let continuesSlot = SingleChildElement()
+  private var shownContinues: AgentChatContinuation?
   // Transcript
   private var list: VList<AgentTurn>!
   private var transcript: ScrollView!
@@ -89,6 +91,10 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       clearNotice()
       store.select(store.newChat())
       setListOpen(false)
+    }, onSummarize: { [weak self] in
+      self?.onMainAsync { session, chat in
+        _ = try await session.summarizeAndContinue(chat: chat)
+      }
     })
     listView.onSelect = { [weak self] id in
       guard let self else { return }
@@ -193,6 +199,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       customSlot.padding(Inset(horizontal: spacing.md))
       listSlot
       statusSlot.padding(Inset(horizontal: spacing.md))
+      continuesSlot.padding(Inset(horizontal: spacing.md))
       ZStack(alignment: .topLeading) {
         transcript.frame(maxWidth: .infinity, maxHeight: .infinity)
         emptySlot
@@ -205,6 +212,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     }
     listSlot.child = EmptyElement()
     statusSlot.child = EmptyElement()
+    continuesSlot.child = EmptyElement()
     selectionSlot.child = host.makeSelectionBar(insert: { [weak self] references in self?.insertReferences(references) }) ?? EmptyElement()
     idleSlot.child = EmptyElement()
     noticeSlot.child = EmptyElement()
@@ -294,6 +302,22 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private func refreshChat(_ context: UIContext) {
     let chat = store.selectedChat
     header.setTitle(chat.displayTitle, context)
+    header.setContext(chat.contextUsage, context)
+    if chat.continues != shownContinues {
+      shownContinues = chat.continues
+      if let previous = chat.continues {
+        let target = previous.chatID
+        continuesSlot.setChild(Button(action: { [weak self] in
+          guard let self, store.chat(target) != nil else { return }
+          clearNotice()
+          store.select(target)
+        }) {
+          Text("Continues “\(previous.title)”").font(.caption).foregroundColor(.secondaryLabel).lineLimit(1)
+        }.buttonStyle(.plain), context)
+      } else {
+        continuesSlot.setChild(EmptyElement(), context)
+      }
+    }
     if listOpen { listView.update(store.summaries, selected: chat.id, now: Date(), context) }
     let switched = displayedChat != chat.id
     if switched {

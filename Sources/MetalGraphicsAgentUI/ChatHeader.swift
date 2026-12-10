@@ -9,13 +9,22 @@ public final class ChatHeader: SingleChildElement {
 
   private let titleText = Text("New Chat").font(.headline).lineLimit(1)
   private let chevron = SingleChildElement()
+  private let meterText = Text("0%").font(.caption).foregroundColor(.secondaryLabel)
+  private var meterButton: Button!
+  private var meterHelp: HelpElement!
+  private let meterSlot = SingleChildElement()
+  private var meterShown = false
+  /// From this share of the window the meter warns and offers to summarize.
+  public static let contextWarning = 0.8
 
   /// - Parameters:
   ///   - modelPicker: the panel's model `Picker`.
   ///   - effortPicker: the panel's effort `Picker`, after the model's; none for no effort choice.
   ///   - onToggleList: the title button: unfold or fold the chat list.
   ///   - onNewChat: the + button.
-  public init(modelPicker: UIElement, effortPicker: UIElement? = nil, onToggleList: @escaping () -> Void, onNewChat: @escaping () -> Void) {
+  ///   - onSummarize: the context meter, from 80 %: summarize the chat and continue in a new one.
+  public init(modelPicker: UIElement, effortPicker: UIElement? = nil, onToggleList: @escaping () -> Void, onNewChat: @escaping () -> Void,
+              onSummarize: @escaping () -> Void = {}) {
     super.init()
     let spacing = Theme.current.spacing
     chevron.child = Image(icon: .chevronDown).foregroundColor(.secondaryLabel)
@@ -25,6 +34,10 @@ public final class ChatHeader: SingleChildElement {
         chevron
       }
     }.buttonStyle(.plain).help("Chats")
+    meterButton = Button(action: onSummarize) { meterText.padding(Inset(left: spacing.xs)) }.buttonStyle(.plain)
+    meterButton.disabled(true)
+    meterHelp = meterButton.help("")
+    meterSlot.child = EmptyElement()
     let newChat = Button(action: onNewChat) {
       Image(icon: .plus).frame(width: 24, height: 24)
     }.buttonStyle(.borderless).help("New Chat")
@@ -32,7 +45,15 @@ public final class ChatHeader: SingleChildElement {
       HStack(spacing: spacing.xs) {
         titleButton.frame(maxWidth: .infinity, alignment: .leading)
         modelPicker
-        if let effortPicker { effortPicker }
+        // The meter shares the effort picker's group, so an empty slot adds no gap before +.
+        if let effortPicker {
+          HStack(spacing: 0) {
+            effortPicker
+            meterSlot
+          }
+        } else {
+          meterSlot
+        }
         newChat
       }
       .padding(Inset(horizontal: spacing.md))
@@ -43,5 +64,31 @@ public final class ChatHeader: SingleChildElement {
 
   public func setTitle(_ title: String, _ context: UIContext) {
     titleText.setText(title, context)
+  }
+}
+
+extension ChatHeader {
+  /// The context meter: how full the chat's session is; nothing when the chat has no usage yet.
+  public func setContext(_ usage: (used: Int, window: Int)?, _ context: UIContext) {
+    guard let usage, usage.window > 0 else {
+      if meterShown {
+        meterShown = false
+        meterSlot.setChild(EmptyElement(), context)
+      }
+      return
+    }
+    let fraction = Double(usage.used) / Double(usage.window)
+    let percent = Int((fraction * 100).rounded())
+    let warn = fraction >= Self.contextWarning
+    meterText.setText("\(percent)%", context)
+    meterText.setForegroundColor(warn ? .warning : .secondaryLabel, context)
+    var help = "Context: \(ChatTurnView.tokens(usage.used)) of \(ChatTurnView.tokens(usage.window)) tokens"
+    if warn { help += ". Click to summarize this chat and continue in a new one" }
+    meterHelp.setText(help, context)
+    meterButton.setDisabled(!warn, context)
+    if !meterShown {
+      meterShown = true
+      meterSlot.setChild(meterHelp, context)
+    }
   }
 }

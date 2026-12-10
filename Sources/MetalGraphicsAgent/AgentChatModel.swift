@@ -391,6 +391,26 @@ public struct AgentCheckpoint: Codable, Equatable, Sendable {
   }
 }
 
+/// What a turn cost in tokens, and how full the session's context was after it.
+public struct AgentTurnUsage: Codable, Equatable, Sendable {
+  public var input = 0, output = 0, cacheRead = 0, cacheCreation = 0
+  /// Tokens in the session's context after the turn's last model call: that call's prompt and output.
+  public var context = 0
+  public var contextWindow: Int? = nil
+
+  public init(input: Int = 0, output: Int = 0, cacheRead: Int = 0, cacheCreation: Int = 0, context: Int = 0, contextWindow: Int? = nil) {
+    self.input = input
+    self.output = output
+    self.cacheRead = cacheRead
+    self.cacheCreation = cacheCreation
+    self.context = context
+    self.contextWindow = contextWindow
+  }
+
+  /// What the model read across the turn's calls.
+  public var prompt: Int { input + cacheRead + cacheCreation }
+}
+
 public struct AgentTurn: Codable, Equatable, Sendable {
   public var id = UUID()
   /// From 1 within the chat.
@@ -415,6 +435,8 @@ public struct AgentTurn: Codable, Equatable, Sendable {
   public var checkpoint: AgentCheckpoint?
   /// What the turn did and checked, built by the app as the turn ended (nil: nothing to show).
   public var summary: AgentTurnSummary? = nil
+  /// Tokens the turn used and the session's context after it (nil: not reported). Old saved turns have none.
+  public var usage: AgentTurnUsage? = nil
 
   public var toolCount: Int {
     blocks.reduce(0) { count, entry in if case .tool = entry.block { count + 1 } else { count } }
@@ -456,6 +478,22 @@ public struct AgentTurn: Codable, Equatable, Sendable {
   }
 }
 
+/// A chat's link to the one it continues: that chat's summary, sent with the first turn.
+public struct AgentChatContinuation: Codable, Equatable, Sendable {
+  public var chatID: UUID
+  public var title: String
+  public var summary: String
+
+  public init(chatID: UUID, title: String, summary: String) {
+    self.chatID = chatID
+    self.title = title
+    self.summary = summary
+  }
+
+  /// The turn that has Claude write the summary.
+  public static let prompt = "Summarize this chat for a fresh session that will continue it: the goal, what was done (files, items, decisions), what is left, and anything to watch out for. Plain prose and short lists, under 300 words. Do not use tools."
+}
+
 public struct AgentChat: Codable, Equatable, Sendable {
   public var id = UUID()
   public var title = "New Chat"
@@ -483,6 +521,16 @@ public struct AgentChat: Codable, Equatable, Sendable {
   public var idleEvents: [AgentEventRecord]? = nil
   /// How many relaunches the current chain of turns made (a second one asks first).
   public var relaunches: Int? = nil
+  /// The chat this one continues, with its summary (Summarize and continue). Old saved chats have none.
+  public var continues: AgentChatContinuation? = nil
+
+  public static let defaultContextWindow = 200_000
+
+  /// How full the session's context is: after the last turn that reports usage and was not rewound.
+  public var contextUsage: (used: Int, window: Int)? {
+    guard let usage = turns.last(where: { $0.usage != nil && !$0.rewound })?.usage else { return nil }
+    return (usage.context, usage.contextWindow ?? Self.defaultContextWindow)
+  }
 
   public var isInline: Bool { inline ?? false }
 

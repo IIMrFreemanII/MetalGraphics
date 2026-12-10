@@ -204,6 +204,18 @@ item waits in the link's queue (the newest 50); the Agent app reads the app's ea
 attach, so the queue survives, and polls once at once. A link that is not served (tests, headless automation, release
 builds without `METALGRAPHICS_AGENT_LINK=1`) keeps the old path: the app's own session runs the action.
 
+## Usage and context
+
+`ClaudeStream` reads each assistant message's `usage` (input, output, cache read and write tokens, by message id) and the
+result's `usage` and `modelUsage` (the context window). Each turn records `AgentTurnUsage`: the totals, and `context`,
+the tokens in the session after its last model call. The turn's footer reads `12.4k in · 1.1k out · $0.084`; the
+chat header shows how full the session is (`AgentChat.contextUsage`: the last turn not rewound, over its window,
+200k when unknown) as a percentage, in the warning colour from 80 %, when clicking it runs **Summarize and continue**
+(`AgentSession.summarizeAndContinue`, `chat.summarize`): Claude writes a summary of the chat in a short turn
+(`AgentChatContinuation.prompt`, no tools) and a new chat starts with the same model, effort and mode, whose first turn
+carries the summary to Claude as a `<previous-chat>` block (not shown in the message). A "Continues …" caption leads
+back to the old chat. Claude Code's own compaction is not reachable from `-p`, hence this.
+
 ## The turn summary
 
 When a turn ends, the session builds its `AgentTurnSummary` from facts, never from Claude's words

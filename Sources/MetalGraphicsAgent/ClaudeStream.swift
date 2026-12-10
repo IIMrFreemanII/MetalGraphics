@@ -12,7 +12,7 @@ public enum ClaudeEvent: Equatable, Sendable {
   case thinkingDelta(index: Int, text: String)
   case blockStopped(index: Int)
   /// A complete assistant message. Its tool uses carry their final input.
-  case assistant(blocks: [AssistantBlock])
+  case assistant(blocks: [AssistantBlock], usage: ClaudeTokenUsage? = nil, messageID: String? = nil)
   /// A tool's result came back to the model.
   case toolResult(toolUseID: String, isError: Bool, text: String)
   case thinkingTokens(Int)
@@ -38,15 +38,49 @@ public enum ClaudeEvent: Equatable, Sendable {
     public var costUSD: Double?
     public var sessionID: String?
     public var errors: [String]
+    /// The turn's token totals.
+    public var usage: ClaudeTokenUsage?
+    /// The largest context window among the models the turn used.
+    public var contextWindow: Int?
 
-    public init(subtype: String, isError: Bool, text: String? = nil, costUSD: Double? = nil, sessionID: String? = nil, errors: [String]) {
+    public init(subtype: String, isError: Bool, text: String? = nil, costUSD: Double? = nil, sessionID: String? = nil, errors: [String],
+                usage: ClaudeTokenUsage? = nil, contextWindow: Int? = nil) {
       self.subtype = subtype
       self.isError = isError
       self.text = text
       self.costUSD = costUSD
       self.sessionID = sessionID
       self.errors = errors
+      self.usage = usage
+      self.contextWindow = contextWindow
     }
+  }
+}
+
+/// Token counts of one model call or one turn, as Claude Code reports them.
+public struct ClaudeTokenUsage: Equatable, Sendable, Codable {
+  public var input: Int
+  public var output: Int
+  public var cacheRead: Int
+  public var cacheCreation: Int
+
+  public init(input: Int = 0, output: Int = 0, cacheRead: Int = 0, cacheCreation: Int = 0) {
+    self.input = input
+    self.output = output
+    self.cacheRead = cacheRead
+    self.cacheCreation = cacheCreation
+  }
+
+  /// Everything the model read: the new input and the cache's.
+  public var prompt: Int { input + cacheRead + cacheCreation }
+
+  /// Reads a `usage` object; nil when it has none of the four counts.
+  static func parse(_ v: AutomationValue) -> ClaudeTokenUsage? {
+    let keys = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+    guard keys.contains(where: { v[$0].number != nil }) else { return nil }
+    func count(_ key: String) -> Int { Int(v[key].number ?? 0) }
+    return ClaudeTokenUsage(input: count("input_tokens"), output: count("output_tokens"),
+                            cacheRead: count("cache_read_input_tokens"), cacheCreation: count("cache_creation_input_tokens"))
   }
 }
 
@@ -141,7 +175,7 @@ public struct ClaudeStreamDecoder {
         default: return nil
         }
       } ?? []
-      return .assistant(blocks: blocks)
+      return .assistant(blocks: blocks, usage: ClaudeTokenUsage.parse(event["message"]["usage"]), messageID: event["message"]["id"].string)
     case "user":
       // Tool results come back as a user message; anything else is our own input echoed.
       guard let content = event["message"]["content"].array,
@@ -158,7 +192,9 @@ public struct ClaudeStreamDecoder {
       let errors = event["errors"].array?.compactMap(\.string) ?? []
       return .result(.init(subtype: event["subtype"].string ?? "", isError: event["is_error"].bool ?? false,
                            text: event["result"].string, costUSD: event["total_cost_usd"].number,
-                           sessionID: event["session_id"].string, errors: errors))
+                           sessionID: event["session_id"].string, errors: errors,
+                           usage: ClaudeTokenUsage.parse(event["usage"]),
+                           contextWindow: event["modelUsage"].object?.values.compactMap { $0["contextWindow"].number.map(Int.init) }.max()))
     default:
       return .other
     }
