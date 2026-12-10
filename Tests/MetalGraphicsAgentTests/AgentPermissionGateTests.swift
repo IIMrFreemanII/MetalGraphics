@@ -196,6 +196,10 @@ final class AgentPermissionGateTests: XCTestCase {
     XCTAssertTrue(isolated.contains("--restricted"))
     XCTAssertEqual(isolated[isolated.firstIndex(of: "--setting-sources")! + 1], "")
     XCTAssertEqual(isolated.last, "sonnet")
+
+    let effort = ClaudeCommand.arguments(profile: AgentLaunchProfile(toolServer: "renderer"), session: UUID(), resume: false, model: "claude-opus-5-5",
+                                         effort: .max, systemPrompt: "x", mcpConfig: URL(fileURLWithPath: "/tmp/m.json"), tools: ["a"])
+    XCTAssertEqual(Array(effort.suffix(4)), ["--model", "claude-opus-5-5", "--effort", "max"])
   }
 }
 

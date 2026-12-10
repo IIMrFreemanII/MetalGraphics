@@ -64,6 +64,7 @@ final class AgentChatController {
   }
   func setMode(_ mode: AgentMode, chat chatID: UUID) { session.setMode(mode, chat: chatID) }
   func setModel(_ model: String?, chat chatID: UUID) { session.setModel(model, chat: chatID) }
+  func setEffort(_ effort: AgentEffort?, chat chatID: UUID) { session.setEffort(effort, chat: chatID) }
 
   nonisolated static func toolName(_ name: String) -> String { RendererAgentHost.profile.localName(name) }
 

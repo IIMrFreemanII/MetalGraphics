@@ -2,7 +2,7 @@ import Foundation
 import MetalGraphicsLib
 
 /// The Chat column's header, 44 pt: the chat's title with a chevron that unfolds the chat list,
-/// the model picker and + New Chat. It is the panel's bar (the dock shows none for it), so it
+/// the model and effort pickers and + New Chat. The title gives way first when the column is narrow. It is the panel's bar (the dock shows none for it), so it
 /// sits above a hairline. Built once; the panel sets the title and the chevron's state.
 public final class ChatHeader: SingleChildElement {
   public static let height: Float = 44
@@ -12,9 +12,10 @@ public final class ChatHeader: SingleChildElement {
 
   /// - Parameters:
   ///   - modelPicker: the panel's model `Picker`.
+  ///   - effortPicker: the panel's effort `Picker`, after the model's; none for no effort choice.
   ///   - onToggleList: the title button: unfold or fold the chat list.
   ///   - onNewChat: the + button.
-  public init(modelPicker: UIElement, onToggleList: @escaping () -> Void, onNewChat: @escaping () -> Void) {
+  public init(modelPicker: UIElement, effortPicker: UIElement? = nil, onToggleList: @escaping () -> Void, onNewChat: @escaping () -> Void) {
     super.init()
     let spacing = Theme.current.spacing
     chevron.child = Image(icon: .chevronDown).foregroundColor(.secondaryLabel)
@@ -31,6 +32,7 @@ public final class ChatHeader: SingleChildElement {
       HStack(spacing: spacing.xs) {
         titleButton.frame(maxWidth: .infinity, alignment: .leading)
         modelPicker
+        if let effortPicker { effortPicker }
         newChat
       }
       .padding(Inset(horizontal: spacing.md))

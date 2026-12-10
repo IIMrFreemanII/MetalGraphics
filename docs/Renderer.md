@@ -98,7 +98,7 @@ Chats are saved under `~/Library/Application Support/MetalGraphics/Chats` (`META
 | `METALGRAPHICS_CHAT_DIRECTORY` | Folder for saved chats |
 | `METALGRAPHICS_SOURCE_ROOT` | Repository root for the shader tools, when not built from this checkout |
 
-The model picker offers the CLI's default, Sonnet, Opus, Haiku or a custom model ID. Automation drives the chat with `chat.*` commands (see [Automation.md](Automation.md)). The design is in [RendererAgentPlan.md](RendererAgentPlan.md). The engine, chat model and panel are the shared agent module the Storybook also runs on ([AgentModule.md](AgentModule.md)); the Renderer adds its tools, scene checkpoints and undo groups (`RendererAgentHost`, `RendererPanelHost`).
+The model picker offers Opus 5.5 (the default), Fable 5.2, Sonnet 5.5, Haiku 5.5 or a custom model ID, and the effort pill after it (`Effort`) the CLI's default effort or Low, Medium, High, Extra high or Max (`--effort`). Automation drives the chat with `chat.*` commands (see [Automation.md](Automation.md)). The design is in [RendererAgentPlan.md](RendererAgentPlan.md). The engine, chat model and panel are the shared agent module the Storybook also runs on ([AgentModule.md](AgentModule.md)); the Renderer adds its tools, scene checkpoints and undo groups (`RendererAgentHost`, `RendererPanelHost`).
 
 ## Embed the viewport
 

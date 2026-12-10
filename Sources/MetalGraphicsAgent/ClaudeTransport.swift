@@ -71,7 +71,7 @@ public struct AgentLaunchProfile: Sendable, Equatable {
 
 /// Builds Claude Code's command line for a turn.
 public enum ClaudeCommand {
-  public static func arguments(profile: AgentLaunchProfile, session: UUID, resume: Bool, model: String?,
+  public static func arguments(profile: AgentLaunchProfile, session: UUID, resume: Bool, model: String?, effort: AgentEffort? = nil,
                                systemPrompt: String, mcpConfig: URL, tools: [String]) -> [String] {
     var result = [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -99,6 +99,7 @@ public enum ClaudeCommand {
     result += ["--permission-mode", profile.builtIns.isEmpty ? "dontAsk" : "default", "--system-prompt", systemPrompt]
     result += resume ? ["--resume", session.uuidString.lowercased()] : ["--session-id", session.uuidString.lowercased()]
     if let model, !model.isEmpty { result += ["--model", model] }
+    if let effort { result += ["--effort", effort.rawValue] }
     return result
   }
 
