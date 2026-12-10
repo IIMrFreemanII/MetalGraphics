@@ -786,7 +786,8 @@ final class ProfilerSession: @unchecked Sendable {
     self.lock.withLock {
       if self.syntheticSymbols || self.capture.images.isEmpty { return SyntheticCapture.symbols }
       if let cached = self.cachedSymbolicator, cached.images == self.capture.images.count { return cached.value }
-      let value = Symbolicator(images: self.capture.images)
+      // The process that recorded it: asked directly while it still runs.
+      let value = Symbolicator(images: self.capture.images, process: self.capture.sessions.last?.pid)
       self.cachedSymbolicator = (self.capture.images.count, value)
       // A new symbolicator starts with nothing resolved: every address is to fetch again.
       self.prefetchedAddresses = []
