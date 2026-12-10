@@ -274,33 +274,33 @@ The *Frame Stats* page (`demo.selectPage page: "Frame Stats"`) plots every windo
 
 ## Profiler operations
 
-The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling build (one made with `MG_PROFILER=1`) or opens a `.mgtrace`. Each command runs the function its control runs. `profiler.inspect` reports the capture as `frameCount`, because the automation host adds its own `frames`.
+The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling build (one made with `MG_PROFILER=1`) or opens a `.mgtrace`. Each command runs the function its control runs. `profiler.inspect` reports the capture as `frameCount`, because the automation host adds its own `frames`. The open and save panels (from the empty state, the Target menu, Compare and the details) are not modal: `native` lists, accepts or cancels them while the app keeps answering.
 
 | Command | Arguments |
 | --- | --- |
 | `profiler.inspect` | none: `status` (idle, attached, recording, launching, reconnecting, failed), `target` (`app`, `pid`), `captureName`, `captureURL`, `frameCount`, `drawn`, `sessions`, `threads`, `selectedFrame`, `range` (`from`, `to`), `selectedZone` (`thread`, `index`, `name`), `follow`, `tab`, `visible` (`start`, `end` ms), `baseline`, `flameSource`, `flameFocus`, `selectedElement`, `redrawMetric`, `dropped`, `revision`, `panels` (`details`, `inspector`; null once the panels are moved out of the default arrangement), `header` (what the header shows: `state`, `notice`, `follow`, `followEnabled` (only while recording), `detailsOpen`, `summaryOf` (`live`, `capture` or `range`; null with no frames) and `live`: `meanMs`, `p95Ms`, `fps`, `frames`, `total`, `notDrawn`, `elapsedSeconds`, `bytes`, `dropped`, `sparkPoints`, and the two lines as `text` and `second`), `tabGroups` (each dock group holding a tab: `host`, its `tabs` in order, the `front` one) |
 | `profiler.list` | none: `targets`, the running profiling builds (`app`, `pid`, `configuration`, `socket`) |
-| `profiler.attach` / `profiler.detach` | `pid` or `app`; `target_not_found` |
+| `profiler.attach` / `profiler.detach` | `pid` or `app`; `not_found` when no such build runs, `attach_failed` when it does not answer |
 | `profiler.launch` | `app`, optional `configuration` (`debug`/`release`) and `sampler`: builds it with `MG_PROFILER=1` in `.build/profiler`, starts it, attaches and records. It returns at once; watch `status` with `wait` |
 | `profiler.record` / `profiler.stop` | `record` takes optional `sampler` and `allocations` (both on by default) |
 | `profiler.follow` | `on`: follow the newest frame while recording (true) or stay (false), what the `Follow` chip does |
 | `profiler.statusDetails` | optional `open` (true or false: the header's details popover, what clicking `Status` does; `no_frames` with nothing captured): the popover's fields, `state`, `elapsed`, `notice`, `open` and `sections` (`Target`, `Connection`, `Frame time · …`, `Capture`), each with `rows` (`title`, `value`, `warns`) |
 | `profiler.open` / `profiler.save` / `profiler.openBaseline` | `path` of a `.mgtrace` |
 | `profiler.synthetic` | optional `frames`, `seed`, and `baseline` (true loads it as the baseline): a generated capture, for demos and tests |
-| `profiler.useAsBaseline` | none: the capture on screen becomes the baseline |
+| `profiler.useAsBaseline` | none: the capture on screen becomes the baseline; `baseline_failed` when it has no frames |
 | `profiler.selectFrames` | `frame`, or `from` and `to` (inclusive); none clears the range |
-| `profiler.selectZone` | `name`, optional `frame` (default: the selected one); `zone_not_found` |
+| `profiler.selectZone` | `name`, optional `frame` (default: the selected one); `not_found` |
 | `profiler.timeline` | `start`, `end` (ms from the capture's start) |
 | `profiler.tab` | `tab`: `flame`, `stats`, `redraws`, `allocations`, `compare`: brings it to the front of its dock group, as clicking its tab does |
 | `profiler.moveTab` | `tab`, and `to` (another tab, `timeline` or `inspector`) with optional `zone` (`center`, the default, joins that group; `left`, `right`, `top`, `bottom` docks beside it), or `window: true` (a window of its own): what dragging the tab does; the moved tab becomes `tab`. `invalid_argument` for an unknown tab, target or zone |
 | `profiler.panels` | `details` (the tabs' share of the height) and/or `inspector` (the zone inspector's share of the width), each 0.1–0.9: what dragging the sashes does; `profiler.inspect` reports both as `panels`. `layout_changed` once the panels are moved out of the default arrangement (`profiler.resetLayout` first) |
 | `profiler.resetLayout` | none: the default layout: the tabs in one group under the timeline, the default sizes, no tab in a window of its own |
-| `profiler.flameSource` / `profiler.flameFocus` | `source` (`zones`/`samples`); `path`, an array of names (empty resets) |
+| `profiler.flameSource` / `profiler.flameFocus` | `source` (`zones`/`samples`); `path`, an array of names (empty or none resets; anything else is `invalid_argument`) |
 | `profiler.selectElement` | `element`, an element id from `profiler.redraws` |
 | `profiler.frames` | optional `from`, `to`: frame statistics (`count`, `drawn`, `meanMs`, `p50Ms`, `p95Ms`, `maxMs`, `slow`, `wakes`, `histogram`) |
 | `profiler.zones` | optional `from`, `to`, `top`: per zone `count`, `totalMs`, `selfMs`, `meanMs`, `p95Ms`, `maxMs` |
 | `profiler.flame` | optional `source`, `limit` (200): rows (`depth`, `name`, `x0`, `x1`, `totalMs`, `selfMs`), widest first when cut, with `total` and `symbolicating` (samples are named in the background) |
-| `profiler.spikes` | optional `count`: the slowest frames and the zones that grew in them |
+| `profiler.spikes` | optional `count` (1–100, default 5): the slowest frames and the zones that grew in them |
 | `profiler.redraws` | optional `element`: per-element counts (`type`, `count`, `layouts`, `renders`, `lastCause`), or that element's trail |
 | `profiler.compare` | none: the baseline against the capture (`a`, `b` frame stats; `rows` with `aMeanMs`, `bMeanMs`, `deltaPercent`); `no_baseline` |
 | `state.save`, `state.restore` | the capture file, the selection, the tab and Follow |

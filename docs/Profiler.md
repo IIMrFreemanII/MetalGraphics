@@ -84,10 +84,29 @@ XCTAssertLessThan(try XCTUnwrap(capture.zoneStat("layout")).p95Ms, 0.5)
 `ProfileCapture.record` records in process, with no socket. Its zones exist only in profiling
 builds, so budget tests run with `python3 Tools/test.py --profiler <targets>`.
 
+## Testing
+
+The plan, what each layer covers and why: `docs/ProfilerTestPlan.md`.
+
+| Layer | Where | Run |
+| --- | --- | --- |
+| Recording | `ProfilerRuntimeTests`; the call sites in `MetalGraphicsLibTests.ProfilerInstrumentationTests` (real only in a profiling build) | `swift test --filter ProfilerRuntimeTests`; `python3 Tools/test.py --profiler MetalGraphicsLibTests` |
+| Captures | `ProfilerModelTests`, damaged files in `CaptureDamageTests` | `swift test --filter ProfilerModelTests` |
+| The app | `ProfilerAppTests`: commands (`ProfilerCommandTableTests` has a row per command), the strip, timeline, inspector, tabs, files and header by pointer, the connection's life against a server in the test process, layout across a relaunch, idle and rate limits, goldens light and dark | `swift test --filter ProfilerAppTests` (`RECORD_SNAPSHOTS=1` records goldens) |
+| Budgets | `ProfilerBudgetTests` (release only) and `ProfilerSelfProfileTests` (profiling builds only) | `swift test -c release -Xswiftc -enable-testing --filter ProfilerBudgetTests`; `python3 Tools/test.py --profiler ProfilerAppTests` |
+| Smoke | `Sources/SmokeChecks/ProfilerSmoke.swift` | `swift run Smoke --app Profiler` |
+| End to end | `ProfilerEndToEndTests`: a real profiling Demo built, launched, recorded, relaunched, saved and reopened | `PROFILER_SLOW_TESTS=1 swift test --filter ProfilerEndToEndTests` |
+| Live | `Tools/profiler_live_check.py`: audit and idle per tab, the real open panel through `native`, PNGs | `python3 Tools/profiler_live_check.py [--theme dark]` |
+
+Tests answer the open and save panels and Reveal in Finder through `ProfilerFiles.chooseToOpen`,
+`chooseToSave` and `reveal`. The panels are not modal, so the app answers automation while one is
+up.
+
 ## Format and transport
 
-- **Transport:** one Unix socket per process, at `/tmp/metalgraphics-profiler-<uid>/<pid>.sock`,
-  announced by `<pid>.json`.
+- **Transport:** one Unix socket per process, at `/tmp/metalgraphics-profiler-<uid>/<pid>.sock`
+  (or in `METALGRAPHICS_PROFILER_DIRECTORY`, which the Profiler looks in and passes to the apps it
+  launches), announced by `<pid>.json`.
 - **Chunks:** everything on the socket is chunks, an 8-byte header (kind, length) and a payload.
   The kinds are `hello`, `thread`, `string`, `events` (packed 24-byte `ProfilerEvent`s),
   `samples`, `images`, `tree`, `dropped`, `end`, and `control`/`reply` for the Profiler's

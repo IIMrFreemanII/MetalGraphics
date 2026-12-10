@@ -94,6 +94,97 @@ final class ProfilerInstrumentationTests: XCTestCase {
     }
   }
 
+  /// A window of two texts in a stack, launched and settled.
+  private func launch() throws -> (HeadlessApp, HeadlessWindow) {
+    let scene = RetainedScene("Causes", id: "causes", defaultSize: CGSize(width: 320, height: 240)) { _ in
+      VStack(spacing: 8) {
+        Text("Hello")
+        Text("World")
+      }
+    }
+    let app = HeadlessApp(scenes: [scene])
+    let window = try XCTUnwrap(app.launch())
+    app.settle()
+    return (app, window)
+  }
+
+  /// Records `body` and the frames after it.
+  private func record(_ app: HeadlessApp, _ body: () -> Void) -> Decoded {
+    let sink = ProfilerMemorySink()
+    ProfilerRecorder.shared.start(sink: sink)
+    body()
+    app.step(frames: 3)
+    ProfilerRecorder.shared.stop()
+    return Decoded(sink.bytes)
+  }
+
+  /// The causes of the redraws recorded, by name.
+  private func causes(_ d: Decoded) -> [(cause: String, flags: ProfilerRedrawFlags)] {
+    d.events.filter { $0.kind == ProfilerEventKind.redraw.rawValue && $0.aux != 0 }
+      .map { (d.strings[UInt32($0.aux)] ?? "?", ProfilerRedrawFlags(rawValue: $0.flags)) }
+  }
+
+  /// `withCause` names what the invalidations inside it are for.
+  func testWithCauseAttributesTheInvalidationsInsideIt() throws {
+    let (app, window) = try launch()
+    defer { app.close() }
+    let text = try XCTUnwrap(window.all(Text.self).first)
+    let d = record(app) {
+      window.perform { Profiler.withCause("testCause") { window.context.invalidateLayout(of: text) } }
+    }
+    if Profiler.isCompiledIn {
+      let found = causes(d).filter { $0.cause == "testCause" }
+      XCTAssertFalse(found.isEmpty, "got causes \(causes(d).map(\.cause))")
+      XCTAssertTrue(found.allSatisfy { $0.flags.contains(.state) }, "a cause is a state write by default")
+    } else {
+      XCTAssertEqual(d.count(.redraw), 0)
+    }
+  }
+
+  /// What a model's readers invalidate when it is written is attributed to the write.
+  func testAModelWriteIsTheCauseOfWhatItsReadersInvalidate() throws {
+    final class Reader: UIElement {
+      weak var mountedIn: UIContext?
+      override func mount(_ context: UIContext) {
+        super.mount(context)
+        self.mountedIn = context
+      }
+      override func __modelDidChange(_ token: Int, _ animated: Bool) {
+        if let context = self.mountedIn { context.invalidateLayout(of: self) }
+      }
+    }
+    let (app, window) = try launch()
+    defer { app.close() }
+    let reader = Reader()
+    let stack = try XCTUnwrap(window.first(VStack.self))
+    window.perform { stack.replaceChildren(stack.children + [reader], window.context) }
+    app.settle()
+    let observers = ModelObservers()
+    window.perform { observers.add(reader, token: 0) }
+    let d = record(app) { window.perform { observers.notify() } }
+    if Profiler.isCompiledIn {
+      XCTAssertTrue(causes(d).contains { $0.cause == "model write" }, "got causes \(causes(d).map(\.cause))")
+    } else {
+      XCTAssertEqual(d.count(.redraw), 0)
+    }
+  }
+
+  /// A change to the tree's order sends the tree again, with no request.
+  func testTheTreeIsSentAgainWhenTheTreeChanges() throws {
+    let (app, window) = try launch()
+    defer { app.close() }
+    let stack = try XCTUnwrap(window.first(VStack.self))
+    let d = record(app) {
+      window.perform { stack.replaceChildren(stack.children + [Text("Third")], window.context) }
+    }
+    if Profiler.isCompiledIn {
+      let tree = try XCTUnwrap(d.trees.last, "a tree after the change")
+      XCTAssertTrue(tree.nodes.contains { $0.type == "Text" && $0.label == "Third" }, "\(tree.nodes.map(\.label))")
+    } else {
+      XCTAssertTrue(d.trees.isEmpty)
+    }
+  }
+
   func testElementProfilerIDsAreStableAndDistinct() {
     let a = Text("a")
     let b = Text("b")

@@ -130,13 +130,17 @@ final class ProfilerSession: @unchecked Sendable {
   private(set) var baselineName: String?
   /// Advances on any change a window must draw again for.
   private(set) var revision = 0
-  var discoveryDirectory: URL = ProcessInfo.processInfo.environment["METALGRAPHICS_PROFILER_DIRECTORY"].map {
-    URL(fileURLWithPath: $0, isDirectory: true)
-  } ?? ProfilerServer.directory
+  /// Where profiling builds are looked for: the folder they publish in.
+  var discoveryDirectory: URL = ProfilerServer.directory
   private(set) var phases = PhaseCache()
   /// Bytes of recording received from the app (a loaded file counts its size).
   private(set) var bytesReceived = 0
-  private(set) var recordingStartedAt: Date?
+  private(set) var recordingStartedAt: Date? {
+    didSet { if recordingStartedAt != oldValue { self.restartClock() } }
+  }
+  /// While recording, a change once a second, so the elapsed time in Stop counts even when the
+  /// app sends nothing (an idle app draws no frames).
+  private var clock: DispatchSourceTimer?
   private(set) var attachSheetOpen = false
   /// Whether the header's details popover is open.
   private(set) var statusDetailsOpen = false
@@ -152,6 +156,8 @@ final class ProfilerSession: @unchecked Sendable {
   /// reselecting leave the window alone.
   private var timelineMoved = false
   private var reconnectToken = UUID()
+  /// How long a lost connection is looked for again (an app relaunching), in seconds.
+  var reconnectWindow: TimeInterval = 30
   private var lastNotify = 0.0
   private var notifyScheduled = false
   private var syntheticSymbols = false
@@ -217,6 +223,19 @@ final class ProfilerSession: @unchecked Sendable {
   }
 
   // MARK: Notifying
+
+  /// Starts the clock's ticks a whole second after the recording started, or stops them.
+  private func restartClock() {
+    self.clock?.cancel()
+    self.clock = nil
+    guard let started = self.recordingStartedAt else { return }
+    let timer = DispatchSource.makeTimerSource(queue: .main)
+    let first = max(1 - Date().timeIntervalSince(started), 0)
+    timer.schedule(deadline: .now() + first + 0.01, repeating: 1, leeway: .milliseconds(20))
+    timer.setEventHandler { [weak self] in self?.changed() }
+    timer.resume()
+    self.clock = timer
+  }
 
   /// Something the user or a command changed: windows redraw now.
   func changed() {
@@ -381,30 +400,41 @@ final class ProfilerSession: @unchecked Sendable {
   /// The connection ended: an app that relaunches comes back under a new pid, so look for one of
   /// its name for 30 s and record into the same capture; else stay idle with what was captured.
   private func connectionClosed(_ connection: ProfilerConnection) {
-    let (app, wasRecording, sampler, token) = self.lock.withLock { () -> (String?, Bool, Bool, UUID) in
-      guard self.connection === connection else { return (nil, false, false, self.reconnectToken) }
+    struct Lost {
+      var app: String
+      var pid: Int32?
+      var recording: Bool
+      var sampler: Bool
+      var allocations: Bool
+    }
+    let (lost, token, window) = self.lock.withLock { () -> (Lost?, UUID, TimeInterval) in
+      guard self.connection === connection else { return (nil, self.reconnectToken, 0) }
       self.connection = nil
       let recording = self.status == .recording
       let app = self.target?.app
       self.recordingStartedAt = nil
       self.status = app == nil ? .idle : .reconnecting
       self.changed()
-      return (app, recording, self.capture.sessions.last?.sampler ?? true, self.reconnectToken)
+      // The recording comes back as it was: the same sampler and allocation hook.
+      let last = self.capture.sessions.last
+      let lost = app.map {
+        Lost(app: $0, pid: self.target?.pid, recording: recording, sampler: last?.sampler ?? true, allocations: last?.allocations ?? true)
+      }
+      return (lost, self.reconnectToken, self.reconnectWindow)
     }
-    guard let app else { return }
-    let oldPID = self.target?.pid
+    guard let lost else { return }
     DispatchQueue.global(qos: .utility).async { [self] in
-      let deadline = Date().addingTimeInterval(30)
+      let deadline = Date().addingTimeInterval(window)
       while Date() < deadline {
         guard self.lock.withLock({ self.reconnectToken == token }) else { return }
-        if let found = self.targets().first(where: { $0.app == app && $0.pid != oldPID }) {
+        if let found = self.targets().first(where: { $0.app == lost.app && $0.pid != lost.pid }) {
           do {
             try self.attach(found, freshCapture: false)
-            if wasRecording { try self.record(sampler: sampler) }
+            if lost.recording { try self.record(sampler: lost.sampler, allocations: lost.allocations) }
             return
           } catch {}
         }
-        Thread.sleep(forTimeInterval: 0.5)
+        Thread.sleep(forTimeInterval: min(0.5, window / 4))
       }
       self.lock.withLock {
         guard self.reconnectToken == token else { return }
@@ -686,6 +716,7 @@ final class ProfilerSession: @unchecked Sendable {
   /// Keeps a copy of the capture on screen as the baseline to compare against.
   func useCaptureAsBaseline() throws {
     try self.lock.withLock {
+      guard !self.capture.frames.isEmpty else { throw Failure(description: "The capture has no frames to compare against.") }
       let url = FileManager.default.temporaryDirectory.appendingPathComponent("profiler-baseline-\(UUID().uuidString).mgtrace")
       defer { try? FileManager.default.removeItem(at: url) }
       try self.capture.save(to: url)

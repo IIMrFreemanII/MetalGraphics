@@ -9,11 +9,28 @@ import UniformTypeIdentifiers
 enum ProfilerFiles {
   static let traceType = UTType(filenameExtension: "mgtrace") ?? .data
 
+  /// What shows the panels and a file in the Finder: a test answers them in its place. The
+  /// panels are not modal (`begin`, not `runModal`), so the app keeps answering automation while
+  /// one is up, and `native` can accept or cancel it.
+  @MainActor static var chooseToOpen: (NSOpenPanel, @escaping @MainActor (URL?) -> Void) -> Void = { panel, done in
+    AutomationFileDialogs.begin(panel) { done($0?.first) }
+  }
+  @MainActor static var chooseToSave: (NSSavePanel, @escaping @MainActor (URL?) -> Void) -> Void = { panel, done in
+    AutomationFileDialogs.begin(panel) { done($0) }
+  }
+  @MainActor static var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+
   @MainActor static func open(baseline: Bool = false) {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [Self.traceType, .data]
     panel.allowsMultipleSelection = false
-    guard let url = AutomationFileDialogs.runModal(panel)?.first else { return }
+    self.chooseToOpen(panel) { url in
+      if let url { self.open(url, baseline: baseline) }
+    }
+  }
+
+  /// Opens the file the panel chose, as the capture or the baseline; a failure is the notice.
+  @MainActor static func open(_ url: URL, baseline: Bool = false) {
     let session = ProfilerSession.shared
     do {
       if baseline { try session.openBaseline(url) } else { try session.open(url) }
@@ -28,7 +45,14 @@ enum ProfilerFiles {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [Self.traceType]
     panel.nameFieldStringValue = session.captureName.hasSuffix(".mgtrace") ? session.captureName : session.captureName + ".mgtrace"
-    guard let url = AutomationFileDialogs.runModal(panel) else { return }
+    self.chooseToSave(panel) { url in
+      if let url { self.save(to: url) }
+    }
+  }
+
+  /// Saves the capture where the panel chose; a failure is the notice.
+  @MainActor static func save(to url: URL) {
+    let session = ProfilerSession.shared
     do {
       try session.save(to: url)
       session.setNotice(nil)
@@ -182,14 +206,15 @@ final class TitleRow: SessionObserver {
       detailText
     })
     super.init()
-    let chip = ChipMenu(items: { Self.menuItems() }) {
+    // Labelled: the chip shows the target's name, so its `.help` alone would not name it.
+    let chip = Labelled("Target", ChipMenu(items: { Self.menuItems() }) {
       badge
       VStack(alignment: .leading, spacing: 1) {
         nameText
         detailGate
       }
       Image(icon: .chevronDown).foregroundColor(.secondaryLabel)
-    }.help("Target")
+    }.help("Target"))
     leftProbe = TitleProbe(chip, clearsTrafficLights: true)
     middleProbe = TitleProbe(HStack(spacing: 10) {
       recordButton
@@ -443,7 +468,7 @@ final class StatusPopover: SingleChildElement {
     }
     let url = d.captureURL
     let reveal = Button("Reveal in Finder") {
-      if let url { onMain { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+      if let url { onMain { ProfilerFiles.reveal(url) } }
     }.buttonStyle(.borderless).disabled(url == nil)
     rows.append(HStack(spacing: 8) {
       Button("Save Capture…") { onMain { ProfilerFiles.save() } }.buttonStyle(.bordered)
