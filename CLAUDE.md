@@ -46,14 +46,14 @@ Panels dock, split, tab and float in a `DockArea`, and become windows of their o
 
 Check UI changes with the headless tests (the `ui-tests` skill, `.claude/skills/ui-tests/SKILL.md`): no window, synthetic input, fake clock, golden PNGs, seconds per run. `MetalGraphicsLibTests` tests trees with `UIHarness`. `DemoTests` runs the whole app in memory with `HeadlessApp`: its real scenes, several windows, `openWindow`, dock windows and relaunch, driven by label (`tap("Form")`). See `docs/HeadlessApp.md`. Give a feature an end-to-end test there. Launch the app with `drive-app` only for what neither covers (real `NSEvent`s, AppKit windowing, real threads, hot reload, frame pacing) and for a final check.
 
-Run the tests the change can break, not everything. The full `swift test` takes about 8–10 minutes, ImmediateStorybookTests about 5½ of them; the release budgets add a release build. By what the change touches:
+Run the tests the change can break, not everything. The whole suite, or several targets, run with `python3 Tools/test.py` (`Tools/test.py StorybookTests DemoTests` for some): it builds once, then runs `swift test --skip-build --filter` in parallel processes, each with its own globals and temporary folder, packed from the last full run's times (`.build/test-times.json`, seeded by `Tools/test-times.json`). About a minute for everything (55 s at `-j 12`, 75 s at `-j 8` on 16 cores, plus the build), against about 8 minutes for the serial `swift test`. It prints one summary and exits 1 on any failure; a failing shard keeps its log and temporary folder (snapshot diffs). `--plan` shows the shards. Use plain `swift test --filter` for one class or test. By what the change touches:
 
 | Change | Run |
 |---|---|
 | Inside one widget (a caret, a row's look) | its test file, the story test file of its group (`--filter ImmediateStorybookTests.ControlStoryTests`, or the retained one), smoke (`swift run Smoke --app <App>`, or `--filter <App>Tests.SmokeTests`). About a minute. |
-| Immediate frame passes (layout, draw, input routing, scroll, hashing) | the above, all of `ImmediateUITests`, the release budgets (`ImmediateBudgetTests\|ImmediatePassBenchTests`). |
-| `MetalGraphicsCore` (text, theme, renderer, input) | the full `swift test`: every UI sits on it. |
-| Retained UI only | `MetalGraphicsLibTests`, `StorybookTests`, smoke. |
+| Immediate frame passes (layout, draw, input routing, scroll, hashing) | the above, all of `ImmediateUITests`, the release budgets (`ImmediateBudgetTests\|ImmediatePassBenchTests`, serially: they time themselves). |
+| `MetalGraphicsCore` (text, theme, renderer, input) | everything, `python3 Tools/test.py`: every UI sits on it. |
+| Retained UI only | `python3 Tools/test.py MetalGraphicsLibTests StorybookTests`, smoke. |
 
 The release budgets run only for changes to per-frame passes or that add per-frame work. A live check through MCP only for a visual change or what headless tests cannot reach. A new test is run against the old code (red, then green) only when the bug is subtle. The repo has no CI, so name what was not run in the summary.
 

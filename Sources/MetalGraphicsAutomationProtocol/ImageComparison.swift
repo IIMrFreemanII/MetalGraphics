@@ -1,3 +1,4 @@
+import Accelerate
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -135,19 +136,43 @@ public enum ImageComparison {
           }
         }
         let background = counts.max { $0.value < $1.value }?.key ?? 0
-        let b0 = Int(background >> 24), b1 = Int((background >> 16) & 255), b2 = Int((background >> 8) & 255), b3 = Int(background & 255)
+        let channels: [Float] = [Float(background >> 24), Float((background >> 16) & 255), Float((background >> 8) & 255), Float(background & 255)]
         let inset = min(2, width / 2, height / 2)
-        for y in inset ..< (height - inset) {
-          var i = (y * width + inset) * 4
-          for x in inset ..< (width - inset) {
-            if abs(Int(p[i]) - b0) > 8 || abs(Int(p[i + 1]) - b1) > 8 || abs(Int(p[i + 2]) - b2) > 8 || abs(Int(p[i + 3]) - b3) > 8 {
-              if x < minX { minX = x }
-              if x > maxX { maxX = x }
-              if y < minY { minY = y }
-              maxY = y
+        let span = width - 2 * inset
+        guard span > 0, height - 2 * inset > 0 else { return }
+        // A row at a time, vectorised (vDSP: a per-pixel loop is slow in a debug build): each
+        // pixel's largest channel distance from the background; a row holds content when its
+        // largest is over 8, a column when its largest over the rows is.
+        var row = [Float](repeating: 0, count: span * 4)
+        var distance = [Float](repeating: 0, count: span)
+        var columns = [Float](repeating: 0, count: span)
+        row.withUnsafeMutableBufferPointer { r in
+          distance.withUnsafeMutableBufferPointer { d in
+            columns.withUnsafeMutableBufferPointer { c in
+              let r = r.baseAddress!, d = d.baseAddress!, c = c.baseAddress!, n = vDSP_Length(span)
+              for y in inset ..< (height - inset) {
+                vDSP_vfltu8(p.baseAddress! + (y * width + inset) * 4, 1, r, 1, vDSP_Length(span * 4))
+                for channel in 0 ..< 4 {
+                  var minus = -channels[channel]
+                  vDSP_vsadd(r + channel, 4, &minus, r + channel, 4, n)
+                }
+                vDSP_vabs(r, 1, r, 1, vDSP_Length(span * 4))
+                vDSP_vmax(r, 4, r + 1, 4, d, 1, n)
+                vDSP_vmax(d, 1, r + 2, 4, d, 1, n)
+                vDSP_vmax(d, 1, r + 3, 4, d, 1, n)
+                var rowMax: Float = 0
+                vDSP_maxv(d, 1, &rowMax, n)
+                guard rowMax > 8 else { continue }
+                if y < minY { minY = y }
+                maxY = y
+                vDSP_vmax(c, 1, d, 1, c, 1, n)
+              }
             }
-            i += 4
           }
+        }
+        for x in 0 ..< span where columns[x] > 8 {
+          if inset + x < minX { minX = inset + x }
+          maxX = inset + x
         }
       }
       guard maxX >= minX, maxY >= minY else { return Rect(x: 0, y: 0, width: width, height: height) }
@@ -179,27 +204,68 @@ public enum ImageComparison {
     }
     let boxA = result.actualBox, boxB = result.referenceBox
     let limit = Int(options.tolerance.rounded(.down))
-    let fractional = options.tolerance - Double(limit) > 0
     var differing = 0, maximum = 0, sum = 0
     var marks: [Bool] = options.wantRegions || options.wantDiffImage ? [Bool](repeating: false, count: boxB.width * boxB.height) : []
+    // A row at a time, vectorised (vDSP: a per-pixel loop is slow in a debug build). The
+    // actual row is gathered to the reference box's width (nearest pixel) through an index table.
+    let width = boxB.width
+    var gather = [Float](repeating: 0, count: width * 4)
+    for x in 0 ..< width {
+      let sx = boxA.x + min(boxA.width - 1, x * boxA.width / boxB.width)
+      for c in 0 ..< 4 { gather[x * 4 + c] = Float(sx * 4 + c) }
+    }
+    var sourceRow = [Float](repeating: 0, count: a.width * 4)
+    var actual = [Float](repeating: 0, count: width * 4)
+    var reference = [Float](repeating: 0, count: width * 4)
+    var pixelMax = [Float](repeating: 0, count: width)
+    var over = [Float](repeating: 0, count: width)
+    // `> tolerance` for a whole or fractional tolerance alike: the deltas are whole numbers.
+    var threshold = Float(limit) + 0.5, one: Float = 1
     a.bytes.withUnsafeBufferPointer { pa in
       b.bytes.withUnsafeBufferPointer { pb in
-        for y in 0 ..< boxB.height {
-          let sy = boxA.y + min(boxA.height - 1, y * boxA.height / boxB.height)
-          for x in 0 ..< boxB.width {
-            let sx = boxA.x + min(boxA.width - 1, x * boxA.width / boxB.width)
-            let i = (sy * a.width + sx) * 4, j = ((boxB.y + y) * b.width + boxB.x + x) * 4
-            var pixelMax = 0
-            for c in 0 ..< channels {
-              let d = abs(Int(pa[i + c]) - Int(pb[j + c]))
-              sum += d
-              if d > pixelMax { pixelMax = d }
-            }
-            if pixelMax > maximum { maximum = pixelMax }
-            // `> tolerance` for a whole or fractional tolerance alike.
-            if pixelMax > limit || (fractional && Double(pixelMax) > options.tolerance) {
-              differing += 1
-              if !marks.isEmpty { marks[y * boxB.width + x] = true }
+        gather.withUnsafeBufferPointer { g in
+          sourceRow.withUnsafeMutableBufferPointer { s in
+            actual.withUnsafeMutableBufferPointer { ac in
+              reference.withUnsafeMutableBufferPointer { re in
+                pixelMax.withUnsafeMutableBufferPointer { pm in
+                  over.withUnsafeMutableBufferPointer { ov in
+                    let g = g.baseAddress!, s = s.baseAddress!, ac = ac.baseAddress!, re = re.baseAddress!
+                    let pm = pm.baseAddress!, ov = ov.baseAddress!
+                    let n = vDSP_Length(width), n4 = vDSP_Length(width * 4)
+                    var lastSource = -1
+                    for y in 0 ..< boxB.height {
+                      let sy = boxA.y + min(boxA.height - 1, y * boxA.height / boxB.height)
+                      if sy != lastSource {
+                        vDSP_vfltu8(pa.baseAddress! + sy * a.width * 4, 1, s, 1, vDSP_Length(a.width * 4))
+                        lastSource = sy
+                      }
+                      vDSP_vindex(s, g, 1, ac, 1, n4)
+                      vDSP_vfltu8(pb.baseAddress! + ((boxB.y + y) * b.width + boxB.x) * 4, 1, re, 1, n4)
+                      vDSP_vsub(re, 1, ac, 1, ac, 1, n4)
+                      vDSP_vabs(ac, 1, ac, 1, n4)
+                      // Whole numbers under 2^24 a row: the Float sums are exact.
+                      for c in 0 ..< channels {
+                        var channelSum: Float = 0
+                        vDSP_sve(ac + c, 4, &channelSum, n)
+                        sum += Int(channelSum)
+                      }
+                      vDSP_vmax(ac, 4, ac + 1, 4, pm, 1, n)
+                      for c in 2 ..< channels { vDSP_vmax(pm, 1, ac + c, 4, pm, 1, n) }
+                      var rowMax: Float = 0
+                      vDSP_maxv(pm, 1, &rowMax, n)
+                      maximum = max(maximum, Int(rowMax))
+                      // +1 over the tolerance, -1 not: the count is (sum + width) / 2.
+                      vDSP_vthrsc(pm, 1, &threshold, &one, ov, 1, n)
+                      var signs: Float = 0
+                      vDSP_sve(ov, 1, &signs, n)
+                      differing += (Int(signs) + width) / 2
+                      if !marks.isEmpty {
+                        for x in 0 ..< width where ov[x] > 0 { marks[y * width + x] = true }
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }

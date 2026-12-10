@@ -14,12 +14,19 @@ final class StorybookSmokeTests: StorybookTestCase {
     writePNG(image, to: FileManager.default.temporaryDirectory.appendingPathComponent("storybook-window.png"))
   }
 
-  func testEveryStoryBuildsInLightAndDark() throws {
+  // Every story, in two halves of the catalog: a half is a test of its own, so a sharded run
+  // (`Tools/test.py`) runs them at once.
+  func testEveryStoryBuildsInLightAndDark1() throws { try self.everyStoryBuilds(half: 0) }
+  func testEveryStoryBuildsInLightAndDark2() throws { try self.everyStoryBuilds(half: 1) }
+
+  private func everyStoryBuilds(half: Int) throws {
     let catalog = StoryRegistry.catalog()
     XCTAssertGreaterThan(catalog.allStories.count, 40)
+    let all = catalog.allStories
+    let stories = all[(all.count * half / 2) ..< (all.count * (half + 1) / 2)]
     for appearance in [CanvasAppearance.light, .dark] {
       self.model.appearance = appearance
-      for id in catalog.allStories {
+      for id in stories {
         self.show(id)
         let story = try XCTUnwrap(self.window.all(IDElement.self).first { $0.mounted && $0.id == AnyHashable(StoryFrame.storyID) }, "\(id)")
         let frame = try XCTUnwrap(HeadlessQuery.geometry(of: story), "\(id)")

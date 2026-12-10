@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -46,27 +47,25 @@ func assertSnapshot(
   }
 
   let a = rgba(expected), b = rgba(image)
+  let (differing, worst) = channelDeltas(a, b, tolerance: tolerance)
+  let fraction = Double(differing) / Double(image.width * image.height)
+  guard fraction > maxDifferentFraction else { return }
+
+  // Only on a failure: the differing pixels in red over a faded actual.
   var diff = [UInt8](repeating: 0, count: a.count)
-  var differing = 0
-  var worst: UInt8 = 0
   for i in stride(from: 0, to: a.count, by: 4) {
     var delta: UInt8 = 0
     for c in 0 ..< 3 {
       let d = a[i + c] > b[i + c] ? a[i + c] - b[i + c] : b[i + c] - a[i + c]
       delta = max(delta, d)
     }
-    worst = max(worst, delta)
     if delta > tolerance {
-      differing += 1
       diff[i] = 255; diff[i + 1] = 0; diff[i + 2] = 0
     } else {
       diff[i] = b[i] / 4 + 191; diff[i + 1] = b[i + 1] / 4 + 191; diff[i + 2] = b[i + 2] / 4 + 191
     }
     diff[i + 3] = 255
   }
-
-  let fraction = Double(differing) / Double(image.width * image.height)
-  guard fraction > maxDifferentFraction else { return }
 
   let actualURL = failureURL(testClass, name, "actual")
   let diffURL = failureURL(testClass, name, "diff")
@@ -86,6 +85,43 @@ func assertSnapshot(
     ),
     file: file, line: line
   )
+}
+
+/// For each pixel, the largest of its red, green and blue deltas: how many pixels have one over
+/// `tolerance`, and the largest. Vectorised (vDSP): a per-pixel loop over a two-megapixel golden
+/// takes most of a second in a debug build, this a few milliseconds.
+private func channelDeltas(_ a: [UInt8], _ b: [UInt8], tolerance: UInt8) -> (differing: Int, worst: UInt8) {
+  let pixels = a.count / 4
+  guard pixels > 0 else { return (0, 0) }
+  var fa = [Float](repeating: 0, count: pixels * 4), fb = [Float](repeating: 0, count: pixels * 4)
+  vDSP.convertElements(of: a, to: &fa)
+  vDSP.convertElements(of: b, to: &fb)
+  vDSP.subtract(fa, fb, result: &fa)
+  vDSP.absolute(fa, result: &fa)
+  var largest = [Float](repeating: 0, count: pixels)
+  var over = [Float](repeating: 0, count: pixels)
+  var count = 0
+  fa.withUnsafeBufferPointer { d in
+    largest.withUnsafeMutableBufferPointer { l in
+      over.withUnsafeMutableBufferPointer { o in
+        let d = d.baseAddress!, l = l.baseAddress!, o = o.baseAddress!
+        vDSP_vmax(d, 4, d + 1, 4, l, 1, vDSP_Length(pixels))
+        vDSP_vmax(l, 1, d + 2, 4, l, 1, vDSP_Length(pixels))
+        // +1 over the tolerance, -1 not (the deltas are whole numbers); summed a row's worth at
+        // a time, so the Float sums stay exact.
+        var threshold = Float(tolerance) + 0.5, one: Float = 1
+        vDSP_vthrsc(l, 1, &threshold, &one, o, 1, vDSP_Length(pixels))
+        let chunk = 1 << 16
+        for start in stride(from: 0, to: pixels, by: chunk) {
+          let n = min(chunk, pixels - start)
+          var signs: Float = 0
+          vDSP_sve(o + start, 1, &signs, vDSP_Length(n))
+          count += (Int(signs) + n) / 2
+        }
+      }
+    }
+  }
+  return (count, UInt8(vDSP.maximum(largest)))
 }
 
 private func failureURL(_ testClass: String, _ name: String, _ kind: String) -> URL {
