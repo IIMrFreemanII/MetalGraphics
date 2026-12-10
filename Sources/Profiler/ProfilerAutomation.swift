@@ -338,7 +338,9 @@ enum ProfilerAutomation {
       })]
     }
     c["profiler.spikes"] = { a in
-      let spikes = session.capture.spikes(count: int(a, "count") ?? 5)
+      let count = int(a, "count") ?? 5
+      guard (1...100).contains(count) else { throw invalid("count must be 1...100.") }
+      let spikes = session.capture.spikes(count: count)
       return ["spikes": .array(spikes.map { spike in
         ["frame": .number(Double(spike.frame)), "ms": .number(spike.ms),
          "zones": .array(spike.zones.map { ["name": .string($0.name), "ms": .number($0.ms), "medianMs": .number($0.medianMs)] })]
@@ -370,7 +372,13 @@ enum ProfilerAutomation {
       return inspect()
     }
     c["profiler.flameFocus"] = { a in
-      let path = a["path"].array?.compactMap(\.string)
+      var path: [String]?
+      if a["path"] != .null {
+        guard let items = a["path"].array, items.allSatisfy({ $0.string != nil }) else {
+          throw invalid("path must be an array of zone names (empty resets).")
+        }
+        path = items.compactMap(\.string)
+      }
       session.setFlameFocus(path)
       await AutomationHost.settle()
       return inspect()

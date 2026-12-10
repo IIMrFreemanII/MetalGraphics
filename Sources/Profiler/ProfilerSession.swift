@@ -717,6 +717,7 @@ final class ProfilerSession: @unchecked Sendable {
   /// Keeps a copy of the capture on screen as the baseline to compare against.
   func useCaptureAsBaseline() throws {
     try self.lock.withLock {
+      guard !self.capture.frames.isEmpty else { throw Failure(description: "The capture has no frames to compare against.") }
       let url = FileManager.default.temporaryDirectory.appendingPathComponent("profiler-baseline-\(UUID().uuidString).mgtrace")
       defer { try? FileManager.default.removeItem(at: url) }
       try self.capture.save(to: url)
