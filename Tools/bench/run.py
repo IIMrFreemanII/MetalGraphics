@@ -172,10 +172,10 @@ def result_path(out_dir, run):
     return Path(out_dir) / run.app / (run_stem(run) + ".json")
 
 
-# Set by `--capture`: the MetalGraphics and immediate apps are built with the profiler, in their
-# own scratch path, and write a `.mgtrace` per run.
+# Set by `--capture`: every app is built with the profiler, in its own scratch path, and writes a
+# `.mgtrace` per run (SwiftUI's frames are its main thread's wakes: BenchKit's `BenchCapture`).
 CAPTURE = False
-CAPTURE_APPS = (MG, IM)
+CAPTURE_APPS = (MG, IM, SW)
 PROFILER_SCRATCH = ".build/profiler"
 
 

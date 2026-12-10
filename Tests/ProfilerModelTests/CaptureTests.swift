@@ -21,14 +21,15 @@ struct StreamBuilder {
     events.withUnsafeBufferPointer { ProfilerFormat.appendEvents(thread: thread, $0, to: &self.bytes) }
   }
 
-  mutating func samples(thread: UInt32, _ samples: [(time: UInt64, stack: [UInt64])]) {
+  /// `waiting`: the indices of the samples taken while the thread waited.
+  mutating func samples(thread: UInt32, _ samples: [(time: UInt64, stack: [UInt64])], waiting: Set<Int> = []) {
     var payload: [UInt8] = []
     ProfilerFormat.appendUInt32(thread, to: &payload)
     ProfilerFormat.appendUInt32(UInt32(samples.count), to: &payload)
-    for s in samples {
+    for (i, s) in samples.enumerated() {
       ProfilerFormat.appendUInt64(s.time, to: &payload)
       ProfilerFormat.appendUInt32(UInt32(s.stack.count), to: &payload)
-      ProfilerFormat.appendUInt32(0, to: &payload)
+      ProfilerFormat.appendUInt32(waiting.contains(i) ? ProfilerSampleFlags.waiting.rawValue : 0, to: &payload)
       for a in s.stack { ProfilerFormat.appendUInt64(a, to: &payload) }
     }
     ProfilerFormat.appendChunk(.samples, payload: payload, to: &self.bytes)
@@ -253,6 +254,14 @@ final class CaptureTests: XCTestCase {
     XCTAssertEqual(t.depth, [3, 1])
     XCTAssertEqual(t.first, [0, 3])
     XCTAssertEqual(t.addresses, [10, 20, 30, 11])
+    XCTAssertEqual(t.waiting, [false, false], "a recording without flags reads as running")
+  }
+
+  func testTheWaitingFlagIsDecoded() {
+    var s = StreamBuilder()
+    s.hello()
+    s.samples(thread: 1, [(ms(1), [10]), (ms(2), [11]), (ms(3), [12])], waiting: [1])
+    XCTAssertEqual(Capture.decode(s.data).thread(id: 1)!.samples.waiting, [false, true, false])
   }
 
   func testDecodingAMillionEventsIsFast() {

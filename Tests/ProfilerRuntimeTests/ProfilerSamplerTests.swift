@@ -26,9 +26,9 @@ final class ProfilerSamplerTests: XCTestCase {
     super.tearDown()
   }
 
-  /// `samples` chunks: per thread, the samples' (time, addresses).
-  private func decodeSamples(_ data: Data) -> [UInt32: [(time: UInt64, frames: [UInt64])]] {
-    var result: [UInt32: [(UInt64, [UInt64])]] = [:]
+  /// `samples` chunks: per thread, the samples' (time, addresses, flags).
+  private func decodeSamples(_ data: Data) -> [UInt32: [(time: UInt64, frames: [UInt64], flags: ProfilerSampleFlags)]] {
+    var result: [UInt32: [(UInt64, [UInt64], ProfilerSampleFlags)]] = [:]
     data.withUnsafeBytes { raw in
       ProfilerFormat.forEachChunk(in: raw) { kind, _, payload in
         guard kind == .samples else { return }
@@ -38,17 +38,18 @@ final class ProfilerSamplerTests: XCTestCase {
         for _ in 0..<count {
           let time = ProfilerFormat.readUInt64(payload, offset)
           let depth = Int(ProfilerFormat.readUInt32(payload, offset + 8))
+          let flags = ProfilerSampleFlags(rawValue: ProfilerFormat.readUInt32(payload, offset + 12))
           offset += 16
           var frames: [UInt64] = []
           for _ in 0..<depth {
             frames.append(ProfilerFormat.readUInt64(payload, offset))
             offset += 8
           }
-          result[thread, default: []].append((time, frames))
+          result[thread, default: []].append((time, frames, flags))
         }
       }
     }
-    return result.mapValues { $0.map { (time: $0.0, frames: $0.1) } }
+    return result.mapValues { $0.map { (time: $0.0, frames: $0.1, flags: $0.2) } }
   }
 
   func testSamplesASpinningThreadAtItsFunction() throws {
@@ -91,6 +92,8 @@ final class ProfilerSamplerTests: XCTestCase {
       if hit { inSpin += 1 }
     }
     XCTAssertGreaterThan(inSpin * 2, samples.count, "\(inSpin) of \(samples.count) samples name spinHere")
+    let waiting = samples.filter { $0.flags.contains(.waiting) }.count
+    XCTAssertLessThan(waiting * 10, samples.count, "a spinning thread runs: \(waiting) of \(samples.count) waiting")
     #else
     throw XCTSkip("the sampler is arm64 only")
     #endif
@@ -117,6 +120,36 @@ final class ProfilerSamplerTests: XCTestCase {
     spinner.stop.store(true, ordering: .relaxed)
     spinner.done.wait()
     XCTAssertTrue(self.decodeSamples(sink.bytes).isEmpty)
+    #else
+    throw XCTSkip("the sampler is arm64 only")
+    #endif
+  }
+
+  /// A thread blocked in the kernel is sampled as waiting: its stack says where it waits, and a
+  /// breakdown of CPU time leaves it out.
+  func testASleepingThreadsSamplesAreMarkedWaiting() throws {
+    #if arch(arm64)
+    let recorder = ProfilerRecorder()
+    let sink = ProfilerMemorySink()
+    let spinner = Spinner()
+    let thread = Thread {
+      spinner.buffer = recorder.registerCurrentThread(name: "Sleeper", sampled: true)
+      spinner.ready.signal()
+      spinner.done.wait()
+    }
+    thread.start()
+    spinner.ready.wait()
+    let buffer = try XCTUnwrap(spinner.buffer)
+    recorder.start(sink: sink)
+    ProfilerSampler.start(recorder: recorder, hz: 1000)
+    usleep(200_000)
+    ProfilerSampler.stop()
+    recorder.stop()
+    spinner.done.signal()
+    let samples = try XCTUnwrap(self.decodeSamples(sink.bytes)[buffer.id])
+    XCTAssertGreaterThanOrEqual(samples.count, 20)
+    let waiting = samples.filter { $0.flags.contains(.waiting) }.count
+    XCTAssertGreaterThan(waiting * 10, samples.count * 9, "\(waiting) of \(samples.count) waiting")
     #else
     throw XCTSkip("the sampler is arm64 only")
     #endif

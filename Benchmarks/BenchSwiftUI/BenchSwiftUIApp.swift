@@ -8,7 +8,11 @@ struct BenchSwiftUIApp: App {
   init() {
     UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
     let options = benchOptions
-    BenchRun.start(app: "swiftui", options: options)
+    let run = BenchRun.start(app: "swiftui", options: options)
+    // `--capture PATH`: a profiler recording of the measured period. SwiftUI reports no frames of
+    // its own, so each wake of the main thread is one (`BenchCapture.markRunLoopFrames`).
+    BenchCapture.install(run: run, options: options)
+    if options.capture != nil { BenchCapture.markRunLoopFrames(title: "bench") }
     registerBenchFonts()
     // A quiet run keeps the accessory policy `BenchRun.start` set: no focus, no Dock icon.
     if !options.quiet.isQuiet { NSApplication.shared.setActivationPolicy(.regular) }

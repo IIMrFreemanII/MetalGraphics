@@ -114,8 +114,9 @@ public enum ProfilerSampler {
             slots[buffer.id] = slot
           }
           let time = mach_absolute_time()
-          let depth = Self.capture(buffer, into: scratch)
-          if depth > 0 { Self.append(time: time, depth: depth, from: scratch, to: &pending[slot!]) }
+          var flags = ProfilerSampleFlags()
+          let depth = Self.capture(buffer, into: scratch, flags: &flags)
+          if depth > 0 { Self.append(time: time, depth: depth, flags: flags, from: scratch, to: &pending[slot!]) }
         }
 
         let now = mach_absolute_time()
@@ -151,10 +152,10 @@ public enum ProfilerSampler {
       if !out.isEmpty { self.recorder.enqueueChunk(out) }
     }
 
-    static func append(time: UInt64, depth: Int, from scratch: UnsafeMutablePointer<UInt64>, to pending: inout Pending) {
+    static func append(time: UInt64, depth: Int, flags: ProfilerSampleFlags, from scratch: UnsafeMutablePointer<UInt64>, to pending: inout Pending) {
       ProfilerFormat.appendUInt64(time, to: &pending.bytes)
       ProfilerFormat.appendUInt32(UInt32(depth), to: &pending.bytes)
-      ProfilerFormat.appendUInt32(0, to: &pending.bytes)
+      ProfilerFormat.appendUInt32(flags.rawValue, to: &pending.bytes)
       for i in 0..<depth { ProfilerFormat.appendUInt64(scratch[i], to: &pending.bytes) }
       pending.count += 1
     }
@@ -162,10 +163,20 @@ public enum ProfilerSampler {
     /// Suspends `buffer`'s thread, reads its registers and walks its frame pointers into
     /// `scratch`, resumes it, and returns the depth written (0 when it could not be sampled).
     /// The leaf `pc` comes first, then `lr` when the walk does not already find it, then each
-    /// return address outward. Nothing in here may allocate, lock or log.
+    /// return address outward. `flags` says whether the thread was waiting rather than running.
+    /// Nothing in here may allocate, lock or log.
     @inline(never)
-    static func capture(_ buffer: ProfilerThreadBuffer, into scratch: UnsafeMutablePointer<UInt64>) -> Int {
+    static func capture(_ buffer: ProfilerThreadBuffer, into scratch: UnsafeMutablePointer<UInt64>, flags: inout ProfilerSampleFlags) -> Int {
       let port = buffer.machThread
+      // Before suspending: a suspended thread reports itself as stopped, not as what it was doing.
+      var info = thread_basic_info()
+      var infoCount = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
+      let infoResult = withUnsafeMutablePointer(to: &info) { pointer in
+        pointer.withMemoryRebound(to: integer_t.self, capacity: Int(infoCount)) { raw in
+          thread_info(port, thread_flavor_t(THREAD_BASIC_INFO), raw, &infoCount)
+        }
+      }
+      if infoResult == KERN_SUCCESS, info.run_state != TH_STATE_RUNNING { flags.insert(.waiting) }
       guard thread_suspend(port) == KERN_SUCCESS else { return 0 }
       var state = arm_thread_state64_t()
       var count = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<UInt32>.size)
