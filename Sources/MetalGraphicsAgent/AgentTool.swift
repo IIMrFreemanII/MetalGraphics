@@ -217,7 +217,16 @@ public enum AgentCoreTools {
     return .object(value)
   }
 
-  public static var all: [AgentToolDefinition] { graph + plan + [askUser, proposeChange] }
+  public static let state: [AgentToolDefinition] = [
+    .init(name: "state_snapshot",
+          description: "Save the app's state under a name, to try variations and put everything back exactly (Storybook: the story, its args and appearance; Renderer: the scene). Kept for this chat. With no name, lists the snapshots.",
+          schema: AgentSchema.object(["name": AgentSchema.string]), effect: .readOnly),
+    .init(name: "state_restore",
+          description: "Put a snapshot from state_snapshot back, as one undo step of this turn.",
+          schema: AgentSchema.object(["name": AgentSchema.string], required: ["name"]), effect: .document),
+  ]
+
+  public static var all: [AgentToolDefinition] { graph + plan + state + [askUser, proposeChange] }
 
   /// The baseline keys of a chat's graph: as its last turn ended and as its current turn began.
   public static func endKey(_ chat: UUID) -> String { "chat:\(chat.uuidString):end" }
@@ -233,6 +242,8 @@ public enum AgentCoreTools {
     case "propose_plan": return a["summary"].string.map { String($0.prefix(80)) } ?? "plan"
     case "propose_change": return a["summary"].string.map { String($0.prefix(80)) } ?? (a["kind"].string ?? "change")
     case "ask_user": return a["question"].string.map { String($0.prefix(80)) } ?? "question"
+    case "state_snapshot": return a["name"].string ?? "list"
+    case "state_restore": return a["name"].string ?? ""
     default: return nil
     }
   }

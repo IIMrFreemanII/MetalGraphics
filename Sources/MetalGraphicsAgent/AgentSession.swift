@@ -568,11 +568,40 @@ public final class AgentSession {
       case "update_plan": return try AgentCoreTools.updatePlan(arguments)
       case "propose_plan": return try AgentCoreTools.proposePlan(arguments)
       case "propose_change": return try proposeChange(arguments)
+      case "state_snapshot", "state_restore": return try stateTool(name, arguments, turn: turn)
       default: return await host.call(name, arguments: arguments, turn: turn)
       }
     } catch {
       return .text((error as? AutomationError)?.message ?? error.localizedDescription, isError: true)
     }
+  }
+
+  /// Named snapshots of the app's state, per chat, in memory (at most 20 a chat).
+  private var snapshots: [UUID: [(name: String, state: AutomationValue, date: Date)]] = [:]
+
+  private func stateTool(_ name: String, _ a: AutomationValue, turn: AgentTurnInfo) throws -> AgentToolOutcome {
+    var kept = snapshots[turn.chatID] ?? []
+    let label = a["name"].string?.trimmingCharacters(in: .whitespaces) ?? ""
+    if name == "state_snapshot" {
+      guard !label.isEmpty else {
+        return .json(["snapshots": .array(kept.map { ["name": .string($0.name), "turn": .number(Double(turn.turnNumber))] })])
+      }
+      let state = try host.captureState()
+      kept.removeAll { $0.name == label }
+      kept.append((label, state, Date()))
+      if kept.count > 20 { kept.removeFirst(kept.count - 20) }
+      snapshots[turn.chatID] = kept
+      var outcome = AgentToolOutcome.json(["saved": .string(label), "state": state])
+      outcome.summary = label
+      return outcome
+    }
+    guard let found = kept.last(where: { $0.name == label }) else {
+      throw AutomationError.invalid("No snapshot named \(label). Snapshots: \(kept.map(\.name).joined(separator: ", ")).")
+    }
+    try host.restoreState(found.state, turn: turn)
+    var outcome = AgentToolOutcome.json(["restored": .string(label), "state": found.state])
+    outcome.summary = label
+    return outcome
   }
 
   private func proposeChange(_ a: AutomationValue) throws -> AgentToolOutcome {
@@ -796,7 +825,7 @@ public final class AgentSession {
   /// One call of an app tool outside a chat turn (`agent.call`), run as Auto in its own undo group.
   public func callFromAutomation(_ name: String, arguments: AutomationValue) async -> AgentToolOutcome {
     guard let definition = host.catalog.definition(name),
-          !["update_plan", "propose_plan", "propose_change", "ask_user"].contains(name) else {
+          !["update_plan", "propose_plan", "propose_change", "ask_user", "state_snapshot", "state_restore"].contains(name) else {
       return .text("Unknown tool \(name). agent.tools lists them.", isError: true)
     }
     _ = definition

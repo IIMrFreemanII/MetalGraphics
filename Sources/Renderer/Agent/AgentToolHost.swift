@@ -51,7 +51,7 @@ final class AgentToolHost {
   // MARK: - Definitions
 
   /// The Renderer's tools as the shared session reads them, with how each affects what it touches.
-  nonisolated static let catalog = AgentToolCatalog(definitions: definitions + AgentUITools.definitions + [AgentLogCapture.definition, AgentCoreTools.askUser], relations: [
+  nonisolated static let catalog = AgentToolCatalog(definitions: definitions + AgentUITools.definitions + [AgentLogCapture.definition, AgentCoreTools.askUser] + AgentCoreTools.state, relations: [
     "add_objects": "created", "duplicate_objects": "created", "add_light": "created",
     "delete_objects": "deleted", "remove_light": "deleted", "shader_edit": "edited", "shader_revert": "edited",
   ])

@@ -20,6 +20,9 @@ public enum AgentPrompts {
   problems. Prefer them to scripts or shell commands that drive the app. Your own chat panel, its cards and the \
   inline prompt are refused: never try to approve, send or answer for the user.
 
+  Trying variations: state_snapshot saves the app's state under a name and state_restore puts it back as one undo \
+  step, so you can try several looks and return exactly to where you began.
+
   Watching the app run: after a change, perf (duration 1) should report the app idle, drawing nothing while nothing \
   moves, and app_logs (errors: true) should show nothing new; look into either before you call the change done.
 

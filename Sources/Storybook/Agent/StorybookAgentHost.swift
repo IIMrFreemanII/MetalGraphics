@@ -54,6 +54,29 @@ final class StorybookAgentHost: AgentSessionHost {
     try state.restore()
   }
 
+  /// `state_snapshot`: the story, its args and the canvas's appearance.
+  func captureState() throws -> AutomationValue {
+    let state = StoryState(story: model.selection.rawValue, args: model.args)
+    let data = try JSONEncoder().encode(state)
+    var value = try JSONDecoder().decode(AutomationValue.self, from: data).object ?? [:]
+    value["appearance"] = .string(model.appearance.rawValue)
+    return .object(value)
+  }
+
+  func restoreState(_ state: AutomationValue, turn: AgentTurnInfo) throws {
+    var fields = state.object ?? [:]
+    let appearance = fields.removeValue(forKey: "appearance")?.string.flatMap(CanvasAppearance.init(rawValue:))
+    let story = try JSONDecoder().decode(StoryState.self, from: JSONEncoder().encode(AutomationValue.object(fields)))
+    try story.restore()
+    // Args the snapshot did not have go back to the story's own.
+    for name in model.args.keys where story.args[name] == nil {
+      if let (component, found) = StoryRegistry.catalog().find(model.selection), let value = component.args(for: found).values[name] {
+        model.setArgFromOutside(name, value)
+      }
+    }
+    if let appearance, appearance != model.appearance { model.setAppearance(appearance) }
+  }
+
   struct StoryState: Codable {
     var story: String
     var args: [String: StoryValue]

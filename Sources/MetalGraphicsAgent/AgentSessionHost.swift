@@ -93,6 +93,11 @@ public protocol AgentSessionHost: AnyObject {
 
   /// The project root for built-in file tools; files outside it are refused.
   var projectRoot: URL? { get }
+
+  /// The app's state as `state_snapshot` keeps it (Storybook: the story, args and appearance;
+  /// Renderer: the scene), and putting one back, as one undo step of the turn.
+  func captureState() throws -> AutomationValue
+  func restoreState(_ state: AutomationValue, turn: AgentTurnInfo) throws
 }
 
 public extension AgentSessionHost {
@@ -116,5 +121,11 @@ public extension AgentSessionHost {
   }
   func applyChange(_ change: AgentChangeProposal) throws {
     throw AutomationError("unsupported_change", "This app has no \(change.kind) changes.")
+  }
+  func captureState() throws -> AutomationValue {
+    throw AutomationError("unsupported", "This app cannot take snapshots of its state.")
+  }
+  func restoreState(_ state: AutomationValue, turn: AgentTurnInfo) throws {
+    throw AutomationError("unsupported", "This app cannot restore snapshots of its state.")
   }
 }

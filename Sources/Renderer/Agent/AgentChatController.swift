@@ -158,6 +158,22 @@ final class RendererAgentHost: AgentSessionHost {
   func canUndo(group: UUID) -> Bool { document.agentGroupIsLatest(group) }
   func undo(group: UUID) -> Bool { document.undoAgentGroup(group) }
 
+  /// `state_snapshot`: the scene, as its file would hold it.
+  func captureState() throws -> AutomationValue {
+    let data = AgentChatController.sceneData(document.capture.state.scene)
+    guard !data.isEmpty else { throw AutomationError("snapshot_failed", "The scene could not be saved.") }
+    return ["scene": try JSONDecoder().decode(AutomationValue.self, from: data), "objects": .number(Double(document.capture.state.scene.objects.count))]
+  }
+
+  /// Puts a snapshot's scene back, as one step of the turn's undo group.
+  func restoreState(_ state: AutomationValue, turn: AgentTurnInfo) throws {
+    let scene = try AgentChatController.scene(from: JSONEncoder().encode(state["scene"]))
+    try document.agentEdit(group: turn.undoGroup) { current in
+      current.scene = scene
+      current.removeMissingSelection()
+    }
+  }
+
   /// Restores the scene and shaders to how they were before turn `number`.
   func rewind(chat: AgentChat, to checkpoint: AgentCheckpoint, fromTurn number: Int) throws {
     guard let data = store.readFile(chat: chat.id, name: checkpoint.sceneFile) else {
