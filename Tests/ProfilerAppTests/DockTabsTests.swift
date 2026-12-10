@@ -15,6 +15,7 @@ final class DockTabsTests: XCTestCase {
 
   override func setUp() {
     super.setUp()
+    ProfilerDock.space.resetLayout()
     ProfilerSession.shared.reset()
     app = HeadlessApp(scenes: [ProfilerApp.scene])
     window = app.launch()
@@ -29,6 +30,7 @@ final class DockTabsTests: XCTestCase {
     AutomationHost.settleForTesting = nil
     app.close()
     app = nil
+    ProfilerDock.space.resetLayout()
     ProfilerSession.shared.reset()
     super.tearDown()
   }

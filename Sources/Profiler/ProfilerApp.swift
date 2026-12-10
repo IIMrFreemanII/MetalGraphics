@@ -24,6 +24,8 @@ enum ProfilerApp {
     AutomationFrameStats.isRecording = true
     if AutomationHost.runHeadlessIfRequested(automation) { return }
     RetainedApplication.run(scenes: [scene]) {
+      // A tab dragged out of the window becomes a window of its own.
+      DockWindows.manage(ProfilerDock.space)
       AutomationHost.enableLiveIfRequested(commands: automationCommands)
       // The agent link: the Agent app (`swift run Agent`) holds the chat and drives the Profiler's
       // tools and panel hooks through it (debug builds).
@@ -57,6 +59,7 @@ enum ProfilerApp {
       scenes: [scene], configure: { app in
         ProfilerSession.shared.reset()
         ProfilerAgent.headlessApp = app
+        app.manageDocking(ProfilerDock.space)
       }, commands: automationCommands)
   }
 

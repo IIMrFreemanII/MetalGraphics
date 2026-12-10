@@ -109,11 +109,17 @@ import simd
       entry.windows[host.id] = window
       window.apply(layout.windowStyle)
       window.title = layout.title(ofHost: host.id)
+      let dragged = drag?.window === window
       if let frame = host.screenFrame, !window.isPlaced {
         window.setFrame(NSRect(frame), display: false)
         window.isPlaced = true
+      } else if !window.isPlaced, !dragged {
+        // A host made by a move in code (a command) rather than by tearing a panel out: nothing
+        // places its window. Placed over the app's on the next turn, once a tear-out that may be
+        // on its way (asked for right after its move) has placed it under the pointer.
+        let anchor = shown.first { layout.host($0.host)?.isDetached != true }?.window
+        DispatchQueue.main.async { MainActor.assumeIsolated { place(window, over: anchor, in: space) } }
       }
-      let dragged = drag?.window === window
       // A minimised window is not visible either, and stays in the Dock until the user brings it
       // back.
       if visible && window.isPlaced && !window.isVisible && !window.isMiniaturized && !dragged {
@@ -127,6 +133,24 @@ import simd
       if drag?.window === window { drag = nil }
       window.close()
     }
+  }
+
+  /// The size a window of its own opens at when nothing gave it one.
+  static let unplacedSize = NSSize(width: 560, height: 360)
+
+  /// Puts `window`, which nothing placed, over the window of `anchor` (or the screen's middle),
+  /// and shows it if its workspace is on screen.
+  private static func place(_ window: DockWindow, over anchor: WindowHandle?, in space: DockSpace) {
+    guard !window.isPlaced, managed[ObjectIdentifier(space)]?.windows.values.contains(where: { $0 === window }) == true else { return }
+    window.setContentSize(unplacedSize)
+    if let anchor = anchor.flatMap({ WindowRegistry.view(for: $0)?.window }) ?? NSApp.mainWindow {
+      let over = anchor.frame
+      window.setFrameTopLeftPoint(NSPoint(x: over.midX - window.frame.width * 0.5, y: over.midY + window.frame.height * 0.5))
+    } else {
+      window.center()
+    }
+    window.isPlaced = true
+    reconcile(space)
   }
 
   private static func makeWindow(for host: String, in space: DockSpace, style: DockWindowStyle) -> DockWindow {

@@ -112,7 +112,9 @@ final class ProfilerSession: @unchecked Sendable {
   private(set) var selectedZone: ZoneRef?
   private(set) var visibleStart = 0.0
   private(set) var visibleEnd = 100.0
-  private(set) var bottomTab = BottomTab.flame
+  /// The tab under the timeline last brought to the front (the dock's, kept in step by
+  /// `ProfilerDock`).
+  private(set) var bottomTab = ProfilerDock.frontTab
   private(set) var flameSource = FlameSource.zones
   private(set) var selectedElement: UInt64?
   /// The zone the flame graph shows only the subtree of, as names from the outermost down; nil for all.
@@ -187,7 +189,7 @@ final class ProfilerSession: @unchecked Sendable {
       self.selectedZone = nil
       self.visibleStart = 0
       self.visibleEnd = 100
-      self.bottomTab = .flame
+      self.bottomTab = ProfilerDock.frontTab
       self.flameSource = .zones
       self.selectedElement = nil
       self.flameFocus = nil
@@ -610,8 +612,17 @@ final class ProfilerSession: @unchecked Sendable {
     }
   }
 
+  /// Brings `tab` to the front of its dock group, and makes it the session's tab even when it
+  /// already was in front (beside the one that was the session's).
   func setTab(_ tab: BottomTab) {
+    ProfilerDock.show(tab)
+    self.noteTab(tab)
+  }
+
+  /// The dock brought `tab` to the front: see `ProfilerDock.layoutChanged`.
+  func noteTab(_ tab: BottomTab) {
     self.lock.withLock {
+      guard tab != self.bottomTab else { return }
       self.bottomTab = tab
       self.changed()
     }

@@ -29,7 +29,8 @@ final class FlameTab: SessionObserver {
       selection
       focus
       Spacer()
-      reset
+      // Keeps its one line in a narrow panel (the tab docked beside another); the texts give way.
+      reset.fixedSize()
     }.padding(Inset(left: 14, top: 6, right: 14, bottom: 6))
     self.child = VStack(spacing: 0) {
       header

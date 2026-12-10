@@ -66,14 +66,42 @@ enum ProfilerAutomation {
       if let name = s.baselineName { out["baseline"] = .string(name) }
       if let notice = s.notice { out["notice"] = .string(notice) }
       out["panels"] = panelsJSON()
+      out["tabGroups"] = tabGroupsJSON()
       return .object(out)
     }
   }
 
-  /// The tabs' share of the window's height and the inspector's of its width.
+  /// The tabs' share of the window's height and the inspector's of its width; null once the
+  /// panels are moved out of the default arrangement.
   private static func panelsJSON() -> AutomationValue {
-    let sizes = ProfilerDock.panelSizes
+    guard let sizes = ProfilerDock.panelSizes else { return .null }
     return ["details": .number(Double(sizes.details)), "inspector": .number(Double(sizes.inspector))]
+  }
+
+  /// Each dock group holding a tab: its host ("main", or a window of its own), its tabs in order
+  /// and the one in front.
+  private static func tabGroupsJSON() -> AutomationValue {
+    let layout = ProfilerDock.space.layout
+    var groups: [(id: String, value: AutomationValue)] = []
+    for tab in BottomTab.allCases {
+      guard let panel = ProfilerDock.panel(tab, in: layout), let group = layout.tabs(holding: panel),
+            !groups.contains(where: { $0.id == group.id }) else { continue }
+      let tabs = group.panels.compactMap { layout.panels[$0].map(\.kind) }
+      groups.append((group.id, [
+        "host": .string(layout.host(containing: panel)?.id ?? ""),
+        "tabs": .array(tabs.map { .string($0) }),
+        "front": .string(group.shown.flatMap { layout.panels[$0]?.kind } ?? ""),
+      ]))
+    }
+    return .array(groups.map(\.value))
+  }
+
+  /// The tab a command names in `key`.
+  private static func tab(_ a: AutomationValue, _ key: String = "tab") throws -> BottomTab {
+    guard let name = a[key].string, let tab = BottomTab(rawValue: name) else {
+      throw invalid("\(key) must be one of \(BottomTab.allCases.map(\.rawValue).joined(separator: ", ")).")
+    }
+    return tab
   }
 
   private static func statsJSON(_ s: FrameStats) -> AutomationValue {
@@ -112,7 +140,35 @@ enum ProfilerAutomation {
       }
       let details = try share("details"), inspector = try share("inspector")
       guard details != nil || inspector != nil else { throw invalid("Give details, inspector or both.") }
-      ProfilerDock.setPanelSizes(details: details, inspector: inspector)
+      guard ProfilerDock.setPanelSizes(details: details, inspector: inspector) else {
+        throw AutomationError("layout_changed", "The panels were moved out of the default arrangement; profiler.resetLayout puts them back.")
+      }
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.moveTab"] = { a in
+      let moved = try tab(a)
+      let layout = ProfilerDock.space.layout
+      guard let panel = ProfilerDock.panel(moved, in: layout) else { throw invalid("No panel shows \(moved.rawValue).") }
+      let target: DockTarget
+      if a["window"].bool == true {
+        target = .newHost("\(ProfilerDock.host)-\(moved.rawValue)-\(DockLayout.newID())")
+      } else {
+        guard let name = a["to"].string else { throw invalid("Give to (a tab, timeline or inspector) or window: true.") }
+        let kind = BottomTab(rawValue: name)?.rawValue ?? (["timeline", "inspector"].contains(name) ? name : nil)
+        guard let kind, let other = layout.panels.first(where: { $0.value.kind == kind })?.key,
+              let group = layout.tabs(holding: other) else {
+          throw invalid("to must be a tab (\(BottomTab.allCases.map(\.rawValue).joined(separator: ", "))), timeline or inspector.")
+        }
+        let zoneName = a["zone"].string ?? "center"
+        guard let zone = DockZone(rawValue: zoneName) else { throw invalid("zone must be center, left, right, top or bottom.") }
+        guard other != panel || zone != .center else { throw invalid("A tab cannot be moved into its own group's middle.") }
+        target = .node(group.id, zone)
+      }
+      guard ProfilerDock.space.move(.panel(panel), to: target) != nil else {
+        throw AutomationError("move_refused", "The dock refused that move.")
+      }
+      session.setTab(moved)
       await AutomationHost.settle()
       return inspect()
     }
@@ -222,10 +278,7 @@ enum ProfilerAutomation {
       return inspect()
     }
     c["profiler.tab"] = { a in
-      guard let name = a["tab"].string, let tab = BottomTab(rawValue: name) else {
-        throw invalid("tab must be one of \(BottomTab.allCases.map(\.rawValue).joined(separator: ", ")).")
-      }
-      session.setTab(tab)
+      session.setTab(try tab(a))
       await AutomationHost.settle()
       return inspect()
     }

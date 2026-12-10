@@ -1,6 +1,7 @@
 import Foundation
 import MetalGraphicsAutomation
 import ProfilerModel
+import simd
 import XCTest
 
 @testable import MetalGraphicsLib
@@ -22,6 +23,7 @@ final class ProfilerAppTests: XCTestCase {
     ProfilerSession.shared.discoveryDirectory = discovery
     ProfilerDock.space.resetLayout()
     app = HeadlessApp(scenes: [ProfilerApp.scene])
+    app.manageDocking(ProfilerDock.space)
     window = app.launch()
     let headless = app!
     AutomationHost.settleForTesting = { _ = headless.settle(maxFrames: 120) }
@@ -136,21 +138,21 @@ final class ProfilerAppTests: XCTestCase {
 
   /// The sash over the tabs and the one beside the inspector resize them, by pointer.
   func testTheSashesResizeTheTabsAndTheInspector() throws {
-    let before = ProfilerDock.panelSizes
+    let before = try XCTUnwrap(ProfilerDock.panelSizes)
     XCTAssertEqual(before.details, ProfilerDock.defaultDetails, accuracy: 1e-4)
     XCTAssertEqual(before.inspector, ProfilerDock.defaultInspector, accuracy: 1e-4)
 
-    let details = try group(of: ProfilerDock.detailsKind).rect
+    let details = try group(of: BottomTab.flame.rawValue).rect
     let over = float2((details.min.x + details.max.x) * 0.5, details.min.y - DockMetrics.gap * 0.5)
     window.drag(from: over, to: over - float2(0, 60), steps: 3)
     app.settle()
-    XCTAssertGreaterThan(ProfilerDock.panelSizes.details, before.details + 0.05)
+    XCTAssertGreaterThan(ProfilerDock.panelSizes?.details ?? 0, before.details + 0.05)
 
     let inspector = try group(of: ProfilerDock.inspectorKind).rect
     let beside = float2(inspector.min.x - DockMetrics.gap * 0.5, (inspector.min.y + inspector.max.y) * 0.5)
     window.drag(from: beside, to: beside - float2(80, 0), steps: 3)
     app.settle()
-    XCTAssertGreaterThan(ProfilerDock.panelSizes.inspector, before.inspector + 0.05)
+    XCTAssertGreaterThan(ProfilerDock.panelSizes?.inspector ?? 0, before.inspector + 0.05)
     // The tabs and the inspector still show their content.
     XCTAssertTrue(window.shows("Flame graph"))
     XCTAssertTrue(window.shows("Click a zone in the timeline"))
@@ -185,5 +187,151 @@ final class ProfilerAppTests: XCTestCase {
     let reset = try await run("profiler.resetLayout")
     XCTAssertEqual(reset["panels"]["details"].number ?? 0, Double(ProfilerDock.defaultDetails), accuracy: 1e-4)
     XCTAssertEqual(reset["panels"]["inspector"].number ?? 0, Double(ProfilerDock.defaultInspector), accuracy: 1e-4)
+  }
+
+  // MARK: Draggable tabs
+
+  private func panel(_ tab: BottomTab) throws -> String {
+    try XCTUnwrap(ProfilerDock.panel(tab, in: ProfilerDock.space.layout))
+  }
+
+  private func tabItem(_ tab: BottomTab) throws -> DockTabItem {
+    let id = try panel(tab)
+    return try XCTUnwrap(window.all(DockTabItem.self).first { $0.panel == id && $0.mounted })
+  }
+
+  /// A drop marker on the group showing `tab`: its middle, or `zone`'s side of it.
+  private func marker(_ zone: DockZone, onGroupOf tab: BottomTab) throws -> float2 {
+    let rect = try group(of: tab.rawValue).rect
+    let c = (rect.min + rect.max) * 0.5
+    let spacing = min(DockMetrics.markerSpacing, max((simd_reduce_min(rect.max - rect.min) - DockMetrics.markerSize) * 0.5, 0))
+    return switch zone {
+    case .center: c
+    case .left: c - float2(spacing, 0)
+    case .right: c + float2(spacing, 0)
+    case .top: c - float2(0, spacing)
+    case .bottom: c + float2(0, spacing)
+    }
+  }
+
+  /// Presses `tab`'s tab and drags it to `target`, worked out once it is picked up (the layout
+  /// under the pointer can change as it lifts), a few frames, and lets go there.
+  private func dragTab(_ tab: BottomTab, to target: () throws -> float2) throws {
+    let item = try tabItem(tab)
+    let start = item.position + float2(10, item.size.y * 0.5)
+    window.mouseDown(at: start)
+    window.mouseDrag(to: start + float2(0, -24))
+    window.mouseDrag(to: start + float2(0, -48))
+    app.settle()
+    let point = try target()
+    let from = start + float2(0, -48)
+    for step in 1 ... 4 {
+      window.mouseDrag(to: from + (point - from) * Float(step) / 4)
+    }
+    window.mouseUp(at: point)
+    app.settle()
+  }
+
+  /// Every tab is a dock panel in one group under the timeline, with a tab bar; clicking a tab
+  /// brings it forward and makes it the session's tab.
+  func testTheTabsAreDockPanelsInOneGroup() throws {
+    let tabs = try BottomTab.allCases.map(panel)
+    let flame = try group(of: BottomTab.flame.rawValue)
+    XCTAssertEqual(flame.panels, tabs)
+    for tab in BottomTab.allCases {
+      XCTAssertTrue(window.shows(tab.title), tab.title)
+    }
+    try window.tap("Allocations")
+    app.settle()
+    XCTAssertEqual(ProfilerSession.shared.bottomTab, .allocations)
+    XCTAssertEqual(ProfilerDock.space.layout.tabs(holding: try panel(.allocations))?.shown, try panel(.allocations))
+    // None can be closed.
+    ProfilerDock.space.close(panel: try panel(.stats))
+    XCTAssertNotNil(ProfilerDock.space.layout.tabs(holding: try panel(.stats)))
+  }
+
+  /// Dragging a tab along the group reorders it; dropping it on the group's right marker shows it
+  /// beside the others, and it becomes the session's tab.
+  func testATabDraggedToAnEdgeShowsBesideTheOthers() throws {
+    try dragTab(.stats) { try marker(.right, onGroupOf: .flame) }
+    let layout = ProfilerDock.space.layout
+    let stats = try panel(.stats), flame = try panel(.flame)
+    XCTAssertEqual(layout.tabs(holding: stats)?.panels, [stats])
+    XCTAssertNotEqual(layout.tabs(holding: flame)?.id, layout.tabs(holding: stats)?.id)
+    XCTAssertEqual(ProfilerSession.shared.bottomTab, .stats)
+    XCTAssertEqual(ProfilerDock.shownTabs(in: layout), [.flame, .stats])
+    // Both show their content at once, side by side.
+    XCTAssertGreaterThan(try group(of: BottomTab.stats.rawValue).rect.min.x, try group(of: BottomTab.flame.rawValue).rect.min.x)
+    XCTAssertTrue(window.shows("Source"), "the flame graph's toolbar: \(window.shownTexts)")
+    XCTAssertTrue(window.shows("No zones in these frames"), "the empty stats table: \(window.shownTexts)")
+    // The sizes still read: the tabs are one side of the column.
+    XCTAssertNotNil(ProfilerDock.panelSizes)
+
+    // Back into the first group, by its middle.
+    try dragTab(.stats) { try marker(.center, onGroupOf: .flame) }
+    XCTAssertEqual(ProfilerDock.space.layout.tabs(holding: stats)?.panels.count, BottomTab.allCases.count)
+  }
+
+  /// `profiler.moveTab` does what a drop does: beside another tab, into the inspector's group,
+  /// or out into a window of its own. `profiler.inspect` lists the groups.
+  func testMovingTabsThroughCommands() async throws {
+    let start = try await run("profiler.inspect")
+    XCTAssertEqual(start["tabGroups"].array?.count, 1)
+    XCTAssertEqual(start["tabGroups"].array?.first?["tabs"].array?.compactMap(\.string), BottomTab.allCases.map(\.rawValue))
+
+    let beside = try await run("profiler.moveTab", ["tab": "redraws", "to": "flame", "zone": "right"])
+    XCTAssertEqual(beside["tab"].string, "redraws")
+    XCTAssertEqual(beside["tabGroups"].array?.count, 2)
+    XCTAssertTrue(window.shows("No redraws recorded"), "\(window.shownTexts)")
+    XCTAssertTrue(window.shows("Source"), "the flame graph beside it: \(window.shownTexts)")
+
+    let inspector = try await run("profiler.moveTab", ["tab": "compare", "to": "inspector"])
+    let groups = inspector["tabGroups"].array ?? []
+    XCTAssertTrue(groups.contains { $0["tabs"].array?.compactMap(\.string) == ["inspector", "compare"] }, "\(groups)")
+    XCTAssertEqual(ProfilerSession.shared.bottomTab, .compare)
+
+    let windows = app.windows.count
+    let out = try await run("profiler.moveTab", ["tab": "allocations", "window": true])
+    XCTAssertEqual(app.windows.count, windows + 1, "a window of its own opens")
+    let host = out["tabGroups"].array?.first { $0["tabs"].array?.compactMap(\.string) == ["allocations"] }?["host"].string
+    XCTAssertNotEqual(host, ProfilerDock.host)
+
+    for bad: AutomationValue in [["tab": "nope", "to": "flame"], ["tab": "stats"], ["tab": "stats", "to": "flame", "zone": "middle"], ["tab": "stats", "to": "sidebar"]] {
+      do {
+        _ = try await run("profiler.moveTab", bad)
+        XCTFail("refused: \(bad)")
+      } catch let error as AutomationError {
+        XCTAssertEqual(error.code, "invalid_argument", "\(bad)")
+      }
+    }
+
+    // Put back: one group, no window of its own.
+    let reset = try await run("profiler.resetLayout")
+    XCTAssertEqual(reset["tabGroups"].array?.count, 1)
+    XCTAssertEqual(app.windows.count, windows)
+  }
+
+  /// Once a tab is docked right of the inspector the layout is no longer the default's shape:
+  /// `profiler.panels` says so, and the sizes read null until the layout is reset.
+  func testThePanelSizesNeedTheDefaultArrangement() async throws {
+    let moved = try await run("profiler.moveTab", ["tab": "stats", "to": "inspector", "zone": "right"])
+    XCTAssertEqual(moved["panels"], .null)
+    do {
+      _ = try await run("profiler.panels", ["details": 0.5])
+      XCTFail("refused once rearranged")
+    } catch let error as AutomationError {
+      XCTAssertEqual(error.code, "layout_changed")
+    }
+    _ = try await run("profiler.resetLayout")
+    let set = try await run("profiler.panels", ["details": 0.5])
+    XCTAssertEqual(set["panels"]["details"].number ?? 0, 0.5, accuracy: 1e-4)
+  }
+
+  /// The tab in front is the dock's, so it survives a reset of the session (a relaunch).
+  func testTheSessionStartsWithTheTabTheDockShows() async throws {
+    _ = try await run("profiler.tab", ["tab": "redraws"])
+    XCTAssertEqual(ProfilerDock.space.layout.tabs(holding: try panel(.redraws))?.shown, try panel(.redraws))
+    ProfilerSession.shared.reset()
+    XCTAssertEqual(ProfilerSession.shared.bottomTab, .redraws)
   }
 }

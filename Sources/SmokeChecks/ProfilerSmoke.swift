@@ -48,6 +48,16 @@ public enum ProfilerSmoke {
       try expect(abs((reset["panels"]["details"].number ?? 0) - 0.4) < 0.001, "reset: \(reset.compact)")
     }
 
+    Check("move tabs") { s in
+      let beside = try await s.command("profiler.moveTab", ["tab": "stats", "to": "flame", "zone": "right"])
+      try expect(beside["tabGroups"].array?.count == 2, "stats beside the flame graph: \(beside.compact)")
+      try expect(beside["tab"].string == "stats", "the moved tab is in front: \(beside.compact)")
+      let window = try await s.command("profiler.moveTab", ["tab": "compare", "window": true])
+      try expect(window["tabGroups"].array?.contains { $0["host"].string != "main" } == true, "compare in a window: \(window.compact)")
+      let reset = try await s.command("profiler.resetLayout")
+      try expect(reset["tabGroups"].array?.count == 1, "one group again: \(reset.compact)")
+    }
+
     Check("follow toggle") { s in
       _ = try await s.command("profiler.synthetic")
       try await s.act("click", label: "Paused")
