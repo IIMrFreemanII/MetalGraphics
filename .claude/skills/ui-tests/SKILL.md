@@ -34,15 +34,23 @@ release builds: `swift test -c release -Xswiftc -enable-testing --filter "Immedi
 
 ## Which tests to run after a change
 
-Run what the change can break, not everything: the full `swift test` takes about 8–10 minutes
-(ImmediateStorybookTests about 5½ of them), and the release budgets add a release build.
+Run what the change can break, not everything. For the whole suite, or several targets, use the
+sharded runner, `python3 Tools/test.py [Target ...]`: one build, then `swift test --skip-build
+--filter <shard>` in parallel processes (each with its own globals and `TMPDIR`), packed from
+the last full run's times (`.build/test-times.json`; the committed seed `Tools/test-times.json`
+before the first, refreshed with `--update-seed`). Everything takes about a minute (55 s at `-j 12`,
+75 s at `-j 8` on 16 cores, plus the build); the serial `swift test` about 8 minutes. One
+summary, exit 1 on any failure; a failing shard keeps its log and temporary folder, where its
+snapshot diffs are. `--plan` prints the shards, `--skip-build` reuses the last build, `-c release`
+builds for release. For one class or test, plain `swift test --filter` is quicker. The release
+budgets add a release build and run serially (they time themselves).
 
 | Change | Run |
 |---|---|
 | Inside one widget (a caret, a row's look) | its test file, the story test file of its group (`--filter ImmediateStorybookTests.ControlStoryTests`, or the retained `StorybookTests` one), `swift run Smoke --app <App>` (or `--filter <App>Tests.SmokeTests`). About a minute. |
 | Immediate frame passes (layout, draw, input routing, scroll, hashing) | the above, all of `ImmediateUITests`, the release budgets. |
-| `MetalGraphicsCore` (text, theme, renderer, input) | the full `swift test`: every UI sits on it. |
-| Retained UI only | `MetalGraphicsLibTests`, `StorybookTests`, smoke. |
+| `MetalGraphicsCore` (text, theme, renderer, input) | everything, `python3 Tools/test.py`: every UI sits on it. |
+| Retained UI only | `python3 Tools/test.py MetalGraphicsLibTests StorybookTests`, smoke. |
 
 - The release budgets only for changes to per-frame passes or that add per-frame work.
 - A live check through MCP only for a visual change or what the headless tests cannot reach.
@@ -106,7 +114,7 @@ Goldens are stored at `Tests/MetalGraphicsLibTests/__Snapshots__/<TestClass>/<na
 ## Rules
 
 - Never sleep and never read real time. Time moves only through `step` / `advance` / `settle`.
-- Tests run serially on the main thread (`swift test` runs serially unless given `--parallel`; never pass it). A harness belongs to the thread that made it, as a window's tree does: the main thread for most tests. `LayoutPass`, `TextScope` and `UITransaction` are per thread (`ThreadState`). `HorizontalAlignment.anyExplicit` is process-wide and never resets once set. A test that sets an explicit alignment guide changes the fast path for every test after it in the process, so give such tests their own class and expect them to affect others.
+- Tests run serially on the main thread (`swift test` runs serially unless given `--parallel`; never pass it). The rule came over from the Xcode scheme, whose test bundles were marked not parallelizable, when the project moved to SwiftPM: a process holds one `HeadlessApp` at a time (it swaps process-wide globals), and harnesses belong to their thread. Parallelism is by process, through `Tools/test.py`: a shard is its own `swift test` process with its own `TMPDIR`; only the targets in its `SPLITTABLE` (a fresh `HeadlessApp` per test, private defaults) are split by class, since every xctest process shares one `UserDefaults.standard` (`com.apple.dt.xctest.tool`), which RendererTests write. Never write the user's own files from a test: `AgentChatStore` takes a temporary folder in any test process (`xctest`, `swiftpm-testing-helper`). A harness belongs to the thread that made it, as a window's tree does: the main thread for most tests. `LayoutPass`, `TextScope` and `UITransaction` are per thread (`ThreadState`). `HorizontalAlignment.anyExplicit` is process-wide and never resets once set. A test that sets an explicit alignment guide changes the fast path for every test after it in the process, so give such tests their own class and expect them to affect others.
 - Windows on threads of their own: `WindowThreadTests` makes each harness on its own `WindowThread` and runs blocks there with a helper that waits for them. That is how to test anything that crosses windows — a `@Model` written in one and read in another, a glyph baked by one and drawn by another. Keep such harnesses alive while the other thread writes to a model they read. Run those tests under Thread Sanitizer too: add `--sanitize=thread` to the test command.
 - Tests run in the `xctest` process, so `UIStorage` and `UserDefaults.standard` belong to that process, not to the app.
 - A change to UI behaviour or rendering comes with a test next to the existing ones: `InteractionTests`, `AnimationTests`, `LayoutTests` or `SnapshotTests`.

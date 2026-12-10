@@ -18,12 +18,22 @@ final class StorybookE2ETests: StorybookTestCase {
     return (x, y, w, h)
   }
 
-  func testEveryStoryRecordsAndLaysOutInLightAndDark() async throws {
+  // Every story, in four slices of the catalog: a slice is a test of its own, so a sharded run
+  // (`Tools/test.py`) runs them at once. Each story's first frames are most of the cost.
+  func testEveryStoryRecordsAndLaysOutInLightAndDark1() async throws { try await self.everyStoryRecordsAndLaysOut(slice: 0) }
+  func testEveryStoryRecordsAndLaysOutInLightAndDark2() async throws { try await self.everyStoryRecordsAndLaysOut(slice: 1) }
+  func testEveryStoryRecordsAndLaysOutInLightAndDark3() async throws { try await self.everyStoryRecordsAndLaysOut(slice: 2) }
+  func testEveryStoryRecordsAndLaysOutInLightAndDark4() async throws { try await self.everyStoryRecordsAndLaysOut(slice: 3) }
+
+  private func everyStoryRecordsAndLaysOut(slice: Int, of slices: Int = 4) async throws {
+    let all = Catalog.shared.allStories
+    let stories = all[(all.count * slice / slices) ..< (all.count * (slice + 1) / slices)]
+    XCTAssertFalse(stories.isEmpty)
     let width = Double(self.window.size.x), height = Double(self.window.size.y)
     for appearance in [Appearance.light, .dark] {
       self.app.setAppearance(appearance)
       self.settle()
-      for id in Catalog.shared.allStories {
+      for id in stories {
         Store.edit { $0.select(id) }
         self.settle()
         await self.expectShows("\(id.component) — \(id.story)", "\(id) in \(appearance): the bar's title")

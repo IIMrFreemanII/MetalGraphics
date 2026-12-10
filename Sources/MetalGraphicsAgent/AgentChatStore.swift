@@ -111,13 +111,20 @@ public final class AgentChatStore: @unchecked Sendable {
     if let directory = environment["METALGRAPHICS_CHAT_DIRECTORY"], !directory.isEmpty {
       return URL(fileURLWithPath: directory, isDirectory: true)
     }
-    if ProcessInfo.processInfo.processName.hasSuffix("Tests") ||
-       environment["XCTestConfigurationFilePath"] != nil || Bundle.main.bundleURL.pathExtension == "xctest" {
-      return nil
-    }
+    if isTestProcess(environment: environment) { return nil }
     if environment["METALGRAPHICS_AUTOMATION_MODE"] == "headless" { return nil }
     return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
       .appendingPathComponent("MetalGraphics/" + appFolder, isDirectory: true)
+  }
+
+  /// Whether this process runs tests: Xcode's runner, or `swift test`'s (`xctest`, and
+  /// `swiftpm-testing-helper` for swift-testing), where none of the others hold. Tests never see
+  /// or write the user's chats.
+  static func isTestProcess(environment: [String: String]) -> Bool {
+    let name = ProcessInfo.processInfo.processName
+    return name.hasSuffix("Tests") || name == "xctest" || name == "swiftpm-testing-helper" ||
+      environment["XCTestConfigurationFilePath"] != nil || environment["XCTestBundlePath"] != nil ||
+      Bundle.main.bundleURL.pathExtension == "xctest" || NSClassFromString("XCTestCase") != nil
   }
 
   // MARK: - Reading
