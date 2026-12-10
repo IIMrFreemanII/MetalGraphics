@@ -7,10 +7,23 @@ across several apps, and background sweeps that review many items and report.
 
 ## Status
 
-Planned on 2026-12-10 against `main` at 7acd321. Nothing is built yet. The order was chosen with the user. Getting
-started, trusting results, reading a turn and steering all come first, in that order. After them come more apps,
-several apps per chat, and background sweeps. For several apps the user chose "one chat, many apps" over a tab per app.
-For background work they chose "sweep and report" (read-only) only.
+Planned on 2026-12-10 against `main` at 7acd321; all eleven milestones built the same day, one PR each (#128–#132,
+#134–#142, and the diff part as #137). What differs from this plan:
+
+- §1: the apps open the Agent app only from a served link (live debug builds); tests, headless sessions and release
+  builds keep running item actions in the app's own session.
+- §2: the card has no design board yet (it reuses the tool card's container and the success/destructive/warning roles).
+- §3: a fold toggle costs one tree-order pass (~200 ms for 200 turns in a debug build); folded turns could mount less.
+  The turn index is a ⋯ button with a menu (the library's `Menu` takes no icon face).
+- §4: Rewind to Here, Edit, Branch and Save as Prompt sit in a turn's ⋯ menu (a 380 pt panel has no room for buttons).
+  Saved prompts are inserted as text: no `{{selection}}` placeholders.
+- §5: diffs got word-level highlighting only; the side-by-side view and per-hunk Revert were left out (new library
+  props and a partial-revert model).
+- §6: the ImmediateStorybook, the Editor and the Demo serve a link through a generic host (`AgentCommandHost`: their
+  automation commands as `app_commands`/`app_command`) rather than dedicated tools; they have no app graph.
+- §7: every attached app's tools are listed every turn (the simple option of the open point).
+- §8: a sweep may also use tools that move what is shown or run a checking process (`.view`, `.process`), never ones
+  that change a document or a file; the report card lists the first 8 findings.
 
 ## Where the chat is today
 

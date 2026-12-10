@@ -40,5 +40,20 @@ public enum AgentAppSmoke {
         throw error
       } catch {}
     }
+
+    Check("sweeps need a connection") { s in
+      do {
+        _ = try await s.command("agent.sweeps")
+        throw SmokeFailure("agent.sweeps with no app connected did not fail")
+      } catch let error as SmokeFailure where error.message.contains("did not fail") {
+        throw error
+      } catch {}
+      do {
+        _ = try await s.command("agent.sweep.start", ["template": "everything"])
+        throw SmokeFailure("agent.sweep.start with no app connected did not fail")
+      } catch let error as SmokeFailure where error.message.contains("did not fail") {
+        throw error
+      } catch {}
+    }
   }
 }

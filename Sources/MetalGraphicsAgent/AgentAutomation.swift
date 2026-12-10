@@ -210,6 +210,12 @@ public enum AgentAutomation {
      "continues": chat.continues.map { ["chatID": .string($0.chatID.uuidString), "title": .string($0.title)] } ?? .null,
      "parent": chat.parent.map { ["chatID": .string($0.chatID.uuidString), "title": .string($0.title), "turn": .number(Double($0.turn))] } ?? .null,
      "apps": .array(chat.attached.map { .string($0) }),
+     "sweep": chat.sweep.map { sweep in
+       ["title": .string(sweep.title), "state": .string(sweep.state.rawValue), "done": .number(Double(sweep.done)),
+        "total": .number(Double(sweep.items.count)), "spentUSD": .number(sweep.spentUSD), "turns": .number(Double(sweep.turns)),
+        "findings": .array(sweep.findings.map(findingValue)),
+        "reportPath": sweep.reportPath.map { .string($0) } ?? .null]
+     } ?? .null,
      "queued": .array(chat.queued.map { ["text": .string($0.text), "references": .array($0.references.map { .string($0.uri) })] }),
      "chats": .array(controller.store.summaries.map { ["id": .string($0.id.uuidString), "title": .string($0.title)] }),
      "turns": .array(chat.turns.map { turn in
@@ -225,6 +231,10 @@ public enum AgentAutomation {
         } ?? .null,
         "blocks": .array(turn.blocks.map { blockValue($0.block) })]
      })]
+  }
+
+  public static func findingValue(_ finding: AgentSweepFinding) -> AutomationValue {
+    ["uri": .string(finding.item.uri), "severity": .string(finding.severity.rawValue), "note": .string(finding.note)]
   }
 
   public static func summaryValue(_ summary: AgentTurnSummary) -> AutomationValue {

@@ -38,6 +38,8 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private let statusSlot = SingleChildElement()
   private var shownStatus = ""
   private let continuesSlot = SingleChildElement()
+  private let sweepSlot = SingleChildElement()
+  private var shownSweep: AgentSweepRun?
   private var shownContinues: AgentChatContinuation?
   private var shownParent: AgentChatParent?
   private let queueSlot = SingleChildElement()
@@ -232,6 +234,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       customSlot.padding(Inset(horizontal: spacing.md))
       listSlot
       statusSlot.padding(Inset(horizontal: spacing.md))
+      sweepSlot.padding(Inset(horizontal: spacing.md))
       continuesSlot.padding(Inset(horizontal: spacing.md))
       findSlot
       ZStack(alignment: .topLeading) {
@@ -270,6 +273,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     listSlot.child = EmptyElement()
     statusSlot.child = EmptyElement()
     continuesSlot.child = EmptyElement()
+    sweepSlot.child = EmptyElement()
     queueSlot.child = EmptyElement()
     selectionSlot.child = host.makeSelectionBar(insert: { [weak self] references in self?.insertReferences(references) }) ?? EmptyElement()
     appsSlot.child = EmptyElement()
@@ -385,6 +389,10 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     let chat = store.selectedChat
     header.setTitle(chat.displayTitle, context)
     header.setContext(chat.contextUsage, context)
+    if chat.sweep != shownSweep {
+      shownSweep = chat.sweep
+      sweepSlot.setChild(chat.sweep.map { SweepReportView.make($0, actions: sweepActions(for: chat.id)) } ?? EmptyElement(), context)
+    }
     if chat.continues != shownContinues || chat.parent != shownParent {
       shownContinues = chat.continues
       shownParent = chat.parent
@@ -743,6 +751,38 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     }
   }
 
+  /// What the sweep card's buttons do. Pause, resume and cancel act on the run through the host; Fix with Claude opens a
+  /// new chat with the finding in its composer; the report opens in the user's editor.
+  private func sweepActions(for chatID: UUID) -> SweepActions {
+    var actions = SweepActions()
+    actions.display = { [weak self] reference in
+      guard let self else { return AgentChipDisplay(letter: "?", hue: .gray, label: reference.id) }
+      return self.host.display(reference, chat: self.store.chat(chatID), sentLabel: nil)
+    }
+    actions.open = { [host, store] reference in host.open(reference, chat: store.chat(chatID)) }
+    actions.hover = { [host] reference in host.highlight(reference) }
+    func control(_ body: @escaping @MainActor (AgentPanelHost, UUID) -> Void) -> () -> Void {
+      { [host, store] in
+        guard let id = store.chat(chatID)?.sweep?.id else { return }
+        Task { @MainActor in body(host, id) }
+      }
+    }
+    actions.pause = control { $0.pauseSweep($1) }
+    actions.resume = control { $0.resumeSweep($1) }
+    actions.cancel = control { $0.cancelSweep($1) }
+    actions.fix = { [host, weak self] finding in
+      Task { @MainActor [weak self] in
+        host.session.store.select(host.session.store.newChat())
+        self?.executor?.post { [weak self] in self?.fill(text: "Fix this: \(finding.note)", references: [finding.item]) }
+      }
+    }
+    actions.openReport = { [store] in
+      guard let path = store.chat(chatID)?.sweep?.reportPath else { return }
+      Task { @MainActor in NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+    }
+    return actions
+  }
+
   private func post(_ error: Error) {
     let message = error.localizedDescription
     executor?.post { [weak self] in
@@ -1076,7 +1116,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     slashActions = actions
     slash = query
     let results = SlashCommands.items(query: query, chat: chat, actions: actions, prompts: promptLibrary?.snapshot ?? [], models: Self.models,
-                                      chats: paletteMode ? paletteChats(except: chat.id) : [])
+                                      chats: paletteMode ? paletteChats(except: chat.id) : [], sweeps: host.sweepTemplates)
     slashItems = Dictionary(results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     popup.setItems(results.map {
       MentionItem(id: $0.id, group: $0.group, letter: "/", hue: .gray, label: $0.label, detail: $0.detail)
@@ -1126,6 +1166,17 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       onMain { session, chat in _ = try session.branch(chat: chat, turn: number) }
     case .summarize:
       onMainAsync { session, chat in _ = try await session.summarizeAndContinue(chat: chat) }
+    case .sweep(let id):
+      let title = host.sweepTemplates.first { $0.id == id }?.title ?? id
+      Task { @MainActor [host, weak self] in
+        do {
+          try host.startSweep(template: id)
+          self?.executor?.post { [weak self] in
+            guard let self, let context = self.context else { return }
+            showNotice("Started sweep “\(title)”: it runs in its own chat", action: nil, isError: false, context)
+          }
+        } catch { self?.post(error) }
+      }
     case .fold(let folded):
       onMain { session, chat in
         for turn in session.store.chat(chat)?.turns ?? [] where turn.status.isTerminal {

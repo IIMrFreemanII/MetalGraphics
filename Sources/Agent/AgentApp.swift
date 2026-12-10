@@ -141,6 +141,80 @@ enum AgentApp {
               "launching": launching, "connections": .array(connections),
               "tools": .number(Double(model.connection?.remote.catalog.definitions.count ?? 0))]
     }
+    addSweepCommands(to: &commands)
     return commands
+  }
+
+  /// A run as `agent.sweeps` lists it.
+  @MainActor static func sweepValue(_ run: AgentSweepRun, chatID: UUID) -> AutomationValue {
+    ["id": .string(run.id.uuidString), "chatID": .string(chatID.uuidString), "title": .string(run.title), "state": .string(run.state.rawValue),
+     "done": .number(Double(run.done)), "total": .number(Double(run.items.count)), "spentUSD": .number(run.spentUSD),
+     "turns": .number(Double(run.turns)), "findings": .number(Double(run.findings.count)),
+     "reportPath": run.reportPath.map { .string($0) } ?? .null]
+  }
+
+  /// `agent.sweeps`, `agent.sweep.start`, `.status`, `.pause`, `.resume` and `.cancel`: on the selected app, or the connected one `app` names.
+  @MainActor private static func addSweepCommands(to commands: inout [String: AutomationHost.Command]) {
+    func connection(_ a: AutomationValue) throws -> AgentAppModel.Connection {
+      try AgentAppModel.shared.sweepConnection(app: a["app"].string)
+    }
+    func run(_ a: AutomationValue, _ connection: AgentAppModel.Connection) throws -> (run: AgentSweepRun, chatID: UUID) {
+      guard let text = a["id"].string, let id = UUID(uuidString: text), let chatID = connection.sweeper.runs[id],
+            let run = connection.sweeper.run(id) else { throw AutomationError.invalid("id must be the id of a sweep run.") }
+      return (run, chatID)
+    }
+    func references(_ a: AutomationValue) throws -> [AgentReference]? {
+      guard let uris = a["uris"].array else { return nil }
+      return try uris.map { value in
+        guard let uri = value.string, let reference = AgentReference.parse(uri) else { throw AutomationError.invalid("uris must be mg:// URIs.") }
+        return reference
+      }
+    }
+    commands["agent.sweeps"] = { a in
+      let connection = try connection(a)
+      let templates = connection.remote.sweepTemplates.map { template -> AutomationValue in
+        ["id": .string(template.id), "title": .string(template.title), "batch": .number(Double(template.batch)),
+         "items": .number(Double(connection.remote.sweepItems(template: template.id).count))]
+      }
+      let sweeper = connection.sweeper
+      let runs = sweeper.runs.sorted { $0.key.uuidString < $1.key.uuidString }.compactMap { id, chatID in
+        sweeper.run(id).map { sweepValue($0, chatID: chatID) }
+      }
+      return ["templates": .array(templates), "runs": .array(runs)]
+    }
+    commands["agent.sweep.start"] = { a in
+      let model = AgentAppModel.shared
+      let connection = try connection(a)
+      let uris = try references(a)
+      let id: UUID
+      if let template = a["template"].string {
+        id = try model.startSweep(on: connection, template: template, uris: uris, budget: a["budget"].number, maxTurns: a["maxTurns"].number.map(Int.init))
+      } else {
+        guard let title = a["title"].string, !title.isEmpty else { throw AutomationError.invalid("template, or title and prompt, is required.") }
+        guard let prompt = a["prompt"].string, !prompt.isEmpty else { throw AutomationError.invalid("prompt is required.") }
+        guard let uris, !uris.isEmpty else { throw AutomationError.invalid("uris is required: the items to sweep.") }
+        id = try connection.sweeper.start(title: title, prompt: prompt, items: uris, batch: a["batch"].number.map(Int.init) ?? 5,
+                                          budgetUSD: a["budget"].number, maxTurns: a["maxTurns"].number.map(Int.init))
+      }
+      let started = try run(["id": .string(id.uuidString)], connection)
+      return sweepValue(started.run, chatID: started.chatID)
+    }
+    commands["agent.sweep.status"] = { a in
+      let connection = try connection(a)
+      let found = try run(a, connection)
+      var value = sweepValue(found.run, chatID: found.chatID).object ?? [:]
+      value["findings"] = .array(found.run.findings.map(AgentAutomation.findingValue))
+      return .object(value)
+    }
+    for (name, action) in [("pause", { (sweeper: AgentSweeper, id: UUID) in sweeper.pause(id) }),
+                           ("resume", { $0.resume($1) }), ("cancel", { $0.cancel($1) })] {
+      commands["agent.sweep." + name] = { a in
+        let connection = try connection(a)
+        let found = try run(a, connection)
+        action(connection.sweeper, found.run.id)
+        let after = try run(a, connection)
+        return sweepValue(after.run, chatID: after.chatID)
+      }
+    }
   }
 }

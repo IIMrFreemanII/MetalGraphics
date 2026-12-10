@@ -12,6 +12,33 @@ public final class AgentMultiAppPanelHost: AgentPanelHost, @unchecked Sendable {
   /// The other connected apps' names. Read on the window thread.
   private let attachable: @Sendable () -> [String]
   public let observers = ModelObservers()
+  /// What the Agent app supplies for the connection's sweeps (the templates are read on the window thread).
+  public struct SweepControls: Sendable {
+    public var templates: @Sendable () -> [(id: String, title: String)]
+    public var start: @MainActor @Sendable (String) throws -> Void
+    public var pause: @MainActor @Sendable (UUID) -> Void
+    public var resume: @MainActor @Sendable (UUID) -> Void
+    public var cancel: @MainActor @Sendable (UUID) -> Void
+
+    public init(templates: @escaping @Sendable () -> [(id: String, title: String)],
+                start: @escaping @MainActor @Sendable (String) throws -> Void,
+                pause: @escaping @MainActor @Sendable (UUID) -> Void, resume: @escaping @MainActor @Sendable (UUID) -> Void,
+                cancel: @escaping @MainActor @Sendable (UUID) -> Void) {
+      self.templates = templates
+      self.start = start
+      self.pause = pause
+      self.resume = resume
+      self.cancel = cancel
+    }
+  }
+  /// Set by the Agent app once the connection's sweeper exists; nil: no sweeps.
+  public var sweeps: SweepControls?
+
+  public var sweepTemplates: [(id: String, title: String)] { sweeps?.templates() ?? [] }
+  @MainActor public func startSweep(template: String) throws { try sweeps?.start(template) }
+  @MainActor public func pauseSweep(_ id: UUID) { sweeps?.pause(id) }
+  @MainActor public func resumeSweep(_ id: UUID) { sweeps?.resume(id) }
+  @MainActor public func cancelSweep(_ id: UUID) { sweeps?.cancel(id) }
 
   @MainActor public var session: AgentSession { primary.session }
   public var store: AgentChatStore { primary.store }

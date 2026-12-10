@@ -65,6 +65,29 @@ final class AgentRoot: SingleChildElement {
         }.help("Launch \(app.app): build it and start it"))
       }
     }
+    if !view.sweeps.isEmpty {
+      rows.append(Text("Sweeps").font(.subheadline).foregroundColor(.tertiaryLabel)
+        .padding(Inset(left: 10, top: 10, right: 10, bottom: 2)))
+      for sweep in view.sweeps {
+        let paused = sweep.state == AgentSweepRun.State.paused.rawValue
+        let link = SidebarLink("\(sweep.title) · \(sweep.done)/\(sweep.total) · $\(String(format: "%.2f", sweep.spentUSD))") {
+          Task { @MainActor in AgentAppModel.shared.showSweep(app: sweep.app, chatID: sweep.chatID) }
+        }.help("\(sweep.app): \(sweep.state)")
+        rows.append(link.contextMenu {
+          MenuItem(paused ? "Resume" : "Pause") {
+            Task { @MainActor in
+              guard let sweeper = AgentAppModel.shared.connections.first(where: { $0.app.app == sweep.app })?.sweeper else { return }
+              if paused { sweeper.resume(sweep.runID) } else { sweeper.pause(sweep.runID) }
+            }
+          }
+          MenuItem("Cancel") {
+            Task { @MainActor in
+              AgentAppModel.shared.connections.first(where: { $0.app.app == sweep.app })?.sweeper.cancel(sweep.runID)
+            }
+          }
+        })
+      }
+    }
     return rows
   }
 
@@ -101,7 +124,7 @@ final class AgentRoot: SingleChildElement {
     let view = AgentAppModel.view
     statusText.setText(view.status, context)
     if view.launchable != shown.launchable || view.apps != shown.apps || view.connected != shown.connected
-        || view.connectedApps != shown.connectedApps {
+        || view.connectedApps != shown.connectedApps || view.sweeps != shown.sweeps {
       appsList.replaceChildren(Self.rows(view), context)
     }
     if view.connection != shown.connection {

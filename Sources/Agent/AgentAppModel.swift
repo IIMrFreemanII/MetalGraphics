@@ -51,9 +51,37 @@ final class AgentAppModel {
     var lastEvent = 0
     /// Where this connection is, apart from the others.
     var phase: Phase = .connected
+    /// What the sweeper's sessions get, the same as the chats' own.
+    private let sweepEnvironment: [String: String]
+    private let sweepTransportFactory: AgentTransportFactory
+    /// Whether `sweeper` was made (`changed()` reads sweeps only of connections that have started one).
+    private(set) var hasSweeper = false
+    /// Tells the model a sweep changed.
+    var onSweepChange: (@MainActor () -> Void)?
+    /// The sweeps of this app: a session of their own on the primary host (read-only tools only), in this connection's chats.
+    lazy var sweeper: AgentSweeper = {
+      let sweeper = AgentSweeper(base: remote, store: session.store, environment: sweepEnvironment, transportFactory: sweepTransportFactory)
+      sweeper.onChange = { [weak self] in self?.onSweepChange?() }
+      hasSweeper = true
+      return sweeper
+    }()
+    /// The templates, for the chat panel's `/sweep` entries on the window thread: read from the app when it connects.
+    let templates = TemplateCache()
+
+    final class TemplateCache: @unchecked Sendable {
+      private let lock = NSLock()
+      private var stored: [(id: String, title: String)] = []
+      var value: [(id: String, title: String)] {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+      }
+    }
 
     init(app: LinkedApp, link: AgentLinkTransport, remote: RemoteAppHost, host: AgentMultiAppHost, session: AgentSession,
-         panel: AgentMultiAppPanelHost) {
+         panel: AgentMultiAppPanelHost, sweepEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+         sweepTransportFactory: @escaping AgentTransportFactory = { ClaudeCLITransport() }) {
+      self.sweepEnvironment = sweepEnvironment
+      self.sweepTransportFactory = sweepTransportFactory
       self.app = app
       self.host = host
       self.link = link
@@ -147,6 +175,20 @@ final class AgentAppModel {
     var connectedApps: [String] = []
     var connection = 0
     var panel: AgentMultiAppPanelHost?
+    /// The running and paused sweeps of every connected app.
+    var sweeps: [SweepRow] = []
+  }
+
+  /// One running or paused sweep, for the sidebar.
+  struct SweepRow: Equatable, Sendable {
+    var app: String
+    var runID: UUID
+    var chatID: UUID
+    var title: String
+    var state: String
+    var done: Int
+    var total: Int
+    var spentUSD: Double
   }
   private final class ViewBox: @unchecked Sendable {
     let lock = NSLock()
@@ -184,10 +226,24 @@ final class AgentAppModel {
   private func changed() {
     let view = View(apps: apps, launchable: launchableApps, status: status, connected: connection?.app.app,
                     connectedApps: connections.map(\.app.app), connection: connection == nil ? 0 : connectionNumber,
-                    panel: connection?.panel)
+                    panel: connection?.panel, sweeps: sweepRows())
     Self.box.lock.withLock { Self.box.value = view }
     Self.changes.notify()
   }
+  /// The running and paused sweeps of every connection that has a sweeper.
+  private func sweepRows() -> [SweepRow] {
+    var rows: [SweepRow] = []
+    for connection in connections where connection.hasSweeper {
+      let sweeper = connection.sweeper
+      for (runID, chatID) in sweeper.runs.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
+        guard let run = sweeper.run(runID), run.state == .running || run.state == .paused else { continue }
+        rows.append(SweepRow(app: connection.app.app, runID: runID, chatID: chatID, title: run.title, state: run.state.rawValue,
+                             done: run.done, total: run.items.count, spentUSD: run.spentUSD))
+      }
+    }
+    return rows
+  }
+
   private(set) var apps: [LinkedApp] = []
   /// Every connected app, in connect order.
   private(set) var connections: [Connection] = []
@@ -286,6 +342,7 @@ final class AgentAppModel {
     environment.reconnect(connection.link, app)
     connection.app = app
     try? connection.remote.refresh()
+    refreshTemplates(connection)
     _ = try? connection.link.send(["op": "agent.attach", "attached": true])
     // The new process's earlier events are not this agent's to answer: start after them.
     let earlier = (try? connection.link.send(["op": "agent.inbox.take", "afterEvent": 0, "eventsOnly": true])).flatMap { try? AgentLinkWire.decode([AgentEventRecord].self, $0["events"]) }
@@ -330,8 +387,21 @@ final class AgentAppModel {
       primary: RemoteAgentPanelHost(session: session, link: link),
       others: { registry.value.filter { $0.key != own } },
       attachable: { registry.value.keys.filter { $0 != own }.sorted() })
-    let connection = Connection(app: app, link: link, remote: remote, host: host, session: session, panel: panel)
+    let connection = Connection(app: app, link: link, remote: remote, host: host, session: session, panel: panel,
+                                sweepEnvironment: environment.sessionEnvironment, sweepTransportFactory: environment.transportFactory)
     reference.connection = connection
+    connection.onSweepChange = { [weak self] in self?.changed() }
+    refreshTemplates(connection)
+    let templates = connection.templates
+    panel.sweeps = AgentMultiAppPanelHost.SweepControls(
+      templates: { templates.value },
+      start: { [weak self, weak connection] id in
+        guard let self, let connection else { return }
+        _ = try self.startSweep(on: connection, template: id, uris: nil, budget: nil, maxTurns: nil)
+      },
+      pause: { [weak connection] in connection?.sweeper.pause($0) },
+      resume: { [weak connection] in connection?.sweeper.resume($0) },
+      cancel: { [weak connection] in connection?.sweeper.cancel($0) })
     remote.intercept = { [weak self, weak connection] tool, arguments, turn in
       guard tool == "app_relaunch", let self, let connection else { return nil }
       return await self.relaunch(connection, reason: arguments["reason"].string ?? "", turn: turn)
@@ -391,6 +461,40 @@ final class AgentAppModel {
       poller = nil
     }
     changed()
+  }
+
+  // MARK: - Sweeps
+
+  private func refreshTemplates(_ connection: Connection) {
+    connection.templates.value = connection.remote.sweepTemplates.map { (id: $0.id, title: $0.title) }
+  }
+
+  /// The connection of `app`, else the selected one.
+  func sweepConnection(app: String?) throws -> Connection {
+    if let app {
+      guard let named = connections.first(where: { $0.app.app == app }) else { throw AutomationError.invalid("\(app) is not connected.") }
+      return named
+    }
+    guard let connection else { throw AutomationError.invalid("No app is connected.") }
+    return connection
+  }
+
+  /// Starts a template's sweep: over `uris` when given, else over the template's own items.
+  @discardableResult
+  func startSweep(on connection: Connection, template id: String, uris: [AgentReference]?, budget: Double?, maxTurns: Int?) throws -> UUID {
+    guard let template = connection.remote.sweepTemplates.first(where: { $0.id == id }) else {
+      throw AutomationError.invalid("\(id) is not a sweep template of \(connection.app.app).")
+    }
+    let items = uris ?? connection.remote.sweepItems(template: id)
+    guard !items.isEmpty else { throw AutomationError.invalid("The template \(id) has no items to sweep.") }
+    return try connection.sweeper.start(template: template, items: items, budgetUSD: budget, maxTurns: maxTurns)
+  }
+
+  /// Shows a sweep's chat: connects to its app (which selects it) and selects the chat.
+  func showSweep(app: String, chatID: UUID) {
+    try? connect(app: app)
+    guard let connection = connections.first(where: { $0.app.app == app }), connection.session.store.chat(chatID) != nil else { return }
+    connection.session.store.select(chatID)
   }
 
   // MARK: - The inbox
@@ -492,6 +596,7 @@ final class AgentAppModel {
     connection.app = found
     connection.lastEvent = 0
     try? remote.refresh()
+    refreshTemplates(connection)
     var restored = false
     if let state { restored = (try? remote.restoreState(state, turn: turn)) != nil }
     _ = try? connection.link.send(["op": "agent.attach", "attached": true])
