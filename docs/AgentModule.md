@@ -377,8 +377,12 @@ diff's **Revert** restores one edit.
 
 No settings files are loaded (`--setting-sources ""`, `--disable-slash-commands`): the project's `CLAUDE.md` and
 skills would cost about 6.8k tokens on every turn, and the Skill tool 3k more, so `AgentPrompts.repository(root:)`
-ends the system prompt with a few lines naming `CLAUDE.md` and each `.claude/skills/<name>/SKILL.md`, which the agent
-reads with Read when the work needs it. Hooks stay off (`disableAllHooks`) and the project's `.mcp.json` is not
+ends the system prompt with a few lines naming `CLAUDE.md` and each `.claude/skills/<name>/SKILL.md` with when it
+applies (the "Use …" sentence of its description, about 150 characters), to read with Read before the first Edit or
+Write of a chat. Checked live on three tasks in Ask mode, stopped at the first edit (a Badge's corners, a Toggle test,
+a ListRow hover fade): with names alone the agent read the ui-tests and performance checklists but never
+design-system; with the "when" lines it read `CLAUDE.md` and every checklist that applied each time. A chat that only
+asks or inspects reads none of it. Hooks stay off (`disableAllHooks`) and the project's `.mcp.json` is not
 loaded (`--strict-mcp-config`).
 
 ## App events

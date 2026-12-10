@@ -62,17 +62,36 @@ public enum AgentPrompts {
     let hasGuide = files.fileExists(atPath: root.appendingPathComponent("CLAUDE.md").path)
     let skillsFolder = root.appendingPathComponent(".claude/skills")
     let skills = ((try? files.contentsOfDirectory(atPath: skillsFolder.path)) ?? [])
-      .filter { files.fileExists(atPath: skillsFolder.appendingPathComponent("\($0)/SKILL.md").path) }
-      .sorted()
+      .compactMap { name -> (name: String, when: String)? in
+        guard let text = try? String(contentsOf: skillsFolder.appendingPathComponent("\(name)/SKILL.md"), encoding: .utf8) else { return nil }
+        return (name, skillTrigger(text))
+      }
+      .sorted { $0.name < $1.name }
     guard hasGuide || !skills.isEmpty else { return "" }
     var lines = ["", "", "## The repository",
-                 "Your working folder is the project's source. Its guidance is not loaded up front; read it with Read when the work needs it:"]
-    if hasGuide { lines.append("- CLAUDE.md: how to build and test, and the project's rules. Read it before you change code or add a feature.") }
+                 "Your working folder is the project's source. Its guidance is not loaded up front. Before your first Edit or Write in a chat, read with Read:"]
+    if hasGuide { lines.append("- CLAUDE.md: how to build and test, and the project's rules (once per chat).") }
     if !skills.isEmpty {
-      lines.append("- Checklists, one per area, in .claude/skills/<name>/SKILL.md: " + skills.joined(separator: ", ")
-                   + ". Read the one for the area before you change it.")
+      lines.append("- The checklist of each area the change touches, .claude/skills/<name>/SKILL.md:")
+      for skill in skills { lines.append(skill.when.isEmpty ? "  - \(skill.name)" : "  - \(skill.name): \(skill.when)") }
     }
     return lines.joined(separator: "\n")
+  }
+
+  /// When a skill applies, from its front matter's description: the sentence that starts with
+  /// "Use", else the first, cut to about 150 characters at a word.
+  static func skillTrigger(_ skill: String) -> String {
+    guard let line = skill.split(separator: "\n", omittingEmptySubsequences: false).first(where: { $0.hasPrefix("description:") }) else { return "" }
+    let description = line.dropFirst("description:".count).trimmingCharacters(in: CharacterSet(charactersIn: " \"'"))
+    let sentences = description.components(separatedBy: ". ").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    var sentence = sentences.first { $0.hasPrefix("Use ") } ?? sentences.first ?? ""
+    if sentence.count > 150 {
+      let cut = sentence.prefix(150)
+      sentence = String(cut[..<(cut.lastIndex(of: " ") ?? cut.endIndex)]).trimmingCharacters(in: CharacterSet(charactersIn: " ,—-")) + "…"
+    } else if !sentence.hasSuffix(".") {
+      sentence += "."
+    }
+    return sentence
   }
 
   public static func userMessage(text: String, references: [AgentReferenceSnapshot], images: [Data],
