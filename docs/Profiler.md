@@ -64,6 +64,7 @@ Names are `StaticString`s. Each is interned once per thread by its address, so a
 | --- | --- |
 | Title bar | The target (attach, launch, open, save, baseline), Record / Stop, Live / Paused, Compare…, Save… |
 | Frame strip | A bar per frame, stacked by phase, with budget lines at 120 and 60 Hz. Wakes are dashed and frames over 16.7 ms get a red dot. Click a frame to pick it, drag to select a range, scroll to move through frames. |
+| Panels | The frames and timeline, the tabs under them and the zone inspector beside both are dock panels: drag the sash between two to resize them. The sizes are saved with the window's dock layout. |
 | Timeline | The picked frame on every thread: zones nested by depth, GPU passes, samples coloured by category, and the allocation and dirty-cell lanes. Drag or scroll to pan; ⌥-scroll or pinch to zoom. Click a zone to select it. |
 | Zone panel | The selected zone: its duration and self time, statistics and a histogram over the selection, its children, and this frame's redraws. |
 | Dock | **Flame graph** (zones or samples), **Stats** (a sortable table), **Redraws** (the element tree and a wireframe tinted by cost, and the selected element's trail), **Allocations**, **Compare** (against a baseline). The agent is the Agent app's, over the Profiler's agent link. |

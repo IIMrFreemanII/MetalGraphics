@@ -65,8 +65,15 @@ enum ProfilerAutomation {
       }
       if let name = s.baselineName { out["baseline"] = .string(name) }
       if let notice = s.notice { out["notice"] = .string(notice) }
+      out["panels"] = panelsJSON()
       return .object(out)
     }
+  }
+
+  /// The tabs' share of the window's height and the inspector's of its width.
+  private static func panelsJSON() -> AutomationValue {
+    let sizes = ProfilerDock.panelSizes
+    return ["details": .number(Double(sizes.details)), "inspector": .number(Double(sizes.inspector))]
   }
 
   private static func statsJSON(_ s: FrameStats) -> AutomationValue {
@@ -96,6 +103,24 @@ enum ProfilerAutomation {
   @MainActor static var commands: [String: AutomationHost.Command] {
     var c: [String: AutomationHost.Command] = [:]
     c["profiler.inspect"] = { _ in inspect() }
+    c["profiler.panels"] = { a in
+      let range = ProfilerDock.sizes
+      func share(_ key: String) throws -> Float? {
+        guard let value = a[key].number else { return nil }
+        guard range.contains(Float(value)) else { throw invalid("\(key) must be between \(range.lowerBound) and \(range.upperBound).") }
+        return Float(value)
+      }
+      let details = try share("details"), inspector = try share("inspector")
+      guard details != nil || inspector != nil else { throw invalid("Give details, inspector or both.") }
+      ProfilerDock.setPanelSizes(details: details, inspector: inspector)
+      await AutomationHost.settle()
+      return inspect()
+    }
+    c["profiler.resetLayout"] = { _ in
+      ProfilerDock.space.resetLayout()
+      await AutomationHost.settle()
+      return inspect()
+    }
     c["profiler.list"] = { _ in ["targets": .array(session.targets().map(targetJSON))] }
     c["profiler.attach"] = { a in
       let target = try target(a)

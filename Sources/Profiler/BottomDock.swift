@@ -5,8 +5,6 @@ import MetalGraphicsLib
 /// The tabs under the timeline. The tabs are the dock tab bar; what each shows is `content(for:)`:
 /// the flame graph, stats, redraws, allocations, compare and Claude panels.
 final class BottomDock: SessionObserver {
-  static let height: Float = 240
-
   private let bar: DockTabBar
   private let slot: SessionSlot<BottomTab>
 
