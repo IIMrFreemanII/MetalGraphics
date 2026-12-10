@@ -514,7 +514,7 @@ extension AgentSessionTests {
     try "# Rules".write(to: root.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
     let skill = root.appendingPathComponent(".claude/skills/design-system", isDirectory: true)
     try FileManager.default.createDirectory(at: skill, withIntermediateDirectories: true)
-    try "---".write(to: skill.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+    try "---\nname: design-system\ndescription: Design checklist. Use before building or restyling any UI.\n---\n".write(to: skill.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
     try FileManager.default.createDirectory(at: root.appendingPathComponent(".claude/skills/empty"), withIntermediateDirectories: true)
 
     let session = session({ agent in agent.finish() }, builtIns: true)
@@ -524,7 +524,8 @@ extension AgentSessionTests {
     let prompt = arguments[try XCTUnwrap(arguments.firstIndex(of: "--system-prompt")) + 1]
     XCTAssertTrue(prompt.hasPrefix(app.systemPrompt))
     XCTAssertTrue(prompt.contains("## The repository") && prompt.contains("CLAUDE.md"), prompt)
-    XCTAssertTrue(prompt.contains(".claude/skills/<name>/SKILL.md: design-system."), "only folders with a SKILL.md: \(prompt)")
+    XCTAssertTrue(prompt.contains("  - design-system: Use before building or restyling any UI."), "each skill with when it applies: \(prompt)")
+    XCTAssertFalse(prompt.contains("empty"), "only folders with a SKILL.md")
     XCTAssertEqual(arguments[try XCTUnwrap(arguments.firstIndex(of: "--setting-sources")) + 1], "")
   }
 }
