@@ -31,6 +31,7 @@ enum StorybookApp {
       // The agent link: the Agent app drives this Storybook's tools and panel hooks (debug builds).
       let link = StorybookAgent.shared.session.link
       AgentPanelLink.serve(StorybookPanelHost.shared, on: link)
+      StorybookAgent.shared.actions.forward = { text, mode, references in link.forward(text: text, mode: mode, references: references) }
       link.serveIfEnabled(app: "Storybook")
     } menus: { main, _ in
       StorybookCommands.install(in: main)

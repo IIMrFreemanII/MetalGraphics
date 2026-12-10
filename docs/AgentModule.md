@@ -142,6 +142,25 @@ block for the socket round trip, well under a millisecond on one machine). The s
 hooks (`graphSummary`, `graphRecord`, `graphTool`, defaulting to the host's `graph`), so a remote host forwards them.
 Requests on one link run one at a time: a long tool call (a build) holds the others until it returns.
 
+## The Agent app
+
+`swift run Agent` (target `Agent`, tests `AgentAppTests`) owns the chats and Claude Code apart from the apps. Its window
+lists the apps serving an agent link in a sidebar (a click connects; it connects to the first one at launch, or
+`METALGRAPHICS_AGENT_APP`'s) with the status under them, and the connected app's `ChatPanel` (on a
+`RemoteAgentPanelHost`) beside them. `AgentAppModel` holds, per connected app, a `SocketAgentLink`, a `RemoteAppHost`,
+an `AgentSession` with chats of its own (`AgentChats/<app>`) and the app's built-in rules, and attaches to the app
+(`agent.attach`): the app's item actions then queue their prompts for it (`AgentActions.forward`), and every 0.5 s it
+takes the app's new events (posted to its session), picked items (into its composer) and those prompts
+(`agent.inbox.take`, `agent.panel.takeComposer`).
+
+**Relaunch without ending the turn.** The app's `app_relaunch` is answered here (`RemoteAppHost.intercept`, with its
+own description): it builds the app's product while it runs (a failed build returns the diagnostics and leaves it
+running), keeps its state (`captureState`), ends its process, starts the new build, waits for its link (by app and
+pid), reconnects, refreshes the tools and puts the state back, all inside the tool call. The turn goes on in the same
+Claude Code process: no resume record, no empty panel. The Agent app is the tool bridge for its own sessions
+(`Agent --agent-tool-bridge`). Automation: `chat.*` (the connected app's session), `agent.apps`, `agent.connect`,
+`agent.disconnect`, `agent.status`; smoke suite `AgentAppSmoke`.
+
 ## Claude Code's built-in tools
 
 An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]`,

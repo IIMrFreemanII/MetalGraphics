@@ -17,7 +17,9 @@ frame stats are recorded from launch rather than only while a chat is open, sinc
 recording was on when it opened) and milestone 5 (`board_capture`, sections in `design_reference`; the Choice card
 board's captions became `<h2>`s so its states are sections) and milestone 6 (`MetalGraphicsAgentCode`,
 `LanguageService.references`, the four `code_*` tools) and milestone 7 (`state_snapshot`, `state_restore`, `record_play`) and milestone 8 (the agent link: `AgentLinkServer`,
-`RemoteAppHost`, `AgentPanelLink`/`RemoteAgentPanelHost`, served by the Storybook and the Renderer). Seen in use: the Storybook agent could find the
+`RemoteAppHost`, `AgentPanelLink`/`RemoteAgentPanelHost`, served by the Storybook and the Renderer) and milestone 9 (the
+`Agent` app; app events, picks and item actions reach it by polling the app's inbox every 0.5 s rather than by a push
+channel). Seen in use: the Storybook agent could find the
 Button row of the sidebar in the app graph but not click it, and drove the app from outside with a Python script and
 two approval cards; builds and tests run through Bash and come back as raw output.
 

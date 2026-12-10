@@ -111,8 +111,11 @@ public final class AgentChatStore: @unchecked Sendable {
     if let directory = environment["METALGRAPHICS_CHAT_DIRECTORY"], !directory.isEmpty {
       return URL(fileURLWithPath: directory, isDirectory: true)
     }
-    if ProcessInfo.processInfo.processName.hasSuffix("Tests") ||
-       environment["XCTestConfigurationFilePath"] != nil || Bundle.main.bundleURL.pathExtension == "xctest" {
+    // Tests never read or write the user's chats: `swift test` runs them in `xctest`, which none
+    // of the other checks catch, so also when XCTest is loaded at all.
+    if ProcessInfo.processInfo.processName.hasSuffix("Tests") || ProcessInfo.processInfo.processName == "xctest" ||
+       environment["XCTestConfigurationFilePath"] != nil || Bundle.main.bundleURL.pathExtension == "xctest" ||
+       NSClassFromString("XCTestCase") != nil {
       return nil
     }
     if environment["METALGRAPHICS_AUTOMATION_MODE"] == "headless" { return nil }

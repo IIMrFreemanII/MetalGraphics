@@ -47,6 +47,8 @@ public enum AgentPanelLink {
       return true
     }
     server.extra["agent.panel.pickHelp"] = { _ in panel.pickHelp.map(AutomationValue.string) ?? .null }
+    // Items the app's Pick or Reference in Chat put in the composer, for the agent side's composer.
+    server.extra["agent.panel.takeComposer"] = { _ in .array(AgentComposerInbox.shared.take().map { .string($0.uri) }) }
   }
 
   static func display(_ d: AgentChipDisplay) -> AutomationValue {
