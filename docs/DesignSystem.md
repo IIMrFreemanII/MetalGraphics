@@ -196,7 +196,8 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   `ThinkingBlock` (the reasoning, folded under "Thinking…" or a summary), `ToolCallCard`
   (status glyph, name, summary, duration, chips and an image under it, arguments and result when
   opened; only `.running` animates), `PlanChecklist` ("2 of 5" and a row per step), `DiffView`
-  (`DiffLine.lines(old:new:)`, line numbers, green and red washes, "Show N more lines"),
+  (`DiffLine.lines(old:new:)`, line numbers, green and red washes, the words that differ in a changed line pair in
+  `.destructive` / `.success` semibold (`DiffLine.changes`; lines up to 400 characters sharing 30 % or more), "Show N more lines"),
   `ApprovalCard` (Allow, Allow for This Turn, Deny; `setResolved`), `ChoiceCard` (an agent's question: 2–4
   `ChoiceOption` rows, one or several picked, an optional Other field, Submit; `setResolved` with "Answered: …" or
   "Cancelled"), `ChatComposer` (the app's editor

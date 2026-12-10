@@ -26,7 +26,8 @@ public enum DiffViewMetrics {
 
 /// A unified diff as a card: a title with actions in its header, and a row per line with the old
 /// and new line numbers, a marker, and the text on a green or red wash. Long diffs show their
-/// first lines and a button for the rest. Not in SwiftUI.
+/// first lines and a button for the rest. A changed line pair also colours the words that
+/// differ. Not in SwiftUI.
 ///
 ///     DiffView(title: "Scene.metal", lines: DiffLine.lines(old: before, new: after))
 public final class DiffView : SingleChildElement {
@@ -107,8 +108,7 @@ public final class DiffView : SingleChildElement {
       let marker = line.kind == .added ? "+" : (line.kind == .removed ? "\u{2212}" : " ")
       runs = [
         TextRun(pad(line.oldLine) + " " + pad(line.newLine) + "  ", style: TextEnvironment().foregroundColor(DiffViewMetrics.gutterColor)),
-        TextRun(marker + " " + line.text),
-      ]
+      ] + Self.textRuns(line, prefix: marker + " ")
       fill = line.kind == .added ? DiffViewMetrics.addedFill : (line.kind == .removed ? DiffViewMetrics.removedFill : .clear)
     }
     return Text(runs: runs)
@@ -118,6 +118,31 @@ public final class DiffView : SingleChildElement {
       .frame(height: DiffViewMetrics.rowHeight)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(fill)
+  }
+
+  /// The line's text as runs: the words in `changes` in the line's hue and semibold, the rest plain.
+  private static func textRuns(_ line: DiffLine, prefix: String) -> [TextRun] {
+    guard !line.changes.isEmpty, line.kind == .added || line.kind == .removed else { return [TextRun(prefix + line.text)] }
+    let changed = TextEnvironment()
+      .foregroundColor(line.kind == .added ? .success : .destructive)
+      .fontWeight(.semibold)
+    let chars = Array(line.text)
+    var runs: [TextRun] = []
+    var lead = prefix
+    var at = 0
+    for range in line.changes {
+      let lower = min(max(range.lowerBound, at), chars.count)
+      let upper = min(max(range.upperBound, lower), chars.count)
+      guard upper > lower else { continue }
+      if lower > at || !lead.isEmpty {
+        runs.append(TextRun(lead + String(chars[at..<lower])))
+        lead = ""
+      }
+      runs.append(TextRun(String(chars[lower..<upper]), style: changed))
+      at = upper
+    }
+    if at < chars.count || !lead.isEmpty { runs.append(TextRun(lead + String(chars[min(at, chars.count)...]))) }
+    return runs
   }
 
   /// The rows for the lines shown, and the button for the rest, reusing the rows already made
