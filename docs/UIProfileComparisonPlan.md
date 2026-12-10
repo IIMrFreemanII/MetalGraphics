@@ -1,6 +1,7 @@
 # Plan: profiling SwiftUI, the retained UI and the immediate UI side by side
 
-Status: planned, nothing built.
+Status: M1–M4 built (branch `feat/ui-profile-comparison`); M5 and M6 next. What each found is
+under its milestone.
 
 ## Goal
 
@@ -125,6 +126,22 @@ The `SwiftUIComparisonPlan.md` rules, plus:
 - Check the allocation hook's cost the same way; if it moves CPU per tick by over 10 %,
   allocations get runs of their own.
 
+**Done.** `profile_compare.py --method`, kept in `docs/benchmarks/profile-method.json`:
+
+- *Agreement:* 152 of 154 phase checks on s2, s4 and s6 agree within 10 % (or 0.02 ms) at
+  4 kHz; the two misses are 0.02–0.03 ms in one retained s6 run. Sampled by zone alone is
+  compared, since sampling by symbol moves Core Text inside a layout zone to "text".
+- *Element trees:* the first check found a retained s4 capture costing +235 %: building and
+  JSON-encoding the element tree on the window thread each time rows scroll in. Benchmark
+  captures now leave trees out (`ProfilerRecorder.Options.trees`, `--capture-trees`).
+- *Sampler:* within the noise. The first check measured −14 % to +16 %; the second ran on a busy
+  machine (load 3–10), and macOS moved many light runs to the efficiency cores partway through,
+  which `run.py` accepts as valid. Comparisons now count only runs with at least 90 % of their
+  CPU time on the performance cores (`P_CORE_MIN`), take the median, and show the runs kept.
+- *Allocations:* the hook adds 8–64 % to s6's UI CPU per tick (runs all on the performance
+  cores), so the profile's capture runs the sampler only and a second, shorter capture counts
+  allocations. Light scenarios with the hook alone stayed on the efficiency cores in every run.
+
 ### M4 — Instruments, read into numbers
 
 - `Tools/bench/xctrace_read.py`: `xctrace export` of the `--trace` runs into per-run JSON:
@@ -132,6 +149,14 @@ The `SwiftUIComparisonPlan.md` rules, plus:
   Trace), hitches per minute (Animation Hitches).
 - `test_bench.py` covers the parsers against small exported tables checked into
   `Tools/bench/fixtures`.
+
+**Done**, read against real traces (`xctrace` 27.2): the GPU numbers come from
+`metal-gpu-intervals`, the hitches from `hitches`. Both count only the measured period: `run.py`
+adds the Points of Interest instrument, which records BenchKit's `measure` signpost interval.
+The GPU time is the app's and WindowServer's, per 60 Hz tick; SwiftUI's app GPU time is 0, as
+WindowServer renders its layers. WindowServer's CPU stays with `run.py`'s own measure, not Time
+Profiler. Traces are 100–300 MB each, so each is deleted once read (`--keep-traces` keeps them).
+The parser tests use small inline tables rather than fixture files.
 
 ### M5 — The report
 

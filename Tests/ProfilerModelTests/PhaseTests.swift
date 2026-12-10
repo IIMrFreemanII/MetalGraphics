@@ -93,6 +93,24 @@ final class PhaseTests: XCTestCase {
     XCTAssertEqual(self.phase(["memmove", "TTypesetter::FinishEncoding()", "CTLineCreateWithAttributedString", "Text.calcSize"], zone: "layout"), .text)
   }
 
+  /// By zone alone, Core Text in a layout zone is layout: what the zones' exact times count.
+  func testTheByZoneTimesFollowTheZonesOnly() {
+    var r = Recording()
+    r.frame(0, 10)
+    r.zone("layout", 0, 10)
+    r.sample(1, ["CTLineCreateWithAttributedString"]); r.sample(2, ["a"])
+    let b = r.capture().phaseBreakdown(symbols: r.symbols)
+    XCTAssertEqual(b.row(.text)?.samples, 1)
+    XCTAssertEqual(b.row(.layout)?.samples, 1)
+    XCTAssertEqual(b.byZoneMsPerFrame, ["layout": 2], "both samples by zone, one ms apart, over one frame")
+    // A coarse zone (SwiftUI's commit) counts nothing by zone.
+    var c = Recording()
+    c.frame(0, 10)
+    c.zone("commit", 0, 10)
+    c.sample(1, ["a"]); c.sample(2, ["a"])
+    XCTAssertEqual(c.capture().phaseBreakdown(symbols: c.symbols).byZoneMsPerFrame, [:])
+  }
+
   func testTheMostSpecificTierWinsAndThenTheInnermost() {
     // Layout under the attribute graph: layout.
     XCTAssertEqual(self.phase(["AGGraphGetValue", "StackLayout.sizeThatFits(_:)", "AG::Graph::UpdateStack::update()"]), .layout)

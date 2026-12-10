@@ -23,19 +23,21 @@ public enum BenchCapture {
       run.note("--capture ignored: not a profiling build")
       return
     }
-    ProfilerSampler.install()
-    ProfilerAllocations.install()
     let hz = options.sampleHz ?? defaultHz
+    let allocations = options.captureAllocations
+    if hz > 0 { ProfilerSampler.install() }
+    if allocations { ProfilerAllocations.install() }
     run.onMeasuringStarted = {
       do {
         let sink = try ProfilerFileSink(url: URL(fileURLWithPath: path))
-        ProfilerRecorder.shared.start(sink: sink, options: .init(sampler: true, samplerHz: hz, allocations: true))
+        ProfilerRecorder.shared.start(sink: sink, options: .init(
+          sampler: hz > 0, samplerHz: max(hz, 1), allocations: allocations, trees: options.captureTrees))
       } catch {
         FileHandle.standardError.write(Data("--capture: cannot write \(path): \(error)\n".utf8))
       }
     }
     run.onMeasuringEnded = { ProfilerRecorder.shared.stop() }
-    run.note("capture at \(hz) Hz")
+    run.note(hz > 0 ? "capture at \(hz) Hz" + (allocations ? "" : ", no allocations") : "capture without samples" + (allocations ? "" : " or allocations"))
   }
 
   /// Order of Core Animation's commit observer on the main run loop (`kCFRunLoopBeforeWaiting`

@@ -63,6 +63,10 @@ public struct PhaseBreakdown: Codable, Equatable, Sendable {
   public var allocationARCShare: Double
   /// The commonest leaf symbols of the samples in `other`, most first.
   public var unmatched: [Symbol]
+  /// Sampled milliseconds per frame by the precise zone each running sample fell in, ignoring
+  /// symbols (Core Text in a layout zone counts as layout): what `zonePhaseTimes` measures
+  /// exactly, to check the sampling against.
+  public var byZoneMsPerFrame: [String: Double] = [:]
 
   public func row(_ phase: FramePhase) -> Row? { self.rows.first { $0.phase == phase } }
 }
@@ -163,8 +167,10 @@ extension Capture {
     var running = 0, allocationARC = 0
     var unmatched: [UInt64: Int] = [:]
     var categoryOf: [UInt64: SampleCategory] = [:]
-    let classified = self.classifySamples(threads: threads, span: span, symbols: symbols) { phase, _, table, i in
+    var byZone: [FramePhase: Int] = [:]
+    let classified = self.classifySamples(threads: threads, span: span, symbols: symbols) { phase, zoneName, table, i in
       running += 1
+      if let zone = zoneName.flatMap(PhaseTable.zone), zone.precise { byZone[zone.phase, default: 0] += 1 }
       counts[phase, default: 0] += 1
       let leaf = table.addresses[Int(table.first[i])]
       let category = categoryOf[leaf] ?? {
@@ -185,10 +191,14 @@ extension Capture {
     var bySymbol: [String: Int] = [:]
     for (a, n) in unmatched { bySymbol[symbols.symbol(a), default: 0] += n }
     let sorted: [(key: String, value: Int)] = bySymbol.sorted { a, b in a.value != b.value ? a.value > b.value : a.key < b.key }
-    return PhaseBreakdown(
+    var breakdown = PhaseBreakdown(
       threads: threads.map(\.name), frames: frames, running: running, waiting: classified.waiting, intervalMs: interval,
       rows: rows, allocationARCShare: running > 0 ? Double(allocationARC) / Double(running) : 0,
       unmatched: sorted.prefix(unmatchedTop).map { .init(symbol: $0.key, samples: $0.value) })
+    if frames > 0 {
+      breakdown.byZoneMsPerFrame = Dictionary(uniqueKeysWithValues: byZone.map { ($0.key.rawValue, Double($0.value) * interval / Double(frames)) })
+    }
+    return breakdown
   }
 
   /// Each running sample on the UI threads with its phase, the innermost mapped zone open at

@@ -12,6 +12,11 @@ import ProfilerRuntime
   @Test func parsesTheSampleRate() throws {
     #expect(try BenchOptions.parse(["--scenario", "s2-redraw", "--sample-hz", "2000"]).sampleHz == 2000)
     #expect(try BenchOptions.parse(["--scenario", "s2-redraw"]).sampleHz == nil)
+    #expect(try BenchOptions.parse(["--scenario", "s2-redraw"]).captureAllocations)
+    #expect(try !BenchOptions.parse(["--scenario", "s2-redraw", "--capture-allocations", "off"]).captureAllocations)
+    #expect(try !BenchOptions.parse(["--scenario", "s2-redraw"]).captureTrees, "no trees unless asked")
+    #expect(try BenchOptions.parse(["--scenario", "s2-redraw", "--capture-trees", "on"]).captureTrees)
+    #expect(throws: BenchOptions.ParseError.self) { try BenchOptions.parse(["--scenario", "s2-redraw", "--capture-allocations", "maybe"]) }
   }
 
   @Test func aRunLoopThreadsWakesAreFramesWithTheirZones() throws {

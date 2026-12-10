@@ -72,8 +72,13 @@ public struct BenchOptions: Sendable, Equatable {
   /// Where to save a profiler recording (`.mgtrace`) of the measured period; nil: none. Only in a
   /// build made with `MG_PROFILER=1` (`BenchCapture`).
   public var capture: String?
-  /// The capture's stack samples per second; nil: `BenchCapture.defaultHz`.
+  /// The capture's stack samples per second; nil: `BenchCapture.defaultHz`; 0: no sampler.
   public var sampleHz: Int?
+  /// Whether the capture counts allocations (`--capture-allocations on|off`, default on).
+  public var captureAllocations = true
+  /// Whether the capture sends element trees (`--capture-trees on|off`, default off: they cost
+  /// our UIs' window threads time SwiftUI's capture never spends; `BenchCapture`).
+  public var captureTrees = false
   /// How the windows keep out of the user's way (`BenchWindows`).
   public var quiet: QuietMode
 
@@ -98,7 +103,7 @@ public struct BenchOptions: Sendable, Equatable {
 
   public static let usage = """
     usage: <app> --scenario <\(Scenario.allCases.map(\.rawValue).joined(separator: "|"))> \
-    [--n N] [--windows N] [--duration S] [--warmup S] [--variant NAME] [--out PATH] [--capture PATH.mgtrace] [--sample-hz N] [--quiet off|transparent|offscreen]
+    [--n N] [--windows N] [--duration S] [--warmup S] [--variant NAME] [--out PATH] [--capture PATH.mgtrace] [--sample-hz N] [--capture-allocations on|off] [--capture-trees on|off] [--quiet off|transparent|offscreen]
     """
 
   /// Parses `arguments`, without the executable's own path.
@@ -113,7 +118,7 @@ public struct BenchOptions: Sendable, Equatable {
       values[String(key.dropFirst(2))] = arguments[index + 1]
       index += 2
     }
-    let known: Set = ["scenario", "n", "windows", "duration", "warmup", "variant", "out", "capture", "sample-hz", "quiet"]
+    let known: Set = ["scenario", "n", "windows", "duration", "warmup", "variant", "out", "capture", "sample-hz", "capture-allocations", "capture-trees", "quiet"]
     if let unknown = values.keys.first(where: { !known.contains($0) }) {
       throw ParseError(description: "unknown option --\(unknown)\n\(usage)")
     }
@@ -132,6 +137,16 @@ public struct BenchOptions: Sendable, Equatable {
       capture: values["capture"], sampleHz: try number("sample-hz"),
       quiet: try QuietMode(argument: values["quiet"] ?? "off")
     )
+    switch values["capture-allocations"] ?? "on" {
+    case "on": options.captureAllocations = true
+    case "off": options.captureAllocations = false
+    case let other: throw ParseError(description: "--capture-allocations takes on or off, not \(other)")
+    }
+    switch values["capture-trees"] ?? "off" {
+    case "on": options.captureTrees = true
+    case "off": options.captureTrees = false
+    case let other: throw ParseError(description: "--capture-trees takes on or off, not \(other)")
+    }
     options.n = max(options.n, 0)
     options.windows = max(options.windows, 1)
     return options

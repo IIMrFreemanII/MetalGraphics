@@ -60,7 +60,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   /// nothing unless built with `MG_PROFILER=1` and recording.
   package func emitProfilerTree() {
     #if MG_PROFILER
-    guard ProfilerRecorder.shared.isRecording else { return }
+    guard ProfilerRecorder.shared.sendsTrees else { return }
     ProfilerRecorder.shared.emitTree(
       .init(window: self.profilerWindow, time: mach_absolute_time(), nodes: self.content.profilerTree()))
     #endif

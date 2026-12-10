@@ -1079,7 +1079,7 @@ public class UIContext {
     // The tree was rebuilt: a recording gets the new one (and a profiler attached later asks).
     if self.profilerTreeStale {
       self.profilerTreeStale = false
-      if ProfilerRecorder.shared.isRecording {
+      if ProfilerRecorder.shared.sendsTrees {
         ProfilerRecorder.shared.emitTree(.init(window: renderer.profilerWindow, time: mach_absolute_time(), nodes: self.profilerTreeNodes(root: root)))
       }
     }

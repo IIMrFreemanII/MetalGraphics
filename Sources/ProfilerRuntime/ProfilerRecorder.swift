@@ -185,10 +185,15 @@ public final class ProfilerRecorder: @unchecked Sendable {
     public var samplerHz: Int
     /// Count allocations per thread (`malloc_logger`).
     public var allocations: Bool
-    public init(sampler: Bool = false, samplerHz: Int = 1000, allocations: Bool = false) {
+    /// Send each window's element tree when it changes (the Redraws tab's). Building and
+    /// encoding a tree costs its window's thread a frame's worth while rows scroll in, so a
+    /// recording that only times frames (the benchmarks') turns it off.
+    public var trees: Bool
+    public init(sampler: Bool = false, samplerHz: Int = 1000, allocations: Bool = false, trees: Bool = true) {
       self.sampler = sampler
       self.samplerHz = samplerHz
       self.allocations = allocations
+      self.trees = trees
     }
   }
 
@@ -356,6 +361,9 @@ public final class ProfilerRecorder: @unchecked Sendable {
     guard self.isRecording else { return }
     self.lock.withLock { self.extraChunks.append(contentsOf: bytes) }
   }
+
+  /// Whether the running recording wants element trees (`Options.trees`): ask before building one.
+  public var sendsTrees: Bool { self.isRecording && self.lock.withLock { self.options.trees } }
 
   /// Sends a window's element tree (JSON) with the next drain.
   public func emitTree(_ tree: ProfilerChunk.Tree) {
