@@ -2,8 +2,8 @@
 
 `MetalGraphicsAgent` puts a Claude Code agent inside any MetalGraphics app: the app runs the `claude` CLI itself
 with the user's sign-in, gives it tools that act on the app's own model, lets it find its way with the
-[App graph](AppGraph.md), and shows the work in its chat panel (`MetalGraphicsAgentUI`). The Renderer and the
-Storybook run on it. The design and its milestones are in [AgentModulePlan.md](AgentModulePlan.md); the next tools and a separate agent
+[App graph](AppGraph.md), and shows the work in a chat panel (`MetalGraphicsAgentUI`). The Renderer and the
+Storybook run on it; their chat panel is shown by the Agent app (`swift run Agent`, below), not docked in the apps. The design and its milestones are in [AgentModulePlan.md](AgentModulePlan.md); the next tools and a separate agent
 app are planned in [AgentToolsPlan.md](AgentToolsPlan.md).
 
 ## Targets
@@ -32,8 +32,9 @@ retained UI today and in an immediate one later.
    `MetalGraphicsMCP` instead.
 4. **Commands.** Merge `AgentAutomation.commands { session }` (the `chat.*` commands, `agent.tools`, `agent.call`),
    the actions' `agent.actions` / `agent.act`, and `AppGraphCommands` into the app's automation commands.
-5. **The panel.** Mount the chat panel from `MetalGraphicsAgentUI` with an `AgentPanelHost` (chips, what clicking
-   and hovering an item does, the @ popup's candidates).
+5. **The panel host.** Give the app an `AgentPanelHost` (chips, what clicking and hovering an item does, the @
+   popup's candidates) and serve it on the agent link (`AgentPanelLink.serve`): the Agent app's `ChatPanel` reads it
+   there. An app can still mount `ChatPanel(host:)` itself; the Renderer and the Storybook no longer do.
 
 ## Tools and modes
 
@@ -186,8 +187,9 @@ the app). The Storybook does this; the Renderer has no inline prompt.
 
 **The app's own chat steps aside.** While attached, the app's session refuses to send (`attached`) and its chat's status
 reads "Claude runs in the Agent app for this app now: chat there." It comes back when the Agent app disconnects. The
-in-app sessions stay as the fallback when no Agent app runs (release builds serve no link unless asked), rather than
-being retired: a docked view of the Agent app's chat inside the app was not built, the Agent app's window is the view.
+in-app sessions stay, driven by `chat.*` automation, but the apps no longer dock a chat panel: the Agent app's window
+is the only view of the chat. Reference in Chat and Open in Chat put items in the composer inbox, which the Agent app
+takes over the link.
 
 ## Claude Code's built-in tools
 

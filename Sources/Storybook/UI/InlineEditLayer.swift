@@ -95,16 +95,10 @@ final class StorybookInlineEdit: @unchecked Sendable {
     recompute()
   }
 
-  /// Continues the edit in the chat panel: the hidden chat becomes an ordinary one.
+  /// Continues in the chat, which is the Agent app's: the item goes to its composer (it takes the
+  /// inbox over the agent link) and the prompt closes. The hidden inline chat is left as it was.
   @MainActor func openInChat() {
-    let store = StorybookAgent.shared.store
-    if let chat = chatID {
-      store.update(chat) { $0.inline = nil }
-      store.select(chat)
-    } else if let reference {
-      AgentComposerInbox.shared.insert([reference])
-    }
-    StorybookDock.showChat()
+    if let reference { AgentComposerInbox.shared.insert([reference]) }
     open(nil)
   }
 

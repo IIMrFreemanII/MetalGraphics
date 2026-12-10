@@ -43,10 +43,6 @@ public enum RendererSmoke {
       try expect(try await count() == before + 1, "⌘D had not duplicated when its request returned")
       try await s(Press("⌘Z").ran("Edit › Undo"))
       try expect(try await count() == before, "⌘Z had not undone when its request returned")
-      try await s(Press("⌥⌘C"))
-      try await s.eventually("⌥⌘C did not hide Chat", equals: false) { try await s.shows("Send") }
-      try await s(Press("⌥⌘C"))
-      try await s.eventually("⌥⌘C did not show Chat again", equals: true) { try await s.shows("Send") }
       let passed = try await s.act("key", ["key": "d", "modifiers": ["command"], "menu": false])
       try expect(passed["menu"] == .null, "menu: false still ran the menu")
       try expect(try await count() == before, "⌘D with menu: false changed the scene")
@@ -118,11 +114,9 @@ public enum RendererSmoke {
       let workspace = Ref("workspace"), opened = Ref("opened"), reset = Ref("reset")
       Run.workspace.showPanel(panel: "Lights").saved(as: workspace).expect { $0.railPanel == "Lights" }
       Expect(.shown("Ray-traced shadows"))
-      Run.workspace.toggleChat().expect { $0.chat != workspace.chat }
-      Run.workspace.setChat(visible: workspace.chat).expect { $0.chat == workspace.chat }
       Run.workspace.newViewport().saved(as: opened).expect { $0.viewportID != nil }
       Run.workspace.resetLayout().saved(as: reset).expect { $0.viewports.doesNotContain(opened.viewportID) }
-      Run.workspace.inspect().expect { $0.chat == reset.chat }
+      Run.workspace.inspect().expect { $0.viewports == reset.viewports }
       Run.workspace.showPanel(panel: "Outliner")
     }
 
@@ -151,8 +145,8 @@ public enum RendererSmoke {
       try expect(path.contains("--renders--"), "graph.path object → viewport: \(path.prefix(300))")
       let report = try await s.command("graph.report")["text"].string ?? ""
       try expect(report.contains("object \(objects.count)"), "graph.report counts: \(report.prefix(300))")
-      let button = try await s.command("graph.query", ["query": "Send", "kinds": ["element"], "depth": 1])["nodes"].array ?? []
-      try expect(!button.isEmpty, "graph.query found no Send control")
+      let button = try await s.command("graph.query", ["query": "Lights", "kinds": ["element"], "depth": 1])["nodes"].array ?? []
+      try expect(!button.isEmpty, "graph.query found no Lights control")
       let id = String((button[0]["id"].string ?? "").dropFirst("mg://element/".count))
       let inspected = try await s.call("inspect", ["element": .string(id), "window": s.window.map(AutomationValue.string) ?? .null])
       try expect(!(inspected["elements"].array ?? []).isEmpty, "a graph element id is not an inspect id: \(id)")

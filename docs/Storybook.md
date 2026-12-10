@@ -149,10 +149,11 @@ The Storybook has a Claude agent on the shared agent module ([AgentModule.md](Ag
 components, edits their sources (hot reload shows the change), writes stories, compares a story with its
 ImmediateStorybook copy and builds components from the design boards. It runs the `claude` CLI with your sign-in.
 
-- **The panel.** Story ▸ Panels ▸ Claude (⌘⇧C) docks a "Claude" panel on the right: chats, the transcript with tool
-  cards, diffs of each edit, checks and app events, the composer with @ references (components, stories, the shown
-  story's args) and Pick, which turns a click on the canvas into a reference to that node. Hovering a node's chip
-  outlines it on the canvas.
+- **The chat.** It is the Agent app's (`swift run Agent`, [AgentModule.md](AgentModule.md#the-agent-app)): the
+  Storybook has no chat panel of its own. Its window shows the chats, the transcript with tool cards, diffs of each
+  edit, checks and app events, the composer with @ references (components, stories, the shown story's args) and Pick,
+  which turns a click on the canvas into a reference to that node. Hovering a node's chip outlines it on the canvas.
+  A saved layout from an older build drops its Claude panel when loaded.
 - **Tools.** `story_select`, `story_inspect`, `story_set_args`, `canvas_capture`, `golden_compare`,
   `interactions_run`, `parity_compare`, `design_reference`, `theme_tokens`, `ref_read`, `golden_update` (always
   asks) and `app_relaunch`, plus the app graph (`graph_*`), the app's interface (`ui_inspect`, `ui_act`, `ui_wait`,
@@ -186,9 +187,9 @@ ImmediateStorybook copy and builds components from the design boards. It runs th
   menu's Claude submenu holds the canvas actions for the shown story.
 - **Edit in place** opens a small prompt under the node: type the change and Send; Claude proposes it instead of
   making it (a diff for source, before and after for args) and Accept applies it, Reject drops it, Open in Chat
-  continues in the panel.
+  puts the item in the Agent app's composer.
 
-Automation: `storybook.showChat`, `storybook.highlight`, `storybook.inlineEdit` and the shared `chat.*`, `agent.*`
+Automation: `storybook.highlight`, `storybook.inlineEdit` and the shared `chat.*`, `agent.*`
 and `graph.*` commands ([Automation.md](Automation.md#claude)).
 
 ## Tests
@@ -205,7 +206,7 @@ and `graph.*` commands ([Automation.md](Automation.md#claude)).
 - `ParityTests`: every component in `DesignSystemWeb/meta.mjs` has a story here, every story's
   file exists, and stories set only their component's args.
 - `StorybookAgentTests`, `StorybookChatTests`, `StorybookInlineEditTests`, `StorybookParityTests`: the agent's
-  tools through `agent.call`, its graph, approvals and relaunch record; the chat panel, outline, pick and actions;
+  tools through `agent.call`, its graph, approvals and relaunch record; the panel host, outline, pick and actions;
   the inline edit's proposal and Accept; parity's crop and check (`STORYBOOK_PARITY_LIVE=1` runs it against a real
   headless ImmediateStorybook).
 

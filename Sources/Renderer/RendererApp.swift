@@ -27,8 +27,6 @@ enum RendererApp {
       AgentToolBridge.run()
       return
     }
-    // Reference in Chat brings the Chat panel forward.
-    AgentComposerInbox.shared.onInsert.set { RendererDock.showAgent() }
     // Windows count their frames, for the app graph's frame stats (the chat agent reads them):
     // two clock reads and a few additions per frame. Before any window opens.
     AutomationFrameStats.isRecording = true
@@ -103,7 +101,6 @@ enum RendererDock {
     DockPanelKind("view", title: "Viewport", tabStyle: .document, showsBar: false) { panel in
       ViewportPanel(automationID: panel.id, storage: panel.storage)
     },
-    DockPanelKind("agent", title: "Chat", background: .groupedBackground, showsBar: false) { _ in ChatPanel(store: .shared, controller: { AgentChatController.shared }) },
   ]) {
     var layout = DockLayout()
     let rail = ["objects": "Outliner", "inspector": "Inspector", "lights": "Lights", "shader": "Shader", "render": "Renders"]
@@ -111,10 +108,10 @@ enum RendererDock {
       layout.addPanel(kind: kind, title: rail[kind]!)
     }
     let view = layout.addPanel(kind: "view", title: "Viewport")
-    let agent = layout.addPanel(kind: "agent", title: "Chat")
+    // The chat is the Agent app's (`swift run Agent`), over the agent link: no panel here.
     layout.hosts = [DockHost(id: "main", root: .row([
-      .group(railIDs, selected: railIDs[0]), .group([view]), .group([agent]),
-    ], fractions: [0.235, 0.485, 0.28]))]
+      .group(railIDs, selected: railIDs[0]), .group([view]),
+    ], fractions: [0.235, 0.765]))]
     return layout
   }
 
@@ -131,29 +128,6 @@ enum RendererDock {
     space.open(kind: kind, in: "main", at: DockRect(x: 420, y: 120, width: 520, height: 460))
   }
 
-  /// Shows Chat: selects it, or docks a new one at the right edge of the main host.
-  static func showAgent() {
-    if let panel = space.layout.panels.first(where: { $0.value.kind == "agent" }) {
-      space.select(panel: panel.key)
-      return
-    }
-    space.update { layout in
-      guard let host = layout.hosts.firstIndex(where: { $0.id == "main" }) else { return }
-      let id = layout.addPanel(kind: "agent", title: "Chat")
-      let chat = DockNode.group([id])
-      let share: Float = 0.28
-      if case .split(var split)? = layout.hosts[host].root, split.axis == .horizontal {
-        split.children.append(chat)
-        split.fractions = split.fractions.map { $0 * (1 - share) } + [share]
-        layout.hosts[host].root = .split(split)
-      } else if let root = layout.hosts[host].root {
-        layout.hosts[host].root = .row([root, chat], fractions: [1 - share, share])
-      } else {
-        layout.hosts[host].root = chat
-      }
-    }
-  }
-
   /// The rail panels, as the Workspace menu's Show items name them.
   static let railPanels: [(kind: String, title: String)] = [
     ("objects", "Outliner"), ("inspector", "Inspector"), ("lights", "Lights"), ("shader", "Shader"), ("render", "Renders"),
@@ -163,21 +137,6 @@ enum RendererDock {
   @discardableResult
   static func newViewport() -> String? {
     space.open(kind: "view", in: "main", at: DockRect(x: 64, y: 64, width: 560, height: 400))
-  }
-
-  static func setAgent(visible: Bool) {
-    if visible { showAgent() } else { hideAgent() }
-  }
-
-  static var isAgentShown: Bool { space.layout.panels.contains { $0.value.kind == "agent" } }
-
-  /// Closes the Chat panel.
-  static func hideAgent() {
-    for (id, info) in space.layout.panels where info.kind == "agent" { space.close(panel: id) }
-  }
-
-  static func toggleAgent() {
-    if isAgentShown { hideAgent() } else { showAgent() }
   }
 }
 
@@ -218,11 +177,6 @@ enum RendererDock {
       }
     }
     let workspace = main.addSubmenu("Workspace")
-    workspace.addCommand(RendererDock.isAgentShown ? "Hide Chat" : "Show Chat", key: "c", modifiers: [.command, .option]) {
-      RendererDock.toggleAgent()
-    }
-    workspace.delegate = ChatMenuTitle.shared
-    ChatMenuTitle.shared.item = workspace.items.last
     for (kind, title) in RendererDock.railPanels {
       workspace.addCommand("Show " + title) { RendererDock.show(kind: kind, title: title) }
     }
@@ -357,14 +311,4 @@ enum RendererDock {
   }
 
   private static func show(_ error: Error) { NSAlert(error: error).runModal() }
-}
-
-/// Keeps the Workspace menu's Hide Chat / Show Chat item named for what it will do.
-@MainActor final class ChatMenuTitle: NSObject, NSMenuDelegate {
-  static let shared = ChatMenuTitle()
-  weak var item: NSMenuItem?
-
-  func menuNeedsUpdate(_ menu: NSMenu) {
-    item?.title = RendererDock.isAgentShown ? "Hide Chat" : "Show Chat"
-  }
 }

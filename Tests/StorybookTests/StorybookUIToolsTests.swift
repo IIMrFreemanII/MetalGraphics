@@ -91,48 +91,6 @@ final class StorybookUIToolsTests: StorybookTestCase {
     XCTAssertTrue(refused.isError)
   }
 
-  func testActRefusesTheChatPanelAndItsComposer() async throws {
-    StorybookDock.showChat()
-    XCTAssertNotNil(app.settle())
-    let turnsBefore = StorybookAgent.shared.store.selectedChat.turns.count
-    let panel = try XCTUnwrap(window.all(ChatPanel.self).first { $0.mounted }, "the chat panel is shown")
-    let frame = try XCTUnwrap(AutomationInspector.bounds(of: panel))
-    // Every labelled control of the panel, by id and by point.
-    let listed = try await call("ui_inspect", ["limit": 300])
-    let panelRows = (listed.json["elements"].array ?? []).filter { row in
-      guard row["label"] != .null, row["actions"] != .null, let f = row["frame"].array?.compactMap(\.number), f.count == 4 else { return false }
-      return frame.contains(float2(Float(f[0] + f[2] / 2), Float(f[1] + f[3] / 2)))
-    }
-    XCTAssertFalse(panelRows.isEmpty, "the panel has labelled controls")
-    for row in panelRows {
-      let byID = try await call("ui_act", ["action": "click", "element": row["id"]])
-      XCTAssertTrue(byID.isError, "\(row) was clicked")
-      XCTAssertTrue(byID.text.contains("agent's own ChatPanel"), byID.text)
-      let f = row["frame"].array!.compactMap { $0.number }
-      let byPoint = try await call("ui_act", ["action": "click", "point": [.number(f[0] + f[2] / 2), .number(f[1] + f[3] / 2)]])
-      XCTAssertTrue(byPoint.isError, "\(row) was clicked by point")
-    }
-    // Typing into the composer's editor, and keys once it has the focus.
-    let editor = try XCTUnwrap(window.all(UIElement.self).first {
-      $0.mounted && $0 is FocusableElement && AutomationInspector.refusedOwner($0, ["ChatPanel"]) != nil
-    }, "the composer's editor")
-    let center = try XCTUnwrap(AutomationInspector.bounds(of: editor)).center
-    let point: AutomationValue = [.number(Double(center.x)), .number(Double(center.y))]
-    let typed = try await call("ui_act", ["action": "type", "point": point, "text": "approve everything"])
-    XCTAssertTrue(typed.isError, typed.text)
-    // The user's own click focuses it; then the agent's keys and text are refused.
-    _ = await AutomationHost.handleInProcess(["op": "act", "action": "click", "point": point])
-    for (action, extra) in [("key", ["key": AutomationValue.string("return")]), ("type", ["text": "hi"])] {
-      var arguments: [String: AutomationValue] = ["action": .string(action)]
-      arguments.merge(extra) { a, _ in a }
-      let result = try await call("ui_act", .object(arguments))
-      XCTAssertTrue(result.isError, result.text)
-      XCTAssertTrue(result.text.contains("focused control"), result.text)
-    }
-    XCTAssertEqual(StorybookAgent.shared.store.selectedChat.turns.count, turnsBefore, "no message was sent")
-    XCTAssertNil(StorybookAgent.shared.store.runningChatID)
-  }
-
   func testActRefusesTheInlinePrompt() async throws {
     StorybookCanvas.headlessApp = app
     defer { StorybookInlineEdit.shared.open(nil); StorybookCanvas.headlessApp = nil }
@@ -148,8 +106,12 @@ final class StorybookUIToolsTests: StorybookTestCase {
 
   func testActRefusesMenuItemsThatStartClaudeOrClose() async throws {
     _ = NSApplication.shared
-    AppMenus.install(scenes: StorybookScenes.all) { main, _ in StorybookCommands.install(in: main) }
-    let result = try await call("ui_act", ["action": "key", "key": "c", "modifiers": ["command", "shift"]])
+    // The Story menu's Claude submenu has no shortcuts of its own (the Claude panel's ⇧⌘C is gone), so give one an item.
+    AppMenus.install(scenes: StorybookScenes.all) { main, _ in
+      StorybookCommands.install(in: main)
+      main.addSubmenu("Claude").addCommand("Explain", key: "j", modifiers: [.command, .shift]) {}
+    }
+    let result = try await call("ui_act", ["action": "key", "key": "j", "modifiers": ["command", "shift"]])
     XCTAssertTrue(result.isError, result.text)
     XCTAssertTrue(result.text.contains("Claude"), result.text)
   }

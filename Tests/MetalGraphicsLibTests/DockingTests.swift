@@ -387,6 +387,16 @@ final class DockingTests: XCTestCase {
     XCTAssertEqual(DockSpace(name: name, kinds: kinds, defaultLayout: makeAB).layout.host("main")?.root?.panels, ["a"], "a saved layout that has it is kept")
   }
 
+  func testASavedPanelOfAKindTheAppNoLongerHasIsLeftOut() {
+    let name = "test-gone-kind-\(UUID().uuidString)"
+    defer { UIStorage.defaults.removeObject(forKey: "Dock.\(name)") }
+    // Saved by an older build that had kind "b" (the apps' old chat panel).
+    UIStorage.defaults.set(try! JSONEncoder().encode(makeAB()), forKey: "Dock.\(name)")
+    let space = DockSpace(name: name, kinds: [DockPanelKind("a", title: "A") { _ in Rectangle(.white) }], defaultLayout: makeAB)
+    XCTAssertEqual(space.layout.host("main")?.root?.panels, ["a"], "the rest of the saved layout is kept")
+    XCTAssertNil(space.layout.panels["b"])
+  }
+
   func testAPanelMovedInItsWindowKeepsItsElement() {
     let space = makeSpace()
     let h = UIHarness(size: float2(400, 300)) { DockArea(space, host: "main") }

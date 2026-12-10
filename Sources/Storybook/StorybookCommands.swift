@@ -17,7 +17,6 @@ import MetalGraphicsLib
   static func replay() { StorybookModel.shared.replay() }
   static func showPanel(_ kind: String) { StorybookDock.show(kind: kind) }
   static func resetLayout() { StorybookDock.resetLayout() }
-  static func showChat() { StorybookDock.showChat() }
 
   static func install(in main: NSMenu) {
     let menu = main.addSubmenu("Story")
@@ -30,7 +29,6 @@ import MetalGraphicsLib
     for kind in StorybookDock.addonKinds {
       panels.addCommand(kind.prefix(1).uppercased() + kind.dropFirst()) { showPanel(kind) }
     }
-    panels.addCommand("Claude", key: "c", modifiers: [.command, .shift]) { showChat() }
     panels.addItem(.separator())
     panels.addCommand("Reset Layout") { resetLayout() }
     menu.addItem(.separator())

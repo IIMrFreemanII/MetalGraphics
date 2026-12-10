@@ -34,7 +34,7 @@ The 1–256 operations are validated on a copy and committed together under the 
 
 ### Chat
 
-The Chat panel's agent is driven by `chat.*` commands, the same paths the panel uses. Each returns the chat as `chat.inspect` does: its ID, title, mode, model, whether a turn runs, the live status, whether an approval is pending, the chats, and every turn with its message, references, plan, status, `canUndo`, and blocks (text, thinking, tool calls with summary/status/result/touched URIs, renders, diffs, approvals, proposals, mid-turn messages and notices).
+An app's agent session is driven by `chat.*` commands, the same paths the Agent app's chat panel uses (the apps have no chat panel of their own). Each returns the chat as `chat.inspect` does: its ID, title, mode, model, whether a turn runs, the live status, whether an approval is pending, the chats, and every turn with its message, references, plan, status, `canUndo`, and blocks (text, thinking, tool calls with summary/status/result/touched URIs, renders, diffs, approvals, proposals, mid-turn messages and notices).
 
 | Command | Arguments |
 | --- | --- |
@@ -203,9 +203,7 @@ The commands update the same document model and undo history as the UI. `command
 | `scene.applyPatch` | `documentID`, `expectedRevision`, `operations` (above) |
 | `scene.save`, `scene.open` | `path` (absolute) |
 | `scene.new` | optional `discard`: File > New Scene. Fails with `unsaved_changes` while the scene is edited, unless `discard` is true (the menu asks in a modal instead) |
-| `workspace.inspect` | none: `chat` (open), `railPanel` (the rail's shown panel), `railFolded`, `panels`, `viewports` (their panel ids) |
-| `workspace.setChat` | `visible`: opens or closes Chat |
-| `workspace.toggleChat` | none: Workspace > Show/Hide Chat |
+| `workspace.inspect` | none: `railPanel` (the rail's shown panel), `railFolded`, `panels`, `viewports` (their panel ids) |
 | `workspace.showPanel` | `panel`: `Outliner`, `Inspector`, `Lights`, `Shader` or `Renders` (Workspace > Show …) |
 | `workspace.newViewport` | none: Workspace > New Viewport; returns its `viewportID` too |
 | `workspace.resetLayout` | none: Workspace > Reset Panel Layout |
@@ -293,12 +291,12 @@ Its graph adds groups, components, stories, args, goldens, parity results and th
 
 | Command | Arguments |
 | --- | --- |
-| `storybook.showChat` | none: shows the Claude panel (Story ▸ Panels ▸ Claude); `storybook.showPanel panel=chat` does too |
 | `storybook.highlight` | `uri`: an `mg://canvas/<Component>/<Story>/<path>` node to outline on the canvas; empty clears. `inspect` reports `highlight` |
 | `storybook.inlineEdit` | `action`: `open` (`uri`, optional `text` to send at once), `send` (`text`), `accept`, `reject`, `stop`, `openInChat` or `close`. `inspect` reports `inline` (`uri`, `state`: idle, running, proposal, accepted, rejected; `chatID`) |
 
-The Claude panel's composer is labelled `Message`; the inline prompt's field `Instruction`, its buttons `Send`,
-`Stop`, `Accept`, `Reject`, `Open in Chat` and `Close`; menu items carry the action titles.
+The Storybook has no chat panel: the chat is the Agent app's (its composer is labelled `Message` there). The inline
+prompt's field is `Instruction`, its buttons `Send`, `Stop`, `Accept`, `Reject`, `Open in Chat` (hands the item to
+the Agent app's composer) and `Close`; menu items carry the action titles.
 
 ### Charts
 

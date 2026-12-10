@@ -155,6 +155,8 @@ public final class DockSpace: @unchecked Sendable {
     var layout = (persists ? Self.load(name) : nil) ?? defaultLayout()
     // A saved layout without a panel of an unclosable kind is not one this app wrote: the default.
     if !Self.hasRequiredPanels(layout, kinds: kinds) { layout = defaultLayout() }
+    // A panel of a kind the app no longer has (a saved layout from an older build) is left out.
+    for (id, info) in layout.panels where self.kinds[info.kind] == nil { layout.close(panel: id) }
     layout.normalize()
     self.current = layout
     if persists {
