@@ -117,7 +117,7 @@ let package = Package(
     // The chat agent every app can adopt: Claude Code run by the app, its tools, turns, approvals,
     // the app graph's chat, events, relaunch. Foundation only (no UI, no Metal), so its tests run
     // in seconds. See docs/AgentModule.md.
-    .target(name: "MetalGraphicsAgent", dependencies: ["AppGraph", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    .target(name: "MetalGraphicsAgent", dependencies: ["AppGraph", "MetalGraphicsAutomationProtocol", "ProfilerRuntime", "ProfilerModel"], swiftSettings: swiftSettings),
     // The retained chat panel, inline prompt and agent actions, drawing MetalGraphicsAgent's model.
     .target(
       name: "MetalGraphicsAgentUI",
@@ -127,7 +127,7 @@ let package = Package(
     // The agent's code navigation (code_definition, code_references, code_hover, code_diagnostics) on
     // the Editor's sourcekit-lsp client: apart, so MetalGraphicsAgent stays free of EditorCore.
     .target(name: "MetalGraphicsAgentCode", dependencies: ["MetalGraphicsAgent", "EditorCore", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
-    .testTarget(name: "MetalGraphicsAgentTests", dependencies: ["MetalGraphicsAgent", "MetalGraphicsAgentCode", "EditorCore", "AppGraph", "MetalGraphicsAutomationProtocol"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsAgentTests", dependencies: ["MetalGraphicsAgent", "MetalGraphicsAgentCode", "EditorCore", "AppGraph", "MetalGraphicsAutomationProtocol", "ProfilerRuntime", "ProfilerModel"], swiftSettings: swiftSettings),
 
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
