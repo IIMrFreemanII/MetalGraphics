@@ -98,6 +98,12 @@ public protocol AgentSessionHost: AnyObject {
   /// Renderer: the scene), and putting one back, as one undo step of the turn.
   func captureState() throws -> AutomationValue
   func restoreState(_ state: AutomationValue, turn: AgentTurnInfo) throws
+
+  /// The graph as the session uses it: a summary since a recorded key, recording one, and the
+  /// `graph_*` tools. Default: the host's `graph`; a remote host forwards them.
+  func graphSummary(since key: String?, label: String) async -> String?
+  func graphRecord(_ key: String) async
+  func graphTool(_ name: String, _ arguments: AutomationValue, chatID: UUID) async throws -> AgentToolOutcome
 }
 
 public extension AgentSessionHost {
@@ -124,6 +130,14 @@ public extension AgentSessionHost {
   }
   func captureState() throws -> AutomationValue {
     throw AutomationError("unsupported", "This app cannot take snapshots of its state.")
+  }
+  func graphSummary(since key: String?, label: String) async -> String? {
+    await graph?.summary(since: key, label: label)
+  }
+  func graphRecord(_ key: String) async { await graph?.record(key) }
+  func graphTool(_ name: String, _ arguments: AutomationValue, chatID: UUID) async throws -> AgentToolOutcome {
+    guard let graph else { return .text("This app has no graph.", isError: true) }
+    return try await AgentCoreTools.graphTool(name, arguments, graph: graph, chatID: chatID)
   }
   func restoreState(_ state: AutomationValue, turn: AgentTurnInfo) throws {
     throw AutomationError("unsupported", "This app cannot restore snapshots of its state.")

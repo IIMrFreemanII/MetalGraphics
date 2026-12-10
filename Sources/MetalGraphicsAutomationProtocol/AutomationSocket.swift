@@ -36,7 +36,17 @@ public final class AutomationConnection: @unchecked Sendable {
 
 public enum AutomationDiscovery {
   public static var directory: URL { URL(fileURLWithPath: "/tmp/metalgraphics-automation-\(getuid())", isDirectory: true) }
+  /// The automation sessions running now (agent links are not sessions: see `agentLinks()`).
   public static func sessions() -> [AutomationValue] {
+    published().filter { $0["mode"].string != "agent-link" }
+  }
+
+  /// The apps serving an agent link now (mode "agent-link"), for the Agent app.
+  public static func agentLinks() -> [AutomationValue] {
+    published().filter { $0["mode"].string == "agent-link" }
+  }
+
+  private static func published() -> [AutomationValue] {
     guard let paths = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
     return paths.filter { $0.pathExtension == "json" }.compactMap { url in
       guard let data = try? Data(contentsOf: url), let value = try? JSONDecoder().decode(AutomationValue.self, from: data),

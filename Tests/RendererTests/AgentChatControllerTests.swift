@@ -1,4 +1,5 @@
 import Foundation
+@testable import MetalGraphicsAgent
 import MetalGraphicsAutomation
 import MetalGraphicsRendering
 @testable import Renderer
@@ -205,6 +206,22 @@ final class AgentChatControllerTests: XCTestCase {
     XCTAssertEqual(document.snapshot.scene, before)
     let turn = try XCTUnwrap(chat.turns.last)
     XCTAssertEqual(turn.tools.map(\.status), [.succeeded, .succeeded, .succeeded], "\(turn.tools.map { ($0.name, $0.result) })")
+  }
+
+  func testTheRendererServedOverTheLinkRunsItsSceneTools() async throws {
+    let controller = controller()
+    let server = AgentLinkServer(host: controller.session.link.host, store: AgentChatStore(directory: nil))
+    let remote = try RemoteAppHost(link: InProcessAgentLink(server))
+    XCTAssertEqual(remote.appName, "Renderer")
+    XCTAssertNotNil(remote.catalog.definition("add_objects"))
+    let turn = AgentTurnInfo(chatID: UUID(), turnID: UUID(), turnNumber: 1, mode: .auto, isInline: false)
+    _ = remote.beginTurn(turn, store: store)
+    let added = await remote.call("add_objects", arguments: ["objects": [["shape": "cube", "name": "Linked"]]], turn: turn)
+    XCTAssertFalse(added.isError, added.recordText)
+    XCTAssertTrue(document.snapshot.scene.objects.contains { $0.name == "Linked" })
+    XCTAssertTrue(remote.endTurn(turn, status: .completed))
+    XCTAssertTrue(remote.canUndo(group: turn.undoGroup) && remote.undo(group: turn.undoGroup))
+    XCTAssertFalse(document.snapshot.scene.objects.contains { $0.name == "Linked" })
   }
 
   func testAskModeWaitsForApprovalAndADenialChangesNothing() async throws {

@@ -26,6 +26,8 @@ public struct AgentToolDefinition: Sendable {
   /// Whether one call asks in every mode, by its arguments (`run_tests` with no filter runs the
   /// whole suite). Defaults to `alwaysAsks`.
   public let asks: @Sendable (AutomationValue) -> Bool
+  /// Whether `asks` looks at the arguments (else it is `alwaysAsks`): a remote host asks the app.
+  public let asksByArguments: Bool
 
   public init(name: String, description: String, schema: AutomationValue, effect: AgentToolEffect, alwaysAsks: Bool = false,
               asks: (@Sendable (AutomationValue) -> Bool)? = nil) {
@@ -35,6 +37,7 @@ public struct AgentToolDefinition: Sendable {
     self.effect = effect
     self.alwaysAsks = alwaysAsks
     self.asks = asks ?? { _ in alwaysAsks }
+    self.asksByArguments = asks != nil
   }
 
   /// The tool as MCP lists it.

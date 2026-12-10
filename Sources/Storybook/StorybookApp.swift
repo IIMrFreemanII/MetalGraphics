@@ -28,6 +28,10 @@ enum StorybookApp {
       AutomationHost.enableLiveIfRequested(commands: automationCommands)
       // After a relaunch the agent comes back to the story and the chat it was working in.
       Task { @MainActor in await StorybookAgent.shared.resumeIfRelaunched() }
+      // The agent link: the Agent app drives this Storybook's tools and panel hooks (debug builds).
+      let link = StorybookAgent.shared.session.link
+      AgentPanelLink.serve(StorybookPanelHost.shared, on: link)
+      link.serveIfEnabled(app: "Storybook")
     } menus: { main, _ in
       StorybookCommands.install(in: main)
     }
