@@ -58,9 +58,9 @@ def method_passes(runs=3, duration=8.0):
 
 
 def profile_passes(plain_runs=3, plain_seconds=6.0, capture_seconds=20.0, allocation_seconds=8.0):
-    """Plain runs for CPU per tick; a capture of samples only for the phases (the allocation hook
-    adds 10-55 % in s6, more where malloc is hot: `--method`); a capture of allocations only for
-    the counts."""
+    """Plain runs for CPU per tick; a capture of samples only for the phases, so the allocation
+    hook (1-8 % in s6, in cycles: `--method`) never touches the shares; a capture of allocations
+    only for the counts."""
     return [
         Pass("plain", runs=plain_runs, duration=plain_seconds),
         Pass("capture", capture=True, args=("--sample-hz", str(CAPTURE_HZ), "--capture-allocations", "off"),
@@ -94,6 +94,37 @@ def other_cpu_per_tick(result):
         return None
     probed = sum(t.get("cpuTotalMs", 0) for t in result.get("threads") or [])
     return max(total - probed, 0) / n
+
+
+# The clock every CPU time is scaled to. macOS sets the performance cores' clock by load, from
+# about 1.6 to 4.1 GHz: a light UI thread runs slow, SwiftUI's busy one fast, and a capture's
+# sampler speeds up the thread it samples. A frame's cost follows cycles (docs/Benchmarking.md:
+# s7 is 1.7 ms at 4.0 GHz and 3.2 ms at 2.2 GHz, 7 million cycles either way), so times are
+# compared as ms at this clock.
+REF_GHZ = 3.0
+
+
+def clock_ghz(result):
+    """The process's mean clock over the measured span: each kind of core's clock, weighted by
+    the share of CPU time on it. None when the run does not say."""
+    pr = result.get("process") or {}
+    share, p, e = pr.get("performanceCoreShare"), pr.get("performanceClockGHz"), pr.get("efficiencyClockGHz")
+    if share is None or p is None:
+        return None
+    return share * p + (1 - share) * (e if e is not None else p)
+
+
+def at_ref_clock(fn):
+    """`fn` (ms per tick of a run) as ms at `REF_GHZ`; None when the run has no clock."""
+    def scaled(result):
+        ms, ghz = fn(result), clock_ghz(result)
+        return ms * ghz / REF_GHZ if ms is not None and ghz else None
+    return scaled
+
+
+ui_ref = at_ref_clock(lambda r: ui_cpu_per_tick(r))
+host_ref = at_ref_clock(lambda r: host_cpu_per_tick(r))
+other_ref = at_ref_clock(lambda r: other_cpu_per_tick(r))
 
 
 def median(values):
@@ -199,7 +230,9 @@ def method_summary(out, apps, scenarios):
             row = {"scenario": scenario, "app": app}
             for p in passes:
                 runs = points[p].get((app, scenario), [])
-                row[p] = median(ui_cpu_per_tick(r) for r in runs)
+                row[p] = median(ui_ref(r) for r in runs)
+                row[p + "Ms"] = median(ui_cpu_per_tick(r) for r in runs)
+                row[p + "GHz"] = median(clock_ghz(r) for r in runs)
                 row[p + "Runs"] = len(runs)
                 row[p + "Dropped"] = dropped[p].get((app, scenario), 0)
             base = row["plain"]
@@ -225,7 +258,7 @@ def agreement_ok(a, tolerance=0.10, floor_ms=0.02):
 
 
 def print_method(rows):
-    print("\nUI CPU per tick (median ms of the runs on the performance cores) and what the capture adds:")
+    print("\nUI CPU per tick (median ms at %g GHz of the runs on the performance cores) and what the capture adds:" % REF_GHZ)
     print("%-12s %-14s %8s %8s %8s %8s %8s %8s %8s" % (
         "scenario", "app", "plain", "capture", "+%", "sampler", "+%", "allocs", "+%"))
     for r in rows:
@@ -406,7 +439,7 @@ def write_report(out, target, method=None):
                 phases[key][name] = report.get(name)
     captured = results_by_point(out / "capture")
     traces = load_traces(out)
-    scenarios = [c.scenario for c in bench.quick_matrix() if any(k[1] == c.scenario for k in plain)]
+    scenarios = [c.scenario for c in bench.quick_matrix() if any(k[1] == c.scenario for k in list(plain) + list(captured))]
     any_result = next((r for runs in plain.values() for r in runs), {})
     hz = (any_result.get("machine") or {}).get("displayHz")
     lines = []
@@ -432,7 +465,10 @@ def write_report(out, target, method=None):
         w("")
     w("## How to read this")
     w("")
-    w("Each table is milliseconds of UI-thread CPU per 60 Hz tick. **UI CPU per tick** is the median of "
+    w("Each table is milliseconds of UI-thread CPU per 60 Hz tick, scaled to a %g GHz clock: macOS "
+      "sets the cores' clock by load (1.6 to 4.1 GHz in these runs: a light UI thread runs slow, a busy "
+      "one fast), and a frame's cost follows cycles, so each run's time is multiplied by its measured "
+      "clock and divided by %g; the measured ms and clock are in each table. **UI CPU per tick** is the median of "
       "the plain runs with at least %d %% of their CPU time on the performance cores (every UI thread together: SwiftUI's main thread; each window's thread in ours). "
       "Each phase is its share of the capture's running samples times that number, ± one standard "
       "error of the share; \"<\" marks a phase with under %d samples. The profiler's own samples are "
@@ -440,21 +476,21 @@ def write_report(out, target, method=None):
       "main thread (AppKit; SwiftUI has none apart from its UI thread), **other threads** the process's "
       "remaining CPU, **WindowServer** what WindowServer added (SwiftUI renders through it), all per tick. "
       "**Allocations** are per frame (median), where a SwiftUI frame is one wake of its main thread. "
-      "The profiler's own cost on the thread is its own phase, never part of a UI's." % (round(100 * P_CORE_MIN), MIN_SAMPLES))
+      "The profiler's own cost on the thread is its own phase, never part of a UI's." % (REF_GHZ, REF_GHZ, round(100 * P_CORE_MIN), MIN_SAMPLES))
     w("")
     if method:
         w(method_section(method))
     w("## Summary")
     w("")
-    w("UI CPU per tick (ms) and its largest phase.")
+    w("UI CPU per tick (ms at %g GHz) and its largest phase." % REF_GHZ)
     w("")
     w("| scenario | n | " + " | ".join("%s ms | %s top phase" % (APP_NAMES[a], APP_NAMES[a]) for a in APP_ORDER) + " |")
     w("| --- | ---: | " + " | ".join("---: | ---" for _ in APP_ORDER) + " |")
     for scenario in scenarios:
         cells = []
-        n = next((r["n"] for a in APP_ORDER for r in plain.get((a, scenario), [])), "")
+        n = next((r["n"] for a in APP_ORDER for r in plain.get((a, scenario), []) + captured.get((a, scenario), [])), "")
         for a in APP_ORDER:
-            cpu = median(ui_cpu_per_tick(r) for r in plain.get((a, scenario), []))
+            cpu = median(ui_ref(r) for r in plain.get((a, scenario), []))
             rep = capture_report(phases, a, scenario)
             top = "–"
             if rep and rep["phases"]["running"] > 0:
@@ -474,6 +510,10 @@ def write_report(out, target, method=None):
       "samples, so a phase under %d samples is shown as an upper bound." % MIN_SAMPLES)
     w("- Kernel stubs in the shared cache are named offline by their nearest exported symbol, so a "
       "system call can read as the wrong one; it counts in the phase of its callers.")
+    w("- Hitches are Animation Hitches' own: a frame late for the display's refresh, so at 120 Hz a "
+      "frame over 8.3 ms counts, where at 60 Hz it would need 16.7 ms.")
+    w("- WindowServer's CPU is measured ms at whatever clock it ran; only the app's own times are "
+      "scaled to %g GHz." % REF_GHZ)
     w("- One machine, one run of each capture.")
     w("")
     target.write_text("\n".join(lines))
@@ -483,9 +523,9 @@ def write_report(out, target, method=None):
 def method_section(method):
     rows = method.get("rows") or method
     out = ["## Method checks", "",
-           "What capturing costs (UI CPU per tick, median ms of the runs with at least %d %% of their CPU "
+           "What capturing costs (UI CPU per tick in ms at %g GHz, the median of the runs with at least %d %% of their CPU "
            "time on the performance cores; the runs kept in brackets) and whether the samples agree with "
-           "our zones (exact times). From `profile_compare.py --method`." % round(100 * P_CORE_MIN), "",
+           "our zones (exact times). From `profile_compare.py --method`." % (REF_GHZ, round(100 * P_CORE_MIN)), "",
            "| scenario | app | plain | capture | sampler only | allocations only |",
            "| --- | --- | ---: | ---: | ---: | ---: |"]
     for r in rows:
@@ -511,11 +551,15 @@ def method_section(method):
 def scenario_section(scenario, plain, captured, phases, traces):
     out = ["## %s — %s" % (scenario, scenario_title(scenario)), ""]
     reports = {a: capture_report(phases, a, scenario) for a in APP_ORDER}
-    cpu = {a: median(ui_cpu_per_tick(r) for r in plain.get((a, scenario), [])) for a in APP_ORDER}
-    cap_cpu = {a: median(ui_cpu_per_tick(r) for r in captured.get((a, scenario), [])) for a in APP_ORDER}
-    out.append("| ms per tick | " + " | ".join(APP_NAMES[a] for a in APP_ORDER) + " |")
+    runs = {a: plain.get((a, scenario), []) for a in APP_ORDER}
+    cpu = {a: median(ui_ref(r) for r in runs[a]) for a in APP_ORDER}
+    cap_cpu = {a: median(ui_ref(r) for r in captured.get((a, scenario), [])) for a in APP_ORDER}
+    out.append("| ms per tick at %g GHz | " % REF_GHZ + " | ".join(APP_NAMES[a] for a in APP_ORDER) + " |")
     out.append("| --- | " + " | ".join("---:" for _ in APP_ORDER) + " |")
     out.append("| **UI CPU per tick** | " + " | ".join("**%s**" % fmt(cpu[a]) for a in APP_ORDER) + " |")
+    out.append("| measured: ms, clock, runs | " + " | ".join(
+        "%s at %s GHz, %d run(s)" % (fmt(median(ui_cpu_per_tick(r) for r in runs[a])), fmt(median(clock_ghz(r) for r in runs[a]), 2), len(runs[a]))
+        if runs[a] else "no run on the performance cores" for a in APP_ORDER) + " |")
     for phase in PHASES:
         cells = [phase_cell(reports[a], phase, cpu[a]) for a in APP_ORDER]
         if all(c in ("0", "–") for c in cells):
@@ -523,11 +567,11 @@ def scenario_section(scenario, plain, captured, phases, traces):
         out.append("| %s | %s |" % (phase, " | ".join(cells)))
     def per_tick(fn):
         return [fmt(median(fn(r) for r in plain.get((a, scenario), []))) for a in APP_ORDER]
-    out.append("| host thread | %s |" % " | ".join(per_tick(host_cpu_per_tick)))
-    out.append("| other threads | %s |" % " | ".join(per_tick(other_cpu_per_tick)))
+    out.append("| host thread | %s |" % " | ".join(per_tick(host_ref)))
+    out.append("| other threads | %s |" % " | ".join(per_tick(other_ref)))
     ws = [median((benchlib.metric(r, "ws_cpu_percent") or 0) / 100 * TICK_MS for r in plain.get((a, scenario), []))
           if plain.get((a, scenario)) else None for a in APP_ORDER]
-    out.append("| WindowServer | %s |" % " | ".join(fmt(v) for v in ws))
+    out.append("| WindowServer (measured ms; its clock is not known) | %s |" % " | ".join(fmt(v) for v in ws))
     out.append("| capture's own UI CPU per tick | %s |" % " | ".join(
         "%s (%+.0f %%)" % (fmt(cap_cpu[a]), 100 * (cap_cpu[a] / cpu[a] - 1)) if cap_cpu[a] and cpu[a] else "–" for a in APP_ORDER))
     out.append("")

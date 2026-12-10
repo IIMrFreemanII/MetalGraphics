@@ -544,14 +544,15 @@ class ProfileCompareTests(unittest.TestCase):
     """The profile report: phases scaled to the plain runs' UI CPU per tick."""
 
     @staticmethod
-    def result(app, scenario="s2-redraw", ui_cpu=60.0, ticks=120, host=12.0, process=96.0, ws=6.0):
+    def result(app, scenario="s2-redraw", ui_cpu=60.0, ticks=120, host=12.0, process=96.0, ws=6.0, ghz=3.0):
         threads = [{"role": "ui", "name": "w", "cpuTotalMs": ui_cpu, "ticks": ticks,
                     "cpuPerTickMs": {"median": ui_cpu / ticks}}]
         if host is not None:
             threads.append({"role": "host", "name": "main", "cpuTotalMs": host, "ticks": ticks})
         return {"schema": 1, "app": app, "scenario": scenario, "n": 500, "windows": 1, "variant": "",
                 "duration": 2, "valid": True, "threads": threads, "machine": {"displayHz": 60},
-                "process": {"cpuMs": process, "windowServerCpuPercent": ws, "windowServerIdlePercent": 0}}
+                "process": {"cpuMs": process, "windowServerCpuPercent": ws, "windowServerIdlePercent": 0,
+                            "performanceCoreShare": 1.0, "performanceClockGHz": ghz, "efficiencyClockGHz": 2.0}}
 
     @staticmethod
     def report(app, scenario="s2-redraw", shares=None, running=1000):
@@ -592,6 +593,18 @@ class ProfileCompareTests(unittest.TestCase):
         self.assertAlmostEqual(profile_compare.median(profile_compare.ui_cpu_per_tick(r) for r in runs), 0.5)
         self.assertIsNone(profile_compare.median([None]))
 
+    def test_cpu_times_are_scaled_to_the_reference_clock(self):
+        # 0.5 ms a tick at 1.5 GHz is the cycles of 0.25 ms at 3 GHz.
+        slow = self.result("metalgraphics", ghz=1.5)
+        self.assertAlmostEqual(profile_compare.ui_ref(slow), 0.25)
+        self.assertAlmostEqual(profile_compare.ui_ref(self.result("swiftui")), 0.5)
+        # A quarter of the time on efficiency cores at 2 GHz: 0.75 × 4 + 0.25 × 2 = 3.5 GHz.
+        mixed = self.result("swiftui", ghz=4.0)
+        mixed["process"]["performanceCoreShare"] = 0.75
+        self.assertAlmostEqual(profile_compare.clock_ghz(mixed), 3.5)
+        del mixed["process"]["performanceClockGHz"]
+        self.assertIsNone(profile_compare.ui_ref(mixed))
+
     def test_a_phase_is_its_share_of_the_plain_cpu_with_an_error(self):
         rep = self.report("swiftui", shares={"layout": 0.25, "other": 0.75})
         self.assertEqual(profile_compare.phase_cell(rep, "layout", 2.0), "0.500 ± 0.027")
@@ -621,7 +634,8 @@ class ProfileCompareTests(unittest.TestCase):
         self.assertIn("## s2-redraw", text)
         self.assertIn("| **UI CPU per tick** | **0.500** | **0.500** | **0.500** |", text)
         self.assertIn("| layout | 0.250 ± 0.008 | 0.250 ± 0.008 | 0.250 ± 0.008 |", text)
-        self.assertIn("| WindowServer | 1.000 | 1.000 | 1.000 |", text)
+        self.assertIn("| WindowServer (measured ms; its clock is not known) | 1.000 | 1.000 | 1.000 |", text)
+        self.assertIn("| measured: ms, clock, runs | 0.500 at 3.00 GHz, 1 run(s) |", text)
         self.assertIn("`a\\|b` 9", text)
         self.assertNotIn("Display at", text, "a 60 Hz display needs no warning")
         self.assertIn("| allocations (median) | 50 | 50 | 50 |", text)

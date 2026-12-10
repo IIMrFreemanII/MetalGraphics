@@ -60,7 +60,8 @@ python3 Tools/bench/run.py --check
   4 GHz on an M4 Max: they share it, and it drops while other work keeps several of them busy.
   A frame's time follows it (s7: 1.7 ms at 4.0 GHz, 3.2 ms at 2.2 GHz). Runs are not rejected
   for it; compare clocks before reading much into a change of under about 1.5×, or run with
-  little else going on.
+  little else going on. The profile comparison (below) scales every app CPU time to 3 GHz by its
+  run's clock for this reason.
 - `--offscreen` pushes the windows off screen instead (MetalGraphics then draws through a
   testing-only switch, `RootViewRenderer.drawsWhenOccluded`). macOS often counts an off-screen
   SwiftUI window as hidden even then, such runs are marked invalid, and its WindowServer
@@ -93,7 +94,8 @@ window threads time SwiftUI never spends); in a build without the profiler they 
 write nothing. The setup is BenchKit's `BenchCapture`, the same in all three. SwiftUI reports no frames,
 so each wake of its main thread is one, with a `commit` zone around Core Animation's commit
 observer; every app has a `driver` zone around its scenario's tick. The sampler adds a little
-cost and the allocation hook up to 64 % where malloc is hot, so timings of a capturing run are for looking at, not for the tables. `swift run mgtrace
+cost, and the allocation hook a little more where malloc is hot (s6, in cycles: 0–4 % and
+1–8 %), so timings of a capturing run are for looking at, not for the tables. `swift run mgtrace
 phases FILE…` reads them by phase (docs/UIProfileComparisonPlan.md).
 
 ## By phase: where each frame goes
@@ -110,8 +112,7 @@ GPU time and hitches from Instruments. Three passes into `results/profile-<stamp
 - `capture/`: profiling builds, one 20 s `--capture` at 4 kHz per point with no allocation hook,
   read with `mgtrace phases` (`phases.json`): the shares.
 - `allocations/`: one 8 s capture per point with the allocation hook and no sampler: allocations
-  per frame. The hook costs up to 64 % of a frame where malloc is hot, so it never shares a run
-  with the samples.
+  per frame, kept out of the run that gives the shares.
 - `traces/`: one plain run per point wrapped in `xctrace record` per template (`--traces
   metal,hitches`, the default; empty for none), read by `Tools/bench/xctrace_read.py`
   (`summary.json`): the app's and WindowServer's GPU time per tick, and the app's hitches per

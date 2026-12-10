@@ -1,6 +1,6 @@
 # Plan: profiling SwiftUI, the retained UI and the immediate UI side by side
 
-Status: M1–M4 built (branch `feat/ui-profile-comparison`); M5 and M6 next. What each found is
+Status: M1–M5 built (branch `feat/ui-profile-comparison`); M6 next. What each found is
 under its milestone.
 
 ## Goal
@@ -134,13 +134,19 @@ The `SwiftUIComparisonPlan.md` rules, plus:
 - *Element trees:* the first check found a retained s4 capture costing +235 %: building and
   JSON-encoding the element tree on the window thread each time rows scroll in. Benchmark
   captures now leave trees out (`ProfilerRecorder.Options.trees`, `--capture-trees`).
-- *Sampler:* within the noise. The first check measured −14 % to +16 %; the second ran on a busy
-  machine (load 3–10), and macOS moved many light runs to the efficiency cores partway through,
-  which `run.py` accepts as valid. Comparisons now count only runs with at least 90 % of their
-  CPU time on the performance cores (`P_CORE_MIN`), take the median, and show the runs kept.
-- *Allocations:* the hook adds 8–64 % to s6's UI CPU per tick (runs all on the performance
-  cores), so the profile's capture runs the sampler only and a second, shorter capture counts
-  allocations. Light scenarios with the hook alone stayed on the efficiency cores in every run.
+- *The clock:* macOS sets the performance cores' clock by load, and in these runs it went from
+  1.6 GHz (our light UI threads, plain) through 2.8 GHz (the same threads with a 4 kHz sampler
+  keeping the core busy) to 4.1 GHz (SwiftUI). Milliseconds compared across that are meaningless:
+  plain runs looked slower than captures, and allocations-only runs looked 64 % dearer. Every
+  CPU time is now scaled to 3 GHz by its run's measured clock (`REF_GHZ`, `clock_ghz`), since a
+  frame's cost follows cycles.
+- *Efficiency cores:* macOS moved many light runs to the efficiency cores partway through, which
+  `run.py` accepts as valid. Comparisons count only runs with at least 90 % of their CPU time on
+  the performance cores (`P_CORE_MIN`), take the median, and show the runs kept. On a busy
+  machine s2 and s4 often keep none.
+- *Sampler and allocations, in cycles:* in s6 the sampler adds 0–4 % and the allocation hook
+  1–8 %. Light scenarios kept too few runs to say. The profile's capture still runs the sampler
+  alone and a second, shorter capture counts allocations, so the hook never touches the shares.
 
 ### M4 — Instruments, read into numbers
 
@@ -170,6 +176,11 @@ The parser tests use small inline tables rather than fixture files.
   - retained and immediate: the exact zone table;
   - what the run could not see, said in the report.
 - `run.py --profile` runs it all: the plain runs, the capture runs, the trace runs, the report.
+
+**Done** in `profile_compare.py` (`write_report`), checked on a real run of s2 and s6. Beyond
+the list: every app CPU time is scaled to 3 GHz (M3), each table shows the measured ms, clock and
+runs kept, a scenario with no run on the performance cores still gets its phases, and the report
+says that hitches are counted against the display's refresh.
 
 ### M6 — Run it and read it
 
