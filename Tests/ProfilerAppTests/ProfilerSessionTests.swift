@@ -1,6 +1,7 @@
 import Foundation
 import MetalGraphicsAutomation
 import ProfilerModel
+import ProfilerRuntime
 import XCTest
 
 @testable import Profiler
@@ -170,5 +171,64 @@ final class ProfilerSessionTests: XCTestCase {
     XCTAssertEqual(frames["count"].number, 10)
     let spikes = try await commands["profiler.spikes"]!(["count": 2])
     XCTAssertEqual(spikes["spikes"].array?.count, 2)
+  }
+
+  /// A `.mgtrace` of one thread's samples over one image, its addresses outside that image (so
+  /// nothing runs `atos`: they resolve to their hex at once).
+  private func sampledCapture(image path: String, samples: Int) throws -> URL {
+    var bytes = ProfilerFormat.fileMagic
+    ProfilerFormat.appendJSON(
+      .hello, ProfilerChunk.Hello(app: "Test", pid: 1, configuration: "debug", numer: 1, denom: 1, start: 0, sampler: true, allocations: false),
+      to: &bytes)
+    ProfilerFormat.appendNamed(.thread, id: 1, "main", to: &bytes)
+    ProfilerFormat.appendJSON(.images, [ProfilerChunk.Image(path: path, uuid: path, address: 0x1000, size: 0x1000)], to: &bytes)
+    var payload: [UInt8] = []
+    ProfilerFormat.appendUInt32(1, to: &payload)
+    ProfilerFormat.appendUInt32(UInt32(samples), to: &payload)
+    for i in 0..<samples {
+      ProfilerFormat.appendUInt64(UInt64(i) * 1_000_000, to: &payload)
+      ProfilerFormat.appendUInt32(2, to: &payload)
+      ProfilerFormat.appendUInt32(0, to: &payload)
+      ProfilerFormat.appendUInt64(0x90_0000 + UInt64(i % 7), to: &payload)
+      ProfilerFormat.appendUInt64(0xA0_0000, to: &payload)
+    }
+    ProfilerFormat.appendChunk(.samples, payload: payload, to: &bytes)
+    ProfilerFormat.appendChunk(.end, payload: [], to: &bytes)
+    let url = temporaryFile("sampled.mgtrace")
+    try Data(bytes).write(to: url)
+    return url
+  }
+
+  private func waitForSymbols() {
+    let deadline = Date().addingTimeInterval(5)
+    while session.symbolsPending && Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
+    XCTAssertFalse(session.symbolsPending)
+  }
+
+  /// Background symbolication takes only the samples that arrived since it last ran: asked again
+  /// with nothing new (as a window or a polling command asks), it starts nothing, so it is never
+  /// "symbolicating" forever under someone who keeps asking.
+  func testSymbolsArePrefetchedOnceForSamplesThatDidNotChange() throws {
+    try session.open(sampledCapture(image: "/nonexistent/A", samples: 50))
+    session.prefetchSymbols()
+    waitForSymbols()
+    let names = Set(session.capture.sampleFlameRows(nil, symbols: session.displaySymbols).map(\.name))
+    XCTAssertTrue(names.contains("0x900000"), "\(names)")
+    session.prefetchSymbols()
+    XCTAssertFalse(session.symbolsPending)
+  }
+
+  /// Each capture opened gets a symbolicator over its own images, even when the last one had as
+  /// many: names never come from another capture's binaries.
+  func testEachCaptureIsSymbolicatedAgainstItsOwnImages() throws {
+    try session.open(sampledCapture(image: "/nonexistent/A", samples: 5))
+    let first = try XCTUnwrap(session.symbols as? Symbolicator)
+    try session.open(sampledCapture(image: "/nonexistent/B", samples: 5))
+    let second = try XCTUnwrap(session.symbols as? Symbolicator)
+    XCTAssertFalse(first === second)
+    // And its samples are fetched afresh.
+    session.prefetchSymbols()
+    XCTAssertTrue(session.symbolsPending)
+    waitForSymbols()
   }
 }

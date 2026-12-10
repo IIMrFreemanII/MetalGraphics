@@ -177,4 +177,33 @@ final class ProfilerCommandsTests: XCTestCase {
     }
     XCTAssertFalse(ProfilerAgent.shared.session.isRunning)
   }
+
+  /// A Profiler that MCP launched hands the app it launches none of its automation identity
+  /// (headless mode, launch ID, agent tool socket), so the app opens its own window and serves
+  /// no second session under the Profiler's ID; isolation and settings pass through.
+  func testALaunchedAppGetsNoneOfTheProfilersAutomationIdentity() {
+    let parent = [
+      "METALGRAPHICS_AUTOMATION_MODE": "headless",
+      "METALGRAPHICS_AUTOMATION_LAUNCH_ID": "L",
+      "METALGRAPHICS_AUTOMATION_TEMP": "/tmp/x",
+      "METALGRAPHICS_AUTOMATION_STATE": "/tmp/state",
+      "METALGRAPHICS_AGENT_SOCKET": "/tmp/agent.sock",
+      "METALGRAPHICS_AGENT_TOKEN": "t",
+      "METALGRAPHICS_AGENT_APP": "Profiler",
+      "METALGRAPHICS_AGENT_LINK": "0",
+      "METALGRAPHICS_DEFAULTS_SUITE": "MetalGraphics.Automation.L",
+      "METALGRAPHICS_CHAT_DIRECTORY": "/tmp/x/chats",
+      "METALGRAPHICS_PROFILER_DIRECTORY": "/tmp/p",
+      "PATH": "/usr/bin",
+    ]
+    let child = Launcher.childEnvironment(parent, adding: ["METALGRAPHICS_PROFILER": "1"])
+    XCTAssertEqual(child, [
+      "METALGRAPHICS_AGENT_LINK": "0",
+      "METALGRAPHICS_DEFAULTS_SUITE": "MetalGraphics.Automation.L",
+      "METALGRAPHICS_CHAT_DIRECTORY": "/tmp/x/chats",
+      "METALGRAPHICS_PROFILER_DIRECTORY": "/tmp/p",
+      "PATH": "/usr/bin",
+      "METALGRAPHICS_PROFILER": "1",
+    ])
+  }
 }

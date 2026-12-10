@@ -15,23 +15,71 @@ public struct StaticSymbols: SymbolResolving {
   }
 }
 
-/// Resolves addresses through `/usr/bin/atos` against the images a capture recorded. Results are
-/// cached; `prefetch` resolves many addresses with one `atos` run per batch.
+/// Resolves addresses through `/usr/bin/atos`. While the recorded process still runs it asks that
+/// process (`atos -p`), which names system frames from the dyld shared cache's own symbols; the
+/// libraries' paths on disk carry only their exported ones, so a private function there
+/// (`thread_start`, `_pthread_start`) would read as the exported one before it. Otherwise, or
+/// when the process refuses (a release build without task access), it resolves each address
+/// against the image a capture recorded it in. Results are cached; `prefetch` resolves many
+/// addresses with one `atos` run per batch.
 public final class Symbolicator: SymbolResolving, @unchecked Sendable {
   private let images: [ProfilerChunk.Image]
   private var cache: [UInt64: String] = [:]
   private let lock = NSLock()
+  /// The recorded process's id, from the capture.
+  private let process: Int32?
+  /// Whether `process` runs one of `images` as its executable: decided once, so a reused pid of
+  /// another program is never asked.
+  private var processIsRecorded: Bool?
 
-  public init(images: [ProfilerChunk.Image]) {
+  public init(images: [ProfilerChunk.Image], process: Int32? = nil) {
     self.images = images.sorted { $0.address < $1.address }
+    self.process = process
   }
 
-  /// Resolves `addresses` in batches of at most 400 per image.
+  /// The recorded process, if it is still running.
+  private func liveProcess() -> Int32? {
+    guard let pid = self.process, pid > 0, kill(pid, 0) == 0 else { return nil }
+    let recorded = self.lock.withLock { self.processIsRecorded } ?? {
+      var buffer = [CChar](repeating: 0, count: 4096)
+      var matches = false
+      if proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 {
+        let path = URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path
+        let name = (path as NSString).lastPathComponent
+        // Resolve only the images with the executable's name, not all of them.
+        matches = self.images.contains {
+          ($0.path as NSString).lastPathComponent == name
+            && URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == path
+        }
+      }
+      self.lock.withLock { self.processIsRecorded = matches }
+      return matches
+    }()
+    return recorded ? pid : nil
+  }
+
+  /// Resolves `addresses` in batches of at most 400: through the live process when it runs, else
+  /// (and for whatever it could not answer) per image.
   public func prefetch(_ addresses: [UInt64]) {
-    var groups: [Int: [UInt64]] = [:]
     let known = self.lock.withLock { Set(self.cache.keys) }
+    var wanted = Set(addresses).subtracting(known).sorted()
+    if let pid = self.liveProcess() {
+      var left: [UInt64] = []
+      var start = 0
+      while start < wanted.count {
+        let batch = Array(wanted[start..<min(start + 400, wanted.count)])
+        if let lines = Self.atos(["-p", String(pid)], addresses: batch), lines.count == batch.count {
+          self.store(batch, lines: lines)
+        } else {
+          left += batch
+        }
+        start += 400
+      }
+      wanted = left
+    }
+    var groups: [Int: [UInt64]] = [:]
     var outside: [UInt64] = []
-    for a in Set(addresses) where !known.contains(a) {
+    for a in wanted {
       if let i = self.imageIndex(a) { groups[i, default: []].append(a) } else { outside.append(a) }
     }
     // An address in no recorded image is named by its hex, and remembered as such, so asking again
@@ -66,6 +114,10 @@ public final class Symbolicator: SymbolResolving, @unchecked Sendable {
 
   public func symbol(_ address: UInt64) -> String {
     if let hit = self.lock.withLock({ self.cache[address] }) { return hit }
+    if let pid = self.liveProcess(), let lines = Self.atos(["-p", String(pid)], addresses: [address]), lines.count == 1 {
+      self.store([address], lines: lines)
+      return self.lock.withLock { self.cache[address] } ?? Self.hex(address)
+    }
     guard let i = self.imageIndex(address) else { return Self.hex(address) }
     self.resolve([address], image: self.images[i])
     return self.lock.withLock { self.cache[address] } ?? Self.hex(address)
@@ -94,7 +146,13 @@ public final class Symbolicator: SymbolResolving, @unchecked Sendable {
   }
 
   private func resolve(_ addresses: [UInt64], image: ProfilerChunk.Image) {
-    let lines = Self.atos(path: image.path, load: image.address, addresses: addresses)
+    let lines = Self.atos(["-o", image.path, "-l", "0x" + String(image.address, radix: 16)], addresses: addresses)
+    self.store(addresses, lines: lines)
+  }
+
+  /// Caches `atos`'s answer for `addresses`, one line each; no answer (or a miscount) names them
+  /// by their hex.
+  private func store(_ addresses: [UInt64], lines: [String]?) {
     self.lock.withLock {
       for (k, address) in addresses.enumerated() {
         let hex = Self.hex(address)
@@ -115,11 +173,11 @@ public final class Symbolicator: SymbolResolving, @unchecked Sendable {
     return text
   }
 
-  private static func atos(path: String, load: UInt64, addresses: [UInt64]) -> [String]? {
+  private static func atos(_ arguments: [String], addresses: [UInt64]) -> [String]? {
     guard FileManager.default.isExecutableFile(atPath: "/usr/bin/atos") else { return nil }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/atos")
-    process.arguments = ["-o", path, "-l", "0x" + String(load, radix: 16)] + addresses.map { "0x" + String($0, radix: 16) }
+    process.arguments = arguments + addresses.map { "0x" + String($0, radix: 16) }
     let out = Pipe()
     process.standardOutput = out
     process.standardError = FileHandle.nullDevice

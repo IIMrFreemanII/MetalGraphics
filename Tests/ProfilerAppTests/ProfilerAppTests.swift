@@ -11,10 +11,15 @@ import XCTest
 final class ProfilerAppTests: XCTestCase {
   private var app: HeadlessApp!
   private var window: HeadlessWindow!
+  private var discovery: URL!
 
   override func setUp() {
     super.setUp()
     ProfilerSession.shared.reset()
+    // An empty folder to discover in, so a profiling build running on this machine is not offered.
+    discovery = FileManager.default.temporaryDirectory.appendingPathComponent("profiler-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: discovery, withIntermediateDirectories: true)
+    ProfilerSession.shared.discoveryDirectory = discovery
     app = HeadlessApp(scenes: [ProfilerApp.scene])
     window = app.launch()
     let headless = app!
@@ -27,6 +32,7 @@ final class ProfilerAppTests: XCTestCase {
     app.close()
     app = nil
     ProfilerSession.shared.reset()
+    try? FileManager.default.removeItem(at: discovery)
     super.tearDown()
   }
 
@@ -80,5 +86,44 @@ final class ProfilerAppTests: XCTestCase {
     try window.tap("Cancel")
     app.settle()
     XCTAssertFalse(ProfilerSession.shared.attachSheetOpen)
+  }
+
+  /// The sheet's controls follow the session: picking an app, a configuration and the sampler
+  /// shows the choice, not only the command line under them.
+  func testTheLaunchControlsShowWhatWasPicked() throws {
+    try window.tap("Attach…")
+    app.settle()
+    try window.tap("Editor")
+    app.settle()
+    try window.tap("Demo")
+    app.settle()
+    try window.tap("Release")
+    app.settle()
+    try window.tap("Stack sampler")
+    app.settle()
+    let s = ProfilerSession.shared
+    XCTAssertEqual(s.launchApp, "Demo")
+    XCTAssertEqual(s.launchConfiguration, "release")
+    XCTAssertFalse(s.launchSampler)
+    let selections = window.all(Picker.self).map(\.selection)
+    XCTAssertTrue(selections.contains(AnyHashable("Demo")), "\(selections)")
+    XCTAssertTrue(selections.contains(AnyHashable("release")), "\(selections)")
+    XCTAssertFalse(selections.contains(AnyHashable("Editor")), "\(selections)")
+    XCTAssertTrue(window.shows("Demo"), "\(window.shownTexts)")
+    XCTAssertFalse(window.shows("Editor"), "\(window.shownTexts)")
+    XCTAssertEqual(window.all(Toggle.self).map(\.isOn), [false])
+    XCTAssertTrue(window.shows(Launcher.commandLine(app: "Demo", configuration: "release")))
+  }
+
+  /// With no profiling build running there is nothing to attach to: Attach is disabled and
+  /// building is the prominent action.
+  func testAttachIsDisabledWithNothingRunning() throws {
+    try window.tap("Attach…")
+    app.settle()
+    let buttons = window.all(Button.self)
+    let attach = try XCTUnwrap(buttons.first { $0.title?.text == "Attach" })
+    let launch = try XCTUnwrap(buttons.first { $0.title?.text == "Build & Launch" })
+    XCTAssertTrue(attach.isDisabled)
+    XCTAssertEqual(launch.style, .borderedProminent)
   }
 }

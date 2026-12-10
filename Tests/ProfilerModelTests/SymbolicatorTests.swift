@@ -77,4 +77,58 @@ final class SymbolicatorTests: XCTestCase {
     XCTAssertEqual(symbols.cacheOnly.symbol(0x2000), "0x2000")
     XCTAssertNil(symbols.cachedSymbol(0x2000))
   }
+
+  /// The test process's own executable as an image, so a symbolicator may treat it as the
+  /// recorded process.
+  private func ownExecutable() -> ProfilerChunk.Image {
+    var buffer = [CChar](repeating: 0, count: 4096)
+    _ = proc_pidpath(getpid(), &buffer, UInt32(buffer.count))
+    return ProfilerChunk.Image(path: String(cString: buffer), uuid: "", address: 0x1000, size: 0x1000)
+  }
+
+  /// A background thread's outermost return address: inside `thread_start`, a private function of
+  /// libsystem_pthread in the shared cache, which the library's file on disk does not name.
+  private func threadStartAddress() -> UInt64 {
+    var outermost: UInt64 = 0
+    let done = DispatchSemaphore(value: 0)
+    let thread = Thread {
+      outermost = Thread.callStackReturnAddresses.last.map { UInt64($0.uintValue) } ?? 0
+      done.signal()
+    }
+    thread.start()
+    done.wait()
+    return outermost
+  }
+
+  /// While the recorded process runs, it is asked, and names shared-cache frames by their own
+  /// (private) symbols.
+  func testALiveProcessNamesSharedCacheFramesByTheirOwnSymbols() throws {
+    let address = self.threadStartAddress()
+    let symbols = Symbolicator(images: [self.ownExecutable()], process: getpid())
+    let name = symbols.symbol(address)
+    try XCTSkipIf(name.hasPrefix("0x") || !name.contains("thread"), "atos -p is refused for this test runner: \(name)")
+    XCTAssertTrue(name.hasPrefix("thread_start"), name)
+  }
+
+  /// A process running some other program (a reused pid) is never asked: the images answer.
+  func testAProcessRunningAnotherProgramIsNotAsked() throws {
+    try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: "/usr/bin/atos"))
+    let (image, address) = self.image(containing: symbolicatorTargetXyzzy)
+    let symbolicator = Symbolicator(images: [image], process: getpid())
+    symbolicator.prefetch([address])
+    XCTAssertTrue(symbolicator.symbol(address).lowercased().contains("xyzzy"))
+  }
+
+  /// A process that is gone leaves the images to answer.
+  func testAProcessThatIsGoneFallsBackToTheImages() throws {
+    try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: "/usr/bin/atos"))
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+    try child.run()
+    child.waitUntilExit()
+    let (image, address) = self.image(containing: symbolicatorTargetXyzzy)
+    let symbolicator = Symbolicator(images: [image], process: child.processIdentifier)
+    symbolicator.prefetch([address])
+    XCTAssertTrue(symbolicator.symbol(address).lowercased().contains("xyzzy"))
+  }
 }
