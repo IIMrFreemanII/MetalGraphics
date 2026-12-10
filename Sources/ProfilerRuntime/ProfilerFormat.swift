@@ -218,7 +218,10 @@ public enum ProfilerFormat {
   }
 
   public static func appendJSON<T: Encodable>(_ kind: ProfilerChunkKind, _ value: T, to out: inout [UInt8]) {
-    let data = (try? JSONEncoder().encode(value)) ?? Data("{}".utf8)
+    // Sorted keys: the same value always makes the same bytes (a recording is reproducible).
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let data = (try? encoder.encode(value)) ?? Data("{}".utf8)
     appendChunk(kind, payload: Array(data), to: &out)
   }
 
