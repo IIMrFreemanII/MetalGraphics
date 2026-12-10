@@ -31,6 +31,9 @@ public struct ChatTurnActions {
   /// Folds or unfolds a turn (its steps), and whether the chat shows it folded now.
   public var setFolded: (AgentTurn, Bool) -> Void = { _, _ in }
   public var isFolded: (AgentTurn) -> Bool = { _ in false }
+  /// Rewinds to before the turn and puts its message back in the composer; a new chat with the turns up to it.
+  public var edit: (AgentTurn) -> Void = { _ in }
+  public var branch: (AgentTurn) -> Void = { _ in }
 
   public init(
     openReference: @escaping (AgentReference, AgentTurn) -> Void, hoverReference: @escaping (AgentReference?) -> Void,
@@ -70,7 +73,7 @@ public final class ChatTurnView: SingleChildElement {
   private let blocksStack = VStack(alignment: .leading, spacing: Theme.current.spacing.sm)
   private let footerStatus = Text("").font(.caption).foregroundColor(.secondaryLabel)
   private var undoButton: Button!
-  private var rewindButton: Button!
+  private var moreButton: UIElement!
   private var blockViews: [UUID: BlockView] = [:]
   private var blockOrder: [UUID] = []
   /// What the reply holds now, to rebuild it only when this changes.
@@ -94,10 +97,21 @@ public final class ChatTurnView: SingleChildElement {
       guard let self else { return }
       actions.undo(self.turn)
     }.buttonStyle(.borderless)
-    rewindButton = Button("Rewind to Here") { [weak self] in
-      guard let self else { return }
-      actions.rewind(self.turn)
-    }.buttonStyle(.borderless)
+    // Rewind, Edit and Branch share a "⋯" menu, made afresh each time it opens so it reads the turn as it is
+    // then: four text buttons beside the status line do not fit a 380 pt panel.
+    let more = Button(label: { Image(icon: .ellipsis).frame(width: 24, height: 24) }).buttonStyle(.borderless)
+    let moreMenu = more.contextMenu { [weak self] in
+      guard let self else { return [] }
+      let turn = self.turn
+      let running = turn.status == .running
+      return [
+        MenuItem("Rewind to Here", disabled: running || turn.rewound || turn.checkpoint == nil) { [weak self] in self?.actions.rewind(turn) } as UIElement,
+        MenuItem("Edit", disabled: running || turn.rewound) { [weak self] in self?.actions.edit(turn) } as UIElement,
+        MenuItem("Branch", disabled: running) { [weak self] in self?.actions.branch(turn) } as UIElement,
+      ]
+    }
+    more.action = { [unowned moreMenu] in moreMenu.open() }
+    moreButton = moreMenu.help("More: Rewind to Here restores the app to before this turn · Edit puts this message back in the composer to change and send again · Branch starts a new chat with the turns up to this one")
     let header = DraggableElement(AgentReference.turn(turn.number)) { [userMessage] in userMessage }
     child = VStack(alignment: .leading, spacing: spacing.sm) {
       header
@@ -110,7 +124,7 @@ public final class ChatTurnView: SingleChildElement {
           footerStatus
           Spacer()
           undoButton.help("Revert every change this turn made, as one step")
-          rewindButton.help("Restore the scene and shaders to before this turn and continue the chat from here")
+          moreButton
         }.padding(Inset(horizontal: 10))
       }
     }.padding(.bottom, spacing.md)
@@ -235,7 +249,6 @@ public final class ChatTurnView: SingleChildElement {
   public func updateFooter(_ turn: AgentTurn, _ context: UIContext) {
     footerStatus.setText(Self.statusLine(turn), context)
     undoButton.setDisabled(!actions.canUndo(turn), context)
-    rewindButton.setDisabled(turn.status == .running || turn.rewound || turn.checkpoint == nil, context)
   }
 
   /// A token count in a footer or a tooltip: "950", "12.4k", "1.2M".

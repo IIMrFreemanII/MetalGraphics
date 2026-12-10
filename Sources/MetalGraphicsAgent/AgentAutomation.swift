@@ -8,7 +8,7 @@ public enum AgentAutomation {
   public typealias Command = @MainActor (AutomationValue) async throws -> AutomationValue
 
   public static let chatCommands = ["inspect", "new", "select", "rename", "send", "stop", "mode", "model", "effort", "verify", "fold", "summarize", "decide", "undo",
-                                    "rewind", "runPlan", "events", "accept", "reject", "inline", "answer"]
+                                    "rewind", "runPlan", "events", "accept", "reject", "inline", "answer", "queue", "unqueue", "resend", "branch"]
 
   /// Every command, for the session `session()` returns when called.
   @MainActor public static func commands(_ session: @escaping @MainActor () -> AgentSession) -> [String: Command] {
@@ -65,6 +65,31 @@ public enum AgentAutomation {
         return try Data(contentsOf: URL(fileURLWithPath: path))
       }
       try await controller.send(.init(text: text, references: references, images: images), chat: chatID)
+    case "queue":
+      guard let text = a["text"].string else { throw AutomationError.invalid("text is required.") }
+      let references = try (a["references"].array ?? []).map { value -> AgentReference in
+        guard let uri = value.string, let reference = AgentReference.parse(uri) else {
+          throw AutomationError.invalid("references must be mg:// URIs.")
+        }
+        return reference
+      }
+      guard store.chat(chatID) != nil else { throw AutomationError.invalid("chatID must be an existing chat.") }
+      controller.queue(.init(text: text, references: references), chat: chatID)
+    case "unqueue":
+      guard let index = a["index"].number.map(Int.init), controller.unqueue(at: index, chat: chatID) != nil else {
+        throw AutomationError.invalid("index must be the position of a queued message.")
+      }
+    case "resend":
+      guard let number = a["turn"].number.map(Int.init), store.chat(chatID)?.turn(number) != nil else {
+        throw AutomationError.invalid("turn must be an existing turn number.")
+      }
+      try await controller.resend(chat: chatID, turn: number, text: a["text"].string)
+    case "branch":
+      guard let number = a["turn"].number.map(Int.init), store.chat(chatID)?.turn(number) != nil else {
+        throw AutomationError.invalid("turn must be an existing turn number.")
+      }
+      let created = try controller.branch(chat: chatID, turn: number)
+      return inspect(store.chat(created) ?? store.selectedChat, controller: controller)
     case "stop": controller.stop()
     case "mode":
       guard let mode = a["mode"].string.flatMap(AgentMode.init(rawValue:)) else { throw AutomationError.invalid("mode must be ask, auto or plan.") }
@@ -149,6 +174,8 @@ public enum AgentAutomation {
      "idleEvents": .array((chat.idleEvents ?? []).map(eventValue)),
      "context": chat.contextUsage.map { ["used": .number(Double($0.used)), "window": .number(Double($0.window))] } ?? .null,
      "continues": chat.continues.map { ["chatID": .string($0.chatID.uuidString), "title": .string($0.title)] } ?? .null,
+     "parent": chat.parent.map { ["chatID": .string($0.chatID.uuidString), "title": .string($0.title), "turn": .number(Double($0.turn))] } ?? .null,
+     "queued": .array(chat.queued.map { ["text": .string($0.text), "references": .array($0.references.map { .string($0.uri) })] }),
      "chats": .array(controller.store.summaries.map { ["id": .string($0.id.uuidString), "title": .string($0.title)] }),
      "turns": .array(chat.turns.map { turn in
        ["number": .number(Double(turn.number)), "status": .string(turn.status.rawValue), "message": .string(turn.message.text),

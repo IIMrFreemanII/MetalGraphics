@@ -39,6 +39,9 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private var shownStatus = ""
   private let continuesSlot = SingleChildElement()
   private var shownContinues: AgentChatContinuation?
+  private var shownParent: AgentChatParent?
+  private let queueSlot = SingleChildElement()
+  private var shownQueued: [AgentQueuedMessage] = []
   // Transcript
   private var list: VList<AgentTurn>!
   private var transcript: ScrollView!
@@ -210,6 +213,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       noticeSlot
       mentionSlot.padding(Inset(horizontal: spacing.sm))
       selectionSlot
+      queueSlot.padding(Inset(horizontal: spacing.sm))
       idleSlot.padding(Inset(horizontal: spacing.sm))
       composerArea.padding(spacing.sm)
     }
@@ -223,6 +227,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     listSlot.child = EmptyElement()
     statusSlot.child = EmptyElement()
     continuesSlot.child = EmptyElement()
+    queueSlot.child = EmptyElement()
     selectionSlot.child = host.makeSelectionBar(insert: { [weak self] references in self?.insertReferences(references) }) ?? EmptyElement()
     idleSlot.child = EmptyElement()
     noticeSlot.child = EmptyElement()
@@ -313,9 +318,19 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     let chat = store.selectedChat
     header.setTitle(chat.displayTitle, context)
     header.setContext(chat.contextUsage, context)
-    if chat.continues != shownContinues {
+    if chat.continues != shownContinues || chat.parent != shownParent {
       shownContinues = chat.continues
-      if let previous = chat.continues {
+      shownParent = chat.parent
+      if let parent = chat.parent {
+        let target = parent.chatID
+        continuesSlot.setChild(Button(action: { [weak self] in
+          guard let self, store.chat(target) != nil else { return }
+          clearNotice()
+          store.select(target)
+        }) {
+          Text("Branched from “\(parent.title)” · turn \(parent.turn)").font(.caption).foregroundColor(.secondaryLabel).lineLimit(1)
+        }.buttonStyle(.plain), context)
+      } else if let previous = chat.continues {
         let target = previous.chatID
         continuesSlot.setChild(Button(action: { [weak self] in
           guard let self, store.chat(target) != nil else { return }
@@ -350,6 +365,10 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     }
 
     running = chat.runningTurn != nil
+    if chat.queued != shownQueued {
+      shownQueued = chat.queued
+      updateQueue(chat.queued, context)
+    }
     composer.setRunning(running, context)
     updateSendButton(context)
     let idle = chat.idleEvents ?? []
@@ -411,6 +430,108 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     }
   }
 
+  // MARK: - Queued messages
+
+  /// One row per message waiting for the running turn to end; rebuilt only when the queue changes.
+  private func updateQueue(_ queued: [AgentQueuedMessage], _ context: UIContext) {
+    guard !queued.isEmpty else {
+      queueSlot.setChild(EmptyElement(), context)
+      return
+    }
+    let spacing = Theme.current.spacing
+    let rows: [UIElement] = queued.map { entry in
+      let line = entry.text.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+      let shown = line.count > 50 ? String(line.prefix(49)) + "…" : line
+      return HStack(spacing: spacing.xs) {
+        Text("Queued").font(.caption).foregroundColor(.secondaryLabel)
+        Text(shown).font(.callout).lineLimit(1)
+        Spacer()
+        Button("Edit") { [weak self] in self?.editQueued(entry.id) }.buttonStyle(.borderless)
+        Button(action: { [weak self] in self?.removeQueued(entry.id) }) {
+          Image(icon: .xmark).frame(width: 20, height: 20)
+        }.buttonStyle(.borderless).help("Remove from queue")
+      }
+    }
+    queueSlot.setChild(VStack(alignment: .leading, spacing: spacing.xxs) { return rows }
+      .padding(Inset(vertical: spacing.xxs)), context)
+  }
+
+  /// Takes a message off the queue (by its id, so a stale row cannot remove another).
+  private func removeQueued(_ id: UUID, then: (@Sendable (AgentQueuedMessage) -> Void)? = nil) {
+    guard let chat = displayedChat else { return }
+    Task { @MainActor [host] in
+      guard let index = host.store.chat(chat)?.queued.firstIndex(where: { $0.id == id }),
+            let entry = host.session.unqueue(at: index, chat: chat) else { return }
+      then?(entry)
+    }
+  }
+
+  /// Puts a queued message back in the composer, chips and all, and takes it off the queue.
+  private func editQueued(_ id: UUID) {
+    removeQueued(id) { [weak self] entry in
+      self?.executor?.post { [weak self] in self?.fill(text: entry.text, references: entry.references) }
+    }
+  }
+
+  /// Edit and resend: rewinds to before the turn, then puts its message back in the composer.
+  /// Nothing is sent; the user changes it and sends.
+  private func edit(_ turn: AgentTurn) {
+    guard let chat = displayedChat else { return }
+    let text = turn.message.text
+    let references = turn.message.references.map(\.reference)
+    Task { @MainActor [host, weak self] in
+      do {
+        try host.session.rewind(chat: chat, toBefore: turn.number)
+        self?.executor?.post { [weak self] in self?.fill(text: text, references: references) }
+      } catch { self?.post(error) }
+    }
+  }
+
+  /// Replaces the composer's content with `text`, its markdown reference links turned back into
+  /// chips, and a chip at the end for each reference the text does not link. Sends nothing.
+  func fill(text: String, references: [AgentReference]) {
+    guard let context else { return }
+    chips.removeAll()
+    composerDocument.setText("")
+    var used: Set<AgentReference> = []
+    let source = text as NSString
+    var cursor = 0
+    if let link = try? NSRegularExpression(pattern: "\\[([^\\]]*)\\]\\((mg://[^)]*)\\)") {
+      for match in link.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+        guard let reference = AgentReference.parse(source.substring(with: match.range(at: 2))) else { continue }
+        let before = source.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+        if !before.isEmpty { _ = editor.perform(.insertText(before)) }
+        insertChip(reference, label: source.substring(with: match.range(at: 1)), context, spaced: false)
+        used.insert(reference)
+        cursor = match.range.location + match.range.length
+      }
+    }
+    let rest = source.substring(from: cursor)
+    if !rest.isEmpty { _ = editor.perform(.insertText(rest)) }
+    for reference in references where used.insert(reference).inserted { insertChip(reference, context) }
+    editorController.focus()
+    updateSendButton(context)
+  }
+
+  /// ↩ sends (a message sent while Claude works reaches it at its next step); ⌥↩ while a turn
+  /// runs queues the message for after it.
+  func submit(optionHeld: Bool) {
+    if optionHeld && running { queue() } else { send() }
+  }
+
+  private func queue() {
+    guard let context, let chat = displayedChat else { return }
+    let (text, references) = composedMessage()
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    composerDocument.setText("")
+    chips.removeAll()
+    closeMention()
+    clearNotice()
+    updateSendButton(context)
+    // Images are not queued: they stay attached to the composer.
+    Task { @MainActor [host] in host.session.queue(.init(text: text, references: references), chat: chat) }
+  }
+
   // MARK: - Idle events
 
   /// App events that arrived while no turn ran, as chips above the composer. A click puts the event
@@ -462,6 +583,10 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
     }
     actions.verify = { [weak self] turn in
       self?.onMainAsync { session, chat in try await session.verify(chat: chat, turn: turn.number) }
+    }
+    actions.edit = { [weak self] turn in self?.edit(turn) }
+    actions.branch = { [weak self] turn in
+      self?.onMain { session, chat in _ = try session.branch(chat: chat, turn: turn.number) }
     }
     actions.isFolded = { [store, weak self] turn in
       store.chat(self?.displayedChat ?? store.selectedChatID)?.isFolded(turn) ?? false
@@ -614,7 +739,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   private func updateSendButton(_ context: UIContext) {
     let hasText = composerDocument.string.contains { !$0.isWhitespace && $0 != "\u{FFFC}" } || !chips.isEmpty
     composer.setCanSend(hasText || !attachedImages.isEmpty, context)
-    composer.setNotice(running ? "Messages you send now reach Claude at its next step." : nil, context)
+    composer.setNotice(running ? "Messages you send now reach Claude at its next step. ⌥↩ queues one for after this turn." : nil, context)
   }
 
   private static func isTurnStep(_ press: KeyPress) -> Bool {
@@ -644,7 +769,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       }
     }
     if case .insertNewline = command {
-      send()
+      submit(optionHeld: NSEvent.modifierFlags.contains(.option))
       return true
     }
     if case .cancel = command, running {
@@ -692,12 +817,12 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
   }
 
   /// Puts a chip for `reference` at the caret, followed by a space.
-  private func insertChip(_ reference: AgentReference, label: String? = nil, _ context: UIContext) {
+  private func insertChip(_ reference: AgentReference, label: String? = nil, _ context: UIContext, spaced: Bool = true) {
     let chat = store.chat(displayedChat ?? store.selectedChatID)
     let display = host.display(reference, chat: chat, sentLabel: nil)
     let id = chips.add(reference, label: label ?? display.label, letter: display.letter, hue: display.hue)
     editor.insertAttachment(id)
-    _ = editor.perform(.insertText(" "))
+    if spaced { _ = editor.perform(.insertText(" ")) }
     editorController.focus()
     updateSendButton(context)
   }

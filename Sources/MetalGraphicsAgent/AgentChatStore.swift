@@ -290,6 +290,22 @@ public final class AgentChatStore: @unchecked Sendable {
     return name
   }
 
+  /// Copies the files of one chat's folder (renders, images) into another's, but not `chat.json`
+  /// or any subfolder. Pending saves are written first, so the source folder exists.
+  public func copyFiles(from source: UUID, to target: UUID) {
+    flush()
+    let manager = FileManager.default
+    guard let names = try? manager.contentsOfDirectory(atPath: chatFolder(source).path) else { return }
+    let destination = chatFolder(target)
+    try? manager.createDirectory(at: destination, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    for name in names where name != "chat.json" {
+      let from = chatFolder(source).appendingPathComponent(name)
+      var isFolder: ObjCBool = false
+      guard manager.fileExists(atPath: from.path, isDirectory: &isFolder), !isFolder.boolValue else { continue }
+      try? manager.copyItem(at: from, to: destination.appendingPathComponent(name))
+    }
+  }
+
   public func readFile(chat id: UUID, name: String) -> Data? {
     try? Data(contentsOf: fileURL(chat: id, name: name))
   }

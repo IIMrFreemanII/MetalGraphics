@@ -496,6 +496,31 @@ public struct AgentChatContinuation: Codable, Equatable, Sendable {
   public static let prompt = "Summarize this chat for a fresh session that will continue it: the goal, what was done (files, items, decisions), what is left, and anything to watch out for. Plain prose and short lists, under 300 words. Do not use tools."
 }
 
+/// A message waiting for the running turn to end; it is sent as the next turn. Images are not queued.
+public struct AgentQueuedMessage: Codable, Equatable, Sendable, Identifiable {
+  public var id = UUID()
+  public var text: String
+  public var references: [AgentReference]
+
+  public init(text: String, references: [AgentReference] = []) {
+    self.text = text
+    self.references = references
+  }
+}
+
+/// A branched chat's link to the chat it was branched from, and the turn it was branched at.
+public struct AgentChatParent: Codable, Equatable, Sendable {
+  public var chatID: UUID
+  public var title: String
+  public var turn: Int
+
+  public init(chatID: UUID, title: String, turn: Int) {
+    self.chatID = chatID
+    self.title = title
+    self.turn = turn
+  }
+}
+
 public struct AgentChat: Codable, Equatable, Sendable {
   public var id = UUID()
   public var title = "New Chat"
@@ -525,6 +550,15 @@ public struct AgentChat: Codable, Equatable, Sendable {
   public var relaunches: Int? = nil
   /// The chat this one continues, with its summary (Summarize and continue). Old saved chats have none.
   public var continues: AgentChatContinuation? = nil
+  /// The chat this one was branched from. Old saved chats have none.
+  public var parent: AgentChatParent? = nil
+  /// Stored optional so old saved chats, which lack the key, still decode; read and write `queued`.
+  public var queuedMessages: [AgentQueuedMessage]? = nil
+  /// Messages to send, in order, as the next turns once the running one completes.
+  public var queued: [AgentQueuedMessage] {
+    get { queuedMessages ?? [] }
+    set { queuedMessages = newValue.isEmpty ? nil : newValue }
+  }
 
   public static let defaultContextWindow = 200_000
 
