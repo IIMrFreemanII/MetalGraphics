@@ -167,6 +167,12 @@ an `AgentSession` with chats of its own (`AgentChats/<app>`) and the app's built
 takes the app's new events (posted to its session), picked items (into its composer) and those prompts
 (`agent.inbox.take`, `agent.panel.takeComposer`).
 
+**Several apps at once.** The Agent app keeps a connection per app (`AgentAppModel.connections`), each with its own
+session, chats, polling, reattach and relaunch; one is selected (`selectedApp`): its chats are the window's and the
+`chat.*` commands'. Clicking an app connects to it (keeping the others) and selects it; connected apps show a check in
+the sidebar, whose menu has Disconnect (`agent.disconnect {app}`). One app's `app_relaunch` or quit leaves the others
+connected. `agent.status` lists `connections` (`app`, `phase`, `selected`).
+
 **Relaunch without ending the turn.** The app's `app_relaunch` is answered here (`RemoteAppHost.intercept`, with its
 own description): it builds the app's product while it runs (a failed build returns the diagnostics and leaves it
 running), keeps its state (`captureState`), ends its process, starts the new build, waits for its link (by app and
