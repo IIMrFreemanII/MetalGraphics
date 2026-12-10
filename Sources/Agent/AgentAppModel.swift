@@ -1,0 +1,311 @@
+import Darwin
+import Foundation
+import MetalGraphicsAgent
+import MetalGraphicsAgentUI
+import MetalGraphicsAutomation
+import MetalGraphicsLib
+
+/// The Agent app's state: the apps serving an agent link, the one it works on, and that app's
+/// chats. It owns the `AgentSession` (and so Claude Code) of each app it connects to, with chats of
+/// its own per app, and talks to the app through a `RemoteAppHost`. So rebuilding or relaunching
+/// the app no longer ends a turn: `app_relaunch` is answered here, building the app while it runs,
+/// replacing its process and reconnecting, inside the same tool call.
+@MainActor
+final class AgentAppModel {
+  static let shared = AgentAppModel()
+
+  /// An app serving an agent link.
+  struct LinkedApp: Equatable, Sendable {
+    var app: String
+    var pid: Int32
+    var socket: String
+  }
+
+  /// Where the connection is.
+  enum Phase: Equatable {
+    case disconnected
+    case connected
+    case building
+    case relaunching
+    case failed(String)
+  }
+
+  /// One connected app: its link, host, session and panel host.
+  final class Connection {
+    var app: LinkedApp
+    let link: AgentLinkTransport
+    let remote: RemoteAppHost
+    let session: AgentSession
+    let panel: RemoteAgentPanelHost
+    /// The newest app event handed over.
+    var lastEvent = 0
+
+    init(app: LinkedApp, link: AgentLinkTransport, remote: RemoteAppHost, session: AgentSession, panel: RemoteAgentPanelHost) {
+      self.app = app
+      self.link = link
+      self.remote = remote
+      self.session = session
+      self.panel = panel
+    }
+  }
+
+  /// What the model reaches outside itself, replaceable in tests.
+  struct Environment {
+    var discover: @MainActor () -> [LinkedApp] = {
+      AutomationDiscovery.agentLinks().compactMap { v in
+        guard let app = v["app"].string, let socket = v["socket"].string, let pid = v["pid"].number else { return nil }
+        return LinkedApp(app: app, pid: Int32(pid), socket: socket)
+      }
+    }
+    var makeLink: @MainActor (LinkedApp) -> AgentLinkTransport = { SocketAgentLink(path: $0.socket) }
+    var reconnect: @MainActor (AgentLinkTransport, LinkedApp) -> Void = { link, app in (link as? SocketAgentLink)?.reconnect(path: app.socket) }
+    /// The chats of one app.
+    var store: @MainActor (String) -> AgentChatStore = { app in
+      AgentChatStore(directory: AgentChatStore.defaultDirectory(environment: ProcessInfo.processInfo.environment)?
+        .appendingPathComponent(app, isDirectory: true))
+    }
+    var transportFactory: AgentTransportFactory = { ClaudeCLITransport() }
+    var sessionEnvironment: [String: String] = ProcessInfo.processInfo.environment
+    var run: AgentProcessRunner = .swift
+    /// Starts the app's executable in its project folder; returns its process id.
+    var launch: @MainActor (String, URL) throws -> Int32 = { executable, folder in
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: executable)
+      process.currentDirectoryURL = folder
+      try process.run()
+      return process.processIdentifier
+    }
+    /// Ends a process and waits (at most 5 s) for it to go.
+    var terminate: @MainActor (Int32) async -> Void = { pid in
+      guard pid > 0 else { return }
+      kill(pid, SIGTERM)
+      for _ in 0..<50 where kill(pid, 0) == 0 { try? await Task.sleep(nanoseconds: 100_000_000) }
+      if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+    }
+    /// How long a relaunched app may take to serve its link again.
+    var relaunchTimeout: TimeInterval = 60
+    /// How often the app's inbox is read while connected (0: never; tests read it by hand).
+    var pollInterval: TimeInterval = 0.5
+  }
+
+  var environment = Environment()
+  /// The window's readers (on its thread).
+  nonisolated static let changes = ModelObservers()
+
+  /// What the window shows, readable from its thread (a window builds and updates its tree on a
+  /// thread of its own): published on every change.
+  struct View: Sendable {
+    var apps: [LinkedApp] = []
+    var status = "No app is serving an agent link"
+    var connected: String?
+    var connection = 0
+    var panel: RemoteAgentPanelHost?
+  }
+  private final class ViewBox: @unchecked Sendable {
+    let lock = NSLock()
+    var value = View()
+  }
+  private nonisolated static let box = ViewBox()
+  nonisolated static var view: View { box.lock.withLock { box.value } }
+  private var connectionNumber = 0
+
+  /// Publishes the window's view and tells the window.
+  private func changed() {
+    let view = View(apps: apps, status: status, connected: connection?.app.app, connection: connection == nil ? 0 : connectionNumber,
+                    panel: connection?.panel)
+    Self.box.lock.withLock { Self.box.value = view }
+    Self.changes.notify()
+  }
+  private(set) var apps: [LinkedApp] = []
+  private(set) var connection: Connection?
+  private(set) var phase: Phase = .disconnected
+  /// What the status row says.
+  var status: String {
+    switch phase {
+    case .disconnected: apps.isEmpty ? "No app is serving an agent link" : "Not connected"
+    case .connected: "\(connection?.app.app ?? "App") · connected"
+    case .building: "Building \(connection?.app.app ?? "the app")…"
+    case .relaunching: "Relaunching \(connection?.app.app ?? "the app")…"
+    case .failed(let message): message
+    }
+  }
+  private var poller: Task<Void, Never>?
+  /// The session used while no app is connected (its commands answer, its chats are empty).
+  /// (A session holds its host unowned: the model keeps this one.)
+  private let idleHost = DisconnectedHost()
+  lazy var idleSession = AgentSession(store: AgentChatStore(directory: nil), host: idleHost)
+
+  /// The session the window and the `chat.*` commands drive.
+  var session: AgentSession { connection?.session ?? idleSession }
+
+  /// Reads which apps serve a link now.
+  func refreshApps() {
+    let found = environment.discover()
+    guard found != apps else { return }
+    apps = found
+    changed()
+  }
+
+  /// Connects to `app` (the newest instance serving one): its own session and chats.
+  func connect(app name: String) throws {
+    refreshApps()
+    guard let app = apps.last(where: { $0.app == name }) else {
+      throw AutomationError("no_app", "\(name) is not serving an agent link. Launch a debug build of it.")
+    }
+    if connection?.app == app { return }
+    disconnect()
+    let link = environment.makeLink(app)
+    let remote = try RemoteAppHost(link: link)
+    remote.descriptions["app_relaunch"] = "Build \(remote.appName) and relaunch it now, then continue: the turn goes on in this chat once it is back with its state (story, args). Use it when a hot reload cannot apply the change (a new stored property, a new story in the catalog). On a build failure you get the diagnostics."
+    let session = AgentSession(store: environment.store(remote.appName), host: remote, builtInRules: remote.rules,
+                               environment: environment.sessionEnvironment, transportFactory: environment.transportFactory)
+    let connection = Connection(app: app, link: link, remote: remote, session: session,
+                                panel: RemoteAgentPanelHost(session: session, link: link))
+    remote.intercept = { [weak self] tool, arguments, turn in
+      guard tool == "app_relaunch", let self else { return nil }
+      return await self.relaunch(reason: arguments["reason"].string ?? "", turn: turn)
+    }
+    self.connection = connection
+    connectionNumber += 1
+    _ = try? link.send(["op": "agent.attach", "attached": true])
+    // The app's earlier events are not this agent's to answer: start after them.
+    let earlier = (try? link.send(["op": "agent.inbox.take", "afterEvent": 0])).flatMap { try? AgentLinkWire.decode([AgentEventRecord].self, $0["events"]) }
+    connection.lastEvent = earlier?.map(\.id).max() ?? 0
+    phase = .connected
+    startPolling()
+    changed()
+  }
+
+  func disconnect() {
+    poller?.cancel()
+    poller = nil
+    if let connection {
+      connection.session.stop()
+      _ = try? connection.link.send(["op": "agent.attach", "attached": false])
+    }
+    connection = nil
+    phase = .disconnected
+    changed()
+  }
+
+  // MARK: - The inbox
+
+  private func startPolling() {
+    poller?.cancel()
+    guard environment.pollInterval > 0 else { return }
+    let interval = environment.pollInterval
+    poller = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+        guard let self else { return }
+        await self.pollOnce()
+      }
+    }
+  }
+
+  /// Hands over what the app queued: its events (to the session), items picked for the composer,
+  /// and item actions' prompts (sent as the app would have).
+  func pollOnce() async {
+    guard let connection, phase == .connected else { return }
+    guard let inbox = try? await connection.link.sendAsync(["op": "agent.inbox.take", "afterEvent": .number(Double(connection.lastEvent))]) else {
+      return
+    }
+    for event in (try? AgentLinkWire.decode([AgentEventRecord].self, inbox["events"])) ?? [] {
+      connection.lastEvent = max(connection.lastEvent, event.id)
+      connection.session.post(kind: event.kind, title: event.title, detail: event.detail, subject: event.subject)
+    }
+    for message in inbox["messages"].array ?? [] {
+      let references = (message["uris"].array ?? []).compactMap { $0.string.flatMap(AgentReference.parse) }
+      let session = connection.session
+      var chat = session.store.selectedChatID
+      if let running = session.runningChatID, running != chat { chat = session.store.newChat() }
+      if let mode = message["mode"].string.flatMap(AgentMode.init(rawValue:)) { session.setMode(mode, chat: chat) }
+      try? await session.send(.init(text: message["text"].string ?? "", references: references), chat: chat)
+    }
+    if let picked = try? await connection.link.sendAsync(["op": "agent.panel.takeComposer"]) {
+      let references = (picked.array ?? []).compactMap { $0.string.flatMap(AgentReference.parse) }
+      if !references.isEmpty { AgentComposerInbox.shared.insert(references) }
+    }
+  }
+
+  // MARK: - Relaunch
+
+  /// `app_relaunch`, answered here: builds the app while it runs (a failed build leaves it running
+  /// and returns the diagnostics), keeps its state, replaces its process, waits for its link,
+  /// reconnects and puts the state back. The turn goes on in the same Claude Code process.
+  func relaunch(reason: String, turn: AgentTurnInfo) async -> AgentToolOutcome {
+    guard let connection else { return .text("No app is connected.", isError: true) }
+    let remote = connection.remote
+    guard let root = remote.launchProfile.projectRoot, let executable = remote.executable else {
+      return .text("\(remote.appName) has no project folder or executable to rebuild.", isError: true)
+    }
+    let started = Date()
+    set(.building)
+    let stopped: @Sendable () async -> Bool = { [weak turn] in await MainActor.run { turn?.isStopping ?? true } }
+    let build = await environment.run.run(["swift", "build", "--product", remote.appName], root, stopped)
+    let report = AgentBuildReport.parse(build.output, root: root, status: build.status, seconds: build.seconds, cancelled: build.cancelled)
+    guard report.succeeded else {
+      set(.connected)
+      var outcome = AgentToolOutcome.json(report.value)
+      outcome.isError = true
+      outcome.summary = report.summary(remote.appName) + "; still running the old build"
+      return outcome
+    }
+    let state = try? remote.captureState()
+    set(.relaunching)
+    let oldPID = connection.app.pid
+    await environment.terminate(oldPID)
+    let pid: Int32
+    do { pid = try environment.launch(executable, root) } catch {
+      set(.failed("\(remote.appName) did not start: \(error)"))
+      return .text("\(remote.appName) was built but did not start: \(error)", isError: true)
+    }
+    // Wait for the new process's link.
+    let deadline = Date().addingTimeInterval(environment.relaunchTimeout)
+    var found: LinkedApp?
+    while found == nil, Date() < deadline {
+      apps = environment.discover()
+      found = apps.last { $0.app == connection.app.app && $0.pid == pid }
+      if found == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+    guard let found else {
+      set(.failed("\(remote.appName) did not come back"))
+      return .text("\(remote.appName) was relaunched (pid \(pid)) but did not serve its link within \(Int(environment.relaunchTimeout)) s.", isError: true)
+    }
+    environment.reconnect(connection.link, found)
+    connection.app = found
+    connection.lastEvent = 0
+    try? remote.refresh()
+    var restored = false
+    if let state { restored = (try? remote.restoreState(state, turn: turn)) != nil }
+    _ = try? connection.link.send(["op": "agent.attach", "attached": true])
+    set(.connected)
+    var outcome = AgentToolOutcome.json([
+      "relaunched": true, "app": .string(remote.appName), "reason": .string(reason), "pid": .number(Double(pid)),
+      "seconds": .number((Date().timeIntervalSince(started) * 10).rounded() / 10), "buildSeconds": .number((build.seconds * 10).rounded() / 10),
+      "stateRestored": .bool(restored), "note": "The app runs the new build now; continue the turn.",
+    ])
+    outcome.summary = "\(remote.appName) relaunched"
+    return outcome
+  }
+
+  private func set(_ phase: Phase) {
+    self.phase = phase
+    changed()
+  }
+}
+
+/// The host while no app is connected: no tools, and it says so.
+@MainActor
+final class DisconnectedHost: AgentSessionHost {
+  var appName: String { "Agent" }
+  var launchProfile: AgentLaunchProfile { AgentLaunchProfile(toolServer: "agent") }
+  var systemPrompt: String { "No app is connected to the Agent app. Say so and ask the user to launch the Storybook or the Renderer." }
+  var catalog: AgentToolCatalog { AgentToolCatalog(definitions: []) }
+  func snapshot(_ reference: AgentReference, chat: AgentChat) async -> (AgentReferenceSnapshot, Data?) {
+    (AgentReferenceSnapshot(reference: reference, label: reference.id, snapshot: ["unavailable": "no app is connected"]), nil)
+  }
+  func call(_ tool: String, arguments: AutomationValue, turn: AgentTurnInfo) async -> AgentToolOutcome {
+    .text("No app is connected.", isError: true)
+  }
+}

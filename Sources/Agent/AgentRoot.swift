@@ -1,0 +1,92 @@
+import MetalGraphicsAgent
+import MetalGraphicsAgentUI
+import MetalGraphicsLib
+import simd
+
+/// The Agent window: the apps serving an agent link in a sidebar (click one to work on it) with the
+/// connection's status under them, and the connected app's chat beside them, the chat panel the
+/// apps used to dock, driving the app over the link. No board draws the Agent app yet; it is made
+/// of the Components board's sidebar, links and chat panel. Built and updated on the window's
+/// thread from `AgentAppModel.view`.
+final class AgentRoot: SingleChildElement {
+  private let appsList: VStack
+  private let statusText = Text("").font(.subheadline).foregroundColor(.secondaryLabel).lineLimit(nil)
+  private let detail = AgentDetailSlot()
+  private let title: NavigationTitleElement
+  private weak var context: UIContext?
+  private var shown = AgentAppModel.View()
+
+  override init() {
+    let view = AgentAppModel.view
+    let rows = Self.rows(view)
+    let content: () -> [UIElement] = { rows }
+    appsList = VStack(alignment: .leading, spacing: 0, content: content)
+    title = detail.frame(maxWidth: .infinity, maxHeight: .infinity).navigationTitle(view.connected ?? "Agent")
+    super.init()
+    shown = view
+    statusText.text = view.status
+    detail.child = Self.content(view)
+    child = NavigationSplitView {
+      SidebarTitle("Agent")
+      appsList
+      Spacer()
+      statusText.padding(Inset(left: 10, top: 8, right: 10, bottom: 12))
+    } detail: {
+      title
+    }
+  }
+
+  static func rows(_ view: AgentAppModel.View) -> [UIElement] {
+    guard !view.apps.isEmpty else {
+      return [Text("No apps").font(.callout).foregroundColor(.tertiaryLabel).padding(Inset(left: 10, top: 4, right: 10, bottom: 4))]
+    }
+    return view.apps.map { app in
+      SidebarLink(app.app, selected: view.connected == app.app) {
+        Task { @MainActor in try? AgentAppModel.shared.connect(app: app.app) }
+      }.help("Work on \(app.app) (process \(app.pid))")
+    }
+  }
+
+  static func content(_ view: AgentAppModel.View) -> UIElement {
+    if let panel = view.panel { return ChatPanel(host: panel) }
+    let spacing = Theme.current.spacing
+    return VStack(alignment: .center, spacing: spacing.sm) {
+      Text("No app connected").font(.headline)
+      Text(view.apps.isEmpty
+           ? "Launch a debug build of the Storybook or the Renderer: it serves an agent link, and it shows up on the left."
+           : "Pick an app on the left to work on it.")
+        .font(.callout).foregroundColor(.secondaryLabel).lineLimit(nil).multilineTextAlignment(.center)
+    }
+    .frame(maxWidth: 360)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+  }
+
+  override func mount(_ context: UIContext) {
+    super.mount(context)
+    self.context = context
+    AgentAppModel.changes.add(self, token: 0)
+  }
+
+  override func unmount(_ context: UIContext) {
+    AgentAppModel.changes.remove(self)
+    self.context = nil
+    super.unmount(context)
+  }
+
+  override func __modelDidChange(_ token: Int, _ animated: Bool) {
+    guard let context else { return }
+    let view = AgentAppModel.view
+    statusText.setText(view.status, context)
+    if view.apps != shown.apps || view.connected != shown.connected {
+      appsList.replaceChildren(Self.rows(view), context)
+    }
+    if view.connection != shown.connection {
+      detail.setChild(Self.content(view), context)
+      title.setTitle(view.connected ?? "Agent", context)
+    }
+    shown = view
+  }
+}
+
+/// Where the chat (or the empty state) goes.
+final class AgentDetailSlot: SingleChildElement {}

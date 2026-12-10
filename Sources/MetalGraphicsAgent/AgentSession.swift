@@ -41,7 +41,11 @@ public final class AgentSession {
   public var builtInRules: AgentBuiltInRules
   /// This app's host served over the agent link, for an agent in another process (the Agent
   /// app): `link.serveIfEnabled(app:)` at launch.
-  public lazy var link = AgentLinkServer(host: host, rules: builtInRules, store: store)
+  public lazy var link: AgentLinkServer = {
+    let server = AgentLinkServer(host: host, rules: builtInRules, store: store)
+    server.events = events
+    return server
+  }()
   /// Called after a turn that asked for a relaunch ends normally (Storybook's `app_relaunch`).
   public var onRelaunch: ((AgentResumeRecord) -> Void)?
   /// Called whenever an event is posted, for the graph and the composer's chips.

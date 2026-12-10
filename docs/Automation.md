@@ -44,6 +44,8 @@ The Chat panel's agent is driven by `chat.*` commands, the same paths the panel 
 | `chat.stop` | Interrupts the running turn |
 | `chat.mode`, `chat.model` | `mode`: `ask`, `auto` or `plan`; `model`: an alias or ID, empty for the default |
 | `chat.decide` | `decision`: `allowOnce`, `allowForTurn` or `deny`, for the pending approval |
+| `agent.apps` (Agent app) | the apps serving an agent link (`app`, `pid`), the connected one and the status |
+| `agent.connect` / `agent.disconnect` (Agent app) | `app`: work on that app (its own session and chats); `agent.status` reports `phase` (disconnected, connected, building, relaunching, failed), `status`, `connected`, `tools` |
 | `chat.answer` | `choices` (labels of the options) and/or `text` (when the question allows an answer of the user's own), for the pending `ask_user` question; `chat.inspect` reports it as `pendingQuestion` (`question`, `options`, `allowOther`, `multiSelect`) |
 | `chat.undo`, `chat.rewind`, `chat.runPlan` | `turn`: the turn number |
 | `chat.events` | none: the run's `recent` app events and the chat's `idle` ones (events that arrived with no turn running) |
@@ -396,10 +398,10 @@ In an app launched for automation each window also times its frames for `perf` (
 
 ## Smoke check
 
-`swift run Smoke` runs every app's smoke checks against the built apps through `MetalGraphicsMCP`, headless, the way an agent drives them: by label, through registered commands and menu shortcuts. The same checks run in memory under `swift test` (`swift test --filter SmokeTests`, each a Swift Testing case on a new copy of the app). They live in `Sources/SmokeChecks` (one suite per app: scenarios of steps written with a result builder, and plain Swift checks) and `Tests/SmokeScenarios/<App>/*.json` (scenarios as data). Each app is first checked to go idle when left alone; every check starts from the first launch (a `state.restore`, or a new copy for the apps whose session-only state a saved state leaves out); a freshness check proves a fresh copy looks like the first launch; then `audit` lists layout problems (warnings, failures with `--strict`). About 6 s for all five apps with two copies of each; a failure names its step and keeps a capture and the element tree.
+`swift run Smoke` runs every app's smoke checks against the built apps through `MetalGraphicsMCP`, headless, the way an agent drives them: by label, through registered commands and menu shortcuts. The same checks run in memory under `swift test` (`swift test --filter SmokeTests`, each a Swift Testing case on a new copy of the app). They live in `Sources/SmokeChecks` (one suite per app: scenarios of steps written with a result builder, and plain Swift checks) and `Tests/SmokeScenarios/<App>/*.json` (scenarios as data). Each app is first checked to go idle when left alone; every check starts from the first launch (a `state.restore`, or a new copy for the apps whose session-only state a saved state leaves out); a freshness check proves a fresh copy looks like the first launch; then `audit` lists layout problems (warnings, failures with `--strict`). About 6 s for all six apps with two copies of each; a failure names its step and keeps a capture and the element tree.
 
 ```bash
-swift run Smoke --build                    # build, then check all five apps
+swift run Smoke --build                    # build, then check all six apps
 swift run Smoke --app Renderer --check rail
 swift run Smoke --scenario Tests/SmokeScenarios/Editor/welcome.json
 swift run Smoke --live --app Demo          # real windows, with preferences of their own

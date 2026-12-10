@@ -49,6 +49,7 @@ enum RendererApp {
       // The agent link: the Agent app drives this Renderer's tools and panel hooks (debug builds).
       let link = AgentChatController.shared.session.link
       AgentPanelLink.serve(RendererPanelHost(store: .shared, controller: { AgentChatController.shared }), on: link)
+      RendererActions.shared.forward = { text, mode, references in link.forward(text: text, mode: mode, references: references) }
       link.serveIfEnabled(app: "Renderer")
     } menus: { installMenus($0, $1) }
   }

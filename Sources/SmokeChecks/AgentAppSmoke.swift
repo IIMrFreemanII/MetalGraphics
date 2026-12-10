@@ -1,0 +1,28 @@
+import Foundation
+import MetalGraphicsAutomationProtocol
+import MetalGraphicsSmoke
+
+/// The Agent app: its window with no app connected (headless sessions serve no link), its own
+/// commands, and the chat commands answering for the idle session.
+public enum AgentAppSmoke {
+  public static let suite = SmokeSuite("Agent", width: 980, height: 760, scenarios: SmokePaths.scenarios("Agent"), stateCommands: ["agent.status"]) { _ in
+    Check("window and status") { s in
+      try await s(Wait(.shown("Agent")))
+      let status = try await s.command("agent.status")
+      try expect(status["phase"].string != nil && status["status"].string != nil, "agent.status: \(status.compact)")
+    }
+
+    Check("apps and chat commands") { s in
+      let apps = try await s.command("agent.apps")
+      try expect(apps["apps"].array != nil, "agent.apps: \(apps.compact)")
+      let chat = try await s.command("chat.inspect")
+      try expect(chat["chatID"].string != nil, "chat.inspect: \(chat.compact)")
+      do {
+        _ = try await s.command("agent.connect", ["app": "NoSuchApp"])
+        throw SmokeFailure("agent.connect to a missing app did not fail")
+      } catch let error as SmokeFailure where error.message.contains("did not fail") {
+        throw error
+      } catch {}
+    }
+  }
+}
