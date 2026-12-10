@@ -274,7 +274,7 @@ The *Frame Stats* page (`demo.selectPage page: "Frame Stats"`) plots every windo
 
 ## Profiler operations
 
-The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling build (one made with `MG_PROFILER=1`) or opens a `.mgtrace`. Each command runs the function its control runs. `profiler.inspect` reports the capture as `frameCount`, because the automation host adds its own `frames`.
+The Profiler (`swift run Profiler`, docs/Profiler.md) attaches to a profiling build (one made with `MG_PROFILER=1`) or opens a `.mgtrace`. Each command runs the function its control runs. `profiler.inspect` reports the capture as `frameCount`, because the automation host adds its own `frames`. The open and save panels (from the empty state, the Target menu, Compare and the details) are not modal: `native` lists, accepts or cancels them while the app keeps answering.
 
 | Command | Arguments |
 | --- | --- |

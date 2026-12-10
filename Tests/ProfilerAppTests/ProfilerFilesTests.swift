@@ -60,8 +60,7 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
   func testOpenCaptureFromTheEmptyState() throws {
     answerOpen = try savedCapture(name: "Demo run.mgtrace")
     try window.tap("Open Capture…")
-    app.settle()
-    XCTAssertEqual(opened.count, 1)
+    XCTAssertTrue(waitFor(3) { self.opened.count == 1 }, "the open panel opens")
     XCTAssertEqual(frameCount, 60)
     XCTAssertEqual(session.captureURL, answerOpen)
     XCTAssertEqual(session.captureName, "Demo run.mgtrace")
@@ -73,7 +72,7 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
     try await run("profiler.synthetic")
     answerOpen = nil
     try chooseFromTargetMenu("Open Capture…")
-    XCTAssertEqual(opened.count, 1)
+    XCTAssertTrue(waitFor(3) { self.opened.count == 1 }, "the open panel opens")
     XCTAssertEqual(session.captureName, "Synthetic")
     XCTAssertEqual(frameCount, 240)
   }
@@ -86,7 +85,7 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
     try bytes.prefix(bytes.count * 2 / 3).write(to: cut)
     answerOpen = cut
     try window.tap("Open Capture…")
-    app.settle()
+    XCTAssertTrue(waitFor(3) { self.opened.count == 1 }, "the open panel opens")
     XCTAssertGreaterThan(frameCount, 0)
     XCTAssertLessThan(frameCount, 120)
     XCTAssertNil(session.notice)
@@ -100,6 +99,7 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
     try Data("not a trace".utf8).write(to: text)
     answerOpen = text
     try chooseFromTargetMenu("Open Capture…")
+    XCTAssertTrue(waitFor(3) { self.session.notice != nil }, "a notice")
     XCTAssertEqual(session.captureName, "Synthetic")
     XCTAssertEqual(frameCount, 240)
     XCTAssertTrue(session.notice?.hasPrefix("Could not open \(text.lastPathComponent)") == true, "\(session.notice ?? "nil")")
@@ -114,7 +114,7 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
     // A capture that opens clears the notice.
     answerOpen = try savedCapture()
     try chooseFromTargetMenu("Open Capture…")
-    XCTAssertNil(session.notice)
+    XCTAssertTrue(waitFor(3) { self.session.notice == nil }, "a capture that opens clears the notice")
   }
 
   /// Compare with no baseline asks for one; once it is open the same button shows the Compare tab.
@@ -122,8 +122,7 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
     try await run("profiler.synthetic")
     answerOpen = try savedCapture(seed: 9, name: "before.mgtrace")
     try helped("Compare with Baseline…").tap()
-    app.settle()
-    XCTAssertEqual(opened.count, 1)
+    XCTAssertTrue(waitFor(3) { self.opened.count == 1 }, "the open panel opens")
     XCTAssertNotNil(session.baseline)
     XCTAssertEqual(session.baselineName, "before.mgtrace")
     try helped("Compare with Baseline…").tap()
@@ -141,8 +140,7 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
     XCTAssertTrue(waitFor(3) { self.frameCount >= 10 })
     answerSave = file("while.mgtrace")
     try helped("Save Capture…").tap()
-    app.settle()
-    XCTAssertEqual(saved.count, 1)
+    XCTAssertTrue(waitFor(3) { self.saved.count == 1 }, "the save panel opens")
     XCTAssertEqual(saved.first?.nameFieldStringValue, "SaveWhile.mgtrace")
     let written = try Capture.load(try XCTUnwrap(answerSave))
     XCTAssertGreaterThanOrEqual(written.frames.count, 10)
@@ -157,7 +155,7 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
     try await run("profiler.synthetic")
     answerSave = URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)/x.mgtrace")
     try helped("Save Capture…").tap()
-    app.settle()
+    XCTAssertTrue(waitFor(3) { self.saved.count == 1 }, "the save panel opens")
     XCTAssertTrue(session.notice?.hasPrefix("Could not save x.mgtrace") == true, "\(session.notice ?? "nil")")
     XCTAssertEqual(frameCount, 240)
   }
@@ -174,7 +172,7 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
     try await run("profiler.open", ["path": .string(url.path)])
     try await run("profiler.statusDetails", ["open": true])
     try window.tap("Reveal in Finder")
-    app.settle()
+    XCTAssertTrue(waitFor(3) { !self.revealed.isEmpty })
     XCTAssertEqual(revealed, [url])
   }
 
@@ -185,7 +183,7 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
     answerSave = file("details.mgtrace")
     let save = try XCTUnwrap(window.all(Button.self).first { $0.title?.text == "Save Capture…" && $0.mounted })
     try ElementRef(element: save, window: window).tap()
-    app.settle()
+    XCTAssertTrue(waitFor(3) { self.saved.count == 1 }, "the save panel opens")
     XCTAssertEqual(saved.first?.nameFieldStringValue, "Synthetic.mgtrace")
     XCTAssertEqual(try Capture.load(try XCTUnwrap(answerSave)).frames.count, 240)
   }

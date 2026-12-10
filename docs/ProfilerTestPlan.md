@@ -5,6 +5,43 @@ test fail when the feature breaks. It covers the recording runtime, the capture 
 app. The app is covered through commands, real pointer input, goldens, smoke checks and one
 live, real-process run.
 
+## Status (built 2026-12-10)
+
+All eight milestones are built, on one branch with a commit each (one PR rather than eight).
+80 new tests (70 in `ProfilerAppTests`, 6 in `ProfilerModelTests`, 3 instrumentation, 1
+runtime), 22 goldens, 3 smoke checks, the opt-in end-to-end test and `Tools/profiler_live_check.py`.
+How to run each layer: `docs/Profiler.md` ▸ Testing.
+
+The tests found eight bugs, each fixed with its test red first:
+
+1. A relaunched target was recorded again with the allocation hook on, whatever the recording
+   had (only the sampler was carried over).
+2. The frames header's statistics dropped their last update inside the quarter-second throttle:
+   a capture opened soon after launch kept "no frames".
+3. The elapsed time in Stop stood still while the app drew nothing (an idle app sends no data).
+4. `profiler.flameFocus`, `profiler.spikes` and `profiler.useAsBaseline` accepted bad arguments
+   (a malformed path, any count, an empty capture).
+5. `docs/Automation.md` named error codes (`target_not_found`, `zone_not_found`) the code never
+   answers.
+6. A profiling build ignored `METALGRAPHICS_PROFILER_DIRECTORY`, so an isolated Profiler could not
+   find the apps it launched.
+7. `Target` was not a label through MCP: the chip's text hid its `.help`.
+8. The open and save panels were modal: while one was up the app answered no automation and
+   `native` could not reach it.
+
+Departures from the plan below:
+
+- One PR, not one per milestone.
+- Dropped: the `Tracks` scroll keeping its place (an immediate scroll offset the tests cannot
+  read), the samples graph's "symbolicating" state (synthetic captures resolve at once; the
+  end-to-end test covers real symbolication), and a model-side reconnect test (the app tests
+  restart a real server).
+- The live check's audit reports the library `Table`'s column grips (8 pt, partly under the
+  header cells, in Stats and Compare) as known, not failures: a component issue to fix in
+  `MetalGraphicsLib`.
+- Not reached: the Renderer's traffic lights and a real mouse in the title-bar strip. Captures
+  hold window content only, so these need a screenshot or `uidrive`.
+
 ## What "properly tested" means here
 
 A feature counts as tested when:

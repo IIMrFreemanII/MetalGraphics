@@ -25,6 +25,10 @@ class ProfilerWindowTestCase: XCTestCase {
   override func setUp() {
     super.setUp()
     ProfilerSession.shared.reset()
+    // The attach sheet's choices are the user's and survive reset(): start from the defaults.
+    ProfilerSession.shared.launchApp = Launcher.apps[0]
+    ProfilerSession.shared.launchConfiguration = "debug"
+    ProfilerSession.shared.launchSampler = true
     discovery = URL(fileURLWithPath: "/tmp/mgt-\(UInt32.random(in: 0..<UInt32.max))", isDirectory: true)
     try? FileManager.default.createDirectory(at: discovery, withIntermediateDirectories: true)
     ProfilerSession.shared.discoveryDirectory = discovery
