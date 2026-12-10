@@ -254,7 +254,7 @@ Open Report, and the findings by severity (the first 8; the report has them all)
 
 `ClaudeStream` reads each assistant message's `usage` (input, output, cache read and write tokens, by message id) and the
 result's `usage` and `modelUsage` (the context window). Each turn records `AgentTurnUsage`: the totals, and `context`,
-the tokens in the session after its last model call. The turn's footer reads `12.4k in · 1.1k out · $0.084`; the
+the tokens in the session after its last model call. The turn's footer reads `12.4k in (88% cached) · 1.1k out · $0.084`: the cached share (`AgentTurnUsage.cachedPercent`, cache reads over all input, rounded down, left out when none) is billed at a tenth of new input, so without it the count overstates the cost; the
 chat header shows how full the session is (`AgentChat.contextUsage`: the last turn not rewound, over its window,
 200k when unknown) as a percentage, in the warning colour from 80 %, when clicking it runs **Summarize and continue**
 (`AgentSession.summarizeAndContinue`, `chat.summarize`): Claude writes a summary of the chat in a short turn

@@ -273,7 +273,9 @@ public final class ChatTurnView: SingleChildElement {
     }
     if tools > 0 { parts.append("\(tools) tool\(tools == 1 ? "" : "s")") }
     if let usage = turn.usage, usage.prompt + usage.output > 0 {
-      parts.append("\(tokens(usage.prompt)) in · \(tokens(usage.output)) out")
+      // Cached input costs a tenth of new input: without its share the count overstates the bill.
+      let cached = usage.cachedPercent.map { " (\($0)% cached)" } ?? ""
+      parts.append("\(tokens(usage.prompt)) in\(cached) · \(tokens(usage.output)) out")
     }
     if turn.status != .running { parts.append(seconds < 10 ? String(format: "%.1f s", seconds) : "\(Int(seconds)) s") }
     if let cost = turn.costUSD, cost > 0 { parts.append(String(format: "$%.3f", cost)) }

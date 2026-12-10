@@ -71,6 +71,11 @@ final class ContextMeterTests: XCTestCase {
 
   func testTheFooterShowsTheTokenCounts() throws {
     try launchPanel(usage: AgentTurnUsage(input: 400, output: 1_100, cacheRead: 11_000, cacheCreation: 1_000, context: 12_400))
+    XCTAssertTrue(window.shownTexts.contains { $0.contains("12.4k in (88% cached) · 1.1k out") }, "\(window.shownTexts)")
+  }
+
+  func testTheFooterLeavesOutTheCachedShareWhenNothingCameFromTheCache() throws {
+    try launchPanel(usage: AgentTurnUsage(input: 12_400, output: 1_100, context: 12_400))
     XCTAssertTrue(window.shownTexts.contains { $0.contains("12.4k in · 1.1k out") }, "\(window.shownTexts)")
   }
 
