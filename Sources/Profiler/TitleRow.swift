@@ -9,11 +9,21 @@ import UniformTypeIdentifiers
 enum ProfilerFiles {
   static let traceType = UTType(filenameExtension: "mgtrace") ?? .data
 
+  /// What runs the panels and shows a file in the Finder: a test answers them in its place.
+  @MainActor static var chooseToOpen: (NSOpenPanel) -> URL? = { AutomationFileDialogs.runModal($0)?.first }
+  @MainActor static var chooseToSave: (NSSavePanel) -> URL? = { AutomationFileDialogs.runModal($0) }
+  @MainActor static var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+
   @MainActor static func open(baseline: Bool = false) {
     let panel = NSOpenPanel()
     panel.allowedContentTypes = [Self.traceType, .data]
     panel.allowsMultipleSelection = false
-    guard let url = AutomationFileDialogs.runModal(panel)?.first else { return }
+    guard let url = self.chooseToOpen(panel) else { return }
+    self.open(url, baseline: baseline)
+  }
+
+  /// Opens the file the panel chose, as the capture or the baseline; a failure is the notice.
+  @MainActor static func open(_ url: URL, baseline: Bool = false) {
     let session = ProfilerSession.shared
     do {
       if baseline { try session.openBaseline(url) } else { try session.open(url) }
@@ -28,7 +38,13 @@ enum ProfilerFiles {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [Self.traceType]
     panel.nameFieldStringValue = session.captureName.hasSuffix(".mgtrace") ? session.captureName : session.captureName + ".mgtrace"
-    guard let url = AutomationFileDialogs.runModal(panel) else { return }
+    guard let url = self.chooseToSave(panel) else { return }
+    self.save(to: url)
+  }
+
+  /// Saves the capture where the panel chose; a failure is the notice.
+  @MainActor static func save(to url: URL) {
+    let session = ProfilerSession.shared
     do {
       try session.save(to: url)
       session.setNotice(nil)
@@ -443,7 +459,7 @@ final class StatusPopover: SingleChildElement {
     }
     let url = d.captureURL
     let reveal = Button("Reveal in Finder") {
-      if let url { onMain { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+      if let url { onMain { ProfilerFiles.reveal(url) } }
     }.buttonStyle(.borderless).disabled(url == nil)
     rows.append(HStack(spacing: 8) {
       Button("Save Capture…") { onMain { ProfilerFiles.save() } }.buttonStyle(.bordered)

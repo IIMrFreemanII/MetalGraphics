@@ -97,6 +97,36 @@ class ProfilerWindowTestCase: XCTestCase {
     return ElementRef(element: help, window: window)
   }
 
+  /// Opens the target chip's menu by pointer: the window it is shown in (its own, or over the
+  /// Profiler's).
+  func openTargetMenu(file: StaticString = #filePath, line: UInt = #line) throws -> HeadlessWindow {
+    try helped("Target").tap()
+    app.settle()
+    let shown = app.presentation(over: window) ?? window!
+    XCTAssertTrue(shown.shows("Open Capture…"), "the Target menu: \(shown.shownTexts)", file: file, line: line)
+    return shown
+  }
+
+  /// The item titled `title` of an open menu in `shown`: not a text of the same name under it.
+  func menuItem(_ title: String, in shown: HeadlessWindow) throws -> ElementRef {
+    let inMenu = shown.find(text: title).first { ref in
+      var e: UIElement? = ref.element
+      while let current = e {
+        if current is MenuItem { return true }
+        e = current.parent
+      }
+      return false
+    }
+    return try XCTUnwrap(inMenu, "menu item \(title)")
+  }
+
+  /// Picks `item` from the Target menu.
+  func chooseFromTargetMenu(_ item: String) throws {
+    let menu = try openTargetMenu()
+    try menuItem(item, in: menu).tap()
+    app.settle()
+  }
+
   // MARK: Recording in this process
 
   /// Starts a profiling server in this process for `app`, attaches the shared session and
