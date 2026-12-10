@@ -851,6 +851,35 @@ public final class AgentSession {
     return await run(name, arguments: arguments, turn: info)
   }
 
+  // MARK: - Verify
+
+  /// Runs the checks a turn's summary lists as missing, through the app's tools with no Claude
+  /// turn, and moves each into the summary's checks.
+  public func verify(chat chatID: UUID, turn number: Int) async throws {
+    guard active == nil else { throw AutomationError("busy", "A turn is running; verify when it ends.") }
+    guard let turn = store.chat(chatID)?.turn(number), let summary = turn.summary, !summary.unchecked.isEmpty else {
+      throw AutomationError.invalid("turn \(number) has nothing to verify.")
+    }
+    let turnID = turn.id
+    store.updateTurn(chatID, turn: turnID) { $0.summary?.verifying = true }
+    for expected in summary.unchecked {
+      let outcome = await callFromAutomation(expected.tool, arguments: expected.arguments)
+      var detail = outcome.summary ?? ""
+      if detail.isEmpty {
+        detail = outcome.content.lazy.compactMap { $0["type"].string == "text" ? $0["text"].string : nil }.first.map { String($0.prefix(160)) } ?? ""
+      }
+      let check = AgentTurnSummary.Check(
+        tool: expected.tool, title: expected.title,
+        passed: AgentTurnSummary.informational.contains(expected.tool) ? nil : !outcome.isError, detail: detail, callID: nil)
+      store.updateTurn(chatID, turn: turnID) { turn in
+        turn.summary?.checks.append(check)
+        turn.summary?.unchecked.removeAll { $0 == expected }
+      }
+    }
+    store.updateTurn(chatID, turn: turnID) { $0.summary?.verifying = false }
+    store.flush()
+  }
+
   // MARK: - Ending a turn
 
   /// At quit: the running turn's process is stopped and every chat written.
@@ -905,6 +934,13 @@ public final class AgentSession {
     active.questions.removeAll()
     let changed = host.endTurn(active.info, status: turnStatus)
     let root = host.projectRoot
+    // What the app's rules expect for what the turn changed, for its summary.
+    let readOnlyTools = Set(host.catalog.definitions.filter { $0.effect == .readOnly }.map(\.name))
+    var expected: [AgentTurnSummary.Expected] = []
+    if let finished = store.chat(active.chatID)?.turns.first(where: { $0.id == active.turnID }) {
+      expected = host.expectedChecks(changedFiles: AgentTurnSummary.changedFiles(turn: finished),
+                                     items: AgentTurnSummary.touchedItems(turn: finished, readOnlyTools: readOnlyTools))
+    }
     store.updateTurn(active.chatID, turn: active.turnID) { turn in
       turn.status = turnStatus
       turn.finished = Date()
@@ -931,6 +967,8 @@ public final class AgentSession {
         for key in files.keys { files[key]?.new = AgentFileCheckpoints.read(root, key) }
         turn.checkpoint?.files = files
       }
+      let summary = AgentTurnSummary.build(turn: turn, readOnlyTools: readOnlyTools, expected: expected)
+      turn.summary = summary.isEmpty ? nil : summary
       // A turn that changed nothing has nothing to undo.
       if !changed && (turn.checkpoint?.files ?? [:]).isEmpty { turn.undoGroup = nil }
     }

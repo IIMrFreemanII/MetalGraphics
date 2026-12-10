@@ -413,6 +413,8 @@ public struct AgentTurn: Codable, Equatable, Sendable {
   public var undoGroup: UUID?
   public var undone = false
   public var checkpoint: AgentCheckpoint?
+  /// What the turn did and checked, built by the app as the turn ended (nil: nothing to show).
+  public var summary: AgentTurnSummary? = nil
 
   public var toolCount: Int {
     blocks.reduce(0) { count, entry in if case .tool = entry.block { count + 1 } else { count } }

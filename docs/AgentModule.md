@@ -204,6 +204,21 @@ item waits in the link's queue (the newest 50); the Agent app reads the app's ea
 attach, so the queue survives, and polls once at once. A link that is not served (tests, headless automation, release
 builds without `METALGRAPHICS_AGENT_LINK=1`) keeps the old path: the app's own session runs the action.
 
+## The turn summary
+
+When a turn ends, the session builds its `AgentTurnSummary` from facts, never from Claude's words
+(`AgentTurnSummary.build`): the files it changed with lines added and removed (the checkpoint's files, plus the files of
+diff blocks such as the Renderer's shaders), the app items its non-read-only tools touched, the checks it ran
+(`build`, `run_tests`, `golden_compare`, `parity_compare`, `ui_audit`, `perf`, `interactions_run`, and check blocks;
+`canvas_capture`, `render_view` and `board_capture` count as looked at, neither passed nor failed) and the checks the
+app expected and the turn did not run: `AgentSessionHost.expectedChecks(changedFiles:items:)`, answered over the link
+for the Agent app (`agent.expectedChecks`). The Storybook expects `build` and `run_tests` (affected) for Swift sources,
+`golden_compare` for the library and stories, `parity_compare` for the immediate UI; the Renderer `render_view` for a
+shader or a scene item. A turn that changed and checked nothing has none. The chat shows it as a card under the reply
+(Changed, Checked, Not checked); **Verify** (`AgentSession.verify`, `chat.verify`) runs the missing checks through the
+app's tools without a Claude turn. The shared prompt asks Claude to end a changing turn with its checks; the card never
+relies on that.
+
 ## Claude Code's built-in tools
 
 An app that names built-ins in its launch profile (`builtIns: ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]`,
