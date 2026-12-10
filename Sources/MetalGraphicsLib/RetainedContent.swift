@@ -72,6 +72,11 @@ public final class RetainedContent: WindowContent {
   public var pointerStyle: PointerStyle { self.context.pointerStyle }
   public func textInputSnapshot() -> TextInputSnapshot { self.context.textInputSnapshot() }
 
+  /// The mounted element tree, for the profiler's tree view.
+  public func profilerTree() -> [ProfilerChunk.TreeNode] {
+    self.context.profilerTreeNodes(root: self.root)
+  }
+
   private static let hooksInstalled = Atomic<Bool>(false)
 
   /// What the window host asks of the retained UI, installed with its first window: dock windows

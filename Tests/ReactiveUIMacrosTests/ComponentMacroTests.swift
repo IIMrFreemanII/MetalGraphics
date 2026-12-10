@@ -212,23 +212,27 @@ struct ComponentMacroTests {
           }
 
           private func __update_color(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_1a {
-                n.setColor(self._color, context, animation: transaction)
+            __profilerCause("color") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_1a {
+                  n.setColor(self._color, context, animation: transaction)
+              }
             }
           }
 
           private func __update_isLoggedIn(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
+            __profilerCause("isLoggedIn") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              self.__swap0_0(context, animation: transaction)
             }
-            let transaction = animated ? UITransaction.animation : nil
-            self.__swap0_0(context, animation: transaction)
           }
       }
 
@@ -315,35 +319,41 @@ struct ComponentMacroTests {
           }
 
           private func __update_isOn(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0a {
-                n.setColor(self._isOn ? self._a : self._b, context, animation: transaction)
+            __profilerCause("isOn") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0a {
+                  n.setColor(self._isOn ? self._a : self._b, context, animation: transaction)
+              }
             }
           }
 
           private func __update_a(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0a {
-                n.setColor(self._isOn ? self._a : self._b, context, animation: transaction)
+            __profilerCause("a") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0a {
+                  n.setColor(self._isOn ? self._a : self._b, context, animation: transaction)
+              }
             }
           }
 
           private func __update_b(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0a {
-                n.setColor(self._isOn ? self._a : self._b, context, animation: transaction)
+            __profilerCause("b") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0a {
+                  n.setColor(self._isOn ? self._a : self._b, context, animation: transaction)
+              }
             }
           }
       }
@@ -433,24 +443,28 @@ struct ComponentMacroTests {
           }
 
           private func __update_w(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0b {
-                n.setSize(float2(self._w, 100), context, animation: transaction)
+            __profilerCause("w") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0b {
+                  n.setSize(float2(self._w, 100), context, animation: transaction)
+              }
             }
           }
 
           private func __update_c(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0a {
-                n.setColor(self._c, context, animation: transaction)
+            __profilerCause("c") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0a {
+                  n.setColor(self._c, context, animation: transaction)
+              }
             }
           }
       }
@@ -560,13 +574,15 @@ struct ComponentMacroTests {
           }
 
           private func __update_color(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0a {
-                n.setColor(self._color, context, animation: transaction)
+            __profilerCause("color") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0a {
+                  n.setColor(self._color, context, animation: transaction)
+              }
             }
           }
       }
@@ -808,13 +824,15 @@ struct ComponentMacroTests {
           }
 
           private func __update_phase(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
+            __profilerCause("phase") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              self.__swap0_0(context, animation: transaction)
+              self.__swap0_0_1_0(context, animation: transaction)
             }
-            let transaction = animated ? UITransaction.animation : nil
-            self.__swap0_0(context, animation: transaction)
-            self.__swap0_0_1_0(context, animation: transaction)
           }
       }
 
@@ -910,16 +928,18 @@ struct ComponentMacroTests {
           }
 
           private func __update_liked(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0a {
-                n.setName(self._liked ? "heart.fill" : "heart", context, animation: transaction)
-            }
-            if let n = self.__n0d {
-                n.setForegroundColor(self._liked ? .red : .black, context, animation: transaction)
+            __profilerCause("liked") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0a {
+                  n.setName(self._liked ? "heart.fill" : "heart", context, animation: transaction)
+              }
+              if let n = self.__n0d {
+                  n.setForegroundColor(self._liked ? .red : .black, context, animation: transaction)
+              }
             }
           }
       }
@@ -1048,22 +1068,24 @@ struct ComponentMacroTests {
           }
 
           private func __update_checked(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_0a {
-                n.setRadius(self._checked ? 10 : 8, context, animation: transaction)
-            }
-            if let n = self.__n0_0b {
-                n.setColor(self._checked ? .green : .black, context, animation: transaction)
-            }
-            if let n = self.__n0_0b {
-                n.setLineWidth(self._checked ? 3 : 2, context, animation: transaction)
-            }
-            if let n = self.__n0_0c {
-                n.setTrimTo(self._checked ? 1 : 0, context, animation: transaction)
+            __profilerCause("checked") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_0a {
+                  n.setRadius(self._checked ? 10 : 8, context, animation: transaction)
+              }
+              if let n = self.__n0_0b {
+                  n.setColor(self._checked ? .green : .black, context, animation: transaction)
+              }
+              if let n = self.__n0_0b {
+                  n.setLineWidth(self._checked ? 3 : 2, context, animation: transaction)
+              }
+              if let n = self.__n0_0c {
+                  n.setTrimTo(self._checked ? 1 : 0, context, animation: transaction)
+              }
             }
           }
       }
@@ -1201,12 +1223,14 @@ struct ComponentMacroTests {
           }
 
           private func __update_editing(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            if let n = self.__n0c {
-                n.setFocused(self._editing, context)
+            __profilerCause("editing") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              if let n = self.__n0c {
+                  n.setFocused(self._editing, context)
+              }
             }
           }
       }

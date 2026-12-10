@@ -1,6 +1,9 @@
 import Foundation
 import Metal
 import os
+#if MG_PROFILER
+import ProfilerRuntime
+#endif
 import simd
 
 private struct RenderFailure: LocalizedError {
@@ -283,6 +286,15 @@ public final class SceneGPU {
       // Metal 4 command buffers do not retain referenced objects.
       withExtendedLifetime((pipeline, depthState)) {}
       let elapsed = (feedback.gpuEndTime - feedback.gpuStartTime) * 1000
+      #if MG_PROFILER
+      if Profiler.isRecording {
+        // Seconds on `CACurrentMediaTime`'s clock → host ticks.
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        let ticks = { (seconds: Double) -> UInt64 in UInt64(max(seconds, 0) * 1e9 * Double(info.denom) / Double(info.numer)) }
+        Profiler.gpuPass("scene", start: ticks(feedback.gpuStartTime), end: ticks(feedback.gpuEndTime), window: 0)
+      }
+      #endif
       let failure = feedback.error?.localizedDescription
       let callback = timing.withLock { state -> (@Sendable (Double) -> Void)? in
         if let failure {

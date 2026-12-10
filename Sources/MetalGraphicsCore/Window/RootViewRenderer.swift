@@ -49,7 +49,21 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     self.content = content(scene)
     self.showPointerStyle = showPointerStyle
     self.showTextInput = showTextInput
+    self.profilerWindow = Profiler.newWindow(title: scene.sceneID)
     super.init()
+  }
+
+  /// This window's id in profiler recordings.
+  package let profilerWindow: UInt32
+
+  /// Sends the window's element tree to a recording in progress. On the window's thread. Does
+  /// nothing unless built with `MG_PROFILER=1` and recording.
+  package func emitProfilerTree() {
+    #if MG_PROFILER
+    guard ProfilerRecorder.shared.isRecording else { return }
+    ProfilerRecorder.shared.emitTree(
+      .init(window: self.profilerWindow, time: mach_absolute_time(), nodes: self.content.profilerTree()))
+    #endif
   }
 
   /// Mounts the content and starts the frames. On the window's thread, once. Without a layer, as
@@ -58,6 +72,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     self.handle = handle
     let graphics = Graphics2D()
     graphics.profiler.label = "\(self.scene.sceneID) \(self.scene.id.uuidString.prefix(4))"
+    graphics.profilerWindow = self.profilerWindow
     self.graphics2D = graphics
     self.content.mount(in: self, handle: handle)
     self.resizeRenderGrid(for: self.windowSize)
@@ -284,6 +299,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
       return false
     }
     let frameStart = self.automationStats == nil || !counted ? 0 : mach_absolute_time()
+    if counted { Profiler.frameBegin(window: self.profilerWindow) }
     self.updateTime()
     self.handle?.takeEvents(into: &self.events)
     for event in self.events {
@@ -293,7 +309,9 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
 
     let profiler = graphics.profiler
     let updateStart = profiler.start()
+    Profiler.begin("update")
     self.content.update(size: self.windowSize, input: self.input, graphics: graphics)
+    Profiler.end("update")
     profiler.add(.update, since: updateStart)
     // The cursor is the main thread's: sent only when it changes.
     let pointerStyle = self.content.pointerStyle
@@ -320,14 +338,23 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     let drawn = self.content.needsRender || graphics.needsDamageFrames
     if drawn {
       graphics.time = self.time
+      Profiler.begin("render")
       draw(graphics) {
         let renderStart = profiler.start()
         self.content.render(graphics)
         profiler.add(.uiRender, since: renderStart)
       }
+      Profiler.end("render")
     }
     self.input.endFrame()
     self.automationRevision &+= 1
+    if counted {
+      Profiler.frameEnd(window: self.profilerWindow, drawn: drawn, waking: drawn && self.waking)
+      #if MG_PROFILER
+      // The `waking` flag is cleared below only while automation counts frames.
+      if drawn, self.automationStats == nil { self.waking = false }
+      #endif
+    }
     if counted, let stats = self.automationStats {
       stats.add(since: frameStart, drawn: drawn, waking: drawn && self.waking)
       if drawn { self.waking = false }

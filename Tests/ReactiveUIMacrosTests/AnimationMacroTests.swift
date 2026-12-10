@@ -154,27 +154,31 @@ struct AnimationMacroTests {
           }
 
           private func __update_c(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0a {
-                n.setColor(self._c, context, animation: animated ? Self.__anim0_0 : nil)
-            }
-            if let n = self.__n0c {
-                n.setColor(self._c, context, animation: transaction)
+            __profilerCause("c") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0a {
+                  n.setColor(self._c, context, animation: animated ? Self.__anim0_0 : nil)
+              }
+              if let n = self.__n0c {
+                  n.setColor(self._c, context, animation: transaction)
+              }
             }
           }
 
           private func __update_w(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0b {
-                n.setSize(float2(self._w, 10), context, animation: transaction)
+            __profilerCause("w") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0b {
+                  n.setSize(float2(self._w, 10), context, animation: transaction)
+              }
             }
           }
       }
@@ -359,28 +363,32 @@ struct AnimationMacroTests {
           }
 
           private func __update_on(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            if let n = self.__n0a {
-                n.setSpacing(self._on ? 4 : 8, context, animation: animated ? Self.__anim0_0 : nil)
-            }
-            if let n = self.__n0_0a {
-                n.setColor(self._on ? .red : .blue, context, animation: animated ? Self.__anim0_0_0 : nil)
+            __profilerCause("on") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              if let n = self.__n0a {
+                  n.setSpacing(self._on ? 4 : 8, context, animation: animated ? Self.__anim0_0 : nil)
+              }
+              if let n = self.__n0_0a {
+                  n.setColor(self._on ? .red : .blue, context, animation: animated ? Self.__anim0_0_0 : nil)
+              }
             }
           }
 
           private func __update_title(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            if let n = self.__n0_1a {
-                n.setText(self._title, context, animation: animated ? Self.__anim0_1 : nil)
-            }
-            if let n = self.__n0_1b {
-                n.setSize(float2(self._title.isEmpty ? 0 : 100, 20), context, animation: animated ? Self.__anim0_1 : nil)
+            __profilerCause("title") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              if let n = self.__n0_1a {
+                  n.setText(self._title, context, animation: animated ? Self.__anim0_1 : nil)
+              }
+              if let n = self.__n0_1b {
+                  n.setSize(float2(self._title.isEmpty ? 0 : 100, 20), context, animation: animated ? Self.__anim0_1 : nil)
+              }
             }
           }
       }
@@ -602,21 +610,25 @@ struct AnimationMacroTests {
           }
 
           private func __update_on(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
+            __profilerCause("on") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              self.__swap0_0(context, animation: animated ? (self._fast ? .linear(0.1) : .spring()) as UIAnimation? : nil)
             }
-            self.__swap0_0(context, animation: animated ? (self._fast ? .linear(0.1) : .spring()) as UIAnimation? : nil)
           }
 
           private func __update_fast(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_0_0_0b {
-                n.setOpacity(self._fast ? 1 : 0.5, context, animation: transaction)
+            __profilerCause("fast") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_0_0_0b {
+                  n.setOpacity(self._fast ? 1 : 0.5, context, animation: transaction)
+              }
             }
           }
       }
@@ -733,12 +745,14 @@ struct AnimationMacroTests {
           }
 
           private func __update_rows(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            if let n = self.__n0a {
-                n.setItems(self._rows, context, animation: animated ? Self.__anim0_0 : nil)
+            __profilerCause("rows") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              if let n = self.__n0a {
+                  n.setItems(self._rows, context, animation: animated ? Self.__anim0_0 : nil)
+              }
             }
           }
 
@@ -930,16 +944,18 @@ struct AnimationMacroTests {
           }
 
           private func __update_big(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0b {
-                n.setFont(.system(size: self._big ? 24 : 14), context, animation: animated ? Self.__anim0_0 : nil)
-            }
-            if let n = self.__n0c {
-                n.setForegroundColor(self._big ? .red : .white, context, animation: transaction)
+            __profilerCause("big") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0b {
+                  n.setFont(.system(size: self._big ? 24 : 14), context, animation: animated ? Self.__anim0_0 : nil)
+              }
+              if let n = self.__n0c {
+                  n.setForegroundColor(self._big ? .red : .white, context, animation: transaction)
+              }
             }
           }
       }
@@ -1051,12 +1067,14 @@ struct AnimationMacroTests {
           }
 
           private func __update_shakes(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            if let n = self.__n0b {
-                n.setTrigger(self._shakes, context)
+            __profilerCause("shakes") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              if let n = self.__n0b {
+                  n.setTrigger(self._shakes, context)
+              }
             }
           }
       }
@@ -1169,12 +1187,14 @@ struct AnimationMacroTests {
           }
 
           private func __update_color(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            if let n = self.__n0a {
-                n.setColor(self._color, context, animation: animated ? (Self.fade) as UIAnimation? : nil)
+            __profilerCause("color") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              if let n = self.__n0a {
+                  n.setColor(self._color, context, animation: animated ? (Self.fade) as UIAnimation? : nil)
+              }
             }
           }
       }

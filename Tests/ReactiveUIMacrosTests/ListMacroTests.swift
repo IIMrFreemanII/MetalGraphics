@@ -230,21 +230,23 @@ struct ListMacroTests {
           }
 
           private func __update_rows(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
+            __profilerCause("rows") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_0b {
+                  n.setSize(float2(Float(self._rows.count), 6), context, animation: transaction)
+              }
+              if let n = self.__n0_1a {
+                  n.setItems(self._rows, context, animation: transaction)
+              }
+              if let n = self.__n0_2a {
+                  n.setItems(self._rows, context, animation: transaction)
+              }
+              self.__swap0_3(context, animation: transaction)
             }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_0b {
-                n.setSize(float2(Float(self._rows.count), 6), context, animation: transaction)
-            }
-            if let n = self.__n0_1a {
-                n.setItems(self._rows, context, animation: transaction)
-            }
-            if let n = self.__n0_2a {
-                n.setItems(self._rows, context, animation: transaction)
-            }
-            self.__swap0_3(context, animation: transaction)
           }
 
           public func appendRows(_ element: Item) {
@@ -442,13 +444,15 @@ struct ListMacroTests {
           }
 
           private func __update_tags(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0b {
-                n.setSize(float2(Float(self._tags.count), 6), context, animation: transaction)
+            __profilerCause("tags") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0b {
+                  n.setSize(float2(Float(self._tags.count), 6), context, animation: transaction)
+              }
             }
           }
 
@@ -643,23 +647,27 @@ struct ListMacroTests {
           }
 
           private func __update_people(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0a {
-                n.setItems(self._people, context, animation: transaction)
+            __profilerCause("people") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0a {
+                  n.setItems(self._people, context, animation: transaction)
+              }
             }
           }
 
           private func __update_selection(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            if let n = self.__n0a {
-                n.setSelection(self._selection, context)
+            __profilerCause("selection") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              if let n = self.__n0a {
+                  n.setSelection(self._selection, context)
+              }
             }
           }
 

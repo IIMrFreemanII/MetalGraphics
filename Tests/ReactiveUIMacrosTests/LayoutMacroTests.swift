@@ -129,22 +129,24 @@ struct LayoutMacroTests {
           }
 
           private func __update_wide(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_0b {
-                n.setLayoutPriority(self._wide ? 1 : 0, context, animation: transaction)
-            }
-            if let n = self.__n0_0c {
-                n.setWidth(self._wide ? 200 : 100, context, animation: transaction)
-            }
-            if let n = self.__n0_1a {
-                n.setMinLength(self._wide ? 20 : 0, context, animation: transaction)
-            }
-            if let n = self.__n0_2b {
-                n.setMaxWidth(self._wide ? .infinity : 50, context, animation: transaction)
+            __profilerCause("wide") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_0b {
+                  n.setLayoutPriority(self._wide ? 1 : 0, context, animation: transaction)
+              }
+              if let n = self.__n0_0c {
+                  n.setWidth(self._wide ? 200 : 100, context, animation: transaction)
+              }
+              if let n = self.__n0_1a {
+                  n.setMinLength(self._wide ? 20 : 0, context, animation: transaction)
+              }
+              if let n = self.__n0_2b {
+                  n.setMaxWidth(self._wide ? .infinity : 50, context, animation: transaction)
+              }
             }
           }
       }
@@ -361,23 +363,27 @@ struct LayoutMacroTests {
           }
 
           private func __update_count(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
+            __profilerCause("count") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              if let n = self.__n0_1o1_0_0_0a {
+                  n.setText("\\(self._count)", context, animation: animated ? Self.__anim0_1_0 : nil)
+              }
+              self.__swap0_1o1_0(context, animation: animated ? Self.__anim0_1_0 : nil)
             }
-            if let n = self.__n0_1o1_0_0_0a {
-                n.setText("\\(self._count)", context, animation: animated ? Self.__anim0_1_0 : nil)
-            }
-            self.__swap0_1o1_0(context, animation: animated ? Self.__anim0_1_0 : nil)
           }
 
           private func __update_front(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            if let n = self.__n0_0b {
-                n.setZIndex(self._front ? 1 : 0, context)
+            __profilerCause("front") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              if let n = self.__n0_0b {
+                  n.setZIndex(self._front ? 1 : 0, context)
+              }
             }
           }
       }
@@ -547,27 +553,31 @@ struct LayoutMacroTests {
           }
 
           private func __update_inset(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_0b {
-                n.setInset(Inset(.horizontal, self._inset), context, animation: transaction)
+            __profilerCause("inset") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_0b {
+                  n.setInset(Inset(.horizontal, self._inset), context, animation: transaction)
+              }
             }
           }
 
           private func __update_shift(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_2d {
-                n.setOffset(float2(self._shift, 0), context, animation: transaction)
-            }
-            if let n = self.__n0_3c {
-                n.setPoint(float2(self._shift, 10), context, animation: transaction)
+            __profilerCause("shift") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_2d {
+                  n.setOffset(float2(self._shift, 0), context, animation: transaction)
+              }
+              if let n = self.__n0_3c {
+                  n.setPoint(float2(self._shift, 10), context, animation: transaction)
+              }
             }
           }
       }
@@ -688,13 +698,15 @@ struct LayoutMacroTests {
           }
 
           private func __update_baseline(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0a {
-                n.setAlignment(self._baseline ? .firstTextBaseline : .center, context, animation: transaction)
+            __profilerCause("baseline") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0a {
+                  n.setAlignment(self._baseline ? .firstTextBaseline : .center, context, animation: transaction)
+              }
             }
           }
       }
@@ -919,27 +931,31 @@ struct LayoutMacroTests {
           }
 
           private func __update_wide(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_0a {
-                n.setHorizontalSpacing(self._wide ? 16 : 8, context, animation: transaction)
-            }
-            if let n = self.__n0_0_2_0b {
-                n.setGridCellColumns(self._wide ? 2 : 1, context, animation: transaction)
+            __profilerCause("wide") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_0a {
+                  n.setHorizontalSpacing(self._wide ? 16 : 8, context, animation: transaction)
+              }
+              if let n = self.__n0_0_2_0b {
+                  n.setGridCellColumns(self._wide ? 2 : 1, context, animation: transaction)
+              }
             }
           }
 
           private func __update_columns(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_1a {
-                n.setItems(self._columns, context, animation: transaction)
+            __profilerCause("columns") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_1a {
+                  n.setItems(self._columns, context, animation: transaction)
+              }
             }
           }
 
@@ -1177,13 +1193,15 @@ struct LayoutMacroTests {
           }
 
           private func __update_vertical(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_1a {
-                n.setLayout(self._vertical ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout()), context, animation: transaction)
+            __profilerCause("vertical") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_1a {
+                  n.setLayout(self._vertical ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout()), context, animation: transaction)
+              }
             }
           }
 
@@ -1320,25 +1338,27 @@ struct LayoutMacroTests {
           }
 
           private func __update_hovered(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0_0b {
-                n.setShape(self._hovered ? .capsule : .rect(cornerRadius: 4), context, animation: transaction)
-            }
-            if let n = self.__n0_0c {
-                n.setColor(self._hovered ? .red : .black, context, animation: transaction)
-            }
-            if let n = self.__n0_0c {
-                n.setLineWidth(self._hovered ? 2 : 1, context, animation: transaction)
-            }
-            if let n = self.__n0_1b {
-                n.setCornerRadius(self._hovered ? 12 : 4, context, animation: transaction)
-            }
-            if let n = self.__n0_1c {
-                n.setShape(self._hovered ? .circle : .rect, context, animation: transaction)
+            __profilerCause("hovered") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0_0b {
+                  n.setShape(self._hovered ? .capsule : .rect(cornerRadius: 4), context, animation: transaction)
+              }
+              if let n = self.__n0_0c {
+                  n.setColor(self._hovered ? .red : .black, context, animation: transaction)
+              }
+              if let n = self.__n0_0c {
+                  n.setLineWidth(self._hovered ? 2 : 1, context, animation: transaction)
+              }
+              if let n = self.__n0_1b {
+                  n.setCornerRadius(self._hovered ? 12 : 4, context, animation: transaction)
+              }
+              if let n = self.__n0_1c {
+                  n.setShape(self._hovered ? .circle : .rect, context, animation: transaction)
+              }
             }
           }
       }
@@ -1423,16 +1443,18 @@ struct LayoutMacroTests {
           }
 
           private func __update_hovered(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0b {
-                n.setRadius(self._hovered ? 12 : 4, context, animation: transaction)
-            }
-            if let n = self.__n0b {
-                n.setY(self._hovered ? 8 : 2, context, animation: transaction)
+            __profilerCause("hovered") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0b {
+                  n.setRadius(self._hovered ? 12 : 4, context, animation: transaction)
+              }
+              if let n = self.__n0b {
+                  n.setY(self._hovered ? 8 : 2, context, animation: transaction)
+              }
             }
           }
       }
@@ -1523,16 +1545,18 @@ struct LayoutMacroTests {
           }
 
           private func __update_focused(_ animated: Bool = true) {
-            guard let context = self.__context else {
-              self.__needsRefresh = true
-              return
-            }
-            let transaction = animated ? UITransaction.animation : nil
-            if let n = self.__n0b {
-                n.setRadius(self._focused ? 0 : 8, context, animation: transaction)
-            }
-            if let n = self.__n0c {
-                n.setMaterial(self._focused ? .thick : .thin, context)
+            __profilerCause("focused") {
+              guard let context = self.__context else {
+                self.__needsRefresh = true
+                return
+              }
+              let transaction = animated ? UITransaction.animation : nil
+              if let n = self.__n0b {
+                  n.setRadius(self._focused ? 0 : 8, context, animation: transaction)
+              }
+              if let n = self.__n0c {
+                  n.setMaterial(self._focused ? .thick : .thin, context)
+              }
             }
           }
       }

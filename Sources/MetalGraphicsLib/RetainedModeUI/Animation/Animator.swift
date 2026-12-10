@@ -52,6 +52,43 @@ public enum AnimatedProperty: UInt8, Sendable {
   case navigation
 }
 
+extension AnimatedProperty {
+  /// The property's name as the profiler's redraw causes spell it.
+  var profilerName: StaticString {
+    switch self {
+    case .color: "color"
+    case .size: "size"
+    case .width: "width"
+    case .height: "height"
+    case .inset: "inset"
+    case .spacing: "spacing"
+    case .lineSpacing: "lineSpacing"
+    case .opacity: "opacity"
+    case .offset: "offset"
+    case .transition: "transition"
+    case .slide: "slide"
+    case .keyframes: "keyframes"
+    case .fontSize: "fontSize"
+    case .center: "center"
+    case .radius: "radius"
+    case .origin: "origin"
+    case .cornerRadius: "cornerRadius"
+    case .lineWidth: "lineWidth"
+    case .trimFrom: "trimFrom"
+    case .trimTo: "trimTo"
+    case .rotation: "rotation"
+    case .scale: "scale"
+    case .morph: "morph"
+    case .pathValue: "pathValue"
+    case .shape: "shape"
+    case .offsetX: "offsetX"
+    case .offsetY: "offsetY"
+    case .progress: "progress"
+    case .navigation: "navigation"
+    }
+  }
+}
+
 /// Drives every running animation, once per frame, from `UIContext.update`.
 ///
 /// Nothing here is generic. Values are packed into `SIMD4<Float>`, running animations are one
@@ -137,6 +174,9 @@ public final class Animator {
         if self.running[i].to == target { return }
         self.remove(at: i)
       }
+      if Profiler.isRecording {
+        Profiler.redraw(element: element.profilerID, type: type(of: element), flags: [], cause: property.profilerName)
+      }
       apply(element, role ?? target, context)
       return
     }
@@ -173,6 +213,9 @@ public final class Animator {
       return
     }
 
+    if Profiler.isRecording {
+      Profiler.redraw(element: element.profilerID, type: type(of: element), flags: .animation, cause: property.profilerName)
+    }
     let now = context.clock()
     group?.retain()
     let entry = Running(

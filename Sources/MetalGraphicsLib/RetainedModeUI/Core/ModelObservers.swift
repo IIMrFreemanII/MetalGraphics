@@ -126,11 +126,14 @@ public final class ModelObservers: @unchecked Sendable {
 
   private func notifyOwn(from executor: ThreadExecutor, animation: UIAnimation?) {
     let windows = self.lock.withLock { self.windows }
-    for window in windows {
-      if window.executor === executor {
-        window.run()
-      } else {
-        window.schedule(animation)
+    // The readers run inside it, so what they invalidate is attributed to the write.
+    Profiler.withCause("model write", flags: .state) {
+      for window in windows {
+        if window.executor === executor {
+          window.run()
+        } else {
+          window.schedule(animation)
+        }
       }
     }
   }
