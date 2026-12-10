@@ -203,12 +203,11 @@ final class DockTabsTests: XCTestCase {
     for row in compare["rows"].array ?? [] { XCTAssertEqual(row["deltaPercent"].number ?? 1, 0, accuracy: 0.0001) }
   }
 
-  func testTheClaudeTabShowsTheChatPanel() async throws {
+  func testTheDockHasNoChatTab() async throws {
+    // The chat is the Agent app's: the dock holds the capture's panels only.
     _ = try await run("profiler.synthetic")
-    try window.tap("Claude")
-    app.settle()
-    XCTAssertEqual(ProfilerSession.shared.bottomTab, .claude)
-    XCTAssertTrue(window.shows("Ask Claude about this capture"), "\(window.shownTexts)")
+    XCTAssertEqual(BottomTab.allCases.map(\.title), ["Flame graph", "Stats", "Redraws", "Allocations", "Compare"])
+    XCTAssertFalse(window.shows("Claude"), "\(window.shownTexts)")
   }
 
   func testTheLegendShowsEveryPhaseNameInFull() async throws {

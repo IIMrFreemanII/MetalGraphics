@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MetalGraphicsAgent
+import MetalGraphicsAgentUI
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 
@@ -24,6 +25,11 @@ enum ProfilerApp {
     if AutomationHost.runHeadlessIfRequested(automation) { return }
     RetainedApplication.run(scenes: [scene]) {
       AutomationHost.enableLiveIfRequested(commands: automationCommands)
+      // The agent link: the Agent app (`swift run Agent`) holds the chat and drives the Profiler's
+      // tools and panel hooks through it (debug builds).
+      let link = ProfilerAgent.shared.session.link
+      AgentPanelLink.serve(ProfilerPanelHost.shared, on: link)
+      link.serveIfEnabled(app: "Profiler")
       start()
     } menus: { _, _ in }
   }

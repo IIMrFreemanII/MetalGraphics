@@ -10,9 +10,10 @@ struct ZoneRef: Equatable {
   var index: Int
 }
 
-/// The tabs of the bottom dock.
+/// The tabs of the bottom dock. (No chat tab: the chat is the Agent app's, which drives the
+/// Profiler over its agent link.)
 enum BottomTab: String, CaseIterable {
-  case flame, stats, redraws, allocations, compare, claude
+  case flame, stats, redraws, allocations, compare
 
   var title: String {
     switch self {
@@ -21,7 +22,6 @@ enum BottomTab: String, CaseIterable {
     case .redraws: "Redraws"
     case .allocations: "Allocations"
     case .compare: "Compare"
-    case .claude: "Claude"
     }
   }
 }

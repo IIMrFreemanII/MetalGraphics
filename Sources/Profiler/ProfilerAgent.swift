@@ -92,7 +92,7 @@ final class ProfilerAgentHost: AgentSessionHost {
             description: "The capture on screen against the baseline: frame statistics of both and every zone's mean side by side, the biggest relative changes first. An error without a baseline.",
             schema: S.object([:]), effect: .readOnly),
       .init(name: "profile_select",
-            description: "Shows something to the user in the Profiler: select a frame (frame), a zone by name in it (zone) and/or a bottom tab (tab: flame, stats, redraws, allocations, compare, claude). Returns the new selection.",
+            description: "Shows something to the user in the Profiler: select a frame (frame), a zone by name in it (zone) and/or a bottom tab (tab: flame, stats, redraws, allocations, compare). Returns the new selection.",
             schema: S.object(["frame": S.integer, "zone": S.string, "tab": S.oneOf(BottomTab.allCases.map(\.rawValue))]), effect: .view),
     ]
   }

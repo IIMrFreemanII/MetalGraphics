@@ -41,7 +41,6 @@ final class BottomDock: SessionObserver {
     case .redraws: RedrawsTab()
     case .allocations: AllocationsTab()
     case .compare: CompareTab()
-    case .claude: ChatPanel(host: ProfilerPanelHost.shared)
     }
   }
 }
