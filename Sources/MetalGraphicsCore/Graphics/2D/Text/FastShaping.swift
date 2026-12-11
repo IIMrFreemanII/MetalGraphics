@@ -451,17 +451,18 @@ final class FastFace {
 /// A thread's fast-path state: its switch, its faces by font, and scratch for one paragraph's
 /// characters, glyphs and advances, kept between paragraphs so a label allocates nothing.
 package final class FastShapingState {
+  // Per thread, read per label shaped: its fields skip the runtime exclusivity check.
   /// Off makes every paragraph take Core Text: the tests' and the benchmark's switch.
-  package var isEnabled = true
+  @exclusivity(unchecked) package var isEnabled = true
 
-  private var faces: [TextFont: FastFace] = [:]
-  private var lastFont: TextFont? = nil
-  private var lastFace: FastFace? = nil
-  private var generation = FontManager.facesGeneration
+  @exclusivity(unchecked) private var faces: [TextFont: FastFace] = [:]
+  @exclusivity(unchecked) private var lastFont: TextFont? = nil
+  @exclusivity(unchecked) private var lastFace: FastFace? = nil
+  @exclusivity(unchecked) private var generation = FontManager.facesGeneration
 
-  fileprivate var characters = Scratch<UInt16>()
-  fileprivate var glyphs = Scratch<CGGlyph>()
-  fileprivate var advances = Scratch<Double>()
+  @exclusivity(unchecked) fileprivate var characters = Scratch<UInt16>()
+  @exclusivity(unchecked) fileprivate var glyphs = Scratch<CGGlyph>()
+  @exclusivity(unchecked) fileprivate var advances = Scratch<Double>()
 
   package init() {}
 

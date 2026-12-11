@@ -28,6 +28,8 @@ protocol EscapeCancellable: AnyObject {
 }
 
 public class UIContext {
+  // The paint-order columns, clip, effect and paint-group tables the render walk reads per element
+  // are `@exclusivity(unchecked)`, argued at the top of `UIElement`.
   private var renderableViews: [ObjectIdentifier : UIRenderableElement] = [:]
   private var hittableViews: [ObjectIdentifier : any Hittable] = [:]
 
@@ -38,7 +40,7 @@ public class UIContext {
   /// Sorting the registry by a per-element depth instead left ties — a `Background` and its
   /// content shared one — to dictionary hash order, and a background could cover what it sits
   /// behind.
-  private var paintOrder: [UIRenderableElement] = []
+  @exclusivity(unchecked) private var paintOrder: [UIRenderableElement] = []
 
   /// Registered hittable views in the same tree pre-order, so the last one is the one drawn on
   /// top. Built by the same walk as `paintOrder`, which is what keeps what is clicked and what
@@ -54,8 +56,8 @@ public class UIContext {
   /// up its own chain.
   private var effectOrder: [UIElement] = []
   private var effectParents: [Int] = []
-  private var effectResolved: [EffectState] = []
-  private var paintEffects: [Int] = []
+  @exclusivity(unchecked) private var effectResolved: [EffectState] = []
+  @exclusivity(unchecked) private var paintEffects: [Int] = []
 
   /// Every `ShadowElement` in the tree, in pre-order like `effectOrder`. `shadowParents[i]` is
   /// the nearest shadow above `shadowOrder[i]`, or -1, `shadowEffects[i]` the nearest effect at
@@ -67,7 +69,7 @@ public class UIContext {
   private var shadowEffects: [Int] = []
   private var shadowClips: [Int] = []
   private var shadowResolved: [ShadowState] = []
-  private var paintShadows: [Int] = []
+  @exclusivity(unchecked) private var paintShadows: [Int] = []
 
   /// Every `BlurElement` in the tree, in pre-order like `shadowOrder`. `blurParents[i]` is the
   /// nearest blur above `blurOrder[i]`, or -1, `blurEffects[i]` the nearest effect at or above
@@ -76,21 +78,21 @@ public class UIContext {
   private var blurOrder: [BlurElement] = []
   private var blurParents: [Int] = []
   private var blurEffects: [Int] = []
-  private var blurResolved: [Float] = []
-  private var paintBlurs: [Int] = []
+  @exclusivity(unchecked) private var blurResolved: [Float] = []
+  @exclusivity(unchecked) private var paintBlurs: [Int] = []
 
   /// Every `TextStyleElement` that sets a colour, in pre-order; `paintForegrounds[i]` is the
   /// nearest one above `paintOrder[i]`, or -1. Nearest wins, so there is nothing to resolve: the
   /// render loop hands the renderer that one's colour, which its texts draw in.
-  private var foregroundOrder: [TextStyleElement] = []
-  private var paintForegrounds: [Int] = []
+  @exclusivity(unchecked) private var foregroundOrder: [TextStyleElement] = []
+  @exclusivity(unchecked) private var paintForegrounds: [Int] = []
 
   /// Every mounted `ThemeScopeElement` in the tree, in pre-order; `paintThemes[i]` is the
   /// nearest one above `paintOrder[i]`, or -1 for the window's theme. Nearest wins, as for
   /// foregrounds: the render loop hands the renderer that scope's theme. Empty, and never read,
   /// in a window without scopes.
-  private var themeOrder: [ThemeScopeElement] = []
-  private var paintThemes: [Int] = []
+  @exclusivity(unchecked) private var themeOrder: [ThemeScopeElement] = []
+  @exclusivity(unchecked) private var paintThemes: [Int] = []
   /// How many scopes are mounted: while none are, nothing looks for one.
   private var themeScopeCount = 0
 
@@ -104,14 +106,14 @@ public class UIContext {
   /// rounded clip at or above it, or -1, and `clipGPU[i]` its index in this frame's
   /// `Graphics2D` clip table, or -1 until something is drawn under it.
   private var clipOrder: [UIElement] = []
-  private var clipParents: [Int] = []
+  @exclusivity(unchecked) private var clipParents: [Int] = []
   private var clipEffects: [Int] = []
-  private var clipResolved: [ClipRect] = []
-  private var clipOwnRects: [ClipRect] = []
-  private var clipRadii: [float4] = []
-  private var clipRounded: [Int] = []
-  private var clipGPU: [Int32] = []
-  private var paintClips: [Int] = []
+  @exclusivity(unchecked) private var clipResolved: [ClipRect] = []
+  @exclusivity(unchecked) private var clipOwnRects: [ClipRect] = []
+  @exclusivity(unchecked) private var clipRadii: [float4] = []
+  @exclusivity(unchecked) private var clipRounded: [Int] = []
+  @exclusivity(unchecked) private var clipGPU: [Int32] = []
+  @exclusivity(unchecked) private var paintClips: [Int] = []
   private var hitClips: [Int] = []
   /// The nearest element of `hitOrder` each sits in, or -1: what a hover spreads out along.
   private var hitParents: [Int32] = []
@@ -941,7 +943,7 @@ public class UIContext {
   /// check that skipping changes no pixel.
   nonisolated(unsafe) package static var cullsOutsideClips = true
   /// How many elements the last `render` skipped as drawing outside their clip.
-  package private(set) var paintsCulled = 0
+  @exclusivity(unchecked) package private(set) var paintsCulled = 0
 
   /// Whether paint-order element `index`, which says it draws inside its `paintBounds`, misses
   /// `visible` once the effects above it apply. Something casting a shadow or blurred reaches past
@@ -2030,25 +2032,25 @@ public class UIContext {
     static let unbounded: UInt8 = 1 << 1
   }
 
-  private var paintGroups: [PaintGroup] = []
+  @exclusivity(unchecked) private var paintGroups: [PaintGroup] = []
   /// The element each group stands for, whose stamps say whether its bounds may have moved.
-  private var paintGroupElements: [UIElement] = []
+  @exclusivity(unchecked) private var paintGroupElements: [UIElement] = []
   /// For each entry of `paintOrder`, the outermost group starting there, or -1.
-  private var paintGroupHead: [Int32] = []
+  @exclusivity(unchecked) private var paintGroupHead: [Int32] = []
   /// Every group's bounds are to be computed afresh: the groups were rebuilt.
-  private var paintGroupBoundsStale = true
+  @exclusivity(unchecked) private var paintGroupBoundsStale = true
   /// The positioning epoch of the last bounds refresh: stamps after it mark what moved since.
-  private var paintBoundsCleanStamp: UInt32 = 0
+  @exclusivity(unchecked) private var paintBoundsCleanStamp: UInt32 = 0
   private var collectGhosts = 0
   private var collectingPreview = false
 
   /// Whether `render` skips whole subtrees that draw outside what shows. Off only to compare.
   nonisolated(unsafe) package static var skipsPaintSubtrees = true
   /// How many entries the last `render` walked one by one, and how many groups it skipped whole.
-  package private(set) var paintsWalked = 0
-  package private(set) var paintGroupsSkipped = 0
+  @exclusivity(unchecked) package private(set) var paintsWalked = 0
+  @exclusivity(unchecked) package private(set) var paintGroupsSkipped = 0
   /// How many groups the last bounds refresh recomputed. For tests.
-  package private(set) var paintGroupsRefreshed = 0
+  @exclusivity(unchecked) package private(set) var paintGroupsRefreshed = 0
 
   private func rebuildPaintGroupHeads() {
     Self.refill(&self.paintGroupHead, -1, self.paintOrder.count)
@@ -2194,7 +2196,7 @@ public class UIContext {
   /// How many frames a render verification found drawn differently. What tests read.
   package nonisolated(unsafe) static var renderVerifyFailures = 0
   private var renderVerifyExpected: [Int32] = []
-  private var renderVerifyDrawn: [Int32] = []
+  @exclusivity(unchecked) private var renderVerifyDrawn: [Int32] = []
 
   /// The entries a walk that skips no subtree draws, by the same per-entry rules as `render`.
   private func expectedDrawnEntries(window: ClipRect, culls: Bool, hasShadows: Bool, hasBlurs: Bool) {

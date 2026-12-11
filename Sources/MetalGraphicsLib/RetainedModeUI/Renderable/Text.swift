@@ -68,14 +68,14 @@ public class Text : UIRenderableElement {
   /// The resolved style is the model; these are the presentation. Text is shaped only at the
   /// model size — the one it animates to — and drawn scaled in between, so an animated size
   /// costs no shaping per frame. Its line breaks are the ones of the final size throughout.
-  private var presentedColor: float4? = nil
-  private var presentedFontSize: Float? = nil
+  @exclusivity(unchecked) private var presentedColor: float4? = nil
+  @exclusivity(unchecked) private var presentedFontSize: Float? = nil
   /// The colour `TextStyleElement`s gave it when last drawn: where an animation of its own
   /// colour starts from.
-  private var lastForeground: float4? = nil
+  @exclusivity(unchecked) private var lastForeground: float4? = nil
 
-  public var position: SIMD2<Float> = .init()
-  public var size: SIMD2<Float> = .init()
+  @exclusivity(unchecked) public var position: SIMD2<Float> = .init()
+  @exclusivity(unchecked) public var size: SIMD2<Float> = .init()
   // Picked by `calcSize` for the space layout offered, and drawn as is every frame.
   private var layout = TextLayout() {
     didSet {
@@ -84,43 +84,43 @@ public class Text : UIRenderableElement {
       self.layoutSize = self.layout.size
     }
   }
-  private var layoutFirstBaseline: Float = 0
-  private var layoutSize: float2 = .zero
+  @exclusivity(unchecked) private var layoutFirstBaseline: Float = 0
+  @exclusivity(unchecked) private var layoutSize: float2 = .zero
   // The last few layouts shaped, and the space each was shaped for, most recent last; emptied
   // when what is shaped changes. Shaping is the expensive part of layout. A stack measures a
   // text at its narrowest and widest before it settles on a width, and a relayout caused by
   // anything else — a sibling's animated size, say, or this text's own animated size — asks for
   // the same shapes again, so they are kept rather than reshaped.
-  private var shaped: [(maxSize: float2, layout: TextLayout, breaks: [Int]?)] = []
+  @exclusivity(unchecked) private var shaped: [(maxSize: float2, layout: TextLayout, breaks: [Int]?)] = []
   private static let shapedCapacity = 4
   /// The layout at its ideal size, unconstrained: what every proposal at least as large gives, so
   /// those are answered with it and never shaped. Nil until asked for, and when what is shaped
   /// changes.
-  private var ideal: TextLayout? = nil
+  @exclusivity(unchecked) private var ideal: TextLayout? = nil
   /// The layout at no width, a stack's question for a text's minimum: kept apart from `shaped`
   /// as `ideal` is, since a live resize adds two new widths every frame and would evict it, and
   /// at no width every cluster is a line of its own, the most expensive layout to make.
-  private var narrowest: (maxSize: float2, layout: TextLayout)? = nil
+  @exclusivity(unchecked) private var narrowest: (maxSize: float2, layout: TextLayout)? = nil
   /// Layouts cut short by a height, by width and how many lines they keep: every height that
   /// keeps as many lines gives the same layout.
-  private var cut: [(width: Float, lines: Int, layout: TextLayout)] = []
+  @exclusivity(unchecked) private var cut: [(width: Float, lines: Int, layout: TextLayout)] = []
   /// Layouts at no width cut short by a height, by that height (`narrowLayout`).
-  private var narrowCut: [(height: Float, layout: TextLayout)] = []
+  @exclusivity(unchecked) private var narrowCut: [(height: Float, layout: TextLayout)] = []
   /// The runs as shaped once, typesetter included, kept so a new width only breaks lines.
   private var source: ShapingSource? = nil
   /// The runs need Core Text at every width: the fast path declined them for what they hold.
-  private var fastDeclined = false
+  @exclusivity(unchecked) private var fastDeclined = false
   /// The widest width the fast path found too narrow for the runs on one line; no narrower one
   /// is tried.
-  private var fastTooWide: Float = -.infinity
+  @exclusivity(unchecked) private var fastTooWide: Float = -.infinity
 
   /// Set when the runs or a style layer change: `resolved` is out of date.
-  private var styleDirty = true
+  @exclusivity(unchecked) private var styleDirty = true
   /// The `TextScope.current` `resolved` was made under, and its interned id
   /// (`TextScope.currentID`): a measure compares the ids, not the environments.
   private var resolvedScope = TextEnvironment()
-  private var resolvedScopeID: UInt32 = .max
-  private var resolved = ResolvedText()
+  @exclusivity(unchecked) private var resolvedScopeID: UInt32 = .max
+  @exclusivity(unchecked) private var resolved = ResolvedText()
 
   public init(_ text: String) {
     self.runs = [TextRun(text)]
@@ -594,12 +594,12 @@ public class Text : UIRenderableElement {
   }
 
   public override func render(_ renderer: Graphics2D, _ effect: EffectState) {
-    self.lastForeground = renderer.textForeground
+    self.lastForeground = renderer.currentTextForeground
     guard effect.opacity > 0 else { return }
     var color = self.displayedColor
     color.w *= effect.opacity
     // origin -> top left
-    let origin = effect.apply(to: self.position) - renderer.size * 0.5
+    let origin = effect.apply(to: self.position) - renderer.halfSize
     let scale = effect.scale * self.fontScale
     guard self.resolved.hasPaints else {
       renderer.draw(textLayout: self.layout, at: origin, color: color, scale: scale)

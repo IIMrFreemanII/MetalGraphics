@@ -48,13 +48,15 @@ struct GridArgBuffer {
 }
 
 package final class GraphicsGrid2D {
-  public var size: int2
-  public var cellSize: Float
-  public var position: float2
-  public var bounds: BoundingBox2D
-  public var cells: [GridCell] = []
-  package var shapesPerCell: [[FiledShape]] = []
-  public var shapesPerCellCount: Int = 0
+  // What filing a shape touches is `@exclusivity(unchecked)`: a grid belongs to its renderer, on
+  // one window's thread, and nothing run while a cell array is mutated reaches the grid again.
+  @exclusivity(unchecked) public var size: int2
+  @exclusivity(unchecked) public var cellSize: Float
+  @exclusivity(unchecked) public var position: float2
+  @exclusivity(unchecked) public var bounds: BoundingBox2D
+  @exclusivity(unchecked) public var cells: [GridCell] = []
+  @exclusivity(unchecked) package var shapesPerCell: [[FiledShape]] = []
+  @exclusivity(unchecked) public var shapesPerCellCount: Int = 0
   public var cellBuffer: MTLBuffer!
   public var cellBufferCount: Int = 0
   public var gridArgBuffer: MTLBuffer!

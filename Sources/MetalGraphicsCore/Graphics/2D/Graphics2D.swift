@@ -247,7 +247,8 @@ public final class Graphics2D {
   // mutated touches the same property (`fileShapes` walks `drawLog` in place and reads only the
   // clips and the grid meanwhile), so no two accesses to one overlap. Keep it so. The attribute
   // covers only accesses compiled in this module: another module reading `size` or `theme` is
-  // still checked, so a hot loop elsewhere reads them once.
+  // still checked, so per-element code elsewhere reads them once, or through the inlinable
+  // `halfSize` and `currentTextForeground`, whose reads are compiled here.
   @exclusivity(unchecked) private var depth = Float()
   lazy package var grid: GraphicsGrid2D = .init(position: float2(), size: int2(10, 10), cellSize: Float(50), graphics: self)
   package var resizeCb: (() -> Void)?
@@ -271,6 +272,14 @@ public final class Graphics2D {
 
   /// The window's size in points, as of the frame's `UIContext.update`.
   @exclusivity(unchecked) public package(set) var size = float2()
+
+  /// Half of `size`: where the window's top left is in the centred space shapes are drawn in.
+  /// For per-element drawing in other modules. This module compiles the read, so it carries no
+  /// exclusivity check, while `renderer.size` written in another module pays one.
+  @inlinable public var halfSize: float2 { self.size * 0.5 }
+
+  /// `textForeground`, read without an exclusivity check from other modules, as `halfSize` is.
+  @inlinable public var currentTextForeground: float4? { self.textForeground }
   /// Seconds the window has been drawing for, handed to the shaders.
   public var time: Float = 0
   /// The look to draw with: the window's `UIContext.theme`, handed over at the start of each

@@ -8,14 +8,14 @@ import simd
 /// and takes the child's length, as SwiftUI's does.
 public class Frame : SingleChildElement {
   /// nil takes the child's width.
-  public var width: Float?
+  @exclusivity(unchecked) public var width: Float?
   /// nil takes the child's height.
-  public var height: Float?
-  public var alignment: Alignment = .center
+  @exclusivity(unchecked) public var height: Float?
+  @exclusivity(unchecked) public var alignment: Alignment = .center
 
   // What the last layout pass sized it to, and offered its child.
-  private var committedSize: float2 = .init()
-  private var childProposalUsed = ProposedSize.unspecified
+  @exclusivity(unchecked) private var committedSize: float2 = .init()
+  @exclusivity(unchecked) private var childProposalUsed = ProposedSize.unspecified
 
   /// Setting it fixes both lengths. Reading it gives the size the last layout pass gave the
   /// frame, which is the same unless a length is nil.

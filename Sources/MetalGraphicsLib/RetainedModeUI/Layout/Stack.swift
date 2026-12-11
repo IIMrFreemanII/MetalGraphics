@@ -26,7 +26,7 @@ public class StackElement : MultiChildElement {
   /// 0 for a horizontal stack, 1 for a vertical one.
   let axis: Int
 
-  public var spacing: Float = 0
+  @exclusivity(unchecked) public var spacing: Float = 0
 
   /// The guide children are lined up on across the stack.
   var crossKey: AlignmentKey { AlignmentKey(axis: 1 - self.axis, .fraction(0.5)) }

@@ -398,9 +398,10 @@ found by counting `swift_beginAccess` calls per function in the release test bin
 or in branches the rows don't take (images, icons, charts).
 
 Two limits:
-- **The attribute covers only accesses compiled in the declaring module.** Retained `Text.render`
-  reading `renderer.size` and `renderer.textForeground` is still checked: two checks per label,
-  about 2 % of its draw.
+- **The attribute covers only accesses compiled in the declaring module.** Another module
+  reading `renderer.size` is still checked. An `@inlinable` getter compiled in the declaring
+  module carries the unchecked access across, as `Graphics2D.halfSize` and
+  `currentTextForeground` do (step 5).
 - **Debug builds lose the check on these properties too.**
 
 `ImmediatePassBenchTests`, release, median of three runs, ns/node, against the unchecked build
@@ -419,7 +420,35 @@ measured in the same sitting:
 
 That is 45–100 % of what the global flag would win (most of it for the 10k rows and memoised rows, under half for rows-1k draw and deep-1k). The rest, with no runtime checks left on
 those paths, is the code around the checks that the global flag lets the optimiser simplify.
-Retained UI's own classes (`UIContext.render` and `UIElement`) are not covered yet.
+
+**Done (step 5, the retained UI).** The same treatment for the retained passes, found by
+counting checks per function and then sampling `RetainedPassBenchTests` (the redraw screen,
+8,512 elements, timed per element in release):
+- `UIElement`: mounted, leaving, hidden, container, role bits, stack axis, traits, placement,
+  `positionsEveryPass`;
+- `SingleChildElement.child`;
+- `Frame`'s width, height, alignment and committed sizes;
+- `StackElement.spacing`;
+- `Text`'s layout caches (`shaped`, `narrowest`, `cut`, `narrowCut`, `ideal`), its resolved style
+  and presented colour;
+- `UIContext`'s paint-order, clip, effect and paint-group tables;
+- `ThreadState`'s pass counters and scratch;
+- in Core: `GraphicsGrid2D`'s cells (filing every shape) and `FastShapingState` (per label shaped).
+
+`Text.render` reads the renderer through the new inlinable `halfSize` and
+`currentTextForeground`. The argument is at the top of `UIElement`. Before / after / unchecked
+build, ns per element:
+
+| Pass | Before | After | Unchecked ceiling |
+| --- | ---: | ---: | ---: |
+| Full layout | 350.5 | 192.1 | 187.4 |
+| Render walk | 27.3 | 20.3 | 20.4 |
+| Draw (walk, filing, encoding) | 75.3 | 55.2 | 53.7 |
+| The bar's frame (s2) | 130.6 | 136.3 | 130.7 |
+
+That is 90–100 % of the ceiling. The bar's frame does not move even with checks off
+everywhere: its cost is elsewhere. The grid change also helps immediate draw (deep-1k 83 → 70
+ns/node).
 
 ---
 
@@ -651,9 +680,16 @@ runtime check on what they touch per node or per shape. In the release pass benc
 - draw −22 % (112 → 88);
 - layout −15 % (23.5 → 19.9).
 
-That is 45–100 % of the global flag's ceiling; details under H5. Not re-profiled in the apps.
-Next: the retained UI's own classes (`UIContext.render`, `UIElement`), whose per-element
-accesses are still checked.
+That is 45–100 % of the global flag's ceiling; details under H5.
+
+**Retained, done (H5 step 5).** On the redraw screen, in `RetainedPassBenchTests`:
+- full layout 351 → 192 ns per element;
+- the render walk 27 → 20;
+- draw 75 → 55.
+
+That is 90–100 % of the ceiling. The redraw bar's own frame is unchanged even with checks off
+everywhere, so what is left of retained s2 is not exclusivity. Neither step has been re-profiled
+in the apps.
 
 ## Order
 
