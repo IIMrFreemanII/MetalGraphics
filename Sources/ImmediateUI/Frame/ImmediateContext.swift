@@ -152,6 +152,20 @@ public final class ImmediateContext {
     get { self.memoFrame.enabled }
     set { self.memoFrame.enabled = newValue }
   }
+  /// Whether adjacent memo copies are made as one (`flushMemoBatch`). Tests turn it off to compare.
+  var memoBatching: Bool {
+    get { self.memoFrame.batching }
+    set { self.memoFrame.batching = newValue }
+  }
+  /// The memo copies not made yet: a range of last frame's nodes and side rows that adjacent
+  /// memos extend, the open container it goes under, and the memos in it. Flushed before anything
+  /// else reads or appends to this frame's node columns.
+  @exclusivity(unchecked) @usableFromInline var memoBatchPending = false
+  @exclusivity(unchecked) var memoBatch = MemoState()
+  @exclusivity(unchecked) var memoBatchParent: Int32 = 0
+  @exclusivity(unchecked) var memoBatchSlots = Column<Int32>(capacity: 16)
+  /// How many batches were copied (a flush is one copy per column), since the context was made.
+  var memoFlushes = 0
   /// How many memo closures ran, how many ranges were copied, and how many copies layout kept
   /// last frame's sizes and places for, since the context was made.
   var memoRecords = 0
@@ -344,6 +358,7 @@ public final class ImmediateContext {
     self.lastFocusOrder.deallocate()
     self.memos.deallocate()
     self.memoRuns.deallocate()
+    self.memoBatchSlots.deallocate()
     #if DEBUG
     self.seenIDs.deallocate()
     #endif
@@ -399,6 +414,8 @@ public final class ImmediateContext {
     swap(&self.focusOrder, &self.lastFocusOrder)
     self.focusOrder.removeAll()
     self.memoRuns.removeAll()
+    self.memoBatchPending = false
+    self.memoBatchSlots.removeAll()
     var memo = self.memoFrame
     memo.depth = 0
     memo.frame = self.frame
@@ -436,6 +453,7 @@ public final class ImmediateContext {
   /// and hashes what will be drawn.
   package func endFrame() {
     precondition(self.stack.count == 1, "ImmediateUI: \(self.stack.count - 1) container(s) left open at the end of the frame")
+    self.flushMemoBatch()
     self.recordTooltip()
     self.nodes.end[0] = Int32(self.nodes.count)
     self.isRecording = false
@@ -555,6 +573,7 @@ public final class ImmediateContext {
     _ kind: NodeKind, _ style: Style, id: UInt64 = 0, spacing: Float = 0, align: float2 = float2(0.5, 0.5),
     flags: NodeFlags = [], payload: Int32 = -1, interact: Int32 = -1, meta: Int32 = -1
   ) -> Int32 {
+    if self.memoBatchPending { self.flushMemoBatch() }
     var spec = style.spec
     spec.spacing = style.spacing.isNaN ? spacing : style.spacing
     spec.align = float2(style.align.x.isNaN ? align.x : style.align.x, style.align.y.isNaN ? align.y : style.align.y)
@@ -607,6 +626,7 @@ public final class ImmediateContext {
   /// Closes the innermost open container.
   @inlinable
   func close() {
+    if self.memoBatchPending { self.flushMemoBatch() }
     let s = self.stack
     self.nodes.close(at: s.base[s.count - 1])
     self.stack.count -= 1

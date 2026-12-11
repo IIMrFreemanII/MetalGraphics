@@ -67,6 +67,7 @@ extension ImmediateContext {
   /// above it when it is not the first. With a `label` it is the label at the leading edge and
   /// `content` at the trailing one (`LabeledContent`); without, the content fills the row.
   public func formRow(_ label: ImText = .empty, _ style: Style = .none, content: () -> Void) {
+    self.flushMemoBatch()
     if self.nodes.firstChild[self.current] >= 0 {
       // The retained separator starts at the rows' leading inset and runs to the card's edge.
       self.open(.vstack, Style().frame(maxWidth: .infinity).padding(top: 0, leading: FormLayout.rowInset.x), align: float2(0, 0))

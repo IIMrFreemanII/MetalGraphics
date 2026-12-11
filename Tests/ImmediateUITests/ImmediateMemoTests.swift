@@ -343,4 +343,164 @@ final class ImmediateMemoTests: XCTestCase {
     h.step(frames: 5)
     XCTAssertEqual(box.runs, 5, "it asks for frames: it runs every frame")
   }
+
+  // MARK: Batched copies
+
+  final class BatchModel: @unchecked Sendable {
+    var versions = [Int](repeating: 0, count: 12)
+    var runs = 0
+    /// Rows 0..<6 under one container and 6..<12 under another.
+    var split = false
+    /// Rows inside a scroll view.
+    var scrolled = false
+  }
+
+  private func batchHarness(_ m: BatchModel, batching: Bool) -> ImmediateHarness {
+    let h = ImmediateHarness(size: float2(360, 400)) { ui in
+      @inline(__always) func row(_ i: Int) {
+        ui.memo(index: i, key: MemoKey(i).with(m.versions[i]).value) {
+          m.runs += 1
+          ui.hstack(.frame(height: 20).spacing(6).fill(.horizontal)) {
+            ui.rect(.accent, .frame(width: 10, height: 10))
+            ui.text("Item \(i) v\(m.versions[i])", lineLimit: 1)
+            if i % 4 == 0 { _ = ui.button("Tap \(i)") }
+          }
+        }
+      }
+      ui.vstack(.fill().padding(8).spacing(2).alignment(.topLeading)) {
+        ui.text("Header")
+        if m.scrolled {
+          ui.scroll("list", .frame(width: 340, height: 300)) {
+            ui.vstack(.alignment(.leading).spacing(2)) { for i in 0..<12 { row(i) } }
+          }
+        } else if m.split {
+          ui.vstack(.alignment(.leading).spacing(2)) { for i in 0..<6 { row(i) } }
+          ui.vstack(.alignment(.leading).spacing(2)) { for i in 6..<12 { row(i) } }
+        } else {
+          ui.vstack(.alignment(.leading).spacing(2)) { for i in 0..<12 { row(i) } }
+        }
+        ui.text("Footer")
+      }
+    }
+    h.context.memoBatching = batching
+    h.context.invalidateRender()
+    h.step(frames: 3)
+    return h
+  }
+
+  /// What a frame's node columns say, with side-column rows read through (their indices move
+  /// when a widget appends side rows before the batch is flushed).
+  private func dump(_ h: ImmediateHarness) -> [String] {
+    let n = h.context.nodes
+    var out: [String] = []
+    for i in 0..<n.count {
+      var line = "\(i) \(n.kind[i]) p\(n.parent[i]) f\(n.firstChild[i]) l\(n.lastChild[i]) n\(n.nextSibling[i]) e\(n.end[i])"
+      line += " id\(n.id[i]) fl\(n.flags[i].rawValue) th\(n.themeIndex[i]) i\(n.interact[i] >= 0)"
+      line += " r\(n.rect[i]) c\(n.clip[i]) s\(n.size[i]) m\(n.minSize[i]) sp\(n.spec[i].spacing)"
+      if n.paint[i] >= 0 { line += " paint\(n.paints[n.paint[i]].fill)" }
+      if n.kind[i] == .text {
+        let t = n.texts[n.payload[i]]
+        line += " text'\(h.context.string(t.text))' \(t.hash) \(t.color)"
+      }
+      if n.meta[i] >= 0 { line += " meta'\(h.context.string(n.metas[n.meta[i]].label))'" }
+      out.append(line)
+    }
+    return out
+  }
+
+  func testAdjacentMemosCopyAsOneBatch() {
+    let m = BatchModel()
+    let h = batchHarness(m, batching: true)
+    let c = h.context
+    m.runs = 0
+    let copies = c.memoCopies, flushes = c.memoFlushes
+    h.step()
+    XCTAssertEqual(m.runs, 0)
+    XCTAssertEqual(c.memoCopies - copies, 12, "every row was copied")
+    XCTAssertEqual(c.memoFlushes - flushes, 1, "twelve adjacent rows made as one copy")
+  }
+
+  func testABatchIsBrokenByARecordedRowInTheMiddle() {
+    let m = BatchModel()
+    let h = batchHarness(m, batching: true)
+    let c = h.context
+    m.versions[5] += 1
+    m.runs = 0
+    let copies = c.memoCopies, flushes = c.memoFlushes
+    h.step()
+    XCTAssertEqual(m.runs, 1)
+    XCTAssertEqual(c.memoCopies - copies, 11)
+    XCTAssertEqual(c.memoFlushes - flushes, 2, "rows 0-4 and rows 6-11")
+    h.step()
+    XCTAssertEqual(c.memoFlushes - flushes, 3, "a settled frame is one batch again")
+  }
+
+  func testABatchIsBrokenByAHoveredRow() {
+    let m = BatchModel()
+    let h = batchHarness(m, batching: true)
+    let c = h.context
+    guard let tap = h.rect("Tap 4") else { return XCTFail("no Tap 4") }
+    h.move(to: float2(tap.x + tap.z / 2, tap.y + tap.w / 2))
+    // Settled again under the pointer? The hovered row runs each frame: a break at it.
+    let flushes = c.memoFlushes
+    m.runs = 0
+    h.step()
+    XCTAssertGreaterThan(m.runs, 0, "the hovered row ran")
+    XCTAssertEqual(c.memoFlushes - flushes, 2, "rows before it and rows after it")
+    // The picture is the unbatched one.
+    let plain = batchHarness(BatchModel(), batching: false)
+    plain.move(to: float2(tap.x + tap.z / 2, tap.y + tap.w / 2))
+    plain.step()
+    XCTAssertEqual(dump(h), dump(plain))
+  }
+
+  func testABatchIsBrokenByADifferentParent() {
+    let m = BatchModel()
+    m.split = true
+    let h = batchHarness(m, batching: true)
+    let c = h.context
+    let flushes = c.memoFlushes
+    h.step()
+    XCTAssertEqual(c.memoFlushes - flushes, 2, "one batch per container")
+    let plain = batchHarness({ let p = BatchModel(); p.split = true; return p }(), batching: false)
+    plain.step()
+    XCTAssertEqual(dump(h), dump(plain))
+  }
+
+  func testMemosInAScrollViewBatchAndDrawAsUnbatched() {
+    let on = BatchModel(), off = BatchModel()
+    on.scrolled = true
+    off.scrolled = true
+    let a = batchHarness(on, batching: true), b = batchHarness(off, batching: false)
+    let flushes = a.context.memoFlushes
+    a.step()
+    XCTAssertEqual(a.context.memoFlushes - flushes, 1, "the rows of the scroll view's one container")
+    b.step()
+    XCTAssertEqual(dump(a), dump(b))
+    XCTAssertEqual(a.context.hashFrame(), b.context.hashFrame())
+  }
+
+  func testBatchingOnAndOffGiveTheSameFrames() {
+    let on = BatchModel(), off = BatchModel()
+    let a = batchHarness(on, batching: true), b = batchHarness(off, batching: false)
+    XCTAssertGreaterThan(b.context.memoFlushes, 6 * 3, "off: a copy per row")
+    for (round, rows) in [[], [0], [3, 4], [11], [0, 2, 4, 6, 8, 10]].enumerated() {
+      for r in rows {
+        on.versions[r] += 1
+        off.versions[r] += 1
+      }
+      for frame in 0..<3 {
+        a.context.invalidateRender()
+        b.context.invalidateRender()
+        a.step()
+        b.step()
+        XCTAssertEqual(dump(a), dump(b), "round \(round) frame \(frame)")
+        XCTAssertEqual(a.context.hashFrame(), b.context.hashFrame())
+        XCTAssertTrue(pixels(a) == pixels(b), "round \(round) frame \(frame) pixels")
+      }
+    }
+    // Tab order and clicks go through the batched copies too.
+    XCTAssertNotNil(a.rect("Tap 8"))
+    XCTAssertEqual(a.context.focusOrder.count, b.context.focusOrder.count)
+  }
 }

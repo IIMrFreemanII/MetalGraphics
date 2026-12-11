@@ -410,6 +410,33 @@ struct Nodes {
     self.images.deallocate(); self.richs.deallocate(); self.richPaints.deallocate()
   }
 
+  /// Appends `count` uninitialised rows to every node column at once (one growth at most each),
+  /// returning the first new row's index. The caller fills every column from it.
+  @inlinable @discardableResult
+  mutating func appendUninitialized(_ count: Int) -> Int {
+    let first = self.kind.count
+    self.kind.appendUninitialized(count)
+    self.flags.appendUninitialized(count)
+    self.parent.appendUninitialized(count)
+    self.firstChild.appendUninitialized(count)
+    self.lastChild.appendUninitialized(count)
+    self.nextSibling.appendUninitialized(count)
+    self.end.appendUninitialized(count)
+    self.id.appendUninitialized(count)
+    self.spec.appendUninitialized(count)
+    self.size.appendUninitialized(count)
+    self.minSize.appendUninitialized(count)
+    self.rect.appendUninitialized(count)
+    self.clip.appendUninitialized(count)
+    self.paint.appendUninitialized(count)
+    self.payload.appendUninitialized(count)
+    self.interact.appendUninitialized(count)
+    self.meta.appendUninitialized(count)
+    self.effect.appendUninitialized(count)
+    self.themeIndex.appendUninitialized(count)
+    return first
+  }
+
   /// Ends the subtree of `index` at the node count: its last descendant is the last node so far.
   @inlinable
   mutating func close(at index: Int32) {

@@ -25,7 +25,10 @@ extension ImmediateContext {
   }
 
   /// The last node recorded in the open container: what an overlay attaches to.
-  var lastSibling: Int32 { self.nodes.lastChild[self.current] }
+  var lastSibling: Int32 {
+    self.flushMemoBatch()
+    return self.nodes.lastChild[self.current]
+  }
 
   // MARK: Popover
 
