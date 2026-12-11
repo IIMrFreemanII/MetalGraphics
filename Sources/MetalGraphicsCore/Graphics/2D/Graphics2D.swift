@@ -453,6 +453,13 @@ public final class Graphics2D {
   /// Each glyph's `contentHash`, made where the glyph is: what `mapToGrid` files it under.
   @exclusivity(unchecked) private var glyphHashes: [UInt64] = []
   @exclusivity(unchecked) private var glyphUpload = UploadKeys()
+  /// Last frame's glyphs and hashes, kept for `draw(textLayout:…stamp:)` to copy from.
+  @exclusivity(unchecked) private var lastGlyphs: [Glyph] = []
+  @exclusivity(unchecked) private var lastGlyphHashes: [UInt64] = []
+  /// Counts `beginFrame`s: a `TextDrawStamp` made last frame says `frameIndex - 1`.
+  @exclusivity(unchecked) private var frameIndex: UInt64 = 0
+  /// Texts copied from last frame instead of built, since this renderer was made. What tests read.
+  @exclusivity(unchecked) package private(set) var textReplays = 0
   private var glyphBuffer: MTLBuffer!
   private var glyphBufferCount: Int = 0
 
@@ -608,6 +615,9 @@ public final class Graphics2D {
     self.circles.removeAll(keepingCapacity: true)
     self.squares.removeAll(keepingCapacity: true)
     self.lines.removeAll(keepingCapacity: true)
+    self.frameIndex &+= 1
+    swap(&self.glyphs, &self.lastGlyphs)
+    swap(&self.glyphHashes, &self.lastGlyphHashes)
     self.glyphs.removeAll(keepingCapacity: true)
     self.glyphHashes.removeAll(keepingCapacity: true)
     self.glyphUpload.beginFrame()
@@ -2154,6 +2164,147 @@ public final class Graphics2D {
   /// `scale` about that corner. Every run is drawn in `color`, and its underline and
   /// strikethrough too, unless `paints` gives each run colours of its own.
   public func draw(textLayout layout: TextLayout, at position: float2, color: float4, paints: [TextRunPaint]? = nil, scale: Float = 1) {
+    self.drawText(layout, at: position, color: color, paints: paints, scale: scale)
+  }
+
+  /// `Graphics2D.replaysText` off turns the copy off, for tests that compare with and without.
+  package nonisolated(unsafe) static var replaysText = true
+  /// `METALGRAPHICS_REPLAY_VERIFY=1` (debug builds): every replayed text is also built, and the
+  /// two must agree glyph for glyph.
+  private static let verifiesReplay: Bool = {
+    #if DEBUG
+    return ProcessInfo.processInfo.environment["METALGRAPHICS_REPLAY_VERIFY"] == "1"
+    #else
+    return false
+    #endif
+  }()
+
+  /// `draw(textLayout:…)` for a text that is the same one frame after frame: when `stamp` says
+  /// it was drawn last frame, with what `layoutVersion` and the same everything else that decides
+  /// where and in what colour its glyphs land, those glyphs are copied from last frame's.
+  /// `layoutVersion` changes whenever `layout` does.
+  package func draw(
+    textLayout layout: TextLayout, at position: float2, color: float4, paints: [TextRunPaint]? = nil, scale: Float = 1,
+    layoutVersion: UInt64, stamp: inout TextDrawStamp
+  ) {
+    // Shadows and blur draw more than the glyphs; decorations are vectors. Not replayed.
+    guard Self.replaysText, self.shadows.isEmpty, self.blur == 0, !Self.hasDecorations(layout) else {
+      stamp.frame = 0
+      self.drawText(layout, at: position, color: color, paints: paints, scale: scale)
+      return
+    }
+    // Packed two floats to a word: the key is made for every text, every frame, and each word
+    // costs a multiply in a chain. This renderer's address rides along with the version.
+    var hash = ContentHash()
+    hash.add(layoutVersion ^ UInt64(UInt(bitPattern: ObjectIdentifier(self))) << 20)
+    hash.add(position)
+    hash.add(self.resolve(color))
+    if let paints {
+      for paint in paints {
+        hash.add(self.resolve(paint.text))
+      }
+    }
+    hash.add(float2(scale, self.pixelsPerPoint))
+    hash.add(self.size.y)
+    let key = hash.value
+
+    if stamp.frame == self.frameIndex &- 1, stamp.key == key, Int(stamp.start) + Int(stamp.count) <= self.lastGlyphs.count {
+      self.replay(&stamp)
+      if Self.verifiesReplay {
+        self.verifyReplay(stamp, layout, at: position, color: color, paints: paints, scale: scale)
+      }
+      self.depth += 1
+      return
+    }
+
+    let start = self.glyphs.count
+    self.drawText(layout, at: position, color: color, paints: paints, scale: scale)
+    stamp = TextDrawStamp(
+      frame: self.frameIndex, start: Int32(truncatingIfNeeded: start),
+      count: Int32(truncatingIfNeeded: self.glyphs.count - start), key: key
+    )
+  }
+
+  @inline(__always)
+  private static func hasDecorations(_ layout: TextLayout) -> Bool {
+    layout.lines.withUnsafeBufferPointer { lines in
+      for i in 0 ..< lines.count where !lines[i].decorations.isEmpty { return true }
+      return false
+    }
+  }
+
+  /// Copies the stamp's glyphs from last frame, at the current depth, and restamps it for this one.
+  private func replay(_ stamp: inout TextDrawStamp) {
+    let first = Int(stamp.start), count = Int(stamp.count)
+    let depth = self.depth
+    var glyphs: [Glyph] = []
+    var hashes: [UInt64] = []
+    var keys: [UInt64] = []
+    var log: [UInt32] = []
+    swap(&glyphs, &self.glyphs)
+    swap(&hashes, &self.glyphHashes)
+    swap(&keys, &self.glyphUpload.keys)
+    swap(&log, &self.drawLog)
+    defer {
+      swap(&glyphs, &self.glyphs)
+      swap(&hashes, &self.glyphHashes)
+      swap(&keys, &self.glyphUpload.keys)
+      swap(&log, &self.drawLog)
+    }
+    let needed = glyphs.count + count
+    if glyphs.capacity < needed {
+      let capacity = max(needed, glyphs.capacity * 2)
+      glyphs.reserveCapacity(capacity)
+      hashes.reserveCapacity(capacity)
+      keys.reserveCapacity(capacity)
+    }
+    if log.capacity < log.count + count {
+      log.reserveCapacity(max(log.count + count, log.capacity * 2))
+    }
+    let newStart = glyphs.count
+    // Copied in bulk; only what depends on depth is written glyph by glyph.
+    self.lastGlyphs.withUnsafeBufferPointer { glyphs.append(contentsOf: $0[first ..< first + count]) }
+    self.lastGlyphHashes.withUnsafeBufferPointer { hashes.append(contentsOf: $0[first ..< first + count]) }
+    glyphs.withUnsafeMutableBufferPointer { glyphs in
+      hashes.withUnsafeBufferPointer { hashes in
+        for k in newStart ..< newStart + count {
+          glyphs[k].depth = depth
+          log.append(Self.logEntry(.Glyph, k))
+          keys.append(Self.uploadKey(hashes[k], depth: depth))
+        }
+      }
+    }
+    stamp.frame = self.frameIndex
+    stamp.start = Int32(truncatingIfNeeded: newStart)
+    self.textReplays += 1
+  }
+
+  /// Builds the text again, into scratch, and stops if the replayed glyphs differ from it.
+  private func verifyReplay(_ stamp: TextDrawStamp, _ layout: TextLayout, at position: float2, color: float4, paints: [TextRunPaint]?, scale: Float) {
+    let start = Int(stamp.start), count = Int(stamp.count)
+    let replayed = Array(self.glyphs[start ..< start + count])
+    let replayedHashes = Array(self.glyphHashes[start ..< start + count])
+    let replayedKeys = Array(self.glyphUpload.keys[start ..< start + count])
+    let logCount = self.drawLog.count
+    self.glyphs.removeSubrange(start...)
+    self.glyphHashes.removeSubrange(start...)
+    self.glyphUpload.keys.removeSubrange(start...)
+    self.drawLog.removeSubrange((logCount - count)...)
+    self.appendText(layout, at: position, color: color, paints: paints, scale: scale, blur: 0, shadow: nil)
+    precondition(self.glyphs.count == start + count, "text replay: \(self.glyphs.count - start) glyphs built, \(count) replayed")
+    for k in 0 ..< count {
+      let built = self.glyphs[start + k], copy = replayed[k]
+      precondition(
+        built.position == copy.position && built.size == copy.size && built.uvMin == copy.uvMin && built.uvMax == copy.uvMax
+          && built.color == copy.color && built.depth == copy.depth && built.fontSize == copy.fontSize && built.blur == copy.blur,
+        "text replay: glyph \(k) differs: built \(built), replayed \(copy)"
+      )
+      precondition(self.glyphHashes[start + k] == replayedHashes[k], "text replay: glyph \(k) hash differs")
+      precondition(self.glyphUpload.keys[start + k] == replayedKeys[k], "text replay: glyph \(k) upload key differs")
+    }
+  }
+
+  private func drawText(_ layout: TextLayout, at position: float2, color: float4, paints: [TextRunPaint]?, scale: Float) {
     // A text casts one shadow per shadow set, all its glyphs' at one depth, beneath all of them.
     for shadow in self.shadows {
       guard shadow.color.w > 0 else { continue }
@@ -2289,6 +2440,22 @@ public final class Graphics2D {
         self.vectorUpload.keys.append(Self.uploadKey(hash, depth: depth))
       }
     }
+  }
+}
+
+/// Where a text's glyphs went last time it was drawn, for `Graphics2D.draw(textLayout:…stamp:)`:
+/// the frame, the span of that frame's glyphs, and what the text was drawn from. A text owns one.
+package struct TextDrawStamp {
+  package var frame: UInt64 = 0
+  package var start: Int32 = 0
+  package var count: Int32 = 0
+  package var key: UInt64 = 0
+
+  package init(frame: UInt64 = 0, start: Int32 = 0, count: Int32 = 0, key: UInt64 = 0) {
+    self.frame = frame
+    self.start = start
+    self.count = count
+    self.key = key
   }
 }
 

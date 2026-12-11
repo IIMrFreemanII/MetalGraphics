@@ -82,8 +82,13 @@ public class Text : UIRenderableElement {
       // `paintBounds` runs for every text, every frame: read these instead of copying a line.
       self.layoutFirstBaseline = self.layout.lines.first?.baseline ?? 0
       self.layoutSize = self.layout.size
+      self.layoutVersion &+= 1
     }
   }
+  /// Changes with every `layout`, so a drawn text knows its glyphs are still the last frame's.
+  @exclusivity(unchecked) private var layoutVersion: UInt64 = 0
+  /// Where this text's glyphs went last frame, for the renderer to copy them from.
+  @exclusivity(unchecked) var drawStamp = TextDrawStamp()
   @exclusivity(unchecked) private var layoutFirstBaseline: Float = 0
   @exclusivity(unchecked) private var layoutSize: float2 = .zero
   // The last few layouts shaped, and the space each was shaped for, most recent last; emptied
@@ -630,7 +635,9 @@ public class Text : UIRenderableElement {
     let origin = effect.apply(to: self.position) - renderer.halfSize
     let scale = effect.scale * self.fontScale
     guard self.resolved.hasPaints else {
-      renderer.draw(textLayout: self.layout, at: origin, color: color, scale: scale)
+      renderer.draw(
+        textLayout: self.layout, at: origin, color: color, scale: scale, layoutVersion: self.layoutVersion, stamp: &self.drawStamp
+      )
       return
     }
 
@@ -654,7 +661,10 @@ public class Text : UIRenderableElement {
       }
       state.paintScratch.append(TextRunPaint(text: text, underline: underline, strikethrough: strikethrough))
     }
-    renderer.draw(textLayout: self.layout, at: origin, color: color, paints: state.paintScratch, scale: scale)
+    renderer.draw(
+      textLayout: self.layout, at: origin, color: color, paints: state.paintScratch, scale: scale,
+      layoutVersion: self.layoutVersion, stamp: &self.drawStamp
+    )
   }
 
   // MARK: - Modifiers
