@@ -26,6 +26,7 @@ extension ImmediateContext {
     title: @autoclosure () -> String = "", onDismiss: () -> Void, content: @autoclosure () -> @Sendable (ImmediateContext) -> Void
   ) {
     let id = self.id(label)
+    self.flushMemoBatch()
     let anchor = self.nodes.count - 1
     guard let link = self.presenter else {
       // No window to open one from: show it here.

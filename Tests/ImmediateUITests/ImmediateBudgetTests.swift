@@ -125,6 +125,7 @@ final class ImmediateBudgetTests: XCTestCase {
     h.step(frames: 10)
     let growths = ColumnStats.growths
     let copies = h.context.memoCopies, reuses = h.context.memoReuses, records = h.context.memoRecords
+    let flushes = h.context.memoFlushes
     let graphics = h.graphics
     let input = h.input
     guard let count = AllocationCounter.measure({
@@ -137,6 +138,7 @@ final class ImmediateBudgetTests: XCTestCase {
     XCTAssertEqual(h.context.memoCopies - copies, 20 * 200, "every row was copied")
     XCTAssertEqual(h.context.memoReuses - reuses, 20 * 200, "every copy kept its layout")
     XCTAssertEqual(h.context.memoRecords, records, "no row ran")
+    XCTAssertEqual(h.context.memoFlushes - flushes, 20, "the 200 adjacent rows of a frame are copied as one")
   }
 
   func testTextCacheAnswersEveryLabelOnceWarm() {

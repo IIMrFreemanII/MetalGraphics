@@ -382,6 +382,7 @@ extension ImmediateContext {
   ///     ui.progress(Float(done) / Float(total))
   public func progress(_ value: Float?, _ style: Style = .none) {
     // Not interactive, but it keeps its last rect in the interaction pool: the fill's width.
+    self.flushMemoBatch()
     let id = self.id(UInt64(self.nodes.count) | 1 << 62)
     let slot = self.interactions.slot(for: id, frame: self.frame)
     let rect = self.interactions.values[slot].rect

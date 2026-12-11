@@ -44,6 +44,8 @@ struct MemoState: BitwiseCopyable {
 struct MemoFrame: BitwiseCopyable {
   /// Whether `ui.memo` copies at all (tests turn it off to compare).
   var enabled = true
+  /// Whether adjacent copies are made as one (tests turn it off to compare).
+  var batching = true
   /// How many memo closures are running: one inside another is recorded as plain content.
   var depth: Int32 = 0
   var frame: UInt32 = 0
@@ -189,6 +191,8 @@ extension ImmediateContext {
 
   /// Runs `content`, and notes what it recorded and whether a later frame may copy it.
   private func recordMemo(_ slot: Int32, key: UInt64, touched: Bool, _ content: () -> Void) {
+    // Its range starts where the copies pending end.
+    if self.memoBatchPending { self.flushMemoBatch() }
     self.memoRecords &+= 1
     let start = self.nodes.count
     let paints = Int32(self.nodes.paints.count), texts = Int32(self.nodes.texts.count), metas = Int32(self.nodes.metas.count)
@@ -275,83 +279,135 @@ extension ImmediateContext {
     }
   }
 
-  /// Copies last frame's range of memo `slot` to the end of this frame's columns, under the open
-  /// container: a copy per column and side column, then one pass moving the indices. False,
-  /// copying nothing, when the open container's `hitTesting` differs from the one it was recorded
-  /// in (its nodes carry that flag).
+  /// Takes last frame's range of memo `slot` for a copy under the open container. The copy is
+  /// not made here: a memo whose range, side rows, texts and Tab entries follow the pending one's
+  /// (and that goes under the same container) joins its batch, and `flushMemoBatch` copies the
+  /// batch's range as one. False, taking nothing, when the open container's `hitTesting` differs
+  /// from the one it was recorded in (its nodes carry that flag).
   private func copyMemo(_ slot: Int32, _ state: MemoState) -> Bool {
     let parent = self.current
-    var s = state
-    let frame = s.frame &+ 1
-    let count = Int(s.end - s.start)
-    let newStart = Int32(self.nodes.count)
+    guard state.noHit == self.nodes.flags[parent].contains(.noHit) else { return false }
+    if self.memoBatchPending {
+      let b = self.memoBatch
+      if self.memoBatchParent == parent, state.start == b.end, state.paints.x == b.paints.y,
+         state.texts.x == b.texts.y, state.metas.x == b.metas.y, state.images.x == b.images.y,
+         state.effects.x == b.effects.y, state.arena.x == b.arena.y, state.focus.x == b.focus.y
+      {
+        var e = b
+        e.end = state.end
+        e.paints.y = state.paints.y
+        e.texts.y = state.texts.y
+        e.metas.y = state.metas.y
+        e.images.y = state.images.y
+        e.effects.y = state.effects.y
+        e.arena.y = state.arena.y
+        e.focus.y = state.focus.y
+        self.memoBatch = e
+        self.memoBatchSlots.append(slot)
+        return true
+      }
+      self.flushMemoBatch()
+    }
+    self.memoBatch = state
+    self.memoBatchParent = parent
+    self.memoBatchSlots.removeAll()
+    self.memoBatchSlots.append(slot)
+    self.memoBatchPending = true
+    if !self.memoFrame.batching { self.flushMemoBatch() }
+    return true
+  }
+
+  /// Makes the pending copies: one copy of every column for the whole range, one pass moving the
+  /// indices, one moving the texts, the roots linked as the open container's last children in
+  /// order, and every memo in the batch noted as copied (its place now, and its run for layout).
+  /// Called before anything appends a node, closes a container, or reads the node columns.
+  @usableFromInline
+  func flushMemoBatch() {
+    guard self.memoBatchPending else { return }
+    self.memoBatchPending = false
+    self.memoFlushes &+= 1
+    let b = self.memoBatch
+    let parent = self.memoBatchParent
+    let frame = self.memoFrame.frame
     let arena = self.arena, previousArena = self.previousArena
     let newArena = arena.pointee.count
+    let newStart = self.nodes.count
     // Laid-out texts stay in the text cache while used; a copy touches them often enough for its
     // eviction (120 frames unused) never to reach them.
     let cache: TextCache? = frame & 31 == 0 ? self.textCache : nil
     let seen = self.interactions.lastFrame.base
     // Both frames' columns through pointers: one access each, no copy of the column table.
-    let copied: MemoCopy? = withUnsafeMutablePointer(to: &self.nodes) { np in
+    let side: SIMD8<Int32> = withUnsafeMutablePointer(to: &self.nodes) { np in
       withUnsafeMutablePointer(to: &self.previousNodes) { pp in
-        guard s.noHit == np.pointee.flags.base[Int(parent)].contains(.noHit) else { return nil }
-        return Self.copyNodes(
-          s, into: np, from: pp, parent: parent, frame: frame, arena: arena, previousArena: previousArena, cache: cache, seen: seen)
+        Self.copyNodes(
+          b, into: np, from: pp, parent: parent, frame: frame, arena: arena, previousArena: previousArena, cache: cache, seen: seen)
       }
     }
-    guard let copied else { return false }
-    self.memoCopies &+= 1
 
-    // Its widgets in the Tab order where they were recorded.
+    // Their widgets in the Tab order where they were recorded.
     let focus0 = Int32(self.focusOrder.count)
-    if s.focus.y > s.focus.x {
+    if b.focus.y > b.focus.x {
       let previousOrder = self.lastFocusOrder
-      for k in Int(s.focus.x)..<Int(s.focus.y) { self.focusOrder.append(previousOrder.base[k]) }
+      for k in Int(b.focus.x)..<Int(b.focus.y) { self.focusOrder.append(previousOrder.base[k]) }
     }
 
-    s.frame = frame
-    s.start = newStart
-    s.end = newStart + Int32(count)
-    s.paints &+= copied.side[0]
-    s.texts &+= copied.side[1]
-    s.metas &+= copied.side[2]
-    s.images &+= copied.side[3]
-    s.effects &+= copied.side[4]
-    s.arena = SIMD2(newArena, arena.pointee.count)
-    s.focus = SIMD2(focus0, focus0 &+ (s.focus.y &- s.focus.x))
-    self.memos.values[slot] = s
-    if count > 0 {
-      self.memoRuns.append(MemoRun(
-        start: newStart, end: newStart + Int32(count), slot: slot, single: copied.single,
-        clean: copied.single && s.measuredFrame == frame &- 1, lastSize: copied.lastSize, lastOrigin: copied.lastOrigin))
+    // Each memo: where it is now, and its run for layout.
+    let slots = self.memoBatchSlots
+    let end = self.nodes.end.base
+    let prevSize = self.previousNodes.size.base, prevRect = self.previousNodes.rect.base
+    let da = newArena - b.arena.x
+    var i = 0
+    while i < slots.count {
+      let slot = slots.base[i]
+      var s = self.memos.values[slot]
+      let oldStart = Int(s.start)
+      let count = s.end &- s.start
+      let start = Int32(newStart) &+ (s.start &- b.start)
+      s.frame = frame
+      s.start = start
+      s.end = start &+ count
+      s.paints &+= side[0]
+      s.texts &+= side[1]
+      s.metas &+= side[2]
+      s.images &+= side[3]
+      s.effects &+= side[4]
+      s.arena &+= da
+      let f0 = focus0 &+ (s.focus.x &- b.focus.x)
+      s.focus = SIMD2(f0, f0 &+ (s.focus.y &- s.focus.x))
+      self.memos.values[slot] = s
+      if count > 0 {
+        let single = end[Int(start)] == start &+ count
+        let r = prevRect[oldStart]
+        self.memoRuns.append(MemoRun(
+          start: start, end: start &+ count, slot: slot, single: single,
+          clean: single && s.measuredFrame == frame &- 1, lastSize: prevSize[oldStart], lastOrigin: float2(r.x, r.y)))
+      }
+      i += 1
     }
-    return true
+    self.memoCopies &+= slots.count
+    self.memoBatchSlots.removeAll()
   }
 
-  /// What `copyNodes` reports: how far each side column's rows moved (paints, texts, metas,
-  /// images, effects), whether the range has one root, and that root's size and place last frame.
-  private struct MemoCopy {
-    var side: SIMD8<Int32>
-    var single: Bool
-    var lastSize: float2
-    var lastOrigin: float2
-  }
-
-  /// The copy itself, on the two frames' columns.
+  /// The copy itself, on the two frames' columns: `s`'s range (a memo's, or a batch's of
+  /// adjacent ones). Returns how far each side column's rows moved (paints, texts, metas,
+  /// images, effects).
   private static func copyNodes(
     _ s: MemoState, into np: UnsafeMutablePointer<Nodes>, from pp: UnsafeMutablePointer<Nodes>, parent: Int32, frame: UInt32,
     arena: UnsafeMutablePointer<TextArena>, previousArena: UnsafeMutablePointer<TextArena>, cache: TextCache?,
     seen: UnsafeMutablePointer<UInt32>
-  ) -> MemoCopy {
+  ) -> SIMD8<Int32> {
     let oldStart = Int(s.start), oldEnd = Int(s.end), count = oldEnd - oldStart
     let newStart = np.pointee.count
 
-    // The side columns first: their offsets move the node columns' indices.
+    // The side columns first: their offsets move the node columns' indices. An empty range costs
+    // nothing.
     let dp = Self.copyRows(&np.pointee.paints, pp.pointee.paints, s.paints)
     let dt = Self.copyRows(&np.pointee.texts, pp.pointee.texts, s.texts)
     let dm = Self.copyRows(&np.pointee.metas, pp.pointee.metas, s.metas)
     let di = Self.copyRows(&np.pointee.images, pp.pointee.images, s.images)
     let de = Self.copyRows(&np.pointee.effects, pp.pointee.effects, s.effects)
+    let side = SIMD8<Int32>(dp, dt, dm, di, de, 0, 0, 0)
+    guard count > 0 else { return side }
 
     // The texts' bytes: last frame's arena is reset next frame, so they move into this one's.
     let a0 = s.arena.x, a1 = s.arena.y
@@ -360,38 +416,43 @@ extension ImmediateContext {
       arena.pointee.append(UnsafeBufferPointer(start: previousArena.pointee.bytes.base + Int(a0), count: Int(a1 - a0)))
     }
     let da = newArena - a0
-    let texts = np.pointee.texts.base
-    for k in Int(s.texts.x &+ dt)..<Int(s.texts.y &+ dt) {
-      texts[k].text = Self.movedText(texts[k].text, a0, a1, da, arena, previousArena)
-      if let cache, texts[k].layout >= 0 { cache.touch(texts[k].layout, frame: frame) }
+    if s.texts.y > s.texts.x {
+      let texts = np.pointee.texts.base
+      for k in Int(s.texts.x &+ dt)..<Int(s.texts.y &+ dt) {
+        texts[k].text = Self.movedText(texts[k].text, a0, a1, da, arena, previousArena)
+        if let cache, texts[k].layout >= 0 { cache.touch(texts[k].layout, frame: frame) }
+      }
     }
-    let metas = np.pointee.metas.base
-    for k in Int(s.metas.x &+ dm)..<Int(s.metas.y &+ dm) {
-      metas[k].label = Self.movedText(metas[k].label, a0, a1, da, arena, previousArena)
-      metas[k].text = Self.movedText(metas[k].text, a0, a1, da, arena, previousArena)
-      metas[k].help = Self.movedText(metas[k].help, a0, a1, da, arena, previousArena)
+    if s.metas.y > s.metas.x {
+      let metas = np.pointee.metas.base
+      for k in Int(s.metas.x &+ dm)..<Int(s.metas.y &+ dm) {
+        metas[k].label = Self.movedText(metas[k].label, a0, a1, da, arena, previousArena)
+        metas[k].text = Self.movedText(metas[k].text, a0, a1, da, arena, previousArena)
+        metas[k].help = Self.movedText(metas[k].help, a0, a1, da, arena, previousArena)
+      }
     }
 
-    // The node columns, one copy each.
-    Self.copyRange(&np.pointee.kind, pp.pointee.kind, oldStart, count)
-    Self.copyRange(&np.pointee.flags, pp.pointee.flags, oldStart, count)
-    Self.copyRange(&np.pointee.parent, pp.pointee.parent, oldStart, count)
-    Self.copyRange(&np.pointee.firstChild, pp.pointee.firstChild, oldStart, count)
-    Self.copyRange(&np.pointee.lastChild, pp.pointee.lastChild, oldStart, count)
-    Self.copyRange(&np.pointee.nextSibling, pp.pointee.nextSibling, oldStart, count)
-    Self.copyRange(&np.pointee.end, pp.pointee.end, oldStart, count)
-    Self.copyRange(&np.pointee.id, pp.pointee.id, oldStart, count)
-    Self.copyRange(&np.pointee.spec, pp.pointee.spec, oldStart, count)
-    Self.copyRange(&np.pointee.size, pp.pointee.size, oldStart, count)
-    Self.copyRange(&np.pointee.minSize, pp.pointee.minSize, oldStart, count)
-    Self.copyRange(&np.pointee.rect, pp.pointee.rect, oldStart, count)
-    Self.copyRange(&np.pointee.clip, pp.pointee.clip, oldStart, count)
-    Self.copyRange(&np.pointee.paint, pp.pointee.paint, oldStart, count)
-    Self.copyRange(&np.pointee.payload, pp.pointee.payload, oldStart, count)
-    Self.copyRange(&np.pointee.interact, pp.pointee.interact, oldStart, count)
-    Self.copyRange(&np.pointee.meta, pp.pointee.meta, oldStart, count)
-    Self.copyRange(&np.pointee.effect, pp.pointee.effect, oldStart, count)
-    Self.copyRange(&np.pointee.themeIndex, pp.pointee.themeIndex, oldStart, count)
+    // The node columns: one reservation, one copy each.
+    np.pointee.appendUninitialized(count)
+    Self.blit(np.pointee.kind, pp.pointee.kind, newStart, oldStart, count)
+    Self.blit(np.pointee.flags, pp.pointee.flags, newStart, oldStart, count)
+    Self.blit(np.pointee.parent, pp.pointee.parent, newStart, oldStart, count)
+    Self.blit(np.pointee.firstChild, pp.pointee.firstChild, newStart, oldStart, count)
+    Self.blit(np.pointee.lastChild, pp.pointee.lastChild, newStart, oldStart, count)
+    Self.blit(np.pointee.nextSibling, pp.pointee.nextSibling, newStart, oldStart, count)
+    Self.blit(np.pointee.end, pp.pointee.end, newStart, oldStart, count)
+    Self.blit(np.pointee.id, pp.pointee.id, newStart, oldStart, count)
+    Self.blit(np.pointee.spec, pp.pointee.spec, newStart, oldStart, count)
+    Self.blit(np.pointee.size, pp.pointee.size, newStart, oldStart, count)
+    Self.blit(np.pointee.minSize, pp.pointee.minSize, newStart, oldStart, count)
+    Self.blit(np.pointee.rect, pp.pointee.rect, newStart, oldStart, count)
+    Self.blit(np.pointee.clip, pp.pointee.clip, newStart, oldStart, count)
+    Self.blit(np.pointee.paint, pp.pointee.paint, newStart, oldStart, count)
+    Self.blit(np.pointee.payload, pp.pointee.payload, newStart, oldStart, count)
+    Self.blit(np.pointee.interact, pp.pointee.interact, newStart, oldStart, count)
+    Self.blit(np.pointee.meta, pp.pointee.meta, newStart, oldStart, count)
+    Self.blit(np.pointee.effect, pp.pointee.effect, newStart, oldStart, count)
+    Self.blit(np.pointee.themeIndex, pp.pointee.themeIndex, newStart, oldStart, count)
 
     // One pass moving every index: into the range by the shift, out of it to the open container
     // (a parent) or to none (a sibling after it).
@@ -422,24 +483,18 @@ extension ImmediateContext {
       // Its widget state lives on, as if the widget had been recorded.
       if interact[j] >= 0 { seen[Int(interact[j])] = frame }
     }
-    var single = false
-    var lastSize = float2.zero, lastOrigin = float2.zero
-    // Linked as the open container's last children, as `append` links one.
-    if count > 0 {
-      let tail = last[Int(parent)]
-      if tail >= 0 { next[Int(tail)] = Int32(newStart) } else { first[Int(parent)] = Int32(newStart) }
-      var j = newStart, lastRoot = newStart
-      while j < newStart + count {
-        lastRoot = j
-        j = Int(end[j])
-      }
-      last[Int(parent)] = Int32(lastRoot)
-      single = end[newStart] == Int32(newStart + count)
-      lastSize = pp.pointee.size.base[oldStart]
-      let r = pp.pointee.rect.base[oldStart]
-      lastOrigin = float2(r.x, r.y)
+    // Every root linked as the open container's next last child, in order, as `append` links one.
+    let tail = last[Int(parent)]
+    if tail >= 0 { next[Int(tail)] = Int32(newStart) } else { first[Int(parent)] = Int32(newStart) }
+    var j = newStart, lastRoot = -1
+    while j < newStart + count {
+      if lastRoot >= 0 { next[lastRoot] = Int32(j) }
+      lastRoot = j
+      j = Int(end[j])
     }
-    return MemoCopy(side: SIMD8(dp, dt, dm, di, de, 0, 0, 0), single: single, lastSize: lastSize, lastOrigin: lastOrigin)
+    next[lastRoot] = -1
+    last[Int(parent)] = Int32(lastRoot)
+    return side
   }
 
   /// `text` moved from last frame's arena: by `delta` when it lies in the memo's bytes
@@ -459,20 +514,21 @@ extension ImmediateContext {
     return ImText(pointer: nil, offset: start, length: text.length)
   }
 
-  /// Appends `count` rows of `source` from `start` to `column`: one copy.
+  /// Copies `count` rows of `source` from `from` onto the rows of `column` at `to`, already
+  /// reserved: one copy.
   @inline(__always)
-  private static func copyRange<T: BitwiseCopyable>(_ column: inout Column<T>, _ source: Column<T>, _ start: Int, _ count: Int) {
-    guard count > 0 else { return }
-    if column.count &+ count > column.capacity { column.grow(to: max(column.capacity * 2, column.count + count)) }
-    (column.base + column.count).update(from: source.base + start, count: count)
-    column.count &+= count
+  private static func blit<T: BitwiseCopyable>(_ column: Column<T>, _ source: Column<T>, _ to: Int, _ from: Int, _ count: Int) {
+    (column.base + to).update(from: source.base + from, count: count)
   }
 
-  /// Appends `rows` of `source` to `column`, returning how far their indices moved.
+  /// Appends `rows` of `source` to `column`, returning how far their indices moved. Nothing for
+  /// an empty range.
   @inline(__always)
   private static func copyRows<T: BitwiseCopyable>(_ column: inout Column<T>, _ source: Column<T>, _ rows: SIMD2<Int32>) -> Int32 {
     let delta = Int32(column.count) - rows.x
-    Self.copyRange(&column, source, Int(rows.x), Int(rows.y - rows.x))
+    let count = Int(rows.y - rows.x)
+    guard count > 0 else { return delta }
+    (column.appendUninitialized(count)).update(from: source.base + Int(rows.x), count: count)
     return delta
   }
 

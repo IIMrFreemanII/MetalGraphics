@@ -53,6 +53,18 @@ final class SymbolicatorTests: XCTestCase {
     XCTAssertEqual(Symbolicator.clean("main (in a.out) + 4", hex: "0x10"), "main")
   }
 
+  /// Offline, the kernel's stubs have only exported names on disk, so a private trap would take a
+  /// neighbour's (`mach_timebase_info_trap`); it is named for what it is instead.
+  func testAKernelAddressResolvedOfflineIsAKernelTrap() {
+    let kernel = "/usr/lib/system/libsystem_kernel.dylib"
+    let symbols = Symbolicator(images: [.init(path: kernel, uuid: "", address: 0x1_0000_0000, size: 0x10_0000)])
+    let trap: UInt64 = 0x1_0000_1234
+    symbols.prefetch([trap])
+    XCTAssertEqual(symbols.symbol(trap), Symbolicator.kernelTrap)
+    XCTAssertTrue(Symbolicator.isKernelImage(kernel))
+    XCTAssertFalse(Symbolicator.isKernelImage("/usr/lib/system/libsystem_platform.dylib"))
+  }
+
   func testStaticSymbols() {
     let symbols = StaticSymbols([1: "one"])
     XCTAssertEqual(symbols.symbol(1), "one")

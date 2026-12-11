@@ -10,6 +10,7 @@ extension ImmediateContext {
   public func focusable(_ id: UInt64, take: Bool = false) -> Bool {
     // Inside `.hitTesting(false)`: never focused.
     if self.nodes.flags[self.current].contains(.noHit) { return false }
+    if self.memoBatchPending { self.flushMemoBatch() }
     self.focusOrder.append(id)
     let depth = self.keyScopes.count
     if depth > 0 {

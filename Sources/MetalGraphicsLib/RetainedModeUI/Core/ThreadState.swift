@@ -48,8 +48,6 @@ public final class ThreadState {
 
   /// See `LayoutPass.current`.
   @exclusivity(unchecked) var layoutPass: LayoutPass? = nil
-  /// See `LayoutPass.generation`. Per thread: an element is only ever laid out on its window's.
-  @exclusivity(unchecked) var layoutGeneration: UInt32 = 0
   /// Starts again with every layout invalidation that does not name its element: what
   /// `UIElement.layoutSize` sized in an older epoch is sized again.
   @exclusivity(unchecked) var layoutEpoch: UInt32 = 0
@@ -81,6 +79,9 @@ public final class ThreadState {
   @exclusivity(unchecked) var textDepth = 0
   /// How many paragraphs this thread's texts shaped: for tests and the profile print.
   @exclusivity(unchecked) package var textShapings = 0
+  /// How many times a text asked its source where lines break (`ShapingSource.lineBreaks`): for
+  /// tests and the profile print.
+  @exclusivity(unchecked) package var textLineBreakCalls = 0
   /// Filled by each draw of a text whose runs differ in colour; never shrinks.
   @exclusivity(unchecked) var paintScratch: [TextRunPaint] = []
 
@@ -112,3 +113,34 @@ public final class ThreadState {
   var transactionGroup: AnimationGroup? = nil
 }
 
+
+/// `LayoutPass.generation`'s storage: a slot of its own per thread, holding a pointer to a heap
+/// `UInt32`, so `measure` (which reads it for every element) takes no `ThreadState` reference and
+/// pays no retain or release. An element is only ever laid out on its window's thread.
+enum LayoutGenerationSlot {
+  private static let key: pthread_key_t = {
+    var key = pthread_key_t()
+    let status = pthread_key_create(&key) { raw in
+      raw.deallocate()
+    }
+    precondition(status == 0, "pthread_key_create failed: \(status)")
+    return key
+  }()
+
+  /// This thread's generation; 0 until a pass sets it.
+  static var value: UInt32 {
+    @inline(__always) get {
+      guard let raw = pthread_getspecific(Self.key) else { return 0 }
+      return raw.load(as: UInt32.self)
+    }
+    set {
+      if let raw = pthread_getspecific(Self.key) {
+        raw.storeBytes(of: newValue, as: UInt32.self)
+        return
+      }
+      let raw = UnsafeMutableRawPointer.allocate(byteCount: MemoryLayout<UInt32>.size, alignment: MemoryLayout<UInt32>.alignment)
+      raw.storeBytes(of: newValue, as: UInt32.self)
+      pthread_setspecific(Self.key, raw)
+    }
+  }
+}

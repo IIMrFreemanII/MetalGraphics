@@ -19,18 +19,47 @@ import Foundation
 package final class FastShapingTriggers: @unchecked Sendable {
   /// False when the face must always be shaped by Core Text.
   package let isEligible: Bool
-  /// One bit per glyph id.
+  /// One bit per glyph id: every trigger, conditional or not.
   private let bits: [UInt64]
+  /// The triggers that decide by themselves: a lookup that is not contextual covers them, or a
+  /// contextual one whose flags the matcher does not model, or GDEF calls them marks,
+  /// ligatures or components. A trigger outside this set is conditional: only contextual
+  /// lookups cover it, and `contexts` says whether a rule matches around it.
+  private let unconditional: [UInt64]
+  /// The rules of the conditional triggers; nil when there are none.
+  private let contexts: ContextRules?
   /// How many glyphs are in the set.
   package let count: Int
+  /// How many of them are unconditional.
+  package let unconditionalCount: Int
 
-  private init(isEligible: Bool, bits: [UInt64]) {
+  private init(isEligible: Bool, bits: [UInt64], unconditional: [UInt64] = [], contexts: ContextRules? = nil) {
     self.isEligible = isEligible
     self.bits = bits
+    self.unconditional = unconditional
+    self.contexts = contexts
     self.count = bits.reduce(0) { $0 + $1.nonzeroBitCount }
+    self.unconditionalCount = unconditional.reduce(0) { $0 + $1.nonzeroBitCount }
   }
 
   package static let ineligible = FastShapingTriggers(isEligible: false, bits: [])
+
+  /// Whether `glyph` is a trigger no context can clear: a run holding it needs Core Text.
+  @inline(__always)
+  package func containsUnconditional(_ glyph: CGGlyph) -> Bool {
+    let word = Int(glyph) >> 6
+    return word < self.unconditional.count && self.unconditional[word] & (1 << UInt64(glyph & 63)) != 0
+  }
+
+  /// Whether a contextual rule matches at any position of `run`, nominal glyphs none of which is
+  /// an unconditional trigger.
+  @inline(__always)
+  package func contextMatches(_ run: UnsafePointer<CGGlyph>, count: Int) -> Bool {
+    self.contexts?.matches(run, count: count) ?? false
+  }
+
+  /// How many contextual rules are kept.
+  package var contextRuleCount: Int { self.contexts?.ruleCount ?? 0 }
 
   /// Whether `glyph` may be substituted or moved.
   @inline(__always)
@@ -46,22 +75,23 @@ package final class FastShapingTriggers: @unchecked Sendable {
       return .ineligible
     }
     guard let enabled = Self.featuresTurnedOn(font) else { return .ineligible }
-    var bits = [UInt64](repeating: 0, count: 65536 / 64)
+    var found = Collected()
     do {
       let policy = FeaturePolicy(excludesOptIn: excludingOptInFeatures, turnedOn: enabled)
       if let gsub = Self.table(font, "GSUB") {
-        try LayoutTable(bytes: gsub, isPositioning: false).collect(into: &bits, policy)
+        try LayoutTable(bytes: gsub, isPositioning: false).collect(into: &found, policy, table: 0)
       }
       if let gpos = Self.table(font, "GPOS") {
-        try LayoutTable(bytes: gpos, isPositioning: true).collect(into: &bits, policy)
+        try LayoutTable(bytes: gpos, isPositioning: true).collect(into: &found, policy, table: 1)
       }
       if let gdef = Self.table(font, "GDEF") {
-        try Self.collectMarks(gdef, into: &bits)
+        try Self.collectMarks(gdef, into: &found)
       }
     } catch {
       return .ineligible
     }
-    return FastShapingTriggers(isEligible: true, bits: bits)
+    let contexts = found.contexts.finish(unconditional: found.unconditional, marks: found.marks, ligatures: found.ligatures)
+    return FastShapingTriggers(isEligible: true, bits: found.bits, unconditional: found.unconditional, contexts: contexts)
   }
 
   private static func table(_ font: CTFont, _ tag: String) -> [UInt8]? {
@@ -94,15 +124,37 @@ package final class FastShapingTriggers: @unchecked Sendable {
     return tags
   }
 
-  /// GDEF's mark glyphs: a shaper may zero their advance.
-  private static func collectMarks(_ bytes: [UInt8], into bits: inout [UInt64]) throws {
+  /// GDEF's marks (a shaper may zero their advance), ligatures and components: all decide by
+  /// themselves. The marks and ligatures are also kept for the matcher's IgnoreMarks and
+  /// IgnoreLigatures.
+  private static func collectMarks(_ bytes: [UInt8], into found: inout Collected) throws {
     let reader = TableReader(bytes: bytes)
     guard try reader.u16(0) == 1 else { throw TableReader.Malformed() }
     let classDef = try reader.u16(4)
     guard classDef != 0 else { return }
     try reader.classDef(at: classDef) { glyph, value in
-      if value == 3 { bits[glyph >> 6] |= 1 << UInt64(glyph & 63) }
+      guard value >= 2, value <= 4 else { return }
+      let bit = UInt64(1) << UInt64(glyph & 63)
+      found.bits[glyph >> 6] |= bit
+      found.unconditional[glyph >> 6] |= bit
+      if value == 3 { found.marks[glyph >> 6] |= bit }
+      if value == 2 { found.ligatures[glyph >> 6] |= bit }
     }
+  }
+}
+
+/// What reading a face's tables collects.
+private struct Collected {
+  var bits = [UInt64](repeating: 0, count: 65536 / 64)
+  var unconditional = [UInt64](repeating: 0, count: 65536 / 64)
+  var marks = [UInt64](repeating: 0, count: 65536 / 64)
+  var ligatures = [UInt64](repeating: 0, count: 65536 / 64)
+  let contexts = ContextRulesBuilder()
+
+  mutating func add(_ glyph: Int, unconditional: Bool) {
+    let bit = UInt64(1) << UInt64(glyph & 63)
+    self.bits[glyph >> 6] |= bit
+    if unconditional { self.unconditional[glyph >> 6] |= bit }
   }
 }
 
@@ -134,7 +186,7 @@ private struct FeaturePolicy {
 }
 
 /// Bounds-checked big-endian reads of a font table.
-private struct TableReader {
+struct TableReader {
   struct Malformed: Error {}
 
   let bytes: [UInt8]
@@ -203,10 +255,13 @@ private struct LayoutTable {
   private var chainType: Int { self.isPositioning ? 8 : 6 }
 
   /// Adds the primary coverage of every lookup that can fire: those of features `policy` lets
-  /// fire (feature variations' substitutes included), those referenced by no feature and no
-  /// other lookup (kept, as nothing says they never run), and every lookup either reaches by
-  /// nesting.
-  func collect(into bits: inout [UInt64], _ policy: FeaturePolicy) throws {
+  /// fire (feature variations' substitutes included) and those referenced by no feature and no
+  /// other lookup (kept, as nothing says they never run). A lookup only another one nests is
+  /// applied by a match of the one that nests it, and adds nothing: a run no rule matches
+  /// never reaches it (`ContextRules`). Contextual lookups' glyphs are conditional, with their
+  /// rules parsed, unless the lookup's flags are ones the matcher does not model, or a
+  /// subtable does not parse: then they are unconditional.
+  fileprivate func collect(into found: inout Collected, _ policy: FeaturePolicy, table: Int) throws {
     let r = self.reader
     guard try r.u16(0) == 1 else { throw TableReader.Malformed() }
     let minor = try r.u16(2)
@@ -253,14 +308,15 @@ private struct LayoutTable {
       }
     }
 
-    // Each lookup's subtables, Extensions unwrapped, and the lookups they nest.
+    // Each lookup's subtables, Extensions unwrapped, and which lookups some rule nests.
     var subtables: [[(offset: Int, type: Int)]] = []
+    var lookupFlags = [Int](repeating: 0, count: lookupCount)
     subtables.reserveCapacity(lookupCount)
-    var nested = [[Int]](repeating: [], count: lookupCount)
     var isNested = [Bool](repeating: false, count: lookupCount)
     for index in 0..<lookupCount {
       let lookup = lookupList + (try r.u16(lookupList + 2 + 2 * index))
       let type = try r.u16(lookup)
+      lookupFlags[index] = try r.u16(lookup + 2)
       let count = try r.u16(lookup + 4)
       var list: [(Int, Int)] = []
       for s in 0..<count {
@@ -276,32 +332,35 @@ private struct LayoutTable {
         list.append((offset, subtype))
         try self.nestedLookups(offset, subtype) { child in
           guard child < lookupCount else { throw TableReader.Malformed() }
-          nested[index].append(child)
           isNested[child] = true
         }
       }
       subtables.append(list)
     }
 
-    // Roots: what features fire, and orphans; then everything they nest.
-    var stack: [Int] = []
-    var reached = [Bool](repeating: false, count: lookupCount)
+    // Roots: what features fire, and orphans. What they nest runs only when one of their rules
+    // matches.
     for index in 0..<lookupCount where fires[index] || (!referenced[index] && !isNested[index]) {
-      reached[index] = true
-      stack.append(index)
-    }
-    while let index = stack.popLast() {
-      for child in nested[index] where !reached[child] {
-        reached[child] = true
-        stack.append(child)
-      }
-    }
-
-    for index in 0..<lookupCount where reached[index] {
+      // IgnoreBaseGlyphs, UseMarkFilteringSet, MarkAttachmentType: skipping the matcher
+      // does not model.
+      let modelled = lookupFlags[index] & (0x0002 | 0x0010 | 0xFF00) == 0
       for (offset, type) in subtables[index] {
-        try r.coverage(at: offset + (try self.primaryCoverage(offset, type))) { glyph in
-          bits[glyph >> 6] |= 1 << UInt64(glyph & 63)
+        let coverage = offset + (try self.primaryCoverage(offset, type))
+        guard type == self.contextType || type == self.chainType else {
+          try r.coverage(at: coverage) { found.add($0, unconditional: true) }
+          continue
         }
+        var parsed = modelled
+        if parsed {
+          do {
+            try found.contexts.addSubtable(
+              reader: r, table: table, offset: offset, chained: type == self.chainType, flags: lookupFlags[index]
+            )
+          } catch {
+            parsed = false
+          }
+        }
+        try r.coverage(at: coverage) { found.add($0, unconditional: !parsed) }
       }
     }
   }
@@ -414,6 +473,8 @@ final class FastFace {
   private(set) var asciiGlyphs = ContiguousArray<CGGlyph>(repeating: 0, count: 128)
   private(set) var asciiAdvances = ContiguousArray<Double>(repeating: 0, count: 128)
   private var asciiPlain: (UInt64, UInt64) = (0, 0)
+  /// ASCII characters whose glyph is a conditional trigger: fine when no rule matches.
+  private var asciiConditional: (UInt64, UInt64) = (0, 0)
 
   init(_ face: ResolvedFace) {
     self.font = face.font
@@ -435,6 +496,8 @@ final class FastFace {
       self.asciiAdvances[character] = Double(advances[i].width)
       if glyphs[i] != 0, !self.triggers.contains(glyphs[i]) {
         if character < 64 { self.asciiPlain.0 |= 1 << UInt64(character) } else { self.asciiPlain.1 |= 1 << UInt64(character - 64) }
+      } else if glyphs[i] != 0, !self.triggers.containsUnconditional(glyphs[i]) {
+        if character < 64 { self.asciiConditional.0 |= 1 << UInt64(character) } else { self.asciiConditional.1 |= 1 << UInt64(character - 64) }
       }
     }
   }
@@ -445,6 +508,14 @@ final class FastFace {
     character < 64
       ? self.asciiPlain.0 & (1 << UInt64(character)) != 0
       : character < 128 && self.asciiPlain.1 & (1 << UInt64(character - 64)) != 0
+  }
+
+  /// Whether ASCII `character` maps to a glyph only contextual lookups cover.
+  @inline(__always)
+  func isConditionalASCII(_ character: UInt16) -> Bool {
+    character < 64
+      ? self.asciiConditional.0 & (1 << UInt64(character)) != 0
+      : character < 128 && self.asciiConditional.1 & (1 << UInt64(character - 64)) != 0
   }
 }
 
@@ -579,24 +650,41 @@ package func fastLayoutText(
       count += 1
       if unit >= 0x80 { ascii = false }
     }
+    // Whether the run holds a glyph only contextual lookups cover: then a rule must not match.
+    var conditional = false
     if ascii {
       for i in start..<count {
         let unit = characters[i]
-        guard face.isPlainASCII(unit) else { return .ineligible }
+        if !face.isPlainASCII(unit) {
+          guard face.isConditionalASCII(unit) else { return .ineligible }
+          conditional = true
+        }
         glyphs[i] = face.asciiGlyphs[Int(unit)]
         let advance = face.asciiAdvances[Int(unit)]
         advances[i] = advance
         total += advance
       }
+      if conditional {
+        // A context may reach into a neighbouring run Core Text shapes with it.
+        guard runs.count == 1, !face.triggers.contextMatches(glyphs + start, count: count - start) else {
+          return .ineligible
+        }
+      }
       continue
     }
-    for i in start..<count where !face.isPlainASCII(characters[i]) {
+    for i in start..<count where !face.isPlainASCII(characters[i]) && !face.isConditionalASCII(characters[i]) {
       guard characters[i] >= 0x80, isPlainNonASCII(characters[i]) else { return .ineligible }
     }
     // A missing glyph comes back as 0: a fallback font's character.
     CTFontGetGlyphsForCharacters(face.font, characters + start, glyphs + start, count - start)
-    for i in start..<count where glyphs[i] == 0 || face.triggers.contains(glyphs[i]) {
-      return .ineligible
+    for i in start..<count {
+      if glyphs[i] == 0 || face.triggers.containsUnconditional(glyphs[i]) { return .ineligible }
+      if face.triggers.contains(glyphs[i]) { conditional = true }
+    }
+    if conditional {
+      guard runs.count == 1, !face.triggers.contextMatches(glyphs + start, count: count - start) else {
+        return .ineligible
+      }
     }
     withUnsafeTemporaryAllocation(of: CGSize.self, capacity: count - start) { sizes in
       CTFontGetAdvancesForGlyphs(face.font, .horizontal, glyphs + start, sizes.baseAddress!, count - start)

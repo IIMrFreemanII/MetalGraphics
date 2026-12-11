@@ -57,6 +57,16 @@ struct Column<Element: BitwiseCopyable> {
     if self.count + extra > self.capacity { self.grow(to: max(self.capacity * 2, self.count + extra)) }
   }
 
+  /// Appends `n` rows without initialising them, growing at most once: the pointer to the first
+  /// new row, for the caller to fill (a `memcpy` of a range of another column).
+  @inlinable @discardableResult
+  mutating func appendUninitialized(_ n: Int) -> UnsafeMutablePointer<Element> {
+    self.reserve(n)
+    let first = self.base + self.count
+    self.count += n
+    return first
+  }
+
   /// Appends `n` copies of `value`.
   @inlinable
   mutating func append(repeating value: Element, count n: Int) {

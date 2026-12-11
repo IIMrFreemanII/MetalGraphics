@@ -126,8 +126,10 @@ public enum PhaseTable {
     (.runLoop, .outer, #"__CFRunLoopServiceMachPort|__CFRunLoopRun\b|_CFRunLoopRunSpecific|__CFRunLoopDoObservers|__CFRunLoopDoSources0|__CFRunLoopDoTimers|_DPSNextEvent|ReceiveNextEventCommon"#),
   ]
 
-  /// How close to the leaf a `runLoop` frame must be to count.
-  public static let runLoopReach = 3
+  /// How close to the leaf a `runLoop` frame must be to count. A run loop's wait is five frames
+  /// deep: the trap, `mach_msg2_internal`, `mach_msg_overwrite`, `mach_msg`, then
+  /// `__CFRunLoopServiceMachPort` at depth 4.
+  public static let runLoopReach = 5
 
   nonisolated(unsafe) static let compiled: [(phase: FramePhase, tier: Tier, regex: NSRegularExpression)] =
     rules.map { ($0.phase, $0.tier, try! NSRegularExpression(pattern: $0.pattern)) }

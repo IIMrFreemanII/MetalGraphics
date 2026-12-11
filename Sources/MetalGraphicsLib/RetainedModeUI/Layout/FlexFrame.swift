@@ -13,13 +13,16 @@ import simd
 ///   `maxWidth: .infinity` fills what is offered but never shrinks below the child, and
 ///   `minWidth: 100` never grows past the child beyond 100.
 public class FlexFrame : SingleChildElement {
-  public var minWidth: Float?
-  public var idealWidth: Float?
-  public var maxWidth: Float?
-  public var minHeight: Float?
-  public var idealHeight: Float?
-  public var maxHeight: Float?
-  public var alignment: Alignment
+  // The bounds and alignment are read by every measure of the frame. Unchecked: touched only on
+  // the element's window thread, never across a call that could reach them again (see the top of
+  // `UIElement`).
+  @exclusivity(unchecked) public var minWidth: Float?
+  @exclusivity(unchecked) public var idealWidth: Float?
+  @exclusivity(unchecked) public var maxWidth: Float?
+  @exclusivity(unchecked) public var minHeight: Float?
+  @exclusivity(unchecked) public var idealHeight: Float?
+  @exclusivity(unchecked) public var maxHeight: Float?
+  @exclusivity(unchecked) public var alignment: Alignment
 
   private var size: float2 = .init()
   private var childProposalUsed = ProposedSize.unspecified

@@ -82,8 +82,13 @@ public class Text : UIRenderableElement {
       // `paintBounds` runs for every text, every frame: read these instead of copying a line.
       self.layoutFirstBaseline = self.layout.lines.first?.baseline ?? 0
       self.layoutSize = self.layout.size
+      self.layoutVersion &+= 1
     }
   }
+  /// Changes with every `layout`, so a drawn text knows its glyphs are still the last frame's.
+  @exclusivity(unchecked) private var layoutVersion: UInt64 = 0
+  /// Where this text's glyphs went last frame, for the renderer to copy them from.
+  @exclusivity(unchecked) var drawStamp = TextDrawStamp()
   @exclusivity(unchecked) private var layoutFirstBaseline: Float = 0
   @exclusivity(unchecked) private var layoutSize: float2 = .zero
   // The last few layouts shaped, and the space each was shaped for, most recent last; emptied
@@ -91,8 +96,11 @@ public class Text : UIRenderableElement {
   // text at its narrowest and widest before it settles on a width, and a relayout caused by
   // anything else — a sibling's animated size, say, or this text's own animated size — asks for
   // the same shapes again, so they are kept rather than reshaped.
-  @exclusivity(unchecked) private var shaped: [(maxSize: float2, layout: TextLayout, breaks: [Int]?)] = []
-  private static let shapedCapacity = 4
+  //
+  // An entry with `breaks` holds them for every width from `lo` to `hi`: greedy line breaking is
+  // monotonic, so two widths that break alike break every width between them alike.
+  @exclusivity(unchecked) private var shaped: [(maxSize: float2, layout: TextLayout, breaks: [Int]?, lo: Float, hi: Float)] = []
+  private static let shapedCapacity = 8
   /// The layout at its ideal size, unconstrained: what every proposal at least as large gives, so
   /// those are answered with it and never shaped. Nil until asked for, and when what is shaped
   /// changes.
@@ -107,7 +115,7 @@ public class Text : UIRenderableElement {
   /// Layouts at no width cut short by a height, by that height (`narrowLayout`).
   @exclusivity(unchecked) private var narrowCut: [(height: Float, layout: TextLayout)] = []
   /// The runs as shaped once, typesetter included, kept so a new width only breaks lines.
-  private var source: ShapingSource? = nil
+  @exclusivity(unchecked) private var source: ShapingSource? = nil
   /// The runs need Core Text at every width: the fast path declined them for what they hold.
   @exclusivity(unchecked) private var fastDeclined = false
   /// The widest width the fast path found too narrow for the runs on one line; no narrower one
@@ -118,7 +126,7 @@ public class Text : UIRenderableElement {
   @exclusivity(unchecked) private var styleDirty = true
   /// The `TextScope.current` `resolved` was made under, and its interned id
   /// (`TextScope.currentID`): a measure compares the ids, not the environments.
-  private var resolvedScope = TextEnvironment()
+  @exclusivity(unchecked) private var resolvedScope = TextEnvironment()
   @exclusivity(unchecked) private var resolvedScopeID: UInt32 = .max
   @exclusivity(unchecked) private var resolved = ResolvedText()
 
@@ -285,6 +293,8 @@ public class Text : UIRenderableElement {
   public var font: TextFont { self.resolved.font }
   /// Some of the text did not fit and was cut at an ellipsis, as of the last layout.
   package var isTruncated: Bool { self.layout.isTruncated }
+  /// The layout as of the last `calcSize`: for tests.
+  package var currentLayout: TextLayout { self.layout }
 
   /// The colour the text's own modifiers or the macro set, or the theme's label colour. A
   /// `TextStyleElement`'s is only known when drawn.
@@ -432,6 +442,11 @@ public class Text : UIRenderableElement {
       }
       return entry.layout
     }
+    // A width inside the range a kept layout's breaks hold over takes its lines, aligned anew,
+    // without asking Core Text; the entry is kept as of this width so asking again is exact.
+    if let index = self.shaped.lastIndex(where: { $0.breaks != nil && $0.lo <= width && width <= $0.hi }) {
+      return self.keep(index, at: width)
+    }
 
     // Unlimited in height and lines nothing is cut, so the lines depend only on where they
     // break: a width that breaks where a kept one did takes its lines, aligned anew. A text the
@@ -439,20 +454,34 @@ public class Text : UIRenderableElement {
     var breaks: [Int]? = nil
     var layout = self.fastLayout(maxSize)
     if layout == nil, self.resolved.paragraph.lineLimit == nil, let source = self.shapingSource() {
+      ThreadState.current.textLineBreakCalls &+= 1
       let found = source.lineBreaks(maxWidth: Double(min(width, 1e7)))
       breaks = found
-      if let match = self.shaped.last(where: { $0.breaks == found }) {
-        var reused = match.layout
-        reused.align(to: width, self.resolved.paragraph.alignment)
-        layout = reused
+      if let index = self.shaped.lastIndex(where: { $0.breaks == found }) {
+        let entry = self.shaped[index]
+        self.shaped[index].lo = min(entry.lo, width)
+        self.shaped[index].hi = max(entry.hi, width)
+        return self.keep(index, at: width)
       }
     }
     let result = layout ?? self.shapedLayout(maxSize)
     if self.shaped.count == Self.shapedCapacity {
       self.shaped.removeFirst()
     }
-    self.shaped.append((maxSize, result, breaks))
+    // The range starts as this width alone and grows as widths break alike. It is not reached
+    // down to the widest line: a line's `width` is not exactly what Core Text measures to
+    // decide a line fits (it is about 0.0002 pt more, see `TextResizeTests`).
+    self.shaped.append((maxSize, result, breaks, width, width))
     return result
+  }
+
+  /// The kept layout at `index` as of `width`, aligned anew, moved to the most recent.
+  private func keep(_ index: Int, at width: Float) -> TextLayout {
+    var entry = self.shaped.remove(at: index)
+    entry.layout.align(to: width, self.resolved.paragraph.alignment)
+    entry.maxSize.x = width
+    self.shaped.append(entry)
+    return entry.layout
   }
 
   /// The layout at no width and `height` at most: the unlimited one (`narrowest`) when asked for
@@ -517,6 +546,10 @@ public class Text : UIRenderableElement {
   /// fit. Never makes a source.
   private func fastLayout(_ maxSize: float2) -> TextLayout? {
     guard !self.fastDeclined, maxSize.x > self.fastTooWide else { return nil }
+    // Narrower than its one line: the fast path can only find it too wide. During a live resize
+    // that grows, `fastTooWide` (one width) would let every new width try again. A width it
+    // skips wrongly goes through Core Text, which lays it out the same.
+    if let ideal = self.ideal, ideal.lines.count == 1, maxSize.x < ideal.size.x - 0.5 { return nil }
     switch fastLayoutText(runs: self.resolved.inputs, paragraph: self.resolved.paragraph, maxSize: maxSize, keepsFirstLine: true) {
     case .layout(let layout):
       ThreadState.current.textShapings &+= 1
@@ -602,7 +635,9 @@ public class Text : UIRenderableElement {
     let origin = effect.apply(to: self.position) - renderer.halfSize
     let scale = effect.scale * self.fontScale
     guard self.resolved.hasPaints else {
-      renderer.draw(textLayout: self.layout, at: origin, color: color, scale: scale)
+      renderer.draw(
+        textLayout: self.layout, at: origin, color: color, scale: scale, layoutVersion: self.layoutVersion, stamp: &self.drawStamp
+      )
       return
     }
 
@@ -626,7 +661,10 @@ public class Text : UIRenderableElement {
       }
       state.paintScratch.append(TextRunPaint(text: text, underline: underline, strikethrough: strikethrough))
     }
-    renderer.draw(textLayout: self.layout, at: origin, color: color, paints: state.paintScratch, scale: scale)
+    renderer.draw(
+      textLayout: self.layout, at: origin, color: color, paints: state.paintScratch, scale: scale,
+      layoutVersion: self.layoutVersion, stamp: &self.drawStamp
+    )
   }
 
   // MARK: - Modifiers

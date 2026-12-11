@@ -1,3 +1,4 @@
+import Foundation
 @testable import MetalGraphicsLib
 @testable import MetalGraphicsCore
 import simd
@@ -153,6 +154,24 @@ final class AnimatedIconTests: XCTestCase {
     XCTAssertNotEqual(unset, ascending)
     sort.setActive(nil, h.context); h.settle()
     XCTAssertEqual(pixels(h.snapshot()), unset)
+  }
+
+  /// The immediate UI tells the player about its host every frame: a host that stays as it was
+  /// changes nothing and restyles nothing, while hover, press and a click still do.
+  func testAHostThatStaysAsItWasChangesNothing() {
+    var player = AnimatedGlyphPlayer(.checkmark, trigger: .click, active: false, now: 0)
+    XCTAssertFalse(player.setHost(hovered: false, pressed: false, now: 0.1))
+    XCTAssertTrue(player.setHost(hovered: true, pressed: false, now: 0.2), "hover starts")
+    XCTAssertFalse(player.setHost(hovered: true, pressed: false, now: 0.3), "still hovered")
+    XCTAssertTrue(player.setHost(hovered: true, pressed: true, now: 0.4), "pressed")
+    XCTAssertFalse(player.setHost(hovered: true, pressed: true, now: 0.5), "still pressed")
+    XCTAssertTrue(player.setHost(hovered: true, pressed: false, now: 0.6), "released over it: a click")
+    XCTAssertEqual(player.active, true)
+    XCTAssertFalse(player.setHost(hovered: true, pressed: false, now: 0.7))
+    _ = player.setHost(hovered: false, pressed: false, now: 0.8)  // hover ends, through the full path
+    XCTAssertFalse(player.flags[GlyphFlag.hovering.rawValue])
+    XCTAssertFalse(player.setHost(hovered: false, pressed: false, now: 0.9))
+    XCTAssertEqual(player.active, true)
   }
 
   func testTheCheckmarkDrawsOnAndOff() {
@@ -324,5 +343,66 @@ final class AnimatedIconTests: XCTestCase {
   private func pixels(_ image: CGImage) -> [UInt8] {
     let data = image.dataProvider!.data! as Data
     return [UInt8](data)
+  }
+
+  // MARK: - Incremental poses
+
+  /// Every glyph through a hover pulse, a press, a click (the active toggle) and a loop over 2 s
+  /// at 60 Hz: the poses `updatePoses` keeps are what a full recompute gives at every step.
+  func testIncrementalPosesEqualAFullRecompute() {
+    for glyph in AnimatedGlyph.allCases {
+      var player = AnimatedGlyphPlayer(glyph, trigger: .click, active: glyph.isStateful ? false : nil, now: 0)
+      var steps = 0
+      for step in 0...120 {
+        let now = Double(step) / 60
+        player.advance(to: now)
+        switch step {
+        case 5: player.setHost(hovered: true, pressed: false, now: now)
+        case 20: player.setHost(hovered: true, pressed: true, now: now)
+        case 30: player.setHost(hovered: true, pressed: false, now: now)
+        case 45: player.setPointer(float2(0.5, -0.4), now: now)
+        case 60: player.setHost(hovered: false, pressed: false, now: now)
+        case 70: player.setLoop(true, now: now)
+        case 90: player.setActive(true, now: now)
+        case 100: player.setSpeed(2)
+        case 105: player.setLoop(false, now: now)
+        default: break
+        }
+        player.updatePoses()
+        let full = player.fullPoses()
+        XCTAssertEqual(player.poses.count, full.count)
+        for i in full.indices {
+          let a = player.poses[i], b = full[i]
+          let same = a.transform.packed == b.transform.packed && a.opacity == b.opacity
+            && a.dashOffset == b.dashOffset && a.dashArray == b.dashArray && a.stroke == b.stroke
+            && a.origin == b.origin && a.fillBox == b.fillBox
+          if !same {
+            XCTFail("\(glyph) part \(i) at step \(step): incremental pose differs from a full recompute")
+            break
+          }
+        }
+        steps += 1
+      }
+      XCTAssertEqual(steps, 121)
+    }
+  }
+
+  /// Not an assertion: prints the time of 10,000 `updatePoses` calls (run it in release).
+  func testUpdatePosesCost() {
+    func time(_ name: String, _ glyph: AnimatedGlyph, loop: Bool, active: Bool?) {
+      var player = AnimatedGlyphPlayer(glyph, trigger: .hover, active: active, loop: loop, now: 0)
+      var now = 10.0
+      player.advance(to: now)
+      let start = CFAbsoluteTimeGetCurrent()
+      for _ in 0..<10_000 {
+        now += 1.0 / 60
+        player.now = now
+        player.updatePoses()
+      }
+      let ms = (CFAbsoluteTimeGetCurrent() - start) * 1000
+      print("updatePoses x10000 \(name): \(String(format: "%.2f", ms)) ms")
+    }
+    time("looping chevronRight", .chevronRight, loop: true, active: nil)
+    time("settled checkmark", .checkmark, loop: false, active: true)
   }
 }
