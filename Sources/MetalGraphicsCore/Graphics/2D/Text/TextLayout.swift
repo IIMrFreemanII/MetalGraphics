@@ -183,6 +183,12 @@ package func layoutText(
   source: ShapingSource? = nil
 ) -> TextLayout {
   let maxSize = maxSize ?? float2(repeating: .greatestFiniteMagnitude)
+  // A caller with a source of its own (a retained `Text`) asked the fast path already.
+  if source == nil, case .layout(let layout) = fastLayoutText(
+    runs: runs, paragraph: paragraph, maxSize: maxSize, keepsFirstLine: keepsFirstLine
+  ) {
+    return layout
+  }
   let layout = shapeParagraph(runs, paragraph, maxSize, keepsFirstLine, scale: 1, source: source)
   let minimum = min(max(paragraph.minimumScaleFactor, 0.01), 1)
   guard layout.isTruncated, minimum < 1 else { return layout }
@@ -308,6 +314,7 @@ final package class ShapingSource {
     self.faces = faces
     self.string = string
     self.typesetter = CTTypesetterCreateWithAttributedString(string)
+    CoreThreadState.current.shapingSourcesMade &+= 1
   }
 
   /// Whether this was built from `runs` at `scale`.
@@ -703,7 +710,7 @@ struct ParagraphShaper {
 
   /// Adds a segment, or extends the one before when it continues it: a run split by a fallback
   /// font is still one line.
-  private static func addDecoration(
+  static func addDecoration(
     _ line: inout TextLine, _ start: Float, _ end: Float, _ centre: Float, _ thickness: Float, _ run: Int, strike: Bool
   ) {
     let run = UInt16(truncatingIfNeeded: run)

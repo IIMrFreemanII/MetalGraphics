@@ -51,6 +51,8 @@ public final class FontManager: @unchecked Sendable {
   /// stays its own.
   private var runFaces: [ObjectIdentifier: (font: CTFont, oblique: Int32, upright: Int32)] = [:]
   private var faceKeys: [String: Int32] = [:]
+  /// What the fast path may not touch in each font file, by `fastShapingKey(_:)`: read once.
+  private var fastTriggers: [String: FastShapingTriggers] = [:]
 
   private init() {}
 
@@ -208,6 +210,40 @@ public final class FontManager: @unchecked Sendable {
     }
     let key = Int32(self.faceKeys.count)
     self.faceKeys[name] = key
+    return key
+  }
+
+  // MARK: - Fast shaping
+
+  /// The glyphs of `font` that need Core Text (see `FastShapingTriggers`), read from its tables
+  /// the first time any size of its file, with its feature settings, is asked for. A thread
+  /// keeps what it asked in its `FastShapingState`, so this lock is taken once per face.
+  package func fastShapingTriggers(for font: CTFont) -> FastShapingTriggers {
+    let key = Self.fastShapingKey(font)
+    if let found = self.lock.withLock({ self.fastTriggers[key] }) {
+      return found
+    }
+    // Read outside the lock: two threads reading the same font make equal sets.
+    let triggers = FastShapingTriggers.make(font: font)
+    return self.lock.withLock {
+      if let existing = self.fastTriggers[key] {
+        return existing
+      }
+      self.fastTriggers[key] = triggers
+      return triggers
+    }
+  }
+
+  /// A font file and the features its settings turn: the tables and the lookups that can fire
+  /// are the same at every size and every point of a variation.
+  private static func fastShapingKey(_ font: CTFont) -> String {
+    var key = CTFontCopyPostScriptName(font) as String
+    if let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL {
+      key += "|" + url.path
+    }
+    if let settings = CTFontCopyFeatureSettings(font) {
+      key += "|\(settings)"
+    }
     return key
   }
 

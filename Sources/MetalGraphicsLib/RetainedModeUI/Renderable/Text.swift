@@ -108,6 +108,11 @@ public class Text : UIRenderableElement {
   private var narrowCut: [(height: Float, layout: TextLayout)] = []
   /// The runs as shaped once, typesetter included, kept so a new width only breaks lines.
   private var source: ShapingSource? = nil
+  /// The runs need Core Text at every width: the fast path declined them for what they hold.
+  private var fastDeclined = false
+  /// The widest width the fast path found too narrow for the runs on one line; no narrower one
+  /// is tried.
+  private var fastTooWide: Float = -.infinity
 
   /// Set when the runs or a style layer change: `resolved` is out of date.
   private var styleDirty = true
@@ -269,6 +274,8 @@ public class Text : UIRenderableElement {
       self.cut.removeAll(keepingCapacity: true)
       self.narrowCut.removeAll(keepingCapacity: true)
       self.source = nil
+      self.fastDeclined = false
+      self.fastTooWide = -.infinity
     }
     self.resolved = resolved
     return reshapes
@@ -427,10 +434,11 @@ public class Text : UIRenderableElement {
     }
 
     // Unlimited in height and lines nothing is cut, so the lines depend only on where they
-    // break: a width that breaks where a kept one did takes its lines, aligned anew.
+    // break: a width that breaks where a kept one did takes its lines, aligned anew. A text the
+    // fast path lays out needs no breaks, and no source.
     var breaks: [Int]? = nil
-    var layout: TextLayout? = nil
-    if self.resolved.paragraph.lineLimit == nil, let source = self.shapingSource() {
+    var layout = self.fastLayout(maxSize)
+    if layout == nil, self.resolved.paragraph.lineLimit == nil, let source = self.shapingSource() {
       let found = source.lineBreaks(maxWidth: Double(min(width, 1e7)))
       breaks = found
       if let match = self.shaped.last(where: { $0.breaks == found }) {
@@ -439,7 +447,7 @@ public class Text : UIRenderableElement {
         layout = reused
       }
     }
-    let result = layout ?? self.layoutText(maxSize)
+    let result = layout ?? self.shapedLayout(maxSize)
     if self.shaped.count == Self.shapedCapacity {
       self.shaped.removeFirst()
     }
@@ -501,6 +509,28 @@ public class Text : UIRenderableElement {
   }
 
   private func layoutText(_ maxSize: float2) -> TextLayout {
+    self.fastLayout(maxSize) ?? self.shapedLayout(maxSize)
+  }
+
+  /// The layout at `maxSize` past Core Text, when the runs need no shaping and fit one line
+  /// (`fastLayoutText`); nil otherwise, remembering why so the next width asks only if it may
+  /// fit. Never makes a source.
+  private func fastLayout(_ maxSize: float2) -> TextLayout? {
+    guard !self.fastDeclined, maxSize.x > self.fastTooWide else { return nil }
+    switch fastLayoutText(runs: self.resolved.inputs, paragraph: self.resolved.paragraph, maxSize: maxSize, keepsFirstLine: true) {
+    case .layout(let layout):
+      ThreadState.current.textShapings &+= 1
+      return layout
+    case .ineligible:
+      self.fastDeclined = true
+    case .tooWide:
+      self.fastTooWide = maxSize.x
+    }
+    return nil
+  }
+
+  /// The layout at `maxSize` shaped by Core Text, from this text's source.
+  private func shapedLayout(_ maxSize: float2) -> TextLayout {
     ThreadState.current.textShapings &+= 1
     return MetalGraphicsLib.layoutText(
       runs: self.resolved.inputs, paragraph: self.resolved.paragraph, maxSize: maxSize, keepsFirstLine: true,

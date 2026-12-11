@@ -46,6 +46,13 @@ public final class CoreThreadState {
   /// The shaped sources this thread's texts share (see `ShapingCache`).
   package var shapingCache = ShapingCache()
 
+  /// The fast path past Core Text: its switch, faces and scratch (see `fastLayoutText`).
+  package let fastShaping = FastShapingState()
+
+  /// How many `ShapingSource`s this thread has made: each one an attributed string and a
+  /// typesetter. Read by tests.
+  package var shapingSourcesMade = 0
+
   deinit {
     self.glyphTables.deallocate()
   }
