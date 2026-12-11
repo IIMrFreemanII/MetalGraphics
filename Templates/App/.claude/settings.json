@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "metalgraphics": {
+      "source": { "source": "github", "repo": "IIMrFreemanII/MetalGraphics" }
+    }
+  },
+  "enabledPlugins": {
+    "metalgraphics@metalgraphics": true
+  },
+  "permissions": {
+    "additionalDirectories": ["__LIBRARY__"]
+  }
+}

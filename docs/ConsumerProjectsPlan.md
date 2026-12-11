@@ -1,6 +1,6 @@
 # Consumer projects plan
 
-Status: phases 1–3 built (December 2026); the rest in progress. Goal: build apps in their own repositories on MetalGraphics, with
+Status: phases 1–4 built (December 2026); the rest in progress. Goal: build apps in their own repositories on MetalGraphics, with
 Claude as comfortable in them as it is here: the same skills, the same MCP tools, headless tests
 and smoke checks from the first commit, and library changes made in the library, not copied into an
 app.
@@ -245,6 +245,25 @@ plugin's skills and runs `launch` → `inspect` → `capture` on `ViewportClient
 Done when `Tools/new-app.sh Hello "$TMPDIR/Hello"` gives an app whose tests and smoke check pass,
 and a Claude session in it can add a button with its command, test and smoke step, using only the
 plugin's skills.
+
+As built (phase 4):
+
+- The scaffold is `Tools/new-app.py` (Python: it renames paths and rewrites tokens), not a shell
+  script. It refuses a name whose targets clash with the library's: SwiftPM wants target names
+  unique across the package graph, so the app's smoke target is `<App>SmokeChecks`, not
+  `SmokeChecks`.
+- The app is a small task list: `<App>Core` (`TaskList`, Foundation only), a `@Model` the window
+  mirrors, `AppActions` that the buttons and the `<app>.*` commands both call, `state.save` and
+  `state.restore`, and the agent link. Its two goldens ship with the template, so a new app's
+  first `swift test` passes.
+- The library change it needed: `MetalApplication.run(scenes:setup:menus:)` (and
+  `RetainedApplication`) were package-only, so no app outside this package could open windows
+  from scenes. Both are public now; the rest of the class stays `package`.
+- Checked: `python3 Tools/new-app.py Hello <tmp>` builds, passes 8 tests and 3 smoke checks
+  through MCP in 33 s; driven live through the plugin's MCP server: launch, a command, typing and
+  a click by label, a clean `audit`, `perf` idle, `relaunch` keeping the tasks.
+- Not checked yet: a Claude session in the new app with the plugin installed from GitHub (it
+  needs this merged first).
 
 ### 5. Keep consumers green
 
