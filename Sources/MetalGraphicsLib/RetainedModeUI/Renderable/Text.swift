@@ -77,7 +77,15 @@ public class Text : UIRenderableElement {
   public var position: SIMD2<Float> = .init()
   public var size: SIMD2<Float> = .init()
   // Picked by `calcSize` for the space layout offered, and drawn as is every frame.
-  private var layout = TextLayout()
+  private var layout = TextLayout() {
+    didSet {
+      // `paintBounds` runs for every text, every frame: read these instead of copying a line.
+      self.layoutFirstBaseline = self.layout.lines.first?.baseline ?? 0
+      self.layoutSize = self.layout.size
+    }
+  }
+  private var layoutFirstBaseline: Float = 0
+  private var layoutSize: float2 = .zero
   // The last few layouts shaped, and the space each was shaped for, most recent last; emptied
   // when what is shaped changes. Shaping is the expensive part of layout. A stack measures a
   // text at its narrowest and widest before it settles on a width, and a relayout caused by
@@ -530,8 +538,8 @@ public class Text : UIRenderableElement {
     // Drawn at the size it animates to, which may outgrow the laid-out one. Glyphs overhang
     // their line by part of an em (italics, accents, swashes); a line's ascent covers that.
     let scale = self.fontScale
-    let overhang = (self.layout.lines.first?.baseline ?? 0) * scale + 2
-    let extent = pointwiseMax(self.size, self.layout.size * scale)
+    let overhang = self.layoutFirstBaseline * scale + 2
+    let extent = pointwiseMax(self.size, self.layoutSize * scale)
     return ClipRect(min: self.position - overhang, max: self.position + extent + overhang)
   }
 

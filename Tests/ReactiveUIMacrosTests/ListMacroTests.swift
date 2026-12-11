@@ -716,7 +716,7 @@ struct ListMacroTests {
 
           public func movePeople(fromOffsets source: IndexSet, toOffset destination: Int) {
             self._people.moveElements(fromOffsets: source, toOffset: destination)
-            self.__update_people()
+            self.__people_didMove(fromOffsets: source, toOffset: destination)
           }
 
           private func __people_didInsert(_ element: Person, at index: Int, _ animated: Bool = true) {
@@ -738,6 +738,17 @@ struct ListMacroTests {
             let transaction = animated ? UITransaction.animation : nil
             if let n = self.__n0a {
                 n.removeRow(element, at: index, context, animation: transaction)
+            }
+          }
+
+          private func __people_didMove(fromOffsets source: IndexSet, toOffset destination: Int, _ animated: Bool = true) {
+            guard let context = self.__context else {
+              self.__needsRefresh = true
+              return
+            }
+            let transaction = animated ? UITransaction.animation : nil
+            if let n = self.__n0a {
+                n.moveRows(fromOffsets: source, toOffset: destination, context, animation: transaction)
             }
           }
       }

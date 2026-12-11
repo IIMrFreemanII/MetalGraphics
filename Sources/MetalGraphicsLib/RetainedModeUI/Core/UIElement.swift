@@ -37,6 +37,11 @@ open class UIElement {
   /// would otherwise lay the whole window out again.
   internal var isMounting = false
 
+  /// Which roles this element plays in the tree order, found once by `UIContext.collect` (the
+  /// first time it meets the element) so later rebuilds test a bit instead of casting. An
+  /// element's class never changes, so the bits never go stale.
+  internal var roleBits: UInt16 = 0
+
   public init() {}
   
   /// The element's own mount behaviour. Built-in elements override this to register themselves

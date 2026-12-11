@@ -267,7 +267,7 @@ public final class ScrollView : SingleChildElement {
 /// A scroll view's scroll bars. Drawn over its content, inside its clip.
 final class ScrollViewIndicator : UIRenderableElement {
   private unowned let scrollView: ScrollView
-  private var opacity: Float = 0
+  private(set) var opacity: Float = 0
 
   static let thickness: Float = 5
   static let inset: Float = 2
@@ -284,6 +284,7 @@ final class ScrollViewIndicator : UIRenderableElement {
   }
 
   override func unmount(_ context: UIContext) {
+    self.holdPending = false
     context.unregisterRenderableView(self)
   }
 
@@ -291,15 +292,54 @@ final class ScrollViewIndicator : UIRenderableElement {
     self.scrollView.showsIndicators ? self.scrollView.indicatorVisibility : .hidden
   }
 
+  /// How long the bars stay after the last scroll before they fade.
+  private static let hold: Double = 0.8
+
+  /// When the bars were last flashed, on the context's clock.
+  private var lastFlash: Double = 0
+  /// A hold is running: the bars are fully shown and wait for the fade to start.
+  private var holdPending = false
+
   /// Shows the bars, then fades them out once scrolling stops — when they come and go.
+  ///
+  /// While the bars are shown and waiting to fade, a flash only moves `lastFlash`: the animation
+  /// is not restarted on every scroll tick. When the hold runs out, `holdEnded` starts the fade,
+  /// or holds again for what is left of the time since the last flash.
   func flash(_ context: UIContext) {
     guard self.visibility == .automatic else { return }
+    self.lastFlash = context.clock()
+    if self.holdPending { return }
     context.animator.set(self, .opacity, from: self.opacity, to: 1, nil, context) { element, value, context in
       unsafeDowncast(element, to: ScrollViewIndicator.self).opacity = value.x
       context.invalidate()
     }
+    self.startHold(Self.hold, context)
+  }
+
+  private func startHold(_ seconds: Double, _ context: UIContext) {
+    self.holdPending = true
+    // Moves only the unused second component, so the bars stay fully shown and nothing redraws.
     context.animator.run(
-      self, .opacity, from: SIMD4(1, 0, 0, 0), to: .zero, UIAnimation.easeOut(0.3).delay(0.8), context,
+      self, .opacity, from: SIMD4(1, 0, 0, 0), to: SIMD4(1, 1, 0, 0), UIAnimation.linear(Float(seconds)), context,
+      restart: true, group: nil,
+      apply: { _, _, _ in },
+      completion: { [weak self, weak context] in
+        guard let self, let context else { return }
+        self.holdEnded(context)
+      }
+    )
+  }
+
+  private func holdEnded(_ context: UIContext) {
+    guard self.holdPending else { return }
+    let left = Self.hold - (context.clock() - self.lastFlash)
+    if left > 0.001 {
+      self.startHold(left, context)
+      return
+    }
+    self.holdPending = false
+    context.animator.run(
+      self, .opacity, from: SIMD4(1, 0, 0, 0), to: .zero, UIAnimation.easeOut(0.3), context,
       restart: true, group: nil,
       apply: { element, value, context in
         unsafeDowncast(element, to: ScrollViewIndicator.self).opacity = value.x

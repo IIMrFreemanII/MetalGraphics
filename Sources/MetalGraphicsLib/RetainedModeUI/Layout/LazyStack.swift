@@ -34,9 +34,10 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
   private var lengths: [T.ID: Float] = [:]
   private var measuredTotal: Float = 0
   /// The same lengths by index into `items`, NaN for a row never measured, and their prefix
-  /// sums: what layout reads, so a pass neither hashes ids nor walks every item. Rebuilt, O(n),
-  /// only when items are inserted, removed or replaced (`indexDirty`).
-  private var lengthAt: [Float] = []
+  /// sums: what layout reads, so a pass neither hashes ids nor walks every item. `lengthAt`
+  /// follows every insert, remove and move (a memmove), so the sums are rebuilt from it in one
+  /// pass, without a lookup per row, when items change (`indexDirty`).
+  private(set) var lengthAt: [Float] = []
   private var measuredSums = PrefixSums()
   private var measuredCounts = PrefixSums()
   private var indexDirty = true
@@ -66,6 +67,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     self.axis = axis
     self.spacing = spacing
     self.items = items
+    self.lengthAt = Array(repeating: .nan, count: items.count)
     self.create = onCreate
     super.init()
     // Reads the scroll viewport as it is positioned, which moves without anything being sized.
@@ -92,13 +94,19 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     for id in self.elements.keys where !ids.contains(id) {
       self.forget(id)
     }
+    // A full replace: the one place the lengths are looked up by id for every row.
+    self.lengthAt.removeAll(keepingCapacity: true)
+    self.lengthAt.reserveCapacity(items.count)
+    for item in items { self.lengthAt.append(self.lengths[item.id] ?? .nan) }
     // Rows kept keep their layout: only this stack's is out of date.
     context.invalidateLayout(of: self, animation: animation)
     context.invalidate(.treeOrder)
   }
 
   public func insertRow(_ item: T, at index: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
-    self.items.insert(item, at: min(max(index, 0), self.items.count))
+    let index = min(max(index, 0), self.items.count)
+    self.items.insert(item, at: index)
+    self.lengthAt.insert(self.lengths[item.id] ?? .nan, at: index)
     self.indexDirty = true
     // This stack's own layout: the rows already built keep theirs.
     context.invalidateLayout(of: self, animation: animation)
@@ -108,10 +116,35 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
   public func removeRow(_ item: T, at index: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     guard self.items.indices.contains(index) else { return }
     self.items.remove(at: index)
+    self.lengthAt.remove(at: index)
     self.indexDirty = true
     self.forget(item.id)
     context.invalidateLayout(of: self, animation: animation)
     context.invalidate(.treeOrder)
+  }
+
+  /// Moves the rows at `source` to before the row that was at `destination`, as
+  /// `Array.moveElements(fromOffsets:toOffset:)` does `items`. Rows keep their elements, state
+  /// and measured lengths; nothing is rebuilt but the index, and only the rows whose order
+  /// changed need the tree order again.
+  public func moveRows(fromOffsets source: IndexSet, toOffset destination: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
+    let moving = source.filter { $0 < self.items.count }
+    guard let first = moving.first, let last = moving.last else { return }
+    self.items.moveElements(fromOffsets: source, toOffset: destination)
+    self.lengthAt.moveElements(fromOffsets: source, toOffset: destination)
+    self.indexDirty = true
+    context.invalidateLayout(of: self, animation: animation)
+    // The built rows are in item order: they change only if the move touches them.
+    let low = min(first, max(destination, 0))
+    let high = max(last, min(destination, self.items.count) - 1)
+    if low < self.built.upperBound && high >= self.built.lowerBound {
+      context.invalidate(.treeOrder)
+    }
+  }
+
+  /// Moves the row at `from` to index `to`, as an array's `remove(at:)` then `insert(_:at:)`.
+  public func moveRow(from: Int, to: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
+    self.moveRows(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to, context, animation: animation)
   }
 
   private func forget(_ id: T.ID) {
@@ -136,9 +169,9 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     let old = self.lengths[id]
     self.measuredTotal += length - (old ?? 0)
     self.lengths[id] = length
-    guard !self.indexDirty else { return }
     let previous = self.lengthAt[index]
     self.lengthAt[index] = length
+    guard !self.indexDirty else { return }
     if previous.isNaN {
       self.measuredSums.add(Double(length), at: index)
       self.measuredCounts.add(1, at: index)
@@ -147,21 +180,17 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     }
   }
 
-  /// Brings the lengths by index and their sums up to date with `items`, after an insert,
-  /// remove or new items. O(rows), and only then.
+  /// Brings the prefix sums up to date with `lengthAt`, after an insert, remove, move or new
+  /// items. One pass over the floats, O(rows), and only then.
   private func rebuildIndex() {
     guard self.indexDirty else { return }
     self.indexDirty = false
     let count = self.items.count
-    self.lengthAt.removeAll(keepingCapacity: true)
-    self.lengthAt.reserveCapacity(count)
-    self.items.withUnsafeBufferPointer { items in
-      for index in 0..<count {
-        self.lengthAt.append(self.lengths[items[index].id] ?? .nan)
-      }
+    assert(self.lengthAt.count == count, "lengthAt is out of step with items")
+    self.lengthAt.withUnsafeBufferPointer { lengths in
+      self.measuredSums.reset(count: count) { lengths[$0].isNaN ? 0 : Double(lengths[$0]) }
+      self.measuredCounts.reset(count: count) { lengths[$0].isNaN ? 0 : 1 }
     }
-    self.measuredSums.reset(count: count) { self.lengthAt[$0].isNaN ? 0 : Double(self.lengthAt[$0]) }
-    self.measuredCounts.reset(count: count) { self.lengthAt[$0].isNaN ? 0 : 1 }
   }
 
   /// Where row `index` starts along the axis (`items.count` for the end, spacing included):

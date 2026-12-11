@@ -131,6 +131,9 @@ element that did not change. Every visible label appends its glyphs again (`Text
    same setters that invalidate `.render`.
    - Worth it only if steps 1–2 leave the visible rows' drawing significant.
 
+**Done.** Step 1 (H2.1): `Text` stores `layoutFirstBaseline` and `layoutSize` in a `didSet` on
+`layout`; `paintBounds` reads them and copies no `TextLine`. Test: `HotSpotRetainedTests`.
+
 **Saving.** Steps 1–2 should bring s2 from 2.2 to about 0.3 ms (E) and s8 from 5.9 to about
 1 ms. The work becomes proportional to what is on screen.
 
@@ -342,6 +345,16 @@ new rows in.
      change takes, and lays out again.
    - This removes element creation and most mounting while scrolling.
    - It is the largest change here and is planned last, behind steps 1–4.
+
+**Done.**
+- Step 1: `collect` reuses its eight arrays and tests `UIElement.roleBits` (computed once, bit
+  15) instead of casting, `unsafeDowncast` on a hit. The scroll indicator holds its fade with
+  a hold animation re-armed from `lastFlash`, so a scroll tick starts no animation.
+- Step 3: `LazyStack.lengthAt` follows insert, remove and move; `rebuildIndex` is one pass
+  over it. `LazyStack.moveRows(fromOffsets:toOffset:)` / `moveRow(from:to:)` move in place; the
+  macro's `moveRows` calls them for `LazyVStack`, `LazyHStack` and `Table` (`Table.moveRows`
+  forwards), and still rebuilds `VList`/`HList` whole.
+- Tests: `HotSpotRetainedTests`.
 
 **Saving.**
 - s4 from 2.0 ms (E) to about 0.8 with steps 1–4, and further with step 5.

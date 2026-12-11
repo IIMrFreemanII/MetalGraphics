@@ -1505,6 +1505,43 @@ public class UIContext {
 
   // MARK: - Tree order
 
+  /// The roles `collect` tests, as bits of `UIElement.roleBits`.
+  private enum RoleBits {
+    static let renderable: UInt16 = 1 << 0
+    static let hittable: UInt16 = 1 << 1
+    static let scrollView: UInt16 = 1 << 2
+    static let keyPress: UInt16 = 1 << 3
+    static let dropDestination: UInt16 = 1 << 4
+    static let focusable: UInt16 = 1 << 5
+    static let shadow: UInt16 = 1 << 6
+    static let blur: UInt16 = 1 << 7
+    static let themeScope: UInt16 = 1 << 8
+    static let textStyle: UInt16 = 1 << 9
+    static let singleChild: UInt16 = 1 << 10
+    static let computed: UInt16 = 1 << 15
+  }
+
+  private static func roleBits(of element: UIElement) -> UInt16 {
+    var bits = RoleBits.computed
+    if element is UIRenderableElement { bits |= RoleBits.renderable }
+    if element is any Hittable { bits |= RoleBits.hittable }
+    if element is ScrollView { bits |= RoleBits.scrollView }
+    if element is KeyPressElement { bits |= RoleBits.keyPress }
+    if element is DropDestinationBase { bits |= RoleBits.dropDestination }
+    if element is FocusableElement { bits |= RoleBits.focusable }
+    if element is ShadowElement { bits |= RoleBits.shadow }
+    if element is BlurElement { bits |= RoleBits.blur }
+    if element is ThemeScopeElement { bits |= RoleBits.themeScope }
+    if element is TextStyleElement { bits |= RoleBits.textStyle }
+    if element is SingleChildElement { bits |= RoleBits.singleChild }
+    return bits
+  }
+
+  private static func refill<T>(_ array: inout [T], _ value: T, _ count: Int) {
+    array.removeAll(keepingCapacity: true)
+    array.append(contentsOf: repeatElement(value, count: count))
+  }
+
   private func rebuildTreeOrder(_ root: UIElement) -> Void {
     #if MG_PROFILER
     self.profilerTreeStale = true
@@ -1571,14 +1608,17 @@ public class UIContext {
     if let preview = self.drag?.preview {
       self.collect(preview, effect: -1, clip: -1, shadow: -1, blur: -1, foreground: -1, theme: -1, key: -1, hit: -1, spine: -1, inFocusable: false, leaving: true, noHit: false)
     }
-    self.effectResolved = Array(repeating: .identity, count: self.effectOrder.count)
-    self.shadowResolved = Array(repeating: ShadowState(color: .zero, sigma: 0, offset: .zero), count: self.shadowOrder.count)
-    self.blurResolved = Array(repeating: 0, count: self.blurOrder.count)
-    self.clipResolved = Array(repeating: ClipRect(min: .zero, max: .zero), count: self.clipOrder.count)
-    self.clipOwnRects = self.clipResolved
-    self.clipRadii = Array(repeating: .zero, count: self.clipOrder.count)
-    self.clipRounded = Array(repeating: -1, count: self.clipOrder.count)
-    self.clipGPU = Array(repeating: -1, count: self.clipOrder.count)
+    // Reused: these were rebuilt with `Array(repeating:)` on every rebuild. `clipOwnRects` fills
+    // on its own, so it does not share a buffer with `clipResolved` and copy on its first write.
+    let clipCount = self.clipOrder.count
+    Self.refill(&self.effectResolved, .identity, self.effectOrder.count)
+    Self.refill(&self.shadowResolved, ShadowState(color: .zero, sigma: 0, offset: .zero), self.shadowOrder.count)
+    Self.refill(&self.blurResolved, 0, self.blurOrder.count)
+    Self.refill(&self.clipResolved, ClipRect(min: .zero, max: .zero), clipCount)
+    Self.refill(&self.clipOwnRects, ClipRect(min: .zero, max: .zero), clipCount)
+    Self.refill(&self.clipRadii, .zero, clipCount)
+    Self.refill(&self.clipRounded, -1, clipCount)
+    Self.refill(&self.clipGPU, -1, clipCount)
 
     // Hidden, on its way out, or under a modal: it loses focus. Not here, which may be inside
     // `render`, where a handler's invalidation would be dropped with the finished render's: at the
@@ -1652,9 +1692,15 @@ public class UIContext {
       effect = self.effectOrder.count
       self.effectOrder.append(element)
     }
-    if let renderable = element as? UIRenderableElement,
-       self.renderableViews[ObjectIdentifier(renderable)] != nil {
-      self.paintOrder.append(renderable)
+    // Which roles it plays: found by casting the first time, then read from the bits.
+    var roles = element.roleBits
+    if roles & RoleBits.computed == 0 {
+      roles = Self.roleBits(of: element)
+      element.roleBits = roles
+    }
+    if roles & RoleBits.renderable != 0,
+       self.renderableViews[ObjectIdentifier(element)] != nil {
+      self.paintOrder.append(unsafeDowncast(element, to: UIRenderableElement.self))
       self.paintEffects.append(effect)
       self.paintShadows.append(shadow)
       self.paintBlurs.append(blur)
@@ -1662,21 +1708,22 @@ public class UIContext {
       self.paintThemes.append(theme)
       self.paintClips.append(clip)
     }
-    if !leaving, !noHit, let hittable = element as? any Hittable,
+    if !leaving, !noHit, roles & RoleBits.hittable != 0, let hittable = element as? any Hittable,
        self.hittableViews[ObjectIdentifier(hittable)] != nil {
       self.hitParents.append(Int32(hit))
       hit = self.hitOrder.count
       self.hitOrder.append(hittable)
       self.hitClips.append(clip)
     }
-    if !leaving, !noHit, let scrollView = element as? ScrollView,
-       self.scrollViews[ObjectIdentifier(scrollView)] != nil {
-      self.scrollOrder.append(scrollView)
+    if !leaving, !noHit, roles & RoleBits.scrollView != 0,
+       self.scrollViews[ObjectIdentifier(element)] != nil {
+      self.scrollOrder.append(unsafeDowncast(element, to: ScrollView.self))
       self.scrollClips.append(clip)
     }
     // Before the focusable check: `.focusable().onKeyPress` puts the handler around the element.
-    if !leaving, let handler = element as? KeyPressElement,
-       self.keyHandlers[ObjectIdentifier(handler)] != nil {
+    if !leaving, roles & RoleBits.keyPress != 0,
+       self.keyHandlers[ObjectIdentifier(element)] != nil {
+      let handler = unsafeDowncast(element, to: KeyPressElement.self)
       self.keyParents.append(key)
       self.keyNeedsFocus.append(inFocusable)
       key = self.keyOrder.count
@@ -1685,13 +1732,14 @@ public class UIContext {
       }
       self.keyOrder.append(handler)
     }
-    if !leaving, !noHit, !self.dropTargets.isEmpty, let target = element as? DropDestinationBase,
-       self.dropTargets[ObjectIdentifier(target)] != nil {
-      self.dropOrder.append(target)
+    if !leaving, !noHit, roles & RoleBits.dropDestination != 0, !self.dropTargets.isEmpty,
+       self.dropTargets[ObjectIdentifier(element)] != nil {
+      self.dropOrder.append(unsafeDowncast(element, to: DropDestinationBase.self))
       self.dropClips.append(clip)
     }
-    if !leaving, let focusable = element as? FocusableElement,
-       self.focusables[ObjectIdentifier(focusable)] != nil {
+    if !leaving, roles & RoleBits.focusable != 0,
+       self.focusables[ObjectIdentifier(element)] != nil {
+      let focusable = unsafeDowncast(element, to: FocusableElement.self)
       self.focusOrder.append(focusable)
       self.focusClips.append(clip)
       // Still reached with Tab, but a click passes through it.
@@ -1707,28 +1755,32 @@ public class UIContext {
       inFocusable = true
     }
     // After the element itself, like a clip: it shadows what is under it.
-    if let shadowElement = element as? ShadowElement {
+    if roles & RoleBits.shadow != 0 {
       self.shadowParents.append(shadow)
       self.shadowEffects.append(effect)
       self.shadowClips.append(clip)
       shadow = self.shadowOrder.count
-      self.shadowOrder.append(shadowElement)
+      self.shadowOrder.append(unsafeDowncast(element, to: ShadowElement.self))
     }
     // After the element itself, like a shadow: it blurs what is under it.
-    if let blurElement = element as? BlurElement {
+    if roles & RoleBits.blur != 0 {
       self.blurParents.append(blur)
       self.blurEffects.append(effect)
       blur = self.blurOrder.count
-      self.blurOrder.append(blurElement)
+      self.blurOrder.append(unsafeDowncast(element, to: BlurElement.self))
     }
-    if self.themeScopeCount > 0, let scope = element as? ThemeScopeElement, scope.mounted {
+    if roles & RoleBits.themeScope != 0, self.themeScopeCount > 0, element.mounted {
+      let scope = unsafeDowncast(element, to: ThemeScopeElement.self)
       theme = self.themeOrder.count
       scope.collectIndex = theme
       self.themeOrder.append(scope)
     }
-    if let style = element as? TextStyleElement, style.displayedForeground != nil {
-      foreground = self.foregroundOrder.count
-      self.foregroundOrder.append(style)
+    if roles & RoleBits.textStyle != 0 {
+      let style = unsafeDowncast(element, to: TextStyleElement.self)
+      if style.displayedForeground != nil {
+        foreground = self.foregroundOrder.count
+        self.foregroundOrder.append(style)
+      }
     }
     // After the element itself: a clip keeps in what is under it, not the element.
     if element.clipRect != nil {
@@ -1738,7 +1790,7 @@ public class UIContext {
       self.clipOrder.append(element)
     }
     // A container ends the spine: a handler around a stack is not any one focusable's.
-    if !(element is SingleChildElement) {
+    if roles & RoleBits.singleChild == 0 {
       spine = -1
     }
     element.forEachChildInPaintOrder {

@@ -74,6 +74,7 @@ enum Naming {
   /// binds the property; otherwise the mutation methods fall through to `update(_:)`.
   static func didInsert(_ property: String) -> String { "__\(property)_didInsert" }
   static func didRemove(_ property: String) -> String { "__\(property)_didRemove" }
+  static func didMove(_ property: String) -> String { "__\(property)_didMove" }
 
   private static func capitalized(_ name: String) -> String {
     name.prefix(1).uppercased() + name.dropFirst()
