@@ -96,8 +96,8 @@ public enum ProfilerChunkKind: UInt32, Sendable {
   case string = 3
   /// UInt32 thread id, UInt32 0, then packed `ProfilerEvent`s.
   case events = 4
-  /// UInt32 thread id, UInt32 count, then per sample: UInt64 time, UInt32 depth, UInt32 0, and
-  /// `depth` UInt64 return addresses, the innermost first.
+  /// UInt32 thread id, UInt32 count, then per sample: UInt64 time, UInt32 depth, UInt32
+  /// `ProfilerSampleFlags`, and `depth` UInt64 return addresses, the innermost first.
   case samples = 5
   /// JSON `[ProfilerChunk.Image]`: the images loaded in the process, for symbolication.
   case images = 6
@@ -294,4 +294,14 @@ public enum ProfilerFormat {
     let text = String(decoding: UnsafeRawBufferPointer(rebasing: payload[4...]), as: UTF8.self)
     return (id, text)
   }
+}
+
+/// What a stack sample knows about its thread besides the stack. Recordings made before these
+/// flags existed carry 0: running.
+public struct ProfilerSampleFlags: OptionSet, Sendable {
+  public let rawValue: UInt32
+  public init(rawValue: UInt32) { self.rawValue = rawValue }
+  /// The thread was not on a CPU when sampled (blocked in the kernel: sleeping in its run loop,
+  /// waiting for the GPU or a lock). Its stack says where it waits, not where time is spent.
+  public static let waiting = ProfilerSampleFlags(rawValue: 1)
 }

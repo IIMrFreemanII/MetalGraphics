@@ -109,9 +109,9 @@ final class ProfilerInstrumentationTests: XCTestCase {
   }
 
   /// Records `body` and the frames after it.
-  private func record(_ app: HeadlessApp, _ body: () -> Void) -> Decoded {
+  private func record(_ app: HeadlessApp, options: ProfilerRecorder.Options = .init(), _ body: () -> Void) -> Decoded {
     let sink = ProfilerMemorySink()
-    ProfilerRecorder.shared.start(sink: sink)
+    ProfilerRecorder.shared.start(sink: sink, options: options)
     body()
     app.step(frames: 3)
     ProfilerRecorder.shared.stop()
@@ -183,6 +183,19 @@ final class ProfilerInstrumentationTests: XCTestCase {
     } else {
       XCTAssertTrue(d.trees.isEmpty)
     }
+  }
+
+  /// A recording that asks for no trees (the benchmarks') gets none: building and encoding one
+  /// costs the window's thread.
+  func testARecordingWithoutTreesGetsNone() throws {
+    let (app, window) = try launch()
+    defer { app.close() }
+    let stack = try XCTUnwrap(window.first(VStack.self))
+    let d = record(app, options: .init(trees: false)) {
+      window.perform { stack.replaceChildren(stack.children + [Text("Third")], window.context) }
+    }
+    XCTAssertTrue(d.trees.isEmpty, "\(d.trees.count) trees")
+    XCTAssertFalse(ProfilerRecorder.shared.sendsTrees, "not recording")
   }
 
   func testElementProfilerIDsAreStableAndDistinct() {

@@ -39,6 +39,9 @@ public struct SampleTable {
   public internal(set) var depth: [UInt16] = []
   /// Return addresses, innermost first, as recorded.
   public internal(set) var addresses: [UInt64] = []
+  /// Whether the thread was waiting (off CPU) when sampled; false in recordings older than the
+  /// flag (`ProfilerSampleFlags.waiting`).
+  public internal(set) var waiting: [Bool] = []
   public var count: Int { self.time.count }
   public init() {}
 }
@@ -507,11 +510,13 @@ public final class Capture: @unchecked Sendable {
       guard payload.count - offset >= 16 else { break }
       let time = ProfilerFormat.readUInt64(payload, offset)
       let depth = Int(ProfilerFormat.readUInt32(payload, offset + 8))
+      let flags = ProfilerSampleFlags(rawValue: ProfilerFormat.readUInt32(payload, offset + 12))
       offset += 16
       guard depth >= 0, payload.count - offset >= depth * 8 else { break }
       thread.samples.time.append(time)
       thread.samples.first.append(Int32(truncatingIfNeeded: thread.samples.addresses.count))
       thread.samples.depth.append(UInt16(truncatingIfNeeded: depth))
+      thread.samples.waiting.append(flags.contains(.waiting))
       for k in 0..<depth { thread.samples.addresses.append(ProfilerFormat.readUInt64(payload, offset + k * 8)) }
       offset += depth * 8
       if time > maxTime { maxTime = time }

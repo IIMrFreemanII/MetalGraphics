@@ -3,12 +3,17 @@ import MetalGraphicsLib
 import ProfilerModel
 
 /// The Stats tab: a table of every zone's numbers over the selected frames. Clicking a header
-/// sorts; clicking a row selects that zone (its first occurrence in the selected frame).
+/// sorts; clicking a row selects that zone (its first occurrence in the selected frame). Its
+/// Phases view shows the UI threads' CPU time by phase instead, from the stack samples
+/// (`Capture.phaseBreakdown`), which every recording has, SwiftUI's included.
 final class StatsTab: SingleChildElement {
   private struct Key: Equatable {
     var capture: CaptureKey
     var sort: String
     var ascending: Bool
+    var view: StatsView
+    /// Phases only: drawn again as symbols resolve.
+    var symbols: Int
   }
 
   private static let columns: [(id: String, comparator: KeyPathComparator<StatsRow>)] = [
@@ -29,7 +34,9 @@ final class StatsTab: SingleChildElement {
     slot = DockSlot(
       key: {
         let s = ProfilerSession.shared
-        return Key(capture: s.captureKey(), sort: s.statsSort, ascending: s.statsAscending)
+        let view = s.statsView
+        return Key(capture: s.captureKey(), sort: s.statsSort, ascending: s.statsAscending, view: view,
+                   symbols: view == .phases ? s.symbolRevision : 0)
       },
       build: { Self.build(box) },
       update: { context in
@@ -64,10 +71,55 @@ final class StatsTab: SingleChildElement {
   }
 
   private static func number(_ value: Double) -> UIElement {
-    Text(String(format: "%.2f", value)).font(.body).lineLimit(1)
+    Text(String(format: value < 0.1 && value > 0 ? "%.3f" : "%.2f", value)).font(.body).lineLimit(1)
   }
 
+  /// The view switch, and what the view lists.
   private static func build(_ box: Box) -> UIElement {
+    let session = ProfilerSession.shared
+    let view = session.statsView
+    let picker = Picker(
+      "View", selection: view == .phases ? "Phases" : "Zones",
+      onSelectionChange: Picker.adapt { (value: String) in
+        deferred { ProfilerSession.shared.setStatsView(value == "Phases" ? .phases : .zones) }
+      }
+    ) {
+      Text("Zones").tag("Zones")
+      Text("Phases").tag("Phases")
+    }.pickerStyle(.segmented)
+    let note = view == .phases ? phaseNote(session.phaseBreakdown()) : session.selectionText
+    let header = HStack(spacing: 10) {
+      picker.frame(width: 250)
+      Text(note).font(.footnote).foregroundColor(.secondaryLabel).lineLimit(1)
+      Spacer()
+    }.padding(Inset(left: 14, top: 6, right: 14, bottom: 6))
+    return VStack(spacing: 0) {
+      header
+      (view == .phases ? phases() : zones(box)).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+
+  /// "1 645 running samples, 0.25 ms apart · allocation and ARC 4.5 % · Main thread".
+  private static func phaseNote(_ b: PhaseBreakdown) -> String {
+    guard b.running > 0 else { return ProfilerSession.shared.selectionText }
+    return String(format: "%d running samples, %.2f ms apart · allocation and ARC %.1f %% · ", b.running, b.intervalMs, b.allocationARCShare * 100)
+      + b.threads.joined(separator: ", ")
+  }
+
+  private static func phases() -> UIElement {
+    let rows = ProfilerSession.shared.phaseRows()
+    guard rows.contains(where: { $0.samples > 0 }) else {
+      return emptyTab("No running stack samples in these frames", "Record with the sampler on to see CPU time by phase.")
+    }
+    return Table(items: rows, selection: [], sortOrder: [], onSelectionChange: nil, onSortOrderChange: nil) {
+      TableColumn("Phase") { Text($0.phase).font(.body).lineLimit(1) }
+      TableColumn("Samples") { Text("\($0.samples)").font(.body).lineLimit(1) }.width(80).alignment(.trailing)
+      TableColumn("Share") { Text(String(format: "%.1f %%", $0.share * 100)).font(.body).lineLimit(1) }.width(80).alignment(.trailing)
+      TableColumn("ms / frame") { number($0.msPerFrame) }.width(90).alignment(.trailing)
+    }
+  }
+
+  private static func zones(_ box: Box) -> UIElement {
     let session = ProfilerSession.shared
     let rows = session.statsRows()
     guard !rows.isEmpty else { return emptyTab("No zones in these frames", "Record a profiling build, or open a capture.") }

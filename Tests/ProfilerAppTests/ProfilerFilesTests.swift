@@ -140,7 +140,8 @@ final class ProfilerFilesTests: ProfilerWindowTestCase {
     XCTAssertTrue(waitFor(3) { self.frameCount >= 10 })
     answerSave = file("while.mgtrace")
     try helped("Save Capture…").tap()
-    XCTAssertTrue(waitFor(3) { self.saved.count == 1 }, "the save panel opens")
+    // The panel opens from a posted task: under a loaded parallel test run that took over 3 s.
+    XCTAssertTrue(waitFor(10) { self.saved.count == 1 }, "the save panel opens")
     XCTAssertEqual(saved.first?.nameFieldStringValue, "SaveWhile.mgtrace")
     let written = try Capture.load(try XCTUnwrap(answerSave))
     XCTAssertGreaterThanOrEqual(written.frames.count, 10)

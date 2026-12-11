@@ -60,7 +60,8 @@ python3 Tools/bench/run.py --check
   4 GHz on an M4 Max: they share it, and it drops while other work keeps several of them busy.
   A frame's time follows it (s7: 1.7 ms at 4.0 GHz, 3.2 ms at 2.2 GHz). Runs are not rejected
   for it; compare clocks before reading much into a change of under about 1.5×, or run with
-  little else going on.
+  little else going on. The profile comparison (below) scales every app CPU time to 3 GHz by its
+  run's clock for this reason.
 - `--offscreen` pushes the windows off screen instead (MetalGraphics then draws through a
   testing-only switch, `RootViewRenderer.drawsWhenOccluded`). macOS often counts an off-screen
   SwiftUI window as hidden even then, such runs are marked invalid, and its WindowServer
@@ -83,13 +84,52 @@ swift build -c release --product BenchMetalGraphics && .build/release/BenchMetal
 All three apps take `--scenario --n --windows --duration --warmup --variant --out` and print their
 result as JSON when `--out` is not given. SwiftPM needs the sandbox off.
 
-Profiler captures: `python3 Tools/bench/run.py --capture …` builds the MetalGraphics and immediate
-apps with the profiler (`MG_PROFILER=1`, in `.build/profiler`) and saves a `.mgtrace` of each run's
-measured period next to its JSON result (`results/<stamp>/<app>/<run>.mgtrace`; SwiftUI runs have
-none). Open one in the Profiler (`swift run Profiler`, File ▸ Open, or the `profiler.open`
-command). By hand, those two apps take `--capture PATH`; in a build without the profiler they print
-a note and write nothing. The profiler's sampler adds a little cost, so timings of a capturing run
-are for looking at, not for the tables.
+Profiler captures: `python3 Tools/bench/run.py --capture …` builds all three apps with the profiler
+(`MG_PROFILER=1`, in `.build/profiler`) and saves a `.mgtrace` of each run's measured period next to
+its JSON result (`results/<stamp>/<app>/<run>.mgtrace`). Open one in the Profiler (`swift run
+Profiler`, File ▸ Open, or the `profiler.open` command). By hand, every app takes `--capture PATH`
+and `--sample-hz N` (default 4000; 0 for no sampler), `--capture-allocations on|off` (default on)
+and `--capture-trees on|off` (default off: building and encoding element trees costs our UIs'
+window threads time SwiftUI never spends); in a build without the profiler they print a note and
+write nothing. The setup is BenchKit's `BenchCapture`, the same in all three. SwiftUI reports no frames,
+so each wake of its main thread is one, with a `commit` zone around Core Animation's commit
+observer; every app has a `driver` zone around its scenario's tick. The sampler adds a little
+cost, and the allocation hook a little more where malloc is hot (s6, in cycles: 0–4 % and
+1–8 %), so timings of a capturing run are for looking at, not for the tables. `swift run mgtrace
+phases FILE…` reads them by phase (docs/UIProfileComparisonPlan.md).
+
+## By phase: where each frame goes
+
+`python3 Tools/bench/run.py --profile` (or `Tools/bench/profile_compare.py`) profiles the three
+apps the same way and writes [ProfileComparison.md](ProfileComparison.md): per scenario, each UI's
+UI-thread CPU per tick split by phase (driver, state and diffing, layout, text, build drawing,
+encode and commit, GPU wait, run loop, profiler, other), what runs beside it (host thread, other
+threads, WindowServer), allocations per frame, the hottest symbols, our UIs' exact zone times, and
+GPU time and hitches from Instruments. Three passes into `results/profile-<stamp>/`:
+
+- `plain/`: release builds, 3 runs of 6 s: the CPU per tick the phases are scaled to (the median
+  of the runs with at least 90 % of their CPU time on the performance cores, scaled to 3 GHz).
+  A point with no such run keeps its runs on the efficiency cores, at their measured ms, and the
+  report marks it **E**: macOS keeps a light app there (s2 uses 3 % of a core) even with its
+  window visible and in front, so a retry rarely helps (one is made, not three). The windows are
+  visible (`--quiet off`, the default here; `--quiet transparent` for run.py's).
+- `capture/`: profiling builds, one 20 s `--capture` at 4 kHz per point with no allocation hook,
+  read with `mgtrace phases` (`phases.json`): the shares.
+- `allocations/`: one 8 s capture per point with the allocation hook and no sampler: allocations
+  per frame, kept out of the run that gives the shares.
+- `traces/`: one plain run per point wrapped in `xctrace record` per template (`--traces
+  metal,hitches`, the default; empty for none), read by `Tools/bench/xctrace_read.py`
+  (`summary.json`): the app's and WindowServer's GPU time per tick, and the app's hitches per
+  minute, over the measured period only (BenchKit's `measure` signpost). Each trace is deleted
+  once read; `--keep-traces` keeps them.
+
+About 65 minutes for every scenario (`--dry-run` says); `--scenarios` narrows it, and then the
+report goes in the results folder rather than `docs/`. `--report-only --out DIR` rewrites it.
+`profile_compare.py --method` checks the method first: what capturing costs (plain against
+capture, sampler only and allocations only, 3 runs each on s2, s4 and s6) and whether our UIs'
+sampled phases match their zones; `--keep` stores it in `docs/benchmarks/profile-method.json`,
+which the report quotes. Set the display to 60 Hz before a run meant for the report: at 120 Hz
+SwiftUI may draw two frames a tick (the report says so).
 
 ## The scenarios
 

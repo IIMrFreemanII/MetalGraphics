@@ -58,7 +58,7 @@ let package = Package(
     // A recording read back: frames, zones, samples, redraws, statistics, compare, the connection to
     // a profiling build. Foundation only.
     .target(name: "ProfilerModel", dependencies: ["ProfilerRuntime"], swiftSettings: swiftSettings),
-    .testTarget(name: "ProfilerModelTests", dependencies: ["ProfilerModel", "ProfilerRuntime"], swiftSettings: swiftSettings),
+    .testTarget(name: "ProfilerModelTests", dependencies: ["ProfilerModel", "ProfilerRuntime"], exclude: ["Fixtures"], swiftSettings: swiftSettings),
     .target(
       name: "MetalGraphicsCore",
       dependencies: ["ProfilerRuntime"],
@@ -300,7 +300,7 @@ let package = Package(
     // Benchmarks: the same screens in MetalGraphics and in SwiftUI, measured the same way.
     // `python3 Tools/bench/run.py`; see docs/Benchmarking.md. Nothing else depends on these, and
     // BenchSwiftUI is the one target that imports SwiftUI.
-    .target(name: "BenchKit", path: "Benchmarks/BenchKit", swiftSettings: swiftSettings),
+    .target(name: "BenchKit", dependencies: ["ProfilerRuntime"], path: "Benchmarks/BenchKit", swiftSettings: swiftSettings),
     .executableTarget(
       name: "BenchMetalGraphics",
       dependencies: ["BenchKit", "MetalGraphicsLib", "ReactiveUI"],
@@ -320,7 +320,7 @@ let package = Package(
       path: "Benchmarks/BenchSwiftUI",
       swiftSettings: swiftSettings
     ),
-    .testTarget(name: "BenchKitTests", dependencies: ["BenchKit"], path: "Benchmarks/Tests/BenchKitTests", swiftSettings: swiftSettings),
+    .testTarget(name: "BenchKitTests", dependencies: ["BenchKit", "ProfilerModel", "ProfilerRuntime"], path: "Benchmarks/Tests/BenchKitTests", swiftSettings: swiftSettings),
 
     // Development tools. `swift run layoutchecks`, `swift run uidrive …`.
     .executableTarget(
@@ -329,6 +329,8 @@ let package = Package(
       path: "Tools/layoutchecks",
       swiftSettings: swiftSettings
     ),
+    // Reads `.mgtrace` recordings: phases per frame, the hottest symbols (docs/UIProfileComparisonPlan.md).
+    .executableTarget(name: "mgtrace", dependencies: ["ProfilerModel"], path: "Tools/mgtrace", swiftSettings: swiftSettings),
     // Top-level script code, written for the Swift 5 language mode.
     .executableTarget(name: "uidrive", path: "Tools/uidrive", swiftSettings: [.swiftLanguageMode(.v5)]),
   ],

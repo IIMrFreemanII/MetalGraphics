@@ -1,0 +1,1309 @@
+{
+ "meta": {
+  "args": {
+   "apps": "metalgraphics,swiftui,immediate",
+   "capture_seconds": 20.0,
+   "dry_run": false,
+   "duration": null,
+   "keep": true,
+   "method": true,
+   "no_build": false,
+   "out": "results/profile-method",
+   "report_only": false,
+   "runs": null,
+   "scenarios": null,
+   "traces": [
+    "metal",
+    "hitches"
+   ]
+  },
+  "captureHz": 4000,
+  "commit": "b89283b5775e2b2dea7d0bc31dd6f23181688f1c",
+  "date": "2026-12-10T21:20:05+00:00",
+  "dirty": true,
+  "displayHz": null,
+  "machine": "Mac16,5"
+ },
+ "rows": [
+  {
+   "agreement": [
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s2-redraw-n500-w1-r1",
+     "sampledMs": 0.00902555110220441,
+     "zoneMs": 0.01058066132264529
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s2-redraw-n500-w1-r1",
+     "sampledMs": 0.3780703072812292,
+     "zoneMs": 0.38715723112892436
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s2-redraw-n500-w1-r1",
+     "sampledMs": 0.03259226786907148,
+     "zoneMs": 0.02674849699398799
+    },
+    {
+     "phase": "layout",
+     "run": "metalgraphics/s2-redraw-n500-w1-r1",
+     "sampledMs": 0.015042585170340685,
+     "zoneMs": 0.011521960587842366
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s2-redraw-n500-w1-r1",
+     "sampledMs": 0.009526970607882433,
+     "zoneMs": 0.006926937207748821
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s2-redraw-n500-w1-r102",
+     "sampledMs": 0.019840193089430892,
+     "zoneMs": 0.019330369241192427
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s2-redraw-n500-w1-r102",
+     "sampledMs": 1.1517486449864498,
+     "zoneMs": 1.153163194444447
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s2-redraw-n500-w1-r102",
+     "sampledMs": 0.053415904471544706,
+     "zoneMs": 0.05777362804878047
+    },
+    {
+     "phase": "layout",
+     "run": "metalgraphics/s2-redraw-n500-w1-r102",
+     "sampledMs": 0.018822747289972897,
+     "zoneMs": 0.025247120596205975
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s2-redraw-n500-w1-r102",
+     "sampledMs": 0.01322679539295393,
+     "zoneMs": 0.017547340785907844
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s2-redraw-n500-w1-r2",
+     "sampledMs": 0.019108855185909983,
+     "zoneMs": 0.02281629158512719
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s2-redraw-n500-w1-r2",
+     "sampledMs": 1.7624244129158513,
+     "zoneMs": 1.7578354533594245
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s2-redraw-n500-w1-r2",
+     "sampledMs": 0.06908586105675146,
+     "zoneMs": 0.06536472602739733
+    },
+    {
+     "phase": "layout",
+     "run": "metalgraphics/s2-redraw-n500-w1-r2",
+     "sampledMs": 0.03723776908023484,
+     "zoneMs": 0.037699690150032626
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s2-redraw-n500-w1-r2",
+     "sampledMs": 0.014699119373776909,
+     "zoneMs": 0.021747961513372487
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s2-redraw-n500-w1-r3",
+     "sampledMs": 0.01293969516235918,
+     "zoneMs": 0.012726060304837652
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s2-redraw-n500-w1-r3",
+     "sampledMs": 0.6738595096090126,
+     "zoneMs": 0.6766933399602387
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s2-redraw-n500-w1-r3",
+     "sampledMs": 0.03732604373757456,
+     "zoneMs": 0.037296388336646814
+    },
+    {
+     "phase": "layout",
+     "run": "metalgraphics/s2-redraw-n500-w1-r3",
+     "sampledMs": 0.015925778661365145,
+     "zoneMs": 0.016708830351225962
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s2-redraw-n500-w1-r3",
+     "sampledMs": 0.0044791252485089465,
+     "zoneMs": 0.010294317428760762
+    }
+   ],
+   "allocations-only": null,
+   "allocations-onlyDropped": 0,
+   "allocations-onlyGHz": null,
+   "allocations-onlyMs": null,
+   "allocations-onlyOverhead": null,
+   "allocations-onlyRuns": 0,
+   "app": "metalgraphics",
+   "capture": 0.5872923647355167,
+   "captureDropped": 2,
+   "captureGHz": 3.7118721686631773,
+   "captureMs": 0.47465995975855124,
+   "captureOverhead": 0.042882003685431824,
+   "captureRuns": 1,
+   "plain": 0.5631436372092808,
+   "plainDropped": 0,
+   "plainGHz": 3.7376652343703682,
+   "plainMs": 0.4521175661034815,
+   "plainRuns": 2,
+   "sampler-only": 0.5271878087557685,
+   "sampler-onlyDropped": 0,
+   "sampler-onlyGHz": 3.593495913729871,
+   "sampler-onlyMs": 0.4375697396500213,
+   "sampler-onlyOverhead": -0.0638484146454984,
+   "sampler-onlyRuns": 2,
+   "scenario": "s2-redraw"
+  },
+  {
+   "agreement": [],
+   "allocations-only": null,
+   "allocations-onlyDropped": 0,
+   "allocations-onlyGHz": null,
+   "allocations-onlyMs": null,
+   "allocations-onlyOverhead": null,
+   "allocations-onlyRuns": 0,
+   "app": "swiftui",
+   "capture": null,
+   "captureDropped": 3,
+   "captureGHz": null,
+   "captureMs": null,
+   "captureOverhead": null,
+   "captureRuns": 0,
+   "plain": 0.792678205579654,
+   "plainDropped": 0,
+   "plainGHz": 3.705509052745168,
+   "plainMs": 0.6424761472575828,
+   "plainRuns": 2,
+   "sampler-only": 0.8543838297689655,
+   "sampler-onlyDropped": 0,
+   "sampler-onlyGHz": 3.871957445580102,
+   "sampler-onlyMs": 0.6619782178217823,
+   "sampler-onlyOverhead": 0.07784448185274462,
+   "sampler-onlyRuns": 1,
+   "scenario": "s2-redraw"
+  },
+  {
+   "agreement": [
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s2-redraw-n500-w1-r1",
+     "sampledMs": 0.008326728636660142,
+     "zoneMs": 0.009854859752120028
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s2-redraw-n500-w1-r1",
+     "sampledMs": 1.1579050880626223,
+     "zoneMs": 1.1549401500326135
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s2-redraw-n500-w1-r1",
+     "sampledMs": 0.061225945857795165,
+     "zoneMs": 0.06437369536855836
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s2-redraw-n500-w1-r1",
+     "sampledMs": 0.22580128832354857,
+     "zoneMs": 0.22290459882583172
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s2-redraw-n500-w1-r1",
+     "sampledMs": 0.6671179060665361,
+     "zoneMs": 0.6807117579908687
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s2-redraw-n500-w1-r2",
+     "sampledMs": 0.006876470588235295,
+     "zoneMs": 0.004413970588235299
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s2-redraw-n500-w1-r2",
+     "sampledMs": 1.275094117647059,
+     "zoneMs": 1.2555524509803908
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s2-redraw-n500-w1-r2",
+     "sampledMs": 0.057467647058823526,
+     "zoneMs": 0.06355294117647062
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s2-redraw-n500-w1-r2",
+     "sampledMs": 0.27211176470588233,
+     "zoneMs": 0.27208856209150295
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s2-redraw-n500-w1-r2",
+     "sampledMs": 0.9150617647058824,
+     "zoneMs": 0.9160904411764671
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s2-redraw-n500-w1-r3",
+     "sampledMs": 0.004910130718954249,
+     "zoneMs": 0.004710049019607842
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s2-redraw-n500-w1-r3",
+     "sampledMs": 1.2196764705882353,
+     "zoneMs": 1.2137686274509794
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s2-redraw-n500-w1-r3",
+     "sampledMs": 0.06088562091503268,
+     "zoneMs": 0.06233415032679737
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s2-redraw-n500-w1-r3",
+     "sampledMs": 0.2739852941176471,
+     "zoneMs": 0.26947009803921546
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s2-redraw-n500-w1-r3",
+     "sampledMs": 0.8902066993464053,
+     "zoneMs": 0.8844363562091513
+    }
+   ],
+   "allocations-only": null,
+   "allocations-onlyDropped": 0,
+   "allocations-onlyGHz": null,
+   "allocations-onlyMs": null,
+   "allocations-onlyOverhead": null,
+   "allocations-onlyRuns": 0,
+   "app": "immediate",
+   "capture": 1.418601566175954,
+   "captureDropped": 0,
+   "captureGHz": 1.8186999092382496,
+   "captureMs": 2.3400257936507938,
+   "captureOverhead": -0.14295825311886712,
+   "captureRuns": 3,
+   "plain": 1.6552304147824743,
+   "plainDropped": 2,
+   "plainGHz": 3.479535897271661,
+   "plainMs": 1.4271130952380953,
+   "plainRuns": 1,
+   "sampler-only": 1.476722930663388,
+   "sampler-onlyDropped": 0,
+   "sampler-onlyGHz": 2.149439076577966,
+   "sampler-onlyMs": 2.0610813492063498,
+   "sampler-onlyOverhead": -0.10784449254005846,
+   "sampler-onlyRuns": 3,
+   "scenario": "s2-redraw"
+  },
+  {
+   "agreement": [
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.020121486928104573,
+     "zoneMs": 0.02068872549019608
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.5879400326797385,
+     "zoneMs": 0.6007823529411762
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.5732169934640522,
+     "zoneMs": 0.5788427287581699
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.0696890522875817,
+     "zoneMs": 0.06529142156862745
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.007852287581699346,
+     "zoneMs": 0.011199836601307188
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r101",
+     "sampledMs": 0.019130392156862745,
+     "zoneMs": 0.01759591503267973
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r101",
+     "sampledMs": 0.5008238562091503,
+     "zoneMs": 0.5016519607843131
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r101",
+     "sampledMs": 0.38309836601307184,
+     "zoneMs": 0.38788104575163407
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r101",
+     "sampledMs": 0.047090196078431366,
+     "zoneMs": 0.05104648692810451
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r101",
+     "sampledMs": 0.010791503267973854,
+     "zoneMs": 0.01063717320261437
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.020892147117296225,
+     "zoneMs": 0.025296968190854863
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.6973997680583168,
+     "zoneMs": 0.6968203280318086
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.5824929589131875,
+     "zoneMs": 0.6041607024519547
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.07610710735586483,
+     "zoneMs": 0.07764753147779987
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.010943505632869452,
+     "zoneMs": 0.015008863485752142
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.01936780753968254,
+     "zoneMs": 0.019516121031746034
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.5303799603174603,
+     "zoneMs": 0.5283537533068785
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.5000867228835978,
+     "zoneMs": 0.5105501818783069
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.06008986441798941,
+     "zoneMs": 0.06029166666666664
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.005959325396825397,
+     "zoneMs": 0.008856233465608461
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.037212981082844106,
+     "zoneMs": 0.03376247553816043
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.7462181996086107,
+     "zoneMs": 0.7560489236790606
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r2",
+     "sampledMs": 1.048818493150685,
+     "zoneMs": 1.0546163568166997
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.10233569797782129,
+     "zoneMs": 0.10321901500326153
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.018606490541422053,
+     "zoneMs": 0.017736627527723415
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.027466463414634143,
+     "zoneMs": 0.026859840785907852
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.6866615853658536,
+     "zoneMs": 0.6827794715447156
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.5696747967479674,
+     "zoneMs": 0.598859586720867
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.07426117886178861,
+     "zoneMs": 0.07719410569105696
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.010172764227642274,
+     "zoneMs": 0.015264820460704598
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.02301712328767123,
+     "zoneMs": 0.01898988910632746
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.5499623287671233,
+     "zoneMs": 0.5698164546640568
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.47160616438356157,
+     "zoneMs": 0.4895048108284407
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.06366438356164383,
+     "zoneMs": 0.06488519243313767
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.010773972602739726,
+     "zoneMs": 0.009845238095238084
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.026492647058823534,
+     "zoneMs": 0.024909232026143792
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.6230678104575164,
+     "zoneMs": 0.6244297385620908
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.4817736928104576,
+     "zoneMs": 0.503977941176471
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.0780061274509804,
+     "zoneMs": 0.07322303921568626
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.010302696078431374,
+     "zoneMs": 0.015309232026143798
+    }
+   ],
+   "allocations-only": null,
+   "allocations-onlyDropped": 0,
+   "allocations-onlyGHz": null,
+   "allocations-onlyMs": null,
+   "allocations-onlyOverhead": null,
+   "allocations-onlyRuns": 0,
+   "app": "metalgraphics",
+   "capture": null,
+   "captureDropped": 2,
+   "captureGHz": null,
+   "captureMs": null,
+   "captureOverhead": null,
+   "captureRuns": 0,
+   "plain": 0.6223743169817999,
+   "plainDropped": 0,
+   "plainGHz": 3.80844068309423,
+   "plainMs": 0.4891359126984126,
+   "plainRuns": 2,
+   "sampler-only": null,
+   "sampler-onlyDropped": 1,
+   "sampler-onlyGHz": null,
+   "sampler-onlyMs": null,
+   "sampler-onlyOverhead": null,
+   "sampler-onlyRuns": 0,
+   "scenario": "s4-scroll"
+  },
+  {
+   "agreement": [
+    {
+     "phase": "driver",
+     "run": "swiftui/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.034992831541218634,
+     "zoneMs": 0.0269249551971326
+    },
+    {
+     "phase": "driver",
+     "run": "swiftui/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.045474220623501205,
+     "zoneMs": 0.025758168465227826
+    },
+    {
+     "phase": "driver",
+     "run": "swiftui/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.012713554463554464,
+     "zoneMs": 0.010085312585312582
+    }
+   ],
+   "allocations-only": null,
+   "allocations-onlyDropped": 0,
+   "allocations-onlyGHz": null,
+   "allocations-onlyMs": null,
+   "allocations-onlyOverhead": null,
+   "allocations-onlyRuns": 0,
+   "app": "swiftui",
+   "capture": 1.5024793626630626,
+   "captureDropped": 0,
+   "captureGHz": 2.025222510578813,
+   "captureMs": 2.225650793650794,
+   "captureOverhead": null,
+   "captureRuns": 3,
+   "plain": null,
+   "plainDropped": 3,
+   "plainGHz": null,
+   "plainMs": null,
+   "plainRuns": 0,
+   "sampler-only": 1.638055305873812,
+   "sampler-onlyDropped": 0,
+   "sampler-onlyGHz": 3.907219899688605,
+   "sampler-onlyMs": 1.792454365079365,
+   "sampler-onlyOverhead": null,
+   "sampler-onlyRuns": 3,
+   "scenario": "s4-scroll"
+  },
+  {
+   "agreement": [
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.005459986772486772,
+     "zoneMs": 0.007746775793650789
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.10622156084656084,
+     "zoneMs": 0.108413277116402
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.00397089947089947,
+     "zoneMs": 0.0011325231481481468
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.023825396825396822,
+     "zoneMs": 0.022663194444444434
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.05311078042328042,
+     "zoneMs": 0.060841517857142834
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s4-scroll-n10000-w1-r1",
+     "sampledMs": 0.038219907407407404,
+     "zoneMs": 0.025396329365079403
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.025125502008032128,
+     "zoneMs": 0.02488177710843374
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.31607881526104414,
+     "zoneMs": 0.30965512048192734
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.0035175702811244976,
+     "zoneMs": 0.0032558567603748296
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.06884387550200802,
+     "zoneMs": 0.07234011044176715
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.21557680722891565,
+     "zoneMs": 0.21759856091030783
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s4-scroll-n10000-w1-r102",
+     "sampledMs": 0.06180873493975903,
+     "zoneMs": 0.07037466532797866
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.030642904953145915,
+     "zoneMs": 0.03120699464524767
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.34460709504685405,
+     "zoneMs": 0.3440945448460516
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.0060281124497991966,
+     "zoneMs": 0.005547607095046855
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.09293340026773761,
+     "zoneMs": 0.0931591365461849
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.24765495314591698,
+     "zoneMs": 0.25133425368139195
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s4-scroll-n10000-w1-r103",
+     "sampledMs": 0.0818818607764391,
+     "zoneMs": 0.08140587349397611
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.02693044683626876,
+     "zoneMs": 0.031836839530332665
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.3545026092628833,
+     "zoneMs": 0.3591567188519239
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.008813600782778866,
+     "zoneMs": 0.00517310828440965
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.10674249836921071,
+     "zoneMs": 0.10270287018917164
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.295255626223092,
+     "zoneMs": 0.2909666503587732
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s4-scroll-n10000-w1-r2",
+     "sampledMs": 0.07883276255707763,
+     "zoneMs": 0.08313388780169606
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.03165813253012048,
+     "zoneMs": 0.030529785809906257
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.3437168674698795,
+     "zoneMs": 0.34193013721552873
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.0050251004016064246,
+     "zoneMs": 0.0033816097724230264
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.096984437751004,
+     "zoneMs": 0.09334387550200807
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.24874246987951804,
+     "zoneMs": 0.250765143908969
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s4-scroll-n10000-w1-r202",
+     "sampledMs": 0.07386897590361445,
+     "zoneMs": 0.07992921686747007
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s4-scroll-n10000-w1-r203",
+     "sampledMs": 0.028399380300065235,
+     "zoneMs": 0.028537834311806884
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s4-scroll-n10000-w1-r203",
+     "sampledMs": 0.3295307403783432,
+     "zoneMs": 0.32862809849967467
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s4-scroll-n10000-w1-r203",
+     "sampledMs": 0.003917155903457274,
+     "zoneMs": 0.004923923679060667
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s4-scroll-n10000-w1-r203",
+     "sampledMs": 0.09107387475538162,
+     "zoneMs": 0.08774828767123281
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s4-scroll-n10000-w1-r203",
+     "sampledMs": 0.24090508806262234,
+     "zoneMs": 0.24083374103065866
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s4-scroll-n10000-w1-r203",
+     "sampledMs": 0.07197773972602742,
+     "zoneMs": 0.07770099478147433
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.02984344422700587,
+     "zoneMs": 0.03495808871493802
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.45792563600782776,
+     "zoneMs": 0.46290582191780844
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.0029354207436399216,
+     "zoneMs": 0.005646689497716896
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.11790606653620352,
+     "zoneMs": 0.1262858773646444
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.34882583170254405,
+     "zoneMs": 0.35455030984996766
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s4-scroll-n10000-w1-r3",
+     "sampledMs": 0.08072407045009784,
+     "zoneMs": 0.10031979778212646
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.02211044176706827,
+     "zoneMs": 0.02235868473895584
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.2989934738955823,
+     "zoneMs": 0.2955141398929048
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.00603012048192771,
+     "zoneMs": 0.004558065595716198
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.0698488955823293,
+     "zoneMs": 0.06897607095046852
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.193968875502008,
+     "zoneMs": 0.20653112449799205
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s4-scroll-n10000-w1-r302",
+     "sampledMs": 0.06432128514056225,
+     "zoneMs": 0.0681003179384203
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s4-scroll-n10000-w1-r303",
+     "sampledMs": 0.02189065606361829,
+     "zoneMs": 0.02445112657389002
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s4-scroll-n10000-w1-r303",
+     "sampledMs": 0.3139319085487077,
+     "zoneMs": 0.31287210072895916
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s4-scroll-n10000-w1-r303",
+     "sampledMs": 0.001990059642147117,
+     "zoneMs": 0.0028663021868787263
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s4-scroll-n10000-w1-r303",
+     "sampledMs": 0.07313469184890656,
+     "zoneMs": 0.07654489728296887
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s4-scroll-n10000-w1-r303",
+     "sampledMs": 0.22388170974155067,
+     "zoneMs": 0.2181944996686547
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s4-scroll-n10000-w1-r303",
+     "sampledMs": 0.05472664015904572,
+     "zoneMs": 0.0688689529489728
+    }
+   ],
+   "allocations-only": null,
+   "allocations-onlyDropped": 0,
+   "allocations-onlyGHz": null,
+   "allocations-onlyMs": null,
+   "allocations-onlyOverhead": null,
+   "allocations-onlyRuns": 0,
+   "app": "immediate",
+   "capture": 0.3227125628040561,
+   "captureDropped": 0,
+   "captureGHz": 3.6848381565742874,
+   "captureMs": 0.26273547094188376,
+   "captureOverhead": -0.14797294958728913,
+   "captureRuns": 1,
+   "plain": 0.3787585882956865,
+   "plainDropped": 0,
+   "plainGHz": 3.6748611201871517,
+   "plainMs": 0.307433734939759,
+   "plainRuns": 2,
+   "sampler-only": 0.3734512904182929,
+   "sampler-onlyDropped": 0,
+   "sampler-onlyGHz": 3.8323546765549334,
+   "sampler-onlyMs": 0.29234086242299795,
+   "sampler-onlyOverhead": -0.014012349927892132,
+   "sampler-onlyRuns": 1,
+   "scenario": "s4-scroll"
+  },
+  {
+   "agreement": [
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.004907679738562091,
+     "zoneMs": 0.00426576797385621
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.08981053921568627,
+     "zoneMs": 0.08656764705882354
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.017667647058823528,
+     "zoneMs": 0.03564289215686276
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.014723039215686273,
+     "zoneMs": 0.016558006535947738
+    },
+    {
+     "phase": "layout",
+     "run": "metalgraphics/s6-fanout-n100-w1-r1",
+     "sampledMs": 3.0246030228758167,
+     "zoneMs": 3.0364317810457515
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.0004907679738562091,
+     "zoneMs": 0.0012925653594770383
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.0029465686274509806,
+     "zoneMs": 0.002442401960784316
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.10509428104575164,
+     "zoneMs": 0.08502745098039217
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.06384232026143791,
+     "zoneMs": 0.0369987745098039
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.011295179738562092,
+     "zoneMs": 0.012058905228758153
+    },
+    {
+     "phase": "layout",
+     "run": "metalgraphics/s6-fanout-n100-w1-r2",
+     "sampledMs": 3.141533251633987,
+     "zoneMs": 3.1460067810457533
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.00098218954248366,
+     "zoneMs": 0.0008042483660130008
+    },
+    {
+     "phase": "GPU wait",
+     "run": "metalgraphics/s6-fanout-n100-w1-r3",
+     "sampledMs": 0.0009815359477124183,
+     "zoneMs": 0.0047223039215686284
+    },
+    {
+     "phase": "build drawing",
+     "run": "metalgraphics/s6-fanout-n100-w1-r3",
+     "sampledMs": 0.08735669934640522,
+     "zoneMs": 0.0883953431372546
+    },
+    {
+     "phase": "driver",
+     "run": "metalgraphics/s6-fanout-n100-w1-r3",
+     "sampledMs": 0.021593790849673198,
+     "zoneMs": 0.03890130718954249
+    },
+    {
+     "phase": "encode, commit",
+     "run": "metalgraphics/s6-fanout-n100-w1-r3",
+     "sampledMs": 0.020121486928104573,
+     "zoneMs": 0.01854746732026144
+    },
+    {
+     "phase": "layout",
+     "run": "metalgraphics/s6-fanout-n100-w1-r3",
+     "sampledMs": 2.9372463235294113,
+     "zoneMs": 2.932452777777777
+    },
+    {
+     "phase": "state, diffing",
+     "run": "metalgraphics/s6-fanout-n100-w1-r3",
+     "sampledMs": 0.003435375816993464,
+     "zoneMs": 0.0020116830065359053
+    }
+   ],
+   "allocations-only": 2.8884777004135125,
+   "allocations-onlyDropped": 0,
+   "allocations-onlyGHz": 1.7732622694594238,
+   "allocations-onlyMs": 4.906124999999999,
+   "allocations-onlyOverhead": 0.009819544813020942,
+   "allocations-onlyRuns": 3,
+   "app": "metalgraphics",
+   "capture": 3.067896690454779,
+   "captureDropped": 0,
+   "captureGHz": 3.004229672339193,
+   "captureMs": 3.0635773809523816,
+   "captureOverhead": 0.07254490455124762,
+   "captureRuns": 3,
+   "plain": 2.860389972891984,
+   "plainDropped": 1,
+   "plainGHz": 2.2254075129213207,
+   "plainMs": 3.912272817460318,
+   "plainRuns": 2,
+   "sampler-only": 2.875500533809417,
+   "sampler-onlyDropped": 0,
+   "sampler-onlyGHz": 2.8937029203673625,
+   "sampler-onlyMs": 2.98008134920635,
+   "sampler-onlyOverhead": 0.00528269259109293,
+   "sampler-onlyRuns": 3,
+   "scenario": "s6-fanout"
+  },
+  {
+   "agreement": [
+    {
+     "phase": "driver",
+     "run": "swiftui/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.02761496655518395,
+     "zoneMs": 0.023575668896321088
+    },
+    {
+     "phase": "driver",
+     "run": "swiftui/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.017238375350140056,
+     "zoneMs": 0.016437955182072833
+    },
+    {
+     "phase": "driver",
+     "run": "swiftui/s6-fanout-n100-w1-r3",
+     "sampledMs": 0.026827121212121212,
+     "zoneMs": 0.025896136363636364
+    }
+   ],
+   "allocations-only": 10.816705597361183,
+   "allocations-onlyDropped": 0,
+   "allocations-onlyGHz": 3.6129029363557166,
+   "allocations-onlyMs": 8.984960317460317,
+   "allocations-onlyOverhead": 0.0754274856042565,
+   "allocations-onlyRuns": 3,
+   "app": "swiftui",
+   "capture": 11.0036439317867,
+   "captureDropped": 0,
+   "captureGHz": 4.234515925017893,
+   "captureMs": 7.782228174603174,
+   "captureOverhead": 0.0940134239146535,
+   "captureRuns": 3,
+   "plain": 10.058052023176197,
+   "plainDropped": 0,
+   "plainGHz": 3.9063458213129034,
+   "plainMs": 8.285097222222221,
+   "plainRuns": 3,
+   "sampler-only": 10.1271758432051,
+   "sampler-onlyDropped": 0,
+   "sampler-onlyGHz": 4.08172482653339,
+   "sampler-onlyMs": 7.391519841269841,
+   "sampler-onlyOverhead": 0.006872485832209341,
+   "sampler-onlyRuns": 3,
+   "scenario": "s6-fanout"
+  },
+  {
+   "agreement": [
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.0029465686274509806,
+     "zoneMs": 0.0025093137254901927
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.0849593954248366,
+     "zoneMs": 0.08602148692810442
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.00049109477124183,
+     "zoneMs": 0.00037540849673202523
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.018170506535947713,
+     "zoneMs": 0.012759232026143817
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s6-fanout-n100-w1-r1",
+     "sampledMs": 2.992731535947713,
+     "zoneMs": 2.990035294117669
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s6-fanout-n100-w1-r1",
+     "sampledMs": 0.030447875816993465,
+     "zoneMs": 0.01846952614379082
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.004977634194831014,
+     "zoneMs": 0.0035101060304837638
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.10054821073558648,
+     "zoneMs": 0.09293464214711727
+    },
+    {
+     "phase": "driver",
+     "run": "immediate/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.0009955268389662028,
+     "zoneMs": 0.0006200298210735574
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.02090606361829026,
+     "zoneMs": 0.016063701126573907
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s6-fanout-n100-w1-r2",
+     "sampledMs": 3.0483031809145134,
+     "zoneMs": 3.048142147117311
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s6-fanout-n100-w1-r2",
+     "sampledMs": 0.004977634194831014,
+     "zoneMs": 0.017559227965540162
+    },
+    {
+     "phase": "GPU wait",
+     "run": "immediate/s6-fanout-n100-w1-r3",
+     "sampledMs": 0.0029865805168986085,
+     "zoneMs": 0.003981693174287607
+    },
+    {
+     "phase": "build drawing",
+     "run": "immediate/s6-fanout-n100-w1-r3",
+     "sampledMs": 0.08860188866799204,
+     "zoneMs": 0.0862451954937044
+    },
+    {
+     "phase": "encode, commit",
+     "run": "immediate/s6-fanout-n100-w1-r3",
+     "sampledMs": 0.016426192842942347,
+     "zoneMs": 0.016337060967528204
+    },
+    {
+     "phase": "layout",
+     "run": "immediate/s6-fanout-n100-w1-r3",
+     "sampledMs": 2.7401876242544736,
+     "zoneMs": 2.7328093108018687
+    },
+    {
+     "phase": "state, diffing",
+     "run": "immediate/s6-fanout-n100-w1-r3",
+     "sampledMs": 0.015928429423459244,
+     "zoneMs": 0.018566931742876155
+    }
+   ],
+   "allocations-only": 2.6283362599982443,
+   "allocations-onlyDropped": 0,
+   "allocations-onlyGHz": 1.6418944850573582,
+   "allocations-onlyMs": 4.853904761904762,
+   "allocations-onlyOverhead": 0.0163735710386006,
+   "allocations-onlyRuns": 3,
+   "app": "immediate",
+   "capture": 2.7677279507905066,
+   "captureDropped": 0,
+   "captureGHz": 2.784334927076997,
+   "captureMs": 2.9712500000000004,
+   "captureOverhead": 0.07027612251187931,
+   "captureRuns": 3,
+   "plain": 2.585994298643981,
+   "plainDropped": 0,
+   "plainGHz": 2.5937699935280665,
+   "plainMs": 2.9531854166666673,
+   "plainRuns": 3,
+   "sampler-only": 2.6757913073831188,
+   "sampler-onlyDropped": 0,
+   "sampler-onlyGHz": 2.76496562114849,
+   "sampler-onlyMs": 2.844950396825397,
+   "sampler-onlyOverhead": 0.03472436454567007,
+   "sampler-onlyRuns": 3,
+   "scenario": "s6-fanout"
+  }
+ ]
+}

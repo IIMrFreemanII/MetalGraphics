@@ -56,7 +56,7 @@ Names are `StaticString`s. Each is interned once per thread by its address, so a
 | GPU | `frame` (the whole command buffer), plus `shapes` and `present` from timestamp samples at stage boundaries, where the GPU supports them. The Renderer's Metal 4 viewport adds `scene`. Vector bakes are not timed separately. |
 | Redraws | Each `invalidateLayout(of:)`, with the element and its type. Each property set through the animator, with the property as cause, or `animation` while it animates. Each `@State` write, with the property's name (the ReactiveUI macro wraps `__update_<name>` in `__profilerCause`). Each `@Model` write is `model write`. An immediate window's frame-hash change is `frame hash`. |
 | Element trees | Each retained window's tree (id, parent, type, label, frame), sent when recording starts, on request, and after the tree order is rebuilt. Immediate windows send none. |
-| Samples | With the sampler on, about 1,000 stacks a second from each window thread and the main thread, walked by frame pointer. The Profiler symbolicates them with `atos`: through the recorded process while it still runs (`atos -p`, which names the shared cache's private functions such as `thread_start`), else from the images the app sends, in the background and only for samples that arrived since the last pass. The samples flame graph counts the samples inside the chosen frames on their threads, so an app that sat idle shows an empty one. |
+| Samples | With the sampler on, about 1,000 stacks a second from each window thread and the main thread, walked by frame pointer, each marked waiting when its thread was off CPU (blocked in the kernel; `ProfilerSampleFlags`), so a breakdown of CPU time leaves those out. The Profiler symbolicates them with `atos`: through the recorded process while it still runs (`atos -p`, which names the shared cache's private functions such as `thread_start`), else from the images the app sends, in the background and only for samples that arrived since the last pass. The samples flame graph counts the samples inside the chosen frames on their threads, so an app that sat idle shows an empty one. |
 
 ## The Profiler app
 
@@ -67,7 +67,7 @@ Names are `StaticString`s. Each is interned once per thread by its address, so a
 | Panels | The frames and timeline, the tabs under them and the zone inspector beside both are dock panels: drag the sash between two to resize them. Each tab is a panel of its own: drag it along the bar to reorder it, onto a drop marker to show it beside another tab, the timeline or the inspector (Stats next to the flame graph), or out of the window into one of its own. None can be closed; the tab last brought forward is the one `profiler.tab` and the agent report. The layout is saved with the window's dock layout. |
 | Timeline | The picked frame on every thread: zones nested by depth, GPU passes, samples coloured by category, and the allocation and dirty-cell lanes. Drag or scroll to pan; ⌥-scroll or pinch to zoom. Click a zone to select it. |
 | Zone panel | The selected zone: its duration and self time, statistics and a histogram over the selection, its children, and this frame's redraws. |
-| Dock | **Flame graph** (zones or samples), **Stats** (a sortable table), **Redraws** (the element tree and a wireframe tinted by cost, and the selected element's trail), **Allocations**, **Compare** (against a baseline). The agent is the Agent app's, over the Profiler's agent link. |
+| Dock | **Flame graph** (zones or samples), **Stats** (a sortable table of zones, or, switched to **Phases**, the UI threads' CPU time by phase from the samples: see below), **Redraws** (the element tree and a wireframe tinted by cost, and the selected element's trail), **Allocations**, **Compare** (against a baseline, by zone or, with **By phase**, by phase, which also compares a SwiftUI recording with ours). The agent is the Agent app's, over the Profiler's agent link. |
 
 ## Automation
 
@@ -130,6 +130,24 @@ up.
 
 A profiling build's absolute times run a little high, so use the normal build for totals and the
 profiling build for where time goes.
+
+## CPU time by phase
+
+The samples say where any UI spends its CPU, ours or SwiftUI's, in one set of phases
+(`FramePhase`, `ProfilerModel/Phases.swift`): driver, state and diffing, layout, text, build
+drawing, encode and commit, GPU wait, run loop, profiler (the recording's own work) and other.
+Only the UI threads count (those frames ran on) and only samples taken while the thread ran
+(`ProfilerSampleFlags.waiting` leaves out a sleeping run loop). A sample's phase: the profiler's
+frames or Core Text anywhere on its stack; else the innermost precise zone open at it (our zones:
+`layout`, `render`, `encode`…); else the innermost symbol of the most specific tier of
+`PhaseTable.rules` (a layout under SwiftUI's attribute graph is layout, the attribute graph under
+Core Animation's commit is state); else a coarse zone (SwiftUI's `commit`); else other, listed
+by symbol so the rules can grow. Milliseconds per frame are samples × the sampling interval over
+the frames. `zonePhaseTimes` gives our UIs' exact times per phase from zones, to check the
+sampling against (they agreed within 2 % on s2). Stats ▸ Phases, Compare ▸ By phase,
+`profiler.phases`, the agent's `profile_phases` and `swift run mgtrace phases FILE…` all read
+it; `mgtrace stacks FILE --phase other` shows what the rules miss. The comparison it was built
+for: docs/UIProfileComparisonPlan.md.
 
 ## Limits
 

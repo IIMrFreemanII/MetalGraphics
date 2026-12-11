@@ -1,5 +1,6 @@
 import Foundation
 import os
+import ProfilerRuntime
 
 /// What a probed thread does in the app: runs the UI (SwiftUI's main thread, a MetalGraphics
 /// window's thread), or hosts it (MetalGraphics' main thread, which handles AppKit).
@@ -118,7 +119,8 @@ public final class ThreadProbe: @unchecked Sendable {
     self.lastCPU = cpuNow
     if let step = self.step, self.isDriving() {
       let state = self.signposter.beginInterval("step")
-      step(self.tick)
+      // A zone in a profiling build (`BenchCapture`), nothing otherwise: the same in every app.
+      Profiler.zone("driver") { step(self.tick) }
       self.signposter.endInterval("step", state)
       self.tick += 1
     }

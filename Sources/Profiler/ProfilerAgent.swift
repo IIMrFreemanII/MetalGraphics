@@ -66,7 +66,8 @@ final class ProfilerAgentHost: AgentSessionHost {
   You are the assistant inside the Profiler, MetalGraphics' profiler. It shows a capture of a profiling build: frames, \
   zones per thread, stack samples, GPU passes, redraws with their causes and allocations. Your tools read the capture \
   on screen: profile_summary (frame times and the top zones), profile_frame (one frame's zones, GPU passes and \
-  redraws), profile_spikes (the slowest frames and the zones that grew in them), profile_redraws (which elements \
+  redraws), profile_spikes (the slowest frames and the zones that grew in them), profile_phases (CPU time by phase \
+  from samples, for any UI, SwiftUI's included), profile_redraws (which elements \
   redrew and why), profile_compare (against the baseline) and profile_self (record this app's own frames). \
   profile_select points the user at a frame, a zone or a tab: after explaining a spike, select the frame so they can \
   see it. Quote numbers from the tools, name frames as #index and zones by name, and say when a capture has no data \
@@ -91,6 +92,9 @@ final class ProfilerAgentHost: AgentSessionHost {
       .init(name: "profile_compare",
             description: "The capture on screen against the baseline: frame statistics of both and every zone's mean side by side, the biggest relative changes first. An error without a baseline.",
             schema: S.object([:]), effect: .readOnly),
+      .init(name: "profile_phases",
+            description: "The UI threads' CPU time by phase, from the stack samples: driver, state and diffing, layout, text, build drawing, encode and commit, GPU wait, run loop, profiler, other; each with samples, share and ms per frame, the share in malloc and ARC, and the commonest symbols of `other`. Works for any recording with samples, SwiftUI's included. from and to (inclusive frames) narrow it; baseline: true reads the baseline instead.",
+            schema: S.object(["from": S.integer, "to": S.integer, "baseline": S.boolean]), effect: .readOnly),
       .init(name: "profile_select",
             description: "Shows something to the user in the Profiler: select a frame (frame), a zone by name in it (zone) and/or a bottom tab (tab: flame, stats, redraws, allocations, compare). Returns the new selection.",
             schema: S.object(["frame": S.integer, "zone": S.string, "tab": S.oneOf(BottomTab.allCases.map(\.rawValue))]), effect: .view),
@@ -112,6 +116,7 @@ final class ProfilerAgentHost: AgentSessionHost {
     case "profile_spikes": return "\(a["count"].number.map { Int($0) } ?? 5) slowest"
     case "profile_redraws": return a["element"].number.map { "element \(Int($0))" } ?? "all elements"
     case "profile_compare": return "against the baseline"
+    case "profile_phases": return (a["baseline"].bool ?? false) ? "the baseline by phase" : "CPU by phase"
     case "profile_select": return [a["frame"].number.map { "#\(Int($0))" }, a["zone"].string, a["tab"].string].compactMap { $0 }.joined(separator: " · ")
     default: return AgentUITools.summary(tool, a) ?? AgentLogCapture.summary(tool, a) ?? AgentCoreTools.summary(tool, a) ?? ""
     }
@@ -149,6 +154,9 @@ enum ProfilerQueries {
       case "profile_spikes": return .json(try spikes(count: a["count"].number.map { Int($0) } ?? 5))
       case "profile_redraws": return .json(try redraws(element: a["element"].number.map { UInt64($0) }))
       case "profile_compare": return .json(try compare())
+      case "profile_phases":
+        let frames = try range(from: a["from"].number.map { Int($0) }, to: a["to"].number.map { Int($0) })
+        return .json(try phases(frames: frames, baseline: a["baseline"].bool ?? false))
       case "profile_select": return .json(try select(frame: a["frame"].number.map { Int($0) }, zone: a["zone"].string, tab: a["tab"].string))
       default: return .text("Unknown tool \(tool).", isError: true)
       }
@@ -272,6 +280,41 @@ enum ProfilerQueries {
               ["name": .string($0.name), "aMeanMs": number($0.aMeanMs), "bMeanMs": number($0.bMeanMs),
                "deltaPercent": number($0.deltaPercent), "aCount": .number(Double($0.aCount)), "bCount": .number(Double($0.bCount))]
             })]
+  }
+
+  /// A phase breakdown as JSON.
+  static func phasesJSON(_ b: PhaseBreakdown) -> AutomationValue {
+    ["threads": .array(b.threads.map { .string($0) }), "frames": .number(Double(b.frames)),
+     "running": .number(Double(b.running)), "waiting": .number(Double(b.waiting)), "intervalMs": number(b.intervalMs),
+     "allocationARCShare": number(b.allocationARCShare),
+     "rows": .array(b.rows.map {
+       ["phase": .string($0.phase.rawValue), "samples": .number(Double($0.samples)), "share": number($0.share), "msPerFrame": number($0.msPerFrame)]
+     }),
+     "unmatched": .array(b.unmatched.map { ["symbol": .string($0.symbol), "samples": .number(Double($0.samples))] })]
+  }
+
+  /// The capture's (or the baseline's) breakdown, every symbol resolved first: `atos` runs off
+  /// the session's lock, on addresses copied under it.
+  static func phases(frames: Range<Int>?, baseline: Bool) throws -> AutomationValue {
+    if baseline {
+      guard let capture = session.withLock({ session.baseline }) else {
+        throw AutomationError("no_baseline", "No baseline is loaded. Open one with Compare ▸ Open Baseline…, or keep this capture as the baseline.")
+      }
+      let symbols: SymbolResolving
+      if capture.images.isEmpty {
+        symbols = SyntheticCapture.symbols
+      } else {
+        let symbolicator = Symbolicator(images: capture.images, process: capture.sessions.last?.pid)
+        symbolicator.prefetch(capture.frameThreadAddresses)
+        symbols = symbolicator
+      }
+      return phasesJSON(capture.phaseBreakdown(nil, symbols: symbols))
+    }
+    let symbols = session.symbols
+    if let symbolicator = symbols as? Symbolicator {
+      symbolicator.prefetch(session.withLock { session.capture.frameThreadAddresses })
+    }
+    return phasesJSON(session.withLock { session.capture.phaseBreakdown(frames, symbols: symbols) })
   }
 
   static func select(frame: Int?, zone: String?, tab: String?) throws -> AutomationValue {

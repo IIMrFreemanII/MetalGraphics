@@ -31,6 +31,17 @@ enum FlameSource: String {
   case zones, samples
 }
 
+/// What the Stats tab lists: every zone, or the UI threads' CPU time by phase (from samples).
+enum StatsView: String, CaseIterable {
+  case zones, phases
+}
+
+/// What the Compare table matches A and B by: zone names, or phases (which also compares
+/// recordings with no zones in common, such as SwiftUI's against ours).
+enum CompareBy: String, CaseIterable {
+  case zones, phases
+}
+
 /// What the Redraws tab counts per element.
 enum RedrawMetric: String, CaseIterable {
   case layout, draw, redraws
@@ -123,9 +134,11 @@ final class ProfilerSession: @unchecked Sendable {
   /// The Stats table's sort: a column's id and its direction.
   private(set) var statsSort = "total"
   private(set) var statsAscending = false
+  private(set) var statsView = StatsView.zones
   /// Whether Compare shows only zones that changed by more than 5 %, and which capture is A.
   private(set) var compareOnlyChanged = false
   private(set) var compareSwapped = false
+  private(set) var compareBy = CompareBy.zones
   private(set) var baseline: Capture?
   private(set) var baselineName: String?
   /// Advances on any change a window must draw again for.
@@ -204,8 +217,11 @@ final class ProfilerSession: @unchecked Sendable {
       self.redrawMetric = .redraws
       self.statsSort = "total"
       self.statsAscending = false
+      self.statsView = .zones
       self.compareOnlyChanged = false
       self.compareSwapped = false
+      self.compareBy = .zones
+      self.baselineSymbolState = nil
       self.baseline = nil
       self.baselineName = nil
       self.phases = PhaseCache()
@@ -697,6 +713,22 @@ final class ProfilerSession: @unchecked Sendable {
     }
   }
 
+  func setStatsView(_ view: StatsView) {
+    self.lock.withLock {
+      guard view != self.statsView else { return }
+      self.statsView = view
+      self.changed()
+    }
+  }
+
+  func setCompareBy(_ by: CompareBy) {
+    self.lock.withLock {
+      guard by != self.compareBy else { return }
+      self.compareBy = by
+      self.changed()
+    }
+  }
+
   func setCompareOnlyChanged(_ on: Bool) {
     self.lock.withLock {
       guard on != self.compareOnlyChanged else { return }
@@ -853,6 +885,37 @@ final class ProfilerSession: @unchecked Sendable {
   var displaySymbols: SymbolResolving {
     let resolver = self.symbols
     return (resolver as? Symbolicator)?.cacheOnly ?? resolver
+  }
+
+  /// The baseline's resolver: its own symbolicator (or the generated names of a synthetic one),
+  /// made once per baseline.
+  private var baselineSymbolState: (baseline: ObjectIdentifier, resolver: SymbolResolving, symbolicator: Symbolicator?)?
+
+  /// What the baseline's samples are named with, never running `atos`; the first ask resolves
+  /// every address of its UI threads in the background, then draws again. Nil with no baseline.
+  var baselineDisplaySymbols: SymbolResolving? {
+    let made: (resolver: SymbolResolving, symbolicator: Symbolicator?, fresh: Capture?)? = self.lock.withLock {
+      guard let baseline = self.baseline else { return nil }
+      let id = ObjectIdentifier(baseline)
+      if let state = self.baselineSymbolState, state.baseline == id { return (state.resolver, state.symbolicator, nil) }
+      if baseline.images.isEmpty {
+        self.baselineSymbolState = (id, SyntheticCapture.symbols, nil)
+        return (SyntheticCapture.symbols, nil, nil)
+      }
+      let symbolicator = Symbolicator(images: baseline.images, process: baseline.sessions.last?.pid)
+      self.baselineSymbolState = (id, symbolicator, symbolicator)
+      return (symbolicator, symbolicator, baseline)
+    }
+    guard let made else { return nil }
+    if let baseline = made.fresh, let symbolicator = made.symbolicator {
+      // A loaded baseline never changes, so its addresses are read off the lock.
+      DispatchQueue.global(qos: .utility).async { [self] in
+        symbolicator.prefetch(baseline.frameThreadAddresses)
+        self.lock.withLock { self.symbolsDone += 1 }
+        self.withLock { self.changed() }
+      }
+    }
+    return made.symbolicator?.cacheOnly ?? made.resolver
   }
 
   /// Whether a background symbolication is running.

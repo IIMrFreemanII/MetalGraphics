@@ -471,3 +471,200 @@ class AdaptiveRunTests(unittest.TestCase):
 
     def test_tiny_values_are_not_noise(self):
         self.assertEqual(run.unsettled([self.result(0.01), self.result(0.03)]), set())
+
+
+import profile_compare  # noqa: E402
+import xctrace_read  # noqa: E402
+
+
+class XctraceReadTests(unittest.TestCase):
+    """`xctrace export` XML: a value seen before is a `ref` to the element with that `id`."""
+
+    XML = """<?xml version="1.0"?>
+<trace-query-result><node xpath="x">
+<schema name="metal-gpu-intervals"><col><mnemonic>start</mnemonic></col><col><mnemonic>duration</mnemonic></col>
+<col><mnemonic>process</mnemonic></col></schema>
+<row><start-time id="1" fmt="00:00.000">0</start-time><duration id="2" fmt="2 ms">2000000</duration>
+<process id="3" fmt="BenchSwiftUI (42)"><pid id="4">42</pid></process></row>
+<row><start-time id="5" fmt="00:00.001">1000000</start-time><duration ref="2"/><process ref="3"/></row>
+<row><start-time id="6" fmt="00:00.010">10000000</start-time><duration id="7" fmt="1 ms">1000000</duration>
+<process id="8" fmt="WindowServer (99)"><pid id="9">99</pid></process></row>
+</node></trace-query-result>"""
+
+    def test_refs_resolve_to_the_element_they_name(self):
+        rows = xctrace_read.read_table_xml(self.XML)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[1]["duration"][0], "2000000")
+        self.assertEqual(rows[1]["process"][1], "BenchSwiftUI (42)")
+        self.assertEqual(rows[2]["process.pid"][0], "99")
+
+    def test_gpu_time_merges_overlapping_intervals_per_tick(self):
+        rows = xctrace_read.read_table_xml(self.XML)
+        # BenchSwiftUI's two intervals overlap: 0–2 and 1–3 ms are 3 ms busy, over 3 frames.
+        self.assertAlmostEqual(xctrace_read.gpu_ms_per_tick(rows, process="BenchSwiftUI", frames=3), 1.0)
+        # Every process: 3 ms + 1 ms.
+        self.assertAlmostEqual(xctrace_read.gpu_ms_per_tick(rows, frames=4), 1.0)
+        self.assertIsNone(xctrace_read.gpu_ms_per_tick([], frames=1))
+
+    def test_gpu_time_counts_only_the_measured_window(self):
+        rows = xctrace_read.read_table_xml(self.XML)
+        # A window of 2 ticks from 0.5 ms: BenchSwiftUI is busy from 0.5 to 3 ms of it.
+        tick = xctrace_read.TICK_MS * 1_000_000
+        window = (500_000, 500_000 + 2 * tick)
+        self.assertAlmostEqual(xctrace_read.gpu_ms_per_tick(rows, "BenchSwiftUI", window), 2.5 / 2)
+        self.assertAlmostEqual(xctrace_read.gpu_ms_per_tick(rows, "WindowServer", window), 1.0 / 2)
+        # Nothing of the process inside the window is no GPU time, not a missing number.
+        self.assertEqual(xctrace_read.gpu_ms_per_tick(rows, "BenchSwiftUI", (20_000_000, 30_000_000)), 0.0)
+
+    SIGNPOSTS = """<?xml version="1.0"?>
+<trace-query-result><node xpath="x">
+<schema name="os-signpost"><col><mnemonic>time</mnemonic></col><col><mnemonic>event-type</mnemonic></col>
+<col><mnemonic>name</mnemonic></col></schema>
+<row><event-time fmt="00:00.800">800000000</event-time><event-type id="1" fmt="Event">Event</event-type><string fmt="first frame">first frame</string></row>
+<row><event-time fmt="00:01.900">1900000000</event-time><event-type fmt="Begin">Begin</event-type><string id="2" fmt="measure">measure</string></row>
+<row><event-time fmt="00:04.100">4100000000</event-time><event-type fmt="End">End</event-type><string ref="2"/></row>
+</node></trace-query-result>"""
+
+    def test_the_measured_span_is_the_measure_interval(self):
+        rows = xctrace_read.read_table_xml(self.SIGNPOSTS)
+        self.assertEqual(xctrace_read.measured_span(rows), (1.9e9, 4.1e9))
+        self.assertIsNone(xctrace_read.measured_span(rows[:2]))
+
+    def test_hitches_are_the_apps_inside_the_window_per_minute(self):
+        def hitch(start, process="BenchSwiftUI (42)"):
+            return {"start": (str(start), ""), "process": ("", process)}
+        # The launch hitch at 0.7 s and WindowServer's are left out: 2 in 30 s.
+        rows = [hitch(0.7e9), hitch(2e9), hitch(20e9), hitch(3e9, "WindowServer (99)")]
+        self.assertEqual(xctrace_read.hitches_per_minute(rows, (1e9, 31e9), process="BenchSwiftUI"), 4)
+        self.assertEqual(xctrace_read.hitches_per_minute([{}, {}, {}], seconds=30), 6)
+        self.assertIsNone(xctrace_read.hitches_per_minute([{}], seconds=0))
+
+
+class ProfileCompareTests(unittest.TestCase):
+    """The profile report: phases scaled to the plain runs' UI CPU per tick."""
+
+    @staticmethod
+    def result(app, scenario="s2-redraw", ui_cpu=60.0, ticks=120, host=12.0, process=96.0, ws=6.0, ghz=3.0):
+        threads = [{"role": "ui", "name": "w", "cpuTotalMs": ui_cpu, "ticks": ticks,
+                    "cpuPerTickMs": {"median": ui_cpu / ticks}}]
+        if host is not None:
+            threads.append({"role": "host", "name": "main", "cpuTotalMs": host, "ticks": ticks})
+        return {"schema": 1, "app": app, "scenario": scenario, "n": 500, "windows": 1, "variant": "",
+                "duration": 2, "valid": True, "threads": threads, "machine": {"displayHz": 60},
+                "process": {"cpuMs": process, "windowServerCpuPercent": ws, "windowServerIdlePercent": 0,
+                            "performanceCoreShare": 1.0, "performanceClockGHz": ghz, "efficiencyClockGHz": 2.0}}
+
+    @staticmethod
+    def report(app, scenario="s2-redraw", shares=None, running=1000):
+        shares = shares or {"layout": 0.5, "build drawing": 0.5}
+        rows = [{"phase": p, "samples": int(round(shares.get(p, 0) * running)), "share": shares.get(p, 0), "msPerFrame": 0}
+                for p in profile_compare.PHASES]
+        return {"file": "%s/%s-n500-w1-r1.mgtrace" % (app, scenario), "app": app,
+                "phases": {"rows": rows, "running": running, "frames": 100, "allocationARCShare": 0.05, "threads": ["w"]},
+                "zones": {"frames": 100, "msPerFrame": {"layout": 0.25} if app != "swiftui" else {}},
+                "mallocsPerFrameMedian": 50, "bytesPerFrameMedian": 4096,
+                "hottest": [{"symbol": "a|b", "samples": 9}]}
+
+    def test_cpu_per_tick_counts_every_ui_thread(self):
+        r = self.result("metalgraphics")
+        r["threads"].append({"role": "ui", "name": "w2", "cpuTotalMs": 60.0, "ticks": 120})
+        self.assertAlmostEqual(profile_compare.ui_cpu_per_tick(r), 1.0)
+        self.assertAlmostEqual(profile_compare.host_cpu_per_tick(r), 0.1)
+        # The process used 96 ms, less than its probed threads' 132: never below zero.
+        self.assertEqual(profile_compare.other_cpu_per_tick(r), 0.0)
+        self.assertAlmostEqual(profile_compare.other_cpu_per_tick(self.result("swiftui", process=84.0)), 0.1)
+
+    def test_only_runs_on_the_performance_cores_count(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        d = tmp / "plain" / "metalgraphics"
+        d.mkdir(parents=True)
+        for i, (cpu, share) in enumerate([(60.0, 0.99), (66.0, 0.95), (240.0, 0.4), (54.0, None)]):
+            r = self.result("metalgraphics", ui_cpu=cpu)
+            if share is not None:
+                r["process"]["performanceCoreShare"] = share
+            (d / ("s2-redraw-n500-w1-r%d.json" % (i + 1))).write_text(json.dumps(r))
+        dropped = {}
+        points = profile_compare.results_by_point(tmp / "plain", dropped)
+        runs = points[("metalgraphics", "s2-redraw")]
+        self.assertEqual(len(runs), 3)
+        self.assertEqual(dropped, {("metalgraphics", "s2-redraw"): 1})
+        # The median of 0.45, 0.5 and 0.55 ms; the slowed run would have pulled a mean to 0.875.
+        self.assertAlmostEqual(profile_compare.median(profile_compare.ui_cpu_per_tick(r) for r in runs), 0.5)
+        self.assertIsNone(profile_compare.median([None]))
+
+    def test_a_point_with_no_run_on_the_performance_cores_is_labelled(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        d = tmp / "plain" / "swiftui"
+        d.mkdir(parents=True)
+        stuck = "ran mostly on the efficiency cores: 2% of its CPU time on performance cores"
+        for i, (cpu, notes) in enumerate([(240.0, [stuck]), (264.0, [stuck]),
+                                          (60.0, [stuck, "a window was hidden for 2 s while measuring"])]):
+            r = self.result("swiftui", ui_cpu=cpu, ghz=2.0)
+            r["process"]["performanceCoreShare"] = 0.02
+            r.update(valid=False, notes=notes, thermal="nominal")
+            (d / ("s2-redraw-n500-w1-r%d.json" % (i + 1))).write_text(json.dumps(r))
+        runs = profile_compare.results_by_point(tmp / "plain")[("swiftui", "s2-redraw")]
+        # Invalid only for the cores: kept. Hidden as well: still out.
+        self.assertEqual(len(runs), 2)
+        self.assertTrue(profile_compare.on_efficiency_cores(runs))
+        # The measured median (2.0 and 2.2 ms), not scaled to the reference clock.
+        value, ecore = profile_compare.point_value(runs)
+        self.assertAlmostEqual(value, 2.1)
+        self.assertTrue(ecore)
+        self.assertEqual(profile_compare.point_value([]), (None, False))
+
+    def test_cpu_times_are_scaled_to_the_reference_clock(self):
+        # 0.5 ms a tick at 1.5 GHz is the cycles of 0.25 ms at 3 GHz.
+        slow = self.result("metalgraphics", ghz=1.5)
+        self.assertAlmostEqual(profile_compare.ui_ref(slow), 0.25)
+        self.assertAlmostEqual(profile_compare.ui_ref(self.result("swiftui")), 0.5)
+        # A quarter of the time on efficiency cores at 2 GHz: 0.75 × 4 + 0.25 × 2 = 3.5 GHz.
+        mixed = self.result("swiftui", ghz=4.0)
+        mixed["process"]["performanceCoreShare"] = 0.75
+        self.assertAlmostEqual(profile_compare.clock_ghz(mixed), 3.5)
+        del mixed["process"]["performanceClockGHz"]
+        self.assertIsNone(profile_compare.ui_ref(mixed))
+
+    def test_a_phase_is_its_share_of_the_plain_cpu_with_an_error(self):
+        rep = self.report("swiftui", shares={"layout": 0.25, "other": 0.75})
+        self.assertEqual(profile_compare.phase_cell(rep, "layout", 2.0), "0.500 ± 0.027")
+        self.assertEqual(profile_compare.phase_cell(rep, "text", 2.0), "0")
+        # The profiler's own samples come out of the shares: a quarter of the rest is 0.5 ms.
+        cut = self.report("swiftui", shares={"layout": 0.2, "profiler": 0.2, "other": 0.6})
+        self.assertTrue(profile_compare.phase_cell(cut, "layout", 2.0).startswith("0.500 ± "))
+        self.assertEqual(profile_compare.phase_cell(cut, "profiler", 2.0), "20.0 % of the capture")
+        few = self.report("swiftui", shares={"layout": 0.01, "other": 0.99}, running=1000)
+        self.assertTrue(profile_compare.phase_cell(few, "layout", 2.0).startswith("< "))
+        self.assertEqual(profile_compare.phase_cell(None, "layout", 2.0), "–")
+
+    def test_the_report_has_a_table_per_scenario(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / "meta.json").write_text(json.dumps({"commit": "abc", "dirty": False, "date": "d", "machine": "Mac", "captureHz": 4000}))
+        phases = {}
+        for app in ("swiftui", "metalgraphics", "immediate"):
+            for folder in ("plain", "capture"):
+                d = tmp / folder / app
+                d.mkdir(parents=True)
+                (d / "s2-redraw-n500-w1-r1.json").write_text(json.dumps(self.result(app)))
+            phases["%s/s2-redraw-n500-w1-r1" % app] = self.report(app)
+        (tmp / "capture" / "phases.json").write_text(json.dumps(phases))
+        target = profile_compare.write_report(tmp, tmp / "report.md", None)
+        text = target.read_text()
+        self.assertIn("## s2-redraw", text)
+        self.assertIn("| **UI CPU per tick** | **0.500** | **0.500** | **0.500** |", text)
+        self.assertIn("| layout | 0.250 ± 0.008 | 0.250 ± 0.008 | 0.250 ± 0.008 |", text)
+        self.assertIn("| WindowServer (measured ms; its clock is not known) | 1.000 | 1.000 | 1.000 |", text)
+        self.assertIn("| measured: ms, clock, runs, on P-cores | 0.500 at 3.00 GHz, 1 run(s), 100 % |", text)
+        self.assertNotIn("**E**", text.split("## Summary")[1])
+        self.assertIn("`a\\|b` 9", text)
+        self.assertNotIn("Display at", text, "a 60 Hz display needs no warning")
+        self.assertIn("| allocations (median) | 50 | 50 | 50 |", text)
+        # Allocations counted in a pass of their own replace the capture's.
+        (tmp / "allocations").mkdir()
+        counted = {k: dict(v, mallocsPerFrameMedian=70) for k, v in phases.items()}
+        (tmp / "allocations" / "phases.json").write_text(json.dumps(counted))
+        text = profile_compare.write_report(tmp, tmp / "report.md", None).read_text()
+        self.assertIn("| allocations (median) | 70 | 70 | 70 |", text)

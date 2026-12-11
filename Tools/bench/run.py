@@ -18,6 +18,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -172,10 +173,10 @@ def result_path(out_dir, run):
     return Path(out_dir) / run.app / (run_stem(run) + ".json")
 
 
-# Set by `--capture`: the MetalGraphics and immediate apps are built with the profiler, in their
-# own scratch path, and write a `.mgtrace` per run.
+# Set by `--capture`: every app is built with the profiler, in its own scratch path, and writes a
+# `.mgtrace` per run (SwiftUI's frames are its main thread's wakes: BenchKit's `BenchCapture`).
 CAPTURE = False
-CAPTURE_APPS = (MG, IM)
+CAPTURE_APPS = (MG, IM, SW)
 PROFILER_SCRATCH = ".build/profiler"
 
 
@@ -199,6 +200,8 @@ def capture_path(out_dir, run):
 # count it as hidden and skip compositing it, which hides SwiftUI's render-server cost), or
 # "off" (`--visible`).
 QUIET = "transparent"
+# More arguments for a capturing run (`profile_compare.py`: `--sample-hz`, `--capture-allocations`).
+CAPTURE_ARGS = ()
 
 
 def app_args(run, duration, warmup, out, capture=None):
@@ -210,7 +213,7 @@ def app_args(run, duration, warmup, out, capture=None):
     if QUIET != "off":
         a += ["--quiet", QUIET]
     if capture:
-        a += ["--capture", str(capture)]
+        a += ["--capture", str(capture)] + list(CAPTURE_ARGS)
     return a + ["--out", str(out)]
 
 
@@ -325,10 +328,12 @@ def recent_windowserver_idle():
     return _ws_idle["value"]
 
 
-def run_one(run, out_dir, duration, warmup, trace=None):
+def run_one(run, out_dir, duration, warmup, trace=None, xctrace=None):
     """Runs one app once; returns the result dict (an error result when it failed), with
     WindowServer's idle CPU stored in it as `process.windowServerIdlePercent`. Runs are never
-    run in parallel: tried, 3 at a time moved UI CPU per tick by up to 60 %."""
+    run in parallel: tried, 3 at a time moved UI CPU per tick by up to 60 %. `trace` names a
+    `TRACE_TEMPLATES` key (the trace goes to out_dir/traces); `xctrace` is (template name, trace
+    path) for a caller that picks both (`xctrace_read.trace_pass`)."""
     ws_idle = recent_windowserver_idle()
     path = result_path(out_dir, run)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -339,11 +344,17 @@ def run_one(run, out_dir, duration, warmup, trace=None):
         capture.unlink()
     cmd = [str(binary_path(run.app))] + app_args(run, duration, warmup, path, capture)
     timeout = warmup + duration + 90
-    if trace:
+    if trace and not xctrace:
         trace_dir = Path(out_dir) / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
-        trace_file = trace_dir / ("%s-%s.trace" % (run.app, run_stem(run)))
-        cmd = ["xcrun", "xctrace", "record", "--template", TRACE_TEMPLATES[trace],
+        xctrace = (TRACE_TEMPLATES[trace], trace_dir / ("%s-%s.trace" % (run.app, run_stem(run))))
+    if xctrace:
+        template, trace_file = xctrace
+        if Path(trace_file).exists():
+            shutil.rmtree(trace_file, ignore_errors=True)
+        # Points of Interest records BenchKit's `measure` interval, which says where in the trace
+        # the measured period is (`xctrace_read.measured_span`).
+        cmd = ["xcrun", "xctrace", "record", "--template", template, "--instrument", "Points of Interest",
                "--output", str(trace_file), "--launch", "--"] + cmd
         timeout += 120
     try:
@@ -756,8 +767,11 @@ def make_parser():
     p.add_argument("--trace", choices=sorted(TRACE_TEMPLATES),
                    help="wrap each run in `xctrace record` (metal: Metal System Trace, hitches: Animation Hitches, time: Time Profiler)")
     p.add_argument("--capture", action="store_true",
-                   help="build metalgraphics and immediate with the profiler (MG_PROFILER=1, .build/profiler) and save "
-                        "a .mgtrace of each run's measured period next to its JSON result (not for swiftui)")
+                   help="build every app with the profiler (MG_PROFILER=1, .build/profiler) and save a .mgtrace of each "
+                        "run's measured period next to its JSON result")
+    p.add_argument("--profile", action="store_true",
+                   help="profile all three apps by phase instead (plain runs, captures, Instruments traces) and write "
+                        "docs/ProfileComparison.md: Tools/bench/profile_compare.py, which takes the remaining arguments")
     p.add_argument("--dry-run", action="store_true", help="print the planned runs and the time estimate, then exit")
     p.add_argument("--check", action="store_true",
                    help="regression check: the --check-apps, compared with the stored baseline "
@@ -769,6 +783,10 @@ def make_parser():
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--profile" in argv:
+        import profile_compare
+        return profile_compare.main([a for a in argv if a != "--profile"])
     args = make_parser().parse_args(argv)
     global QUIET, CAPTURE
     CAPTURE = args.capture
