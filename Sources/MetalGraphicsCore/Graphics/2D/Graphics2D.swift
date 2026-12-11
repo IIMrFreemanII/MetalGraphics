@@ -202,7 +202,44 @@ public struct FrameTarget {
   }
 }
 
-public class Graphics2D {
+/// What a shape buffer's upload compares between frames. Each frame the shapes of one type
+/// make a key each, in order (`Graphics2D.uploadKey`); the buffer holds last frame's shapes,
+/// so the copy starts at the first shape whose key differs, or past the end of the shorter of
+/// the two lists.
+private struct UploadKeys {
+  var keys: [UInt64] = []
+  private var last: [UInt64] = []
+
+  mutating func beginFrame() {
+    self.keys.removeAll(keepingCapacity: true)
+  }
+
+  /// The buffer was made anew: it holds none of last frame's shapes.
+  mutating func forgetLastFrame() {
+    self.last.removeAll(keepingCapacity: true)
+  }
+
+  func firstChanged() -> Int {
+    let shared = min(self.keys.count, self.last.count)
+    var i = 0
+    while i < shared, self.keys[i] == self.last[i] { i += 1 }
+    return i
+  }
+
+  /// The frame's shapes are in the buffer: they are the next frame's last.
+  mutating func endFrame() {
+    swap(&self.keys, &self.last)
+  }
+}
+
+/// The index each shape buffer was last copied from.
+package struct UploadStarts: Equatable {
+  package var glyphs = 0
+  package var images = 0
+  package var vectors = 0
+}
+
+public final class Graphics2D {
   private var depth = Float()
   lazy package var grid: GraphicsGrid2D = .init(position: float2(), size: int2(10, 10), cellSize: Float(50), graphics: self)
   package var resizeCb: (() -> Void)?
@@ -372,6 +409,17 @@ public class Graphics2D {
   /// returned it (`SharedGPUWork.wait`): the atlas may have grown into a newer one since.
   private var glyphAtlas: MTLTexture?
 
+  /// Every shape of the frame in the order it was drawn, one entry each: its type in the top
+  /// four bits (`ShapeType2D`) and its index in that type's array below. `endFrame` files
+  /// shapes by walking it backwards, so each grid cell gets its shapes topmost first with no
+  /// sort. A shape appended to a per-type array without an entry here is never filed.
+  private var drawLog: [UInt32] = []
+  private static let logIndexMask: UInt32 = 0x0FFF_FFFF
+
+  /// Where the last `endFrame` began copying each shape type into its buffer: the shapes before
+  /// it were already there. For tests.
+  package private(set) var uploadStarts = UploadStarts()
+
   private var circles: [Circle2D] = []
   private var circleBuffer: MTLBuffer!
   private var circleBufferCount: Int = 0
@@ -385,10 +433,15 @@ public class Graphics2D {
   private var lineBufferCount: Int = 0
 
   private var glyphs: [Glyph] = []
+  /// Each glyph's `contentHash`, made where the glyph is: what `mapToGrid` files it under.
+  private var glyphHashes: [UInt64] = []
+  private var glyphUpload = UploadKeys()
   private var glyphBuffer: MTLBuffer!
   private var glyphBufferCount: Int = 0
 
   private var images: [ImageQuad] = []
+  private var imageHashes: [UInt64] = []
+  private var imageUpload = UploadKeys()
   private var imageBuffer: MTLBuffer!
   private var imageBufferCount: Int = 0
   /// The textures this frame's images sample, each once, in the order `textureIndex` counts.
@@ -409,6 +462,8 @@ public class Graphics2D {
   private var textureTableCount: Int = 0
 
   private var vectors: [VectorItem] = []
+  private var vectorHashes: [UInt64] = []
+  private var vectorUpload = UploadKeys()
   private var vectorBuffer: MTLBuffer!
   private var vectorBufferCount: Int = 0
 
@@ -537,12 +592,19 @@ public class Graphics2D {
     self.squares.removeAll(keepingCapacity: true)
     self.lines.removeAll(keepingCapacity: true)
     self.glyphs.removeAll(keepingCapacity: true)
+    self.glyphHashes.removeAll(keepingCapacity: true)
+    self.glyphUpload.beginFrame()
     self.images.removeAll(keepingCapacity: true)
+    self.imageHashes.removeAll(keepingCapacity: true)
+    self.imageUpload.beginFrame()
+    self.drawLog.removeAll(keepingCapacity: true)
     self.imageTextures.removeAll(keepingCapacity: true)
     self.imageContentIDs.removeAll(keepingCapacity: true)
     self.imageFences.removeAll(keepingCapacity: true)
     self.imageTextureIndices.removeAll(keepingCapacity: true)
     self.vectors.removeAll(keepingCapacity: true)
+    self.vectorHashes.removeAll(keepingCapacity: true)
+    self.vectorUpload.beginFrame()
     self.clips.removeAll(keepingCapacity: true)
     self.clips.append(Self.noClip)
     self.clipRuns.removeAll(keepingCapacity: true)
@@ -709,8 +771,10 @@ public class Graphics2D {
   private func mapToGrid(
     _ bounds: BoundingBox2D, index: Int, type: ShapeType2D, depth: Float, contentHash: UInt64, run: inout Int
   ) {
-    while run + 1 < self.clipRuns.count, self.clipRuns[run + 1].depth <= depth {
-      run += 1
+    // Walked topmost first, so depths only fall: the run moves down to the last one at or
+    // below `depth`, which is the one a walk from the bottom up stops at.
+    while run > 0, self.clipRuns[run].depth > depth {
+      run -= 1
     }
     let clipIndex = self.clipRuns[run].clip
     let shape = Shape(index: Int32(index), shapeType: type.rawValue, clip: clipIndex, depth: depth)
@@ -729,6 +793,98 @@ public class Graphics2D {
     let hi = simd_min(bounds.center + half, float2(clip.z, clip.w))
     guard lo.x < hi.x, lo.y < hi.y else { return }
     self.grid.mapShapeBoundingBoxToGrid(BoundingBox2D(center: (lo + hi) * 0.5, size: hi - lo), shape, contentHash: hash.value)
+  }
+
+  /// For tests: whether each stored hash is what hashing its shape now gives, and whether the
+  /// draw log names every shape of the frame once.
+  package var storedHashesMatch: Bool {
+    self.glyphs.indices.allSatisfy { self.glyphHashes[$0] == self.glyphs[$0].contentHash }
+      && self.vectors.indices.allSatisfy { self.vectorHashes[$0] == self.vectors[$0].contentHash }
+      && self.images.indices.allSatisfy {
+        self.imageHashes[$0] == self.images[$0].contentHash(texture: self.imageContentIDs[Int(self.images[$0].textureIndex)])
+      }
+      && self.glyphHashes.count == self.glyphs.count && self.vectorHashes.count == self.vectors.count
+      && self.imageHashes.count == self.images.count
+  }
+
+  package var drawLogNamesEveryShapeOnce: Bool {
+    let total = self.circles.count + self.squares.count + self.lines.count + self.glyphs.count
+      + self.images.count + self.vectors.count + self.glasses.count
+    return self.drawLog.count == total && Set(self.drawLog).count == total
+  }
+
+  package var glyphCount: Int { self.glyphs.count }
+
+  /// Files every shape under the grid cells it covers, topmost first, by walking the draw-order
+  /// log from its end. Shapes drawn at one depth (a text's glyphs and underlines, an icon's
+  /// layers) are filed in the order of their type and index, as the sort this replaced left
+  /// them, so what is drawn is unchanged.
+  private func fileShapes() {
+    // Read once: reading a class's stored arrays per shape costs an access check each.
+    let circles = self.circles, squares = self.squares, lines = self.lines
+    let glyphs = self.glyphs, images = self.images, vectors = self.vectors, glasses = self.glasses
+    let glyphHashes = self.glyphHashes, imageHashes = self.imageHashes, vectorHashes = self.vectorHashes
+    let pixelsPerPoint = self.pixelsPerPoint
+    let indexMask = Self.logIndexMask
+
+    @inline(__always) func depth(_ entry: UInt32) -> Float {
+      let i = Int(entry & indexMask)
+      switch ShapeType2D(rawValue: Int32(entry >> 28)).unsafelyUnwrapped {
+      case .Circle: return circles[i].depth
+      case .Square: return squares[i].depth
+      case .Line: return lines[i].depth
+      case .Glyph: return glyphs[i].depth
+      case .Image: return images[i].depth
+      case .Vector: return vectors[i].depth
+      case .Glass: return glasses[i].depth
+      }
+    }
+
+    var run = self.clipRuns.count - 1
+    self.drawLog.withUnsafeMutableBufferPointer { log in
+      var end = log.count
+      while end > 0 {
+        let groupDepth = depth(log[end - 1])
+        var start = end - 1
+        var ascending = true
+        while start > 0, depth(log[start - 1]) == groupDepth {
+          ascending = ascending && log[start - 1] < log[start]
+          start -= 1
+        }
+        if !ascending {
+          var group = UnsafeMutableBufferPointer(rebasing: log[start ..< end])
+          group.sort()
+        }
+        for k in start ..< end {
+          let entry = log[k]
+          let i = Int(entry & indexMask)
+          switch ShapeType2D(rawValue: Int32(entry >> 28)).unsafelyUnwrapped {
+          case .Circle:
+            let item = circles[i]
+            self.mapToGrid(item.bounds, index: i, type: .Circle, depth: item.depth, contentHash: item.contentHash, run: &run)
+          case .Square:
+            let item = squares[i]
+            self.mapToGrid(item.bounds, index: i, type: .Square, depth: item.depth, contentHash: item.contentHash, run: &run)
+          case .Line:
+            let item = lines[i]
+            self.mapToGrid(item.bounds, index: i, type: .Line, depth: item.depth, contentHash: item.contentHash, run: &run)
+          case .Glyph:
+            let item = glyphs[i]
+            self.mapToGrid(item.bounds, index: i, type: .Glyph, depth: item.depth, contentHash: glyphHashes[i], run: &run)
+          case .Image:
+            let item = images[i]
+            self.mapToGrid(item.bounds, index: i, type: .Image, depth: item.depth, contentHash: imageHashes[i], run: &run)
+          case .Vector:
+            let item = vectors[i]
+            self.mapToGrid(item.bounds, index: i, type: .Vector, depth: item.depth, contentHash: vectorHashes[i], run: &run)
+          case .Glass:
+            let item = glasses[i]
+            self.mapToGrid(item.bounds(pixelsPerPoint: pixelsPerPoint), index: i, type: .Glass, depth: item.depth, contentHash: item.contentHash, run: &run)
+          }
+        }
+        end = start
+      }
+    }
   }
 
   /// Hashes every clip once, each after the rounded clip it chains to, which comes earlier.
@@ -845,35 +1001,7 @@ public class Graphics2D {
     }
     self.hashClips()
 
-    var run = 0
-    for (i, item) in self.circles.enumerated() {
-      self.mapToGrid(item.bounds, index: i, type: .Circle, depth: item.depth, contentHash: item.contentHash, run: &run)
-    }
-    run = 0
-    for (i, item) in self.squares.enumerated() {
-      self.mapToGrid(item.bounds, index: i, type: .Square, depth: item.depth, contentHash: item.contentHash, run: &run)
-    }
-    run = 0
-    for (i, item) in self.lines.enumerated() {
-      self.mapToGrid(item.bounds, index: i, type: .Line, depth: item.depth, contentHash: item.contentHash, run: &run)
-    }
-    run = 0
-    for (i, item) in self.glyphs.enumerated() {
-      self.mapToGrid(item.bounds, index: i, type: .Glyph, depth: item.depth, contentHash: item.contentHash, run: &run)
-    }
-    run = 0
-    for (i, item) in self.images.enumerated() {
-      let texture = self.imageContentIDs[Int(item.textureIndex)]
-      self.mapToGrid(item.bounds, index: i, type: .Image, depth: item.depth, contentHash: item.contentHash(texture: texture), run: &run)
-    }
-    run = 0
-    for (i, item) in self.vectors.enumerated() {
-      self.mapToGrid(item.bounds, index: i, type: .Vector, depth: item.depth, contentHash: item.contentHash, run: &run)
-    }
-    run = 0
-    for (i, item) in self.glasses.enumerated() {
-      self.mapToGrid(item.bounds(pixelsPerPoint: self.pixelsPerPoint), index: i, type: .Glass, depth: item.depth, contentHash: item.contentHash, run: &run)
-    }
+    self.fileShapes()
 
     Profiler.end("gridMapping")
     profiler.add(.gridMapping, since: mappingStart)
@@ -940,9 +1068,14 @@ public class Graphics2D {
         self.glyphBufferCount += self.glyphs.count + 10
         self.glyphBuffer = self.device.makeBuffer(length: MemoryLayout<Glyph>.stride * self.glyphBufferCount)
         self.glyphBuffer.label = "Glyph buffer"
+        // A new buffer holds nothing of last frame's.
+        self.glyphUpload.forgetLastFrame()
       }
 
-      self.glyphBuffer.contents().copyMemory(from: &self.glyphs, byteCount: self.glyphs.byteCount)
+      let first = self.glyphUpload.firstChanged()
+      self.uploadStarts.glyphs = first
+      Self.upload(self.glyphs, from: first, to: self.glyphBuffer)
+      self.glyphUpload.endFrame()
     }
 
     do {
@@ -950,9 +1083,13 @@ public class Graphics2D {
         self.imageBufferCount += self.images.count + 10
         self.imageBuffer = self.device.makeBuffer(length: MemoryLayout<ImageQuad>.stride * self.imageBufferCount)
         self.imageBuffer.label = "Image buffer"
+        self.imageUpload.forgetLastFrame()
       }
 
-      self.imageBuffer.contents().copyMemory(from: &self.images, byteCount: self.images.byteCount)
+      let first = self.imageUpload.firstChanged()
+      self.uploadStarts.images = first
+      Self.upload(self.images, from: first, to: self.imageBuffer)
+      self.imageUpload.endFrame()
     }
 
     do {
@@ -960,9 +1097,13 @@ public class Graphics2D {
         self.vectorBufferCount += self.vectors.count + 10
         self.vectorBuffer = self.device.makeBuffer(length: MemoryLayout<VectorItem>.stride * self.vectorBufferCount)
         self.vectorBuffer.label = "Vector buffer"
+        self.vectorUpload.forgetLastFrame()
       }
 
-      self.vectorBuffer.contents().copyMemory(from: &self.vectors, byteCount: self.vectors.byteCount)
+      let first = self.vectorUpload.firstChanged()
+      self.uploadStarts.vectors = first
+      Self.upload(self.vectors, from: first, to: self.vectorBuffer)
+      self.vectorUpload.endFrame()
     }
 
     do {
@@ -1499,6 +1640,7 @@ public class Graphics2D {
         sceneOrigin: sceneOrigin, pointsPerTexel: pointsPerTexel, maxDepth: backdropDepth, sigma: sigmaPixels / Float(downsample)
       ))
     }
+    self.drawLog.append(Self.logEntry(.Glass, self.glasses.count))
     self.glasses.append(item)
     self.depth += 1
   }
@@ -1605,6 +1747,7 @@ public class Graphics2D {
     var temp = circle
     temp.color = self.resolve(temp.color)
     temp.depth = self.depth
+    self.drawLog.append(Self.logEntry(.Circle, self.circles.count))
     self.circles.append(temp)
     self.depth += 1
   }
@@ -1628,6 +1771,7 @@ public class Graphics2D {
     }
     var temp = square
     temp.depth = self.depth
+    self.drawLog.append(Self.logEntry(.Square, self.squares.count))
     self.squares.append(temp)
     self.depth += 1
   }
@@ -1636,6 +1780,7 @@ public class Graphics2D {
     var temp = line
     temp.color = self.resolve(temp.color)
     temp.depth = self.depth
+    self.drawLog.append(Self.logEntry(.Line, self.lines.count))
     self.lines.append(temp)
     self.depth += 1
   }
@@ -1693,7 +1838,7 @@ public class Graphics2D {
         // rect only, with a hard edge: the mip level alone.
         lod = max(lod, log2(2 * self.blur * self.pixelsPerPoint * max(texelsPerPixel.x, texelsPerPixel.y)))
         flags &= ~ImageQuad.nearestFlag
-        self.images.append(ImageQuad(
+        self.append(image: ImageQuad(
           position: self.snapToPixelEdge(position), size: size,
           uvMin: uvMin, uvMax: uvMax, tint: tint, depth: self.depth,
           textureIndex: index!, flags: flags, lod: lod.isFinite ? lod : 0
@@ -1701,7 +1846,7 @@ public class Graphics2D {
         self.depth += 1
         return
       }
-      self.images.append(self.blurredImage(
+      self.append(image: self.blurredImage(
         textureIndex: index!, at: position, size: size, texelsPerPixel: texelsPerPixel,
         sigma: self.blur, tint: tint, flags: flags
       ))
@@ -1709,7 +1854,7 @@ public class Graphics2D {
       return
     }
 
-    self.images.append(ImageQuad(
+    self.append(image: ImageQuad(
       position: self.snapToPixelEdge(position), size: size,
       uvMin: uvMin, uvMax: uvMax, tint: tint, depth: self.depth,
       textureIndex: index!, flags: flags, lod: lod.isFinite ? lod : 0
@@ -1736,7 +1881,7 @@ public class Graphics2D {
       tint.w *= alpha
       guard tint.w > 0 else { continue }
       let clip = self.beginShadow(shadow)
-      self.images.append(self.blurredImage(
+      self.append(image: self.blurredImage(
         textureIndex: textureIndex, at: position + shadow.offset, size: size, texelsPerPixel: texelsPerPixel,
         sigma: Self.combined(shadow.sigma, self.blur), tint: tint, flags: ImageQuad.templateFlag
       ))
@@ -1822,7 +1967,7 @@ public class Graphics2D {
     let t0 = (visibleMin - quadMin) / quadSize
     let t1 = (visibleMax - quadMin) / quadSize
 
-    self.glyphs.append(Glyph(
+    self.append(glyph: Glyph(
       position: visibleMin,
       size: visibleMax - visibleMin,
       uvMin: simd_mix(layer.uvMin, layer.uvMax, t0),
@@ -1857,8 +2002,63 @@ public class Graphics2D {
   private func append(vector: VectorItem) {
     var item = vector
     item.depth = self.depth
-    self.vectors.append(item)
+    self.append(placedVector: item)
     self.depth += 1
+  }
+
+  /// Appends `item`, which has its depth, with its hash and its place in the draw order.
+  @inline(__always)
+  private func append(placedVector item: VectorItem) {
+    let hash = item.contentHash
+    self.drawLog.append(Self.logEntry(.Vector, self.vectors.count))
+    self.vectors.append(item)
+    self.vectorHashes.append(hash)
+    self.vectorUpload.keys.append(Self.uploadKey(hash, depth: item.depth))
+  }
+
+  @inline(__always)
+  private func append(glyph: Glyph) {
+    let hash = glyph.contentHash
+    self.drawLog.append(Self.logEntry(.Glyph, self.glyphs.count))
+    self.glyphs.append(glyph)
+    self.glyphHashes.append(hash)
+    self.glyphUpload.keys.append(Self.uploadKey(hash, depth: glyph.depth))
+  }
+
+  @inline(__always)
+  private func append(image: ImageQuad) {
+    let hash = image.contentHash(texture: self.imageContentIDs[Int(image.textureIndex)])
+    self.drawLog.append(Self.logEntry(.Image, self.images.count))
+    self.images.append(image)
+    self.imageHashes.append(hash)
+    self.imageUpload.keys.append(Self.uploadKey(hash, depth: image.depth, extra: UInt32(bitPattern: image.textureIndex)))
+  }
+
+  @inline(__always)
+  private static func logEntry(_ type: ShapeType2D, _ index: Int) -> UInt32 {
+    UInt32(type.rawValue) << 28 | UInt32(truncatingIfNeeded: index)
+  }
+
+  /// What the upload compares between frames: the shape's content hash, and what the hash
+  /// leaves out but its bytes in the buffer have: its depth, and an image's texture index.
+  @inline(__always)
+  private static func uploadKey(_ contentHash: UInt64, depth: Float, extra: UInt32 = 0) -> UInt64 {
+    var key = ContentHash()
+    key.add(contentHash)
+    key.add(depth)
+    key.add(extra)
+    return key.value
+  }
+
+  /// Copies `array` from `first` on into `buffer`; the shapes before it are already there.
+  private static func upload<T>(_ array: [T], from first: Int, to buffer: MTLBuffer) {
+    guard first < array.count else { return }
+    let stride = MemoryLayout<T>.stride
+    array.withUnsafeBufferPointer { source in
+      (buffer.contents() + first * stride).copyMemory(
+        from: source.baseAddress! + first, byteCount: (array.count - first) * stride
+      )
+    }
   }
 
   /// Fills the rect with its top left corner at `position`, window centered, y down, in points,
@@ -1960,9 +2160,14 @@ public class Graphics2D {
     // Baselines land between two rows of pixel samples, so a flat glyph edge covers whole rows
     // instead of blurring across two. `compute2D` samples pixel `gid` at
     // `(gid - drawableSize / 2) / pixelsPerPoint`.
+    // Everything the per-glyph loop reads off `self` is read once, and the arrays it appends to
+    // are taken out of `self` for the call: a class's stored property costs an access check
+    // per touch, and a glyph touches several.
+    let depth = self.depth
+    let pixelsPerPoint = self.pixelsPerPoint
     let halfWindow = self.size.y * 0.5
     let snapToPixelEdge = { (y: Float) -> Float in
-      (((y + halfWindow) * self.pixelsPerPoint).rounded(.down) + 0.5) / self.pixelsPerPoint - halfWindow
+      (((y + halfWindow) * pixelsPerPoint).rounded(.down) + 0.5) / pixelsPerPoint - halfWindow
     }
     let paintCount = paints?.count ?? 0
     func tinted(_ color: float4) -> float4 {
@@ -1971,41 +2176,82 @@ public class Graphics2D {
       return shadow
     }
 
+    var glyphCount = 0
+    for line in layout.lines { glyphCount += line.glyphs.count }
+    var glyphs: [Glyph] = []
+    var hashes: [UInt64] = []
+    var keys: [UInt64] = []
+    var log: [UInt32] = []
+    swap(&glyphs, &self.glyphs)
+    swap(&hashes, &self.glyphHashes)
+    swap(&keys, &self.glyphUpload.keys)
+    swap(&log, &self.drawLog)
+    defer {
+      swap(&glyphs, &self.glyphs)
+      swap(&hashes, &self.glyphHashes)
+      swap(&keys, &self.glyphUpload.keys)
+      swap(&log, &self.drawLog)
+    }
+    // `reserveCapacity` grows to exactly what it is asked for: ask for double, so a frame of
+    // many texts does not reallocate for each.
+    let needed = glyphs.count + glyphCount
+    if glyphs.capacity < needed {
+      let capacity = max(needed, glyphs.capacity * 2)
+      glyphs.reserveCapacity(capacity)
+      hashes.reserveCapacity(capacity)
+      keys.reserveCapacity(capacity)
+    }
+    if log.capacity < log.count + glyphCount {
+      log.reserveCapacity(max(log.count + glyphCount, log.capacity * 2))
+    }
+
+    // The colour of the last run drawn: a run's glyphs share one, resolved once.
+    var colorRun = -1
+    var runColor = float4()
+
     for line in layout.lines {
       let x = position.x + line.x * scale
       let baseline = snapToPixelEdge(position.y + line.baseline * scale)
       for glyph in line.glyphs {
         let run = Int(glyph.run)
-        let glyphColor = tinted(self.resolve(run < paintCount ? paints![run].text : color))
-        guard glyphColor.w > 0 else { continue }
+        if run != colorRun {
+          colorRun = run
+          runColor = tinted(self.resolve(run < paintCount ? paints![run].text : color))
+        }
+        guard runColor.w > 0 else { continue }
         let metrics = glyph.metrics
         let fontSize = glyph.emSize * scale
         let topLeft = float2(
           x + glyph.origin.x * scale + metrics.boundsMin.x * fontSize,
           baseline - glyph.origin.y * scale - metrics.boundsMax.y * fontSize
         )
-        self.glyphs.append(Glyph(
+        let placed = Glyph(
           position: topLeft,
           size: (metrics.boundsMax - metrics.boundsMin) * fontSize,
           uvMin: metrics.uvMin,
           uvMax: metrics.uvMax,
-          color: glyphColor,
-          depth: self.depth,
+          color: runColor,
+          depth: depth,
           fontSize: fontSize,
           blur: blur
-        ))
+        )
+        let hash = placed.contentHash
+        log.append(Self.logEntry(.Glyph, glyphs.count))
+        glyphs.append(placed)
+        hashes.append(hash)
+        keys.append(Self.uploadKey(hash, depth: depth))
       }
 
       // Kept on the pixel grid the baseline is snapped to, and at least a pixel thick.
       let snap = baseline - (position.y + line.baseline * scale)
-      let pixel = 1 / self.pixelsPerPoint
+      let pixel = 1 / pixelsPerPoint
       for decoration in line.decorations {
         let run = Int(decoration.run)
         let paint = run < paintCount ? paints![run] : nil
         let decorationColor = tinted(self.resolve(decoration.isStrikethrough ? paint?.strikethrough ?? color : paint?.underline ?? color))
         guard decorationColor.w > 0 else { continue }
         let height = max(decoration.size.y * scale, pixel)
-        let top = ((position.y + decoration.origin.y * scale + snap) * self.pixelsPerPoint).rounded() / self.pixelsPerPoint
+        let top = ((position.y + decoration.origin.y * scale + snap) * pixelsPerPoint).rounded() / pixelsPerPoint
         let size = float2(decoration.size.x * scale, height)
         var item = self.roundedBox(
           center: float2(x + decoration.origin.x * scale, top) + size * 0.5, half: size * 0.5, radii: .zero,
@@ -2016,8 +2262,13 @@ public class Graphics2D {
           item.blur = blur
           item.clip += float4(-margin, -margin, margin, margin)
         }
-        item.depth = self.depth
+        item.depth = depth
+        // Appended by hand: the glyph arrays and the log are out of `self` for this call.
+        let hash = item.contentHash
+        log.append(Self.logEntry(.Vector, self.vectors.count))
         self.vectors.append(item)
+        self.vectorHashes.append(hash)
+        self.vectorUpload.keys.append(Self.uploadKey(hash, depth: depth))
       }
     }
   }
