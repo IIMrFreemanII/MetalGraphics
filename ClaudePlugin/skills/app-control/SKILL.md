@@ -74,7 +74,10 @@ The library's Agent app (`swift run Agent` in `<MetalGraphics>`) is a chat that 
 apps over their agent link: your app serves one in debug builds when it calls
 `AgentCommandApp.serve`. It runs Claude Code with the app's own tools (`ui_*`, `perf`,
 `app_logs`, `app_commands`, `app_command`), relaunches the app inside a turn, and undoes a turn.
-`<MetalGraphics>/docs/AgentModule.md`.
+Point it at your app once with its sidebar's "Add App Folder…" (or `agent.apps.add` with the
+package folder): it then builds and starts the app there. Its agent reads your CLAUDE.md and these
+skills, can read `<MetalGraphics>` but not change it, and refuses an app built against another
+library version. `<MetalGraphics>/docs/AgentModule.md`.
 
 ## Failures
 

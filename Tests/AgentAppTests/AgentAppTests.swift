@@ -80,7 +80,56 @@ final class AgentAppTests: XCTestCase {
       return 200
     }
     environment.terminate = { [unowned self] pid in self.terminated.append(pid) }
+    environment.knownApps = { [unowned self] in self.known }
+    environment.rememberKnownApps = { [unowned self] in self.known = $0 }
+    environment.executableProducts = { _ in ["Tool2", "Tool2Smoke"] }
     model.environment = environment
+  }
+
+  /// Apps in packages of their own, kept in memory here (the app keeps them in its preferences).
+  private var known: [AgentAppModel.KnownApp] = []
+
+  /// A package folder with a manifest, as "Add App Folder…" takes.
+  private func packageFolder() throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-known-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try "// swift-tools-version: 6.3".write(to: folder.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    return folder
+  }
+
+  func testAnAppFolderAddsItsAppsAndLaunchesThemThere() async throws {
+    let folder = try packageFolder()
+    let added = try await model.addApps(folder: folder)
+    XCTAssertEqual(added.map(\.app), ["Tool2"], "the …Smoke runner is not an app")
+    XCTAssertTrue(model.launchableApps.contains(AgentAppModel.LaunchableApp(app: "Tool2", pid: nil, folder: folder.standardizedFileURL.path)))
+    try await model.launch(app: "Tool2")
+    XCTAssertEqual(launchedExecutables, [folder.standardizedFileURL.appendingPathComponent(".build/debug/Tool2").path])
+    XCTAssertEqual(model.connection?.app.app, "Tool2")
+  }
+
+  func testAnAppFolderNeedsAPackage() async {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-empty-\(UUID().uuidString)")
+    do {
+      try await model.addApps(folder: folder)
+      XCTFail("addApps should throw")
+    } catch let error as AutomationError {
+      XCTAssertEqual(error.code, "no_package")
+    } catch { XCTFail("\(error)") }
+  }
+
+  func testForgettingAnAddedApp() async throws {
+    try await model.addApps(folder: try packageFolder())
+    model.forgetApp("Tool2")
+    XCTAssertFalse(model.launchableApps.contains { $0.app == "Tool2" })
+  }
+
+  func testConnectingRemembersAnAppFromAnotherFolderButNotABuiltInOne() throws {
+    pids2 = [300]
+    try model.connect(app: "Tool2")
+    XCTAssertEqual(known, [AgentAppModel.KnownApp(app: "Tool2", folder: tiny2.root.standardizedFileURL.path)])
+    try model.connect(app: "Tiny")  // built in (launchable), though its folder is another
+    XCTAssertEqual(known.map(\.app), ["Tool2"])
   }
 
   private final class BuildCounter: @unchecked Sendable {

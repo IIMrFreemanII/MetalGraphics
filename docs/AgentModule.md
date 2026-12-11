@@ -169,6 +169,16 @@ an `AgentSession` with chats of its own (`AgentChats/<app>`) and the app's built
 takes the app's new events (posted to its session), picked items (into its composer) and those prompts
 (`agent.inbox.take`, `agent.panel.takeComposer`).
 
+**Apps in repositories of their own** (docs/ConsumerProjectsPlan.md). An app built on the library beside it serves the same
+link (`AgentCommandApp.serve`, in the app template) and connects like a built-in one. The Agent app remembers the folder of
+an app it connected to from another package, and "Add App Folder…" (`agent.apps.add`) adds a package's apps before they
+ever ran: they are built and started there (`AgentAppModel.KnownApp`). The launched app gets `AutomationChildEnvironment`
+(not the Agent app's own automation identity, when MCP launched it). In such an app's chat the agent's prompt also names
+the library's plugin skills (`AgentPrompts.repository`, from `AgentProjectRoot.library`), Claude Code gets `--add-dir`
+for the library, and the permission gate lets it read the library and never write it (`AgentPermissionGate.library`; the
+agent's own code is protected there by absolute path too). The link's first exchange carries
+`AgentLinkWire.protocolVersion`: an app on another version is refused with `protocol_mismatch`.
+
 **Several apps at once.** The Agent app keeps a connection per app (`AgentAppModel.connections`), each with its own
 session, chats, polling, reattach and relaunch; one is selected (`selectedApp`): its chats are the window's and the
 `chat.*` commands'. Clicking an app connects to it (keeping the others) and selects it; connected apps show a check in
