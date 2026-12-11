@@ -126,8 +126,25 @@ public final class ImmediateContext {
   var cullsOffscreen = true
   /// How many nodes the last `render` skipped by culling.
   var culledNodes = 0
-  /// Last frame's columns, kept one frame so a subtree removed with a transition can be copied out.
+  /// Last frame's columns, kept one frame so a subtree removed with a transition can be copied
+  /// out, and a memoised one copied in (`ui.memo`).
   @usableFromInline var previousNodes = Nodes()
+  /// `ui.memo`s by id: where each one's nodes were last frame and the key they were recorded for.
+  @usableFromInline var memos = Pool<MemoState>(initial: MemoState())
+  /// This frame's memos that layout may keep sizes in, in record order (their ranges never overlap).
+  var memoRuns = Column<MemoRun>(capacity: 16)
+  /// What every memo call of the frame reads: this frame's input, whether a memo is open.
+  var memoFrame = MemoFrame()
+  /// Whether `ui.memo` copies at all. Tests turn it off to compare.
+  var memoEnabled: Bool {
+    get { self.memoFrame.enabled }
+    set { self.memoFrame.enabled = newValue }
+  }
+  /// How many memo closures ran, how many ranges were copied, and how many copies layout kept
+  /// last frame's sizes and places for, since the context was made.
+  var memoRecords = 0
+  var memoCopies = 0
+  var memoReuses = 0
   /// Removed subtrees still playing their removal: drawn, never hit, never laid out.
   var ghostNodes = Nodes()
   var ghosts = Column<Ghost>(capacity: 8)
@@ -201,8 +218,9 @@ public final class ImmediateContext {
   /// Set by a widget that needs another frame: an animation still running, a click whose result
   /// shows next frame.
   @usableFromInline var wantsFrame = false
-  /// This frame's focusable ids, in record order: the Tab order.
+  /// This frame's focusable ids, in record order: the Tab order. Last frame's, for a memo's copy.
   @usableFromInline var focusOrder = Column<UInt64>(capacity: 32)
+  var lastFocusOrder = Column<UInt64>(capacity: 32)
   /// Which of this frame's key presses a widget has taken, by index (the first 64).
   @usableFromInline var takenKeys: UInt64 = 0
   /// The open `keyScope`s, innermost last (at most 8 deep), and for each whether a focusable
@@ -311,6 +329,9 @@ public final class ImmediateContext {
     self.navigations.deallocate()
     self.pinnedFrames.deallocate()
     self.focusOrder.deallocate()
+    self.lastFocusOrder.deallocate()
+    self.memos.deallocate()
+    self.memoRuns.deallocate()
     #if DEBUG
     self.seenIDs.deallocate()
     #endif
@@ -363,7 +384,18 @@ public final class ImmediateContext {
     self.arena.pointee.bytes.removeAll()
     TextArena.makeCurrent(self.arena)
     self.wantsFrame = false
+    swap(&self.focusOrder, &self.lastFocusOrder)
     self.focusOrder.removeAll()
+    self.memoRuns.removeAll()
+    var memo = self.memoFrame
+    memo.depth = 0
+    memo.frame = self.frame
+    memo.keys = !input.keyPresses.isEmpty || !input.keysDown.isEmpty || !input.textInputs.isEmpty || input.characters != nil
+    memo.hoverIndex = Int32(clamping: self.hoverIndex)
+    memo.pointerInside = self.pointerInside
+    memo.pointer = self.pointer
+    memo.windowSerial = theme.serial
+    self.memoFrame = memo
     self.takenKeys = 0
     self.keyScopes.removeAll()
     self.keyScopeHasFocusable.removeAll()
@@ -430,6 +462,7 @@ public final class ImmediateContext {
       self.dateCache.evict(before: self.frame &- 2)
       self.canvasRanges.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.navigations.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.memos.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.textCache.evict(now: self.frame)
     }
     #if DEBUG

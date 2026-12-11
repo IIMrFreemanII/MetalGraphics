@@ -17,6 +17,10 @@ final class ImmediatePassBenchTests: XCTestCase {
     "rows-1k": [.record: 56, .layout: 16, .hash: 9, .draw: 600],
     "rows-10k": [.record: 51, .layout: 21, .hash: 9, .draw: 190],
     "deep-1k": [.record: 46, .layout: 13, .hash: 9, .draw: 225],
+    // `rows` with every row memoised (`ui.memo`): record is the copy, layout the skip. Measured
+    // 2026-12-11 on a machine where `rows-1k` measured record 70, layout 21 (draw as `rows`).
+    "rows-1k-memo": [.record: 50, .layout: 6, .hash: 9, .draw: 600],
+    "rows-10k-memo": [.record: 47, .layout: 6, .hash: 9, .draw: 190],
   ]
   static let slack = 1.5
 
@@ -25,6 +29,23 @@ final class ImmediatePassBenchTests: XCTestCase {
       ui.vstack(.alignment(.leading)) {
         for i in 0..<n / 4 {
           ui.id(index: i) {
+            ui.hstack(.frame(height: 22).spacing(8)) {
+              ui.rect(.accent, .frame(width: 12, height: 12))
+              ui.text("Row \(i)", .frame(width: 120, alignment: .leading))
+              ui.text("detail \(i)", color: .secondaryLabel)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// `rows(n)` with each row in a `ui.memo` whose key never changes: a steady frame copies them.
+  static func memoRows(_ n: Int) -> @Sendable (ImmediateContext) -> Void {
+    { ui in
+      ui.vstack(.alignment(.leading)) {
+        for i in 0..<n / 4 {
+          ui.memo(index: i, key: UInt64(i)) {
             ui.hstack(.frame(height: 22).spacing(8)) {
               ui.rect(.accent, .frame(width: 12, height: 12))
               ui.text("Row \(i)", .frame(width: 120, alignment: .leading))
@@ -99,4 +120,6 @@ final class ImmediatePassBenchTests: XCTestCase {
   func testRows1k() throws { try check("rows-1k", Self.rows(1000)) }
   func testRows10k() throws { try check("rows-10k", Self.rows(10000)) }
   func testDeep1k() throws { try check("deep-1k", Self.deep(1000)) }
+  func testRows1kMemo() throws { try check("rows-1k-memo", Self.memoRows(1000)) }
+  func testRows10kMemo() throws { try check("rows-10k-memo", Self.memoRows(10000)) }
 }

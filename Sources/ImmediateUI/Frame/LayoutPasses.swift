@@ -47,14 +47,39 @@ private func skipsLayout(_ f: NodeFlags) -> Bool {
 ///
 /// The rules are the retained layout's for the cases the two share (stacks, spacing, padding,
 /// fixed and flexible frames, spacers, alignment); `ImmediateLayoutParityTests` hold them equal.
+///
+/// A range `ui.memo` copied from last frame (`memoRuns`, `clean`) is a skip in each scan: the
+/// measuring scans give its root last frame's measured size and jump over the rest; the forward
+/// scans, when its root is handed the size it had last frame, keep every size in it (widths) or
+/// move every rect in it by its root's move (heights and positions). Handed another size, the
+/// range is measured again along that axis (a scan of the range alone) and laid out as any other.
 extension ImmediateContext {
   func layout() {
     let n = self.nodes.count
     guard n > 0 else { return }
-    self.measure(axis: 0, n)
-    self.distribute(axis: 0, n)
-    self.measure(axis: 1, n)
-    self.distribute(axis: 1, n)
+    // Two copies of each scan, one with the memo skips and one without: a frame with no memo
+    // runs the plain loops.
+    if self.memoRuns.count > 0 {
+      self.measureScan(axis: 0, lo: 0, hi: n, runs: true)
+      self.distributeScan(axis: 0, n, runs: true)
+      self.measureScan(axis: 1, lo: 0, hi: n, runs: true)
+      self.distributeScan(axis: 1, n, runs: true)
+    } else {
+      self.measureScan(axis: 0, lo: 0, hi: n, runs: false)
+      self.distributeScan(axis: 0, n, runs: false)
+      self.measureScan(axis: 1, lo: 0, hi: n, runs: false)
+      self.distributeScan(axis: 1, n, runs: false)
+    }
+  }
+
+  /// The node a measuring scan watches for memo run `m`: a clean run's last node (where the
+  /// backward scan enters it, and jumps), another's root (where its measured size is noted).
+  @inline(__always)
+  private func memoWatch(_ m: Int) -> Int {
+    guard m >= 0 else { return -1 }
+    let run = self.memoRuns.base[m]
+    guard run.single else { return -2 }
+    return run.clean ? Int(run.end) - 1 : Int(run.start)
   }
 
   /// The main axis of a container kind: 0 across, 1 down, -1 for none (children overlap).
@@ -68,8 +93,11 @@ extension ImmediateContext {
     }
   }
 
-  /// Passes 1 and 3: content size along `axis`, children before parents.
-  private func measure(axis: Int, _ n: Int) {
+  /// Passes 1 and 3: content size along `axis`, children before parents, over `lo..<hi` (all of
+  /// it, or one memo range measured again). `runs`: skip clean memo ranges, and note the measured
+  /// size of every memo root.
+  @inline(__always)
+  private func measureScan(axis: Int, lo: Int, hi: Int, runs: Bool) {
     let kind = self.nodes.kind.base, flags = self.nodes.flags.base, spec = self.nodes.spec.base
     let size = self.nodes.size.base, minSize = self.nodes.minSize.base
     let firstChild = self.nodes.firstChild.base, nextSibling = self.nodes.nextSibling.base
@@ -77,9 +105,28 @@ extension ImmediateContext {
     // What the loop reads of the context, once: payload columns and the text keys.
     let texts = self.nodes.texts.base, images = self.nodes.images.base, canvases = self.nodes.canvases.base
     let fontKeys = self.fonts.keys, frame = self.frame
+    // The memo runs, last first: `watch` is the node of run `m` to stop at (see `memoWatch`).
+    var m = runs ? self.memoRuns.count - 1 : -1
+    var watch = self.memoWatch(m)
+    while watch == -2 { m -= 1; watch = self.memoWatch(m) }
 
-    var i = n - 1
-    while i >= 0 {
+    var i = hi - 1
+    while i >= lo {
+      if runs, i == watch, self.memoRuns.base[m].clean {
+        // A copy measured last frame: its root's content size as then; the rest keeps its sizes.
+        let run = self.memoRuns.base[m]
+        let slot = Int(run.slot)
+        let measured = self.memos.values.base[slot].measured
+        let r = Int(run.start)
+        size[r][axis] = axis == 0 ? measured.x : measured.z
+        minSize[r][axis] = axis == 0 ? measured.y : measured.w
+        if axis == 1 { self.memos.values.base[slot].measuredFrame = frame }
+        i = r - 1
+        m -= 1
+        watch = self.memoWatch(m)
+        while watch == -2 { m -= 1; watch = self.memoWatch(m) }
+        continue
+      }
       let s = spec[i]
       let lead = axis == 0 ? s.padding.y : s.padding.x
       let trail = axis == 0 ? s.padding.w : s.padding.z
@@ -174,13 +221,35 @@ extension ImmediateContext {
       }
       size[i][axis] = fit
       minSize[i][axis] = least
+      if runs, i == watch {
+        // A memo's root recorded or laid out again: what a copy of it next frame starts from.
+        let slot = Int(self.memoRuns.base[m].slot)
+        if axis == 0 {
+          self.memos.values.base[slot].measured.x = fit
+          self.memos.values.base[slot].measured.y = least
+        } else {
+          self.memos.values.base[slot].measured.z = fit
+          self.memos.values.base[slot].measured.w = least
+          self.memos.values.base[slot].measuredFrame = frame
+        }
+        m -= 1
+        watch = self.memoWatch(m)
+        while watch == -2 { m -= 1; watch = self.memoWatch(m) }
+      }
       i -= 1
     }
   }
 
+  /// A memo range measured again along `axis` (see `distributeScan`).
+  @inline(never)
+  private func remeasure(axis: Int, lo: Int, hi: Int) {
+    self.measureScan(axis: axis, lo: lo, hi: hi, runs: false)
+  }
+
   /// Passes 2 and 4: shares each container's room along `axis` among its children; on the
   /// vertical pass also places them, and works out every node's clip.
-  private func distribute(axis: Int, _ n: Int) {
+  @inline(__always)
+  private func distributeScan(axis: Int, _ n: Int, runs: Bool) {
     let kind = self.nodes.kind.base, flags = self.nodes.flags.base, spec = self.nodes.spec.base
     let size = self.nodes.size.base, minSize = self.nodes.minSize.base
     let firstChild = self.nodes.firstChild.base, nextSibling = self.nodes.nextSibling.base
@@ -193,7 +262,34 @@ extension ImmediateContext {
     }
 
     var skipUntil = 0
+    // The memo runs, first first: `watch` is the root of the next one.
+    let runCount = self.memoRuns.count
+    var m = 0
+    var watch = runCount > 0 ? Int(self.memoRuns.base[0].start) : n
     for i in 0..<n {
+      if runs, i == watch {
+        let r = m
+        m += 1
+        watch = m < runCount ? Int(self.memoRuns.base[m].start) : n
+        let run = self.memoRuns.base[r]
+        if run.clean, i >= skipUntil, !flags[i].contains(.hidden) {
+          let end = Int(run.end)
+          if size[i][axis] == run.lastSize[axis] {
+            // Handed the room it had: every size in it stands; on the placing scan its rects
+            // move with its root.
+            if placing {
+              self.moveMemo(i, end, by: float2(rect[i].x, rect[i].y) - run.lastOrigin, flags: flags, rect: rect, clip: clip)
+              self.memoReuses &+= 1
+            }
+            skipUntil = end
+            continue
+          }
+          // Handed other room: measured again along this axis (the scans before skipped it), and
+          // laid out as any other range from here on.
+          self.remeasure(axis: axis, lo: i + 1, hi: end)
+          self.memoRuns.base[r].clean = false
+        }
+      }
       // A candidate of `firstThatFits` that did not win: it and what is in it stay unplaced.
       if i < skipUntil { continue }
       if flags[i].contains(.hidden) {
@@ -315,9 +411,34 @@ extension ImmediateContext {
     }
   }
 
+  /// A memo copy whose root kept its size: the rest of its range moves by its root's move, and
+  /// takes its clip from its parent as `place` gives it.
+  @inline(never)
+  private func moveMemo(
+    _ root: Int, _ end: Int, by delta: float2, flags: UnsafeMutablePointer<NodeFlags>, rect: UnsafeMutablePointer<float4>,
+    clip: UnsafeMutablePointer<float4>
+  ) {
+    let parent = self.nodes.parent.base
+    let shift = float4(delta.x, delta.y, 0, 0)
+    for j in (root + 1)..<end {
+      rect[j] += shift
+      let p = Int(parent[j])
+      var c = clip[p]
+      if flags[p].contains(.clips) {
+        let r = rect[p]
+        c = float4(max(c.x, r.x), max(c.y, r.y), min(c.z, r.x + r.z), min(c.w, r.y + r.w))
+      }
+      clip[j] = c
+    }
+  }
+
   /// Takes a candidate out of the frame: zero size, no automation, no hit, not laid out.
   private func hide(_ c: Int) {
     let end = Int(self.nodes.end[c])
+    // A memo in it has its flags changed: next frame records it again rather than copy them.
+    for k in 0..<self.memoRuns.count where Int(self.memoRuns.base[k].start) < end && Int(self.memoRuns.base[k].end) > c {
+      self.memos.values.base[Int(self.memoRuns.base[k].slot)].mustRerun = true
+    }
     self.nodes.flags[c].insert(.hidden)
     self.nodes.size[c] = .zero
     self.nodes.minSize[c] = .zero
