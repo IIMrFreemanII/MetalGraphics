@@ -8,8 +8,15 @@ import XCTest
 /// that changes what the glyphs are builds them.
 @MainActor
 final class TextReplayTests: XCTestCase {
+  /// The tests' labels are short: replay them all, as the default does only from 16 glyphs on.
+  override func setUp() {
+    super.setUp()
+    Graphics2D.replayMinGlyphs = 0
+  }
+
   override func tearDown() {
     Graphics2D.replaysText = true
+    Graphics2D.replayMinGlyphs = 16
     super.tearDown()
   }
 
@@ -146,5 +153,22 @@ final class TextReplayTests: XCTestCase {
     h.context.invalidate()
     h.step()
     XCTAssertEqual(h.graphics.textReplays - before, 1, "only the plain one")
+  }
+
+  // MARK: - Short texts
+
+  func testShortTextsAreBuiltAndLongOnesReplayed() {
+    Graphics2D.replayMinGlyphs = 16
+    let h = UIHarness(size: float2(600, 200)) {
+      VStack {
+        Text("short")
+        Text("a label long enough to be copied")
+      }
+    }
+    self.warm(h)
+    let before = h.graphics.textReplays
+    h.context.invalidate()
+    h.step()
+    XCTAssertEqual(h.graphics.textReplays - before, 1, "only the long one")
   }
 }

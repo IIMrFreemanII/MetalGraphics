@@ -2169,6 +2169,10 @@ public final class Graphics2D {
 
   /// `Graphics2D.replaysText` off turns the copy off, for tests that compare with and without.
   package nonisolated(unsafe) static var replaysText = true
+  /// Texts of fewer glyphs are always built: placing a short label's few glyphs costs less than
+  /// making its key, so replaying it made the redraw bench's walk about 2 ns per element slower.
+  /// From about two dozen glyphs on, a copy saves a third of the walk. Tests set 0.
+  package nonisolated(unsafe) static var replayMinGlyphs = 16
   /// `METALGRAPHICS_REPLAY_VERIFY=1` (debug builds): every replayed text is also built, and the
   /// two must agree glyph for glyph.
   private static let verifiesReplay: Bool = {
@@ -2188,7 +2192,7 @@ public final class Graphics2D {
     layoutVersion: UInt64, stamp: inout TextDrawStamp
   ) {
     // Shadows and blur draw more than the glyphs; decorations are vectors. Not replayed.
-    guard Self.replaysText, self.shadows.isEmpty, self.blur == 0, !Self.hasDecorations(layout) else {
+    guard Self.replaysText, self.shadows.isEmpty, self.blur == 0, Self.replayableGlyphs(layout) >= Self.replayMinGlyphs else {
       stamp.frame = 0
       self.drawText(layout, at: position, color: color, paints: paints, scale: scale)
       return
@@ -2225,11 +2229,16 @@ public final class Graphics2D {
     )
   }
 
+  /// The layout's glyph count, or -1 when a line has decorations (vectors, never replayed).
   @inline(__always)
-  private static func hasDecorations(_ layout: TextLayout) -> Bool {
+  private static func replayableGlyphs(_ layout: TextLayout) -> Int {
     layout.lines.withUnsafeBufferPointer { lines in
-      for i in 0 ..< lines.count where !lines[i].decorations.isEmpty { return true }
-      return false
+      var count = 0
+      for i in 0 ..< lines.count {
+        if !lines[i].decorations.isEmpty { return -1 }
+        count += lines[i].glyphs.count
+      }
+      return count
     }
   }
 
