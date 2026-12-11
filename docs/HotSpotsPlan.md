@@ -1,6 +1,6 @@
 # Plan: the hot spots the profile comparison found
 
-Status: round 1 built (H1.1–H1.2, H2.1, H3.1, H4.1–H4.3, H5.2–H5.3, H6.1, H6.3, H7.1–H7.3); round 2 in progress.
+Status: built, except the three steps gated on measurement (H2.3, H6.5, H7.4); see Results.
 
 ## Goal
 
@@ -98,6 +98,22 @@ retained `Text` ask. A shared source's `cutLines` hold lines that depend only on
 thread's texts can share it; `TextFont.systemFamily` changes flush every cache (`FontManager.facesGeneration`).
 Step 3 is not done. Tests: `ShapingCacheTests`.
 
+**Done (step 3).** `FastShapingTriggers` (FastShaping.swift) reads GSUB, GPOS and GDEF once per
+font file and feature settings (`FontManager.fastShapingTriggers(for:)`) into a bitset over glyph
+ids: the primary coverage of every lookup that can fire (features on by default, the face's own
+settings such as `tnum` from `monospacedDigit()`, feature variations, orphan lookups, and what
+each nests) and the GDEF marks. Opt-in features (`ss01`…, `cvXX`, `frac`, `zero`, `case`…) are
+left out (`FastShaping.excludesOptInFeatures`): with them, nearly every JetBrains Mono glyph is a
+trigger. A face with AAT tables, a legacy `kern`, a setting it cannot map or a table it cannot
+parse is never fast. `fastLayoutText` takes one line of Latin, Greek, Cyrillic, punctuation and
+symbols with no kerning, tracking, trigger or missing glyph, and builds the same `TextLayout` as
+`place`; the core `layoutText` and the retained `Text` try it before any `ShapingSource` exists.
+53 % of a generated corpus takes it in JetBrains Mono (words with `i`, `j`, `:` or `.` still go
+through Core Text, by `ccmp`, `locl` and `calt`); SF and New York kern nearly every glyph and
+never take it. Release: 0.27 µs per plain label against 4.0–4.2 µs through Core Text. Tests:
+`FastShapingTests` (field-for-field equality with Core Text over the corpus, in every bundled
+weight and in SF and New York).
+
 **Risks.**
 - Step 3 must never change a glyph. The trigger set is derived from the font, not hard-coded, and
   any face it cannot read falls back to Core Text.
@@ -140,6 +156,19 @@ element that did not change. Every visible label appends its glyphs again (`Text
 
 **Done.** Step 1 (H2.1): `Text` stores `layoutFirstBaseline` and `layoutSize` in a `didSet` on
 `layout`; `paintBounds` reads them and copies no `TextLine`. Test: `HotSpotRetainedTests`.
+
+**Done (step 2).** `collect` records a `PaintGroup` for every element with two or more paint
+entries: its range in `paintOrder`, the clip and effect it is drawn under, the effects pushed
+inside it, and its bounds; `paintGroupHead[i]` is the outermost group starting at entry `i`. A
+group holding a shadow, blur, effect, the dragged element or the drag preview, or a clip with no
+clip above it, is never skipped. Bounds stay current by a stamp: `layoutPosition` stamps the
+element and its containers up to the first already stamped (`ThreadState.positionMarkEpoch`), and
+each render refreshes only stamped groups. `render` tests a group's bounds against its clip or
+the window and jumps past it on a miss; it skips only what the per-entry rules would have culled
+one by one, so no state differs. A 500-row list scrolled to the middle walks under 120 of about
+2,000 entries, and a still frame refreshes no group. `METALGRAPHICS_RENDER_VERIFY=1` compares
+the drawn sequence with a walk that skips nothing; `skipsPaintSubtrees` turns it off. Step 3 is
+not done (see Results). Tests: `HotSpotRetainedRound2Tests`.
 
 **Saving.** Steps 1–2 should bring s2 from 2.2 to about 0.3 ms (E) and s8 from 5.9 to about
 1 ms. The work becomes proportional to what is on screen.
@@ -203,6 +232,21 @@ clip. Both bits are masked out of the frame hash. A caller that renders by hand 
 (9,272 of 10,002 nodes culled); `ImmediatePassBenchTests` calls `render` by hand, so its budgets
 do not include culling. Tests: `ImmediateCullTests` (pixel parity culled vs not, a shadow just
 outside the clip, overlays kept).
+
+**Done (steps 2 and 3).** `ui.memo(id, key:) { … }` / `ui.memo(index:key:)` (Widgets/Memo.swift,
+`MemoKey` for allocation-free keys). A `Pool<MemoState>` keeps each memo's node range, side-column
+slices, arena span and focus span from last frame. With the key unchanged, the range is copied
+from `previousNodes`: one append per node and side column, the arena bytes moved, and one pass
+rebasing parent, child, sibling, end and payload indices; its Tab ids and interaction slots are
+kept alive. The closure runs instead when the key changed, when hover, press, focus or the
+pointer is in the range (and the frame after), on any key or text input, on a theme change, when
+its content animates, asked for a frame, or used state a copy cannot carry (overlays, rich text,
+canvas, chart, icon, scroll, list, captures, theme scopes, focusables in a `keyScope`). Layout
+keeps a clean copy's measured sizes when it is offered the same room, and moves its rects with
+the root. `rows-10k-memo`: record 61 → 47 ns/node, layout 24 → 6; draw unchanged. A steady
+frame allocates nothing (`ImmediateBudgetTests.testMemoisedRowsAllocateNothing`). Step 3:
+BenchImmediate's s2 and s8 wrap each stress row in `ui.memo`, keyed by the row and what it reads
+(Benchmarks/SCENARIOS.md says so). Tests: `ImmediateMemoTests`.
 
 ---
 
@@ -313,6 +357,26 @@ ImmediateUI, `render`/`drawNode`/`popClips` keep the clip columns in a `DrawScan
 `measure`/`measureText` and the id stack read their columns once. The immediate hoists are within
 noise in `ImmediatePassBenchTests`. Step 1 (the ceiling) is measured separately.
 
+**Measured (step 1).** `ImmediatePassBenchTests`, release, built with and without
+`-enforce-exclusivity=unchecked` (`--scratch-path .build/unchecked`), median of three runs, ns/node:
+
+| Scene | Pass | Checked | Unchecked | Change |
+| --- | --- | --- | --- | --- |
+| rows-10k | record | 60.7 | 38.4 | −37 % |
+| rows-10k | layout | 23.3 | 21.4 | −8 % |
+| rows-10k | draw | 110.8 | 83.0 | −25 % |
+| rows-1k | record | 70.6 | 49.4 | −30 % |
+| rows-1k | draw | 223.0 | 158.4 | −29 % |
+| deep-1k | record | 62.7 | 37.6 | −40 % |
+| deep-1k | draw | 100.2 | 63.0 | −37 % |
+
+The ceiling is far above the 5–15 % guessed: a quarter to two fifths of recording and drawing is
+access checks, while hashing and layout (pointer loops already) barely move. The flag is not
+shipped (`unsafeFlags`). What is left is in `ImmediateContext.append`/`open`/`appendText` (each
+`self.nodes.append` is an access) and in `Graphics2D`'s appends: the next step is
+`@exclusivity(unchecked)` on those few stored properties, each one argued in a comment, or
+record through a pointer taken once per frame.
+
 ---
 
 ## H6 — Retained scrolling and edits
@@ -388,6 +452,24 @@ new rows in.
   forwards), and still rebuilds `VList`/`HList` whole.
 - Tests: `HotSpotRetainedTests`.
 
+**Done (steps 2 and 4).**
+- Step 2: `ScrollView.setOffset` stores the clamped offset and queues the view once
+  (`UIContext.scrollPositionPending`); `UIContext.flushScrollPositions()` positions each queued
+  view once, in `update` before layout, and at the start of everything that reads positions
+  (`routeScroll`, `routeFocus`, `routeDrop`, `rebuildHitGrid`, `ensureTreeOrder`).
+  `scrollTo(contentRect:)` (so `ScrollViewProxy.scrollTo(id)`) and `scrollToVisible` flush at
+  once. `contentOrigin` measures from the offset last positioned, so a read before a flush is
+  consistent. A hover change after a write made outside the frame can come one frame later.
+- Step 4: `LazyStack` splices its rows (`TreeRowSplicing`): while it builds or drops rows, a
+  `.treeOrder` from inside it collects only its rows and rotates them into place in the paint,
+  hit, effect and foreground lists and the paint groups, shifting the indices after them, with
+  no allocation. Rows that add clips, shadows, blur, theme scopes, scroll views, key handlers,
+  drop targets or focusables, or hold another lazy stack or the dragged element, fall back to the
+  full `collect`. `METALGRAPHICS_TREE_VERIFY=1` rebuilds in full after each batch and compares
+  every list; `METALGRAPHICS_TREE_SPLICE=0` turns splicing off. Step 5 is not done (see
+  Results).
+- Tests: `HotSpotRetainedRound2Tests`.
+
 **Saving.**
 - s4 from 2.0 ms (E) to about 0.8 with steps 1–4, and further with step 5.
 - s5 from 1.3 ms (E) to about 0.5 with steps 1, 3 and 4.
@@ -460,6 +542,38 @@ whole. Circles, squares, lines and glasses are still copied whole (few, and thei
 out bytes they upload). Tests: `RendererFilingTests`.
 
 ---
+
+## Results
+
+Built on `perf/hot-spots`: H1.1–H1.3, H2.1–H2.2, H3.1–H3.3, H4.1–H4.3, H5.1 (measured), H5.2–H5.3,
+H6.1–H6.4, H7.1–H7.3. The whole suite passes with every debug check on
+(`METALGRAPHICS_RENDER_VERIFY`, `METALGRAPHICS_TREE_VERIFY`, `METALGRAPHICS_LAYOUT_VERIFY`,
+`METALGRAPHICS_GRID_VERIFY`), as do the release budgets and smoke for every app.
+
+Measured in release tests (not in the apps):
+
+| What | Before | After |
+| --- | --- | --- |
+| Immediate draw, `rows-10k`, with culling (H3.1) | 152 ns/node | 56 ns/node |
+| Immediate record, `rows-10k`, memoised rows (H3.2) | 61 ns/node | 47 ns/node |
+| Immediate layout, `rows-10k`, memoised rows (H3.2) | 24 ns/node | 6 ns/node |
+| Shaping a plain label (H1.3) | 4.0–4.2 µs | 0.27 µs |
+| Retained render walk, 500 rows scrolled to the middle (H2.2) | ~2,000 entries | < 120 entries |
+| Exclusivity checks, immediate record and draw (H5.1) | — | 24–40 % of the pass |
+
+**Not measured in the apps.** The after-profile (`profile_compare.py`, retained and immediate,
+s2, s4–s8, `results/profile-hotspots`) ran on 2026-12-11 with the display asleep: every run was
+left out as invalid (windows hidden, efficiency cores). It needs to run again with the display
+awake before the savings above are stated per scenario.
+
+**Not built, gated on that measurement:**
+- H2.3 (replay unchanged drawing) and H7.4 (replay blocks): only worth their risk if visible rows'
+  drawing is still significant after H2.2 and H7.1–H7.3.
+- H6.5 (reuse rows): only if s4 still shows row creation after H6.2 and H6.4.
+
+**Next, from H5.1:** exempt the few hot stored properties of `ImmediateContext` and `Graphics2D`
+from dynamic exclusivity checks (`@exclusivity(unchecked)`, each argued), or record through a
+pointer taken once per frame.
 
 ## Order
 

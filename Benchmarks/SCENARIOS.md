@@ -46,7 +46,9 @@ The stress rows never change, and each is memoised, as an app with static rows w
 `BenchImmediate` records each row in a `ui.memo` keyed by its row index and what it reads (the
 font, the label count and width), so a frame copies the rows from the frame before instead of
 recording and laying them out again; only the dot and the bar change from tick to tick. The
-retained twin gets the same in H2 of `docs/HotSpotsPlan.md`.
+retained twin has no memo: its rows are built once anyway, and its render skips the rows out of
+view (H2 of `docs/HotSpotsPlan.md`). Compare immediate s2 and s8 before 2026-12-11 with care:
+those runs recorded every row every frame.
 
 Variants: MetalGraphics `full` turns partial rendering off (`Graphics2D.partialRendering`).
 SwiftUI `tuned` puts the stress rows in a view of their own with no inputs, marked
