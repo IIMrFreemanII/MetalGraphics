@@ -328,10 +328,14 @@ open class UIElement {
     }
     thread.positionRuns &+= 1
     self.needsPosition = false
+    // Moved: everything under it draws somewhere else, positioned again or not, and `UIContext`
+    // recomputes the whole subtree's paint bounds (H2.2). Positioned where it was (a container
+    // laid out again around a child that changed size): what moved under it is positioned on
+    // its own and stamps itself, so only the path to it is marked, and the refresh recomputes
+    // its own entries and the stamped groups, not every group under it.
+    let moved = self.positionedOrigin != position
     self.positionedOrigin = position
-    // What it and everything under it draws may have moved: `UIContext` recomputes the paint
-    // bounds of the subtrees marked so (H2.2).
-    self.markPaintBoundsMoved(thread.positionMarkEpoch)
+    self.markPaintBoundsMoved(thread.positionMarkEpoch, subtree: moved)
     let dragRegions = thread.titleBarDragRegions.count
     self.calcPosition(position)
     // One that recorded title-bar drag regions (it or something inside), which are collected
@@ -360,8 +364,8 @@ open class UIElement {
   /// Stamps this element as positioned in `epoch`, and its containers as holding something that
   /// was. O(1) once a container is stamped. Through `container` only: an overlay's anchor does
   /// not draw it.
-  internal final func markPaintBoundsMoved(_ epoch: UInt32) {
-    self.paintBoundsSelfStamp = epoch
+  internal final func markPaintBoundsMoved(_ epoch: UInt32, subtree: Bool = true) {
+    if subtree { self.paintBoundsSelfStamp = epoch }
     var current: UIElement? = self
     while let element = current, element.paintBoundsStamp != epoch {
       element.paintBoundsStamp = epoch

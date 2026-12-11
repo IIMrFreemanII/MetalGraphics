@@ -158,6 +158,49 @@ final class HotSpotRetainedRound2Tests: XCTestCase {
     XCTAssertEqual(UIContext.renderVerifyFailures, failures, "every frame drew what a walk without skipping draws")
   }
 
+  /// s2's shape: a bar whose width changes every frame above a scroll view of 500 rows of eight
+  /// labels. The stack around the bar is laid out again in place each frame; that must not
+  /// recompute the bounds of every row (it did: all 507 groups, 4,000 `paintBounds` a frame).
+  func testAContainerLaidOutAgainInPlaceRefreshesOnlyThePathToWhatChanged() throws {
+    let failures = UIContext.renderVerifyFailures
+    let bar = Frame(width: 0, height: 8) { Rectangle(.red) }
+    let h = UIHarness(size: float2(960, 712)) {
+      VStack(alignment: .leading, spacing: 12) {
+        Text("Redraw")
+        bar
+        ScrollView {
+          VList(alignment: .leading, spacing: 2, items: (0..<500).map(Row.init)) { row in
+            HStack(spacing: 0) {
+              Text("R\(row.id) C0").frame(width: 100, alignment: .leading)
+              Text("R\(row.id) C1").frame(width: 100, alignment: .leading)
+              Text("R\(row.id) C2").frame(width: 100, alignment: .leading)
+              Text("R\(row.id) C3").frame(width: 100, alignment: .leading)
+              Text("R\(row.id) C4").frame(width: 100, alignment: .leading)
+              Text("R\(row.id) C5").frame(width: 100, alignment: .leading)
+              Text("R\(row.id) C6").frame(width: 100, alignment: .leading)
+              Text("R\(row.id) C7").frame(width: 100, alignment: .leading)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      .padding(16)
+    }
+    h.settle()
+    for i in 1...4 {
+      bar.width = Float(i * 10)
+      h.context.invalidateLayout(of: bar)
+      h.step()
+      // The layout check lays the whole tree out again each pass, and with it every group.
+      if !UIContext.verifiesLayout {
+        XCTAssertLessThan(h.context.paintGroupsRefreshed, 10, "frame \(i): only the path to the bar is recomputed")
+      }
+      XCTAssertGreaterThan(h.context.paintGroupsSkipped, 400, "frame \(i): the rows below the window are skipped whole")
+    }
+    XCTAssertEqual(UIContext.renderVerifyFailures, failures, "every frame drew what a walk without skipping draws")
+  }
+
   func testSubtreesWithShadowsEffectsOrUnboundedDrawingAreNotSkipped() throws {
     let failures = UIContext.renderVerifyFailures
     let h = UIHarness(size: float2(300, 240)) {
