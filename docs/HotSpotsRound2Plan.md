@@ -1,6 +1,6 @@
 # Plan: hot spots, round 2
 
-Status: planned, nothing built.
+Status: built, except H9.3, H13.2–3, H15.1, H15.3 and the gated steps. H10 was built for text only. See [Results](#results).
 
 ## Goal
 
@@ -601,3 +601,100 @@ Each group is one PR with its tests and a before/after profile of its scenarios.
 - **H13 step 2:** an effect node per scroll view, or a dedicated scroll translation in
   `UIContext`? An effect node reuses culling and clipping as they are. A dedicated translation
   avoids turning every scroll view into an effect node, at the cost of teaching culling about it.
+
+---
+
+## Results
+
+Built on one branch, `perf/hot-spots-round2`, one commit per group.
+- The final profile is `results/profile-final-20261211`, with the same settings as the baseline:
+  every scenario, `--runs 1 --capture-seconds 8 --traces ""`, transparent windows.
+- Nearly every run in it landed on the efficiency cores again (**E**), so it is compared E with E.
+  s7 retained ran 77 % on the performance cores but is still marked E.
+- The 20-minute budget cut the capture pass at its last run, immediate s10. The plain pass's
+  repeats of E runs used the time. That s10 figure is the capture's own.
+
+### What was built
+
+| Step | What | Measured |
+| --- | --- | --- |
+| H16.1, H16.2 | libsystem_kernel leaves resolved offline are named `kernel trap (libsystem_kernel)`; `runLoopReach` 5 | s4 leaves read `kernel trap`, not a wrong symbol |
+| H12.1, H13.1, H14.2 | a host that stays as it was skips `restyle`; `StackElement.calcPosition` without gathering live children; no fast pass below a one-line text's ideal width | in the totals below |
+| H11.1, H11.3, H15.2 | integer cell ranges with a one-cell path; `reset` clears touched cells only; the grid reuses its cell buffer across resizes | the old float walk skipped cells at range edges; the new set is a superset (`GridFilingTests`) |
+| H8.1, H8.2 | conditional against unconditional triggers, contexts matched at the conditional ones | fast-path share of the corpus 53 → 57 %; `"12: 345"`, `"0: 1"`, `"1.5"` stay off Core Text |
+| H12.2, H12.3 | only moving parts' poses are recomputed; animations as plain slots | 10k `updatePoses` 1.2 → 0.05 ms |
+| H14.1, H14.3, H14.4 | breaks held over the width interval that gives them; layout generation read without ARC; s7's like-for-like note in `Benchmarks/SCENARIOS.md` | `lineBreaks` calls over the s7 sweep 319 → 164; layout 207 → 192 ns per element |
+| H9.1, H9.2 | adjacent memo copies as one batch, one reservation per copy | `rows-10k-memo` record ~37 → 12.2–13.3 ns per node |
+| H10 (text) | an unchanged `Text` of 16 glyphs or more copies last frame's glyphs | a 30-glyph scene's walk −34 %; short labels unchanged (below) |
+
+### By scenario (UI CPU per tick, ms at 3 GHz, all E)
+
+| Scenario | Retained before → after | Immediate before → after | Where |
+| --- | --- | --- | --- |
+| s2-redraw | 0.825 → 0.939 | 1.504 → 1.164 | immediate state, diffing 0.713 → 0.355 (H9); retained build drawing 0.49 → 0.52, noise |
+| s4-scroll | 1.764 → 1.714 | 0.948 → 0.940 | retained state, diffing 0.669 → 0.583 |
+| s6-fanout | 4.827 → 1.751 | 2.610 (P) → 1.005 | text 3.470 → < 0.001 and 2.055 → < 0.001 (H8) |
+| s7-resize | 3.047 → 2.554 | 1.942 → 1.386 | retained layout 1.619 → 1.232, text 0.699 → 0.538 (H14); immediate encode 0.798 → 0.483 (H15.2) |
+| s8-windows | 2.386 → 2.416 | 5.442 → 4.323 | immediate state, diffing 2.860 → 1.709 (H9) |
+| s10-rich | 2.356 → 2.170 | 2.827 → 2.345 | retained build drawing 1.788 → 1.597 (H12); immediate state 1.120 → 0.860 (H12.1) |
+
+The immediate s6 baseline ran on the performance cores; the E figure after it is still 2.6× lower.
+
+Release micro-measures on the final branch (`PRINT_BUDGETS=1`, ns per element or node):
+- retained `redraw`: layout 172–180, walk 21–23, draw 54–56;
+- immediate `rows-10k`: record 47.4, layout 21.6, hash 8.6, draw 88.3;
+- `rows-10k-memo`: record 12.2, layout 5.8, hash 8.6, draw 87.6.
+
+### What changed from the plan
+
+- **H10 was built for text only.**
+  - The plan replayed whole elements by spans. That needed a per-element render stamp on every
+    `.render` setter, and an audit of every element that reads time or the environment at
+    render time.
+  - Text glyphs are most of "build drawing". A text's glyphs are decided by a key it can compute
+    in full: layout version, position, resolved colours, scale, pixel density, window height,
+    renderer. So the text path needs no audit, and `METALGRAPHICS_REPLAY_VERIFY=1` builds every
+    copy again and compares it. The retained suites pass under it.
+  - Shadowed, blurred and decorated text is always built.
+  - **Gated at 16 glyphs.** Interleaved in one binary, replaying every short label made the
+    redraw bench's walk about 0.5–1 ns per element slower: a 5-glyph label costs less to place
+    than to key.
+  - So retained s2 and s8, whose rows are short labels, gain nothing from it. That drawing is
+    filled shapes and short glyph runs. Element replay (the plan's H10.1–3) is still the way
+    to cut it, at the risk the plan names.
+- **H13.2–3, scroll by translation: not built.**
+  - After H13.1, retained s4 measured 0.30 ms per tick on the performance cores, 0.098 of it
+    state and diffing (`results/profile-s4-after`).
+  - The translation saves at most that 0.1 ms per scrolling frame. It changes how every caret,
+    input-method rect, popover anchor and hit test under a scroll view finds its position.
+- **H15.1, canvas with slack: not built.** It needs every kernel and the present blit to map
+  pixels through a sub-rect of a larger canvas, for one texture allocation per resize frame.
+  H15.2 already took the grid's share: immediate s7 encode 0.80 → 0.48 E.
+- **H15.3: not built.** It affects only recording frames of profiling builds.
+- **H9.3, skip the frame hash: not built.** No flag says "this frame reads time", and the hash
+  is ~9 ns per node (`rows-10k` 8.6).
+- **Group 11 (H8.3, H9.4, H11.2, H14.5, H16.3): not built in this round.**
+  - H8.3 and H14.5 have nothing left to measure against: s6's text phase is gone, and s7's text
+    is 0.54 E.
+  - H11.2 is still due. After H11.1/3, `mapShapeBoundingBoxToGrid` is still the second leaf, after
+    `kernel trap`, in most scenarios: 626 samples in retained s8, 153–168 in s2.
+  - H9.4 and H16.3 are listed under Next.
+
+### Open questions, answered
+
+- **H14 step 1:** the benchmark keeps today's split, and `Benchmarks/SCENARIOS.md` says that the
+  two UIs do different text work in s7.
+- **H10:** for text, a stamp keyed on everything the glyphs are made from is enough, and the
+  verify mode shows it on the suite. For whole elements it is still open.
+- **H13 step 2:** moot, H13.2 was not built.
+
+### Next
+
+- Retained s2, s8 and s10 spend 55–77 % of a tick in build drawing: element replay (H10.1–3)
+  is the remaining large saving.
+- Immediate s8 still spends 1.7 ms E in state and diffing over three windows. Carrying memo
+  hashes (H9.4) is the next step there.
+- Grid filing is the top leaf of our own code in both UIs: flat cell storage (H11.2).
+- `kernel trap` is the top leaf everywhere. Real names offline (H16.3) would say which kernel
+  calls those are.
+
