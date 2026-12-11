@@ -1,6 +1,6 @@
 # Consumer projects plan
 
-Status: phases 1–7 built (December 2026); phase 8 (versions) left to the first release. Goal: build apps in their own repositories on MetalGraphics, with
+Status: built (December 2026). Phase 8 has its `CHANGELOG.md`; tagging `0.1.0` and the Renderer's and Editor's GitHub repositories are the user's to do. Goal: build apps in their own repositories on MetalGraphics, with
 Claude as comfortable in them as it is here: the same skills, the same MCP tools, headless tests
 and smoke checks from the first commit, and library changes made in the library, not copied into an
 app.
