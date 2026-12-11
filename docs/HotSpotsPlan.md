@@ -377,6 +377,50 @@ shipped (`unsafeFlags`). What is left is in `ImmediateContext.append`/`open`/`ap
 `@exclusivity(unchecked)` on those few stored properties, each one argued in a comment, or
 record through a pointer taken once per frame.
 
+**Done (step 4, the exemption).** `@exclusivity(unchecked)` on what a frame touches per node or
+per shape:
+- `ImmediateContext`: the node columns (this frame's and last), the container and id stacks, the
+  pools, the draw and clip scratch columns, memo state, fonts, images, and the inputs widgets read
+  (`size`, `input`, `frame`, `origin`, the hover, focus and key ids);
+- `TextCache`: its table and columns, probed per text node per frame;
+- `Graphics2D`: the shape arrays with their hashes and upload keys, the draw log, depth, clips,
+  shadows, blur, size, theme, text foreground and pixel scale.
+
+One comment per class argues it:
+- each object belongs to one window's thread;
+- no mutating method of these types runs a caller's closure that could reach the same property
+  (`Column`, `Nodes`, `Pool`, `IDTable` take none; `fileShapes` walks `drawLog` in place and reads
+  only the clips meanwhile);
+- Swift begins an `inout` access only after evaluating the arguments.
+
+Pointers hoisted once per pass were not needed on top: what stayed checked after the attributes,
+found by counting `swift_beginAccess` calls per function in the release test binary, is per frame
+or in branches the rows don't take (images, icons, charts).
+
+Two limits:
+- **The attribute covers only accesses compiled in the declaring module.** Retained `Text.render`
+  reading `renderer.size` and `renderer.textForeground` is still checked: two checks per label,
+  about 2 % of its draw.
+- **Debug builds lose the check on these properties too.**
+
+`ImmediatePassBenchTests`, release, median of three runs, ns/node, against the unchecked build
+measured in the same sitting:
+
+| Scene | Pass | Before | After | Unchecked ceiling |
+| --- | --- | ---: | ---: | ---: |
+| rows-10k | record | 61.4 | 46.1 | 37.0 |
+| rows-10k | layout | 23.5 | 19.9 | 21.4 |
+| rows-10k | draw | 112.2 | 87.6 | 80.9 |
+| rows-10k-memo | record | 43.8 | 33.6 | 33.2 |
+| rows-1k | record | 70.7 | 59.3 | 46.1 |
+| rows-1k | draw | 229.8 | 197.1 | 155.9 |
+| deep-1k | record | 62.7 | 49.6 | 38.4 |
+| deep-1k | draw | 99.8 | 83.3 | 63.2 |
+
+That is 45–100 % of what the global flag would win (most of it for the 10k rows and memoised rows, under half for rows-1k draw and deep-1k). The rest, with no runtime checks left on
+those paths, is the code around the checks that the global flag lets the optimiser simplify.
+Retained UI's own classes (`UIContext.render` and `UIElement`) are not covered yet.
+
 ---
 
 ## H6 — Retained scrolling and edits
@@ -560,6 +604,7 @@ Measured in release tests (not in the apps):
 | Shaping a plain label (H1.3) | 4.0–4.2 µs | 0.27 µs |
 | Retained render walk, 500 rows scrolled to the middle (H2.2) | ~2,000 entries | < 120 entries |
 | Exclusivity checks, immediate record and draw (H5.1) | — | 24–40 % of the pass |
+| Immediate record / draw, `rows-10k`, hot properties unchecked (H5 step 4) | 61 / 112 ns/node | 46 / 88 ns/node |
 
 **In the apps.** `profile_compare.py`, retained and immediate, 1 plain run of 4 s per point,
 against the M6 run of the comparison (`results/profile-m6`, before any of this). UI CPU per
@@ -600,9 +645,15 @@ What the profile showed, and what was done about it:
   `swift_dynamicCastClass` among its top leaves (rows built as they scroll in), so it may pay;
   measure again after the exclusivity work.
 
-**Next, from H5.1:** exempt the few hot stored properties of `ImmediateContext` and `Graphics2D`
-from dynamic exclusivity checks (`@exclusivity(unchecked)`, each argued), or record through a
-pointer taken once per frame.
+**Exclusivity, done (H5 step 4).** `ImmediateContext`, `TextCache` and `Graphics2D` skip the
+runtime check on what they touch per node or per shape. In the release pass bench:
+- immediate record −25 % (rows-10k, 61 → 46 ns/node);
+- draw −22 % (112 → 88);
+- layout −15 % (23.5 → 19.9).
+
+That is 45–100 % of the global flag's ceiling; details under H5. Not re-profiled in the apps.
+Next: the retained UI's own classes (`UIContext.render`, `UIElement`), whose per-element
+accesses are still checked.
 
 ## Order
 

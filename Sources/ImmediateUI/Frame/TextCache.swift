@@ -10,19 +10,21 @@ import simd
 /// in one contiguous array indexed by slot; everything the passes read per frame (sizes, keys,
 /// last use) is in plain columns beside it. Slots unused for `evictAfter` frames are freed.
 final class TextCache {
-  private var table = IDTable(capacity: 512)
-  private(set) var layouts = ContiguousArray<TextLayout>()
-  private var sizes = Column<float2>(capacity: 512)
+  // Unchecked for exclusivity, as the context's columns are (see `ImmediateContext`): owned by one
+  // window's thread, probed per text node per frame, and `slot` holds no access while `make` runs.
+  @exclusivity(unchecked) private var table = IDTable(capacity: 512)
+  @exclusivity(unchecked) private(set) var layouts = ContiguousArray<TextLayout>()
+  @exclusivity(unchecked) private var sizes = Column<float2>(capacity: 512)
   /// The first line's baseline and the last's, from the layout's top (x, y).
-  private var baselines = Column<float2>(capacity: 512)
-  private var keys = Column<UInt64>(capacity: 512)
-  private var lastFrame = Column<UInt32>(capacity: 512)
-  private var free = Column<Int32>(capacity: 64)
+  @exclusivity(unchecked) private var baselines = Column<float2>(capacity: 512)
+  @exclusivity(unchecked) private var keys = Column<UInt64>(capacity: 512)
+  @exclusivity(unchecked) private var lastFrame = Column<UInt32>(capacity: 512)
+  @exclusivity(unchecked) private var free = Column<Int32>(capacity: 64)
   /// Frames a layout lives unused.
   static let evictAfter: UInt32 = 120
 
-  private(set) var hits = 0
-  private(set) var misses = 0
+  @exclusivity(unchecked) private(set) var hits = 0
+  @exclusivity(unchecked) private(set) var misses = 0
 
   deinit {
     self.table.deallocate(); self.sizes.deallocate(); self.baselines.deallocate(); self.keys.deallocate()

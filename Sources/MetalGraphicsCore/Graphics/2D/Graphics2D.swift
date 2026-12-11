@@ -240,7 +240,15 @@ package struct UploadStarts: Equatable {
 }
 
 public final class Graphics2D {
-  private var depth = Float()
+  // `@exclusivity(unchecked)` marks what every draw call touches per shape or per glyph (the
+  // shape arrays, their hashes and upload keys, the draw log, depth, clips, shadows, size, theme):
+  // the runtime exclusivity check on each was a large part of drawing (docs/HotSpotsPlan.md, H5).
+  // A renderer belongs to one window's thread, and no closure run while one of them is being
+  // mutated touches the same property (`fileShapes` walks `drawLog` in place and reads only the
+  // clips and the grid meanwhile), so no two accesses to one overlap. Keep it so. The attribute
+  // covers only accesses compiled in this module: another module reading `size` or `theme` is
+  // still checked, so a hot loop elsewhere reads them once.
+  @exclusivity(unchecked) private var depth = Float()
   lazy package var grid: GraphicsGrid2D = .init(position: float2(), size: int2(10, 10), cellSize: Float(50), graphics: self)
   package var resizeCb: (() -> Void)?
   
@@ -262,12 +270,12 @@ public final class Graphics2D {
   package var uiCache: AnyObject?
 
   /// The window's size in points, as of the frame's `UIContext.update`.
-  public package(set) var size = float2()
+  @exclusivity(unchecked) public package(set) var size = float2()
   /// Seconds the window has been drawing for, handed to the shaders.
   public var time: Float = 0
   /// The look to draw with: the window's `UIContext.theme`, handed over at the start of each
   /// render. Drawing code reads colours, materials and radii from here.
-  public package(set) var theme: Theme = .light
+  @exclusivity(unchecked) public package(set) var theme: Theme = .light
 
   /// What shows where nothing is drawn: the theme's window background, or clear in a window that
   /// lets the desktop through (`AppScene.chrome`). A role follows the theme. Output is
@@ -413,35 +421,35 @@ public final class Graphics2D {
   /// four bits (`ShapeType2D`) and its index in that type's array below. `endFrame` files
   /// shapes by walking it backwards, so each grid cell gets its shapes topmost first with no
   /// sort. A shape appended to a per-type array without an entry here is never filed.
-  private var drawLog: [UInt32] = []
+  @exclusivity(unchecked) private var drawLog: [UInt32] = []
   private static let logIndexMask: UInt32 = 0x0FFF_FFFF
 
   /// Where the last `endFrame` began copying each shape type into its buffer: the shapes before
   /// it were already there. For tests.
   package private(set) var uploadStarts = UploadStarts()
 
-  private var circles: [Circle2D] = []
+  @exclusivity(unchecked) private var circles: [Circle2D] = []
   private var circleBuffer: MTLBuffer!
   private var circleBufferCount: Int = 0
 
-  private var squares: [Square] = []
+  @exclusivity(unchecked) private var squares: [Square] = []
   private var squareBuffer: MTLBuffer!
   private var squareBufferCount: Int = 0
 
-  private var lines: [Line] = []
+  @exclusivity(unchecked) private var lines: [Line] = []
   private var lineBuffer: MTLBuffer!
   private var lineBufferCount: Int = 0
 
-  private var glyphs: [Glyph] = []
+  @exclusivity(unchecked) private var glyphs: [Glyph] = []
   /// Each glyph's `contentHash`, made where the glyph is: what `mapToGrid` files it under.
-  private var glyphHashes: [UInt64] = []
-  private var glyphUpload = UploadKeys()
+  @exclusivity(unchecked) private var glyphHashes: [UInt64] = []
+  @exclusivity(unchecked) private var glyphUpload = UploadKeys()
   private var glyphBuffer: MTLBuffer!
   private var glyphBufferCount: Int = 0
 
-  private var images: [ImageQuad] = []
-  private var imageHashes: [UInt64] = []
-  private var imageUpload = UploadKeys()
+  @exclusivity(unchecked) private var images: [ImageQuad] = []
+  @exclusivity(unchecked) private var imageHashes: [UInt64] = []
+  @exclusivity(unchecked) private var imageUpload = UploadKeys()
   private var imageBuffer: MTLBuffer!
   private var imageBufferCount: Int = 0
   /// The textures this frame's images sample, each once, in the order `textureIndex` counts.
@@ -455,26 +463,26 @@ public final class Graphics2D {
   private var inFlight: MTLCommandBuffer?
   /// Whether `inFlight` is a frame, whose GPU time and errors are taken when it completes.
   private var inFlightIsFrame = false
-  private var imageContentIDs: [UInt64] = []
+  @exclusivity(unchecked) private var imageContentIDs: [UInt64] = []
   private var imageFences: [(MTLSharedEvent, UInt64)] = []
   private var imageTextureIndices: [ObjectIdentifier: Int32] = [:]
   private var textureTableBuffer: MTLBuffer!
   private var textureTableCount: Int = 0
 
-  private var vectors: [VectorItem] = []
-  private var vectorHashes: [UInt64] = []
-  private var vectorUpload = UploadKeys()
+  @exclusivity(unchecked) private var vectors: [VectorItem] = []
+  @exclusivity(unchecked) private var vectorHashes: [UInt64] = []
+  @exclusivity(unchecked) private var vectorUpload = UploadKeys()
   private var vectorBuffer: MTLBuffer!
   private var vectorBufferCount: Int = 0
 
   /// This frame's clips. Entry 0 clips nothing.
-  private var clips: [GPUClip] = [Graphics2D.noClip]
+  @exclusivity(unchecked) private var clips: [GPUClip] = [Graphics2D.noClip]
   private var clipBuffer: MTLBuffer!
   private var clipBufferCount: Int = 0
   /// Which clip applies from which depth on, in depth order. Draws take increasing depths, so
   /// a shape's clip is the last run that starts at or before its depth — recorded once per
   /// change instead of once per shape.
-  private var clipRuns: [(depth: Float, clip: Int32)] = [(0, 0)]
+  @exclusivity(unchecked) private var clipRuns: [(depth: Float, clip: Int32)] = [(0, 0)]
   private static let noClip: GPUClip = {
     let everything = float4(-.greatestFiniteMagnitude, -.greatestFiniteMagnitude, .greatestFiniteMagnitude, .greatestFiniteMagnitude)
     return GPUClip(bounds: everything, rect: everything, radii: .zero, rounded: 0)
@@ -482,15 +490,15 @@ public final class Graphics2D {
 
   /// The shadows every draw casts until they are reset, outermost first. Each is drawn just
   /// beneath the shape that casts it. See `ShadowElement`.
-  private var shadows: [ShadowState] = []
+  @exclusivity(unchecked) private var shadows: [ShadowState] = []
 
   /// The blur every draw gets until it is set again, as a standard deviation in points; 0 for
   /// none. Each shape is blurred on its own, analytically, from its distance field, like a
   /// shadow: no pass is added. See `BlurElement`.
-  private var blur: Float = 0
+  @exclusivity(unchecked) private var blur: Float = 0
   /// The colour texts draw in when nothing nearer sets one: the nearest `TextStyleElement`'s,
   /// which `UIContext` sets before each element renders.
-  public package(set) var textForeground: float4? = nil
+  @exclusivity(unchecked) public package(set) var textForeground: float4? = nil
 
   /// This frame's frosted glass panels, in depth order, and the backdrop pass each needs; a
   /// glass without a backdrop has no pass.
@@ -582,7 +590,7 @@ public final class Graphics2D {
 
   public var sceneData = SceneData()
   /// Drawable pixels per point, the ratio `compute2D` maps pixels to points with.
-  package private(set) var pixelsPerPoint: Float = 1
+  @exclusivity(unchecked) package private(set) var pixelsPerPoint: Float = 1
   // Reported once, so a persistent GPU error doesn't flood the console every frame.
   private var reportedFrameError = false
 
