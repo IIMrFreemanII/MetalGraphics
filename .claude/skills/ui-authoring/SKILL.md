@@ -1,6 +1,6 @@
 ---
 name: ui-authoring
-description: How UI code is written in MetalGraphics: @Component, @State, lists, @Model, element classes, ElementCatalog, windows, immediate frames. Use before writing or changing any view, @Component, element class, window or immediate frame, or when a view doesn't update. Looks like SwiftUI but is not: body is never run and there is no diffing. Load design-system, performance and automation-first as the change needs.
+description: "How UI code is written in MetalGraphics: @Component, @State, lists, @Model, element classes, ElementCatalog, windows, immediate frames. Use before writing or changing any view, @Component, element class, window or immediate frame, or when a view doesn't update. Looks like SwiftUI but is not: body is never run and there is no diffing. Load design-system, performance and automation-first as the change needs."
 ---
 
 # Writing UI code in MetalGraphics

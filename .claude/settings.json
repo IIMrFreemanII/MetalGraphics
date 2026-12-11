@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/ndiahovets/.local/bin/graphify hook-guard read",
+            "command": "/Users/ndiahovets/.local/bin/graphify hook-guard read --strict",
             "timeout": 10
           }
         ]
