@@ -265,7 +265,7 @@ final class FastShapingTests: XCTestCase {
       n += 1
     }
     let font = TextFont.body
-    func pass(_ suffix: String) -> Double {
+    func pass(_ suffix: String, _ labels: [String] = labels) -> Double {
       CoreThreadState.current.shapingCache = ShapingCache()
       let start = DispatchTime.now().uptimeNanoseconds
       for label in labels {
@@ -279,10 +279,14 @@ final class FastShapingTests: XCTestCase {
     let off = pass("")
     state.isEnabled = true
     let on = pass("")
-    var taken = 0
-    for label in labels {
-      if case .layout = self.fast([TextRunInput(string: label, style: TextRunStyle(font: font))], TextParagraph(), nil) { taken += 1 }
+    let plain = labels.filter {
+      if case .layout = self.fast([TextRunInput(string: $0, style: TextRunStyle(font: font))], TextParagraph(), nil) { return true }
+      return false
     }
-    print(String(format: "FAST SHAPING %d labels: on %.2f µs/label, off %.2f µs/label (%d took the fast path)", labels.count, on, off, taken))
+    state.isEnabled = false
+    let plainOff = pass("", plain)
+    state.isEnabled = true
+    let plainOn = pass("", plain)
+    print(String(format: "FAST SHAPING %d labels: on %.2f µs/label, off %.2f µs/label (%d took the fast path: on %.2f, off %.2f µs/label)", labels.count, on, off, plain.count, plainOn, plainOff))
   }
 }
