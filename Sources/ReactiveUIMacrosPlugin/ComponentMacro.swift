@@ -47,6 +47,16 @@ extension ComponentMacro: MemberMacro {
           at: fn.name
         )
       }
+      // A component subscribing to a model by hand overrides this itself; with a @Bindable model
+      // the macro generates it, and the clash surfaced as "has already been overridden".
+      if name == "__modelDidChange", !models.isEmpty {
+        context.error(
+          "F7",
+          "@Component generates '__modelDidChange' for its @Bindable models. To subscribe to a model by hand "
+            + "(in 'onMount'), hold it as a plain 'let', not @Bindable.",
+          at: fn.name
+        )
+      }
     }
 
     // F11: the mutation methods are the one piece of generated code that lands in the

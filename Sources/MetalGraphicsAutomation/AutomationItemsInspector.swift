@@ -71,17 +71,51 @@ extension AutomationInspector {
       elements = Array(elements.prefix(limit))
       return ["elements": .array(elements), "total": .number(Double(total)), "truncated": .bool(total > limit)]
     case .items(let items):
-      let records = items.map(self.record).filter { row in
+      var kept = items.filter { item in
+        let row = self.record(item)
         for key in ["label", "type", "role", "id", "visible", "enabled", "focused"] {
           if query[key] != .null && query[key] != row[key] { return false }
         }
         if query["element"] != .null && query["element"] != row["id"] { return false }
         return true
       }
+      if let scope = query["within"].string {
+        kept = Self.beside(items.filter { $0.label == scope && $0.visible }, kept, in: items)
+      }
+      let records = kept.map(self.record)
       let proposed = query["limit"].number ?? 200
       let limit = Int(min(1000, max(1, proposed.isFinite ? proposed : 200)))
       return ["elements": .array(Array(records.prefix(limit))), "total": .number(Double(records.count)), "truncated": .bool(records.count > limit)]
     }
+  }
+
+  /// `AutomationScope.beside` for items, which know only the labelled item they are inside:
+  /// the matches sharing a container with an anchor that holds no other match.
+  static func beside(_ anchors: [AutomationItem], _ matches: [AutomationItem], in items: [AutomationItem]) -> [AutomationItem] {
+    guard !anchors.isEmpty else { return [] }
+    var parents: [String: String] = [:]
+    for item in items { if let parent = item.parent { parents[item.key] = parent } }
+    // The keys of an item's labelled containers, outwards, then "" for the window. Buttons that
+    // share a label in different rows can share a key, so an item itself is not looked up by it.
+    func containers(_ item: AutomationItem) -> [String] {
+      var result: [String] = [], current = item.parent
+      while let next = current, !result.contains(next) { result.append(next); current = parents[next] }
+      return result + [""]
+    }
+    var aroundAnchors = Set<String>()
+    for anchor in anchors { aroundAnchors.insert(anchor.key); aroundAnchors.formUnion(containers(anchor)) }
+    let outer = matches.map { Set(containers($0)) }
+    return matches.indices.filter { i in
+      // The match's nearest container that is around an anchor (a match is a control, not
+      // the container of what names its row).
+      guard let box = containers(matches[i]).first(where: { aroundAnchors.contains($0) }) else { return false }
+      // No other match, one neither inside this one nor around it, is in that box.
+      return !matches.indices.contains { j in
+        guard j != i else { return false }
+        let nested = outer[i].contains(matches[j].key) || outer[j].contains(matches[i].key)
+        return !nested && outer[j].contains(box)
+      }
+    }.map { matches[$0] }
   }
 
   func resolve(_ request: AutomationValue, items: [AutomationItem]) throws -> AutomationItem {
@@ -95,6 +129,11 @@ extension AutomationInspector {
     guard let label = request["label"].string ?? selector else { throw AutomationError("invalid_argument", "Provide element, label, or point.") }
     var matches = items.filter { $0.label == label && $0.visible }
     if let type = request["type"].string { matches = matches.filter { $0.type == type } }
+    if let scope = request["within"].string {
+      let anchors = items.filter { $0.label == scope && $0.visible }
+      guard !anchors.isEmpty else { throw AutomationError("element_not_found", "No visible element matches within: \"\(scope)\".") }
+      matches = Self.beside(anchors, matches, in: items)
+    }
     // A control before the text inside or beside it.
     let controls = matches.filter { !$0.actions.isEmpty }
     if !controls.isEmpty { matches = controls }
@@ -104,7 +143,7 @@ extension AutomationInspector {
       matches = [deepest]
     }
     guard matches.count == 1 else {
-      throw AutomationError("ambiguous_element", "More than one element matches \"\(label)\". Use an ID.", details: .array(matches.map(self.record)))
+      throw AutomationError("ambiguous_element", "More than one element matches \"\(label)\". Use an ID, or within: the label of what is beside the one you mean (its row's title).", details: .array(matches.map(self.record)))
     }
     return matches[0]
   }

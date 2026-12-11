@@ -22,6 +22,10 @@ Benchmarks against SwiftUI live in `Benchmarks/` (two apps drawing the same scre
 
 Debug builds reload Swift (via InjectionNext), shaders and the ReactiveUI macros live, and restore the selected tab from `UIStorage`. Setup, limits and what still needs a relaunch: `docs/HotReload.md`.
 
+## Writing UI
+
+The retained UI looks like SwiftUI and is not: a `@Component`'s `body` is read by a macro and never run, state writes are compiled into setters, nothing is diffed, and a body holds only the library's elements. Before writing or changing UI code in any target (a view, a `@Component`, an element class, a window, an immediate frame), load the `ui-authoring` skill (`.claude/skills/ui-authoring/SKILL.md`): which kind of code to write, the model, the SwiftUI habits that don't carry over, and what has actually gone wrong. Its examples compile and run in `SkillExamplesTests`; writing an element class: `docs/CustomElements.md`.
+
 ## Design system
 
 Everything draws with a `Theme` (frosted glass, light and dark, following the system): colour roles as `float4` (`.secondaryLabel`, `.selection`), glass materials by role (`.glass(.popover)`), JetBrains Mono type (bundled; `.system` draws it), radii. Never hard-code a UI colour; use a role. Translucent windows: `RetainedScene(..., chrome: .translucent)`. Tokens, switching, chrome, glass: `docs/DesignSystem.md`.

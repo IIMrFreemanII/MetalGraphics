@@ -361,14 +361,21 @@ A command is judged part by part: the commands of a pipeline and of an `&&`, `||
 `swift build --product Storybook 2>&1 | tail -3` runs in Auto. Read-only means
 `AgentPermissionGate.standardReadOnlyCommands` (`ls`, `cat`, `head`, `tail`, `grep`, `rg`, `wc`, `sort`, `find`
 without `-exec` or `-delete`, `sed -n`, `git status/diff/log/show`, `cd`…) or the app's `readOnlyCommands`.
-`2>&1`, `>/dev/null` and `2>/dev/null` are harmless; command substitution (`$(…)`, backticks), heredocs, a
+`2>&1`, `>/dev/null` and `2>/dev/null` are harmless. What agents write to survey code counts too: a `$(…)` is
+judged by the commands inside it, a `for` loop over plain words is unrolled (its body once per word, the word in place
+of its variable), and `xargs` by the command it runs. A value the gate cannot see (a `$(…)`'s output, any other
+variable, `xargs`'s input) may reach only a command no argument can make write (`AgentPermissionGate.argumentSafeCommands`:
+`cat`, `wc`, `printf`, `grep`…; not `find`, which could be given `-delete`, nor `sort`, which `-o` makes write). So
+`for d in Editor EditorCore; do printf "%s %s\n" $d $(find Sources/$d -name '*.swift' | wc -l); done` runs in Plan,
+and `find . $(echo -delete)` gets a card. Backticks, heredocs, nested loops, a loop over globs or quoted words, a
 redirection that writes a file and a background `&` always get a card. `alwaysAskCommands` (a full `swift test`, the
 benchmarks) ask in Ask and Auto, piped or not, and are denied in Plan.
 
 **The agent's own code is out of reach.** `AgentBuiltInRules.protectedPaths` (default `agentOwnPaths`: the module and
 its UI, their tests, the apps' `Agent` folders, the library's chat components, `.claude`, `CLAUDE.md`, `.mcp.json` and
 `Package.swift`; an app adds its own) are denied to Edit and Write in every mode, even with approval, and so is any
-command that is not read-only and names one. Edit-in-place proposals go through the same check. Reading them is
+command that is not read-only and names one (its refusal says to read them with Read, Grep or read-only commands;
+a read-only command may name them freely). Edit-in-place proposals go through the same check. Reading them is
 allowed, and the shared system prompt tells the agent to leave such changes to the user. A denial
 reaches the model as a message it can read; the turn goes on. Before an Edit or Write runs, the session stores the
 file's text in the turn's checkpoint; when the tool returns it records a diff block. **Undo turn** puts the files back

@@ -1,3 +1,4 @@
+import Foundation
 import SwiftSyntaxMacroExpansion
 import SwiftSyntaxMacros
 import SwiftSyntaxMacrosGenericTestSupport
@@ -28,4 +29,14 @@ func assertMacroExpansion(
       Issue.record(Comment(rawValue: failure.message), sourceLocation: sourceLocation)
     }
   )
+}
+
+/// A diagnostic's message without the code and doc link every F message ends with
+/// (`DiagnosticReference`), for tests asserting on what the message says. `DiagnosticsTests`
+/// checks the reference itself.
+func withoutReference(_ message: String) -> String {
+  guard let range = message.range(of: #" \[F\d+: docs/CompileTimeState\.md#f\d+\]$"#, options: .regularExpression) else {
+    return message
+  }
+  return String(message[..<range.lowerBound])
 }

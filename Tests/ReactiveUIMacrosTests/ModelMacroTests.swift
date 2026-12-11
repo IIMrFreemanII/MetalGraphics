@@ -30,7 +30,7 @@ private func expand(_ source: String) -> (text: String, diagnostics: [String]) {
   let text = expanded.description
     .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
     .filter { !$0.isEmpty }.joined(separator: "\n")
-  return (text, context.diagnostics.map(\.message))
+  return (text, context.diagnostics.map { withoutReference($0.message) })
 }
 
 private func component(members: String, _ body: String) -> String {

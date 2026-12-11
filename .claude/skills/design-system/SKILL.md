@@ -14,6 +14,9 @@ reference is the design canvas **"MetalGraphics Frosted Glass"**
 
 ## 1. Before writing: find the board and the component
 
+This skill is how UI looks. How its code is written (a `@Component` or an element class, state,
+lists, where a component can be built) is the `ui-authoring` skill: load both for new UI.
+
 The immediate-mode UI (`Sources/ImmediateUI`) follows the same rules: its widgets take colours
 as roles and sizes from the theme, match the same boards, have goldens light and dark, and a
 component added to the design system needs an immediate counterpart or a reason

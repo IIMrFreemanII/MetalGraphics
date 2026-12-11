@@ -42,6 +42,20 @@ private final class DragFixture: @unchecked Sendable {
   }
 }
 
+/// Rows that each have a "Delete": two plain rows and a list row.
+private final class RowsFixture: @unchecked Sendable {
+  var deleted: [String] = []
+  func scene() -> RetainedScene {
+    RetainedScene("Rows", id: "rows", defaultSize: CGSize(width: 320, height: 240)) { [self] _ in
+      VStack(spacing: 8) {
+        HStack(spacing: 8) { Text("Milk"); Button("Delete") { self.deleted.append("Milk") } }
+        HStack(spacing: 8) { Text("Eggs"); Button("Delete") { self.deleted.append("Eggs") } }
+        ListRow("Bread", selected: false, height: 28, spacing: 8, content: { Button("Delete") { self.deleted.append("Bread") } })
+      }
+    }
+  }
+}
+
 @MainActor final class HeadlessAutomationTests: XCTestCase {
   func testApplicationRevisionIsNotOverwrittenByTransportMetadata() throws {
     let app = HeadlessApp(scenes: [Fixture().scene()])
@@ -170,6 +184,36 @@ private final class DragFixture: @unchecked Sendable {
     XCTAssertEqual(result["error"]["code"], "ambiguous_element")
     XCTAssertEqual(result["error"]["details"].array?.count, 2)
     XCTAssertEqual(fixture.clicks, 1)
+  }
+
+  func testWithinPicksTheOneBesideALabelWhereEveryRowHasOne() async throws {
+    let fixture = RowsFixture()
+    let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let backend = HeadlessAutomation(app: app)
+    do {
+      _ = try await backend.execute(["op": "act", "action": "click", "label": "Delete"])
+      XCTFail("expected ambiguous_element")
+    } catch let error as AutomationError {
+      XCTAssertEqual(error.code, "ambiguous_element")
+      XCTAssertTrue(error.message.contains("within"), "the error says how to pick one: \(error.message)")
+    }
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Delete", "within": "Eggs"])
+    XCTAssertEqual(fixture.deleted, ["Eggs"])
+    // A list row named "Bread" is around its own button.
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Delete", "within": "Bread"])
+    XCTAssertEqual(fixture.deleted, ["Eggs", "Bread"])
+    let milk = try await backend.execute(["op": "inspect", "label": "Delete", "within": "Milk", "type": "Button"])
+    XCTAssertEqual(milk["total"], 1)
+    let asserted = try await backend.execute(["op": "assert", "label": "Delete", "within": "Milk", "expected": ["enabled": true]])
+    XCTAssertEqual(asserted["passed"], true)
+    do {
+      _ = try await backend.execute(["op": "act", "action": "click", "label": "Delete", "within": "Butter"])
+      XCTFail("expected element_not_found")
+    } catch let error as AutomationError {
+      XCTAssertEqual(error.code, "element_not_found")
+    }
   }
 
   func testAnIconIsLabelledByItsTooltipAndWinsOverTheSameText() async throws {

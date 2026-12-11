@@ -35,6 +35,9 @@ windows animate. Keep per-frame state in the window (`UIContext`, `Graphics2D`) 
 
 ## 2. Invalidation — name the narrowest effect
 
+How `@Component` turns state writes into setter calls, and how to write an element's setters:
+the `ui-authoring` skill and `docs/CustomElements.md`.
+
 `UIContext.invalidate(_:)` expands a kind to what follows from it; callers name only the direct
 effect.
 
