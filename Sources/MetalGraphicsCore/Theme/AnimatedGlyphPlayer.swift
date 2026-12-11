@@ -178,6 +178,14 @@ public struct AnimatedGlyphPlayer {
   @discardableResult
   public mutating func setHost(hovered: Bool, pressed: Bool, now: Double) -> Bool {
     self.now = now
+    // Nothing about the host changed (no click, the same hover and press): the flags the styles
+    // read are what they were, so there is nothing to restyle. The immediate UI asks every frame.
+    let clicked = self.trigger == .click && self.hostPressed && !pressed && hovered
+    let press = hovered || !pressed ? pressed && hovered : self.flags[GlyphFlag.press.rawValue]
+    if !clicked, hovered == self.flags[GlyphFlag.hovering.rawValue], press == self.flags[GlyphFlag.press.rawValue] {
+      self.hostPressed = pressed
+      return false
+    }
     var changed = false
     if self.trigger == .click, self.hostPressed, !pressed, hovered {
       // a press let go over the host is a click

@@ -263,25 +263,27 @@ public class StackElement : MultiChildElement {
   public override func calcPosition(_ position: float2) {
     let axis = self.axis
     let cross = 1 - axis
-    // `live` is what the last `calcSize` laid out: nothing changes the children in between
-    // without invalidating layout.
-    self.gatherLiveChildren()
-
+    // The children not leaving are what the last `calcSize` laid out (nothing changes them in
+    // between without invalidating layout), in order: walked as they are, with no `live` array
+    // to refill and no spacer cast, since positioning reads neither. A scroll runs this for
+    // every built row.
+    let placedCross = self.placedCross
+    let spacing = self.spacing
     var offset = position[axis]
-    for (index, child) in self.live.enumerated() {
+    var index = 0
+    for child in self.children where !child.isLeaving {
       if index > 0 {
-        offset += self.spacing
+        offset += spacing
       }
       let childSize = child.getSize()
       var origin = float2()
       origin[axis] = offset
-      origin[cross] = position[cross] + (index < self.placedCross.count ? self.placedCross[index] : 0)
+      origin[cross] = position[cross] + (index < placedCross.count ? placedCross[index] : 0)
       offset += childSize[axis]
 
       self.place(child, at: origin, in: position)
+      index += 1
     }
     self.placeLeaving(in: position)
-    // Not kept past the pass, so a removed child is not held on to.
-    self.live.removeAll(keepingCapacity: true)
   }
 }

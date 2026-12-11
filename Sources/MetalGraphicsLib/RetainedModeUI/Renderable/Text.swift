@@ -517,6 +517,10 @@ public class Text : UIRenderableElement {
   /// fit. Never makes a source.
   private func fastLayout(_ maxSize: float2) -> TextLayout? {
     guard !self.fastDeclined, maxSize.x > self.fastTooWide else { return nil }
+    // Narrower than its one line: the fast path can only find it too wide. During a live resize
+    // that grows, `fastTooWide` (one width) would let every new width try again. A width it
+    // skips wrongly goes through Core Text, which lays it out the same.
+    if let ideal = self.ideal, ideal.lines.count == 1, maxSize.x < ideal.size.x - 0.5 { return nil }
     switch fastLayoutText(runs: self.resolved.inputs, paragraph: self.resolved.paragraph, maxSize: maxSize, keepsFirstLine: true) {
     case .layout(let layout):
       ThreadState.current.textShapings &+= 1

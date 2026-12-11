@@ -155,6 +155,24 @@ final class AnimatedIconTests: XCTestCase {
     XCTAssertEqual(pixels(h.snapshot()), unset)
   }
 
+  /// The immediate UI tells the player about its host every frame: a host that stays as it was
+  /// changes nothing and restyles nothing, while hover, press and a click still do.
+  func testAHostThatStaysAsItWasChangesNothing() {
+    var player = AnimatedGlyphPlayer(.checkmark, trigger: .click, active: false, now: 0)
+    XCTAssertFalse(player.setHost(hovered: false, pressed: false, now: 0.1))
+    XCTAssertTrue(player.setHost(hovered: true, pressed: false, now: 0.2), "hover starts")
+    XCTAssertFalse(player.setHost(hovered: true, pressed: false, now: 0.3), "still hovered")
+    XCTAssertTrue(player.setHost(hovered: true, pressed: true, now: 0.4), "pressed")
+    XCTAssertFalse(player.setHost(hovered: true, pressed: true, now: 0.5), "still pressed")
+    XCTAssertTrue(player.setHost(hovered: true, pressed: false, now: 0.6), "released over it: a click")
+    XCTAssertEqual(player.active, true)
+    XCTAssertFalse(player.setHost(hovered: true, pressed: false, now: 0.7))
+    _ = player.setHost(hovered: false, pressed: false, now: 0.8)  // hover ends, through the full path
+    XCTAssertFalse(player.flags[GlyphFlag.hovering.rawValue])
+    XCTAssertFalse(player.setHost(hovered: false, pressed: false, now: 0.9))
+    XCTAssertEqual(player.active, true)
+  }
+
   func testTheCheckmarkDrawsOnAndOff() {
     let check = AnimatedIcon(.checkmark, active: false).scale(3)
     let h = UIHarness(size: float2(40, 40)) { check }
