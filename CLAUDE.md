@@ -63,7 +63,7 @@ The release budgets run only for changes to per-frame passes or that add per-fra
 
 ## Renderer and Editor
 
-Both live in repositories of their own beside this one since December 2026 (`../Renderer`, `../Editor`; `docs/ConsumerProjectsPlan.md`), built on this library by path. `EditorCore` (the editor's UI-free model, and the LSP client the agents' code tools use) and `MetalGraphicsRendering` (the scene renderer) stay here; `EDITOR_SLOW_TESTS=1` runs `EditorCore`'s LSP tests against the real sourcekit-lsp. A change to public API is checked against them with `python3 Tools/test-consumers.py`. A change an app must follow (a removed or renamed public API, a product split) gets a line under **Breaking** in `CHANGELOG.md`.
+Both live in repositories of their own beside this one since December 2026 (`../Renderer`, `../Editor`; GitHub `IIMrFreemanII/Renderer` and `IIMrFreemanII/Editor`; `docs/ConsumerProjectsPlan.md`), built on this library by path. `EditorCore` (the editor's UI-free model, and the LSP client the agents' code tools use) and `MetalGraphicsRendering` (the scene renderer) stay here; `EDITOR_SLOW_TESTS=1` runs `EditorCore`'s LSP tests against the real sourcekit-lsp. A change to public API is checked against them with `python3 Tools/test-consumers.py`. A change an app must follow (a removed or renamed public API, a product split) gets a line under **Breaking** in `CHANGELOG.md`.
 
 ## Text editor
 
