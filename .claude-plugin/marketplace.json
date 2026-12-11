@@ -1,0 +1,13 @@
+{
+  "name": "metalgraphics",
+  "owner": { "name": "IIMrFreemanII" },
+  "metadata": { "description": "The MetalGraphics library's Claude plugin, for apps built on it." },
+  "plugins": [
+    {
+      "name": "metalgraphics",
+      "source": "./ClaudePlugin",
+      "description": "Skills and MCP tools for apps built on MetalGraphics.",
+      "version": "0.1.0"
+    }
+  ]
+}

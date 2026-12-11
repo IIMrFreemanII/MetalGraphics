@@ -5,6 +5,9 @@ description: Performance checklist for MetalGraphics. Use before implementing or
 
 # Performance in MetalGraphics
 
+This is the library's own checklist, with the code each rule points at. Apps on the library get a
+shorter one in `ClaudePlugin/skills/performance/SKILL.md`; keep the two consistent.
+
 Every feature here runs inside a frame. Decide what a change costs per frame *before* writing
 it, follow the patterns the code already uses, and measure when unsure. The rules below point at
 real code: read the cited symbol when a rule applies.

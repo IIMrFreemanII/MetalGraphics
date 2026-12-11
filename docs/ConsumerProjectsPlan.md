@@ -1,6 +1,6 @@
 # Consumer projects plan
 
-Status: plan (December 2026). Goal: build apps in their own repositories on MetalGraphics, with
+Status: phases 1–3 built (December 2026); the rest in progress. Goal: build apps in their own repositories on MetalGraphics, with
 Claude as comfortable in them as it is here: the same skills, the same MCP tools, headless tests
 and smoke checks from the first commit, and library changes made in the library, not copied into an
 app.
@@ -16,7 +16,7 @@ app.
 | Library source in an app session | `permissions.additionalDirectories: ["../MetalGraphics"]` in the app's `.claude/settings.json` |
 | How skills reach an app | A Claude Code plugin, `ClaudePlugin/`, in this repo; this repo is its marketplace |
 | Which skills go in the plugin | The parts that help someone *using* the library. Library-internal parts (parity, the library's goldens, benches, `Tools/test.py`) stay in `.claude/skills` |
-| Consumer docs | Moved into the plugin's skills as `references/`: one copy, read by both repos |
+| Consumer docs | Stay in `docs/`. Plugin skills name them as `<MetalGraphics>/docs/…`: the library's checkout is always on disk beside an app (`../MetalGraphics`, or `.build/checkouts/MetalGraphics`), so nothing is copied |
 | MCP server in an app | The plugin's `.mcp.json` builds `MetalGraphicsMCP` from the app's own package, so it matches the library version the app uses |
 | Tests and smoke in an app | Public products: `MetalGraphicsTesting` (new), `MetalGraphicsSmoke`, `MetalGraphicsSmokeInProcess` |
 | New app | `Tools/new-app.sh <Name> [folder]` copies `Templates/App` |
@@ -193,6 +193,19 @@ smoke check that use only the products.
 
 Done when no consumer skill names a path that only exists here (checked by a test that greps the
 plugin), and a session in this repo still loads every skill (spike 2).
+
+As built (phases 2 and 3, one pull request):
+
+- The plugin's skills are rewritten for an app author; the repository's `.claude/skills` of the
+  same names are a pointer to them plus the library-only parts (`ui-authoring`,
+  `design-system`), or keep their library content with a pointer at the top (`ui-tests`,
+  `app-control`, `performance`). `drive-app` stays here only.
+- No docs are copied (see Decisions): `<MetalGraphics>/…` paths, checked by `ClaudePluginTests`
+  together with the manifests, relative links and the repository skills' pointers.
+  `SkillExamplesTests` now reads `ClaudePlugin/skills/ui-authoring`.
+- The MCP launcher is `ClaudePlugin/scripts/mcp-server.sh` (claude.ai refuses files in a
+  plugin's `bin/`); it runs `swift build --product MetalGraphicsMCP` in `$CLAUDE_PROJECT_DIR`
+  every start (a no-op when nothing changed) and execs the result.
 
 ### 3. The plugin
 

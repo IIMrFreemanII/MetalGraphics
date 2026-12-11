@@ -1,7 +1,7 @@
 # `@Component` in depth
 
-The full design is `docs/CompileTimeState.md`. This page is what writing one needs, with
-examples compiled and run by `SkillExamplesTests` (`Tests/MetalGraphicsLibTests/SkillExamples.swift`).
+The full design is `<MetalGraphics>/docs/CompileTimeState.md`. This page is what writing one needs, with
+examples compiled and run by `SkillExamplesTests` (`<MetalGraphics>/Tests/MetalGraphicsLibTests/SkillExamples.swift`).
 
 ## State, branches, bindings, handlers
 
@@ -102,7 +102,7 @@ final class TodoRow: SingleChildElement {
 - A row's element is kept by `id`, with its state, across reorders and whole assignments, so a
   row whose data changed under the same `id` is not rebuilt.
 - A child gets rows by value and calls back (`onRemove:`); it does not see the parent's array.
-- A list over a model's array: `docs/CompileTimeState.md` ▸ A list over a model's array.
+- A list over a model's array: `<MetalGraphics>/docs/CompileTimeState.md` ▸ A list over a model's array.
 
 ## Presentations
 
@@ -152,7 +152,7 @@ final class RenameSheet: SingleChildElement {
 - A presentation's content is a handler: built when presented, so it may build a component. Put
   stateful content in one; an element written inline there is built once.
 - `self.$name` passes a real `Binding` to the component; `$draft` inside its body is lowered.
-- `.sheet(item: $selected)` needs a `@State` declared optional (F22). `docs/Modals.md` has
+- `.sheet(item: $selected)` needs a `@State` declared optional (F22). `<MetalGraphics>/docs/Modals.md` has
   alerts, confirmation dialogs, popovers and presentation windows.
 
 ## Models
@@ -160,25 +160,25 @@ final class RenameSheet: SingleChildElement {
 `@Model` classes hold state components and windows share; a component reads one through
 `@Bindable let model: M` (a `let`, typed: F21), and binds `$model.property`. A write updates the
 writer's window at once and the others on their next frame. Reads in closures and nested models
-are not tracked. `docs/CompileTimeState.md` ▸ Shared models.
+are not tracked. `<MetalGraphics>/docs/CompileTimeState.md` ▸ Shared models.
 
 ## Where a component can be built
 
 A body holds only the library's elements (the keys of `ElementCatalog`). A component of your
 own is built in a list's row closure, a presentation's content, a navigation destination, or
-outside any body (a scene's root, a function making a page). `docs/CompileTimeState.md` ▸ Where a
+outside any body (a scene's root, a function making a page). `<MetalGraphics>/docs/CompileTimeState.md` ▸ Where a
 component can be built.
 
 ## Compile errors
 
-Each message ends with its code and a link to `docs/CompileTimeState.md#f<n>`.
+Each message ends with its code and a link to `<MetalGraphics>/docs/CompileTimeState.md#f<n>`.
 
 | Code | Rejected | Write instead |
 |---|---|---|
 | F1 | A helper method in element position | Inline it, or a component built where code runs |
 | F2 | `for`, `while`, `switch`, several conditions in one `if`, `if case` | `VList`/`HList`; `&&`; an expression over state |
 | F3 | A local `let` in a body | Read the state where it is used |
-| F4 | An element or modifier not in `ElementCatalog`; usually your own component in a body | Build it in a row, presentation or destination closure; or add a `TypeSpec` (`docs/CustomElements.md`) |
+| F4 | An element or modifier not in `ElementCatalog`; usually your own component in a body | Build it in a row, presentation or destination closure; or add a `TypeSpec` (`<MetalGraphics>/docs/CustomElements.md`) |
 | F5 | `@State` on a `let`, a `static`, a computed property, or untyped | A stored, typed `var` (a fix-it adds `Bool`/`String`/`Int`) |
 | F6 | `@Component` on a non-class, or a body without exactly one root | A class; wrap siblings in a stack |
 | F7 | `mount`/`unmount` in a component; `__modelDidChange` beside a `@Bindable` model | `onMount`/`onUnmount`; a plain `let` model subscribed by hand |

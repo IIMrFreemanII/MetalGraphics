@@ -5,6 +5,10 @@ description: Control and test MetalGraphics applications through their MCP autom
 
 # MetalGraphics app control
 
+The version every app on the library gets (connecting, inspect and act, relaunch, an app's own
+commands) is `ClaudePlugin/skills/app-control/SKILL.md`. This page adds the built-in apps:
+their commands, the Renderer chat, the Agent app and the Profiler.
+
 Use MCP for app interaction when the bridge is available. Headless is the default for retained UI, layout, input, and rendering verification. Use live mode for AppKit windows, native menus/dialogs, and visible presentation. Follow an explicitly requested mode.
 
 The general rules (the contract, what a new feature ships with, the verify loop) are the global `automation-first` skill's; this repository is its reference implementation. This page is what is particular to these five apps (Renderer, Editor, Demo, Storybook, ImmediateStorybook). Before landing a feature, run `swift run Smoke` (or `swift test --filter <App>Tests.SmokeTests` in memory) and `python3 Tools/coverage.py`: the latter fails when a menu item has no command, or a command is undocumented here or in `docs/Automation.md`, or no smoke check or test calls it.

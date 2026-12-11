@@ -1,0 +1,8 @@
+{
+  "name": "metalgraphics",
+  "version": "0.1.0",
+  "description": "Build apps on the MetalGraphics UI library: how its UI is written, the frosted-glass design system, headless UI tests and smoke checks, performance rules, and the MCP tools that drive an app.",
+  "author": { "name": "IIMrFreemanII" },
+  "repository": "https://github.com/IIMrFreemanII/MetalGraphics",
+  "keywords": ["metalgraphics", "swift", "metal", "ui", "automation"]
+}

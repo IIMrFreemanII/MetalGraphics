@@ -146,7 +146,7 @@ final class SkillExamplesTests: XCTestCase {
     let anchors = try String(contentsOf: Self.root.appendingPathComponent("docs/CompileTimeState.md"), encoding: .utf8)
     for file in try Self.skillFiles() {
       let text = try String(contentsOf: file, encoding: .utf8)
-      for path in Set(Self.matches(#"`((?:Sources|Tests|docs|Tools|\.claude)/[A-Za-z0-9_./-]+?)`"#, in: text)) {
+      for path in Set(Self.matches(#"`(?:<MetalGraphics>/)?((?:Sources|Tests|docs|Tools|Examples|\.claude)/[A-Za-z0-9_./-]+?)`"#, in: text)) {
         XCTAssertTrue(FileManager.default.fileExists(atPath: Self.root.appendingPathComponent(path).path), "\(file.lastPathComponent) names \(path)")
       }
       for anchor in Set(Self.matches(#"CompileTimeState\.md#(f\d+)"#, in: text)) {
@@ -180,7 +180,7 @@ final class SkillExamplesTests: XCTestCase {
 
   static let root = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-  static let skill = root.appendingPathComponent(".claude/skills/ui-authoring")
+  static let skill = root.appendingPathComponent("ClaudePlugin/skills/ui-authoring")
 
   static func skillFiles() throws -> [URL] {
     let references = skill.appendingPathComponent("references")

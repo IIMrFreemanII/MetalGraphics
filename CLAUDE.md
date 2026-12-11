@@ -88,6 +88,10 @@ Build with `MG_PROFILER=1 swift build --scratch-path .build/profiler --product <
 
 The Renderer's and the Storybook's Claude agents run on `MetalGraphicsAgent` (Foundation only) and `MetalGraphicsAgentUI` (the chat panel). An app adopts it with an `AgentSessionHost` and an `AgentPanelHost`. Guide: `docs/AgentModule.md`; tools plan: `docs/AgentToolsPlan.md`.
 
+## Apps on the library
+
+Apps built on MetalGraphics live in repositories of their own beside this one and depend on it by path (`../MetalGraphics`) while developing. Plan and status: `docs/ConsumerProjectsPlan.md`. What Claude needs in such an app ships as the Claude plugin in `ClaudePlugin/` (marketplace: `.claude-plugin/marketplace.json`): the skills `ui-authoring`, `design-system`, `ui-tests`, `performance`, `app-control`, written for an app author (library paths as `<MetalGraphics>/…`), and an MCP server built from the app's own package. This repository's `.claude/skills` of the same names point at those and add what holds only here: guidance for app authors goes in the plugin, library-only guidance here. `ClaudePluginTests` checks the plugin's paths and links. Apps' tests and smoke checks use the products `MetalGraphicsTesting`, `MetalGraphicsSmoke` and `MetalGraphicsSmokeInProcess`.
+
 ## Automation
 
 For interactive app control and offscreen MCP testing, read [.claude/skills/app-control/SKILL.md](.claude/skills/app-control/SKILL.md). `.mcp.json` registers the server (`mcp__metalgraphics__*` tools); build the desired app, or `launch` with `build: true`. After a code change, `relaunch` the session: it rebuilds and comes back with its state. Read an action's `changes`, wait with `until`/`wait`, check layout with `audit` and idle/frame cost with `perf` before taking screenshots. Public integration and tool examples are in [docs/Automation.md](docs/Automation.md).
