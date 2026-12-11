@@ -124,7 +124,7 @@ same calls, for code that holds the editor.
 `TextDocument.addListener(_:)` tells a `TextDocumentListener` of every change set: `willApply`
 while the text is still as the ranges describe it (what a language server's incremental sync
 needs), `didApply` after. The listener is held weakly and called on the document's thread. The
-Editor app tracks unsaved changes this way (`Sources/Editor/OpenFiles.swift`).
+Editor app tracks unsaved changes this way (`Sources/Editor/OpenFiles.swift` in its own repository, `../Editor`).
 
 ## Layers
 

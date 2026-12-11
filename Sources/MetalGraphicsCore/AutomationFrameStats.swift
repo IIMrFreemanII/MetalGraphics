@@ -3,10 +3,10 @@ import Foundation
 /// A window's frames since automation last asked (`perf`): how many ran and were drawn, and
 /// their time on the window's thread, from input to the drawable (GPU wait included).
 /// Written by the window's frames and read by automation, both on the window's thread.
-package final class AutomationFrameStats {
+public final class AutomationFrameStats {
   /// Whether windows made from now on count their frames: in an app launched for automation,
   /// or a test that turns it on.
-  package nonisolated(unsafe) static var isRecording = ProcessInfo.processInfo.environment["METALGRAPHICS_AUTOMATION_MODE"] != nil
+  public nonisolated(unsafe) static var isRecording = ProcessInfo.processInfo.environment["METALGRAPHICS_AUTOMATION_MODE"] != nil
 
   /// Hears every counted frame as it ends: its milliseconds, whether it was drawn, and whether
   /// it was the first after the window was idle. Called on the window's thread, so windows call

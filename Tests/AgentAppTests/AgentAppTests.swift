@@ -33,7 +33,7 @@ final class AgentAppTests: XCTestCase {
   }
 
   func testTheAgentAppLaunchesEveryAppThatServesALink() {
-    XCTAssertEqual(AgentAppModel.Environment().launchable, ["Storybook", "Renderer", "ImmediateStorybook", "Editor", "Demo"])
+    XCTAssertEqual(AgentAppModel.Environment().launchable, ["Storybook", "ImmediateStorybook", "Demo"])
   }
 
   override func setUp() async throws {

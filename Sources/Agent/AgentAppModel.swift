@@ -131,7 +131,9 @@ final class AgentAppModel {
     /// How long a relaunched app may take to serve its link again.
     var relaunchTimeout: TimeInterval = 60
     /// The apps it knows how to build and start.
-    var launchable: [String] = ["Storybook", "Renderer", "ImmediateStorybook", "Editor", "Demo"]
+    /// The apps of this repository it knows how to build and start. Apps in repositories of their
+    /// own (the Renderer, the Editor…) are added by folder or remembered once connected.
+    var launchable: [String] = ["Storybook", "ImmediateStorybook", "Demo"]
     /// Apps in packages of their own it has connected to or been given, with their folders.
     var knownApps: @MainActor () -> [KnownApp] = {
       guard let data = UIStorage.defaults.data(forKey: "agent.knownApps") else { return [] }

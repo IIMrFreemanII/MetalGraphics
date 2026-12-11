@@ -1,6 +1,6 @@
 # Consumer projects plan
 
-Status: phases 1–6 built (December 2026); the rest in progress. Goal: build apps in their own repositories on MetalGraphics, with
+Status: phases 1–7 built (December 2026); phase 8 (versions) left to the first release. Goal: build apps in their own repositories on MetalGraphics, with
 Claude as comfortable in them as it is here: the same skills, the same MCP tools, headless tests
 and smoke checks from the first commit, and library changes made in the library, not copied into an
 app.
@@ -408,6 +408,28 @@ Done when:
 - this repo is green without them (`python3 Tools/test.py`, `swift run Smoke`);
 - `test-consumers.py` runs them;
 - the Agent app, run here, drives Renderer in its repo, with a relaunch mid-turn.
+
+As built (phase 7):
+
+- `../Renderer` and `../Editor` are git repositories of their own, made with `git filter-branch`
+  from this one (31 and 20 commits of their own history), then one commit each that lays them out
+  as consumers: `Package.swift` on `../MetalGraphics`, `<App>SmokeChecks` + `<App>Smoke`, CLAUDE.md,
+  `.claude/settings.json` with the plugin, `docs/Automation.md` (their sections of this repo's
+  Automation doc and app-control skill). They have no GitHub remote yet: the user creates those.
+- Departure: `MetalGraphicsRendering` stays here whole. Its scene shaders compile with this
+  package's `MetalShaders` plugin, which is not a product, and `ViewportClient` uses the scene
+  types; moving it needs the plugin made a product first. Not worth it until a second renderer.
+- The library gained the products the apps needed: `AppGraph`, `EditorCore`; and public
+  `NSMenu.addCommand`/`addSubmenu`, `UIStorage.defaults` (read), `AutomationFrameStats.isRecording`.
+  Their tests' `@testable import` of library modules works across packages (debug builds).
+- `AgentSmokeChecks` (MetalGraphicsSmoke) holds the agent smoke helpers both the Storybook and
+  the Renderer use; the Renderer's agent checks moved with it.
+- Removed here: their targets, smoke suites, the Agent app's built-in launch entries (they are
+  added by folder now), coverage entries (they go with the apps), docs; the Storybook's chat
+  checks gained `chat.new`/`rename`/`select` (only the Renderer's tests exercised them).
+- Checked: `python3 Tools/test.py` (2064 + 157), `swift run Smoke` (5 apps), coverage (only the two
+  older `chat.queue`/`chat.resend` gaps), and `python3 Tools/test-consumers.py`: Renderer (build,
+  201 tests, smoke) and Editor (build, 69 tests, smoke) against this checkout.
 
 ### 8. Versions
 

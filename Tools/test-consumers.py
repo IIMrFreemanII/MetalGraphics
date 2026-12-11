@@ -93,8 +93,9 @@ def stage(consumer, scratch):
     copy = scratch / consumer["name"]
     shutil.copytree(folder, copy, ignore=shutil.ignore_patterns(".build", ".swiftpm", ".git"))
     manifest = copy / "Package.swift"
-    relative = os.path.relpath(LIBRARY, copy)
-    manifest.write_text(DEPENDENCY.sub(lambda m: m.group(0).replace(m.group(1), relative), manifest.read_text()))
+    # Absolute: the temporary folder may sit behind a symlink (/var -> /private/var), which a
+    # relative path from it would get wrong.
+    manifest.write_text(DEPENDENCY.sub(lambda m: m.group(0).replace(m.group(1), str(LIBRARY)), manifest.read_text()))
     return copy
 
 

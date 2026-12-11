@@ -18,7 +18,7 @@ public enum UIStorage {
   /// windows to reopen. `.standard`, unless the app was launched with
   /// `METALGRAPHICS_DEFAULTS_SUITE` (an automation session's own preferences); swapped for a
   /// private suite by tests.
-  package nonisolated(unsafe) static var defaults: UserDefaults = AutomationPreferences.make()
+  public package(set) nonisolated(unsafe) static var defaults: UserDefaults = AutomationPreferences.make()
 
   public static func value<T: RawRepresentable>(_ key: String, default value: T) -> T where T.RawValue == String {
     self.defaults.string(forKey: prefix + key).flatMap(T.init(rawValue:)) ?? value

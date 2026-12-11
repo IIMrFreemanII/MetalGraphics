@@ -24,7 +24,7 @@ public enum AgentAppSmoke {
       try expect(apps["apps"].array != nil, "agent.apps: \(apps.compact)")
       let launchable = try await s.command("agent.launchable")
       let names = (launchable["apps"].array ?? []).compactMap { $0["app"].string }
-      try expect(["Storybook", "Renderer", "ImmediateStorybook", "Editor", "Demo"].allSatisfy(names.contains), "agent.launchable: \(launchable.compact)")
+      try expect(["Storybook", "ImmediateStorybook", "Demo"].allSatisfy(names.contains), "agent.launchable: \(launchable.compact)")
       let chat = try await s.command("chat.inspect")
       try expect(chat["chatID"].string != nil, "chat.inspect: \(chat.compact)")
       do {

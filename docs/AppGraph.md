@@ -124,6 +124,6 @@ another provider's nodes; edges whose ends are missing are dropped when fragment
   `AppGraphCommands`, the shared window hop and inspector registry. `AutomationGraphTests`.
 - `Sources/MetalGraphicsAgent/`: `ChatGraphProvider`, `AgentEventGraphProvider`. `MetalGraphicsAgentTests`.
 - `Sources/Storybook/Agent/StorybookGraphProvider.swift`. `StorybookAgentTests`.
-- `Sources/Renderer/Graph/`: `SceneGraphProvider`, `RendererGraph`.
+- The Renderer's `Sources/Renderer/Graph/` (in its own repository, `../Renderer`): `SceneGraphProvider`, `RendererGraph`.
   `AppGraphRendererTests`, and the graph tests in `AgentChatControllerTests`.
 - `Sources/SmokeChecks/RendererSmoke.swift`: "app graph: query, explain, path, report".

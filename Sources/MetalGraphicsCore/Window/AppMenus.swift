@@ -19,14 +19,17 @@ import Carbon.HIToolbox
 }
 
 extension NSMenu {
-  @MainActor package func addCommand(
+  /// Adds an item that runs `action`, with an optional key equivalent: how an app fills the main
+  /// and File menus `RetainedApplication.run(scenes:setup:menus:)` hands it.
+  @MainActor public func addCommand(
     _ title: String, key: String = "", modifiers: NSEvent.ModifierFlags = .command,
     action: @escaping @MainActor () -> Void
   ) {
     self.addItem(CommandMenuItem(title, key: key, modifiers: modifiers, command: action))
   }
 
-  @MainActor package func addSubmenu(_ title: String) -> NSMenu {
+  /// Adds a submenu titled `title` and returns it.
+  @MainActor public func addSubmenu(_ title: String) -> NSMenu {
     let menu = NSMenu(title: title)
     let item = self.addItem(withTitle: title, action: nil, keyEquivalent: "")
     item.submenu = menu

@@ -2,43 +2,12 @@ import Foundation
 import MetalGraphicsAutomationProtocol
 import MetalGraphicsSmoke
 
-/// The chat agent's automation in the apps that adopt it (`MetalGraphicsAgent`): its tools, a
-/// read-only tool call, inline actions, the graph and the chat panel.
+/// The Storybook's chat agent checks, on the shared `AgentSmokeChecks` (MetalGraphicsSmoke).
 enum AgentSmoke {
-  /// `agent.tools` as name → effect.
-  static func tools(_ s: SmokeSession) async throws -> [String: String] {
-    var listed: [String: String] = [:]
-    for tool in try await s.command("agent.tools")["tools"].array ?? [] {
-      if let name = tool["name"].string { listed[name] = tool["effect"].string ?? "" }
-    }
-    return listed
-  }
-
-  /// A read-only tool's text, failing on a tool error.
-  static func call(_ s: SmokeSession, _ tool: String) async throws -> String {
-    let result = try await s.command("agent.call", ["tool": .string(tool)])
-    try expect(result["isError"].bool != true, "\(tool): \(result.compact.prefix(300))")
-    return (result["content"].array ?? []).compactMap { $0["text"].string }.joined(separator: " ")
-  }
-
-  static func actionTitles(_ s: SmokeSession, uri: String) async throws -> [String] {
-    (try await s.command("agent.actions", ["uris": [.string(uri)]])["actions"].array ?? []).compactMap { $0["title"].string }
-  }
-
-  /// A chat with no model runs Opus 5.5; the model and effort commands set and clear them.
-  static var modelAndEffort: SmokeCheck {
-    Check("chat model and effort") { s in
-      try await s.command("chat.model", ["model": ""])
-      var chat = try await s.command("chat.effort", ["effort": "default"])
-      try expect(chat["runsModel"] == "claude-opus-5-5" && chat["effort"] == .null, "defaults: \(chat.compact)")
-      chat = try await s.command("chat.effort", ["effort": "high"])
-      try expect(chat["effort"] == "high", "chat.effort: \(chat.compact)")
-      chat = try await s.command("chat.model", ["model": "claude-sonnet-5-5"])
-      try expect(chat["runsModel"] == "claude-sonnet-5-5", "chat.model: \(chat.compact)")
-      try await s.command("chat.model", ["model": ""])
-      try await s.command("chat.effort", ["effort": "default"])
-    }
-  }
+  static func tools(_ s: SmokeSession) async throws -> [String: String] { try await AgentSmokeChecks.tools(s) }
+  static func call(_ s: SmokeSession, _ tool: String) async throws -> String { try await AgentSmokeChecks.call(s, tool) }
+  static func actionTitles(_ s: SmokeSession, uri: String) async throws -> [String] { try await AgentSmokeChecks.actionTitles(s, uri: uri) }
+  static var modelAndEffort: SmokeCheck { AgentSmokeChecks.modelAndEffort }
 
   @SuiteBuilder static var storybook: [SmokeCheck] {
     modelAndEffort
@@ -67,6 +36,17 @@ enum AgentSmoke {
       let object = chat.object ?? [:]
       try expect(object.keys.contains("context") && object.keys.contains("continues"), "chat.inspect lacks context or continues: \(chat.compact.prefix(300))")
       try await s(command("chat.summarize").fails(with: "invalid_arguments"))
+    }
+
+    Check("chats: new, rename, select") { s in
+      // An empty store's new chat is the empty one it has: rename and select whichever it is.
+      let made = try await s.command("chat.new")
+      guard let id = made["chatID"].string else { throw SmokeFailure("chat.new gave no chatID: \(made.compact.prefix(300))") }
+      let renamed = try await s.command("chat.rename", ["chatID": .string(id), "title": "Smoke chat"])
+      try expect(renamed.compact.contains("Smoke chat"), "chat.rename: \(renamed.compact.prefix(300))")
+      let selected = try await s.command("chat.select", ["chatID": .string(id)])
+      try expect(selected["chatID"].string == id, "chat.select: \(selected.compact.prefix(300))")
+      try await s(command("chat.select", ["chatID": "not-a-chat"]).fails(with: "invalid_arguments"))
     }
 
     Check("saved prompts") { s in
@@ -136,28 +116,6 @@ enum AgentSmoke {
       try expect(titles.contains("Why is this misaligned?") && titles.contains("Edit in place"), "canvas actions: \(titles)")
       try await s(Run.storybook.highlight(uri: .string(uri)).expect { $0.highlight == .string(uri) })
       try await s(Run.storybook.highlight(uri: "").expect { $0.highlight == nil })
-    }
-  }
-
-  @SuiteBuilder static var renderer: [SmokeCheck] {
-    modelAndEffort
-    Check("agent tools listed") { s in
-      let listed = try await tools(s)
-      let missing = ["scene_inspect", "add_objects", "render_view", "graph_query", "shader_edit", "ui_inspect", "ui_act", "perf", "app_logs"].filter { listed[$0] == nil }
-      try expect(missing.isEmpty, "agent.tools lacks \(missing.joined(separator: ", "))")
-      try expect(listed["add_objects"] == "document", "add_objects is \(listed["add_objects"] ?? "missing")")
-      try expect(listed["update_plan"] == nil, "a chat's own tools are not offered to automation")
-    }
-
-    Check("agent read tool") { s in
-      let text = try await call(s, "scene_inspect")
-      try expect(text.contains("objects"), "scene_inspect: \(text.prefix(200))")
-    }
-
-    Check("agent actions") { s in
-      let titles = try await actionTitles(s, uri: "mg://object/00000000-0000-0000-0000-000000000001")
-      try expect(titles == ["Explain this", "Improve the look", "Light this"], "object actions: \(titles)")
-      try await s(Run.chat.events().expect { $0.recent != nil })
     }
   }
 }
