@@ -28,6 +28,8 @@ protocol EscapeCancellable: AnyObject {
 }
 
 public class UIContext {
+  // The paint-order columns, clip, effect and paint-group tables the render walk reads per element
+  // are `@exclusivity(unchecked)`, argued at the top of `UIElement`.
   private var renderableViews: [ObjectIdentifier : UIRenderableElement] = [:]
   private var hittableViews: [ObjectIdentifier : any Hittable] = [:]
 
@@ -38,7 +40,7 @@ public class UIContext {
   /// Sorting the registry by a per-element depth instead left ties — a `Background` and its
   /// content shared one — to dictionary hash order, and a background could cover what it sits
   /// behind.
-  private var paintOrder: [UIRenderableElement] = []
+  @exclusivity(unchecked) private var paintOrder: [UIRenderableElement] = []
 
   /// Registered hittable views in the same tree pre-order, so the last one is the one drawn on
   /// top. Built by the same walk as `paintOrder`, which is what keeps what is clicked and what
@@ -54,8 +56,8 @@ public class UIContext {
   /// up its own chain.
   private var effectOrder: [UIElement] = []
   private var effectParents: [Int] = []
-  private var effectResolved: [EffectState] = []
-  private var paintEffects: [Int] = []
+  @exclusivity(unchecked) private var effectResolved: [EffectState] = []
+  @exclusivity(unchecked) private var paintEffects: [Int] = []
 
   /// Every `ShadowElement` in the tree, in pre-order like `effectOrder`. `shadowParents[i]` is
   /// the nearest shadow above `shadowOrder[i]`, or -1, `shadowEffects[i]` the nearest effect at
@@ -67,7 +69,7 @@ public class UIContext {
   private var shadowEffects: [Int] = []
   private var shadowClips: [Int] = []
   private var shadowResolved: [ShadowState] = []
-  private var paintShadows: [Int] = []
+  @exclusivity(unchecked) private var paintShadows: [Int] = []
 
   /// Every `BlurElement` in the tree, in pre-order like `shadowOrder`. `blurParents[i]` is the
   /// nearest blur above `blurOrder[i]`, or -1, `blurEffects[i]` the nearest effect at or above
@@ -76,21 +78,21 @@ public class UIContext {
   private var blurOrder: [BlurElement] = []
   private var blurParents: [Int] = []
   private var blurEffects: [Int] = []
-  private var blurResolved: [Float] = []
-  private var paintBlurs: [Int] = []
+  @exclusivity(unchecked) private var blurResolved: [Float] = []
+  @exclusivity(unchecked) private var paintBlurs: [Int] = []
 
   /// Every `TextStyleElement` that sets a colour, in pre-order; `paintForegrounds[i]` is the
   /// nearest one above `paintOrder[i]`, or -1. Nearest wins, so there is nothing to resolve: the
   /// render loop hands the renderer that one's colour, which its texts draw in.
-  private var foregroundOrder: [TextStyleElement] = []
-  private var paintForegrounds: [Int] = []
+  @exclusivity(unchecked) private var foregroundOrder: [TextStyleElement] = []
+  @exclusivity(unchecked) private var paintForegrounds: [Int] = []
 
   /// Every mounted `ThemeScopeElement` in the tree, in pre-order; `paintThemes[i]` is the
   /// nearest one above `paintOrder[i]`, or -1 for the window's theme. Nearest wins, as for
   /// foregrounds: the render loop hands the renderer that scope's theme. Empty, and never read,
   /// in a window without scopes.
-  private var themeOrder: [ThemeScopeElement] = []
-  private var paintThemes: [Int] = []
+  @exclusivity(unchecked) private var themeOrder: [ThemeScopeElement] = []
+  @exclusivity(unchecked) private var paintThemes: [Int] = []
   /// How many scopes are mounted: while none are, nothing looks for one.
   private var themeScopeCount = 0
 
@@ -104,14 +106,14 @@ public class UIContext {
   /// rounded clip at or above it, or -1, and `clipGPU[i]` its index in this frame's
   /// `Graphics2D` clip table, or -1 until something is drawn under it.
   private var clipOrder: [UIElement] = []
-  private var clipParents: [Int] = []
+  @exclusivity(unchecked) private var clipParents: [Int] = []
   private var clipEffects: [Int] = []
-  private var clipResolved: [ClipRect] = []
-  private var clipOwnRects: [ClipRect] = []
-  private var clipRadii: [float4] = []
-  private var clipRounded: [Int] = []
-  private var clipGPU: [Int32] = []
-  private var paintClips: [Int] = []
+  @exclusivity(unchecked) private var clipResolved: [ClipRect] = []
+  @exclusivity(unchecked) private var clipOwnRects: [ClipRect] = []
+  @exclusivity(unchecked) private var clipRadii: [float4] = []
+  @exclusivity(unchecked) private var clipRounded: [Int] = []
+  @exclusivity(unchecked) private var clipGPU: [Int32] = []
+  @exclusivity(unchecked) private var paintClips: [Int] = []
   private var hitClips: [Int] = []
   /// The nearest element of `hitOrder` each sits in, or -1: what a hover spreads out along.
   private var hitParents: [Int32] = []
@@ -515,6 +517,7 @@ public class UIContext {
     for overlay in self.overlays {
       _ = overlay.layoutSize(ProposedSize(size))
       overlay.calcPosition(.zero)
+      overlay.markPaintBoundsMoved(thread.positionMarkEpoch)
     }
     let full = self.layoutSnapshot(root)
     for (id, entry) in full {
@@ -536,38 +539,67 @@ public class UIContext {
 
   public func registerRenderableView(_ view: UIRenderableElement) -> Void {
     self.renderableViews[ObjectIdentifier(view)] = view
-    self.invalidate(.treeOrder)
+    self.treeOrderChanged(view)
   }
 
   public func unregisterRenderableView(_ view: UIRenderableElement) -> Void {
     self.renderableViews.removeValue(forKey: ObjectIdentifier(view))
-    self.invalidate(.treeOrder)
+    self.treeOrderChanged(view)
   }
 
   public func registerHittableView(_ view: any Hittable) -> Void {
     self.hittableViews[ObjectIdentifier(view)] = view
-    self.invalidate(.treeOrder)
+    self.hittableChanged(view)
   }
 
   public func unregisterHittableView(_ view: any Hittable) -> Void {
     self.hittableViews.removeValue(forKey: ObjectIdentifier(view))
     self.hitGrid.removeCanvas(view)
-    self.invalidate(.treeOrder)
+    self.hittableChanged(view)
   }
 
   func registerScrollView(_ view: ScrollView) -> Void {
     self.scrollViews[ObjectIdentifier(view)] = view
-    self.invalidate(.treeOrder)
+    self.treeOrderChanged(view)
   }
 
   func unregisterScrollView(_ view: ScrollView) -> Void {
     self.scrollViews.removeValue(forKey: ObjectIdentifier(view))
-    self.invalidate(.treeOrder)
+    self.treeOrderChanged(view)
+  }
+
+  // MARK: - Deferred scroll positioning
+
+  /// Scroll views whose offset was written since their content was last positioned. The frame
+  /// positions each once (`flushScrollPositions`), before it lays out, hit-tests or draws.
+  private var pendingScrollViews: [ScrollView] = []
+  /// How many times a flush positioned anything. For tests.
+  package private(set) var scrollFlushes = 0
+
+  /// `view`'s offset moved and its content has not been positioned for it: once per view until
+  /// the next flush.
+  func scrollPositionPending(_ view: ScrollView) -> Void {
+    self.pendingScrollViews.append(view)
+  }
+
+  /// Positions the content of every scroll view whose offset was written since: what the frame
+  /// does before it lays out, hit-tests or draws, and what a read of positions right after a
+  /// write outside the frame calls first. Costs nothing when nothing was written.
+  public func flushScrollPositions() -> Void {
+    guard !self.pendingScrollViews.isEmpty else { return }
+    self.scrollFlushes &+= 1
+    // Indexed: positioning may build rows that write another offset.
+    var index = 0
+    while index < self.pendingScrollViews.count {
+      self.pendingScrollViews[index].flushPosition()
+      index += 1
+    }
+    self.pendingScrollViews.removeAll(keepingCapacity: true)
   }
 
   func registerFocusable(_ view: FocusableElement) -> Void {
     self.focusables[ObjectIdentifier(view)] = view
-    self.invalidate(.treeOrder)
+    self.treeOrderChanged(view)
   }
 
   // Focus goes silently, as a hover does in `HittableGrid2D`: calling into a component
@@ -577,12 +609,12 @@ public class UIContext {
     if self.focused === view {
       self.focused = nil
     }
-    self.invalidate(.treeOrder)
+    self.treeOrderChanged(view)
   }
 
   func registerDropTarget(_ view: DropDestinationBase) -> Void {
     self.dropTargets[ObjectIdentifier(view)] = view
-    self.invalidate(.treeOrder)
+    self.treeOrderChanged(view)
   }
 
   func unregisterDropTarget(_ view: DropDestinationBase) -> Void {
@@ -590,17 +622,17 @@ public class UIContext {
     if self.drag?.target === view {
       self.drag?.target = nil
     }
-    self.invalidate(.treeOrder)
+    self.treeOrderChanged(view)
   }
 
   func registerKeyHandler(_ view: KeyPressElement) -> Void {
     self.keyHandlers[ObjectIdentifier(view)] = view
-    self.invalidate(.treeOrder)
+    self.treeOrderChanged(view)
   }
 
   func unregisterKeyHandler(_ view: KeyPressElement) -> Void {
     self.keyHandlers.removeValue(forKey: ObjectIdentifier(view))
-    self.invalidate(.treeOrder)
+    self.treeOrderChanged(view)
   }
 
   func registerPresentation(_ presentation: PresentationElement) -> Void {
@@ -678,7 +710,7 @@ public class UIContext {
     // A first event may need the previous layout before this frame lays out the tree again.
     var gridPredatesLayout = false
     func prepareInputGrid() {
-      if self.pending.contains(.treeOrder) { self.rebuildTreeOrder(root) }
+      self.ensureTreeOrder(root)
       if self.pending.contains(.hitGrid) {
         self.rebuildHitGrid(graphics)
         gridPredatesLayout = gridPredatesLayout || self.pending.contains(.layout)
@@ -738,9 +770,7 @@ public class UIContext {
           target.cancelOnEscape()
         }
       }
-      if self.pending.contains(.treeOrder) {
-        self.rebuildTreeOrder(root)
-      }
+      self.ensureTreeOrder(root)
       self.dispatchKeys(input)
     }
     if !input.externalDragEvents.isEmpty || !input.pastedItems.isEmpty {
@@ -762,6 +792,9 @@ public class UIContext {
       // A delayed animation writes nothing yet, but the frame after it must still be drawn.
       self.invalidate(.render)
     }
+    // The offsets written since the last frame — the wheel's, an animation's, a driver's — are
+    // positioned once, before the layout they may call for.
+    self.flushScrollPositions()
 
     if self.pending.contains(.layout) {
       self.layoutPasses &+= 1
@@ -799,11 +832,14 @@ public class UIContext {
       for overlay in self.overlays {
         _ = overlay.layoutSize(ProposedSize(size))
         overlay.calcPosition(.zero)
+        // Positioned directly, not through `layoutPosition`: its paint bounds may have moved.
+        overlay.markPaintBoundsMoved(thread.positionMarkEpoch)
       }
       // At its ideal size, wherever the pointer is: it is moved there by its effect.
       if let preview = self.drag?.preview {
         _ = preview.layoutSize(.unspecified)
         preview.calcPosition(.zero)
+        preview.markPaintBoundsMoved(thread.positionMarkEpoch)
       }
       thread.positionSkipping = false
       if Self.verifiesLayout, self.layoutAnimation == nil {
@@ -850,9 +886,7 @@ public class UIContext {
         self.hitGrid.updateHover(self.parkedInput)
       }
     } else if !pointerEvent, input.isPointerInView, self.pending.contains(.hitGrid), atRest {
-      if self.pending.contains(.treeOrder) {
-        self.rebuildTreeOrder(root)
-      }
+      self.ensureTreeOrder(root)
       self.rebuildHitGrid(graphics)
       self.hitGrid.updateHover(input)
       self.pointerStyleStale = false
@@ -909,7 +943,7 @@ public class UIContext {
   /// check that skipping changes no pixel.
   nonisolated(unsafe) package static var cullsOutsideClips = true
   /// How many elements the last `render` skipped as drawing outside their clip.
-  package private(set) var paintsCulled = 0
+  @exclusivity(unchecked) package private(set) var paintsCulled = 0
 
   /// Whether paint-order element `index`, which says it draws inside its `paintBounds`, misses
   /// `visible` once the effects above it apply. Something casting a shadow or blurred reaches past
@@ -934,9 +968,8 @@ public class UIContext {
   /// those that say they draw where nothing shows: outside their clip, or the window.
   public func render(root: UIElement, _ renderer: Graphics2D) -> Void {
     renderer.theme = self.theme
-    if self.pending.contains(.treeOrder) {
-      self.rebuildTreeOrder(root)
-    }
+    // Written after this frame's update (`afterLayout` work): positioned before it is drawn.
+    self.ensureTreeOrder(root)
     renderer.profiler.set(.elements, self.paintOrder.count)
     if Profiler.isRecording { Profiler.counter("elements", self.paintOrder.count) }
 
@@ -963,11 +996,40 @@ public class UIContext {
     var theme = -1
     let hasThemes = !self.themeOrder.isEmpty
     let culls = Self.cullsOutsideClips
+    // Whole subtrees that draw outside what shows are skipped in one step (H2.2): only where
+    // each entry in them would be culled on its own, so what is drawn is the same.
+    let skips = culls && Self.skipsPaintSubtrees && !self.paintGroups.isEmpty
+    if skips {
+      self.refreshPaintGroupBounds()
+    }
     let window = ClipRect(min: .zero, max: renderer.size)
     var culled = 0
+    var walked = 0
+    var groupsSkipped = 0
+    let count = self.paintOrder.count
+    let verifies = Self.verifiesRender
+    if !self.clipOrder.isEmpty {
+      self.resolveClips(withEffects: true)
+      for index in self.clipGPU.indices {
+        self.clipGPU[index] = -1
+      }
+    }
+    if verifies {
+      self.expectedDrawnEntries(window: window, culls: culls, hasShadows: hasShadows, hasBlurs: hasBlurs)
+      self.renderVerifyDrawn.removeAll(keepingCapacity: true)
+    }
     Profiler.begin("paintOrder")
+    var index = 0
     if self.clipOrder.isEmpty {
-      for index in self.paintOrder.indices {
+      while index < count {
+        if skips, let end = self.skippedPaintGroupEnd(at: index, window) {
+          culled += end - index
+          groupsSkipped += 1
+          index = end
+          continue
+        }
+        defer { index += 1 }
+        walked += 1
         if culls, !(hasShadows && self.paintShadows[index] >= 0), !(hasBlurs && self.paintBlurs[index] >= 0),
            self.paintsOutside(index, window) {
           culled += 1
@@ -989,15 +1051,20 @@ public class UIContext {
         if hasForegrounds {
           self.setForeground(self.paintForegrounds[index], renderer)
         }
+        if verifies { self.renderVerifyDrawn.append(Int32(index)) }
         let effect = self.paintEffects[index]
         self.paintOrder[index].render(renderer, effect < 0 ? .identity : self.effectResolved[effect])
       }
     } else {
-      self.resolveClips(withEffects: true)
-      for index in self.clipGPU.indices {
-        self.clipGPU[index] = -1
-      }
-      for index in self.paintOrder.indices {
+      while index < count {
+        if skips, let end = self.skippedPaintGroupEnd(at: index, window) {
+          culled += end - index
+          groupsSkipped += 1
+          index = end
+          continue
+        }
+        defer { index += 1 }
+        walked += 1
         let clip = self.paintClips[index]
         // Nothing under an empty clip can show.
         if clip >= 0, self.clipResolved[clip].isEmpty { continue }
@@ -1028,6 +1095,7 @@ public class UIContext {
         if hasForegrounds {
           self.setForeground(self.paintForegrounds[index], renderer)
         }
+        if verifies { self.renderVerifyDrawn.append(Int32(index)) }
         let effect = self.paintEffects[index]
         self.paintOrder[index].render(renderer, effect < 0 ? .identity : self.effectResolved[effect])
       }
@@ -1035,6 +1103,11 @@ public class UIContext {
     }
     Profiler.end("paintOrder")
     self.paintsCulled = culled
+    self.paintsWalked = walked
+    self.paintGroupsSkipped = groupsSkipped
+    if verifies {
+      self.checkRenderVerification()
+    }
     if let drag = self.drag, self.ghostID != nil, drag.ghostEnd > drag.ghostStart,
        drag.ghostEnd <= self.paintOrder.count {
       // The dragged element once more, lifted to the pointer: above everything, outside every
@@ -1211,6 +1284,7 @@ public class UIContext {
   /// past its end, or along an axis it does not scroll — on to the scroll views around it.
   private func routeScroll(_ input: Input) -> Void {
     guard !self.scrollOrder.isEmpty else { return }
+    self.flushScrollPositions()
     self.resolveClips(withEffects: false)
     let point = input.mousePosition
     var remaining = input.scrollDelta
@@ -1246,6 +1320,7 @@ public class UIContext {
 
   /// Focuses the innermost focusable element under a click, or none when it hits none.
   private func routeFocus(_ input: Input) -> Void {
+    self.flushScrollPositions()
     self.resolveClips(withEffects: false)
     let point = input.mousePosition
     // Pre-order, so walking it backwards meets an element before the ones it is inside.
@@ -1335,6 +1410,8 @@ public class UIContext {
 
   // Mapped topmost first, so every cell's list comes out in hit order without a sort.
   private func rebuildHitGrid(_ renderer: Graphics2D) -> Void {
+    // Hit where it is drawn: the offsets written so far, positioned.
+    self.flushScrollPositions()
     self.hitGrid.reset()
     if !self.clipOrder.isEmpty {
       self.resolveClips(withEffects: false)
@@ -1438,7 +1515,7 @@ public class UIContext {
   /// there are none.
   private func routeExternal(_ input: Input, root: UIElement, blocked: Bool) -> Void {
     if !input.externalDragEvents.isEmpty {
-      if self.pending.contains(.treeOrder) { self.rebuildTreeOrder(root) }
+      self.ensureTreeOrder(root)
       for event in input.externalDragEvents {
         switch event {
         case .drag(let point, let items):
@@ -1483,6 +1560,7 @@ public class UIContext {
   private func routeDrop(_ drag: DragSession) -> Void {
     var found: DropDestinationBase? = nil
     if let payload = drag.payload, !self.dropOrder.isEmpty {
+      self.flushScrollPositions()
       self.resolveClips(withEffects: false)
       let point = drag.pointer
       // Pre-order, so walking it backwards meets a destination before the ones it is inside.
@@ -1505,10 +1583,68 @@ public class UIContext {
 
   // MARK: - Tree order
 
+  /// The roles `collect` tests, as bits of `UIElement.roleBits`.
+  private enum RoleBits {
+    static let renderable: UInt16 = 1 << 0
+    static let hittable: UInt16 = 1 << 1
+    static let scrollView: UInt16 = 1 << 2
+    static let keyPress: UInt16 = 1 << 3
+    static let dropDestination: UInt16 = 1 << 4
+    static let focusable: UInt16 = 1 << 5
+    static let shadow: UInt16 = 1 << 6
+    static let blur: UInt16 = 1 << 7
+    static let themeScope: UInt16 = 1 << 8
+    static let textStyle: UInt16 = 1 << 9
+    static let singleChild: UInt16 = 1 << 10
+    static let multiChild: UInt16 = 1 << 11
+    /// A lazy stack, whose rows the tree order splices in (H6.4).
+    static let rowSplicer: UInt16 = 1 << 12
+    /// A `Background`: its paint bounds follow its shape, which changes without layout.
+    static let background: UInt16 = 1 << 13
+    static let computed: UInt16 = 1 << 15
+  }
+
+  private static func roleBits(of element: UIElement) -> UInt16 {
+    var bits = RoleBits.computed
+    if element is UIRenderableElement { bits |= RoleBits.renderable }
+    if element is any Hittable { bits |= RoleBits.hittable }
+    if element is ScrollView { bits |= RoleBits.scrollView }
+    if element is KeyPressElement { bits |= RoleBits.keyPress }
+    if element is DropDestinationBase { bits |= RoleBits.dropDestination }
+    if element is FocusableElement { bits |= RoleBits.focusable }
+    if element is ShadowElement { bits |= RoleBits.shadow }
+    if element is BlurElement { bits |= RoleBits.blur }
+    if element is ThemeScopeElement { bits |= RoleBits.themeScope }
+    if element is TextStyleElement { bits |= RoleBits.textStyle }
+    if element is SingleChildElement { bits |= RoleBits.singleChild }
+    if element is MultiChildElement { bits |= RoleBits.multiChild }
+    if element is any TreeRowSplicing { bits |= RoleBits.rowSplicer }
+    if element is Background { bits |= RoleBits.background }
+    return bits
+  }
+
+  private static func refill<T>(_ array: inout [T], _ value: T, _ count: Int) {
+    array.removeAll(keepingCapacity: true)
+    array.append(contentsOf: repeatElement(value, count: count))
+  }
+
+  /// Every list the tree order rebuilds, whole, from the tree. Bumped by each: a lazy stack's
+  /// record of its range is good for the rebuild it was made in (and the splices after it).
+  private var treeEpoch: UInt32 = 0
+  /// How many times the tree order was rebuilt whole, and how many times a lazy stack's rows
+  /// were spliced into it instead. For tests.
+  package private(set) var treeRebuilds = 0
+  package private(set) var treeSplices = 0
+
   private func rebuildTreeOrder(_ root: UIElement) -> Void {
     #if MG_PROFILER
     self.profilerTreeStale = true
     #endif
+    self.treeRebuilds &+= 1
+    self.treeEpoch &+= 1
+    if self.treeEpoch == 0 { self.treeEpoch = 1 }
+    self.pendingSplices.removeAll(keepingCapacity: true)
+    self.rowSplicers.removeAll(keepingCapacity: true)
     self.paintOrder.removeAll(keepingCapacity: true)
     self.paintEffects.removeAll(keepingCapacity: true)
     self.paintShadows.removeAll(keepingCapacity: true)
@@ -1545,6 +1681,9 @@ public class UIContext {
     self.keyNeedsFocus.removeAll(keepingCapacity: true)
     self.dropOrder.removeAll(keepingCapacity: true)
     self.dropClips.removeAll(keepingCapacity: true)
+    self.paintGroups.removeAll(keepingCapacity: true)
+    self.paintGroupElements.removeAll(keepingCapacity: true)
+    self.collectGhosts = 0
     if let drag = self.drag {
       drag.ghostStart = 0
       drag.ghostEnd = 0
@@ -1553,7 +1692,7 @@ public class UIContext {
     self.modalKeyStart = 0
     self.modalScrollStart = 0
     self.modalDropStart = 0
-    self.collect(root, effect: -1, clip: -1, shadow: -1, blur: -1, foreground: -1, theme: -1, key: -1, hit: -1, spine: -1, inFocusable: false, leaving: false, noHit: false)
+    self.collect(root, effect: -1, clip: -1, shadow: -1, blur: -1, foreground: -1, theme: -1, key: -1, hit: -1, group: -1, spine: -1, inFocusable: false, leaving: false, noHit: false)
     for overlay in self.overlays {
       // Everything collected before a modal is under it. The last one wins; popovers above it
       // stay live.
@@ -1565,20 +1704,28 @@ public class UIContext {
       }
       // Drawn with the theme of the scope it was shown from: it is mounted in its anchor.
       let theme = self.themeScopeCount > 0 ? overlay.nearestAncestor(ThemeScopeElement.self)?.collectIndex ?? -1 : -1
-      self.collect(overlay, effect: -1, clip: -1, shadow: -1, blur: -1, foreground: -1, theme: theme, key: -1, hit: -1, spine: -1, inFocusable: false, leaving: false, noHit: false)
+      self.collect(overlay, effect: -1, clip: -1, shadow: -1, blur: -1, foreground: -1, theme: theme, key: -1, hit: -1, group: -1, spine: -1, inFocusable: false, leaving: false, noHit: false)
     }
     // Last, so it draws over the popovers too; as if leaving, so it is drawn and never hit.
     if let preview = self.drag?.preview {
-      self.collect(preview, effect: -1, clip: -1, shadow: -1, blur: -1, foreground: -1, theme: -1, key: -1, hit: -1, spine: -1, inFocusable: false, leaving: true, noHit: false)
+      self.collectingPreview = true
+      self.collect(preview, effect: -1, clip: -1, shadow: -1, blur: -1, foreground: -1, theme: -1, key: -1, hit: -1, group: -1, spine: -1, inFocusable: false, leaving: true, noHit: false)
+      self.collectingPreview = false
     }
-    self.effectResolved = Array(repeating: .identity, count: self.effectOrder.count)
-    self.shadowResolved = Array(repeating: ShadowState(color: .zero, sigma: 0, offset: .zero), count: self.shadowOrder.count)
-    self.blurResolved = Array(repeating: 0, count: self.blurOrder.count)
-    self.clipResolved = Array(repeating: ClipRect(min: .zero, max: .zero), count: self.clipOrder.count)
-    self.clipOwnRects = self.clipResolved
-    self.clipRadii = Array(repeating: .zero, count: self.clipOrder.count)
-    self.clipRounded = Array(repeating: -1, count: self.clipOrder.count)
-    self.clipGPU = Array(repeating: -1, count: self.clipOrder.count)
+    // Reused: these were rebuilt with `Array(repeating:)` on every rebuild. `clipOwnRects` fills
+    // on its own, so it does not share a buffer with `clipResolved` and copy on its first write.
+    let clipCount = self.clipOrder.count
+    Self.refill(&self.effectResolved, .identity, self.effectOrder.count)
+    Self.refill(&self.shadowResolved, ShadowState(color: .zero, sigma: 0, offset: .zero), self.shadowOrder.count)
+    Self.refill(&self.blurResolved, 0, self.blurOrder.count)
+    Self.refill(&self.clipResolved, ClipRect(min: .zero, max: .zero), clipCount)
+    Self.refill(&self.clipOwnRects, ClipRect(min: .zero, max: .zero), clipCount)
+    Self.refill(&self.clipRadii, .zero, clipCount)
+    Self.refill(&self.clipRounded, -1, clipCount)
+    Self.refill(&self.clipGPU, -1, clipCount)
+    self.rebuildPaintGroupHeads()
+    // Every group is new: its bounds are computed before the next draw.
+    self.paintGroupBoundsStale = true
 
     // Hidden, on its way out, or under a modal: it loses focus. Not here, which may be inside
     // `render`, where a handler's invalidation would be dropped with the finished render's: at the
@@ -1608,24 +1755,36 @@ public class UIContext {
     return index >= modalIndex
   }
 
+  /// How many entries the lists other than the paint, hit, effect, foreground and group lists
+  /// hold: what a lazy stack's rows must leave unchanged to be spliced. They only grow while
+  /// collecting.
+  private var structureCount: Int {
+    self.clipOrder.count &+ self.shadowOrder.count &+ self.blurOrder.count
+      &+ self.themeOrder.count &+ self.scrollOrder.count &+ self.keyOrder.count
+      &+ self.dropOrder.count &+ self.focusOrder.count
+  }
+
   // Filtered through the registries rather than `mounted`, so only elements that chose to
   // register themselves are drawn and hit-tested.
   //
   // `effect` is the nearest effect above, as an index into `effectOrder`, and `clip` the
   // nearest clip, into `clipOrder`, `shadow` the nearest shadow, into `shadowOrder`, and `blur`
   // the nearest blur, into `blurOrder`, and `key` the nearest key handler, into `keyOrder`.
+  // `group` is the nearest paint group above, into `paintGroups`.
   // `spine` is the outermost key handler this element is reached from through single-child
   // elements only, or -1, and `inFocusable` is true under a focusable element. `leaving` is true under a child playing its
   // removal transition: still drawn, but no longer hit, focused or offered keys.
   private func collect(
     _ element: UIElement, effect: Int, clip: Int, shadow: Int, blur: Int, foreground: Int, theme: Int, key: Int, hit: Int,
-    spine: Int, inFocusable: Bool, leaving: Bool, noHit: Bool
+    group: Int, spine: Int, inFocusable: Bool, leaving: Bool, noHit: Bool
   ) -> Void {
     // Still laid out, but nothing under it is drawn, hit or scrolled.
     guard !element.isHidden else { return }
     let isGhost = self.ghostID == ObjectIdentifier(element)
+    let ghostsBefore = self.collectGhosts
     if isGhost {
       self.drag?.ghostStart = self.paintOrder.count
+      self.collectGhosts &+= 1
     }
     defer {
       if isGhost {
@@ -1640,11 +1799,17 @@ public class UIContext {
     var theme = theme
     var key = key
     var hit = hit
+    var group = group
     var spine = spine
     var inFocusable = inFocusable
     let leaving = leaving || element.isLeaving
-    // `.allowsHitTesting(false)`: drawn, but the pointer passes through to what is under it.
+    // `.allowsHitTesting(false)`: drawn, but the pointer passes through it and everything in it.
     let noHit = noHit || !element.allowsHitTesting
+    let outerClip = clip
+    let paintStart = self.paintOrder.count
+    let clipsBefore = self.clipOrder.count
+    let shadowsBefore = self.shadowOrder.count
+    let blursBefore = self.blurOrder.count
 
     // Not exclusive with drawing: a sliding `Background` draws itself with its own slide.
     if element.hasEffect {
@@ -1652,9 +1817,28 @@ public class UIContext {
       effect = self.effectOrder.count
       self.effectOrder.append(element)
     }
-    if let renderable = element as? UIRenderableElement,
-       self.renderableViews[ObjectIdentifier(renderable)] != nil {
-      self.paintOrder.append(renderable)
+    // Which roles it plays: found by casting the first time, then read from the bits.
+    var roles = element.roleBits
+    if roles & RoleBits.computed == 0 {
+      roles = Self.roleBits(of: element)
+      element.roleBits = roles
+    }
+    // A paint group (H2.2), kept if two or more entries end up under it. Not for a drawing
+    // element with no children of its own (a text, a shape): it is one entry.
+    let groupIndex = self.paintGroups.count
+    let makesGroup = roles & RoleBits.renderable == 0 || roles & (RoleBits.singleChild | RoleBits.multiChild) != 0
+    let effectsAfterOwn = self.effectOrder.count
+    if makesGroup {
+      self.paintGroups.append(PaintGroup(
+        start: Int32(paintStart), end: Int32(paintStart), skipTo: Int32(groupIndex + 1), parent: Int32(group),
+        clip: Int32(outerClip), effect: Int32(effect), effectsFrom: Int32(effectsAfterOwn), effectsTo: Int32(effectsAfterOwn),
+        flags: 0, bounds: ClipRect(min: .zero, max: .zero)
+      ))
+      self.paintGroupElements.append(element)
+    }
+    if roles & RoleBits.renderable != 0,
+       self.renderableViews[ObjectIdentifier(element)] != nil {
+      self.paintOrder.append(unsafeDowncast(element, to: UIRenderableElement.self))
       self.paintEffects.append(effect)
       self.paintShadows.append(shadow)
       self.paintBlurs.append(blur)
@@ -1662,21 +1846,22 @@ public class UIContext {
       self.paintThemes.append(theme)
       self.paintClips.append(clip)
     }
-    if !leaving, !noHit, let hittable = element as? any Hittable,
+    if !leaving, !noHit, roles & RoleBits.hittable != 0, let hittable = element as? any Hittable,
        self.hittableViews[ObjectIdentifier(hittable)] != nil {
       self.hitParents.append(Int32(hit))
       hit = self.hitOrder.count
       self.hitOrder.append(hittable)
       self.hitClips.append(clip)
     }
-    if !leaving, !noHit, let scrollView = element as? ScrollView,
-       self.scrollViews[ObjectIdentifier(scrollView)] != nil {
-      self.scrollOrder.append(scrollView)
+    if !leaving, !noHit, roles & RoleBits.scrollView != 0,
+       self.scrollViews[ObjectIdentifier(element)] != nil {
+      self.scrollOrder.append(unsafeDowncast(element, to: ScrollView.self))
       self.scrollClips.append(clip)
     }
     // Before the focusable check: `.focusable().onKeyPress` puts the handler around the element.
-    if !leaving, let handler = element as? KeyPressElement,
-       self.keyHandlers[ObjectIdentifier(handler)] != nil {
+    if !leaving, roles & RoleBits.keyPress != 0,
+       self.keyHandlers[ObjectIdentifier(element)] != nil {
+      let handler = unsafeDowncast(element, to: KeyPressElement.self)
       self.keyParents.append(key)
       self.keyNeedsFocus.append(inFocusable)
       key = self.keyOrder.count
@@ -1685,13 +1870,14 @@ public class UIContext {
       }
       self.keyOrder.append(handler)
     }
-    if !leaving, !noHit, !self.dropTargets.isEmpty, let target = element as? DropDestinationBase,
-       self.dropTargets[ObjectIdentifier(target)] != nil {
-      self.dropOrder.append(target)
+    if !leaving, !noHit, roles & RoleBits.dropDestination != 0, !self.dropTargets.isEmpty,
+       self.dropTargets[ObjectIdentifier(element)] != nil {
+      self.dropOrder.append(unsafeDowncast(element, to: DropDestinationBase.self))
       self.dropClips.append(clip)
     }
-    if !leaving, let focusable = element as? FocusableElement,
-       self.focusables[ObjectIdentifier(focusable)] != nil {
+    if !leaving, roles & RoleBits.focusable != 0,
+       self.focusables[ObjectIdentifier(element)] != nil {
+      let focusable = unsafeDowncast(element, to: FocusableElement.self)
       self.focusOrder.append(focusable)
       self.focusClips.append(clip)
       // Still reached with Tab, but a click passes through it.
@@ -1707,28 +1893,32 @@ public class UIContext {
       inFocusable = true
     }
     // After the element itself, like a clip: it shadows what is under it.
-    if let shadowElement = element as? ShadowElement {
+    if roles & RoleBits.shadow != 0 {
       self.shadowParents.append(shadow)
       self.shadowEffects.append(effect)
       self.shadowClips.append(clip)
       shadow = self.shadowOrder.count
-      self.shadowOrder.append(shadowElement)
+      self.shadowOrder.append(unsafeDowncast(element, to: ShadowElement.self))
     }
     // After the element itself, like a shadow: it blurs what is under it.
-    if let blurElement = element as? BlurElement {
+    if roles & RoleBits.blur != 0 {
       self.blurParents.append(blur)
       self.blurEffects.append(effect)
       blur = self.blurOrder.count
-      self.blurOrder.append(blurElement)
+      self.blurOrder.append(unsafeDowncast(element, to: BlurElement.self))
     }
-    if self.themeScopeCount > 0, let scope = element as? ThemeScopeElement, scope.mounted {
+    if roles & RoleBits.themeScope != 0, self.themeScopeCount > 0, element.mounted {
+      let scope = unsafeDowncast(element, to: ThemeScopeElement.self)
       theme = self.themeOrder.count
       scope.collectIndex = theme
       self.themeOrder.append(scope)
     }
-    if let style = element as? TextStyleElement, style.displayedForeground != nil {
-      foreground = self.foregroundOrder.count
-      self.foregroundOrder.append(style)
+    if roles & RoleBits.textStyle != 0 {
+      let style = unsafeDowncast(element, to: TextStyleElement.self)
+      if style.displayedForeground != nil {
+        foreground = self.foregroundOrder.count
+        self.foregroundOrder.append(style)
+      }
     }
     // After the element itself: a clip keeps in what is under it, not the element.
     if element.clipRect != nil {
@@ -1738,14 +1928,747 @@ public class UIContext {
       self.clipOrder.append(element)
     }
     // A container ends the spine: a handler around a stack is not any one focusable's.
-    if !(element is SingleChildElement) {
+    if roles & RoleBits.singleChild == 0 {
       spine = -1
+    }
+    if makesGroup {
+      group = groupIndex
+    }
+    // A lazy stack records where its rows went and what they were collected under, so the
+    // rows alone can be collected again when it mounts or unmounts some (H6.4).
+    let splices = roles & RoleBits.rowSplicer != 0
+    var record = TreeRowRecord()
+    var structureBefore = 0
+    var splicersBefore = 0
+    if splices {
+      record.effect = Int32(effect)
+      record.clip = Int32(clip)
+      record.shadow = Int32(shadow)
+      record.blur = Int32(blur)
+      record.foreground = Int32(foreground)
+      record.theme = Int32(theme)
+      record.key = Int32(key)
+      record.hit = Int32(hit)
+      record.inFocusable = inFocusable
+      record.leaving = leaving
+      record.noHit = noHit
+      record.paintStart = Int32(self.paintOrder.count)
+      record.hitStart = Int32(self.hitOrder.count)
+      record.foregroundStart = Int32(self.foregroundOrder.count)
+      record.effectStart = Int32(self.effectOrder.count)
+      structureBefore = self.structureCount
+      splicersBefore = self.rowSplicers.count
     }
     element.forEachChildInPaintOrder {
       self.collect(
         $0, effect: effect, clip: clip, shadow: shadow, blur: blur, foreground: foreground, theme: theme, key: key, hit: hit,
-        spine: spine, inFocusable: inFocusable, leaving: leaving, noHit: noHit
+        group: group, spine: spine, inFocusable: inFocusable, leaving: leaving, noHit: noHit
       )
     }
+    if makesGroup {
+      let end = self.paintOrder.count
+      if end - paintStart >= 2 {
+        // Skipped whole only where each entry would be culled on its own (see
+        // `skippedPaintGroupEnd`): none under a shadow or blur, the clips inside within the one
+        // it is under, nothing dragged, no drag preview — and all drawn with one effect, which
+        // `effectsTo` says.
+        let unskippable = shadow >= 0 || blur >= 0 || self.shadowOrder.count != shadowsBefore
+          || self.blurOrder.count != blursBefore
+          || (outerClip < 0 && self.clipOrder.count != clipsBefore)
+          || self.collectGhosts != ghostsBefore || self.collectingPreview
+        self.paintGroups[groupIndex].end = Int32(end)
+        self.paintGroups[groupIndex].skipTo = Int32(self.paintGroups.count)
+        self.paintGroups[groupIndex].effectsTo = Int32(self.effectOrder.count)
+        self.paintGroups[groupIndex].flags = unskippable ? PaintGroup.unskippable : 0
+      } else {
+        // Fewer than two entries: no group was kept under it either.
+        self.paintGroups.removeLast()
+        self.paintGroupElements.removeLast()
+      }
+    }
+    if splices {
+      record.paintEnd = Int32(self.paintOrder.count)
+      record.hitEnd = Int32(self.hitOrder.count)
+      record.foregroundEnd = Int32(self.foregroundOrder.count)
+      record.effectEnd = Int32(self.effectOrder.count)
+      record.plain = self.structureCount == structureBefore && self.rowSplicers.count == splicersBefore
+        && self.collectGhosts == ghostsBefore && !self.collectingPreview
+      record.group = makesGroup && groupIndex < self.paintGroups.count && self.paintGroupElements[groupIndex] === element
+        ? Int32(groupIndex) : -1
+      record.epoch = self.treeEpoch
+      let splicer = (element as! any TreeRowSplicing)
+      splicer.treeRecord = record
+      self.rowSplicers.append(element)
+    }
   }
+
+  // MARK: - Paint groups (H2.2)
+
+  /// A subtree of two or more entries of `paintOrder`, `start..<end`: what `render` skips in one
+  /// step when the union of its paint bounds misses what shows. Groups are in pre-order like the
+  /// elements they stand for; `skipTo` is the first group after this one's subtree, `parent` the
+  /// group around it, or -1.
+  private struct PaintGroup {
+    var start: Int32
+    var end: Int32
+    var skipTo: Int32
+    var parent: Int32
+    /// The clip the group's element is drawn under: every clip inside lies within it.
+    var clip: Int32
+    /// The effect its element and what is directly under it are drawn with, or -1.
+    var effect: Int32
+    /// The effects pushed inside it, `effectsFrom..<effectsTo` of `effectOrder`: with any, its
+    /// entries are not all drawn with `effect`, and it is not skipped whole.
+    var effectsFrom: Int32
+    var effectsTo: Int32
+    var flags: UInt8
+    /// The union of its entries' paint bounds, in layout coordinates, as of the last refresh.
+    var bounds: ClipRect
+
+    /// Never skipped whole: a shadow, a blur, an effect inside, a clip inside with none above,
+    /// the dragged element or the drag preview. Set when collected.
+    static let unskippable: UInt8 = 1 << 0
+    /// An entry draws anywhere (`paintBounds` nil). Set when the bounds are refreshed.
+    static let unbounded: UInt8 = 1 << 1
+  }
+
+  @exclusivity(unchecked) private var paintGroups: [PaintGroup] = []
+  /// The element each group stands for, whose stamps say whether its bounds may have moved.
+  @exclusivity(unchecked) private var paintGroupElements: [UIElement] = []
+  /// For each entry of `paintOrder`, the outermost group starting there, or -1.
+  @exclusivity(unchecked) private var paintGroupHead: [Int32] = []
+  /// Every group's bounds are to be computed afresh: the groups were rebuilt.
+  @exclusivity(unchecked) private var paintGroupBoundsStale = true
+  /// The positioning epoch of the last bounds refresh: stamps after it mark what moved since.
+  @exclusivity(unchecked) private var paintBoundsCleanStamp: UInt32 = 0
+  private var collectGhosts = 0
+  private var collectingPreview = false
+
+  /// Whether `render` skips whole subtrees that draw outside what shows. Off only to compare.
+  nonisolated(unsafe) package static var skipsPaintSubtrees = true
+  /// How many entries the last `render` walked one by one, and how many groups it skipped whole.
+  @exclusivity(unchecked) package private(set) var paintsWalked = 0
+  @exclusivity(unchecked) package private(set) var paintGroupsSkipped = 0
+  /// How many groups the last bounds refresh recomputed. For tests.
+  @exclusivity(unchecked) package private(set) var paintGroupsRefreshed = 0
+
+  private func rebuildPaintGroupHeads() {
+    Self.refill(&self.paintGroupHead, -1, self.paintOrder.count)
+    // Last to first, so an outer group, which comes before the groups inside it, wins.
+    var g = self.paintGroups.count - 1
+    while g >= 0 {
+      self.paintGroupHead[Int(self.paintGroups[g].start)] = Int32(g)
+      g -= 1
+    }
+  }
+
+  @inline(__always)
+  private static func isStamp(_ stamp: UInt32, after clean: UInt32) -> Bool {
+    Int32(bitPattern: stamp &- clean) > 0
+  }
+
+  /// Recomputes the bounds of the groups in which something was positioned since the last
+  /// refresh, or every group after a rebuild. O(groups and entries in what moved), plus the
+  /// top-level groups.
+  private func refreshPaintGroupBounds() {
+    let thread = ThreadState.current
+    let clean = self.paintBoundsCleanStamp
+    let force = self.paintGroupBoundsStale
+    var refreshed = 0
+    var g = 0
+    let count = self.paintGroups.count
+    while g < count {
+      g = self.refreshPaintGroup(g, force: force, clean: clean, &refreshed)
+    }
+    self.paintGroupsRefreshed = refreshed
+    self.paintGroupBoundsStale = false
+    // What is positioned from now on is stamped later than this.
+    self.paintBoundsCleanStamp = thread.positionMarkEpoch
+    thread.positionMarkEpoch &+= 1
+  }
+
+  /// Refreshes group `g` if anything in it moved, and returns the group after its subtree.
+  /// Recurses only as deep as groups nest.
+  private func refreshPaintGroup(_ g: Int, force: Bool, clean: UInt32, _ refreshed: inout Int) -> Int {
+    let skipTo = Int(self.paintGroups[g].skipTo)
+    var forceInside = force
+    if !force {
+      let element = self.paintGroupElements[g]
+      guard Self.isStamp(element.paintBoundsStamp, after: clean) else { return skipTo }
+      // Positioned itself: what is under it may have moved without being positioned.
+      forceInside = Self.isStamp(element.paintBoundsSelfStamp, after: clean)
+    }
+    refreshed += 1
+    var low = float2(repeating: .greatestFiniteMagnitude)
+    var high = float2(repeating: -.greatestFiniteMagnitude)
+    var unbounded = false
+    var index = Int(self.paintGroups[g].start)
+    let end = Int(self.paintGroups[g].end)
+    var child = g + 1
+    while index < end {
+      if child < skipTo, Int(self.paintGroups[child].start) == index {
+        let next = self.refreshPaintGroup(child, force: forceInside, clean: clean, &refreshed)
+        let inner = self.paintGroups[child]
+        if inner.flags & PaintGroup.unbounded != 0 {
+          unbounded = true
+        } else {
+          low = simd_min(low, inner.bounds.min)
+          high = simd_max(high, inner.bounds.max)
+        }
+        index = Int(inner.end)
+        child = next
+      } else {
+        let entry = self.paintOrder[index]
+        if let bounds = entry.paintBounds {
+          low = simd_min(low, bounds.min)
+          high = simd_max(high, bounds.max)
+          if entry.roleBits & RoleBits.background != 0 {
+            // Its shape changes kind without layout: its whole frame, which every kind fits in.
+            let background = unsafeDowncast(entry, to: Background.self)
+            low = simd_min(low, background.position)
+            high = simd_max(high, background.position + background.size)
+          }
+        } else {
+          unbounded = true
+        }
+        index += 1
+      }
+    }
+    self.paintGroups[g].bounds = ClipRect(min: low, max: high)
+    if unbounded {
+      self.paintGroups[g].flags |= PaintGroup.unbounded
+    } else {
+      self.paintGroups[g].flags &= ~PaintGroup.unbounded
+    }
+    return skipTo
+  }
+
+  /// Where the walk goes on from when the groups starting at paint entry `index` let it skip
+  /// one whole, or nil: the outermost group whose bounds, moved by its effect, miss what it is
+  /// drawn under (its clip, or the window). Each entry in it would be culled on its own: its
+  /// bounds lie within the group's and the clips inside within the group's.
+  @inline(__always)
+  private func skippedPaintGroupEnd(at index: Int, _ window: ClipRect) -> Int? {
+    var g = Int(self.paintGroupHead[index])
+    while g >= 0 {
+      let group = self.paintGroups[g]
+      if group.flags == 0, group.effectsTo == group.effectsFrom {
+        var visible = window
+        if group.clip >= 0 {
+          visible = self.clipResolved[Int(group.clip)]
+          // Nothing under an empty clip shows, and nothing under it is drawn.
+          if visible.isEmpty { return Int(group.end) }
+        }
+        var min = group.bounds.min
+        var max = group.bounds.max
+        if group.effect >= 0 {
+          let state = self.effectResolved[Int(group.effect)]
+          let a = state.apply(to: min)
+          let b = state.apply(to: max)
+          min = simd_min(a, b)
+          max = simd_max(a, b)
+        }
+        if max.x <= visible.min.x || max.y <= visible.min.y || min.x >= visible.max.x || min.y >= visible.max.y {
+          return Int(group.end)
+        }
+      }
+      // Shows, or may: the outermost group inside it starting at the same entry, if any.
+      let next = g + 1
+      guard next < self.paintGroups.count, Int(self.paintGroups[next].parent) == g,
+            self.paintGroups[next].start == group.start
+      else { return nil }
+      g = next
+    }
+    return nil
+  }
+
+  // MARK: - Render verification
+
+  /// `METALGRAPHICS_RENDER_VERIFY=1` (debug builds): each `render` also walks `paintOrder` with
+  /// no subtree skipped and fails when what it would draw differs from what was drawn.
+  package nonisolated(unsafe) static var verifiesRender: Bool = {
+    #if DEBUG
+    return ProcessInfo.processInfo.environment["METALGRAPHICS_RENDER_VERIFY"] == "1"
+    #else
+    return false
+    #endif
+  }()
+  /// How many frames a render verification found drawn differently. What tests read.
+  package nonisolated(unsafe) static var renderVerifyFailures = 0
+  private var renderVerifyExpected: [Int32] = []
+  @exclusivity(unchecked) private var renderVerifyDrawn: [Int32] = []
+
+  /// The entries a walk that skips no subtree draws, by the same per-entry rules as `render`.
+  private func expectedDrawnEntries(window: ClipRect, culls: Bool, hasShadows: Bool, hasBlurs: Bool) {
+    self.renderVerifyExpected.removeAll(keepingCapacity: true)
+    let clips = !self.clipOrder.isEmpty
+    for index in self.paintOrder.indices {
+      let clip = clips ? self.paintClips[index] : -1
+      if clip >= 0, self.clipResolved[clip].isEmpty { continue }
+      if culls, !(hasShadows && self.paintShadows[index] >= 0), !(hasBlurs && self.paintBlurs[index] >= 0),
+         self.paintsOutside(index, clip < 0 ? window : self.clipResolved[clip]) {
+        continue
+      }
+      self.renderVerifyExpected.append(Int32(index))
+    }
+  }
+
+  private func checkRenderVerification() {
+    guard self.renderVerifyExpected != self.renderVerifyDrawn else { return }
+    Self.renderVerifyFailures += 1
+    var first = 0
+    while first < min(self.renderVerifyExpected.count, self.renderVerifyDrawn.count),
+          self.renderVerifyExpected[first] == self.renderVerifyDrawn[first] {
+      first += 1
+    }
+    let expected = first < self.renderVerifyExpected.count ? Int(self.renderVerifyExpected[first]) : -1
+    let drawn = first < self.renderVerifyDrawn.count ? Int(self.renderVerifyDrawn[first]) : -1
+    let element = expected >= 0 ? "\(type(of: self.paintOrder[expected]))" : "nothing"
+    print("render verify: \(self.renderVerifyDrawn.count) entries drawn, \(self.renderVerifyExpected.count) without skipping; first difference at \(first): expected \(expected) (\(element)), drew \(drawn)")
+    assertionFailure("render verify: skipping subtrees changed what is drawn")
+  }
+
+  // MARK: - Splicing lazy rows (H6.4)
+
+  /// Lazy stacks in the tree order, recorded by the last rebuild: their ranges move with a splice.
+  private var rowSplicers: [UIElement] = []
+  /// Lazy stacks whose rows changed since the tree order was last brought up to date, and nothing
+  /// else did: each has its range replaced by its rows collected alone.
+  private var pendingSplices: [UIElement] = []
+  /// The lazy stack whose rows are being mounted or unmounted, while it is: registrations from
+  /// inside it are its rows' and are spliced, not a reason to rebuild the whole order.
+  private var spliceRegion: UIElement? = nil
+  private var spliceRegionTouched = false
+
+  /// Off (`METALGRAPHICS_TREE_SPLICE=0`), a lazy stack's rows changing rebuilds the whole tree
+  /// order, as before H6.4: to compare.
+  package nonisolated(unsafe) static var splicesTreeOrder = ProcessInfo.processInfo.environment["METALGRAPHICS_TREE_SPLICE"] != "0"
+
+  /// `METALGRAPHICS_TREE_VERIFY=1` (debug builds): after each splice, rebuilds the whole tree
+  /// order and fails when any list differs from what the splice left.
+  package nonisolated(unsafe) static var verifiesTree: Bool = {
+    #if DEBUG
+    return ProcessInfo.processInfo.environment["METALGRAPHICS_TREE_VERIFY"] == "1"
+    #else
+    return false
+    #endif
+  }()
+  package nonisolated(unsafe) static var treeVerifyFailures = 0
+
+  /// Registrations and unregistrations change the tree order: the whole of it, unless they come
+  /// from the rows a lazy stack is mounting or unmounting.
+  private func treeOrderChanged(_ element: UIElement) {
+    if let region = self.spliceRegion, element.isContained(in: region) {
+      self.spliceRegionTouched = true
+      return
+    }
+    self.invalidate(.treeOrder)
+  }
+
+  private func hittableChanged(_ view: any Hittable) {
+    if self.spliceRegion != nil, let element = view as? UIElement {
+      self.treeOrderChanged(element)
+    } else {
+      self.invalidate(.treeOrder)
+    }
+  }
+
+  /// `stack` is about to mount or unmount rows. Returns whether this call opened the region;
+  /// pass that to `endRowChanges`. One stack at a time: inside another's, a stack's rows count
+  /// as a change of the whole order.
+  func beginRowChanges(_ stack: UIElement) -> Bool {
+    guard self.spliceRegion == nil else { return false }
+    self.spliceRegion = stack
+    self.spliceRegionTouched = false
+    return true
+  }
+
+  func endRowChanges(_ stack: UIElement, opened: Bool) {
+    guard opened else { return }
+    self.spliceRegion = nil
+    if self.spliceRegionTouched {
+      self.rowsChanged(stack)
+    }
+  }
+
+  /// `stack`'s rows changed: which are mounted, or what they registered. Its range of the tree
+  /// order is replaced before the order is next read, unless the whole order is rebuilt anyway.
+  func rowsChanged(_ stack: UIElement) {
+    guard Self.splicesTreeOrder, !self.pending.contains(.treeOrder) else {
+      self.invalidate(.treeOrder)
+      return
+    }
+    if !self.pendingSplices.contains(where: { $0 === stack }) {
+      self.pendingSplices.append(stack)
+    }
+    // What `.treeOrder` brings with it: the grid stores views in hit order.
+    self.addPending([.hitGrid, .render])
+  }
+
+  /// Brings the tree order up to date: rebuilt whole when anything asked for that, else the
+  /// pending splices applied. What every reader of the order calls first.
+  private func ensureTreeOrder(_ root: UIElement) {
+    self.flushScrollPositions()
+    if self.pending.contains(.treeOrder) {
+      self.rebuildTreeOrder(root)
+    } else if !self.pendingSplices.isEmpty {
+      self.applySplices(root)
+    }
+  }
+
+  private func applySplices(_ root: UIElement) {
+    var index = 0
+    while index < self.pendingSplices.count {
+      // Sound only for plain rows: anything else rebuilds the whole order.
+      if !self.splice(self.pendingSplices[index]) {
+        self.rebuildTreeOrder(root)
+        return
+      }
+      index += 1
+    }
+    self.pendingSplices.removeAll(keepingCapacity: true)
+    #if MG_PROFILER
+    self.profilerTreeStale = true
+    #endif
+    if Self.verifiesTree {
+      self.verifySplicedTree(root)
+    }
+  }
+
+  /// Replaces `element`'s range of the paint, hit and group lists with its rows collected alone,
+  /// at the end of those lists, then moved into place. False when that would not give what a
+  /// whole rebuild gives — the rows add to any other list, nest another lazy stack, hold the
+  /// dragged element, or a group would appear or vanish — and the caller rebuilds instead.
+  /// O(rows) to collect, plus moving what comes after the range in each list.
+  private func splice(_ element: UIElement) -> Bool {
+    guard element.mounted, !element.isHidden, element.roleBits & RoleBits.rowSplicer != 0 else { return false }
+    let splicer = (element as! any TreeRowSplicing)
+    let record = splicer.treeRecord
+    guard record.epoch == self.treeEpoch, record.plain, record.group >= 0 else { return false }
+    let paintStart = Int(record.paintStart), paintEnd = Int(record.paintEnd)
+    let hitStart = Int(record.hitStart), hitEnd = Int(record.hitEnd)
+    let foregroundStart = Int(record.foregroundStart), foregroundEnd = Int(record.foregroundEnd)
+    let effectStart = Int(record.effectStart), effectEnd = Int(record.effectEnd)
+    let stackGroup = Int(record.group)
+    let innerStart = stackGroup + 1
+    let innerEnd = Int(self.paintGroups[stackGroup].skipTo)
+    let paintCount = self.paintOrder.count
+    let hitCount = self.hitOrder.count
+    let foregroundCount = self.foregroundOrder.count
+    let effectCount = self.effectOrder.count
+    let groupCount = self.paintGroups.count
+    let structure = self.structureCount
+    let splicers = self.rowSplicers.count
+    let ghosts = self.collectGhosts
+
+    let effect = Int(record.effect), clip = Int(record.clip), shadow = Int(record.shadow), blur = Int(record.blur)
+    let foreground = Int(record.foreground), theme = Int(record.theme), key = Int(record.key), hit = Int(record.hit)
+    let inFocusable = record.inFocusable, leaving = record.leaving, noHit = record.noHit
+    element.forEachChildInPaintOrder {
+      self.collect(
+        $0, effect: effect, clip: clip, shadow: shadow, blur: blur, foreground: foreground, theme: theme, key: key, hit: hit,
+        group: stackGroup, spine: -1, inFocusable: inFocusable, leaving: leaving, noHit: noHit
+      )
+    }
+    guard self.structureCount == structure, self.rowSplicers.count == splicers, self.collectGhosts == ghosts else {
+      return false
+    }
+    let newPaint = self.paintOrder.count - paintCount
+    let newHit = self.hitOrder.count - hitCount
+    let newForegrounds = self.foregroundOrder.count - foregroundCount
+    let newEffects = self.effectOrder.count - effectCount
+    let newGroups = self.paintGroups.count - groupCount
+    let paintDelta = newPaint - (paintEnd - paintStart)
+    let hitDelta = newHit - (hitEnd - hitStart)
+    let foregroundDelta = newForegrounds - (foregroundEnd - foregroundStart)
+    let effectDelta = newEffects - (effectEnd - effectStart)
+    let groupDelta = newGroups - (innerEnd - innerStart)
+    // The stack's group and those around it keep two entries or more, or they would vanish.
+    var ancestor = stackGroup
+    while ancestor >= 0 {
+      let group = self.paintGroups[ancestor]
+      if Int(group.end - group.start) + paintDelta < 2 { return false }
+      ancestor = Int(group.parent)
+    }
+
+    // Indices into the hit list: what comes after the range moves by the change in its length;
+    // the rows', collected at the end, move to where the range starts.
+    var i = hitEnd
+    while i < hitCount {
+      if Int(self.hitParents[i]) >= hitEnd { self.hitParents[i] += Int32(hitDelta) }
+      i += 1
+    }
+    i = hitCount
+    while i < self.hitOrder.count {
+      if Int(self.hitParents[i]) >= hitCount { self.hitParents[i] += Int32(hitStart - hitCount) }
+      i += 1
+    }
+    // Indices into the foreground list, from the paint list, likewise.
+    if newForegrounds != 0 || foregroundEnd != foregroundStart {
+      i = paintEnd
+      while i < paintCount {
+        if self.paintForegrounds[i] >= foregroundEnd { self.paintForegrounds[i] += foregroundDelta }
+        i += 1
+      }
+      i = paintCount
+      while i < self.paintOrder.count {
+        if self.paintForegrounds[i] >= foregroundCount { self.paintForegrounds[i] += foregroundStart - foregroundCount }
+        i += 1
+      }
+    }
+    // Indices into the effect list, from every list that holds them: the effects of the rows (a
+    // button's press) are spliced like the rows.
+    if newEffects != 0 || effectEnd != effectStart {
+      i = paintEnd
+      while i < paintCount {
+        if self.paintEffects[i] >= effectEnd { self.paintEffects[i] += effectDelta }
+        i += 1
+      }
+      i = paintCount
+      while i < self.paintOrder.count {
+        if self.paintEffects[i] >= effectCount { self.paintEffects[i] += effectStart - effectCount }
+        i += 1
+      }
+      i = effectEnd
+      while i < effectCount {
+        if self.effectParents[i] >= effectEnd { self.effectParents[i] += effectDelta }
+        i += 1
+      }
+      i = effectCount
+      while i < self.effectOrder.count {
+        if self.effectParents[i] >= effectCount { self.effectParents[i] += effectStart - effectCount }
+        i += 1
+      }
+      for k in self.clipEffects.indices where self.clipEffects[k] >= effectEnd { self.clipEffects[k] += effectDelta }
+      for k in self.shadowEffects.indices where self.shadowEffects[k] >= effectEnd { self.shadowEffects[k] += effectDelta }
+      for k in self.blurEffects.indices where self.blurEffects[k] >= effectEnd { self.blurEffects[k] += effectDelta }
+    }
+    // The groups: those after the range move along both lists; the rows' to where the range
+    // starts; the stack's and those around it end later or earlier.
+    i = innerEnd
+    while i < groupCount {
+      self.paintGroups[i].start += Int32(paintDelta)
+      self.paintGroups[i].end += Int32(paintDelta)
+      self.paintGroups[i].skipTo += Int32(groupDelta)
+      if Int(self.paintGroups[i].parent) >= innerEnd { self.paintGroups[i].parent += Int32(groupDelta) }
+      if Int(self.paintGroups[i].effect) >= effectEnd { self.paintGroups[i].effect += Int32(effectDelta) }
+      self.paintGroups[i].effectsFrom += Int32(effectDelta)
+      self.paintGroups[i].effectsTo += Int32(effectDelta)
+      i += 1
+    }
+    i = groupCount
+    while i < self.paintGroups.count {
+      self.paintGroups[i].start += Int32(paintStart - paintCount)
+      self.paintGroups[i].end += Int32(paintStart - paintCount)
+      self.paintGroups[i].skipTo += Int32(innerStart - groupCount)
+      if Int(self.paintGroups[i].parent) >= groupCount { self.paintGroups[i].parent += Int32(innerStart - groupCount) }
+      if Int(self.paintGroups[i].effect) >= effectCount { self.paintGroups[i].effect += Int32(effectStart - effectCount) }
+      self.paintGroups[i].effectsFrom += Int32(effectStart - effectCount)
+      self.paintGroups[i].effectsTo += Int32(effectStart - effectCount)
+      i += 1
+    }
+    ancestor = stackGroup
+    while ancestor >= 0 {
+      self.paintGroups[ancestor].end += Int32(paintDelta)
+      self.paintGroups[ancestor].skipTo += Int32(groupDelta)
+      self.paintGroups[ancestor].effectsTo += Int32(effectDelta)
+      ancestor = Int(self.paintGroups[ancestor].parent)
+    }
+
+    Self.moveTail(&self.paintOrder, paintStart, paintEnd, paintCount)
+    Self.moveTail(&self.paintEffects, paintStart, paintEnd, paintCount)
+    Self.moveTail(&self.paintShadows, paintStart, paintEnd, paintCount)
+    Self.moveTail(&self.paintBlurs, paintStart, paintEnd, paintCount)
+    Self.moveTail(&self.paintForegrounds, paintStart, paintEnd, paintCount)
+    Self.moveTail(&self.paintThemes, paintStart, paintEnd, paintCount)
+    Self.moveTail(&self.paintClips, paintStart, paintEnd, paintCount)
+    Self.moveTail(&self.hitOrder, hitStart, hitEnd, hitCount)
+    Self.moveTail(&self.hitClips, hitStart, hitEnd, hitCount)
+    Self.moveTail(&self.hitParents, hitStart, hitEnd, hitCount)
+    Self.moveTail(&self.foregroundOrder, foregroundStart, foregroundEnd, foregroundCount)
+    Self.moveTail(&self.effectOrder, effectStart, effectEnd, effectCount)
+    Self.moveTail(&self.effectParents, effectStart, effectEnd, effectCount)
+    Self.refill(&self.effectResolved, .identity, self.effectOrder.count)
+    Self.moveTail(&self.paintGroups, innerStart, innerEnd, groupCount)
+    Self.moveTail(&self.paintGroupElements, innerStart, innerEnd, groupCount)
+    self.rebuildPaintGroupHeads()
+
+    // The ranges recorded by the other lazy stacks, and the dragged element's.
+    for other in self.rowSplicers where other !== element {
+      let otherSplicer = (other as! any TreeRowSplicing)
+      var range = otherSplicer.treeRecord
+      guard range.epoch == self.treeEpoch else { continue }
+      if Int(range.paintStart) <= paintStart && Int(range.paintEnd) >= paintEnd {
+        range.paintEnd += Int32(paintDelta)
+        range.hitEnd += Int32(hitDelta)
+        range.foregroundEnd += Int32(foregroundDelta)
+        range.effectEnd += Int32(effectDelta)
+      } else if Int(range.paintStart) >= paintEnd {
+        range.paintStart += Int32(paintDelta)
+        range.paintEnd += Int32(paintDelta)
+        range.hitStart += Int32(hitDelta)
+        range.hitEnd += Int32(hitDelta)
+        range.foregroundStart += Int32(foregroundDelta)
+        range.foregroundEnd += Int32(foregroundDelta)
+        range.effectStart += Int32(effectDelta)
+        range.effectEnd += Int32(effectDelta)
+        if Int(range.effect) >= effectEnd { range.effect += Int32(effectDelta) }
+        if Int(range.group) >= innerEnd { range.group += Int32(groupDelta) }
+        // What it was collected under: the hit and foreground above it may come after the range.
+        if Int(range.hit) >= hitEnd { range.hit += Int32(hitDelta) }
+        if Int(range.foreground) >= foregroundEnd { range.foreground += Int32(foregroundDelta) }
+      } else {
+        continue
+      }
+      otherSplicer.treeRecord = range
+    }
+    var updated = record
+    updated.paintEnd = Int32(paintStart + newPaint)
+    updated.hitEnd = Int32(hitStart + newHit)
+    updated.foregroundEnd = Int32(foregroundStart + newForegrounds)
+    updated.effectEnd = Int32(effectStart + newEffects)
+    splicer.treeRecord = updated
+    if let drag = self.drag, self.ghostID != nil, drag.ghostEnd > drag.ghostStart {
+      if drag.ghostStart <= paintStart && drag.ghostEnd >= paintEnd {
+        drag.ghostEnd += paintDelta
+      } else if drag.ghostStart >= paintEnd {
+        drag.ghostStart += paintDelta
+        drag.ghostEnd += paintDelta
+      }
+    }
+    // The rows' groups have no bounds yet: refreshed with the stack's, as if it moved.
+    element.markPaintBoundsMoved(ThreadState.current.positionMarkEpoch)
+    self.treeSplices &+= 1
+    return true
+  }
+
+  /// Moves `array[oldCount...]`, the entries just collected, to replace `array[start..<end]`.
+  /// In place: removes the range, then rotates what followed it behind the new entries.
+  private static func moveTail<T>(_ array: inout [T], _ start: Int, _ end: Int, _ oldCount: Int) {
+    array.removeSubrange(start ..< end)
+    let tail = oldCount - (end - start)
+    Self.reverse(&array, start, tail)
+    Self.reverse(&array, tail, array.count)
+    Self.reverse(&array, start, array.count)
+  }
+
+  private static func reverse<T>(_ array: inout [T], _ low: Int, _ high: Int) {
+    var i = low
+    var j = high - 1
+    while i < j {
+      array.swapAt(i, j)
+      i += 1
+      j -= 1
+    }
+  }
+
+  /// The lists a splice leaves, compared with a whole rebuild's. Allocates; for verification.
+  private struct TreeSnapshot: Equatable {
+    var paintOrder: [ObjectIdentifier]
+    var paintInts: [[Int]]
+    var paintGroupHead: [Int32]
+    var groups: [[Int32]]
+    var groupElements: [ObjectIdentifier]
+    var hitOrder: [ObjectIdentifier]
+    var hitClips: [Int]
+    var hitParents: [Int32]
+    var others: [[ObjectIdentifier]]
+    var otherInts: [[Int]]
+    var otherBools: [[Bool]]
+    var modal: [Int]
+    var ghost: [Int]
+    var records: [[Int32]]
+  }
+
+  private func treeSnapshot() -> TreeSnapshot {
+    func ids<T: AnyObject>(_ array: [T]) -> [ObjectIdentifier] { array.map { ObjectIdentifier($0) } }
+    return TreeSnapshot(
+      paintOrder: ids(self.paintOrder),
+      paintInts: [self.paintEffects, self.paintShadows, self.paintBlurs, self.paintForegrounds, self.paintThemes, self.paintClips],
+      paintGroupHead: self.paintGroupHead,
+      groups: [
+        self.paintGroups.map(\.start), self.paintGroups.map(\.end), self.paintGroups.map(\.skipTo),
+        self.paintGroups.map(\.parent), self.paintGroups.map(\.clip), self.paintGroups.map(\.effect),
+        self.paintGroups.map(\.effectsFrom), self.paintGroups.map(\.effectsTo),
+        self.paintGroups.map { Int32($0.flags & PaintGroup.unskippable) },
+      ],
+      groupElements: ids(self.paintGroupElements),
+      hitOrder: self.hitOrder.map { ObjectIdentifier($0) },
+      hitClips: self.hitClips,
+      hitParents: self.hitParents,
+      others: [
+        ids(self.effectOrder), ids(self.clipOrder), ids(self.shadowOrder), ids(self.blurOrder), ids(self.foregroundOrder),
+        ids(self.themeOrder), ids(self.scrollOrder), ids(self.keyOrder), ids(self.dropOrder), ids(self.focusOrder),
+        ids(self.rowSplicers),
+      ],
+      otherInts: [
+        self.effectParents, self.clipParents, self.clipEffects, self.shadowParents, self.shadowEffects, self.shadowClips,
+        self.blurParents, self.blurEffects, self.scrollClips, self.focusClips, self.focusKeys, self.keyParents, self.dropClips,
+      ],
+      otherBools: [self.focusClickable, self.keyNeedsFocus],
+      modal: [self.modalFocusStart, self.modalKeyStart, self.modalScrollStart, self.modalDropStart],
+      ghost: self.drag.map { [$0.ghostStart, $0.ghostEnd] } ?? [],
+      records: self.rowSplicers.map { element in
+        let r = (element as! any TreeRowSplicing).treeRecord
+        return [
+          r.paintStart, r.paintEnd, r.hitStart, r.hitEnd, r.foregroundStart, r.foregroundEnd, r.effectStart, r.effectEnd,
+          r.group, r.plain ? 1 : 0, r.hit, r.foreground, r.effect,
+        ]
+      }
+    )
+  }
+
+  private func verifySplicedTree(_ root: UIElement) {
+    let spliced = self.treeSnapshot()
+    let rebuilds = self.treeRebuilds
+    self.rebuildTreeOrder(root)
+    // Not counted: the counters say what the app's own frames did.
+    self.treeRebuilds = rebuilds
+    let full = self.treeSnapshot()
+    guard spliced != full else { return }
+    Self.treeVerifyFailures += 1
+    let mirror = Mirror(reflecting: full)
+    let splicedMirror = Mirror(reflecting: spliced)
+    for (a, b) in zip(mirror.children, splicedMirror.children) where "\(a.value)" != "\(b.value)" {
+      print("tree verify: \(a.label ?? "?") differs after a splice:\n  spliced: \(b.value)\n  rebuilt: \(a.value)")
+    }
+    assertionFailure("tree verify: a splice left the tree order unlike a rebuild")
+  }
+}
+
+/// A container whose children come and go as it scrolls — a lazy stack — and whose range of
+/// the tree order is replaced by its rows collected alone when they do (H6.4).
+protocol TreeRowSplicing: AnyObject {
+  var treeRecord: TreeRowRecord { get set }
+}
+
+/// Where a lazy stack's rows sit in the tree order's lists, and what they were collected under,
+/// as of the last rebuild or splice.
+struct TreeRowRecord {
+  /// The rebuild it was recorded in, or 0 for none.
+  var epoch: UInt32 = 0
+  /// Its rows added to no list but the paint, hit, effect, foreground and group lists, nested no
+  /// lazy stack and held nothing dragged.
+  var plain = false
+  /// Its own paint group, or -1.
+  var group: Int32 = -1
+  var paintStart: Int32 = 0
+  var paintEnd: Int32 = 0
+  var hitStart: Int32 = 0
+  var hitEnd: Int32 = 0
+  var foregroundStart: Int32 = 0
+  var foregroundEnd: Int32 = 0
+  var effectStart: Int32 = 0
+  var effectEnd: Int32 = 0
+  var effect: Int32 = -1
+  var clip: Int32 = -1
+  var shadow: Int32 = -1
+  var blur: Int32 = -1
+  var foreground: Int32 = -1
+  var theme: Int32 = -1
+  var key: Int32 = -1
+  var hit: Int32 = -1
+  var inFocusable = false
+  var leaving = false
+  var noHit = false
 }

@@ -1,6 +1,6 @@
 # Plan: the hot spots the profile comparison found
 
-Status: planned, nothing built.
+Status: built, except the three steps gated on measurement (H2.3, H6.5, H7.4); see Results.
 
 ## Goal
 
@@ -91,6 +91,29 @@ But it never passes a `source`, so a new width for the same text shapes it again
 - Together, s6's 2.1 ms of text should fall below 0.3 ms in both UIs.
 - Step 2 removes reshaping on resize in the immediate UI.
 
+**Done (steps 1 and 2).** `ShapingCache` (TextLayout.swift) in `CoreThreadState.shapingCache`: 512 entries,
+least recently used by a use counter, runs stored and compared on a hash hit.
+`ShapingSource.shared(runs:scale:)` is what `shapeParagraph` (when it gets no source of its own) and the
+retained `Text` ask. A shared source's `cutLines` hold lines that depend only on its string, so one
+thread's texts can share it; `TextFont.systemFamily` changes flush every cache (`FontManager.facesGeneration`).
+Step 3 is not done. Tests: `ShapingCacheTests`.
+
+**Done (step 3).** `FastShapingTriggers` (FastShaping.swift) reads GSUB, GPOS and GDEF once per
+font file and feature settings (`FontManager.fastShapingTriggers(for:)`) into a bitset over glyph
+ids: the primary coverage of every lookup that can fire (features on by default, the face's own
+settings such as `tnum` from `monospacedDigit()`, feature variations, orphan lookups, and what
+each nests) and the GDEF marks. Opt-in features (`ss01`…, `cvXX`, `frac`, `zero`, `case`…) are
+left out (`FastShaping.excludesOptInFeatures`): with them, nearly every JetBrains Mono glyph is a
+trigger. A face with AAT tables, a legacy `kern`, a setting it cannot map or a table it cannot
+parse is never fast. `fastLayoutText` takes one line of Latin, Greek, Cyrillic, punctuation and
+symbols with no kerning, tracking, trigger or missing glyph, and builds the same `TextLayout` as
+`place`; the core `layoutText` and the retained `Text` try it before any `ShapingSource` exists.
+53 % of a generated corpus takes it in JetBrains Mono (words with `i`, `j`, `:` or `.` still go
+through Core Text, by `ccmp`, `locl` and `calt`); SF and New York kern nearly every glyph and
+never take it. Release: 0.27 µs per plain label against 4.0–4.2 µs through Core Text. Tests:
+`FastShapingTests` (field-for-field equality with Core Text over the corpus, in every bundled
+weight and in SF and New York).
+
 **Risks.**
 - Step 3 must never change a glyph. The trigger set is derived from the font, not hard-coded, and
   any face it cannot read falls back to Core Text.
@@ -130,6 +153,22 @@ element that did not change. Every visible label appends its glyphs again (`Text
    block of shapes with its depths shifted (see H7), and a dirty flag per element, set by the
    same setters that invalidate `.render`.
    - Worth it only if steps 1–2 leave the visible rows' drawing significant.
+
+**Done.** Step 1 (H2.1): `Text` stores `layoutFirstBaseline` and `layoutSize` in a `didSet` on
+`layout`; `paintBounds` reads them and copies no `TextLine`. Test: `HotSpotRetainedTests`.
+
+**Done (step 2).** `collect` records a `PaintGroup` for every element with two or more paint
+entries: its range in `paintOrder`, the clip and effect it is drawn under, the effects pushed
+inside it, and its bounds; `paintGroupHead[i]` is the outermost group starting at entry `i`. A
+group holding a shadow, blur, effect, the dragged element or the drag preview, or a clip with no
+clip above it, is never skipped. Bounds stay current by a stamp: `layoutPosition` stamps the
+element and its containers up to the first already stamped (`ThreadState.positionMarkEpoch`), and
+each render refreshes only stamped groups. `render` tests a group's bounds against its clip or
+the window and jumps past it on a miss; it skips only what the per-entry rules would have culled
+one by one, so no state differs. A 500-row list scrolled to the middle walks under 120 of about
+2,000 entries, and a still frame refreshes no group. `METALGRAPHICS_RENDER_VERIFY=1` compares
+the drawn sequence with a walk that skips nothing; `skipsPaintSubtrees` turns it off. Step 3 is
+not done (see Results). Tests: `HotSpotRetainedRound2Tests`.
 
 **Saving.** Steps 1–2 should bring s2 from 2.2 to about 0.3 ms (E) and s8 from 5.9 to about
 1 ms. The work becomes proportional to what is on screen.
@@ -183,6 +222,32 @@ static rows (about 1.9 ms) close to zero, so s2 ends below 0.5 ms and s8 below 1
   over. But a row whose look depends on hover must put the hover in its key; the docs say so.
 - `ImmediateBudgetTests` gain a memo case: no allocation in a steady frame.
 
+**Done (step 1).** `computeReach` (Draw.swift), one backward pass after layout and slides
+(about 2 ns/node), sets two `NodeFlags` bits: `.escapes` (an effect, a stroke over 4 pt, text
+outside its box, or a child outside its rect; a clipping node does not collect it) and
+`.holdsDrawing` (an overlay, canvas, chart or animated icon at or under the node). `render`
+skips to `end[i]` when neither is set, no effect is active and the rect, 3 pt larger, misses the
+clip. Both bits are masked out of the frame hash. A caller that renders by hand without
+`endFrame` never culls (`reachIsValid`). `rows-10k` draw: 152 → 56 ns/node with the pass on
+(9,272 of 10,002 nodes culled); `ImmediatePassBenchTests` calls `render` by hand, so its budgets
+do not include culling. Tests: `ImmediateCullTests` (pixel parity culled vs not, a shadow just
+outside the clip, overlays kept).
+
+**Done (steps 2 and 3).** `ui.memo(id, key:) { … }` / `ui.memo(index:key:)` (Widgets/Memo.swift,
+`MemoKey` for allocation-free keys). A `Pool<MemoState>` keeps each memo's node range, side-column
+slices, arena span and focus span from last frame. With the key unchanged, the range is copied
+from `previousNodes`: one append per node and side column, the arena bytes moved, and one pass
+rebasing parent, child, sibling, end and payload indices; its Tab ids and interaction slots are
+kept alive. The closure runs instead when the key changed, when hover, press, focus or the
+pointer is in the range (and the frame after), on any key or text input, on a theme change, when
+its content animates, asked for a frame, or used state a copy cannot carry (overlays, rich text,
+canvas, chart, icon, scroll, list, captures, theme scopes, focusables in a `keyScope`). Layout
+keeps a clean copy's measured sizes when it is offered the same room, and moves its rects with
+the root. `rows-10k-memo`: record 61 → 47 ns/node, layout 24 → 6; draw unchanged. A steady
+frame allocates nothing (`ImmediateBudgetTests.testMemoisedRowsAllocateNothing`). Step 3:
+BenchImmediate's s2 and s8 wrap each stress row in `ui.memo`, keyed by the row and what it reads
+(Benchmarks/SCENARIOS.md says so). Tests: `ImmediateMemoTests`.
+
 ---
 
 ## H4 — Retained layout on resize
@@ -222,6 +287,13 @@ That is most of the 6,344 allocations a frame.
    - If they equal the breaks of the nearest cached width, keep those placed lines and only
      align them again.
    - During a resize most new widths break the same way, so most frames place nothing.
+
+**Done (steps 1 to 3).** Glyph metrics are read from `CoreThreadState.glyphTables` (pages of 256, NaN
+sentinel); `place` reads runs as a CFArray, reserves glyphs, finds a run's index once and a font's face key
+once per paragraph; `Text.layout(width:)` takes the breaks of a new width (`ShapingSource.lineBreaks`) and,
+without a line limit, reuses the lines of a kept width that broke the same way, aligned again
+(`TextLayout.align`). Tests: `TextPlacementGoldenTests` (digests of 54 layouts taken before the change),
+`ShapingCacheTests`.
 
 **Saving.** s7's retained layout should go from 1.6 ms to under 0.3 ms, and its allocations
 from about 6,300 to tens.
@@ -277,6 +349,106 @@ the scenarios where it tops the leaves (s2, s8, s10).
 
 **Risks.** Low. Pointer code must stay inside the passes that own the columns, and the budgets
 tests guard it.
+
+**Done (steps 2 and 3).** `Graphics2D` and `GraphicsGrid2D` are `final`. `appendText` reads
+depth, scale and size once and swaps its arrays out of `self` for the call;
+`mapShapeBoundingBoxToGrid` reads the grid once and takes the cell storage once per shape. In
+ImmediateUI, `render`/`drawNode`/`popClips` keep the clip columns in a `DrawScan` value, and
+`measure`/`measureText` and the id stack read their columns once. The immediate hoists are within
+noise in `ImmediatePassBenchTests`. Step 1 (the ceiling) is measured separately.
+
+**Measured (step 1).** `ImmediatePassBenchTests`, release, built with and without
+`-enforce-exclusivity=unchecked` (`--scratch-path .build/unchecked`), median of three runs, ns/node:
+
+| Scene | Pass | Checked | Unchecked | Change |
+| --- | --- | --- | --- | --- |
+| rows-10k | record | 60.7 | 38.4 | −37 % |
+| rows-10k | layout | 23.3 | 21.4 | −8 % |
+| rows-10k | draw | 110.8 | 83.0 | −25 % |
+| rows-1k | record | 70.6 | 49.4 | −30 % |
+| rows-1k | draw | 223.0 | 158.4 | −29 % |
+| deep-1k | record | 62.7 | 37.6 | −40 % |
+| deep-1k | draw | 100.2 | 63.0 | −37 % |
+
+The ceiling is far above the 5–15 % guessed: a quarter to two fifths of recording and drawing is
+access checks, while hashing and layout (pointer loops already) barely move. The flag is not
+shipped (`unsafeFlags`). What is left is in `ImmediateContext.append`/`open`/`appendText` (each
+`self.nodes.append` is an access) and in `Graphics2D`'s appends: the next step is
+`@exclusivity(unchecked)` on those few stored properties, each one argued in a comment, or
+record through a pointer taken once per frame.
+
+**Done (step 4, the exemption).** `@exclusivity(unchecked)` on what a frame touches per node or
+per shape:
+- `ImmediateContext`: the node columns (this frame's and last), the container and id stacks, the
+  pools, the draw and clip scratch columns, memo state, fonts, images, and the inputs widgets read
+  (`size`, `input`, `frame`, `origin`, the hover, focus and key ids);
+- `TextCache`: its table and columns, probed per text node per frame;
+- `Graphics2D`: the shape arrays with their hashes and upload keys, the draw log, depth, clips,
+  shadows, blur, size, theme, text foreground and pixel scale.
+
+One comment per class argues it:
+- each object belongs to one window's thread;
+- no mutating method of these types runs a caller's closure that could reach the same property
+  (`Column`, `Nodes`, `Pool`, `IDTable` take none; `fileShapes` walks `drawLog` in place and reads
+  only the clips meanwhile);
+- Swift begins an `inout` access only after evaluating the arguments.
+
+Pointers hoisted once per pass were not needed on top: what stayed checked after the attributes,
+found by counting `swift_beginAccess` calls per function in the release test binary, is per frame
+or in branches the rows don't take (images, icons, charts).
+
+Two limits:
+- **The attribute covers only accesses compiled in the declaring module.** Another module
+  reading `renderer.size` is still checked. An `@inlinable` getter compiled in the declaring
+  module carries the unchecked access across, as `Graphics2D.halfSize` and
+  `currentTextForeground` do (step 5).
+- **Debug builds lose the check on these properties too.**
+
+`ImmediatePassBenchTests`, release, median of three runs, ns/node, against the unchecked build
+measured in the same sitting:
+
+| Scene | Pass | Before | After | Unchecked ceiling |
+| --- | --- | ---: | ---: | ---: |
+| rows-10k | record | 61.4 | 46.1 | 37.0 |
+| rows-10k | layout | 23.5 | 19.9 | 21.4 |
+| rows-10k | draw | 112.2 | 87.6 | 80.9 |
+| rows-10k-memo | record | 43.8 | 33.6 | 33.2 |
+| rows-1k | record | 70.7 | 59.3 | 46.1 |
+| rows-1k | draw | 229.8 | 197.1 | 155.9 |
+| deep-1k | record | 62.7 | 49.6 | 38.4 |
+| deep-1k | draw | 99.8 | 83.3 | 63.2 |
+
+That is 45–100 % of what the global flag would win (most of it for the 10k rows and memoised rows, under half for rows-1k draw and deep-1k). The rest, with no runtime checks left on
+those paths, is the code around the checks that the global flag lets the optimiser simplify.
+
+**Done (step 5, the retained UI).** The same treatment for the retained passes, found by
+counting checks per function and then sampling `RetainedPassBenchTests` (the redraw screen,
+8,512 elements, timed per element in release):
+- `UIElement`: mounted, leaving, hidden, container, role bits, stack axis, traits, placement,
+  `positionsEveryPass`;
+- `SingleChildElement.child`;
+- `Frame`'s width, height, alignment and committed sizes;
+- `StackElement.spacing`;
+- `Text`'s layout caches (`shaped`, `narrowest`, `cut`, `narrowCut`, `ideal`), its resolved style
+  and presented colour;
+- `UIContext`'s paint-order, clip, effect and paint-group tables;
+- `ThreadState`'s pass counters and scratch;
+- in Core: `GraphicsGrid2D`'s cells (filing every shape) and `FastShapingState` (per label shaped).
+
+`Text.render` reads the renderer through the new inlinable `halfSize` and
+`currentTextForeground`. The argument is at the top of `UIElement`. Before / after / unchecked
+build, ns per element:
+
+| Pass | Before | After | Unchecked ceiling |
+| --- | ---: | ---: | ---: |
+| Full layout | 350.5 | 192.1 | 187.4 |
+| Render walk | 27.3 | 20.3 | 20.4 |
+| Draw (walk, filing, encoding) | 75.3 | 55.2 | 53.7 |
+| The bar's frame (s2) | 130.6 | 136.3 | 130.7 |
+
+That is 90–100 % of the ceiling. The bar's frame does not move even with checks off
+everywhere: its cost is elsewhere. The grid change also helps immediate draw (deep-1k 83 → 70
+ns/node).
 
 ---
 
@@ -343,6 +515,34 @@ new rows in.
    - This removes element creation and most mounting while scrolling.
    - It is the largest change here and is planned last, behind steps 1–4.
 
+**Done.**
+- Step 1: `collect` reuses its eight arrays and tests `UIElement.roleBits` (computed once, bit
+  15) instead of casting, `unsafeDowncast` on a hit. The scroll indicator holds its fade with
+  a hold animation re-armed from `lastFlash`, so a scroll tick starts no animation.
+- Step 3: `LazyStack.lengthAt` follows insert, remove and move; `rebuildIndex` is one pass
+  over it. `LazyStack.moveRows(fromOffsets:toOffset:)` / `moveRow(from:to:)` move in place; the
+  macro's `moveRows` calls them for `LazyVStack`, `LazyHStack` and `Table` (`Table.moveRows`
+  forwards), and still rebuilds `VList`/`HList` whole.
+- Tests: `HotSpotRetainedTests`.
+
+**Done (steps 2 and 4).**
+- Step 2: `ScrollView.setOffset` stores the clamped offset and queues the view once
+  (`UIContext.scrollPositionPending`); `UIContext.flushScrollPositions()` positions each queued
+  view once, in `update` before layout, and at the start of everything that reads positions
+  (`routeScroll`, `routeFocus`, `routeDrop`, `rebuildHitGrid`, `ensureTreeOrder`).
+  `scrollTo(contentRect:)` (so `ScrollViewProxy.scrollTo(id)`) and `scrollToVisible` flush at
+  once. `contentOrigin` measures from the offset last positioned, so a read before a flush is
+  consistent. A hover change after a write made outside the frame can come one frame later.
+- Step 4: `LazyStack` splices its rows (`TreeRowSplicing`): while it builds or drops rows, a
+  `.treeOrder` from inside it collects only its rows and rotates them into place in the paint,
+  hit, effect and foreground lists and the paint groups, shifting the indices after them, with
+  no allocation. Rows that add clips, shadows, blur, theme scopes, scroll views, key handlers,
+  drop targets or focusables, or hold another lazy stack or the dragged element, fall back to the
+  full `collect`. `METALGRAPHICS_TREE_VERIFY=1` rebuilds in full after each batch and compares
+  every list; `METALGRAPHICS_TREE_SPLICE=0` turns splicing off. Step 5 is not done (see
+  Results).
+- Tests: `HotSpotRetainedRound2Tests`.
+
 **Saving.**
 - s4 from 2.0 ms (E) to about 0.8 with steps 1–4, and further with step 5.
 - s5 from 1.3 ms (E) to about 0.5 with steps 1, 3 and 4.
@@ -404,7 +604,92 @@ removes glyph hashing (169 samples of 2,900 in the immediate s2). Step 3 shrinks
 also take depths. The GPU goldens (`ComponentGoldenTests`, the UI tests) catch any ordering
 change.
 
+**Done (steps 1 to 3).** Every append logs `type << 28 | index` (`drawLog`); `fileShapes` walks
+it backwards, so cells fill topmost first and `sortShapesByDepth` is gone. Shapes of equal depth
+(a text's glyphs and underline, an icon's layers) are filed in (type, index) order, as the old
+stable sort left them; `METALGRAPHICS_GRID_VERIFY=1` checks every cell against the old sort in
+debug builds, and the whole suite passes with it on. Glyph, image and vector hashes are stored at
+append. Glyphs, images and vectors are uploaded from the first shape whose key (content hash,
+depth, and the texture slot for images) differs from last frame's; a grown buffer is copied
+whole. Circles, squares, lines and glasses are still copied whole (few, and their hashes leave
+out bytes they upload). Tests: `RendererFilingTests`.
+
 ---
+
+## Results
+
+Built on `perf/hot-spots`: H1.1–H1.3, H2.1–H2.2, H3.1–H3.3, H4.1–H4.3, H5.1 (measured), H5.2–H5.3,
+H6.1–H6.4, H7.1–H7.3. The whole suite passes with every debug check on
+(`METALGRAPHICS_RENDER_VERIFY`, `METALGRAPHICS_TREE_VERIFY`, `METALGRAPHICS_LAYOUT_VERIFY`,
+`METALGRAPHICS_GRID_VERIFY`), as do the release budgets and smoke for every app.
+
+Measured in release tests (not in the apps):
+
+| What | Before | After |
+| --- | --- | --- |
+| Immediate draw, `rows-10k`, with culling (H3.1) | 152 ns/node | 56 ns/node |
+| Immediate record, `rows-10k`, memoised rows (H3.2) | 61 ns/node | 47 ns/node |
+| Immediate layout, `rows-10k`, memoised rows (H3.2) | 24 ns/node | 6 ns/node |
+| Shaping a plain label (H1.3) | 4.0–4.2 µs | 0.27 µs |
+| Retained render walk, 500 rows scrolled to the middle (H2.2) | ~2,000 entries | < 120 entries |
+| Exclusivity checks, immediate record and draw (H5.1) | — | 24–40 % of the pass |
+| Immediate record / draw, `rows-10k`, hot properties unchecked (H5 step 4) | 61 / 112 ns/node | 46 / 88 ns/node |
+
+**In the apps.** `profile_compare.py`, retained and immediate, 1 plain run of 4 s per point,
+against the M6 run of the comparison (`results/profile-m6`, before any of this). UI CPU per
+60 Hz tick, ms at 3 GHz; **E**: the run stayed on the efficiency cores, measured ms unscaled,
+comparable only with another E and noisy (the clock there varies). Retained s2 and s8 are from a
+second run after the fix below (`results/profile-hotspots-fix`), the rest from
+`results/profile-hotspots`.
+
+| Scenario | Retained before | Retained after | Immediate before | Immediate after |
+| --- | ---: | ---: | ---: | ---: |
+| s2 redraw | 2.5 E | 0.80 E | 4.1 E | 1.79 E (memoised rows) |
+| s4 scroll | 2.0 E | 1.77 E | 1.1 E | 0.95 E |
+| s5 edits | 1.3 E | 0.70 E | 0.5 E | 0.53 E |
+| s6 fan-out | 2.8 | 2.84 | 2.6 | 2.67 |
+| s7 resize | 2.6 | 1.85 | 0.9 | 0.64 |
+| s8 windows | 7.1 E | 3.03 E | 9.1 E | 5.34 E (memoised rows) |
+
+What the profile showed, and what was done about it:
+- **Retained s2/s8, fixed.** The first after-run had retained s2 at 2.08 E, most of it in
+  `Text.paintBounds` and `refreshPaintGroup`: the bar animating its width lays the stack around
+  it out again in place each frame, and positioning an element stamped its whole subtree for a
+  bounds recompute, so all 507 groups were recomputed every frame. An element positioned where
+  it was now stamps only the path to it (`layoutPosition`, `markPaintBoundsMoved(_:subtree:)`);
+  507 groups refreshed per frame became 3 (`testAContainerLaidOutAgainInPlaceRefreshesOnlyThePathToWhatChanged`).
+- **s6, unchanged.** Every s6 label is `"\(index): \(value)"`, and `:` is a `calt` trigger in
+  JetBrains Mono, so none takes the H1.3 fast path; the value changes every tick, so the shaping
+  cache misses too. Text is still about 75 % of the frame, in Core Text's GSUB. This plan's s6
+  estimate assumed labels without triggers. Covering it needs the chaining-context lookups of
+  `:` and `.` evaluated (does the context around them match?), not just their coverage.
+- **The top leaf everywhere is `swift_beginAccess`**, as H5.1 measured.
+
+**Gated steps, decided:**
+- H2.3 (replay unchanged drawing) and H7.4 (replay blocks): not now. Drawing the visible rows
+  is now retained s2's largest phase (67 %, in `mapShapeBoundingBoxToGrid`, `fileShapes` and
+  `appendText`), but the frame is 0.8 ms on the efficiency cores. Exclusivity checks come first:
+  they are the top leaf of the same frames and cheaper to remove.
+- H6.5 (reuse rows): not now. Retained s4 still spends 37 % in state and diffing, with
+  `swift_dynamicCastClass` among its top leaves (rows built as they scroll in), so it may pay;
+  measure again after the exclusivity work.
+
+**Exclusivity, done (H5 step 4).** `ImmediateContext`, `TextCache` and `Graphics2D` skip the
+runtime check on what they touch per node or per shape. In the release pass bench:
+- immediate record −25 % (rows-10k, 61 → 46 ns/node);
+- draw −22 % (112 → 88);
+- layout −15 % (23.5 → 19.9).
+
+That is 45–100 % of the global flag's ceiling; details under H5.
+
+**Retained, done (H5 step 5).** On the redraw screen, in `RetainedPassBenchTests`:
+- full layout 351 → 192 ns per element;
+- the render walk 27 → 20;
+- draw 75 → 55.
+
+That is 90–100 % of the ceiling. The redraw bar's own frame is unchanged even with checks off
+everywhere, so what is left of retained s2 is not exclusivity. Neither step has been re-profiled
+in the apps.
 
 ## Order
 

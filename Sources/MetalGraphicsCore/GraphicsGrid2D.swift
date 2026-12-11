@@ -47,14 +47,16 @@ struct GridArgBuffer {
   package var gridPosition = float2()
 }
 
-package class GraphicsGrid2D {
-  public var size: int2
-  public var cellSize: Float
-  public var position: float2
-  public var bounds: BoundingBox2D
-  public var cells: [GridCell] = []
-  package var shapesPerCell: [[FiledShape]] = []
-  public var shapesPerCellCount: Int = 0
+package final class GraphicsGrid2D {
+  // What filing a shape touches is `@exclusivity(unchecked)`: a grid belongs to its renderer, on
+  // one window's thread, and nothing run while a cell array is mutated reaches the grid again.
+  @exclusivity(unchecked) public var size: int2
+  @exclusivity(unchecked) public var cellSize: Float
+  @exclusivity(unchecked) public var position: float2
+  @exclusivity(unchecked) public var bounds: BoundingBox2D
+  @exclusivity(unchecked) public var cells: [GridCell] = []
+  @exclusivity(unchecked) package var shapesPerCell: [[FiledShape]] = []
+  @exclusivity(unchecked) public var shapesPerCellCount: Int = 0
   public var cellBuffer: MTLBuffer!
   public var cellBufferCount: Int = 0
   public var gridArgBuffer: MTLBuffer!
@@ -101,18 +103,42 @@ package class GraphicsGrid2D {
     }
   }
 
-  private func sortShapesByDepth() {
-    for i in self.shapesPerCell.indices {
-      guard self.shapesPerCell[i].count > 1 else { continue }
-
-      // decending order
-      self.shapesPerCell[i].sort(by: Self.isAbove)
-    }
-  }
-
+  /// Shapes are filed topmost first (`Graphics2D.endFrame` walks its draw-order log backwards),
+  /// so a cell needs no sort. `METALGRAPHICS_GRID_VERIFY=1` checks that against the sort it
+  /// replaced, in debug builds.
   private static func isAbove(_ a: FiledShape, _ b: FiledShape) -> Bool {
     a.shape.depth > b.shape.depth
   }
+
+  /// A cell's shapes in the order the filing-by-type and sort-by-depth it replaced gave them:
+  /// filed by type, then index, then sorted by depth, topmost first. For tests and
+  /// `verifyOrder`.
+  package static func sortedByDepth(_ cell: [FiledShape]) -> [FiledShape] {
+    var filed = cell.sorted {
+      ($0.shape.shapeType, $0.shape.index) < ($1.shape.shapeType, $1.shape.index)
+    }
+    filed.sort(by: Self.isAbove)
+    return filed
+  }
+
+#if DEBUG
+  nonisolated(unsafe) private static let verifies = ProcessInfo.processInfo.environment["METALGRAPHICS_GRID_VERIFY"] == "1"
+
+  /// Asserts every cell holds what the old sort would have left in it.
+  private func verifyOrder() {
+    for i in self.shapesPerCell.indices {
+      let cell = self.shapesPerCell[i]
+      guard cell.count > 1 else { continue }
+      let expected = Self.sortedByDepth(cell)
+      for (a, b) in zip(cell, expected) {
+        guard a.shape.depth == b.shape.depth, a.shape.shapeType == b.shape.shapeType, a.shape.index == b.shape.index else {
+          assertionFailure("grid cell \(i) is not in the order the depth sort gave")
+          return
+        }
+      }
+    }
+  }
+#endif
 
   /// The most shapes filed in one cell last frame.
   public private(set) var maxShapesPerCell = 0
@@ -121,8 +147,10 @@ package class GraphicsGrid2D {
   nonisolated(unsafe) private static var warnedCellLimit = false
 
   public func updateBuffers() {
-    self.sortShapesByDepth()
-    
+#if DEBUG
+    if Self.verifies { self.verifyOrder() }
+#endif
+
     if self.shapesPerCellCount > self.shapeBufferCount {
       self.shapeBufferCount = self.shapesPerCellCount + 10
       self.shapeBuffer = GPUDevice.main.makeBuffer(length: MemoryLayout<Shape>.stride * self.shapeBufferCount)
@@ -190,8 +218,12 @@ package class GraphicsGrid2D {
       return
     }
 
-    let gridTopLeft = self.bounds.topLeft
-    let gridBottomRight = self.bounds.bottomRight
+    // Read once: each is a class property, and this runs for every shape.
+    let bounds = self.bounds
+    let cellSize = self.cellSize
+    let size = self.size
+    let gridTopLeft = bounds.topLeft
+    let gridBottomRight = bounds.bottomRight
     // Only the part inside the grid can land in a cell. Clamping also keeps a huge box from
     // stepping in increments too small to change its float coordinate.
     let boxTopLeft = float2(max(box.topLeft.x, gridTopLeft.x), min(box.topLeft.y, gridTopLeft.y))
@@ -200,39 +232,45 @@ package class GraphicsGrid2D {
       return
     }
 
-    var prevY = Int(-1)
-    for y in StepSequence(from: boxBottomRight.y, to: boxTopLeft.y, step: self.cellSize) {
-      if y.isBetween(gridBottomRight.y...gridTopLeft.y) {
-        // The far edge belongs to the last cell, as the shader's `gridCell` has it: one past
-        // would wrap into the next row's first cell and file the shape there twice.
-        let yIndex = min(Int(floor(remap(y, float2(self.bounds.bottom, self.bounds.top), float2(0, Float(self.size.y))))), Int(self.size.y) - 1)
+    let cellCount = self.cells.count
+    var filedCount = 0
+    // The cells' storage taken once for the shape, not once per cell it covers.
+    self.shapesPerCell.withUnsafeMutableBufferPointer { storage in
+      var prevY = Int(-1)
+      for y in StepSequence(from: boxBottomRight.y, to: boxTopLeft.y, step: cellSize) {
+        if y.isBetween(gridBottomRight.y...gridTopLeft.y) {
+          // The far edge belongs to the last cell, as the shader's `gridCell` has it: one past
+          // would wrap into the next row's first cell and file the shape there twice.
+          let yIndex = min(Int(floor(remap(y, float2(bounds.bottom, bounds.top), float2(0, Float(size.y))))), Int(size.y) - 1)
 
-        if prevY == yIndex {
-          continue
-        }
-        prevY = yIndex
+          if prevY == yIndex {
+            continue
+          }
+          prevY = yIndex
 
-        var prevX = Int(-1)
-        for x in StepSequence(from: boxTopLeft.x, to: boxBottomRight.x, step: self.cellSize) {
-          if x.isBetween(gridTopLeft.x...gridBottomRight.x) {
-            let xIndex = min(Int(floor(remap(x, float2(self.bounds.left, self.bounds.right), float2(0, Float(self.size.x))))), Int(self.size.x) - 1)
+          var prevX = Int(-1)
+          for x in StepSequence(from: boxTopLeft.x, to: boxBottomRight.x, step: cellSize) {
+            if x.isBetween(gridTopLeft.x...gridBottomRight.x) {
+              let xIndex = min(Int(floor(remap(x, float2(bounds.left, bounds.right), float2(0, Float(size.x))))), Int(size.x) - 1)
 
-            if prevX == xIndex {
-              continue
-            }
-            prevX = xIndex
+              if prevX == xIndex {
+                continue
+              }
+              prevX = xIndex
 
-            let coord = int2(xIndex, yIndex)
-            let index = from2DTo1DArray(coord, size)
+              let coord = int2(xIndex, yIndex)
+              let index = from2DTo1DArray(coord, size)
 
-            if index < self.cells.count {
-              self.shapesPerCell[index].append(FiledShape(shape: shape, contentHash: contentHash))
-              self.shapesPerCellCount += 1
+              if index < cellCount {
+                storage[index].append(FiledShape(shape: shape, contentHash: contentHash))
+                filedCount += 1
+              }
             }
           }
         }
       }
     }
+    self.shapesPerCellCount += filedCount
   }
 
   /// Cell `index`'s rect: min x, min y, max x, max y, in points, as the shader places it.

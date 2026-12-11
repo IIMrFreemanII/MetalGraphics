@@ -179,8 +179,11 @@ final class BenchWindow: @unchecked Sendable {
       ui.rect(.accent, .frame(width: Float(BenchSpec.barMaxWidth) * bar, height: 8))
       ui.scroll("stress", .fill()) {
         ui.vstack(.alignment(.topLeading).spacing(2).fill(.horizontal)) {
+          // Static rows, memoised as an app with static rows would: each is recorded once and
+          // copied from the frame before while its key (all it reads) holds.
+          let rowKey = MemoKey(BenchSpec.labelsPerRow).with(font).with(BenchSpec.labelWidth).value
           for r in 0..<self.options.n {
-            ui.id(index: r) {
+            ui.memo(index: r, key: MemoKey(rowKey).with(r).value) {
               ui.hstack {
                 for c in 0..<BenchSpec.labelsPerRow {
                   ui.text("R\(r) C\(c)", role: font, color: .secondaryLabel, .frame(width: Float(BenchSpec.labelWidth), alignment: .leading))

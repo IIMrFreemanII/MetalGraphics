@@ -94,6 +94,51 @@ final class ImmediateBudgetTests: XCTestCase {
     XCTAssertEqual(ColumnStats.growths, growths)
   }
 
+  /// `screen` with every row memoised (`ui.memo`), as the benchmarks' s2 and s8 have them.
+  static let memoScreen: @Sendable (ImmediateContext) -> Void = { ui in
+    ui.vstack(.padding(16).spacing(8).fill()) {
+      ui.text("Frame \(ui.frame % 1)", role: .headline)
+      ui.scroll("rows") {
+        ui.vstack(.alignment(.leading)) {
+          for i in 0..<200 {
+            ui.memo(index: i, key: MemoKey(i).with(i * 7).value) {
+              ui.hstack(.frame(height: 22).spacing(8)) {
+                ui.rect(.accent, .frame(width: 12, height: 12).cornerRadius(3))
+                ui.text("Row \(i)", .frame(width: 120, alignment: .leading))
+                ui.text("detail \(i * 7)", color: .secondaryLabel)
+                if i % 10 == 0 { _ = ui.button("Open \(i)") }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// Release only: a steady frame of memoised rows copies them (texts moved into the new arena,
+  /// focus order, interaction slots kept) and keeps their layout, allocating nothing.
+  func testMemoisedRowsAllocateNothing() throws {
+    #if DEBUG
+    throw XCTSkip("allocations are counted in release builds: swift test -c release -Xswiftc -enable-testing")
+    #endif
+    let h = ImmediateHarness(size: float2(480, 640), mode: .continuous, Self.memoScreen)
+    h.step(frames: 10)
+    let growths = ColumnStats.growths
+    let copies = h.context.memoCopies, reuses = h.context.memoReuses, records = h.context.memoRecords
+    let graphics = h.graphics
+    let input = h.input
+    guard let count = AllocationCounter.measure({
+      for _ in 0..<20 { h.content.update(size: h.size, input: input, graphics: graphics) }
+    }) else {
+      throw XCTSkip("the malloc zone can't be wrapped here")
+    }
+    XCTAssertEqual(count, 0, "a steady frame of memoised rows allocates nothing")
+    XCTAssertEqual(ColumnStats.growths, growths, "no column grows in a steady frame")
+    XCTAssertEqual(h.context.memoCopies - copies, 20 * 200, "every row was copied")
+    XCTAssertEqual(h.context.memoReuses - reuses, 20 * 200, "every copy kept its layout")
+    XCTAssertEqual(h.context.memoRecords, records, "no row ran")
+  }
+
   func testTextCacheAnswersEveryLabelOnceWarm() {
     let h = ImmediateHarness(size: float2(480, 640), mode: .continuous, Self.screen)
     h.step(frames: 5)

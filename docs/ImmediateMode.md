@@ -143,6 +143,66 @@ A widget's id is its label hashed under the ids of the `id { }` blocks around it
 with the same label in one frame share state: wrap rows in `ui.id(row.id) { … }` or
 `ui.id(index: i) { … }`. Debug builds list such collisions in `ui.duplicates`.
 
+### Memoised subtrees
+
+`ui.memo(id, key: k) { … }` records its content under the id scope of `id` (as `ui.id(id) { … }`),
+and runs it only when `k` changed since last frame. With the same key, the nodes it recorded last
+frame are copied into this frame's columns instead: one copy per column and per side column
+(paints, texts, metas, images, effects), the indices moved, the texts' interpolated bytes moved
+into this frame's arena. Layout keeps the copy's sizes when its root is offered the room it had
+last frame, and moves its rects with the root; offered other room, the range is measured again
+and laid out as any other. A static row of a long list costs a copy, not a recording and a layout.
+
+```swift
+for row in rows {
+  ui.memo(row.id, key: MemoKey(row.id).with(row.title).with(row.done).value) {
+    rowView(row)
+  }
+}
+```
+
+`ui.memo(index: i, key:)` takes a loop index, as `ui.id(index:)`. `MemoKey` hashes values without
+allocating (`.with(_:)` for integers, floats, `Bool`, `float4`, `TextRole`, any `Hashable`).
+
+**The key is the caller's.** It must hash everything the content reads: the row's data, and
+anything else that can change what it records: a selection, a flag on a model, `ui.size`, the
+time, a value from outside. What it leaves out shows stale until the key changes. The content runs
+anyway, whatever the key, when:
+
+- the hovered, pressed or focused widget is in the range, or the pointer is over it (last frame's
+  rects), and the frame after that stops being so;
+- any key went down or text was typed this frame (a shortcut may be taken inside);
+- the window's theme, the scoped theme around the memo, or its theme slot changed;
+- its content asked for another frame or a wake when last run (an animation, `repeating`, a
+  click's result, a caret);
+- it was not recorded or copied last frame (scrolled out of a lazy list, say).
+
+So interaction state needs no key: hover, press and focus run the row; a row whose look depends on
+anything else (selection held in a model, a theme value it computes from) puts it in the key.
+
+**What is never copied.** A memo whose content keeps state a copy cannot carry runs every frame,
+as plain content: anything that asks a pool other than the interaction one for a slot (toggles,
+text fields, scroll views, animations, pickers, geometry, charts, canvases, animated icons,
+transitions, navigation), an overlay, a rich text, a capture, a theme scope, a sliding stack, a
+presentation, a `firstThatFits`, or focusable widgets inside a `keyScope`. Buttons, `pressable`,
+text, shapes, images and stacks copy. A memo inside another memo's content, a direct child of a
+`slidingStack`, and one recorded during a closed menu's walk are plain content too: the outer
+range holds the inner one, so the outer key must cover what the inner content reads (a copy of
+the outer one never runs the inner closure to see its key).
+
+**What a copy keeps.** Widget state in pools (an interaction slot) is marked as used, so it lives
+as if recorded. Its focusable ids go into the Tab order where it stands. `hashFrame` and the cull
+pass see the copied nodes as any others, so what is presented is unchanged.
+
+**Cost.** A copy is a pool lookup, about 25 short `memcpy`s and one pass over its nodes moving
+indices: on rows of four nodes about 47 ns a node against 61–70 to record them, and layout about
+6 ns a node against 21–24 (it skips the range: a compare per node in the measuring scans, a move
+of its rects on the last). The per-copy cost is fixed, so rows of more nodes copy for less per
+node. A frame with no memo runs the plain layout loops. The copy reads last frame's columns, which the context
+keeps anyway (twice the column memory, as for transitions). A steady frame of memos allocates
+nothing (`ImmediateBudgetTests.testMemoisedRowsAllocateNothing`); `ImmediatePassBenchTests`
+times `rows-1k-memo` and `rows-10k-memo` beside their plain twins.
+
 ### Interaction
 
 A widget is hit where it was drawn last frame (what is on screen), with this frame's pointer, so
@@ -233,12 +293,15 @@ to the rounded clip around it. Hit testing stays rectangular.
   synthetic input, a fake clock and offscreen Metal; `HeadlessApp` runs immediate scenes.
 - **Goldens**: `ImmediateSnapshotTests`, light and dark; `ImmediateStorybookSupportTests` (theme scopes side by side and nested, a capture's outline, plus captures, snapshots, hit testing and the read-only editor).
 - **Budgets** (release builds): `ImmediateBudgetTests` (a steady frame allocates nothing, no
-  column grows, the text cache answers every label) and `ImmediatePassBenchTests` (nanoseconds
-  per node per pass):
+  column grows, the text cache answers every label; the same for a frame of memoised rows) and
+  `ImmediatePassBenchTests` (nanoseconds per node per pass, `rows-*-memo` beside the plain rows):
 
   ```bash
   swift test -c release -Xswiftc -enable-testing --filter "ImmediateBudgetTests|ImmediatePassBenchTests"
   ```
+- **Memo**: `ImmediateMemoTests` hold a memoised list to the picture, frame hash, clicks, hover,
+  focus and Tab order of the plain one, across key changes, a theme switch, a width change, a
+  lazy list's scrolling and 200 frames of copying.
 
 ## Cost
 

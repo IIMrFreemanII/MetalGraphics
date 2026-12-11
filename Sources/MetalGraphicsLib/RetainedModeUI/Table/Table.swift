@@ -153,6 +153,10 @@ public final class Table<T: Identifiable> : SingleChildElement {
     self.rows.removeRow(item, at: index, context, animation: animation)
   }
 
+  public func moveRows(fromOffsets source: IndexSet, toOffset destination: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
+    self.rows.moveRows(fromOffsets: source, toOffset: destination, context, animation: animation)
+  }
+
   // MARK: - Selection
 
   public func setSelection(_ value: Set<T.ID>, _ context: UIContext, animation: UIAnimation? = nil) -> Void {

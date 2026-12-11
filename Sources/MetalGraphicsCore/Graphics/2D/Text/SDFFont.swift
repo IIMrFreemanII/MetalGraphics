@@ -51,6 +51,8 @@ public final class FontManager: @unchecked Sendable {
   /// stays its own.
   private var runFaces: [ObjectIdentifier: (font: CTFont, oblique: Int32, upright: Int32)] = [:]
   private var faceKeys: [String: Int32] = [:]
+  /// What the fast path may not touch in each font file, by `fastShapingKey(_:)`: read once.
+  private var fastTriggers: [String: FastShapingTriggers] = [:]
 
   private init() {}
 
@@ -72,7 +74,12 @@ public final class FontManager: @unchecked Sendable {
   /// resolves anew.
   package func removeResolvedFaces() {
     self.lock.withLock { self.faces.removeAll(keepingCapacity: true) }
+    Self.facesGeneration &+= 1
   }
+
+  /// Counts `removeResolvedFaces`: a thread's shaping cache drops what it holds when it moves.
+  /// Read without the lock, one aligned word: a stale read is at worst one lookup late.
+  nonisolated(unsafe) package static var facesGeneration = 0
 
   /// The CoreText font `font` draws with.
   package func face(for font: TextFont) -> ResolvedFace {
@@ -206,17 +213,64 @@ public final class FontManager: @unchecked Sendable {
     return key
   }
 
+  // MARK: - Fast shaping
+
+  /// The glyphs of `font` that need Core Text (see `FastShapingTriggers`), read from its tables
+  /// the first time any size of its file, with its feature settings, is asked for. A thread
+  /// keeps what it asked in its `FastShapingState`, so this lock is taken once per face.
+  package func fastShapingTriggers(for font: CTFont) -> FastShapingTriggers {
+    let key = Self.fastShapingKey(font)
+    if let found = self.lock.withLock({ self.fastTriggers[key] }) {
+      return found
+    }
+    // Read outside the lock: two threads reading the same font make equal sets.
+    let triggers = FastShapingTriggers.make(font: font)
+    return self.lock.withLock {
+      if let existing = self.fastTriggers[key] {
+        return existing
+      }
+      self.fastTriggers[key] = triggers
+      return triggers
+    }
+  }
+
+  /// A font file and the features its settings turn: the tables and the lookups that can fire
+  /// are the same at every size and every point of a variation.
+  private static func fastShapingKey(_ font: CTFont) -> String {
+    var key = CTFontCopyPostScriptName(font) as String
+    if let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL {
+      key += "|" + url.path
+    }
+    if let settings = CTFontCopyFeatureSettings(font) {
+      key += "|\(settings)"
+    }
+    return key
+  }
+
   // MARK: - Glyphs
 
   /// Metrics of `glyph` in `font`, queueing its bake the first time it is seen. `font` can be at
   /// any size; the outline is scaled to em. `face` is `faceKey(for: font, oblique:)`.
   package func glyphMetrics(face: Int32, font: CTFont, glyph: CGGlyph, oblique: Bool) -> GlyphMetrics {
-    let key = GlyphKey(face: face, glyph: glyph)
-    let thread = CoreThreadState.current
-    if let metrics = thread.glyphs[key] {
+    self.glyphMetrics(face: face, font: font, glyph: glyph, oblique: oblique, thread: CoreThreadState.current)
+  }
+
+  /// As above, for a caller that read `CoreThreadState.current` once for many glyphs.
+  @inline(__always)
+  package func glyphMetrics(
+    face: Int32, font: CTFont, glyph: CGGlyph, oblique: Bool, thread: CoreThreadState
+  ) -> GlyphMetrics {
+    if let metrics = thread.glyphTables.metrics(face: face, glyph: glyph) {
       return metrics
     }
+    return self.resolveGlyph(face: face, font: font, glyph: glyph, oblique: oblique, thread: thread)
+  }
 
+  /// A miss of the thread's table: the shared cache, under the lock, then the thread's slot.
+  private func resolveGlyph(
+    face: Int32, font: CTFont, glyph: CGGlyph, oblique: Bool, thread: CoreThreadState
+  ) -> GlyphMetrics {
+    let key = GlyphKey(face: face, glyph: glyph)
     // Made under the lock, so two threads meeting a new glyph at once bake it once.
     let metrics = self.lock.withLock {
       if let metrics = self.glyphs[key] {
@@ -226,7 +280,7 @@ public final class FontManager: @unchecked Sendable {
       self.glyphs[key] = metrics
       return metrics
     }
-    thread.glyphs[key] = metrics
+    thread.glyphTables.store(metrics, face: face, glyph: glyph)
     return metrics
   }
 

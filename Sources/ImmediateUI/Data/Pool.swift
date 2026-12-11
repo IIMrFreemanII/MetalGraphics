@@ -13,6 +13,9 @@ struct Pool<Element: BitwiseCopyable> {
   @usableFromInline var free: Column<Int32>
   @usableFromInline var table: IDTable
   @usableFromInline let initial: Element
+  /// How many times `slot(for:frame:)` was asked, wrapping: `ui.memo` compares it before and
+  /// after a closure to learn whether the closure keeps state here (and so cannot be copied).
+  @usableFromInline var touches: UInt32 = 0
 
   @inlinable
   init(initial: Element, capacity: Int = 64) {
@@ -36,6 +39,7 @@ struct Pool<Element: BitwiseCopyable> {
   /// The slot of `id`, made with `initial` the first time, marked as touched in `frame`.
   @inlinable
   mutating func slot(for id: UInt64, frame: UInt32) -> Int32 {
+    self.touches &+= 1
     var slot = self.table.find(id)
     if slot < 0 {
       if self.free.count > 0 {

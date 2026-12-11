@@ -36,12 +36,24 @@ struct InteractState: BitwiseCopyable {
 /// retains per node. See `docs/ImmediateMode.md`.
 public final class ImmediateContext {
   // MARK: Frame data
+  //
+  // `@exclusivity(unchecked)`: the properties a frame touches per node (columns, pools, scratch
+  // stacks, what widgets read per frame) skip Swift's runtime exclusivity check, which was a
+  // quarter to two fifths of recording and drawing (docs/HotSpotsPlan.md, H5). Safe because:
+  // - a context belongs to its window's thread, so no two threads ever access it at once;
+  // - their types (`Column`, `Nodes`, `Pool`, plain values) have no mutating method that takes a
+  //   closure or reaches back into the context, so no access can overlap another: Swift begins an
+  //   `inout` access only after its arguments are evaluated, so `self.nodes.x.append(self.f())`
+  //   is sequential even when `f` mutates `nodes`.
+  // A new mutating method on these types that runs a caller's closure breaks the second point.
+  // Debug builds do not check them either; the attribute applies only to accesses compiled in
+  // this module.
 
-  @usableFromInline var nodes = Nodes()
+  @exclusivity(unchecked) @usableFromInline var nodes = Nodes()
   /// The open containers, innermost last.
-  @usableFromInline var stack = Column<Int32>(capacity: 64)
+  @exclusivity(unchecked) @usableFromInline var stack = Column<Int32>(capacity: 64)
   /// The id seeds, innermost last: a widget's id is its key hashed under the top one.
-  @usableFromInline var idStack = Column<UInt64>(capacity: 64)
+  @exclusivity(unchecked) @usableFromInline var idStack = Column<UInt64>(capacity: 64)
   @usableFromInline let arena: UnsafeMutablePointer<TextArena>
   /// Last frame's text bytes, kept one frame beside `previousNodes` (the two arenas' contents
   /// swap at the start of a frame), so captured subtrees can read last frame's labels.
@@ -49,9 +61,9 @@ public final class ImmediateContext {
   /// The themes this frame's nodes draw in, by `Nodes.themeIndex`: slot 0 is the window's, a
   /// `colorScheme` or `theme` scope adds its own (at most `maxThemes`, deduplicated by identity).
   /// A fixed array reused every frame.
-  @usableFromInline var scopedThemes: ContiguousArray<Theme> = []
+  @exclusivity(unchecked) @usableFromInline var scopedThemes: ContiguousArray<Theme> = []
   /// The slot of the theme the recording is inside of.
-  @usableFromInline var currentThemeIndex: Int8 = 0
+  @exclusivity(unchecked) @usableFromInline var currentThemeIndex: Int8 = 0
   /// Where the capture groups of this frame and the last one are, and the outlines asked for.
   var captures = Column<CaptureEntry>(capacity: 8)
   var lastCaptures = Column<CaptureEntry>(capacity: 8)
@@ -59,11 +71,11 @@ public final class ImmediateContext {
   /// Between `beginFrame` and `endFrame`: "last frame" is `previousNodes`; after, it is `nodes`.
   var isRecording = false
   /// While drawing: the theme slot `graphics.theme` is set to.
-  var drawThemeIndex: Int8 = 0
-  @usableFromInline var interactions = Pool<InteractState>(initial: InteractState())
-  @usableFromInline var scrolls = Pool<ScrollState>(initial: ScrollState())
-  @usableFromInline var animations = Pool<AnimationState>(initial: AnimationState())
-  @usableFromInline var toggles = Pool<Bool>(initial: false)
+  @exclusivity(unchecked) var drawThemeIndex: Int8 = 0
+  @exclusivity(unchecked) @usableFromInline var interactions = Pool<InteractState>(initial: InteractState())
+  @exclusivity(unchecked) @usableFromInline var scrolls = Pool<ScrollState>(initial: ScrollState())
+  @exclusivity(unchecked) @usableFromInline var animations = Pool<AnimationState>(initial: AnimationState())
+  @exclusivity(unchecked) @usableFromInline var toggles = Pool<Bool>(initial: false)
   /// `play` and `keyframes` by id: the trigger last seen, when the play started, how it stands.
   var plays = Pool<PlayState>(initial: PlayState())
   /// `slidingStack`: one slot per child (by node id) with where it was laid out and drawn, and this
@@ -72,10 +84,10 @@ public final class ImmediateContext {
   var slideStacks = Column<Int32>(capacity: 4)
   /// The open sliding stack a node is being appended to (-1 for none) and the id seed it was opened
   /// under: its direct children without an id of their own take the seed of their `ui.id` scope.
-  @usableFromInline var slideParent: Int32 = -1
-  @usableFromInline var slideSeed: UInt64 = 0
+  @exclusivity(unchecked) @usableFromInline var slideParent: Int32 = -1
+  @exclusivity(unchecked) @usableFromInline var slideSeed: UInt64 = 0
   var slideAnimations: [UIAnimation] = []
-  @usableFromInline var fields = Pool<FieldState>(initial: FieldState())
+  @exclusivity(unchecked) @usableFromInline var fields = Pool<FieldState>(initial: FieldState())
   /// The pickers' state: a menu picker's open flag and highlight, a colour panel's hue,
   /// saturation and brightness, a calendar's shown month.
   var pickers = Pool<PickerState>(initial: PickerState())
@@ -86,7 +98,7 @@ public final class ImmediateContext {
   /// The font role of a calendar's month title, registered on first use.
   var calendarTitleRole: TextRole?
   /// `geometry` containers by id: where each was laid out last frame, and the size it handed out.
-  @usableFromInline var geometries = Pool<GeometryState>(initial: GeometryState())
+  @exclusivity(unchecked) @usableFromInline var geometries = Pool<GeometryState>(initial: GeometryState())
   /// Charts and gauges by id; each slot's `ChartEngine` / `ChartGaugeRenderer` at the same index.
   @usableFromInline var chartSlots = Pool<ChartSlot>(initial: ChartSlot())
   @usableFromInline var chartEngines: [ChartEngine] = []
@@ -102,29 +114,53 @@ public final class ImmediateContext {
   var nextWake: Double?
   let textCache = TextCache()
   /// Reused by drawing and hit-testing: clips open during the scan, overlay roots.
-  var scratchClips = Column<float4>(capacity: 16)
-  var scratchClipEnds = Column<Int32>(capacity: 16)
+  @exclusivity(unchecked) var scratchClips = Column<float4>(capacity: 16)
+  @exclusivity(unchecked) var scratchClipEnds = Column<Int32>(capacity: 16)
   /// Beside `scratchClips`: each clip's index in the renderer's clip table, and the one of the
   /// innermost rounded clip at or above it (0 for none), which a clip inside it chains to.
-  var scratchClipGPU = Column<Int32>(capacity: 16)
-  var scratchClipRounded = Column<Int32>(capacity: 16)
+  @exclusivity(unchecked) var scratchClipGPU = Column<Int32>(capacity: 16)
+  @exclusivity(unchecked) var scratchClipRounded = Column<Int32>(capacity: 16)
   /// Per clip on the draw stack: the scroll bar to draw as the scan leaves it (top left and size,
   /// in the renderer's centred space) and its colour, clear for a clip that is not a scroll view.
-  var scratchClipBar = Column<float4>(capacity: 16)
-  var scratchClipBarColor = Column<float4>(capacity: 16)
-  var scratchOverlays = Column<Int32>(capacity: 8)
+  @exclusivity(unchecked) var scratchClipBar = Column<float4>(capacity: 16)
+  @exclusivity(unchecked) var scratchClipBarColor = Column<float4>(capacity: 16)
+  @exclusivity(unchecked) var scratchOverlays = Column<Int32>(capacity: 8)
   /// The x spans the title bar's strip is blocked over this frame (`titleBarDragRegions`).
   var scratchTitleSpans = Column<float2>(capacity: 8)
   /// The empty parts of the title bar's strip as last worked out, window points from the top left:
   /// a press there drags a translucent window. Empty with no title bar over the content.
   package internal(set) var titleBarDragRegions: [float4] = []
-  var scratchEffects = Column<EffectFrame>(capacity: 8)
-  /// Last frame's columns, kept one frame so a subtree removed with a transition can be copied out.
-  @usableFromInline var previousNodes = Nodes()
+  @exclusivity(unchecked) var scratchEffects = Column<EffectFrame>(capacity: 8)
+  /// Whether `computeReach` ran for this frame's nodes: `render` skips off-screen subtrees only
+  /// then (a caller that lays out and draws by hand draws everything).
+  @exclusivity(unchecked) var reachIsValid = false
+  /// Whether `render` skips subtrees that miss the clip. Tests turn it off to compare.
+  @exclusivity(unchecked) var cullsOffscreen = true
+  /// How many nodes the last `render` skipped by culling.
+  @exclusivity(unchecked) var culledNodes = 0
+  /// Last frame's columns, kept one frame so a subtree removed with a transition can be copied
+  /// out, and a memoised one copied in (`ui.memo`).
+  @exclusivity(unchecked) @usableFromInline var previousNodes = Nodes()
+  /// `ui.memo`s by id: where each one's nodes were last frame and the key they were recorded for.
+  @exclusivity(unchecked) @usableFromInline var memos = Pool<MemoState>(initial: MemoState())
+  /// This frame's memos that layout may keep sizes in, in record order (their ranges never overlap).
+  @exclusivity(unchecked) var memoRuns = Column<MemoRun>(capacity: 16)
+  /// What every memo call of the frame reads: this frame's input, whether a memo is open.
+  @exclusivity(unchecked) var memoFrame = MemoFrame()
+  /// Whether `ui.memo` copies at all. Tests turn it off to compare.
+  var memoEnabled: Bool {
+    get { self.memoFrame.enabled }
+    set { self.memoFrame.enabled = newValue }
+  }
+  /// How many memo closures ran, how many ranges were copied, and how many copies layout kept
+  /// last frame's sizes and places for, since the context was made.
+  var memoRecords = 0
+  var memoCopies = 0
+  var memoReuses = 0
   /// Removed subtrees still playing their removal: drawn, never hit, never laid out.
   var ghostNodes = Nodes()
   var ghosts = Column<Ghost>(capacity: 8)
-  @usableFromInline var transitions = Pool<TransitionSlot>(initial: TransitionSlot())
+  @exclusivity(unchecked) @usableFromInline var transitions = Pool<TransitionSlot>(initial: TransitionSlot())
   /// Animated icons: a pool by id whose slot indexes a player, made when an icon first appears.
   var glyphSlots = Pool<Int32>(initial: 0)
   var glyphPlayers: [AnimatedGlyphPlayer] = []
@@ -141,33 +177,31 @@ public final class ImmediateContext {
   var windows: [PresentedImmediateWindow] = []
   var strokePaths: [VectorPath] = []
   var pathNames: [String: Int32] = [:]
-  /// While drawing: the end of the disabled subtree being drawn, 0 for none.
-  var disabledUntil = 0
-  var fonts = FontTable()
+  @exclusivity(unchecked) var fonts = FontTable()
   /// Rich text: the layout slot each rich text node (by id) was measured at last, the runs handed
   /// to a shaping on a cache miss, and the paints handed to a draw. All reused, never rebuilt.
   var richSlots = IDTable(capacity: 16)
   var richInputs: [TextRunInput] = []
-  var richPaintScratch: [TextRunPaint] = []
+  @exclusivity(unchecked) var richPaintScratch: [TextRunPaint] = []
   /// Every image and theme icon drawn so far, loaded once: what an image node's slot points at.
-  @usableFromInline var images = ImageTable()
+  @exclusivity(unchecked) @usableFromInline var images = ImageTable()
 
   // MARK: What a frame reads
 
   /// The window's size in points.
-  public internal(set) var size = float2.zero
+  @exclusivity(unchecked) public internal(set) var size = float2.zero
   /// The theme the window draws with, following the system's appearance.
   public internal(set) var theme: Theme = ThemeStore.shared.theme
   /// Seconds since the window started drawing, and since the last frame.
   public internal(set) var time: Double = 0
   public internal(set) var deltaTime: Float = 0
   /// This frame's input: the pointer, buttons, keys, scrolling. Read by the built-in widgets.
-  public private(set) var input = Input()
+  @exclusivity(unchecked) public private(set) var input = Input()
   /// The frame's number, from 1.
-  public internal(set) var frame: UInt32 = 0
+  @exclusivity(unchecked) public internal(set) var frame: UInt32 = 0
   /// Where the content's top left is in the window, in points: zero for a window's whole
   /// content, the region's position for one embedded in a retained tree (`ImmediateRegion`).
-  public var origin = float2.zero
+  @exclusivity(unchecked) public var origin = float2.zero
   /// Whether the pointer may reach the content: false while something over an embedded region
   /// (a retained popover) has it. A window's content has it whenever it is in the view.
   public var pointerAllowed = true
@@ -188,22 +222,23 @@ public final class ImmediateContext {
   // MARK: Interaction
 
   /// The interactive id under the pointer, from last frame's layout: what the pointer hits now.
-  @usableFromInline var hoverID: UInt64 = 0
+  @exclusivity(unchecked) @usableFromInline var hoverID: UInt64 = 0
   /// The id the left button went down on, until it comes up.
-  @usableFromInline var activeID: UInt64 = 0
+  @exclusivity(unchecked) @usableFromInline var activeID: UInt64 = 0
   /// The id keyboard input goes to.
-  @usableFromInline var focusID: UInt64 = 0
+  @exclusivity(unchecked) @usableFromInline var focusID: UInt64 = 0
   /// Set by a widget that needs another frame: an animation still running, a click whose result
   /// shows next frame.
-  @usableFromInline var wantsFrame = false
-  /// This frame's focusable ids, in record order: the Tab order.
-  @usableFromInline var focusOrder = Column<UInt64>(capacity: 32)
+  @exclusivity(unchecked) @usableFromInline var wantsFrame = false
+  /// This frame's focusable ids, in record order: the Tab order. Last frame's, for a memo's copy.
+  @exclusivity(unchecked) @usableFromInline var focusOrder = Column<UInt64>(capacity: 32)
+  var lastFocusOrder = Column<UInt64>(capacity: 32)
   /// Which of this frame's key presses a widget has taken, by index (the first 64).
-  @usableFromInline var takenKeys: UInt64 = 0
+  @exclusivity(unchecked) @usableFromInline var takenKeys: UInt64 = 0
   /// The open `keyScope`s, innermost last (at most 8 deep), and for each whether a focusable
   /// widget has been recorded in it yet this frame.
-  @usableFromInline var keyScopes = Column<UInt64>(capacity: 8)
-  @usableFromInline var keyScopeHasFocusable = Column<Bool>(capacity: 8)
+  @exclusivity(unchecked) @usableFromInline var keyScopes = Column<UInt64>(capacity: 8)
+  @exclusivity(unchecked) @usableFromInline var keyScopeHasFocusable = Column<Bool>(capacity: 8)
   /// The scopes the focused widget was recorded in, this frame and last: what scoped keys read.
   @usableFromInline var focusedScopes = Column<UInt64>(capacity: 8)
   @usableFromInline var lastFocusedScopes = Column<UInt64>(capacity: 8)
@@ -213,9 +248,9 @@ public final class ImmediateContext {
   /// While a closed menu's items are being walked for their shortcuts: nothing is recorded.
   @usableFromInline var menuClosedPass = false
   /// The node index `resolveHover` found, -1 for none: valid until the columns are reset.
-  var hoverIndex = -1
+  @exclusivity(unchecked) var hoverIndex = -1
   /// The overlay root the pointer is over (last frame's layout), 0 for none.
-  @usableFromInline var hoverOverlayID: UInt64 = 0
+  @exclusivity(unchecked) @usableFromInline var hoverOverlayID: UInt64 = 0
   /// Set by a menu item chosen this frame: its menu closes.
   var menuChosen = false
   /// The hovered widget's `.help`, and since when it has been hovered: its tooltip.
@@ -306,6 +341,9 @@ public final class ImmediateContext {
     self.navigations.deallocate()
     self.pinnedFrames.deallocate()
     self.focusOrder.deallocate()
+    self.lastFocusOrder.deallocate()
+    self.memos.deallocate()
+    self.memoRuns.deallocate()
     #if DEBUG
     self.seenIDs.deallocate()
     #endif
@@ -344,6 +382,7 @@ public final class ImmediateContext {
     swap(&self.nodes, &self.previousNodes)
     swap(&self.arena.pointee, &self.previousArena.pointee)
     self.nodes.removeAll()
+    self.reachIsValid = false
     swap(&self.captures, &self.lastCaptures)
     self.captures.removeAll()
     self.outlineRequests.removeAll()
@@ -357,7 +396,18 @@ public final class ImmediateContext {
     self.arena.pointee.bytes.removeAll()
     TextArena.makeCurrent(self.arena)
     self.wantsFrame = false
+    swap(&self.focusOrder, &self.lastFocusOrder)
     self.focusOrder.removeAll()
+    self.memoRuns.removeAll()
+    var memo = self.memoFrame
+    memo.depth = 0
+    memo.frame = self.frame
+    memo.keys = !input.keyPresses.isEmpty || !input.keysDown.isEmpty || !input.textInputs.isEmpty || input.characters != nil
+    memo.hoverIndex = Int32(clamping: self.hoverIndex)
+    memo.pointerInside = self.pointerInside
+    memo.pointer = self.pointer
+    memo.windowSerial = theme.serial
+    self.memoFrame = memo
     self.takenKeys = 0
     self.keyScopes.removeAll()
     self.keyScopeHasFocusable.removeAll()
@@ -399,6 +449,9 @@ public final class ImmediateContext {
     Profiler.end("interaction")
     self.resolveGeometry()
     self.updateGhosts()
+    Profiler.begin("reach")
+    self.computeReach()
+    Profiler.end("reach")
     Profiler.begin("hash")
     self.frameHash = self.hashFrame()
     Profiler.end("hash")
@@ -421,6 +474,7 @@ public final class ImmediateContext {
       self.dateCache.evict(before: self.frame &- 2)
       self.canvasRanges.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.navigations.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
+      self.memos.evict(before: self.frame &- 2, pinned: self.pinnedFrames)
       self.textCache.evict(now: self.frame)
     }
     #if DEBUG
@@ -453,19 +507,21 @@ public final class ImmediateContext {
   /// The id of `key` under the current seed.
   @inlinable
   func id(_ key: ImText) -> UInt64 {
-    IDHash.hash(self.arena.pointee.buffer(key), seed: self.idStack[self.idStack.count - 1])
+    let ids = self.idStack
+    return IDHash.hash(self.arena.pointee.buffer(key), seed: ids.base[ids.count - 1])
   }
 
   @inlinable
   func id(_ key: UInt64) -> UInt64 {
-    IDHash.hash(key, seed: self.idStack[self.idStack.count - 1])
+    let ids = self.idStack
+    return IDHash.hash(key, seed: ids.base[ids.count - 1])
   }
 
   /// Records `body` under `key`, so widgets with the same labels in a loop get ids of their own:
   /// `ForEach(rows) { row in ui.id(row.id) { … } }`.
   @inlinable
   public func id<Key: Hashable>(_ key: Key, _ body: () -> Void) {
-    self.idStack.append(self.id(UInt64(truncatingIfNeeded: key.hashValue)))
+    self.pushID(UInt64(truncatingIfNeeded: key.hashValue))
     body()
     self.idStack.count -= 1
   }
@@ -473,13 +529,24 @@ public final class ImmediateContext {
   /// Records `body` under the loop index `index`: cheaper than hashing a key.
   @inlinable
   public func id(index: Int, _ body: () -> Void) {
-    self.idStack.append(self.id(UInt64(bitPattern: Int64(index))))
+    self.pushID(UInt64(bitPattern: Int64(index)))
     body()
     self.idStack.count -= 1
   }
 
+  /// Opens the id scope of `key` under the current seed: one read of the stack, one write.
   @inlinable
-  var current: Int32 { self.stack[self.stack.count - 1] }
+  func pushID(_ key: UInt64) {
+    var ids = self.idStack
+    ids.append(IDHash.hash(key, seed: ids.base[ids.count - 1]))
+    self.idStack = ids
+  }
+
+  @inlinable
+  var current: Int32 {
+    let s = self.stack
+    return s.base[s.count - 1]
+  }
 
   /// Appends a node under the open container, with `style`'s sizing and paint, and `defaults`
   /// for what the style leaves unset.
@@ -540,8 +607,8 @@ public final class ImmediateContext {
   /// Closes the innermost open container.
   @inlinable
   func close() {
-    let index = self.stack[self.stack.count - 1]
-    self.nodes.end[index] = Int32(self.nodes.count)
+    let s = self.stack
+    self.nodes.close(at: s.base[s.count - 1])
     self.stack.count -= 1
   }
 

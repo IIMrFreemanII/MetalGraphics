@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// What the core keeps per thread: the thread's executor, the theme of the window it runs and
@@ -38,8 +39,88 @@ public final class CoreThreadState {
   /// equal to the theme its content draws with.
   public package(set) lazy var theme: Theme = ThemeStore.shared.theme
 
-  /// The glyphs this thread has laid out, copied from `FontManager`'s shared cache.
-  package var glyphs: [GlyphKey: GlyphMetrics] = [:]
+  /// The glyphs this thread has laid out, copied from `FontManager`'s shared cache: flat tables
+  /// by face key and glyph id, so a lookup is loads, not a hash.
+  package let glyphTables = GlyphTables()
+
+  /// The shaped sources this thread's texts share (see `ShapingCache`).
+  package var shapingCache = ShapingCache()
+
+  /// The fast path past Core Text: its switch, faces and scratch (see `fastLayoutText`).
+  package let fastShaping = FastShapingState()
+
+  /// How many `ShapingSource`s this thread has made: each one an attributed string and a
+  /// typesetter. Read by tests.
+  package var shapingSourcesMade = 0
+
+  deinit {
+    self.glyphTables.deallocate()
+  }
+}
+
+/// One thread's resolved glyph metrics, by face key (`FontManager.faceKey`) and glyph id: per
+/// face a directory of 256 pages of 256 slots, a page made the first time a glyph in it is
+/// resolved, so a face with a huge glyph count costs only the pages it uses. A slot not yet
+/// resolved holds NaN in `uvMin.x`, which no baked glyph has. Only its thread touches it.
+package final class GlyphTables {
+  private typealias Page = UnsafeMutablePointer<GlyphMetrics>
+  private typealias Directory = UnsafeMutablePointer<Page?>
+  private static let pageSize = 256
+
+  /// Directories by face key; nil for a face this thread has not met.
+  private var faces: [Directory?] = []
+
+  private static var unresolved: GlyphMetrics {
+    var metrics = GlyphMetrics()
+    metrics.uvMin.x = .nan
+    return metrics
+  }
+
+  /// The metrics of `glyph` of `face` when this thread has them.
+  @inline(__always)
+  package func metrics(face: Int32, glyph: CGGlyph) -> GlyphMetrics? {
+    let face = Int(face)
+    guard face >= 0, face < self.faces.count, let directory = self.faces[face],
+          let page = directory[Int(glyph) >> 8] else { return nil }
+    let metrics = page[Int(glyph) & 0xFF]
+    return metrics.uvMin.x.isNaN ? nil : metrics
+  }
+
+  package func store(_ metrics: GlyphMetrics, face: Int32, glyph: CGGlyph) {
+    let face = Int(face)
+    guard face >= 0 else { return }
+    if face >= self.faces.count {
+      self.faces.append(contentsOf: repeatElement(nil, count: face + 1 - self.faces.count))
+    }
+    let directory: Directory
+    if let existing = self.faces[face] {
+      directory = existing
+    } else {
+      directory = Directory.allocate(capacity: Self.pageSize)
+      directory.initialize(repeating: nil, count: Self.pageSize)
+      self.faces[face] = directory
+    }
+    let index = Int(glyph) >> 8
+    let page: Page
+    if let existing = directory[index] {
+      page = existing
+    } else {
+      page = Page.allocate(capacity: Self.pageSize)
+      page.initialize(repeating: Self.unresolved, count: Self.pageSize)
+      directory[index] = page
+    }
+    page[Int(glyph) & 0xFF] = metrics
+  }
+
+  fileprivate func deallocate() {
+    for case let directory? in self.faces {
+      for index in 0..<Self.pageSize {
+        directory[index]?.deallocate()
+      }
+      directory.deallocate()
+    }
+    self.faces.removeAll()
+  }
 }
 
 /// Where work for one thread is posted from others: the thread a window's elements live on,

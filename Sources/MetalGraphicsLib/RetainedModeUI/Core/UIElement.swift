@@ -1,16 +1,27 @@
 import simd
 
 open class UIElement {
-  public var mounted = false
+  // `@exclusivity(unchecked)`: the properties a layout or render pass reads or writes per element
+  // (here, and on `UIContext`, `ThreadState`, `Text`, `Frame`, `SingleChildElement` and
+  // `StackElement`) skip Swift's runtime exclusivity check, which was a third of a full layout
+  // and a fifth of drawing (docs/HotSpotsPlan.md, H5). Safe because:
+  // - a tree, its context and its thread state belong to the window's thread (docs/Threading.md);
+  // - they hold plain values, arrays and references, and no mutating method run on one of them
+  //   runs a closure that touches the same property: the closures run over `Text.shaped` and
+  //   `UIContext.paintGroups` only read their argument;
+  // - Swift begins an `inout` access only after evaluating the arguments.
+  // A new hot property can join if the same holds. The attribute covers only accesses compiled in
+  // the declaring module, which is why `Graphics2D` offers `halfSize` and `currentTextForeground`.
+  @exclusivity(unchecked) public var mounted = false
 
   /// True while this element plays its removal transition. Its parent still holds and lays it
   /// out, but it no longer counts as one of the parent's children, and nothing under it can be
   /// hit.
-  public internal(set) var isLeaving = false
+  @exclusivity(unchecked) public internal(set) var isLeaving = false
 
   /// Where the container that lays this element out last put it, relative to the container's
   /// own position. Nil until then, and again once unmounted. See `place(_:at:in:)`.
-  internal var placement: float2? = nil
+  @exclusivity(unchecked) internal var placement: float2? = nil
 
   /// How far this element is drawn from where layout put it, while it slides there. Visual
   /// only, like an effect: layout and hit-testing already see it in its new place.
@@ -29,13 +40,18 @@ open class UIElement {
   /// of a layout walk. A mounted element's container is mounted too, and holds it, so it always
   /// outlives this reference, which unmounting clears. An overlay's anchor, which does not hold
   /// it, is the one `weak` exception (`OverlayLayer.mountedFrom`).
-  private unowned(unsafe) var container: UIElement? = nil
+  @exclusivity(unchecked) private unowned(unsafe) var container: UIElement? = nil
 
   /// True while this element's own `mount`/`onMount` run, before its children mount. Content
   /// set then (a component building its body) is mounted with the element and laid out by
   /// whoever mounted it, so it asks for no layout pass of its own: a row scrolling into view
   /// would otherwise lay the whole window out again.
   internal var isMounting = false
+
+  /// Which roles this element plays in the tree order, found once by `UIContext.collect` (the
+  /// first time it meets the element) so later rebuilds test a bit instead of casting. An
+  /// element's class never changes, so the bits never go stale.
+  @exclusivity(unchecked) internal var roleBits: UInt16 = 0
 
   public init() {}
   
@@ -288,7 +304,7 @@ open class UIElement {
   /// subtree, such as the scroll viewport (lazy stacks), or records something each pass: it is
   /// positioned in every pass, and so are its containers. One that records title-bar drag
   /// regions (`TitleBarInsets.addDragRegion`) needs not set it; that is noticed.
-  public var positionsEveryPass = false
+  @exclusivity(unchecked) public var positionsEveryPass = false
 
   /// Marks this element and its containers to be positioned in the next pass. O(depth), or
   /// O(1) inside a pass's sizing, where it stops at a container this sizing already marked:
@@ -323,7 +339,14 @@ open class UIElement {
     }
     thread.positionRuns &+= 1
     self.needsPosition = false
+    // Moved: everything under it draws somewhere else, positioned again or not, and `UIContext`
+    // recomputes the whole subtree's paint bounds (H2.2). Positioned where it was (a container
+    // laid out again around a child that changed size): what moved under it is positioned on
+    // its own and stamps itself, so only the path to it is marked, and the refresh recomputes
+    // its own entries and the stamped groups, not every group under it.
+    let moved = self.positionedOrigin != position
     self.positionedOrigin = position
+    self.markPaintBoundsMoved(thread.positionMarkEpoch, subtree: moved)
     let dragRegions = thread.titleBarDragRegions.count
     self.calcPosition(position)
     // One that recorded title-bar drag regions (it or something inside), which are collected
@@ -333,12 +356,51 @@ open class UIElement {
     }
   }
 
+  // MARK: Paint bounds marks
+  //
+  // `UIContext.render` skips a subtree that draws wholly outside what shows (H2.2), from the
+  // union of the subtree's paint bounds. Those unions are recomputed only for subtrees in which
+  // something was positioned since: positioning stamps the element (`paintBoundsSelfStamp`) and
+  // it and its containers (`paintBoundsStamp`) with the thread's `positionMarkEpoch`, which
+  // `UIContext` moves on after each recompute. A stamp later than the context's last recompute
+  // means "look again". The walk up stops at a container already stamped with the same epoch,
+  // so positioning a whole subtree costs O(1) per element plus one walk to the root.
+
+  /// The epoch this element or something under it was last positioned in.
+  @exclusivity(unchecked) internal var paintBoundsStamp: UInt32 = 0
+  /// The epoch this element itself was last positioned in: everything under it may have moved
+  /// with it, positioned or not.
+  @exclusivity(unchecked) internal var paintBoundsSelfStamp: UInt32 = 0
+
+  /// Stamps this element as positioned in `epoch`, and its containers as holding something that
+  /// was. O(1) once a container is stamped. Through `container` only: an overlay's anchor does
+  /// not draw it.
+  internal final func markPaintBoundsMoved(_ epoch: UInt32, subtree: Bool = true) {
+    if subtree { self.paintBoundsSelfStamp = epoch }
+    var current: UIElement? = self
+    while let element = current, element.paintBoundsStamp != epoch {
+      element.paintBoundsStamp = epoch
+      current = element.container
+    }
+  }
+
+  /// Whether `ancestor` holds this element, through containers (not an overlay's anchor). O(depth);
+  /// for the registrations of rows a lazy stack mounts, not per frame.
+  internal final func isContained(in ancestor: UIElement) -> Bool {
+    var current = self.container
+    while let element = current {
+      if element === ancestor { return true }
+      current = element.container
+    }
+    return false
+  }
+
   /// The axis of the stack this element is directly in, set by the stack as it lays it out: 0
   /// horizontal, 1 vertical, nil outside one. A `Spacer` grows and a `Divider` runs by it.
-  internal var stackAxis: Int? = nil
+  @exclusivity(unchecked) internal var stackAxis: Int? = nil
 
   /// Set by `.hidden()`: laid out as usual, but neither drawn nor hit, nor anything under it.
-  public internal(set) var isHidden = false
+  @exclusivity(unchecked) public internal(set) var isHidden = false
   /// False after `.allowsHitTesting(false)`: drawn, but the pointer passes through it and
   /// everything in it to what is underneath.
   public internal(set) var allowsHitTesting = true
@@ -348,7 +410,7 @@ open class UIElement {
   /// What layout modifiers that wrap nothing set on this element: its priority, z-index,
   /// alignment guides and grid cell options. Nil until one is set, which is almost always, so
   /// an element that sets none pays one pointer for them all.
-  private var traits: LayoutTraits? = nil
+  @exclusivity(unchecked) private var traits: LayoutTraits? = nil
 
   private var ensuredTraits: LayoutTraits {
     if let traits = self.traits { return traits }

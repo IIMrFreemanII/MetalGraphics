@@ -440,6 +440,7 @@ struct CodeGen {
     case full       // setItems: rebuild every row
     case insert     // insertRow: one child added at `index`
     case remove     // removeRow: one child dropped at `index`
+    case move       // moveRows: a lazy list's rows moved, the others rebuilt whole
   }
 
   /// The body of one update method.
@@ -488,6 +489,8 @@ struct CodeGen {
               call = "insertRow(element, at: index, context, animation: \(animationArgument(scope)))"
             case .remove where bound.isRows:
               call = "removeRow(element, at: index, context, animation: \(animationArgument(scope)))"
+            case .move where bound.isRows && Self.movesIncrementally(link):
+              call = "moveRows(fromOffsets: source, toOffset: destination, context, animation: \(animationArgument(scope)))"
             default:
               let value = bound.value.trimmedDescription
               call = bound.animatable || bound.isRows
@@ -518,6 +521,27 @@ struct CodeGen {
     nodes.forEach { walk($0, inherited: nil) }
     result.lines.append(contentsOf: branchLines)
     return result
+  }
+
+  /// Lists whose rows come from a `LazyStack`, which move rows without rebuilding the others.
+  private static let lazyListTypes: Set<String> = ["LazyVStack", "LazyHStack", "Table"]
+
+  private static func movesIncrementally(_ link: ChainLink) -> Bool {
+    if case .constructor(_, let type) = link.kind { return lazyListTypes.contains(type.name) }
+    return false
+  }
+
+  /// True when a lazy list binds this state: its rows move without a rebuild.
+  private func hasLazyRowsBinding(_ stateName: String) -> Bool {
+    var found = false
+    forEachElement { element in
+      for link in element.chain where Self.movesIncrementally(link) {
+        for bound in link.bound where bound.isRows && bound.reads.contains(stateName) {
+          found = true
+        }
+      }
+    }
+    return found
   }
 
   /// True when at least one list binds this state, i.e. there is something to apply
@@ -691,6 +715,7 @@ struct CodeGen {
       // mutation methods fall through to the ordinary full update. The bindings an
       // incremental call would need are then omitted too, rather than left unused.
       let incremental = hasRowsBinding(name)
+      let lazyMove = hasLazyRowsBinding(name)
       let didInsert = "self.\(Naming.didInsert(name))(element, at: index)"
       let didRemove = "self.\(Naming.didRemove(name))(removed, at: index)"
 
@@ -749,10 +774,12 @@ struct CodeGen {
           ["self.\(storage) = newValue", update]
         ),
         // What `.onMove` hands its action. A full update, which a list takes as a reorder: its
-        // rows keep their elements, and their state, and slide under `withAnimation`.
+        // rows keep their elements, and their state, and slide under `withAnimation`. A lazy
+        // list moves the rows in place instead, and only the other lists are rebuilt whole.
         method(
           "public func \(Naming.mutationMove(name))(fromOffsets source: IndexSet, toOffset destination: Int)",
-          ["self.\(storage).moveElements(fromOffsets: source, toOffset: destination)", update]
+          ["self.\(storage).moveElements(fromOffsets: source, toOffset: destination)",
+           lazyMove ? "self.\(Naming.didMove(name))(fromOffsets: source, toOffset: destination)" : update]
         ),
       ]
 
@@ -764,6 +791,12 @@ struct CodeGen {
         decls.append(applier(
           Naming.didRemove(name), "_ element: \(element), at index: Int, \(Self.animatedParameter)",
           dependents(for: name, rows: .remove)
+        ))
+      }
+      if lazyMove {
+        decls.append(applier(
+          Naming.didMove(name), "fromOffsets source: IndexSet, toOffset destination: Int, \(Self.animatedParameter)",
+          dependents(for: name, rows: .move)
         ))
       }
       return decls

@@ -1,7 +1,7 @@
 import simd
 
 open class SingleChildElement : UIElement {
-  open var child: UIElement?
+  @exclusivity(unchecked) open var child: UIElement?
 
   /// Previous children still playing their removal transition. They are drawn under `child`,
   /// where they were last laid out, and dropped when the transition ends — so an animated

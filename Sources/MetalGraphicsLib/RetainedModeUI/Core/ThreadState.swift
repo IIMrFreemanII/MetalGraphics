@@ -12,6 +12,8 @@ import simd
 /// Reaching it costs one `pthread_getspecific`: code that touches several fields in a row reads
 /// `current` once.
 public final class ThreadState {
+  // One per thread by construction, so the pass state below that layout touches per element is
+  // `@exclusivity(unchecked)` (see the top of `UIElement`).
   private static let key: pthread_key_t = {
     var key = pthread_key_t()
     let status = pthread_key_create(&key) { raw in
@@ -45,48 +47,48 @@ public final class ThreadState {
   // MARK: Layout
 
   /// See `LayoutPass.current`.
-  var layoutPass: LayoutPass? = nil
+  @exclusivity(unchecked) var layoutPass: LayoutPass? = nil
   /// See `LayoutPass.generation`. Per thread: an element is only ever laid out on its window's.
-  var layoutGeneration: UInt32 = 0
+  @exclusivity(unchecked) var layoutGeneration: UInt32 = 0
   /// Starts again with every layout invalidation that does not name its element: what
   /// `UIElement.layoutSize` sized in an older epoch is sized again.
-  var layoutEpoch: UInt32 = 0
+  @exclusivity(unchecked) var layoutEpoch: UInt32 = 0
   /// Above 0 inside `UIElement.relayoutSize`: nothing is skipped.
-  var layoutForced = 0
+  @exclusivity(unchecked) var layoutForced = 0
   /// How many elements `layoutSize` sized, and how many it skipped as unchanged: for tests and
   /// the profile print.
-  package var layoutSizings = 0
-  package var layoutSkips = 0
+  @exclusivity(unchecked) package var layoutSizings = 0
+  @exclusivity(unchecked) package var layoutSkips = 0
   /// True while a layout pass sizes its tree: see `UIElement.markNeedsPosition`.
-  var layoutSizingPhase = false
+  @exclusivity(unchecked) var layoutSizingPhase = false
   /// Starts again with each pass's sizing; see `UIElement.markNeedsPosition`.
-  var positionMarkEpoch: UInt32 = 0
+  @exclusivity(unchecked) var positionMarkEpoch: UInt32 = 0
   /// True while a layout pass without a layout animation positions its tree: only then does
   /// `UIElement.layoutPosition` skip.
-  var positionSkipping = false
+  @exclusivity(unchecked) var positionSkipping = false
   /// How many elements `layoutPosition` positioned, and how many it skipped as unmoved: for
   /// tests and the profile print.
-  package var positionRuns = 0
-  package var positionSkips = 0
+  @exclusivity(unchecked) package var positionRuns = 0
+  @exclusivity(unchecked) package var positionSkips = 0
 
   // MARK: Text
 
   /// See `TextScope`.
   var textScope = TextEnvironment()
   /// `textScope` interned in `textStyles`; 0 is `TextEnvironment()`.
-  var textScopeID: UInt32 = 0
+  @exclusivity(unchecked) var textScopeID: UInt32 = 0
   var textStyles = TextStyleTable()
-  var textDepth = 0
+  @exclusivity(unchecked) var textDepth = 0
   /// How many paragraphs this thread's texts shaped: for tests and the profile print.
-  package var textShapings = 0
+  @exclusivity(unchecked) package var textShapings = 0
   /// Filled by each draw of a text whose runs differ in colour; never shrinks.
-  var paintScratch: [TextRunPaint] = []
+  @exclusivity(unchecked) var paintScratch: [TextRunPaint] = []
 
   // MARK: Scrolling
 
   /// See `LazyStackViewport`.
-  var lazyViewport: ClipRect? = nil
-  var inScrollView = false
+  @exclusivity(unchecked) var lazyViewport: ClipRect? = nil
+  @exclusivity(unchecked) var inScrollView = false
 
   // MARK: Theme
 
@@ -99,9 +101,9 @@ public final class ThreadState {
   // MARK: Title bar
 
   /// See `TitleBarInsets.current`: the window being laid out's.
-  var titleBar = TitleBarInsets.zero
+  @exclusivity(unchecked) var titleBar = TitleBarInsets.zero
   /// Filled during a layout pass by `TitleBarInsets.addDragRegion`.
-  var titleBarDragRegions: [float4] = []
+  @exclusivity(unchecked) var titleBarDragRegions: [float4] = []
 
   // MARK: Transactions
 

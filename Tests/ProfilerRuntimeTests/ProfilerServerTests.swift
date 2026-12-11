@@ -143,8 +143,10 @@ final class ProfilerServerTests: XCTestCase {
 
     let started = try XCTUnwrap(client.call(["op": "start", "sampler": false, "allocations": false]))
     XCTAssertEqual(started["ok"] as? Bool, true)
-    // The reply comes before the recording starts: wait for its `hello` before emitting.
-    XCTAssertTrue(client.pump { !Decoded(client.data).hellos.isEmpty })
+    // The reply comes before the recording starts: wait for its `hello` before emitting. `start`
+    // writes the `hello` just before it sets the flag, so wait for the flag too: under load the
+    // client can read the one before the other is set.
+    XCTAssertTrue(client.pump { !Decoded(client.data).hellos.isEmpty && ProfilerRecorder.shared.isRecording })
     XCTAssertTrue(ProfilerRecorder.shared.isRecording)
     ProfilerRecorder.shared.registerCurrentThread(name: nil, sampled: false)
     ProfilerRecorder.shared.emit(.mark, "fromTest")
