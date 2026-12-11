@@ -15,7 +15,7 @@ import simd
 /// breadth and their ideal length.
 ///
 /// Rows are found by id: `ScrollViewProxy.scrollTo` reaches only rows that are built.
-public class LazyStack<T: Identifiable> : MultiChildElement {
+public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
   /// 0 for a horizontal stack, 1 for a vertical one.
   let axis: Int
   public var spacing: Float
@@ -56,6 +56,9 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
   // Scratch for `build`, reused so building allocates nothing once warmed up.
   private var nextChildren: [UIElement] = []
   private var kept: Set<ObjectIdentifier> = []
+  /// Where its rows sit in the context's tree order: what lets the rows it mounts and unmounts
+  /// be spliced in rather than the whole order rebuilt (H6.4).
+  var treeRecord = TreeRowRecord()
 
   /// How far before and after the visible part rows are built.
   private static var overscan: Float { 200 }
@@ -108,9 +111,9 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     self.items.insert(item, at: index)
     self.lengthAt.insert(self.lengths[item.id] ?? .nan, at: index)
     self.indexDirty = true
-    // This stack's own layout: the rows already built keep theirs.
+    // This stack's own layout: the rows already built keep theirs. The tree order changes only
+    // if the rows built do, which `build` tells the context in that layout.
     context.invalidateLayout(of: self, animation: animation)
-    context.invalidate(.treeOrder)
   }
 
   public func removeRow(_ item: T, at index: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
@@ -118,9 +121,12 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     self.items.remove(at: index)
     self.lengthAt.remove(at: index)
     self.indexDirty = true
+    // A built row is unmounted now: its rows' part of the tree order is spliced, and the rows
+    // that come into view in its place are, by `build`, in the next layout.
+    let opened = context.beginRowChanges(self)
     self.forget(item.id)
+    context.endRowChanges(self, opened: opened)
     context.invalidateLayout(of: self, animation: animation)
-    context.invalidate(.treeOrder)
   }
 
   /// Moves the rows at `source` to before the row that was at `destination`, as
@@ -262,6 +268,9 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
     guard !same else { return false }
 
     let context = self.mounted ? self.context : nil
+    // The rows' registrations are this stack's: the context splices its range of the tree order
+    // instead of rebuilding it whole (H6.4).
+    let opened = context?.beginRowChanges(self) ?? false
     self.kept.removeAll(keepingCapacity: true)
     for element in self.nextChildren {
       self.kept.insert(ObjectIdentifier(element))
@@ -286,7 +295,11 @@ public class LazyStack<T: Identifiable> : MultiChildElement {
       if let context { child.handleMount(context, in: self) }
     }
     self.dropRetired()
-    context?.invalidate(.treeOrder)
+    if let context {
+      context.endRowChanges(self, opened: opened)
+      // The rows built changed even if none registered anything.
+      context.rowsChanged(self)
+    }
     return added
   }
 

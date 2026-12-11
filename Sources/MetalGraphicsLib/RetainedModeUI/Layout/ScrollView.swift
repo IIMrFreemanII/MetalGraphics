@@ -53,6 +53,9 @@ public final class ScrollView : SingleChildElement {
   }
 
   public override func mount(_ context: UIContext) {
+    // Laid out where it lands, which positions its content: a write left pending in another
+    // context (a panel docked into another window) is not waited for there.
+    self.positionPending = false
     context.registerScrollView(self)
   }
 
@@ -126,12 +129,36 @@ public final class ScrollView : SingleChildElement {
     self.positionContent()
   }
 
+  /// Set by a write of `offset` whose content has not been positioned for it yet: the frame
+  /// positions it once (`UIContext.flushScrollPositions`), however many writes came first.
+  private(set) var positionPending = false
+
+  /// The offset the content was last positioned at. What reads the content's positions before
+  /// a pending write is flushed measures from: see `contentOrigin`.
+  private var positionedOffset: float2 = .zero
+
+  /// How many times the content was positioned. For tests.
+  package private(set) var contentPositionings = 0
+
+  /// Positions the content for the offset written since it last was, if any. What
+  /// `UIContext.flushScrollPositions` runs; read paths that need the new positions at once call
+  /// that.
+  func flushPosition() {
+    guard self.positionPending else { return }
+    self.positionPending = false
+    guard self.mounted else { return }
+    self.positionContent()
+  }
+
   // Scrolling moves the content without sizing anything, so it skips the layout pass.
   //
   // Not through `place`: that would slide the content to every new offset in an animated pass.
   // Its placement stays put — scrolling is not the content moving within its container.
   private func positionContent() {
+    self.positionPending = false
+    self.positionedOffset = self.offset
     guard let child = self.child else { return }
+    self.contentPositionings &+= 1
     // Content smaller than the scroll view sits in its middle across the axes it does not
     // scroll, as in SwiftUI.
     let slack = simd_max(self.size - self.contentSize, .zero) * 0.5 * (1 - self.axes.size)
@@ -161,11 +188,16 @@ public final class ScrollView : SingleChildElement {
     }
   }
 
+  /// Stores the offset; the content is positioned for it once, in the frame (H6.2): several
+  /// writes in a tick cost one pass, and a write outside the frame costs nothing.
   private func setOffset(_ value: float2, _ context: UIContext) -> Void {
     let clamped = simd_clamp(value, .zero, self.scrollableSize)
     guard clamped != self.offset else { return }
     self.offset = clamped
-    self.positionContent()
+    if !self.positionPending {
+      self.positionPending = true
+      context.scrollPositionPending(self)
+    }
     context.invalidate([.hitGrid, .render])
   }
 
@@ -202,6 +234,9 @@ public final class ScrollView : SingleChildElement {
     }
     target.replace(with: self.offset, where: self.axes.size .== 0)
     self.scrollTo(offset: target, context, animation: animation)
+    // Scrolling to an element is followed by reads of where it is now: positioned at once, as
+    // before positioning was deferred. Not per frame.
+    context.flushScrollPositions()
   }
 
   /// The content's size changed, and it can size itself again on its own, cheaply: an editor
@@ -239,6 +274,8 @@ public final class ScrollView : SingleChildElement {
     guard target != self.offset else { return }
     context.animator.cancel(self, .offset)
     self.setOffset(target, context)
+    // A caret is revealed and then read where it is (input methods, the next edit): at once.
+    self.flushPosition()
   }
 
   // MARK: - Modifiers
@@ -256,9 +293,11 @@ public final class ScrollView : SingleChildElement {
     return self
   }
 
-  /// Where the content's top left corner is laid out, in the window.
+  /// Where the content's top left corner is laid out, in the window: as its elements are
+  /// positioned now, so a position read from one of them less this is where it sits in the
+  /// content, even with a write not yet flushed.
   var contentOrigin: float2 {
-    self.position - self.offset
+    self.position - self.positionedOffset
   }
 }
 

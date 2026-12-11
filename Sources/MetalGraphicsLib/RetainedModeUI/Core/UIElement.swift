@@ -329,6 +329,9 @@ open class UIElement {
     thread.positionRuns &+= 1
     self.needsPosition = false
     self.positionedOrigin = position
+    // What it and everything under it draws may have moved: `UIContext` recomputes the paint
+    // bounds of the subtrees marked so (H2.2).
+    self.markPaintBoundsMoved(thread.positionMarkEpoch)
     let dragRegions = thread.titleBarDragRegions.count
     self.calcPosition(position)
     // One that recorded title-bar drag regions (it or something inside), which are collected
@@ -336,6 +339,45 @@ open class UIElement {
     if self.positionsEveryPass || thread.titleBarDragRegions.count != dragRegions {
       self.markNeedsPosition(thread)
     }
+  }
+
+  // MARK: Paint bounds marks
+  //
+  // `UIContext.render` skips a subtree that draws wholly outside what shows (H2.2), from the
+  // union of the subtree's paint bounds. Those unions are recomputed only for subtrees in which
+  // something was positioned since: positioning stamps the element (`paintBoundsSelfStamp`) and
+  // it and its containers (`paintBoundsStamp`) with the thread's `positionMarkEpoch`, which
+  // `UIContext` moves on after each recompute. A stamp later than the context's last recompute
+  // means "look again". The walk up stops at a container already stamped with the same epoch,
+  // so positioning a whole subtree costs O(1) per element plus one walk to the root.
+
+  /// The epoch this element or something under it was last positioned in.
+  @exclusivity(unchecked) internal var paintBoundsStamp: UInt32 = 0
+  /// The epoch this element itself was last positioned in: everything under it may have moved
+  /// with it, positioned or not.
+  @exclusivity(unchecked) internal var paintBoundsSelfStamp: UInt32 = 0
+
+  /// Stamps this element as positioned in `epoch`, and its containers as holding something that
+  /// was. O(1) once a container is stamped. Through `container` only: an overlay's anchor does
+  /// not draw it.
+  internal final func markPaintBoundsMoved(_ epoch: UInt32) {
+    self.paintBoundsSelfStamp = epoch
+    var current: UIElement? = self
+    while let element = current, element.paintBoundsStamp != epoch {
+      element.paintBoundsStamp = epoch
+      current = element.container
+    }
+  }
+
+  /// Whether `ancestor` holds this element, through containers (not an overlay's anchor). O(depth);
+  /// for the registrations of rows a lazy stack mounts, not per frame.
+  internal final func isContained(in ancestor: UIElement) -> Bool {
+    var current = self.container
+    while let element = current {
+      if element === ancestor { return true }
+      current = element.container
+    }
+    return false
   }
 
   /// The axis of the stack this element is directly in, set by the stack as it lays it out: 0
