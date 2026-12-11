@@ -593,6 +593,28 @@ class ProfileCompareTests(unittest.TestCase):
         self.assertAlmostEqual(profile_compare.median(profile_compare.ui_cpu_per_tick(r) for r in runs), 0.5)
         self.assertIsNone(profile_compare.median([None]))
 
+    def test_a_point_with_no_run_on_the_performance_cores_is_labelled(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        d = tmp / "plain" / "swiftui"
+        d.mkdir(parents=True)
+        stuck = "ran mostly on the efficiency cores: 2% of its CPU time on performance cores"
+        for i, (cpu, notes) in enumerate([(240.0, [stuck]), (264.0, [stuck]),
+                                          (60.0, [stuck, "a window was hidden for 2 s while measuring"])]):
+            r = self.result("swiftui", ui_cpu=cpu, ghz=2.0)
+            r["process"]["performanceCoreShare"] = 0.02
+            r.update(valid=False, notes=notes, thermal="nominal")
+            (d / ("s2-redraw-n500-w1-r%d.json" % (i + 1))).write_text(json.dumps(r))
+        runs = profile_compare.results_by_point(tmp / "plain")[("swiftui", "s2-redraw")]
+        # Invalid only for the cores: kept. Hidden as well: still out.
+        self.assertEqual(len(runs), 2)
+        self.assertTrue(profile_compare.on_efficiency_cores(runs))
+        # The measured median (2.0 and 2.2 ms), not scaled to the reference clock.
+        value, ecore = profile_compare.point_value(runs)
+        self.assertAlmostEqual(value, 2.1)
+        self.assertTrue(ecore)
+        self.assertEqual(profile_compare.point_value([]), (None, False))
+
     def test_cpu_times_are_scaled_to_the_reference_clock(self):
         # 0.5 ms a tick at 1.5 GHz is the cycles of 0.25 ms at 3 GHz.
         slow = self.result("metalgraphics", ghz=1.5)
@@ -635,7 +657,8 @@ class ProfileCompareTests(unittest.TestCase):
         self.assertIn("| **UI CPU per tick** | **0.500** | **0.500** | **0.500** |", text)
         self.assertIn("| layout | 0.250 ± 0.008 | 0.250 ± 0.008 | 0.250 ± 0.008 |", text)
         self.assertIn("| WindowServer (measured ms; its clock is not known) | 1.000 | 1.000 | 1.000 |", text)
-        self.assertIn("| measured: ms, clock, runs | 0.500 at 3.00 GHz, 1 run(s) |", text)
+        self.assertIn("| measured: ms, clock, runs, on P-cores | 0.500 at 3.00 GHz, 1 run(s), 100 % |", text)
+        self.assertNotIn("**E**", text.split("## Summary")[1])
         self.assertIn("`a\\|b` 9", text)
         self.assertNotIn("Display at", text, "a 60 Hz display needs no warning")
         self.assertIn("| allocations (median) | 50 | 50 | 50 |", text)

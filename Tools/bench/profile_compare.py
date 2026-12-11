@@ -5,8 +5,9 @@ goes, by phase, measured the same way for all three (docs/UIProfileComparisonPla
     python3 Tools/bench/run.py --profile                     # everything, then the report
     python3 Tools/bench/profile_compare.py --method          # M3: sampling accuracy and cost
 
-Passes, each into its own folder under results/profile-<stamp>/, with run.py's runner (quiet
-windows, cores checked, apps rotated between runs):
+Passes, each into its own folder under results/profile-<stamp>/, with run.py's runner (cores
+checked, apps rotated between runs). The windows are visible by default (`--quiet off`): with
+run.py's transparent windows macOS put most light runs on the efficiency cores.
 
 - plain: release builds, no profiler: the CPU per tick the phases are scaled to.
 - capture: profiling builds (`MG_PROFILER=1`, .build/profiler) with `--capture`: a `.mgtrace`
@@ -123,8 +124,6 @@ def at_ref_clock(fn):
 
 
 ui_ref = at_ref_clock(lambda r: ui_cpu_per_tick(r))
-host_ref = at_ref_clock(lambda r: host_cpu_per_tick(r))
-other_ref = at_ref_clock(lambda r: other_cpu_per_tick(r))
 
 
 def median(values):
@@ -199,19 +198,53 @@ def on_performance_cores(result):
     return share is None or share >= P_CORE_MIN
 
 
+def usable(result):
+    """Valid, or invalid only for running mostly on the efficiency cores: macOS keeps a light
+    app's threads there whatever its windows (visible and in front included), so such a run is
+    kept and labelled rather than lost. Heat, a hidden window or an error still rule it out."""
+    if benchlib.is_valid(result):
+        return True
+    notes = result.get("notes") or []
+    return (not result.get("error") and result.get("thermal") in ("nominal", "fair")
+            and any("efficiency cores" in n for n in notes) and not any("hidden" in n for n in notes))
+
+
 def results_by_point(folder, dropped=None):
-    """Valid results of a pass by (app, scenario), only runs on the performance cores; `dropped`
-    (a dict) counts the others by point."""
-    points = {}
+    """Usable results of a pass by (app, scenario): the runs on the performance cores where a
+    point has any, else its others (`on_efficiency_cores`, labelled E in the report).
+    `dropped` (a dict) counts the runs left out of points that had both."""
+    groups = {}
     for r in benchlib.load_results([folder]):
-        if not benchlib.is_valid(r):
-            continue
-        key = (r["app"], r["scenario"])
-        if on_performance_cores(r):
-            points.setdefault(key, []).append(r)
-        elif dropped is not None:
-            dropped[key] = dropped.get(key, 0) + 1
+        if usable(r):
+            groups.setdefault((r["app"], r["scenario"]), []).append(r)
+    points = {}
+    for key, runs in groups.items():
+        fast = [r for r in runs if on_performance_cores(r)]
+        points[key] = fast or runs
+        if fast and len(fast) < len(runs) and dropped is not None:
+            dropped[key] = len(runs) - len(fast)
     return points
+
+
+def on_efficiency_cores(runs):
+    """Whether a point's runs are the ones off the performance cores (none of them is on)."""
+    return bool(runs) and not any(on_performance_cores(r) for r in runs)
+
+
+def point_value(runs, fn=None):
+    """A point's ms per tick and whether it is labelled E: runs on the performance cores give the
+    median at `REF_GHZ`; runs off them the median measured ms, unscaled (an efficiency core's
+    cycles buy less, so no clock makes them comparable)."""
+    fn = fn or ui_cpu_per_tick
+    if not runs:
+        return None, False
+    if on_efficiency_cores(runs):
+        return median(fn(r) for r in runs), True
+    return median(at_ref_clock(fn)(r) for r in runs), False
+
+
+def p_share(runs):
+    return median((r.get("process") or {}).get("performanceCoreShare") for r in runs)
 
 
 # ---------------------------------------------------------------- the method check (M3)
@@ -230,14 +263,16 @@ def method_summary(out, apps, scenarios):
             row = {"scenario": scenario, "app": app}
             for p in passes:
                 runs = points[p].get((app, scenario), [])
-                row[p] = median(ui_ref(r) for r in runs)
+                row[p], row[p + "E"] = point_value(runs)
                 row[p + "Ms"] = median(ui_cpu_per_tick(r) for r in runs)
                 row[p + "GHz"] = median(clock_ghz(r) for r in runs)
                 row[p + "Runs"] = len(runs)
                 row[p + "Dropped"] = dropped[p].get((app, scenario), 0)
             base = row["plain"]
             for p in passes[1:]:
-                row[p + "Overhead"] = (row[p] / base - 1) if base and row[p] is not None else None
+                # Only like with like: both on the performance cores, or both off them.
+                same = row[p + "E"] == row["plainE"]
+                row[p + "Overhead"] = (row[p] / base - 1) if base and row[p] is not None and same else None
             agreement = []
             for key, report in phases.items():
                 if not key.startswith(app + "/") or not key.split("/", 1)[1].startswith(scenario + "-"):
@@ -258,18 +293,20 @@ def agreement_ok(a, tolerance=0.10, floor_ms=0.02):
 
 
 def print_method(rows):
-    print("\nUI CPU per tick (median ms at %g GHz of the runs on the performance cores) and what the capture adds:" % REF_GHZ)
+    print("\nUI CPU per tick (median ms at %g GHz of the runs on the performance cores; E: none was, measured ms "
+          "on the efficiency cores) and what the capture adds:" % REF_GHZ)
     print("%-12s %-14s %8s %8s %8s %8s %8s %8s %8s" % (
         "scenario", "app", "plain", "capture", "+%", "sampler", "+%", "allocs", "+%"))
     for r in rows:
-        def f(v):
-            return "%8.3f" % v if v is not None else "%8s" % "-"
+        def f(name):
+            v = r[name]
+            return "%7.3f%s" % (v, "E" if r.get(name + "E") else " ") if v is not None else "%8s" % "-"
 
         def pct(v):
             return "%7.1f%%" % (100 * v) if v is not None else "%8s" % "-"
         print("%-12s %-14s %s %s %s %s %s %s %s" % (
-            r["scenario"], r["app"], f(r["plain"]), f(r["capture"]), pct(r["captureOverhead"]),
-            f(r["sampler-only"]), pct(r["sampler-onlyOverhead"]), f(r["allocations-only"]), pct(r["allocations-onlyOverhead"])))
+            r["scenario"], r["app"], f("plain"), f("capture"), pct(r["captureOverhead"]),
+            f("sampler-only"), pct(r["sampler-onlyOverhead"]), f("allocations-only"), pct(r["allocations-onlyOverhead"])))
     print("\nSampled against zone time per phase (ours only; within 10 %% or 0.02 ms passes):")
     for r in rows:
         for a in r["agreement"]:
@@ -356,6 +393,9 @@ def make_parser():
     p.add_argument("--traces", default="metal,hitches",
                    help="comma list of Instruments traces per point: metal, hitches (default both; empty for none)")
     p.add_argument("--keep-traces", action="store_true", help="keep each Instruments trace (100-300 MB) after reading it")
+    p.add_argument("--quiet", choices=("off", "transparent"), default="off",
+                   help="the windows: off (visible, the default: transparent windows' apps landed on the "
+                        "efficiency cores) or transparent (run.py's default)")
     p.add_argument("--report-only", action="store_true", help="rewrite the report (or with --method, the summary) from --out's results")
     return p
 
@@ -452,7 +492,8 @@ def write_report(out, target, method=None):
       "and the method: [UIProfileComparisonPlan.md](UIProfileComparisonPlan.md); the totals of the same "
       "screens: [Benchmarks.md](Benchmarks.md)." % meta.get("captureHz", CAPTURE_HZ))
     w("")
-    w("- **Machine:** %s; display %s Hz" % (meta.get("machine", "?"), hz or "?"))
+    w("- **Machine:** %s; display %s Hz; windows %s" % (meta.get("machine", "?"), hz or "?",
+      {"off": "visible", "transparent": "transparent (quiet)"}.get((meta.get("args") or {}).get("quiet"), "transparent (quiet)")))
     w("- **Commit:** %s%s; %s" % (meta.get("commit", "?")[:12], " (dirty tree)" if meta.get("dirty") else "", meta.get("date", "?")))
     plain_runs = max((len(v) for v in plain.values()), default=0)
     w("- **Runs:** %d plain run(s) per point; one capture of samples (%.0f s) and one of allocations per point" % (
@@ -469,7 +510,10 @@ def write_report(out, target, method=None):
       "sets the cores' clock by load (1.6 to 4.1 GHz in these runs: a light UI thread runs slow, a busy "
       "one fast), and a frame's cost follows cycles, so each run's time is multiplied by its measured "
       "clock and divided by %g; the measured ms and clock are in each table. **UI CPU per tick** is the median of "
-      "the plain runs with at least %d %% of their CPU time on the performance cores (every UI thread together: SwiftUI's main thread; each window's thread in ours). "
+      "the plain runs with at least %d %% of their CPU time on the performance cores. **E** marks a point "
+      "with no such run: macOS keeps a light app on the efficiency cores whatever its windows, and its "
+      "number is the measured ms there, unscaled and several times what the performance cores take, so "
+      "compare it only with another E. Both count every UI thread together: SwiftUI's main thread, each window's thread in ours. "
       "Each phase is its share of the capture's running samples times that number, ± one standard "
       "error of the share; \"<\" marks a phase with under %d samples. The profiler's own samples are "
       "left out of the shares and shown as their part of the capture. **Host thread** is our apps' "
@@ -490,14 +534,14 @@ def write_report(out, target, method=None):
         cells = []
         n = next((r["n"] for a in APP_ORDER for r in plain.get((a, scenario), []) + captured.get((a, scenario), [])), "")
         for a in APP_ORDER:
-            cpu = median(ui_ref(r) for r in plain.get((a, scenario), []))
+            cpu, ecore = point_value(plain.get((a, scenario), []))
             rep = capture_report(phases, a, scenario)
             top = "–"
             if rep and rep["phases"]["running"] > 0:
                 rows = [r for r in rep["phases"]["rows"] if r["phase"] not in ("profiler",)]
                 best = max(rows, key=lambda r: r["share"])
                 top = "%s (%.0f %%)" % (best["phase"], 100 * best["share"])
-            cells.append("%s | %s" % (fmt(cpu), top))
+            cells.append("%s%s | %s" % (fmt(cpu), " **E**" if ecore else "", top))
         w("| %s | %s | %s |" % (scenario, n, " | ".join(cells)))
     w("")
     for scenario in scenarios:
@@ -524,8 +568,9 @@ def method_section(method):
     rows = method.get("rows") or method
     out = ["## Method checks", "",
            "What capturing costs (UI CPU per tick in ms at %g GHz, the median of the runs with at least %d %% of their CPU "
-           "time on the performance cores; the runs kept in brackets) and whether the samples agree with "
-           "our zones (exact times). From `profile_compare.py --method`." % (REF_GHZ, round(100 * P_CORE_MIN)), "",
+           "time on the performance cores; **E**: no run was, measured ms on the efficiency cores; the runs "
+           "used in brackets, and a cost only between runs on the same kind of core) and whether the samples "
+           "agree with our zones (exact times). From `profile_compare.py --method`." % (REF_GHZ, round(100 * P_CORE_MIN)), "",
            "| scenario | app | plain | capture | sampler only | allocations only |",
            "| --- | --- | ---: | ---: | ---: | ---: |"]
     for r in rows:
@@ -534,7 +579,8 @@ def method_section(method):
             kept = "[%d/%d]" % (r.get(name + "Runs", 0), r.get(name + "Runs", 0) + r.get(name + "Dropped", 0))
             if v is None:
                 return "– " + kept
-            return fmt(v) + (" (%+.0f %%)" % (100 * o) if o is not None and name != "plain" else "") + " " + kept
+            return (fmt(v) + (" **E**" if r.get(name + "E") else "")
+                    + (" (%+.0f %%)" % (100 * o) if o is not None and name != "plain" else "") + " " + kept)
         out.append("| %s | %s | %s | %s | %s | %s |" % (r["scenario"], APP_NAMES.get(r["app"], r["app"]), cell("plain"),
                                                         cell("capture"), cell("sampler-only"), cell("allocations-only")))
     checks = [a for r in rows for a in r.get("agreement", []) if a["zoneMs"] >= 0.005 or a["sampledMs"] >= 0.005]
@@ -552,28 +598,37 @@ def scenario_section(scenario, plain, captured, phases, traces):
     out = ["## %s — %s" % (scenario, scenario_title(scenario)), ""]
     reports = {a: capture_report(phases, a, scenario) for a in APP_ORDER}
     runs = {a: plain.get((a, scenario), []) for a in APP_ORDER}
-    cpu = {a: median(ui_ref(r) for r in runs[a]) for a in APP_ORDER}
-    cap_cpu = {a: median(ui_ref(r) for r in captured.get((a, scenario), [])) for a in APP_ORDER}
-    out.append("| ms per tick at %g GHz | " % REF_GHZ + " | ".join(APP_NAMES[a] for a in APP_ORDER) + " |")
+    value = {a: point_value(runs[a]) for a in APP_ORDER}
+    cpu = {a: value[a][0] for a in APP_ORDER}
+    ecore = {a: value[a][1] for a in APP_ORDER}
+    cap = {a: point_value(captured.get((a, scenario), [])) for a in APP_ORDER}
+    out.append("| ms per tick at %g GHz (E: measured, efficiency cores) | " % REF_GHZ + " | ".join(APP_NAMES[a] for a in APP_ORDER) + " |")
     out.append("| --- | " + " | ".join("---:" for _ in APP_ORDER) + " |")
-    out.append("| **UI CPU per tick** | " + " | ".join("**%s**" % fmt(cpu[a]) for a in APP_ORDER) + " |")
-    out.append("| measured: ms, clock, runs | " + " | ".join(
-        "%s at %s GHz, %d run(s)" % (fmt(median(ui_cpu_per_tick(r) for r in runs[a])), fmt(median(clock_ghz(r) for r in runs[a]), 2), len(runs[a]))
-        if runs[a] else "no run on the performance cores" for a in APP_ORDER) + " |")
+    out.append("| **UI CPU per tick** | " + " | ".join(
+        "**%s**%s" % (fmt(cpu[a]), " **E**" if ecore[a] else "") for a in APP_ORDER) + " |")
+    out.append("| measured: ms, clock, runs, on P-cores | " + " | ".join(
+        "%s at %s GHz, %d run(s), %.0f %%" % (fmt(median(ui_cpu_per_tick(r) for r in runs[a])), fmt(median(clock_ghz(r) for r in runs[a]), 2),
+                                             len(runs[a]), 100 * (p_share(runs[a]) or 0))
+        if runs[a] else "no usable run" for a in APP_ORDER) + " |")
     for phase in PHASES:
         cells = [phase_cell(reports[a], phase, cpu[a]) for a in APP_ORDER]
         if all(c in ("0", "–") for c in cells):
             continue
         out.append("| %s | %s |" % (phase, " | ".join(cells)))
     def per_tick(fn):
-        return [fmt(median(fn(r) for r in plain.get((a, scenario), []))) for a in APP_ORDER]
-    out.append("| host thread | %s |" % " | ".join(per_tick(host_ref)))
-    out.append("| other threads | %s |" % " | ".join(per_tick(other_ref)))
+        return [fmt(point_value(runs[a], fn)[0]) for a in APP_ORDER]
+    out.append("| host thread | %s |" % " | ".join(per_tick(host_cpu_per_tick)))
+    out.append("| other threads | %s |" % " | ".join(per_tick(other_cpu_per_tick)))
     ws = [median((benchlib.metric(r, "ws_cpu_percent") or 0) / 100 * TICK_MS for r in plain.get((a, scenario), []))
           if plain.get((a, scenario)) else None for a in APP_ORDER]
     out.append("| WindowServer (measured ms; its clock is not known) | %s |" % " | ".join(fmt(v) for v in ws))
-    out.append("| capture's own UI CPU per tick | %s |" % " | ".join(
-        "%s (%+.0f %%)" % (fmt(cap_cpu[a]), 100 * (cap_cpu[a] / cpu[a] - 1)) if cap_cpu[a] and cpu[a] else "–" for a in APP_ORDER))
+    def capture_cell(a):
+        v, e = cap[a]
+        if v is None:
+            return "–"
+        label = fmt(v) + (" E" if e else "")
+        return label + (" (%+.0f %%)" % (100 * (v / cpu[a] - 1)) if cpu[a] and e == ecore[a] else "")
+    out.append("| capture's own UI CPU per tick | %s |" % " | ".join(capture_cell(a) for a in APP_ORDER))
     out.append("")
     out.append("| per frame | " + " | ".join(APP_NAMES[a] for a in APP_ORDER) + " |")
     out.append("| --- | " + " | ".join("---:" for _ in APP_ORDER) + " |")
@@ -659,6 +714,9 @@ def load_method():
 def main(argv=None):
     args = make_parser().parse_args(argv)
     args.traces = [t for t in (args.traces or "").split(",") if t]
+    bench.QUIET = args.quiet
+    # A light app stays on the efficiency cores on a retry too; one retry, and the rest labelled E.
+    bench.CORE_RETRIES = 1
     if args.method:
         return method_main(args)
     return profile_main(args)

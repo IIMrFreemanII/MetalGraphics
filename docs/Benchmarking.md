@@ -108,7 +108,11 @@ threads, WindowServer), allocations per frame, the hottest symbols, our UIs' exa
 GPU time and hitches from Instruments. Three passes into `results/profile-<stamp>/`:
 
 - `plain/`: release builds, 3 runs of 6 s: the CPU per tick the phases are scaled to (the median
-  of the runs with at least 90 % of their CPU time on the performance cores).
+  of the runs with at least 90 % of their CPU time on the performance cores, scaled to 3 GHz).
+  A point with no such run keeps its runs on the efficiency cores, at their measured ms, and the
+  report marks it **E**: macOS keeps a light app there (s2 uses 3 % of a core) even with its
+  window visible and in front, so a retry rarely helps (one is made, not three). The windows are
+  visible (`--quiet off`, the default here; `--quiet transparent` for run.py's).
 - `capture/`: profiling builds, one 20 s `--capture` at 4 kHz per point with no allocation hook,
   read with `mgtrace phases` (`phases.json`): the shares.
 - `allocations/`: one 8 s capture per point with the allocation hook and no sampler: allocations

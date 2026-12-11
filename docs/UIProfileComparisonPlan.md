@@ -140,10 +140,14 @@ The `SwiftUIComparisonPlan.md` rules, plus:
   plain runs looked slower than captures, and allocations-only runs looked 64 % dearer. Every
   CPU time is now scaled to 3 GHz by its run's measured clock (`REF_GHZ`, `clock_ghz`), since a
   frame's cost follows cycles.
-- *Efficiency cores:* macOS moved many light runs to the efficiency cores partway through, which
-  `run.py` accepts as valid. Comparisons count only runs with at least 90 % of their CPU time on
-  the performance cores (`P_CORE_MIN`), take the median, and show the runs kept. On a busy
-  machine s2 and s4 often keep none.
+- *Efficiency cores:* macOS keeps light runs on the efficiency cores, wholly or partway through.
+  Not because the windows are transparent: a visible s2 window, the app in front
+  (`lsappinfo front`), still ran 97 % of its time there; s2 needs 3 % of a core and makes every
+  frame even there. Comparisons use the runs with at least 90 % of their CPU time on the
+  performance cores (`P_CORE_MIN`) where a point has any. A point with none keeps its
+  efficiency-core runs, at their measured ms, labelled **E** in every table and compared only
+  with another E (`point_value`). Counting instructions instead of time would make them
+  comparable; not done.
 - *Sampler and allocations, in cycles:* in s6 the sampler adds 0–4 % and the allocation hook
   1–8 %. Light scenarios kept too few runs to say. The profile's capture still runs the sampler
   alone and a second, shorter capture counts allocations, so the hook never touches the shares.
