@@ -1,6 +1,6 @@
 # Plan: the hot spots the profile comparison found
 
-Status: planned, nothing built.
+Status: round 1 built (H1.1–H1.2, H2.1, H3.1, H4.1–H4.3, H5.2–H5.3, H6.1, H6.3, H7.1–H7.3); round 2 in progress.
 
 ## Goal
 
@@ -193,6 +193,17 @@ static rows (about 1.9 ms) close to zero, so s2 ends below 0.5 ms and s8 below 1
   over. But a row whose look depends on hover must put the hover in its key; the docs say so.
 - `ImmediateBudgetTests` gain a memo case: no allocation in a steady frame.
 
+**Done (step 1).** `computeReach` (Draw.swift), one backward pass after layout and slides
+(about 2 ns/node), sets two `NodeFlags` bits: `.escapes` (an effect, a stroke over 4 pt, text
+outside its box, or a child outside its rect; a clipping node does not collect it) and
+`.holdsDrawing` (an overlay, canvas, chart or animated icon at or under the node). `render`
+skips to `end[i]` when neither is set, no effect is active and the rect, 3 pt larger, misses the
+clip. Both bits are masked out of the frame hash. A caller that renders by hand without
+`endFrame` never culls (`reachIsValid`). `rows-10k` draw: 152 → 56 ns/node with the pass on
+(9,272 of 10,002 nodes culled); `ImmediatePassBenchTests` calls `render` by hand, so its budgets
+do not include culling. Tests: `ImmediateCullTests` (pixel parity culled vs not, a shadow just
+outside the clip, overlays kept).
+
 ---
 
 ## H4 — Retained layout on resize
@@ -294,6 +305,13 @@ the scenarios where it tops the leaves (s2, s8, s10).
 
 **Risks.** Low. Pointer code must stay inside the passes that own the columns, and the budgets
 tests guard it.
+
+**Done (steps 2 and 3).** `Graphics2D` and `GraphicsGrid2D` are `final`. `appendText` reads
+depth, scale and size once and swaps its arrays out of `self` for the call;
+`mapShapeBoundingBoxToGrid` reads the grid once and takes the cell storage once per shape. In
+ImmediateUI, `render`/`drawNode`/`popClips` keep the clip columns in a `DrawScan` value, and
+`measure`/`measureText` and the id stack read their columns once. The immediate hoists are within
+noise in `ImmediatePassBenchTests`. Step 1 (the ceiling) is measured separately.
 
 ---
 
@@ -430,6 +448,16 @@ removes glyph hashing (169 samples of 2,900 in the immediate s2). Step 3 shrinks
 **Risks.** The draw-order log must stay consistent with shadows, blur and clip pushes, which
 also take depths. The GPU goldens (`ComponentGoldenTests`, the UI tests) catch any ordering
 change.
+
+**Done (steps 1 to 3).** Every append logs `type << 28 | index` (`drawLog`); `fileShapes` walks
+it backwards, so cells fill topmost first and `sortShapesByDepth` is gone. Shapes of equal depth
+(a text's glyphs and underline, an icon's layers) are filed in (type, index) order, as the old
+stable sort left them; `METALGRAPHICS_GRID_VERIFY=1` checks every cell against the old sort in
+debug builds, and the whole suite passes with it on. Glyph, image and vector hashes are stored at
+append. Glyphs, images and vectors are uploaded from the first shape whose key (content hash,
+depth, and the texture slot for images) differs from last frame's; a grown buffer is copied
+whole. Circles, squares, lines and glasses are still copied whole (few, and their hashes leave
+out bytes they upload). Tests: `RendererFilingTests`.
 
 ---
 
