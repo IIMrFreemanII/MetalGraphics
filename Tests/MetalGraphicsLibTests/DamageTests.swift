@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// Partial re-rendering: each frame shades only the grid cells whose shapes changed, and every
 /// other pixel keeps the last frame's. The result must be exactly what shading everything gives.

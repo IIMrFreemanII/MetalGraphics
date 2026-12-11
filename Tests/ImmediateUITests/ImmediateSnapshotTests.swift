@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// Golden images of the W1 widgets, light and dark: stacks, text in the theme's type, a button,
 /// swatches, a divider, a scroll view with a background, glass.

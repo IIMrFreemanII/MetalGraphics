@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// A float stays in its area's content, below the window's title bar row: what is drawn above
 /// the area — a navigation bar and its toolbar, the traffic lights — never covers its tab, and

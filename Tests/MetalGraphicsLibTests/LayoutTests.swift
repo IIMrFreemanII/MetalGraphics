@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// Layout through the whole frame (`UIContext.update`), not a bare `calcSize`.
 /// Expected values are SwiftUI's, as in `Tools/layoutchecks`.

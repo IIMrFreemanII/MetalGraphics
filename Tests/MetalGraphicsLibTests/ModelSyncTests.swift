@@ -3,6 +3,7 @@
 import ReactiveUI
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // One `@Model` read by trees in several windows. Each `UIHarness` stands in for a window: its
 // own renderer, context and input, as `RootViewRenderer` gives each real one.

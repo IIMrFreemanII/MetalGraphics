@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// Golden images of the pickers, light and dark: a form with a menu picker, a translucent colour
 /// well and compact and graphical date pickers, then each open state (the menu, the colour panel,

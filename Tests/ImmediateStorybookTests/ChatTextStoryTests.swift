@@ -5,6 +5,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The Chat group's text components: `MarkdownText` and `DiffView`. Every story selects and draws
 /// in light and dark, each play function passes, and a golden of each component's first story in

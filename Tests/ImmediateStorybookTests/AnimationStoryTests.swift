@@ -5,6 +5,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The Animation group: every story records, lays out and idles at rest; Replay and
 /// `storybook.replay` move the counter and play; the Transitions, StateChanges and Curves scenes do

@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// The visual row map, and the immediate editor's soft wrap, folding and the layout outline.
 @MainActor

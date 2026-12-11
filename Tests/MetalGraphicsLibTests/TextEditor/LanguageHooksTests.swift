@@ -3,6 +3,7 @@
 import AppKit
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // What a language's features build on: the caret's place for a list by it, a hover that waits
 // for the pointer to rest, and ⌘-click.

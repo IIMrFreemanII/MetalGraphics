@@ -3,6 +3,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // The Code Editor demo, driven as a user would: typing, the status line, wrap, search,
 // diagnostics, and a hundred thousand lines.

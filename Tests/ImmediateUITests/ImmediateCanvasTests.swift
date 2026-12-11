@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// The vector canvas: sizing, exact hit-testing by last frame's draw, goldens, no allocation.
 @MainActor

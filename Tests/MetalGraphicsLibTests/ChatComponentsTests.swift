@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// The chat components: a transcript's messages, markdown, thinking, tool calls, diffs, plan and
 /// approvals, the composer, reference chips and the @-popup. Behaviour, sizes and setters; their

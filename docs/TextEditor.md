@@ -291,7 +291,7 @@ dozen bytes a line, and shaped layouts for at most 2,000 lines.
 
 ## Tests
 
-- `UIHarness` (`Tests/MetalGraphicsLibTests/Support/UIHarness.swift`): `compose(_:selected:)` and
+- `UIHarness` (`Sources/MetalGraphicsTesting/UIHarness.swift`): `compose(_:selected:)` and
   `commit(_:)` send what an input method would; `advance` fires blinks and background styling.
 - `UIHarness` and `HeadlessWindow`: `paste(_ items: [ExternalItem])` pastes files or an image.
 - `HeadlessWindow`: `compose`, `commit`, `textInput` (the snapshot the view would have), and

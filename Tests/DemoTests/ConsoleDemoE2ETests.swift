@@ -3,6 +3,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // The Console demo, typed into as a user would.
 final class ConsoleDemoE2ETests: AppTestCase {

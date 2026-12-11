@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// Golden images of every form control in a grouped form, light and dark: switch on and off, a
 /// checkbox, chips, a slider, a stepper, a segmented bar, determinate and indeterminate

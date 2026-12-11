@@ -1,1 +1,0 @@
-../../MetalGraphicsLibTests/Support/Snapshot.swift

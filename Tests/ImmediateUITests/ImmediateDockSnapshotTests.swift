@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// Golden images of a dock area, light and dark: three panels in two groups, one of them shown
 /// from a group of two, and a tab hovered.

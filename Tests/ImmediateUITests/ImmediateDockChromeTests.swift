@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// The dock's standalone chrome (tabs, tab bars, drop markers, the drop tint, floating panels, the
 /// rail) and the window's (traffic lights, a title bar): goldens, light and dark, what each returns

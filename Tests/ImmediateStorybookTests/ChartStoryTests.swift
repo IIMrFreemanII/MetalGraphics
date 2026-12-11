@@ -4,6 +4,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The Charts group's stories: each selects and draws in light and dark, every play function
 /// passes (hover, legend toggles), and the first story of each component has a golden in both

@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// A `Text` that did not change since last frame copies last frame's glyphs instead of building
 /// them again (`Graphics2D.draw(textLayout:…stamp:)`). Same pixels as building, and anything

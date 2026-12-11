@@ -4,6 +4,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The Navigation, Docking, Window and Editor groups' stories: every story selects and draws in
 /// both appearances, every play function passes, and the first story of each component has a golden.

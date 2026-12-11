@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 @testable import Storybook
 import XCTest
+import MetalGraphicsTesting
 
 /// Every component's first story, light and dark, cropped to the story with room for its
 /// shadow: the gallery's goldens. A component that changes how it looks fails here.

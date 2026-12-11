@@ -4,6 +4,7 @@ import Foundation
 import ReactiveUI
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// Runs the `ui-authoring` skill's examples (SkillExamples.swift) and keeps what the skill and
 /// its docs say in step with the code: the quoted examples, the F codes the macro emits, the

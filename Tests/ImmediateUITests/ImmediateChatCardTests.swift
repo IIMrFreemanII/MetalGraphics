@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// The chat group's chips and cards (`referenceChip`, `toolCallCard`, `planChecklist`,
 /// `chatComposer`): goldens in light and dark, what a click returns, and the release allocation

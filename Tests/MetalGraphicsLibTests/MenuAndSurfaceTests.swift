@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// Menus, context menus, and the surfaces and picker panels shown in place.
 @MainActor

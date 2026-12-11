@@ -18,7 +18,7 @@ import XCTest
 /// writes the actual image and a diff (differing pixels in red over a faded actual) next to
 /// each other in `$TMPDIR/MetalGraphicsSnapshots/`, and attaches them to the test result.
 @MainActor
-func assertSnapshot(
+public func assertSnapshot(
   _ image: CGImage, named name: String,
   tolerance: UInt8 = 8, maxDifferentFraction: Double = 0.002,
   file: StaticString = #filePath, line: UInt = #line, testCase: XCTestCase
@@ -135,7 +135,7 @@ private func loadPNG(_ url: URL) -> CGImage? {
   return CGImageSourceCreateImageAtIndex(source, 0, nil)
 }
 
-func writePNG(_ image: CGImage, to url: URL) {
+public func writePNG(_ image: CGImage, to url: URL) {
   guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
     return
   }

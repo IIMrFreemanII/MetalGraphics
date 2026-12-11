@@ -5,6 +5,7 @@ import Foundation
 import simd
 import Synchronization
 import XCTest
+import MetalGraphicsTesting
 
 // Docking in one window, driven headlessly: picking panels up by their tabs, the drop markers,
 // docking, floating, resizing, and what a panel keeps as it moves. Moving between windows is at

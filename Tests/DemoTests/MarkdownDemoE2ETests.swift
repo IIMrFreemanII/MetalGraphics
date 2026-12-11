@@ -3,6 +3,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // The Markdown demo: styled as written, wrapped, an image below its line, chips inserted at
 // the caret that take taps of their own.

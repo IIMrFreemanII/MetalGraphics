@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// Word-level highlighting in a diff: which words of a changed line pair are marked, and the
 /// runs `DiffView` draws for them.

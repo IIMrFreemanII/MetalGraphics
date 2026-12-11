@@ -4,6 +4,7 @@ import CoreText
 import Foundation
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 @MainActor
 final class TextTests: XCTestCase {

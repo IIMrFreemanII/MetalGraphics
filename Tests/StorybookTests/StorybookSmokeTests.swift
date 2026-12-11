@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 @testable import Storybook
 import XCTest
+import MetalGraphicsTesting
 
 /// Every story builds and lays out in light and in dark, with a size, inside the canvas.
 final class StorybookSmokeTests: StorybookTestCase {

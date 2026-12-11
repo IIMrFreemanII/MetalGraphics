@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// Sheets, covers, popovers, alerts and dialogs shown over the app's window.
 @MainActor

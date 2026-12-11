@@ -1,6 +1,8 @@
 import AppKit
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
+import XCTest
 
 /// Runs an immediate-mode frame closure headlessly, as `UIHarness` runs a retained tree: no
 /// window, synthetic input, a fake clock, offscreen Metal. Each `step()` is one frame: update,
@@ -145,17 +147,4 @@ final class ImmediateHarness {
     let i = (y * pixels.width + x) * 4
     return SIMD4(pixels.bgra[i + 2], pixels.bgra[i + 1], pixels.bgra[i], pixels.bgra[i + 3])
   }
-}
-
-import XCTest
-
-/// A BGRA byte buffer as an opaque image.
-func makeImage(width: Int, height: Int, bgra: [UInt8]) -> CGImage {
-  let data = CFDataCreate(nil, bgra, bgra.count)!
-  return CGImage(
-    width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-    space: CGColorSpace(name: CGColorSpace.sRGB)!,
-    bitmapInfo: CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue),
-    provider: CGDataProvider(data: data)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent
-  )!
 }

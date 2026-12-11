@@ -2,6 +2,7 @@ import GameController
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// The profiler's widgets: `ui.frameStrip`, `ui.timelineTrack` and `ui.flameGraph` read the
 /// pointer against their own geometry (hover, click, drag, wheel, zoom), draw only the zones in

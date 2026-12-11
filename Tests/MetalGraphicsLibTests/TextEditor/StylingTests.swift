@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 final class SwiftStylerTests: XCTestCase {
   private func tokens(_ line: String, _ state: StyleState = .initial) -> ([String: TextToken], StyleState) {

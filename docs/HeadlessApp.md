@@ -134,3 +134,20 @@ relaunch reopens none.
 - **AppKit menus and commands.** Call `app.open(id:)` instead.
 - **Real window behaviour.** AppKit window restoration, key-window and first-click rules, window chrome, Retina changes.
 - **Frame pacing and idle CPU.** Use the `drive-app` skill for these.
+
+## In your own app
+
+The library's product `MetalGraphicsTesting` holds the test support its own tests use:
+`UIHarness` (a tree run headlessly), `assertSnapshot` (golden PNGs next to the test file, recorded
+with `RECORD_SNAPSHOTS=1`), `DesignLint` (the theme colour rule, on your sources) and
+`PackageRoot`. Add it to the app's test target with `HeadlessApp` from `MetalGraphicsLib`:
+
+```swift
+.testTarget(name: "MyAppTests", dependencies: [
+  "MyApp", .product(name: "MetalGraphicsTesting", package: "MetalGraphics"),
+], exclude: ["__Snapshots__"])
+
+final class DesignTests: XCTestCase {
+  func testThemeColours() throws { try DesignLint.assertThemeColours([.init("Sources/MyApp")]) }
+}
+```

@@ -4,6 +4,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The Source panel and the Docs page: what they show for a story, how they follow the args, and
 /// that a Docs specimen is its own copy of the story.

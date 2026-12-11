@@ -148,6 +148,10 @@ open class UIElement {
   // Visits the current children. Leaves have none; containers override this.
   internal func forEachChild(_ body: (UIElement) -> Void) -> Void {}
 
+  /// `forEachChild` for the package's test support (`MetalGraphicsTesting`), which walks trees
+  /// from outside the module.
+  package final func visitChildren(_ body: (UIElement) -> Void) { self.forEachChild(body) }
+
   // Visits the current children back to front: what `UIContext` draws and hit-tests them in.
   // The order they are in, unless `.zIndex` says otherwise.
   internal func forEachChildInPaintOrder(_ body: (UIElement) -> Void) -> Void {

@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// What the immediate Storybook needs of the library: a theme scope, captured subtrees (a scoped
 /// outline, a node snapshot, a node's centre by label), hit testing turned off, and a read-only

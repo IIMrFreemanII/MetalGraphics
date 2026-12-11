@@ -4,6 +4,7 @@ import EditorCore
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // How the editor's pieces look, light and dark: the find bar, the completion list, a hover, the
 // status line and the Problems list. Cropped to the panel, so the temporary folder's name in

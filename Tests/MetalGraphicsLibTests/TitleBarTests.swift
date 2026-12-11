@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // The design system's shapes: content under a translucent window's title bar, the shared list
 // row, the dock's two tab styles, and a form's column.

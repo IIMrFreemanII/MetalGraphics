@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // Files and images from outside the app: dropped on a `.dropDestination(for: ExternalItem.self)`,
 // pasted into a `TextEditor` (`onPasteItems`), and the editor's `contentHeight`. Driven with the
