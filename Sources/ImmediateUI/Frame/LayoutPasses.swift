@@ -74,6 +74,9 @@ extension ImmediateContext {
     let size = self.nodes.size.base, minSize = self.nodes.minSize.base
     let firstChild = self.nodes.firstChild.base, nextSibling = self.nodes.nextSibling.base
     let payload = self.nodes.payload.base
+    // What the loop reads of the context, once: payload columns and the text keys.
+    let texts = self.nodes.texts.base, images = self.nodes.images.base, canvases = self.nodes.canvases.base
+    let fontKeys = self.fonts.keys, frame = self.frame
 
     var i = n - 1
     while i >= 0 {
@@ -86,7 +89,8 @@ extension ImmediateContext {
       let k = kind[i]
       switch k {
       case .text:
-        let (natural, shrinkable) = self.measureText(payload[i], axis: axis, width: size[i].x - (s.padding.y + s.padding.w))
+        let (natural, shrinkable) = self.measureText(
+          payload[i], texts: texts, fontKeys: fontKeys, frame: frame, axis: axis, width: size[i].x - (s.padding.y + s.padding.w))
         fit = natural
         least = shrinkable ? 0 : natural
       case .spacer, .shape, .divider, .icon, .chart:
@@ -95,8 +99,8 @@ extension ImmediateContext {
       case .image, .canvas:
         // `natural` is sized by a fixed spec; `fit` takes its height from its width.
         let (mode, natural) = k == .image
-          ? (self.nodes.images[payload[i]].mode, self.nodes.images[payload[i]].natural)
-          : (self.nodes.canvases[payload[i]].mode, self.nodes.canvases[payload[i]].units)
+          ? (images[Int(payload[i])].mode, images[Int(payload[i])].natural)
+          : (canvases[Int(payload[i])].mode, canvases[Int(payload[i])].units)
         if mode == .fit, axis == 1, natural.x > 0 {
           fit = max(0, size[i].x - (s.padding.y + s.padding.w)) * natural.y / natural.x
           least = fit
@@ -468,25 +472,28 @@ extension ImmediateContext {
   /// A text node's size along `axis`, and whether it can shrink (wrap) across: on the width pass
   /// its natural one-line width, on the height pass its height wrapped at `width`.
   @inline(__always)
-  private func measureText(_ index: Int32, axis: Int, width: Float) -> (Float, Bool) {
-    let t = self.nodes.texts[index]
-    let fontKey = t.rich >= 0 ? self.richFontKey(t.rich) : self.fonts.key(t.role)
+  private func measureText(
+    _ index: Int32, texts: UnsafeMutablePointer<TextPayload>, fontKeys: [UInt64], frame: UInt32, axis: Int, width: Float
+  ) -> (Float, Bool) {
+    let t = texts[Int(index)]
+    let fontKey = t.rich >= 0 ? self.richFontKey(t.rich) : fontKeys[Int(t.role.raw)]
     let naturalKey = TextCache.key(textHash: t.hash, fontKey: fontKey, width: .infinity, lineLimit: t.lineLimit)
-    let natural = self.textCache.slot(naturalKey, frame: self.frame) { self.shape(t, width: .infinity) }
-    let naturalSize = self.textCache.size(natural)
+    let cache = self.textCache
+    let natural = cache.slot(naturalKey, frame: frame) { self.shape(t, width: .infinity) }
+    let naturalSize = cache.size(natural)
     if axis == 0 {
-      self.nodes.texts[index].layout = natural
+      texts[Int(index)].layout = natural
       return (naturalSize.x, t.lineLimit != 1)
     }
     // Wrapped only when the final width is short of the natural one.
     var slot = natural
     if width < naturalSize.x - 0.5 {
       let key = TextCache.key(textHash: t.hash, fontKey: fontKey, width: max(width, 1).rounded(.up), lineLimit: t.lineLimit)
-      slot = self.textCache.slot(key, frame: self.frame) { self.shape(t, width: max(width, 1).rounded(.up)) }
+      slot = cache.slot(key, frame: frame) { self.shape(t, width: max(width, 1).rounded(.up)) }
     }
-    self.nodes.texts[index].layout = slot
+    texts[Int(index)].layout = slot
     if t.rich >= 0 { self.noteRichLayout(index, slot) }
-    return (self.textCache.size(slot).y, false)
+    return (cache.size(slot).y, false)
   }
 
   /// Shapes `text` at `width`: a text cache miss. Makes a `String`, the one allocation of text.

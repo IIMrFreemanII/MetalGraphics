@@ -17,83 +17,107 @@ extension ImmediateContext {
       graphics.theme = self.scopedThemes[0]
       self.drawThemeIndex = 0
     }
-    var clips = self.scratchClips
-    var clipEnds = self.scratchClipEnds
+    // The clip scan as locals: columns are plain pointers, so these write the context's storage;
+    // what may grow is written back when the scan ends.
+    var scan = DrawScan(
+      rect: self.scratchClips, ends: self.scratchClipEnds, gpu: self.scratchClipGPU, rounded: self.scratchClipRounded,
+      bar: self.scratchClipBar, barColor: self.scratchClipBarColor)
+    scan.half = graphics.size * 0.5 - self.origin
     var effects = self.scratchEffects
-    clips.removeAll()
-    clipEnds.removeAll()
-    self.scratchClipGPU.removeAll()
-    self.scratchClipRounded.removeAll()
-    self.scratchClipBar.removeAll()
-    self.scratchClipBarColor.removeAll()
+    scan.removeAll()
     effects.removeAll()
-    defer { self.scratchClips = clips; self.scratchClipEnds = clipEnds; self.scratchEffects = effects }
+    defer {
+      self.scratchClips = scan.rect; self.scratchClipEnds = scan.ends; self.scratchClipGPU = scan.gpu
+      self.scratchClipRounded = scan.rounded; self.scratchClipBar = scan.bar; self.scratchClipBarColor = scan.barColor
+      self.scratchEffects = effects
+    }
     // The clip around the content: the window for a window's content; for an embedded region,
     // its own rect within whatever clip the retained tree drew it under, restored afterwards.
     let outerClip = graphics.currentClipIndex
-    var root = float4(self.origin.x, self.origin.y, self.origin.x + self.size.x, self.origin.y + self.size.y)
+    let origin = self.origin
+    var root = float4(origin.x, origin.y, origin.x + self.size.x, origin.y + self.size.y)
     if let outer = graphics.currentClipBounds {
       root = float4(max(root.x, outer.x), max(root.y, outer.y), min(root.z, outer.z), min(root.w, outer.w))
     }
-    clips.append(root)
-    clipEnds.append(Int32.max)
     graphics.setClip(min: float2(root.x, root.y), max: float2(max(root.z, root.x), max(root.w, root.y)))
-    self.scratchClipGPU.append(graphics.currentClipIndex)
-    self.scratchClipRounded.append(0)
-    self.scratchClipBar.append(.zero)
-    self.scratchClipBarColor.append(.zero)
+    scan.push(root, end: Int32.max, gpu: graphics.currentClipIndex, rounded: 0, bar: .zero, barColor: .zero)
     defer { graphics.setClip(outerClip) }
 
     let nodes = self.nodes
     let flags = nodes.flags.base
     let end = nodes.end.base
+    let rect = nodes.rect.base
     var overlays = self.scratchOverlays
     overlays.removeAll()
     defer { self.scratchOverlays = overlays }
 
-    self.disabledUntil = 0
+    // Culling: a subtree whose rect misses the clip it would be drawn in, and that draws nothing
+    // outside its rect nor anything that must be walked (`computeReach`), is skipped whole. What
+    // the skipped range would have done to the scan is nothing a later node reads: clips it would
+    // open end inside it, a `disabled` mark ends with it, and overlays and effects are what
+    // `reach` keeps it from skipping.
+    let culls = self.cullsOffscreen && self.reachIsValid
+    let reachMask = NodeFlags.reach.rawValue
+    let margin = Self.cullMargin
+    var culled = 0
+
+    scan.disabledUntil = 0
     var i = 0
     while i < n {
-      if i > 0, flags[i].contains(.overlay) {
+      let f = flags[i]
+      if i > 0, f.contains(.overlay) {
         overlays.append(Int32(i))
         i = Int(end[i])
         continue
       }
       // A `firstThatFits` candidate that did not win: nothing of it is drawn.
-      if flags[i].contains(.hidden) {
+      if f.contains(.hidden) {
         i = Int(end[i])
         continue
       }
-      self.drawNode(i, nodes, graphics, &clips, &clipEnds, &effects)
+      self.popClips(to: i, graphics, &scan)
+      self.popEffects(to: i, graphics, &effects)
+      if culls, i > 0, f.rawValue & reachMask == 0, effects.count == 0 {
+        let clip = scan.rect[scan.rect.count - 1]
+        let r = rect[i]
+        let x0 = r.x + origin.x - margin, y0 = r.y + origin.y - margin
+        if r.z + r.x + origin.x + margin < clip.x || x0 > clip.z || r.w + r.y + origin.y + margin < clip.y || y0 > clip.w {
+          culled += Int(end[i]) - i
+          i = Int(end[i])
+          continue
+        }
+      }
+      self.drawBody(i, nodes, graphics, &scan, &effects)
       i += 1
     }
+    self.culledNodes = culled
     self.popEffects(to: Int.max, graphics, &effects)
     // Removed subtrees playing their removal, over the content, under the overlays.
     if self.ghosts.count > 0 {
       let ghostNodes = self.ghostNodes
       for g in 0..<self.ghosts.count {
         let ghost = self.ghosts[g]
-        self.popClips(to: 0, graphics, &clips, &clipEnds, force: true)
-        self.disabledUntil = 0
+        self.popClips(to: 0, graphics, &scan, force: true)
+        scan.disabledUntil = 0
         for j in Int(ghost.first)..<Int(ghost.end) {
-          self.drawNode(j, ghostNodes, graphics, &clips, &clipEnds, &effects)
+          self.drawNode(j, ghostNodes, graphics, &scan, &effects)
         }
         self.popEffects(to: Int.max, graphics, &effects)
       }
     }
     for o in 0..<overlays.count {
       let start = Int(overlays[o])
-      self.popClips(to: start, graphics, &clips, &clipEnds, force: true)
+      self.popClips(to: start, graphics, &scan, force: true)
       // Overlays draw over the whole window, not just the content's clip.
       graphics.setClip(outerClip)
-      self.disabledUntil = 0
+      scan.disabledUntil = 0
       for j in start..<Int(end[start]) {
-        self.drawNode(j, nodes, graphics, &clips, &clipEnds, &effects)
+        self.drawNode(j, nodes, graphics, &scan, &effects)
       }
       self.popEffects(to: Int.max, graphics, &effects)
     }
     // Scroll views still open at the end of the scan draw their bars.
-    self.popClips(to: 0, graphics, &clips, &clipEnds, force: true)
+    self.popClips(to: 0, graphics, &scan, force: true)
     if self.debugOutline { self.drawOutline(graphics, outerClip: outerClip, range: 0..<n) }
     for r in 0..<self.outlineRequests.count {
       for k in 0..<self.captures.count where self.captures[k].id == self.outlineRequests[r] {
@@ -102,28 +126,138 @@ extension ImmediateContext {
     }
   }
 
+  /// Marks, for `render`'s culling, which subtrees may draw outside their own rect (`.escapes`)
+  /// or must be walked even off-screen (`.holdsDrawing`): one backward scan, children before
+  /// parents, each node folding itself and what it collected from its children into its parent.
+  /// Runs once per frame, after layout and slides (rects and effects are final).
+  ///
+  /// - `escapes`: the node has an effect, a stroke wider than `cullMaxStroke`, text wider or
+  ///   taller than its box, or a child (not an overlay) whose rect is not inside its own. A
+  ///   clipping node keeps what its children draw inside its rect, so it does not collect their
+  ///   `escapes`.
+  /// - `holdsDrawing`: an overlay, canvas, chart or animated icon at or under it; clipping does
+  ///   not stop this one.
+  func computeReach() {
+    let n = self.nodes.count
+    defer { self.reachIsValid = true }
+    guard n > 1 else { return }
+    let kind = self.nodes.kind.base, flags = self.nodes.flags.base, parent = self.nodes.parent.base
+    let rect = self.nodes.rect.base, effect = self.nodes.effect.base, paint = self.nodes.paint.base
+    let payload = self.nodes.payload.base, spec = self.nodes.spec.base
+    let paints = self.nodes.paints.base, texts = self.nodes.texts.base
+    let cache = self.textCache
+    let reach = NodeFlags.reach.rawValue
+    let tolerance: Float = 0.01
+    let maxStroke = Self.cullMaxStroke
+
+    var i = n - 1
+    while i >= 1 {
+      defer { i -= 1 }
+      var f = flags[i]
+      // Not laid out, not drawn, and nothing to its parent.
+      if f.contains(.hidden) {
+        flags[i].subtract(.reach)
+        continue
+      }
+      var escapes = f.contains(.escapes)
+      var holds = f.contains(.holdsDrawing)
+      let r = rect[i]
+      if effect[i] >= 0 { escapes = true }
+      if paint[i] >= 0, paints[Int(paint[i])].strokeWidth > maxStroke { escapes = true }
+      switch kind[i] {
+      case .icon, .canvas, .chart: holds = true
+      case .text:
+        let t = texts[Int(payload[i])]
+        if t.layout >= 0 {
+          // Where `drawNode` puts the text, against its box.
+          let s = spec[i]
+          let size = cache.size(t.layout)
+          let innerWidth = r.z - s.padding.y - s.padding.w
+          let innerHeight = r.w - s.padding.x - s.padding.z
+          let x = r.x + s.padding.y + max(0, innerWidth - size.x) * s.align.x
+          let y = r.y + s.padding.x + (innerHeight - size.y) * s.align.y
+          if x < r.x - tolerance || y < r.y - tolerance || x + size.x > r.x + r.z + tolerance || y + size.y > r.y + r.w + tolerance {
+            escapes = true
+          }
+        }
+      default: break
+      }
+      f.rawValue = (f.rawValue & ~reach) | (escapes ? NodeFlags.escapes.rawValue : 0) | (holds ? NodeFlags.holdsDrawing.rawValue : 0)
+      flags[i] = f
+      let p = Int(parent[i])
+      guard p >= 0 else { continue }
+      if f.contains(.overlay) {
+        // Drawn over the window by the overlay pass, not inside its parent: only has to be found.
+        flags[p].insert(.holdsDrawing)
+        continue
+      }
+      if holds { flags[p].insert(.holdsDrawing) }
+      if !flags[p].contains(.clips) {
+        let pr = rect[p]
+        if escapes || r.x < pr.x - tolerance || r.y < pr.y - tolerance || r.x + r.z > pr.x + pr.z + tolerance
+          || r.y + r.w > pr.y + pr.w + tolerance
+        {
+          flags[p].insert(.escapes)
+        }
+      }
+    }
+  }
+
+  /// The clips open during the scan, one entry per clipping node being drawn, as columns that
+  /// move together: its rect, where it ends, its entry in the renderer's clip table, the rounded
+  /// clip at or above it, and the scroll bar to draw as the scan leaves it (clear for none).
+  struct DrawScan {
+    var rect: Column<float4>
+    var ends: Column<Int32>
+    var gpu: Column<Int32>
+    var rounded: Column<Int32>
+    var bar: Column<float4>
+    var barColor: Column<float4>
+    /// Where the scan is: the end of the last disabled subtree, and the window's centre less the
+    /// content's origin (what `Graphics2D`'s centred space is offset by).
+    var disabledUntil = 0
+    var half = float2.zero
+
+    mutating func removeAll() {
+      self.rect.removeAll(); self.ends.removeAll(); self.gpu.removeAll()
+      self.rounded.removeAll(); self.bar.removeAll(); self.barColor.removeAll()
+    }
+
+    @inline(__always)
+    mutating func push(_ c: float4, end: Int32, gpu: Int32, rounded: Int32, bar: float4, barColor: float4) {
+      self.rect.append(c); self.ends.append(end); self.gpu.append(gpu)
+      self.rounded.append(rounded); self.bar.append(bar); self.barColor.append(barColor)
+    }
+  }
+
+  /// How far past its rect a node's own drawing may reach and still count as inside it: edge
+  /// anti-aliasing and an outline up to 4 points wide.
+  @usableFromInline static var cullMargin: Float { 3 }
+  /// The widest outline a node may have and still be culled by its rect.
+  @usableFromInline static var cullMaxStroke: Float { 4 }
+
   @inline(__always)
-  private func popClips(to i: Int, _ graphics: Graphics2D, _ clips: inout Column<float4>, _ clipEnds: inout Column<Int32>, force: Bool = false) {
+  private func popClips(to i: Int, _ graphics: Graphics2D, _ scan: inout DrawScan, force: Bool = false) {
     var popped = false
     // The content's own clip (the first) stays until the scan ends.
-    while clipEnds.count > 1, force || Int(clipEnds[clipEnds.count - 1]) <= i {
+    while scan.ends.count > 1, force || Int(scan.ends[scan.ends.count - 1]) <= i {
       // A scroll view's bar, over its content, inside its own clip.
-      let top = clipEnds.count - 1
-      let barColor = self.scratchClipBarColor[top]
+      let top = scan.ends.count - 1
+      let barColor = scan.barColor[top]
       if barColor.w > 0 {
-        let bar = self.scratchClipBar[top]
-        graphics.setClip(self.scratchClipGPU[top])
+        let bar = scan.bar[top]
+        graphics.setClip(scan.gpu[top])
         graphics.draw(roundedRect: float2(bar.x, bar.y), size: float2(bar.z, bar.w), radii: .zero, color: barColor)
       }
-      self.scratchClipBar.count -= 1
-      self.scratchClipBarColor.count -= 1
-      clipEnds.count -= 1
-      clips.count -= 1
-      self.scratchClipGPU.count -= 1
-      self.scratchClipRounded.count -= 1
+      scan.bar.count -= 1
+      scan.barColor.count -= 1
+      scan.ends.count -= 1
+      scan.rect.count -= 1
+      scan.gpu.count -= 1
+      scan.rounded.count -= 1
       popped = true
     }
-    if popped { graphics.setClip(self.scratchClipGPU[self.scratchClipGPU.count - 1]) }
+    if popped { graphics.setClip(scan.gpu[scan.gpu.count - 1]) }
   }
 
   /// Leaves every effect that ends at or before `i`; a shadow left puts back the ones around it.
@@ -144,16 +278,23 @@ extension ImmediateContext {
 
   @inline(__always)
   private func drawNode(
-    _ i: Int, _ nodes: Nodes, _ graphics: Graphics2D, _ clips: inout Column<float4>, _ clipEnds: inout Column<Int32>,
-    _ effects: inout Column<EffectFrame>
+    _ i: Int, _ nodes: Nodes, _ graphics: Graphics2D, _ scan: inout DrawScan, _ effects: inout Column<EffectFrame>
   ) {
-    self.popClips(to: i, graphics, &clips, &clipEnds)
+    self.popClips(to: i, graphics, &scan)
     self.popEffects(to: i, graphics, &effects)
+    self.drawBody(i, nodes, graphics, &scan, &effects)
+  }
+
+  /// Draws node `i`, the clips and effects that end before it already left.
+  @inline(__always)
+  private func drawBody(
+    _ i: Int, _ nodes: Nodes, _ graphics: Graphics2D, _ scan: inout DrawScan, _ effects: inout Column<EffectFrame>
+  ) {
     self.useTheme(nodes.themeIndex[i], graphics)
     let r = nodes.rect[i]
     let f = nodes.flags[i]
     // Graphics2D draws centred on its window; the content sits at `origin` in it.
-    let half = graphics.size * 0.5 - self.origin
+    let half = scan.half
     let layoutPosition = float2(r.x, r.y) - half
     let layoutSize = float2(r.z, r.w)
 
@@ -184,8 +325,8 @@ extension ImmediateContext {
     let position = e.apply(layoutPosition)
     let size = layoutSize * k
     // A disabled node greys out its whole subtree.
-    if f.contains(.disabled) { self.disabledUntil = max(self.disabledUntil, Int(nodes.end[i])) }
-    let dim: Float = (i < self.disabledUntil ? 0.4 : 1) * e.opacity
+    if f.contains(.disabled) { scan.disabledUntil = max(scan.disabledUntil, Int(nodes.end[i])) }
+    let dim: Float = (i < scan.disabledUntil ? 0.4 : 1) * e.opacity
 
     let p = nodes.paint[i]
     if p >= 0, dim > 0 {
@@ -254,8 +395,8 @@ extension ImmediateContext {
     if f.contains(.clips), i > 0 {
       let topLeft = position + graphics.size * 0.5
       var c = float4(topLeft.x, topLeft.y, topLeft.x + size.x, topLeft.y + size.y)
-      if clips.count > 0 {
-        let outer = clips[clips.count - 1]
+      if scan.rect.count > 0 {
+        let outer = scan.rect[scan.rect.count - 1]
         c = float4(max(c.x, outer.x), max(c.y, outer.y), min(c.z, outer.z), min(c.w, outer.w))
       }
       // A rounded node clips to its rounded shape, as `ClipElement(shape:)`: the renderer's own
@@ -267,7 +408,7 @@ extension ImmediateContext {
         if f.contains(.capsule) { radii = float4(repeating: min(size.x, size.y) * 0.5) }
         radii = simd_clamp(radii, .zero, float4(repeating: max(min(size.x, size.y) * 0.5, 0)))
       }
-      let rounded = self.scratchClipRounded[self.scratchClipRounded.count - 1]
+      let rounded = scan.rounded[scan.rounded.count - 1]
       let bounds = float2(max(c.z, c.x), max(c.w, c.y))
       let gpu: Int32
       var chain = rounded
@@ -283,10 +424,6 @@ extension ImmediateContext {
         graphics.setClip(gpu)
         if radii != .zero { chain = gpu }
       }
-      clips.append(c)
-      clipEnds.append(nodes.end[i])
-      self.scratchClipGPU.append(gpu)
-      self.scratchClipRounded.append(chain)
       // A scroll view of this frame's (not a removed one's ghost) draws its bar as the scan
       // leaves it: the retained `ScrollViewIndicator`, along the edge of the axis it scrolls.
       var bar = float4.zero, barColor = float4.zero
@@ -313,8 +450,7 @@ extension ImmediateContext {
           barColor.w *= opacity * dim
         }
       }
-      self.scratchClipBar.append(bar)
-      self.scratchClipBarColor.append(barColor)
+      scan.push(c, end: nodes.end[i], gpu: gpu, rounded: chain, bar: bar, barColor: barColor)
     }
   }
 
@@ -536,7 +672,7 @@ extension ImmediateContext {
     var i = 0
     while i < n {
       defer { i += 1 }
-      add(UInt64(kind[i].rawValue) | UInt64(flags[i].rawValue) << 8 | UInt64(UInt8(bitPattern: themeIndex[i])) << 32)
+      add(UInt64(kind[i].rawValue) | UInt64(flags[i].rawValue & ~NodeFlags.reach.rawValue) << 8 | UInt64(UInt8(bitPattern: themeIndex[i])) << 32)
       if flags[i].contains(.hidden) {
         // Only that it is hidden counts; nothing under it is drawn.
         i = Int(end[i]) - 1

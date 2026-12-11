@@ -119,6 +119,13 @@ public final class ImmediateContext {
   /// a press there drags a translucent window. Empty with no title bar over the content.
   package internal(set) var titleBarDragRegions: [float4] = []
   var scratchEffects = Column<EffectFrame>(capacity: 8)
+  /// Whether `computeReach` ran for this frame's nodes: `render` skips off-screen subtrees only
+  /// then (a caller that lays out and draws by hand draws everything).
+  var reachIsValid = false
+  /// Whether `render` skips subtrees that miss the clip. Tests turn it off to compare.
+  var cullsOffscreen = true
+  /// How many nodes the last `render` skipped by culling.
+  var culledNodes = 0
   /// Last frame's columns, kept one frame so a subtree removed with a transition can be copied out.
   @usableFromInline var previousNodes = Nodes()
   /// Removed subtrees still playing their removal: drawn, never hit, never laid out.
@@ -141,8 +148,6 @@ public final class ImmediateContext {
   var windows: [PresentedImmediateWindow] = []
   var strokePaths: [VectorPath] = []
   var pathNames: [String: Int32] = [:]
-  /// While drawing: the end of the disabled subtree being drawn, 0 for none.
-  var disabledUntil = 0
   var fonts = FontTable()
   /// Rich text: the layout slot each rich text node (by id) was measured at last, the runs handed
   /// to a shaping on a cache miss, and the paints handed to a draw. All reused, never rebuilt.
@@ -344,6 +349,7 @@ public final class ImmediateContext {
     swap(&self.nodes, &self.previousNodes)
     swap(&self.arena.pointee, &self.previousArena.pointee)
     self.nodes.removeAll()
+    self.reachIsValid = false
     swap(&self.captures, &self.lastCaptures)
     self.captures.removeAll()
     self.outlineRequests.removeAll()
@@ -399,6 +405,9 @@ public final class ImmediateContext {
     Profiler.end("interaction")
     self.resolveGeometry()
     self.updateGhosts()
+    Profiler.begin("reach")
+    self.computeReach()
+    Profiler.end("reach")
     Profiler.begin("hash")
     self.frameHash = self.hashFrame()
     Profiler.end("hash")
@@ -453,19 +462,21 @@ public final class ImmediateContext {
   /// The id of `key` under the current seed.
   @inlinable
   func id(_ key: ImText) -> UInt64 {
-    IDHash.hash(self.arena.pointee.buffer(key), seed: self.idStack[self.idStack.count - 1])
+    let ids = self.idStack
+    return IDHash.hash(self.arena.pointee.buffer(key), seed: ids.base[ids.count - 1])
   }
 
   @inlinable
   func id(_ key: UInt64) -> UInt64 {
-    IDHash.hash(key, seed: self.idStack[self.idStack.count - 1])
+    let ids = self.idStack
+    return IDHash.hash(key, seed: ids.base[ids.count - 1])
   }
 
   /// Records `body` under `key`, so widgets with the same labels in a loop get ids of their own:
   /// `ForEach(rows) { row in ui.id(row.id) { … } }`.
   @inlinable
   public func id<Key: Hashable>(_ key: Key, _ body: () -> Void) {
-    self.idStack.append(self.id(UInt64(truncatingIfNeeded: key.hashValue)))
+    self.pushID(UInt64(truncatingIfNeeded: key.hashValue))
     body()
     self.idStack.count -= 1
   }
@@ -473,13 +484,24 @@ public final class ImmediateContext {
   /// Records `body` under the loop index `index`: cheaper than hashing a key.
   @inlinable
   public func id(index: Int, _ body: () -> Void) {
-    self.idStack.append(self.id(UInt64(bitPattern: Int64(index))))
+    self.pushID(UInt64(bitPattern: Int64(index)))
     body()
     self.idStack.count -= 1
   }
 
+  /// Opens the id scope of `key` under the current seed: one read of the stack, one write.
   @inlinable
-  var current: Int32 { self.stack[self.stack.count - 1] }
+  func pushID(_ key: UInt64) {
+    var ids = self.idStack
+    ids.append(IDHash.hash(key, seed: ids.base[ids.count - 1]))
+    self.idStack = ids
+  }
+
+  @inlinable
+  var current: Int32 {
+    let s = self.stack
+    return s.base[s.count - 1]
+  }
 
   /// Appends a node under the open container, with `style`'s sizing and paint, and `defaults`
   /// for what the style leaves unset.
@@ -540,8 +562,8 @@ public final class ImmediateContext {
   /// Closes the innermost open container.
   @inlinable
   func close() {
-    let index = self.stack[self.stack.count - 1]
-    self.nodes.end[index] = Int32(self.nodes.count)
+    let s = self.stack
+    self.nodes.close(at: s.base[s.count - 1])
     self.stack.count -= 1
   }
 

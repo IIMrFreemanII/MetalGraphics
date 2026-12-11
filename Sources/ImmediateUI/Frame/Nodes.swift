@@ -46,6 +46,17 @@ struct NodeFlags: OptionSet, BitwiseCopyable, Sendable {
   @usableFromInline static let baselines: NodeFlags = [.firstBaseline, .lastBaseline]
   /// Takes the wheel before the scroll views around it: a zoomable chart.
   @usableFromInline static let takesWheel = NodeFlags(rawValue: 1 << 13)
+  /// Set by `computeReach` at the end of a frame, not by recording: the node or something under
+  /// it may draw outside its own rect (an effect or shadow, text wider than its box, a thick
+  /// outline, a child sticking out of a parent that does not clip it). `render` skips an
+  /// off-screen subtree only when neither this nor `holdsDrawing` is set.
+  @usableFromInline static let escapes = NodeFlags(rawValue: 1 << 14)
+  /// Set by `computeReach`: the node or something under it must be walked even off-screen,
+  /// because `render` collects an overlay there or its drawing has side effects (a canvas keeps
+  /// its hit rows, a chart its engine, an animated icon its player). Clipping does not stop it.
+  @usableFromInline static let holdsDrawing = NodeFlags(rawValue: 1 << 15)
+  /// Both `computeReach` bits: derived, so left out of the frame hash.
+  @usableFromInline static let reach: NodeFlags = [.escapes, .holdsDrawing]
 }
 
 /// How a node sizes along one axis.
@@ -397,6 +408,12 @@ struct Nodes {
     self.canvases.deallocate(); self.canvasRows.deallocate(); self.charts.deallocate()
     self.paints.deallocate(); self.texts.deallocate(); self.metas.deallocate(); self.overlays.deallocate()
     self.images.deallocate(); self.richs.deallocate(); self.richPaints.deallocate()
+  }
+
+  /// Ends the subtree of `index` at the node count: its last descendant is the last node so far.
+  @inlinable
+  mutating func close(at index: Int32) {
+    self.end.base[Int(index)] = Int32(self.kind.count)
   }
 
   /// Appends a node under `parent` (-1 for the root) and links it as that parent's last child.
