@@ -57,6 +57,9 @@ package final class GraphicsGrid2D {
   @exclusivity(unchecked) public var cells: [GridCell] = []
   @exclusivity(unchecked) package var shapesPerCell: [[FiledShape]] = []
   @exclusivity(unchecked) public var shapesPerCellCount: Int = 0
+  /// Every cell that went from empty to holding a shape since the last `reset`, once each: all
+  /// `reset` has to clear, instead of walking every cell of the grid per frame.
+  @exclusivity(unchecked) package var touched: [Int32] = []
   public var cellBuffer: MTLBuffer!
   public var cellBufferCount: Int = 0
   public var gridArgBuffer: MTLBuffer!
@@ -75,7 +78,10 @@ package final class GraphicsGrid2D {
   /// Each of `dirtyCells`' rect, as `cellRect` gives it: what the GPU shades again.
   package var dirtyRects: [float4] = []
 
-  public init(position: float2, size: int2, cellSize: Float, graphics: Graphics2D) {
+  /// `old`, when given, is the grid this one replaces: its cell buffer is reused if it is long
+  /// enough, and the arrays get room to grow, so a window resized one point at a time does not
+  /// allocate a new grid per cell count. The caller has waited for the GPU to finish with `old`.
+  public init(position: float2, size: int2, cellSize: Float, graphics: Graphics2D, reusing old: GraphicsGrid2D? = nil) {
     self.graphics = graphics
     self.size = size
     self.cellSize = cellSize
@@ -83,25 +89,44 @@ package final class GraphicsGrid2D {
     self.bounds = BoundingBox2D(center: position, size: float2(Float(size.x) * cellSize, Float(size.y) * cellSize))
     self.cellBufferCount = size.x * size.y
 
-    self.shapesPerCell.reserveCapacity(self.cellBufferCount)
+    // `size` stays exactly what the shader strides rows by; only the storage has slack.
+    let capacity = (self.cellBufferCount + 63) & ~63
     self.cells = Array(repeating: GridCell(), count: self.cellBufferCount)
+    self.cells.reserveCapacity(capacity)
     self.shapesPerCell = Array(repeating: [], count: self.cellBufferCount)
+    self.shapesPerCell.reserveCapacity(capacity)
     self.cellHashes = Array(repeating: 0, count: self.cellBufferCount)
+    self.cellHashes.reserveCapacity(capacity)
+    self.touched.reserveCapacity(capacity)
 
-    self.cellBuffer = GPUDevice.main.makeBuffer(length: MemoryLayout<GridCell>.stride * self.cellBufferCount)
-    self.cellBuffer.label = "Cell buffer"
+    let cellBytes = MemoryLayout<GridCell>.stride * self.cellBufferCount
+    if let reused = old?.cellBuffer, reused.length >= cellBytes {
+      self.cellBuffer = reused
+    } else {
+      self.cellBuffer = GPUDevice.main.makeBuffer(length: MemoryLayout<GridCell>.stride * capacity)
+      self.cellBuffer.label = "Cell buffer"
+    }
     self.shapeBuffer = GPUDevice.main.makeBuffer(length: MemoryLayout<Shape>.stride * 1)
     self.shapeBuffer.label = "Shape buffer"
     self.gridArgBuffer = GPUDevice.main.makeBuffer(length: MemoryLayout<GridArgBuffer>.stride * 1)
     self.gridArgBuffer.label = "Grid arg buffer"
   }
 
+  /// Empties the cells filed into since the last reset, which are the only ones holding anything.
   public func reset() {
     self.shapesPerCellCount = 0
-    for i in self.shapesPerCell.indices {
-      self.shapesPerCell[i].removeAll(keepingCapacity: true)
+    for i in self.touched {
+      self.shapesPerCell[Int(i)].removeAll(keepingCapacity: true)
     }
+    self.touched.removeAll(keepingCapacity: true)
   }
+
+  /// What `updateBuffers` hashes an empty cell to: no shapes, a count of 0.
+  private static let emptyCellHash: UInt64 = {
+    var hash = ContentHash()
+    hash.add(UInt64(0))
+    return hash.value
+  }()
 
   /// Shapes are filed topmost first (`Graphics2D.endFrame` walks its draw-order log backwards),
   /// so a cell needs no sort. `METALGRAPHICS_GRID_VERIFY=1` checks that against the sort it
@@ -162,6 +187,7 @@ package final class GraphicsGrid2D {
     self.maxShapesPerCell = 0
     self.dirtyCells.removeAll(keepingCapacity: true)
     self.dirtyRects.removeAll(keepingCapacity: true)
+    let emptyHash = Self.emptyCellHash
     for i in self.shapesPerCell.indices {
       let count = self.shapesPerCell[i].count
       self.maxShapesPerCell = max(self.maxShapesPerCell, count)
@@ -169,18 +195,23 @@ package final class GraphicsGrid2D {
       self.cells[i] = GridCell(startIndex: Int32(startIndex), count: Int32(count))
 
       // In the order the shader composites them, so a change of stacking changes the hash too.
-      var hash = ContentHash()
-      for filed in self.shapesPerCell[i] {
-        pointer.advanced(by: startIndex).pointee = filed.shape
-        hash.add(filed.contentHash)
-        startIndex += 1
+      // Most cells are empty: their hash is known.
+      var hashValue = emptyHash
+      if count > 0 {
+        var hash = ContentHash()
+        for filed in self.shapesPerCell[i] {
+          pointer.advanced(by: startIndex).pointee = filed.shape
+          hash.add(filed.contentHash)
+          startIndex += 1
+        }
+        hash.add(UInt64(count))
+        hashValue = hash.value
       }
-      hash.add(UInt64(count))
-      if !self.hasCellHashes || self.cellHashes[i] != hash.value {
+      if !self.hasCellHashes || self.cellHashes[i] != hashValue {
         self.dirtyCells.append(Int32(i))
         self.dirtyRects.append(self.cellRect(i))
       }
-      self.cellHashes[i] = hash.value
+      self.cellHashes[i] = hashValue
     }
     self.hasCellHashes = true
 #if DEBUG
@@ -232,40 +263,42 @@ package final class GraphicsGrid2D {
       return
     }
 
+    // One floor per edge: the cells the box's edges fall in bound the cells it covers. The far
+    // edge belongs to the last cell, as the shader's `gridCell` has it: one past would wrap
+    // into the next row's first cell and file the shape there twice.
+    let columns = Int(size.x), rows = Int(size.y)
+    @inline(__always) func column(_ x: Float) -> Int {
+      max(0, min(Int(floor(remap(x, float2(bounds.left, bounds.right), float2(0, Float(size.x))))), columns - 1))
+    }
+    @inline(__always) func row(_ y: Float) -> Int {
+      max(0, min(Int(floor(remap(y, float2(bounds.bottom, bounds.top), float2(0, Float(size.y))))), rows - 1))
+    }
+    let x0 = column(boxTopLeft.x), x1 = column(boxBottomRight.x)
+    let y0 = row(boxBottomRight.y), y1 = row(boxTopLeft.y)
+    guard x0 <= x1, y0 <= y1 else { return }
+
+    let filed = FiledShape(shape: shape, contentHash: contentHash)
     let cellCount = self.cells.count
+    if x0 == x1 && y0 == y1 {
+      let index = y0 * columns + x0
+      if index < cellCount {
+        if self.shapesPerCell[index].isEmpty { self.touched.append(Int32(index)) }
+        self.shapesPerCell[index].append(filed)
+        self.shapesPerCellCount += 1
+      }
+      return
+    }
+
     var filedCount = 0
     // The cells' storage taken once for the shape, not once per cell it covers.
     self.shapesPerCell.withUnsafeMutableBufferPointer { storage in
-      var prevY = Int(-1)
-      for y in StepSequence(from: boxBottomRight.y, to: boxTopLeft.y, step: cellSize) {
-        if y.isBetween(gridBottomRight.y...gridTopLeft.y) {
-          // The far edge belongs to the last cell, as the shader's `gridCell` has it: one past
-          // would wrap into the next row's first cell and file the shape there twice.
-          let yIndex = min(Int(floor(remap(y, float2(bounds.bottom, bounds.top), float2(0, Float(size.y))))), Int(size.y) - 1)
-
-          if prevY == yIndex {
-            continue
-          }
-          prevY = yIndex
-
-          var prevX = Int(-1)
-          for x in StepSequence(from: boxTopLeft.x, to: boxBottomRight.x, step: cellSize) {
-            if x.isBetween(gridTopLeft.x...gridBottomRight.x) {
-              let xIndex = min(Int(floor(remap(x, float2(bounds.left, bounds.right), float2(0, Float(size.x))))), Int(size.x) - 1)
-
-              if prevX == xIndex {
-                continue
-              }
-              prevX = xIndex
-
-              let coord = int2(xIndex, yIndex)
-              let index = from2DTo1DArray(coord, size)
-
-              if index < cellCount {
-                storage[index].append(FiledShape(shape: shape, contentHash: contentHash))
-                filedCount += 1
-              }
-            }
+      for y in y0 ... y1 {
+        for x in x0 ... x1 {
+          let index = y * columns + x
+          if index < cellCount {
+            if storage[index].isEmpty { self.touched.append(Int32(index)) }
+            storage[index].append(filed)
+            filedCount += 1
           }
         }
       }

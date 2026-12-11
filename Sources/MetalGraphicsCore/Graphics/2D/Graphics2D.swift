@@ -1735,8 +1735,9 @@ public final class Graphics2D {
     // Deferred rather than applied here: `endFrame` runs this immediately before mapping
     // shapes into the grid, so the replacement never lands mid-frame.
     self.resizeCb = { [unowned self] in
+      // Built after the frame's wait for the GPU, so the old cell buffer is free to reuse.
       self.grid = GraphicsGrid2D(
-        position: prevPosition, size: newGridSize, cellSize: prevCellSize, graphics: self
+        position: prevPosition, size: newGridSize, cellSize: prevCellSize, graphics: self, reusing: self.grid
       )
       // Other cells: nothing of the last frame's damage carries over.
       self.needsFullDamage = true
