@@ -5,6 +5,10 @@ description: Headless UI tests for MetalGraphicsLib's retained-mode UI and for t
 
 # Headless UI tests
 
+The version every app on the library gets (`UIHarness`, `HeadlessApp`, snapshots and smoke checks
+in an app of its own) is `ClaudePlugin/skills/ui-tests/SKILL.md`. This page is the library's own
+suites.
+
 For interactive app control, first read [app-control](../app-control/SKILL.md). Use its MCP headless/live workflow for discovery, actions, batching and captures. This skill remains the reference for XCTest and golden-image regressions.
 
 `MetalGraphicsLibTests` (an XCTest bundle with no host app, in `Tests/MetalGraphicsLibTests/`) runs the app's frame by hand:
@@ -73,7 +77,7 @@ func testSaveButtonSaves() {
 }
 ```
 
-`UIHarness` (`Tests/MetalGraphicsLibTests/Support/UIHarness.swift`):
+`UIHarness` (`Sources/MetalGraphicsTesting/UIHarness.swift`, the `MetalGraphicsTesting` product, so apps' tests use it too):
 
 | Call | Does |
 |---|---|
@@ -153,7 +157,7 @@ final class SharedStateE2ETests: AppTestCase {        // launches the app; `main
 - Find by what the user reads: `tap("Form")`, `type("Ada", into: "Name")`, `toggle("Highlight")`, `control(labelled:)`, `panel(id)`, `shows("…")`. A control named by `.accessibilityLabel` is found by that name. `tap` takes the first of several matches, so rows that each have a "Delete" are told apart by their title: `tap("Delete", in: "Milk")`. When a query finds nothing, it throws with every text the window shows. `window.describeTree()` prints the whole tree.
 - `self.relaunch()` quits and relaunches: each window reopens from its scene storage, and dock layouts are kept.
 - Docking: `panel(id).drag(toScreen:)` tears a tab out into a `"dock"` window, and dragging it over a group docks it back. Windows sit on a virtual screen; `window.origin` is the top left of the window's content.
-- Snapshots work as above; `assertSnapshot` is shared by a symlink.
+- Snapshots work as above; `assertSnapshot` comes from `MetalGraphicsTesting`, which every UI test target imports.
 - Library tests of `HeadlessApp` itself are in `Tests/MetalGraphicsLibTests/HeadlessAppTests.swift`.
 
 ## When to launch the app instead (drive-app skill)

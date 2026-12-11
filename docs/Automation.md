@@ -452,6 +452,10 @@ A command that changes a model the windows read on their next frame (a dock layo
 
 Use `AutomationFileDialogs.runModal` or `begin` when presenting file panels that need programmatic URL selection. These preserve native selection and cancellation and return the chosen URLs explicitly. The independent `Examples/ViewportClient` package demonstrates both live AppKit and headless integration through public products.
 
+## In an app of its own
+
+An app in its own repository gets the MCP server and the `app-control` skill from the Claude plugin in `ClaudePlugin/` (enable it in the app's `.claude/settings.json`; `ClaudePlugin/README.md`). Its server is this repository's `MetalGraphicsMCP`, built inside the app's package (`swift build --product MetalGraphicsMCP`), so it matches the library version the app uses. `launch` takes the app's absolute executable path and `build: true` builds it in its own package. The app's smoke checks run with its own `swift run <App>Smoke` (docs/Smoke.md ▸ In your own app).
+
 ## Agent workflow and verification
 
 The repository instruction in `AGENTS.md` routes future agents to `.claude/skills/app-control/SKILL.md`. The existing ui-tests and drive-app skills also link to it. Use focused XCTest suites for repeatable failures and the MCP bridge for interactive workflows.

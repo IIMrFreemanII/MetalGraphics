@@ -3,7 +3,7 @@ import MetalGraphicsLib
 import ReactiveUI
 import simd
 
-// The code examples of the `ui-authoring` skill (.claude/skills/ui-authoring/) and of
+// The code examples of the `ui-authoring` skill (ClaudePlugin/skills/ui-authoring/) and of
 // docs/CustomElements.md and docs/CompileTimeState.md, compiled here and run by
 // SkillExamplesTests. The docs quote the regions between the markers; SkillExamplesTests fails
 // when a quote and its region differ, so an example cannot drift from the code.
