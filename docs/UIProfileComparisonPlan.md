@@ -1,7 +1,7 @@
 # Plan: profiling SwiftUI, the retained UI and the immediate UI side by side
 
-Status: M1–M5 built (branch `feat/ui-profile-comparison`); M6 next. What each found is
-under its milestone.
+Status: built (branch `feat/ui-profile-comparison`); M6 ran in a short form. What each
+milestone found is under it.
 
 ## Goal
 
@@ -194,6 +194,51 @@ says that hitches are counted against the display's refresh.
 - Findings in the report: for each scenario, where each UI's time goes and why the ratio is
   what it is (s3's 15.8× and s6's 4.0×, s7's 1.0× with twice the total CPU); a ranked list of
   hot spots in the retained and immediate UIs, each a candidate follow-up.
+
+**Done, short.** The full run (45–60 minutes, or 90 with the method check) was cut to a
+20-minute budget: s1–s10, 3 apps, visible windows, display at 120 Hz, plain 1 × 4 s, capture
+1 × 6 s, allocations 1 × 8 s, no Instruments traces; it took 31 minutes, 20 efficiency-core runs
+retried once. The sweep over sizes was not run. Report: [ProfileComparison.md](ProfileComparison.md)
+(commit and settings in its header). One run per point, so its totals are rough; the phase
+shares, from thousands of samples each, are not.
+
+Most light points ran on the efficiency cores (**E**) in every UI, SwiftUI's included, so the
+light scenarios compare E with E; s6 and s7 ran on the performance cores for all three.
+
+Where each UI's time goes (UI CPU per tick, ms; E unscaled, the rest at 3 GHz):
+
+| | SwiftUI | Retained | Immediate | What decides it |
+| --- | ---: | ---: | ---: | --- |
+| s2 redraw (E) | 3.4 | 2.5 | 4.1 | SwiftUI: AttributeGraph updates (state 1.8 ms). Retained: building the drawing (2.2 ms), every Text's `paintBounds` read each frame to cull 1,000 static labels. Immediate: rebuilding and measuring 500 rows (state 1.5, layout 0.4, drawing 1.9) |
+| s3 animations (E) | 6.0 | 0.6 | 0.5 | SwiftUI ~10×: building the drawing (3.1 ms, CFString compares in it) and 2,000 allocations a frame against our 49 |
+| s4 scroll (E) | 5.3 | 2.0 | 1.1 | Retained: 0.5 ms in the driver's scroll step and 0.45 in state, casts and releases (`swift_dynamicCastClass`, `swift_release`), 237 allocations a frame |
+| s5 edits (E) | 2.7 | 1.3 | 0.5 | Retained: state 0.29 and layout 0.24 against immediate's 0.06 and 0.03; malloc and ARC 13.5 % |
+| s6 fan-out | 9.7 | 2.8 | 2.6 | All three shape text (2.0–3.0 ms of Core Text's `OTL::GlyphLookups`). SwiftUI adds 5.2 ms of AttributeGraph state |
+| s7 resize | 4.4 | 2.6 | 0.9 | Retained: layout 1.6 ms with 6,344 allocations a frame (dictionary lookups); immediate lays out in 0.1 |
+| s8 three windows (E) | 5.6 | 7.1 | 9.1 | s2 three times: ours redraw every row per window; SwiftUI's state is shared work on one thread |
+| s9 glass (E) | 4.0 | 0.6 | 0.6 | SwiftUI: state 1.8, drawing 1.3; ours draw the blur on the GPU |
+| s10 rich (E for ours) | 4.3 | 2.8 E | 3.3 E | Building the drawing in all three; SwiftUI inserts sublayers (`CA::Layer::insert_sublayer`); retained animates glyph poses (`AnimatedGlyphPlayer.updatePoses`); immediate rebuilds state (1.2 ms) |
+
+Hot spots in our two UIs, ranked by what fixing them would save, each a candidate follow-up:
+
+1. **Text shaping (both, s6: 2.1 ms of 2.8).** Core Text's glyph lookups for short labels whose
+   text changes every frame. A fast path for plain ASCII in a font without contextual
+   substitutions, or a cache of shaped runs by string, would remove most of it.
+2. **Retained culling of static text (s2: 2.2 ms, s8: 5.9).** `UIContext.render` reads every
+   Text's `paintBounds` each frame (`Text.paintBounds` is the top leaf: it copies the layout) to
+   cull rows that did not change. Storing the bounds when the text is laid out, or not walking a
+   subtree nothing in has changed, would make a small change cost a small frame.
+3. **Immediate rebuild of large static content (s2: 3.9 ms, s8: 9.1).** Rebuilding, measuring and
+   drawing all 500 rows every frame: `Column.append`, `ImmediateContext.measure`,
+   `swift_beginAccess`. Expected of immediate mode; reusing a subtree's draw list when its inputs
+   hash the same is the usual answer.
+4. **Retained layout on resize (s7: 1.6 ms, 6,344 allocations a frame).** Immediate does the same
+   layout in 0.1 ms; the dictionary lookups and allocations say a per-pass cache is rebuilt.
+5. **Exclusivity checks (`swift_beginAccess`) in both,** among the top leaves of every scenario.
+   Hot class properties read in loops; moving them to locals or `final` storage, or building the
+   hot modules with `-enforce-exclusivity=unchecked`, would remove them.
+6. **Retained scrolling and edits (s4, s5):** dynamic casts, releases and 237 allocations a frame
+   while scrolling; malloc and ARC 13.5 % of s5.
 
 ## Not in scope
 

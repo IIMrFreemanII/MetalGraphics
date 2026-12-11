@@ -489,8 +489,8 @@ def write_report(out, target, method=None):
     w("Where each UI's frame goes, measured the same way for all three: stack samples of the UI "
       "thread(s) at %d Hz sorted into phases (`ProfilerModel`'s `FramePhase`; docs/Profiler.md, "
       "*CPU time by phase*), scaled to the CPU per tick of runs made without the profiler. The plan "
-      "and the method: [UIProfileComparisonPlan.md](UIProfileComparisonPlan.md); the totals of the same "
-      "screens: [Benchmarks.md](Benchmarks.md)." % meta.get("captureHz", CAPTURE_HZ))
+      "and the method: [UIProfileComparisonPlan.md](UIProfileComparisonPlan.md), whose M6 section reads "
+      "these tables and ranks the hot spots; the totals of the same screens: [Benchmarks.md](Benchmarks.md)." % meta.get("captureHz", CAPTURE_HZ))
     w("")
     w("- **Machine:** %s; display %s Hz; windows %s" % (meta.get("machine", "?"), hz or "?",
       {"off": "visible", "transparent": "transparent (quiet)"}.get((meta.get("args") or {}).get("quiet"), "transparent (quiet)")))
