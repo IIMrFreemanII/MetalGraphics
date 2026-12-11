@@ -72,7 +72,12 @@ public final class FontManager: @unchecked Sendable {
   /// resolves anew.
   package func removeResolvedFaces() {
     self.lock.withLock { self.faces.removeAll(keepingCapacity: true) }
+    Self.facesGeneration &+= 1
   }
+
+  /// Counts `removeResolvedFaces`: a thread's shaping cache drops what it holds when it moves.
+  /// Read without the lock, one aligned word: a stale read is at worst one lookup late.
+  nonisolated(unsafe) package static var facesGeneration = 0
 
   /// The CoreText font `font` draws with.
   package func face(for font: TextFont) -> ResolvedFace {
@@ -211,12 +216,25 @@ public final class FontManager: @unchecked Sendable {
   /// Metrics of `glyph` in `font`, queueing its bake the first time it is seen. `font` can be at
   /// any size; the outline is scaled to em. `face` is `faceKey(for: font, oblique:)`.
   package func glyphMetrics(face: Int32, font: CTFont, glyph: CGGlyph, oblique: Bool) -> GlyphMetrics {
-    let key = GlyphKey(face: face, glyph: glyph)
-    let thread = CoreThreadState.current
-    if let metrics = thread.glyphs[key] {
+    self.glyphMetrics(face: face, font: font, glyph: glyph, oblique: oblique, thread: CoreThreadState.current)
+  }
+
+  /// As above, for a caller that read `CoreThreadState.current` once for many glyphs.
+  @inline(__always)
+  package func glyphMetrics(
+    face: Int32, font: CTFont, glyph: CGGlyph, oblique: Bool, thread: CoreThreadState
+  ) -> GlyphMetrics {
+    if let metrics = thread.glyphTables.metrics(face: face, glyph: glyph) {
       return metrics
     }
+    return self.resolveGlyph(face: face, font: font, glyph: glyph, oblique: oblique, thread: thread)
+  }
 
+  /// A miss of the thread's table: the shared cache, under the lock, then the thread's slot.
+  private func resolveGlyph(
+    face: Int32, font: CTFont, glyph: CGGlyph, oblique: Bool, thread: CoreThreadState
+  ) -> GlyphMetrics {
+    let key = GlyphKey(face: face, glyph: glyph)
     // Made under the lock, so two threads meeting a new glyph at once bake it once.
     let metrics = self.lock.withLock {
       if let metrics = self.glyphs[key] {
@@ -226,7 +244,7 @@ public final class FontManager: @unchecked Sendable {
       self.glyphs[key] = metrics
       return metrics
     }
-    thread.glyphs[key] = metrics
+    thread.glyphTables.store(metrics, face: face, glyph: glyph)
     return metrics
   }
 

@@ -314,6 +314,103 @@ final package class ShapingSource {
   package func matches(_ runs: [TextRunInput], scale: Float) -> Bool {
     self.scale == scale && self.runs == runs
   }
+
+  /// This thread's source for `runs` at `scale`: the one a text on this thread made before, or
+  /// a new one kept for the next (see `ShapingCache`). Nil for runs that cannot be shaped.
+  package static func shared(runs: [TextRunInput], scale: Float) -> ShapingSource? {
+    CoreThreadState.current.shapingCache.source(runs: runs, scale: scale)
+  }
+
+  /// Where each line ends, as an index into `string`, for lines broken at `maxWidth` (a point
+  /// width, as `ParagraphShaper.maxWidth` is): the breaks `shapeParagraph` makes, with no line
+  /// made or placed.
+  package func lineBreaks(maxWidth: Double) -> [Int] {
+    let length = self.string.length
+    var breaks: [Int] = []
+    var start = 0
+    while start < length {
+      var count = CTTypesetterSuggestLineBreak(self.typesetter, start, maxWidth)
+      if count <= 0 {
+        count = max(CTTypesetterSuggestClusterBreak(self.typesetter, start, maxWidth), 1)
+      }
+      start += count
+      breaks.append(start)
+    }
+    return breaks
+  }
+}
+
+extension TextRunInput {
+  /// Everything `ShapingSource.init(runs:scale:)` and the shaper read of a run.
+  fileprivate func hash(into hasher: inout Hasher) {
+    hasher.combine(self.string)
+    hasher.combine(self.style.font)
+    hasher.combine(self.style.kerning)
+    hasher.combine(self.style.tracking)
+    hasher.combine(self.style.baselineOffset)
+    hasher.combine(self.style.underline)
+    hasher.combine(self.style.strikethrough)
+  }
+}
+
+/// A thread's shaped sources, by the runs and scale they were built from: texts that show the
+/// same string in the same style share one attributed string and typesetter instead of each
+/// building their own, and the immediate UI, which passes none, finds the one it made for a
+/// last width. Least recently used goes first, by a use counter (the core has no frame clock).
+///
+/// Sharing is safe because a source is read-only apart from `ShapingSource.cutLines`, whose
+/// entries depend only on the source's own string and attributes (a line's start and the
+/// truncation type key them; the width is applied after, to a copy), and because a cache and its
+/// sources never leave their thread.
+package struct ShapingCache {
+  package static let defaultCapacity = 512
+
+  private struct Entry {
+    var runs: [TextRunInput]
+    var scale: Float
+    var source: ShapingSource
+    var used: UInt64
+  }
+
+  package let capacity: Int
+  /// By a hash of the key; an entry whose runs differ from the asker's (a collision) is replaced.
+  private var entries: [Int: Entry] = [:]
+  private var counter: UInt64 = 0
+  /// The faces `FontManager` had resolved when the entries were made.
+  private var generation = FontManager.facesGeneration
+
+  package init(capacity: Int = ShapingCache.defaultCapacity) {
+    self.capacity = max(capacity, 1)
+  }
+
+  package var count: Int { self.entries.count }
+
+  package mutating func source(runs: [TextRunInput], scale: Float) -> ShapingSource? {
+    if self.generation != FontManager.facesGeneration {
+      // `TextFont.systemFamily` changed: what was shaped holds the old faces.
+      self.entries.removeAll(keepingCapacity: true)
+      self.generation = FontManager.facesGeneration
+    }
+    var hasher = Hasher()
+    hasher.combine(runs.count)
+    for run in runs { run.hash(into: &hasher) }
+    hasher.combine(scale)
+    let key = hasher.finalize()
+
+    self.counter &+= 1
+    if var entry = self.entries[key], entry.scale == scale, entry.runs == runs {
+      entry.used = self.counter
+      self.entries[key] = entry
+      return entry.source
+    }
+    guard let source = ShapingSource(runs: runs, scale: scale) else { return nil }
+    if self.entries[key] == nil, self.entries.count >= self.capacity,
+       let oldest = self.entries.min(by: { $0.value.used < $1.value.used })?.key {
+      self.entries.removeValue(forKey: oldest)
+    }
+    self.entries[key] = Entry(runs: runs, scale: scale, source: source, used: self.counter)
+    return source
+  }
 }
 
 private func shapeParagraph(
@@ -322,7 +419,7 @@ private func shapeParagraph(
 ) -> TextLayout {
   var layout = TextLayout(fontScale: scale)
   let reused = source.flatMap { $0.scale == scale ? $0 : nil }
-  guard let source = reused ?? ShapingSource(runs: runs, scale: scale) else {
+  guard let source = reused ?? ShapingSource.shared(runs: runs, scale: scale) else {
     return layout
   }
   let faces = source.faces
@@ -381,17 +478,48 @@ private func shapeParagraph(
     }
   }
 
-  for line in layout.lines {
-    layout.size.x = max(layout.size.x, min(line.width, maxSize.x))
-  }
   layout.size.y = bottom
-  let factor = paragraph.alignment.factor
-  if factor > 0 {
-    for index in layout.lines.indices {
-      layout.lines[index].x = max(layout.size.x - layout.lines[index].width, 0) * factor
+  layout.align(to: maxSize.x, paragraph.alignment)
+  return layout
+}
+
+extension TextLayout {
+  /// Sets the width of the layout, the widest line within `maxWidth`, and lines the lines up in
+  /// it by `alignment`: all of what a new width changes in lines that break the same way.
+  package mutating func align(to maxWidth: Float, _ alignment: TextAlignment) {
+    var width: Float = 0
+    for line in self.lines {
+      width = max(width, min(line.width, maxWidth))
+    }
+    self.size.x = width
+    let factor = alignment.factor
+    if factor > 0 {
+      for index in self.lines.indices {
+        self.lines[index].x = max(width - self.lines[index].width, 0) * factor
+      }
+    } else {
+      for index in self.lines.indices where self.lines[index].x != 0 {
+        self.lines[index].x = 0
+      }
     }
   }
-  return layout
+}
+
+/// A paragraph's placing state, a class so `place` can fill it while the shaper stays a value.
+fileprivate final class PlacementContext {
+  let thread = CoreThreadState.current
+  private var keys: [(font: CTFont, oblique: Bool, key: Int32)] = []
+
+  /// `FontManager.faceKey(for:oblique:)`, asked of the manager once per distinct font. A
+  /// paragraph has a handful, so a linear search.
+  func faceKey(for font: CTFont, oblique: Bool) -> Int32 {
+    for entry in self.keys where entry.oblique == oblique && entry.font === font {
+      return entry.key
+    }
+    let key = FontManager.shared.faceKey(for: font, oblique: oblique)
+    self.keys.append((font, oblique, key))
+    return key
+  }
 }
 
 /// The state of shaping one paragraph: its string, typesetter and faces. Also what an editor's
@@ -411,6 +539,10 @@ struct ParagraphShaper {
   package let baseLeading: Float
 
   package var baseHeight: Float { self.baseAscent + self.baseDescent + self.baseLeading }
+
+  /// What placing this paragraph's lines reads again and again: the thread's glyph tables, once,
+  /// and the face key of each font the runs use, once, not a lock per run.
+  fileprivate let context = PlacementContext()
 
   /// `base` is the face no line is shorter than, the first run's when nil.
   package init(
@@ -471,87 +603,102 @@ struct ParagraphShaper {
 
   /// Lays `line` out with its top at `top`: its glyphs, decorations and width.
   package func place(_ line: CTLine, top: Float) -> (line: TextLine, bottom: Float) {
-    let glyphRuns = CTLineGetGlyphRuns(line) as! [CTRun]
-
-    // Tall as its tallest run, raised or lowered by its baseline offset, and never less than
-    // the first font, so a line of one font measures as that font.
-    var ascent = self.baseAscent
-    var descent = self.baseDescent
-    var leading = self.baseLeading
-    for run in glyphRuns {
-      let index = self.runIndex(run)
-      let offset = self.runs[index].style.baselineOffset * self.scale
-      let metrics: LineMetrics
-      let face = self.faces[index]
-      let runFont = runFontOf(run)
-      if let own = face.lineMetrics, CFEqual(runFont, face.font) {
-        // Its face's line box. A fallback font in the run keeps its own.
-        metrics = own
-      } else {
-        var runAscent: CGFloat = 0
-        var runDescent: CGFloat = 0
-        var runLeading: CGFloat = 0
-        CTRunGetTypographicBounds(run, CFRange(), &runAscent, &runDescent, &runLeading)
-        metrics = LineMetrics(ascent: Float(runAscent), descent: Float(runDescent), leading: Float(runLeading))
-      }
-      ascent = max(ascent, metrics.ascent + offset)
-      descent = max(descent, metrics.descent - offset)
-      leading = max(leading, metrics.leading)
+    // Read as a CFArray: bridging it to `[CTRun]` copies it, on every line of every new width.
+    let glyphRuns = CTLineGetGlyphRuns(line)
+    let runCount = CFArrayGetCount(glyphRuns)
+    @inline(__always) func run(_ i: Int) -> CTRun {
+      unsafeBitCast(CFArrayGetValueAtIndex(glyphRuns, i), to: CTRun.self)
     }
 
-    let width = Float(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
-    var textLine = TextLine(top: top, baseline: top + ascent, width: width)
-    for run in glyphRuns {
-      let index = self.runIndex(run)
-      let style = self.runs[index].style
-      let oblique = self.faces[index].oblique
-      let offset = style.baselineOffset * self.scale
-      // a fallback font when the run's font has no glyph for its characters
-      let runFont = runFontOf(run)
-      let face = FontManager.shared.faceKey(for: runFont, oblique: oblique)
-      let emSize = Float(CTFontGetSize(runFont))
-      let glyphCount = CTRunGetGlyphCount(run)
-      // An attachment's placeholder: its space is kept, and its element drawn there instead.
-      let isAttachment = runAttributeValue(run, kCTRunDelegateAttributeName) != nil
-      // On the stack: a line's runs are placed on every new width of a live resize.
-      var firstX: Float = 0
-      withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: max(glyphCount, 1)) { glyphs in
-        withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: max(glyphCount, 1)) { positions in
-          guard glyphCount > 0, let glyphBase = glyphs.baseAddress, let positionBase = positions.baseAddress else { return }
-          CTRunGetGlyphs(run, CFRange(), glyphBase)
-          CTRunGetPositions(run, CFRange(), positionBase)
-          firstX = Float(positionBase[0].x)
-          guard !isAttachment else { return }
-          for i in 0..<glyphCount {
-            let metrics = FontManager.shared.glyphMetrics(face: face, font: runFont, glyph: glyphBase[i], oblique: oblique)
-            if metrics.hasOutline {
-              textLine.glyphs.append(PlacedGlyph(
-                metrics: metrics, origin: float2(Float(positionBase[i].x), Float(positionBase[i].y) + offset),
-                emSize: emSize, run: UInt16(truncatingIfNeeded: index)
-              ))
+    return withUnsafeTemporaryAllocation(of: Int.self, capacity: max(runCount, 1)) { indices in
+      // Tall as its tallest run, raised or lowered by its baseline offset, and never less than
+      // the first font, so a line of one font measures as that font.
+      var ascent = self.baseAscent
+      var descent = self.baseDescent
+      var leading = self.baseLeading
+      for r in 0..<runCount {
+        let run = run(r)
+        let index = self.runIndex(run)
+        indices[r] = index
+        let offset = self.runs[index].style.baselineOffset * self.scale
+        let metrics: LineMetrics
+        let face = self.faces[index]
+        let runFont = runFontOf(run)
+        if let own = face.lineMetrics, CFEqual(runFont, face.font) {
+          // Its face's line box. A fallback font in the run keeps its own.
+          metrics = own
+        } else {
+          var runAscent: CGFloat = 0
+          var runDescent: CGFloat = 0
+          var runLeading: CGFloat = 0
+          CTRunGetTypographicBounds(run, CFRange(), &runAscent, &runDescent, &runLeading)
+          metrics = LineMetrics(ascent: Float(runAscent), descent: Float(runDescent), leading: Float(runLeading))
+        }
+        ascent = max(ascent, metrics.ascent + offset)
+        descent = max(descent, metrics.descent - offset)
+        leading = max(leading, metrics.leading)
+      }
+
+      let width = Float(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+      var textLine = TextLine(top: top, baseline: top + ascent, width: width)
+      // an upper bound: a glyph without an outline (a space) is left out
+      textLine.glyphs.reserveCapacity(CTLineGetGlyphCount(line))
+      let thread = self.context.thread
+      for r in 0..<runCount {
+        let run = run(r)
+        let index = indices[r]
+        let style = self.runs[index].style
+        let oblique = self.faces[index].oblique
+        let offset = style.baselineOffset * self.scale
+        // a fallback font when the run's font has no glyph for its characters
+        let runFont = runFontOf(run)
+        let face = self.context.faceKey(for: runFont, oblique: oblique)
+        let emSize = Float(CTFontGetSize(runFont))
+        let glyphCount = CTRunGetGlyphCount(run)
+        // An attachment's placeholder: its space is kept, and its element drawn there instead.
+        let isAttachment = runAttributeValue(run, kCTRunDelegateAttributeName) != nil
+        // On the stack: a line's runs are placed on every new width of a live resize.
+        var firstX: Float = 0
+        withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: max(glyphCount, 1)) { glyphs in
+          withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: max(glyphCount, 1)) { positions in
+            guard glyphCount > 0, let glyphBase = glyphs.baseAddress, let positionBase = positions.baseAddress else { return }
+            CTRunGetGlyphs(run, CFRange(), glyphBase)
+            CTRunGetPositions(run, CFRange(), positionBase)
+            firstX = Float(positionBase[0].x)
+            guard !isAttachment else { return }
+            for i in 0..<glyphCount {
+              let metrics = FontManager.shared.glyphMetrics(
+                face: face, font: runFont, glyph: glyphBase[i], oblique: oblique, thread: thread
+              )
+              if metrics.hasOutline {
+                textLine.glyphs.append(PlacedGlyph(
+                  metrics: metrics, origin: float2(Float(positionBase[i].x), Float(positionBase[i].y) + offset),
+                  emSize: emSize, run: UInt16(truncatingIfNeeded: index)
+                ))
+              }
             }
           }
         }
-      }
 
-      if (style.underline || style.strikethrough), glyphCount > 0 {
-        let start = firstX
-        let end = min(start + Float(CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)), width)
-        guard end > start else { continue }
-        // Measured in the run's own font, not a fallback, so a decoration runs straight across.
-        let font = self.faces[index].font
-        let thickness = max(Float(CTFontGetUnderlineThickness(font)), 0.5)
-        if style.underline {
-          let centre = textLine.baseline - (Float(CTFontGetUnderlinePosition(font)) + offset)
-          Self.addDecoration(&textLine, start, end, centre, thickness, index, strike: false)
-        }
-        if style.strikethrough {
-          let centre = textLine.baseline - (Float(CTFontGetXHeight(font)) * 0.5 + offset)
-          Self.addDecoration(&textLine, start, end, centre, thickness, index, strike: true)
+        if (style.underline || style.strikethrough), glyphCount > 0 {
+          let start = firstX
+          let end = min(start + Float(CTRunGetTypographicBounds(run, CFRange(), nil, nil, nil)), width)
+          guard end > start else { continue }
+          // Measured in the run's own font, not a fallback, so a decoration runs straight across.
+          let font = self.faces[index].font
+          let thickness = max(Float(CTFontGetUnderlineThickness(font)), 0.5)
+          if style.underline {
+            let centre = textLine.baseline - (Float(CTFontGetUnderlinePosition(font)) + offset)
+            Self.addDecoration(&textLine, start, end, centre, thickness, index, strike: false)
+          }
+          if style.strikethrough {
+            let centre = textLine.baseline - (Float(CTFontGetXHeight(font)) * 0.5 + offset)
+            Self.addDecoration(&textLine, start, end, centre, thickness, index, strike: true)
+          }
         }
       }
+      return (textLine, top + ascent + descent + leading)
     }
-    return (textLine, top + ascent + descent + leading)
   }
 
   /// Adds a segment, or extends the one before when it continues it: a run split by a fallback

@@ -91,6 +91,13 @@ But it never passes a `source`, so a new width for the same text shapes it again
 - Together, s6's 2.1 ms of text should fall below 0.3 ms in both UIs.
 - Step 2 removes reshaping on resize in the immediate UI.
 
+**Done (steps 1 and 2).** `ShapingCache` (TextLayout.swift) in `CoreThreadState.shapingCache`: 512 entries,
+least recently used by a use counter, runs stored and compared on a hash hit.
+`ShapingSource.shared(runs:scale:)` is what `shapeParagraph` (when it gets no source of its own) and the
+retained `Text` ask. A shared source's `cutLines` hold lines that depend only on its string, so one
+thread's texts can share it; `TextFont.systemFamily` changes flush every cache (`FontManager.facesGeneration`).
+Step 3 is not done. Tests: `ShapingCacheTests`.
+
 **Risks.**
 - Step 3 must never change a glyph. The trigger set is derived from the font, not hard-coded, and
   any face it cannot read falls back to Core Text.
@@ -225,6 +232,13 @@ That is most of the 6,344 allocations a frame.
    - If they equal the breaks of the nearest cached width, keep those placed lines and only
      align them again.
    - During a resize most new widths break the same way, so most frames place nothing.
+
+**Done (steps 1 to 3).** Glyph metrics are read from `CoreThreadState.glyphTables` (pages of 256, NaN
+sentinel); `place` reads runs as a CFArray, reserves glyphs, finds a run's index once and a font's face key
+once per paragraph; `Text.layout(width:)` takes the breaks of a new width (`ShapingSource.lineBreaks`) and,
+without a line limit, reuses the lines of a kept width that broke the same way, aligned again
+(`TextLayout.align`). Tests: `TextPlacementGoldenTests` (digests of 54 layouts taken before the change),
+`ShapingCacheTests`.
 
 **Saving.** s7's retained layout should go from 1.6 ms to under 0.3 ms, and its allocations
 from about 6,300 to tens.

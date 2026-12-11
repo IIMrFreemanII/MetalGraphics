@@ -91,7 +91,7 @@ public class Text : UIRenderableElement {
   // text at its narrowest and widest before it settles on a width, and a relayout caused by
   // anything else — a sibling's animated size, say, or this text's own animated size — asks for
   // the same shapes again, so they are kept rather than reshaped.
-  private var shaped: [(maxSize: float2, layout: TextLayout)] = []
+  private var shaped: [(maxSize: float2, layout: TextLayout, breaks: [Int]?)] = []
   private static let shapedCapacity = 4
   /// The layout at its ideal size, unconstrained: what every proposal at least as large gives, so
   /// those are answered with it and never shaped. Nil until asked for, and when what is shaped
@@ -425,12 +425,26 @@ public class Text : UIRenderableElement {
       }
       return entry.layout
     }
-    let layout = self.layoutText(maxSize)
+
+    // Unlimited in height and lines nothing is cut, so the lines depend only on where they
+    // break: a width that breaks where a kept one did takes its lines, aligned anew.
+    var breaks: [Int]? = nil
+    var layout: TextLayout? = nil
+    if self.resolved.paragraph.lineLimit == nil, let source = self.shapingSource() {
+      let found = source.lineBreaks(maxWidth: Double(min(width, 1e7)))
+      breaks = found
+      if let match = self.shaped.last(where: { $0.breaks == found }) {
+        var reused = match.layout
+        reused.align(to: width, self.resolved.paragraph.alignment)
+        layout = reused
+      }
+    }
+    let result = layout ?? self.layoutText(maxSize)
     if self.shaped.count == Self.shapedCapacity {
       self.shaped.removeFirst()
     }
-    self.shaped.append((maxSize, layout))
-    return layout
+    self.shaped.append((maxSize, result, breaks))
+    return result
   }
 
   /// The layout at no width and `height` at most: the unlimited one (`narrowest`) when asked for
@@ -477,14 +491,20 @@ public class Text : UIRenderableElement {
     return layout
   }
 
+  /// This text's shaping at full size: the thread's shared one for these runs, taken once after
+  /// a change to them.
+  private func shapingSource() -> ShapingSource? {
+    if self.source == nil {
+      self.source = ShapingSource.shared(runs: self.resolved.inputs, scale: 1)
+    }
+    return self.source
+  }
+
   private func layoutText(_ maxSize: float2) -> TextLayout {
     ThreadState.current.textShapings &+= 1
-    if self.source == nil {
-      self.source = ShapingSource(runs: self.resolved.inputs, scale: 1)
-    }
     return MetalGraphicsLib.layoutText(
       runs: self.resolved.inputs, paragraph: self.resolved.paragraph, maxSize: maxSize, keepsFirstLine: true,
-      source: self.source
+      source: self.shapingSource()
     )
   }
 
