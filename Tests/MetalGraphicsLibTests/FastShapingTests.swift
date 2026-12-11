@@ -47,6 +47,36 @@ final class FastShapingTests: XCTestCase {
     return strings
   }()
 
+  /// Strings around JetBrains Mono's contextual triggers (`:` `.` `-` `=` `<` `>` `/`), then 2,000
+  /// random ones from their alphabet (seeded). Each takes the fast path and equals Core Text, or
+  /// goes to Core Text.
+  private static let contextCorpus: [String] = {
+    var strings = [
+      "::", ":=", "=:", "..", "...", ".=", "..<", "x:", "a.b", "1.5", "12:30", "0: 1", "12: 345", "-->", "<-", "://",
+      "a::b", "1..2", "v1.2.3", ":)", ".:", "www.example.com", "a: b", "key: value", "3.14159", "10:20:30", "a...b",
+      "x = y", "<=>", "=>", "->", "a-b", "-", ":", ".", " : ", "ab: cd.ef",
+    ]
+    var generator = SplitMix64(seed: 0x5EED)
+    let alphabet = Array("0123456789 :.-=<>/abcxyz")
+    for _ in 0..<2000 {
+      let length = 1 + Int(generator.next() % 12)
+      strings.append(String((0..<length).map { _ in alphabet[Int(generator.next() % UInt64(alphabet.count))] }))
+    }
+    return strings
+  }()
+
+  private struct SplitMix64 {
+    var state: UInt64
+    init(seed: UInt64) { self.state = seed }
+    mutating func next() -> UInt64 {
+      self.state &+= 0x9E37_79B9_7F4A_7C15
+      var z = self.state
+      z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+      z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+      return z ^ (z >> 31)
+    }
+  }
+
   private struct Face {
     let name: String
     let font: TextFont
@@ -124,22 +154,24 @@ final class FastShapingTests: XCTestCase {
   func testTheFastPathEqualsCoreTextOverTheCorpusForEveryFace() {
     var report: [String] = []
     for face in Self.faces {
-      let (taken, strictlyTaken, total) = self.withSystemFamily(face.sanFrancisco) { () -> (Int, Int, Int) in
+      let (taken, strictlyTaken, total, contextTaken) = self.withSystemFamily(face.sanFrancisco) { () -> (Int, Int, Int, Int) in
         var taken = 0
+        var contextTaken = 0
         // What the path would take if every lookup counted, opt-in features' too.
         var strictlyTaken = 0
         let ctFont = FontManager.shared.face(for: face.font).font
         let strict = FastShapingTriggers.make(font: ctFont, excludingOptInFeatures: false)
-        for string in Self.corpus {
+        for (position, string) in (Self.corpus + Self.contextCorpus).enumerated() {
+          let inCorpus = position < Self.corpus.count
           let runs = [TextRunInput(string: string, style: TextRunStyle(font: face.font))]
           let expected = self.slow(runs, TextParagraph(), nil)
           switch self.fast(runs, TextParagraph(), nil) {
           case .layout(let layout):
-            taken += 1
+            if inCorpus { taken += 1 } else { contextTaken += 1 }
             let characters = Array(string.utf16)
             var glyphs = [CGGlyph](repeating: 0, count: characters.count)
             CTFontGetGlyphsForCharacters(ctFont, characters, &glyphs, characters.count)
-            if !glyphs.contains(where: strict.contains) { strictlyTaken += 1 }
+            if inCorpus, !glyphs.contains(where: strict.contains) { strictlyTaken += 1 }
             if let difference = self.difference(layout, expected) {
               XCTFail("\(face.name) \"\(string)\": \(difference)")
             }
@@ -165,11 +197,43 @@ final class FastShapingTests: XCTestCase {
             XCTAssertNil(self.difference(layout, expected), "\(face.name) \"\(string)\" declined")
           }
         }
-        return (taken, strictlyTaken, Self.corpus.count)
+        return (taken, strictlyTaken, Self.corpus.count, contextTaken)
       }
-      report.append("\(face.name): \(taken) of \(total) (\(taken * 100 / max(total, 1)) %); every lookup counted: \(strictlyTaken) (\(strictlyTaken * 100 / max(total, 1)) %)")
+      report.append("\(face.name): \(taken) of \(total) (\(taken * 100 / max(total, 1)) %); every lookup counted: \(strictlyTaken) (\(strictlyTaken * 100 / max(total, 1)) %); contextual corpus: \(contextTaken) of \(Self.contextCorpus.count)")
     }
     print("FAST SHAPING share of the corpus:\n  " + report.joined(separator: "\n  "))
+  }
+
+  /// A label whose only triggers are contextual takes the fast path when no rule matches there.
+  func testLabelsWithContextualTriggersTakeTheFastPathWhenNoRuleMatches() {
+    let font = TextFont.system(size: 13)
+    let ctFont = FontManager.shared.face(for: font).font
+    let triggers = FontManager.shared.fastShapingTriggers(for: ctFont)
+    var fast: [String] = []
+    var slowOnes: [String] = []
+    for string in ["12: 345", "0: 1", "1.5", "12:30", "v1.2.3", "a.b", "x: y", "3.14", "::", "...", "->", "www.example.com"] {
+      let runs = [TextRunInput(string: string, style: TextRunStyle(font: font))]
+      if case .layout = self.fast(runs, TextParagraph(), nil) { fast.append(string) } else { slowOnes.append(string) }
+    }
+    for string in ["12: 345", "0: 1", "1.5"] {
+      XCTAssertTrue(fast.contains(string), "\(string.debugDescription) takes the fast path")
+    }
+    for string in ["::", "...", "->"] {
+      XCTAssertTrue(slowOnes.contains(string), "\(string.debugDescription) goes to Core Text")
+    }
+    var ascii: [String] = []
+    var conditional: [String] = []
+    var unconditional: [String] = []
+    for code in 0x20...0x7E {
+      var glyph = CGGlyph(0)
+      var unit = UniChar(code)
+      CTFontGetGlyphsForCharacters(ctFont, &unit, &glyph, 1)
+      guard triggers.contains(glyph) else { continue }
+      ascii.append(String(UnicodeScalar(UInt8(code))))
+      if triggers.containsUnconditional(glyph) { unconditional.append(String(UnicodeScalar(UInt8(code)))) } else { conditional.append(String(UnicodeScalar(UInt8(code)))) }
+    }
+    print("FAST SHAPING JetBrains Mono: \(triggers.count) trigger glyphs, \(triggers.unconditionalCount) unconditional, \(triggers.count - triggers.unconditionalCount) conditional; \(triggers.contextRuleCount) rules; ASCII conditional \(conditional.joined()) unconditional \(unconditional.joined()); fast: \(fast) core text: \(slowOnes)")
+    XCTAssertFalse(conditional.isEmpty, "some ASCII glyphs are conditional")
   }
 
   func testRunsInSeveralStylesEqualCoreText() {
