@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// Rounded clips (a clipping node with a corner radius or a capsule clips its subtree to that
 /// shape), first and last baseline alignment in an hstack, and `divider(thickness:)`.

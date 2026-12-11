@@ -7,7 +7,7 @@ public enum SmokePaths {
   public static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
   public static func scenarios(_ app: String) -> URL {
-    root.appendingPathComponent("Tests/SmokeScenarios/" + app, isDirectory: true)
+    SmokeScenarios.folder(app)
   }
 }
 

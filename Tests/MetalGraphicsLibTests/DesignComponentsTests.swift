@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// The design system's smaller components, as the web mirror has them: a labelled `ListRow`,
 /// `Tooltip`, `ToggleChip`, `StatusBar`, `InsertionLine`, `ScrollIndicator`, `SidebarTitle`,

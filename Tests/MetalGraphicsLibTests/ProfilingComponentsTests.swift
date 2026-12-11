@@ -1,6 +1,7 @@
 import XCTest
 @testable import MetalGraphicsCore
 @testable import MetalGraphicsLib
+import MetalGraphicsTesting
 
 /// The retained profiler widgets: `FrameStrip`, `TimelineTrack` and `FlameGraph` read the pointer
 /// against the geometry of their engine (hover, click, drag, wheel, Option-zoom), invalidate only

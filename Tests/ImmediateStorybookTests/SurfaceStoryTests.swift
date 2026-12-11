@@ -4,6 +4,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The Lists, Forms and Surfaces groups' stories: each selects and draws in light and dark, each
 /// play function passes, and a golden of every component's first story in both appearances.

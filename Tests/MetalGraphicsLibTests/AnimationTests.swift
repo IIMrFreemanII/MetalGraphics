@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 @MainActor
 final class AnimationTests: XCTestCase {

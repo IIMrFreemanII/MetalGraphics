@@ -39,7 +39,7 @@ extension Drag: CustomStringConvertible {
 
   /// What input methods asked for since the last frame outside key presses, for the focused
   /// text; and the text revision it was asked against.
-  public internal(set) var textInputs: [TextInputAction] = []
+  public package(set) var textInputs: [TextInputAction] = []
   public internal(set) var textInputRevision: UInt64 = 0
   /// The last batch of text actions from the main thread applied: published back with the text,
   /// so the main thread can tell a snapshot from before what it sent.

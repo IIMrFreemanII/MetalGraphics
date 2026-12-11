@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// A window's frame commits its GPU work and goes on to the next frame without waiting for it;
 /// the next frame waits only before it rewrites the buffers the last one reads (`endFrame`).

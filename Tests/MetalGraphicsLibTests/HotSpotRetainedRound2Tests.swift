@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// Round 2 of the retained-mode hot-spot fixes of `docs/HotSpotsPlan.md`: deferred scroll
 /// positioning (H6.2), skipping whole subtrees that draw outside what shows (H2.2), and splicing

@@ -3,6 +3,7 @@
 import AppKit
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // What a code editor adds to typing: find and replace, the bracket at the caret and its partner,
 // pairs typed together, and indentation that follows blocks.

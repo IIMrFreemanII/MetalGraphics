@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// The retained-mode hot-spot fixes of `docs/HotSpotsPlan.md` (H2.1, H6.1, H6.3): same results
 /// as before, less work to get there.

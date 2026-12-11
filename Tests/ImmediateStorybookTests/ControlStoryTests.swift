@@ -4,6 +4,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The Controls and Pickers groups' stories: each selects and draws in light and dark, every
 /// play function passes, and the first story of each component has a golden in both looks.

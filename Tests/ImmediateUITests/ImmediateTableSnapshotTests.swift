@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// Golden images of the heavier list widgets, light and dark: a table under a navigation bar
 /// (sorted, one row selected, a column resized), a sidebar beside an outline, and a drag in flight

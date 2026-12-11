@@ -4,6 +4,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The canvas settings: goldens of the canvas in each appearance, background, width and zoom, and
 /// how Both, zoom and the outline behave. Set through the same state the toolbar and commands set.

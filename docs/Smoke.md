@@ -166,3 +166,36 @@ swift run Smoke --out DIR                         # where captures and failure f
 Exit status 1 when a check fails. `python3 Tools/coverage.py` reads `Sources/SmokeChecks` and the
 JSON scenarios to tell which commands a smoke check exercises (`Run.scene.add(…)` counts as
 `scene.add`).
+
+## In your own app
+
+An app in its own package uses the same runner and checks through two products of the library:
+`MetalGraphicsSmoke` (suites, checks, the runner's command line `SmokeMain`) and
+`MetalGraphicsSmokeInProcess` (the in-memory tests). The app keeps its suite in a library target,
+a two-line smoke executable, and a test:
+
+```swift
+// Sources/SmokeChecks/MyAppSmoke.swift (target SmokeChecks, depends on MetalGraphicsSmoke)
+import MetalGraphicsSmoke
+public enum MyAppSmoke {
+  public static let suite = SmokeSuite("MyApp", width: 1200, height: 800,
+                                       scenarios: SmokeScenarios.folder("MyApp")) { _ in
+    SmokeCheck("opens") { … }
+  }
+}
+
+// Sources/MyAppSmoke/main.swift (executable, depends on SmokeChecks)
+import MetalGraphicsSmoke
+import SmokeChecks
+await SmokeMain.run([MyAppSmoke.suite], command: "swift run MyAppSmoke")
+
+// Tests/MyAppTests/SmokeTests.swift
+@Suite(.serialized) struct SmokeTests {
+  @Test(arguments: MyAppSmoke.suite.checkNames(for: .inProcess))
+  func smoke(_ check: String) async { await InProcessSmoke.run(check, of: MyAppSmoke.suite, app: MyApp.automation) }
+}
+```
+
+`SmokeScenarios.folder` finds `Tests/SmokeScenarios/<App>` in the package that holds the calling
+file. `swift run MyAppSmoke --build` builds the app and the library's `MetalGraphicsMCP` (an app's
+own `swift build` leaves the server out), then takes the same options as `swift run Smoke`.

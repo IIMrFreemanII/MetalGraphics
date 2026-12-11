@@ -4,6 +4,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The Foundations group: every story selects and lays out in light and dark, every play function
 /// passes, and each component's first story has a golden in each appearance.

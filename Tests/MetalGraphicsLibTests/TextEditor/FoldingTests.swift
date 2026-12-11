@@ -3,6 +3,7 @@
 import AppKit
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // Folding: lines hidden after a range's first, skipped by drawing and the caret, shown again by
 // the chevron, the "⋯", an edit inside or the caret reaching in.

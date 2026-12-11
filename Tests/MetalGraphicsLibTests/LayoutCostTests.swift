@@ -3,6 +3,7 @@
 import ReactiveUI
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // What layout costs, counted rather than timed: how often text is shaped, how many layout passes
 // a scroll runs, and the prefix sums a lazy stack places its rows by. The SwiftUI benchmarks

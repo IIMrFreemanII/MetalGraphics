@@ -5,6 +5,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The dock of the canvas and the addon panels: its default layout, the Inspector and the
 /// Interactions panel (with the play functions), panels torn out into windows and the layout kept

@@ -2,6 +2,7 @@
 @testable import MetalGraphicsLib
 @testable import MetalGraphicsCore
 import XCTest
+import MetalGraphicsTesting
 
 // `AppModel` shared by the Windows demo and the Shared State window: a window opened from a
 // handler, and writes in one reaching the other.

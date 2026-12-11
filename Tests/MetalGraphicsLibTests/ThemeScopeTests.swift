@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// `.colorScheme(_:)` and `.theme(_:)`: one subtree drawn with another theme than its window's.
 @MainActor

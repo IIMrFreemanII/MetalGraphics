@@ -3,6 +3,7 @@ import Foundation
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // The rail tab style (icons in a 40 pt column, collapsing to it), kinds with no bar, and the
 // theme icons they came with. Driven headlessly: a DockArea over a space with a rail group

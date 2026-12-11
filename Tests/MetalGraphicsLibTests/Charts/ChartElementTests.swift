@@ -1,6 +1,7 @@
 import XCTest
 @testable import MetalGraphicsCore
 @testable import MetalGraphicsLib
+import MetalGraphicsTesting
 
 /// The retained `Chart`: hover through the pointer, the legend's clicks, scroll zoom and the
 /// double click that resets, a brush by drag, keys, and data appended redrawing it.

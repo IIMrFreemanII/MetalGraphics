@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// A glass's blurred backdrop stays in the atlas from frame to frame: only a change below the
 /// glass renders it again, never one drawn above it. Every frame must still come out as a full

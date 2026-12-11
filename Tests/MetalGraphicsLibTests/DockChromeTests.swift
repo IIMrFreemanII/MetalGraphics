@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 /// The window and docking chrome shown in place: traffic lights, a title bar, a floating panel,
 /// drop markers and preview, dock tabs and a tab bar.

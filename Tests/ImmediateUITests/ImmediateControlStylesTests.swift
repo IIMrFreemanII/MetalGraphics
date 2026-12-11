@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// The options controls take for the Storybook: button styles and roles, a text field's icon and
 /// the secure field, the pill picker, a disclosure's binding, list rows, kind badges, a sidebar

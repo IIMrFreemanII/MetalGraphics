@@ -1,7 +1,7 @@
 import AppKit
 import Metal
-@testable import MetalGraphicsLib
-@testable import MetalGraphicsCore
+import MetalGraphicsCore
+import MetalGraphicsLib
 import simd
 
 /// A retained-mode UI tree running headlessly: no window, no view, no display link.
@@ -17,22 +17,22 @@ import simd
 ///
 /// Like a window's tree, it belongs to the thread that made it: the main thread for most tests,
 /// a `WindowThread` for the ones about windows on threads of their own.
-final class UIHarness {
-  let context = UIContext()
-  let input = Input()
-  let graphics: Graphics2D
-  let root = Frame(float2())
+public final class UIHarness {
+  public let context = UIContext()
+  public let input = Input()
+  public let graphics: Graphics2D
+  public let root = Frame(float2())
 
   /// Seconds on the fake clock; starts at 0.
-  private(set) var now: Double = 0
-  let size: float2
-  let pixelsPerPoint: Float
+  public private(set) var now: Double = 0
+  public let size: float2
+  public let pixelsPerPoint: Float
   private let target: MTLTexture
   /// Frames stepped, and those of them that were drawn.
-  private(set) var frames = 0
-  private(set) var renders = 0
+  public private(set) var frames = 0
+  public private(set) var renders = 0
 
-  init(size: float2 = float2(320, 240), pixelsPerPoint: Float = 2, _ tree: () -> UIElement) {
+  public init(size: float2 = float2(320, 240), pixelsPerPoint: Float = 2, _ tree: () -> UIElement) {
     self.size = size
     self.pixelsPerPoint = pixelsPerPoint
 
@@ -56,7 +56,7 @@ final class UIHarness {
   // MARK: - Frames
 
   /// One frame: advance the clock by `dt`, update, and draw if anything changed.
-  func step(_ dt: Double = 1.0 / 60) {
+  public func step(_ dt: Double = 1.0 / 60) {
     self.now += dt
     self.frames += 1
     self.context.update(root: self.root, size: self.size, input: self.input, graphics: self.graphics)
@@ -67,19 +67,19 @@ final class UIHarness {
     self.draw()
   }
 
-  func step(frames count: Int, _ dt: Double = 1.0 / 60) {
+  public func step(frames count: Int, _ dt: Double = 1.0 / 60) {
     for _ in 0 ..< count { self.step(dt) }
   }
 
   /// Steps `seconds` of fake time at 60 frames per second.
-  func advance(_ seconds: Double) {
+  public func advance(_ seconds: Double) {
     self.step(frames: max(1, Int((seconds * 60).rounded(.up))))
   }
 
   /// Steps until nothing animates and nothing needs drawing. Returns the frames it took, or
   /// nil if it was still busy after `maxFrames`.
   @discardableResult
-  func settle(maxFrames: Int = 600) -> Int? {
+  public func settle(maxFrames: Int = 600) -> Int? {
     for i in 0 ..< maxFrames {
       if self.isIdle { return i }
       self.step()
@@ -87,11 +87,11 @@ final class UIHarness {
     return self.isIdle ? maxFrames : nil
   }
 
-  var isIdle: Bool { self.context.animator.isIdle && !self.context.needsRender }
+  public var isIdle: Bool { self.context.animator.isIdle && !self.context.needsRender }
 
   /// Leaves each frame running on the GPU while the next one is built, as a window does,
   /// instead of waiting for it. `targetPixels` still sees every frame finished.
-  var pipelined = false
+  public var pipelined = false
 
   private func draw() {
     self.renders += 1
@@ -104,14 +104,14 @@ final class UIHarness {
   // MARK: - Mouse
 
   /// Moves the pointer to `point` (points, window top left origin, y down) and steps.
-  func move(to point: float2) {
+  public func move(to point: float2) {
     self.setMouse(point)
     self.step()
   }
 
   /// A press and a release at `point`, a frame each, as a real click arrives. `count` is the
   /// click's number in a run of them: 2 for the second click of a double click.
-  func click(at point: float2, count: Int = 1) {
+  public func click(at point: float2, count: Int = 1) {
     self.setMouse(point)
     self.input.leftMousePressed = true
     self.input.leftMouseDown = true
@@ -123,7 +123,7 @@ final class UIHarness {
   }
 
   /// A right-button press and release at `point`, a frame each.
-  func rightClick(at point: float2) {
+  public func rightClick(at point: float2) {
     self.setMouse(point)
     self.input.rightMousePressed = true
     self.input.rightMouseDown = true
@@ -135,7 +135,7 @@ final class UIHarness {
   }
 
   /// A press and a release that both land before the next frame, as a fast click can.
-  func clickWithinOneFrame(at point: float2) {
+  public func clickWithinOneFrame(at point: float2) {
     self.setMouse(point)
     self.input.leftMouseDown = true
     self.input.leftMouseUp = true
@@ -144,13 +144,13 @@ final class UIHarness {
   }
 
   /// Two clicks at `point`, as AppKit reports a double click: the second counts 2.
-  func doubleClick(at point: float2) {
+  public func doubleClick(at point: float2) {
     self.click(at: point, count: 1)
     self.click(at: point, count: 2)
   }
 
   /// The pointer leaving the window, as `RetainedLayerView.mouseExited` reports it.
-  func mouseExit() {
+  public func mouseExit() {
     let input = self.input
     let outside = float2(repeating: -1_000_000)
     input.mouseDelta = outside - input.prevMousePosition
@@ -162,18 +162,18 @@ final class UIHarness {
   }
 
   /// The pointer's shape, as the view would show it.
-  var pointerStyle: PointerStyle { self.context.pointerStyle }
+  public var pointerStyle: PointerStyle { self.context.pointerStyle }
 
-  func click(on hittable: any Hittable) {
+  public func click(on hittable: any Hittable) {
     self.click(at: hittable.hitPosition + hittable.hitSize * 0.5)
   }
 
-  func click(on focusable: FocusableElement) {
+  public func click(on focusable: FocusableElement) {
     self.click(at: focusable.position + focusable.size * 0.5)
   }
 
   /// A wheel or trackpad scroll of `delta` points over `point`; positive y moves content down.
-  func scroll(by delta: float2, at point: float2) {
+  public func scroll(by delta: float2, at point: float2) {
     self.setMouse(point)
     self.step()
     self.input.scrollDelta = delta
@@ -182,7 +182,7 @@ final class UIHarness {
   }
 
   /// The left button going down at `point`, and staying down until `mouseUp`.
-  func mouseDown(at point: float2) {
+  public func mouseDown(at point: float2) {
     self.setMouse(point)
     self.input.leftMousePressed = true
     self.input.leftMouseDown = true
@@ -191,13 +191,13 @@ final class UIHarness {
   }
 
   /// Moves the pointer to `point` with the button still down.
-  func mouseDrag(to point: float2) {
+  public func mouseDrag(to point: float2) {
     self.setMouse(point)
     self.step()
   }
 
   /// The left button coming up at `point`.
-  func mouseUp(at point: float2) {
+  public func mouseUp(at point: float2) {
     self.setMouse(point)
     self.input.leftMousePressed = false
     self.input.leftMouseUp = true
@@ -206,7 +206,7 @@ final class UIHarness {
 
   /// A press at `from`, `steps` moves in a straight line to `to`, a frame each, and a release
   /// there, as a real drag arrives.
-  func drag(from: float2, to: float2, steps: Int = 4) {
+  public func drag(from: float2, to: float2, steps: Int = 4) {
     self.mouseDown(at: from)
     for step in 1 ... max(steps, 1) {
       self.mouseDrag(to: from + (to - from) * Float(step) / Float(max(steps, 1)))
@@ -230,7 +230,7 @@ final class UIHarness {
   // MARK: - Keys
 
   /// A key's down and up, both in one frame.
-  func press(_ key: KeyEquivalent, characters: String? = nil, modifiers: NSEvent.ModifierFlags = []) {
+  public func press(_ key: KeyEquivalent, characters: String? = nil, modifiers: NSEvent.ModifierFlags = []) {
     let characters = characters ?? String(key.character)
     self.input.keyPresses.append(KeyPress(key: key, characters: characters, modifiers: modifiers, phase: .down))
     self.input.keyPresses.append(KeyPress(key: key, characters: characters, modifiers: modifiers, phase: .up))
@@ -238,7 +238,7 @@ final class UIHarness {
   }
 
   /// Types `text` a character at a time, a frame each.
-  func type(_ text: String) {
+  public func type(_ text: String) {
     for character in text {
       self.press(KeyEquivalent(Character(character.lowercased())), characters: String(character))
     }
@@ -246,14 +246,14 @@ final class UIHarness {
 
   /// An input method's composition so far: `text` marked, its selection `selected` (the end
   /// when nil), for the focused text.
-  func compose(_ text: String, selected: NSRange? = nil) {
+  public func compose(_ text: String, selected: NSRange? = nil) {
     let selected = selected ?? NSRange(location: text.utf16.count, length: 0)
     self.input.textInputs.append(.setMarked(text, selected: selected, replacement: nil))
     self.step()
   }
 
   /// An input method committing `text`, in place of the composition or at the selection.
-  func commit(_ text: String) {
+  public func commit(_ text: String) {
     self.input.textInputs.append(.insert(text, replacement: nil))
     self.step()
   }
@@ -262,26 +262,26 @@ final class UIHarness {
 
   /// Files or images dragged in from another app, over `point`; a frame. Stays over it until
   /// `dropExternal` or `endExternalDrag`.
-  func dragExternal(_ items: [ExternalItem], to point: float2) {
+  public func dragExternal(_ items: [ExternalItem], to point: float2) {
     self.input.apply(.externalDrag(point, items))
     self.step()
   }
 
   /// The external drag leaving the window, or cancelled.
-  func endExternalDrag() {
+  public func endExternalDrag() {
     self.input.apply(.externalDragEnded)
     self.step()
   }
 
   /// Files or images dragged in over `point` and dropped there: a frame over it, a frame for the drop.
-  func dropExternal(_ items: [ExternalItem], at point: float2) {
+  public func dropExternal(_ items: [ExternalItem], at point: float2) {
     self.dragExternal(items, to: point)
     self.input.apply(.externalDrop(point, items))
     self.step()
   }
 
   /// ⌘V with files or an image on the pasteboard and no text: the focused element gets the items.
-  func paste(_ items: [ExternalItem]) {
+  public func paste(_ items: [ExternalItem]) {
     self.input.apply(.pasteItems(items))
     self.step()
   }
@@ -289,36 +289,36 @@ final class UIHarness {
   // MARK: - Tree
 
   /// Every element of type `T` in the tree, in pre-order.
-  func all<T: UIElement>(_ type: T.Type) -> [T] {
+  public func all<T: UIElement>(_ type: T.Type) -> [T] {
     var found: [T] = []
     func visit(_ element: UIElement) {
       if let match = element as? T { found.append(match) }
-      element.forEachChild(visit)
+      element.visitChildren(visit)
     }
     visit(self.root)
     return found
   }
 
-  func first<T: UIElement>(_ type: T.Type) -> T? {
+  public func first<T: UIElement>(_ type: T.Type) -> T? {
     self.all(type).first
   }
 
   /// Every element of type `T` in the overlays over the tree — popovers, sheets, alerts — bottom
   /// first, each in pre-order.
-  func overlayAll<T: UIElement>(_ type: T.Type) -> [T] {
+  public func overlayAll<T: UIElement>(_ type: T.Type) -> [T] {
     var found: [T] = []
     func visit(_ element: UIElement) {
       if let match = element as? T { found.append(match) }
-      element.forEachChild(visit)
+      element.visitChildren(visit)
     }
-    self.context.overlays.forEach(visit)
+    self.context.automationOverlays.forEach(visit)
     return found
   }
 
   // MARK: - Pixels
 
   /// The last frame drawn. Steps first if something is waiting to be drawn.
-  func snapshot() -> CGImage {
+  public func snapshot() -> CGImage {
     if self.context.needsRender { self.step(0) }
     let pixels = self.graphics.readPixels(self.target)
     return makeImage(width: pixels.width, height: pixels.height, bgra: pixels.bgra)
@@ -326,12 +326,12 @@ final class UIHarness {
 
   /// The last frame drawn, as it stands in the target: BGRA bytes, rows top to bottom. Does not
   /// step, so a frame that drew nothing leaves the one before.
-  func targetPixels() -> [UInt8] {
+  public func targetPixels() -> [UInt8] {
     self.graphics.readPixels(self.target).bgra
   }
 
   /// The colour at `point` (points) in the last frame drawn, RGBA 0...255.
-  func pixel(at point: float2) -> SIMD4<UInt8> {
+  public func pixel(at point: float2) -> SIMD4<UInt8> {
     if self.context.needsRender { self.step(0) }
     let pixels = self.graphics.readPixels(self.target)
     let x = min(pixels.width - 1, Int(point.x * self.pixelsPerPoint))
@@ -342,7 +342,7 @@ final class UIHarness {
 }
 
 /// A BGRA byte buffer as an opaque image; `compute2D` leaves alpha to the layer.
-func makeImage(width: Int, height: Int, bgra: [UInt8]) -> CGImage {
+public func makeImage(width: Int, height: Int, bgra: [UInt8]) -> CGImage {
   let data = CFDataCreate(nil, bgra, bgra.count)!
   return CGImage(
     width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,

@@ -4,6 +4,7 @@ import Foundation
 import ReactiveUI
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // Windows on threads of their own, as the app runs them: each `UIHarness` here is made and
 // stepped on its own `WindowThread`, and a shared `@Model` is written from one while the other

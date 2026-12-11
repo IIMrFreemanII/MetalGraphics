@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 final class MarkdownStylerTests: XCTestCase {
   private func style(_ lines: [String]) -> [[String: TextToken]] {

@@ -21,6 +21,10 @@ let package = Package(
     .library(name: "ImmediateUI", targets: ["ImmediateUI"]),
     .library(name: "MetalGraphicsRendering", targets: ["MetalGraphicsRendering"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
+    // For apps built on the library: headless test support and the smoke runner.
+    .library(name: "MetalGraphicsTesting", targets: ["MetalGraphicsTesting"]),
+    .library(name: "MetalGraphicsSmoke", targets: ["MetalGraphicsSmoke"]),
+    .library(name: "MetalGraphicsSmokeInProcess", targets: ["MetalGraphicsSmokeInProcess"]),
     .library(name: "MetalGraphicsAgent", targets: ["MetalGraphicsAgent"]),
     .library(name: "MetalGraphicsAgentUI", targets: ["MetalGraphicsAgentUI"]),
     .executable(name: "MetalGraphicsMCP", targets: ["MetalGraphicsMCP"]),
@@ -90,7 +94,7 @@ let package = Package(
     .testTarget(
       name: "ImmediateUITests",
       // MetalGraphicsLib only for the parity tests, which lay out each screen in both UIs.
-      dependencies: ["ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "ImmediateBridge"],
+      dependencies: ["ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "ImmediateBridge", "MetalGraphicsTesting"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
@@ -253,35 +257,38 @@ let package = Package(
       linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
     ),
 
+    // Test support for the library's tests and for apps' tests: UIHarness (a tree run headlessly),
+    // assertSnapshot (golden PNGs), DesignLint (the theme colour rule), PackageRoot. Links XCTest.
+    .target(name: "MetalGraphicsTesting", dependencies: ["MetalGraphicsLib", "MetalGraphicsCore"], swiftSettings: swiftSettings),
     .testTarget(
       name: "MetalGraphicsLibTests",
-      dependencies: ["MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI"],
+      dependencies: ["MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsTesting"],
       // Golden images, found next to the tests through `#filePath`.
       exclude: ["__Snapshots__", "TextEditor/__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(
       name: "DemoTests",
-      dependencies: ["Demo", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation"],
+      dependencies: ["Demo", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation", "MetalGraphicsTesting"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(
       name: "StorybookTests",
-      dependencies: ["Storybook", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "AppGraph"],
+      dependencies: ["Storybook", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "AppGraph", "MetalGraphicsTesting"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(
       name: "ImmediateStorybookTests",
-      dependencies: ["ImmediateStorybook", "Storybook", "ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "MetalGraphicsAutomation", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke"],
+      dependencies: ["ImmediateStorybook", "Storybook", "ImmediateUI", "MetalGraphicsCore", "MetalGraphicsLib", "MetalGraphicsAutomation", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsTesting"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
     .testTarget(name: "EditorCoreTests", dependencies: ["EditorCore", "SwiftCodeModel"], swiftSettings: swiftSettings),
     .testTarget(
       name: "EditorTests",
-      dependencies: ["Editor", "EditorCore", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation"],
+      dependencies: ["Editor", "EditorCore", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation", "MetalGraphicsTesting"],
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),

@@ -3,6 +3,7 @@
 import AppKit
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 @MainActor
 final class EditorWakeTests: XCTestCase {

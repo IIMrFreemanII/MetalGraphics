@@ -4,6 +4,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The Chat group's chips and cards (`ReferenceChip`, `ToolCallCard`, `PlanChecklist`,
 /// `ChatComposer`): each story selects and draws in light and dark, each play function passes,

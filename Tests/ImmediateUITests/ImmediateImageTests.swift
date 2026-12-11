@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// Theme icons and images: sizing by mode, drawing, automation, and no allocation once loaded.
 @MainActor

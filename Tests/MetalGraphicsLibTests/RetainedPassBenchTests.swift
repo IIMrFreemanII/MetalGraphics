@@ -3,6 +3,7 @@ import QuartzCore
 @testable import MetalGraphicsLib
 @testable import MetalGraphicsCore
 import simd
+import MetalGraphicsTesting
 
 /// The retained UI's frame passes timed in a release build, per element, as
 /// `ImmediatePassBenchTests` times the immediate ones: a full layout, the render walk into

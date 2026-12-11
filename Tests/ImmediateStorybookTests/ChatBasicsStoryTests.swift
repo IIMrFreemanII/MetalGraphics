@@ -4,6 +4,7 @@
 @testable import MetalGraphicsLib
 import CoreGraphics
 import XCTest
+import MetalGraphicsTesting
 
 /// The CompletionList, StatusBar, ChatMessage, ThinkingBlock, ApprovalCard, ChoiceCard, InlinePrompt and MentionPopup
 /// stories: each selects and draws in light and dark, each play function passes, a golden of every

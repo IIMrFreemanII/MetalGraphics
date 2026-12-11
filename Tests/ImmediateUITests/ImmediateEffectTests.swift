@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// Shadows, scale and transitions: purely visual effects, insertions that fade in, removals drawn
 /// as ghosts until they end, and no allocation once settled.

@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// The in-place cards (popover, sheet, alert, confirmation dialog, tooltip, menu panel), menu item
 /// roles, the full find bar and the editor's bracket and search highlights: goldens in light and

@@ -2,6 +2,7 @@
 @testable import MetalGraphicsCore
 import simd
 import XCTest
+import MetalGraphicsTesting
 
 // Presentations in windows of their own, in a `HeadlessApp`: where their windows open, what the
 // window they were shown from still gets, and how each way of closing them writes their binding
