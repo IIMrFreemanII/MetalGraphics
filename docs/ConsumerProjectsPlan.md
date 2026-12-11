@@ -1,6 +1,6 @@
 # Consumer projects plan
 
-Status: built (December 2026). Phase 8 has its `CHANGELOG.md`; tagging `0.1.0` and the Renderer's and Editor's GitHub repositories are the user's to do. Goal: build apps in their own repositories on MetalGraphics, with
+Status: built (December 2026). The Renderer and the Editor are private repositories of their own (https://github.com/IIMrFreemanII/Renderer, https://github.com/IIMrFreemanII/Editor). Phase 8 has its `CHANGELOG.md`; tagging `0.1.0` is the user's to do. Goal: build apps in their own repositories on MetalGraphics, with
 Claude as comfortable in them as it is here: the same skills, the same MCP tools, headless tests
 and smoke checks from the first commit, and library changes made in the library, not copied into an
 app.
@@ -415,7 +415,7 @@ As built (phase 7):
   from this one (31 and 20 commits of their own history), then one commit each that lays them out
   as consumers: `Package.swift` on `../MetalGraphics`, `<App>SmokeChecks` + `<App>Smoke`, CLAUDE.md,
   `.claude/settings.json` with the plugin, `docs/Automation.md` (their sections of this repo's
-  Automation doc and app-control skill). They have no GitHub remote yet: the user creates those.
+  Automation doc and app-control skill). Their GitHub repositories (private) were created and pushed the same day: IIMrFreemanII/Renderer and IIMrFreemanII/Editor.
 - Departure: `MetalGraphicsRendering` stays here whole. Its scene shaders compile with this
   package's `MetalShaders` plugin, which is not a product, and `ViewportClient` uses the scene
   types; moving it needs the plugin made a product first. Not worth it until a second renderer.
