@@ -615,8 +615,8 @@ struct LayoutPass {
   /// Which layout pass is under way, or last ran, on this thread. What `measure` remembers is
   /// valid for one generation only.
   static var generation: UInt32 {
-    get { ThreadState.current.layoutGeneration }
-    set { ThreadState.current.layoutGeneration = newValue }
+    @inline(__always) get { LayoutGenerationSlot.value }
+    set { LayoutGenerationSlot.value = newValue }
   }
 
   unowned let context: UIContext

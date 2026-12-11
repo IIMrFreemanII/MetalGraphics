@@ -103,6 +103,12 @@ border, corner radius 6, flexible width, at least 120), and `hint` (secondary, 1
 flexible width). Every tick the driver, **on the main thread**, sets every window's content size
 to `BenchSpec.resizeWidth(tick:)` × `windowHeight`.
 
+The two MetalGraphics UIs do not do the same text work here. The retained `HStack` splits spare
+width evenly between equally flexible children (as SwiftUI does), so the hint wraps for most of
+the 600–1200 pt sweep; the immediate layout gives growing children their ideal width first, so
+its hint stays on one line except near 600 pt. s7's retained and immediate numbers therefore
+measure different text work.
+
 ## s8-windows: several windows
 
 s2 with `n` stress rows (memoised in `BenchImmediate`, as in s2), in `--windows` windows
