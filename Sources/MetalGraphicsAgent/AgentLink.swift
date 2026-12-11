@@ -21,6 +21,12 @@ public protocol AgentLinkTransport: AnyObject, Sendable {
 
 /// How the link's values are written.
 public enum AgentLinkWire {
+  /// The link's protocol version, sent in the app's description (`agent.host.describe`). An app built
+  /// against another MetalGraphics may speak another one: the agent side refuses it rather than
+  /// misread it (an app in a repository of its own that pins an older library, say). Raise it when
+  /// an op or a value changes meaning.
+  public static let protocolVersion = 1
+
   public static func encode<T: Encodable>(_ value: T) -> AutomationValue {
     (try? JSONDecoder().decode(AutomationValue.self, from: JSONEncoder().encode(value))) ?? .null
   }
@@ -272,7 +278,8 @@ public final class AgentLinkServer {
       return ["appName": .string(host.appName), "systemPrompt": .string(host.systemPrompt), "profile": AgentLinkWire.profile(host.launchProfile),
               "catalog": .array(host.catalog.definitions.map(AgentLinkWire.definition)), "relations": AgentLinkWire.encode(host.catalog.relations),
               "rules": AgentLinkWire.rules(rules), "pid": .number(Double(getpid())),
-              "executable": .string(Bundle.main.executablePath ?? CommandLine.arguments[0])]
+              "executable": .string(Bundle.main.executablePath ?? CommandLine.arguments[0]),
+              "protocol": .number(Double(AgentLinkWire.protocolVersion))]
     case "agent.attach":
       attached = r["attached"].bool ?? true
       if !attached { forwarded = [] }
@@ -428,6 +435,7 @@ public final class RemoteAppHost: AgentSessionHost {
   public init(link: AgentLinkTransport) throws {
     self.link = link
     let description = try link.send(["op": "agent.host.describe"])
+    try Self.checkProtocol(description)
     appName = description["appName"].string ?? "App"
     systemPrompt = description["systemPrompt"].string ?? ""
     launchProfile = AgentLinkWire.profile(from: description["profile"])
@@ -435,6 +443,16 @@ public final class RemoteAppHost: AgentSessionHost {
     catalog = AgentToolCatalog(definitions: [])
     catalog = Self.catalog(description, link: link, descriptions: [:])
     read(description)
+  }
+
+  /// Refuses an app that speaks another link protocol: one built against another MetalGraphics.
+  nonisolated static func checkProtocol(_ description: AutomationValue) throws {
+    let theirs = description["protocol"].number.map(Int.init)
+    guard theirs != AgentLinkWire.protocolVersion else { return }
+    let app = description["appName"].string ?? "The app"
+    throw AutomationError("protocol_mismatch",
+      "\(app) was built against another MetalGraphics: its agent link speaks protocol \(theirs.map(String.init) ?? "0 (older)"), this Agent app \(AgentLinkWire.protocolVersion). Rebuild one of them against the same library.",
+      details: ["app": .string(app), "theirs": .number(Double(theirs ?? 0)), "ours": .number(Double(AgentLinkWire.protocolVersion))])
   }
 
   private func read(_ description: AutomationValue) {

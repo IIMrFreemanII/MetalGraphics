@@ -510,7 +510,7 @@ final class AgentActionsTests: XCTestCase {
 
 extension AgentSessionTests {
   func testAnAgentInASourceFolderIsToldWhereTheProjectsGuidanceIsInsteadOfGivenIt() async throws {
-    XCTAssertEqual(AgentPrompts.repository(root: root), "", "nothing to name in a folder without CLAUDE.md or skills")
+    XCTAssertEqual(AgentPrompts.repository(root: root, library: nil), "", "nothing to name in a folder without CLAUDE.md or skills")
     try "# Rules".write(to: root.appendingPathComponent("CLAUDE.md"), atomically: true, encoding: .utf8)
     let skill = root.appendingPathComponent(".claude/skills/design-system", isDirectory: true)
     try FileManager.default.createDirectory(at: skill, withIntermediateDirectories: true)

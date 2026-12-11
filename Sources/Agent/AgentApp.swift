@@ -66,7 +66,8 @@ enum AgentApp {
     AutomationApp(scenes: [scene], configure: { _ in }, commands: automationCommands)
   }
 
-  /// `chat.*` and `agent.*` for the selected app's session, and the Agent app's own:
+  /// `chat.*` and `agent.*` for the selected app's session, and the Agent app's own
+  /// (`agent.apps.add` takes a package folder whose apps it can then launch, `agent.apps.forget` one):
   /// `agent.apps`, `agent.connect` (adds a connection and selects it), `agent.disconnect` (the
   /// selected one, or `app`), `agent.status`, `agent.launchable` (the apps it
   /// can launch and which run) and `agent.launch` (build and start one that is not running, then connect).
@@ -97,9 +98,21 @@ enum AgentApp {
       let model = AgentAppModel.shared
       model.refreshApps()
       return ["apps": .array(model.launchableApps.map {
-                ["app": .string($0.app), "running": .bool($0.pid != nil), "pid": $0.pid.map { .number(Double($0)) } ?? .null]
+                ["app": .string($0.app), "running": .bool($0.pid != nil), "pid": $0.pid.map { .number(Double($0)) } ?? .null,
+                 "folder": $0.folder.map { .string($0) } ?? .null]
               }),
               "connected": model.connection.map { .string($0.app.app) } ?? .null, "status": .string(model.status)]
+    }
+    // Apps in packages of their own: "Add App Folder…" and its context menu's "Forget".
+    commands["agent.apps.add"] = { a in
+      guard let path = a["folder"].string, path.hasPrefix("/") else { throw AutomationError.invalid("folder (absolute) is required.") }
+      let added = try await AgentAppModel.shared.addApps(folder: URL(fileURLWithPath: path, isDirectory: true))
+      return ["added": .array(added.map { ["app": .string($0.app), "folder": .string($0.folder)] })]
+    }
+    commands["agent.apps.forget"] = { a in
+      guard let app = a["app"].string else { throw AutomationError.invalid("app is required.") }
+      AgentAppModel.shared.forgetApp(app)
+      return ["forgotten": .string(app)]
     }
     commands["agent.launch"] = { a in
       guard let app = a["app"].string else { throw AutomationError.invalid("app is required.") }

@@ -115,6 +115,9 @@ final class AgentAppModel {
       let process = Process()
       process.executableURL = URL(fileURLWithPath: executable)
       process.currentDirectoryURL = folder
+      // Not the Agent app's own automation identity (when MCP launched it): the app runs as
+      // itself, with windows and its agent link.
+      process.environment = AutomationChildEnvironment.of(ProcessInfo.processInfo.environment)
       try process.run()
       return process.processIdentifier
     }
@@ -129,6 +132,38 @@ final class AgentAppModel {
     var relaunchTimeout: TimeInterval = 60
     /// The apps it knows how to build and start.
     var launchable: [String] = ["Storybook", "Renderer", "ImmediateStorybook", "Editor", "Demo"]
+    /// Apps in packages of their own it has connected to or been given, with their folders.
+    var knownApps: @MainActor () -> [KnownApp] = {
+      guard let data = UIStorage.defaults.data(forKey: "agent.knownApps") else { return [] }
+      return (try? JSONDecoder().decode([KnownApp].self, from: data)) ?? []
+    }
+    var rememberKnownApps: @MainActor ([KnownApp]) -> Void = { apps in
+      UIStorage.defaults.set(try? JSONEncoder().encode(apps), forKey: "agent.knownApps")
+    }
+    /// A package's executable products (`swift package describe`).
+    var executableProducts: (URL) async throws -> [String] = { folder in
+      try await Task.detached {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["swift", "package", "describe", "--type", "json"]
+        process.currentDirectoryURL = folder
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0,
+              let described = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let products = described["products"] as? [[String: Any]] else {
+          throw AutomationError("no_package", "swift package describe failed in \(folder.path).")
+        }
+        return products.compactMap { product in
+          guard let type = product["type"] as? [String: Any], type["executable"] != nil else { return nil }
+          return product["name"] as? String
+        }
+      }.value
+    }
     /// The package root to build in (nil: nothing can be launched).
     var sourceRoot: URL? = AgentAppModel.defaultSourceRoot
     /// The app it worked on last.
@@ -293,11 +328,28 @@ final class AgentAppModel {
     var app: String
     /// The running instance's process id; nil when it is not running.
     var pid: Int32?
+    /// The package it is built in, for an app outside this repository; nil for a built-in one.
+    var folder: String? = nil
+  }
+
+  /// An app in a package of its own (a repository beside the library, docs/ConsumerProjectsPlan.md)
+  /// that the Agent app connected to or was given with "Add App Folder…": what it needs to build
+  /// and start it. Kept in its preferences.
+  struct KnownApp: Codable, Equatable, Sendable {
+    var app: String
+    /// The package's folder, absolute.
+    var folder: String
   }
 
   /// The apps it can launch, in order, then the other apps serving a link.
   var launchableApps: [LaunchableApp] {
-    var result = environment.launchable.map { name in LaunchableApp(app: name, pid: apps.last(where: { $0.app == name })?.pid) }
+    let known = environment.knownApps()
+    var result = environment.launchable.map { name in
+      LaunchableApp(app: name, pid: apps.last(where: { $0.app == name })?.pid, folder: known.first { $0.app == name }?.folder)
+    }
+    for app in known where !result.contains(where: { $0.app == app.app }) {
+      result.append(LaunchableApp(app: app.app, pid: apps.last(where: { $0.app == app.app })?.pid, folder: app.folder))
+    }
     for app in apps where !result.contains(where: { $0.app == app.app }) {
       result.append(LaunchableApp(app: app.app, pid: apps.last(where: { $0.app == app.app })?.pid))
     }
@@ -414,6 +466,7 @@ final class AgentAppModel {
     let earlier = (try? link.send(["op": "agent.inbox.take", "afterEvent": 0, "eventsOnly": true])).flatMap { try? AgentLinkWire.decode([AgentEventRecord].self, $0["events"]) }
     connection.lastEvent = earlier?.map(\.id).max() ?? 0
     startPolling()
+    rememberFolder(of: remote)
     changed()
     environment.remember(name)
     // What the app queued before this attach runs now, without waiting for the poll timer.
@@ -626,6 +679,47 @@ final class AgentAppModel {
     return found
   }
 
+  // MARK: - Apps in packages of their own
+
+  /// Remembers a connected app's package when it is not one of this repository's apps: it can be
+  /// launched from there later. (A built-in app seen running from another checkout, a worktree
+  /// say, still launches from this one.)
+  private func rememberFolder(of remote: RemoteAppHost) {
+    guard !environment.launchable.contains(remote.appName),
+          let folder = remote.launchProfile.projectRoot?.standardizedFileURL,
+          folder != environment.sourceRoot?.standardizedFileURL else { return }
+    remember(KnownApp(app: remote.appName, folder: folder.path))
+  }
+
+  private func remember(_ app: KnownApp) {
+    var known = environment.knownApps().filter { $0.app != app.app }
+    known.append(app)
+    environment.rememberKnownApps(known)
+  }
+
+  /// Adds the apps of the package in `folder` (its executable products, without the `…Smoke`
+  /// runners): they can be launched from the sidebar and `agent.launch`. "Add App Folder…" and
+  /// `agent.apps.add`.
+  @discardableResult
+  func addApps(folder: URL) async throws -> [KnownApp] {
+    let folder = folder.standardizedFileURL
+    guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("Package.swift").path) else {
+      throw AutomationError("no_package", "\(folder.path) has no Package.swift.")
+    }
+    let products = try await environment.executableProducts(folder).filter { !$0.hasSuffix("Smoke") }
+    guard !products.isEmpty else { throw AutomationError("no_executable", "\(folder.path) builds no app.") }
+    let added = products.map { KnownApp(app: $0, folder: folder.path) }
+    for app in added { remember(app) }
+    changed()
+    return added
+  }
+
+  /// Forgets an app added from a folder.
+  func forgetApp(_ name: String) {
+    environment.rememberKnownApps(environment.knownApps().filter { $0.app != name })
+    changed()
+  }
+
   // MARK: - Launch
 
   /// Connects to `name`, building and starting it first when it is not running.
@@ -635,11 +729,19 @@ final class AgentAppModel {
       try connect(app: name)
       return
     }
-    guard environment.launchable.contains(name) else {
-      throw AutomationError("not_launchable", "\(name) is not one of \(environment.launchable.joined(separator: ", ")).")
-    }
-    guard let root = environment.sourceRoot else {
-      throw AutomationError("no_source", "The Agent app has no source tree to build \(name) in (a release build, or METALGRAPHICS_SOURCE_ROOT unset).")
+    // An app it has seen running from a folder of its own builds there; a built-in one in this
+    // repository.
+    let root: URL
+    if let known = environment.knownApps().first(where: { $0.app == name }) {
+      root = URL(fileURLWithPath: known.folder, isDirectory: true)
+    } else if environment.launchable.contains(name) {
+      guard let source = environment.sourceRoot else {
+        throw AutomationError("no_source", "The Agent app has no source tree to build \(name) in (a release build, or METALGRAPHICS_SOURCE_ROOT unset).")
+      }
+      root = source
+    } else {
+      let names = environment.launchable + environment.knownApps().map(\.app)
+      throw AutomationError("not_launchable", "\(name) is not one of \(names.joined(separator: ", ")). Add its package with agent.apps.add (Add App Folder…).")
     }
     if let other = launchingApp {
       throw AutomationError("busy", "\(other) is being built and started; wait for it.")

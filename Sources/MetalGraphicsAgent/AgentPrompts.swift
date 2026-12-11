@@ -57,17 +57,22 @@ public enum AgentPrompts {
   /// The system prompt's last part for an agent working in a source folder: the project's
   /// `CLAUDE.md` and skills are not loaded up front (they cost every turn), so this names them
   /// to read with Read when the work needs them. Empty when the folder has neither.
-  public static func repository(root: URL) -> String {
+  ///
+  /// An app in a repository of its own (its `root` is not the library's checkout) gets the
+  /// library's Claude plugin skills too, from `library`/ClaudePlugin/skills: the session loads no
+  /// plugins (`--setting-sources ""`), so they are named here, with `<MetalGraphics>` spelled out.
+  public static func repository(root: URL, library: URL? = AgentProjectRoot.library) -> String {
     let files = FileManager.default
     let hasGuide = files.fileExists(atPath: root.appendingPathComponent("CLAUDE.md").path)
-    let skillsFolder = root.appendingPathComponent(".claude/skills")
-    let skills = ((try? files.contentsOfDirectory(atPath: skillsFolder.path)) ?? [])
-      .compactMap { name -> (name: String, when: String)? in
-        guard let text = try? String(contentsOf: skillsFolder.appendingPathComponent("\(name)/SKILL.md"), encoding: .utf8) else { return nil }
-        return (name, skillTrigger(text))
-      }
-      .sorted { $0.name < $1.name }
-    guard hasGuide || !skills.isEmpty else { return "" }
+    let skills = skills(in: root.appendingPathComponent(".claude/skills"))
+    var pluginSkills: [(name: String, when: String)] = []
+    var pluginFolder: URL?
+    if let library, library.standardizedFileURL != root.standardizedFileURL {
+      let folder = library.appendingPathComponent("ClaudePlugin/skills")
+      pluginSkills = Self.skills(in: folder).filter { plugin in !skills.contains { $0.name == plugin.name } }
+      pluginFolder = folder
+    }
+    guard hasGuide || !skills.isEmpty || !pluginSkills.isEmpty else { return "" }
     var lines = ["", "", "## The repository",
                  "Your working folder is the project's source. Its guidance is not loaded up front. Before your first Edit or Write in a chat, read with Read:"]
     if hasGuide { lines.append("- CLAUDE.md: how to build and test, and the project's rules (once per chat).") }
@@ -75,7 +80,21 @@ public enum AgentPrompts {
       lines.append("- The checklist of each area the change touches, .claude/skills/<name>/SKILL.md:")
       for skill in skills { lines.append(skill.when.isEmpty ? "  - \(skill.name)" : "  - \(skill.name): \(skill.when)") }
     }
+    if let pluginFolder, let library, !pluginSkills.isEmpty {
+      lines.append("- The MetalGraphics library's skills, \(pluginFolder.path)/<name>/SKILL.md (in them, `<MetalGraphics>` is \(library.path), which you can read but not change; a component the library lacks goes into the library, not into this app: say what it needs):")
+      for skill in pluginSkills { lines.append(skill.when.isEmpty ? "  - \(skill.name)" : "  - \(skill.name): \(skill.when)") }
+    }
     return lines.joined(separator: "\n")
+  }
+
+  /// The skills in a folder of `<name>/SKILL.md`, by name, with when each applies.
+  static func skills(in folder: URL) -> [(name: String, when: String)] {
+    ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+      .compactMap { name -> (name: String, when: String)? in
+        guard let text = try? String(contentsOf: folder.appendingPathComponent("\(name)/SKILL.md"), encoding: .utf8) else { return nil }
+        return (name, skillTrigger(text))
+      }
+      .sorted { $0.name < $1.name }
   }
 
   /// When a skill applies, from its front matter's description: the sentence that starts with

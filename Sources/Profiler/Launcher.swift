@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsAutomationProtocol
 
 /// Builds a profiling build of one of the repository's apps and starts it. The session then waits
 /// for the app to publish its socket and attaches.
@@ -72,18 +73,9 @@ struct Launcher: Sendable {
     try self.start(binary, ["METALGRAPHICS_PROFILER": "1"])
   }
 
-  /// What a launched app's environment keeps of the Profiler's: everything but the variables
-  /// that make a process one particular automation session or agent tool bridge. A Profiler that
-  /// MCP launched carries its session's mode and launch ID, which would make the app it
-  /// launches a second, unsteppable headless process under the Profiler's identity. The
-  /// isolation that comes with them (the preferences suite, the chat folder, the profiler's
-  /// socket folder) is kept, so a launch from a test touches none of the user's data.
-  static let identityKeys: Set<String> = ["METALGRAPHICS_AGENT_SOCKET", "METALGRAPHICS_AGENT_TOKEN", "METALGRAPHICS_AGENT_APP"]
-
+  /// What a launched app's environment keeps of the Profiler's (`AutomationChildEnvironment`).
   static func childEnvironment(_ parent: [String: String], adding added: [String: String]) -> [String: String] {
-    parent.filter { key, _ in
-      !key.hasPrefix("METALGRAPHICS_AUTOMATION_") && !Self.identityKeys.contains(key)
-    }.merging(added) { $1 }
+    AutomationChildEnvironment.of(parent, adding: added)
   }
 
   /// The last lines of a build's output, for its failure message.

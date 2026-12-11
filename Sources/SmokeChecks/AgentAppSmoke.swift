@@ -13,6 +13,12 @@ public enum AgentAppSmoke {
       try expect(status["connections"].array?.isEmpty == true, "agent.status connections: \(status.compact)")
     }
 
+    Scenario("apps in packages of their own") {
+      Expect(.shown("Add App Folder…"))
+      command("agent.apps.add", ["folder": "/nonexistent-agent-app-folder"]).fails(with: "no_package")
+      command("agent.apps.forget", ["app": "NoSuchApp"])
+    }
+
     Check("apps and chat commands") { s in
       let apps = try await s.command("agent.apps")
       try expect(apps["apps"].array != nil, "agent.apps: \(apps.compact)")

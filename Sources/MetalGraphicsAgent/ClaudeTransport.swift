@@ -71,6 +71,12 @@ public struct AgentLaunchProfile: Sendable, Equatable {
 
 /// Builds Claude Code's command line for a turn.
 public enum ClaudeCommand {
+  /// The library's checkout when the app's folder is another one, else nil.
+  static func libraryFolder(for profile: AgentLaunchProfile, library: URL? = AgentProjectRoot.library) -> URL? {
+    guard let root = profile.projectRoot, let library, library.standardizedFileURL != root.standardizedFileURL else { return nil }
+    return library
+  }
+
   public static func arguments(profile: AgentLaunchProfile, session: UUID, resume: Bool, model: String?, effort: AgentEffort? = nil,
                                systemPrompt: String, mcpConfig: URL, tools: [String]) -> [String] {
     var result = [
@@ -87,6 +93,9 @@ public enum ClaudeCommand {
       // model never sees. Reads inside the folder and read-only commands the CLI allows itself.
       result += ["--tools", profile.builtIns.joined(separator: ","),
                  "--permission-prompt-tool", profile.qualified(AgentLaunchProfile.approveTool)]
+      // An app in a repository of its own: the library's checkout is readable too (its skills,
+      // docs and sources, which the prompt names); edits there still ask, as outside the folder.
+      if let library = libraryFolder(for: profile) { result += ["--add-dir", library.path] }
     }
     result += [
       "--strict-mcp-config", "--mcp-config", mcpConfig.path,

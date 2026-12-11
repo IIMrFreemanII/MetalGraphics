@@ -1,5 +1,7 @@
+import AppKit
 import MetalGraphicsAgent
 import MetalGraphicsAgentUI
+import MetalGraphicsAutomation
 import MetalGraphicsLib
 import simd
 
@@ -37,10 +39,10 @@ final class AgentRoot: SingleChildElement {
   }
 
   static func rows(_ view: AgentAppModel.View) -> [UIElement] {
-    guard !view.launchable.isEmpty else {
-      return [Text("No apps").font(.callout).foregroundColor(.tertiaryLabel).padding(Inset(left: 10, top: 4, right: 10, bottom: 4))]
-    }
     var rows: [UIElement] = []
+    if view.launchable.isEmpty {
+      rows.append(Text("No apps").font(.callout).foregroundColor(.tertiaryLabel).padding(Inset(left: 10, top: 4, right: 10, bottom: 4)))
+    }
     for app in view.launchable {
       guard let pid = app.pid else { continue }
       let isConnected = view.connectedApps.contains(app.app)
@@ -60,11 +62,22 @@ final class AgentRoot: SingleChildElement {
       rows.append(Text("Not running").font(.subheadline).foregroundColor(.tertiaryLabel)
         .padding(Inset(left: 10, top: 10, right: 10, bottom: 2)))
       for app in stopped {
-        rows.append(SidebarLink(app.app) {
+        let link = SidebarLink(app.app) {
           Task { @MainActor in try? await AgentAppModel.shared.launch(app: app.app) }
-        }.help("Launch \(app.app): build it and start it"))
+        }.help("Launch \(app.app): build it and start it" + (app.folder.map { " (in \($0))" } ?? ""))
+        if app.folder != nil {
+          rows.append(link.contextMenu {
+            MenuItem("Forget") { Task { @MainActor in AgentAppModel.shared.forgetApp(app.app) } }
+          })
+        } else {
+          rows.append(link)
+        }
       }
     }
+    // An app in a package of its own, beside the library: pick its folder once.
+    rows.append(SidebarLink("Add App Folder…", icon: .folder) {
+      Task { @MainActor in AgentRoot.chooseAppFolder() }
+    }.help("Add the apps of a Swift package in another folder"))
     if !view.sweeps.isEmpty {
       rows.append(Text("Sweeps").font(.subheadline).foregroundColor(.tertiaryLabel)
         .padding(Inset(left: 10, top: 10, right: 10, bottom: 2)))
@@ -89,6 +102,25 @@ final class AgentRoot: SingleChildElement {
       }
     }
     return rows
+  }
+
+  /// "Add App Folder…": a folder panel (answerable through automation's `native dialog`), then
+  /// `addApps(folder:)`.
+  @MainActor static func chooseAppFolder() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.allowsMultipleSelection = false
+    panel.prompt = "Add"
+    panel.message = "Choose the folder of an app's Swift package."
+    AutomationFileDialogs.begin(panel) { urls in
+      guard let folder = urls?.first else { return }
+      Task { @MainActor in
+        do { try await AgentAppModel.shared.addApps(folder: folder) } catch {
+          AgentAppModel.shared.lastFailure = "\(folder.lastPathComponent): \(error)"
+        }
+      }
+    }
   }
 
   static func content(_ view: AgentAppModel.View) -> UIElement {

@@ -52,10 +52,16 @@ public enum AgentGateDecision: Equatable, Sendable {
 public struct AgentPermissionGate: Sendable {
   public let root: URL
   public let rules: AgentBuiltInRules
+  /// The MetalGraphics checkout, when the app's folder is another one (an app in a repository of
+  /// its own): readable, so the agent can read the library's skills, docs and sources, and never
+  /// writable from here. Its agent code is protected by absolute path in commands too.
+  public let library: URL?
 
-  public init(root: URL, rules: AgentBuiltInRules) {
+  public init(root: URL, rules: AgentBuiltInRules, library: URL? = AgentProjectRoot.library) {
     self.root = root.standardizedFileURL.resolvingSymlinksInPath()
     self.rules = rules
+    let library = library?.standardizedFileURL.resolvingSymlinksInPath()
+    self.library = library == self.root ? nil : library
   }
 
   public static let readTools: Set<String> = ["Read", "Glob", "Grep", "LS", "NotebookRead", "Skill", "TodoWrite", "ToolSearch"]
@@ -66,11 +72,16 @@ public struct AgentPermissionGate: Sendable {
                     allowedForTurn: Set<String> = []) -> AgentGateDecision {
     if Self.readTools.contains(tool) {
       guard let raw = Self.path(of: input) else { return .allow }
-      guard relative(raw) != nil else { return .deny("\(raw) is outside the project. Read only inside \(root.path).") }
+      guard relative(raw) != nil || inLibrary(raw) else {
+        return .deny("\(raw) is outside the project. Read only inside \(root.path)" + (library.map { " and the library at \($0.path)" } ?? "") + ".")
+      }
       return .allow
     }
     if Self.writeTools.contains(tool) {
       guard let raw = Self.path(of: input), let path = relative(raw) else {
+        if let raw = Self.path(of: input), inLibrary(raw), let library {
+          return .deny("\(raw) is in the MetalGraphics library (\(library.path)), which this app's agent may read but not change. Say what the library needs; it is changed in the library's own repository.")
+        }
         return .deny("\(tool) needs a file inside the project (\(root.path)).")
       }
       if let owner = protectedPath(path) {
@@ -156,10 +167,19 @@ public struct AgentPermissionGate: Sendable {
     }
   }
 
-  /// Whether a command names a protected path (relative, or absolute under the root).
+  /// Whether a command names a protected path (relative, or absolute under the root or the
+  /// library's checkout).
   func mentions(_ command: String, _ owner: String) -> Bool {
     let folder = owner.hasSuffix("/") ? String(owner.dropLast()) : owner
     return command.contains(folder) || command.contains(root.appendingPathComponent(folder).path)
+      || (library.map { command.contains($0.appendingPathComponent(folder).path) } ?? false)
+  }
+
+  /// Whether `raw` (absolute) is inside the library's checkout, when the app's folder is another.
+  func inLibrary(_ raw: String) -> Bool {
+    guard let library, raw.hasPrefix("/") else { return false }
+    let path = URL(fileURLWithPath: raw).standardizedFileURL.resolvingSymlinksInPath().path
+    return path == library.path || path.hasPrefix(library.path + "/")
   }
 
   /// The allowlisted folder a relative path is in.

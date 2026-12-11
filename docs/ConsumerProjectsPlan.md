@@ -1,6 +1,6 @@
 # Consumer projects plan
 
-Status: phases 1–5 built (December 2026); the rest in progress. Goal: build apps in their own repositories on MetalGraphics, with
+Status: phases 1–6 built (December 2026); the rest in progress. Goal: build apps in their own repositories on MetalGraphics, with
 Claude as comfortable in them as it is here: the same skills, the same MCP tools, headless tests
 and smoke checks from the first commit, and library changes made in the library, not copied into an
 app.
@@ -331,6 +331,28 @@ Done when the Agent app, run here, starts the app from
 `Tools/new-app.sh Hello "$TMPDIR/Hello"` from its folder. A chat there changes a label, relaunches
 it and carries on in the same turn. The agent lists the plugin's skills and cannot edit
 `../MetalGraphics/Sources/MetalGraphicsAgent`.
+
+As built (phase 6):
+
+- `AgentAppModel.KnownApp`: apps connected from another package are remembered (not the built-in
+  ones, so a Storybook from a worktree still launches from this checkout); "Add App Folder…"
+  (`agent.apps.add`, `agent.apps.forget`) adds a package's executables but its `…Smoke` runners.
+  `agent.launch` builds and starts a known app in its folder.
+- `AgentProjectRoot` (`package(containing:)`, `library`, `pluginSkills`); `sourceRoot` walks up to
+  the nearest `Package.swift`.
+- `AgentPrompts.repository` names the plugin's skills with `<MetalGraphics>` spelled out;
+  `ClaudeCommand` adds `--add-dir <library>`; `AgentPermissionGate.library` is readable, never
+  writable (Edit/Write there are refused with a message to say what the library needs), and its
+  agent code is protected by absolute path in commands.
+- `AgentLinkWire.protocolVersion` (1) in `agent.host.describe`; `RemoteAppHost` refuses another
+  with `protocol_mismatch`.
+- Found on the way: the Agent app launched apps with its own automation identity when MCP had
+  launched it, so they started headless and never served their link. It now uses
+  `AutomationChildEnvironment` (moved from the Profiler's launcher, which shares it).
+- Checked: through MCP, a headless Agent app adds a scaffolded app's folder, launches it there
+  (5.6 s) and connects with its 22 tools; `agent.call` runs `app_command` and `ui_inspect` in it.
+  Not checked: a Claude turn in that chat (it costs the user's usage); the prompt, `--add-dir`
+  and the gate are covered by `AgentOtherRepositoryTests`.
 
 ### 7. Move Renderer and Editor to their own repos
 

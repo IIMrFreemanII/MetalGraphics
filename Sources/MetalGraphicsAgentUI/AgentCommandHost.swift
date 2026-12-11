@@ -144,17 +144,16 @@ public final class AgentCommandApp {
     AutomationFrameStats.isRecording = true
   }
 
-  /// The package root in debug builds: `METALGRAPHICS_SOURCE_ROOT`, else three folders above the
-  /// calling file (`Sources/<App>/<File>.swift`). Nil in release or when the sources are not there.
+  /// The package root in debug builds: `METALGRAPHICS_SOURCE_ROOT`, else the nearest folder above
+  /// the calling file with a `Package.swift`, wherever the app's package is (this repository, or an
+  /// app's repository of its own). Nil in release or when the sources are not there.
   public static func sourceRoot(file: String = #filePath) -> URL? {
     #if DEBUG
-    func valid(_ url: URL) -> URL? {
-      FileManager.default.fileExists(atPath: url.appendingPathComponent("Package.swift").path) ? url : nil
-    }
     if let root = ProcessInfo.processInfo.environment["METALGRAPHICS_SOURCE_ROOT"], !root.isEmpty {
-      return valid(URL(fileURLWithPath: root, isDirectory: true))
+      let url = URL(fileURLWithPath: root, isDirectory: true)
+      return FileManager.default.fileExists(atPath: url.appendingPathComponent("Package.swift").path) ? url : nil
     }
-    return valid(URL(fileURLWithPath: file).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent())
+    return AgentProjectRoot.package(containing: file)
     #else
     return nil
     #endif
