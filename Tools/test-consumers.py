@@ -84,7 +84,7 @@ def stage(consumer, scratch):
     """The folder to check: the consumer itself, or a copy pointed at this checkout."""
     if consumer["kind"] == "template":
         folder = scratch / "Template"
-        subprocess.run([sys.executable, str(LIBRARY / "Tools" / "new-app.py"), "Template", str(folder), "--no-check", "--no-git"],
+        subprocess.run([sys.executable, str(LIBRARY / "Tools" / "new-app.py"), "Template", str(folder), "--no-check", "--no-git", "--no-plugin"],
                        check=True, stdout=subprocess.DEVNULL)
         return folder
     folder = consumer["folder"]

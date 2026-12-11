@@ -41,7 +41,8 @@ The first version for apps in repositories of their own.
 
 ### Tools
 
-- `python3 Tools/new-app.py <Name> [folder]`: a new app from `Templates/App`.
+- `python3 Tools/new-app.py <Name> [folder]`: a new app from `Templates/App`, with the Claude
+  plugin installed for it.
 - `python3 Tools/test-consumers.py`: the apps on the library, built, tested and smoke-checked
   against a checkout.
 - The Claude plugin in `ClaudePlugin/` (marketplace: this repository).

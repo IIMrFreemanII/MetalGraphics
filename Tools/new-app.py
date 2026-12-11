@@ -4,11 +4,18 @@
     python3 Tools/new-app.py Notes                 # ../Notes beside this repository
     python3 Tools/new-app.py Notes ~/code/Notes    # somewhere else
     python3 Tools/new-app.py Notes --no-check      # copy only, no build or tests
+    python3 Tools/new-app.py Notes --no-plugin     # leave the Claude plugin uninstalled
 
 Copies the template, names it (`__APP__` -> Notes, `__app__` -> notes, `__LIBRARY__` -> the path
-from the app to this repository), runs `git init` with a first commit, then builds it and runs its
-tests and smoke checks. The app depends on this checkout by path, has the Claude plugin enabled in
-its `.claude/settings.json`, and a CLAUDE.md saying how to work in it. docs/ConsumerProjectsPlan.md.
+from the app to this repository), installs the Claude plugin for it, runs `git init` with a first
+commit, then builds it and runs its tests and smoke checks. The app depends on this checkout by
+path, has the Claude plugin enabled in its `.claude/settings.json`, and a CLAUDE.md saying how to
+work in it. docs/ConsumerProjectsPlan.md.
+
+The plugin install adds this checkout as the `metalgraphics` marketplace (once per machine, in the
+user's Claude settings) and installs `metalgraphics@metalgraphics` with project scope in the new
+folder, so the first Claude session there has the plugin's skills and MCP tools. It needs `claude`
+on PATH; without it, or if it fails, the app is still created and the command to run is printed.
 """
 
 import argparse
@@ -33,12 +40,38 @@ def run(command, cwd, label):
     return result.stdout
 
 
+PLUGIN = "metalgraphics@metalgraphics"
+PLUGIN_INSTALL = f"claude plugin install {PLUGIN} --scope project"
+
+
+def install_plugin(folder):
+    """Installs the Claude plugin for the app in `folder`, from this checkout's marketplace.
+    Returns whether it did; a failure is reported, not fatal."""
+    claude = shutil.which("claude")
+    if not claude:
+        print("• plugin: no `claude` on PATH, so the Claude plugin is not installed", flush=True)
+        return False
+    steps = [
+        ([claude, "plugin", "marketplace", "add", str(LIBRARY)], "plugin marketplace"),
+        ([claude, "plugin", "install", PLUGIN, "--scope", "project"], "plugin"),
+    ]
+    for command, label in steps:
+        print(f"• {label}: {' '.join(command[1:])}", flush=True)
+        result = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if result.returncode != 0:
+            print(result.stdout[-2000:].strip())
+            print(f"• {label} failed; the app is created without the Claude plugin", flush=True)
+            return False
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("name", help="the app's name, UpperCamelCase (its module, executable and window title)")
     parser.add_argument("folder", nargs="?", help="where to create it (default: beside this repository)")
     parser.add_argument("--no-check", action="store_true", help="skip the build, tests and smoke checks")
     parser.add_argument("--no-git", action="store_true", help="skip git init and the first commit")
+    parser.add_argument("--no-plugin", action="store_true", help="skip installing the Claude plugin for the app")
     args = parser.parse_args()
 
     name = args.name
@@ -80,6 +113,9 @@ def main():
         sys.exit(f"template tokens left in {', '.join(map(str, leftovers))}")
     print(f"Created {folder} (MetalGraphics at {tokens['__LIBRARY__']})")
 
+    # Before the first commit: the install rewrites .claude/settings.json.
+    plugin = False if args.no_plugin else install_plugin(folder)
+
     if not args.no_git:
         run(["git", "init", "-q"], folder, "git")
         run(["git", "add", "-A"], folder, "git")
@@ -91,10 +127,12 @@ def main():
         out = run(["swift", "run", f"{name}Smoke", "--build"], folder, "smoke")
         print(out.strip().splitlines()[-1])
 
+    claude_line = ("claude                      # the metalgraphics plugin is installed for this folder" if plugin
+                   else f"claude                      # trust the folder, then: {PLUGIN_INSTALL}")
     print(f"""
 Next:
   cd {folder}
-  claude                      # trust the folder, then: claude plugin install metalgraphics@metalgraphics --scope project
+  {claude_line}
   swift run {name}
 Create its GitHub repository yourself, then add it as the remote.""")
 
