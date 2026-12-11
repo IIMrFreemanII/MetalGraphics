@@ -209,7 +209,7 @@ Where each UI's time goes (UI CPU per tick, ms; E unscaled, the rest at 3 GHz):
 
 | | SwiftUI | Retained | Immediate | What decides it |
 | --- | ---: | ---: | ---: | --- |
-| s2 redraw (E) | 3.4 | 2.5 | 4.1 | SwiftUI: AttributeGraph updates (state 1.8 ms). Retained: building the drawing (2.2 ms), every Text's `paintBounds` read each frame to cull 1,000 static labels. Immediate: rebuilding and measuring 500 rows (state 1.5, layout 0.4, drawing 1.9) |
+| s2 redraw (E) | 3.4 | 2.5 | 4.1 | SwiftUI: AttributeGraph updates (state 1.8 ms). Retained: building the drawing (2.2 ms), every Text's `paintBounds` read each frame to cull 4,000 static labels (8 a row). Immediate: rebuilding and measuring 500 rows (state 1.5, layout 0.4, drawing 1.9) |
 | s3 animations (E) | 6.0 | 0.6 | 0.5 | SwiftUI ~10×: building the drawing (3.1 ms, CFString compares in it) and 2,000 allocations a frame against our 49 |
 | s4 scroll (E) | 5.3 | 2.0 | 1.1 | Retained: 0.5 ms in the driver's scroll step and 0.45 in state, casts and releases (`swift_dynamicCastClass`, `swift_release`), 237 allocations a frame |
 | s5 edits (E) | 2.7 | 1.3 | 0.5 | Retained: state 0.29 and layout 0.24 against immediate's 0.06 and 0.03; malloc and ARC 13.5 % |
@@ -219,7 +219,9 @@ Where each UI's time goes (UI CPU per tick, ms; E unscaled, the rest at 3 GHz):
 | s9 glass (E) | 4.0 | 0.6 | 0.6 | SwiftUI: state 1.8, drawing 1.3; ours draw the blur on the GPU |
 | s10 rich (E for ours) | 4.3 | 2.8 E | 3.3 E | Building the drawing in all three; SwiftUI inserts sublayers (`CA::Layer::insert_sublayer`); retained animates glyph poses (`AnimatedGlyphPlayer.updatePoses`); immediate rebuilds state (1.2 ms) |
 
-Hot spots in our two UIs, ranked by what fixing them would save, each a candidate follow-up:
+Hot spots in our two UIs, ranked by what fixing them would save, each a candidate follow-up.
+Their causes and the plan to fix them, with a seventh both UIs share in `Graphics2D.endFrame`:
+[HotSpotsPlan.md](HotSpotsPlan.md).
 
 1. **Text shaping (both, s6: 2.1 ms of 2.8).** Core Text's glyph lookups for short labels whose
    text changes every frame. A fast path for plain ASCII in a font without contextual
