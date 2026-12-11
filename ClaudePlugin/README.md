@@ -27,8 +27,14 @@ In the app's `.claude/settings.json` (the library's app template has it):
 }
 ```
 
-Accept the folder's trust prompt, then install it once per clone:
+A new app from `python3 Tools/new-app.py` comes with the plugin installed: the script adds this
+checkout as the `metalgraphics` marketplace and installs the plugin for the app's folder. For a
+clone of an existing app, accept the folder's trust prompt, then install it once:
 `claude plugin install metalgraphics@metalgraphics --scope project`.
+
+An installed plugin is a copy. After changing the skills here, refresh it with
+`claude plugin marketplace update metalgraphics` and `claude plugin update metalgraphics@metalgraphics`.
+The MCP server needs no refresh: it is built from the app's package on each start.
 
 To try local edits to the plugin before they are pushed, start Claude Code with
 `--plugin-dir ../MetalGraphics/ClaudePlugin`.
