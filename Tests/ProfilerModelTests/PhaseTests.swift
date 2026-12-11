@@ -129,7 +129,11 @@ final class PhaseTests: XCTestCase {
 
   func testTheRunLoopCountsOnlyNearTheLeaf() {
     XCTAssertEqual(self.phase(["mach_msg2_trap", "__CFRunLoopServiceMachPort", "__CFRunLoopRun"]), .runLoop)
-    XCTAssertEqual(self.phase(["a", "b", "c", "d", "e", "__CFRunLoopDoSources0", "__CFRunLoopRun"]), .other)
+    // A wait as it is really stacked: the service call four frames above the trap.
+    XCTAssertEqual(
+      self.phase([Symbolicator.kernelTrap, "mach_msg2_internal", "mach_msg_overwrite", "mach_msg", "__CFRunLoopServiceMachPort", "__CFRunLoopRun"]),
+      .runLoop)
+    XCTAssertEqual(self.phase(["a", "b", "c", "d", "e", "f", "__CFRunLoopDoSources0", "__CFRunLoopRun"]), .other)
   }
 
   func testTheProfilersOwnWorkIsItsOwnPhase() {

@@ -146,6 +146,13 @@ public final class Symbolicator: SymbolResolving, @unchecked Sendable {
   }
 
   private func resolve(_ addresses: [UInt64], image: ProfilerChunk.Image) {
+    // On disk a shared-cache dylib keeps only its exported symbols, so a private kernel trap
+    // (`mach_msg2_trap`, a semaphore wait, `io_connect_method`'s trap) would take the nearest
+    // export's name (`mach_timebase_info_trap`, `host_request_notification`...). Say what it is.
+    if Self.isKernelImage(image.path) {
+      self.store(addresses, lines: addresses.map { _ in Self.kernelTrap })
+      return
+    }
     let lines = Self.atos(["-o", image.path, "-l", "0x" + String(image.address, radix: 16)], addresses: addresses)
     self.store(addresses, lines: lines)
   }
@@ -163,6 +170,14 @@ public final class Symbolicator: SymbolResolving, @unchecked Sendable {
         self.cache[address] = Self.clean(lines[k], hex: hex)
       }
     }
+  }
+
+  /// What an address in `libsystem_kernel` is called when it is resolved offline.
+  public static let kernelTrap = "kernel trap (libsystem_kernel)"
+
+  /// Whether `path` is the kernel's system-call stubs, whose offline names are unreliable.
+  static func isKernelImage(_ path: String) -> Bool {
+    path.hasSuffix("/libsystem_kernel.dylib") || path == "libsystem_kernel.dylib"
   }
 
   /// Drops the " (in Image) (file:line)" tail; an output that is only the address is a miss.
