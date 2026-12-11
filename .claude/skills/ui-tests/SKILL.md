@@ -55,6 +55,7 @@ budgets add a release build and run serially (they time themselves).
 | Immediate frame passes (layout, draw, input routing, scroll, hashing) | the above, all of `ImmediateUITests`, the release budgets. |
 | `MetalGraphicsCore` (text, theme, renderer, input) | everything, `python3 Tools/test.py`: every UI sits on it. |
 | Retained UI only | `python3 Tools/test.py MetalGraphicsLibTests StorybookTests`, smoke. |
+| Public API, a product's behaviour, `Templates/App` or the plugin's MCP server | the above, and `python3 Tools/test-consumers.py`: `Examples/*`, the apps beside this repository and a freshly scaffolded app, built, tested and smoke-checked against this checkout (about 40 s). |
 
 - The release budgets only for changes to per-frame passes or that add per-frame work.
 - A live check through MCP only for a visual change or what the headless tests cannot reach.
