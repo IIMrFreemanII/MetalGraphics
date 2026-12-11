@@ -561,15 +561,44 @@ Measured in release tests (not in the apps):
 | Retained render walk, 500 rows scrolled to the middle (H2.2) | ~2,000 entries | < 120 entries |
 | Exclusivity checks, immediate record and draw (H5.1) | — | 24–40 % of the pass |
 
-**Not measured in the apps.** The after-profile (`profile_compare.py`, retained and immediate,
-s2, s4–s8, `results/profile-hotspots`) ran on 2026-12-11 with the display asleep: every run was
-left out as invalid (windows hidden, efficiency cores). It needs to run again with the display
-awake before the savings above are stated per scenario.
+**In the apps.** `profile_compare.py`, retained and immediate, 1 plain run of 4 s per point,
+against the M6 run of the comparison (`results/profile-m6`, before any of this). UI CPU per
+60 Hz tick, ms at 3 GHz; **E**: the run stayed on the efficiency cores, measured ms unscaled,
+comparable only with another E and noisy (the clock there varies). Retained s2 and s8 are from a
+second run after the fix below (`results/profile-hotspots-fix`), the rest from
+`results/profile-hotspots`.
 
-**Not built, gated on that measurement:**
-- H2.3 (replay unchanged drawing) and H7.4 (replay blocks): only worth their risk if visible rows'
-  drawing is still significant after H2.2 and H7.1–H7.3.
-- H6.5 (reuse rows): only if s4 still shows row creation after H6.2 and H6.4.
+| Scenario | Retained before | Retained after | Immediate before | Immediate after |
+| --- | ---: | ---: | ---: | ---: |
+| s2 redraw | 2.5 E | 0.80 E | 4.1 E | 1.79 E (memoised rows) |
+| s4 scroll | 2.0 E | 1.77 E | 1.1 E | 0.95 E |
+| s5 edits | 1.3 E | 0.70 E | 0.5 E | 0.53 E |
+| s6 fan-out | 2.8 | 2.84 | 2.6 | 2.67 |
+| s7 resize | 2.6 | 1.85 | 0.9 | 0.64 |
+| s8 windows | 7.1 E | 3.03 E | 9.1 E | 5.34 E (memoised rows) |
+
+What the profile showed, and what was done about it:
+- **Retained s2/s8, fixed.** The first after-run had retained s2 at 2.08 E, most of it in
+  `Text.paintBounds` and `refreshPaintGroup`: the bar animating its width lays the stack around
+  it out again in place each frame, and positioning an element stamped its whole subtree for a
+  bounds recompute, so all 507 groups were recomputed every frame. An element positioned where
+  it was now stamps only the path to it (`layoutPosition`, `markPaintBoundsMoved(_:subtree:)`);
+  507 groups refreshed per frame became 3 (`testAContainerLaidOutAgainInPlaceRefreshesOnlyThePathToWhatChanged`).
+- **s6, unchanged.** Every s6 label is `"\(index): \(value)"`, and `:` is a `calt` trigger in
+  JetBrains Mono, so none takes the H1.3 fast path; the value changes every tick, so the shaping
+  cache misses too. Text is still about 75 % of the frame, in Core Text's GSUB. This plan's s6
+  estimate assumed labels without triggers. Covering it needs the chaining-context lookups of
+  `:` and `.` evaluated (does the context around them match?), not just their coverage.
+- **The top leaf everywhere is `swift_beginAccess`**, as H5.1 measured.
+
+**Gated steps, decided:**
+- H2.3 (replay unchanged drawing) and H7.4 (replay blocks): not now. Drawing the visible rows
+  is now retained s2's largest phase (67 %, in `mapShapeBoundingBoxToGrid`, `fileShapes` and
+  `appendText`), but the frame is 0.8 ms on the efficiency cores. Exclusivity checks come first:
+  they are the top leaf of the same frames and cheaper to remove.
+- H6.5 (reuse rows): not now. Retained s4 still spends 37 % in state and diffing, with
+  `swift_dynamicCastClass` among its top leaves (rows built as they scroll in), so it may pay;
+  measure again after the exclusivity work.
 
 **Next, from H5.1:** exempt the few hot stored properties of `ImmediateContext` and `Graphics2D`
 from dynamic exclusivity checks (`@exclusivity(unchecked)`, each argued), or record through a
