@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 /// What its host does to an animated glyph.
@@ -60,8 +61,23 @@ public struct AnimatedGlyphPlayer {
   package var computed: [PartStyle] = []
   /// Running transitions, `part * 4 + property`.
   private var transitions: [Transition?] = []
-  /// Each part's animation and when it started.
-  private var animations: [(animation: GlyphAnimation, start: Double)?] = []
+  /// Each part's running animation as an index into `slots`, or -1 for none: plain values, so a
+  /// frame reads no class reference.
+  private var animationIndex: [Int32] = []
+  /// When each part's animation started.
+  private var animationStart: [Double] = []
+  /// Every animation the glyph's rules name, flattened: their numbers and stops.
+  private var slots: [AnimationSlot] = []
+  private var stopData: [(offset: Float, value: SIMD8<Float>)] = []
+  /// The keyframes of each slot, for the restart check made once per restyle.
+  private var slotKeyframes: [GlyphKeyframes] = []
+  /// The slot of the first animation declaration of each rule.
+  private var ruleSlotBase: [Int] = []
+  /// Until when each part moves (a transition or animation shows): its pose is recomputed every
+  /// frame before then, and only once after.
+  private var motionEnd: [Double] = []
+  /// Whether `poses[i]` is the settled pose of `computed[i]`.
+  private var posesValid: [Bool] = []
   /// Where each part is this frame; reused.
   package var poses: [GlyphPose] = []
 
@@ -111,9 +127,11 @@ public struct AnimatedGlyphPlayer {
     var end = self.now
     for t in self.transitions { if let t { end = max(end, t.end) } }
     let rate = Double(max(self.speed, 0.05))
-    for a in self.animations {
-      guard let (animation, start) = a, !animation.iterations.isInfinite else { continue }
-      end = max(end, start + Double(animation.delay + animation.duration * animation.iterations) / rate)
+    for i in self.animationIndex.indices {
+      let k = Int(self.animationIndex[i])
+      guard k >= 0, !self.slots[k].iterations.isInfinite else { continue }
+      let a = self.slots[k]
+      end = max(end, self.animationStart[i] + Double(a.delay + a.duration * a.iterations) / rate)
     }
     if self.style.hasMorph { end = max(end, self.morph.settlesAt) }
     return end
@@ -136,7 +154,8 @@ public struct AnimatedGlyphPlayer {
 
   /// Whether an animation that never ends is running: a loop, the spinner.
   package var hasLoop: Bool {
-    self.animations.contains { $0?.animation.iterations.isInfinite == true }
+    for k in self.animationIndex where k >= 0 && self.slots[Int(k)].iterations.isInfinite { return true }
+    return false
   }
 
   // MARK: - Going live
@@ -276,6 +295,8 @@ public struct AnimatedGlyphPlayer {
 
   public mutating func setSpeed(_ speed: Float) {
     self.speed = speed
+    // animations end at other times now
+    for i in self.style.nodes.indices { self.refreshMotion(i) }
   }
 
   /// Plays its entrance again: the template's `replay`.
@@ -350,7 +371,8 @@ public struct AnimatedGlyphPlayer {
     var transitionDurations: [Float] = [0]
     var transitionEasings: [GlyphEasing] = [.ease]
     var transitionDelays: [Float] = [0]
-    var animation: GlyphAnimation? = nil
+    /// The slot of the animation it runs, or -1.
+    var animationSlot: Int32 = -1
 
     func value(_ property: GlyphProperty) -> SIMD8<Float> {
       switch property {
@@ -417,7 +439,8 @@ public struct AnimatedGlyphPlayer {
     let node = self.style.nodes[index]
     var s = PartStyle()
     s.opacity[0] = node.opacity
-    for rule in self.style.rules where rule.matches(node) && rule.conditions.allSatisfy(self.holds) {
+    for (ruleIndex, rule) in self.style.rules.enumerated() where rule.matches(node) && rule.conditions.allSatisfy(self.holds) {
+      var slot = self.ruleSlotBase[ruleIndex]
       for decl in rule.declarations {
         switch decl {
         case .transform(let t): s.transform = t.packed
@@ -432,7 +455,8 @@ public struct AnimatedGlyphPlayer {
           s.transitionProperties = p; s.transitionDurations = d; s.transitionEasings = e; s.transitionDelays = delay
         case .transitionDuration(let d): if !d.isEmpty { s.transitionDurations = d }
         case .transitionDelay(let d): if !d.isEmpty { s.transitionDelays = d }
-        case .animation(let a): s.animation = a
+        case .animation(let a):
+          if a != nil { s.animationSlot = Int32(slot); slot += 1 } else { s.animationSlot = -1 }
         }
       }
     }
@@ -453,20 +477,22 @@ public struct AnimatedGlyphPlayer {
       let old = self.computed[i]
 
       // Animations restart when the name they run changes.
-      let running = self.animations[i]
-      if let a = new.animation {
-        if running?.animation.keyframes !== a.keyframes || !animate {
-          self.animations[i] = (a, now)
+      let running = Int(self.animationIndex[i])
+      let slot = Int(new.animationSlot)
+      if slot >= 0 {
+        if running < 0 || self.slotKeyframes[running] !== self.slotKeyframes[slot] || !animate {
+          self.animationIndex[i] = Int32(slot)
+          self.animationStart[i] = now
           changed = true
         } else {
-          self.animations[i]!.animation = a
+          self.animationIndex[i] = Int32(slot)
         }
-      } else if running != nil {
+      } else if running >= 0 {
         changed = changed || self.inEffect(i)
-        self.animations[i] = nil
+        self.animationIndex[i] = -1
       }
       if animationsOnly {
-        self.computed[i].animation = new.animation
+        self.refreshMotion(i)
         continue
       }
 
@@ -497,6 +523,7 @@ public struct AnimatedGlyphPlayer {
         )
       }
       self.computed[i] = new
+      self.refreshMotion(i)
     }
 
     if self.style.hasMorph {
@@ -509,7 +536,8 @@ public struct AnimatedGlyphPlayer {
 
   /// Whether a part's animation still shows: running, or holding its last frame.
   private func inEffect(_ i: Int) -> Bool {
-    guard let (a, start) = self.animations[i] else { return false }
+    guard self.animationIndex[i] >= 0 else { return false }
+    let a = self.slots[Int(self.animationIndex[i])], start = self.animationStart[i]
     if a.fillsForwards || a.iterations.isInfinite { return true }
     let rate = Double(max(self.speed, 0.05))
     return self.now < start + Double(a.delay + a.duration * a.iterations) / rate
@@ -539,19 +567,22 @@ public struct AnimatedGlyphPlayer {
     if let t = self.transitions[i * 4 + property.rawValue], self.now < t.end {
       return t.value(at: self.now)
     }
-    if let (animation, start) = self.animations[i],
-       let v = Self.keyframeValue(animation, property, elapsed: self.now - start, speed: self.speed, underlying: base) {
+    let k = Int(self.animationIndex[i])
+    if k >= 0,
+       let v = self.keyframeValue(k, property, elapsed: self.now - self.animationStart[i], underlying: base) {
       return v
     }
     return base
   }
 
-  private static func keyframeValue(
-    _ a: GlyphAnimation, _ property: GlyphProperty, elapsed: Double, speed: Float, underlying: SIMD8<Float>
+  private func keyframeValue(
+    _ k: Int, _ property: GlyphProperty, elapsed: Double, underlying: SIMD8<Float>
   ) -> SIMD8<Float>? {
-    let stops = a.keyframes.stops[property.rawValue]
-    guard !stops.isEmpty else { return nil }
-    let rate = Double(max(speed, 0.05))
+    let a = self.slots[k]
+    let count = Int(a.stopCount[property.rawValue])
+    guard count > 0 else { return nil }
+    let first = Int(a.stopStart[property.rawValue])
+    let rate = Double(max(self.speed, 0.05))
     let duration = Double(a.duration) / rate
     let t = elapsed - Double(a.delay) / rate
     var progress: Float
@@ -566,8 +597,9 @@ public struct AnimatedGlyphPlayer {
     }
     // the stops, with the underlying value where the first and last are missing
     var prevOffset: Float = 0, prevValue = underlying
-    if stops[0].offset <= 0 { prevValue = stops[0].value }
-    for stop in stops {
+    if self.stopData[first].offset <= 0 { prevValue = self.stopData[first].value }
+    for j in first..<(first + count) {
+      let stop = self.stopData[j]
       if stop.offset < progress || (stop.offset == 0 && progress == 0) {
         prevOffset = stop.offset; prevValue = stop.value
         continue
@@ -582,17 +614,92 @@ public struct AnimatedGlyphPlayer {
     return prevValue + (underlying - prevValue) * a.easing(u)
   }
 
-  /// Fills `poses` with where every part is now.
+  /// Where a part is now, worked out in full.
+  private func pose(_ i: Int) -> GlyphPose {
+    GlyphPose(
+      transform: GlyphTransform(packed: self.presented(i, .transform)),
+      opacity: self.presented(i, .opacity)[0],
+      dashOffset: self.presented(i, .dashOffset)[0],
+      dashArray: self.computed[i].hasDashArray
+        ? SIMD2(self.presented(i, .dashArray)[0], self.presented(i, .dashArray)[1]) : nil,
+      stroke: self.computed[i].stroke, origin: self.computed[i].origin, fillBox: self.computed[i].fillBox
+    )
+  }
+
+  /// Every part's pose, worked out in full: what `updatePoses` must equal.
+  package func fullPoses() -> [GlyphPose] {
+    self.style.nodes.indices.map { self.pose($0) }
+  }
+
+  /// Fills `poses` with where every part is now: a part that is not moving and has not changed
+  /// keeps its pose.
   package mutating func updatePoses() {
     for i in self.style.nodes.indices {
-      let s = self.computed[i]
-      self.poses[i] = GlyphPose(
-        transform: GlyphTransform(packed: self.presented(i, .transform)),
-        opacity: self.presented(i, .opacity)[0],
-        dashOffset: self.presented(i, .dashOffset)[0],
-        dashArray: s.hasDashArray ? SIMD2(self.presented(i, .dashArray)[0], self.presented(i, .dashArray)[1]) : nil,
-        stroke: s.stroke, origin: s.origin, fillBox: s.fillBox
-      )
+      let moving = self.now < self.motionEnd[i]
+      if !moving, self.posesValid[i] { continue }
+      self.poses[i] = self.pose(i)
+      self.posesValid[i] = !moving
+    }
+    #if DEBUG
+    if Self.verifies {
+      let full = self.fullPoses()
+      for i in full.indices {
+        precondition(self.poses[i].isIdentical(to: full[i]), "glyph \(self.glyph) part \(i) pose differs from a full recompute")
+      }
+    }
+    #endif
+  }
+
+  #if DEBUG
+  private static let verifies = ProcessInfo.processInfo.environment["METALGRAPHICS_GLYPH_VERIFY"] == "1"
+  #endif
+
+  /// Works out until when a part moves, and drops its settled pose.
+  private mutating func refreshMotion(_ i: Int) {
+    var end = -Double.infinity
+    for p in 0..<4 { if let t = self.transitions[i * 4 + p] { end = max(end, t.end) } }
+    let k = Int(self.animationIndex[i])
+    if k >= 0 {
+      let a = self.slots[k]
+      if a.fillsForwards || a.iterations.isInfinite {
+        end = .infinity
+      } else {
+        let rate = Double(max(self.speed, 0.05))
+        end = max(end, self.animationStart[i] + Double(a.delay + a.duration * a.iterations) / rate)
+      }
+    }
+    self.motionEnd[i] = end
+    self.posesValid[i] = false
+  }
+
+  /// One animation the glyph's rules name, as plain numbers.
+  private struct AnimationSlot {
+    var duration: Float, delay: Float, iterations: Float
+    var easing: GlyphEasing
+    var fillsBackwards: Bool, fillsForwards: Bool
+    /// Where its stops of each property lie in `stopData`.
+    var stopStart: SIMD4<Int32>, stopCount: SIMD4<Int32>
+  }
+
+  private mutating func buildSlots() {
+    self.slots.removeAll(); self.stopData.removeAll(); self.slotKeyframes.removeAll(); self.ruleSlotBase.removeAll()
+    for rule in self.style.rules {
+      self.ruleSlotBase.append(self.slots.count)
+      for decl in rule.declarations {
+        guard case .animation(let a?) = decl else { continue }
+        var start = SIMD4<Int32>(repeating: 0), count = SIMD4<Int32>(repeating: 0)
+        for p in GlyphProperty.allCases {
+          let stops = a.keyframes.stops[p.rawValue]
+          start[p.rawValue] = Int32(self.stopData.count)
+          count[p.rawValue] = Int32(stops.count)
+          self.stopData.append(contentsOf: stops)
+        }
+        self.slots.append(AnimationSlot(
+          duration: a.duration, delay: a.delay, iterations: a.iterations, easing: a.easing,
+          fillsBackwards: a.fillsBackwards, fillsForwards: a.fillsForwards, stopStart: start, stopCount: count
+        ))
+        self.slotKeyframes.append(a.keyframes)
+      }
     }
   }
 
@@ -603,10 +710,23 @@ public struct AnimatedGlyphPlayer {
     let count = self.style.nodes.count
     self.computed = [PartStyle](repeating: PartStyle(), count: count)
     self.transitions = [Transition?](repeating: nil, count: count * 4)
-    self.animations = [(animation: GlyphAnimation, start: Double)?](repeating: nil, count: count)
+    self.buildSlots()
+    self.animationIndex = [Int32](repeating: -1, count: count)
+    self.animationStart = [Double](repeating: 0, count: count)
+    self.motionEnd = [Double](repeating: -.infinity, count: count)
+    self.posesValid = [Bool](repeating: false, count: count)
     self.poses = [GlyphPose](repeating: GlyphPose(), count: count)
     self.flags[GlyphFlag.loop.rawValue] = self.isLooping
     self.release()
     self.restyle(animate: false)
+  }
+}
+
+extension GlyphPose {
+  /// Whether every field is equal.
+  fileprivate func isIdentical(to o: GlyphPose) -> Bool {
+    self.transform.packed == o.transform.packed && self.opacity == o.opacity && self.dashOffset == o.dashOffset
+      && self.dashArray == o.dashArray && self.stroke == o.stroke && self.origin == o.origin
+      && self.fillBox == o.fillBox
   }
 }
