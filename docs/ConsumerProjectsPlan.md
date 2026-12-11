@@ -1,6 +1,6 @@
 # Consumer projects plan
 
-Status: phases 1–4 built (December 2026); the rest in progress. Goal: build apps in their own repositories on MetalGraphics, with
+Status: phases 1–5 built (December 2026); the rest in progress. Goal: build apps in their own repositories on MetalGraphics, with
 Claude as comfortable in them as it is here: the same skills, the same MCP tools, headless tests
 and smoke checks from the first commit, and library changes made in the library, not copied into an
 app.
@@ -279,6 +279,17 @@ As built (phase 4):
 
 Done when it runs `ViewportClient` and one scaffolded app, and fails on a deliberately broken
 public API.
+
+As built (phase 5):
+
+- `Tools/test-consumers.py` (`--plan`, `--only`, `--jobs`, `--no-template`) finds `Examples/*`,
+  the folders beside this checkout and beside the main one (from a worktree) that depend on it by
+  path, and an app scaffolded from the template. A sibling pointed at another checkout is copied
+  and pointed here, so a worktree tests its own library.
+- `ViewportClient` keeps its shape: it is the sample of hosting `RetainedWindowContent` in a
+  window of the app's own, which the template does not show. It is built; it has no tests.
+- Checked: both pass (35 s); with `MetalApplication.run` made `package` again, the template fails
+  to build and the run exits 1.
 
 ### 6. The Agent app drives apps from any repo
 
