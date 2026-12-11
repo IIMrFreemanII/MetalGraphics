@@ -1,0 +1,58 @@
+# __APP__
+
+__APP__ is a macOS app built on MetalGraphics, the retained-mode Metal UI library in
+`__LIBRARY__` (its checkout beside this folder; `<MetalGraphics>` in the plugin's skills).
+<!-- Replace this line with what the app is for and who uses it. -->
+
+## Build and test
+
+One SwiftPM package. `swift run __APP__` runs it.
+
+| What | Command |
+|---|---|
+| Model and logic, no UI (milliseconds) | `swift test --filter __APP__CoreTests` |
+| The app headless: end to end, goldens, design lint, smoke in memory | `swift test --filter __APP__Tests` |
+| Smoke through MCP, as an agent drives it (seconds) | `swift run __APP__Smoke --build` |
+| Everything | `swift test` |
+
+Run what a change can break, not everything; before finishing a feature, all of the above. Golden
+images are recorded with `RECORD_SNAPSHOTS=1 swift test --filter <the tests>`; read them before
+committing. Say in the summary what was not run.
+
+## Layout
+
+- `Sources/__APP__Core`: the model and its rules, Foundation only. Logic goes here first.
+- `Sources/__APP__`: windows, `@Component`s, `AppActions` (the edits every surface calls) and
+  `__APP__Automation` (the commands).
+- `Sources/__APP__SmokeChecks`, `Sources/__APP__Smoke`, `Tests/SmokeScenarios/__APP__`: smoke checks.
+- `Tests/__APP__CoreTests`, `Tests/__APP__Tests`: unit tests; end-to-end, goldens, design lint.
+
+## Writing UI
+
+The UI looks like SwiftUI and is not: a `@Component`'s `body` is read by a macro and never run,
+state writes are compiled into setters, nothing is diffed. Before writing or changing UI code,
+load the `metalgraphics:ui-authoring` skill; for its look, `metalgraphics:design-system` (theme
+roles only, never a colour written out; reuse the library's components); for anything per frame,
+`metalgraphics:performance`; to test it, `metalgraphics:ui-tests`. Report a change's per-frame
+cost in the summary.
+
+**A component the library lacks goes into the library** (`__LIBRARY__`), public, with a story,
+never into this app as a copy. Edit it there and run its tests; this app picks it up on the next
+build.
+
+## Automation
+
+Before adding or changing a feature, invoke the `automation-first` skill. Drive the app with the
+`metalgraphics:app-control` skill and the `mcp__metalgraphics__*` tools (`launch` with this
+folder's `.build/debug/__APP__` and `build: true`, then `relaunch` after each edit).
+
+Every feature ships, in the same change, with:
+
+- its actions and state as `__app__.*` commands in `__APP__Automation`, calling `AppActions` (the
+  UI's own path), and `__app__.inspect` updated;
+- every control reachable by label (its text, a field's prompt, or `.help` on an icon);
+- a line in `docs/Automation.md`;
+- a test (end to end in `Tests/__APP__Tests` through `HeadlessApp` or the commands);
+- a smoke check in `Sources/__APP__SmokeChecks/__APP__Smoke.swift`;
+- state that survives `relaunch` (`state.save` / `state.restore`);
+- a live check through MCP once, with `perf` showing the app goes idle.

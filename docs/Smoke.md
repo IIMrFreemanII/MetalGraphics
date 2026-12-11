@@ -171,11 +171,12 @@ JSON scenarios to tell which commands a smoke check exercises (`Run.scene.add(â€
 
 An app in its own package uses the same runner and checks through two products of the library:
 `MetalGraphicsSmoke` (suites, checks, the runner's command line `SmokeMain`) and
-`MetalGraphicsSmokeInProcess` (the in-memory tests). The app keeps its suite in a library target,
+`MetalGraphicsSmokeInProcess` (the in-memory tests). The app keeps its suite in a library target of its own,
 a two-line smoke executable, and a test:
 
 ```swift
-// Sources/SmokeChecks/MyAppSmoke.swift (target SmokeChecks, depends on MetalGraphicsSmoke)
+// Sources/MyAppSmokeChecks/MyAppSmoke.swift (target MyAppSmokeChecks, depends on MetalGraphicsSmoke;
+// target names must not clash with the library's, which has a SmokeChecks)
 import MetalGraphicsSmoke
 public enum MyAppSmoke {
   public static let suite = SmokeSuite("MyApp", width: 1200, height: 800,
@@ -184,9 +185,9 @@ public enum MyAppSmoke {
   }
 }
 
-// Sources/MyAppSmoke/main.swift (executable, depends on SmokeChecks)
+// Sources/MyAppSmoke/main.swift (executable, depends on MyAppSmokeChecks)
 import MetalGraphicsSmoke
-import SmokeChecks
+import MyAppSmokeChecks
 await SmokeMain.run([MyAppSmoke.suite], command: "swift run MyAppSmoke")
 
 // Tests/MyAppTests/SmokeTests.swift

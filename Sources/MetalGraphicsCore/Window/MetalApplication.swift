@@ -1,10 +1,11 @@
 import AppKit
 import os
 
-/// Owns the scene windows of the package's AppKit executables. Each window keeps its own
-/// renderer and scene storage, including windows opened from the same group declaration.
+/// Owns the scene windows of an AppKit app: the library's executables and apps built on it
+/// (`RetainedApplication.run(scenes:setup:menus:)`). Each window keeps its own renderer and scene
+/// storage, including windows opened from the same group declaration.
 @MainActor
-package final class MetalApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
+public final class MetalApplication: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private struct SavedWindow: Codable {
     let sceneID: String
     let frame: String
@@ -48,7 +49,10 @@ package final class MetalApplication: NSObject, NSApplicationDelegate, NSWindowD
     super.init()
   }
 
-  package static func run(
+  /// Runs the app: opens (or restores) the scenes' windows, calls `setup` before the first one,
+  /// installs the menu bar (`menus` adds the app's items to the main and File menus), and never
+  /// returns.
+  public static func run(
     scenes: [AppScene],
     shouldClose: @escaping @MainActor (String) -> Bool = { _ in true },
     shouldQuit: @escaping @MainActor () -> Bool = { true },
@@ -67,12 +71,12 @@ package final class MetalApplication: NSObject, NSApplicationDelegate, NSWindowD
     withExtendedLifetime(delegate) { app.run() }
   }
 
-  package func applicationDidFinishLaunching(_ notification: Notification) {
+  public func applicationDidFinishLaunching(_ notification: Notification) {
     self.restoreWindows()
     if !Self.launchesInBackground { NSApplication.shared.activate() }
   }
 
-  package func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+  public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     true
   }
 
@@ -140,7 +144,7 @@ package final class MetalApplication: NSObject, NSApplicationDelegate, NSWindowD
     window.makeKeyAndOrderFront(nil)
   }
 
-  package func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+  public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     if flag { return true }
     if let existing = self.hosted.last {
       self.show(existing.window)
@@ -150,19 +154,19 @@ package final class MetalApplication: NSObject, NSApplicationDelegate, NSWindowD
     return false
   }
 
-  package func windowDidBecomeKey(_ notification: Notification) {
+  public func windowDidBecomeKey(_ notification: Notification) {
     guard let window = notification.object as? NSWindow,
           let index = self.hosted.firstIndex(where: { $0.window === window }) else { return }
     let entry = self.hosted.remove(at: index)
     self.hosted.append(entry)
   }
 
-  package func windowShouldClose(_ sender: NSWindow) -> Bool {
+  public func windowShouldClose(_ sender: NSWindow) -> Bool {
     guard let entry = self.hosted.first(where: { $0.window === sender }) else { return true }
     return self.shouldClose(entry.sceneID)
   }
 
-  package func windowWillClose(_ notification: Notification) {
+  public func windowWillClose(_ notification: Notification) {
     guard let window = notification.object as? NSWindow,
           let index = self.hosted.firstIndex(where: { $0.window === window }) else { return }
     self.hosted.remove(at: index).content.close()
@@ -183,7 +187,7 @@ package final class MetalApplication: NSObject, NSApplicationDelegate, NSWindowD
     }
   }
 
-  package func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+  public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     // Closing the final window has already run its close check.
     guard self.hosted.isEmpty || self.shouldQuit() else { return .terminateCancel }
     // Capture the windows while they are still open, before AppKit starts tearing them down.

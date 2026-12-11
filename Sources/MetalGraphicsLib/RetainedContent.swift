@@ -124,7 +124,7 @@ extension RootViewRenderer {
 
 /// The retained UI's names for the window host's types.
 public typealias RetainedScene = AppScene
-package typealias RetainedApplication = MetalApplication
+public typealias RetainedApplication = MetalApplication
 public typealias RetainedLayerView = MetalWindowView
 
 extension AppScene {
