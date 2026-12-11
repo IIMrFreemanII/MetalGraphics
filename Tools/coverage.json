@@ -33,54 +33,6 @@
     "Edit > Redo": "the library forwards ⇧⌘Z to the focused text element; an app with its own history maps it"
   },
   "apps": {
-    "Renderer": {
-      "launch": {
-        "width": 1360,
-        "height": 810
-      },
-      "menus": {
-        "File > New Scene": "scene.new",
-        "File > Open Scene…": "scene.open",
-        "File > Save Scene": "scene.save",
-        "File > Save Scene As…": "scene.save",
-        "Edit > Undo": "scene.undo",
-        "Edit > Redo": "scene.redo",
-        "Object > Add Cube": "scene.add",
-        "Object > Add Sphere": "scene.add",
-        "Object > Add Plane": "scene.add",
-        "Object > Duplicate Selection": "scene.duplicate",
-        "Object > Delete Selection": "scene.delete",
-        "Workspace > Show Chat": "workspace.toggleChat",
-        "Workspace > Hide Chat": "workspace.toggleChat",
-        "Workspace > Show Outliner": "workspace.showPanel",
-        "Workspace > Show Inspector": "workspace.showPanel",
-        "Workspace > Show Lights": "workspace.showPanel",
-        "Workspace > Show Shader": "workspace.showPanel",
-        "Workspace > Show Renders": "workspace.showPanel",
-        "Workspace > New Viewport": "workspace.newViewport",
-        "Workspace > Reset Panel Layout": "workspace.resetLayout"
-      },
-      "unexercised": {
-        "chat.send": "starts a real Claude turn, which costs the user's usage",
-        "chat.stop": "needs a running Claude turn",
-        "chat.decide": "needs a pending approval from a real Claude turn",
-        "chat.undo": "needs a finished Claude turn",
-        "chat.rewind": "needs a finished Claude turn",
-        "chat.runPlan": "needs a plan from a real Claude turn",
-        "chat.inline": "starts a real Claude turn for an inline edit",
-        "chat.accept": "needs a change proposed by a real inline turn",
-        "chat.reject": "needs a change proposed by a real inline turn"
-      },
-      "ignoreMenus": {
-        "Object > Claude > *": "an agent action: starts a real Claude turn, which costs the user's usage (agent.actions lists the same actions; the smoke checks read them)"
-      }
-    },
-    "Editor": {
-      "menus": {
-        "File > Open Folder…": "editor.openFolder",
-        "File > Close Folder": "editor.closeFolder"
-      }
-    },
     "Demo": {
       "menus": {
         "File > New Window": "demo.openWindow",

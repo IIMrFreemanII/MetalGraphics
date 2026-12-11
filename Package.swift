@@ -25,17 +25,17 @@ let package = Package(
     .library(name: "MetalGraphicsTesting", targets: ["MetalGraphicsTesting"]),
     .library(name: "MetalGraphicsSmoke", targets: ["MetalGraphicsSmoke"]),
     .library(name: "MetalGraphicsSmokeInProcess", targets: ["MetalGraphicsSmokeInProcess"]),
+    .library(name: "AppGraph", targets: ["AppGraph"]),
+    .library(name: "EditorCore", targets: ["EditorCore"]),
     .library(name: "MetalGraphicsAgent", targets: ["MetalGraphicsAgent"]),
     .library(name: "MetalGraphicsAgentUI", targets: ["MetalGraphicsAgentUI"]),
     .executable(name: "MetalGraphicsMCP", targets: ["MetalGraphicsMCP"]),
     .executable(name: "Smoke", targets: ["Smoke"]),
     .library(name: "ReactiveUI", targets: ["ReactiveUI"]),
     .executable(name: "Demo", targets: ["Demo"]),
-    .executable(name: "Editor", targets: ["Editor"]),
     .executable(name: "Storybook", targets: ["Storybook"]),
     .executable(name: "Agent", targets: ["Agent"]),
     .executable(name: "ImmediateStorybook", targets: ["ImmediateStorybook"]),
-    .executable(name: "Renderer", targets: ["Renderer"]),
     .executable(name: "Profiler", targets: ["Profiler"]),
     .library(name: "ProfilerRuntime", targets: ["ProfilerRuntime"]),
     .library(name: "ProfilerModel", targets: ["ProfilerModel"]),
@@ -143,17 +143,8 @@ let package = Package(
       swiftSettings: swiftSettings,
       plugins: ["MetalShaders"]
     ),
-    .executableTarget(
-      name: "Renderer", dependencies: ["MetalGraphicsLib", "MetalGraphicsRendering", "MetalGraphicsAutomation", "AppGraph", "MetalGraphicsAgent", "MetalGraphicsAgentUI"],
-      swiftSettings: swiftSettings
-    ),
     .testTarget(
       name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore"],
-      swiftSettings: swiftSettings
-    ),
-    .testTarget(
-      name: "RendererTests", dependencies: ["Renderer", "MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore", "MetalGraphicsAutomation", "AppGraph", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAgent", "MetalGraphicsAgentUI"],
-      exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
 
@@ -189,24 +180,6 @@ let package = Package(
     // Foundation only, so its tests need no window.
     .target(name: "EditorCore", swiftSettings: swiftSettings),
 
-    // Swift source as a parse tree, for the editor's outline and folding. The one target linking
-    // swift-syntax's parser: only the Editor and its tests build it.
-    .target(
-      name: "SwiftCodeModel",
-      dependencies: [
-        .product(name: "SwiftSyntax", package: "swift-syntax"),
-        .product(name: "SwiftParser", package: "swift-syntax"),
-      ],
-      swiftSettings: swiftSettings
-    ),
-
-    // The Swift editor: `swift run Editor [folder]`. See docs/Editor.md.
-    .executableTarget(
-      name: "Editor",
-      dependencies: ["MetalGraphicsLib", "ReactiveUI", "EditorCore", "SwiftCodeModel", "MetalGraphicsAutomation", "MetalGraphicsAgent", "MetalGraphicsAgentUI"],
-      swiftSettings: swiftSettings,
-      linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
-    ),
 
     // The chats and Claude Code for the apps, apart from them, driving one over its agent link:
     // `swift run Agent`. See docs/AgentModule.md ▸ The Agent app.
@@ -285,13 +258,7 @@ let package = Package(
       exclude: ["__Snapshots__"],
       swiftSettings: swiftSettings
     ),
-    .testTarget(name: "EditorCoreTests", dependencies: ["EditorCore", "SwiftCodeModel"], swiftSettings: swiftSettings),
-    .testTarget(
-      name: "EditorTests",
-      dependencies: ["Editor", "EditorCore", "MetalGraphicsLib", "MetalGraphicsCore", "ReactiveUI", "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke", "MetalGraphicsAutomation", "MetalGraphicsTesting"],
-      exclude: ["__Snapshots__"],
-      swiftSettings: swiftSettings
-    ),
+    .testTarget(name: "EditorCoreTests", dependencies: ["EditorCore"], swiftSettings: swiftSettings),
     .testTarget(
       name: "ReactiveUIMacrosTests",
       dependencies: [

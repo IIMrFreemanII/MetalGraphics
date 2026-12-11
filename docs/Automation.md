@@ -2,101 +2,6 @@
 
 `MetalGraphicsAutomation` exposes a running app's retained UI and registered commands through a local socket. `MetalGraphicsMCP` connects those sessions to MCP clients over stdio. Both modes use the real retained input pipeline. Headless sessions render offscreen with Metal and advance a deterministic clock. Live sessions operate on existing window threads and AppKit windows.
 
-## Renderer selection and agent editing
-
-`scene.inspect` returns `selectedIDs` (ordered, last is primary), legacy `selection`, `documentID`, and a monotonic scene `revision`. Manual selection/navigation leave that revision alone; scene edits, agent camera edits, undo, and redo advance it. Opening/replacing a document changes its identity. Headless transport metadata uses `automationRevision` and preserves the application revision.
-
-Select several objects with `scene.select` arguments `{"ids":["UUID-1","UUID-2"]}`, or toggle one with `{"id":"UUID-1","extending":true}`. Actual viewport and scene-row selection uses Command-click. Duplicate/delete operate on all selected IDs; Inspector and gizmos edit the primary.
-
-Use `command` named `scene.applyPatch` for one atomic undo step:
-
-```json
-{
-  "documentID": "DOCUMENT-UUID-FROM-SCENE-INSPECT",
-  "expectedRevision": 12,
-  "operations": [
-    {"op":"transform","id":"OBJECT-UUID","position":[1,2,3],"scale":[2,2,2]},
-    {"op":"transform","id":"OTHER-UUID","color":[0.2,0.4,0.8]},
-    {"op":"shadows","enabled":true}
-  ]
-}
-```
-
-The 1–256 operations are validated on a copy and committed together under the document lock. Invalid fields, missing IDs, nonfinite values, and noninvertible transforms reject the entire patch. `scene_conflict` means identity or revision changed. No-op patches preserve history and revision. Supported operations:
-
-| `op` | Fields |
-| --- | --- |
-| `transform` | Required `id`; optional `position`, `rotation` (degrees), `scale`, `color` (RGB 0…1), `name` |
-| `add` | Required `shape` (`cube`, `sphere`, `plane`); optional unique `id` and the object fields above |
-| `delete` | Required `id` |
-| `light` | Required nonzero finite `direction` |
-| `shadows` | Required boolean `enabled` |
-
-### Chat
-
-An app's agent session is driven by `chat.*` commands, the same paths the Agent app's chat panel uses (the apps have no chat panel of their own). Each returns the chat as `chat.inspect` does: its ID, title, mode, model, whether a turn runs, the live status, whether an approval is pending, the chats, and every turn with its message, references, plan, status, `canUndo`, and blocks (text, thinking, tool calls with summary/status/result/touched URIs, renders, diffs, approvals, proposals, mid-turn messages and notices).
-
-| Command | Arguments |
-| --- | --- |
-| `chat.inspect` | Optional `chatID` (default: the selected chat) |
-| `chat.new`, `chat.select` | `chatID` for select |
-| `chat.send` | `text`; optional `references` (`mg://` URIs) and `images` (absolute PNG paths). Starts a turn, or reaches the running turn of that chat at its next step |
-| `chat.stop` | Interrupts the running turn |
-| `chat.mode`, `chat.model`, `chat.effort` | `mode`: `ask`, `auto` or `plan`; `model`: an alias or ID, empty for the default (`claude-opus-5-5`, Opus 5.5); `effort`: `low`, `medium`, `high`, `xhigh` or `max`, empty or `default` for the CLI's own. `chat.inspect` reports `model` (as set, or null), `runsModel` (what turns run) and `effort`; a new chat takes both from the one before |
-| `chat.decide` | `decision`: `allowOnce`, `allowForTurn` or `deny`, for the pending approval |
-| `agent.apps` (Agent app) | the apps serving an agent link (`app`, `pid`), the connected one and the status |
-| (Agent app socket) | a live Agent app publishes a record of mode `agent-app` (not an automation session; `AutomationDiscovery.agentApps()`); its one op, `agent.connectTo {app}`, is what an app with no Agent app attached sends to bring it |
-| `agent.sweeps` (Agent app) | the connected (or `app`'s) templates (`id`, `title`, `batch`, `items`) and runs (`id`, `chatID`, `title`, `state`, `done`, `total`, `spentUSD`, `turns`, `findings`, `reportPath`) |
-| `agent.sweep.start` (Agent app) | `template` (with optional `uris`), or `title`, `prompt`, `uris`, `batch`; optional `budget` (USD) and `maxTurns`: starts a read-only sweep in a chat of its own; returns the run. `agent.sweep.status {id}` adds its `findings` (`uri`, `severity`, `note`); `agent.sweep.pause`, `.resume`, `.cancel {id}`. `chat.inspect` on a sweep chat reports `sweep` |
-| `agent.launchable` (Agent app) | the apps it can build and start (Storybook, Renderer, ImmediateStorybook, Editor, Demo, and those added from a folder) plus any other serving a link: `app`, `running`, `pid`, `folder` (for an app in a package of its own) |
-| `agent.apps.add` (Agent app) | `folder` (absolute): a Swift package beside the library (an app in a repository of its own); its executable products but the `…Smoke` runners become launchable, built and started in that folder. "Add App Folder…" in the sidebar. Fails with `no_package` or `no_executable`. Apps connected from another folder are remembered too. |
-| `agent.apps.forget` (Agent app) | `app`: forgets an app added from a folder (its sidebar row's "Forget"). |
-| `agent.launch` (Agent app) | `app`: connect to it, building (`swift build --product`) and starting it first when it is not running; fails with `build_failed` (the build's summary), `launch_failed`, `launch_timeout`, `not_launchable` or `no_source` (a release build) |
-| `agent.connect` / `agent.disconnect` (Agent app) | `app`: connect to that app, keeping the others, and select it (its own session and chats); `agent.disconnect` takes an optional `app` (default: the selected one); `agent.apps` and `agent.status` list `connections`; `agent.status` reports `phase` (disconnected, launching, connected, building, relaunching, waiting: the app quit and it reattaches to its next instance, failed), `status`, `connected`, `launching`, `tools` |
-| `chat.answer` | `choices` (labels of the options) and/or `text` (when the question allows an answer of the user's own), for the pending `ask_user` question; `chat.inspect` reports it as `pendingQuestion` (`question`, `options`, `allowOther`, `multiSelect`) |
-| `chat.undo`, `chat.rewind`, `chat.runPlan` | `turn`: the turn number |
-| `chat.export` | `path` (absolute): writes the chat as Markdown (messages, replies, tool lines, diffs, checks, the summary), its renders and images in a `<name> files/` folder beside it; returns `path` |
-| `chat.prompts`, `chat.savePrompt`, `chat.deletePrompt` | the saved prompts (`name`, `text`; `prompts.json` beside the app's chats); `savePrompt` takes `text` and optional `name` (default: the text's first line; an existing name is replaced); `deletePrompt` takes `name` |
-| `chat.attach` / `chat.detach` | `app`: another connected app whose tools this chat uses, as `<app>_<tool>` (the Agent app refuses an app that is not connected or is the chat's own); `chat.inspect` reports `apps` |
-| `chat.queue` / `chat.unqueue` | `text`, optional `references`: queues a message to start the next turn once the running one completes (sent at once when none runs; a stopped or failed turn leaves the queue); `index`: removes one. `chat.inspect` reports `queued` (`text`, `references`) |
-| `chat.resend` | `turn`, optional `text`: rewinds to before that turn and sends its message again, or `text` instead |
-| `chat.branch` | `turn`: a new chat holding the turns up to it in a fresh Claude Code session (seeded as a rewind is), with the same mode, model and effort; the chat itself stays. Returns the new chat; `chat.inspect` reports `parent` (`chatID`, `title`, `turn`) |
-| `chat.fold` | `turn`, `folded`: folds or unfolds a turn (a folded one shows its message, final reply and summary card; "Show n steps" opens it). `chat.inspect`'s turns report `folded`: by default every finished turn but the newest is folded |
-| `chat.summarize` | none (optional `chatID`): Claude summarizes the chat in a short turn, then a new chat starts that carries the summary into its first turn (`continues`); returns the new chat. `busy` while a turn runs, `invalid_arguments` with no turns, `summary_failed` when the turn gave no text. `chat.inspect` reports each turn's `usage` (`input`, `output`, `cacheRead`, `cacheCreation`, `context`, `contextWindow`), the chat's `context` (`used`, `window`: how full its Claude Code session is) and `continues` (`chatID`, `title`) |
-| `chat.verify` | `turn`: runs the checks that turn's summary lists as not run (through the app's tools, no Claude turn) and moves each into its checks; `busy` while a turn runs, `invalid_arguments` when there is nothing to verify. Each turn in `chat.inspect` has `summary`: null, or `files` (`path`, `added`, `removed`, `created`), `items` (URIs), `checks` (`tool`, `title`, `passed`: true, false or null for a capture or render, `detail`), `unchecked` (`tool`, `title`, `reason`), `verifying` |
-| `chat.events` | none: the run's `recent` app events and the chat's `idle` ones (events that arrived with no turn running) |
-| `chat.inline` | `uri` (an `mg://` reference), `text`: an inline edit in a hidden chat; its changes are proposed, not made |
-| `chat.accept`, `chat.reject` | none: the chat's latest pending change proposal |
-| `agent.tools` | none: the app's agent tools (`name`, `description`, `inputSchema`, `effect`) |
-| `agent.call` | `tool`, `arguments`: one tool call outside a chat turn, run as Auto; answers `content`, `isError`, `touched` |
-| (agent `ui_*` tools) | through `agent.call`: `ui_inspect`, `ui_act`, `ui_wait`, `ui_capture`, `ui_audit` drive the app's own interface from its agent, on these same operations in process (`ui_inspect` ids are short, `e12`, within the `window` it names, and the other tools take them back); `ui_act` refuses the chat panel, its cards, the inline prompt and Quit/Close/Claude menu keys ([AgentModule.md](AgentModule.md#the-apps-interface-ui_)) |
-| `agent.actions`, `agent.act` | optional `uris`; `title` and `uris`: the inline actions for those items, and running one |
-
-These commands come from the shared agent module (`MetalGraphicsAgent`), so every app that adopts it has them; see
-[AgentModule.md](AgentModule.md).
-
-A turn runs Claude Code with the user's sign-in; a headless launch works the same way. `Tools/mcp_client.py` can send a message and poll `chat.inspect` until `running` is false. The tools the agent itself calls, its tool bridge and references are described in [Renderer.md](Renderer.md#chat-with-claude).
-
-### Viewport shading, projection and views
-
-Routed to a viewport like the `camera.*` commands (`viewportID` optional with one viewport):
-
-- `viewport.setShading` `{"shading": "clay"}`: `lit`, `unlit`, `normals`, `wireframe`, `clay`.
-- `viewport.setProjection` `{"projection": "orthographic"}`: or `perspective`.
-- `viewport.setOverlays` `{"grid": false, "hover": false}`: any of `grid`, `gizmos`, `hover`.
-- `view.snap` `{"axis": "+y"}`: look down an axis at once (`+x -x +y -y +z -z`), no animation.
-- `scene.renameObject` `{"id": "<uuid>", "name": "Hero"}`: one undo step; a taken name gets a number.
-- `camera.set` also takes `"projection"`, and pitch may reach ±π/2. Camera snapshots carry
-  `projection`; `scene.inspect` adds `viewportOptions`, by viewport id: `shading`, `projection`,
-  `grid`, `gizmos`, `hover`.
-- The chat's `render_view` tool takes an optional `shading` (default `lit`).
-
-### Held input and free flight
-
-Both live and headless `act` accept `click`/`drag` with `button: "left"|"right"|"middle"` and `modifiers`. For held gestures, send `mouseDown`, `pointer`, `mouseUp`, `keyDown`, and `keyUp`. Right mouse captured in the viewport enables look; WASD moves relative to the camera, Q/E vertically, Shift boosts speed. Release every held key/button in cleanup. Escape, focus loss and unmount stop navigation. F frames the primary selection when the viewport has keyboard focus.
-
-Headless held inputs default to zero settling frames. Use `step` with `frames` and `dt` to advance movement deterministically, then release and settle. Direct `camera.look` accepts `delta` in points; `camera.fly` accepts `local: [right,up,forward]`, `dt` in 0…0.1 seconds and optional positive `speed` (default 3 units/second, maximum 1000). Both retain existing camera inspection and per-viewport routing.
-
 ## Build and connect
 
 ```sh
@@ -172,6 +77,8 @@ Element IDs belong to a mounted element in a particular window. Rebuilding or re
 
 ## A complete headless workflow
 
+This one drives the Renderer, which lives in a repository of its own beside this one since December 2026 (`../Renderer`, launched from there); the calls are the same for any app.
+
 The Python helper starts one persistent MCP server and returns full MCP responses. From the repository root:
 
 ```python
@@ -199,66 +106,6 @@ with MCPClient() as client:
 ```
 
 The helper also accepts newline-delimited `{"tool": "apps", "arguments": {}}` requests on stdin. Keep it running for the whole workflow so its connections and launched sessions persist. Closing its stdin terminates the MCP server and its owned app processes. Temporary documents and logs are retained for inspection at the returned directory.
-
-## Renderer operations
-
-The commands update the same document model and undo history as the UI. `command` with no name lists them; `Tools/coverage.py` fails when one is missing from this page.
-
-| Command | Arguments |
-| --- | --- |
-| `scene.inspect` | none: the scene, `selectedIDs`, `documentID`, `revision`, `viewportOptions` |
-| `scene.select` | `id` (null clears), `ids`, `extending` |
-| `scene.add` | `shape` (`cube`, `sphere`, `plane`); optional `id`, `name`, `position`, `rotation`, `scale`, `color` |
-| `scene.transform` | optional `id` (default: the selection), `position`, `rotation` (degrees), `scale`, `color`, `name`, `group` |
-| `scene.renameObject` | `id`, `name` |
-| `scene.duplicate`, `scene.delete` | the selection, or `id` |
-| `scene.undo`, `scene.redo` | none |
-| `scene.light` | `direction` (the sun) |
-| `scene.shadows` | `enabled` |
-| `scene.addLight`, `scene.updateLight`, `scene.removeLight` | `kind`, `id`, `name`, `direction`, `position`, `color`, `intensity`, `range`, `spotAngle`, `castsShadows`, `group` (see the app-control skill) |
-| `scene.applyPatch` | `documentID`, `expectedRevision`, `operations` (above) |
-| `scene.save`, `scene.open` | `path` (absolute) |
-| `scene.new` | optional `discard`: File > New Scene. Fails with `unsaved_changes` while the scene is edited, unless `discard` is true (the menu asks in a modal instead) |
-| `workspace.inspect` | none: `railPanel` (the rail's shown panel), `railFolded`, `panels`, `viewports` (their panel ids) |
-| `workspace.showPanel` | `panel`: `Outliner`, `Inspector`, `Lights`, `Shader` or `Renders` (Workspace > Show …) |
-| `workspace.newViewport` | none: Workspace > New Viewport; returns its `viewportID` too |
-| `workspace.resetLayout` | none: Workspace > Reset Panel Layout |
-| `camera.inspect` | none: the mounted viewports' cameras |
-| `camera.set` | `target`, `distance`, `yaw`, `pitch` (radians), `projection`; `viewportID` |
-| `camera.orbit`, `camera.pan` | `delta` |
-| `camera.zoom` | `amount` |
-| `camera.frame` | none: frames the selection |
-| `camera.look`, `camera.fly` | see "Held input and free flight" |
-| `viewport.setShading`, `viewport.setProjection`, `viewport.setOverlays`, `view.snap` | see "Viewport shading, projection and views" |
-| `chat.*` | see "Chat" |
-| `graph.query` | `query` (words or `mg://` ids), optional `kinds`, `depth` 1–3, `budget` 300–6000 tokens: the live app graph's matches and their neighbours. Returns `text` (NODE/EDGE lines), `version`, `nodes` (`id`, `kind`, `label`). See [AppGraph.md](AppGraph.md) |
-| `graph.explain` | `id` (an `mg://` id or words): one item with its attributes and links |
-| `graph.path` | `from`, `to`: the shortest chain of links between two items |
-| `graph.report` | optional `since: true` (diff against the selected chat's last turn), `budget`: counts, hubs, groups, bridges |
-| `graph.inspect` | none: `version`, `nodes`, `edges`, `kinds`, `providers`, `contributions` (reads per provider) |
-| `state.save`, `state.restore` | the scene, its file, the selection and the cameras, for `state` and `relaunch` |
-
-`scene.add` requires shape (cube, sphere or plane). Add and transform accept optional name, position, rotation in degrees, scale, and color. `scene.transform` defaults to the selection; supply id to address another object. A group UUID merges consecutive changes into one undo entry. `scene.light` takes direction, `scene.shadows` takes enabled, and file commands require an absolute path. `scene.select` takes id or null to clear selection.
-
-Camera inspection returns mounted viewport IDs. Use viewportID when more than one is mounted. Camera set accepts target, distance, yaw and pitch; angles are radians. Orbit and pan accept delta; zoom accepts amount. Camera changes execute on the viewport's owning thread.
-
-## Editor operations
-
-Each runs what the menu, the keys or the navigator run (`IDE`, `OpenFiles`, `BuildController`) and returns `editor.inspect`. A relative `path` is resolved against the open folder.
-
-| Command | Arguments |
-| --- | --- |
-| `editor.inspect` | none: `folder`, `scanned`, `activeFile`, `cursor` (`line`, `column`, from 1), `dirty`, `tabs` (`id`, `path`, `title`, `dirty`, `selected`, `active`), `build` (`state`, `summary`) |
-| `editor.openFolder` | `path` (absolute): File > Open Folder… without the picker; `folder_not_found` |
-| `editor.closeFolder` | none: File > Close Folder (⌃⌘W): edits saved, every file tab closed, a build or run stopped, the navigator, outline, console and problems emptied, and no folder at the next launch; no folder open: nothing |
-| `editor.openFile` | `path`; optional `line`, `column` (from 1) for the caret; `file_not_found` |
-| `editor.selectTab` | `path` of an open tab; `file_not_open` |
-| `editor.save` | optional `path` (default: the active tab): ⌘S; `save_failed`, `file_not_open` |
-| `editor.saveAll` | none: ⌘⌥S, returns once every file is written |
-| `editor.closeTab` | optional `path`; an edited tab needs `save: true` or `discard: true` (the alert's buttons), else `unsaved_changes` |
-| `editor.build`, `editor.test`, `editor.stop` | none: ⌘B, ⌘U, ⌘. |
-| `editor.run` | optional `product`: ⌘R |
-| `state.save`, `state.restore` | the folder, the open files and the active one (not unsaved text or carets) |
 
 ## Demo operations
 
@@ -397,6 +244,18 @@ its tooltip text is in `chart.inspect`'s `tooltip`.
 
 `swift run ImmediateStorybook` is the same gallery written entirely with the immediate-mode UI (`Sources/ImmediateStorybook`). It registers the `storybook.*` commands above with the same arguments, errors and `inspect` result, plus `state.save` and `state.restore`, and the same Story menu with the same keys. Its window is an immediate window: controls are found by label. Sidebar rows are the component names (`Button`, `Toggle`, `TextField`) and, under an open one, the story names; `Search Stories` is the search field; the bar has the `Mode` tabs `Canvas` and `Docs`, and `Reset`; under the toolbar is a dock (the `Canvas` tab has no `Close Canvas`; the others have `Close <title>`, and Story > Panels or `storybook.showPanel` brings a closed one back): the `Canvas` panel over the tabs `Controls`, `Actions` (with `Clear`), `Source`, `Inspector` and `Interactions` (item type `Tab`; the `Canvas` tab shares its label with the bar's `Canvas` segment, so pick by `type`/position or id). The Inspector lists the story's nodes as `Row N` (a click outlines the node on the canvas); Interactions has `Run`. Panels drag, split, float and tear out into windows; a torn-out panel is a non-modal floating window of its own, and the main window keeps taking input (play functions too). In Controls each arg's control carries the arg's name as its label (`title`, `isOn`, `style`); a story's own widgets keep their own (`Save`, `Show line numbers`, `Input`). The bar also has the canvas settings: pickers `Appearance` (Auto, Light, Dark, Both), `Background` (Content, Grouped, Window, Card, Wallpaper) and `Width` (Fit, 320, 480, 600, 800, 1024) (tap the picker, then the option), `Zoom Out` and `Zoom In` around the percent text, and the `Outline` chip. Each calls the setter the Story menu and the commands call. Besides the shared commands it has `storybook.setBackground` (`background`: `content`, `grouped`, `window`, `card` or `wallpaper`) and `storybook.setWidth` (`width`: `fit`, `320`, `480`, `600`, `800` or `1024`); its `storybook.inspect` also reports `background` and `width`, and `state.save`/`state.restore` carry them. It also has `storybook.play` (runs the shown story's play function, stepping the app until it ends, at most 5 s live; answers `story`, `steps`, `finished`, `passed` and `results`, each "pass" or the reason a step failed; `invalid_argument` when the story has no steps), `storybook.showPanel` (`panel`: `canvas`, `controls`, `actions`, `source`, `inspector` or `interactions`), `storybook.resetLayout` and `storybook.canvasFrame` (the canvas panel's content rectangle in window points, `x`, `y`, `width`, `height`, and `story`, the shown story's own content rectangle inside it, what `parity_compare` crops to; `canvas_not_shown` in Docs mode or when the canvas is closed or in another window); `storybook.inspect` also reports `inspector` (the node count, 0 until the Inspector has been shown) and `play` (the last run's results). In Both the story is drawn twice (light and dark) over the same args. Its state and its commands are tested in `Tests/ImmediateStorybookTests`, and its smoke suite (`ImmediateStorybookSmoke`) runs the Storybook checks on it, plus its play functions.
 
+## The app graph (agent module)
+
+Every app that adopts the agent module (the Storybook, the Agent app's connected apps, the Renderer) answers the `graph.*` commands on its live app graph ([AppGraph.md](AppGraph.md)):
+
+| Command | Arguments and result |
+|---|---|
+| `graph.query` | `query` (words or `mg://` ids), optional `kinds`, `depth` 1–3, `budget` 300–6000 tokens: the live app graph's matches and their neighbours. Returns `text` (NODE/EDGE lines), `version`, `nodes` (`id`, `kind`, `label`). See [AppGraph.md](AppGraph.md) |
+| `graph.explain` | `id` (an `mg://` id or words): one item with its attributes and links |
+| `graph.path` | `from`, `to`: the shortest chain of links between two items |
+| `graph.report` | optional `since: true` (diff against the selected chat's last turn), `budget`: counts, hubs, groups, bridges |
+| `graph.inspect` | none: `version`, `nodes`, `edges`, `kinds`, `providers`, `contributions` (reads per provider) |
+
 ## Immediate-mode windows
 
 A window of `ImmediateUI` (`AppScene(_:id:mode:frame:)`, `docs/ImmediateMode.md`) keeps no element
@@ -456,6 +315,8 @@ Use `AutomationFileDialogs.runModal` or `begin` when presenting file panels that
 
 ## In an app of its own
 
+The Renderer and the Editor are such apps since December 2026, in repositories of their own beside this one (`../Renderer`, `../Editor`): their commands, labels and keys are in each one's `docs/Automation.md`.
+
 An app in its own repository gets the MCP server and the `app-control` skill from the Claude plugin in `ClaudePlugin/` (enable it in the app's `.claude/settings.json`; `ClaudePlugin/README.md`). Its server is this repository's `MetalGraphicsMCP`, built inside the app's package (`swift build --product MetalGraphicsMCP`), so it matches the library version the app uses. `launch` takes the app's absolute executable path and `build: true` builds it in its own package. The app's smoke checks run with its own `swift run <App>Smoke` (docs/Smoke.md ▸ In your own app).
 
 ## Agent workflow and verification
@@ -474,10 +335,10 @@ In an app launched for automation each window also times its frames for `perf` (
 
 ## Smoke check
 
-`swift run Smoke` runs every app's smoke checks against the built apps through `MetalGraphicsMCP`, headless, the way an agent drives them: by label, through registered commands and menu shortcuts. The same checks run in memory under `swift test` (`swift test --filter SmokeTests`, each a Swift Testing case on a new copy of the app). They live in `Sources/SmokeChecks` (one suite per app: scenarios of steps written with a result builder, and plain Swift checks) and `Tests/SmokeScenarios/<App>/*.json` (scenarios as data). Each app is first checked to go idle when left alone; every check starts from the first launch (a `state.restore`, or a new copy for the apps whose session-only state a saved state leaves out); a freshness check proves a fresh copy looks like the first launch; then `audit` lists layout problems (warnings, failures with `--strict`). About 6 s for all seven apps with two copies of each; a failure names its step and keeps a capture and the element tree.
+`swift run Smoke` runs every app's smoke checks against the built apps through `MetalGraphicsMCP`, headless, the way an agent drives them: by label, through registered commands and menu shortcuts. The same checks run in memory under `swift test` (`swift test --filter SmokeTests`, each a Swift Testing case on a new copy of the app). They live in `Sources/SmokeChecks` (one suite per app: scenarios of steps written with a result builder, and plain Swift checks) and `Tests/SmokeScenarios/<App>/*.json` (scenarios as data). Each app is first checked to go idle when left alone; every check starts from the first launch (a `state.restore`, or a new copy for the apps whose session-only state a saved state leaves out); a freshness check proves a fresh copy looks like the first launch; then `audit` lists layout problems (warnings, failures with `--strict`). About 6 s for all five apps with two copies of each; a failure names its step and keeps a capture and the element tree.
 
 ```bash
-swift run Smoke --build                    # build, then check all seven apps
+swift run Smoke --build                    # build, then check all five apps
 swift run Smoke --app Renderer --check rail
 swift run Smoke --scenario Tests/SmokeScenarios/Editor/welcome.json
 swift run Smoke --live --app Demo          # real windows, with preferences of their own

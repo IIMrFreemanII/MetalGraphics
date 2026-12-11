@@ -12,7 +12,6 @@ final class DesignLintTests: XCTestCase {
   private static let roots: [DesignLint.Root] = [
     .init("Sources/MetalGraphicsLib/RetainedModeUI"),
     .init("Sources/ImmediateUI"),
-    .init("Sources/Editor"),
     .init("Sources/Demo", namedColours: false),
     .init("Sources/Storybook"),
     .init("Sources/ImmediateStorybook"),

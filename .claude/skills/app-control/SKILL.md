@@ -1,13 +1,13 @@
 ---
 name: app-control
-description: Control and test MetalGraphics applications through their MCP automation bridge. Use for live or headless app inspection, control interaction, viewport workflows, screenshots, and native menu/file-dialog checks in Renderer, Editor, Demo, Storybook, ImmediateStorybook, or a client using MetalGraphicsAutomation.
+description: Control and test MetalGraphics applications through their MCP automation bridge. Use for live or headless app inspection, control interaction, viewport workflows, screenshots, and native menu/file-dialog checks in Demo, Storybook, ImmediateStorybook, the Agent app, the Profiler, or a client using MetalGraphicsAutomation (the Renderer and the Editor, in repositories of their own beside this one, document theirs in their docs/Automation.md).
 ---
 
 # MetalGraphics app control
 
 The version every app on the library gets (connecting, inspect and act, relaunch, an app's own
-commands) is `ClaudePlugin/skills/app-control/SKILL.md`. This page adds the built-in apps:
-their commands, the Renderer chat, the Agent app and the Profiler.
+commands) is `ClaudePlugin/skills/app-control/SKILL.md`. This page adds this repository's apps:
+their commands, the agent module's chat, the Agent app and the Profiler.
 
 Use MCP for app interaction when the bridge is available. Headless is the default for retained UI, layout, input, and rendering verification. Use live mode for AppKit windows, native menus/dialogs, and visible presentation. Follow an explicitly requested mode.
 
@@ -19,7 +19,7 @@ Build the server and the app you need from the repository root:
 
 ```sh
 swift build --product MetalGraphicsMCP
-swift build --product Renderer
+swift build --product Demo
 ```
 
 The stdio server is `.build/debug/MetalGraphicsMCP`. The Codex registration command is:
@@ -61,33 +61,7 @@ Typing inserts into the focused control. To replace a value, click the field, se
 
 Responses distinguish input/layout completion from GPU completion. Use `wait: "gpu"` on an action or `capture` when the pixels matter. A live input response does not claim that WindowServer has presented the frame. Headless `step` advances the fake clock with `frames` and `dt`; bounded settling is available. Inspect `settled`/`idle` and timeouts instead of inserting fixed sleeps. Animated scenes may deliberately remain active.
 
-## Renderer commands
-
-Call `command` without a name to list what is registered; the list is the truth when it differs from this one. Renderer's window is a studio: a title row (scene menu, Select/Move/Rotate/Scale, + Add), an icon rail (Outliner, Inspector, Lights, Shader, Renders) and the viewport with glass overlays. It has no chat panel: the chat is the Agent app's. The rail's icons are clicked by their names (`label: "Lights"`); clicking the shown one folds the side to the rail.
-
-Scene (`scene.*`), all on the shared document and its undo history:
-
-- `inspect` returns the scene, `selectedIDs` (last is primary), `documentID`, `revision` and `viewportOptions` by viewport id (`shading`, `projection`, `grid`, `gizmos`, `hover`).
-- `select` takes `id` or `ids`. `add` takes `shape` (`cube`, `sphere`, `plane`) and optional `id` and object fields. `duplicate`, `delete` (`id`), `undo`, `redo`.
-- `transform`: `id` (defaults to the selection), `position`, `rotation` in degrees, `scale`, `color`, `name`; one `group` UUID makes repeated transforms one undo step (UI gestures already group).
-- `renameObject` `{"id", "name"}`: one undo step; a taken name gets a number.
-- Lights: `addLight` (`kind` directional/point/spot, optional `id`, `name`, `direction`, `position`, `color`, `intensity` 0–10000, `range`, `spotAngle` 1–89, `castsShadows`; at most 8), `updateLight` (`id` plus any of those, optional `group`), `removeLight` (`id`). `light` sets the sun's `direction`; `shadows` takes `enabled`.
-- `applyPatch`: explicit-ID operations with `documentID` and `expectedRevision` from `inspect`, applied atomically. Schemas in [Automation.md](../../../docs/Automation.md).
-- `save`, `open`: an absolute `path`. `new` (File > New Scene) fails with `unsaved_changes` over edits unless `discard: true`.
-
-Workspace (`workspace.*`), the Workspace menu's paths: `inspect` (`railPanel`, `railFolded`, `panels`, `viewports`), `showPanel` (`panel`: Outliner, Inspector, Lights, Shader, Renders), `newViewport` (returns `viewportID`), `resetLayout`.
-
-App graph (`graph.*`, [AppGraph.md](../../../docs/AppGraph.md)), the live app as nodes and links, cheaper than dumping `scene.inspect`, `inspect` or `chat.inspect`: `query` (`query` words or `mg://` ids, `kinds`, `depth` 1–3, `budget` tokens) returns NODE/EDGE lines and `nodes`; `explain` (`id`), `path` (`from`, `to`), `report` (`since: true` diffs against the chat's last turn), `inspect` (counts, providers). Element ids are `mg://element/<inspect id>`, so a found control can be passed to `act` as `element`.
-
-Viewport and camera, routed to a viewport (`viewportID` from `camera.inspect`, optional with one viewport):
-
-- `viewport.setShading` `{"shading": "lit|unlit|normals|wireframe|clay"}`, `viewport.setProjection` `{"projection": "perspective|orthographic"}`, `viewport.setOverlays` with any of `grid`, `gizmos`, `hover`.
-- `view.snap` `{"axis": "+x|-x|+y|-y|+z|-z"}`: look down an axis at once.
-- `camera.inspect`, `set` (`target`, `distance`, `yaw`, `pitch` in radians with pitch up to ±π/2, `projection`), `orbit`, `pan` (`delta`), `zoom` (`amount`), `look`, `fly`, `frame`.
-
-Keys in the window: Q W E R pick the tool and ⌥1–⌥5 the shading wherever the focus is, unless a text field takes the letter; F frames with the viewport focused.
-
-## Renderer chat
+## Chat (the agent module)
 
 The app's agent session runs Claude Code with the user's sign-in (`claude auth login`; never ask for tokens). Neither the Renderer nor the Storybook docks a chat panel: the chat UI is the Agent app's. Drive the session with `chat.*`, the same paths the Agent app's panel uses; each returns what `chat.inspect` does (title, mode, model, `running`, status, pending approval, the chats, every turn with its blocks):
 
@@ -105,17 +79,18 @@ The app's agent session runs Claude Code with the user's sign-in (`claude auth l
 - `chat.events` (the run's recent app events and the chat's idle ones), `chat.inline` (`uri`, `text`: an inline edit whose change is proposed), `chat.accept` / `chat.reject` (the latest proposal).
 - `agent.tools` lists the app's agent tools; `agent.call` (`tool`, `arguments`) runs one outside a turn, as Auto, with no Claude usage. `agent.actions` (`uris`) and `agent.act` (`title`, `uris`) list and run the inline actions.
 - The agent's `ui_inspect`, `ui_act`, `ui_wait`, `ui_capture` and `ui_audit` drive the app's own interface (labels, `mg://element/…` ids, the short `e12` ids `ui_inspect` gives within the `window` it names, or points; `ui_inspect` folds a control's hit area and text into it, `limit` default 30; `ui_act` returns `changes`); in a Claude turn a repeated read-only call with an unchanged result answers "Unchanged…" (asked again, the full result), while `agent.call` always returns it in full; `story_inspect` lists laid-out or text canvas nodes, `tree: "full"` all; `ui_act` answers `refused_target` inside the chat panel, its cards and the inline prompt, and for Quit/Close/Claude menu keys. Automation's `act` takes the same `refuse` field; `inspect` takes `labelled: true` and `labelContains`. `perf` (`duration` ≤ 5) and `app_logs` (`since`, `errors`, `search`; the app's stdout and stderr, kept from launch) let the agent check its change left the app idle and quiet; the Storybook's agent also has `build` and `run_tests` (`filter` or `affected`), and `board_capture` (`board`, `appearance`, `section`: a design board as a PNG; from a terminal, `storybook_board_capture`), and `code_definition`, `code_references`, `code_hover`, `code_diagnostics` (`file` with `line` and `column` or `symbol`; sourcekit-lsp, empty until its background index is built).
-- **The Agent app** (`swift run Agent`, or `launch` its executable): drives a debug Storybook or Renderer over its agent link (debug builds serve one at launch; discovery's `agentLinks()`). `agent.apps`, `agent.launchable` (Storybook, Renderer, ImmediateStorybook, Editor, Demo, `running` or not; the last three serve a link through the generic `AgentCommandHost`, whose tools are `ui_*`, `perf`, `app_logs`, `app_commands` and `app_command`), `agent.launch` (`app`: builds and starts it when not running, then connects; a real `swift build`, so slow: the request may time out while it runs, so wait on `agent.status` for `connected`), `agent.apps.add` (`folder`: an app's package in a repository of its own; its apps become launchable from there; the sidebar's "Add App Folder…"), `agent.apps.forget` (`app`), `agent.connect` (`app`: adds a connection and selects it; several apps stay connected), `agent.disconnect` (`app`, default the selected one), `agent.sweeps`, `agent.sweep.start` (`template` or `title`+`prompt`+`uris`, `budget`, `maxTurns`), `agent.sweep.status`/`.pause`/`.resume`/`.cancel` (`id`): read-only sweeps over many items with a report (`/sweep …` in the composer, sweep rows in the sidebar, a report card with "Fix with Claude"), `chat.attach` / `chat.detach` (`app`: another connected app whose tools the chat uses as `<app>_<tool>`; "Also use" toggles above the composer; its references carry `?app=`), `agent.status` (`phase`: launching, connected, building, relaunching, waiting when the app quit: it reattaches to the app's next instance…); at launch it returns to the last app it connected to; a live debug Storybook or Renderer with no Agent app attached opens one (or asks the running one to connect) when an item action, inline edit or Reference in Chat needs it, while headless and test sessions keep running those in the app's own session; `chat.*` drive the connected app's session, and its `app_relaunch` rebuilds and replaces the app inside the turn. An MCP launch of the Agent app publishes the connected app's tools under `agent_<tool>`.
+- **The Agent app** (`swift run Agent`, or `launch` its executable): drives a debug Storybook (or an app in a repository of its own: the Renderer, the Editor) over its agent link (debug builds serve one at launch; discovery's `agentLinks()`). `agent.apps`, `agent.launchable` (Storybook, ImmediateStorybook, Demo and the apps added by folder, `running` or not; the last three serve a link through the generic `AgentCommandHost`, whose tools are `ui_*`, `perf`, `app_logs`, `app_commands` and `app_command`), `agent.launch` (`app`: builds and starts it when not running, then connects; a real `swift build`, so slow: the request may time out while it runs, so wait on `agent.status` for `connected`), `agent.apps.add` (`folder`: an app's package in a repository of its own; its apps become launchable from there; the sidebar's "Add App Folder…"), `agent.apps.forget` (`app`), `agent.connect` (`app`: adds a connection and selects it; several apps stay connected), `agent.disconnect` (`app`, default the selected one), `agent.sweeps`, `agent.sweep.start` (`template` or `title`+`prompt`+`uris`, `budget`, `maxTurns`), `agent.sweep.status`/`.pause`/`.resume`/`.cancel` (`id`): read-only sweeps over many items with a report (`/sweep …` in the composer, sweep rows in the sidebar, a report card with "Fix with Claude"), `chat.attach` / `chat.detach` (`app`: another connected app whose tools the chat uses as `<app>_<tool>`; "Also use" toggles above the composer; its references carry `?app=`), `agent.status` (`phase`: launching, connected, building, relaunching, waiting when the app quit: it reattaches to the app's next instance…); at launch it returns to the last app it connected to; a live debug Storybook or Renderer with no Agent app attached opens one (or asks the running one to connect) when an item action, inline edit or Reference in Chat needs it, while headless and test sessions keep running those in the app's own session; `chat.*` drive the connected app's session, and its `app_relaunch` rebuilds and replaces the app inside the turn. An MCP launch of the Agent app publishes the connected app's tools under `agent_<tool>`.
+
+App graph (`graph.*`, [AppGraph.md](../../../docs/AppGraph.md)), the live app as nodes and links, cheaper than dumping `scene.inspect`, `inspect` or `chat.inspect`: `query` (`query` words or `mg://` ids, `kinds`, `depth` 1–3, `budget` tokens) returns NODE/EDGE lines and `nodes`; `explain` (`id`), `path` (`from`, `to`), `report` (`since: true` diffs against the chat's last turn), `inspect` (counts, providers). Element ids are `mg://element/<inspect id>`, so a found control can be passed to `act` as `element`.
 
 These come from the shared agent module, so the Storybook has the same `chat.*`, `agent.*` and `graph.*` commands. A launched session's agent tools also appear as MCP tools named `<app>_<tool>` (`renderer_scene_inspect`, `storybook_story_select`). A turn costs the user's Claude usage: send one only when the task needs it; prefer `agent.call` to check a tool. More in [Automation.md](../../../docs/Automation.md#chat), [AgentModule.md](../../../docs/AgentModule.md) and [Renderer.md](../../../docs/Renderer.md#chat-with-claude).
 
 To test navigation through real input, use `act` with right-button `mouseDown`, `pointer` motion, and `keyDown`/`keyUp` for WASD/QE. Headless `step` advances held movement; release keys and the mouse in cleanup. Held inputs default to zero settling frames. Click and drag accept `modifiers` and `button`, so Command-click tests actual multi-selection. The viewport only flies while right mouse is captured; prompt typing must not move it.
 
-## Editor, Demo and Storybook commands
+## Demo and Storybook commands
 
 Each returns its app's `inspect`; arguments in [Automation.md](../../../docs/Automation.md#editor-operations).
 
-- Editor: `editor.inspect` (folder, tabs, active file, caret, build), `editor.openFolder` (absolute `path`), `editor.closeFolder` (File > Close Folder, ⌃⌘W; saves edits first), `editor.openFile` (`path`, optional `line`, `column`), `editor.selectTab`, `editor.save`, `editor.saveAll`, `editor.closeTab` (an edited tab needs `save` or `discard`), `editor.build`, `editor.run`, `editor.test`, `editor.stop`.
 - Demo: `demo.inspect` (pages, scenes, windows), `demo.selectPage` (`page`, optional `window`), `demo.openWindow` (`scene`: main, shared, workspace, immediate), `demo.immediateState` (the immediate window's `clicks`, `name`, `notifications`, `volume`, `about`).
 
 Immediate-mode windows (`ImmediateUI`) and `ImmediateRegion`s inside retained windows have no element tree: automation reads their labelled items, and `inspect`, `act`, `assert`, `capture`, `audit` and `changes` work on them the same way (find controls by label; types `Button`, `Text`, `Toggle`, `Slider`, `TextField`, `ListRow`, `Tab`…). The Demo's `immediate` window and its *Immediate* page are the examples. A translucent immediate window (the ImmediateStorybook's) drags from its title bar's empty parts like a retained one.

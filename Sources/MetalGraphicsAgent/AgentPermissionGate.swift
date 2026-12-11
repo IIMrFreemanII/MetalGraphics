@@ -31,6 +31,7 @@ public struct AgentBuiltInRules: Sendable, Equatable {
     "Sources/MetalGraphicsAgent", "Sources/MetalGraphicsAgentUI", "Tests/MetalGraphicsAgentTests",
     // The chat components the panel draws its approval, choice and change cards with.
     "Sources/MetalGraphicsLib/RetainedModeUI/Chat",
+    // Relative to the project the agent works in: the Renderer's holds in its own repository too.
     "Sources/Renderer/Agent", "Sources/Storybook/Agent",
     ".claude", "CLAUDE.md", ".mcp.json", "Package.swift",
   ]
