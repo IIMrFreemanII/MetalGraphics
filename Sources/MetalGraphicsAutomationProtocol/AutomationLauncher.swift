@@ -119,13 +119,14 @@ public final class AutomationLauncher: @unchecked Sendable {
     while Date() < deadline && process.isRunning {
       if let metadata = AutomationDiscovery.sessions().first(where: { $0["launchID"].string == launchID }), let session = metadata["session"].string {
         guard let socket = metadata["socket"].string,
-              let connection = try? AutomationConnection(path: socket, timeout: 5),
-              let state = try? connection.call(["op": "windows"]),
+              let probe = try? AutomationConnection(path: socket, timeout: 5),
+              let state = try? probe.call(["op": "windows"]),
               let windows = state["windows"].array, !windows.isEmpty else {
           Thread.sleep(forTimeInterval: 0.025)
           continue
         }
-        connections[session] = connection
+        // Only the startup probe has a five-second deadline. Use the regular
+        // session connection for restoration and all subsequent commands.
         owned[session] = process
         launches[session] = arguments
         if arguments["persist"].bool == true { persisted.insert(session) }
@@ -136,7 +137,7 @@ public final class AutomationLauncher: @unchecked Sendable {
         // The app's own part of the state (Renderer's scene, selection, cameras), once its
         // windows are up.
         if let savedState {
-          let restored = try connection.call(["op": "state", "action": "restore", "path": .string(savedState), "only": "app"])
+          let restored = try connection(for: session, socket: socket).call(["op": "state", "action": "restore", "path": .string(savedState), "only": "app"])
           // Preferences and windows came back as the app started.
           value["restored"] = restored["error"] == .null ? .array(["preferences", "windows"] + (restored["restored"].array ?? [])) : restored
         }

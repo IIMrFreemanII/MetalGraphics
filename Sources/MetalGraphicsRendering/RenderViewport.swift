@@ -35,7 +35,7 @@ public enum ViewportError: LocalizedError {
 /// thread when the backing size changes or requestRedraw() is called. Modify the scene and
 /// request redraws on that thread, as for other retained UI elements.
 public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTarget {
-  private let draw: (SIMD2<Int>) throws -> ViewportFrame
+  private let draw: (SIMD2<Int>) throws -> ViewportFrame?
   private weak var context: UIContext?
   private var frame: ViewportFrame?
   private var requestedSize: SIMD2<Int>?
@@ -46,6 +46,10 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   /// Receives a click in local points, the viewport size, and whether Command was held.
   /// When set, replaces `onPick`.
   public var onPickModified: ((SIMD2<Float>, SIMD2<Float>, Bool) -> Void)?
+  /// Opt into marquee selection at press time. Option-drag still orbits, middle drag pans.
+  public var allowsBoxSelection: (() -> Bool)?
+  /// Local start, optional end (nil for a click), and press modifiers.
+  public var onSelection: ((SIMD2<Float>, SIMD2<Float>?, NSEvent.ModifierFlags) -> Void)?
   /// Return true to capture a primary press at this local point and suppress picking and orbiting.
   /// Shift-primary pans and Command-primary bypasses manipulation. The second argument is the viewport size in points.
   public var onBeginManipulation: ((SIMD2<Float>, SIMD2<Float>) -> Bool)?
@@ -96,6 +100,9 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   private var dragged = false
   private var panning = false
   private var togglingPick = false
+  private var selectionModifiers: NSEvent.ModifierFlags?
+  private var selectionCancelled = false
+  private var boxing: Bool { selectionModifiers != nil && selectionModifiers?.contains(.option) == false && !manipulating }
   private var manipulating = false
   private var flying = false
   public private(set) var isNavigating = false
@@ -106,7 +113,9 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
     self.onNavigatingChanged?(value)
   }
 
-  public init(draw: @escaping (SIMD2<Int>) throws -> ViewportFrame) {
+  /// Return nil to keep the prior frame while resources are prepared. The producer
+  /// must request a redraw on the viewport thread once a frame can be submitted.
+  public init(draw: @escaping (SIMD2<Int>) throws -> ViewportFrame?) {
     self.draw = draw
     super.init()
     self.onPress = { [weak self] down, input in self?.press(down, input: input) }
@@ -130,6 +139,7 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   }
 
   public override func unmount(_ context: UIContext) {
+    cancelSelection()
     self.endManipulation()
     self.setNavigating(false)
     context.unregisterHittableView(self)
@@ -168,13 +178,14 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
       self.dirty = false
       self.requestedSize = pixels
       do {
-        let next = try self.draw(pixels)
-        let texture = next.texture
-        guard texture.device.registryID == renderer.device.registryID, texture.textureType == .type2D,
-              texture.usage.isEmpty || texture.usage.contains(.shaderRead) else {
-          throw ViewportError.incompatibleTexture
+        if let next = try self.draw(pixels) {
+          let texture = next.texture
+          guard texture.device.registryID == renderer.device.registryID, texture.textureType == .type2D,
+                texture.usage.isEmpty || texture.usage.contains(.shaderRead) else {
+            throw ViewportError.incompatibleTexture
+          }
+          self.frame = next
         }
-        self.frame = next
       } catch {
         self.onError?(error)
       }
@@ -183,7 +194,21 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
       let origin = effect.apply(to: self.hitPosition) - renderer.size * 0.5
       renderer.draw(image: frame.bitmap, at: origin, size: size, tint: SIMD4(1, 1, 1, effect.opacity))
       self.drawOverlay?(renderer, origin, self.hitSize, effect.scale, effect.opacity)
+      if boxing && dragged {
+        let start = origin + (simd_min(pressOrigin, lastPoint) - hitPosition) * effect.scale
+        let extent = simd_max(simd_abs(lastPoint - pressOrigin), SIMD2(repeating: 1)) * effect.scale
+        renderer.draw(roundedRect: start, size: extent, radii: .zero, color: .accent.withAlpha(0.15 * effect.opacity))
+        renderer.draw(roundedRect: start, size: extent, radii: .zero, color: .accent.withAlpha(effect.opacity),
+                      strokeWidth: 1.5 * effect.scale)
+      }
     }
+  }
+
+  public func cancelSelection() {
+    guard selectionModifiers != nil else { return }
+    selectionModifiers = nil
+    selectionCancelled = true
+    requestOverlayRedraw()
   }
 
   private func press(_ down: Bool, input: Input) {
@@ -192,18 +217,31 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
       self.pressOrigin = point
       self.lastPoint = point
       self.dragged = false
-      self.panning = input.shiftPressed
+      selectionCancelled = false
+      selectionModifiers = allowsBoxSelection?() == true ? input.heldModifiers : nil
+      self.panning = selectionModifiers == nil && input.shiftPressed
       self.togglingPick = input.commandPressed
-      self.manipulating = !self.panning && !self.togglingPick
+      self.manipulating = !input.shiftPressed && !self.togglingPick
+        && selectionModifiers?.contains(.option) != true
         && (self.onBeginManipulation?(point - self.hitPosition, self.hitSize) == true)
       return
     }
     defer {
+      if boxing && dragged { requestOverlayRedraw() }
+      selectionModifiers = nil
       self.endManipulation()
       if !self.flying { self.setNavigating(false) }
     }
-    guard input.isWindowKey else { return }
+    guard input.isWindowKey, !selectionCancelled else { return }
     self.drag(to: point)
+    if let modifiers = selectionModifiers {
+      if !dragged && input.isPointerInView && hitTest(point) {
+        onSelection?(point - hitPosition, nil, modifiers)
+      } else if boxing && dragged {
+        onSelection?(pressOrigin - hitPosition, point - hitPosition, modifiers)
+      }
+      return
+    }
     if !self.manipulating, !self.dragged, !self.panning, input.isPointerInView, self.hitTest(point) {
       let local = point - self.hitPosition
       if let pick = self.onPickModified {
@@ -221,6 +259,7 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   }
 
   private func drag(to point: SIMD2<Float>) {
+    guard !selectionCancelled else { return }
     if !self.dragged {
       guard simd_distance_squared(point, self.pressOrigin) >= 9 else { return }
       self.dragged = true
@@ -228,7 +267,9 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
     let delta = point - self.lastPoint
     self.lastPoint = point
     guard delta != .zero else { return }
-    if self.manipulating {
+    if boxing {
+      requestOverlayRedraw()
+    } else if self.manipulating {
       self.onManipulate?(point - self.hitPosition)
     } else {
       self.setNavigating(true)
@@ -241,11 +282,11 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   package func moveMiddleDrag(to point: SIMD2<Float>) {
     let delta = point - self.lastMiddlePoint
     self.lastMiddlePoint = point
-    if !self.manipulating, delta != .zero { self.onPan?(delta) }
+    if !self.manipulating, !boxing, delta != .zero { self.onPan?(delta) }
   }
 
   package func beginSecondaryDrag(at point: SIMD2<Float>) -> Bool {
-    guard !self.manipulating, self.onLook != nil || self.onFly != nil else { return false }
+    guard !self.manipulating, !boxing, self.onLook != nil || self.onFly != nil else { return false }
     self.lastSecondaryPoint = point
     self.lastFlightTime = nil
     self.flying = true
@@ -268,6 +309,10 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   private static let shortcutModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .function]
 
   package func handleCanvasKey(_ press: KeyPress, captured: Bool) -> Bool {
+    if boxing, press.phase == .down, press.key == .escape {
+      cancelSelection()
+      return true
+    }
     if !captured, press.phase == .down, let key = self.onKey, key(press) { return true }
     guard press.modifiers.intersection(Self.shortcutModifiers).isEmpty else { return false }
     if !captured, press.key == "f", press.phase == .down, let frame = self.onFrameSelection {
@@ -305,7 +350,7 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   }
 
   package func handleScroll(_ input: Input) -> Bool {
-    if self.manipulating { return true }
+    if self.manipulating || boxing { return true }
     guard let zoom = self.onZoom else { return false }
     let amount = input.scrollDelta.y * 0.20 + input.magnification * 28
     guard amount != 0 else { return false }

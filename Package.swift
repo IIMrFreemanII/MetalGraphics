@@ -19,6 +19,7 @@ let package = Package(
     .library(name: "MetalGraphicsCore", targets: ["MetalGraphicsCore"]),
     .library(name: "MetalGraphicsLib", targets: ["MetalGraphicsLib"]),
     .library(name: "ImmediateUI", targets: ["ImmediateUI"]),
+    .library(name: "MetalGraphicsPhysics", targets: ["MetalGraphicsPhysics"]),
     .library(name: "MetalGraphicsRendering", targets: ["MetalGraphicsRendering"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
     // For apps built on the library: headless test support and the smoke runner.
@@ -136,15 +137,22 @@ let package = Package(
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
 
+    .target(name: "MetalGraphicsPhysics", swiftSettings: swiftSettings),
+    .macro(name: "GeometryKernelPlugin", dependencies: [
+      .product(name: "SwiftSyntax", package: "swift-syntax"),
+      .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
+      .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+      .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+    ], swiftSettings: swiftSettings),
     .target(
       name: "MetalGraphicsRendering",
-      dependencies: ["MetalGraphicsLib"],
+      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "GeometryKernelPlugin"],
       exclude: ["Shaders"],
       swiftSettings: swiftSettings,
       plugins: ["MetalShaders"]
     ),
     .testTarget(
-      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsLib", "MetalGraphicsCore"],
+      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsPhysics", "MetalGraphicsLib", "MetalGraphicsCore"],
       swiftSettings: swiftSettings
     ),
 

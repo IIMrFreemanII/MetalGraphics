@@ -42,6 +42,16 @@ final class ViewportOverlaysGPUTests: XCTestCase {
     return (0..<3).map { Int(pixels[i + $0]) }
   }
 
+  func testSurfaceInspectionUsesDistinctPrograms() throws {
+    let camera = OrbitCamera(target: .zero, distance: 6, yaw: 0, pitch: 0)
+    var results = Set<Data>()
+    for shading in [SceneShading.zebra, .meanCurvature, .gaussian, .continuity] {
+      let image = try render(sphereScene(), camera: camera, options: SceneDrawOptions(shading: shading, grid: false))
+      XCTAssertNotEqual(center(image), Array(image.prefix(3)).map(Int.init))
+      XCTAssertTrue(results.insert(Data(image)).inserted)
+    }
+  }
+
   func testShadingModesDifferOnSphere() throws {
     let camera = OrbitCamera(target: .zero, distance: 6, yaw: 0, pitch: 0)
     var results: [SceneShading: [UInt8]] = [:]
@@ -69,6 +79,19 @@ final class ViewportOverlaysGPUTests: XCTestCase {
       }
     }
     XCTAssertGreaterThan(Double(clear) / Double(total), 0.4)
+  }
+
+  func testGrazingWireframeFloorDoesNotBecomeASolidBand() throws {
+    var ground = SceneObject(shape: .mesh)
+    ground.mesh = try SceneMesh(
+      positions: [[-200, 0, 200], [200, 0, 200], [-200, 0, -200], [200, 0, -200]],
+      indices: [0, 1, 2, 2, 1, 3])
+    let camera = OrbitCamera(target: [0, 0.63, 0], distance: 5.15, yaw: -0.16, pitch: 0.38)
+    let image = try render(RenderScene(objects: [ground]), camera: camera,
+                           options: SceneDrawOptions(shading: .wireframe, grid: false))
+    // Just below the horizon depth varies quickly even on a perfectly flat plane.
+    let bright = (32..<224).count { x in image[(14 * size.x + x) * 4 + 2] > 120 }
+    XCTAssertLessThan(bright, 8)
   }
 
   func testGridSwitchChangesGround() throws {

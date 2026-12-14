@@ -1,9 +1,10 @@
 import Foundation
 import simd
+import MetalGraphicsPhysics
 
 /// Unit meshes centered at the origin. The plane lies in XZ. All three span one unit across.
 public enum SceneShape: String, Codable, CaseIterable, Sendable {
-  case cube, sphere, plane
+  case cube, sphere, plane, mesh
 }
 
 public struct SceneTransform: Codable, Equatable, Sendable {
@@ -41,6 +42,13 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   public var emission: SIMD3<Float>
   /// 0...100. Zero means no glow.
   public var emissionStrength: Float
+  public var transmission: Float?
+  public var ior: Float?
+  public var graph: MaterialGraph?
+  public var emissionMap: SceneImage?
+  public var baseMap: SceneImage?
+  public var metalRoughMap: SceneImage?
+  public var normalMap: SceneImage?
 
   public init(baseColor: SIMD3<Float> = [0.48, 0.56, 0.65], roughness: Float = 0.6, metallic: Float = 0,
               emission: SIMD3<Float> = .zero, emissionStrength: Float = 0) {
@@ -52,7 +60,9 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   }
 
   var isValid: Bool {
-    baseColor.isFiniteVector && baseColor.min() >= 0 && baseColor.max() <= 1
+    (0...1).contains(transmission ?? 0) && (1...3).contains(ior ?? 1.5)
+      && [baseMap, metalRoughMap, normalMap, emissionMap].allSatisfy { $0?.valid != false }
+      && baseColor.isFiniteVector && baseColor.min() >= 0 && baseColor.max() <= 1
       && emission.isFiniteVector && emission.min() >= 0 && emission.max() <= 1
       && (0...1).contains(roughness) && (0...1).contains(metallic) && (0...100).contains(emissionStrength)
   }
@@ -62,6 +72,15 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public var id: UUID
   public var name: String
   public var shape: SceneShape
+  public var mesh: SceneMesh?
+  public var generator: GeneratorInstance?
+  public var physics: RigidSettings?
+  public var clip: AnimationClip?
+  public var rig: MotionRig?
+  public var assembly: AssemblyInstance?
+  public var anatomyLayer: AnatomyLayer?
+  public var grasps: [Grasp]?
+  public internal(set) var deformation: VertexMotion?
   public var transform: SceneTransform
   public var material: SceneMaterial
 
@@ -89,12 +108,24 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     self.material = material
   }
 
-  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color }
+  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decode(UUID.self, forKey: .id)
     name = try c.decode(String.self, forKey: .name)
+    mesh = try c.decodeIfPresent(SceneMesh.self, forKey: .mesh)
+    try mesh?.validate()
+    generator = try c.decodeIfPresent(GeneratorInstance.self, forKey: .generator)
+    try generator?.validate()
+    assembly = try c.decodeIfPresent(AssemblyInstance.self, forKey: .assembly)
+    try assembly?.validate()
+    anatomyLayer = try c.decodeIfPresent(AnatomyLayer.self, forKey: .anatomyLayer)
+    grasps = try c.decodeIfPresent([Grasp].self, forKey: .grasps)
+    physics = try c.decodeIfPresent(RigidSettings.self, forKey: .physics)
+    clip = try c.decodeIfPresent(AnimationClip.self, forKey: .clip)
+    rig = try c.decodeIfPresent(MotionRig.self, forKey: .rig)
+    try rig?.validate()
     shape = try c.decode(SceneShape.self, forKey: .shape)
     transform = try c.decode(SceneTransform.self, forKey: .transform)
     if let material = try c.decodeIfPresent(SceneMaterial.self, forKey: .material) {
@@ -109,13 +140,21 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     var c = encoder.container(keyedBy: CodingKeys.self)
     try c.encode(id, forKey: .id)
     try c.encode(name, forKey: .name)
+    try c.encodeIfPresent(mesh, forKey: .mesh)
+    try c.encodeIfPresent(assembly, forKey: .assembly)
+    try c.encodeIfPresent(anatomyLayer, forKey: .anatomyLayer)
+    try c.encodeIfPresent(grasps, forKey: .grasps)
+    try c.encodeIfPresent(physics, forKey: .physics)
+    try c.encodeIfPresent(clip, forKey: .clip)
+    try c.encodeIfPresent(rig, forKey: .rig)
+    try c.encodeIfPresent(generator, forKey: .generator)
     try c.encode(shape, forKey: .shape)
     try c.encode(transform, forKey: .transform)
     try c.encode(material, forKey: .material)
   }
 }
 
-public enum SceneLightKind: String, Codable, CaseIterable, Sendable { case directional, point, spot }
+public enum SceneLightKind: String, Codable, CaseIterable, Sendable { case directional, point, spot, area }
 
 public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
   public var id: UUID
@@ -135,12 +174,14 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
   /// Degrees, outer half-angle 1...89.
   public var spotAngle: Float
   public var castsShadows: Bool
+  public var size: SIMD2<Float>?
 
   public static func defaultName(_ kind: SceneLightKind) -> String {
     switch kind {
     case .directional: return "Sun"
     case .point: return "Point Light"
     case .spot: return "Spot Light"
+    case .area: return "Area Light"
     }
   }
 
@@ -160,6 +201,7 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
   }
 
   var isValid: Bool {
+    if let size, !(size.min() > 0 && size.max() <= 10000 && size.x.isFinite && size.y.isFinite) { return false }
     guard direction.isFiniteVector, position.isFiniteVector, color.isFiniteVector,
           color.min() >= 0, color.max() <= 1,
           (0...10000).contains(intensity), (0.01...10000).contains(range), (1...89).contains(spotAngle) else { return false }
@@ -170,10 +212,13 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
 
 /// A portable scene document. Viewport camera and editor selection belong to the host.
 public struct RenderScene: Equatable, Sendable {
+  public var timing = ShotTiming()
+  var rigidPose: SceneRigidPose?
   public static let maxLights = 8
   public static let defaultLightDirection: SIMD3<Float> = [-0.8, 1.2, 0.7]
 
   public var objects: [SceneObject]
+  public var world: StudioWorld?
   /// At most `maxLights`.
   public var lights: [SceneLight]
   public var shadowsEnabled: Bool
@@ -217,6 +262,8 @@ public struct RenderScene: Equatable, Sendable {
   }
 
   private struct FileContents: Codable {
+    var timing: ShotTiming?
+    var world: StudioWorld?
     var version: Int
     var objects: [SceneObject]
     var lights: [SceneLight]?
@@ -234,28 +281,43 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard version == 1 || version == 2 else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...4).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let file = try JSONDecoder().decode(FileContents.self, from: data)
-    let scene: Self
+    var scene: Self
     if version == 1 {
       guard let direction = file.lightDirection else { throw FileError(message: "The scene file has no light direction.") }
       scene = Self(objects: file.objects, lightDirection: direction, shadowsEnabled: file.shadowsEnabled)
     } else {
       scene = Self(objects: file.objects, lights: file.lights ?? [], shadowsEnabled: file.shadowsEnabled)
     }
+    scene.timing = file.timing ?? ShotTiming()
+    scene.world = file.world
     try scene.validate()
+    var shared=[UUID:AssemblyDefinition]()
+    for i in scene.objects.indices {
+      guard let a=scene.objects[i].assembly else {continue}
+      let id=a.definition.id
+      if let existing=shared[id] {
+        scene.objects[i].assembly=try AssemblyInstance(existing,overrides:a.overrides,attachments:a.attachments,take:a.take,pushTick:a.pushTick,paint:a.paint,brush:a.brush)
+      } else {shared[id]=a.definition}
+    }
     return scene
   }
 
   public func save(to url: URL) throws {
     try validate()
-    let file = FileContents(version: 2, objects: objects, lights: lights, lightDirection: nil, shadowsEnabled: shadowsEnabled)
+    let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
+    let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
+    let file = FileContents(timing: animated ? timing : nil, world: world, version: animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, lightDirection: nil, shadowsEnabled: shadowsEnabled)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(file).write(to: url, options: .atomic)
   }
 
-  private func validate() throws {
+  public func validate() throws {
+    try timing.validate()
+    try validateGrasps()
+    if let world, !world.strength.isFinite || world.strength < 0 || !world.rotation.isFinite || world.image?.valid == false { throw FileError(message: "Invalid environment.") }
     guard lights.count <= Self.maxLights else {
       throw FileError(message: "A scene holds at most \(Self.maxLights) lights.")
     }
@@ -265,8 +327,62 @@ public struct RenderScene: Equatable, Sendable {
       guard light.isValid else { throw FileError(message: "Invalid light \(light.name).") }
     }
     var ids = Set<UUID>()
+    var generators = [UUID: GeneratorDefinition]()
+    var definitions = [UUID: AssemblyDefinition]()
+    var meshes = [UUID: SceneMesh]()
+    var images = [UUID: SceneImage]()
+    if let image = world?.image { images[image.id] = image }
     for object in objects {
       guard ids.insert(object.id).inserted else { throw FileError(message: "Two objects have the same ID.") }
+      guard (object.shape == .mesh) == (object.mesh != nil) else { throw FileError(message: "Missing or unexpected mesh.") }
+      try object.clip?.validate(object)
+      try object.rig?.validate()
+      if let settings = object.physics {
+        try settings.validate()
+        guard object.rig == nil, object.assembly == nil, object.mesh?.copies == nil,
+              object.shape != .plane || settings.mass == 0,
+              settings.joints.allSatisfy({ link in
+                objects.contains { other in
+                  other.id == link.target && other.id != object.id && other.physics != nil &&
+                    (settings.mass > 0 || other.physics!.mass > 0)
+                }
+              }) else { throw FileError(message:"Invalid physics body or joint target.") }
+      }
+      if let instance = object.assembly {
+        try instance.validate()
+        let definition = instance.definition
+        guard object.rig == nil,object.mesh == nil,object.generator == nil,
+              definitions[definition.id].map({$0 == definition}) ?? true else {
+          throw FileError(message:"Conflicting assembly definition.")
+        }
+        definitions[definition.id] = definition
+        for mesh in Array(definition.meshes.values) + instance.attachments.values.map(\.mesh) {
+          if let prior = meshes.updateValue(mesh, forKey:mesh.id),prior != mesh {
+            throw FileError(message:"Conflicting assembly mesh.")
+          }
+        }
+      }
+      if let instance = object.generator {
+        try instance.validate()
+        let definition = instance.definition
+        guard object.mesh != nil, generators[definition.id].map({ $0 == definition }) ?? true else {
+          throw FileError(message: "Missing mesh or conflicting shared generator.")
+        }
+        generators[definition.id] = definition
+      }
+      if let mesh = object.mesh {
+        try mesh.validate()
+        if let cached = meshes.updateValue(mesh, forKey: mesh.id), cached != mesh {
+          throw FileError(message: "Conflicting geometry for a shared mesh.")
+        }
+      }
+      let material = object.material
+      for case let image? in [material.baseMap, material.metalRoughMap, material.normalMap, material.emissionMap] {
+        if let cached = images.updateValue(image, forKey: image.id), cached != image {
+          throw FileError(message: "Conflicting pixels for a shared image.")
+        }
+      }
+      _ = try object.material.graph?.resolve(object.material)
       let transform = object.transform
       guard transform.position.isFiniteVector, transform.rotation.isFiniteVector, transform.scale.isFiniteVector,
             transform.scale.x != 0, transform.scale.y != 0, transform.scale.z != 0 else {

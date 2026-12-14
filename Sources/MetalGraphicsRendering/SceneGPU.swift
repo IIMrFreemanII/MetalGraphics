@@ -1,5 +1,7 @@
 import Foundation
 import Metal
+import MetalFX
+import MetalGraphicsPhysics
 import os
 #if MG_PROFILER
 import ProfilerRuntime
@@ -16,7 +18,7 @@ private struct RenderFailure: LocalizedError {
 private struct UniformsHeader {
   var viewProjection: simd_float4x4
   var cameraPosition: SIMD4<Float>
-  /// x light count, y shadows enabled, z shading (0 lit, 1 unlit, 2 normals, 3 wireframe, 4 clay), w grid on.
+  /// x light count, y shadows enabled, z shading (0 lit, 1 unlit, 2 normals, 3 wireframe, 4 clay, 5 solid, 6 X-ray), w grid on.
   var counts: SIMD4<UInt32>
 }
 
@@ -45,10 +47,14 @@ private struct Instance {
   var flags: SIMD4<UInt32>
 }
 
-public enum SceneShading: String, CaseIterable, Codable, Sendable { case lit, unlit, normals, wireframe, clay }
+public enum SceneShading: String, CaseIterable, Codable, Sendable { case lit, unlit, normals, wireframe, clay, solid, xray, meshlets, zebra, meanCurvature, gaussian, continuity
+
+  fileprivate var inspection: Bool { self == .solid || self == .wireframe || self == .xray || self == .meshlets || self == .zebra || self == .meanCurvature || self == .gaussian || self == .continuity }
+}
 
 public struct SceneDrawOptions: Equatable, Sendable {
   public var shading: SceneShading
+  public var studio = StudioSettings()
   public var grid: Bool
   public init(shading: SceneShading = .lit, grid: Bool = true) {
     self.shading = shading
@@ -58,7 +64,7 @@ public struct SceneDrawOptions: Equatable, Sendable {
 
 private struct GeometryKey: Equatable {
   var id: UUID
-  var shape: SceneShape
+  var shape: AssetKey
   var transform: SceneTransform
 }
 
@@ -78,7 +84,7 @@ private func texture(_ format: MTLPixelFormat, _ size: SIMD2<Int>, device: any M
   let descriptor = MTLTextureDescriptor.texture2DDescriptor(
     pixelFormat: format, width: size.x, height: size.y, mipmapped: false)
   descriptor.storageMode = .private
-  descriptor.usage = format == .depth32Float ? [.renderTarget] : [.renderTarget, .shaderRead]
+  descriptor.usage = format == .depth32Float ? [.renderTarget] : [.renderTarget, .shaderRead, .shaderWrite]
   guard let texture = device.makeTexture(descriptor: descriptor) else {
     throw RenderFailure("Metal could not allocate a \(size.x) × \(size.y) render target.")
   }
@@ -93,8 +99,13 @@ private final class FrameSlot: @unchecked Sendable {
   let table: any MTL4ArgumentTable
   let residency: any MTLResidencySet
   let uniforms: any MTLBuffer
+  var palette:(any MTLBuffer)?
+  var rigidMaps = [Bool: any MTLBuffer]()
+  var skinPipelines = [any MTLComputePipelineState]()
   private var instances: (any MTLBuffer)?
   var depth: (any MTLTexture)?
+  var inspection: (any MTLTexture)?
+  var config: (any MTLBuffer)?
   private var retained: [any MTLAllocation] = []
 
   init(device: any MTLDevice) throws {
@@ -108,7 +119,8 @@ private final class FrameSlot: @unchecked Sendable {
     self.allocator = allocator
     self.command = command
     let layout = MTL4ArgumentTableDescriptor()
-    layout.maxBufferBindCount = 4
+    layout.maxBufferBindCount = 15
+    layout.maxTextureBindCount = 9
     layout.initializeBindings = true
     table = try device.makeArgumentTable(descriptor: layout)
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
@@ -161,10 +173,188 @@ public final class SceneGPU {
   private let slots: [FrameSlot]
   private let timing = OSAllocatedUnfairLock(initialState: TimingState())
   private var sequence: UInt64 = 0
-  private var primitiveAS: [SceneShape: any MTLAccelerationStructure] = [:]
+  private var primitiveAS: [AssetKey: any MTLAccelerationStructure] = [:]
   private var geometry: [GeometryKey] = []
+  private var lastRigidPose: SceneRigidPose?
+  private var rigidPipeline: (any MTLComputePipelineState)?
+  public private(set) var rigidDispatches = 0
   private var sceneAS: (any MTLAccelerationStructure)?
 
+  private var studio: StudioPipelines?
+  private var denoiser: StudioDenoiser?
+  private var failedFXSize: SIMD2<Int>?
+  private var selectionPipeline: (any MTLComputePipelineState)?
+  private var cache: StudioResources?
+
+  /// All objects touching a point or rectangle, nearest first, including occluded surfaces.
+  /// Coordinates are local points, y down. Run on the render thread on release only.
+  public func selectThrough(scene: RenderScene, camera: OrbitCamera, viewportSize size: SIMD2<Float>,
+                            from: SIMD2<Float>, to: SIMD2<Float>) throws -> [UUID] {
+    guard !scene.objects.isEmpty, size.min() > 0 else { return [] }
+    let low = simd_max(.zero, simd_min(from, to))
+    let high = simd_min(size, simd_max(from, to))
+    guard (high - low).min() >= 0 else { return [] }
+    // Give a collapsed axis a very small footprint to avoid coincident clipping planes.
+    let a = (low - 0.001) / size * 2 - 1
+    let b = (high + 0.001) / size * 2 - 1
+    let rect = try sharedBuffer([SIMD4(a.x, -b.y, b.x, -a.y)], device: device)
+    let vp = camera.viewProjection(aspect: size.x / size.y)
+    let transforms = try sharedBuffer(scene.objects.map { vp * $0.transform.matrix }, device: device)
+    let depths = try sharedBuffer(Array(repeating: UInt32.max, count: scene.objects.count), device: device)
+    guard preparation == nil else { throw RenderFailure("Preparing meshlets…") }
+    let resources = try (matchesGeometry(scene) && !scene.objects.contains(where: { $0.deformation != nil }) ? cache : nil) ?? StudioResources(scene, device, builder: meshletBuilder)
+    if selectionPipeline == nil {
+      let function = MTL4LibraryFunctionDescriptor()
+      function.library = defaultLibrary
+      function.name = "studio::selectThrough"
+      let descriptor = MTL4ComputePipelineDescriptor()
+      descriptor.computeFunctionDescriptor = function
+      let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+      selectionPipeline = try compiler.makeComputePipelineState(descriptor: descriptor)
+    }
+    let pipeline = selectionPipeline!
+    let slot = slots[Int(sequence % UInt64(slots.count))]
+    slot.available.wait()
+    slot.begin()
+    resources.bindGeometry(slot)
+    do { try generateGrid(resources, slot); try deform(scene, resources, slot) }
+    catch { slot.command.endCommandBuffer(); slot.available.signal(); throw error }
+    for (index, buffer) in [transforms, rect, depths].enumerated() {
+      slot.use(buffer)
+      slot.table.setAddress(buffer.gpuAddress, index: index + 1)
+    }
+    guard let encoder = slot.command.makeComputeCommandEncoder() else {
+      slot.command.endCommandBuffer()
+      slot.available.signal()
+      throw RenderFailure("Selection encoding failed.")
+    }
+    encoder.barrier(afterQueueStages: .dispatch, beforeStages: .dispatch)
+    encoder.setComputePipelineState(pipeline)
+    encoder.setArgumentTable(slot.table)
+    encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: resources.jobCount, height: 1, depth: 1),
+                                 threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+    encoder.endEncoding()
+    slot.residency.commit()
+    slot.command.endCommandBuffer()
+    let options = MTL4CommitOptions()
+    let done = DispatchSemaphore(value: 0)
+    let failure = OSAllocatedUnfairLock(initialState: String?.none)
+    options.addFeedbackHandler { [slot, pipeline] feedback in
+      withExtendedLifetime(pipeline) {}
+      let error = feedback.error?.localizedDescription
+      failure.withLock { $0 = error }
+      slot.available.signal()
+      done.signal()
+    }
+    queue.commit([slot.command], options: options)
+    guard done.wait(timeout: .now() + 5) == .success else { throw RenderFailure("Selection timed out.") }
+    if let error = failure.withLock({ $0 }) { throw RenderFailure(error) }
+    return withExtendedLifetime(depths) {
+      let values = depths.contents().assumingMemoryBound(to: UInt32.self)
+      return scene.objects.indices.filter { values[$0] != .max }
+        .sorted { values[$0] < values[$1] }.map { scene.objects[$0].id }
+    }
+  }
+
+
+  private var skinPipelines = [any MTLComputePipelineState]()
+  public private(set) var deformedVertices = 0
+  public private(set) var skinDispatches = 0
+  private func deform(_ scene:RenderScene, _ cache:StudioResources, _ slot:FrameSlot) throws {
+    guard let inputs=cache.bindings, let groups=cache.movingBatches else {return}
+    if skinPipelines.isEmpty {
+      let compiler=try device.makeCompiler(descriptor:MTL4CompilerDescriptor())
+      skinPipelines=try ["studio::poseSkin","studio::poseBounds","studio::poseWalkers"].map { name in
+        let fn=MTL4LibraryFunctionDescriptor()
+        fn.library=defaultLibrary
+        fn.name=name
+        let desc=MTL4ComputePipelineDescriptor()
+        desc.computeFunctionDescriptor=fn
+        return try compiler.makeComputePipelineState(descriptor:desc)
+      }
+    }
+    slot.skinPipelines=skinPipelines
+    let bytes=cache.paletteCount*MemoryLayout<SkinMatrix>.stride
+    guard bytes>0 else {throw RenderFailure("Invalid motion palette")}
+    if (slot.palette?.length ?? 0)<bytes {slot.palette=device.makeBuffer(length:bytes,options:.storageModeShared)}
+    guard let palette=slot.palette else {throw RenderFailure("Could not allocate skin matrices")}
+    var offset=0
+    for obj in scene.objects {
+      guard let motion=obj.deformation else {continue}
+      try motion.matrices.withUnsafeBytes {data in
+        guard data.count>0,offset+data.count<=bytes else {throw RenderFailure("Invalid skin matrix range")}
+        palette.contents().advanced(by:offset).copyMemory(from:data.baseAddress!,byteCount:data.count)
+        offset+=data.count
+      }
+    }
+    guard offset==bytes else {throw RenderFailure("Incomplete skin matrix range")}
+    cache.bindGeometry(slot)
+    for (i,b) in [inputs,palette,groups].enumerated() {
+      slot.use(b);slot.table.setAddress(b.gpuAddress,index:i+1)
+    }
+    guard let e=slot.command.makeComputeCommandEncoder() else {throw RenderFailure("Skin encoding failed")}
+    // One ordered queue owns the dynamic vertex and bounds streams. Serialize
+    // across frames before overwriting data still used by rays or rasterization.
+    e.barrier(afterQueueStages:[.dispatch,.vertex,.object,.mesh,.fragment,.accelerationStructure],beforeStages:.dispatch)
+    if let ranges=cache.walkerBuffer {
+      slot.use(ranges)
+      e.setComputePipelineState(skinPipelines[2])
+      for (k,r) in cache.walkerRanges.enumerated() {
+        slot.table.setAddress(ranges.gpuAddress+UInt64(k*16),index:14)
+        e.setArgumentTable(slot.table)
+        e.dispatchThreads(threadsPerGrid:MTLSize(width:Int(r.y*r.z),height:1,depth:1),threadsPerThreadgroup:MTLSize(width:128,height:1,depth:1))
+      }
+    }
+    for (i,n) in [inputs.length/MemoryLayout<SkinInput>.stride,groups.length/4].enumerated() {
+      if i>0 {e.barrier(afterEncoderStages:.dispatch,beforeEncoderStages:.dispatch)}
+      e.setComputePipelineState(skinPipelines[i])
+      e.setArgumentTable(slot.table)
+      e.dispatchThreads(threadsPerGrid:MTLSize(width:n,height:1,depth:1),threadsPerThreadgroup:MTLSize(width:64,height:1,depth:1))
+    }
+    e.endEncoding()
+    skinDispatches=2+cache.walkerRanges.count
+  }
+  // Only tests call this after the frame event signals.
+  func posedVertexForTest(_ i:Int) -> SIMD4<Float>? {
+    guard let cache,let inputs=cache.bindings,i>=0,i<inputs.length/MemoryLayout<SkinInput>.stride else {return nil}
+    let slot=inputs.contents().assumingMemoryBound(to:SkinInput.self)[i].vertex
+    return cache.vertices.contents().assumingMemoryBound(to:StudioVertex.self)[Int(slot)].p
+  }
+
+
+  private var gridPipeline: (any MTLComputePipelineState)?
+  // Generate all regular grids once per geometry upload. Explicit point arrays share the same buffer.
+  private func generateGrid(_ resources: StudioResources, _ slot: FrameSlot) throws {
+    guard let specs = resources.gridSpecs else { return }
+    if gridPipeline == nil {
+      let fn = MTL4LibraryFunctionDescriptor()
+      fn.library = defaultLibrary
+      fn.name = "studio::generateGrid"
+      let descriptor = MTL4ComputePipelineDescriptor()
+      descriptor.computeFunctionDescriptor = fn
+      let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+      gridPipeline = try compiler.makeComputePipelineState(descriptor: descriptor)
+    }
+    slot.use(specs)
+    slot.table.setAddress(specs.gpuAddress, index: 14)
+    guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Grid encoding failed.") }
+    encoder.setComputePipelineState(gridPipeline!)
+    encoder.setArgumentTable(slot.table)
+    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: resources.placements.length / 16, height: 1, depth: 1),
+                            threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
+    encoder.endEncoding()
+  }
+
+  private var lastScene: RenderScene?
+  private var lastCamera: OrbitCamera?
+  private var lastSettings: StudioSettings?
+  private var lastSize = SIMD2<Int>.zero
+  public private(set) var sampleCount = 0
+  public private(set) var linearBuffer: (any MTLBuffer)?
+  /// Submitted meshlet instances before frustum culling.
+  public var meshletCount: Int { backend == "mesh" ? cache?.jobCount ?? 0 : 0 }
+  public private(set) var backend = "classic"
+  public private(set) var fallbackReason: String?
   public var lastGPUTimeMilliseconds: Double? { timing.withLock { $0.milliseconds } }
 
   /// Called on Metal's completion thread when a GPU duration is available.
@@ -173,7 +363,151 @@ public final class SceneGPU {
     set { timing.withLock { $0.handler = newValue } }
   }
 
-  public init(device: any MTLDevice) throws {
+  // Test-only readback. Consume after the frame's ready event, before reusing its slot.
+  @_spi(MeshletTesting) public var storeDepthForComparison = false
+  @_spi(MeshletTesting) public private(set) var comparisonDepth: (any MTLTexture)?
+  private var profilingMeshlets = false
+  private var visibilityBuffer: (any MTLBuffer)?
+
+  /// Blocks for a separate instrumented frame. Timed frames never bind a readback buffer.
+  @_spi(MeshletTesting) public func profileVisibility(
+    scene: RenderScene, camera: OrbitCamera, culling: Bool, size: SIMD2<Int>
+  ) throws -> (groups: Int, triangles: Int) {
+    profilingMeshlets = true
+    defer {
+      profilingMeshlets = false
+      visibilityBuffer = nil
+    }
+    var draw = SceneDrawOptions(shading: .meshlets, grid: false)
+    draw.studio.mode = .realtime
+    draw.studio.culling = culling
+    let frame = try render(scene: scene, camera: camera, selected: nil, options: draw, pixelSize: size)
+    guard let buffer = visibilityBuffer, let ready = frame.readyEvent,
+          ready.wait(untilSignaledValue: frame.readyValue, timeoutMS: 30_000) else {
+      throw RenderFailure("No meshlet visibility results.")
+    }
+    let values = buffer.contents().assumingMemoryBound(to: UInt32.self)
+    var groups = 0, triangles = 0
+    for i in 0..<meshletCount where values[i] > 0 {
+      groups += 1
+      triangles += Int(values[i])
+    }
+    return (groups, triangles)
+  }
+
+  @_spi(MeshletTesting) public func meshletMetrics() -> [String: Double] {
+    cache?.metrics() ?? [:]
+  }
+
+  /// Opt in to deferred preparation for large imports. The callback fires off the
+  /// drawing thread. Request one redraw there via the viewport's executor.
+  public var onGeometryReady: (@Sendable () -> Void)?
+  public var isPreparingGeometry: Bool { preparation != nil }
+  /// Builder for the installed streams. Refinement never blocks rendering or picking.
+  public var meshletBuilderName: String { cache?.streams.builder.rawValue ?? "none" }
+  public var isRefiningMeshlets: Bool { refinement != nil }
+
+  private var preparation: GeometryPreparation?
+  private var automaticRefinement = false
+  private var refinement: MeshletRefinement?
+  private let refinementQueue = DispatchQueue(label: "renderer.meshlets.refine", qos: .utility)
+  private let geometryQueue = DispatchQueue(label: "renderer.meshlets", qos: .userInitiated)
+
+  /// Call on the render thread before drawing a changed scene. While this returns
+  /// false the existing frame remains valid. Synchronous consumers can skip it.
+  public func prepareGeometry(scene: RenderScene) -> Bool {
+    if refinement != nil && !matchesGeometry(scene) {
+      refinement = nil
+      // An undo may restore this cache before the replacement finishes.
+      cache?.attemptedRefinement = false
+    }
+    guard let ready = onGeometryReady,
+          scene.objects.contains(where: { ($0.mesh?.indices.count ?? 0) >= 300_000 || ($0.mesh?.copies?.count ?? 0) >= 10_000 || ($0.deformation?.walkers ?? 1)>300 }),
+          cache == nil || !matchesGeometry(scene) else {
+      preparation = nil
+      return true
+    }
+    if let preparation, preparation.matches(scene) {
+      return preparation.result.withLock { $0 != nil }
+    }
+    let job = GeometryPreparation(scene)
+    preparation = job
+    geometryQueue.async { [weak job, builder = meshletBuilder, objects = scene.objects] in
+      guard job != nil else { return }
+      let start = DispatchTime.now().uptimeNanoseconds
+      let built = Result {
+        try StudioGeometry(objects, builder: builder, cancelled: { job == nil })
+      }
+      guard let job else { return } // A newer topology superseded this work.
+      let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+      job.result.withLock { $0 = (built, elapsed) }
+      ready()
+    }
+    return false
+  }
+
+  // Debounce topology edits. Only a live ticket holds the geometry snapshot. An old
+  // worker can finish, but cannot publish into a new topology or stall its Morton build.
+  private func refine(_ scene: RenderScene, _ resources: StudioResources) {
+    resources.attemptedRefinement = true
+    guard automaticRefinement, let ready = onGeometryReady,
+          scene.objects.contains(where: { ($0.mesh?.indices.count ?? 0) > 3 }) else { return }
+    let job = MeshletRefinement(objects: scene.objects)
+    refinement = job
+    refinementQueue.asyncAfter(deadline: .now() + .milliseconds(350)) { [weak job, device] in
+      guard let objects = job?.objects else { return }
+      let start = DispatchTime.now().uptimeNanoseconds
+      let built = Result {
+        let data = try StudioGeometry(objects, builder: .shape, cancelled: { job == nil })
+        guard job != nil else { throw CancellationError() }
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+        return try MeshletStreams(data, device, elapsed: elapsed)
+      }
+      guard let job else { return }
+      job.result.withLock { $0 = built }
+      ready()
+    }
+  }
+
+  /// FrameSlot retains every buffer used by an in-flight draw. Only replace the
+  /// partition streams. Keep vertices, source indices, placements, materials and AS.
+  private func installRefinement(_ resources: StudioResources) -> Bool {
+    guard let job = refinement, let result = job.result.withLock({ $0 }) else { return false }
+    refinement = nil
+    // A duplicated asset can exceed the job budget after splitting into smaller
+    // patches. A failed optional refinement must leave the Morton frame usable.
+    guard case .success(let streams) = result else { return false }
+    resources.streams = streams
+    return true
+  }
+
+  private func matchesGeometry(_ scene: RenderScene) -> Bool {
+    scene.objects.count == geometry.count && zip(scene.objects, geometry).allSatisfy {
+      $0.id == $1.id && AssetKey($0) == $1.shape
+    }
+  }
+
+  private func makeResources(_ scene: RenderScene) throws -> StudioResources {
+    if let preparation, preparation.matches(scene) {
+      guard let (result, elapsed) = preparation.result.withLock({ $0 }) else {
+        throw RenderFailure("Preparing meshlets…")
+      }
+      self.preparation = nil
+      return try StudioResources(result.get(), device, elapsed: elapsed)
+    }
+    preparation = nil
+    return try StudioResources(scene, device, builder: meshletBuilder)
+  }
+
+  private let meshletBuilder: MeshletBuilder
+
+  public convenience init(device: any MTLDevice) throws {
+    try self.init(device: device, meshletBuilder: .production)
+    automaticRefinement = true
+  }
+
+  @_spi(MeshletTesting) public init(device: any MTLDevice, meshletBuilder: MeshletBuilder) throws {
+    self.meshletBuilder = meshletBuilder
     guard device.supportsFamily(.metal4), device.supportsRaytracing, device.supportsRaytracingFromRender else {
       throw RenderFailure("The scene renderer requires Metal 4 and ray tracing in render shaders.")
     }
@@ -250,11 +584,47 @@ public final class SceneGPU {
     slot.use(color)
     slot.use(slot.depth!)
     slot.use(vertices)
-    let keys = scene.objects.map { GeometryKey(id: $0.id, shape: $0.shape, transform: $0.transform) }
+    let keys = scene.objects.map { GeometryKey(id: $0.id, shape: AssetKey($0), transform: $0.transform) }
+    let topologyChanged = keys.count != geometry.count || !zip(keys,geometry).allSatisfy { $0.shape == $1.shape && $0.id == $1.id }
+    let active = !keys.isEmpty && (options.shading.inspection || options.studio.mode != .classic || scene.objects.contains { $0.mesh != nil } || scene.world != nil || scene.lights.contains { $0.kind == .area })
+    if options.shading != .lit || !options.studio.denoise || options.studio.mode != .pathTraced || denoiser?.size != pixelSize {
+      denoiser = nil
+    }
+    if topologyChanged {
+      cache = nil
+      refinement = nil
+    }
+    var refined = false
+    if active {
+      if studio == nil { studio = try StudioPipelines(device, defaultLibrary) }
+      if cache == nil { cache = try makeResources(scene) }
+      if let cache {
+        if refinement != nil { refined = installRefinement(cache) }
+        if !cache.attemptedRefinement { refine(scene, cache) }
+      }
+    }
+    rigidDispatches=0
+    skinDispatches=0
+    deformedVertices=(cache?.bindings?.length ?? 0)/MemoryLayout<SkinInput>.stride+(cache?.walkerVertices ?? 0)
+    let posed=deformedVertices>0 && (topologyChanged || lastScene?.objects.map(\.deformation) != scene.objects.map(\.deformation))
+    // New batches need current skin bounds, even when the pose itself is unchanged.
+    if posed || (refined && deformedVertices > 0), let cache { try deform(scene, cache, slot) }
+    var settings = options.studio
+    settings.exposure = 0
+    if options.shading != .lit || !active || settings != lastSettings || lastScene != scene || lastCamera != camera || lastSize != pixelSize {
+      sampleCount = 0
+      if options.shading != .lit || lastSize != pixelSize || options.studio.mode != .pathTraced { linearBuffer = nil }
+    }
+    if active { lastScene = scene; lastCamera = camera; lastSize = pixelSize; lastSettings = settings }
     var meshes = primitiveAS
+    if topologyChanged {
+      let live = Set(keys.map(\.shape))
+      meshes = meshes.filter { live.contains($0.key) }
+    }
     var top = sceneAS
-    if keys != geometry {
-      if keys.isEmpty {
+    if posed && options.shading.inspection { meshes=meshes.filter{$0.key.moving == nil} }
+    if keys != geometry || top == nil || posed || lastRigidPose != scene.rigidPose {
+      if keys.isEmpty || options.shading.inspection {
         top = nil
       } else {
         guard let encoder = slot.command.makeComputeCommandEncoder() else {
@@ -262,29 +632,34 @@ public final class SceneGPU {
         }
         defer { encoder.endEncoding() }
         // A refit may consume a structure built by an earlier frame on this queue.
-        encoder.barrier(afterQueueStages: .accelerationStructure, beforeStages: .accelerationStructure)
-        for shape in Set(keys.map(\.shape)) where meshes[shape] == nil {
+        encoder.barrier(afterQueueStages: [.dispatch,.accelerationStructure], beforeStages: .accelerationStructure)
+        for shape in Set(keys.map(\.shape)) where meshes[shape] == nil || (posed && shape.moving != nil) {
+          // Refit of the indexed, GPU-skinned stream can leave stale triangle
+          // bounds after a bend. Rebuild only moving meshes and their instance
+          // table. Rigid-only changes still take the cheaper instance refit.
           meshes[shape] = try buildMesh(shape, encoder: encoder, slot: slot)
         }
         encoder.barrier(afterEncoderStages: .accelerationStructure, beforeEncoderStages: .accelerationStructure)
         let sameTopology = keys.count == geometry.count && zip(keys, geometry).allSatisfy {
           $0.0.id == $0.1.id && $0.0.shape == $0.1.shape
         }
-        top = try buildInstances(keys, meshes: meshes, source: sameTopology ? sceneAS : nil,
+        top = try buildInstances(keys, objects: scene.objects, rigid:scene.rigidPose, meshes: meshes, source: sameTopology && !posed ? sceneAS : nil,
                                  encoder: encoder, slot: slot)
       }
     }
     for mesh in meshes.values { slot.use(mesh) }
     if let top { slot.use(top) }
+    backend = "classic"
+    fallbackReason = nil
     try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hovered, options: options, top: top, color: color, slot: slot)
 
     slot.residency.commit()
     slot.command.endCommandBuffer()
     let options = MTL4CommitOptions()
     let timing = self.timing
-    options.addFeedbackHandler { [slot, pipeline, depthState] feedback in
+    options.addFeedbackHandler { [slot, pipeline, depthState, studio, denoiser] feedback in
       // Metal 4 command buffers do not retain referenced objects.
-      withExtendedLifetime((pipeline, depthState)) {}
+      withExtendedLifetime((pipeline, depthState, studio, denoiser)) {}
       let elapsed = (feedback.gpuEndTime - feedback.gpuStartTime) * 1000
       #if MG_PROFILER
       if Profiler.isRecording {
@@ -311,30 +686,88 @@ public final class SceneGPU {
     queue.commit([slot.command], options: options)
     sequence += 1
     queue.signalEvent(event, value: sequence)
+    if active { cache?.gridSpecs = nil }
     submitted = true
     primitiveAS = meshes
+    lastRigidPose = scene.rigidPose
     geometry = keys
     sceneAS = top
     return ViewportFrame(texture: color, readyEvent: event, readyValue: sequence)
   }
 
-  private func buildMesh(_ shape: SceneShape, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot) throws
+  private func buildMesh(_ shape: AssetKey, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot) throws
     -> any MTLAccelerationStructure {
-    let span = spans[shape]!
     let geometry = MTL4AccelerationStructureTriangleGeometryDescriptor()
     let stride = MemoryLayout<MeshVertex>.stride
-    geometry.vertexBuffer = bufferRange(vertices, offset: span.lowerBound * stride)
-    geometry.vertexStride = stride
+    if let span = spans[shape.shape] {
+      geometry.vertexBuffer = bufferRange(vertices, offset: span.lowerBound * stride)
+      geometry.vertexStride = stride
+      geometry.triangleCount = span.count / 3
+    } else if let cache, let span = cache.spans[shape] {
+      slot.use(cache.vertices); slot.use(cache.indices)
+      geometry.vertexBuffer = bufferRange(cache.vertices)
+      geometry.vertexStride = MemoryLayout<StudioVertex>.stride
+      geometry.indexType = .uint32
+      geometry.indexBuffer = bufferRange(cache.indices, offset: span.lowerBound * 4)
+      geometry.triangleCount = span.count / 3
+    } else { throw StudioError.invalid("Missing triangle buffers.") }
     geometry.vertexFormat = .float3
-    geometry.triangleCount = span.count / 3
     geometry.opaque = true
     let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
     descriptor.geometryDescriptors = [geometry]
     return try encodeStructure(descriptor, source: nil, encoder: encoder, slot: slot)
   }
 
+  // Both descriptor tables consume the same published history slice.
+  // The frame slot retains its history and index map until GPU completion.
+  private func writeRigid(_ pose: SceneRigidPose, _ objects: [SceneObject], output: any MTLBuffer,
+                          rays: Bool, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot) throws {
+    typealias Ray = MTLIndirectAccelerationStructureInstanceDescriptor
+    let stride = rays ? MemoryLayout<Ray>.stride : MemoryLayout<Instance>.stride
+    let slice = pose.slice
+    guard MemoryLayout<Ray>.offset(of: \.transformationMatrix) == 0,
+          MemoryLayout<Instance>.offset(of: \.model) == 0,
+          MemoryLayout<Instance>.offset(of: \.normalMatrix) == 64,
+          slice.buffer.device.registryID == device.registryID else { throw RenderFailure("Rigid instance layout mismatch.") }
+    if rigidPipeline == nil {
+      rigidPipeline = try BatchCompute.shared.preparedPipeline(source: SceneRigidPose.source, device: device).0
+    }
+    var mapping = [SIMD4<Float>]()
+    mapping.reserveCapacity(pose.ids.count*3)
+    var offset = 0, i = 0
+    for obj in objects {
+      if obj.physics != nil {
+        guard i < pose.ids.count, pose.ids[i] == obj.id, obj.mesh?.copies == nil,
+              (offset+1)*stride <= output.length else { throw RenderFailure("Invalid physics binding.") }
+        let key = SIMD4<UInt32>(UInt32(slice.count),UInt32(offset),UInt32(stride/4),rays ? 1 : 0)
+        mapping.append(unsafeBitCast(key,to:SIMD4<Float>.self))
+        mapping.append(SIMD4(obj.transform.scale,0))
+        mapping.append(SIMD4(pose.centers[i],0))
+        i += 1
+      }
+      offset += rays ? (obj.mesh?.copies?.count ?? 1) : 1
+    }
+    guard i == pose.ids.count else { throw RenderFailure("Incomplete physics binding.") }
+    let bytes = mapping.count * MemoryLayout<SIMD4<Float>>.stride
+    if (slot.rigidMaps[rays]?.length ?? 0) < bytes {
+      slot.rigidMaps[rays] = device.makeBuffer(length: bytes, options: .storageModeShared)
+    }
+    guard let map = slot.rigidMaps[rays] else { throw RenderFailure("Rigid map allocation failed.") }
+    mapping.withUnsafeBytes { map.contents().copyMemory(from: $0.baseAddress!, byteCount: bytes) }
+    slot.use(map)
+    slot.use(slice.buffer)
+    slot.table.setAddress(slice.buffer.gpuAddress + UInt64(slice.offset),index:0)
+    slot.table.setAddress(map.gpuAddress,index:1)
+    slot.table.setAddress(output.gpuAddress,index:2)
+    encoder.setComputePipelineState(rigidPipeline!)
+    encoder.setArgumentTable(slot.table)
+    encoder.dispatchThreads(threadsPerGrid:MTLSize(width:i,height:1,depth:1),
+                            threadsPerThreadgroup:MTLSize(width:64,height:1,depth:1))
+    rigidDispatches += 1
+  }
+
   private func buildInstances(
-    _ keys: [GeometryKey], meshes: [SceneShape: any MTLAccelerationStructure],
+    _ keys: [GeometryKey], objects: [SceneObject], rigid: SceneRigidPose?, meshes: [AssetKey: any MTLAccelerationStructure],
     source: (any MTLAccelerationStructure)?, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
   ) throws -> any MTLAccelerationStructure {
     func pack(_ v: SIMD4<Float>) -> MTLPackedFloat3 {
@@ -342,19 +775,31 @@ public final class SceneGPU {
       result.elements = (v.x, v.y, v.z)
       return result
     }
-    let instances = keys.map { key in
-      let c = key.transform.matrix.columns
-      return MTLIndirectAccelerationStructureInstanceDescriptor(
-        transformationMatrix: MTLPackedFloat4x3(columns: (pack(c.0), pack(c.1), pack(c.2), pack(c.3))),
-        options: .opaque, mask: 0xFF, intersectionFunctionTableOffset: 0, userID: 0,
-        accelerationStructureID: meshes[key.shape]!.gpuResourceID)
+    var instances = [MTLIndirectAccelerationStructureInstanceDescriptor]()
+    instances.reserveCapacity(objects.reduce(0) { $0 + ($1.mesh?.copies?.count ?? 1) })
+    for (index,key) in keys.enumerated() {
+      let model = key.transform.matrix
+      let c = model.columns
+      let copies = objects[index].mesh?.copies
+      let resource = meshes[key.shape]!.gpuResourceID
+      for i in 0..<(copies?.count ?? 1) {
+        let origin = copies.map { model * SIMD4($0[i],1) } ?? c.3
+        instances.append(MTLIndirectAccelerationStructureInstanceDescriptor(
+          transformationMatrix: MTLPackedFloat4x3(columns: (pack(c.0), pack(c.1), pack(c.2), pack(origin))),
+          options: .opaque, mask: 0xFF, intersectionFunctionTableOffset: 0, userID: UInt32(index),
+          accelerationStructureID: resource))
+      }
     }
     let buffer = try sharedBuffer(instances, device: device)
     slot.use(buffer)
+    if let rigid {
+      try writeRigid(rigid, objects, output: buffer, rays: true, encoder: encoder, slot: slot)
+      encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .accelerationStructure)
+    }
     let descriptor = MTL4InstanceAccelerationStructureDescriptor()
     descriptor.usage = .refit
     descriptor.instanceDescriptorType = .indirect
-    descriptor.instanceCount = keys.count
+    descriptor.instanceCount = instances.count
     descriptor.instanceDescriptorStride = MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride
     descriptor.instanceDescriptorBuffer = bufferRange(buffer)
     return try encodeStructure(descriptor, source: source, encoder: encoder, slot: slot)
@@ -395,19 +840,20 @@ public final class SceneGPU {
     pass.depthAttachment.texture = slot.depth
     pass.depthAttachment.loadAction = .clear
     pass.depthAttachment.clearDepth = 1
-    pass.depthAttachment.storeAction = .dontCare
-    guard let encoder = slot.command.makeRenderCommandEncoder(descriptor: pass) else {
-      throw RenderFailure("Metal could not encode the scene render pass.")
+    pass.depthAttachment.storeAction = storeDepthForComparison ? .store : .dontCare
+    if storeDepthForComparison { comparisonDepth = slot.depth }
+    if scene.objects.isEmpty {
+      guard let clear = slot.command.makeRenderCommandEncoder(descriptor: pass) else { throw RenderFailure("Clear failed.") }
+      clear.endEncoding()
+      return
     }
-    defer { encoder.endEncoding() }
-    guard let top else { return }
     writeUniforms(scene: scene, camera: camera, aspect: Float(color.width) / Float(color.height), options: options, into: slot.uniforms)
     let transforms = scene.objects.map { object in
       let model = object.transform.matrix
       let material = object.material
       return Instance(model: model, normalMatrix: model.inverse.transpose,
                       color: SIMD4(material.baseColor, material.roughness),
-                      params: [material.metallic, material.emissionStrength, 0, 0],
+                      params: [material.metallic, material.emissionStrength, material.transmission ?? 0, material.ior ?? 1.5],
                       emission: SIMD4(material.emission, 0),
                       flags: [object.id == selected || selectedIDs.contains(object.id) ? 1 : 0,
                               object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, 0])
@@ -415,16 +861,146 @@ public final class SceneGPU {
     let instances = try slot.uploadInstances(transforms, device: device)
     slot.use(slot.uniforms)
     slot.use(instances)
+    if let pose = scene.rigidPose {
+      guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Rigid pose encoding failed.") }
+      defer { encoder.endEncoding() }
+      try writeRigid(pose, scene.objects, output: instances, rays: false, encoder: encoder, slot: slot)
+    }
     slot.table.setAddress(vertices.gpuAddress, index: 0)
     slot.table.setAddress(slot.uniforms.gpuAddress, index: 1)
     slot.table.setAddress(instances.gpuAddress, index: 2)
-    slot.table.setResource(top.gpuResourceID, bufferIndex: 3)
-    encoder.barrier(afterQueueStages: .accelerationStructure, beforeStages: .fragment)
+    if let top { slot.table.setResource(top.gpuResourceID, bufferIndex: 3) }
+    let active = options.shading.inspection || options.studio.mode != .classic || scene.objects.contains { $0.mesh != nil } || scene.world != nil || scene.lights.contains { $0.kind == .area }
+    let tracing = active && options.studio.mode == .pathTraced && options.shading == .lit
+    if active, let cache, let studio {
+      cache.bindGeometry(slot)
+      try generateGrid(cache, slot)
+      if !options.shading.inspection { try cache.bindMaterials(scene, slot: slot, device: device) }
+      let s = options.studio
+      let vp = camera.viewProjection(aspect: Float(color.width)/Float(color.height))
+      var config = StudioConfig(inverseVP: vp.inverse,
+          sampleInfo: [UInt32(sampleCount),UInt32(clamping: min(64,max(1,s.bounces))),s.seed,camera.projection == .orthographic ? 1 : 0],
+          optical: [s.exposure,s.aperture,camera.distance,0], world: cache.world,
+          sky: [scene.world?.strength ?? 1,(scene.world?.rotation ?? 0)/360,s.reflections ? 1 : 0,s.culling ? 1 : 0])
+      config.world.w = UInt32(cache.jobCount)
+      if slot.config == nil { slot.config = try sharedBuffer([config],device:device) }
+      slot.config!.contents().storeBytes(of: config, as: StudioConfig.self)
+      slot.use(slot.config!)
+      slot.table.setAddress(slot.config!.gpuAddress,index:9)
+      if tracing {
+        let bytes = color.width*color.height*16
+        if linearBuffer?.length != bytes {
+          guard bytes <= device.maxBufferLength, let mean = device.makeBuffer(length: bytes, options:.storageModeShared)
+          else { throw StudioError.invalid("Insufficient memory for linear accumulation.") }
+          linearBuffer = mean
+          sampleCount = 0
+        }
+        let mean = linearBuffer!
+        slot.use(mean)
+        slot.table.setAddress(mean.gpuAddress,index:12)
+        slot.table.setTexture(color.gpuResourceID,index:0)
+        guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Path encoding failed.") }
+        encoder.barrier(afterQueueStages: [.accelerationStructure,.dispatch],beforeStages:.dispatch)
+        encoder.setComputePipelineState(studio.path)
+        encoder.setArgumentTable(slot.table)
+        encoder.dispatchThreads(threadsPerGrid: MTLSize(width:color.width,height:color.height,depth:1),threadsPerThreadgroup:MTLSize(width:8,height:8,depth:1))
+        encoder.endEncoding()
+        backend = "pathTraced"
+        if s.denoise {
+          let size = SIMD2(color.width,color.height)
+          if denoiser == nil && failedFXSize != size {
+            do { denoiser = try StudioDenoiser(device, defaultLibrary, size) }
+            catch { fallbackReason = error.localizedDescription; failedFXSize = size }
+          }
+          if let denoiser {
+            try denoiser.encode(slot, reset:sampleCount == 0)
+            backend = "pathTraced+MetalFX"
+          } else if fallbackReason == nil { fallbackReason = "MetalFX unavailable for this size." }
+        }
+        sampleCount += 1
+        return
+      }
+    }
+    let radiograph = options.shading == .xray
+    var inspection: InspectionPipelines?
+    if options.shading.inspection, let studio {
+      inspection = try studio.inspection(device, defaultLibrary, radiograph: radiograph, profiling: profilingMeshlets)
+      if profilingMeshlets, let cache {
+        guard let result = device.makeBuffer(length: cache.jobCount * 4, options: .storageModeShared) else {
+          throw RenderFailure("Could not allocate visibility results.")
+        }
+        slot.use(result)
+        slot.table.setAddress(result.gpuAddress, index: 12)
+        visibilityBuffer = result
+      }
+      let size = SIMD2(color.width, color.height)
+      if slot.inspection?.width != color.width || slot.inspection?.height != color.height {
+        slot.inspection = try texture(.rgba16Float, size, device: device)
+      }
+      let target = slot.inspection!
+      slot.use(target)
+      attachment.texture = target
+      attachment.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+      if radiograph { pass.depthAttachment.texture = nil }
+    } else {
+      slot.inspection = nil
+    }
+    guard let encoder = slot.command.makeRenderCommandEncoder(descriptor: pass) else {
+      throw RenderFailure("Metal could not encode the scene render pass.")
+    }
+    if cache?.hasGrids == true || deformedVertices>0 || scene.rigidPose != nil { encoder.barrier(afterQueueStages: .dispatch, beforeStages: [.vertex, .object, .mesh, .fragment]) }
+    if inspection == nil { encoder.barrier(afterQueueStages: .accelerationStructure, beforeStages: .fragment) }
     encoder.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(color.width), height: Double(color.height),
                                     znear: 0, zfar: 1))
+    if !radiograph { encoder.setDepthStencilState(depthState) }
+    if active, let studio, let cache {
+      let selectedMesh = inspection == nil ? studio.mesh : inspection?.mesh
+      if options.shading == .meshlets && selectedMesh == nil {
+        encoder.endEncoding()
+        throw RenderFailure(inspection?.failure ?? "Mesh shaders unavailable.")
+      }
+      if let mesh = selectedMesh, options.studio.mode != .classic || options.shading == .meshlets {
+        backend = "mesh"
+        encoder.setRenderPipelineState(mesh)
+        encoder.setArgumentTable(slot.table, stages:[.object,.mesh,.fragment])
+        // Compact one SIMD group of visibility results into each object payload.
+        let lanes = min(32, mesh.objectThreadExecutionWidth)
+        encoder.drawMeshThreadgroups(threadgroupsPerGrid: MTLSize(width:(cache.jobCount+lanes-1)/lanes,height:1,depth:1),
+          threadsPerObjectThreadgroup:MTLSize(width:lanes,height:1,depth:1),
+          threadsPerMeshThreadgroup:MTLSize(width:64,height:1,depth:1))
+      } else {
+        backend = "indexed"
+        fallbackReason = inspection == nil ? studio.failure : inspection?.failure
+        encoder.setRenderPipelineState(inspection?.indexed ?? studio.indexed)
+        encoder.setArgumentTable(slot.table, stages:[.vertex,.fragment])
+        var base = 0
+        for o in scene.objects {
+          let count = o.mesh?.copies?.count ?? 1
+          let span = cache.spans[AssetKey(o)]!
+          encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: span.count, indexType: .uint32,
+            indexBuffer: cache.indices.gpuAddress + UInt64(span.lowerBound * 4), indexBufferLength: span.count * 4,
+            instanceCount: count, baseVertex: 0, baseInstance: base)
+          base += count
+        }
+      }
+      encoder.endEncoding()
+      if let inspection, let target = slot.inspection {
+        guard let resolve = slot.command.makeComputeCommandEncoder() else {
+          throw RenderFailure("Could not resolve inspection shading.")
+        }
+        slot.table.setTexture(color.gpuResourceID, index: 0)
+        slot.table.setTexture(target.gpuResourceID, index: 1)
+        resolve.barrier(afterQueueStages: .fragment, beforeStages: .dispatch)
+        resolve.setComputePipelineState(inspection.resolve)
+        resolve.setArgumentTable(slot.table)
+        resolve.dispatchThreads(threadsPerGrid: MTLSize(width: color.width, height: color.height, depth: 1),
+                                threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+        resolve.endEncoding()
+      }
+      return
+    }
+    defer { encoder.endEncoding() }
     encoder.setRenderPipelineState(pipeline)
-    encoder.setDepthStencilState(depthState)
-    encoder.setTriangleFillMode(options.shading == .wireframe ? .lines : .fill)
     encoder.setArgumentTable(slot.table, stages: [.vertex, .fragment])
     for (index, object) in scene.objects.enumerated() {
       let span = spans[object.shape]!
@@ -440,6 +1016,13 @@ public final class SceneGPU {
     case .normals: 2
     case .wireframe: 3
     case .clay: 4
+    case .solid: 5
+    case .xray: 6
+    case .meshlets: 7
+    case .zebra: 8
+    case .meanCurvature: 9
+    case .gaussian: 10
+    case .continuity: 11
     }
   }
 
@@ -457,11 +1040,350 @@ public final class SceneGPU {
       let light = scene.lights[index]
       let direction = simd_length_squared(light.direction) > 0 ? simd_normalize(light.direction) : [0, 1, 0]
       let outer = light.spotAngle * (.pi / 180)
-      let kind: Float = light.kind == .directional ? 0 : light.kind == .point ? 1 : 2
+      let kind: Float = light.kind == .directional ? 0 : light.kind == .point ? 1 : light.kind == .area ? 3 : 2
       lights[index] = GPULight(
         positionKind: SIMD4(light.position, kind), direction: SIMD4(direction, cos(outer)),
         colorIntensity: SIMD4(light.color, light.intensity),
-        params: [max(light.range, 0.01), cos(outer * 0.8), light.castsShadows ? 1 : 0, 0])
+        params: [kind == 3 ? light.size?.x ?? 1 : max(light.range, 0.01), kind == 3 ? light.size?.y ?? 1 : cos(outer * 0.8), light.castsShadows ? 1 : 0, 0])
     }
+  }
+}
+
+private struct StudioConfig {
+  var inverseVP: simd_float4x4
+  var sampleInfo: SIMD4<UInt32>
+  var optical: SIMD4<Float>
+  var world: SIMD4<UInt32>
+  var sky: SIMD4<Float>
+}
+
+/// Built on first use and retained by the viewport's pipeline cache.
+private final class InspectionPipelines {
+  let indexed: any MTLRenderPipelineState
+  let mesh: (any MTLRenderPipelineState)?
+  let resolve: any MTLComputePipelineState
+  var failure: String?
+
+  init(_ device: any MTLDevice, _ library: any MTLLibrary, radiograph: Bool, profiling: Bool) throws {
+    let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+    func fn(_ name: String) -> MTL4LibraryFunctionDescriptor {
+      let result = MTL4LibraryFunctionDescriptor()
+      result.library = library
+      result.name = "studio::" + name
+      return result
+    }
+    func configure(_ target: MTL4RenderPipelineColorAttachmentDescriptor) {
+      target.pixelFormat = .rgba16Float
+      if radiograph {
+        target.blendingState = .enabled
+        target.sourceRGBBlendFactor = .one
+        target.destinationRGBBlendFactor = .one
+        target.sourceAlphaBlendFactor = .one
+        target.destinationAlphaBlendFactor = .one
+      }
+    }
+    let fragment = fn(radiograph ? "studioRadiograph" : "studioInspect")
+    let classic = MTL4RenderPipelineDescriptor()
+    classic.vertexFunctionDescriptor = fn("studioVertex")
+    classic.fragmentFunctionDescriptor = fragment
+    configure(classic.colorAttachments[0])
+    indexed = try compiler.makeRenderPipelineState(descriptor: classic)
+    let descriptor = MTL4MeshRenderPipelineDescriptor()
+    descriptor.objectFunctionDescriptor = fn(profiling ? "profileCull" : "studioCull")
+    descriptor.meshFunctionDescriptor = fn("studioMesh")
+    descriptor.fragmentFunctionDescriptor = fragment
+    configure(descriptor.colorAttachments[0])
+    do { mesh = try compiler.makeRenderPipelineState(descriptor: descriptor) }
+    catch { failure = error.localizedDescription; mesh = nil }
+    let compute = MTL4ComputePipelineDescriptor()
+    compute.computeFunctionDescriptor = fn("studioInspectResolve")
+    resolve = try compiler.makeComputePipelineState(descriptor: compute)
+  }
+}
+
+private final class StudioPipelines: @unchecked Sendable {
+  private var inspections: [Bool: InspectionPipelines] = [:]
+  private var diagnostic: InspectionPipelines?
+  func inspection(_ device: any MTLDevice, _ library: any MTLLibrary, radiograph: Bool, profiling: Bool) throws -> InspectionPipelines {
+    if profiling {
+      if let diagnostic { return diagnostic }
+      let result = try InspectionPipelines(device, library, radiograph: false, profiling: true)
+      diagnostic = result
+      return result
+    }
+    if let existing = inspections[radiograph] { return existing }
+    let result = try InspectionPipelines(device, library, radiograph: radiograph, profiling: false)
+    inspections[radiograph] = result
+    return result
+  }
+
+  let indexed: any MTLRenderPipelineState
+  let mesh: (any MTLRenderPipelineState)?
+  let path: any MTLComputePipelineState
+  var failure: String?
+  init(_ device: any MTLDevice, _ library: any MTLLibrary) throws {
+    let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+    func fn(_ name: String) -> MTL4LibraryFunctionDescriptor {
+      let result = MTL4LibraryFunctionDescriptor()
+      result.library = library; result.name = "studio::" + name
+      return result
+    }
+    let classic = MTL4RenderPipelineDescriptor()
+    classic.vertexFunctionDescriptor = fn("studioVertex")
+    classic.fragmentFunctionDescriptor = fn("studioShade")
+    classic.colorAttachments[0].pixelFormat = .rgba8Unorm
+    indexed = try compiler.makeRenderPipelineState(descriptor: classic)
+    let descriptor = MTL4MeshRenderPipelineDescriptor()
+    descriptor.objectFunctionDescriptor = fn("studioCull")
+    descriptor.meshFunctionDescriptor = fn("studioMesh")
+    descriptor.fragmentFunctionDescriptor = fn("studioMeshShade")
+    descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm
+    do { mesh = try compiler.makeRenderPipelineState(descriptor: descriptor) }
+    catch { failure = error.localizedDescription; mesh = nil }
+    let compute = MTL4ComputePipelineDescriptor()
+    compute.computeFunctionDescriptor = fn("studioPath")
+    path = try compiler.makeComputePipelineState(descriptor: compute)
+  }
+}
+
+private final class GeometryPreparation: Sendable {
+  let assets: [AssetKey]
+  let result = OSAllocatedUnfairLock<(Result<StudioGeometry, Error>, Double)?>(initialState: nil)
+
+  init(_ scene: RenderScene) { assets = scene.objects.map(AssetKey.init) }
+
+  func matches(_ scene: RenderScene) -> Bool {
+    assets.count == scene.objects.count && zip(assets, scene.objects).allSatisfy { $0 == AssetKey($1) }
+  }
+}
+
+private final class MeshletRefinement: Sendable {
+  let objects: [SceneObject]
+  let result = OSAllocatedUnfairLock<Result<MeshletStreams, Error>?>(initialState: nil)
+
+  init(objects: [SceneObject]) { self.objects = objects }
+}
+
+// Created with fresh buffers on one worker, transferred once under the job lock.
+// Only the render thread submits or mutates them after publication.
+private struct MeshletStreams: @unchecked Sendable {
+  let builder: MeshletBuilder
+  let movingBatches: (any MTLBuffer)?
+  let remap, local, batches, jobs: any MTLBuffer
+  let jobCount, scratchBytes: Int
+  let buildMilliseconds: Double
+
+  init(_ data: StudioGeometry, _ device: any MTLDevice, elapsed: Double) throws {
+    builder = data.builder
+    buildMilliseconds = elapsed
+    scratchBytes = data.scratchBytes
+    movingBatches = data.movingBatches.isEmpty ? nil : try sharedBuffer(data.movingBatches, device: device)
+    remap = try sharedBuffer(data.remap, device: device)
+    local = try sharedBuffer(data.local, device: device)
+    batches = try sharedBuffer(data.batches, device: device)
+    jobs = try sharedBuffer(data.jobs, device: device)
+    jobCount = data.jobs.count
+  }
+}
+
+private final class StudioResources {
+  var streams: MeshletStreams
+  var attemptedRefinement = false
+  var movingBatches: (any MTLBuffer)? { streams.movingBatches }
+  let bindings: (any MTLBuffer)?
+  let walkerRanges:[SIMD4<UInt32>]
+  let walkerBuffer:(any MTLBuffer)?
+  let walkerVertices:Int
+  let paletteCount:Int
+  let vertices, indices: any MTLBuffer
+
+  // Read the actual uploaded groups outside timed frames. Connectivity is measured
+  // by shared vertex indices, so duplicated seam vertices count as separate islands.
+  func metrics() -> [String: Double] {
+    let (remap, local, batches, jobs) = (streams.remap, streams.local, streams.batches, streams.jobs)
+    let count = batches.length / MemoryLayout<StudioBatch>.stride
+    let groups = batches.contents().assumingMemoryBound(to: StudioBatch.self)
+    let corners = local.contents().assumingMemoryBound(to: UInt8.self)
+    let points = vertices.contents().assumingMemoryBound(to: StudioVertex.self)
+    var lo = SIMD4<Float>(repeating: .infinity), hi = -lo
+    for i in 0..<(vertices.length / MemoryLayout<StudioVertex>.stride) {
+      lo = simd_min(lo, points[i].p)
+      hi = simd_max(hi, points[i].p)
+    }
+    let d = hi - lo
+    let diagonal = max(1e-20, length(SIMD3(d.x, d.y, d.z)))
+    var components = 0, disconnected = 0
+    var radii = [Float]()
+    var parent = Array(0..<64)
+    for i in 0..<count {
+      let batch = groups[i]
+      let r = batch.range
+      radii.append(batch.bounds.w / diagonal)
+      var islands = Int(r.y)
+      for j in 0..<islands { parent[j] = j }
+      for tri in 0..<Int(r.w) {
+        let base = Int(r.z) + tri * 3
+        var a = Int(corners[base])
+        while parent[a] != a { a = parent[a] }
+        for j in 1...2 {
+          var b = Int(corners[base+j])
+          while parent[b] != b { b = parent[b] }
+          if a != b { parent[b] = a; islands -= 1 }
+        }
+      }
+      components += islands
+      if islands > 1 { disconnected += 1 }
+    }
+    radii.sort()
+    let triangles = Double(indices.length / 12)
+    let refs = Double(remap.length / 4)
+    let bytes = [vertices, indices, remap, local, batches, jobs, placements].reduce(0) { $0 + $1.length }
+    return [
+      "buildMs": streams.buildMilliseconds, "scratchBytes": Double(streams.scratchBytes), "geometryBytes": Double(bytes),
+      "groups": Double(count), "trianglesPerGroup": triangles / Double(count),
+      "verticesPerGroup": refs / Double(count), "referencesPerTriangle": refs / triangles,
+      "radiusP50": Double(radii[count/2]), "radiusP95": Double(radii[count*95/100]),
+      "islandsPerGroup": Double(components) / Double(count), "disconnected": Double(disconnected) / Double(count)
+    ]
+  }
+
+  let placements: any MTLBuffer
+  var gridSpecs: (any MTLBuffer)?
+  let hasGrids: Bool
+  var jobCount: Int { streams.jobCount }
+  let spans: [AssetKey:Range<Int>]
+  var maps, atlas: (any MTLBuffer)?
+  var world = SIMD4<UInt32>.zero
+  private var versions = [UUID?]()
+  convenience init(_ scene: RenderScene, _ device: any MTLDevice, builder: MeshletBuilder) throws {
+    let start = DispatchTime.now().uptimeNanoseconds
+    let data = try StudioGeometry(scene.objects, builder: builder)
+    try self.init(data, device, elapsed: Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+  }
+  init(_ data: StudioGeometry, _ device: any MTLDevice, elapsed: Double) throws {
+    streams = try MeshletStreams(data, device, elapsed: elapsed)
+    bindings=data.bindings.isEmpty ? nil : try sharedBuffer(data.bindings,device:device)
+    paletteCount=data.paletteCount
+    walkerRanges=data.walkerRanges
+    walkerVertices=data.walkerRanges.reduce(0){$0+Int($1.y*$1.z)}
+    walkerBuffer=data.walkerRanges.isEmpty ? nil:try sharedBuffer(data.walkerRanges,device:device)
+    vertices = try sharedBuffer(data.vertices,device:device)
+    indices = try sharedBuffer(data.indices,device:device)
+    placements = try sharedBuffer(data.placements,device:device)
+    hasGrids = data.gridSpecs.contains { $0.y != 0 }
+    if hasGrids { gridSpecs = try sharedBuffer(data.gridSpecs,device:device) }
+    spans = data.spans
+  }
+  func bindGeometry(_ slot: FrameSlot) {
+    func bind(_ b: any MTLBuffer,_ index:Int) { slot.use(b); slot.table.setAddress(b.gpuAddress,index:index) }
+    bind(vertices,0); bind(indices,4); bind(streams.remap,5); bind(streams.local,6)
+    bind(streams.batches,7); bind(streams.jobs,8); bind(placements,13)
+  }
+  func bindMaterials(_ scene: RenderScene, slot: FrameSlot, device: any MTLDevice) throws {
+    var ids: [UUID?] = [scene.world?.image?.id]
+    for o in scene.objects {
+      ids.append(o.material.baseMap?.id); ids.append(o.material.metalRoughMap?.id); ids.append(o.material.normalMap?.id); ids.append(o.material.emissionMap?.id)
+    }
+    if ids != versions {
+      var pixels = Data(count:8), records = [SIMD4<UInt32>]()
+      var offsets = [UUID:SIMD4<UInt32>]()
+      func store(_ image: SceneImage?) throws -> SIMD4<UInt32> {
+        guard let image else { return .zero }
+        if let range = offsets[image.id] { return range }
+        guard image.valid, pixels.count+image.pixels.count <= min(device.maxBufferLength,Int(UInt32.max)) else {
+          throw StudioError.invalid("Image atlas exceeds memory budget.")
+        }
+        let range = SIMD4<UInt32>(UInt32(pixels.count/8),UInt32(image.width),UInt32(image.height),0)
+        pixels.append(image.pixels); offsets[image.id] = range
+        return range
+      }
+      let env = try store(scene.world?.image)
+      for o in scene.objects {
+        records.append(try store(o.material.baseMap))
+        records.append(try store(o.material.metalRoughMap))
+        records.append(try store(o.material.normalMap))
+        records.append(try store(o.material.emissionMap))
+        records.append([UInt32(spans[AssetKey(o)]!.lowerBound),0,0,0])
+      }
+      guard let buffer = pixels.withUnsafeBytes({ device.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared) }) else {
+        throw StudioError.invalid("Image allocation failed.")
+      }
+      maps = try sharedBuffer(records,device:device)
+      atlas = buffer; world = env; versions = ids
+    }
+    func bind(_ b: any MTLBuffer,_ index:Int) { slot.use(b); slot.table.setAddress(b.gpuAddress,index:index) }
+    bind(maps!,10); bind(atlas!,11)
+  }
+}
+
+/// One temporal history per viewport. Raw accumulated energy remains independent of the scaler.
+private final class StudioDenoiser: @unchecked Sendable {
+  let size: SIMD2<Int>
+  let scaler: any MTL4FXTemporalDenoisedScaler
+  let textures: [any MTLTexture]
+  let guide, resolve: any MTLComputePipelineState
+  init(_ device: any MTLDevice,_ library:any MTLLibrary,_ size:SIMD2<Int>) throws {
+    self.size = size
+    guard size.min() >= 64, MTLFXTemporalDenoisedScalerDescriptor.supportsMetal4FX(device) else {
+      throw StudioError.invalid("MetalFX denoising unavailable for this device or size.")
+    }
+    let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+    func kernel(_ name:String) throws -> any MTLComputePipelineState {
+      let fn=MTL4LibraryFunctionDescriptor()
+      fn.library=library; fn.name="studio::"+name
+      let d=MTL4ComputePipelineDescriptor()
+      d.computeFunctionDescriptor=fn
+      return try compiler.makeComputePipelineState(descriptor:d)
+    }
+    guide=try kernel("studioGuides")
+    resolve=try kernel("studioResolve")
+    let d=MTLFXTemporalDenoisedScalerDescriptor()
+    d.inputWidth=size.x;d.inputHeight=size.y;d.outputWidth=size.x;d.outputHeight=size.y
+    d.colorTextureFormat = .rgba16Float
+    d.depthTextureFormat = .r32Float
+    d.motionTextureFormat = .rg16Float
+    d.normalTextureFormat = .rgba16Float
+    d.diffuseAlbedoTextureFormat = .rgba16Float
+    d.specularAlbedoTextureFormat = .rgba16Float
+    d.roughnessTextureFormat = .r16Float
+    d.outputTextureFormat = .rgba16Float
+    d.isAutoExposureEnabled=true
+    guard let fx=d.makeTemporalDenoisedScaler(device:device,compiler:compiler) else {
+      throw StudioError.invalid("MetalFX rejected preview formats.")
+    }
+    scaler=fx
+    func make(_ format:MTLPixelFormat,_ usage:MTLTextureUsage) throws -> any MTLTexture {
+      let desc=MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:size.x,height:size.y,mipmapped:false)
+      desc.storageMode = .private
+      desc.usage=usage.union([.shaderRead,.shaderWrite])
+      guard let t=device.makeTexture(descriptor:desc) else { throw StudioError.invalid("MetalFX texture allocation failed.") }
+      return t
+    }
+    textures=try [make(.rgba16Float,fx.colorTextureUsage),make(.r32Float,fx.depthTextureUsage),
+      make(.rg16Float,fx.motionTextureUsage),make(.rgba16Float,fx.diffuseAlbedoTextureUsage),
+      make(.rgba16Float,fx.specularAlbedoTextureUsage),make(.rgba16Float,fx.normalTextureUsage),
+      make(.r16Float,fx.roughnessTextureUsage),make(.rgba16Float,fx.outputTextureUsage)]
+    fx.colorTexture=textures[0]; fx.depthTexture=textures[1]; fx.motionTexture=textures[2]
+    fx.diffuseAlbedoTexture=textures[3]; fx.specularAlbedoTexture=textures[4]; fx.normalTexture=textures[5]
+    fx.roughnessTexture=textures[6]; fx.outputTexture=textures[7]; fx.isDepthReversed=false
+    fx.motionVectorScaleX=1; fx.motionVectorScaleY=1; fx.preExposure=1
+  }
+  func encode(_ slot:FrameSlot, reset:Bool) throws {
+    for (i,t) in textures.enumerated() {
+      slot.use(t); slot.table.setTexture(t.gpuResourceID,index:i+1)
+    }
+    func dispatch(_ pipeline:any MTLComputePipelineState) throws {
+      guard let e=slot.command.makeComputeCommandEncoder() else { throw StudioError.invalid("MetalFX encoding failed.") }
+      e.barrier(afterQueueStages:[.dispatch,.blit],beforeStages:.dispatch)
+      e.setComputePipelineState(pipeline)
+      e.setArgumentTable(slot.table)
+      e.dispatchThreads(threadsPerGrid:MTLSize(width:size.x,height:size.y,depth:1),threadsPerThreadgroup:MTLSize(width:8,height:8,depth:1))
+      e.barrier(afterEncoderStages:.dispatch,beforeEncoderStages:[.dispatch,.blit])
+      e.endEncoding()
+    }
+    try dispatch(guide)
+    scaler.shouldResetHistory=reset
+    scaler.encode(commandBuffer:slot.command)
+    try dispatch(resolve)
   }
 }

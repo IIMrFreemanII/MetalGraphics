@@ -91,7 +91,7 @@ public final class ImageManager: @unchecked Sendable {
   /// The image named `name` in `bundle` — an asset catalog image, or an image file among its
   /// resources — uploaded once and shared by everything that draws it. Nil, said once, when
   /// there is no such image.
-  package func texture(named name: String, bundle: Bundle) -> BitmapTexture? {
+  public func texture(named name: String, bundle: Bundle) -> BitmapTexture? {
     let key = bundle.bundlePath + "|" + name
     let known: BitmapTexture?? = self.lock.withLock {
       if let texture = self.named[key] { return .some(texture) }

@@ -940,6 +940,10 @@ final class DockSplitView : MultiChildElement {
 
 /// A tree floating over the docked content: a card with a shadow, resized from its edges. A
 /// float holding more than one group gets a grip strip on top that picks the whole float up.
+private final class DockResizeHandle: HittableView, AutomationLabelled {
+  var automationLabel: String?
+}
+
 final class DockFloatView : MultiChildElement {
   /// The float's, not its tree's: see `DockFloat.id`.
   let id: String
@@ -981,8 +985,11 @@ final class DockFloatView : MultiChildElement {
       (float4(1, 0, 0, 1), .frameResize(position: .bottomLeading)),
       (float4(0, 0, 1, 1), .frameResize(position: .bottomTrailing)),
     ]
-    for (mask, style) in edges {
-      let handle = HittableView {}
+    let directions = ["left", "top", "right", "bottom", "top left", "top right", "bottom left", "bottom right"]
+    for (i, edge) in edges.enumerated() {
+      let (mask, style) = edge
+      let handle = DockResizeHandle { return [] }
+      handle.automationLabel = "Resize floating panel " + directions[i]
       handle.pointerStyle = style
       handle.onPress = { [unowned self] down, input in self.area.resizePressed(self.id, mask, down, input) }
       handle.onDrag = { [unowned self] input in self.area.resizeDragged(input) }

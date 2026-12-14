@@ -90,11 +90,19 @@ public struct OrbitCamera: Equatable, Sendable {
   }
 
   public mutating func frame(_ object: SceneObject, aspect: Float = 1) {
+    if let bounds = object.rig?.workcellBounds ?? object.rig?.crowdInput?.shotBounds ?? object.mesh?.bounds {
+      let mid = (bounds.min + bounds.max) * 0.5
+      let center = object.transform.matrix * SIMD4(mid, 1)
+      target = [center.x,center.y,center.z]
+      let radius = length((bounds.max - bounds.min) * object.transform.scale) * 0.5
+      distance = min(max(1.15 * radius / sin(atan(tan(fov/2)*min(max(aspect,0.001),1))),0.05),10000)
+      return
+    }
     let extents = simd_abs(object.transform.scale) * 0.5
     let radius: Float
     switch object.shape {
     case .sphere: radius = extents.max()
-    case .cube: radius = simd_length(extents)
+    case .mesh, .cube: radius = simd_length(extents)
     case .plane: radius = simd_length(SIMD2(extents.x, extents.z))
     }
     let angle = atan(tan(fov / 2) * min(max(aspect, 0.001), 1))
@@ -150,7 +158,7 @@ public struct OrbitCamera: Equatable, Sendable {
       let o = inverse * SIMD4(origin, 1)
       let d = inverse * SIMD4(ray, 0)
       // Preserve ray length through the inverse transform so distances compare in world space.
-      if let hit = Self.hit(object.shape, SIMD3(o.x, o.y, o.z), SIMD3(d.x, d.y, d.z)), hit < nearest {
+      if let hit = Self.hit(object, SIMD3(o.x, o.y, o.z), SIMD3(d.x, d.y, d.z)), hit < nearest {
         nearest = hit
         picked = object.id
       }
@@ -158,8 +166,13 @@ public struct OrbitCamera: Equatable, Sendable {
     return picked
   }
 
-  private static func hit(_ shape: SceneShape, _ origin: SIMD3<Float>, _ direction: SIMD3<Float>) -> Float? {
-    switch shape {
+  private static func hit(_ object: SceneObject, _ origin: SIMD3<Float>, _ direction: SIMD3<Float>) -> Float? {
+    switch object.shape {
+    case .mesh:
+      if let d=object.deformation,let count=d.walkerCount,let mesh=object.mesh {
+        return d.walkerHit(mesh,count:count,origin:origin,direction:direction)
+      }
+      return object.mesh?.hit(origin, direction)
     case .sphere:
       let a = simd_dot(direction, direction), b = simd_dot(origin, direction)
       let discriminant = b * b - a * (simd_dot(origin, origin) - 0.25)
