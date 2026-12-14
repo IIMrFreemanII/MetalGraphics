@@ -12,7 +12,15 @@ final class ParityTests: XCTestCase {
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
   /// Retained components with no immediate story, and why.
-  private static let exempt: Set<String> = []
+  private static let exempt: Set<String> = [
+    // The Renderer's editor chrome, added to the retained library first; immediate counterparts
+    // wait until an immediate app needs them.
+    "PaneHeader", "EditableListRow", "MenuSections",
+    // Also for the Renderer: an interactive ColorWell (a second story of the same component would
+    // break the stories' parity with the immediate ColorWell, which has no control form yet) and
+    // a node-graph card with its drawing, which an immediate graph editor would write for itself.
+    "ColorWellControl", "NodeCard",
+  ]
   /// Retained groups the immediate app does not have: the retained Storybook's own showcase of
   /// the immediate UI.
   private static let skippedGroups: Set<String> = ["Immediate"]

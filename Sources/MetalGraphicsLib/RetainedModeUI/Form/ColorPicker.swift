@@ -196,19 +196,137 @@ public final class ColorPickerPanel : SingleChildElement {
 /// shows, 44 × 24, on its own for a spec or a toolbar.
 ///
 ///     ColorWell(.hue(.teal))
-public final class ColorWell : SingleChildElement {
-  private let face = ColorWellFace()
+///
+/// With `onColorChange` it is a control: it hovers and presses, takes focus (a ring), and a click
+/// or Space or Return opens a popover with a `ColorPickerPanel`; each pick calls `onColorChange`
+/// and updates the face, and closing the popover ends the edit.
+///
+///     ColorWell(tint, label: "Base colour") { tint = $0 }
+public final class ColorWell : FormControl {
+  /// Where a pick reports the new colour; setting it makes the well interactive. `@Component`
+  /// arms it.
+  public var onColorChange: ((float4) -> Void)? {
+    didSet { self.syncInteractive() }
+  }
+  /// `true` when its panel opens, `false` when it closes: one edit session, e.g. one undo step.
+  public var onEditingChanged: ((Bool) -> Void)?
+  public let supportsOpacity: Bool
 
-  public init(_ color: float4) {
-    super.init()
-    self.face.color = color
-    self.applyContent([self.face])
+  private let face = ColorWellFace()
+  private let hit: HittableView
+  private let focusable: FocusableElement
+  private var popover: PopoverHandle?
+  private var panel: ColorPickerPanel?
+
+  public init(
+    _ color: float4, supportsOpacity: Bool = true, label: String = "", onColorChange: ((float4) -> Void)? = nil
+  ) {
+    self.supportsOpacity = supportsOpacity
+    self.onColorChange = onColorChange
+    let face = self.face
+    face.color = color
+    let hit = HittableView(onTap: nil) { face }
+    self.hit = hit
+    let focusable = FocusableElement(onColorChange != nil) { hit }
+    self.focusable = focusable
+    // Around the focusable: a key press goes to the handlers above the focused element.
+    let keys = KeyPressElement(keys: [.space, .return], phases: [.down], action: nil) { focusable }
+    let content: UIElement = label.isEmpty ? keys : keys.help(label)
+    super.init(content: content)
+    if !label.isEmpty { _ = self.accessibilityLabel(label) }
+    hit.onTap = { [unowned self] _ in self.open() }
+    hit.onHover = { [unowned self] hovered, _ in
+      guard let context = self.context else { return }
+      self.face.setHovered(hovered && self.isInteractive, context)
+    }
+    hit.onPress = { [unowned self] pressed, _ in
+      guard let context = self.context else { return }
+      self.face.setPressed(pressed && self.isInteractive, context)
+    }
+    keys.action = { [unowned self] _ in
+      guard self.isInteractive else { return .ignored }
+      self.open()
+      return .handled
+    }
+    focusable.onFocusChange = { [unowned self] focused in
+      guard let context = self.context else { return }
+      self.face.setFocused(focused && self.isInteractive, context)
+    }
+    if onColorChange != nil { hit.pointerStyle = .link }
   }
 
   public var color: float4 { self.face.color }
 
+  /// Whether a click opens the panel: it has `onColorChange`, and is enabled.
+  public var isInteractive: Bool { self.onColorChange != nil && !self.isDisabled }
+
+  /// Whether its panel is open.
+  public var isOpen: Bool { self.popover?.isPresented == true }
+
+  public override func mount(_ context: UIContext) {
+    super.mount(context)
+    self.syncInteractive()
+  }
+
+  public override func unmount(_ context: UIContext) {
+    if let popover = self.popover { context.dismissPopover(popover, animated: false) }
+    self.face.reset()
+    super.unmount(context)
+  }
+
+  override func disabledChanged(_ context: UIContext) {
+    self.syncInteractive()
+    if self.isDisabled, let popover = self.popover { context.dismissPopover(popover, animated: true) }
+  }
+
+  /// Focusable and pointing only while it does something.
+  private func syncInteractive() {
+    self.hit.pointerStyle = self.isInteractive ? .link : nil
+    if let context = self.context {
+      self.focusable.setFocusable(self.isInteractive, context)
+      if !self.isInteractive {
+        self.face.setHovered(false, context)
+        self.face.setPressed(false, context)
+        self.face.setFocused(false, context)
+      }
+    }
+  }
+
+  // MARK: - Popover
+
+  private func open() {
+    guard self.isInteractive, let context = self.context, self.popover?.isPresented != true else { return }
+    let panel = ColorPickerPanel(selection: self.face.color, supportsOpacity: self.supportsOpacity) { [unowned self] color in
+      self.report(color)
+    }
+    self.panel = panel
+    self.onEditingChanged?(true)
+    self.popover = context.presentPopover(panel, anchor: self.hit) { [weak self] in
+      guard let self else { return }
+      self.popover = nil
+      self.panel = nil
+      self.onEditingChanged?(false)
+    }
+  }
+
+  private func report(_ color: float4) {
+    guard self.isInteractive, let report = self.onColorChange, color != self.face.color, let context = self.context
+    else { return }
+    // The face follows the pick at once; an owner that writes the colour back finds it equal.
+    self.face.setColor(color, context, animation: nil)
+    self.commit { report(color) }
+  }
+
+  // MARK: - Setters
+
   public func setColor(_ value: float4, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
-    self.face.setColor(value, context, animation: animation)
+    self.face.setColor(value, context, animation: self.animation(animation))
+    self.panel?.setSelection(value, context)
+  }
+
+  /// Renames it for automation and assistive tools (and its tooltip, when set at construction).
+  public func setLabel(_ value: String, _ context: UIContext) -> Void {
+    self.setAccessibilityLabel(value, context)
   }
 }
 
@@ -229,6 +347,33 @@ func drawCheckerboard(_ renderer: Graphics2D, origin: float2, size: float2, cell
 final class ColorWellFace : FormGraphic {
   static let size = float2(44, 24)
   var color: float4 = .black
+  private(set) var isHovered = false
+  private(set) var isPressed = false
+  private(set) var isFocused = false
+
+  func setHovered(_ value: Bool, _ context: UIContext) {
+    guard value != self.isHovered else { return }
+    self.isHovered = value
+    context.invalidate()
+  }
+
+  func setPressed(_ value: Bool, _ context: UIContext) {
+    guard value != self.isPressed else { return }
+    self.isPressed = value
+    context.invalidate()
+  }
+
+  func setFocused(_ value: Bool, _ context: UIContext) {
+    guard value != self.isFocused else { return }
+    self.isFocused = value
+    context.invalidate()
+  }
+
+  func reset() {
+    self.isHovered = false
+    self.isPressed = false
+    self.isFocused = false
+  }
 
   override func sizeThatFits(_ proposal: ProposedSize) -> float2 {
     Self.size
@@ -243,7 +388,20 @@ final class ColorWellFace : FormGraphic {
 
   override func draw(_ renderer: Graphics2D, origin: float2, size: float2, scale: Float, opacity: Float) {
     let radii = float4(repeating: 6 * scale)
+    if self.isFocused {
+      // The focus ring, just outside the well.
+      let ring: Float = 2 * scale
+      renderer.draw(
+        roundedRect: origin - ring, size: size + ring * 2, radii: radii + ring,
+        color: float4.focusRing.withAlpha(opacity), strokeWidth: ring
+      )
+    }
     renderer.draw(roundedRect: origin, size: size, radii: radii, color: float4.controlButton.withAlpha(opacity))
+    if self.isPressed || self.isHovered {
+      // The bezel, a shade darker or lighter under the pointer.
+      let tint = self.isPressed ? float4.fillPressed : float4.fillHover
+      renderer.draw(roundedRect: origin, size: size, radii: radii, color: tint.withAlpha(opacity))
+    }
     let inset = 3 * scale
     let inner = size - inset * 2
     if self.color.w < 1 {

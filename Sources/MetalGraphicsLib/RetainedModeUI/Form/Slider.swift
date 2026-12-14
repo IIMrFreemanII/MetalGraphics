@@ -11,6 +11,12 @@ public final class Slider : FormControl {
   /// Where a drag reports each new value. `@Component` arms it with the binding's write-back,
   /// through `adapt`.
   public var onValueChange: ((Double) -> Void)?
+  /// Called with `true` when a press on the track or knob begins an edit, before the first value it
+  /// reports, and `false` when the press ends. One begin/end pair per gesture, also for a click
+  /// that does not move the value. Nothing from a disabled slider.
+  public var onEditingChanged: ((Bool) -> Void)?
+  /// A press is on: its end is owed, even if the slider is disabled meanwhile.
+  private var editing = false
 
   private let label: Text
   private let track = SliderTrack()
@@ -35,7 +41,15 @@ public final class Slider : FormControl {
     self.track.progress = self.fraction(of: self.value)
     // Pressing jumps the knob to the pointer; dragging follows it, wherever the pointer goes.
     hit.onPress = { [unowned self] down, input in
-      if down { self.follow(input.mousePosition.x) }
+      if down {
+        guard !self.isDisabled else { return }
+        self.editing = true
+        self.onEditingChanged?(true)
+        self.follow(input.mousePosition.x)
+      } else if self.editing {
+        self.editing = false
+        self.onEditingChanged?(false)
+      }
     }
     hit.onDrag = { [unowned self] input in self.follow(input.mousePosition.x) }
   }

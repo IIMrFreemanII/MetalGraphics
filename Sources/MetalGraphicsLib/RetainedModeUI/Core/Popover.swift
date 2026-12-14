@@ -60,6 +60,15 @@ extension UIContext {
   }
 }
 
+/// Where a `PopoverLayer`'s card goes in relation to its anchor.
+enum PopoverAttachment {
+  /// Below the anchor, or above it when there is more room there, aligned by `alignment`.
+  case vertical
+  /// Beside the anchor, at its trailing edge (its leading edge when there is no room), with the
+  /// card's top a `gap` above the anchor's, moved up to stay inside the window: a submenu's.
+  case beside
+}
+
 /// The root of one popover: a see-through scrim over the whole window that dismisses on a click,
 /// and the card placed by its anchor. Held by `UIContext.overlays`, never in the app's tree.
 ///
@@ -76,17 +85,24 @@ final class PopoverLayer : OverlayLayer {
   /// Above the anchor when it fits there, rather than below: `.popover(arrowEdge: .bottom)`.
   let prefersAbove: Bool
   let transition: TransitionElement
+  let attachment: PopoverAttachment
+  /// The scrim takes no hit, so what is under the layer (a parent menu) still hovers and clicks.
+  let passThrough: Bool
 
   private let scrim: HittableView
   private let card: UIElement
   private var cardSize: float2 = .zero
   private var cardOrigin: float2 = .zero
   private var below = true
+  private var besideLeading = false
 
   init(
     _ content: UIElement, anchor: any Hittable, alignment: HorizontalAlignment, modal: Bool,
-    prefersAbove: Bool = false, material: ThemeMaterial = .popover
+    prefersAbove: Bool = false, material: ThemeMaterial = .popover,
+    attachment: PopoverAttachment = .vertical, passThrough: Bool = false
   ) {
+    self.attachment = attachment
+    self.passThrough = passThrough
     self.anchor = anchor
     self.alignment = alignment
     self.prefersAbove = prefersAbove
@@ -102,7 +118,7 @@ final class PopoverLayer : OverlayLayer {
     self.card = escape
     super.init(isModal: modal, dismissesOnOutsideScroll: true)
     self.applyContent([self.scrim, escape])
-    self.scrim.onTap = { [unowned self] _ in self.requestDismiss() }
+    if !passThrough { self.scrim.onTap = { [unowned self] _ in self.requestDismiss() } }
     escape.action = { [unowned self] _ in
       self.cancel()
       return .handled
@@ -133,9 +149,18 @@ final class PopoverLayer : OverlayLayer {
       }
       return
     }
+    let ideal = self.card.measure(.unspecified)
+    if self.attachment == .beside {
+      let left = anchor.hitPosition.x
+      let right = left + anchor.hitSize.x
+      self.besideLeading = right + ideal.x + Self.margin > windowSize.x && left - ideal.x >= Self.margin
+      let width = min(ideal.x, windowSize.x - Self.margin * 2)
+      let height = min(ideal.y, max(windowSize.y - Self.margin * 2, 40))
+      self.cardSize = self.card.layoutSize(ProposedSize(width: width, height: height))
+      return
+    }
     let top = anchor.hitPosition.y
     let bottom = top + anchor.hitSize.y
-    let ideal = self.card.measure(.unspecified)
     let spaceBelow = windowSize.y - bottom - Self.gap - Self.margin
     let spaceAbove = top - Self.gap - Self.margin
     if self.prefersAbove {
@@ -153,6 +178,14 @@ final class PopoverLayer : OverlayLayer {
     guard let anchor = self.anchor else { return }
     let anchorMin = anchor.hitPosition
     let anchorMax = anchorMin + anchor.hitSize
+    if self.attachment == .beside {
+      let x = self.besideLeading ? anchorMin.x - self.cardSize.x : anchorMax.x
+      let lowest = max(self.windowSize.y - Self.margin - self.cardSize.y, Self.margin)
+      let y = min(max(anchorMin.y - Self.gap, Self.margin), lowest)
+      self.cardOrigin = float2(x, y)
+      self.card.layoutPosition(self.cardOrigin)
+      return
+    }
     var x: Float
     switch self.alignment {
     case .leading: x = anchorMin.x

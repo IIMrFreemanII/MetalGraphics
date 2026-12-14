@@ -40,6 +40,34 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
   case compare
   /// 16 × 16, stroked: an arrow down into a tray: saving to a file.
   case save
+  /// 12 × 12, filled: a triangle pointing right.
+  case play
+  /// 12 × 12, filled: two bars.
+  case pause
+  /// 12 × 12, filled: a triangle pointing right with a bar at its right.
+  case stepForward
+  /// 12 × 12, filled: a triangle pointing left with a bar at its left.
+  case stepBack
+  /// 12 × 12, filled: two triangles pointing left.
+  case rewind
+  /// 12 × 12, filled: a circle, a recording's.
+  case record
+  /// 16 × 16, stroked: two small rounded rects joined by a curve, a node graph's.
+  case nodes
+  /// 16 × 16, stroked: a track with a playhead (a line under a small triangle) and two keyframe
+  /// diamonds.
+  case timeline
+  /// 16 × 16, stroked: a set square, a right triangle with a smaller one cut out, and two ticks
+  /// on its vertical edge.
+  case study
+  /// 16 × 16, stroked: a pair of curly braces, a code or script panel's.
+  case braces
+  /// 12 × 12, stroked: a magnifier with a plus in its lens.
+  case zoomIn
+  /// 12 × 12, stroked: a magnifier with a minus in its lens.
+  case zoomOut
+  /// 12 × 12, stroked: the horizontal stroke of `plus`.
+  case minus
 
   /// The icon's markup.
   public var svg: String {
@@ -130,7 +158,72 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
       Self.stroked(16, 16, "M2.5 4.5 H7 V13 H2.5 Z M9 3 H13.5 V11.5 H9 Z", width: 1.4, rounded: true)
     case .save:
       Self.stroked(16, 16, "M8 2 V10 M4.5 6.5 L8 10 L11.5 6.5 M2.5 10.5 V13.5 H13.5 V10.5", width: 1.4, rounded: true)
+    case .play:
+      Self.filled("M3 1.5 L10.5 6 L3 10.5 Z")
+    case .pause:
+      Self.filled("M2.5 1.5 H5 V10.5 H2.5 Z M7 1.5 H9.5 V10.5 H7 Z")
+    case .stepForward:
+      Self.filled("M1.5 1.5 L8 6 L1.5 10.5 Z M9.5 1.5 H11 V10.5 H9.5 Z")
+    case .stepBack:
+      Self.filled("M10.5 1.5 L4 6 L10.5 10.5 Z M1 1.5 H2.5 V10.5 H1 Z")
+    case .rewind:
+      Self.filled("M5.5 2 L0.8 6 L5.5 10 Z M11.2 2 L6.5 6 L11.2 10 Z")
+    case .record:
+      """
+      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">\
+      <circle cx="6" cy="6" r="4.5" fill="currentColor"/></svg>
+      """
+    case .nodes:
+      Self.stroked(
+        16, 16,
+        "M2.5 2.5 H5.5 A1 1 0 0 1 6.5 3.5 V5.5 A1 1 0 0 1 5.5 6.5 H2.5 A1 1 0 0 1 1.5 5.5 V3.5 A1 1 0 0 1 2.5 2.5 Z "
+          + "M10.5 9.5 H13.5 A1 1 0 0 1 14.5 10.5 V12.5 A1 1 0 0 1 13.5 13.5 H10.5 A1 1 0 0 1 9.5 12.5 V10.5 "
+          + "A1 1 0 0 1 10.5 9.5 Z M6.5 4.5 C10 4.5 6 11.5 9.5 11.5",
+        width: 1.3, rounded: true
+      )
+    case .timeline:
+      Self.stroked(
+        16, 16,
+        "M1.5 13.5 H14.5 M8 4 V13.5 M6.2 1.8 H9.8 L8 4 Z M4 8 L6 10 L4 12 L2 10 Z M12 8 L14 10 L12 12 L10 10 Z",
+        width: 1.2, rounded: true
+      )
+    case .study:
+      Self.stroked(
+        16, 16, "M2.5 13.5 V2.5 L13.5 13.5 Z M5.5 10.5 V8 L8 10.5 Z M2.5 5.5 H4 M2.5 8.5 H4", width: 1.3, rounded: true
+      )
+    case .braces:
+      Self.stroked(
+        16, 16,
+        "M6 2.5 C4.5 2.5 4.5 3.5 4.5 5 V6.5 C4.5 7.5 3.5 8 2.5 8 C3.5 8 4.5 8.5 4.5 9.5 V11 C4.5 12.5 4.5 13.5 6 13.5 "
+          + "M10 2.5 C11.5 2.5 11.5 3.5 11.5 5 V6.5 C11.5 7.5 12.5 8 13.5 8 C12.5 8 11.5 8.5 11.5 9.5 V11 "
+          + "C11.5 12.5 11.5 13.5 10 13.5",
+        width: 1.3, rounded: true
+      )
+    case .zoomIn:
+      Self.lens("M3.2 5 H6.8 M5 3.2 V6.8")
+    case .zoomOut:
+      Self.lens("M3.2 5 H6.8")
+    case .minus:
+      Self.stroked(12, 12, "M1.5 6 H10.5", width: 1.4, rounded: true)
     }
+  }
+
+  /// A 12 × 12 filled shape.
+  private static func filled(_ path: String) -> String {
+    """
+    <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">\
+    <path d="\(path)" fill="currentColor"/></svg>
+    """
+  }
+
+  /// The magnifier's lens and handle, with `inner` strokes in the lens.
+  private static func lens(_ inner: String) -> String {
+    """
+    <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">\
+    <circle cx="5" cy="5" r="3.8" fill="none" stroke="currentColor" stroke-width="1.3"/>\
+    <path d="M8 8 L11 11" fill="none" stroke="currentColor" stroke-width="1.3"/>\
+    <path d="\(inner)" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg>
+    """
   }
 
   private static func stroked(
@@ -146,7 +239,9 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
 
 extension AnimatedGlyph {
   /// The animated glyph of the same name as `icon`, for an icon that has one: `plus` and
-  /// `refresh` do; `layers`, `inspector`, `sun`, `photo`, `ellipsis`, `sparkle`, `shading`, `compare` and `save` do not yet.
+  /// `refresh` do; `layers`, `inspector`, `sun`, `photo`, `ellipsis`, `sparkle`, `shading`, `compare`, `save`,
+  /// `play`, `pause`, `stepForward`, `stepBack`, `rewind`, `record`, `nodes`, `timeline`, `study`, `zoomIn`,
+  /// `zoomOut`, `minus` and `braces` do not yet.
   public init?(matching icon: ThemeIcon) {
     self.init(rawValue: "\(icon)")
   }

@@ -112,6 +112,14 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   the accent instead (completion, quick open). Hover is tracked by the row and only redraws.
   Set `onActivate` when an action needs the pointer's `Input` modifiers (for example,
   Command-click multi-selection); it replaces the ordinary `action` callback when supplied.
+- **`PaneHeader(title, detail:, trailing:)`**: the row on top of a panel: a headline title and a
+  count or detail in the secondary caption, a spacer, an optional trailing control, 36 pt high
+  with 10 pt insets (`PaneHeaderMetrics`) and a 0.5 pt `.separator` under it. `setTitle` and
+  `setDetail` skip an unchanged value.
+- **`EditableListRow(label, badge:, badgeColor:, detail:, selected:)`**: a 26 pt `ListRow` with a
+  `KindBadge` that `beginEditing()` swaps for a `TextField` holding the label, all selected: Return
+  or focus leaving calls `onRename`, Escape cancels. `wrapRow { $0.draggable(…).contextMenu(…) }`
+  wraps the normal row before it mounts; `onActivate` is the row's.
 - **`DockPanelKind(..., tabStyle: .rail)`**: a dock group as an icon rail, a 40 pt column of 28 pt
   tiles (selected on `.selection` with an `.accent` icon) beside the shown panel; clicking the shown
   tile collapses it to the column (`DockRail` story, `docs/Docking.md`). Its icons: `ThemeIcon`
@@ -136,7 +144,9 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
 - **`FlameGraph(nodes:)`** (and `ui.flameGraph`): an icicle of aggregated zones, drawn and
   labelled as the track's boxes are (`FlameGraphEngine`).
 - **`Image(icon: .folder)`**: the design's glyphs (`ThemeIcon`: chevrons, folder, document,
-  magnifier, cross, up-down arrows, check, `compare` and `save` among them), SVGs baked once into the atlas and tinted like text.
+  magnifier, cross, up-down arrows, check, `compare` and `save`, the transport glyphs `play`, `pause`,
+  `stepForward`, `stepBack`, `rewind` and `record`, `nodes`, `timeline`, `study`, `braces`, `zoomIn`,
+  `zoomOut` and `minus` among them), SVGs baked once into the atlas and tinted like text.
 - **`AnimatedIcon(.folder)`**: the 63 animated glyphs (`AnimatedGlyph`) of the Claude Design
   template "Animated icons": its 56 (chevrons, folder, document, trash, bell, lock, eye,
   play/pause, sort, splits, sidebars, the Swift and file-type documents, language badges…) and
@@ -179,11 +189,35 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   Editor's file tab is built from them.
 - **Surfaces** (`Presentation/`): `Tooltip` (one line, or `multiline` a 420 pt hover card) and
   `.help(_:edge:)`, which shows one after a 0.6 s rest, below the element or, with `.trailing`, on its right (a dock rail's tiles); `Menu`, `MenuItem`, `MenuSeparator`,
+  `MenuSectionHeader` (a footnote heading over a group, in line with the item labels; not an item,
+  skipped by the arrow keys), `Submenu(title) { items }` (an item with a chevron: a rest of
+  `MenuMetrics.submenuDelay`, a click or → opens a second panel at its right, or its left at the
+  window's edge; choosing in it closes the whole menu, Escape and ← close the panel alone),
   `MenuPanel` and `.contextMenu { }` (a right click); `Popover`, `Sheet`, `SheetLayout`, `Alert`
   (`AlertLayout`) and `ConfirmationDialog` shown in place, on the cards the presentations use
   (`CardChrome`); `Scrim`.
 - **Pickers**: `ColorWell`, `ColorPickerPanel`, `CalendarView` and `TimePanel`, what a
   `ColorPicker` and a `DatePicker` open; `Picker.menuIndicator(.hidden)` for a pill.
+  `ColorWell(color, supportsOpacity:, label:, onColorChange:)` is a control on its own when it has
+  `onColorChange`: 44 × 24, a bezel that darkens on hover and press (`.fillHover`, `.fillPressed`),
+  a `.focusRing` while focused, and a click or Space or Return opens a `ColorPickerPanel` in a
+  popover; each pick calls `onColorChange` and updates the face, `onEditingChanged` brackets the
+  panel's being open (one undo step), and `label` names it for automation and its tooltip.
+- **`Slider.onEditingChanged`**: `true` when a press on the track or knob begins an edit (before
+  the first value it reports) and `false` when the press ends, once per gesture, also for a click
+  that moves nothing; nothing from a disabled slider.
+- **`NodeCard(NodeCardContent)`** (and `NodeCardDrawing`): a node of a graph editor, as the design
+  canvas's `NodeCard`: 250 wide, a 28 pt header on the category hue at 8% with a hue tile holding
+  the title's first letter, the title (headline) and an optional status (footnote), a 24 pt row
+  per input/output pair with 11 pt dots centred on the card's edges (filled in the socket's hue
+  when linked, a 2 pt ring when not; outputs always filled) and subheadline names, 24 pt widget
+  rows with the value in a `.fill` well (40 to 150 wide), 8 pt below, radius `lg`, `.card` fill,
+  a 0.5 pt `.border` or, selected, a 2 pt `.accent` ring under the float shadow. `NodeCardMetrics`
+  gives the size and socket centres; `NodeCardDrawing.draw` and `drawWire` draw into any
+  `Graphics2D`, so a canvas that pans and zooms many cards in one view reuses them (keep a
+  `NodeCardLayout` per card: it holds the shaped text). Departures: the title is 13 pt (the
+  theme's `headline`, the web's 12.5), the shadow is stacked translucent copies, and the web's
+  running spinner, failed glyph and preview are not drawn.
 - **Navigation**: `Sidebar(title:)`, `SidebarTitle`, `SidebarLink`, `NavigationBar` in place, and
   `.toolbar(leading:trailing:)` for a page's items in its stack's bar, in the title bar's row
   when the bar is at the window's top. Nothing in the bar is drawn over anything else: with too
