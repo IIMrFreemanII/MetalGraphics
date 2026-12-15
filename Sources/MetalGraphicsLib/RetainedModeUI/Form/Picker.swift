@@ -178,8 +178,8 @@ public final class Picker : FormControl {
       self.marks.append(mark)
       let hit = HittableView(onTap: { [unowned self] _ in self.choose(index) }) { mark }
       if kind == .menuItem {
-        hit.onHover = { [unowned self] hovering, _ in
-          if hovering { self.highlight(index) }
+        hit.onHover = { [weak self] hovering, _ in
+          if hovering { self?.highlight(index) }
         }
       }
       return hit

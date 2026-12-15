@@ -120,7 +120,7 @@ public final class ReferenceChip : SingleChildElement {
     self.row.applyContent(self.rowContent())
     self.applyContent([self.help])
     self.applyState(state, nil)
-    hit.onHover = { [unowned self] hovered, _ in self.setHovered(hovered) }
+    hit.onHover = { [weak self] hovered, _ in self?.setHovered(hovered) }
     hit.onTap = { [unowned self] _ in self.onTap?() }
     (self.removeButton as? HittableView)?.onTap = { [unowned self] _ in self.onRemove?() }
   }
