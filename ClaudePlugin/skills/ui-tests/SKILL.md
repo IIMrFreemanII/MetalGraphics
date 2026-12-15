@@ -21,7 +21,8 @@ Mac with Metal. Compiling is the bottleneck: run only the class or test you are 
 (`python3 Tools/test.py MyAppTests.SettingsTests`). For anything beyond one class, run tests with
 `python3 Tools/test.py` instead of `swift test`: the whole suite in parallel processes, or a
 `Target.Class` selection for the tests a change can break. The app's `Tools/test.json` configures it (a
-target that must run in one process goes in `whole`, a class group in `together`).
+target that must run in one process goes in `whole`, a class group in `together`, a class that
+fails when every core is busy in `alone`).
 
 ## Set up (the app template has all of it)
 
