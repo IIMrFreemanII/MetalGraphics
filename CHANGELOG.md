@@ -55,6 +55,8 @@ The first version for apps in repositories of their own.
 
 - `python3 Tools/new-app.py <Name> [folder]`: a new app from `Templates/App`, with the Claude
   plugin installed for it.
+- `Tools/test.py`, the parallel test runner, works in any Swift package (configured by an optional
+  `Tools/test.json`); apps from the template have a copy, and `Tools/test-consumers.py` checks it.
 - `python3 Tools/test-consumers.py`: the apps on the library, built, tested and smoke-checked
   against a checkout.
 - The Claude plugin in `ClaudePlugin/` (marketplace: this repository).

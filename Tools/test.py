@@ -2,16 +2,56 @@
 """The whole test suite in parallel processes: what `swift test` runs, in a fraction of the time.
 
 `swift test` runs the test targets one after another (an xctest process per target), each
-serially on its main thread, and must: `HeadlessApp` swaps process-wide globals
-(`UIStorage.defaults`, `MainQueue.post`, the theme, the window opener), so a process holds one
-app at a time, and `--parallel` is never passed (`.claude/skills/ui-tests`). This script builds
-once, then runs several `swift test --skip-build --filter <shard>` at once. Each has its own
-processes, globals and temporary folder (`TMPDIR`), and runs its tests as `swift test` does.
+serially on its main thread, and apps built on MetalGraphics must: `HeadlessApp` swaps
+process-wide globals (`UIStorage.defaults`, `MainQueue.post`, the theme, the window opener), so a
+process holds one app at a time, and `--parallel` is never passed. This script builds once, then
+runs several `swift test --skip-build --filter <shard>` at once. Each has its own processes,
+globals and temporary folder (`TMPDIR`), plus its own preferences suite when `defaultsSuiteEnv`
+is set (below), and runs its tests as `swift test` does. `UserDefaults.standard` itself is shared
+between shards (every xctest process writes the `com.apple.dt.xctest.tool` domain through
+cfprefsd, which ignores `CFFIXED_USER_HOME`), so a target that writes `.standard` directly, not
+through the named variable, belongs in `whole`.
 
-A shard is a set of whole test targets. A target of `SPLITTABLE` that alone takes longer than a
-shard should is split by class, and such a class by test method. Shards are packed from the last
-full run's times, longest first: `.build/test-times.json`, written by each full run that passes,
-or the committed seed `Tools/test-times.json` before the first (`--update-seed` rewrites it).
+It is project-agnostic: the same file runs any Swift package's tests (the library's copy in
+`Templates/App/Tools` is kept identical to it by `Tools/test-consumers.py`). It works in the
+package root, the folder above `Tools/`.
+
+A shard is a set of whole test targets. A target that alone takes longer than a shard should is
+split by class, and such a class by test method, unless `Tools/test.json` keeps it whole. Shards
+are packed from the last full run's times, longest first: `.build/test-times.json`, written by
+each full run that passes, or the committed seed `Tools/test-times.json` before the first
+(`--update-seed` rewrites it; a missing seed is fine).
+
+`Tools/test.json` is optional (absent or empty: the defaults); keys starting with `//` are
+comments:
+
+    {"split": "*", "whole": [], "env": {}, "swiftArgs": [], "before": [], "defaultsSuiteEnv": null,
+     "together": []}
+
+- `split`: `"*"` (default) lets every test target be split by class (and a long class by
+  method); or a list of the target names allowed to split, the others run whole.
+- `whole`: targets that always run whole in one process, whatever `split` says: for process-wide
+  state the per-shard isolation cannot cover. Each is a name or `{"target": "X", "reason": "…"}`.
+- `env`: environment variables set for every build and shard.
+- `swiftArgs`: extra arguments for every `swift build`, `swift test` and test listing the runner
+  makes, put right after the subcommand, before the runner's own: for a project that builds in
+  its own scratch path or with its own flags, e.g. `["--scratch-path", ".build-dev", "-Xswiftc",
+  "-O"]`. Every command runs in the package root, so relative paths resolve against it. The
+  recorded times stay in `.build/test-times.json` whatever the scratch path.
+- `defaultsSuiteEnv`: the name of an environment variable by which the code under test picks a
+  `UserDefaults` suite instead of `.standard` (MetalGraphics apps: `METALGRAPHICS_DEFAULTS_SUITE`,
+  read by `UIStorage.defaults`). Each shard's process gets it set to a suite of its own,
+  `swift-test.<runner pid>.<shard index>`; the build does not. The suites are deleted when the run
+  ends, passed, failed or interrupted (`defaults delete`, then the plist in
+  `~/Library/Preferences`). Unset by default.
+- `together`: `"Target.Class"` entries that run as one unit, in one process, one after another,
+  never split by method; the rest of their targets still splits. For classes that share state
+  the isolation cannot cover (a class that writes `UserDefaults.standard` directly). A class that
+  is not in the test list, or whose target is in `whole` or may not split, is ignored with a
+  warning on stderr.
+- `before`: commands (each a list of arguments) run once, in order, from the package root, before
+  the build; a non-zero exit stops the run. Skipped with `--skip-build` and `--plan`, e.g.
+  `[["python3", "Tools/modules/inlinable.py", ".build-dev"]]`.
 
     python3 Tools/test.py                      # build, then every test, -j from the core count
     python3 Tools/test.py -j 6                 # six processes
@@ -20,6 +60,7 @@ or the committed seed `Tools/test-times.json` before the first (`--update-seed` 
     python3 Tools/test.py --plan               # the shards, without running them
     python3 Tools/test.py -c release           # release build (-Xswiftc -enable-testing)
     python3 Tools/test.py --profiler Profiler  # a profiling build (MG_PROFILER=1, .build/profiler)
+                                               # (packages built on MetalGraphics)
 
 Exits 1 when a test fails, a shard crashes, or fewer tests ran than were listed.
 """
@@ -69,15 +110,20 @@ class Unit:
     swift_testing: bool  # holds swift-testing tests (`func name()` with parentheses)
     xctest: bool
     method: str | None = None
+    group: list[tuple[str, str]] | None = None  # `together`: the (target, class) pairs, run in one process
 
     @property
     def name(self) -> str:
+        if self.group:
+            return "together(" + ", ".join(f"{t}.{c}" for t, c in self.group) + ")"
         if self.cls is None:
             return self.target
         return f"{self.target}.{self.cls}" + (f"/{self.method}" if self.method else "")
 
     @property
     def pattern(self) -> str:
+        if self.group:
+            return "|".join(f"{re.escape(t)}\\.{re.escape(c)}/" for t, c in self.group)
         if self.cls is None:
             return f"{re.escape(self.target)}\\."
         if self.method:
@@ -118,8 +164,31 @@ class Result:
     swt_ran: int = 0
 
 
+# Tools/test.json's `swiftArgs`, put after every swift subcommand (set by main).
+SWIFT_ARGS: list[str] = []
+
+
+# Tools/test.json's `defaultsSuiteEnv` (set by main): each shard gets its own preferences suite.
+SUITE_ENV: str | None = None
+
+
+def suite_name(index: int) -> str:
+    return f"swift-test.{os.getpid()}.{index}"
+
+
+def delete_suites(count: int) -> None:
+    """Removes the shards' preferences suites, from cfprefsd and then from disk; errors are ignored."""
+    for index in range(count):
+        suite = suite_name(index)
+        subprocess.run(["defaults", "delete", suite], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            (Path.home() / "Library" / "Preferences" / f"{suite}.plist").unlink()
+        except OSError:
+            pass
+
+
 def swift(args: list[str], config: list[str]) -> list[str]:
-    return ["swift", *args, *config]
+    return ["swift", args[0], *SWIFT_ARGS, *args[1:], *config]
 
 
 def list_tests(config: list[str]) -> list[str]:
@@ -129,12 +198,70 @@ def list_tests(config: list[str]) -> list[str]:
     return [line.strip() for line in out.stdout.splitlines() if re.match(r"^\w+\.\w+/", line.strip())]
 
 
-# Targets whose classes may run in different processes at once: every test keeps its state in its
-# own process (a fresh `HeadlessApp` per test, with a private `UserDefaults` suite; temporary
-# folders, which are per shard). Other targets run whole in one process, as under `swift test`:
-# some write the process's `UserDefaults.standard` (`com.apple.dt.xctest.tool`, shared by every
-# xctest process), e.g. RendererTests' dock layout and recent scenes. Check a target before adding it.
-SPLITTABLE = {"ImmediateStorybookTests", "StorybookTests"}
+CONFIG = ROOT / "Tools" / "test.json"
+
+
+@dataclass
+class Config:
+    """Tools/test.json: which targets may be split across processes, which never, extra environment."""
+    split: set[str] | None = None  # None: every target may split
+    whole: dict[str, str] = field(default_factory=dict)  # target -> reason ("" when none given)
+    env: dict[str, str] = field(default_factory=dict)
+    swift_args: list[str] = field(default_factory=list)
+    before: list[list[str]] = field(default_factory=list)
+    together: list[str] = field(default_factory=list)  # "Target.Class", run in one process
+    defaults_suite_env: str | None = None
+
+    def may_split(self, target: str) -> bool:
+        return target not in self.whole and (self.split is None or target in self.split)
+
+
+def load_config() -> Config:
+    """Tools/test.json, or the defaults when it is absent or empty."""
+    try:
+        text = CONFIG.read_text()
+    except OSError:
+        return Config()
+    if not text.strip():
+        return Config()
+    try:
+        data = json.loads(text)
+    except ValueError as error:
+        sys.exit(f"{CONFIG}: {error}")
+    if not isinstance(data, dict):
+        sys.exit(f"{CONFIG}: expected an object")
+    data = {k: v for k, v in data.items() if not k.startswith("//")}
+    split = data.get("split", "*")
+    if split == "*":
+        split_set = None
+    elif isinstance(split, list) and all(isinstance(t, str) for t in split):
+        split_set = set(split)
+    else:
+        sys.exit(f'{CONFIG}: "split" is "*" or a list of target names')
+    whole: dict[str, str] = {}
+    for entry in data.get("whole", []):
+        if isinstance(entry, str):
+            whole[entry] = ""
+        elif isinstance(entry, dict) and isinstance(entry.get("target"), str):
+            whole[entry["target"]] = str(entry.get("reason", ""))
+        else:
+            sys.exit(f'{CONFIG}: "whole" entries are a target name or {{"target": …, "reason": …}}')
+    env = data.get("env", {})
+    if not isinstance(env, dict):
+        sys.exit(f'{CONFIG}: "env" is an object of variables')
+    swift_args = data.get("swiftArgs", [])
+    if not isinstance(swift_args, list) or not all(isinstance(a, str) for a in swift_args):
+        sys.exit(f'{CONFIG}: "swiftArgs" is a list of strings')
+    before = data.get("before", [])
+    if not isinstance(before, list) or not all(isinstance(c, list) and c and all(isinstance(a, str) for a in c) for c in before):
+        sys.exit(f'{CONFIG}: "before" is a list of commands, each a non-empty list of strings')
+    suite_env = data.get("defaultsSuiteEnv")
+    if suite_env is not None and not (isinstance(suite_env, str) and suite_env):
+        sys.exit(f'{CONFIG}: "defaultsSuiteEnv" is an environment variable name')
+    together = data.get("together", [])
+    if not isinstance(together, list) or not all(isinstance(c, str) and re.fullmatch(r"\w+\.\w+", c) for c in together):
+        sys.exit(f'{CONFIG}: "together" is a list of "Target.Class"')
+    return Config(split_set, whole, {str(k): str(v) for k, v in env.items()}, swift_args, before, together=together, defaults_suite_env=suite_env)
 
 # A test at least this long keeps its own time in Tools/test-times.json, to split its class.
 SLOW_TEST = 1.0
@@ -155,7 +282,8 @@ def class_of(test: str) -> tuple[str, str]:
     return target, rest.split("/", 1)[0]
 
 
-def make_units(tests: list[str], times: dict[str, float], slow: dict[str, float], jobs: int, selected: list[str]) -> list[Unit]:
+def make_units(tests: list[str], times: dict[str, float], slow: dict[str, float], jobs: int, selected: list[str],
+               config: Config) -> list[Unit]:
     by_class: dict[tuple[str, str], list[str]] = {}
     for test in tests:
         target, cls = class_of(test)
@@ -166,17 +294,38 @@ def make_units(tests: list[str], times: dict[str, float], slow: dict[str, float]
     def seconds(key: tuple[str, str], members: list[str]) -> float:
         return times.get(f"{key[0]}.{key[1]}", DEFAULT_SECONDS * len(members))
 
+    # `together`: those classes form one unit, taken out of their targets (which split around them).
+    listed = {class_of(t) for t in tests}
+    group: list[tuple[str, str]] = []
+    for entry in config.together:
+        target, cls = entry.split(".")
+        if (target, cls) not in listed:
+            print(f"together: {entry} is not in the test list; ignored", file=sys.stderr)
+        elif target in config.whole:
+            print(f"together: {entry} ignored, {target} is in `whole`", file=sys.stderr)
+        elif not config.may_split(target):
+            print(f"together: {entry} ignored, {target} is not allowed to split (it runs whole anyway)", file=sys.stderr)
+        elif (target, cls) in by_class and (target, cls) not in group:
+            group.append((target, cls))
+    group_tests = [t for key in group for t in by_class.pop(key)]
+    group_seconds = sum(seconds(key, [t for t in tests if class_of(t) == key]) for key in group)
+    grouped_targets = {t for t, _ in group}
+
     by_target: dict[str, list[tuple[str, list[str], float]]] = {}
     for key, members in by_class.items():
         by_target.setdefault(key[0], []).append((key[1], members, seconds(key, members)))
-    total = sum(s for classes in by_target.values() for _, _, s in classes)
+    total = sum(s for classes in by_target.values() for _, _, s in classes) + group_seconds
     # The length a shard should have; a target longer than that is split by class.
     ideal = total / max(1, jobs)
 
     units = []
+    if group:
+        print(f"together: {', '.join(f'{t}.{c}' for t, c in group)} (1 unit)")
+        units.append(Unit(group[0][0], group[0][1], group_tests, group_seconds,
+                          any("(" in t for t in group_tests), any("(" not in t for t in group_tests), group=group))
     for target, classes in by_target.items():
         target_seconds = sum(s for _, _, s in classes)
-        if target in SPLITTABLE and target_seconds > ideal and len(classes) > 1:
+        if config.may_split(target) and (target in grouped_targets or (target_seconds > ideal and len(classes) > 1)):
             for cls, members, s in classes:
                 if s > ideal and len(members) > 1 and not any("(" in t for t in members):
                     # A class longer than a shard: a unit per method, each with its own time when
@@ -218,6 +367,8 @@ def run_shard(shard: Shard, config: list[str], run_dir: Path, lock: threading.Lo
     # Every temporary file a test writes (NSTemporaryDirectory, FileManager.temporaryDirectory)
     # lands in the shard's own folder: no two processes share one.
     env["TMPDIR"] = str(result.tmp) + "/"
+    if SUITE_ENV:
+        env[SUITE_ENV] = suite_name(shard.index)
     start = time.monotonic()
     with open(result.log, "w") as log:
         log.write(f"$ swift {' '.join(args + config)}\n")
@@ -306,7 +457,8 @@ def main() -> int:
     parser.add_argument("--no-save", action="store_true", help="leave the recorded times as they are")
     parser.add_argument("--update-seed", action="store_true", help="also rewrite the committed Tools/test-times.json")
     parser.add_argument("--profiler", action="store_true",
-                        help="build and test with the profiler compiled in (MG_PROFILER=1, in .build/profiler; docs/Profiler.md)")
+                        help="build and test with the profiler compiled in (MG_PROFILER=1, in .build/profiler); "
+                             "for packages built on MetalGraphics, harmless elsewhere")
     args = parser.parse_args()
 
     jobs = args.jobs or max(2, min(12, (os.cpu_count() or 4) * 3 // 4))
@@ -316,9 +468,25 @@ def main() -> int:
         # tests the profiling build, in its own scratch path so the normal one is left alone.
         os.environ["MG_PROFILER"] = "1"
         config = ["--scratch-path", str(ROOT / ".build" / "profiler"), *config]
+    settings = load_config()
+    # The build and every shard (which copies this environment) get the configured variables.
+    os.environ.update(settings.env)
+    SWIFT_ARGS[:] = settings.swift_args
+    global SUITE_ENV
+    SUITE_ENV = settings.defaults_suite_env
     started = time.monotonic()
 
     if not args.skip_build and not args.plan:
+        for command in settings.before:
+            print(f"Running {' '.join(command)}…", flush=True)
+            try:
+                code = subprocess.run(command, cwd=ROOT).returncode
+            except OSError as error:
+                print(f"{command[0]}: {error}", file=sys.stderr)
+                return 1
+            if code != 0:
+                print(f"{' '.join(command)} exited {code}", file=sys.stderr)
+                return 1
         print(f"Building tests ({args.configuration})…", flush=True)
         build = subprocess.run(swift(["build", "--build-tests"], config), cwd=ROOT)
         if build.returncode != 0:
@@ -327,7 +495,7 @@ def main() -> int:
 
     tests = list_tests(config)
     times, slow = load_times()
-    units = make_units(tests, times, slow, jobs, args.select)
+    units = make_units(tests, times, slow, jobs, args.select, settings)
     if not units:
         print("No test matches.", file=sys.stderr)
         return 1
@@ -339,9 +507,11 @@ def main() -> int:
         for s in shards:
             print(f"shard {s.index:>2}  ~{s.seconds:6.1f} s  {s.tests:>4} tests  " + ", ".join(u.name for u in s.units))
         print(f"{listed} tests in {len(shards)} shards; the longest ~{max(s.seconds for s in shards):.0f} s")
+        for target, reason in sorted(settings.whole.items()):
+            print(f"whole: {target}" + (f" ({reason})" if reason else ""))
         return 0
 
-    run_dir = Path(tempfile.mkdtemp(prefix="mg-test-"))
+    run_dir = Path(tempfile.mkdtemp(prefix="swift-test-"))
     print(f"{listed} tests in {len(shards)} processes (-j {jobs}); logs in {run_dir}", flush=True)
     lock = threading.Lock()
     progress = {"done": 0, "shards": 0, "total": len(shards)}
@@ -350,11 +520,15 @@ def main() -> int:
     def work(i: int) -> None:
         results[i] = run_shard(shards[i], config, run_dir, lock, progress)
 
-    threads = [threading.Thread(target=work, args=(i,)) for i in range(len(shards))]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    threads = [threading.Thread(target=work, args=(i,), daemon=True) for i in range(len(shards))]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        if SUITE_ENV:
+            delete_suites(len(shards))
     ended = time.monotonic()
 
     ran = sum(r.ran for r in results)
