@@ -59,6 +59,13 @@ The first version for apps in repositories of their own.
   against a checkout.
 - The Claude plugin in `ClaudePlugin/` (marketplace: this repository).
 
+### Fixed
+
+- A tooltip (`.help`) on a control that rebuilds its own row when pressed no longer crashes: the
+  window can report a hover leave to a hit view after its owner is freed, so `HelpElement`,
+  `Button`, `ListRow`, `Picker`, `ColorWell`, `ReferenceChip`, `Chart`, the mention popup and dock
+  tabs hold their owner weakly in their hover callbacks.
+
 ### Breaking
 
 - The Renderer and the Editor left this repository (`../Renderer`, `../Editor`). `SwiftCodeModel`

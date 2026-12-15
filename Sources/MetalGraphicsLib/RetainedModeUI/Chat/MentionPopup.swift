@@ -154,8 +154,8 @@ public final class MentionPopup : SingleChildElement {
       }
       let row = MentionRow(
         item: item, selected: index == self.selectedIndex,
-        onHover: { [unowned self] in
-          guard let context = self.context else { return }
+        onHover: { [weak self] in
+          guard let self, let context = self.context else { return }
           self.select(index, context)
         },
         onChoose: { [unowned self] in

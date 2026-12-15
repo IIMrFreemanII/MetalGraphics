@@ -148,7 +148,9 @@ public final class HelpElement : SingleChildElement, WakeTarget {
     self.hit = hit
     super.init()
     self.applyContent([hit])
-    hit.onHover = { [unowned self] hovered, _ in self.hover(hovered) }
+    // Weak: the window's hover pass can still report a leave to the hit view after a rebuild
+    // has freed this element (`HittableGrid2D.updateHover` tells views on their way out).
+    hit.onHover = { [weak self] hovered, _ in self?.hover(hovered) }
   }
 
   public override func mount(_ context: UIContext) {

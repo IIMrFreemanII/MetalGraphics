@@ -235,8 +235,8 @@ public final class ColorWell : FormControl {
     super.init(content: content)
     if !label.isEmpty { _ = self.accessibilityLabel(label) }
     hit.onTap = { [unowned self] _ in self.open() }
-    hit.onHover = { [unowned self] hovered, _ in
-      guard let context = self.context else { return }
+    hit.onHover = { [weak self] hovered, _ in
+      guard let self, let context = self.context else { return }
       self.face.setHovered(hovered && self.isInteractive, context)
     }
     hit.onPress = { [unowned self] pressed, _ in

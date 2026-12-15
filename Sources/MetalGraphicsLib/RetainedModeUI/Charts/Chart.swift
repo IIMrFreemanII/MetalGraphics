@@ -48,7 +48,7 @@ public final class ChartPlot: UIRenderableElement, Hittable, CanvasInputTarget, 
     super.init()
     self.onPress = { [unowned self] down, input in self.press(down, input) }
     self.onDrag = { [unowned self] input in self.drag(input) }
-    self.onContinuousHover = { [unowned self] phase in self.hovered(phase) }
+    self.onContinuousHover = { [weak self] phase in self?.hovered(phase) }
     self.content = content
     self.config = config
     self.apply()

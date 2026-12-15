@@ -473,7 +473,8 @@ final class DockTabItem : MultiChildElement {
     self.press.onPress = { [unowned self] down, input in
       if down { self.onPickUp?(input) }
     }
-    self.press.onHover = { [unowned self] hovered, _ in
+    self.press.onHover = { [weak self] hovered, _ in
+      guard let self else { return }
       self.fill.isHovered = hovered
       self.showCloseIcon()
       self.context?.invalidate(.render)
@@ -482,7 +483,8 @@ final class DockTabItem : MultiChildElement {
     // presses: this takes both, so closing does not also pick the tab up.
     self.close.onPress = { _, _ in }
     self.close.onTap = { [unowned self] _ in self.onClose?() }
-    self.close.onHover = { [unowned self] hovered, _ in
+    self.close.onHover = { [weak self] hovered, _ in
+      guard let self else { return }
       self.fill.isCloseHovered = hovered
       self.showCloseIcon()
       self.context?.invalidate(.render)

@@ -109,8 +109,8 @@ public final class ListRow : SingleChildElement {
     hit.onTap = { [unowned self] input in
       if let onActivate = self.onActivate { onActivate(input) } else { self.action?() }
     }
-    hit.onHover = { [unowned self] hovered, _ in
-      guard let context = self.context else { return }
+    hit.onHover = { [weak self] hovered, _ in
+      guard let self, let context = self.context else { return }
       self.face.setHovered(hovered, context)
     }
   }

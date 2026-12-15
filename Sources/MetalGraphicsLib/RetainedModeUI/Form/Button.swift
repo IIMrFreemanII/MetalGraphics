@@ -81,8 +81,8 @@ public class Button : FormControl {
     super.init(content: hit)
     self.label.applyContent(label())
     hit.onTap = { [unowned self] _ in self.performTap() }
-    hit.onHover = { [unowned self] hovered, _ in
-      guard let context = self.context else { return }
+    hit.onHover = { [weak self] hovered, _ in
+      guard let self, let context = self.context else { return }
       self.face.setHovered(hovered && !self.isDisabled, context)
     }
     hit.onPress = { [unowned self] pressed, _ in
