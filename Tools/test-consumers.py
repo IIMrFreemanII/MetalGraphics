@@ -15,7 +15,8 @@ Consumers are:
 
 Each one is built against *this* checkout: a sibling whose path dependency points at another
 checkout (this is a worktree, say) is copied to a temporary folder with its dependency pointed
-here. For each: `swift build`; `swift test` when it has a Tests folder; `swift run <X>Smoke
+here. For each: `swift build`; its tests when it has a Tests folder (`python3 Tools/test.py` when it has that
+runner, with a warning when its copy differs from this repository's, else `swift test`); `swift run <X>Smoke
 --build` for each executable product named `…Smoke`. One log per consumer; a failing one keeps its
 log. Exit status 1 when any fails. Run it when a change touches public API or a product's
 behaviour (CLAUDE.md).
@@ -99,10 +100,24 @@ def stage(consumer, scratch):
     return copy
 
 
+RUNNER = LIBRARY / "Tools" / "test.py"
+
+
+def has_runner(folder):
+    return (folder / "Tools" / "test.py").is_file()
+
+
+def runner_differs(folder):
+    """Whether the consumer's own Tools/test.py is not the library's."""
+    return has_runner(folder) and (folder / "Tools" / "test.py").read_bytes() != RUNNER.read_bytes()
+
+
 def steps(folder):
     planned = [("build", ["swift", "build"])]
     if (folder / "Tests").is_dir():
-        planned.append(("test", ["swift", "test"]))
+        # Not --skip-build: `swift build` above leaves the test targets unbuilt, so the runner
+        # builds them (incrementally) before it shards and runs them.
+        planned.append(("test", ["python3", "Tools/test.py"] if has_runner(folder) else ["swift", "test"]))
     for product in products(folder):
         if product.endswith("Smoke"):
             planned.append((f"smoke {product}", ["swift", "run", product, "--build"]))
@@ -120,6 +135,8 @@ def check(consumer, scratch, logs):
             log.write(f"staging failed: {error}\n")
             return consumer, [("stage", False, 0.0)], log_path, time.time() - started
         log.write(f"# {consumer['name']} in {folder}\n")
+        if runner_differs(folder):
+            log.write("warning: Tools/test.py differs from the library's\n")
         for label, command in steps(folder):
             step_started = time.time()
             log.write(f"\n$ {' '.join(command)}\n")
@@ -153,6 +170,14 @@ def main():
             if consumer["kind"] == "sibling" and library_path(consumer["folder"]) != LIBRARY:
                 pointed = " (copied: its dependency points at another checkout)"
             print(f"{consumer['name']:<20} {consumer['kind']:<9} {where}{pointed}")
+            folder = consumer["folder"]
+            if folder is None:
+                print(f"{'':<20} tests: python3 Tools/test.py (the template's copy)")
+            elif (folder / "Tests").is_dir():
+                if has_runner(folder):
+                    print(f"{'':<20} tests: python3 Tools/test.py" + (" (differs from the library's: copy it)" if runner_differs(folder) else ""))
+                else:
+                    print(f"{'':<20} tests: swift test (no Tools/test.py)")
         return
 
     scratch = Path(tempfile.mkdtemp(prefix="consumers-"))
@@ -160,6 +185,10 @@ def main():
     logs.mkdir()
     print(f"{len(found)} consumer(s), {args.jobs} at a time; logs in {logs}", flush=True)
     failures = 0
+    for consumer in found:
+        folder = consumer["folder"]
+        if folder is not None and runner_differs(folder):
+            print(f"warning: {folder / 'Tools' / 'test.py'} differs from the library's; copy {RUNNER} over it", flush=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         for consumer, results, log_path, seconds in pool.map(lambda c: check(c, scratch, logs), found):
             ok = all(passed for _, passed, _ in results)

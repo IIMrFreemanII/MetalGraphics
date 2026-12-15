@@ -10,14 +10,19 @@ One SwiftPM package. `swift run __APP__` runs it.
 
 | What | Command |
 |---|---|
-| Model and logic, no UI (milliseconds) | `swift test --filter __APP__CoreTests` |
-| The app headless: end to end, goldens, design lint, smoke in memory | `swift test --filter __APP__Tests` |
+| Model and logic, no UI (milliseconds) | `python3 Tools/test.py __APP__CoreTests` |
+| The app headless: end to end, goldens, design lint, smoke in memory | `python3 Tools/test.py __APP__Tests` |
+| The tests a change can break | `python3 Tools/test.py <Target>.<Class> …` |
 | Smoke through MCP, as an agent drives it (seconds) | `swift run __APP__Smoke --build` |
-| Everything | `swift test` |
+| Everything, in parallel | `python3 Tools/test.py` |
 
-Run what a change can break, not everything; before finishing a feature, all of the above. Golden
-images are recorded with `RECORD_SNAPSHOTS=1 swift test --filter <the tests>`; read them before
-committing. Say in the summary what was not run.
+Run what a change can break, not everything; before finishing a feature, all of the above.
+`Tools/test.py` is the library's parallel runner (builds once, then runs shards in processes of
+their own); the file is the library's, kept identical to `__LIBRARY__/Tools/test.py` by its
+`Tools/test-consumers.py`, so copy it from there rather than editing it. `Tools/test.json` is its
+configuration (keep a target whole with `whole`). Golden images are recorded with
+`RECORD_SNAPSHOTS=1 python3 Tools/test.py <the tests>`; read them before committing. Say in the
+summary what was not run.
 
 ## Layout
 

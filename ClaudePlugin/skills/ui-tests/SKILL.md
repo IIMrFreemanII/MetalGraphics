@@ -18,7 +18,10 @@ Three layers, fastest first. Use the lowest one that can see the change.
 
 No window, no screen, no Accessibility rights, no real time; nothing takes the mouse. It needs a
 Mac with Metal. Compiling is the bottleneck: run only the class or test you are working on
-(`swift test --filter MyAppTests.SettingsTests`).
+(`python3 Tools/test.py MyAppTests.SettingsTests`). For anything beyond one class, run tests with
+`python3 Tools/test.py` instead of `swift test`: the whole suite in parallel processes, or a
+`Target.Class` selection for the tests a change can break. The app's `Tools/test.json` configures it (a
+target that must run in one process goes in `whole`, a class group in `together`).
 
 ## Set up (the app template has all of it)
 
@@ -87,7 +90,7 @@ Goldens live at `__Snapshots__/<TestClass>/<name>.png` next to the test file. Co
 
 - **First run, or a missing golden:** it records and fails on purpose. Read the PNG, check it,
   run again.
-- **An intended look change:** `RECORD_SNAPSHOTS=1 swift test --filter <only those tests>`. Read
+- **An intended look change:** `RECORD_SNAPSHOTS=1 python3 Tools/test.py <only those tests>`. Read
   the new PNGs before accepting them; say in the summary that goldens were re-recorded and why.
 - **A mismatch:** the failure prints golden, actual and diff paths
   (`$TMPDIR/MetalGraphicsSnapshots/`); differing pixels are red over a faded actual.
