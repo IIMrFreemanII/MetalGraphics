@@ -61,3 +61,15 @@ Every feature ships, in the same change, with:
 - a smoke check in `Sources/__APP__SmokeChecks/__APP__Smoke.swift`;
 - state that survives `relaunch` (`state.save` / `state.restore`);
 - a live check through MCP once, with `perf` showing the app goes idle.
+
+## graphify
+
+A knowledge graph of this project's code lives in `graphify-out/` (not committed: when
+`graphify-out/graph.json` is missing, build it with `graphify update .`, AST only, no API cost).
+
+- For codebase questions, first run `graphify query "<question>"`; `graphify path "<A>" "<B>"`
+  for relationships, `graphify explain "<concept>"` for one concept. They return a scoped
+  subgraph, much smaller than `GRAPH_REPORT.md` or raw grep output. Don't skip the graph for grep.
+- Read `graphify-out/GRAPH_REPORT.md` only for a broad architecture review, or when
+  query/path/explain don't surface enough.
+- After modifying code, run `graphify update .` to keep the graph current.
