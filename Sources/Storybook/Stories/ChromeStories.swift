@@ -3,7 +3,7 @@ import MetalGraphicsLib
 import simd
 
 enum SurfaceStories {
-  static let all: [ComponentStories] = [popover, menu, menuPanel, contextMenu, sheet, alert, confirmationDialog, tooltip, help, scrim]
+  static let all: [ComponentStories] = [popover, menu, menuPanel, menuSections, contextMenu, sheet, alert, confirmationDialog, tooltip, help, scrim]
 
   static let help = ComponentStories(
     .surfaces, "Help", summary: ".help(_:): a tooltip after the pointer rests on the element for 0.6 s; gone when it leaves.",
@@ -68,6 +68,44 @@ enum SurfaceStories {
       }
     },
     snippet: { _ in "MenuPanel {\n  MenuItem(\"Cut\", shortcut: \"⌘X\") { cut() }\n  MenuSeparator()\n  MenuItem(\"Delete\", role: .destructive) { delete() }\n}" }
+  )
+
+  static let menuSections = ComponentStories(
+    .surfaces, "MenuSections", summary: "Section headers over a menu's groups, and submenus: an item with a chevron that opens a second panel beside it after a short rest, or on a click.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Presentation/Menu.swift",
+    args: [ArgType("host", .options(["panel", "pop-up button", "context menu"]), .option("panel"), "Where the menu is shown.")],
+    stories: [
+      Story("Panel"),
+      Story("Pop-up button", ["host": .option("pop-up button")]),
+      Story("Context menu", ["host": .option("context menu")]),
+    ],
+    render: { args, context in
+      @UIElementBuilder func items() -> [UIElement] {
+        MenuSectionHeader("Add")
+        Submenu("Mesh") {
+          MenuItem("Cube", action: context.action("cube"))
+          MenuItem("Sphere", action: context.action("sphere"))
+          MenuItem("Plane", action: context.action("plane"))
+        }
+        MenuItem("Light", action: context.action("light"))
+        MenuSeparator()
+        MenuSectionHeader("Edit")
+        MenuItem("Duplicate", shortcut: "⌘D", action: context.action("duplicate"))
+        MenuItem("Delete", role: .destructive, action: context.action("delete"))
+      }
+      switch args.option("host") {
+      case "pop-up button":
+        return Menu("Scene", items: items)
+      case "context menu":
+        return ListRow("Right-click me", content: { Image(icon: .document).foregroundColor(.hue(.orange)) })
+          .contextMenu(items).frame(width: 260)
+      default:
+        return MenuPanel(items: items)
+      }
+    },
+    snippet: { _ in
+      "MenuPanel {\n  MenuSectionHeader(\"Add\")\n  Submenu(\"Mesh\") {\n    MenuItem(\"Cube\") { add(.cube) }\n  }\n  MenuSeparator()\n  MenuSectionHeader(\"Edit\")\n  MenuItem(\"Delete\", role: .destructive) { delete() }\n}"
+    }
   )
 
   static let contextMenu = ComponentStories(
@@ -609,7 +647,7 @@ enum WindowStories {
 }
 
 enum EditorStories {
-  static let all: [ComponentStories] = [codeEditor, findBar, completionList, statusBar]
+  static let all: [ComponentStories] = [codeEditor, findBar, completionList, statusBar, nodeCard]
 
   static let sampleCode = """
   struct Greeter {
@@ -643,6 +681,55 @@ enum EditorStories {
     },
     snippet: { args in
       "TextEditor(document: document)\n  .styler(SwiftStyler())\n  .lineNumbers(\(args.bool("lineNumbers")))\n  .searchQuery(\(swiftString(args.string("search"))))"
+    }
+  )
+
+  /// The sockets of the story's cards, as a graph editor would wire them.
+  private static let checkpoint = NodeCardContent(
+    title: "Load Checkpoint", hue: .purple,
+    outputs: [NodeSocket("model", hue: .purple), NodeSocket("clip", hue: .purple), NodeSocket("vae", hue: .purple)],
+    widgets: [NodeWidget("checkpoint", "sdxl_base_1.0")], width: 220)
+  private static let encode = NodeCardContent(
+    title: "CLIP Text Encode", hue: .orange,
+    inputs: [NodeSocket("clip", hue: .purple), NodeSocket("text", hue: .mint, linked: false)],
+    outputs: [NodeSocket("cond", hue: .orange)], status: "14.2s · cached", width: 220)
+  private static func sampler(selected: Bool) -> NodeCardContent {
+    NodeCardContent(
+      title: "KSampler", hue: .indigo,
+      inputs: [
+        NodeSocket("model", hue: .purple), NodeSocket("positive", hue: .orange),
+        NodeSocket("negative", hue: .orange, linked: false), NodeSocket("latent", hue: .pink, linked: false),
+      ],
+      outputs: [NodeSocket("latent", hue: .pink)],
+      widgets: [NodeWidget("seed", "4821"), NodeWidget("steps", "20"), NodeWidget("cfg", "7.0"), NodeWidget("sampler", "euler")],
+      isSelected: selected)
+  }
+  private static let samplerOrigin = float2(290, 20)
+  private static let encodeOrigin = float2(0, 160)
+
+  static let nodeCard = ComponentStories(
+    .editor, "NodeCard", summary: "A node of a graph editor: a header with the category hue's tile, title and status, a row per socket pair (filled dot when linked, a ring when not), and widget rows. Wires are horizontal-tangent cubics in the socket's hue.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Graph/NodeCard.swift",
+    args: [ArgType("selected", .bool, .bool(true), "Rings the sampler in the accent, under the float shadow.")],
+    stories: [Story("Graph", layout: .padded)],
+    render: { args, _ in
+      let sampler = EditorStories.sampler(selected: args.bool("selected"))
+      let wires = NodeWires([
+        (EditorStories.checkpoint.outputs[0].hue, NodeCardMetrics.outputSocket(0, of: EditorStories.checkpoint),
+         EditorStories.samplerOrigin + NodeCardMetrics.inputSocket(0, of: sampler)),
+        (EditorStories.encode.outputs[0].hue, EditorStories.encodeOrigin + NodeCardMetrics.outputSocket(0, of: EditorStories.encode),
+         EditorStories.samplerOrigin + NodeCardMetrics.inputSocket(1, of: sampler)),
+      ], size: float2(540, 260))
+      let canvas = ZStack(alignment: .topLeading) {
+        wires
+        NodeCard(EditorStories.checkpoint)
+        NodeCard(EditorStories.encode).padding(Inset(left: EditorStories.encodeOrigin.x, top: EditorStories.encodeOrigin.y, right: 0, bottom: 0))
+        NodeCard(sampler).padding(Inset(left: EditorStories.samplerOrigin.x, top: EditorStories.samplerOrigin.y, right: 0, bottom: 0))
+      }
+      return canvas.frame(width: 540, height: 260, alignment: .topLeading)
+    },
+    snippet: { args in
+      "NodeCard(NodeCardContent(title: \"KSampler\", hue: .indigo, inputs: [NodeSocket(\"model\", hue: .purple)], isSelected: \(args.bool("selected"))))\n// a canvas of its own: NodeCardDrawing.draw(layout, at: origin, scale: zoom, in: renderer)"
     }
   )
 
@@ -721,4 +808,35 @@ enum EditorStories {
       "StatusBar(position: \(swiftString(args.string("position"))), problem: \(swiftString(args.string("problem"))), file: \(swiftString(args.string("file"))))"
     }
   )
+}
+
+
+/// The wires between the Node Card story's cards, drawn behind them with `NodeCardDrawing`.
+private final class NodeWires : UIRenderableElement {
+  private let wires: [(hue: ThemeHue, from: float2, to: float2)]
+  private let fixedSize: float2
+  private var position: float2 = .zero
+
+  init(_ wires: [(ThemeHue, float2, float2)], size: float2) {
+    self.wires = wires.map { (hue: $0.0, from: $0.1, to: $0.2) }
+    self.fixedSize = size
+    super.init()
+  }
+
+  override func mount(_ context: UIContext) { context.registerRenderableView(self) }
+  override func unmount(_ context: UIContext) { context.unregisterRenderableView(self) }
+  override func sizeThatFits(_ proposal: ProposedSize) -> float2 { self.fixedSize }
+  override func calcSize(_ proposal: ProposedSize) -> float2 { self.fixedSize }
+  override func calcPosition(_ position: float2) { self.position = position }
+  override func getSize() -> float2 { self.fixedSize }
+
+  override func render(_ renderer: Graphics2D, _ effect: EffectState) {
+    guard effect.opacity > 0 else { return }
+    let origin = effect.apply(to: self.position) - renderer.size * 0.5
+    for wire in self.wires {
+      NodeCardDrawing.drawWire(
+        from: origin + wire.from * effect.scale, to: origin + wire.to * effect.scale, hue: wire.hue, scale: effect.scale,
+        opacity: effect.opacity, in: renderer)
+    }
+  }
 }

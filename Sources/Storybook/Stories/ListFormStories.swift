@@ -3,7 +3,7 @@ import MetalGraphicsLib
 import simd
 
 enum PickerStories {
-  static let all: [ComponentStories] = [colorPicker, colorWell, colorPickerPanel, datePicker, calendarView, timePanel]
+  static let all: [ComponentStories] = [colorPicker, colorWell, colorWellControl, colorPickerPanel, datePicker, calendarView, timePanel]
 
   /// A popover's card around `content`, as a picker shows it open.
   static func card(_ content: UIElement) -> UIElement {
@@ -17,6 +17,25 @@ enum PickerStories {
     stories: [Story("Opaque"), Story("Translucent", ["color": .color(SIMD4<Float>(1, 0.23, 0.19, 0.4))])],  // design: a colour picker edits a plain colour
     render: { args, _ in ColorWell(args.color("color")) },
     snippet: { args in "ColorWell(float4\(StoryValue.color(args.color("color")).display))" }
+  )
+
+  static let colorWellControl = ComponentStories(
+    .pickers, "ColorWellControl", summary: "A ColorWell with onColorChange: it hovers and presses, rings when focused, and a click or Space opens the colour panel; each pick updates the face.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Form/ColorPicker.swift",
+    args: [
+      ArgType("color", .color, .color(SIMD4<Float>(0.19, 0.69, 0.78, 1)), "The colour: a binding."),  // design: a colour picker edits a plain colour
+      ArgType("supportsOpacity", .bool, .bool(true), "The opacity slider in the panel."),
+      ArgType("label", .text, .text("Base colour"), "Its automation and accessibility label, and its tooltip."),
+    ],
+    stories: [Story("Interactive")],
+    render: { args, context in
+      ColorWell(args.color("color"), supportsOpacity: args.bool("supportsOpacity"), label: args.string("label")) { color in
+        context.color("color").wrappedValue = color
+      }
+    },
+    snippet: { args in
+      "ColorWell(base, supportsOpacity: \(args.bool("supportsOpacity")), label: \(swiftString(args.string("label")))) { color in base = color }"
+    }
   )
 
   static let colorPickerPanel = ComponentStories(
@@ -104,7 +123,7 @@ enum PickerStories {
 }
 
 enum ListStories {
-  static let all: [ComponentStories] = [listRow, kindBadge, insertionLine, table]
+  static let all: [ComponentStories] = [listRow, editableListRow, kindBadge, insertionLine, table, paneHeader]
 
   static let listRow = ComponentStories(
     .lists, "ListRow", summary: "A row of a sidebar, tree, outline or list: fixed height, inset, rounded highlight on hover and when selected. With a label, a subtitle, a detail and a status square.",
@@ -163,6 +182,67 @@ enum ListStories {
       parts.append("action: { open() }")
       let badge = args.option("badge")
       return "ListRow(\(parts.joined(separator: ", "))" + (badge == "none" ? ")" : ", content: {\n  KindBadge(\"\(badge)\", color: KindBadge.color(forLetter: \"\(badge)\"))\n})")
+    }
+  )
+
+  static let editableListRow = ComponentStories(
+    .lists, "EditableListRow", summary: "A list row with a kind badge that turns into a text field to rename in place: Return or leaving commits, Escape cancels.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Layout/EditableListRow.swift",
+    args: [
+      ArgType("label", .text, .text("Key Light"), "Its label, and what the field starts with."),
+      ArgType("badge", .options(["L", "C", "M", "S", "E"]), .option("L"), "The badge's letter; its hue is the kind's."),
+      ArgType("detail", .text, .text("Point"), "At the trailing edge."),
+      ArgType("state", .options(["all", "normal", "selected", "editing"]), .option("all"), "Which row to show; all shows each."),
+    ],
+    stories: [
+      Story("States"),
+      Story("Normal", ["state": .option("normal")]),
+      Story("Selected", ["state": .option("selected")]),
+      Story("Editing", ["state": .option("editing")]),
+    ],
+    render: { args, context in
+      let letter = args.option("badge")
+      func row(_ selected: Bool, editing: Bool) -> UIElement {
+        let row = EditableListRow(
+          args.string("label"), badge: letter, badgeColor: KindBadge.color(forLetter: letter),
+          detail: args.string("detail").isEmpty ? nil : args.string("detail"), selected: selected)
+        row.onActivate = { _ in context.action("tapped \(args.string("label"))")() }
+        row.onRename = { name in context.action("renamed to \(name)")() }
+        return editing ? BeginsEditing(row) : row
+      }
+      let rows: [UIElement]
+      switch args.option("state") {
+      case "normal": rows = [row(false, editing: false)]
+      case "selected": rows = [row(true, editing: false)]
+      case "editing": rows = [row(true, editing: true)]
+      default: rows = [row(false, editing: false), row(true, editing: false), row(true, editing: true)]
+      }
+      return VStack(alignment: .leading, spacing: 2) { () -> [UIElement] in return rows }.frame(width: 300)
+    },
+    snippet: { args in
+      "let row = EditableListRow(\(swiftString(args.string("label"))), badge: \(swiftString(args.option("badge"))), badgeColor: KindBadge.color(forLetter: \(swiftString(args.option("badge")))))\nrow.onRename = { name in rename(to: name) }\nrow.beginEditing()  // from a menu's Rename"
+    }
+  )
+
+  static let paneHeader = ComponentStories(
+    .lists, "PaneHeader", summary: "The 36 pt row on top of a panel: a headline title, a count or detail, an optional trailing control, and a hairline under it.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Layout/PaneHeader.swift",
+    args: [
+      ArgType("title", .text, .text("Outliner"), "Its title."),
+      ArgType("detail", .text, .text("12"), "After the title, in the secondary caption."),
+      ArgType("trailing", .bool, .bool(true), "A borderless + button at the trailing edge."),
+    ],
+    stories: [Story("With detail"), Story("Title only", ["detail": .text(""), "trailing": .bool(false)])],
+    render: { args, context in
+      let add: UIElement? = args.bool("trailing")
+        ? Button(action: context.action("add")) { Image(icon: .plus) }.buttonStyle(.borderless) : nil
+      return PaneHeader(args.string("title"), detail: args.string("detail"), trailing: add).frame(width: 300)
+    },
+    snippet: { args in
+      var parts = [swiftString(args.string("title"))]
+      if !args.string("detail").isEmpty { parts.append("detail: \(swiftString(args.string("detail")))") }
+      if args.bool("trailing") { parts.append("trailing: Button(action: add) { Image(icon: .plus) }.buttonStyle(.borderless)") }
+      return "PaneHeader(\(parts.joined(separator: ", ")))"
     }
   )
 
@@ -268,4 +348,20 @@ enum FormStories {
       "Form {\n  Section {\n    Toggle(\"Show line numbers\", isOn: $lineNumbers)\n  } header: {\n    Text(\(swiftString(args.string("header"))))\n  } footer: {\n    Text(\(swiftString(args.string("footer"))))\n  }\n}"
     }
   )
+}
+
+/// Starts the row it wraps renaming once the tree is laid out: the story's "editing" state.
+private final class BeginsEditing : SingleChildElement {
+  private weak var row: EditableListRow?
+
+  init(_ row: EditableListRow) {
+    self.row = row
+    super.init()
+    self.child = row
+  }
+
+  override func mount(_ context: UIContext) {
+    context.afterLayout { [weak self] in self?.row?.beginEditing() }
+    context.invalidate(.layout)
+  }
 }

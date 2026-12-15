@@ -38,6 +38,18 @@ The first version for apps in repositories of their own.
 - `UIStorage.defaults` (read), `AutomationFrameStats.isRecording`.
 - `AutomationChildEnvironment`: the environment for an app another app launches.
 - The agent link's `protocolVersion` (1), `AgentProjectRoot`.
+- Added: `PaneHeader` (a panel's 36 pt header row: title, detail, trailing control, hairline;
+  `PaneHeaderMetrics`), `EditableListRow` (a `ListRow` with a `KindBadge` that renames in place),
+  `MenuSectionHeader` and `Submenu` for `Menu`, `MenuPanel` and `.contextMenu { }` (with
+  `MenuMetrics.submenuDelay`), and the `ThemeIcon` glyphs `play`, `pause`, `stepForward`,
+  `stepBack`, `rewind`, `record`, `nodes`, `timeline`, `study`, `braces`, `zoomIn`, `zoomOut` and
+  `minus`.
+- Added: `Slider.onEditingChanged`; `ColorWell(_:supportsOpacity:label:onColorChange:)` with
+  `onEditingChanged`, a control that opens the colour panel (`ColorWell` is now a `FormControl`);
+  `NodeCard`, `NodeCardContent`, `NodeSocket`, `NodeWidget`, `NodeCardMetrics`, `NodeCardLayout` and
+  `NodeCardDrawing` (cards and wires for node-graph editors, in a view or in a canvas of your own).
+  `Submenu` places its panel through `PopoverLayer`'s new `attachment: .beside` and
+  `passThrough` options instead of an anchor proxy.
 
 ### Tools
 

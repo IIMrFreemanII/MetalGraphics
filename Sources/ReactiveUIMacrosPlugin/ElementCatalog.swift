@@ -521,7 +521,16 @@ enum ElementCatalog {
              ArgSpec("onPick", nil, handler: HandlerSpec(property: "onPick", placeholder: ""))],
       arity: .leaf
     ),
-    "ColorWell": TypeSpec(name: "ColorWell", args: [ArgSpec(nil, "setColor", animatable: true)], arity: .leaf),
+    // With `onColorChange` it is a control that opens the colour panel; `label` names it for
+    // automation. `onEditingChanged` is a property of the element, set in code.
+    "ColorWell": TypeSpec(
+      name: "ColorWell",
+      args: [ArgSpec(nil, "setColor", animatable: true), ArgSpec("supportsOpacity", nil), ArgSpec("label", "setLabel"),
+             ArgSpec("onColorChange", nil, handler: HandlerSpec(property: "onColorChange", placeholder: ""))],
+      arity: .leaf
+    ),
+    // A node card of a graph editor; the content is one value, replaced whole.
+    "NodeCard": TypeSpec(name: "NodeCard", args: [ArgSpec(nil, "setContent")], arity: .leaf),
     "ColorPickerPanel": TypeSpec(
       name: "ColorPickerPanel",
       args: [ArgSpec("selection", "setSelection", animatable: true), ArgSpec("supportsOpacity", nil),
@@ -548,6 +557,22 @@ enum ElementCatalog {
       arity: .leaf
     ),
     "MenuSeparator": TypeSpec(name: "MenuSeparator", args: [], arity: .leaf),
+    "MenuSectionHeader": TypeSpec(name: "MenuSectionHeader", args: [ArgSpec(nil, nil)], arity: .leaf),
+    // The items closure is made afresh each time the panel opens, so it stays opaque in the constructor.
+    "Submenu": TypeSpec(name: "Submenu", args: [ArgSpec(nil, nil)], arity: .leaf, takesContent: false),
+    // `trailing` is an element expression, kept in the constructor.
+    "PaneHeader": TypeSpec(
+      name: "PaneHeader",
+      args: [ArgSpec(nil, "setTitle"), ArgSpec("detail", "setDetail"), ArgSpec("trailing", nil)],
+      arity: .leaf
+    ),
+    // `badge:` and `badgeColor:` are constant: `setBadge` takes the two together.
+    "EditableListRow": TypeSpec(
+      name: "EditableListRow",
+      args: [ArgSpec(nil, "setLabel"), ArgSpec("badge", nil), ArgSpec("badgeColor", nil),
+             ArgSpec("detail", "setDetail"), ArgSpec("selected", "setSelected"), ArgSpec("height", nil)],
+      arity: .leaf
+    ),
     "SidebarLink": TypeSpec(
       name: "SidebarLink",
       args: [ArgSpec(nil, "setTitle", animatable: true), ArgSpec("icon", nil), ArgSpec("selected", "setSelected", animatable: true),
@@ -772,7 +797,7 @@ enum ElementCatalog {
   /// What `.disabled` can be called on.
   static let formControls: Set<String> = [
     "Toggle", "Button", "Slider", "Stepper", "TextField", "SecureField", "Picker", "DisclosureGroup",
-    "DatePicker", "ColorPicker", "NavigationLink",
+    "DatePicker", "ColorPicker", "ColorWell", "NavigationLink",
   ]
 
   static let flexFrameArgs: [ArgSpec] = [

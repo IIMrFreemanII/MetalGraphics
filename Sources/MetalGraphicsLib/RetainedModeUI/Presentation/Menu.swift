@@ -10,6 +10,27 @@ public enum MenuMetrics {
   public static let minWidth: Float = 160
   /// A menu shown in place, when not given a width.
   public static let panelWidth: Float = 220
+  /// A section header's height, with its top padding: a little under an item's.
+  public static let sectionHeaderHeight: Float = 20
+  public static let sectionHeaderTopPadding: Float = 4
+  /// How long the pointer rests on a `Submenu` before its panel opens, in seconds.
+  public static let submenuDelay: Double = 0.15
+}
+
+/// What a menu's list highlights, steps through with the arrow keys and chooses: a `MenuItem`, a
+/// `Submenu`. A header, a separator or any other element is none.
+protocol MenuEntry : UIElement {
+  var mark: PickerMark { get }
+  var isEnabled: Bool { get }
+  /// Told when the item is chosen or hovered: the menu it is in.
+  var menu: MenuList? { get set }
+  func choose()
+  /// Ends what choosing it opened: a submenu's panel. Nothing for an item.
+  func closeSubmenu()
+}
+
+extension MenuEntry {
+  func closeSubmenu() {}
 }
 
 /// One command in a menu: its title, a check mark when `checked`, its key equivalent at the
@@ -17,14 +38,13 @@ public enum MenuMetrics {
 /// highlighted; a click runs `action` and closes the menu. What a picker's menu rows look like.
 ///
 ///     MenuItem("Duplicate", shortcut: "⌘D") { duplicate() }
-public final class MenuItem : SingleChildElement {
+public final class MenuItem : SingleChildElement, MenuEntry {
   /// What choosing it runs. `@Component` arms it on mount and clears it on unmount.
   public var action: (() -> Void)?
   public private(set) var isChecked: Bool
   public let isEnabled: Bool
   let mark: PickerMark
   private let title: Text
-  /// Told when the item is chosen or hovered: the menu it is in.
   weak var menu: MenuList?
 
   public init(
@@ -82,21 +102,156 @@ public final class MenuSeparator : SingleChildElement {
   }
 }
 
+/// A small heading over a group of a menu's items: footnote type in the secondary colour, in line
+/// with the items' labels. It is not an item: the pointer passes over it, a click on it keeps the
+/// menu open, and the arrow keys skip it.
+///
+///     MenuSectionHeader("Sort by")
+///     MenuItem("Name", checked: true) { sort(.name) }
+public final class MenuSectionHeader : SingleChildElement {
+  public let title: String
+
+  public init(_ title: String) {
+    self.title = title
+    super.init()
+    let inset = Inset(
+      left: MenuMetrics.itemInset.left, top: MenuMetrics.sectionHeaderTopPadding, right: MenuMetrics.itemInset.right,
+      bottom: 2
+    )
+    let text = Text(title).font(.caption).foregroundColor(.secondaryLabel).lineLimit(1)
+    self.applyContent([
+      text.padding(inset).frame(
+        maxWidth: .infinity, minHeight: MenuMetrics.sectionHeaderHeight, maxHeight: MenuMetrics.sectionHeaderHeight,
+        alignment: .leading)
+    ])
+  }
+}
+
+/// An item that opens a second menu beside it, as a `MenuItem` with a chevron where a shortcut
+/// would be. The pointer resting on it for `MenuMetrics.submenuDelay`, a click, or → opens the
+/// panel to its right (to its left when there is no room), made from `items` afresh each time.
+/// Choosing an item in it runs the item and closes the whole menu; the pointer moving to another
+/// item of the menu, ← and Escape close the panel alone.
+///
+///     Submenu("Add") {
+///       MenuItem("Cube") { add(.cube) }
+///       MenuItem("Sphere") { add(.sphere) }
+///     }
+public final class Submenu : SingleChildElement, MenuEntry, WakeTarget {
+  public let title: String
+  let isEnabled = true
+  let mark: PickerMark
+  weak var menu: MenuList?
+  private let makeItems: () -> [UIElement]
+  private let hit: HittableView
+  private var hovered = false
+  private weak var layer: PopoverLayer?
+  private weak var context: UIContext?
+
+  public init(_ title: String, @UIElementBuilder items: @escaping () -> [UIElement]) {
+    self.title = title
+    self.makeItems = items
+    let row = HStack(spacing: 16) {
+      Text(title).font(MenuMetrics.font).foregroundColor(.label).lineLimit(1)
+      Spacer()
+      Image(icon: .chevronRight).foregroundColor(MenuMetrics.shortcutColor)
+    }
+    let mark = PickerMark(.menuItem, selected: false) { row.padding(MenuMetrics.itemInset) }
+    self.mark = mark
+    let hit = HittableView(onTap: nil) { mark }
+    self.hit = hit
+    super.init()
+    self.applyContent([hit])
+    hit.onTap = { [unowned self] _ in self.choose() }
+    hit.onHover = { [unowned self] hovering, _ in self.hover(hovering) }
+  }
+
+  public override func mount(_ context: UIContext) {
+    self.context = context
+  }
+
+  public override func unmount(_ context: UIContext) {
+    context.cancelWake(for: self)
+    self.layer?.dismiss(animated: false)
+    self.hovered = false
+    self.context = nil
+  }
+
+  /// Whether its panel is open.
+  public var isOpen: Bool { self.layer.map { !$0.isDismissing } ?? false }
+
+  private func hover(_ hovering: Bool) {
+    guard hovering != self.hovered, let context = self.context else { return }
+    self.hovered = hovering
+    if hovering {
+      self.menu?.highlight(self)
+      if !self.isOpen { context.requestWake(at: context.clock() + MenuMetrics.submenuDelay, for: self) }
+    } else {
+      context.cancelWake(for: self)
+    }
+  }
+
+  public func wake(_ context: UIContext, now: Double) {
+    guard self.hovered, self.mounted else { return }
+    self.openPanel(highlightingFirst: false)
+  }
+
+  /// A click or Return: opens the panel.
+  func choose() {
+    self.menu?.highlight(self)
+    self.openPanel(highlightingFirst: false)
+  }
+
+  /// Opens the panel and highlights its first item, as → does.
+  func openFromKeyboard() {
+    self.menu?.highlight(self)
+    self.openPanel(highlightingFirst: true)
+  }
+
+  func closeSubmenu() {
+    guard let context = self.context else { return }
+    context.cancelWake(for: self)
+    self.layer?.dismiss(animated: true)
+  }
+
+  private func openPanel(highlightingFirst: Bool) {
+    guard let context = self.context, !self.isOpen else { return }
+    let list = MenuList(self.makeItems())
+    list.onChoose = { [weak self] in
+      guard let self else { return }
+      self.layer?.dismiss(animated: true)
+      self.menu?.onChoose?()
+    }
+    list.onBack = { [weak self] in self?.layer?.dismiss(animated: true) }
+    // The parent menu's own layer takes a click outside, and its items still hover and take
+    // clicks under this one: only the panel's card takes input.
+    let layer = PopoverLayer(
+      list, anchor: self.hit, alignment: .trailing, modal: false, material: .menu, attachment: .beside,
+      passThrough: true)
+    layer.onRemoved = { [weak self] in self?.layer = nil }
+    self.layer = layer
+    context.present(layer, parent: self.hit)
+    if highlightingFirst { list.highlightFirst() }
+  }
+}
+
 /// A menu's items in a column, with ↑ ↓ to move the highlight and Return or Space to choose:
 /// what an open `Menu` and a `MenuPanel` hold.
 final class MenuList : SingleChildElement {
-  private let items: [MenuItem]
-  private weak var highlighted: MenuItem?
+  private let items: [any MenuEntry]
+  private weak var highlighted: (any MenuEntry)?
   private weak var context: UIContext?
   /// Told after an item is chosen: closes the menu.
   var onChoose: (() -> Void)?
+  /// Told on ←: a submenu's panel closes.
+  var onBack: (() -> Void)?
 
   init(_ elements: [UIElement]) {
-    self.items = elements.compactMap { $0 as? MenuItem }
+    self.items = elements.compactMap { $0 as? (any MenuEntry) }
     super.init()
     let column = VStack(alignment: .leading, spacing: 0)
     column.applyContent(elements)
-    let keys = KeyPressElement(keys: [.upArrow, .downArrow, .return, .space], phases: [.down, .repeat], action: nil) {
+    let keys = KeyPressElement(keys: [.upArrow, .downArrow, .return, .space, .rightArrow, .leftArrow], phases: [.down, .repeat], action: nil) {
       column.padding(MenuMetrics.listInset).frame(minWidth: MenuMetrics.minWidth, alignment: .leading)
     }
     self.applyContent([TextStyleElement(defaults: TextEnvironment().font(MenuMetrics.font)) { keys }])
@@ -112,11 +267,18 @@ final class MenuList : SingleChildElement {
     self.context = nil
   }
 
-  func highlight(_ item: MenuItem?) {
+  func highlight(_ item: (any MenuEntry)?) {
     guard item !== self.highlighted, let context = self.context else { return }
-    self.highlighted?.mark.setHighlighted(false, context)
+    let old = self.highlighted
+    old?.mark.setHighlighted(false, context)
     self.highlighted = item
     item?.mark.setHighlighted(true, context)
+    // The pointer or an arrow moved on: what the old item opened closes.
+    old?.closeSubmenu()
+  }
+
+  func highlightFirst() {
+    self.highlight(self.items.first { $0.isEnabled })
   }
 
   func chose(_ item: MenuItem) {
@@ -132,6 +294,12 @@ final class MenuList : SingleChildElement {
       self.highlight(enabled[index.map { $0 == 0 ? enabled.count - 1 : $0 - 1 } ?? enabled.count - 1])
     case .downArrow:
       self.highlight(enabled[index.map { $0 == enabled.count - 1 ? 0 : $0 + 1 } ?? 0])
+    case .rightArrow:
+      guard let submenu = self.highlighted as? Submenu else { return .ignored }
+      submenu.openFromKeyboard()
+    case .leftArrow:
+      guard let back = self.onBack else { return .ignored }
+      back()
     default:
       if let highlighted = self.highlighted { highlighted.choose() } else { self.onChoose?() }
     }
