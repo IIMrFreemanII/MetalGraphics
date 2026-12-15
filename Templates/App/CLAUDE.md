@@ -14,6 +14,7 @@ One SwiftPM package. `swift run __APP__` runs it.
 | The app headless: end to end, goldens, design lint, smoke in memory | `python3 Tools/test.py __APP__Tests` |
 | The tests a change can break | `python3 Tools/test.py <Target>.<Class> …` |
 | Smoke through MCP, as an agent drives it (seconds) | `swift run __APP__Smoke --build` |
+| Automation coverage: every command documented and exercised, every menu item mapped, the app idle | `python3 Tools/coverage.py` (after a build) |
 | Everything, in parallel | `python3 Tools/test.py` |
 
 Run what a change can break, not everything; before finishing a feature, all of the above.
@@ -22,7 +23,9 @@ their own); the file is the library's, kept identical to `__LIBRARY__/Tools/test
 `Tools/test-consumers.py`, so copy it from there rather than editing it. `Tools/test.json` is its
 configuration (keep a target whole with `whole`). Golden images are recorded with
 `RECORD_SNAPSHOTS=1 python3 Tools/test.py <the tests>`; read them before committing. Say in the
-summary what was not run.
+summary what was not run. A live check through MCP only for a visual change or what the headless
+tests cannot reach; a new test is run against the old code (red, then green) only when the bug is
+subtle. As the app grows, add a table here of which tests each area's changes run.
 
 ## Layout
 
@@ -60,7 +63,14 @@ Every feature ships, in the same change, with:
 - a test (end to end in `Tests/__APP__Tests` through `HeadlessApp` or the commands);
 - a smoke check in `Sources/__APP__SmokeChecks/__APP__Smoke.swift`;
 - state that survives `relaunch` (`state.save` / `state.restore`);
+- its menu items mapped to their commands in `Tools/coverage.json`, and `python3 Tools/coverage.py`
+  passing (`Tools/coverage.py` and `Tools/mcp_client.py` are the library's, copied, never edited);
 - a live check through MCP once, with `perf` showing the app goes idle.
+
+A model or panel an agent should be able to query adds an `AppGraph` provider (`graph.*`, built on
+demand: `__LIBRARY__/docs/AppGraph.md`). A per-frame pass worth timing gets a
+`Profiler.zone("name") { … }`, real only in `MG_PROFILER=1` builds; zone budgets run with
+`python3 Tools/test.py --profiler <tests>` (`__LIBRARY__/docs/Profiler.md`).
 
 ## graphify
 

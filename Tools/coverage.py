@@ -9,6 +9,8 @@ Tools/coverage.json:
       "docsRequire": "any",                       // a command must appear in "any" or "all" docs
       "exercised": ["Sources/SmokeChecks/**/*.swift", "Tests/**/*.swift", "Tests/SmokeScenarios/**/*.json"],
       "require": ["*.inspect", "state.save", "state.restore"],
+      "server": "metalgraphics",                  // optional: a server in .mcp.json, or an entry in its
+                                                  // shape ({"command": …}) when the project has none
       "ignoreMenus": {"{app} > *": "the app menu", "Window > *": "system window menu"},
       "apps": {
         "Notes": {

@@ -59,8 +59,13 @@ The first version for apps in repositories of their own.
   `Tools/test.json`); apps from the template have a copy, and `Tools/test-consumers.py` checks it.
   Selecting a class or a method runs only it (it ran its whole target when that target was not
   split); `alone` runs timing-sensitive classes after the parallel shards.
-- `python3 Tools/test-consumers.py`: the apps on the library, built, tested and smoke-checked
-  against a checkout.
+- `python3 Tools/test-consumers.py`: the apps on the library, built, tested, smoke-checked and
+  coverage-checked against a checkout; it warns when an app's copy of `Tools/test.py`,
+  `coverage.py` or `mcp_client.py` differs from the library's.
+- Apps from the template get the coverage check (`Tools/coverage.py`, `coverage.json`), the graph
+  hooks in `.claude/settings.json`, and a smoke check of `state.save`/`state.restore`;
+  `new-app.py` runs `Tools/test.py` and the coverage check. `Tools/mcp_client.py` takes a server
+  entry in place of a name, for an app whose server comes from the plugin.
 - The Claude plugin in `ClaudePlugin/` (marketplace: this repository).
 
 ### Fixed

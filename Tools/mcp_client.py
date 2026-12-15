@@ -42,17 +42,25 @@ def _expand(text, root):
 
 
 def server_command(root, name=None):
-    """The command line of a stdio server registered in ROOT/.mcp.json (the first one, or NAME)."""
+    """The command line of a stdio server registered in ROOT/.mcp.json (the first one, or NAME).
+
+    NAME may instead be an entry in .mcp.json's own shape, {"command": …, "args": […], "env": {…}},
+    for a project whose server comes from elsewhere (an app on MetalGraphics gets it from the
+    library's Claude plugin: {"command": "${CLAUDE_PROJECT_DIR}/../MetalGraphics/ClaudePlugin/scripts/mcp-server.sh"}).
+    """
     root = Path(root).resolve()
-    config = json.loads((root / ".mcp.json").read_text())
-    servers = config.get("mcpServers", {})
-    if not servers:
-        raise SystemExit(f"{root}/.mcp.json registers no servers")
-    if name is None:
-        name = next(iter(servers))
-    if name not in servers:
-        raise SystemExit(f"{root}/.mcp.json has no server {name!r} (has {', '.join(servers)})")
-    entry = servers[name]
+    if isinstance(name, dict):
+        entry = name
+    else:
+        config = json.loads((root / ".mcp.json").read_text())
+        servers = config.get("mcpServers", {})
+        if not servers:
+            raise SystemExit(f"{root}/.mcp.json registers no servers")
+        if name is None:
+            name = next(iter(servers))
+        if name not in servers:
+            raise SystemExit(f"{root}/.mcp.json has no server {name!r} (has {', '.join(servers)})")
+        entry = servers[name]
     command = _expand(entry["command"], root)
     if not os.path.isabs(command) and ("/" in command):
         command = str((root / command).resolve())

@@ -1,0 +1,45 @@
+{
+  "server": {
+    "command": "${CLAUDE_PROJECT_DIR}/__LIBRARY__/ClaudePlugin/scripts/mcp-server.sh"
+  },
+  "docs": [
+    "docs/Automation.md",
+    "__LIBRARY__/docs/Automation.md"
+  ],
+  "docsRequire": "any",
+  "exercised": [
+    "Sources/__APP__SmokeChecks/**/*.swift",
+    "Tests/SmokeScenarios/**/*.json",
+    "Tests/**/*.swift"
+  ],
+  "require": [
+    "*.inspect",
+    "state.save",
+    "state.restore"
+  ],
+  "ignoreMenus": {
+    "{app} > *": "the application menu: About, Services, Hide, Quit (AppKit's own)",
+    "Edit > AutoFill*": "AppKit's own",
+    "Edit > Start Dictation…": "AppKit's own",
+    "Edit > Emoji & Symbols": "AppKit's own",
+    "View > Enter Full Screen": "AppKit windowing: the window tool",
+    "Window > Minimize": "AppKit windowing: the window tool",
+    "Window > Zoom": "AppKit windowing: the window tool",
+    "Window > Bring All to Front": "AppKit windowing: the window tool",
+    "Edit > Cut": "reaches the focused text control: act key x with command",
+    "Edit > Copy": "reaches the focused text control: act key c with command",
+    "Edit > Paste": "reaches the focused text control: act key v with command",
+    "Edit > Select All": "reaches the focused text control: act key a with command",
+    "Edit > Writing Tools > *": "AppKit's own",
+    "File > Close Window": "the window tool's close",
+    "File > Close All": "the window tool's close, for each window",
+    "Edit > Undo": "the library forwards ⌘Z to the focused text element; an app with its own history maps it",
+    "Edit > Redo": "the library forwards ⇧⌘Z to the focused text element; an app with its own history maps it",
+    "File > New Window": "the library's menu for a WindowGroup: another window of the group, through the window tools"
+  },
+  "apps": {
+    "__APP__": {
+      "menus": {}
+    }
+  }
+}
