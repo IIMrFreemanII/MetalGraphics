@@ -8,7 +8,7 @@
 
 Copies the template, names it (`__APP__` -> Notes, `__app__` -> notes, `__LIBRARY__` -> the path
 from the app to this repository), installs the Claude plugin for it, runs `git init` with a first
-commit, then builds it and runs its tests and smoke checks. The app depends on this checkout by
+commit, then builds it and runs its tests, smoke checks and coverage check. The app depends on this checkout by
 path, has the Claude plugin enabled in its `.claude/settings.json`, and a CLAUDE.md saying how to
 work in it. docs/ConsumerProjectsPlan.md.
 
@@ -123,9 +123,10 @@ def main():
 
     if not args.no_check:
         run(["swift", "build"], folder, "build")
-        run(["swift", "test"], folder, "tests")
+        run(["python3", "Tools/test.py"], folder, "tests")
         out = run(["swift", "run", f"{name}Smoke", "--build"], folder, "smoke")
         print(out.strip().splitlines()[-1])
+        run(["python3", "Tools/coverage.py"], folder, "coverage")
 
     claude_line = ("claude                      # the metalgraphics plugin is installed for this folder" if plugin
                    else f"claude                      # trust the folder, then: {PLUGIN_INSTALL}")

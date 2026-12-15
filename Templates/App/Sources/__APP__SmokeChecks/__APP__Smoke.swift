@@ -25,6 +25,16 @@ public enum __APP__Smoke {
       try expect(count == 0, "a task is left after __app__.remove")
     }
 
+    Check("the tasks survive state.save and state.restore") { s in
+      let added = try await s.command("__app__.add", ["title": "Kept across a relaunch"])
+      guard let id = added["added"]["id"].number else { throw SmokeFailure("__app__.add returned no id") }
+      let saved = try await s.command("state.save")
+      try await s.command("__app__.remove", ["id": .number(id)])
+      let restored = try await s.command("state.restore", saved)
+      try expect(restored["count"].number == 1, "state.restore did not bring the task back")
+      try await s.command("__app__.remove", ["id": .number(id)])
+    }
+
     Scenario("an empty title is refused") {
       command("__app__.add", ["title": "  "]).fails(with: "invalid_argument")
     }

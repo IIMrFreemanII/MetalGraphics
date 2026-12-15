@@ -101,6 +101,8 @@ def stage(consumer, scratch):
 
 
 RUNNER = LIBRARY / "Tools" / "test.py"
+# The scripts an app copies byte for byte from this repository's Tools/.
+COPIED = ["test.py", "coverage.py", "mcp_client.py"]
 
 
 def has_runner(folder):
@@ -112,6 +114,12 @@ def runner_differs(folder):
     return has_runner(folder) and (folder / "Tools" / "test.py").read_bytes() != RUNNER.read_bytes()
 
 
+def drifted(folder):
+    """The library scripts the consumer has a copy of that differ from this repository's."""
+    return [name for name in COPIED if (folder / "Tools" / name).is_file()
+            and (folder / "Tools" / name).read_bytes() != (LIBRARY / "Tools" / name).read_bytes()]
+
+
 def steps(folder):
     planned = [("build", ["swift", "build"])]
     if (folder / "Tests").is_dir():
@@ -121,6 +129,9 @@ def steps(folder):
     for product in products(folder):
         if product.endswith("Smoke"):
             planned.append((f"smoke {product}", ["swift", "run", product, "--build"]))
+    if (folder / "Tools" / "coverage.py").is_file():
+        # After the smoke check, whose --build left the app's executable built.
+        planned.append(("coverage", ["python3", "Tools/coverage.py"]))
     return planned
 
 
@@ -135,8 +146,8 @@ def check(consumer, scratch, logs):
             log.write(f"staging failed: {error}\n")
             return consumer, [("stage", False, 0.0)], log_path, time.time() - started
         log.write(f"# {consumer['name']} in {folder}\n")
-        if runner_differs(folder):
-            log.write("warning: Tools/test.py differs from the library's\n")
+        for name in drifted(folder):
+            log.write(f"warning: Tools/{name} differs from the library's\n")
         for label, command in steps(folder):
             step_started = time.time()
             log.write(f"\n$ {' '.join(command)}\n")
@@ -187,8 +198,8 @@ def main():
     failures = 0
     for consumer in found:
         folder = consumer["folder"]
-        if folder is not None and runner_differs(folder):
-            print(f"warning: {folder / 'Tools' / 'test.py'} differs from the library's; copy {RUNNER} over it", flush=True)
+        for name in drifted(folder) if folder is not None else []:
+            print(f"warning: {folder / 'Tools' / name} differs from the library's; copy {LIBRARY / 'Tools' / name} over it", flush=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         for consumer, results, log_path, seconds in pool.map(lambda c: check(c, scratch, logs), found):
             ok = all(passed for _, passed, _ in results)
