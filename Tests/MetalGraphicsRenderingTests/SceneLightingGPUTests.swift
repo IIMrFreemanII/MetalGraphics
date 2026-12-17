@@ -76,9 +76,10 @@ final class SceneLightingGPUTests: XCTestCase {
     let py = Int(fy)
     XCTAssertGreaterThan(channel(open, px, py, 0), channel(blocked, px, py, 0) + 10)
 
-    // Hover tints blue; emission glows.
+    // Hover leaves the surface as lit (the outline pass draws its line: SelectionOutlineGPUTests);
+    // emission glows.
     let hoveredPixels = try render(dark, camera: camera, hovered: ground.id, gpu: gpu, device: device)
-    XCTAssertGreaterThan(channel(hoveredPixels, centre.0, centre.1, 2), channel(darkPixels, centre.0, centre.1, 2) + 5)
+    XCTAssertEqual(channel(hoveredPixels, centre.0, centre.1, 2), channel(darkPixels, centre.0, centre.1, 2))
     var glow = dark
     glow.objects[0].material.emission = [1, 0, 0]
     glow.objects[0].material.emissionStrength = 3

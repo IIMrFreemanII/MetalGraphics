@@ -86,7 +86,25 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   public private(set) var hitSize = SIMD2<Float>.zero
   public var isHovered = false
   public var isPressed = false
-  public var pointer: PointerHandlers? { nil }
+  public private(set) var pointer: PointerHandlers?
+  /// Called as the pointer moves over the viewport with its local point (points, top left origin),
+  /// and with nil when it leaves. Hover picking hangs off this; it costs nothing while unset.
+  public var onPointerMove: ((SIMD2<Float>?) -> Void)? {
+    didSet {
+      guard let move = onPointerMove else {
+        pointer?.onContinuousHover = nil
+        return
+      }
+      let handlers = pointer ?? PointerHandlers()
+      handlers.onContinuousHover = { phase in
+        switch phase {
+        case .active(let point): move(point)
+        case .ended: move(nil)
+        }
+      }
+      pointer = handlers
+    }
+  }
   public var onTap: ((Input) -> Void)? { nil }
   public var onHover: ((Bool, Input) -> Void)? { nil }
   public private(set) var onPress: ((Bool, Input) -> Void)?

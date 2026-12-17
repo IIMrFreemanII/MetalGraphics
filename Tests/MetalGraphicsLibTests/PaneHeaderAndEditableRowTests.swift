@@ -42,6 +42,21 @@ final class PaneHeaderAndEditableRowTests: XCTestCase {
     return (row, h)
   }
 
+  func testAFlashedRowShowsAnAccentHighlightThatFadesAndThenGoesIdle() {
+    let (row, h) = self.editable { _ in }
+    let point = float2(200, 12)
+    let before = h.pixel(at: point)
+    row.flash(h.context)
+    h.step(frames: 2)
+    let lit = h.pixel(at: point)
+    XCTAssertNotEqual(lit, before, "the accent highlight is drawn")
+    XCTAssertNotNil(h.settle(), "the fade ends")
+    XCTAssertEqual(h.pixel(at: point), before, "and leaves the row as it was")
+    let renders = h.renders
+    h.step(frames: 30)
+    XCTAssertEqual(h.renders, renders, "nothing draws once it has faded")
+  }
+
   func testReturnCommitsTheTypedTextOnce() {
     var renamed: [String] = []
     let (row, h) = self.editable { renamed.append($0) }

@@ -79,6 +79,8 @@ public final class EditableListRow : SingleChildElement {
 
   public func setDetail(_ value: String?, _ context: UIContext) { self.listRow.setDetail(value, context) }
   public func setSelected(_ value: Bool, _ context: UIContext) { self.listRow.setSelected(value, context) }
+  /// Points the row out: `ListRow.flash(_:)`.
+  public func flash(_ context: UIContext) { self.listRow.flash(context) }
 
   public func setBadge(letter: String, color: float4, _ context: UIContext) {
     self.badge.setLetter(letter, context)
