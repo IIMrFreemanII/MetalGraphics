@@ -14,7 +14,7 @@ struct SceneInstance {
   float4 color;     // rgb base color (display sRGB), a roughness
   float4 params;    // x metallic, y emission strength
   float4 emission;  // rgb emission (display sRGB)
-  uint4 flags;      // x selected, y plane, z hovered
+  uint4 flags;      // x selected, y plane, z hovered (the outline pass draws both)
 };
 
 constant constexpr uint kMaxLights = 8;
@@ -66,12 +66,6 @@ static float3 linearToSrgb(float3 rgb) {
   return select(1.055 * pow(rgb, 1.0 / 2.4) - 0.055, 12.92 * rgb, rgb <= 0.0031308);
 }
 
-static float3 applyTints(float3 color, uint3 flags) {
-  if (flags.x != 0) color = mix(color, float3(1.0, 0.56, 0.16), 0.11);
-  if (flags.z != 0) color = mix(color, float3(0.25, 0.55, 1.0), 0.18);
-  return color;
-}
-
 fragment float4 sceneFragment(
   Surface in [[stage_in]], constant SceneUniforms &frame [[buffer(1)]],
   instance_acceleration_structure scene [[buffer(3)]]
@@ -79,10 +73,10 @@ fragment float4 sceneFragment(
   uint shading = frame.counts.z;
   float3 N = normalize(in.normal);
   if (shading == 3) {
-    return float4(linearToSrgb(applyTints(srgbToLinear(float3(0.78, 0.82, 0.86)), in.flags)), 1.0);
+    return float4(0.78, 0.82, 0.86, 1.0);
   }
   if (shading == 2) {
-    return float4(applyTints(N * 0.5 + 0.5, in.flags), 1.0);
+    return float4(N * 0.5 + 0.5, 1.0);
   }
   float3 V = normalize(frame.cameraPosition.xyz - in.world);
   float NdotV = max(dot(N, V), 1e-3);
@@ -154,5 +148,5 @@ fragment float4 sceneFragment(
   color = albedo * (1.0 - metallic) * ambient + F0 * ambient * 0.5 + radianceSum;
   color += emissive;
   }
-  return float4(linearToSrgb(applyTints(color, in.flags)), 1.0);
+  return float4(linearToSrgb(color), 1.0);
 }

@@ -38,6 +38,15 @@ The first version for apps in repositories of their own.
 - `UIStorage.defaults` (read), `AutomationFrameStats.isRecording`.
 - `AutomationChildEnvironment`: the environment for an app another app launches.
 - The agent link's `protocolVersion` (1), `AgentProjectRoot`.
+- The scene viewport's selection outline: `SceneDrawOptions.selection` (`SceneSelectionStyle`:
+  the primary selection's colour, the rest of it, the hovered object's, widths in pixels, and the
+  opacity of a hidden part), and `render(...primaryIDs:)` for the primary selection's parts. Every
+  backend that traces the scene draws it; the inspection shadings keep their own marks. The scene
+  shaders no longer tint selected and hovered objects.
+- `RenderViewport.onPointerMove`: the pointer's local point as it moves over a viewport, nil when
+  it leaves (hover picking); `PointerHandlers.init()` is public for elements of other modules.
+- `ListRow.flash(_:)` and `EditableListRow.flash(_:)`: an accent highlight that fades, for a row
+  whose item was chosen elsewhere; its duration is the theme's new `motion.flash`.
 - Added: `PaneHeader` (a panel's 36 pt header row: title, detail, trailing control, hairline;
   `PaneHeaderMetrics`), `EditableListRow` (a `ListRow` with a `KindBadge` that renames in place),
   `MenuSectionHeader` and `Submenu` for `Menu`, `MenuPanel` and `.contextMenu { }` (with

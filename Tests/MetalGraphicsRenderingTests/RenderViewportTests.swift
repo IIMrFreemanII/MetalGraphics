@@ -101,6 +101,30 @@ final class RenderViewportTests: XCTestCase {
     XCTAssertEqual(right.sizes.count, 2)
   }
 
+  func testPointerMovesReportLocalPointsAndLeaving() throws {
+    let probe = try ViewportProbe(XCTUnwrap(MTLCreateSystemDefaultDevice()))
+    let scene = RetainedScene("Hover", id: "main", defaultSize: CGSize(width: 200, height: 100)) { _ in
+      HStack(spacing: 0) {
+        Rectangle(.black).frame(width: 40)
+        probe.viewport()
+      }
+    }
+    let app = HeadlessApp(scenes: [scene])
+    defer { app.close() }
+    let window = try XCTUnwrap(app.launch())
+    let view = try XCTUnwrap(window.first(RenderViewport.self))
+    var points: [SIMD2<Float>?] = []
+    window.perform { view.onPointerMove = { points.append($0) } }
+    window.move(to: view.hitPosition + [12, 15])
+    window.move(to: view.hitPosition + [30, 20])
+    window.move(to: [10, 10])
+    XCTAssertEqual(points, [SIMD2(12, 15), SIMD2(30, 20), nil])
+    // Unset, it reports nothing.
+    window.perform { view.onPointerMove = nil }
+    window.move(to: view.hitPosition + [12, 15])
+    XCTAssertEqual(points.count, 3)
+  }
+
   func testCapturedPrimaryPressUsesLocalPointsAndEndsOnReleaseKeyLossOrUnmount() throws {
     let probe = try ViewportProbe(XCTUnwrap(MTLCreateSystemDefaultDevice()))
     let scene = RetainedScene("Manipulation", id: "main", defaultSize: CGSize(width: 200, height: 100)) { _ in

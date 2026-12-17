@@ -42,7 +42,8 @@ public final class PointerHandlers {
     return nil
   }
 
-  init() {}
+  /// Made by an element of another module that keeps its own (a scene viewport).
+  public init() {}
 }
 
 /// An element that keeps `PointerHandlers`: a `HittableView` or a vector shape. The properties

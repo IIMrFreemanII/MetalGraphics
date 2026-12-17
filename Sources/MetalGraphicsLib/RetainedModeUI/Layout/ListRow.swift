@@ -262,6 +262,12 @@ public final class ListRow : SingleChildElement {
     }
   }
 
+  /// Points the row out: an accent highlight over it that fades in the theme's `motion.flash`,
+  /// for a row whose item was just chosen somewhere else (an object picked in a viewport).
+  public func flash(_ context: UIContext) -> Void {
+    self.face.flash(context)
+  }
+
   /// The door `@Component` attaches the content through: with a label, the accessories.
   public func replaceChildren(_ elements: [UIElement], _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     if self.label != nil {
@@ -287,6 +293,8 @@ final class ListRowFace : UIRenderableElement {
   var isSelected = false
   var selectionStyle: ListRowSelectionStyle = .standard
   private(set) var isHovered = false
+  /// 1 when flashed, fading to 0.
+  private(set) var flashAmount: Float = 0
   private(set) var position: float2 = .zero
   private(set) var size: float2 = .zero
   private var contentSize: float2 = .zero
@@ -312,6 +320,16 @@ final class ListRowFace : UIRenderableElement {
     guard value != self.isHovered else { return }
     self.isHovered = value
     context.invalidate()
+  }
+
+  func flash(_ context: UIContext) {
+    self.flashAmount = 1
+    context.invalidate()
+    context.animator.set(self, .opacity, from: Float(1), to: Float(0), context.theme(for: self).motion.flash, context) {
+      element, value, context in
+      unsafeDowncast(element, to: ListRowFace.self).flashAmount = value.x
+      context.invalidate()
+    }
   }
 
   private var leading: Float { self.margin + Self.padding + self.indent }
@@ -363,20 +381,25 @@ final class ListRowFace : UIRenderableElement {
   }
 
   override func render(_ renderer: Graphics2D, _ effect: EffectState) {
-    guard self.isSelected || self.isHovered, effect.opacity > 0 else { return }
-    let color: float4
-    if self.isSelected {
-      color = self.selectionStyle == .prominent ? .accent : .selection
-    } else {
-      color = .hover
-    }
+    guard self.isSelected || self.isHovered || self.flashAmount > 0, effect.opacity > 0 else { return }
     let s = effect.scale
     let origin = effect.apply(to: self.position + float2(self.margin, 0)) - renderer.size * 0.5
     let size = float2(max(self.size.x - self.margin * 2, 0), self.size.y) * s
-    renderer.draw(
-      roundedRect: origin, size: size, radii: float4(repeating: renderer.theme.radii.md * s),
-      color: renderer.resolve(color).withAlpha(effect.opacity)
-    )
+    let radii = float4(repeating: renderer.theme.radii.md * s)
+    if self.isSelected || self.isHovered {
+      let color: float4
+      if self.isSelected {
+        color = self.selectionStyle == .prominent ? .accent : .selection
+      } else {
+        color = .hover
+      }
+      renderer.draw(roundedRect: origin, size: size, radii: radii, color: renderer.resolve(color).withAlpha(effect.opacity))
+    }
+    if self.flashAmount > 0 {
+      let accent = renderer.resolve(.accent)
+      renderer.draw(roundedRect: origin, size: size, radii: radii,
+                    color: accent.withAlpha(accent.w * 0.35 * self.flashAmount * effect.opacity))
+    }
   }
 }
 

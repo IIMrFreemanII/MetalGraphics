@@ -52,10 +52,47 @@ public enum SceneShading: String, CaseIterable, Codable, Sendable { case lit, un
   fileprivate var inspection: Bool { self == .solid || self == .wireframe || self == .xray || self == .meshlets || self == .zebra || self == .meanCurvature || self == .gaussian || self == .continuity }
 }
 
+/// The outline drawn around the selected objects and the one under the pointer, over the
+/// finished frame of every backend that traces the scene (not the inspection shadings, which
+/// mark them in their own colours). Colours are display sRGB with an opacity; widths are pixels
+/// of the frame. Where another object hides an outlined one, its line is `hiddenOpacity` as opaque.
+public struct SceneSelectionStyle: Equatable, Sendable {
+  /// The primary selection: the object the gizmo and the Inspector edit, and its parts.
+  public var primary: SIMD4<Float>
+  /// The rest of the selection.
+  public var others: SIMD4<Float>
+  public var hover: SIMD4<Float>
+  public var width: Float
+  public var hoverWidth: Float
+  public var hiddenOpacity: Float
+
+  public init(primary: SIMD4<Float> = [0.04, 0.52, 1, 1], others: SIMD4<Float>? = nil, hover: SIMD4<Float>? = nil,
+              width: Float = 4, hoverWidth: Float = 2, hiddenOpacity: Float = 0.35) {
+    self.primary = primary
+    self.others = others ?? SIMD4(primary.x * 0.62, primary.y * 0.62, primary.z * 0.62, primary.w)
+    self.hover = hover ?? SIMD4(primary.x, primary.y, primary.z, primary.w * 0.55)
+    self.width = width
+    self.hoverWidth = hoverWidth
+    self.hiddenOpacity = hiddenOpacity
+  }
+}
+
+/// `SelectionOutline.metal`'s uniforms.
+private struct OutlineUniforms {
+  var inverseVP: simd_float4x4
+  var primary: SIMD4<Float>
+  var others: SIMD4<Float>
+  var hover: SIMD4<Float>
+  var widths: SIMD4<Float>
+  var counts: SIMD4<UInt32>
+}
+
 public struct SceneDrawOptions: Equatable, Sendable {
   public var shading: SceneShading
   public var studio = StudioSettings()
   public var grid: Bool
+  /// nil draws no outline.
+  public var selection: SceneSelectionStyle? = SceneSelectionStyle()
   public init(shading: SceneShading = .lit, grid: Bool = true) {
     self.shading = shading
     self.grid = grid
@@ -106,6 +143,10 @@ private final class FrameSlot: @unchecked Sendable {
   var depth: (any MTLTexture)?
   var inspection: (any MTLTexture)?
   var config: (any MTLBuffer)?
+  /// The selection outline's per-pixel classes, its uniforms and its per-object classes.
+  var outlineMask: (any MTLTexture)?
+  var outlineUniforms: (any MTLBuffer)?
+  var outlineClasses: (any MTLBuffer)?
   private var retained: [any MTLAllocation] = []
 
   init(device: any MTLDevice) throws {
@@ -184,6 +225,7 @@ public final class SceneGPU {
   private var denoiser: StudioDenoiser?
   private var failedFXSize: SIMD2<Int>?
   private var selectionPipeline: (any MTLComputePipelineState)?
+  private var outlinePipelines: (classify: any MTLComputePipelineState, outline: any MTLComputePipelineState)?
   private var cache: StudioResources?
 
   /// All objects touching a point or rectangle, nearest first, including occluded surfaces.
@@ -560,7 +602,7 @@ public final class SceneGPU {
 
   public func render(
     scene: RenderScene, camera: OrbitCamera, selected: UUID?, selectedIDs: Set<UUID> = [], hovered: UUID? = nil,
-    options: SceneDrawOptions = SceneDrawOptions(), pixelSize: SIMD2<Int>
+    primaryIDs: Set<UUID> = [], options: SceneDrawOptions = SceneDrawOptions(), pixelSize: SIMD2<Int>
   ) throws -> ViewportFrame {
     guard pixelSize.min() > 0, pixelSize.max() <= 16384 else {
       throw RenderFailure("Viewport dimensions must be between 1 and 16384 pixels.")
@@ -652,6 +694,10 @@ public final class SceneGPU {
     backend = "classic"
     fallbackReason = nil
     try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hovered, options: options, top: top, color: color, slot: slot)
+    if let style = options.selection, let top, !options.shading.inspection {
+      try drawOutline(scene: scene, camera: camera, selected: selected, primaryIDs: primaryIDs, selectedIDs: selectedIDs,
+                      hovered: hovered, style: style, top: top, color: color, slot: slot)
+    }
 
     slot.residency.commit()
     slot.command.endCommandBuffer()
@@ -825,6 +871,77 @@ public final class SceneGPU {
       encoder.build(destinationAccelerationStructure: result, descriptor: descriptor, scratchBuffer: bufferRange(scratch))
     }
     return result
+  }
+
+  /// The selection outline over `color`: a pass that classifies each pixel by the outlined object
+  /// its ray meets, through anything in front of it, and a pass that draws the line outside each
+  /// class's silhouette. Nothing is encoded when no object is selected or hovered.
+  private func drawOutline(
+    scene: RenderScene, camera: OrbitCamera, selected: UUID?, primaryIDs: Set<UUID>, selectedIDs: Set<UUID>, hovered: UUID?,
+    style: SceneSelectionStyle, top: any MTLAccelerationStructure, color: any MTLTexture, slot: FrameSlot
+  ) throws {
+    let count = scene.objects.count
+    let length = max(count, 1) * MemoryLayout<UInt32>.stride
+    if (slot.outlineClasses?.length ?? 0) < length {
+      slot.outlineClasses = device.makeBuffer(length: max(length, (slot.outlineClasses?.length ?? 0) * 2), options: .storageModeShared)
+    }
+    guard let classes = slot.outlineClasses else { throw RenderFailure("Metal could not allocate the selection outline.") }
+    let values = classes.contents().bindMemory(to: UInt32.self, capacity: count)
+    var outlined = false
+    for (index, object) in scene.objects.enumerated() {
+      let id = object.id
+      let value: UInt32 = id == selected || primaryIDs.contains(id) ? 1 : selectedIDs.contains(id) ? 2 : id == hovered ? 3 : 0
+      values[index] = value
+      if value != 0 { outlined = true }
+    }
+    guard outlined else { return }
+    if outlinePipelines == nil {
+      let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+      func make(_ name: String) throws -> any MTLComputePipelineState {
+        let function = MTL4LibraryFunctionDescriptor()
+        function.library = defaultLibrary
+        function.name = name
+        let descriptor = MTL4ComputePipelineDescriptor()
+        descriptor.computeFunctionDescriptor = function
+        return try compiler.makeComputePipelineState(descriptor: descriptor)
+      }
+      outlinePipelines = (try make("selectionClassify"), try make("selectionOutline"))
+    }
+    let pipelines = outlinePipelines!
+    if slot.outlineMask?.width != color.width || slot.outlineMask?.height != color.height {
+      slot.outlineMask = try texture(.r16Uint, SIMD2(color.width, color.height), device: device)
+    }
+    if slot.outlineUniforms == nil {
+      slot.outlineUniforms = device.makeBuffer(length: MemoryLayout<OutlineUniforms>.stride, options: .storageModeShared)
+    }
+    guard let mask = slot.outlineMask, let uniforms = slot.outlineUniforms else {
+      throw RenderFailure("Metal could not allocate the selection outline.")
+    }
+    let aspect = Float(color.width) / Float(color.height)
+    uniforms.contents().storeBytes(of: OutlineUniforms(
+      inverseVP: camera.viewProjection(aspect: aspect).inverse, primary: style.primary, others: style.others, hover: style.hover,
+      widths: [style.width, style.hoverWidth, style.hiddenOpacity, 0], counts: [UInt32(count), 0, 0, 0]), as: OutlineUniforms.self)
+    for allocation in [classes, uniforms] as [any MTLAllocation] { slot.use(allocation) }
+    slot.use(mask)
+    slot.use(top)
+    slot.table.setAddress(uniforms.gpuAddress, index: 13)
+    slot.table.setAddress(classes.gpuAddress, index: 14)
+    slot.table.setResource(top.gpuResourceID, bufferIndex: 3)
+    slot.table.setTexture(color.gpuResourceID, index: 0)
+    slot.table.setTexture(mask.gpuResourceID, index: 8)
+    guard let encoder = slot.command.makeComputeCommandEncoder() else {
+      throw RenderFailure("Metal could not encode the selection outline.")
+    }
+    let grid = MTLSize(width: color.width, height: color.height, depth: 1)
+    let group = MTLSize(width: 8, height: 8, depth: 1)
+    encoder.barrier(afterQueueStages: [.fragment, .dispatch, .blit, .accelerationStructure], beforeStages: .dispatch)
+    encoder.setArgumentTable(slot.table)
+    encoder.setComputePipelineState(pipelines.classify)
+    encoder.dispatchThreads(threadsPerGrid: grid, threadsPerThreadgroup: group)
+    encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+    encoder.setComputePipelineState(pipelines.outline)
+    encoder.dispatchThreads(threadsPerGrid: grid, threadsPerThreadgroup: group)
+    encoder.endEncoding()
   }
 
   private func draw(

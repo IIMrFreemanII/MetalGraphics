@@ -55,7 +55,8 @@ A `Theme` (`Theme.light`, `Theme.dark`) holds:
   only the widths of text change. `.rounded` and `.serif` stay SF's, and
   `TextFont.systemFamily = .sanFrancisco`, set before the first window, makes `.system` SF.
 - `spacing` (2 to 32), `radii` (xs 3 badges, sm 5 rows, md 6 buttons and fields, lg 10 cards
-  and popovers, xl 12 sheets), `shadows`, `motion`.
+  and popovers, xl 12 sheets), `shadows`, `motion` (`hover`, `interaction`, `dock`, `navigation`,
+  `presentation`, and `flash` 0.9 s ease-out: a row pointed out from elsewhere fading).
 - `editor`: the `EditorTheme` a `TextEditor` shows unless it was given one.
 
 ## Using it

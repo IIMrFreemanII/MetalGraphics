@@ -242,6 +242,8 @@ public struct ThemeMotion: Sendable {
   public var dock = UIAnimation.easeOut(0.16)
   public var navigation = UIAnimation.easeInOut(0.3)
   public var presentation = UIAnimation.spring(response: 0.4, dampingFraction: 0.85)
+  /// A row pointed out from elsewhere (an object picked in a viewport): its highlight fades.
+  public var flash = UIAnimation.easeOut(0.9)
 
   public init() {}
 }

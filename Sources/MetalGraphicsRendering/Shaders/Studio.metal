@@ -347,8 +347,6 @@ static float4 shade(Surface s, uint3 corners, device const Vertex* v, constant F
   }
   col+=reflected*fresnel(F0(m),dot(n,view));
  }
- if(flags.x) col=mix(col,float3(1,0.56f,0.16f),0.11f);
- if(flags.z) col=mix(col,float3(0.25f,0.55f,1),0.18f);
  return float4(display(col,c.optical.x),1);
 }
 
