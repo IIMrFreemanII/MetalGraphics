@@ -173,7 +173,10 @@ private func untidyScene() -> RetainedScene {
     XCTAssertEqual(app.windows.filter(\.isOpen).count, 1)
 
     let restored = await AutomationHost.handle(["op": "state", "action": "restore", "path": .string(folder.path)])
-    XCTAssertEqual(restored["restored"], ["windows", "app"], "\(restored)")
+    // A process with a preferences suite of its own (a launched session, or a shard of
+    // Tools/test.py) restores it too.
+    let parts: AutomationValue = AutomationPreferences.suiteName == nil ? ["windows", "app"] : ["preferences", "windows", "app"]
+    XCTAssertEqual(restored["restored"], parts, "\(restored)")
     XCTAssertEqual(app.windows.filter(\.isOpen).map(\.sceneID).sorted(), ["main", "second"])
     XCTAssertEqual(saved.value?["selection"], "Cube")
     XCTAssertEqual(saved.value?["folder"], .string(folder.path))

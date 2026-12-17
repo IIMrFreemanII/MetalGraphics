@@ -163,7 +163,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--plan", action="store_true", help="list the consumers and their steps, run nothing")
     parser.add_argument("--only", action="append", default=[], help="a consumer to check (repeatable)")
-    parser.add_argument("--jobs", type=int, default=2, help="consumers checked at once (default 2)")
+    # One at a time: each consumer's Tools/test.py already fills every core, and two at once push
+    # its wall-clock tests (compile timeouts, "a large file is quick") past their limits.
+    parser.add_argument("--jobs", type=int, default=1, help="consumers checked at once (default 1)")
     parser.add_argument("--no-template", action="store_true", help="skip the app scaffolded from Templates/App")
     args = parser.parse_args()
 
