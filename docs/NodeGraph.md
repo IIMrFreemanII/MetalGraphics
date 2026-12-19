@@ -75,6 +75,23 @@ app keep. AIStudio applies edits to its own `Graph` instead.
 | Double-click | `.activate` |
 | Delete, Esc, F, ⌘A (with focus: a press on the graph gives it) | delete the selected wire or cards; drop a dragged wire, else the wire selection, else the selection; frame the selection or everything; select all |
 
+## Wires and zooming out
+
+`wireStyle` (an argument, a setting the app keeps) is AIStudio's three: `.curved` (cubics leaving
+and arriving horizontally), `.rightAngle` (horizontal and vertical runs, corners rounded 8) and
+`.straight` (16-point stubs and a straight run). `NodeWireRouter` routes them as AIStudio's
+`WireRouter` does: a wire to a socket left of its output detours round the two cards (between
+them when they are 48 points apart, else 24 below both); a right-angle wire's vertical run moves
+off the middle by its input's row (6 points a lane), so wires into one card do not overlap; close
+cards shrink the stubs and corners. Drawing and hit tests share the route (`NodeGraphGeometry.route`,
+`NodeWireRoute.distance`), which keeps its points inline: routing allocates nothing. Only the two
+cards a wire joins are routed round; a third card in the way is drawn over it.
+
+Below `summaryZoom` (0.6, AIStudio's) a card is drawn as `NodeCardDetail.title`: its header a band
+of the category hue at 50%, its dots without names, and its title alone in the hue, 13 points on
+screen (at most 56 of the card's own), smaller when it would not fit. The title is shaped once
+and scaled, so zooming reshapes nothing. Set `summaryZoom` to 0 to keep full detail.
+
 Wires that touch the selection are 1.35 times as wide and drawn over the rest, which dim towards
 the canvas; the hovered wire is 1.6 times as wide; the selected one has an accent halo. A wire is
 2 view points wide (at least 1.25) and leaves and arrives horizontally (`NodeCardDrawing.drawWire`).
@@ -101,15 +118,15 @@ edit reaches `onEdit` as the user's would. Table: `docs/Automation.md` ▸ Node 
   1,000 by 600 view), then each wire whose box is in view (16 strokes), then each card in view.
   Nothing is drawn for what is out of view; nothing is allocated but the renderer's buffers.
 - **Measured** (release, a 1,000 by 600 view at 2×, a drawn frame while panning, GPU included):
-  the story's 7 cards at zoom 0.7, 1.6 ms; 200 cards and 199 wires all in view at zoom 0.2,
-  3.8 ms; the same at zoom 1 (a few in view), 1.0 ms. The dot grid is much of it.
+  the story's 7 cards at zoom 0.7, 1.1 to 1.4 ms; 200 cards and 199 wires all in view at zoom 0.2
+  (titles alone), 1.9 ms straight, 2.1 right-angle, 2.4 curved; 200 at zoom 1 (a few in view),
+  about 1 ms. The dot grid is much of it.
 - **Hit tests** are linear in the nodes and links, on a press, a release and a hover move.
 - **Nothing per frame** otherwise: no frame observer, no animation.
 
 ## Not yet
 
-This is the canvas AIStudio's editor needs first. Still to come, in the order the migration needs
-them: AIStudio's other wire styles (right-angle and straight, its `WireRouter`), groups, reroutes,
-collapsed cards, a level of detail when zoomed out (the title alone below 0.6), the minimap, and
-the card's running, failed and preview states from the canvas's `NodeCard`. A card's widgets are
+Still to come, in the order the migration needs them: groups, reroutes, collapsed cards, the
+minimap, and the card's running, failed and preview states from the canvas's `NodeCard`. A card
+zoomed out shows its title in the body only (AIStudio's also shows it in the header). A card's widgets are
 drawn, not edited: an app edits values in an inspector.

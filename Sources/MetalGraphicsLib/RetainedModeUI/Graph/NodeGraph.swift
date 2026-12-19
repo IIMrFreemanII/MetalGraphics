@@ -33,6 +33,10 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public var grid: Float = 20
   /// Whether a dragged card snaps to `grid`; ⌘ held lets it go free.
   public var snapsToGrid = true
+  /// How wires are drawn and hit: AIStudio's curved, right-angle or straight.
+  public private(set) var wireStyle: NodeWireStyle = .curved
+  /// Below this zoom a card shows its title alone, big enough to read, in place of its rows.
+  public var summaryZoom: Float = 0.6
 
   /// The selection's write-back: `selection: $state`.
   public var onSelectionChange: ((NodeGraphSelection) -> Void)?
@@ -82,9 +86,10 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public init(
     _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
     selection: NodeGraphSelection = .empty, viewport: NodeGraphViewport = NodeGraphViewport(),
-    onEdit: ((NodeGraphEdit) -> Void)? = nil
+    wireStyle: NodeWireStyle = .curved, onEdit: ((NodeGraphEdit) -> Void)? = nil
   ) {
     self.label = label
+    self.wireStyle = wireStyle
     self.selection = selection
     self.viewport = viewport
     self.onEdit = onEdit
@@ -100,12 +105,12 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   /// A hand-built graph over bindings. In a `@Component` body `$state` is lowered instead.
   public convenience init(
     _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
-    selection: Binding<NodeGraphSelection>, viewport: Binding<NodeGraphViewport>,
+    selection: Binding<NodeGraphSelection>, viewport: Binding<NodeGraphViewport>, wireStyle: NodeWireStyle = .curved,
     onEdit: ((NodeGraphEdit) -> Void)? = nil
   ) {
     self.init(
       label, nodes: nodes, links: links, selection: selection.wrappedValue, viewport: viewport.wrappedValue,
-      onEdit: onEdit
+      wireStyle: wireStyle, onEdit: onEdit
     )
     self.onSelectionChange = { selection.wrappedValue = $0 }
     self.onViewportChange = { viewport.wrappedValue = $0 }
@@ -140,6 +145,13 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public func setSelection(_ value: NodeGraphSelection, _ context: UIContext, animation: UIAnimation? = nil) {
     guard value != self.selection else { return }
     self.selection = value
+    context.invalidate(.render)
+  }
+
+  public func setWireStyle(_ value: NodeWireStyle, _ context: UIContext) {
+    guard value != self.wireStyle else { return }
+    self.wireStyle = value
+    self.hoveredLink = nil
     context.invalidate(.render)
   }
 
@@ -254,7 +266,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       if NodeGraphGeometry.node(at: g, in: self.nodes) == nil {
         link = NodeGraphGeometry.link(
           near: g, links: self.links, nodes: self.nodes, index: self.index,
-          tolerance: NodeGraphGeometry.wireGrab / self.viewport.zoom
+          tolerance: NodeGraphGeometry.wireGrab / self.viewport.zoom, style: self.wireStyle
         )
       }
     }
@@ -364,7 +376,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       guard !self.dragged else { break }
       let link = NodeGraphGeometry.link(
         near: g, links: self.links, nodes: self.nodes, index: self.index,
-        tolerance: NodeGraphGeometry.wireGrab / self.viewport.zoom
+        tolerance: NodeGraphGeometry.wireGrab / self.viewport.zoom, style: self.wireStyle
       )
       self.select(NodeGraphSelection(link: link))
     case .marquee:
@@ -549,6 +561,8 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     let low = viewport.toGraph(.zero)
     let high = viewport.toGraph(self.hitSize)
     @inline(__always) func place(_ g: float2) -> float2 { origin + viewport.toView(g) * s }
+    // `place` as a scale and a shift, for routes: `g * zoom + shift`.
+    let shift = origin + viewport.offset * s
 
     // Wires under the cards. Those touching the selection are wider and drawn last; the rest dim
     // while something is selected.
@@ -563,22 +577,18 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
         let related = self.selection.nodes.contains(link.fromNode) || self.selection.nodes.contains(link.toNode)
           || link == self.selection.link
         guard related == (pass == 1) else { continue }
-        guard var (a, d) = NodeGraphGeometry.ends(of: link, in: self.nodes, index: self.index) else { continue }
-        if let moved {
-          if let p = moved[link.fromNode], let i = self.index[link.fromNode] { a += p - self.nodes[i].position }
-          if let p = moved[link.toNode], let i = self.index[link.toNode] { d += p - self.nodes[i].position }
-        }
-        let (b, c) = NodeCardDrawing.wireControls(from: a, to: d, scale: 1)
-        let wireLow = simd_min(simd_min(a, b), simd_min(c, d))
-        let wireHigh = simd_max(simd_max(a, b), simd_max(c, d))
-        guard wireHigh.x >= low.x, wireHigh.y >= low.y, wireLow.x <= high.x, wireLow.y <= high.y else { continue }
+        guard let route = NodeGraphGeometry.route(
+          of: link, in: self.nodes, index: self.index, style: self.wireStyle, moved: moved
+        ) else { continue }
+        let box = route.bounds
+        guard box.max.x >= low.x, box.max.y >= low.y, box.min.x <= high.x, box.min.y <= high.y else { continue }
         let hue = NodeGraphGeometry.socket(link.source, in: self.nodes, index: self.index)?.hue ?? .gray
         var width = base * (related ? 1.35 : 1)
         if link == self.hoveredLink { width *= 1.6 / (related ? 1.35 : 1) }
         if link == self.selection.link {
-          NodeCardDrawing.drawWire(
-            from: place(a), to: place(d), color: float4.accent.withAlpha(0.35 * opacity), scale: zoom,
-            width: width + 5 / viewport.zoom, in: renderer
+          route.draw(
+            scale: zoom, offset: shift, width: (width + 5 / viewport.zoom) * zoom,
+            color: float4.accent.withAlpha(0.35 * opacity), in: renderer
           )
         }
         // Dimmed towards the canvas rather than made translucent, so the strokes' overlaps at
@@ -588,10 +598,14 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
           let mixed = simd_mix(renderer.resolve(color), renderer.resolve(.contentBackground), float4(repeating: 0.65))
           color = float4(mixed.x, mixed.y, mixed.z, opacity)
         }
-        NodeCardDrawing.drawWire(from: place(a), to: place(d), color: color, scale: zoom, width: width, in: renderer)
+        route.draw(scale: zoom, offset: shift, width: width * zoom, color: color, in: renderer)
       }
     }
 
+    // Zoomed out, a card's title alone, 13 points on screen (AIStudio's), no bigger than 56 points
+    // of the card's own.
+    let detail: NodeCardDetail = viewport.zoom < self.summaryZoom
+      ? .title(size: min(13 * s, 56 * zoom)) : .full
     // Cards, in order; a margin for the selected one's shadow.
     for node in self.nodes {
       let size = node.size
@@ -602,8 +616,8 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       // A wire lifted off its input leaves the input a ring until it is dropped.
       if let picked, picked.toNode == node.id, picked.input < 64 { linked &= ~(1 << UInt64(picked.input)) }
       NodeCardDrawing.draw(
-        layout, at: place(p), scale: zoom, opacity: opacity,
-        selected: self.selection.nodes.contains(node.id), linkedInputs: linked, in: renderer
+        layout, at: place(p), scale: zoom, opacity: opacity, selected: self.selection.nodes.contains(node.id),
+        linkedInputs: linked, detail: detail, in: renderer
       )
     }
 
@@ -613,14 +627,22 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
             let i = self.index[from.node] else { break }
       let fixed = from.side == .output ? self.nodes[i].outputPoint(from.index) : self.nodes[i].inputPoint(from.index)
       var loose = end
+      var looseFrame: NodeWireFrame?
       if let target = NodeGraphGeometry.target(for: from, at: end, nodes: self.nodes, index: self.index, snap: self.socketSnap),
          let t = self.index[target.node] {
         loose = target.side == .output ? self.nodes[t].outputPoint(target.index) : self.nodes[t].inputPoint(target.index)
+        looseFrame = NodeWireFrame(origin: self.nodes[t].position, size: self.nodes[t].size)
       }
-      let (a, d) = from.side == .output ? (fixed, loose) : (loose, fixed)
-      NodeCardDrawing.drawWire(
-        from: place(a), to: place(d), hue: socket.hue, scale: zoom, opacity: opacity, width: base, dashed: true,
-        in: renderer
+      let fixedFrame = NodeWireFrame(origin: self.nodes[i].position, size: self.nodes[i].size)
+      // Routed as it will be once dropped; a loose end goes round nothing.
+      let route = from.side == .output
+        ? NodeWireRouter.route(from: fixed, to: loose, style: self.wireStyle, sourceFrame: looseFrame.map { _ in fixedFrame },
+                               targetFrame: looseFrame)
+        : NodeWireRouter.route(from: loose, to: fixed, style: self.wireStyle, sourceFrame: looseFrame,
+                               targetFrame: looseFrame.map { _ in fixedFrame })
+      route.draw(
+        scale: zoom, offset: shift, width: base * zoom, color: float4.hue(socket.hue, alpha: opacity),
+        dash: SIMD2(6, 4) * s, in: renderer
       )
     case .marquee(let from, let to) where self.dragged:
       let a = place(simd_min(from, to))

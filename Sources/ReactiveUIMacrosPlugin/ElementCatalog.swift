@@ -538,6 +538,7 @@ enum ElementCatalog {
       args: [ArgSpec(nil, "setLabel"), ArgSpec("nodes", "setNodes"), ArgSpec("links", "setLinks"),
              ArgSpec("selection", "setSelection", binding: HandlerSpec(property: "onSelectionChange", placeholder: "")),
              ArgSpec("viewport", "setViewport", binding: HandlerSpec(property: "onViewportChange", placeholder: "")),
+             ArgSpec("wireStyle", "setWireStyle"),
              ArgSpec("onEdit", nil, handler: HandlerSpec(property: "onEdit", placeholder: ""))],
       arity: .leaf
     ),

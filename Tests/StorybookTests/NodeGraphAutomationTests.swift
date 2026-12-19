@@ -23,10 +23,12 @@ final class NodeGraphAutomationTests: StorybookTestCase {
     XCTAssertTrue((list["graphs"].array ?? []).contains("Workflow"))
 
     var r = try await run("graph.inspect", ["graph": "Workflow"])
-    XCTAssertEqual(r["nodes"].array?.count, 7)
-    XCTAssertEqual(r["links"].array?.count, 9)
+    XCTAssertEqual(r["nodes"].array?.count, 8)
+    XCTAssertEqual(r["links"].array?.count, 10)
     XCTAssertEqual(r["selection"]["nodes"], ["sampler"])
     XCTAssertEqual(r["viewport"]["zoom"].number ?? 0, 0.7, accuracy: 0.001)
+    XCTAssertEqual(r["wireStyle"], "curved")
+    XCTAssertEqual(r["detail"], "full")
 
     r = try await run("graph.select", ["nodes": ["decode", "save"]])
     XCTAssertEqual(r["selection"]["nodes"], ["decode", "save"])
@@ -35,6 +37,8 @@ final class NodeGraphAutomationTests: StorybookTestCase {
     r = try await run("graph.viewport", ["zoom": 1.2])
     XCTAssertEqual(r["viewport"]["zoom"].number ?? 0, 1.2, accuracy: 0.001)
     XCTAssertEqual(self.model.args["zoom"], .number(1.2))
+    r = try await run("graph.viewport", ["zoom": 0.4])
+    XCTAssertEqual(r["detail"], "title", "zoomed out, each card is its title")
     r = try await run("graph.viewport", ["fit": true])
     XCTAssertLessThan(r["viewport"]["zoom"].number ?? 9, 1.2, "the whole workflow fits")
 
@@ -50,7 +54,7 @@ final class NodeGraphAutomationTests: StorybookTestCase {
     XCTAssertEqual(save?["position"], [1200, 100])
 
     r = try await run("graph.delete", ["nodes": ["save"]])
-    XCTAssertEqual(r["nodes"].array?.count, 6)
+    XCTAssertEqual(r["nodes"].array?.count, 7)
     XCTAssertFalse(links(r).contains { $0.hasSuffix(">save0") }, "its links went with it")
   }
 

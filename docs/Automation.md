@@ -255,7 +255,7 @@ refused) by the app; each returns `graph.inspect`. By label, each card in view i
 | Command | Arguments |
 | --- | --- |
 | `graph.list` | none: `graphs`, the labels of the graphs mounted, newest last |
-| `graph.inspect` | `graph`: `nodes` (`id`, `title`, `position`, `size`, `selected`, `inputs` and `outputs` with `name`, `type` and an input's `linked`), `links` (`from`, `output`, `to`, `input`), `selection` (`nodes`, `link`), `viewport` (`offset`, `zoom`), `size`; `graph_not_found` lists the labels |
+| `graph.inspect` | `graph`: `nodes` (`id`, `title`, `position`, `size`, `selected`, `inputs` and `outputs` with `name`, `type` and an input's `linked`), `links` (`from`, `output`, `to`, `input`), `selection` (`nodes`, `link`), `viewport` (`offset`, `zoom`), `size`, `wireStyle` (`curved`, `rightAngle`, `straight`), `detail` (`full`, or `title` when zoomed out below `summaryZoom`); `graph_not_found` lists the labels |
 | `graph.select` | `nodes` (ids) or `link` (`from`, `output`, `to`, `input`); `add: true` adds to the selection; `node_not_found` |
 | `graph.viewport` | `zoom` (round the middle), `offset` (`[x, y]`), or `fit`: `true` for everything, `"selection"` |
 | `graph.move` | `nodes`: `{id: [x, y]}`, the cards' new top-left corners in graph points: one finished move |

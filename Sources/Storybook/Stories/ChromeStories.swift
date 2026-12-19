@@ -814,13 +814,16 @@ enum EditorStories {
       NodeGraphNode("save", at: SIMD2(1140, 60), NodeCardContent(
         title: "Save Image", hue: .blue, inputs: [named(image, "images")],
         widgets: [NodeWidget("prefix", "lighthouse")], width: 220)),
+      // Fed from the right: its wire runs backwards, round the cards.
+      NodeGraphNode("upscale", at: SIMD2(860, 200), NodeCardContent(
+        title: "Upscale", hue: .teal, inputs: [image], outputs: [image], widgets: [NodeWidget("scale", "2×")], width: 220)),
     ]
     let links = [
       NodeGraphLink(from: "ckpt", 1, to: "positive", 0), NodeGraphLink(from: "ckpt", 1, to: "negative", 0),
       NodeGraphLink(from: "ckpt", 0, to: "sampler", 0), NodeGraphLink(from: "positive", 0, to: "sampler", 1),
       NodeGraphLink(from: "negative", 0, to: "sampler", 2), NodeGraphLink(from: "latent", 0, to: "sampler", 3),
       NodeGraphLink(from: "sampler", 0, to: "decode", 0), NodeGraphLink(from: "ckpt", 2, to: "decode", 1),
-      NodeGraphLink(from: "decode", 0, to: "save", 0),
+      NodeGraphLink(from: "decode", 0, to: "save", 0), NodeGraphLink(from: "decode", 0, to: "upscale", 0),
     ]
     return NodeGraphDocument(nodes: nodes, links: links)
   }()
@@ -832,9 +835,12 @@ enum EditorStories {
       ArgType("zoom", .number(0.2 ... 2.5, step: 0.05), .number(0.7), "The viewport's zoom: a binding the pointer writes."),
       ArgType("selected", .text, .text("sampler"), "The selected nodes' ids, by commas: a binding."),
       ArgType("snap", .bool, .bool(true), "A dragged card snaps to the 20-point grid."),
+      ArgType("wireStyle", .options(["curved", "rightAngle", "straight"]), .option("curved"), "How wires are drawn: AIStudio's three styles."),
     ],
     stories: [
       Story("Workflow", layout: .padded),
+      Story("Right-angle wires", layout: .padded, ["wireStyle": .option("rightAngle")]),
+      Story("Straight wires", layout: .padded, ["wireStyle": .option("straight"), "selected": .text("")]),
       Story("Zoomed out", layout: .padded, ["zoom": .number(0.4), "selected": .text("")]),
       Story("Nothing selected", layout: .padded, ["selected": .text("")]),
     ],
@@ -843,7 +849,8 @@ enum EditorStories {
       let graph = NodeGraph(
         "Workflow", nodes: EditorStories.workflow.nodes, links: EditorStories.workflow.links,
         selection: NodeGraphSelection(nodes: selected),
-        viewport: NodeGraphViewport(offset: SIMD2(24, 24), zoom: Float(args.number("zoom")))
+        viewport: NodeGraphViewport(offset: SIMD2(24, 24), zoom: Float(args.number("zoom"))),
+        wireStyle: NodeWireStyle(rawValue: args.option("wireStyle")) ?? .curved
       )
       graph.snapsToGrid = args.bool("snap")
       var document = EditorStories.workflow
@@ -863,7 +870,7 @@ enum EditorStories {
       return graph.frame(width: 1000, height: 300).border(.separator, width: 0.5)
     },
     snippet: { args in
-      "NodeGraph(\"Workflow\", nodes: document.nodes, links: document.links,\n          selection: $selection, viewport: $viewport) { edit in document.apply(edit) }"
+      "NodeGraph(\"Workflow\", nodes: document.nodes, links: document.links,\n          selection: $selection, viewport: $viewport, wireStyle: .\(args.option("wireStyle"))) { edit in document.apply(edit) }"
     }
   )
 

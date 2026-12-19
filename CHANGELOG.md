@@ -45,7 +45,9 @@ The first version for apps in repositories of their own.
   `NodeGraphSelection`, `NodeGraphViewport`, `NodeGraphGeometry` and `NodeGraphDocument`; the
   `graph.*` commands in `NodeGraphAutomation.commands` (`docs/NodeGraph.md`). `NodeSocket.type`
   and `accepts(_:)`; `NodeCardDrawing.draw(…selected:linkedInputs:…)`, and `drawWire`'s `width`,
-  `dashed` and `color:` forms, `wireControls`, `wirePoint`.
+  `dashed` and `color:` forms, `wireControls`, `wirePoint`. `NodeGraph(…wireStyle:)` with
+  `NodeWireStyle` (curved, right-angle, straight), `NodeWireRouter`, `NodeWireRoute`, `NodeWireFrame`,
+  `NodeGraphGeometry.route(of:…)`; `summaryZoom` and `NodeCardDetail` (a card zoomed out: its title).
 - `AutomationChildEnvironment`: the environment for an app another app launches.
 - The agent link's `protocolVersion` (1), `AgentProjectRoot`.
 - The scene viewport's selection outline: `SceneDrawOptions.selection` (`SceneSelectionStyle`:
