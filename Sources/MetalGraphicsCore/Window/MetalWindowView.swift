@@ -77,6 +77,22 @@ public final class MetalWindowView: NSView {
     true
   }
 
+  /// Another view in the window is taking the keyboard: a SwiftUI or AppKit field beside the
+  /// content, or a native view inside it (`NativeViewHost`). The tree drops its focus, as a field
+  /// does in AppKit, or it keeps its focus ring and caret. Checked once AppKit has made the other
+  /// view first responder; not when the view is leaving its window, or the window takes it back.
+  override public func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, let window = self.window, let responder = window.firstResponder,
+              responder !== self, responder !== window else { return }
+        self.send(.resignFirstResponder)
+      }
+    }
+    return true
+  }
+
   /// Hands `event` to the window's thread, for its next frame.
   package func send(_ event: InputEvent) {
     self.handle.send(event)

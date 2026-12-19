@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MetalGraphicsLib
 import simd
@@ -587,7 +588,7 @@ enum StoryDockSample {
 }
 
 enum WindowStories {
-  static let all: [ComponentStories] = [trafficLights, titleBar, window]
+  static let all: [ComponentStories] = [trafficLights, titleBar, window, nativeView]
 
   static let trafficLights = ComponentStories(
     .window, "TrafficLights", summary: "Close, minimise and zoom: 12 pt dots 20 apart, glyphs on hover, grey when the window is not key.",
@@ -644,6 +645,55 @@ enum WindowStories {
     },
     snippet: { _ in "RetainedScene(\"Editor\", id: \"main\", chrome: .translucent) { scene in Root(scene: scene) }" }
   )
+
+  static let nativeView = ComponentStories(
+    .window, "NativeView", summary: "An AppKit view in the tree (a web view, a PDF, a terminal): laid out like an element, cut to the clip around it, faded with it, hidden when not drawn. It draws above the tree, and a scroll over it is the view's.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Renderable/NativeView.swift",
+    args: [
+      ArgType("scrolled", .bool, .bool(false), "Inside a scroll view, between rows: scroll it past the edge to see the view cut."),
+      ArgType("opacity", .number(0 ... 1, step: 0.1), .number(1), "The opacity above it: the view fades with the tree."),
+    ],
+    stories: [
+      Story("Default", layout: .centered),
+      Story("In a scroll view", layout: .centered, ["scrolled": .bool(true)]),
+      Story("Faded", layout: .centered, ["opacity": .number(0.5)]),
+    ],
+    render: { args, _ in
+      // Outlined: a headless frame (a golden) draws the place, not the AppKit view.
+      let view = NativeView(NativeStoryViews.calendar).frame(width: 260, height: 160)
+        .border(.separator, width: 0.5).opacity(Float(args.number("opacity")))
+      guard args.bool("scrolled") else { return view }
+      return ScrollView(.vertical) {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("Row 1")
+          Text("Row 2")
+          Text("Row 3")
+          view
+          Text("Row 4")
+          Text("Row 5")
+          Text("Row 6")
+        }
+        .padding(Inset(all: 8))
+      }
+      .frame(width: 300, height: 200)
+      .border(.separator, width: 0.5)
+    },
+    snippet: { args in
+      "let host = NativeViewHost(label: \"Calendar\") { NSDatePicker() }\nNativeView(host).frame(width: 260, height: 160)" + (args.number("opacity") < 1 ? ".opacity(\(args.number("opacity")))" : "")
+    }
+  )
+}
+
+/// The AppKit view the NativeView stories show: one host for the Storybook's life, its view made
+/// on the main thread the first time a story shows it.
+enum NativeStoryViews {
+  static let calendar = NativeViewHost(label: "Calendar", idealSize: CGSize(width: 260, height: 160)) {
+    let picker = NSDatePicker()
+    picker.datePickerStyle = .clockAndCalendar
+    picker.datePickerElements = .yearMonthDay
+    picker.dateValue = Date(timeIntervalSinceReferenceDate: 788_918_400)  // 1 January 2026
+    return picker
+  }
 }
 
 enum EditorStories {

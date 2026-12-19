@@ -11,6 +11,7 @@ package enum ElementGeometry {
     case let text as Text: HeadlessRect(origin: text.position, size: text.size)
     case let id as IDElement: HeadlessRect(origin: id.position, size: id.size)
     case let scroll as ScrollView: HeadlessRect(origin: scroll.position, size: scroll.size)
+    case let native as NativeView: HeadlessRect(origin: native.position, size: native.size)
     case let tab as DockTabItem: HeadlessRect(origin: tab.position, size: tab.size)
     default: nil
     }

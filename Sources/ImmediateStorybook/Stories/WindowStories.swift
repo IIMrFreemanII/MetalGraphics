@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ImmediateUI
 import MetalGraphicsCore
@@ -24,6 +25,13 @@ enum WindowStories {
       summary: "A window's frame as the canvas draws it: a sidebar under the traffic lights, a unified toolbar, and the content. The real one is an NSWindow with chrome: .translucent.",
       source: "Sources/MetalGraphicsCore/Window/AppScene.swift",
       args: WindowStory.args, stories: WindowStory.stories, render: WindowStory.render, snippet: WindowStory.snippet
+    )
+    builder.component(
+      .window, "NativeView",
+      summary: "An AppKit view in the UI (a web view, a PDF, a terminal): laid out like a widget, cut to the clip around it, faded with it, hidden when not drawn. It draws above the UI, and a scroll over it is the view's.",
+      source: "Sources/ImmediateUI/Widgets/NativeViews.swift",
+      args: NativeViewStory.args, stories: NativeViewStory.stories, render: NativeViewStory.render,
+      snippet: NativeViewStory.snippet
     )
   }
 }
@@ -105,5 +113,56 @@ enum WindowStory {
 
   static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
     out.write("AppScene(\"Editor\", id: \"main\", chrome: .translucent) { ui in … }")
+  }
+}
+
+// MARK: - NativeView
+
+enum NativeViewStory {
+  static let scrolled = 0, opacity = 1
+
+  static let args: [ArgSpec] = [
+    .bool("scrolled", false, "Inside a scroll view, between rows: scroll it past the edge to see the view cut."),
+    .number("opacity", 0 ... 1, step: 0.1, 1, "The opacity above it: the view fades with the UI."),
+  ]
+
+  static let stories: [StorySpec] = [
+    StorySpec("Default"),
+    StorySpec("In a scroll view", [("scrolled", .bool(true))]),
+    StorySpec("Faded", [("opacity", .number(0.5))]),
+  ]
+
+  /// One host for the Storybook's life, its view made on the main thread when first shown.
+  static let calendar = NativeViewHost(label: "Calendar", idealSize: CGSize(width: 260, height: 160)) {
+    let picker = NSDatePicker()
+    picker.datePickerStyle = .clockAndCalendar
+    picker.datePickerElements = .yearMonthDay
+    picker.dateValue = Date(timeIntervalSinceReferenceDate: 788_918_400)  // 1 January 2026
+    return picker
+  }
+
+  static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
+    // Outlined: a headless frame (a golden) draws the place, not the AppKit view.
+    let style = Style.none.frame(width: 260, height: 160).border(.separator, width: 0.5)
+      .opacity(min(max(args[float: opacity], 0), 1))
+    guard args[bool: scrolled] else {
+      ui.nativeView(calendar, style)
+      return
+    }
+    ui.scroll("story.nativeView", .frame(width: 300, height: 200).border(.separator, width: 0.5)) {
+      ui.vstack(.spacing(8).padding(8).frame(maxWidth: .infinity, alignment: .leading)) {
+        ui.text("Row 1")
+        ui.text("Row 2")
+        ui.text("Row 3")
+        ui.nativeView(calendar, style)
+        ui.text("Row 4")
+        ui.text("Row 5")
+        ui.text("Row 6")
+      }
+    }
+  }
+
+  static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
+    out.write("let host = NativeViewHost(label: \"Calendar\") { NSDatePicker() }\nui.nativeView(host, .frame(width: 260, height: 160))")
   }
 }

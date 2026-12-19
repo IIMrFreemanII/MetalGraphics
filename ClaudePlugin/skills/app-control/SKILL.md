@@ -46,6 +46,11 @@ Labels come from a control's text, a field's prompt, a list row's label, or an i
 tooltip. When a label matches several elements, `type` narrows them, and `within` keeps the one
 beside another label (`"label": "Delete", "within": "Milk"`).
 
+An AppKit view in the tree (`NativeView`, a web view or a PDF) is one element of type `NativeView`,
+named by its host's `label`; its `value` says where the view was placed (`frame`, `clip`) or
+`hidden`, and its `lag`. What is inside the view is not in the tree, and `capture` does not show it
+(the view is AppKit's, over the Metal layer): drive and read it through the app's own commands.
+
 ## Edit, relaunch, measure
 
 - **Edit loop.** After changing the app's code, `relaunch` its session: it rebuilds, saves the

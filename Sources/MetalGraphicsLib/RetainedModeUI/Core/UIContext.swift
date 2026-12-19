@@ -698,6 +698,8 @@ public class UIContext {
     let time = time ?? self.clock()
     let hitInvalidationsAtStart = self.hitInvalidations
     self.isWindowKey = input.isWindowKey
+    // Another view in the window took the keyboard; a click in this frame may focus again.
+    if input.lostKeyFocus { self.focus(nil) }
     if self.graphics !== graphics { self.graphics = graphics }
     graphics.size = size
     if size != self.lastSize {

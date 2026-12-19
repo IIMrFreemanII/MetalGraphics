@@ -291,6 +291,14 @@ An `ImmediateRegion` inside a retained window is read the same way: its items jo
 elements in `inspect`, are found by label for `act`, `assert` and `capture`, and appear in an
 action's `changes`. The Demo's *Immediate* page (`demo.selectPage page: Immediate`) has one.
 
+## Native views
+
+A `NativeView` (an AppKit view in the tree, `docs/NativeViews.md`) is an element of type `NativeView`,
+found by its host's `label`. Its `value` says where the UI last placed the view (`frame` and the shown
+part `clip`, window points, and `opacity`), or `hidden: true`, and `lag` how far the view has followed
+the UI (`placements`, `lastMilliseconds`, `meanMilliseconds`, `maxMilliseconds`). What is inside the
+view is not in the tree: drive it with the app's own commands.
+
 ## Native file dialogs
 
 Live `native menus` lists menu paths. Invoke one with `native menu` and a path such as `File > Save Scene As…`. Invocation returns queued because handlers can enter modal loops. Discover the panel with `native dialogs`, then call `native dialog` with its dialog ID, response accept/cancel, and the absolute selected path. Alerts can be answered using their button titles.

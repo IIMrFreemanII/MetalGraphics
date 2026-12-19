@@ -36,6 +36,10 @@ The first version for apps in repositories of their own.
 - `RetainedApplication.run(scenes:setup:menus:)` (`MetalApplication`): an app opens its windows
   from scenes. `NSMenu.addCommand(_:key:modifiers:action:)` and `addSubmenu(_:)` fill its menus.
 - `UIStorage.defaults` (read), `AutomationFrameStats.isRecording`.
+- `NativeViewHost`, `NativeView(host)` and `ui.nativeView(host)`: an AppKit view (a web view, a PDF
+  view, a terminal) laid out in the UI, cut to its clip, hidden when not drawn (`docs/NativeViews.md`).
+  `Input.lostKeyFocus` and `InputEvent.resignFirstResponder`: when another view in the window
+  becomes first responder, both UIs drop their focus; `UIHarness.resignFirstResponder()`.
 - `AutomationChildEnvironment`: the environment for an app another app launches.
 - The agent link's `protocolVersion` (1), `AgentProjectRoot`.
 - The scene viewport's selection outline: `SceneDrawOptions.selection` (`SceneSelectionStyle`:

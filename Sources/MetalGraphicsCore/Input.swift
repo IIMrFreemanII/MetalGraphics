@@ -90,6 +90,9 @@ extension Drag: CustomStringConvertible {
   public var isPointerInView = false
   /// Whether the view's window is the key window, the one receiving keys. Set by `MetalWindowView`.
   public var isWindowKey = true
+  /// This frame: another view in the window took the keyboard from this one (a text field
+  /// beside it, a native view inside it), so the UI's focus goes, as a field's does in AppKit.
+  public private(set) var lostKeyFocus = false
 
   public var mouseDelta = float2()
   public var mouseScroll = float2()
@@ -116,6 +119,7 @@ extension Drag: CustomStringConvertible {
   public var windowSize = float2()
 
   public func endFrame() {
+    self.lostKeyFocus = false
     self.charactersCode = nil
     self.characters = nil
     self.modifierFlags = nil
@@ -206,6 +210,8 @@ public enum InputEvent: Sendable {
   case pointerExited
   /// Another window took the keyboard and the pointer.
   case resignKey
+  /// Another view in the same window took the keyboard: the UI drops its focus.
+  case resignFirstResponder
   /// The window became key, with the pointer where it is if it is over the view.
   case becomeKey(pointer: float2?)
   /// What an input method asked for outside a key press: a pick from the accent menu, the
@@ -347,6 +353,9 @@ public extension Input {
         self.rightMouseUp = true
       }
       self.parkPointer()
+
+    case .resignFirstResponder:
+      self.lostKeyFocus = true
 
     // A window made key under a still pointer gets no `mouseEntered`: the view reads where the
     // pointer is instead.

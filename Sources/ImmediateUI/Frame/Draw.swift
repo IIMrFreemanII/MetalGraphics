@@ -165,7 +165,7 @@ extension ImmediateContext {
       if effect[i] >= 0 { escapes = true }
       if paint[i] >= 0, paints[Int(paint[i])].strokeWidth > maxStroke { escapes = true }
       switch kind[i] {
-      case .icon, .canvas, .chart: holds = true
+      case .icon, .canvas, .chart, .native: holds = true
       case .text:
         let t = texts[Int(payload[i])]
         if t.layout >= 0 {
@@ -390,6 +390,8 @@ extension ImmediateContext {
       self.drawCanvas(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
     } else if kind == .chart, dim > 0 {
       self.drawChart(i, nodes, graphics, position: position, size: size, scale: k, dim: dim)
+    } else if kind == .native, dim > 0 {
+      self.drawNativeView(i, nodes, graphics, position: position, size: size, dim: dim)
     }
 
     if f.contains(.clips), i > 0 {
@@ -784,6 +786,7 @@ extension ImmediateContext {
       case .canvas: hue = .badgeClass
       case .chart: hue = .teal
       case .fits: hue = .badgeEnum
+      case .native: hue = .red
       }
       self.useTheme(nodes.themeIndex[i], graphics)
       let width: Float = flags[i].contains(.interactive) ? 2 : 1

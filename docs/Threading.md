@@ -97,7 +97,8 @@ which drags a window itself and posts back where the pointer is to the area unde
   window on its next frame (`CompileTimeState.md`, *Shared models*). A plain shared class read
   by two windows needs a lock of its own.
 - **No AppKit from a tree.** Views, windows, `NSCursor`, `NSPasteboard` and menu actions belong
-  to the main thread; post to it. CoreText, Metal and `NSImage` drawing into a bitmap are fine.
+  to the main thread; post to it. An AppKit view shown in the tree goes through a `NativeViewHost`
+  (`NativeViews.md`), which moves it on main after each frame. CoreText, Metal and `NSImage` drawing into a bitmap are fine.
 - **Per-pass state is per thread.** `TextScope`, `LayoutPass`, `LazyStackViewport` and
   `UITransaction` keep their state in `ThreadState`, so `withAnimation` in one window does not
   animate another's writes.
