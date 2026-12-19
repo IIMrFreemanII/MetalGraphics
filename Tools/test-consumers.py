@@ -96,7 +96,20 @@ def stage(consumer, scratch):
     manifest = copy / "Package.swift"
     # Absolute: the temporary folder may sit behind a symlink (/var -> /private/var), which a
     # relative path from it would get wrong.
-    manifest.write_text(DEPENDENCY.sub(lambda m: m.group(0).replace(m.group(1), str(LIBRARY)), manifest.read_text()))
+    text = manifest.read_text()
+    relative = [m.group(1) for m in DEPENDENCY.finditer(text)]
+    manifest.write_text(DEPENDENCY.sub(lambda m: m.group(0).replace(m.group(1), str(LIBRARY)), text))
+    # The coverage check names the library relative to the project too: its MCP server, from the
+    # library's Claude plugin (`${CLAUDE_PROJECT_DIR}/../MetalGraphics/…`), and the library's docs
+    # and tests it counts (`../MetalGraphics/docs/…`), kept as paths under the project. A link
+    # where that path lands beside the copy makes each of them this checkout.
+    for path in relative:
+        if os.path.isabs(path):
+            continue
+        beside = Path(os.path.normpath(copy / path))
+        if not beside.exists() and not beside.is_symlink():
+            beside.parent.mkdir(parents=True, exist_ok=True)
+            beside.symlink_to(LIBRARY, target_is_directory=True)
     return copy
 
 
