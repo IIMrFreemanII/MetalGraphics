@@ -43,6 +43,8 @@ The selection and the viewport are bindings the graph writes as the user changes
 | `.moveGroup(NodeGraphGroupMove)` | a group dragged by its title, on release | sets the group's position and its cards' (`nodes`): one step |
 | `.resizeGroup(id, size:from:)` | a group's corner dragged, on release | sets its size |
 | `.deleteGroup(id)` | Delete with a group selected | removes the group; its cards stay |
+| `.collapse(ids, collapsed)` | a card's chevron clicked, or ⌥C with cards selected | sets their `isCollapsed` (Reroutes do not collapse) |
+| `.insertReroute(link, at:)` | ⌥-click on a wire, graph point | splits the link with a Reroute centred there (`NodeGraphDocument.insertReroute(into:at:)`) |
 
 `NodeGraphDocument` (nodes and links as plain values) applies edits the plain way, refusing a
 wire that joins sockets of different types or closes a cycle: what the story, the tests or a small
@@ -61,6 +63,9 @@ app keep. AIStudio applies edits to its own `Graph` instead.
   `GraphGroup`. A card is in it when the card's top-left corner is inside it
   (`NodeGraphGeometry.members(of:in:)`), so it is computed, not stored: moving a card out of the
   rect takes it out. It is at least 120 by 80.
+- `NodeCardContent` also carries `kind` (`.card` or `.reroute`), `isCollapsed`, `state` (a
+  `NodeCardState`) and `preview` (a `NodeCardPreview`): see below. Sizes and socket points follow
+  from them (`NodeCardMetrics.size(of:)`, `inputSocket`, `outputSocket`, `overhang`).
 - `NodeGraphViewport(offset:zoom:)`: a graph point `p` is drawn at `p * zoom + offset`, view
   points from the graph's top-left corner. Zoom stays in 0.2 to 2.5; `fitting(_:in:)` frames a
   rect with a 40-point margin, zooming in no further than 1.5.
@@ -84,6 +89,10 @@ app keep. AIStudio applies edits to its own `Graph` instead.
 | Drag a group's title bar (or the title floating above it) | moves the group and its cards, snapped; a click selects it |
 | Drag a group's bottom-right corner (18 view points) | resizes it, no smaller than 120 by 80 |
 | A group's body | nothing: the pointer passes through, so panning and the marquee work over it |
+| Click a card's chevron (its header's leading 21 points, at full detail) | `.collapse` of that card, the other way |
+| ⌥-click a wire | `.insertReroute` there |
+| Click or drag the minimap | moves the view to centre on that point, over the map as it was at the press |
+| ⌥C | `.collapse` of the selected cards, or of their expanding when all are collapsed |
 | Delete, Esc, F, ⌘A, ⌘G (with focus: a press on the graph gives it) | delete the selected wire, group or cards; drop a dragged wire, else the wire or group selection, else the selection; frame the selection, the group or everything; select all; group the selection |
 
 ## Groups
@@ -95,6 +104,55 @@ be under 16 view points the title floats above the frame instead, in a capsule o
 12 points. A group's title is shaped once and scaled. Dragging it draws the group and its cards
 where the pointer has them, and reports one `.moveGroup` on release; a corner drag one
 `.resizeGroup`. AIStudio's group menu (colour, delete with its cards) is the app's.
+
+## Reroutes and collapsed cards
+
+A Reroute is a node of kind `.reroute` (`NodeCardContent.reroute(_:hue:type:)`): a 44 by 22 pill
+with its input on the left end and its output on the right, edged in its hue (the accent while
+selected), a dot 9 points in from each end. Drag its middle to move it, its left end to pick up
+the incoming wire, its right end to wire on; it is a node like any other to the hit tests, the
+routes and the edits. `NodeGraphDocument` puts one in on `.insertReroute`: `reroute1`,
+"Reroute 1"…, in the hue and type of the output the link leaves, so wires through it are checked
+as a wire straight from that output would be. AIStudio's Reroute resolves its type the same way.
+
+A collapsed card (`isCollapsed`) is its header alone, 180 wide, the chevron pointing right, and
+in place of its rows one dot at each end of the header: the first input's (filled when any input
+is linked) and the first output's. Every wire into it meets at the left dot, every wire out at
+the right one. The header shows how many links it has, in and out, unless it is running. Its dots
+are no sockets to drag from (a wire from it starts from the card when expanded), but a wire
+dropped on it joins its one input that fits, as on any card.
+
+## Run states and previews
+
+`state` is AIStudio's `NodeRunState`, set by the app as a run goes:
+
+| State | Ring | Badge (header, trailing) |
+| --- | --- | --- |
+| `.queued` | as usual | "queued", or the status |
+| `.running(step:total:)` | 2 points, the warning hue | a ring filling clockwise with the steps (a quarter while `total` is 0), `step/total` or the status |
+| `.cached` | as usual | a check, "cached" |
+| `.done(seconds:)` | as usual | "1.2s", then " · status" |
+| `.failed(message)` | 2 points, the destructive hue | a warning sign; the message is the app's to show |
+
+The ring does not spin: a running graph draws when a step comes in, and is idle between. A
+card's badge is shaped with its text, so a new step reshapes that card alone.
+
+`preview` is an image on the card (`NodeCardPreview(texture, height:, placement:)`, the texture
+from `ImageManager.shared`): `.inside`, a Save or Preview node's result in a well under the rows
+(the card grows by its height and 4; without an image the well says "No result yet"), shown at
+every zoom; or `.below`, a sampler's live step image hanging 8 points under the card with the
+popover shadow, outside its size so the card does not jump, and outside its hit tests. Both fit
+the image in their space, keeping its proportions.
+
+## The minimap
+
+`minimap: true` (an argument; `setShowsMinimap`) shows AIStudio's overview in the bottom-right
+corner, 200 by 130, 12 in from the edges, on the floating panel's glass: each group in its hue at
+18%, each card at 70% (selected ones whole, with an accent edge), and the part in view in the
+selection colour with an accent edge, all fitted with 40 graph points round them. A click or a
+drag on it centres the view on that point (`NodeGraphMinimap.toGraph`, then
+`NodeGraphViewport.centred(on:in:)`), against the map as it was at the press, so the map does not
+move under the pointer. It is hidden while the graph is too small to hold it.
 
 ## Wires and zooming out
 
@@ -121,7 +179,9 @@ the canvas; the hovered wire is 1.6 times as wide; the selected one has an accen
 
 Each group in view is an item of type `GraphGroup` (label: its title, bounds: its title bar or the
 title floating above it, what a click selects and a drag moves) with a `GraphGroupResize` item
-(`title resize`) on its corner. Each card in view is an item of type `GraphNode` (label: its title, value: its id, `selected`),
+(`title resize`) on its corner. At full detail a card's chevron is a `GraphNodeToggle` item
+(`Collapse title` or `Expand title`, value `expanded` or `collapsed`); a collapsed card offers no
+`GraphSocket` items. The minimap is a `GraphMinimap` item labelled `Minimap`. Each card in view is an item of type `GraphNode` (label: its title, value: its id, `selected`),
 and each of its sockets one of type `GraphSocket` (label `title.socket`, value `input` or
 `output`), so `act` clicks and drags them by label and `wait` finds them. The element itself is
 a `NodeGraph` labelled by its label, its `value` the counts (`nodes`, `links`, `selected`,
@@ -144,11 +204,16 @@ edit reaches `onEdit` as the user's would. Table: `docs/Automation.md` ▸ Node 
   the story's 7 cards at zoom 0.7, 1.1 to 1.4 ms; 200 cards and 199 wires all in view at zoom 0.2
   (titles alone), 1.9 ms straight, 2.1 right-angle, 2.4 curved; 200 at zoom 1 (a few in view),
   about 1 ms. The dot grid is much of it.
+- **The minimap**, when shown: a rect per group and card and its panel's glass, on each frame
+  that draws; its bounds are a pass over the nodes and groups. Off, it costs nothing.
+- **Run states and previews**: a state change reshapes that card's text once; a preview is one
+  image quad, from a texture the app loaded once.
 - **Hit tests** are linear in the nodes and links, on a press, a release and a hover move.
 - **Nothing per frame** otherwise: no frame observer, no animation.
 
 ## Not yet
 
-Still to come, in the order the migration needs them: reroutes, collapsed cards, the minimap, and the card's running, failed and preview states from the canvas's `NodeCard`. A card
-zoomed out shows its title in the body only (AIStudio's also shows it in the header). A card's widgets are
-drawn, not edited: an app edits values in an inspector.
+A card zoomed out shows its title in the body only (AIStudio's also shows it in the header). A
+card's widgets are drawn, not edited: an app edits values in an inspector. AIStudio's notes,
+subgraphs and video, audio and 3D results (posters of their own) are the app's to draw as cards
+or previews. The running ring does not spin.

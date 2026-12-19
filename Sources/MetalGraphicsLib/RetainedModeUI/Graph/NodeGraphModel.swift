@@ -247,6 +247,11 @@ public enum NodeGraphEdit: Hashable, Sendable {
   case resizeGroup(String, size: SIMD2<Float>, from: SIMD2<Float>)
   /// Delete with a group selected: the group goes, its cards stay.
   case deleteGroup(String)
+  /// A card's chevron clicked, or ⌥C with cards selected: collapse them (true) or expand them.
+  /// Reroutes do not collapse.
+  case collapse(Set<String>, Bool)
+  /// ⌥-click on a wire: split it with a Reroute at a graph point (the pill's centre), one step.
+  case insertReroute(NodeGraphLink, at: SIMD2<Float>)
 }
 
 /// A graph's nodes and links as plain values, with the edits a `NodeGraph` asks for applied the
@@ -324,9 +329,39 @@ public struct NodeGraphDocument: Hashable, Sendable {
       let count = self.groups.count
       self.groups.removeAll { $0.id == id }
       return self.groups.count != count
+    case .collapse(let ids, let collapsed):
+      var changed = false
+      for i in self.nodes.indices where ids.contains(self.nodes[i].id) && self.nodes[i].content.collapses
+        && self.nodes[i].content.isCollapsed != collapsed {
+        self.nodes[i].content.isCollapsed = collapsed
+        changed = true
+      }
+      return changed
+    case .insertReroute(let link, let point):
+      return self.insertReroute(into: link, at: point) != nil
     case .dropWire, .activate:
       return false
     }
+  }
+
+  /// Splits `link` with a Reroute centred on `point`: `reroute1`, `reroute2`… titled "Reroute 1"…,
+  /// in the hue and type of the output the link leaves, so a wire through it is checked as one
+  /// straight from that output would be. Returns its id; nil when the link is not there.
+  @discardableResult public mutating func insertReroute(into link: NodeGraphLink, at point: SIMD2<Float>) -> String? {
+    guard self.links.contains(link), let from = self.nodes.first(where: { $0.id == link.fromNode }),
+          from.content.outputs.indices.contains(link.output) else { return nil }
+    var k = 1
+    while self.nodes.contains(where: { $0.id == "reroute\(k)" }) { k += 1 }
+    let id = "reroute\(k)"
+    let socket = from.content.outputs[link.output]
+    self.nodes.append(NodeGraphNode(
+      id, at: point - NodeCardMetrics.rerouteSize * 0.5,
+      .reroute("Reroute \(k)", hue: socket.hue, type: socket.type)
+    ))
+    self.links.removeAll { $0 == link }
+    self.links.append(NodeGraphLink(from: link.fromNode, link.output, to: id, 0))
+    self.links.append(NodeGraphLink(from: id, 0, to: link.toNode, link.input))
+    return id
   }
 
   /// Whether `link` joins sockets that exist and accept each other, without closing a cycle.

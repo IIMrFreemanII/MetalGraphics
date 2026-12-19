@@ -760,10 +760,29 @@ enum EditorStories {
   static let nodeCard = ComponentStories(
     .editor, "NodeCard", summary: "A node of a graph editor: a header with the category hue's tile, title and status, a row per socket pair (filled dot when linked, a ring when not), and widget rows. Wires are horizontal-tangent cubics in the socket's hue.",
     source: "Sources/MetalGraphicsLib/RetainedModeUI/Graph/NodeCard.swift",
-    args: [ArgType("selected", .bool, .bool(true), "Rings the sampler in the accent, under the float shadow.")],
-    stories: [Story("Graph", layout: .padded)],
+    args: [
+      ArgType("selected", .bool, .bool(true), "Rings the sampler in the accent, under the float shadow."),
+      ArgType("state", .options(["none", "queued", "running", "cached", "done", "failed"]), .option("none"), "The sampler's run state: its ring and header badge."),
+      ArgType("collapsed", .bool, .bool(false), "The sampler collapsed to its header, one dot at each end."),
+    ],
+    stories: [
+      Story("Graph", layout: .padded),
+      Story("Running", layout: .padded, ["state": .option("running"), "selected": .bool(false)]),
+      Story("Failed", layout: .padded, ["state": .option("failed"), "selected": .bool(false)]),
+      Story("Collapsed", layout: .padded, ["collapsed": .bool(true)]),
+    ],
     render: { args, _ in
-      let sampler = EditorStories.sampler(selected: args.bool("selected"))
+      var sampler = EditorStories.sampler(selected: args.bool("selected"))
+      sampler.isCollapsed = args.bool("collapsed")
+      sampler.state = switch args.option("state") {
+      case "queued": .queued
+      case "running": .running(step: 12, total: 20)
+      case "cached": .cached
+      case "done": .done(seconds: 4.2)
+      case "failed": .failed("Out of memory")
+      default: nil
+      }
+      if sampler.state != nil { sampler.status = nil }
       let wires = NodeWires([
         (EditorStories.checkpoint.outputs[0].hue, NodeCardMetrics.outputSocket(0, of: EditorStories.checkpoint),
          EditorStories.samplerOrigin + NodeCardMetrics.inputSocket(0, of: sampler)),
@@ -786,6 +805,7 @@ enum EditorStories {
   /// The design canvas's Workflow graph: a text-to-image workflow, its sockets typed so a wire
   /// joins only what fits.
   static let workflow: NodeGraphDocument = {
+    let wallpaper = ImageManager.shared.texture(named: "wallpaper", bundle: .module)
     func socket(_ name: String, _ type: String, _ hue: ThemeHue) -> NodeSocket { NodeSocket(name, hue: hue, type: type) }
     let model = socket("model", "MODEL", .purple), clip = socket("clip", "CLIP", .yellow), vae = socket("vae", "VAE", .red)
     let cond = socket("conditioning", "CONDITIONING", .orange), latent = socket("latent", "LATENT", .pink)
@@ -794,13 +814,13 @@ enum EditorStories {
     let nodes = [
       NodeGraphNode("ckpt", at: SIMD2(0, 120), NodeCardContent(
         title: "Load Checkpoint", hue: .purple, outputs: [model, clip, vae],
-        widgets: [NodeWidget("checkpoint", "sdxl_base_1.0")], width: 220)),
+        widgets: [NodeWidget("checkpoint", "sdxl_base_1.0")], width: 220, state: .cached)),
       NodeGraphNode("positive", at: SIMD2(300, 0), NodeCardContent(
         title: "Prompt", hue: .orange, inputs: [clip], outputs: [cond],
         widgets: [NodeWidget("text", "a lighthouse at dusk")], width: 220)),
       NodeGraphNode("negative", at: SIMD2(300, 110), NodeCardContent(
         title: "Negative Prompt", hue: .orange, inputs: [clip], outputs: [cond],
-        widgets: [NodeWidget("text", "blurry")], width: 220)),
+        widgets: [NodeWidget("text", "blurry")], width: 220, isCollapsed: true)),
       NodeGraphNode("latent", at: SIMD2(300, 220), NodeCardContent(
         title: "Empty Latent", hue: .pink, outputs: [latent],
         widgets: [NodeWidget("width", "1024"), NodeWidget("height", "1024")], width: 220)),
@@ -808,21 +828,28 @@ enum EditorStories {
         title: "KSampler", hue: .indigo,
         inputs: [model, named(cond, "positive"), named(cond, "negative"), named(latent, "latent_image")],
         outputs: [latent], widgets: [NodeWidget("seed", "4821"), NodeWidget("steps", "20"), NodeWidget("cfg", "7.0")],
-        status: "12 / 20", width: 220)),
+        width: 220, state: .running(step: 12, total: 20),
+        // The step image so far, hanging under the card while it samples.
+        preview: NodeCardPreview(wallpaper, height: 90, placement: .below))),
       NodeGraphNode("decode", at: SIMD2(860, 40), NodeCardContent(
-        title: "VAE Decode", hue: .blue, inputs: [named(latent, "samples"), vae], outputs: [image], width: 220)),
+        title: "VAE Decode", hue: .blue, inputs: [named(latent, "samples"), vae], outputs: [image], width: 220,
+        state: .done(seconds: 1.2))),
       NodeGraphNode("save", at: SIMD2(1140, 60), NodeCardContent(
         title: "Save Image", hue: .blue, inputs: [named(image, "images")],
-        widgets: [NodeWidget("prefix", "lighthouse")], width: 220)),
+        widgets: [NodeWidget("prefix", "lighthouse")], width: 220, preview: NodeCardPreview(wallpaper, height: 120))),
       // Fed from the right: its wire runs backwards, round the cards.
       NodeGraphNode("upscale", at: SIMD2(860, 200), NodeCardContent(
-        title: "Upscale", hue: .teal, inputs: [image], outputs: [image], widgets: [NodeWidget("scale", "2×")], width: 220)),
+        title: "Upscale", hue: .teal, inputs: [image], outputs: [image], widgets: [NodeWidget("scale", "2×")], width: 220,
+        state: .failed("Out of memory"))),
+      // Bends the VAE's long wire under the sampler.
+      NodeGraphNode("reroute1", at: SIMD2(760, 360), .reroute("Reroute 1", hue: .red, type: "VAE")),
     ]
     let links = [
       NodeGraphLink(from: "ckpt", 1, to: "positive", 0), NodeGraphLink(from: "ckpt", 1, to: "negative", 0),
       NodeGraphLink(from: "ckpt", 0, to: "sampler", 0), NodeGraphLink(from: "positive", 0, to: "sampler", 1),
       NodeGraphLink(from: "negative", 0, to: "sampler", 2), NodeGraphLink(from: "latent", 0, to: "sampler", 3),
-      NodeGraphLink(from: "sampler", 0, to: "decode", 0), NodeGraphLink(from: "ckpt", 2, to: "decode", 1),
+      NodeGraphLink(from: "sampler", 0, to: "decode", 0), NodeGraphLink(from: "ckpt", 2, to: "reroute1", 0),
+      NodeGraphLink(from: "reroute1", 0, to: "decode", 1),
       NodeGraphLink(from: "decode", 0, to: "save", 0), NodeGraphLink(from: "decode", 0, to: "upscale", 0),
     ]
     // The output stage in a group: its title moves the three cards together.
@@ -832,13 +859,14 @@ enum EditorStories {
   }()
 
   static let nodeGraph = ComponentStories(
-    .editor, "NodeGraph", summary: "A node graph editor's canvas: node cards and the wires between them over a dot grid, in groups. Drag the canvas or scroll to pan, ⌘-scroll or pinch to zoom, click or ⇧-drag to select, drag cards to move them, drag from a socket to wire it, drag a group's title to move it with its cards, ⌘G to group the selection. Controlled: every change is an edit the app applies.",
+    .editor, "NodeGraph", summary: "A node graph editor's canvas: node cards and the wires between them over a dot grid, in groups, with Reroutes, collapsed cards, run states, previews and a minimap. Drag the canvas or scroll to pan, ⌘-scroll or pinch to zoom, click or ⇧-drag to select, drag cards to move them, drag from a socket to wire it, ⌥-click a wire for a Reroute, click a chevron to collapse a card, drag a group's title to move it with its cards, ⌘G to group the selection, click the minimap to go there. Controlled: every change is an edit the app applies.",
     source: "Sources/MetalGraphicsLib/RetainedModeUI/Graph/NodeGraph.swift",
     args: [
       ArgType("zoom", .number(0.2 ... 2.5, step: 0.05), .number(0.7), "The viewport's zoom: a binding the pointer writes."),
       ArgType("selected", .text, .text("sampler"), "The selected nodes' ids, by commas: a binding."),
       ArgType("snap", .bool, .bool(true), "A dragged card snaps to the 20-point grid."),
       ArgType("wireStyle", .options(["curved", "rightAngle", "straight"]), .option("curved"), "How wires are drawn: AIStudio's three styles."),
+      ArgType("minimap", .bool, .bool(true), "The overview in the bottom-right corner."),
     ],
     stories: [
       Story("Workflow", layout: .padded),
@@ -846,6 +874,7 @@ enum EditorStories {
       Story("Straight wires", layout: .padded, ["wireStyle": .option("straight"), "selected": .text("")]),
       Story("Zoomed out", layout: .padded, ["zoom": .number(0.4), "selected": .text("")]),
       Story("Nothing selected", layout: .padded, ["selected": .text("")]),
+      Story("No minimap", layout: .padded, ["minimap": .bool(false)]),
     ],
     render: { args, context in
       let selected = Set(args.string("selected").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
@@ -854,7 +883,7 @@ enum EditorStories {
         groups: EditorStories.workflow.groups,
         selection: NodeGraphSelection(nodes: selected),
         viewport: NodeGraphViewport(offset: SIMD2(24, 24), zoom: Float(args.number("zoom"))),
-        wireStyle: NodeWireStyle(rawValue: args.option("wireStyle")) ?? .curved
+        wireStyle: NodeWireStyle(rawValue: args.option("wireStyle")) ?? .curved, minimap: args.bool("minimap")
       )
       graph.snapsToGrid = args.bool("snap")
       var document = EditorStories.workflow
@@ -872,10 +901,10 @@ enum EditorStories {
       graph.onViewportChange = { viewport in
         context.write("zoom", .number((Double(viewport.zoom) * 100).rounded() / 100))
       }
-      return graph.frame(width: 1000, height: 300).border(.separator, width: 0.5)
+      return graph.frame(width: 1000, height: 360).border(.separator, width: 0.5)
     },
     snippet: { args in
-      "NodeGraph(\"Workflow\", nodes: document.nodes, links: document.links, groups: document.groups,\n          selection: $selection, viewport: $viewport, wireStyle: .\(args.option("wireStyle"))) { edit in document.apply(edit) }"
+      "NodeGraph(\"Workflow\", nodes: document.nodes, links: document.links, groups: document.groups,\n          selection: $selection, viewport: $viewport, wireStyle: .\(args.option("wireStyle")),\n          minimap: \(args.bool("minimap"))) { edit in document.apply(edit) }"
     }
   )
 

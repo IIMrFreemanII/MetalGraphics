@@ -30,9 +30,13 @@ import simd
       "graph.viewport": { a in
         let zoom = a["zoom"].number.map(Float.init)
         let offset = try a["offset"] == .null ? nil : AutomationInspector.point(a["offset"])
+        let center = try a["center"] == .null ? nil : AutomationInspector.point(a["center"])
         let fit = a["fit"]
         return try await perform(a) { g in
-          if fit.bool == true || fit.string == "all" {
+          if let center {
+            if let zoom { g.setViewport(g.viewport.zoomed(to: zoom, around: g.hitSize * 0.5)) }
+            g.centre(on: center)
+          } else if fit.bool == true || fit.string == "all" {
             g.frame(nil)
           } else if fit.string == "selection" {
             g.frame(g.selection.nodes.isEmpty ? nil : g.selection.nodes)
@@ -112,6 +116,36 @@ import simd
           return nil
         }
       },
+      "graph.collapse": { a in
+        let nodes = Set((a["nodes"].array ?? []).compactMap(\.string))
+        let collapsed = a["collapsed"].bool
+        return try await perform(a) { g in
+          if !nodes.isEmpty {
+            if let missing = nodes.first(where: { id in !g.nodes.contains { $0.id == id } }) { return .node(missing) }
+            g.select(nodes: nodes)
+          }
+          if let collapsed {
+            guard g.nodes.contains(where: { g.selection.nodes.contains($0.id) && $0.content.collapses }) else {
+              return .nothingSelected
+            }
+            g.setCollapsed(g.selection.nodes, collapsed)
+            return nil
+          }
+          return g.toggleCollapseSelection() ? nil : .nothingSelected
+        }
+      },
+      "graph.reroute": { a in
+        guard let to = a["to"].string, let input = a["input"].number else {
+          throw invalid("graph.reroute needs to (a node id) and input (its index): the link to split; at ([x, y]) is optional.")
+        }
+        let at = try a["at"] == .null ? nil : AutomationInspector.point(a["at"])
+        return try await perform(a) { g in
+          guard let link = g.links.first(where: { $0.toNode == to && $0.input == Int(input) }) else {
+            return .socket("\(to).in[\(Int(input))]")
+          }
+          return g.insertReroute(into: link, at: at) ? nil : .socket(link.description)
+        }
+      },
       "graph.activate": { a in
         let node = a["node"].string
         let at = try a["at"] == .null ? nil : AutomationInspector.point(a["at"])
@@ -156,6 +190,7 @@ import simd
     let size: SIMD2<Float>
     let wireStyle: NodeWireStyle
     let summarized: Bool
+    let minimap: SIMD4<Float>?
   }
 
   /// Runs `change` on the graph named by `graph` on its thread, then answers `graph.inspect`.
@@ -175,14 +210,15 @@ import simd
     case .group(let id)?: throw AutomationError("group_not_found", "The graph has no group \(id).")
     case .socket(let name)?:
       throw AutomationError("socket_not_found", "No such link or sockets that accept each other: \(name).")
-    case .nothingSelected?: throw AutomationError("nothing_selected", "Nothing is selected to delete.")
+    case .nothingSelected?: throw AutomationError("nothing_selected", "Nothing that this acts on is selected.")
     case nil: break
     }
     await AutomationHost.settle()
     guard let snapshot = await NodeGraphRegistry.shared.perform(label, { g in
       Snapshot(
         label: g.label, nodes: g.nodes, links: g.links, groups: g.groups, selection: g.selection, viewport: g.viewport, size: g.hitSize,
-        wireStyle: g.wireStyle, summarized: g.viewport.zoom < g.summaryZoom
+        wireStyle: g.wireStyle, summarized: g.viewport.zoom < g.summaryZoom,
+        minimap: g.showsMinimap ? g.minimap().map { SIMD4($0.origin.x, $0.origin.y, NodeGraphMinimap.size.x, NodeGraphMinimap.size.y) } : nil
       )
     }) else { throw AutomationError("graph_not_found", "The node graph went away.") }
     return value(snapshot)
@@ -205,11 +241,20 @@ import simd
           return .object(v)
         })
       }
-      return [
+      var v: [String: AutomationValue] = [
         "id": .string(n.id), "title": .string(n.content.title), "position": point(n.position),
         "size": point(n.size), "selected": .bool(s.selection.nodes.contains(n.id)),
         "inputs": sockets(.input, n.content.inputs), "outputs": sockets(.output, n.content.outputs),
+        "kind": .string(n.content.kind == .reroute ? "reroute" : "card"), "collapsed": .bool(n.content.isCollapsed),
+        "state": state(n.content.state),
       ]
+      if let preview = n.content.preview {
+        v["preview"] = [
+          "placement": .string(preview.placement == .inside ? "inside" : "below"),
+          "height": .number(Double(preview.height)), "image": .bool(preview.image != nil),
+        ]
+      }
+      return .object(v)
     }
     return [
       "graph": .string(s.label),
@@ -231,6 +276,21 @@ import simd
       "size": point(s.size),
       "wireStyle": .string(s.wireStyle.rawValue),
       "detail": .string(s.summarized ? "title" : "full"),
+      "minimap": s.minimap.map { m in
+        ["shown": true, "bounds": .array([m.x, m.y, m.z, m.w].map { .number(Double($0)) })]
+      } ?? ["shown": false],
     ]
+  }
+
+  /// A card's run state: nil, or its kind with the step, total, seconds or message.
+  static func state(_ state: NodeCardState?) -> AutomationValue {
+    switch state {
+    case nil: .null
+    case .queued?: ["kind": "queued"]
+    case .running(let step, let total)?: ["kind": "running", "step": .number(Double(step)), "total": .number(Double(total))]
+    case .cached?: ["kind": "cached"]
+    case .done(let seconds)?: ["kind": "done", "seconds": .number(seconds)]
+    case .failed(let message)?: ["kind": "failed", "message": .string(message)]
+    }
   }
 }

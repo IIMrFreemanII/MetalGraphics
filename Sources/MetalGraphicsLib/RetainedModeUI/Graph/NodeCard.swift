@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 /// One socket of a node: a dot in its type's hue and the name beside it.
@@ -37,8 +38,67 @@ public struct NodeWidget: Hashable, Sendable {
   }
 }
 
-/// What a node card shows: a header (a tile with the title's first letter, the title, an optional
-/// status), a row per input and output pair, a row per widget.
+/// How far a node has got in a run: what its ring and its header's badge show (AIStudio's
+/// `NodeRunState`). The app sets it as the run goes; a card draws it, nothing more.
+public enum NodeCardState: Hashable, Sendable {
+  /// Waiting its turn: "queued", or the status.
+  case queued
+  /// Running: a ring in the warning hue, and `step/total`, or the status while `total` is 0.
+  case running(step: Int, total: Int)
+  /// Its last result was reused: a check and "cached".
+  case cached
+  /// Finished in `seconds`: "1.2s", then the status.
+  case done(seconds: Double)
+  /// Failed: a ring and a warning sign in the destructive hue. The message is the app's to show.
+  case failed(String)
+}
+
+/// An image on a card: a Save or Preview node's result inside it, or a sampler's live step image
+/// hanging under it.
+public struct NodeCardPreview: Hashable, Sendable {
+  public enum Placement: Hashable, Sendable {
+    /// Inside the card, under its rows: part of the card's size. Without an image, an empty well
+    /// that says "No result yet".
+    case inside
+    /// Under the card, shadowed, outside its size, so the card does not jump while it comes and
+    /// goes: AIStudio's live preview. Nothing without an image.
+    case below
+  }
+
+  /// Fitted into the space, keeping its proportions. Load one with `ImageManager.shared`.
+  public var image: BitmapTexture?
+  /// The space's height, in card points: inside, the well's; below, the most the image takes.
+  public var height: Float
+  public var placement: Placement
+
+  public init(_ image: BitmapTexture?, height: Float = 170, placement: Placement = .inside) {
+    self.image = image
+    self.height = height
+    self.placement = placement
+  }
+
+  public static func == (a: NodeCardPreview, b: NodeCardPreview) -> Bool {
+    a.image?.contentID == b.image?.contentID && a.height == b.height && a.placement == b.placement
+  }
+
+  public func hash(into hasher: inout Hasher) {
+    hasher.combine(self.image?.contentID)
+    hasher.combine(self.height)
+    hasher.combine(self.placement)
+  }
+}
+
+/// What shape a node takes.
+public enum NodeCardKind: Hashable, Sendable {
+  /// The card: header, rows, widgets.
+  case card
+  /// A Reroute: a small pill, one input on the left and one output on the right, coloured by
+  /// what flows through it, to bend a long wire where the user wants it.
+  case reroute
+}
+
+/// What a node card shows: a header (a chevron, a tile with the title's first letter, the title,
+/// an optional status), a row per input and output pair, a row per widget, and a preview.
 public struct NodeCardContent: Hashable, Sendable {
   public var title: String
   /// The header's category hue.
@@ -46,14 +106,21 @@ public struct NodeCardContent: Hashable, Sendable {
   public var inputs: [NodeSocket]
   public var outputs: [NodeSocket]
   public var widgets: [NodeWidget]
-  /// Trailing text in the header.
+  /// Trailing text in the header; with a `state`, after what the state shows.
   public var status: String?
   public var isSelected: Bool
   public var width: Float
+  public var kind: NodeCardKind
+  /// The header alone, 180 wide, one dot at each end for all its links and their count.
+  public var isCollapsed: Bool
+  public var state: NodeCardState?
+  public var preview: NodeCardPreview?
 
   public init(
     title: String, hue: ThemeHue = .gray, inputs: [NodeSocket] = [], outputs: [NodeSocket] = [],
-    widgets: [NodeWidget] = [], status: String? = nil, isSelected: Bool = false, width: Float = NodeCardMetrics.width
+    widgets: [NodeWidget] = [], status: String? = nil, isSelected: Bool = false, width: Float = NodeCardMetrics.width,
+    kind: NodeCardKind = .card, isCollapsed: Bool = false, state: NodeCardState? = nil,
+    preview: NodeCardPreview? = nil
   ) {
     self.title = title
     self.hue = hue
@@ -63,7 +130,22 @@ public struct NodeCardContent: Hashable, Sendable {
     self.status = status
     self.isSelected = isSelected
     self.width = width
+    self.kind = kind
+    self.isCollapsed = isCollapsed
+    self.state = state
+    self.preview = preview
   }
+
+  /// A Reroute carrying `type` (nil or `"*"`: any), drawn in `hue`: its sockets `in` and `out`.
+  public static func reroute(_ title: String = "Reroute", hue: ThemeHue = .gray, type: String? = nil) -> NodeCardContent {
+    NodeCardContent(
+      title: title, hue: hue, inputs: [NodeSocket("in", hue: hue, type: type)],
+      outputs: [NodeSocket("out", hue: hue, type: type)], width: NodeCardMetrics.rerouteSize.x, kind: .reroute
+    )
+  }
+
+  /// Whether it can collapse: a card can, a Reroute cannot.
+  public var collapses: Bool { self.kind == .card }
 }
 
 /// The sizes of a node card, in points, from the design canvas's `NodeCard`. A socket's dot is
@@ -102,21 +184,59 @@ public enum NodeCardMetrics {
   /// is inside it, and the gap.
   static let nameInset: Float = dotSlot * 0.5 + socketGap
 
+  /// A collapsed card's width.
+  public static let collapsedWidth: Float = 180
+  /// A Reroute's pill.
+  public static let rerouteSize = SIMD2<Float>(44, 22)
+  /// A Reroute's dots: 10 across, 9 in from each end.
+  static let rerouteDot: Float = 10
+  static let rerouteDotInset: Float = 9
+  /// An inside preview's well: 8 in from the sides, 4 under the last row.
+  static let previewInset: Float = 8
+  static let previewGap: Float = 4
+  /// A preview below: 8 under the card, at most the card's width less 20.
+  static let belowGap: Float = 8
+  static let belowInset: Float = 10
+  /// The header badge's icon (ring, check, warning sign) and the gap after it.
+  static let badgeIcon: Float = 12
+  static let badgeGap: Float = 4
+
   /// The card's size for `content`, in points.
   public static func size(of content: NodeCardContent) -> SIMD2<Float> {
+    if content.kind == .reroute { return rerouteSize }
+    if content.isCollapsed { return SIMD2(collapsedWidth, headerHeight) }
     let rows = Float(max(content.inputs.count, content.outputs.count))
-    let height = headerHeight + rows * rowHeight + Float(content.widgets.count) * widgetHeight + padding
+    var height = headerHeight + rows * rowHeight + Float(content.widgets.count) * widgetHeight + padding
+    if let preview = content.preview, preview.placement == .inside { height += preview.height + previewGap }
     return SIMD2(content.width, height)
   }
 
-  /// Centre of input socket `index`, relative to the card's top-left corner, in points.
+  /// How far under its size a card draws: a preview hanging below it. Hit tests leave it out.
+  public static func overhang(of content: NodeCardContent) -> Float {
+    guard content.kind == .card, let preview = content.preview, preview.placement == .below,
+          preview.image != nil else { return 0 }
+    return belowGap + preview.height
+  }
+
+  /// Centre of input socket `index`, relative to the card's top-left corner, in points. A
+  /// collapsed card's inputs all meet at the middle of its left edge.
   public static func inputSocket(_ index: Int, of content: NodeCardContent) -> SIMD2<Float> {
-    SIMD2(0, headerHeight + (Float(index) + 0.5) * rowHeight)
+    if content.kind == .reroute { return SIMD2(0, rerouteSize.y * 0.5) }
+    if content.isCollapsed { return SIMD2(0, headerHeight * 0.5) }
+    return SIMD2(0, headerHeight + (Float(index) + 0.5) * rowHeight)
   }
 
   /// Centre of output socket `index`, relative to the card's top-left corner, in points.
   public static func outputSocket(_ index: Int, of content: NodeCardContent) -> SIMD2<Float> {
-    SIMD2(content.width, headerHeight + (Float(index) + 0.5) * rowHeight)
+    if content.kind == .reroute { return SIMD2(rerouteSize.x, rerouteSize.y * 0.5) }
+    if content.isCollapsed { return SIMD2(collapsedWidth, headerHeight * 0.5) }
+    return SIMD2(content.width, headerHeight + (Float(index) + 0.5) * rowHeight)
+  }
+
+  /// The chevron's box in the header, relative to the card: a click there collapses or expands it.
+  public static func chevron(of content: NodeCardContent) -> (min: SIMD2<Float>, max: SIMD2<Float>)? {
+    guard content.collapses else { return nil }
+    return (SIMD2(0, 0), SIMD2(headerLeading + chevronWidth + headerGap * 0.5, headerHeight))
   }
 }
 
@@ -134,6 +254,41 @@ public final class NodeCardLayout {
     font.weight = .semibold
     return Self.line(self.content.title, font, nil)
   }()
+
+  /// An empty inside preview's words, shaped on first use.
+  private(set) lazy var placeholder: TextLayout = Self.line("No result yet", Theme.current.typography.footnote, nil)
+
+  /// A collapsed card's link count, shaped once per count.
+  private var counts: [Int: TextLayout] = [:]
+  func count(_ n: Int) -> TextLayout {
+    if let layout = self.counts[n] { return layout }
+    let layout = Self.line("\(n)", Theme.current.typography.footnote, nil)
+    self.counts[n] = layout
+    return layout
+  }
+
+  /// The badge's words for `content`: the state's, then the status.
+  static func badge(_ content: NodeCardContent) -> String? {
+    switch content.state {
+    case .queued?: return content.status ?? "queued"
+    case .running(let step, let total)?: return total > 0 ? "\(step)/\(total)" : content.status
+    case .cached?: return "cached"
+    case .done(let seconds)?:
+      let tenths = Int((max(seconds, 0) * 10).rounded())
+      return "\(tenths / 10).\(tenths % 10)s" + (content.status.map { " · \($0)" } ?? "")
+    case .failed?: return nil
+    case nil: return content.status
+    }
+  }
+
+  /// Whether the badge starts with an icon: a ring while running, a check when cached, a
+  /// warning sign when failed.
+  static func badgeIcon(_ state: NodeCardState?) -> Bool {
+    switch state {
+    case .running?, .cached?, .failed?: true
+    default: false
+    }
+  }
 
   let letter: TextLayout
   let title: TextLayout
@@ -154,10 +309,15 @@ public final class NodeCardLayout {
     letterFont.weight = .bold
 
     self.letter = Self.line(String(content.title.first ?? "?"), letterFont, nil)
-    self.status = content.status.map { Self.line($0, type.footnote, content.width * 0.4) }
+    // The header is as wide as the card is drawn: 180 when collapsed.
+    let width = M.size(of: content).x
+    self.status = Self.badge(content).map { Self.line($0, type.footnote, width * 0.4) }
     let titleLeft = M.headerLeading + M.chevronWidth + M.headerGap + M.tileSize + M.headerGap
-    let statusWidth = self.status.map { $0.size.x + M.headerGap } ?? 0
-    self.title = Self.line(content.title, type.headline, content.width - titleLeft - M.headerTrailing - statusWidth)
+    var badgeWidth = self.status.map { $0.size.x + M.headerGap } ?? 0
+    if Self.badgeIcon(content.state) { badgeWidth += M.badgeIcon + (self.status == nil ? M.headerGap : M.badgeGap) }
+    // Room for a collapsed card's link count.
+    if content.isCollapsed { badgeWidth += 24 }
+    self.title = Self.line(content.title, type.headline, width - titleLeft - M.headerTrailing - badgeWidth)
 
     // A row's names share what is between the two dots; the longer is cut when they do not fit.
     let room = content.width - M.nameInset * 2 - M.rowGap
@@ -232,40 +392,37 @@ public enum NodeCardDrawing {
   }
 
   /// `draw(_ content:…)` with the text shaped already: nothing is allocated but the renderer's
-  /// own buffers.
+  /// own buffers (and, once per count, a collapsed card's link count).
   ///
   /// `selected` and `linkedInputs` (bit `i` for input `i`, the first 64) stand in for the
   /// content's `isSelected` and inputs' `linked` when given, so a canvas that keeps those apart
-  /// from the text does not reshape a card when they change.
+  /// from the text does not reshape a card when they change. `linkCount` is the number a
+  /// collapsed card shows in its header: its links in and out.
   public static func draw(
     _ layout: NodeCardLayout, at origin: SIMD2<Float>, scale s: Float, opacity: Float = 1, selected: Bool? = nil,
-    linkedInputs: UInt64? = nil, detail: NodeCardDetail = .full, in renderer: Graphics2D
+    linkedInputs: UInt64? = nil, linkCount: Int = 0, detail: NodeCardDetail = .full, in renderer: Graphics2D
   ) {
     typealias M = NodeCardMetrics
     guard opacity > 0, s > 0 else { return }
     let content = layout.content
     let isSelected = selected ?? content.isSelected
     let size = M.size(of: content) * s
-    let radius = renderer.theme.radii.lg * s
+    let reroute = content.kind == .reroute
+    let radius = reroute ? size.y * 0.5 : renderer.theme.radii.lg * s
     let radii = float4(repeating: radius)
 
     // The shadow: the theme's control shadow, the float one while selected, as stacked copies of
     // the card that grow and fade (a blur is not available under the caller's own effects).
     let shadow = isSelected ? renderer.theme.shadows.float : renderer.theme.shadows.control
-    let layers = isSelected ? 8 : 1
-    for i in 0 ..< layers {
-      let t = Float(i + 1) / Float(layers)
-      let grow = shadow.radius * t * s
-      // Each copy covers a little more than the last, so the alpha under the card is their sum
-      // and it fades outwards.
-      let share = 0.5 / Float(layers)
-      renderer.draw(
-        roundedRect: origin + float2(shadow.x, shadow.y) * s - grow, size: size + grow * 2, radii: radii + grow,
-        color: shadow.color.withAlpha(opacity * share)
-      )
-    }
+    self.drawShadow(shadow, at: origin, size: size, radii: radii, layers: isSelected ? 8 : 1, scale: s, opacity: opacity, in: renderer)
 
     renderer.draw(roundedRect: origin, size: size, radii: radii, color: float4.card.withAlpha(opacity))
+
+    if reroute {
+      self.drawReroute(content, at: origin, size: size, scale: s, opacity: opacity, selected: isSelected,
+                       linkedInputs: linkedInputs, in: renderer)
+      return
+    }
 
     if case .title(let textSize) = detail {
       self.drawSummary(
@@ -275,25 +432,33 @@ public enum NodeCardDrawing {
       return
     }
 
-    // The header: the category hue at 8%, a hairline under it.
+    // The header: the category hue at 8%, a hairline under it; a collapsed card is the header alone.
+    let collapsed = content.isCollapsed
     let headerHeight = M.headerHeight * s
     renderer.draw(
-      roundedRect: origin, size: float2(size.x, headerHeight), radii: float4(0, radius, 0, radius),
+      roundedRect: origin, size: float2(size.x, headerHeight), radii: collapsed ? radii : float4(0, radius, 0, radius),
       color: float4.hue(content.hue, alpha: 0.08 * opacity)
     )
-    renderer.draw(
-      roundedRect: origin + float2(0, headerHeight - M.hairline * s), size: float2(size.x, M.hairline * s),
-      radii: .zero, color: float4.separator.withAlpha(opacity)
-    )
+    if !collapsed {
+      renderer.draw(
+        roundedRect: origin + float2(0, headerHeight - M.hairline * s), size: float2(size.x, M.hairline * s),
+        radii: .zero, color: float4.separator.withAlpha(opacity)
+      )
+    }
     let midY = origin.y + headerHeight * 0.5
     let secondary = renderer.resolve(.secondaryLabel).withAlpha(opacity)
     let primary = renderer.resolve(.label).withAlpha(opacity)
 
-    // A chevron down, then the tile with the title's first letter.
+    // A chevron, down (right while collapsed), then the tile with the title's first letter.
     let chevron = float2(origin.x + (M.headerLeading + M.chevronWidth * 0.5) * s, midY)
     let stroke = 1.4 * s
-    renderer.draw(stroke: chevron + float2(-3.5, -1.5) * s, to: chevron + float2(0, 2) * s, width: stroke, color: secondary)
-    renderer.draw(stroke: chevron + float2(0, 2) * s, to: chevron + float2(3.5, -1.5) * s, width: stroke, color: secondary)
+    if collapsed {
+      renderer.draw(stroke: chevron + float2(-1.5, -3.5) * s, to: chevron + float2(2, 0) * s, width: stroke, color: secondary)
+      renderer.draw(stroke: chevron + float2(2, 0) * s, to: chevron + float2(-1.5, 3.5) * s, width: stroke, color: secondary)
+    } else {
+      renderer.draw(stroke: chevron + float2(-3.5, -1.5) * s, to: chevron + float2(0, 2) * s, width: stroke, color: secondary)
+      renderer.draw(stroke: chevron + float2(0, 2) * s, to: chevron + float2(3.5, -1.5) * s, width: stroke, color: secondary)
+    }
     let tileX = origin.x + (M.headerLeading + M.chevronWidth + M.headerGap) * s
     let tile = M.tileSize * s
     renderer.draw(
@@ -309,25 +474,42 @@ public enum NodeCardDrawing {
     renderer.draw(
       textLayout: layout.title, at: float2(titleX, midY - layout.title.size.y * s * 0.5), color: primary, scale: s
     )
+
+    // Trailing: the badge (the state's icon, then its words), and before it a collapsed card's
+    // link count, unless it is running.
+    var right = origin.x + size.x - M.headerTrailing * s
     if let status = layout.status {
+      right -= status.size.x * s
+      renderer.draw(textLayout: status, at: float2(right, midY - status.size.y * s * 0.5), color: secondary, scale: s)
+      right -= M.headerGap * s
+    }
+    if NodeCardLayout.badgeIcon(content.state) {
+      if layout.status != nil { right += (M.headerGap - M.badgeGap) * s }
+      self.drawBadgeIcon(
+        content.state, centre: float2(right - M.badgeIcon * s * 0.5, midY), scale: s, opacity: opacity, in: renderer
+      )
+      right -= (M.badgeIcon + M.headerGap) * s
+    }
+    var running = false
+    if case .running? = content.state { running = true }
+    if collapsed, linkCount > 0, !running {
+      let count = layout.count(linkCount)
       renderer.draw(
-        textLayout: status,
-        at: float2(origin.x + size.x - (M.headerTrailing + status.size.x) * s, midY - status.size.y * s * 0.5),
-        color: secondary, scale: s
+        textLayout: count, at: float2(right - count.size.x * s, midY - count.size.y * s * 0.5), color: secondary,
+        scale: s
       )
     }
 
+    // The ring: a hairline border, the accent while selected, the state's hue while it runs or
+    // after it failed. Under the dots, which sit over it.
+    self.drawRing(content.state, selected: isSelected, at: origin, size: size, radii: radii, scale: s, opacity: opacity,
+                  in: renderer)
     let ringWidth = M.ringWidth * s
-    // The ring: a hairline border, or the accent while selected. Under the dots, which sit over it.
-    if isSelected {
-      renderer.draw(
-        roundedRect: origin, size: size, radii: radii, color: renderer.resolve(.accent).withAlpha(opacity),
-        strokeWidth: ringWidth
-      )
-    } else {
-      renderer.draw(
-        roundedRect: origin, size: size, radii: radii, color: float4.border.withAlpha(opacity), strokeWidth: M.hairline * s
-      )
+
+    if collapsed {
+      self.drawCollapsedDots(content, at: origin, scale: s, linkedInputs: linkedInputs, opacity: opacity, in: renderer)
+      self.drawBelow(content, at: origin, size: size, scale: s, opacity: opacity, in: renderer)
+      return
     }
 
     // Socket rows: the dots on the card's edges, the names inside them.
@@ -377,31 +559,47 @@ public enum NodeCardDrawing {
       )
       y += M.widgetHeight * s
     }
+
+    // The preview: inside, a well under the rows; below, the image hanging under the card.
+    if let preview = content.preview, preview.placement == .inside {
+      self.drawWell(
+        preview, layout, at: float2(origin.x + M.previewInset * s, y + M.previewGap * s),
+        size: float2(size.x - M.previewInset * 2 * s, preview.height * s), scale: s, opacity: opacity, in: renderer
+      )
+    }
+    self.drawBelow(content, at: origin, size: size, scale: s, opacity: opacity, in: renderer)
   }
 
-  /// `NodeCardDetail.title`: the band, the ring, the dots, the big title.
+  /// `NodeCardDetail.title`: the band, the ring, the dots, the big title, the preview.
   private static func drawSummary(
     _ layout: NodeCardLayout, at origin: SIMD2<Float>, scale s: Float, size: SIMD2<Float>, radii: float4,
     textSize: Float, opacity: Float, selected: Bool, linkedInputs: UInt64?, in renderer: Graphics2D
   ) {
     typealias M = NodeCardMetrics
     let content = layout.content
+    let collapsed = content.isCollapsed
     let headerHeight = M.headerHeight * s
     renderer.draw(
-      roundedRect: origin, size: float2(size.x, headerHeight), radii: float4(0, radii.x, 0, radii.x),
+      roundedRect: origin, size: float2(size.x, headerHeight), radii: collapsed ? radii : float4(0, radii.x, 0, radii.x),
       color: float4.hue(content.hue, alpha: 0.5 * opacity)
     )
-    let ringWidth = M.ringWidth * s
-    if selected {
+    self.drawRing(content.state, selected: selected, at: origin, size: size, radii: radii, scale: s, opacity: opacity,
+                  in: renderer)
+    let title = layout.summary
+    if collapsed {
+      self.drawCollapsedDots(content, at: origin, scale: s, linkedInputs: linkedInputs, opacity: opacity, in: renderer)
+      self.drawBelow(content, at: origin, size: size, scale: s, opacity: opacity, in: renderer)
+      // The title in the band, in the label colour over the hue.
+      let room = float2(size.x - M.dotSlot * s, headerHeight * 0.8)
+      guard title.size.x > 0, title.size.y > 0, room.x > 0 else { return }
+      let scale = min(textSize / title.size.y, room.x / title.size.x, room.y / title.size.y)
       renderer.draw(
-        roundedRect: origin, size: size, radii: radii, color: renderer.resolve(.accent).withAlpha(opacity),
-        strokeWidth: ringWidth
+        textLayout: title, at: origin + size * 0.5 - title.size * scale * 0.5, color: float4.label.withAlpha(opacity),
+        scale: scale
       )
-    } else {
-      renderer.draw(
-        roundedRect: origin, size: size, radii: radii, color: float4.border.withAlpha(opacity), strokeWidth: M.hairline * s
-      )
+      return
     }
+    let ringWidth = M.ringWidth * s
     let dot = M.socketRadius * 2 * s
     for (i, socket) in content.inputs.enumerated() {
       let linked = linkedInputs.map { i < 64 && $0 & (1 << UInt64(i)) != 0 } ?? socket.linked
@@ -416,16 +614,201 @@ public enum NodeCardDrawing {
         opacity: opacity, in: renderer
       )
     }
+    // An inside preview stays: zoomed out, the result is what is worth seeing.
+    var end = size.y
+    var padding = M.padding * s
+    if let preview = content.preview, preview.placement == .inside {
+      let wellY = size.y - (M.padding + preview.height) * s
+      self.drawWell(
+        preview, layout, at: float2(origin.x + M.previewInset * s, origin.y + wellY),
+        size: float2(size.x - M.previewInset * 2 * s, preview.height * s), scale: s, opacity: opacity, in: renderer
+      )
+      end = wellY - M.previewGap * s
+      padding = 0
+    }
+    self.drawBelow(content, at: origin, size: size, scale: s, opacity: opacity, in: renderer)
     // The title, centred in the body, shrunk to fit inside the dots' boxes and the card.
-    let title = layout.summary
-    let body = float2(size.x - M.dotSlot * s, size.y - headerHeight - M.padding * s)
+    let body = float2(size.x - M.dotSlot * s, end - headerHeight - padding)
     guard title.size.x > 0, title.size.y > 0, body.x > 0, body.y > 0 else { return }
     let scale = min(textSize / title.size.y, body.x / title.size.x, body.y / title.size.y)
-    let centre = origin + float2(size.x * 0.5, headerHeight + (size.y - headerHeight) * 0.5)
+    let centre = origin + float2(size.x * 0.5, headerHeight + (end - headerHeight) * 0.5)
     renderer.draw(
       textLayout: title, at: centre - title.size * scale * 0.5, color: float4.hue(content.hue, alpha: opacity),
       scale: scale
     )
+  }
+
+  /// A theme shadow as `layers` stacked copies of the shape that grow and fade outwards: each
+  /// covers a little more than the last, so the alpha under the shape is their sum.
+  private static func drawShadow(
+    _ shadow: ThemeShadow, at origin: float2, size: float2, radii: float4, layers: Int, scale s: Float, opacity: Float,
+    in renderer: Graphics2D
+  ) {
+    for i in 0 ..< layers {
+      let t = Float(i + 1) / Float(layers)
+      let grow = shadow.radius * t * s
+      let share = 0.5 / Float(layers)
+      renderer.draw(
+        roundedRect: origin + float2(shadow.x, shadow.y) * s - grow, size: size + grow * 2, radii: radii + grow,
+        color: shadow.color.withAlpha(opacity * share)
+      )
+    }
+  }
+
+  /// The ring round a card: the warning hue while it runs, the destructive one after it failed,
+  /// both 2 wide; else the accent while selected, else a hairline border.
+  private static func drawRing(
+    _ state: NodeCardState?, selected: Bool, at origin: float2, size: float2, radii: float4, scale s: Float,
+    opacity: Float, in renderer: Graphics2D
+  ) {
+    typealias M = NodeCardMetrics
+    let color: float4? = switch state {
+    case .running?: .warning
+    case .failed?: .destructive
+    default: selected ? .accent : nil
+    }
+    if let color {
+      renderer.draw(
+        roundedRect: origin, size: size, radii: radii, color: renderer.resolve(color).withAlpha(opacity),
+        strokeWidth: M.ringWidth * s
+      )
+    } else {
+      renderer.draw(
+        roundedRect: origin, size: size, radii: radii, color: float4.border.withAlpha(opacity), strokeWidth: M.hairline * s
+      )
+    }
+  }
+
+  /// The badge's icon, 12 across round `centre`: a ring filling clockwise with the steps while
+  /// running (a quarter while it has none), a check when cached, a warning sign when failed. It
+  /// does not spin: a running graph draws only when a step comes in.
+  private static func drawBadgeIcon(
+    _ state: NodeCardState?, centre c: float2, scale s: Float, opacity: Float, in renderer: Graphics2D
+  ) {
+    let w = 1.4 * s
+    switch state {
+    case .running(let step, let total)?:
+      let r = NodeCardMetrics.badgeIcon * 0.42 * s
+      let warning = renderer.resolve(.warning)
+      renderer.draw(
+        roundedRect: c - r, size: float2(repeating: r * 2), radii: float4(repeating: r),
+        color: warning.withAlpha(0.3 * opacity), strokeWidth: w
+      )
+      let fraction = total > 0 ? min(max(Float(step) / Float(total), 0), 1) : 0.25
+      guard fraction > 0 else { return }
+      let steps = max(Int((24 * fraction).rounded(.up)), 1)
+      var last = c + float2(0, -r)
+      for i in 1 ... steps {
+        let a = 2 * Float.pi * fraction * Float(i) / Float(steps)
+        let p = c + float2(sin(a), -cos(a)) * r
+        renderer.draw(stroke: last, to: p, width: w, color: warning.withAlpha(opacity))
+        last = p
+      }
+    case .cached?:
+      let color = renderer.resolve(.secondaryLabel).withAlpha(opacity)
+      renderer.draw(stroke: c + float2(-3.5, 0) * s, to: c + float2(-1, 2.5) * s, width: w, color: color)
+      renderer.draw(stroke: c + float2(-1, 2.5) * s, to: c + float2(3.5, -2.5) * s, width: w, color: color)
+    case .failed?:
+      let color = renderer.resolve(.destructive).withAlpha(opacity)
+      let top = c + float2(0, -5) * s, left = c + float2(-5.5, 4.5) * s, right = c + float2(5.5, 4.5) * s
+      renderer.draw(stroke: top, to: left, width: w, color: color)
+      renderer.draw(stroke: left, to: right, width: w, color: color)
+      renderer.draw(stroke: right, to: top, width: w, color: color)
+      renderer.draw(stroke: c + float2(0, -1.5) * s, to: c + float2(0, 1) * s, width: w, color: color)
+      renderer.draw(stroke: c + float2(0, 2.6) * s, to: c + float2(0, 3) * s, width: w, color: color)
+    default: break
+    }
+  }
+
+  /// A collapsed card's two dots, in the middle of its ends: the first input's, filled when any
+  /// input is linked, and the first output's.
+  private static func drawCollapsedDots(
+    _ content: NodeCardContent, at origin: float2, scale s: Float, linkedInputs: UInt64?, opacity: Float,
+    in renderer: Graphics2D
+  ) {
+    typealias M = NodeCardMetrics
+    let dot = M.socketRadius * 2 * s
+    let ring = M.ringWidth * s
+    if let first = content.inputs.first {
+      let linked = linkedInputs.map { $0 != 0 } ?? content.inputs.contains { $0.linked }
+      self.drawDot(first, filled: linked, at: origin + M.inputSocket(0, of: content) * s, diameter: dot, ring: ring,
+                   opacity: opacity, in: renderer)
+    }
+    if let first = content.outputs.first {
+      self.drawDot(first, filled: true, at: origin + M.outputSocket(0, of: content) * s, diameter: dot, ring: ring,
+                   opacity: opacity, in: renderer)
+    }
+  }
+
+  /// A Reroute: the pill's edge in its hue (the accent while selected) and a dot at each end, the
+  /// input's filled while linked.
+  private static func drawReroute(
+    _ content: NodeCardContent, at origin: float2, size: float2, scale s: Float, opacity: Float, selected: Bool,
+    linkedInputs: UInt64?, in renderer: Graphics2D
+  ) {
+    typealias M = NodeCardMetrics
+    let radii = float4(repeating: size.y * 0.5)
+    renderer.draw(
+      roundedRect: origin, size: size, radii: radii,
+      color: selected ? renderer.resolve(.accent).withAlpha(opacity) : float4.hue(content.hue, alpha: 0.8 * opacity),
+      strokeWidth: (selected ? 2 : 1) * s
+    )
+    let y = origin.y + size.y * 0.5
+    let dot = M.rerouteDot * s
+    if let input = content.inputs.first {
+      let linked = linkedInputs.map { $0 & 1 != 0 } ?? input.linked
+      self.drawDot(input, filled: linked, at: float2(origin.x + M.rerouteDotInset * s, y), diameter: dot,
+                   ring: M.ringWidth * s, opacity: opacity, in: renderer)
+    }
+    if let output = content.outputs.first {
+      self.drawDot(output, filled: true, at: float2(origin.x + size.x - M.rerouteDotInset * s, y), diameter: dot,
+                   ring: M.ringWidth * s, opacity: opacity, in: renderer)
+    }
+  }
+
+  /// An inside preview's well: a fill, the image fitted in it, or "No result yet".
+  private static func drawWell(
+    _ preview: NodeCardPreview, _ layout: NodeCardLayout, at origin: float2, size: float2, scale s: Float,
+    opacity: Float, in renderer: Graphics2D
+  ) {
+    guard size.x > 0, size.y > 0 else { return }
+    renderer.draw(
+      roundedRect: origin, size: size, radii: float4(repeating: renderer.theme.radii.md * s),
+      color: float4.fill.withAlpha(opacity)
+    )
+    if let image = preview.image {
+      let drawn = self.fitted(image, in: size)
+      renderer.draw(image: image, at: origin + (size - drawn) * 0.5, size: drawn, tint: float4(1, 1, 1, opacity))
+    } else {
+      let text = layout.placeholder
+      renderer.draw(
+        textLayout: text, at: origin + (size - text.size * s) * 0.5,
+        color: renderer.resolve(.tertiaryLabel).withAlpha(opacity), scale: s
+      )
+    }
+  }
+
+  /// A `.below` preview: the image under the card, centred, with the popover shadow.
+  private static func drawBelow(
+    _ content: NodeCardContent, at origin: float2, size: float2, scale s: Float, opacity: Float,
+    in renderer: Graphics2D
+  ) {
+    typealias M = NodeCardMetrics
+    guard let preview = content.preview, preview.placement == .below, let image = preview.image else { return }
+    let room = float2(size.x - M.belowInset * 2 * s, preview.height * s)
+    guard room.x > 0, room.y > 0 else { return }
+    let drawn = self.fitted(image, in: room)
+    let at = float2(origin.x + (size.x - drawn.x) * 0.5, origin.y + size.y + M.belowGap * s)
+    let radii = float4(repeating: renderer.theme.radii.md * s)
+    self.drawShadow(renderer.theme.shadows.popover, at: at, size: drawn, radii: radii, layers: 6, scale: s,
+                    opacity: opacity, in: renderer)
+    renderer.draw(image: image, at: at, size: drawn, tint: float4(1, 1, 1, opacity))
+  }
+
+  /// `image` as large as fits `room`, in its proportions.
+  private static func fitted(_ image: BitmapTexture, in room: float2) -> float2 {
+    let natural = simd_max(image.pointSize, float2(repeating: 1))
+    return natural * min(room.x / natural.x, room.y / natural.y)
   }
 
   private static func drawDot(
@@ -545,7 +928,8 @@ public final class NodeCard : UIRenderableElement {
   /// The card and the shadow around it.
   public override var paintBounds: ClipRect? {
     let margin: Float = self.content.isSelected ? 28 : 4
-    return ClipRect(position: self.position - margin, size: self.size + margin * 2)
+    let below = NodeCardMetrics.overhang(of: self.content) + (NodeCardMetrics.overhang(of: self.content) > 0 ? 24 : 0)
+    return ClipRect(position: self.position - margin, size: self.size + margin * 2 + float2(0, below))
   }
 
   public override func render(_ renderer: Graphics2D, _ effect: EffectState) {

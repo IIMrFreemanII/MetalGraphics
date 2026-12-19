@@ -18,8 +18,10 @@ import simd
 /// to 2.5); click a card to select it, ⇧ or ⌘ to toggle; ⇧-drag the canvas for a marquee; drag a
 /// card to move the selection (snapped to the grid, ⌘ for free); drag from an output, or back
 /// from an input, to wire it; drag a linked input to pick its wire up; click a wire to select it;
-/// double-click for `.activate`. Keys while it has focus: Delete, Esc, F (frame the selection or
-/// everything), ⌘A, `=` `-` `0` (zoom).
+/// double-click for `.activate`; click a card's chevron to collapse or expand it; ⌥-click a wire
+/// to put a Reroute on it; click or drag the minimap to move the view there. Keys while it has
+/// focus: Delete, Esc, F (frame the selection or everything), ⌘A, ⌘G, ⌥C (collapse or expand the
+/// selection), `=` `-` `0` (zoom).
 public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, PointerHandling, AutomationLabelled,
   AutomationItemSource
 {
@@ -39,6 +41,8 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public private(set) var wireStyle: NodeWireStyle = .curved
   /// Below this zoom a card shows its title alone, big enough to read, in place of its rows.
   public var summaryZoom: Float = 0.6
+  /// Whether the minimap shows in the bottom-right corner (when the graph is big enough to hold it).
+  public private(set) var showsMinimap = false
 
   /// The selection's write-back: `selection: $state`.
   public var onSelectionChange: ((NodeGraphSelection) -> Void)?
@@ -66,6 +70,8 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   private var index: [String: Int] = [:]
   private var layouts: [String: NodeCardLayout] = [:]
   private var linkedInputs: [String: UInt64] = [:]
+  /// Links in and out of each node: what a collapsed card counts.
+  private var linkCounts: [String: Int] = [:]
   private var hoveredLink: NodeGraphLink?
 
   enum Gesture: Equatable {
@@ -84,20 +90,25 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     case moveGroup(id: String, start: float2, press: float2, last: float2, members: [String: float2])
     /// A group's corner pressed: its size at the press and now.
     case resizeGroup(id: String, start: float2, press: float2, last: float2)
+    /// The minimap pressed: the view follows the pointer over the map as it was at the press.
+    case minimap(NodeGraphMinimap)
   }
   private(set) var gesture = Gesture.none
   private var pressView = float2.zero
   private var lastView = float2.zero
   private var dragged = false
+  /// ⌥ was held at the press: a click on a wire puts a Reroute there.
+  private var reroutes = false
 
   public init(
     _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
     groups: [NodeGraphGroup] = [], selection: NodeGraphSelection = .empty,
-    viewport: NodeGraphViewport = NodeGraphViewport(), wireStyle: NodeWireStyle = .curved,
+    viewport: NodeGraphViewport = NodeGraphViewport(), wireStyle: NodeWireStyle = .curved, minimap: Bool = false,
     onEdit: ((NodeGraphEdit) -> Void)? = nil
   ) {
     self.label = label
     self.wireStyle = wireStyle
+    self.showsMinimap = minimap
     self.selection = selection
     self.viewport = viewport
     self.onEdit = onEdit
@@ -115,12 +126,11 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public convenience init(
     _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
     groups: [NodeGraphGroup] = [], selection: Binding<NodeGraphSelection>, viewport: Binding<NodeGraphViewport>,
-    wireStyle: NodeWireStyle = .curved, onEdit: ((NodeGraphEdit) -> Void)? = nil
+    wireStyle: NodeWireStyle = .curved, minimap: Bool = false, onEdit: ((NodeGraphEdit) -> Void)? = nil
   ) {
     self.init(
       label, nodes: nodes, links: links, groups: groups, selection: selection.wrappedValue,
-      viewport: viewport.wrappedValue,
-      wireStyle: wireStyle, onEdit: onEdit
+      viewport: viewport.wrappedValue, wireStyle: wireStyle, minimap: minimap, onEdit: onEdit
     )
     self.onSelectionChange = { selection.wrappedValue = $0 }
     self.onViewportChange = { viewport.wrappedValue = $0 }
@@ -188,6 +198,12 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     context.invalidate(.render)
   }
 
+  public func setShowsMinimap(_ value: Bool, _ context: UIContext) {
+    guard value != self.showsMinimap else { return }
+    self.showsMinimap = value
+    context.invalidate(.render)
+  }
+
   public func setViewport(_ value: NodeGraphViewport, _ context: UIContext, animation: UIAnimation? = nil) {
     guard value != self.viewport else { return }
     self.viewport = value
@@ -214,7 +230,8 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   /// Whether a card of `b` draws as one of `a` does, apart from its selection and which inputs are
   /// linked: compared in place, so a move or a new link allocates nothing.
   static func drawsTheSame(_ a: NodeCardContent, _ b: NodeCardContent) -> Bool {
-    guard a.title == b.title, a.hue == b.hue, a.status == b.status, a.width == b.width, a.outputs == b.outputs,
+    guard a.title == b.title, a.hue == b.hue, a.status == b.status, a.width == b.width, a.kind == b.kind,
+          a.isCollapsed == b.isCollapsed, a.state == b.state, a.preview == b.preview, a.outputs == b.outputs,
           a.widgets == b.widgets, a.inputs.count == b.inputs.count else { return false }
     for i in a.inputs.indices {
       let x = a.inputs[i], y = b.inputs[i]
@@ -225,7 +242,11 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
 
   private func rebuildLinks() {
     self.linkedInputs.removeAll(keepingCapacity: true)
-    for link in self.links where link.input >= 0 && link.input < 64 {
+    self.linkCounts.removeAll(keepingCapacity: true)
+    for link in self.links {
+      self.linkCounts[link.toNode, default: 0] += 1
+      self.linkCounts[link.fromNode, default: 0] += 1
+      guard link.input >= 0, link.input < 64 else { continue }
       self.linkedInputs[link.toNode, default: 0] |= 1 << UInt64(link.input)
     }
   }
@@ -294,7 +315,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   private func hovered(_ phase: HoverPhase) {
     guard !self.isPressed else { return }
     var link: NodeGraphLink?
-    if case .active(let point) = phase {
+    if case .active(let point) = phase, !(self.showsMinimap && self.minimap()?.contains(point) == true) {
       let g = self.viewport.toGraph(point)
       if NodeGraphGeometry.node(at: g, in: self.nodes) == nil {
         link = NodeGraphGeometry.link(
@@ -315,7 +336,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       self.lastView = view
       self.dragged = false
       self.begin(at: view, clickCount: input.clickCount, toggles: input.shiftPressed || input.commandPressed,
-                 marquee: input.shiftPressed)
+                 marquee: input.shiftPressed, reroute: input.heldModifiers.contains(.option))
       return
     }
     if self.gesture != .none { self.drag(to: view, free: input.commandPressed) }
@@ -327,12 +348,22 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   }
 
   /// A press at view point `view`.
-  func begin(at view: float2, clickCount: Int = 1, toggles: Bool = false, marquee: Bool = false) {
+  func begin(at view: float2, clickCount: Int = 1, toggles: Bool = false, marquee: Bool = false, reroute: Bool = false) {
     let g = self.viewport.toGraph(view)
     self.gesture = .none
+    self.reroutes = reroute
+    if self.showsMinimap, let map = self.minimap(), map.contains(view) {
+      self.gesture = .minimap(map)
+      self.look(self.viewport.centred(on: map.toGraph(view), in: self.hitSize))
+      return
+    }
     if clickCount >= 2 {
       let hit = NodeGraphGeometry.node(at: g, in: self.nodes).map { self.nodes[$0].id }
       self.onEdit?(.activate(node: hit, at: g))
+      return
+    }
+    if self.viewport.zoom >= self.summaryZoom, !toggles, let i = NodeGraphGeometry.chevron(at: g, in: self.nodes) {
+      self.onEdit?(.collapse([self.nodes[i].id], !self.nodes[i].content.isCollapsed))
       return
     }
     if let port = NodeGraphGeometry.socket(near: g, in: self.nodes, radius: self.socketGrab) {
@@ -389,6 +420,8 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     let g = self.viewport.toGraph(view)
     switch self.gesture {
     case .none: break
+    case .minimap(let map):
+      self.look(self.viewport.centred(on: map.toGraph(view), in: self.hitSize))
     case .pan:
       self.look(self.viewport.panned(by: delta))
     case .marquee(let from, _):
@@ -428,13 +461,18 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     self.gesture = .none
     let g = self.viewport.toGraph(view)
     switch gesture {
-    case .none: break
+    case .none, .minimap: break
     case .pan:
       guard !self.dragged else { break }
       let link = NodeGraphGeometry.link(
         near: g, links: self.links, nodes: self.nodes, index: self.index,
         tolerance: NodeGraphGeometry.wireGrab / self.viewport.zoom, style: self.wireStyle
       )
+      if self.reroutes, let link {
+        self.select(.empty)
+        self.onEdit?(.insertReroute(link, at: g))
+        break
+      }
       self.select(NodeGraphSelection(link: link))
     case .marquee:
       if !self.dragged { self.select(.empty) }
@@ -514,6 +552,9 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       self.selectAll()
       return true
     }
+    if modifiers == [.option], ["c", "ç"].contains(press.characters.lowercased()) {
+      return self.toggleCollapseSelection()
+    }
     guard modifiers.isEmpty else { return false }
     switch press.key {
     case .delete, .deleteForward: return self.deleteSelection()
@@ -571,6 +612,48 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     let size = simd_max(size, NodeGraphGroup.minimumSize)
     guard size != group.size else { return }
     self.onEdit?(.resizeGroup(id, size: size, from: group.size))
+  }
+
+  /// Collapses (true) or expands the cards `ids`, as their chevrons do.
+  public func setCollapsed(_ ids: Set<String>, _ collapsed: Bool) {
+    let changing = Set(self.nodes.filter {
+      ids.contains($0.id) && $0.content.collapses && $0.content.isCollapsed != collapsed
+    }.map(\.id))
+    guard !changing.isEmpty else { return }
+    self.onEdit?(.collapse(changing, collapsed))
+  }
+
+  /// What ⌥C does: collapses the selected cards, or expands them when all are collapsed. False
+  /// when no card that collapses is selected.
+  @discardableResult public func toggleCollapseSelection() -> Bool {
+    let cards = self.nodes.filter { self.selection.nodes.contains($0.id) && $0.content.collapses }
+    guard !cards.isEmpty else { return false }
+    let collapse = cards.contains { !$0.content.isCollapsed }
+    self.onEdit?(.collapse(Set(cards.map(\.id)), collapse))
+    return true
+  }
+
+  /// Asks for a Reroute on `link` centred on graph point `point` (the middle of its route when
+  /// nil), as ⌥-clicking the wire does. False when the link is not there.
+  @discardableResult public func insertReroute(into link: NodeGraphLink, at point: float2? = nil) -> Bool {
+    guard self.links.contains(link),
+          let route = NodeGraphGeometry.route(of: link, in: self.nodes, index: self.index, style: self.wireStyle)
+    else { return false }
+    self.onEdit?(.insertReroute(link, at: point ?? route.midpoint))
+    return true
+  }
+
+  /// Moves the view to show graph point `point` at its middle, as a click on the minimap does.
+  public func centre(on point: float2) {
+    self.look(self.viewport.centred(on: point, in: self.hitSize))
+  }
+
+  /// The minimap as it is now, nil when the graph is too small to hold it.
+  package func minimap() -> NodeGraphMinimap? {
+    NodeGraphMinimap(
+      content: NodeGraphGeometry.bounds(of: self.nodes, groups: self.groups), viewport: self.viewport,
+      viewSize: self.hitSize
+    )
   }
 
   /// Selects group `id`, as a click on its title does.
@@ -729,14 +812,15 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     for node in self.nodes {
       let size = node.size
       let p = position(node)
-      guard p.x + size.x + 28 >= low.x, p.y + size.y + 28 >= low.y, p.x - 28 <= high.x, p.y - 28 <= high.y,
+      let below = NodeCardMetrics.overhang(of: node.content)
+      guard p.x + size.x + 28 >= low.x, p.y + size.y + below + 28 >= low.y, p.x - 28 <= high.x, p.y - 28 <= high.y,
             let layout = self.layouts[node.id] else { continue }
       var linked = self.linkedInputs[node.id] ?? 0
       // A wire lifted off its input leaves the input a ring until it is dropped.
       if let picked, picked.toNode == node.id, picked.input < 64 { linked &= ~(1 << UInt64(picked.input)) }
       NodeCardDrawing.draw(
         layout, at: place(p), scale: zoom, opacity: opacity, selected: self.selection.nodes.contains(node.id),
-        linkedInputs: linked, detail: detail, in: renderer
+        linkedInputs: linked, linkCount: self.linkCounts[node.id] ?? 0, detail: detail, in: renderer
       )
     }
 
@@ -771,6 +855,74 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
         roundedRect: a, size: extent, radii: .zero, color: float4.accent.withAlpha(opacity), strokeWidth: 1 * s
       )
     default: break
+    }
+
+    if self.showsMinimap {
+      let frozen: NodeGraphMinimap? = if case .minimap(let map) = self.gesture { map } else { nil }
+      if let map = frozen ?? self.minimap() {
+        self.drawMinimap(map, renderer, origin: origin, scale: s, opacity: opacity)
+      }
+    }
+  }
+
+  /// The minimap: a floating glass panel; the groups in their hue at 18%, the cards at 70% (the
+  /// selected ones whole, with an accent edge), and the part in view in the selection colour with
+  /// an accent edge.
+  private func drawMinimap(_ map: NodeGraphMinimap, _ renderer: Graphics2D, origin: float2, scale s: Float, opacity: Float) {
+    let at = origin + map.origin * s
+    let size = NodeGraphMinimap.size * s
+    let radius = renderer.theme.radii.lg * s
+    let material = renderer.theme[.floatingPanel]
+    self.drawPanelShadow(renderer, at: at, size: size, radius: radius, scale: s, opacity: opacity)
+    renderer.draw(
+      glass: at, size: size, radii: float4(repeating: radius), material: material,
+      sigma: max(material.blurRadius, 0) * ShadowState.sigmaPerRadius * s, opacity: opacity
+    )
+    renderer.draw(
+      roundedRect: at, size: size, radii: float4(repeating: radius), color: float4.border.withAlpha(opacity),
+      strokeWidth: 0.5 * s
+    )
+    @inline(__always) func rect(_ low: float2, _ high: float2) -> (float2, float2) {
+      (origin + map.toView(low) * s, simd_max((high - low) * map.scale * s, float2(repeating: 1)))
+    }
+    for group in self.groups {
+      let (p, extent) = rect(group.position, group.position + group.size)
+      renderer.draw(roundedRect: p, size: extent, radii: float4(repeating: 2 * s), color: float4.hue(group.hue, alpha: 0.18 * opacity))
+    }
+    for node in self.nodes {
+      let (p, extent) = rect(node.position, node.position + node.size)
+      let selected = self.selection.nodes.contains(node.id)
+      renderer.draw(
+        roundedRect: p, size: extent, radii: float4(repeating: 1.5 * s),
+        color: float4.hue(node.content.hue, alpha: (selected ? 1 : 0.7) * opacity)
+      )
+      if selected {
+        renderer.draw(
+          roundedRect: p - 1 * s, size: extent + 2 * s, radii: float4(repeating: 2 * s),
+          color: float4.accent.withAlpha(opacity), strokeWidth: 1 * s
+        )
+      }
+    }
+    let (v, extent) = rect(self.viewport.toGraph(.zero), self.viewport.toGraph(self.hitSize))
+    renderer.draw(roundedRect: v, size: extent, radii: float4(repeating: 3 * s), color: float4.selection.withAlpha(opacity))
+    renderer.draw(
+      roundedRect: v, size: extent, radii: float4(repeating: 3 * s), color: float4.accent.withAlpha(opacity),
+      strokeWidth: 1 * s
+    )
+  }
+
+  /// The floating panel's shadow under the minimap, as stacked copies that grow and fade.
+  private func drawPanelShadow(
+    _ renderer: Graphics2D, at origin: float2, size: float2, radius: Float, scale s: Float, opacity: Float
+  ) {
+    let shadow = renderer.theme.shadows.popover
+    let layers = 6
+    for i in 0 ..< layers {
+      let grow = shadow.radius * Float(i + 1) / Float(layers) * s
+      renderer.draw(
+        roundedRect: origin + float2(shadow.x, shadow.y) * s - grow, size: size + grow * 2,
+        radii: float4(repeating: radius + grow), color: shadow.color.withAlpha(opacity * 0.5 / Float(layers))
+      )
     }
   }
 
@@ -933,6 +1085,18 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
         visible: true, enabled: true, selected: self.selection.nodes.contains(node.id), focused: false, depth: 0,
         parent: nil, actions: ["click", "drag"]
       ))
+      // The chevron, while cards show their headers: "Collapse Title", or "Expand Title".
+      if zoom >= self.summaryZoom, let chevron = NodeCardMetrics.chevron(of: node.content),
+         let box = clipped(a + chevron.min * zoom, a + chevron.max * zoom) {
+        let collapsed = node.content.isCollapsed
+        items.append(AutomationItem(
+          key: "\(key).chevron", type: "GraphNodeToggle", label: "\(collapsed ? "Expand" : "Collapse") \(node.content.title)",
+          value: .string(collapsed ? "collapsed" : "expanded"), bounds: box, visible: true, enabled: true,
+          selected: nil, focused: false, depth: 1, parent: key, actions: ["click"]
+        ))
+      }
+      // A collapsed card's dots stand for all its sockets: none is offered alone.
+      guard !node.content.isCollapsed else { continue }
       let half = max(NodeCardMetrics.socketRadius * zoom, 3)
       for (side, sockets) in [(NodeGraphPort.Side.input, node.content.inputs), (.output, node.content.outputs)] {
         for (i, socket) in sockets.enumerated() {
@@ -946,6 +1110,14 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
           ))
         }
       }
+    }
+    if self.showsMinimap, let map = self.minimap() {
+      let a = self.hitPosition + map.origin
+      items.append(AutomationItem(
+        key: "graph:\(self.label):minimap", type: "GraphMinimap", label: "Minimap", value: .string(self.label),
+        bounds: float4(a.x, a.y, NodeGraphMinimap.size.x, NodeGraphMinimap.size.y), visible: true, enabled: true,
+        selected: nil, focused: false, depth: 0, parent: nil, actions: ["click", "drag"]
+      ))
     }
     return items
   }

@@ -218,7 +218,13 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   `Graphics2D`, so a canvas that pans and zooms many cards in one view reuses them (keep a
   `NodeCardLayout` per card: it holds the shaped text). Departures: the title is 13 pt (the
   theme's `headline`, the web's 12.5), the shadow is stacked translucent copies, and the web's
-  running spinner, failed glyph and preview are not drawn.
+  running spinner is a ring that fills with the steps and does not spin (so a running graph stays
+  idle between steps). Run states (`NodeCardState`): running rings the card 2 pt in `.warning`,
+  failed in `.destructive` with a warning sign; cached shows a check; the badge text is
+  `.secondaryLabel` footnote. A preview (`NodeCardPreview`) is a `.fill` well, radius `md`, the
+  image fitted in it (or "No result yet" in `.tertiaryLabel`), or hangs 8 pt under the card with
+  the popover shadow. Collapsed: the header alone, 180 wide, all corners `lg`, one dot at each
+  end. A Reroute: a 44 by 22 `.card` capsule edged in its hue (`.accent` selected), 10 pt dots.
 - **`NodeGraph(label, nodes:links:selection:viewport:onEdit:)`**: those cards on a canvas, as the
   design canvas's *Screens ▸ Workflow graph* board: `.contentBackground` under a dot every 20
   points in `.tertiaryLabel` at 55% (1.6 pt across), wires in the output socket's hue, 2 view
@@ -229,7 +235,10 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   rounded 8) or straight. Below zoom 0.6 a card is its header band (the hue at 50%), its dots and
   its title in the hue, 13 points on screen (`NodeCardDetail.title`). Groups: a body of the hue
   at 10%, a 28-point bar at 30% with the semibold title, a 1-point edge at 55% (2-point accent
-  selected), a corner grip; zoomed out the title floats above in a capsule at 45%. `docs/NodeGraph.md`.
+  selected), a corner grip; zoomed out the title floats above in a capsule at 45%. The minimap
+  (`minimap: true`): 200 by 130 on the `.floatingPanel` glass with the popover shadow and a
+  hairline `.border`, groups at 18% and cards at 70% of their hues, the part in view in
+  `.selection` with a 1 pt `.accent` edge (AIStudio's). `docs/NodeGraph.md`.
 - **Navigation**: `Sidebar(title:)`, `SidebarTitle`, `SidebarLink`, `NavigationBar` in place, and
   `.toolbar(leading:trailing:)` for a page's items in its stack's bar, in the title bar's row
   when the bar is at the window's top. Nothing in the bar is drawn over anything else: with too

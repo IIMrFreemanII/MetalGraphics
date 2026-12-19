@@ -250,18 +250,22 @@ paths its input takes, so an edit reaches the app's `onEdit` as a drag would and
 refused) by the app; each returns `graph.inspect`. By label, each card in view is an item of type
 `GraphNode` (its title; value its id; `selected`) and each of its sockets one of type `GraphSocket`
 (`title.socket`; value `input` or `output`), and each group by its title bar as a `GraphGroup` (its
-title) with a `GraphGroupResize` on its corner (`title resize`): `act` clicks and drags them. The `NodeGraph` element's
+title) with a `GraphGroupResize` on its corner (`title resize`); at full detail a card's chevron is a
+`GraphNodeToggle` (`Collapse title` or `Expand title`) and, when shown, the minimap a `GraphMinimap`
+(`Minimap`): `act` clicks and drags them. A collapsed card has no `GraphSocket` items. The `NodeGraph` element's
 `value` has the counts (`nodes`, `links`, `groups`, `selected`, `zoom`).
 
 | Command | Arguments |
 | --- | --- |
 | `graph.list` | none: `graphs`, the labels of the graphs mounted, newest last |
-| `graph.inspect` | `graph`: `nodes` (`id`, `title`, `position`, `size`, `selected`, `inputs` and `outputs` with `name`, `type` and an input's `linked`), `links` (`from`, `output`, `to`, `input`), `groups` (`id`, `title`, `position`, `size`, `hue`, `selected`, `members`), `selection` (`nodes`, `link`, `group`), `viewport` (`offset`, `zoom`), `size`, `wireStyle` (`curved`, `rightAngle`, `straight`), `detail` (`full`, or `title` when zoomed out below `summaryZoom`); `graph_not_found` lists the labels |
+| `graph.inspect` | `graph`: `nodes` (`id`, `title`, `position`, `size`, `selected`, `inputs` and `outputs` with `name`, `type` and an input's `linked`, `kind` (`card` or `reroute`), `collapsed`, `state` (null, or `kind` `queued`, `running` with `step` and `total`, `cached`, `done` with `seconds`, `failed` with `message`), and a `preview`'s `placement`, `height` and `image`), `links` (`from`, `output`, `to`, `input`), `groups` (`id`, `title`, `position`, `size`, `hue`, `selected`, `members`), `selection` (`nodes`, `link`, `group`), `viewport` (`offset`, `zoom`), `size`, `wireStyle` (`curved`, `rightAngle`, `straight`), `detail` (`full`, or `title` when zoomed out below `summaryZoom`), `minimap` (`shown`, and its `bounds` in view points); `graph_not_found` lists the labels |
 | `graph.select` | `nodes` (ids), `link` (`from`, `output`, `to`, `input`) or `group` (an id); `add: true` adds nodes to the selection; `node_not_found`, `group_not_found` |
 | `graph.group` | `nodes` (ids), or none for the selection: ⌘G, a `.group` edit; `nothing_selected` |
 | `graph.moveGroup` | `group`, `to` (`[x, y]`, its new top-left): moves it with its cards, as a drag of its title |
 | `graph.resizeGroup` | `group`, `size` (`[w, h]`, at least 120 by 80), as a drag of its corner |
-| `graph.viewport` | `zoom` (round the middle), `offset` (`[x, y]`), or `fit`: `true` for everything, `"selection"` |
+| `graph.viewport` | `zoom` (round the middle), `offset` (`[x, y]`), `center` (`[x, y]`, a graph point to show in the middle, at `zoom` when given: a click on the minimap), or `fit`: `true` for everything, `"selection"` |
+| `graph.collapse` | `nodes` (ids), or none for the selection; `collapsed` (`true` or `false`), or none to toggle as ⌥C does: a `.collapse` edit (Reroutes do not collapse); `nothing_selected` |
+| `graph.reroute` | `to`, `input` (the link arriving there), `at` (`[x, y]`, the Reroute's centre; the middle of the wire when left out): an `.insertReroute`, as ⌥-clicking the wire; `socket_not_found` |
 | `graph.move` | `nodes`: `{id: [x, y]}`, the cards' new top-left corners in graph points: one finished move |
 | `graph.connect` | `from`, `output`, `to`, `input`: a `.connect` (a `.reconnect` when the input is linked); `socket_not_found` when a socket is missing or the types differ |
 | `graph.disconnect` | `to`, `input`: the link arriving there; `socket_not_found` |
