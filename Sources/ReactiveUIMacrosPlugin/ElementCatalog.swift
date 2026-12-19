@@ -536,6 +536,7 @@ enum ElementCatalog {
     "NodeGraph": TypeSpec(
       name: "NodeGraph",
       args: [ArgSpec(nil, "setLabel"), ArgSpec("nodes", "setNodes"), ArgSpec("links", "setLinks"),
+             ArgSpec("groups", "setGroups"),
              ArgSpec("selection", "setSelection", binding: HandlerSpec(property: "onSelectionChange", placeholder: "")),
              ArgSpec("viewport", "setViewport", binding: HandlerSpec(property: "onViewportChange", placeholder: "")),
              ArgSpec("wireStyle", "setWireStyle"),

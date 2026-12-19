@@ -192,6 +192,7 @@ final class AutomationInspector: @unchecked Sendable {
     else if let graph = element as? NodeGraph {
       // The counts; the whole graph is `graph.inspect`'s.
       value = ["nodes": .number(Double(graph.nodes.count)), "links": .number(Double(graph.links.count)),
+               "groups": .number(Double(graph.groups.count)),
                "selected": .array(graph.selection.nodes.sorted().map { .string($0) }),
                "zoom": .number(Double(graph.viewport.zoom))]
     }

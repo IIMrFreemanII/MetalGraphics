@@ -227,7 +227,9 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   dashed; the marquee is `.accent` at 12% with a 1 pt `.accent` edge. Departures: the board's
   result strip and preview area belong to the app. `wireStyle`: curved, right-angle (corners
   rounded 8) or straight. Below zoom 0.6 a card is its header band (the hue at 50%), its dots and
-  its title in the hue, 13 points on screen (`NodeCardDetail.title`). `docs/NodeGraph.md`.
+  its title in the hue, 13 points on screen (`NodeCardDetail.title`). Groups: a body of the hue
+  at 10%, a 28-point bar at 30% with the semibold title, a 1-point edge at 55% (2-point accent
+  selected), a corner grip; zoomed out the title floats above in a capsule at 45%. `docs/NodeGraph.md`.
 - **Navigation**: `Sidebar(title:)`, `SidebarTitle`, `SidebarLink`, `NavigationBar` in place, and
   `.toolbar(leading:trailing:)` for a page's items in its stack's bar, in the title bar's row
   when the bar is at the window's top. Nothing in the bar is drawn over anything else: with too

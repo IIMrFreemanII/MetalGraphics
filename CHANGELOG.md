@@ -48,6 +48,10 @@ The first version for apps in repositories of their own.
   `dashed` and `color:` forms, `wireControls`, `wirePoint`. `NodeGraph(…wireStyle:)` with
   `NodeWireStyle` (curved, right-angle, straight), `NodeWireRouter`, `NodeWireRoute`, `NodeWireFrame`,
   `NodeGraphGeometry.route(of:…)`; `summaryZoom` and `NodeCardDetail` (a card zoomed out: its title).
+  Groups: `NodeGraph(…groups:)`, `NodeGraphGroup`, `NodeGraphGroupMove`, `NodeGraphGroupPart`,
+  `NodeGraphSelection.group`, the edits `.group`, `.moveGroup`, `.resizeGroup`, `.deleteGroup`,
+  `NodeGraphGeometry.members`, `groupFrame(around:)`, `groupHandle(at:)`; `graph.group`,
+  `graph.moveGroup`, `graph.resizeGroup`.
 - `AutomationChildEnvironment`: the environment for an app another app launches.
 - The agent link's `protocolVersion` (1), `AgentProjectRoot`.
 - The scene viewport's selection outline: `SceneDrawOptions.selection` (`SceneSelectionStyle`:

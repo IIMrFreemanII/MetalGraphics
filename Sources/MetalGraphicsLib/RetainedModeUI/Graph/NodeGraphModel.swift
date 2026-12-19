@@ -85,19 +85,71 @@ public struct NodeGraphLink: Hashable, Sendable, Identifiable, CustomStringConve
   public var description: String { "\(self.fromNode).out[\(self.output)] → \(self.toNode).in[\(self.input)]" }
 }
 
-/// What is selected in a `NodeGraph`: nodes, or one link.
+/// A labelled rect behind cards: AIStudio's `GraphGroup`. Purely visual. A card is in it when the
+/// card's top-left corner is inside it, so moving the group moves those cards.
+public struct NodeGraphGroup: Hashable, Sendable, Identifiable {
+  public var id: String
+  public var title: String
+  /// Its top-left corner and size, graph points; the 28-point title bar is inside, at the top.
+  public var position: SIMD2<Float>
+  public var size: SIMD2<Float>
+  public var hue: ThemeHue
+
+  public init(_ id: String, title: String, at position: SIMD2<Float>, size: SIMD2<Float>, hue: ThemeHue = .blue) {
+    self.id = id
+    self.title = title
+    self.position = position
+    self.size = size
+    self.hue = hue
+  }
+
+  /// The title bar's height, graph points.
+  public static let barHeight: Float = 28
+  /// The smallest a resize leaves it.
+  public static let minimumSize = SIMD2<Float>(120, 80)
+  /// Room round the cards when grouping them, and the bar's share above them: AIStudio's ⌘G.
+  public static let padding: Float = 24
+  public static let headerRoom: Float = 30
+
+  /// Whether `point` (graph points) is inside it, edges included.
+  public func contains(_ point: SIMD2<Float>) -> Bool {
+    let local = point - self.position
+    return local.x >= 0 && local.y >= 0 && local.x <= self.size.x && local.y <= self.size.y
+  }
+}
+
+/// What is selected in a `NodeGraph`: nodes, one link, or one group.
 public struct NodeGraphSelection: Hashable, Sendable {
   public var nodes: Set<String>
   /// A clicked wire; selecting nodes clears it.
   public var link: NodeGraphLink?
+  /// A clicked group title; selecting nodes or a wire clears it.
+  public var group: String?
 
-  public init(nodes: Set<String> = [], link: NodeGraphLink? = nil) {
+  public init(nodes: Set<String> = [], link: NodeGraphLink? = nil, group: String? = nil) {
     self.nodes = nodes
     self.link = link
+    self.group = group
   }
 
   public static let empty = NodeGraphSelection()
-  public var isEmpty: Bool { self.nodes.isEmpty && self.link == nil }
+  public var isEmpty: Bool { self.nodes.isEmpty && self.link == nil && self.group == nil }
+}
+
+/// A group dragged by its title, as a `NodeGraph` reports it on release: where the group is now and
+/// was, and its cards' move (empty when it holds none). One undo step.
+public struct NodeGraphGroupMove: Hashable, Sendable {
+  public var group: String
+  public var position: SIMD2<Float>
+  public var start: SIMD2<Float>
+  public var nodes: NodeGraphMove
+
+  public init(group: String, position: SIMD2<Float>, start: SIMD2<Float>, nodes: NodeGraphMove) {
+    self.group = group
+    self.position = position
+    self.start = start
+    self.nodes = nodes
+  }
 }
 
 /// Where a `NodeGraph` looks: the view point the graph's origin is drawn at, and the zoom. A
@@ -186,6 +238,15 @@ public enum NodeGraphEdit: Hashable, Sendable {
   case dropWire(NodeGraphPort, at: SIMD2<Float>)
   /// A double click on a node, or on the canvas (node nil), at a graph point.
   case activate(node: String?, at: SIMD2<Float>)
+  /// ⌘G with cards selected: put them in a new group (`NodeGraphGeometry.groupFrame(around:)`
+  /// gives AIStudio's rect).
+  case group(Set<String>)
+  /// A group dragged by its title, with its cards, on release.
+  case moveGroup(NodeGraphGroupMove)
+  /// A group's corner dragged, on release: its new size and the old one.
+  case resizeGroup(String, size: SIMD2<Float>, from: SIMD2<Float>)
+  /// Delete with a group selected: the group goes, its cards stay.
+  case deleteGroup(String)
 }
 
 /// A graph's nodes and links as plain values, with the edits a `NodeGraph` asks for applied the
@@ -194,10 +255,15 @@ public enum NodeGraphEdit: Hashable, Sendable {
 public struct NodeGraphDocument: Hashable, Sendable {
   public var nodes: [NodeGraphNode]
   public var links: [NodeGraphLink]
+  public var groups: [NodeGraphGroup]
 
-  public init(nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = []) {
+  /// The hues a new group takes in turn: AIStudio's six.
+  public static let groupHues: [ThemeHue] = [.blue, .green, .yellow, .red, .purple, .gray]
+
+  public init(nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [], groups: [NodeGraphGroup] = []) {
     self.nodes = nodes
     self.links = links
+    self.groups = groups
   }
 
   /// Applies `edit`; false when it changes nothing or is refused (a wire that would close a
@@ -236,6 +302,28 @@ public struct NodeGraphDocument: Hashable, Sendable {
       self.nodes.removeAll { ids.contains($0.id) }
       self.links.removeAll { ids.contains($0.fromNode) || ids.contains($0.toNode) }
       return self.nodes.count != count
+    case .group(let ids):
+      guard let frame = NodeGraphGeometry.groupFrame(around: ids, in: self.nodes) else { return false }
+      var k = self.groups.count + 1
+      while self.groups.contains(where: { $0.id == "group\(k)" }) { k += 1 }
+      self.groups.append(NodeGraphGroup(
+        "group\(k)", title: "Group \(k)", at: frame.position, size: frame.size,
+        hue: Self.groupHues[(k - 1) % Self.groupHues.count]
+      ))
+      return true
+    case .moveGroup(let move):
+      guard let i = self.groups.firstIndex(where: { $0.id == move.group }) else { return false }
+      self.groups[i].position = move.position
+      self.apply(.move(move.nodes))
+      return true
+    case .resizeGroup(let id, let size, _):
+      guard let i = self.groups.firstIndex(where: { $0.id == id }) else { return false }
+      self.groups[i].size = simd_max(size, NodeGraphGroup.minimumSize)
+      return true
+    case .deleteGroup(let id):
+      let count = self.groups.count
+      self.groups.removeAll { $0.id == id }
+      return self.groups.count != count
     case .dropWire, .activate:
       return false
     }
@@ -263,4 +351,12 @@ public struct NodeGraphDocument: Hashable, Sendable {
     }
     return false
   }
+}
+
+/// A part of a group the pointer can take.
+public enum NodeGraphGroupPart: Hashable, Sendable {
+  /// The title bar, or the title floating above it: a click selects, a drag moves.
+  case title
+  /// The bottom-right corner: a drag resizes.
+  case corner
 }

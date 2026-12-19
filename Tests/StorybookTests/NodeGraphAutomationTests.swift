@@ -58,6 +58,32 @@ final class NodeGraphAutomationTests: StorybookTestCase {
     XCTAssertFalse(links(r).contains { $0.hasSuffix(">save0") }, "its links went with it")
   }
 
+  func testGroupCommandsMoveResizeMakeAndDeleteGroups() async throws {
+    _ = try await run("storybook.select", ["story": "NodeGraph/Workflow"])
+    var r = try await run("graph.inspect")
+    let output = try XCTUnwrap(r["groups"].array?.first)
+    XCTAssertEqual(output["title"], "Output")
+    XCTAssertEqual(output["members"], ["decode", "save", "upscale"])
+
+    r = try await run("graph.select", ["group": "output"])
+    XCTAssertEqual(r["selection"]["group"], "output")
+    let start = output["position"].array?.compactMap(\.number) ?? []
+    r = try await run("graph.moveGroup", ["group": "output", "to": .array([.number(start[0] + 40), .number(start[1] + 20)])])
+    let decode = r["nodes"].array?.first { $0["id"] == "decode" }
+    XCTAssertEqual(decode?["position"], [900, 60], "its cards moved with it")
+    r = try await run("graph.resizeGroup", ["group": "output", "size": [600, 400]])
+    XCTAssertEqual(r["groups"].array?.first?["size"], [600, 400])
+
+    r = try await run("graph.group", ["nodes": ["positive", "negative"]])
+    XCTAssertEqual(r["groups"].array?.count, 2)
+    XCTAssertEqual(r["groups"].array?.last?["members"], ["positive", "negative"])
+
+    _ = try await run("graph.select", ["group": "output"])
+    r = try await run("graph.delete")
+    XCTAssertEqual(r["groups"].array?.count, 1)
+    XCTAssertEqual(r["nodes"].array?.count, 8, "a group's cards stay")
+  }
+
   func testGraphCommandErrors() async throws {
     _ = try await run("storybook.select", ["story": "NodeGraph/Nothing selected"])
     func expect(_ code: String, _ name: String, _ arguments: AutomationValue) async {
@@ -72,6 +98,7 @@ final class NodeGraphAutomationTests: StorybookTestCase {
     }
     await expect("graph_not_found", "graph.inspect", ["graph": "No such graph"])
     await expect("node_not_found", "graph.select", ["nodes": ["nope"]])
+    await expect("group_not_found", "graph.moveGroup", ["group": "nope", "to": [0, 0]])
     await expect("socket_not_found", "graph.connect", ["from": "ckpt", "output": 0, "to": "save", "input": 0])
     await expect("nothing_selected", "graph.delete", .null)
     await expect("invalid_argument", "graph.move", .null)

@@ -249,19 +249,23 @@ An app with a `NodeGraph` (`docs/NodeGraph.md`; the Storybook's *NodeGraph* stor
 paths its input takes, so an edit reaches the app's `onEdit` as a drag would and is applied (or
 refused) by the app; each returns `graph.inspect`. By label, each card in view is an item of type
 `GraphNode` (its title; value its id; `selected`) and each of its sockets one of type `GraphSocket`
-(`title.socket`; value `input` or `output`): `act` clicks and drags them. The `NodeGraph` element's
-`value` has the counts (`nodes`, `links`, `selected`, `zoom`).
+(`title.socket`; value `input` or `output`), and each group by its title bar as a `GraphGroup` (its
+title) with a `GraphGroupResize` on its corner (`title resize`): `act` clicks and drags them. The `NodeGraph` element's
+`value` has the counts (`nodes`, `links`, `groups`, `selected`, `zoom`).
 
 | Command | Arguments |
 | --- | --- |
 | `graph.list` | none: `graphs`, the labels of the graphs mounted, newest last |
-| `graph.inspect` | `graph`: `nodes` (`id`, `title`, `position`, `size`, `selected`, `inputs` and `outputs` with `name`, `type` and an input's `linked`), `links` (`from`, `output`, `to`, `input`), `selection` (`nodes`, `link`), `viewport` (`offset`, `zoom`), `size`, `wireStyle` (`curved`, `rightAngle`, `straight`), `detail` (`full`, or `title` when zoomed out below `summaryZoom`); `graph_not_found` lists the labels |
-| `graph.select` | `nodes` (ids) or `link` (`from`, `output`, `to`, `input`); `add: true` adds to the selection; `node_not_found` |
+| `graph.inspect` | `graph`: `nodes` (`id`, `title`, `position`, `size`, `selected`, `inputs` and `outputs` with `name`, `type` and an input's `linked`), `links` (`from`, `output`, `to`, `input`), `groups` (`id`, `title`, `position`, `size`, `hue`, `selected`, `members`), `selection` (`nodes`, `link`, `group`), `viewport` (`offset`, `zoom`), `size`, `wireStyle` (`curved`, `rightAngle`, `straight`), `detail` (`full`, or `title` when zoomed out below `summaryZoom`); `graph_not_found` lists the labels |
+| `graph.select` | `nodes` (ids), `link` (`from`, `output`, `to`, `input`) or `group` (an id); `add: true` adds nodes to the selection; `node_not_found`, `group_not_found` |
+| `graph.group` | `nodes` (ids), or none for the selection: ⌘G, a `.group` edit; `nothing_selected` |
+| `graph.moveGroup` | `group`, `to` (`[x, y]`, its new top-left): moves it with its cards, as a drag of its title |
+| `graph.resizeGroup` | `group`, `size` (`[w, h]`, at least 120 by 80), as a drag of its corner |
 | `graph.viewport` | `zoom` (round the middle), `offset` (`[x, y]`), or `fit`: `true` for everything, `"selection"` |
 | `graph.move` | `nodes`: `{id: [x, y]}`, the cards' new top-left corners in graph points: one finished move |
 | `graph.connect` | `from`, `output`, `to`, `input`: a `.connect` (a `.reconnect` when the input is linked); `socket_not_found` when a socket is missing or the types differ |
 | `graph.disconnect` | `to`, `input`: the link arriving there; `socket_not_found` |
-| `graph.delete` | `nodes` (ids), or none for the selection, as Delete: the selected wire, else the cards; `nothing_selected` |
+| `graph.delete` | `nodes` (ids), or none for the selection, as Delete: the selected wire, else the selected group (its cards stay), else the cards; `nothing_selected` |
 | `graph.activate` | `node` (its middle unless `at`), or `at` (a graph point) alone: a double click |
 
 ### ImmediateStorybook

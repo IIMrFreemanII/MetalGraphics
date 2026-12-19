@@ -14,8 +14,14 @@ import simd
       "graph.select": { a in
         let nodes = Set((a["nodes"].array ?? []).compactMap(\.string))
         let link = try a["link"] == .null ? nil : Self.link(a["link"])
+        let group = a["group"].string
         let add = a["add"].bool ?? false
         return try await perform(a) { g in
+          if let group {
+            guard g.groups.contains(where: { $0.id == group }) else { return .group(group) }
+            g.select(group: group)
+            return nil
+          }
           if let missing = nodes.first(where: { id in !g.nodes.contains { $0.id == id } }) { return .node(missing) }
           g.select(nodes: add ? g.selection.nodes.union(nodes) : nodes, link: link)
           return nil
@@ -78,6 +84,34 @@ import simd
           return g.deleteSelection() ? nil : .nothingSelected
         }
       },
+      "graph.group": { a in
+        let nodes = Set((a["nodes"].array ?? []).compactMap(\.string))
+        return try await perform(a) { g in
+          if !nodes.isEmpty {
+            if let missing = nodes.first(where: { id in !g.nodes.contains { $0.id == id } }) { return .node(missing) }
+            g.select(nodes: nodes)
+          }
+          return g.groupSelection() ? nil : .nothingSelected
+        }
+      },
+      "graph.moveGroup": { a in
+        guard let id = a["group"].string else { throw invalid("graph.moveGroup needs group (an id) and to ([x, y]).") }
+        let to = try AutomationInspector.point(a["to"])
+        return try await perform(a) { g in
+          guard g.groups.contains(where: { $0.id == id }) else { return .group(id) }
+          g.moveGroup(id, to: to)
+          return nil
+        }
+      },
+      "graph.resizeGroup": { a in
+        guard let id = a["group"].string else { throw invalid("graph.resizeGroup needs group (an id) and size ([w, h]).") }
+        let size = try AutomationInspector.point(a["size"])
+        return try await perform(a) { g in
+          guard g.groups.contains(where: { $0.id == id }) else { return .group(id) }
+          g.resizeGroup(id, to: size)
+          return nil
+        }
+      },
       "graph.activate": { a in
         let node = a["node"].string
         let at = try a["at"] == .null ? nil : AutomationInspector.point(a["at"])
@@ -107,6 +141,7 @@ import simd
 
   enum Failure: Sendable {
     case node(String)
+    case group(String)
     case socket(String)
     case nothingSelected
   }
@@ -115,6 +150,7 @@ import simd
     let label: String
     let nodes: [NodeGraphNode]
     let links: [NodeGraphLink]
+    let groups: [NodeGraphGroup]
     let selection: NodeGraphSelection
     let viewport: NodeGraphViewport
     let size: SIMD2<Float>
@@ -136,6 +172,7 @@ import simd
     }
     switch failure {
     case .node(let id)?: throw AutomationError("node_not_found", "The graph has no node \(id).")
+    case .group(let id)?: throw AutomationError("group_not_found", "The graph has no group \(id).")
     case .socket(let name)?:
       throw AutomationError("socket_not_found", "No such link or sockets that accept each other: \(name).")
     case .nothingSelected?: throw AutomationError("nothing_selected", "Nothing is selected to delete.")
@@ -144,7 +181,7 @@ import simd
     await AutomationHost.settle()
     guard let snapshot = await NodeGraphRegistry.shared.perform(label, { g in
       Snapshot(
-        label: g.label, nodes: g.nodes, links: g.links, selection: g.selection, viewport: g.viewport, size: g.hitSize,
+        label: g.label, nodes: g.nodes, links: g.links, groups: g.groups, selection: g.selection, viewport: g.viewport, size: g.hitSize,
         wireStyle: g.wireStyle, summarized: g.viewport.zoom < g.summaryZoom
       )
     }) else { throw AutomationError("graph_not_found", "The node graph went away.") }
@@ -178,9 +215,17 @@ import simd
       "graph": .string(s.label),
       "nodes": .array(nodes),
       "links": .array(s.links.map(value)),
+      "groups": .array(s.groups.map { group in
+        [
+          "id": .string(group.id), "title": .string(group.title), "position": point(group.position),
+          "size": point(group.size), "hue": .string("\(group.hue)"), "selected": .bool(s.selection.group == group.id),
+          "members": .array(NodeGraphGeometry.members(of: group, in: s.nodes).map { .string($0) }),
+        ]
+      }),
       "selection": [
         "nodes": .array(s.selection.nodes.sorted().map { .string($0) }),
         "link": s.selection.link.map(value) ?? .null,
+        "group": s.selection.group.map(AutomationValue.string) ?? .null,
       ],
       "viewport": ["offset": point(s.viewport.offset), "zoom": .number(Double(s.viewport.zoom))],
       "size": point(s.size),
