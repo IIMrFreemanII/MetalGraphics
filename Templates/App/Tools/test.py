@@ -25,13 +25,17 @@ each full run that passes, or the committed seed `Tools/test-times.json` before 
 `Tools/test.json` is optional (absent or empty: the defaults); keys starting with `//` are
 comments:
 
-    {"split": "*", "whole": [], "env": {}, "swiftArgs": [], "before": [], "defaultsSuiteEnv": null,
+    {"split": "*", "whole": [], "skip": [], "env": {}, "swiftArgs": [], "before": [], "defaultsSuiteEnv": null,
      "together": [], "alone": []}
 
 - `split`: `"*"` (default) lets every test target be split by class (and a long class by
   method); or a list of the target names allowed to split, the others run whole.
 - `whole`: targets that always run whole in one process, whatever `split` says: for process-wide
   state the per-shard isolation cannot cover. Each is a name or `{"target": "X", "reason": "…"}`.
+- `skip`: targets this runner never runs, because `swift test` cannot run them: each a name or
+  `{"target": "X", "reason": "…"}`, e.g. tests that need Metal shaders only `xcodebuild` compiles
+  (mlx-swift's). They are still built; the run prints them with their reasons, and a selection
+  naming one runs nothing for it.
 - `env`: environment variables set for every build and shard.
 - `swiftArgs`: extra arguments for every `swift build`, `swift test` and test listing the runner
   makes, put right after the subcommand, before the runner's own: for a project that builds in
@@ -216,6 +220,7 @@ class Config:
     """Tools/test.json: which targets may be split across processes, which never, extra environment."""
     split: set[str] | None = None  # None: every target may split
     whole: dict[str, str] = field(default_factory=dict)  # target -> reason ("" when none given)
+    skip: dict[str, str] = field(default_factory=dict)  # target -> reason: never run here
     env: dict[str, str] = field(default_factory=dict)
     swift_args: list[str] = field(default_factory=list)
     before: list[list[str]] = field(default_factory=list)
@@ -257,6 +262,14 @@ def load_config() -> Config:
             whole[entry["target"]] = str(entry.get("reason", ""))
         else:
             sys.exit(f'{CONFIG}: "whole" entries are a target name or {{"target": …, "reason": …}}')
+    skip: dict[str, str] = {}
+    for entry in data.get("skip", []):
+        if isinstance(entry, str):
+            skip[entry] = ""
+        elif isinstance(entry, dict) and isinstance(entry.get("target"), str):
+            skip[entry["target"]] = str(entry.get("reason", ""))
+        else:
+            sys.exit(f'{CONFIG}: "skip" entries are a target name or {{"target": …, "reason": …}}')
     env = data.get("env", {})
     if not isinstance(env, dict):
         sys.exit(f'{CONFIG}: "env" is an object of variables')
@@ -275,8 +288,8 @@ def load_config() -> Config:
     alone = data.get("alone", [])
     if not isinstance(alone, list) or not all(isinstance(c, str) and re.fullmatch(r"\w+\.\w+", c) for c in alone):
         sys.exit(f'{CONFIG}: "alone" is a list of "Target.Class"')
-    return Config(split_set, whole, {str(k): str(v) for k, v in env.items()}, swift_args, before, together=together,
-                  alone=alone, defaults_suite_env=suite_env)
+    return Config(split_set, whole, skip, {str(k): str(v) for k, v in env.items()}, swift_args, before,
+                  together=together, alone=alone, defaults_suite_env=suite_env)
 
 # A test at least this long keeps its own time in Tools/test-times.json, to split its class.
 SLOW_TEST = 1.0
@@ -544,6 +557,12 @@ def main() -> int:
     built = time.monotonic()
 
     tests = list_tests(config)
+    if settings.skip:
+        skipped = sorted({class_of(t)[0] for t in tests} & settings.skip.keys())
+        for target in skipped:
+            reason = settings.skip[target]
+            print(f"skip: {target}" + (f" ({reason})" if reason else ""), flush=True)
+        tests = [t for t in tests if class_of(t)[0] not in settings.skip]
     times, slow = load_times()
     units = make_units(tests, times, slow, jobs, args.select, settings)
     if not units:

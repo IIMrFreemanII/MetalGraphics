@@ -67,7 +67,9 @@ The first version for apps in repositories of their own.
 - `Tools/test.py`, the parallel test runner, works in any Swift package (configured by an optional
   `Tools/test.json`); apps from the template have a copy, and `Tools/test-consumers.py` checks it.
   Selecting a class or a method runs only it (it ran its whole target when that target was not
-  split); `alone` runs timing-sensitive classes after the parallel shards.
+  split); `alone` runs timing-sensitive classes after the parallel shards; `skip` leaves out
+  targets `swift test` cannot run (tests that need Metal shaders only `xcodebuild` compiles, such
+  as mlx-swift's), each with its reason.
 - `python3 Tools/test-consumers.py`: the apps on the library, built, tested, smoke-checked and
   coverage-checked against a checkout; it warns when an app's copy of `Tools/test.py`,
   `coverage.py` or `mcp_client.py` differs from the library's.
@@ -79,6 +81,9 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- An app with a target named `Agent` can depend on the library: target names are unique across a
+  package graph, and the Agent app's target is now `AgentApp` (its product, and so `swift run
+  Agent` and `.build/debug/Agent`, keep the name `Agent`).
 - A tooltip (`.help`) on a control that rebuilds its own row when pressed no longer crashes: the
   window can report a hover leave to a hit view after its owner is freed, so `HelpElement`,
   `Button`, `ListRow`, `Picker`, `ColorWell`, `ReferenceChip`, `Chart`, the mention popup and dock

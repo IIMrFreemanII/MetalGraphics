@@ -1,4 +1,4 @@
-@testable import Agent
+@testable import AgentApp
 import Foundation
 @testable import MetalGraphicsAgent
 import MetalGraphicsAgentUI
