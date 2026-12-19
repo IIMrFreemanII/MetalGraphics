@@ -1,0 +1,11 @@
+{
+  "name": "the node graph story: a card clicked by its title, a wire removed and put back through graph.* (JSON)",
+  "steps": [
+    {"run": "storybook.select", "arguments": {"story": "NodeGraph/Workflow"}, "expectResult": [{"path": "story.id", "equals": "NodeGraph/Workflow"}]},
+    {"wait": {"shown": "KSampler", "type": "GraphNode"}},
+    {"click": {"label": "Save Image", "type": "GraphNode"}},
+    {"run": "graph.inspect", "arguments": {"graph": "Workflow"}, "expectResult": [{"path": "selection.nodes", "equals": ["save"]}]},
+    {"run": "graph.disconnect", "arguments": {"graph": "Workflow", "to": "save", "input": 0}, "expectResult": [{"path": "links", "excludes": {"from": "decode", "output": 0, "to": "save", "input": 0}}]},
+    {"run": "graph.connect", "arguments": {"graph": "Workflow", "from": "decode", "output": 0, "to": "save", "input": 0}, "expectResult": [{"path": "links", "contains": {"from": "decode", "output": 0, "to": "save", "input": 0}}]}
+  ]
+}

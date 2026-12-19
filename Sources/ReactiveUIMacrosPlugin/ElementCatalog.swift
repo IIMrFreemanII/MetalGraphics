@@ -531,6 +531,16 @@ enum ElementCatalog {
     ),
     // A node card of a graph editor; the content is one value, replaced whole.
     "NodeCard": TypeSpec(name: "NodeCard", args: [ArgSpec(nil, "setContent")], arity: .leaf),
+    // A controlled graph canvas: nodes and links in, edits out through `onEdit`; the selection and
+    // viewport are bindings it writes as the user changes them.
+    "NodeGraph": TypeSpec(
+      name: "NodeGraph",
+      args: [ArgSpec(nil, "setLabel"), ArgSpec("nodes", "setNodes"), ArgSpec("links", "setLinks"),
+             ArgSpec("selection", "setSelection", binding: HandlerSpec(property: "onSelectionChange", placeholder: "")),
+             ArgSpec("viewport", "setViewport", binding: HandlerSpec(property: "onViewportChange", placeholder: "")),
+             ArgSpec("onEdit", nil, handler: HandlerSpec(property: "onEdit", placeholder: ""))],
+      arity: .leaf
+    ),
     "ColorPickerPanel": TypeSpec(
       name: "ColorPickerPanel",
       args: [ArgSpec("selection", "setSelection", animatable: true), ArgSpec("supportsOpacity", nil),

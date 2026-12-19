@@ -70,6 +70,10 @@ Both live in repositories of their own beside this one since December 2026 (`../
 
 `TextEditor` (styled, editable text on a `TextDocument`; only the lines in view are shaped): `docs/TextEditor.md`.
 
+## Node graph
+
+`NodeGraph` (node cards and wires, panned, zoomed and wired; controlled: edits go to the app through `onEdit`; the `graph.*` commands): `docs/NodeGraph.md`.
+
 ## Immediate mode
 
 `ImmediateUI` is a second UI on `MetalGraphicsCore`: the app's code runs every frame. It never imports `MetalGraphicsLib`. It is written data-oriented (flat columns of plain values, indices, linear passes, no allocation in steady state): keep it so, and keep `ImmediateBudgetTests` and `ImmediatePassBenchTests` green in release builds. Guide: `docs/ImmediateMode.md`; porting the rest of the retained UI: `docs/ImmediateParityPlan.md`.

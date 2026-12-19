@@ -40,6 +40,12 @@ The first version for apps in repositories of their own.
   view, a terminal) laid out in the UI, cut to its clip, hidden when not drawn (`docs/NativeViews.md`).
   `Input.lostKeyFocus` and `InputEvent.resignFirstResponder`: when another view in the window
   becomes first responder, both UIs drop their focus; `UIHarness.resignFirstResponder()`.
+- `NodeGraph`: a node graph editor's canvas (cards, wires, a dot grid; pan, zoom, select, drag,
+  wire), controlled through `onEdit` (`NodeGraphEdit`), with `NodeGraphNode`, `NodeGraphLink`,
+  `NodeGraphSelection`, `NodeGraphViewport`, `NodeGraphGeometry` and `NodeGraphDocument`; the
+  `graph.*` commands in `NodeGraphAutomation.commands` (`docs/NodeGraph.md`). `NodeSocket.type`
+  and `accepts(_:)`; `NodeCardDrawing.draw(…selected:linkedInputs:…)`, and `drawWire`'s `width`,
+  `dashed` and `color:` forms, `wireControls`, `wirePoint`.
 - `AutomationChildEnvironment`: the environment for an app another app launches.
 - The agent link's `protocolVersion` (1), `AgentProjectRoot`.
 - The scene viewport's selection outline: `SceneDrawOptions.selection` (`SceneSelectionStyle`:

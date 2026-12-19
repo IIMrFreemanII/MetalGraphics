@@ -697,7 +697,7 @@ enum NativeStoryViews {
 }
 
 enum EditorStories {
-  static let all: [ComponentStories] = [codeEditor, findBar, completionList, statusBar, nodeCard]
+  static let all: [ComponentStories] = [codeEditor, findBar, completionList, statusBar, nodeCard, nodeGraph]
 
   static let sampleCode = """
   struct Greeter {
@@ -780,6 +780,90 @@ enum EditorStories {
     },
     snippet: { args in
       "NodeCard(NodeCardContent(title: \"KSampler\", hue: .indigo, inputs: [NodeSocket(\"model\", hue: .purple)], isSelected: \(args.bool("selected"))))\n// a canvas of its own: NodeCardDrawing.draw(layout, at: origin, scale: zoom, in: renderer)"
+    }
+  )
+
+  /// The design canvas's Workflow graph: a text-to-image workflow, its sockets typed so a wire
+  /// joins only what fits.
+  static let workflow: NodeGraphDocument = {
+    func socket(_ name: String, _ type: String, _ hue: ThemeHue) -> NodeSocket { NodeSocket(name, hue: hue, type: type) }
+    let model = socket("model", "MODEL", .purple), clip = socket("clip", "CLIP", .yellow), vae = socket("vae", "VAE", .red)
+    let cond = socket("conditioning", "CONDITIONING", .orange), latent = socket("latent", "LATENT", .pink)
+    let image = socket("image", "IMAGE", .blue)
+    func named(_ s: NodeSocket, _ name: String) -> NodeSocket { var s = s; s.name = name; return s }
+    let nodes = [
+      NodeGraphNode("ckpt", at: SIMD2(0, 120), NodeCardContent(
+        title: "Load Checkpoint", hue: .purple, outputs: [model, clip, vae],
+        widgets: [NodeWidget("checkpoint", "sdxl_base_1.0")], width: 220)),
+      NodeGraphNode("positive", at: SIMD2(300, 0), NodeCardContent(
+        title: "Prompt", hue: .orange, inputs: [clip], outputs: [cond],
+        widgets: [NodeWidget("text", "a lighthouse at dusk")], width: 220)),
+      NodeGraphNode("negative", at: SIMD2(300, 110), NodeCardContent(
+        title: "Negative Prompt", hue: .orange, inputs: [clip], outputs: [cond],
+        widgets: [NodeWidget("text", "blurry")], width: 220)),
+      NodeGraphNode("latent", at: SIMD2(300, 220), NodeCardContent(
+        title: "Empty Latent", hue: .pink, outputs: [latent],
+        widgets: [NodeWidget("width", "1024"), NodeWidget("height", "1024")], width: 220)),
+      NodeGraphNode("sampler", at: SIMD2(580, 40), NodeCardContent(
+        title: "KSampler", hue: .indigo,
+        inputs: [model, named(cond, "positive"), named(cond, "negative"), named(latent, "latent_image")],
+        outputs: [latent], widgets: [NodeWidget("seed", "4821"), NodeWidget("steps", "20"), NodeWidget("cfg", "7.0")],
+        status: "12 / 20", width: 220)),
+      NodeGraphNode("decode", at: SIMD2(860, 40), NodeCardContent(
+        title: "VAE Decode", hue: .blue, inputs: [named(latent, "samples"), vae], outputs: [image], width: 220)),
+      NodeGraphNode("save", at: SIMD2(1140, 60), NodeCardContent(
+        title: "Save Image", hue: .blue, inputs: [named(image, "images")],
+        widgets: [NodeWidget("prefix", "lighthouse")], width: 220)),
+    ]
+    let links = [
+      NodeGraphLink(from: "ckpt", 1, to: "positive", 0), NodeGraphLink(from: "ckpt", 1, to: "negative", 0),
+      NodeGraphLink(from: "ckpt", 0, to: "sampler", 0), NodeGraphLink(from: "positive", 0, to: "sampler", 1),
+      NodeGraphLink(from: "negative", 0, to: "sampler", 2), NodeGraphLink(from: "latent", 0, to: "sampler", 3),
+      NodeGraphLink(from: "sampler", 0, to: "decode", 0), NodeGraphLink(from: "ckpt", 2, to: "decode", 1),
+      NodeGraphLink(from: "decode", 0, to: "save", 0),
+    ]
+    return NodeGraphDocument(nodes: nodes, links: links)
+  }()
+
+  static let nodeGraph = ComponentStories(
+    .editor, "NodeGraph", summary: "A node graph editor's canvas: node cards and the wires between them over a dot grid. Drag the canvas or scroll to pan, ⌘-scroll or pinch to zoom, click or ⇧-drag to select, drag cards to move them, drag from a socket to wire it. Controlled: every change is an edit the app applies.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Graph/NodeGraph.swift",
+    args: [
+      ArgType("zoom", .number(0.2 ... 2.5, step: 0.05), .number(0.7), "The viewport's zoom: a binding the pointer writes."),
+      ArgType("selected", .text, .text("sampler"), "The selected nodes' ids, by commas: a binding."),
+      ArgType("snap", .bool, .bool(true), "A dragged card snaps to the 20-point grid."),
+    ],
+    stories: [
+      Story("Workflow", layout: .padded),
+      Story("Zoomed out", layout: .padded, ["zoom": .number(0.4), "selected": .text("")]),
+      Story("Nothing selected", layout: .padded, ["selected": .text("")]),
+    ],
+    render: { args, context in
+      let selected = Set(args.string("selected").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+      let graph = NodeGraph(
+        "Workflow", nodes: EditorStories.workflow.nodes, links: EditorStories.workflow.links,
+        selection: NodeGraphSelection(nodes: selected),
+        viewport: NodeGraphViewport(offset: SIMD2(24, 24), zoom: Float(args.number("zoom")))
+      )
+      graph.snapsToGrid = args.bool("snap")
+      var document = EditorStories.workflow
+      let log = context.action("edit", String.self)
+      graph.onEdit = { [unowned graph] edit in
+        log("\(edit)")
+        guard document.apply(edit), let ui = graph.context else { return }
+        graph.setNodes(document.nodes, ui)
+        graph.setLinks(document.links, ui)
+      }
+      graph.onSelectionChange = { selection in
+        context.write("selected", .text(selection.nodes.sorted().joined(separator: ", ")))
+      }
+      graph.onViewportChange = { viewport in
+        context.write("zoom", .number((Double(viewport.zoom) * 100).rounded() / 100))
+      }
+      return graph.frame(width: 1000, height: 300).border(.separator, width: 0.5)
+    },
+    snippet: { args in
+      "NodeGraph(\"Workflow\", nodes: document.nodes, links: document.links,\n          selection: $selection, viewport: $viewport) { edit in document.apply(edit) }"
     }
   )
 
