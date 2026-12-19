@@ -84,6 +84,9 @@ The first version for apps in repositories of their own.
 - An app with a target named `Agent` can depend on the library: target names are unique across a
   package graph, and the Agent app's target is now `AgentApp` (its product, and so `swift run
   Agent` and `.build/debug/Agent`, keep the name `Agent`).
+- `Tools/test.py` runs swift-testing tests declared at top level (`@Test func` outside a type):
+  it never listed them, so a target of only such tests ran nothing, and it now runs them as one
+  class per target, `<top level>`. A shard of swift-testing tests alone records its times too.
 - A tooltip (`.help`) on a control that rebuilds its own row when pressed no longer crashes: the
   window can report a hover leave to a hit view after its owner is freed, so `HelpElement`,
   `Button`, `ListRow`, `Picker`, `ColorWell`, `ReferenceChip`, `Chart`, the mention popup and dock
