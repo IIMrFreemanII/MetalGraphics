@@ -35,7 +35,7 @@ let package = Package(
     .library(name: "ReactiveUI", targets: ["ReactiveUI"]),
     .executable(name: "Demo", targets: ["Demo"]),
     .executable(name: "Storybook", targets: ["Storybook"]),
-    .executable(name: "Agent", targets: ["Agent"]),
+    .executable(name: "Agent", targets: ["AgentApp"]),
     .executable(name: "ImmediateStorybook", targets: ["ImmediateStorybook"]),
     .executable(name: "Profiler", targets: ["Profiler"]),
     .library(name: "ProfilerRuntime", targets: ["ProfilerRuntime"]),
@@ -190,15 +190,17 @@ let package = Package(
 
 
     // The chats and Claude Code for the apps, apart from them, driving one over its agent link:
-    // `swift run Agent`. See docs/AgentModule.md ▸ The Agent app.
+    // `swift run Agent`. See docs/AgentModule.md ▸ The Agent app. The target is `AgentApp`, not `Agent`: target names
+    // are unique across a package graph, and an app built on the library may well have an `Agent` target of its own.
     .executableTarget(
-      name: "Agent",
+      name: "AgentApp",
       dependencies: ["MetalGraphicsLib", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "MetalGraphicsAutomation"],
+      path: "Sources/Agent",
       swiftSettings: swiftSettings
     ),
     .testTarget(
       name: "AgentAppTests",
-      dependencies: ["Agent", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "MetalGraphicsAutomation", "MetalGraphicsLib",
+      dependencies: ["AgentApp", "MetalGraphicsAgent", "MetalGraphicsAgentUI", "MetalGraphicsAutomation", "MetalGraphicsLib",
                      "MetalGraphicsSmokeInProcess", "SmokeChecks", "MetalGraphicsSmoke"],
       swiftSettings: swiftSettings
     ),
