@@ -46,11 +46,12 @@ final class NodeGraphTests: XCTestCase {
   private var viewports: [NodeGraphViewport] = []
 
   private func harness(
-    links: [NodeGraphLink] = [], groups: [NodeGraphGroup] = [], selection: NodeGraphSelection = .empty
+    nodes: [NodeGraphNode] = NodeGraphTests.nodes, links: [NodeGraphLink] = [], groups: [NodeGraphGroup] = [],
+    selection: NodeGraphSelection = .empty, minimap: Bool = false
   ) -> (UIHarness, NodeGraph) {
     let graph = NodeGraph(
-      "Test graph", nodes: Self.nodes, links: links, groups: groups, selection: selection,
-      viewport: NodeGraphViewport(offset: SIMD2(20, 20), zoom: 1)
+      "Test graph", nodes: nodes, links: links, groups: groups, selection: selection,
+      viewport: NodeGraphViewport(offset: SIMD2(20, 20), zoom: 1), minimap: minimap
     )
     graph.onEdit = { [unowned self] in self.edits.append($0) }
     graph.onSelectionChange = { [unowned self] in self.selections.append($0) }
@@ -427,5 +428,210 @@ final class NodeGraphTests: XCTestCase {
     graph.setNodes(moved, h.context)
     h.step()
     XCTAssertEqual(h.renders, renders + 1)
+  }
+
+  // MARK: Collapsed cards
+
+  /// The nodes with `ids` collapsed.
+  static func collapsed(_ ids: Set<String>) -> [NodeGraphNode] {
+    nodes.map { n in var n = n; n.content.isCollapsed = ids.contains(n.id); return n }
+  }
+
+  func testACollapsedCardIsItsHeaderWithItsSocketsAtItsEnds() {
+    var content = Self.nodes[1].content
+    content.isCollapsed = true
+    XCTAssertEqual(NodeCardMetrics.size(of: content), SIMD2(180, 28))
+    XCTAssertEqual(NodeCardMetrics.inputSocket(0, of: content), SIMD2(0, 14))
+    XCTAssertEqual(NodeCardMetrics.inputSocket(1, of: content), SIMD2(0, 14), "every input at the one dot")
+    XCTAssertNil(
+      NodeGraphGeometry.socket(near: SIMD2(400, 14), in: Self.collapsed(["b"]), radius: 11),
+      "its dot is no socket to drag from"
+    )
+    XCTAssertEqual(
+      NodeGraphGeometry.target(for: .output("a", 0), at: SIMD2(450, 14), nodes: Self.collapsed(["b"]), index: Self.index, snap: 22),
+      .input("b", 0), "dropped on it, a wire takes its one input that fits"
+    )
+  }
+
+  func testClickingAChevronAsksToCollapseOrExpandThatCard() {
+    let (h, graph) = self.harness()
+    h.click(at: SIMD2(30, 34))
+    XCTAssertEqual(self.edits, [.collapse(["a"], true)])
+    XCTAssertEqual(graph.selection, .empty, "the chevron does not select")
+    graph.setNodes(Self.collapsed(["a"]), h.context)
+    h.click(at: SIMD2(30, 34))
+    XCTAssertEqual(self.edits.last, .collapse(["a"], false))
+  }
+
+  func testOptionCCollapsesTheSelectionOrExpandsItWhenAllAreCollapsed() {
+    let (h, graph) = self.harness()
+    h.click(at: SIMD2(300, 350))
+    graph.select(nodes: ["a", "b"])
+    h.press("c", characters: "ç", modifiers: .option)
+    XCTAssertEqual(self.edits, [.collapse(["a", "b"], true)])
+    graph.setNodes(Self.collapsed(["a", "b"]), h.context)
+    h.press("c", characters: "ç", modifiers: .option)
+    XCTAssertEqual(self.edits.last, .collapse(["a", "b"], false))
+  }
+
+  func testTheDocumentCollapsesCardsButNotReroutes() {
+    var doc = NodeGraphDocument(nodes: Self.nodes, links: [Self.ab])
+    XCTAssertTrue(doc.apply(.collapse(["a", "b"], true)))
+    XCTAssertEqual(doc.nodes.filter(\.content.isCollapsed).map(\.id), ["a", "b"])
+    XCTAssertFalse(doc.apply(.collapse(["a"], true)), "already collapsed")
+    let id = doc.insertReroute(into: NodeGraphLink(from: "a", 0, to: "b", 0), at: SIMD2(320, 40))!
+    XCTAssertFalse(doc.apply(.collapse([id], true)))
+  }
+
+  func testACollapsedCardsChevronIsAnAutomationItem() {
+    let (_, graph) = self.harness(nodes: Self.collapsed(["c"]))
+    let items = graph.automationItems()
+    XCTAssertTrue(items.contains { $0.type == "GraphNodeToggle" && $0.label == "Collapse Load" })
+    XCTAssertTrue(items.contains { $0.type == "GraphNodeToggle" && $0.label == "Expand Save" })
+    XCTAssertFalse(items.contains { $0.label == "Save.image" }, "a collapsed card offers no socket alone")
+  }
+
+  // MARK: Reroutes
+
+  func testTheDocumentSplitsALinkWithARerouteOfItsType() {
+    var doc = NodeGraphDocument(nodes: Self.nodes, links: [Self.ab])
+    XCTAssertTrue(doc.apply(.insertReroute(Self.ab, at: SIMD2(322, 40))))
+    let reroute = try! XCTUnwrap(doc.nodes.first { $0.id == "reroute1" })
+    XCTAssertEqual(reroute.content.kind, .reroute)
+    XCTAssertEqual(reroute.content.title, "Reroute 1")
+    XCTAssertEqual(reroute.content.hue, .blue, "the output's hue")
+    XCTAssertEqual(reroute.position, SIMD2(300, 29), "centred on the point")
+    XCTAssertEqual(reroute.size, NodeCardMetrics.rerouteSize)
+    XCTAssertEqual(reroute.inputPoint(0), SIMD2(300, 40))
+    XCTAssertEqual(reroute.outputPoint(0), SIMD2(344, 40))
+    XCTAssertEqual(Set(doc.links), [
+      NodeGraphLink(from: "a", 0, to: "reroute1", 0), NodeGraphLink(from: "reroute1", 0, to: "b", 0),
+    ])
+    XCTAssertFalse(doc.apply(.connect(NodeGraphLink(from: "reroute1", 0, to: "b", 1))), "it carries IMAGE, not MASK")
+    XCTAssertFalse(doc.apply(.insertReroute(Self.ab, at: .zero)), "the link is gone")
+    XCTAssertEqual(doc.insertReroute(into: NodeGraphLink(from: "reroute1", 0, to: "b", 0), at: SIMD2(370, 40)), "reroute2")
+  }
+
+  func testOptionClickingAWireAsksForARerouteThere() {
+    let (_, graph) = self.harness(links: [Self.ab])
+    graph.begin(at: SIMD2(345, 60), reroute: true)
+    graph.end(at: SIMD2(345, 60))
+    XCTAssertEqual(self.edits, [.insertReroute(Self.ab, at: SIMD2(325, 40))])
+    XCTAssertTrue(graph.insertReroute(into: Self.ab))
+    guard case .insertReroute(_, let middle)? = self.edits.last else { return XCTFail("no reroute asked for") }
+    XCTAssertEqual(middle.x, 325, accuracy: 0.5, "with no point, the middle of its route")
+    XCTAssertFalse(graph.insertReroute(into: NodeGraphLink(from: "a", 0, to: "c", 0)), "no such link")
+  }
+
+  func testAReroutesEndsAreSocketsAndItsMiddleMovesIt() {
+    var doc = NodeGraphDocument(nodes: Self.nodes, links: [Self.ab])
+    doc.insertReroute(into: Self.ab, at: SIMD2(322, 40))
+    let (h, _) = self.harness(nodes: doc.nodes, links: doc.links)
+    // The pill spans view (320, 49) to (364, 71).
+    h.drag(from: SIMD2(342, 60), to: SIMD2(362, 100))
+    guard case .move(let move)? = self.edits.last else { return XCTFail("the middle did not move it") }
+    XCTAssertEqual(Array(move.positions.keys), ["reroute1"])
+    h.drag(from: SIMD2(364, 60), to: SIMD2(420, 260))
+    XCTAssertEqual(self.edits.last, .connect(NodeGraphLink(from: "reroute1", 0, to: "c", 0)), "its right end wires on")
+  }
+
+  // MARK: Run states and previews
+
+  func testABadgeSaysWhatTheStateIs() {
+    func badge(_ state: NodeCardState?, _ status: String? = nil) -> String? {
+      NodeCardLayout.badge(NodeCardContent(title: "K", status: status, state: state))
+    }
+    XCTAssertEqual(badge(.queued), "queued")
+    XCTAssertEqual(badge(.running(step: 3, total: 20)), "3/20")
+    XCTAssertEqual(badge(.running(step: 0, total: 0), "loading"), "loading")
+    XCTAssertEqual(badge(.cached), "cached")
+    XCTAssertEqual(badge(.done(seconds: 1.25), "2 images"), "1.3s · 2 images")
+    XCTAssertNil(badge(.failed("Out of memory")), "the warning sign alone")
+    XCTAssertEqual(badge(nil, "12 / 20"), "12 / 20")
+  }
+
+  func testARunningCardIsRingedInTheWarningHueAndAFailedOneInTheDestructive() {
+    func ring(_ state: NodeCardState?) -> SIMD4<UInt8> {
+      let card = [NodeGraphNode("x", at: .zero, NodeCardContent(title: "Upscale", inputs: [Self.image], state: state))]
+      let graph = NodeGraph("States", nodes: card, viewport: NodeGraphViewport(offset: SIMD2(20, 20), zoom: 2))
+      let h = UIHarness(size: SIMD2(600, 300)) { graph.frame(width: 600, height: 300) }
+      // The bottom edge, halfway along: inside the 2-point ring (4 at zoom 2).
+      return h.pixel(at: SIMD2(20 + 250, 20 + 60 * 2 - 1.5))
+    }
+    func spread(_ p: SIMD4<UInt8>) -> Int { Int(max(p.x, p.y, p.z)) - Int(min(p.x, p.y, p.z)) }
+    let idle = ring(nil), running = ring(.running(step: 1, total: 4)), failed = ring(.failed("x"))
+    XCTAssertLessThan(spread(idle), 40, "a grey hairline")
+    XCTAssertGreaterThan(spread(running), 80)
+    XCTAssertGreaterThan(running.y, running.z, "warm: more green than blue")
+    XCTAssertGreaterThan(spread(failed), 80)
+    XCTAssertGreaterThan(failed.x, failed.y, "red")
+  }
+
+  func testAPreviewInsideGrowsTheCardAndOneBelowHangsUnderIt() throws {
+    var content = NodeCardContent(title: "Save", inputs: [Self.image])
+    let plain = NodeCardMetrics.size(of: content)
+    content.preview = NodeCardPreview(nil, height: 120)
+    XCTAssertEqual(NodeCardMetrics.size(of: content).y, plain.y + 124)
+    XCTAssertEqual(NodeCardMetrics.overhang(of: content), 0)
+    let image = NSImage(size: NSSize(width: 40, height: 20), flipped: false) { rect in
+      NSColor.red.setFill()
+      rect.fill()
+      return true
+    }
+    let texture = try XCTUnwrap(ImageManager.shared.texture(for: image))
+    content.preview = NodeCardPreview(texture, height: 90, placement: .below)
+    XCTAssertEqual(NodeCardMetrics.size(of: content), plain, "below, it is not part of the card")
+    XCTAssertEqual(NodeCardMetrics.overhang(of: content), 98)
+    XCTAssertEqual(NodeCardPreview(texture, height: 90, placement: .below), content.preview)
+    XCTAssertNotEqual(NodeCardPreview(nil, height: 90, placement: .below), content.preview)
+
+    // Drawn: red under the card, from 8 points below it.
+    let graph = NodeGraph("Preview", nodes: [NodeGraphNode("s", at: .zero, content)],
+                          viewport: NodeGraphViewport(offset: SIMD2(20, 20), zoom: 1))
+    let h = UIHarness(size: SIMD2(400, 300)) { graph.frame(width: 400, height: 300) }
+    let below = h.pixel(at: SIMD2(20 + 125, 20 + plain.y + 8 + 45))
+    XCTAssertGreaterThan(Int(below.x), Int(below.z) + 100, "the image")
+  }
+
+  // MARK: Minimap
+
+  func testTheMinimapMapsTheGraphAndTheViewIntoItsCorner() throws {
+    let viewport = NodeGraphViewport(offset: SIMD2(20, 20), zoom: 1)
+    let map = try XCTUnwrap(NodeGraphMinimap(
+      content: NodeGraphGeometry.bounds(of: Self.nodes), viewport: viewport, viewSize: SIMD2(800, 400)
+    ))
+    XCTAssertEqual(map.origin, SIMD2(588, 258), "12 from the bottom-right corner")
+    let p = SIMD2<Float>(123, 45)
+    XCTAssertEqual(map.toGraph(map.toView(p)).x, p.x, accuracy: 0.01)
+    XCTAssertEqual(map.toGraph(map.toView(p)).y, p.y, accuracy: 0.01)
+    for corner in [viewport.toGraph(.zero), viewport.toGraph(SIMD2(800, 400))] {
+      XCTAssertTrue(map.contains(map.toView(corner)), "what is in view is on the map")
+    }
+    XCTAssertNil(NodeGraphMinimap(content: nil, viewport: viewport, viewSize: SIMD2(200, 120)), "no room")
+  }
+
+  func testClickingOrDraggingTheMinimapMovesTheViewThere() throws {
+    let (h, graph) = self.harness(minimap: true)
+    let map = try XCTUnwrap(graph.minimap())
+    let point = SIMD2<Float>(688, 323)
+    h.mouseDown(at: point)
+    let target = map.toGraph(point)
+    XCTAssertEqual(graph.viewport.toGraph(SIMD2(400, 200)).x, target.x, accuracy: 0.01, "centred there")
+    XCTAssertEqual(graph.viewport.toGraph(SIMD2(400, 200)).y, target.y, accuracy: 0.01)
+    h.mouseDrag(to: point + SIMD2(30, 0))
+    h.mouseUp(at: point + SIMD2(30, 0))
+    XCTAssertEqual(graph.viewport.toGraph(SIMD2(400, 200)).x, map.toGraph(point + SIMD2(30, 0)).x, accuracy: 0.01,
+                   "following the drag over the map as it was at the press")
+    XCTAssertTrue(self.edits.isEmpty)
+    XCTAssertEqual(graph.selection, .empty)
+    XCTAssertTrue(graph.automationItems().contains { $0.type == "GraphMinimap" && $0.label == "Minimap" })
+    graph.setShowsMinimap(false, h.context)
+    XCTAssertFalse(graph.automationItems().contains { $0.type == "GraphMinimap" })
+  }
+
+  func testARoutesMidpointIsHalfwayAlongIt() {
+    let route = NodeWireRouter.route(from: SIMD2(0, 0), to: SIMD2(100, 0), style: .straight)
+    XCTAssertEqual(route.midpoint.x, 50, accuracy: 0.01)
+    XCTAssertEqual(route.midpoint.y, 0, accuracy: 0.01)
   }
 }

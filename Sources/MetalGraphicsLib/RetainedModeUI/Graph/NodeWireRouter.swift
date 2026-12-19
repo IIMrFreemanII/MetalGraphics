@@ -124,6 +124,33 @@ public struct NodeWireRoute: Equatable, Sendable {
   }
 
   /// How far `point` is from the wire as it is drawn.
+  /// The point halfway along it: where a Reroute put on it with no point given goes.
+  public var midpoint: SIMD2<Float> {
+    var length: Float = 0
+    var last: SIMD2<Float>?
+    self.walk { p in
+      if let a = last { length += simd_distance(a, p) }
+      last = p
+    }
+    var travelled: Float = 0
+    var result = self.count > 0 ? self.storage[0] : .zero
+    var done = false
+    last = nil
+    self.walk { p in
+      guard !done else { return }
+      if let a = last {
+        let step = simd_distance(a, p)
+        if travelled + step >= length * 0.5, step > 0 {
+          result = a + (p - a) * ((length * 0.5 - travelled) / step)
+          done = true
+        }
+        travelled += step
+      }
+      last = p
+    }
+    return result
+  }
+
   public func distance(to point: SIMD2<Float>) -> Float {
     var best = Float.greatestFiniteMagnitude
     var last: SIMD2<Float>?

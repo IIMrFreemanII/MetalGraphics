@@ -22,8 +22,9 @@ public enum NodeGraphGeometry {
   ) -> NodeGraphPort? {
     var best: NodeGraphPort?
     var bestDistance = radius * radius
-    for node in nodes {
-      // A socket's dot sits on the card's edge: skip cards the point is nowhere near.
+    for node in nodes where !node.content.isCollapsed {
+      // A socket's dot sits on the card's edge: skip cards the point is nowhere near. A collapsed
+      // card's dots stand for all its sockets, so none is taken there.
       let size = node.size
       let local = point - node.position
       guard local.x > -radius, local.x < size.x + radius, local.y > -radius, local.y < size.y + radius else { continue }
@@ -145,8 +146,8 @@ public enum NodeGraphGeometry {
   }
 
   /// Where a wire dragged from `from` and let go at `point` would join, or nil: the nearest socket
-  /// on the other side within `snap` that accepts it (not on its own node); else, when the point
-  /// is on a node with exactly one such socket, that one.
+  /// on the other side within `snap` that accepts it (not on its own node, nor a collapsed card's);
+  /// else, when the point is on a node with exactly one such socket, that one.
   public static func target(
     for from: NodeGraphPort, at point: SIMD2<Float>, nodes: [NodeGraphNode], index: [String: Int], snap: Float
   ) -> NodeGraphPort? {
@@ -159,7 +160,7 @@ public enum NodeGraphGeometry {
     }
     var best: NodeGraphPort?
     var bestDistance = snap * snap
-    for node in nodes {
+    for node in nodes where !node.content.isCollapsed {
       let count = side == .input ? node.content.inputs.count : node.content.outputs.count
       for i in 0 ..< count where fits(node, i) {
         let centre = side == .input ? node.inputPoint(i) : node.outputPoint(i)
@@ -211,6 +212,16 @@ public enum NodeGraphGeometry {
       if local.x >= 0, local.x <= g.size.x, local.y >= barTop, local.y <= barBottom { return (i, .title) }
     }
     return nil
+  }
+
+  /// The card whose chevron is at `point`: the topmost card that can collapse with its header's
+  /// leading 21 points there.
+  public static func chevron(at point: SIMD2<Float>, in nodes: [NodeGraphNode]) -> Int? {
+    guard let i = self.node(at: point, in: nodes), let box = NodeCardMetrics.chevron(of: nodes[i].content) else {
+      return nil
+    }
+    let local = point - nodes[i].position
+    return local.x >= box.min.x && local.y >= box.min.y && local.x <= box.max.x && local.y <= box.max.y ? i : nil
   }
 
   /// Snaps `value` to the nearest multiple of `grid` (a grid of 0 or less leaves it).

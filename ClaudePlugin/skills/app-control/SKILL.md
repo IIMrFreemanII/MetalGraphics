@@ -48,8 +48,12 @@ beside another label (`"label": "Delete", "within": "Milk"`).
 
 A node graph (`NodeGraph`) shows each card in view as an item of type `GraphNode` (its title) and
 each socket as a `GraphSocket` (`title.socket`), and each group by its title bar as a
-`GraphGroup`, so `act` clicks and drags them by label; the `graph.*` commands (`graph.inspect`,
-`select`, `viewport`, `move`, `connect`, `disconnect`, `delete`, `group`, `moveGroup`, `resizeGroup`) edit it through the app's own `onEdit`, when the app serves them.
+`GraphGroup`, a card's chevron as a `GraphNodeToggle` (`Collapse title`, `Expand title`) and the
+minimap as a `GraphMinimap` (`Minimap`), so `act` clicks and drags them by label; the `graph.*`
+commands (`graph.inspect`, `select`, `viewport` (also `center`), `move`, `connect`, `disconnect`,
+`delete`, `group`, `moveGroup`, `resizeGroup`, `collapse`, `reroute`) edit it through the app's own
+`onEdit`, when the app serves them. `graph.inspect` reports each card's `kind`, `collapsed`, run
+`state` and `preview`.
 
 An AppKit view in the tree (`NativeView`, a web view or a PDF) is one element of type `NativeView`,
 named by its host's `label`; its `value` says where the view was placed (`frame`, `clip`) or

@@ -51,7 +51,15 @@ The first version for apps in repositories of their own.
   Groups: `NodeGraph(…groups:)`, `NodeGraphGroup`, `NodeGraphGroupMove`, `NodeGraphGroupPart`,
   `NodeGraphSelection.group`, the edits `.group`, `.moveGroup`, `.resizeGroup`, `.deleteGroup`,
   `NodeGraphGeometry.members`, `groupFrame(around:)`, `groupHandle(at:)`; `graph.group`,
-  `graph.moveGroup`, `graph.resizeGroup`.
+  `graph.moveGroup`, `graph.resizeGroup`. Reroutes, collapsed cards, run states, previews and the
+  minimap: `NodeCardContent`'s `kind` (`NodeCardKind`), `isCollapsed`, `state` (`NodeCardState`),
+  `preview` (`NodeCardPreview`), `NodeCardContent.reroute(_:hue:type:)`, `NodeCardMetrics`'
+  `collapsedWidth`, `rerouteSize`, `overhang(of:)`, `chevron(of:)`; `NodeCardDrawing.draw(…linkCount:)`;
+  the edits `.collapse` and `.insertReroute`, `NodeGraphDocument.insertReroute(into:at:)`;
+  `NodeGraph(…minimap:)`, `setShowsMinimap`, `setCollapsed`, `toggleCollapseSelection`,
+  `insertReroute(into:at:)`, `centre(on:)`, `NodeGraphMinimap`, `NodeGraphViewport.centred(on:in:)`,
+  `NodeGraphGeometry.chevron(at:in:)`, `NodeWireRoute.midpoint`; `graph.collapse`, `graph.reroute`,
+  `graph.viewport`'s `center`.
 - `AutomationChildEnvironment`: the environment for an app another app launches.
 - The agent link's `protocolVersion` (1), `AgentProjectRoot`.
 - The scene viewport's selection outline: `SceneDrawOptions.selection` (`SceneSelectionStyle`:

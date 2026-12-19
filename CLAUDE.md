@@ -72,7 +72,7 @@ Both live in repositories of their own beside this one since December 2026 (`../
 
 ## Node graph
 
-`NodeGraph` (node cards and wires, panned, zoomed and wired; controlled: edits go to the app through `onEdit`; the `graph.*` commands): `docs/NodeGraph.md`.
+`NodeGraph` (node cards and wires, panned, zoomed and wired, with groups, Reroutes, collapsed cards, run states, previews and a minimap; controlled: edits go to the app through `onEdit`; the `graph.*` commands): `docs/NodeGraph.md`.
 
 ## Immediate mode
 

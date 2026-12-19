@@ -1,5 +1,5 @@
 {
-  "name": "the node graph story: a card clicked by its title, a wire removed and put back, a group clicked by its title, the right-angle style and the zoomed-out cards through graph.* (JSON)",
+  "name": "the node graph story: a card clicked by its title, a wire removed and put back, a group clicked by its title, a collapsed card expanded by its chevron, a Reroute put on a wire, the minimap clicked, the right-angle style and the zoomed-out cards through graph.* (JSON)",
   "steps": [
     {"run": "storybook.select", "arguments": {"story": "NodeGraph/Workflow"}, "expectResult": [{"path": "story.id", "equals": "NodeGraph/Workflow"}]},
     {"wait": {"shown": "KSampler", "type": "GraphNode"}},
@@ -9,6 +9,12 @@
     {"run": "graph.connect", "arguments": {"graph": "Workflow", "from": "decode", "output": 0, "to": "save", "input": 0}, "expectResult": [{"path": "links", "contains": {"from": "decode", "output": 0, "to": "save", "input": 0}}]},
     {"click": {"label": "Output", "type": "GraphGroup"}},
     {"run": "graph.inspect", "arguments": {"graph": "Workflow"}, "expectResult": [{"path": "selection.group", "equals": "output"}]},
+    {"run": "graph.inspect", "arguments": {"graph": "Workflow"}, "expectResult": [{"path": "nodes.2.collapsed", "equals": true}, {"path": "nodes.4.state.kind", "equals": "running"}, {"path": "minimap.shown", "equals": true}]},
+    {"click": {"label": "Expand Negative Prompt", "type": "GraphNodeToggle"}},
+    {"run": "graph.inspect", "arguments": {"graph": "Workflow"}, "expectResult": [{"path": "nodes.2.collapsed", "equals": false}]},
+    {"run": "graph.reroute", "arguments": {"graph": "Workflow", "to": "save", "input": 0}, "expectResult": [{"path": "nodes.count", "equals": 10}, {"path": "links", "contains": {"from": "reroute2", "output": 0, "to": "save", "input": 0}}]},
+    {"click": {"label": "Minimap", "type": "GraphMinimap"}},
+    {"run": "graph.inspect", "arguments": {"graph": "Workflow"}, "expectResult": [{"path": "nodes.count", "equals": 10}, {"path": "selection.nodes", "equals": []}]},
     {"run": "storybook.select", "arguments": {"story": "NodeGraph/Right-angle wires"}, "expectResult": [{"path": "story.id", "equals": "NodeGraph/Right-angle wires"}]},
     {"run": "graph.inspect", "arguments": {"graph": "Workflow"}, "expectResult": [{"path": "wireStyle", "equals": "rightAngle"}, {"path": "detail", "equals": "full"}]},
     {"run": "graph.viewport", "arguments": {"graph": "Workflow", "zoom": 0.4}, "expectResult": [{"path": "detail", "equals": "title"}]}
