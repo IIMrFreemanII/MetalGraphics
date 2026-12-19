@@ -76,6 +76,37 @@ final class SkillExamplesTests: XCTestCase {
     XCTAssertTrue(h.overlayAll(RenameSheet.self).isEmpty)
   }
 
+  func testMenuItemsAreAHandlerMadeEachTimeItOpens() throws {
+    let sorter = SortMenu()
+    let h = UIHarness(size: float2(400, 300)) { sorter }
+    XCTAssertNotNil(h.settle())
+    let menu = try XCTUnwrap(h.first(Menu.self))
+    XCTAssertNotNil(menu.items, "armed on mount")
+    menu.open()
+    XCTAssertNotNil(h.settle())
+    let items = h.overlayAll(MenuItem.self)
+    XCTAssertEqual(items.map(\.isChecked), [true, false, false], "made from the state when it opens")
+    items[1].action?()
+    XCTAssertNotNil(h.settle())
+    XCTAssertEqual(sorter.sort, "Date")
+    XCTAssertTrue(h.all(Text.self).contains { $0.mounted && $0.text == "Sort: Date" }, "the title follows the state")
+
+    // The context menu: its items are armed like the menu's, and reach the same state.
+    sorter.reversed = true
+    let context = try XCTUnwrap(h.first(ContextMenuElement.self))
+    context.open()
+    XCTAssertNotNil(h.settle())
+    let reset = try XCTUnwrap(h.overlayAll(MenuItem.self).last)
+    reset.action?()
+    XCTAssertEqual(sorter.sort, "Name")
+    XCTAssertFalse(sorter.reversed)
+
+    // Unmounted, the handlers go, so the menus hold no closure over the component.
+    sorter.unmount(h.context)
+    XCTAssertNil(menu.items)
+    XCTAssertNil(context.items)
+  }
+
   func testElementSizesItselfAndRedrawsOnlyOnAChange() {
     let meter = Meter(0.25)
     let h = UIHarness(size: float2(200, 100)) { meter.frame(width: 150) }
@@ -111,7 +142,7 @@ final class SkillExamplesTests: XCTestCase {
   /// region of that name in SkillExamples.swift, line for line (indentation aside).
   func testQuotedExamplesMatchTheCompiledOnes() throws {
     let regions = try Self.regions()
-    XCTAssertEqual(Set(regions.keys), ["component", "list", "model-list", "sheet", "element", "hand-built"])
+    XCTAssertEqual(Set(regions.keys), ["component", "list", "model-list", "sheet", "menu", "element", "hand-built"])
     var quoted: Set<String> = []
     for file in try Self.quotingFiles() {
       let text = try String(contentsOf: file, encoding: .utf8)

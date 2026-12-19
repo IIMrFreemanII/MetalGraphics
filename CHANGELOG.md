@@ -93,6 +93,9 @@ The first version for apps in repositories of their own.
   `NodeCardDrawing` (cards and wires for node-graph editors, in a view or in a canvas of your own).
   `Submenu` places its panel through `PopoverLayer`'s new `attachment: .beside` and
   `passThrough` options instead of an anchor proxy.
+- `Menu(title) { … }` and `.contextMenu { … }` in a `@Component` body: the title is reactive, and
+  the items closure is a handler, armed on mount, made each time the menu opens. `Menu.items` and
+  `ContextMenuElement.items` (settable), `Menu(_:)` and `contextMenu()` for items set later.
 
 ### Tools
 

@@ -370,6 +370,8 @@ A body is resolved when it is compiled, and holds only the library's elements (t
 
 - a list's row closure, `VList(items: self.notes) { note in NoteRow(note: note) }`;
 - a presentation's content, `.sheet(isPresented: $editing) { RenameSheet(name: $name) }`;
+- a menu's items, `Menu("Sort") { … }` and `.contextMenu { … }`: a handler, made each time the
+  menu opens;
 - a navigation destination, `.navigationDestination(for: Route.self) { RouteView(route: $0) }`
   or `NavigationLink { Detail() } label: { … }`;
 - outside any body: a scene's root closure, a `NavigationSplitView`'s pages made by a function

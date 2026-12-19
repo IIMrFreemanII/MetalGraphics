@@ -155,6 +155,41 @@ final class RenameSheet: SingleChildElement {
 - `.sheet(item: $selected)` needs a `@State` declared optional (F22). `<MetalGraphics>/docs/Modals.md` has
   alerts, confirmation dialogs, popovers and presentation windows.
 
+## Menus
+
+<!-- skill-example: menu -->
+```swift
+@Component
+final class SortMenu: SingleChildElement {
+  @State var sort: String = "Name"
+  @State var reversed: Bool = false
+
+  @UIElementBuilder var body: [UIElement] {
+    HStack(spacing: 8) {
+      Menu("Sort: " + self.sort) {
+        MenuItem("Name", checked: self.sort == "Name") { self.sort = "Name" }
+        MenuItem("Date", checked: self.sort == "Date") { self.sort = "Date" }
+        MenuSeparator()
+        MenuItem("Reverse Order", checked: self.reversed) { self.reversed.toggle() }
+      }
+      Text(self.reversed ? "Z to A" : "A to Z")
+        .contextMenu {
+          MenuItem("Reset") {
+            self.sort = "Name"
+            self.reversed = false
+          }
+        }
+    }
+  }
+}
+```
+
+- `Menu(title) { … }` and `.contextMenu { … }`: the items closure is a handler, made afresh each
+  time the menu opens, so its items read the state as it is then and their actions write it.
+  It may build components of your own, as a presentation's content may.
+- `MenuItem`, `MenuSeparator`, `MenuSectionHeader` and `Submenu(title) { … }` go inside;
+  `<MetalGraphics>/docs/DesignSystem.md` ▸ Components has their looks.
+
 ## Models
 
 `@Model` classes hold state components and windows share; a component reads one through
