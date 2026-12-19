@@ -330,8 +330,11 @@ import simd
       }
     case "scroll":
       let p = try point(), delta = try AutomationInspector.point(request["delta"])
-      try frame([.pointer(p, inView: true)])
+      // Held modifiers (⌘ to zoom a canvas) are down for the scroll and released after it.
+      let modifiers = try AutomationInspector.modifiers(request["modifiers"])
+      try frame(AutomationInput.flags(modifiers) + [.pointer(p, inView: true)])
       try frame([.scroll(lines: delta / 12, points: delta)])
+      if !modifiers.isEmpty { try frame(AutomationInput.flags(modifiers, releasing: true)) }
     default: throw AutomationError("unsupported_action", "Action must be click, type, key, drag, scroll, pointer, mouseDown, mouseUp, keyDown or keyUp")
     }
   }

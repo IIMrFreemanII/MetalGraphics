@@ -36,7 +36,7 @@ A launched session's preferences are its own, live too: `METALGRAPHICS_DEFAULTS_
 | `logs` | The app's output since the last call (`all: true`: from the start), the latest `lines` (100); `errors: true` keeps lines naming an error, warning or failure, `search` those holding a string. |
 | `windows` | Requires session. Returns window instance IDs, scenes and sizes. |
 | `inspect` | Session, window and optional element/label/type/role filters, `labelContains`, `labelled: true` (only what has a label or takes an action), visibility and limit. Returns IDs, parent IDs, labels, values, state (`enabled`, `focused`, and `selected` for a list row or a picker's segment), geometry and supported actions. |
-| `act` | Session, window, action and element/label/point. Supports click, type, key, drag and scroll. Returns `changes`. An optional `refuse` (`inside`: element type names, `menus`: menu words) makes it fail with `refused_target` instead of reaching those elements, what they presented, the focus inside them, or such menu items: the agent's `ui_act` passes the chat panel. |
+| `act` | Session, window, action and element/label/point. Supports click, type, key, drag and scroll; `modifiers` are held for a click, a drag or a scroll (⌘-scroll zooms a canvas). Returns `changes`. An optional `refuse` (`inside`: element type names, `menus`: menu words) makes it fail with `refused_target` instead of reaching those elements, what they presented, the focus inside them, or such menu items: the agent's `ui_act` passes the chat panel. |
 | `batch` | Session, optional default window and actions. Each action has an op. Stops at first error and reports completed results, and the whole batch's `changes`. |
 | `wait` | A condition, polled until it holds or `timeout` seconds (5) pass; fails with the last observation. See below. |
 | `<app>_<tool>` | An app's agent tools, published per launched session from its `agent.tools` (for example `renderer_scene_inspect`, `storybook_story_select`); a call runs the session's `agent.call`. A second session of the same app gets `<app>_<session prefix>_<tool>`, and every one takes an optional `session`. The list changes as sessions open and close (`notifications/tools/list_changed`). |
@@ -271,6 +271,39 @@ title) with a `GraphGroupResize` on its corner (`title resize`); at full detail 
 | `graph.disconnect` | `to`, `input`: the link arriving there; `socket_not_found` |
 | `graph.delete` | `nodes` (ids), or none for the selection, as Delete: the selected wire, else the selected group (its cards stay), else the cards; `nothing_selected` |
 | `graph.activate` | `node` (its middle unless `at`), or `at` (a graph point) alone: a double click |
+
+### Media views
+
+An app with an `ImageViewer`, a `MaskPainter` or a `MediaPlayer` (`docs/MediaViews.md`; the
+Storybook's *Media* stories) serves these by merging `MediaAutomation.commands`
+(`Sources/MetalGraphicsAutomation/MediaAutomation.swift`).
+
+**Finding an element.** Each is found by its label: `viewer`, `mask` or `player`, the newest when
+left out. Each command runs on the element's own thread through the paths its input takes, so a
+change reaches the app's bindings and `onStroke` as a drag would. Each returns the element's
+`*.inspect`.
+
+**By label:**
+- an `ImageViewerImage` (`label image`), and in split mode an `ImageViewerDivider` (`label divider`);
+- a `MaskCanvas` (`label canvas`): drag on it to paint;
+- an audio player's `MediaPlayButton` (`Play` or `Pause`) and `Waveform` (`label waveform`);
+- a video player's `NativeView`, under its label.
+
+**Errors:** `viewer_not_found`, `mask_not_found` and `player_not_found`, each listing the labels;
+`invalid_argument`.
+
+| Command | Arguments |
+| --- | --- |
+| `image.list`, `mask.list`, `media.list` | none: the labels mounted, newest last |
+| `image.inspect` | `viewer`: `mode`, `zoom`, `offset`, `percent` (100 is actual size), `fitted`, `split`, the pixel sizes of `image`, `compare` and `difference`, `frame` (where the image is drawn), `size` |
+| `image.zoom` | `to` (a zoom, 1 fitted; `"fit"`; `"actual"`) with an optional `anchor` (`[x, y]` from the middle), or `step` (1 in, -1 out): as ⌘-scroll, F, `0`, `=` `-` |
+| `image.pan` | `by` (`[x, y]` view points): as a drag |
+| `image.split` | `to` (0 to 1): the divider, as a drag in split mode; `invalid_argument` in another mode |
+| `mask.inspect` | `mask`: `strokes` (the count), `brush`, `erasing`, `base`, `image` (pixel size), `coverage` (the share painted) |
+| `mask.stroke` | `points` (`[[x, y], …]`, 0 to 1 across and down the image), `width` and `erase` (the painter's when left out): one stroke, as a drag, reported to `onStroke` |
+| `media.inspect` | `player`: `kind` (`audio`, `video`), `name`, `duration`, `position` (seconds), `playing`, `muted`, `peaks` (the waveform's count) |
+| `media.play`, `media.pause`, `media.toggle` | `player`: as the button or Space |
+| `media.seek` | `to` (seconds) or `fraction` (0 to 1): as a press on the waveform |
 
 ### ImmediateStorybook
 

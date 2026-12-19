@@ -1,0 +1,26 @@
+{
+  "name": "the media stories: an image zoomed (by ⌘-scroll too) and its divider moved, a mask stroke painted and undone by its button, a muted tone played, paused and sought, through image.*, mask.* and media.* (JSON)",
+  "steps": [
+    {"run": "storybook.select", "arguments": {"story": "ImageViewer/Split"}, "expectResult": [{"path": "story.id", "equals": "ImageViewer/Split"}]},
+    {"wait": {"shown": "Photo divider", "type": "ImageViewerDivider"}},
+    {"run": "image.zoom", "arguments": {"viewer": "Photo", "to": 2}, "expectResult": [{"path": "zoom", "equals": 2}]},
+    {"run": "image.zoom", "arguments": {"viewer": "Photo", "to": "fit"}, "expectResult": [{"path": "fitted", "equals": true}]},
+    {"run": "image.split", "arguments": {"viewer": "Photo", "to": 0.3}, "expectResult": [{"path": "split", "approximately": 0.3, "tolerance": 0.001}]},
+    {"run": "storybook.select", "arguments": {"story": "ImageViewer/Image"}, "expectResult": [{"path": "story.id", "equals": "ImageViewer/Image"}]},
+    {"wait": {"shown": "Photo image", "type": "ImageViewerImage"}},
+    {"act": {"action": "scroll", "label": "Photo image", "type": "ImageViewerImage", "delta": [0, 40], "modifiers": ["command"]}},
+    {"run": "image.inspect", "arguments": {"viewer": "Photo"}, "expectResult": [{"path": "zoom", "greaterThan": 1.2}]},
+    {"run": "storybook.select", "arguments": {"story": "MaskPainter/Painted"}, "expectResult": [{"path": "story.id", "equals": "MaskPainter/Painted"}]},
+    {"wait": {"shown": "Mask canvas", "type": "MaskCanvas"}},
+    {"run": "mask.stroke", "arguments": {"mask": "Mask", "points": [[0.1, 0.1], [0.3, 0.2]]}, "expectResult": [{"path": "strokes", "equals": 3}]},
+    {"click": {"label": "Undo Stroke"}},
+    {"run": "mask.inspect", "arguments": {"mask": "Mask"}, "expectResult": [{"path": "strokes", "equals": 2}]},
+    {"run": "storybook.select", "arguments": {"story": "MediaPlayer/Audio"}, "expectResult": [{"path": "story.id", "equals": "MediaPlayer/Audio"}]},
+    {"run": "storybook.setArg", "arguments": {"name": "muted", "value": true}},
+    {"wait": {"shown": "Play", "type": "MediaPlayButton"}},
+    {"click": {"label": "Play", "type": "MediaPlayButton"}},
+    {"run": "media.inspect", "arguments": {"player": "Tone"}, "expectResult": [{"path": "playing", "equals": true}, {"path": "muted", "equals": true}]},
+    {"run": "media.pause", "arguments": {"player": "Tone"}, "expectResult": [{"path": "playing", "equals": false}]},
+    {"run": "media.seek", "arguments": {"player": "Tone", "fraction": 0.5}, "expectResult": [{"path": "position", "approximately": 1.5, "tolerance": 0.05}]}
+  ]
+}

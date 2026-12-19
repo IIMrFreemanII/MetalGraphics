@@ -239,6 +239,20 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   (`minimap: true`): 200 by 130 on the `.floatingPanel` glass with the popover shadow and a
   hairline `.border`, groups at 18% and cards at 70% of their hues, the part in view in
   `.selection` with a 1 pt `.accent` edge (AIStudio's). `docs/NodeGraph.md`.
+- **Media** (`docs/MediaViews.md`):
+  - **`ImageViewer`**: the image fitted with 24 points round it under the popover shadow. The
+    split's divider is 2 points of `.controlKnob` with a 28-point `.controlKnob` knob (control
+    shadow) and ‹ › in `.label`. "A" and "B" sit in tooltip-glass capsules, 20 points in from the
+    bottom corners. Placeholders are `.tertiaryLabel` and `.secondaryLabel` subheadline.
+  - **`MaskPainter`**: the mask in `.destructive` at 50% over the image. The brush ring is a 1.2-point
+    `.label` stroke (`.secondaryLabel` erasing) over a 3-point `.contentBackground` one.
+  - **`MediaPlayer`**: waveform bars at 70% of their slot, rounded, played in `.accent` and the rest
+    in `.tertiaryLabel`. The play button is an `.accent` circle (44, or 28 compact) with the theme's
+    play and pause icons in `.accentForeground`. The time is `.secondaryLabel` (title3, or footnote
+    compact) and the name `.tertiaryLabel` subheadline. The compact row is on `.controlBackground`
+    at radius `md`.
+  - Departures from AIStudio: the divider and knob were white, and are the knob role here; a
+    video's controls are AVKit's.
 - **Navigation**: `Sidebar(title:)`, `SidebarTitle`, `SidebarLink`, `NavigationBar` in place, and
   `.toolbar(leading:trailing:)` for a page's items in its stack's bar, in the title bar's row
   when the bar is at the window's top. Nothing in the bar is drawn over anything else: with too

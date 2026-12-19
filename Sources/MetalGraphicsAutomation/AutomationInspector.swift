@@ -196,6 +196,15 @@ final class AutomationInspector: @unchecked Sendable {
                "selected": .array(graph.selection.nodes.sorted().map { .string($0) }),
                "zoom": .number(Double(graph.viewport.zoom))]
     }
+    else if let viewer = element as? ImageViewer {
+      value = ["mode": .string(viewer.mode.rawValue), "percent": .number(Double(viewer.zoom.percent(fit: viewer.fit))),
+               "split": .number(Double(viewer.split))]
+    }
+    else if let painter = element as? MaskPainter { value = ["strokes": .number(Double(painter.strokes.count))] }
+    else if let player = element as? MediaPlayer {
+      value = ["kind": .string(player.kind.rawValue), "playing": .bool(player.isPlaying),
+               "position": .number(player.position), "duration": .number(player.duration)]
+    }
     let frame = Self.bounds(of: element)
     var record: [String: AutomationValue] = ["id": .string(id(element)), "type": .string(type), "role": .string(type),
       "parent": element.nearestAncestor(UIElement.self).map { .string(id($0)) } ?? .null,
