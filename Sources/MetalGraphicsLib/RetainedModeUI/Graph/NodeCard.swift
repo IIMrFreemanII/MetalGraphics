@@ -127,6 +127,14 @@ public final class NodeCardLayout {
   public let content: NodeCardContent
   public var size: SIMD2<Float> { NodeCardMetrics.size(of: self.content) }
 
+  /// The title alone, for a card drawn zoomed out (`NodeCardDetail.title`): shaped on first use,
+  /// once, and scaled when drawn, so zooming reshapes nothing.
+  public private(set) lazy var summary: TextLayout = {
+    var font = Theme.current.typography.headline
+    font.weight = .semibold
+    return Self.line(self.content.title, font, nil)
+  }()
+
   let letter: TextLayout
   let title: TextLayout
   let status: TextLayout?
@@ -198,6 +206,16 @@ public final class NodeCardLayout {
   }
 }
 
+/// How much of a card is drawn.
+public enum NodeCardDetail: Hashable, Sendable {
+  /// Everything: the header's tile, title and status, the socket names, the widgets.
+  case full
+  /// Zoomed out, where those would be too small to read: the header a band of the category hue,
+  /// the dots without names, and in the body the title alone in the hue, `size` renderer units
+  /// high (smaller when it would not fit the card).
+  case title(size: Float)
+}
+
 /// Draws node cards and their wires in any `Graphics2D`: the retained `NodeCard` uses it, and so
 /// can a canvas that pans and zooms many cards inside one view of its own, with its own hit
 /// testing. Colours are theme roles and hues, resolved through the renderer.
@@ -221,7 +239,7 @@ public enum NodeCardDrawing {
   /// from the text does not reshape a card when they change.
   public static func draw(
     _ layout: NodeCardLayout, at origin: SIMD2<Float>, scale s: Float, opacity: Float = 1, selected: Bool? = nil,
-    linkedInputs: UInt64? = nil, in renderer: Graphics2D
+    linkedInputs: UInt64? = nil, detail: NodeCardDetail = .full, in renderer: Graphics2D
   ) {
     typealias M = NodeCardMetrics
     guard opacity > 0, s > 0 else { return }
@@ -248,6 +266,14 @@ public enum NodeCardDrawing {
     }
 
     renderer.draw(roundedRect: origin, size: size, radii: radii, color: float4.card.withAlpha(opacity))
+
+    if case .title(let textSize) = detail {
+      self.drawSummary(
+        layout, at: origin, scale: s, size: size, radii: radii, textSize: textSize, opacity: opacity,
+        selected: isSelected, linkedInputs: linkedInputs, in: renderer
+      )
+      return
+    }
 
     // The header: the category hue at 8%, a hairline under it.
     let headerHeight = M.headerHeight * s
@@ -351,6 +377,55 @@ public enum NodeCardDrawing {
       )
       y += M.widgetHeight * s
     }
+  }
+
+  /// `NodeCardDetail.title`: the band, the ring, the dots, the big title.
+  private static func drawSummary(
+    _ layout: NodeCardLayout, at origin: SIMD2<Float>, scale s: Float, size: SIMD2<Float>, radii: float4,
+    textSize: Float, opacity: Float, selected: Bool, linkedInputs: UInt64?, in renderer: Graphics2D
+  ) {
+    typealias M = NodeCardMetrics
+    let content = layout.content
+    let headerHeight = M.headerHeight * s
+    renderer.draw(
+      roundedRect: origin, size: float2(size.x, headerHeight), radii: float4(0, radii.x, 0, radii.x),
+      color: float4.hue(content.hue, alpha: 0.5 * opacity)
+    )
+    let ringWidth = M.ringWidth * s
+    if selected {
+      renderer.draw(
+        roundedRect: origin, size: size, radii: radii, color: renderer.resolve(.accent).withAlpha(opacity),
+        strokeWidth: ringWidth
+      )
+    } else {
+      renderer.draw(
+        roundedRect: origin, size: size, radii: radii, color: float4.border.withAlpha(opacity), strokeWidth: M.hairline * s
+      )
+    }
+    let dot = M.socketRadius * 2 * s
+    for (i, socket) in content.inputs.enumerated() {
+      let linked = linkedInputs.map { i < 64 && $0 & (1 << UInt64(i)) != 0 } ?? socket.linked
+      self.drawDot(
+        socket, filled: linked, at: origin + M.inputSocket(i, of: content) * s, diameter: dot, ring: ringWidth,
+        opacity: opacity, in: renderer
+      )
+    }
+    for (i, socket) in content.outputs.enumerated() {
+      self.drawDot(
+        socket, filled: true, at: origin + M.outputSocket(i, of: content) * s, diameter: dot, ring: ringWidth,
+        opacity: opacity, in: renderer
+      )
+    }
+    // The title, centred in the body, shrunk to fit inside the dots' boxes and the card.
+    let title = layout.summary
+    let body = float2(size.x - M.dotSlot * s, size.y - headerHeight - M.padding * s)
+    guard title.size.x > 0, title.size.y > 0, body.x > 0, body.y > 0 else { return }
+    let scale = min(textSize / title.size.y, body.x / title.size.x, body.y / title.size.y)
+    let centre = origin + float2(size.x * 0.5, headerHeight + (size.y - headerHeight) * 0.5)
+    renderer.draw(
+      textLayout: title, at: centre - title.size * scale * 0.5, color: float4.hue(content.hue, alpha: opacity),
+      scale: scale
+    )
   }
 
   private static func drawDot(

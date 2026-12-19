@@ -52,18 +52,25 @@ public enum NodeGraphGeometry {
     return (nodes[a].outputPoint(link.output), nodes[b].inputPoint(link.input))
   }
 
-  /// How far `point` is from the wire between `start` and `end`, as it is drawn at zoom 1: the
-  /// nearest of 16 segments along its cubic.
-  public static func distance(from point: SIMD2<Float>, toWireFrom start: SIMD2<Float>, to end: SIMD2<Float>) -> Float {
-    let (b, c) = NodeCardDrawing.wireControls(from: start, to: end, scale: 1)
-    var last = start
-    var best = Float.greatestFiniteMagnitude
-    for i in 1 ... 16 {
-      let p = NodeCardDrawing.wirePoint(start, b, c, end, Float(i) / 16)
-      best = min(best, self.distance(from: point, toSegment: last, p))
-      last = p
-    }
-    return best
+  /// The route `link` is drawn along in `style`: from its output to its input, round the two cards
+  /// when it runs backwards, its vertical run moved off the middle by the input's row (its lane).
+  /// `moved` stands in for the positions of cards being dragged. Nil when a node or socket is gone.
+  public static func route(
+    of link: NodeGraphLink, in nodes: [NodeGraphNode], index: [String: Int], style: NodeWireStyle,
+    moved: [String: SIMD2<Float>]? = nil
+  ) -> NodeWireRoute? {
+    guard let i = index[link.fromNode], let j = index[link.toNode], link.output >= 0, link.input >= 0,
+          link.output < nodes[i].content.outputs.count, link.input < nodes[j].content.inputs.count else { return nil }
+    let source = nodes[i], target = nodes[j]
+    let sourceAt = moved?[source.id] ?? source.position
+    let targetAt = moved?[target.id] ?? target.position
+    return NodeWireRouter.route(
+      from: sourceAt + NodeCardMetrics.outputSocket(link.output, of: source.content),
+      to: targetAt + NodeCardMetrics.inputSocket(link.input, of: target.content), style: style,
+      sourceFrame: NodeWireFrame(origin: sourceAt, size: source.size),
+      targetFrame: NodeWireFrame(origin: targetAt, size: target.size),
+      lane: link.input - target.content.inputs.count / 2
+    )
   }
 
   static func distance(from p: SIMD2<Float>, toSegment a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {
@@ -73,20 +80,20 @@ public enum NodeGraphGeometry {
     return simd_distance(p, a + ab * t)
   }
 
-  /// The wire nearest `point`, within `tolerance`. A wire's box (its ends and controls) is tested
-  /// first, so far ones cost four comparisons.
+  /// The wire nearest `point`, within `tolerance`, as drawn in `style`. A wire's box is tested first,
+  /// so far ones cost four comparisons.
   public static func link(
-    near point: SIMD2<Float>, links: [NodeGraphLink], nodes: [NodeGraphNode], index: [String: Int], tolerance: Float
+    near point: SIMD2<Float>, links: [NodeGraphLink], nodes: [NodeGraphNode], index: [String: Int], tolerance: Float,
+    style: NodeWireStyle = .curved
   ) -> NodeGraphLink? {
     var best: NodeGraphLink?
     var bestDistance = tolerance
     for link in links {
-      guard let (a, d) = self.ends(of: link, in: nodes, index: index) else { continue }
-      let (b, c) = NodeCardDrawing.wireControls(from: a, to: d, scale: 1)
-      let low = simd_min(simd_min(a, b), simd_min(c, d)) - tolerance
-      let high = simd_max(simd_max(a, b), simd_max(c, d)) + tolerance
-      guard point.x >= low.x, point.y >= low.y, point.x <= high.x, point.y <= high.y else { continue }
-      let distance = self.distance(from: point, toWireFrom: a, to: d)
+      guard let route = self.route(of: link, in: nodes, index: index, style: style) else { continue }
+      let box = route.bounds
+      guard point.x >= box.min.x - tolerance, point.y >= box.min.y - tolerance, point.x <= box.max.x + tolerance,
+            point.y <= box.max.y + tolerance else { continue }
+      let distance = route.distance(to: point)
       if distance <= bestDistance { bestDistance = distance; best = link }
     }
     return best

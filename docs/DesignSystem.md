@@ -225,8 +225,9 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   points wide (at least 1.25), wider over the selection and when hovered, the rest dimmed towards
   the canvas while something is selected; a selected wire has a `.accent` halo; a dragged wire is
   dashed; the marquee is `.accent` at 12% with a 1 pt `.accent` edge. Departures: the board's
-  result strip and preview area belong to the app; wires are the cards' horizontal cubics only
-  (no right-angle or straight style yet). `docs/NodeGraph.md`.
+  result strip and preview area belong to the app. `wireStyle`: curved, right-angle (corners
+  rounded 8) or straight. Below zoom 0.6 a card is its header band (the hue at 50%), its dots and
+  its title in the hue, 13 points on screen (`NodeCardDetail.title`). `docs/NodeGraph.md`.
 - **Navigation**: `Sidebar(title:)`, `SidebarTitle`, `SidebarLink`, `NavigationBar` in place, and
   `.toolbar(leading:trailing:)` for a page's items in its stack's bar, in the title bar's row
   when the bar is at the window's top. Nothing in the bar is drawn over anything else: with too

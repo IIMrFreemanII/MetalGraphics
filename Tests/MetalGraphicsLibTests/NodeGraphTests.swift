@@ -13,10 +13,11 @@ final class GraphEditorFixture: SingleChildElement {
   @State var document: NodeGraphDocument = NodeGraphDocument(nodes: NodeGraphTests.nodes)
   @State var selection: NodeGraphSelection = .empty
   @State var viewport: NodeGraphViewport = NodeGraphViewport(offset: SIMD2(20, 20), zoom: 1)
+  @State var style: NodeWireStyle = .curved
 
   @UIElementBuilder var body: [UIElement] {
     NodeGraph("Editor", nodes: self.document.nodes, links: self.document.links,
-              selection: $selection, viewport: $viewport) { edit in self.document.apply(edit) }
+              selection: $selection, viewport: $viewport, wireStyle: self.style) { edit in self.document.apply(edit) }
       .frame(width: 800, height: 400)
   }
 }
@@ -287,6 +288,42 @@ final class NodeGraphTests: XCTestCase {
     XCTAssertEqual(graph.nodes[0].position, SIMD2(40, 0), "the move, applied and passed back")
     h.drag(from: SIMD2(300, 350), to: SIMD2(310, 340))
     XCTAssertEqual(editor.viewport.offset, SIMD2(30, 10), "the viewport binding")
+    editor.style = .rightAngle
+    h.step()
+    XCTAssertEqual(graph.wireStyle, .rightAngle, "the style, set from state")
+  }
+
+  // MARK: Wire styles and detail
+
+  func testAWireIsHitAlongTheRouteOfItsStyle() {
+    let ac = NodeGraphLink(from: "a", 0, to: "c", 0)
+    // a's output at graph (250, 40), c's input at (400, 240): right-angle, the vertical run is at
+    // x 325; the curve passes y 70 near x 294.
+    let point = SIMD2<Float>(325, 70)
+    XCTAssertNil(NodeGraphGeometry.link(near: point, links: [ac], nodes: Self.nodes, index: Self.index, tolerance: 6))
+    XCTAssertEqual(
+      NodeGraphGeometry.link(near: point, links: [ac], nodes: Self.nodes, index: Self.index, tolerance: 6, style: .rightAngle),
+      ac
+    )
+    let (h, graph) = self.harness(links: [ac])
+    graph.setWireStyle(.rightAngle, h.context)
+    h.click(at: point + 20)
+    XCTAssertEqual(graph.selection.link, ac)
+  }
+
+  func testZoomedOutACardIsABandOfItsHueAndItsTitle() {
+    let card = [NodeGraphNode("x", at: .zero, NodeCardContent(title: "Upscale", hue: .blue, inputs: [Self.image]))]
+    func header(zoom: Float, summaryZoom: Float = 0.6) -> SIMD4<UInt8> {
+      let graph = NodeGraph("Detail", nodes: card, viewport: NodeGraphViewport(offset: SIMD2(20, 20), zoom: zoom))
+      graph.summaryZoom = summaryZoom
+      let h = UIHarness(size: SIMD2(400, 200)) { graph.frame(width: 400, height: 200) }
+      // The header's middle, right of where the tile and title are drawn in full.
+      return h.pixel(at: SIMD2(20, 20) + SIMD2(200, 14) * zoom)
+    }
+    func spread(_ p: SIMD4<UInt8>) -> Int { Int(max(p.x, p.y, p.z)) - Int(min(p.x, p.y, p.z)) }
+    XCTAssertGreaterThan(spread(header(zoom: 0.4)), 80, "the hue at 50%")
+    XCTAssertLessThan(spread(header(zoom: 1)), 40, "the hue at 8%")
+    XCTAssertLessThan(spread(header(zoom: 0.4, summaryZoom: 0)), 40, "full detail when told to keep it")
   }
 
   func testAnEqualNodeListDrawsNothingNew() {

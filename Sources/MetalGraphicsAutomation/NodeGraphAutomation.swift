@@ -118,6 +118,8 @@ import simd
     let selection: NodeGraphSelection
     let viewport: NodeGraphViewport
     let size: SIMD2<Float>
+    let wireStyle: NodeWireStyle
+    let summarized: Bool
   }
 
   /// Runs `change` on the graph named by `graph` on its thread, then answers `graph.inspect`.
@@ -141,7 +143,10 @@ import simd
     }
     await AutomationHost.settle()
     guard let snapshot = await NodeGraphRegistry.shared.perform(label, { g in
-      Snapshot(label: g.label, nodes: g.nodes, links: g.links, selection: g.selection, viewport: g.viewport, size: g.hitSize)
+      Snapshot(
+        label: g.label, nodes: g.nodes, links: g.links, selection: g.selection, viewport: g.viewport, size: g.hitSize,
+        wireStyle: g.wireStyle, summarized: g.viewport.zoom < g.summaryZoom
+      )
     }) else { throw AutomationError("graph_not_found", "The node graph went away.") }
     return value(snapshot)
   }
@@ -179,6 +184,8 @@ import simd
       ],
       "viewport": ["offset": point(s.viewport.offset), "zoom": .number(Double(s.viewport.zoom))],
       "size": point(s.size),
+      "wireStyle": .string(s.wireStyle.rawValue),
+      "detail": .string(s.summarized ? "title" : "full"),
     ]
   }
 }
