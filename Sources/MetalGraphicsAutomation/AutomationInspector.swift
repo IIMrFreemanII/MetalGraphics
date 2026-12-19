@@ -189,6 +189,12 @@ final class AutomationInspector: @unchecked Sendable {
     else if let slider = element as? Slider { value = .number(slider.value) }
     else if let text = element as? Text { value = .string(text.text) }
     else if let native = element as? NativeView { value = Self.nativeValue(native.host) }
+    else if let graph = element as? NodeGraph {
+      // The counts; the whole graph is `graph.inspect`'s.
+      value = ["nodes": .number(Double(graph.nodes.count)), "links": .number(Double(graph.links.count)),
+               "selected": .array(graph.selection.nodes.sorted().map { .string($0) }),
+               "zoom": .number(Double(graph.viewport.zoom))]
+    }
     let frame = Self.bounds(of: element)
     var record: [String: AutomationValue] = ["id": .string(id(element)), "type": .string(type), "role": .string(type),
       "parent": element.nearestAncestor(UIElement.self).map { .string(id($0)) } ?? .null,

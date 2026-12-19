@@ -20,6 +20,9 @@ final class ParityTests: XCTestCase {
     // break the stories' parity with the immediate ColorWell, which has no control form yet) and
     // a node-graph card with its drawing, which an immediate graph editor would write for itself.
     "ColorWellControl", "NodeCard",
+    // AIStudio's graph editor on the retained UI: the canvas of those cards, panned, zoomed and
+    // wired; an immediate graph editor would draw and hit-test its own.
+    "NodeGraph",
   ]
   /// Retained groups the immediate app does not have: the retained Storybook's own showcase of
   /// the immediate UI.

@@ -240,6 +240,30 @@ its tooltip text is in `chart.inspect`'s `tooltip`.
 | `chart.resetZoom` | `chart`: a double click's reset |
 | `chart.brush` | `chart`, `from` and `to` in x data units; neither clears it (Escape) |
 
+### Node graphs
+
+An app with a `NodeGraph` (`docs/NodeGraph.md`; the Storybook's *NodeGraph* story) serves the
+`graph.*` commands by merging `NodeGraphAutomation.commands` into its own
+(`Sources/MetalGraphicsAutomation/NodeGraphAutomation.swift`). A graph is found by its label
+(`graph`; the newest when left out). Each command runs on the graph's own thread through the
+paths its input takes, so an edit reaches the app's `onEdit` as a drag would and is applied (or
+refused) by the app; each returns `graph.inspect`. By label, each card in view is an item of type
+`GraphNode` (its title; value its id; `selected`) and each of its sockets one of type `GraphSocket`
+(`title.socket`; value `input` or `output`): `act` clicks and drags them. The `NodeGraph` element's
+`value` has the counts (`nodes`, `links`, `selected`, `zoom`).
+
+| Command | Arguments |
+| --- | --- |
+| `graph.list` | none: `graphs`, the labels of the graphs mounted, newest last |
+| `graph.inspect` | `graph`: `nodes` (`id`, `title`, `position`, `size`, `selected`, `inputs` and `outputs` with `name`, `type` and an input's `linked`), `links` (`from`, `output`, `to`, `input`), `selection` (`nodes`, `link`), `viewport` (`offset`, `zoom`), `size`; `graph_not_found` lists the labels |
+| `graph.select` | `nodes` (ids) or `link` (`from`, `output`, `to`, `input`); `add: true` adds to the selection; `node_not_found` |
+| `graph.viewport` | `zoom` (round the middle), `offset` (`[x, y]`), or `fit`: `true` for everything, `"selection"` |
+| `graph.move` | `nodes`: `{id: [x, y]}`, the cards' new top-left corners in graph points: one finished move |
+| `graph.connect` | `from`, `output`, `to`, `input`: a `.connect` (a `.reconnect` when the input is linked); `socket_not_found` when a socket is missing or the types differ |
+| `graph.disconnect` | `to`, `input`: the link arriving there; `socket_not_found` |
+| `graph.delete` | `nodes` (ids), or none for the selection, as Delete: the selected wire, else the cards; `nothing_selected` |
+| `graph.activate` | `node` (its middle unless `at`), or `at` (a graph point) alone: a double click |
+
 ### ImmediateStorybook
 
 `swift run ImmediateStorybook` is the same gallery written entirely with the immediate-mode UI (`Sources/ImmediateStorybook`). It registers the `storybook.*` commands above with the same arguments, errors and `inspect` result, plus `state.save` and `state.restore`, and the same Story menu with the same keys. Its window is an immediate window: controls are found by label. Sidebar rows are the component names (`Button`, `Toggle`, `TextField`) and, under an open one, the story names; `Search Stories` is the search field; the bar has the `Mode` tabs `Canvas` and `Docs`, and `Reset`; under the toolbar is a dock (the `Canvas` tab has no `Close Canvas`; the others have `Close <title>`, and Story > Panels or `storybook.showPanel` brings a closed one back): the `Canvas` panel over the tabs `Controls`, `Actions` (with `Clear`), `Source`, `Inspector` and `Interactions` (item type `Tab`; the `Canvas` tab shares its label with the bar's `Canvas` segment, so pick by `type`/position or id). The Inspector lists the story's nodes as `Row N` (a click outlines the node on the canvas); Interactions has `Run`. Panels drag, split, float and tear out into windows; a torn-out panel is a non-modal floating window of its own, and the main window keeps taking input (play functions too). In Controls each arg's control carries the arg's name as its label (`title`, `isOn`, `style`); a story's own widgets keep their own (`Save`, `Show line numbers`, `Input`). The bar also has the canvas settings: pickers `Appearance` (Auto, Light, Dark, Both), `Background` (Content, Grouped, Window, Card, Wallpaper) and `Width` (Fit, 320, 480, 600, 800, 1024) (tap the picker, then the option), `Zoom Out` and `Zoom In` around the percent text, and the `Outline` chip. Each calls the setter the Story menu and the commands call. Besides the shared commands it has `storybook.setBackground` (`background`: `content`, `grouped`, `window`, `card` or `wallpaper`) and `storybook.setWidth` (`width`: `fit`, `320`, `480`, `600`, `800` or `1024`); its `storybook.inspect` also reports `background` and `width`, and `state.save`/`state.restore` carry them. It also has `storybook.play` (runs the shown story's play function, stepping the app until it ends, at most 5 s live; answers `story`, `steps`, `finished`, `passed` and `results`, each "pass" or the reason a step failed; `invalid_argument` when the story has no steps), `storybook.showPanel` (`panel`: `canvas`, `controls`, `actions`, `source`, `inspector` or `interactions`), `storybook.resetLayout` and `storybook.canvasFrame` (the canvas panel's content rectangle in window points, `x`, `y`, `width`, `height`, and `story`, the shown story's own content rectangle inside it, what `parity_compare` crops to; `canvas_not_shown` in Docs mode or when the canvas is closed or in another window); `storybook.inspect` also reports `inspector` (the node count, 0 until the Inspector has been shown) and `play` (the last run's results). In Both the story is drawn twice (light and dark) over the same args. Its state and its commands are tested in `Tests/ImmediateStorybookTests`, and its smoke suite (`ImmediateStorybookSmoke`) runs the Storybook checks on it, plus its play functions.

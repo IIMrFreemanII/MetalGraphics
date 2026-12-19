@@ -1,0 +1,717 @@
+import AppKit
+import simd
+
+/// A node graph editor's canvas: node cards (`NodeCardDrawing`) and the wires between them over a
+/// dot grid, panned, zoomed, selected, dragged and wired with the pointer and keys. One element;
+/// it draws only what is in view and shapes a card's text only when its content changes.
+///
+/// It is controlled: it never changes the graph. Moves, wires and deletions come to `onEdit`, for
+/// the app to apply to its model (one undo step each) and pass the new `nodes` and `links` back.
+/// The selection and the viewport are bindings it writes as the user changes them.
+///
+/// ```swift
+/// NodeGraph("Workflow", nodes: graph.nodes, links: graph.links, selection: $selection,
+///           viewport: $viewport) { edit in model.apply(edit) }
+/// ```
+///
+/// Pointer: drag the canvas or scroll to pan; ⌘-scroll or pinch to zoom round the pointer (0.2
+/// to 2.5); click a card to select it, ⇧ or ⌘ to toggle; ⇧-drag the canvas for a marquee; drag a
+/// card to move the selection (snapped to the grid, ⌘ for free); drag from an output, or back
+/// from an input, to wire it; drag a linked input to pick its wire up; click a wire to select it;
+/// double-click for `.activate`. Keys while it has focus: Delete, Esc, F (frame the selection or
+/// everything), ⌘A, `=` `-` `0` (zoom).
+public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, PointerHandling, AutomationLabelled,
+  AutomationItemSource
+{
+  /// What automation finds it by: `graph.*` commands' `graph`, and its `inspect` label.
+  public private(set) var label: String
+  public private(set) var nodes: [NodeGraphNode] = []
+  public private(set) var links: [NodeGraphLink] = []
+  public private(set) var selection = NodeGraphSelection.empty
+  public private(set) var viewport = NodeGraphViewport()
+  /// The dots' spacing and what a drag snaps to, in graph points.
+  public var grid: Float = 20
+  /// Whether a dragged card snaps to `grid`; ⌘ held lets it go free.
+  public var snapsToGrid = true
+
+  /// The selection's write-back: `selection: $state`.
+  public var onSelectionChange: ((NodeGraphSelection) -> Void)?
+  /// The viewport's write-back: `viewport: $state`.
+  public var onViewportChange: ((NodeGraphViewport) -> Void)?
+  /// Called with each edit the user makes.
+  public var onEdit: ((NodeGraphEdit) -> Void)?
+
+  public static let idealSize = float2(640, 420)
+
+  // Hittable
+  public var onHover: ((Bool, Input) -> Void)? { nil }
+  public var onTap: ((Input) -> Void)? { nil }
+  public private(set) var onPress: ((Bool, Input) -> Void)?
+  public private(set) var onDrag: ((Input) -> Void)?
+  public var pointer: PointerHandlers?
+  public var isHovered = false
+  public var isPressed = false
+  public private(set) var hitPosition = float2.zero
+  public private(set) var hitSize = float2.zero
+
+  public private(set) weak var context: UIContext?
+
+  /// Node index by id, a card's shaped text by id, and which inputs are linked (bit per input).
+  private var index: [String: Int] = [:]
+  private var layouts: [String: NodeCardLayout] = [:]
+  private var linkedInputs: [String: UInt64] = [:]
+  private var hoveredLink: NodeGraphLink?
+
+  enum Gesture: Equatable {
+    case none
+    /// Pressed on the canvas: a pan once it moves, a click on a wire or nothing if it does not.
+    case pan
+    /// ⇧-pressed on the canvas: graph points of its corners.
+    case marquee(from: float2, to: float2)
+    /// Pressed on a selected card: the selection's positions at the press, and the last report.
+    case move(anchor: String, start: [String: float2], press: float2, last: [String: float2], single: String?)
+    /// A wire from `from`, its loose end at a graph point; `pickedUp` when it was a link lifted
+    /// off its input.
+    case wire(from: NodeGraphPort, pickedUp: NodeGraphLink?, end: float2)
+  }
+  private(set) var gesture = Gesture.none
+  private var pressView = float2.zero
+  private var lastView = float2.zero
+  private var dragged = false
+
+  public init(
+    _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
+    selection: NodeGraphSelection = .empty, viewport: NodeGraphViewport = NodeGraphViewport(),
+    onEdit: ((NodeGraphEdit) -> Void)? = nil
+  ) {
+    self.label = label
+    self.selection = selection
+    self.viewport = viewport
+    self.onEdit = onEdit
+    super.init()
+    self.nodes = nodes
+    self.links = links
+    self.rebuild()
+    self.onPress = { [unowned self] down, input in self.press(down, input) }
+    self.onDrag = { [unowned self] input in self.drag(input) }
+    self.onContinuousHover = { [weak self] phase in self?.hovered(phase) }
+  }
+
+  /// A hand-built graph over bindings. In a `@Component` body `$state` is lowered instead.
+  public convenience init(
+    _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
+    selection: Binding<NodeGraphSelection>, viewport: Binding<NodeGraphViewport>,
+    onEdit: ((NodeGraphEdit) -> Void)? = nil
+  ) {
+    self.init(
+      label, nodes: nodes, links: links, selection: selection.wrappedValue, viewport: viewport.wrappedValue,
+      onEdit: onEdit
+    )
+    self.onSelectionChange = { selection.wrappedValue = $0 }
+    self.onViewportChange = { viewport.wrappedValue = $0 }
+  }
+
+  package var automationLabel: String? { self.label }
+
+  // MARK: Setters
+
+  public func setLabel(_ value: String, _ context: UIContext) {
+    guard value != self.label else { return }
+    self.label = value
+    if self.mounted { NodeGraphRegistry.shared.register(self, label: value) }
+  }
+
+  /// Skips equal nodes; reshapes only the cards whose text changed.
+  public func setNodes(_ value: [NodeGraphNode], _ context: UIContext) {
+    guard value != self.nodes else { return }
+    self.nodes = value
+    self.rebuild()
+    context.invalidate(.render)
+  }
+
+  public func setLinks(_ value: [NodeGraphLink], _ context: UIContext) {
+    guard value != self.links else { return }
+    self.links = value
+    self.rebuildLinks()
+    if let hovered = self.hoveredLink, !value.contains(hovered) { self.hoveredLink = nil }
+    context.invalidate(.render)
+  }
+
+  public func setSelection(_ value: NodeGraphSelection, _ context: UIContext, animation: UIAnimation? = nil) {
+    guard value != self.selection else { return }
+    self.selection = value
+    context.invalidate(.render)
+  }
+
+  public func setViewport(_ value: NodeGraphViewport, _ context: UIContext, animation: UIAnimation? = nil) {
+    guard value != self.viewport else { return }
+    self.viewport = value
+    context.invalidate(.render)
+  }
+
+  private func rebuild() {
+    self.index.removeAll(keepingCapacity: true)
+    for (i, node) in self.nodes.enumerated() { self.index[node.id] = i }
+    if self.layouts.count > self.nodes.count {
+      self.layouts = self.layouts.filter { self.index[$0.key] != nil }
+    }
+    for node in self.nodes {
+      if let layout = self.layouts[node.id], Self.drawsTheSame(layout.content, node.content) { continue }
+      // The text alone: selection and links are drawn from the graph's own.
+      var text = node.content
+      text.isSelected = false
+      for i in text.inputs.indices { text.inputs[i].linked = true }
+      self.layouts[node.id] = NodeCardLayout(text)
+    }
+    self.rebuildLinks()
+  }
+
+  /// Whether a card of `b` draws as one of `a` does, apart from its selection and which inputs are
+  /// linked: compared in place, so a move or a new link allocates nothing.
+  static func drawsTheSame(_ a: NodeCardContent, _ b: NodeCardContent) -> Bool {
+    guard a.title == b.title, a.hue == b.hue, a.status == b.status, a.width == b.width, a.outputs == b.outputs,
+          a.widgets == b.widgets, a.inputs.count == b.inputs.count else { return false }
+    for i in a.inputs.indices {
+      let x = a.inputs[i], y = b.inputs[i]
+      if x.name != y.name || x.hue != y.hue || x.type != y.type { return false }
+    }
+    return true
+  }
+
+  private func rebuildLinks() {
+    self.linkedInputs.removeAll(keepingCapacity: true)
+    for link in self.links where link.input >= 0 && link.input < 64 {
+      self.linkedInputs[link.toNode, default: 0] |= 1 << UInt64(link.input)
+    }
+  }
+
+  /// Writes the selection and tells the binding.
+  private func select(_ value: NodeGraphSelection) {
+    guard value != self.selection else { return }
+    self.selection = value
+    self.context?.invalidate(.render)
+    self.onSelectionChange?(value)
+  }
+
+  /// Writes the viewport and tells the binding.
+  private func look(_ value: NodeGraphViewport) {
+    guard value != self.viewport else { return }
+    self.viewport = value
+    self.context?.invalidate(.render)
+    self.onViewportChange?(value)
+  }
+
+  // MARK: Tree
+
+  public override func mount(_ context: UIContext) {
+    self.context = context
+    context.registerRenderableView(self)
+    context.registerHittableView(self)
+    NodeGraphRegistry.shared.register(self, label: self.label)
+  }
+
+  public override func unmount(_ context: UIContext) {
+    NodeGraphRegistry.shared.unregister(self)
+    context.unregisterHittableView(self)
+    context.unregisterRenderableView(self)
+    self.context = nil
+    self.gesture = .none
+    self.hoveredLink = nil
+    self.isHovered = false
+    self.isPressed = false
+  }
+
+  public override func sizeThatFits(_ proposal: ProposedSize) -> float2 {
+    simd_max(.zero, proposal.replacingUnspecified(with: Self.idealSize))
+  }
+
+  public override func calcSize(_ proposal: ProposedSize) -> float2 {
+    self.hitSize = self.sizeThatFits(proposal)
+    return self.hitSize
+  }
+
+  public override func getSize() -> float2 { self.hitSize }
+  public override func calcPosition(_ position: float2) { self.hitPosition = position }
+  public override var paintBounds: ClipRect? { ClipRect(position: self.hitPosition, size: self.hitSize) }
+
+  public func hitTest(_ point: float2) -> Bool {
+    let local = point - self.hitPosition
+    return local.x >= 0 && local.y >= 0 && local.x < self.hitSize.x && local.y < self.hitSize.y
+  }
+
+  // MARK: Pointer
+
+  @inline(__always) private func local(_ input: Input) -> float2 { input.mousePosition - self.hitPosition }
+
+  private var socketGrab: Float { NodeGraphGeometry.socketGrab / self.viewport.zoom }
+  private var socketSnap: Float { NodeGraphGeometry.socketSnap(zoom: self.viewport.zoom) / self.viewport.zoom }
+
+  private func hovered(_ phase: HoverPhase) {
+    guard !self.isPressed else { return }
+    var link: NodeGraphLink?
+    if case .active(let point) = phase {
+      let g = self.viewport.toGraph(point)
+      if NodeGraphGeometry.node(at: g, in: self.nodes) == nil {
+        link = NodeGraphGeometry.link(
+          near: g, links: self.links, nodes: self.nodes, index: self.index,
+          tolerance: NodeGraphGeometry.wireGrab / self.viewport.zoom
+        )
+      }
+    }
+    guard link != self.hoveredLink else { return }
+    self.hoveredLink = link
+    self.context?.invalidate(.render)
+  }
+
+  private func press(_ down: Bool, _ input: Input) {
+    let view = self.local(input)
+    if down {
+      self.pressView = view
+      self.lastView = view
+      self.dragged = false
+      self.begin(at: view, clickCount: input.clickCount, toggles: input.shiftPressed || input.commandPressed,
+                 marquee: input.shiftPressed)
+      return
+    }
+    if self.gesture != .none { self.drag(to: view, free: input.commandPressed) }
+    self.end(at: view)
+  }
+
+  private func drag(_ input: Input) {
+    self.drag(to: self.local(input), free: input.commandPressed)
+  }
+
+  /// A press at view point `view`.
+  func begin(at view: float2, clickCount: Int = 1, toggles: Bool = false, marquee: Bool = false) {
+    let g = self.viewport.toGraph(view)
+    self.gesture = .none
+    if clickCount >= 2 {
+      let hit = NodeGraphGeometry.node(at: g, in: self.nodes).map { self.nodes[$0].id }
+      self.onEdit?(.activate(node: hit, at: g))
+      return
+    }
+    if let port = NodeGraphGeometry.socket(near: g, in: self.nodes, radius: self.socketGrab) {
+      if port.side == .input, let link = self.links.first(where: { $0.target == port }) {
+        self.gesture = .wire(from: link.source, pickedUp: link, end: g)
+      } else {
+        self.gesture = .wire(from: port, pickedUp: nil, end: g)
+      }
+      return
+    }
+    if let hit = NodeGraphGeometry.node(at: g, in: self.nodes) {
+      let id = self.nodes[hit].id
+      var single: String?
+      if toggles {
+        var nodes = self.selection.nodes
+        if nodes.contains(id) { nodes.remove(id) } else { nodes.insert(id) }
+        self.select(NodeGraphSelection(nodes: nodes))
+      } else if !self.selection.nodes.contains(id) || self.selection.link != nil {
+        self.select(NodeGraphSelection(nodes: self.selection.nodes.contains(id) ? self.selection.nodes : [id]))
+      } else if self.selection.nodes.count > 1 {
+        // A click without a drag on one of several selected leaves it alone selected.
+        single = id
+      }
+      guard self.selection.nodes.contains(id) else { return }
+      var start: [String: float2] = [:]
+      for node in self.nodes where self.selection.nodes.contains(node.id) { start[node.id] = node.position }
+      self.gesture = .move(anchor: id, start: start, press: g, last: start, single: single)
+      return
+    }
+    self.gesture = marquee ? .marquee(from: g, to: g) : .pan
+  }
+
+  /// The pointer at view point `view` while pressed; `free` turns snapping off.
+  func drag(to view: float2, free: Bool = false) {
+    if !self.dragged {
+      guard simd_distance_squared(view, self.pressView) >= 9 else { return }
+      self.dragged = true
+    }
+    let delta = view - self.lastView
+    self.lastView = view
+    let g = self.viewport.toGraph(view)
+    switch self.gesture {
+    case .none: break
+    case .pan:
+      self.look(self.viewport.panned(by: delta))
+    case .marquee(let from, _):
+      self.gesture = .marquee(from: from, to: g)
+      self.select(NodeGraphSelection(nodes: NodeGraphGeometry.nodes(inRectFrom: from, to: g, in: self.nodes)))
+      self.context?.invalidate(.render)
+    case .move(let anchor, let start, let press, let last, _):
+      var offset = g - press
+      if self.snapsToGrid, !free, let origin = start[anchor] {
+        offset = NodeGraphGeometry.snap(origin + offset, to: self.grid) - origin
+      }
+      // Drawn there by the graph until the release reports the move: the app hears of it once.
+      guard let origin = start[anchor], last[anchor] != origin + offset else { return }
+      let positions = start.mapValues { $0 + offset }
+      self.gesture = .move(anchor: anchor, start: start, press: press, last: positions, single: nil)
+      self.context?.invalidate(.render)
+    case .wire(let from, let pickedUp, _):
+      self.gesture = .wire(from: from, pickedUp: pickedUp, end: g)
+      self.context?.invalidate(.render)
+    }
+  }
+
+  /// The release at view point `view`.
+  func end(at view: float2) {
+    let gesture = self.gesture
+    self.gesture = .none
+    let g = self.viewport.toGraph(view)
+    switch gesture {
+    case .none: break
+    case .pan:
+      guard !self.dragged else { break }
+      let link = NodeGraphGeometry.link(
+        near: g, links: self.links, nodes: self.nodes, index: self.index,
+        tolerance: NodeGraphGeometry.wireGrab / self.viewport.zoom
+      )
+      self.select(NodeGraphSelection(link: link))
+    case .marquee:
+      if !self.dragged { self.select(.empty) }
+      self.context?.invalidate(.render)
+    case .move(_, let start, _, let last, let single):
+      if last != start {
+        self.context?.invalidate(.render)
+        self.onEdit?(.move(NodeGraphMove(positions: last, start: start)))
+      } else if let single, !self.dragged {
+        self.select(NodeGraphSelection(nodes: [single]))
+      }
+    case .wire(let from, let pickedUp, _):
+      self.context?.invalidate(.render)
+      guard self.dragged else { break }
+      self.finishWire(from: from, pickedUp: pickedUp, at: g)
+    }
+  }
+
+  private func finishWire(from: NodeGraphPort, pickedUp: NodeGraphLink?, at g: float2) {
+    let target = NodeGraphGeometry.target(for: from, at: g, nodes: self.nodes, index: self.index, snap: self.socketSnap)
+    if let pickedUp {
+      if let target, target.side == .input {
+        if target != pickedUp.target {
+          self.onEdit?(.reconnect(pickedUp, to: NodeGraphLink(from: pickedUp.source, to: target)))
+        }
+      } else {
+        self.onEdit?(.disconnect(pickedUp))
+      }
+      return
+    }
+    if let target {
+      let link = from.side == .output ? NodeGraphLink(from: from, to: target) : NodeGraphLink(from: target, to: from)
+      if !self.links.contains(link) { self.onEdit?(.connect(link)) }
+      return
+    }
+    if NodeGraphGeometry.node(at: g, in: self.nodes) == nil { self.onEdit?(.dropWire(from, at: g)) }
+  }
+
+  package func handleScroll(_ input: Input) -> Bool {
+    let view = self.local(input)
+    if input.magnification != 0 || input.commandPressed {
+      let factor = exp(input.scrollDelta.y * 0.01 + input.magnification)
+      guard factor != 1 else { return true }
+      self.look(self.viewport.zoomed(to: self.viewport.zoom * factor, around: view))
+      return true
+    }
+    guard input.scrollDelta != .zero else { return false }
+    self.look(self.viewport.panned(by: input.scrollDelta))
+    return true
+  }
+
+  package func beginMiddleDrag(at point: float2) { self.lastView = point - self.hitPosition }
+  package func moveMiddleDrag(to point: float2) {
+    let view = point - self.hitPosition
+    self.look(self.viewport.panned(by: view - self.lastView))
+    self.lastView = view
+  }
+
+  package func handleCanvasKey(_ press: KeyPress, captured: Bool) -> Bool {
+    guard press.phase == .down, !captured else { return false }
+    let modifiers = press.modifiers.intersection([.command, .control, .option])
+    if modifiers == [.command], press.characters.lowercased() == "a" {
+      self.selectAll()
+      return true
+    }
+    guard modifiers.isEmpty else { return false }
+    switch press.key {
+    case .delete, .deleteForward: return self.deleteSelection()
+    case .escape: return self.cancel()
+    default: break
+    }
+    let centre = self.hitSize * 0.5
+    switch press.characters {
+    case "f", "F": self.frame(self.selection.nodes.isEmpty ? nil : self.selection.nodes)
+    case "=", "+": self.look(self.viewport.zoomed(to: self.viewport.zoom * 1.2, around: centre))
+    case "-": self.look(self.viewport.zoomed(to: self.viewport.zoom / 1.2, around: centre))
+    case "0": self.look(self.viewport.zoomed(to: 1, around: centre))
+    default: return false
+    }
+    return true
+  }
+
+  // MARK: Actions (the keys', and automation's)
+
+  public func selectAll() {
+    self.select(NodeGraphSelection(nodes: Set(self.nodes.map(\.id))))
+  }
+
+  /// Selects `nodes`, or one `link`: what clicks and the marquee do.
+  public func select(nodes: Set<String> = [], link: NodeGraphLink? = nil) {
+    self.select(NodeGraphSelection(nodes: link == nil ? nodes : [], link: link))
+  }
+
+  /// What Delete does: the selected wire, else the selected nodes. False when nothing is selected.
+  @discardableResult public func deleteSelection() -> Bool {
+    if let link = self.selection.link {
+      self.select(.empty)
+      self.onEdit?(.disconnect(link))
+      return true
+    }
+    guard !self.selection.nodes.isEmpty else { return false }
+    let nodes = self.selection.nodes
+    self.select(.empty)
+    self.onEdit?(.delete(nodes))
+    return true
+  }
+
+  /// What Esc does: drops a wire being dragged, else the selected wire, else the selection.
+  @discardableResult public func cancel() -> Bool {
+    if case .wire = self.gesture {
+      self.gesture = .none
+      self.context?.invalidate(.render)
+      return true
+    }
+    if self.selection.link != nil {
+      self.select(NodeGraphSelection(nodes: self.selection.nodes))
+      return true
+    }
+    guard !self.selection.nodes.isEmpty else { return false }
+    self.select(.empty)
+    return true
+  }
+
+  /// Fits `nodes` (all when nil) in view: what F does.
+  public func frame(_ nodes: Set<String>? = nil) {
+    guard self.hitSize.min() > 0, let bounds = NodeGraphGeometry.bounds(of: self.nodes, only: nodes) else { return }
+    self.look(NodeGraphViewport.fitting(bounds, in: self.hitSize))
+  }
+
+  /// Sets the viewport as panning and zooming do.
+  public func setViewport(_ value: NodeGraphViewport) { self.look(value) }
+
+  /// Asks for `link`, as a drag from socket to socket does; false when a socket is missing or the
+  /// types do not match.
+  @discardableResult public func connect(_ link: NodeGraphLink) -> Bool {
+    guard let a = NodeGraphGeometry.socket(link.source, in: self.nodes, index: self.index),
+          let b = NodeGraphGeometry.socket(link.target, in: self.nodes, index: self.index),
+          link.fromNode != link.toNode, b.accepts(a) else { return false }
+    if let old = self.links.first(where: { $0.target == link.target }) {
+      if old != link { self.onEdit?(.reconnect(old, to: link)) }
+    } else {
+      self.onEdit?(.connect(link))
+    }
+    return true
+  }
+
+  /// Asks to remove `link`, as dropping it on nothing does.
+  public func disconnect(_ link: NodeGraphLink) {
+    self.onEdit?(.disconnect(link))
+  }
+
+  /// Moves nodes to `positions`, as a drag's release does.
+  public func move(_ positions: [String: float2]) {
+    var start: [String: float2] = [:]
+    for (id, _) in positions { if let i = self.index[id] { start[id] = self.nodes[i].position } }
+    let known = positions.filter { start[$0.key] != nil }
+    guard !known.isEmpty, known != start else { return }
+    self.onEdit?(.move(NodeGraphMove(positions: known, start: start)))
+  }
+
+  /// Reports a double click at graph point `point`.
+  public func activate(node: String?, at point: float2) { self.onEdit?(.activate(node: node, at: point)) }
+
+  // MARK: Drawing
+
+  public override func render(_ renderer: Graphics2D, _ effect: EffectState) {
+    guard effect.opacity > 0, self.hitSize.min() > 0 else { return }
+    let s = effect.scale
+    let opacity = effect.opacity
+    let origin = effect.apply(to: self.hitPosition) - renderer.size * 0.5
+    let size = self.hitSize * s
+    let outer = self.clip(renderer, origin: origin, size: size)
+    defer { renderer.setClip(outer) }
+
+    renderer.draw(roundedRect: origin, size: size, radii: .zero, color: float4.contentBackground.withAlpha(opacity))
+    self.drawGrid(renderer, origin: origin, scale: s, opacity: opacity)
+
+    let viewport = self.viewport
+    let zoom = viewport.zoom * s
+    // What is in view, in graph points, to cull by.
+    let low = viewport.toGraph(.zero)
+    let high = viewport.toGraph(self.hitSize)
+    @inline(__always) func place(_ g: float2) -> float2 { origin + viewport.toView(g) * s }
+
+    // Wires under the cards. Those touching the selection are wider and drawn last; the rest dim
+    // while something is selected.
+    let picked: NodeGraphLink? = if case .wire(_, let link, _) = self.gesture { link } else { nil }
+    // Cards being dragged are drawn where the drag has them, until the release reports the move.
+    let moved: [String: float2]? = if case .move(_, _, _, let last, _) = self.gesture, self.dragged { last } else { nil }
+    @inline(__always) func position(_ node: NodeGraphNode) -> float2 { moved?[node.id] ?? node.position }
+    let base = max(1.25, 2 * viewport.zoom) / viewport.zoom
+    let dims = !self.selection.nodes.isEmpty
+    for pass in 0 ..< 2 {
+      for link in self.links where link != picked {
+        let related = self.selection.nodes.contains(link.fromNode) || self.selection.nodes.contains(link.toNode)
+          || link == self.selection.link
+        guard related == (pass == 1) else { continue }
+        guard var (a, d) = NodeGraphGeometry.ends(of: link, in: self.nodes, index: self.index) else { continue }
+        if let moved {
+          if let p = moved[link.fromNode], let i = self.index[link.fromNode] { a += p - self.nodes[i].position }
+          if let p = moved[link.toNode], let i = self.index[link.toNode] { d += p - self.nodes[i].position }
+        }
+        let (b, c) = NodeCardDrawing.wireControls(from: a, to: d, scale: 1)
+        let wireLow = simd_min(simd_min(a, b), simd_min(c, d))
+        let wireHigh = simd_max(simd_max(a, b), simd_max(c, d))
+        guard wireHigh.x >= low.x, wireHigh.y >= low.y, wireLow.x <= high.x, wireLow.y <= high.y else { continue }
+        let hue = NodeGraphGeometry.socket(link.source, in: self.nodes, index: self.index)?.hue ?? .gray
+        var width = base * (related ? 1.35 : 1)
+        if link == self.hoveredLink { width *= 1.6 / (related ? 1.35 : 1) }
+        if link == self.selection.link {
+          NodeCardDrawing.drawWire(
+            from: place(a), to: place(d), color: float4.accent.withAlpha(0.35 * opacity), scale: zoom,
+            width: width + 5 / viewport.zoom, in: renderer
+          )
+        }
+        // Dimmed towards the canvas rather than made translucent, so the strokes' overlaps at
+        // the joints do not show.
+        var color = float4.hue(hue, alpha: opacity)
+        if dims && !related {
+          let mixed = simd_mix(renderer.resolve(color), renderer.resolve(.contentBackground), float4(repeating: 0.65))
+          color = float4(mixed.x, mixed.y, mixed.z, opacity)
+        }
+        NodeCardDrawing.drawWire(from: place(a), to: place(d), color: color, scale: zoom, width: width, in: renderer)
+      }
+    }
+
+    // Cards, in order; a margin for the selected one's shadow.
+    for node in self.nodes {
+      let size = node.size
+      let p = position(node)
+      guard p.x + size.x + 28 >= low.x, p.y + size.y + 28 >= low.y, p.x - 28 <= high.x, p.y - 28 <= high.y,
+            let layout = self.layouts[node.id] else { continue }
+      var linked = self.linkedInputs[node.id] ?? 0
+      // A wire lifted off its input leaves the input a ring until it is dropped.
+      if let picked, picked.toNode == node.id, picked.input < 64 { linked &= ~(1 << UInt64(picked.input)) }
+      NodeCardDrawing.draw(
+        layout, at: place(p), scale: zoom, opacity: opacity,
+        selected: self.selection.nodes.contains(node.id), linkedInputs: linked, in: renderer
+      )
+    }
+
+    switch self.gesture {
+    case .wire(let from, _, let end):
+      guard self.dragged, let socket = NodeGraphGeometry.socket(from, in: self.nodes, index: self.index),
+            let i = self.index[from.node] else { break }
+      let fixed = from.side == .output ? self.nodes[i].outputPoint(from.index) : self.nodes[i].inputPoint(from.index)
+      var loose = end
+      if let target = NodeGraphGeometry.target(for: from, at: end, nodes: self.nodes, index: self.index, snap: self.socketSnap),
+         let t = self.index[target.node] {
+        loose = target.side == .output ? self.nodes[t].outputPoint(target.index) : self.nodes[t].inputPoint(target.index)
+      }
+      let (a, d) = from.side == .output ? (fixed, loose) : (loose, fixed)
+      NodeCardDrawing.drawWire(
+        from: place(a), to: place(d), hue: socket.hue, scale: zoom, opacity: opacity, width: base, dashed: true,
+        in: renderer
+      )
+    case .marquee(let from, let to) where self.dragged:
+      let a = place(simd_min(from, to))
+      let extent = simd_max(simd_abs(to - from) * zoom, float2(repeating: 1))
+      renderer.draw(roundedRect: a, size: extent, radii: .zero, color: float4.accent.withAlpha(0.12 * opacity))
+      renderer.draw(
+        roundedRect: a, size: extent, radii: .zero, color: float4.accent.withAlpha(opacity), strokeWidth: 1 * s
+      )
+    default: break
+    }
+  }
+
+  /// The dot grid: a dot every `grid` points (doubled while closer than 12 view points), in the
+  /// tertiary label at 55%.
+  private func drawGrid(_ renderer: Graphics2D, origin: float2, scale s: Float, opacity: Float) {
+    guard self.grid > 0 else { return }
+    var spacing = self.grid * self.viewport.zoom
+    while spacing < 12 { spacing *= 2 }
+    let color = float4.tertiaryLabel.withAlpha(0.55 * opacity)
+    let diameter: Float = 1.6 * s
+    let radii = float4(repeating: diameter * 0.5)
+    // The first dot on each axis: the viewport's offset, wrapped into the view.
+    let first = self.viewport.offset - (self.viewport.offset / spacing).rounded(.down) * spacing
+    var y = first.y
+    while y < self.hitSize.y {
+      var x = first.x
+      while x < self.hitSize.x {
+        renderer.draw(
+          roundedRect: origin + float2(x, y) * s - diameter * 0.5, size: float2(repeating: diameter), radii: radii,
+          color: color
+        )
+        x += spacing
+      }
+      y += spacing
+    }
+  }
+
+  /// Clips what is drawn next to the graph's rect within the clip already set, and returns the
+  /// clip to put back.
+  private func clip(_ g: Graphics2D, origin: float2, size: float2) -> Int32 {
+    let outer = g.currentClipIndex
+    let lo = origin + g.size * 0.5
+    let hi = lo + size
+    if let b = g.currentClipBounds {
+      let low = simd_max(lo, float2(b.x, b.y))
+      g.setClip(min: low, max: simd_max(simd_min(hi, float2(b.z, b.w)), low))
+    } else {
+      g.setClip(min: lo, max: hi)
+    }
+    return outer
+  }
+
+  // MARK: Automation
+
+  /// Each card in view as a `GraphNode` (label its title, value its id), and each of its sockets
+  /// as a `GraphSocket` (label `title.socket`), in window points.
+  public func automationItems() -> [AutomationItem] {
+    guard self.mounted, self.hitSize.min() > 0 else { return [] }
+    let low = self.hitPosition
+    let high = self.hitPosition + self.hitSize
+    let zoom = self.viewport.zoom
+    var items: [AutomationItem] = []
+    func clipped(_ a: float2, _ b: float2) -> float4? {
+      let lo = simd_max(a, low)
+      let hi = simd_min(b, high)
+      guard hi.x > lo.x, hi.y > lo.y else { return nil }
+      return float4(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+    }
+    for node in self.nodes {
+      let a = self.hitPosition + self.viewport.toView(node.position)
+      guard let bounds = clipped(a, a + node.size * zoom) else { continue }
+      let key = "graph:\(self.label):\(node.id)"
+      items.append(AutomationItem(
+        key: key, type: "GraphNode", label: node.content.title, value: .string(node.id), bounds: bounds,
+        visible: true, enabled: true, selected: self.selection.nodes.contains(node.id), focused: false, depth: 0,
+        parent: nil, actions: ["click", "drag"]
+      ))
+      let half = max(NodeCardMetrics.socketRadius * zoom, 3)
+      for (side, sockets) in [(NodeGraphPort.Side.input, node.content.inputs), (.output, node.content.outputs)] {
+        for (i, socket) in sockets.enumerated() {
+          let centre = self.hitPosition
+            + self.viewport.toView(side == .input ? node.inputPoint(i) : node.outputPoint(i))
+          guard let box = clipped(centre - half, centre + half) else { continue }
+          items.append(AutomationItem(
+            key: "\(key).\(side.rawValue)\(i)", type: "GraphSocket", label: "\(node.content.title).\(socket.name)",
+            value: .string(side.rawValue), bounds: box, visible: true, enabled: true, selected: nil, focused: false,
+            depth: 1, parent: key, actions: ["drag"]
+          ))
+        }
+      }
+    }
+    return items
+  }
+}

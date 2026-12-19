@@ -219,6 +219,14 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   `NodeCardLayout` per card: it holds the shaped text). Departures: the title is 13 pt (the
   theme's `headline`, the web's 12.5), the shadow is stacked translucent copies, and the web's
   running spinner, failed glyph and preview are not drawn.
+- **`NodeGraph(label, nodes:links:selection:viewport:onEdit:)`**: those cards on a canvas, as the
+  design canvas's *Screens ▸ Workflow graph* board: `.contentBackground` under a dot every 20
+  points in `.tertiaryLabel` at 55% (1.6 pt across), wires in the output socket's hue, 2 view
+  points wide (at least 1.25), wider over the selection and when hovered, the rest dimmed towards
+  the canvas while something is selected; a selected wire has a `.accent` halo; a dragged wire is
+  dashed; the marquee is `.accent` at 12% with a 1 pt `.accent` edge. Departures: the board's
+  result strip and preview area belong to the app; wires are the cards' horizontal cubics only
+  (no right-angle or straight style yet). `docs/NodeGraph.md`.
 - **Navigation**: `Sidebar(title:)`, `SidebarTitle`, `SidebarLink`, `NavigationBar` in place, and
   `.toolbar(leading:trailing:)` for a page's items in its stack's bar, in the title bar's row
   when the bar is at the window's top. Nothing in the bar is drawn over anything else: with too

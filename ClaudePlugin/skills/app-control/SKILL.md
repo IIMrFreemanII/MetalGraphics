@@ -46,6 +46,11 @@ Labels come from a control's text, a field's prompt, a list row's label, or an i
 tooltip. When a label matches several elements, `type` narrows them, and `within` keeps the one
 beside another label (`"label": "Delete", "within": "Milk"`).
 
+A node graph (`NodeGraph`) shows each card in view as an item of type `GraphNode` (its title) and
+each socket as a `GraphSocket` (`title.socket`), so `act` clicks and drags them by label; the
+`graph.*` commands (`graph.inspect`, `select`, `viewport`, `move`, `connect`, `disconnect`,
+`delete`) edit it through the app's own `onEdit`, when the app serves them.
+
 An AppKit view in the tree (`NativeView`, a web view or a PDF) is one element of type `NativeView`,
 named by its host's `label`; its `value` says where the view was placed (`frame`, `clip`) or
 `hidden`, and its `lag`. What is inside the view is not in the tree, and `capture` does not show it

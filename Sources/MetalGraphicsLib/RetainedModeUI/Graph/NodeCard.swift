@@ -8,11 +8,21 @@ public struct NodeSocket: Hashable, Sendable {
   public var hue: ThemeHue
   /// An input's dot is filled when linked, a ring when not. An output's is always filled.
   public var linked: Bool
+  /// What it carries, for a `NodeGraph` to check a wire by: an output connects to an input of the
+  /// same type. Nil or `"*"` takes any type.
+  public var type: String?
 
-  public init(_ name: String, hue: ThemeHue, linked: Bool = true) {
+  public init(_ name: String, hue: ThemeHue, linked: Bool = true, type: String? = nil) {
     self.name = name
     self.hue = hue
     self.linked = linked
+    self.type = type
+  }
+
+  /// Whether a wire may join this socket and `other`: either takes any type, or both carry the same.
+  public func accepts(_ other: NodeSocket) -> Bool {
+    guard let mine = self.type, mine != "*", let theirs = other.type, theirs != "*" else { return true }
+    return mine == theirs
   }
 }
 
@@ -85,7 +95,8 @@ public enum NodeCardMetrics {
   static let valueInset: Float = 6
   static let ringWidth: Float = 2
   static let hairline: Float = 0.5
-  static let wireWidth: Float = 1.6
+  /// A wire's width at zoom 1.
+  public static let wireWidth: Float = 1.6
 
   /// How far a socket's name starts from the card's edge: past the half of the dot's box that
   /// is inside it, and the gap.
@@ -204,20 +215,26 @@ public enum NodeCardDrawing {
 
   /// `draw(_ content:…)` with the text shaped already: nothing is allocated but the renderer's
   /// own buffers.
+  ///
+  /// `selected` and `linkedInputs` (bit `i` for input `i`, the first 64) stand in for the
+  /// content's `isSelected` and inputs' `linked` when given, so a canvas that keeps those apart
+  /// from the text does not reshape a card when they change.
   public static func draw(
-    _ layout: NodeCardLayout, at origin: SIMD2<Float>, scale s: Float, opacity: Float = 1, in renderer: Graphics2D
+    _ layout: NodeCardLayout, at origin: SIMD2<Float>, scale s: Float, opacity: Float = 1, selected: Bool? = nil,
+    linkedInputs: UInt64? = nil, in renderer: Graphics2D
   ) {
     typealias M = NodeCardMetrics
     guard opacity > 0, s > 0 else { return }
     let content = layout.content
+    let isSelected = selected ?? content.isSelected
     let size = M.size(of: content) * s
     let radius = renderer.theme.radii.lg * s
     let radii = float4(repeating: radius)
 
     // The shadow: the theme's control shadow, the float one while selected, as stacked copies of
     // the card that grow and fade (a blur is not available under the caller's own effects).
-    let shadow = content.isSelected ? renderer.theme.shadows.float : renderer.theme.shadows.control
-    let layers = content.isSelected ? 8 : 1
+    let shadow = isSelected ? renderer.theme.shadows.float : renderer.theme.shadows.control
+    let layers = isSelected ? 8 : 1
     for i in 0 ..< layers {
       let t = Float(i + 1) / Float(layers)
       let grow = shadow.radius * t * s
@@ -276,7 +293,7 @@ public enum NodeCardDrawing {
 
     let ringWidth = M.ringWidth * s
     // The ring: a hairline border, or the accent while selected. Under the dots, which sit over it.
-    if content.isSelected {
+    if isSelected {
       renderer.draw(
         roundedRect: origin, size: size, radii: radii, color: renderer.resolve(.accent).withAlpha(opacity),
         strokeWidth: ringWidth
@@ -291,7 +308,8 @@ public enum NodeCardDrawing {
     let dot = M.socketRadius * 2 * s
     for (i, socket) in content.inputs.enumerated() {
       let centre = origin + M.inputSocket(i, of: content) * s
-      self.drawDot(socket, filled: socket.linked, at: centre, diameter: dot, ring: ringWidth, opacity: opacity, in: renderer)
+      let linked = linkedInputs.map { i < 64 && $0 & (1 << UInt64(i)) != 0 } ?? socket.linked
+      self.drawDot(socket, filled: linked, at: centre, diameter: dot, ring: ringWidth, opacity: opacity, in: renderer)
       let name = layout.inputNames[i]
       renderer.draw(
         textLayout: name, at: float2(centre.x + M.nameInset * s, centre.y - name.size.y * s * 0.5), color: secondary,
@@ -353,24 +371,54 @@ public enum NodeCardDrawing {
   /// A wire between two socket centres (renderer coordinates): a cubic leaving `start` and
   /// arriving at `end` horizontally, in `hue`, 1.6 wide times `scale`. Sixteen short strokes; no
   /// allocation.
+  ///
+  /// `width` replaces the 1.6 (before `scale`); `dashed` draws every other of 32 strokes, for a
+  /// wire still being dragged.
   public static func drawWire(
     from start: SIMD2<Float>, to end: SIMD2<Float>, hue: ThemeHue, scale: Float, opacity: Float = 1,
-    in renderer: Graphics2D
+    width: Float = NodeCardMetrics.wireWidth, dashed: Bool = false, in renderer: Graphics2D
   ) {
-    guard opacity > 0, scale > 0 else { return }
-    let reach = float2(max(38 * scale, abs(end.x - start.x) * 0.5), 0)
-    let b = start + reach
-    let c = end - reach
-    let color = float4.hue(hue, alpha: opacity)
-    let width = NodeCardMetrics.wireWidth * scale
+    self.drawWire(
+      from: start, to: end, color: float4.hue(hue, alpha: opacity), scale: scale, width: width, dashed: dashed,
+      in: renderer
+    )
+  }
+
+  /// `drawWire(…hue:…)` in any colour: a halo under a selected wire.
+  public static func drawWire(
+    from start: SIMD2<Float>, to end: SIMD2<Float>, color: float4, scale: Float,
+    width: Float = NodeCardMetrics.wireWidth, dashed: Bool = false, in renderer: Graphics2D
+  ) {
+    // A role or hue keeps its alpha negated: zero is the only invisible one.
+    guard color.w != 0, scale > 0 else { return }
+    let (b, c) = self.wireControls(from: start, to: end, scale: scale)
+    let w = width * scale
+    let steps = dashed ? 32 : 16
     var last = start
-    for i in 1 ... 16 {
-      let u = Float(i) / 16
-      let t = 1 - u
-      let p = start * (t * t * t) + b * (3 * t * t * u) + c * (3 * t * u * u) + end * (u * u * u)
-      renderer.draw(stroke: last, to: p, width: width, color: color)
+    for i in 1 ... steps {
+      let p = self.wirePoint(start, b, c, end, Float(i) / Float(steps))
+      if !dashed || i % 2 == 1 { renderer.draw(stroke: last, to: p, width: w, color: color) }
       last = p
     }
+  }
+
+  /// The inner control points of the wire from `start` to `end`: each end leaves horizontally,
+  /// reaching half the horizontal gap, at least 38 times `scale`.
+  @inline(__always)
+  public static func wireControls(
+    from start: SIMD2<Float>, to end: SIMD2<Float>, scale: Float
+  ) -> (SIMD2<Float>, SIMD2<Float>) {
+    let reach = SIMD2<Float>(max(38 * scale, abs(end.x - start.x) * 0.5), 0)
+    return (start + reach, end - reach)
+  }
+
+  /// The point at `u` (0 to 1) along the cubic `a`, `b`, `c`, `d`.
+  @inline(__always)
+  public static func wirePoint(
+    _ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>, _ u: Float
+  ) -> SIMD2<Float> {
+    let t = 1 - u
+    return a * (t * t * t) + b * (3 * t * t * u) + c * (3 * t * u * u) + d * (u * u * u)
   }
 }
 

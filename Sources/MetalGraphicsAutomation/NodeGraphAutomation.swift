@@ -1,0 +1,184 @@
+import Foundation
+import MetalGraphicsLib
+import simd
+
+/// The `graph.*` commands every app with a `NodeGraph` serves: found by label in
+/// `NodeGraphRegistry` (the newest when `graph` is left out) and run on the graph's own thread
+/// through the paths its pointer and keys take, so an edit reaches the app's `onEdit` as the
+/// user's would. Each returns `graph.inspect`.
+@MainActor public enum NodeGraphAutomation {
+  public static var commands: [String: AutomationHost.Command] {
+    [
+      "graph.list": { _ in ["graphs": .array(NodeGraphRegistry.shared.labels.map { .string($0) })] },
+      "graph.inspect": { a in try await perform(a) { _ in nil } },
+      "graph.select": { a in
+        let nodes = Set((a["nodes"].array ?? []).compactMap(\.string))
+        let link = try a["link"] == .null ? nil : Self.link(a["link"])
+        let add = a["add"].bool ?? false
+        return try await perform(a) { g in
+          if let missing = nodes.first(where: { id in !g.nodes.contains { $0.id == id } }) { return .node(missing) }
+          g.select(nodes: add ? g.selection.nodes.union(nodes) : nodes, link: link)
+          return nil
+        }
+      },
+      "graph.viewport": { a in
+        let zoom = a["zoom"].number.map(Float.init)
+        let offset = try a["offset"] == .null ? nil : AutomationInspector.point(a["offset"])
+        let fit = a["fit"]
+        return try await perform(a) { g in
+          if fit.bool == true || fit.string == "all" {
+            g.frame(nil)
+          } else if fit.string == "selection" {
+            g.frame(g.selection.nodes.isEmpty ? nil : g.selection.nodes)
+          } else {
+            var v = g.viewport
+            if let zoom { v = v.zoomed(to: zoom, around: g.hitSize * 0.5) }
+            if let offset { v.offset = offset }
+            g.setViewport(v)
+          }
+          return nil
+        }
+      },
+      "graph.move": { a in
+        guard let object = a["nodes"].object, !object.isEmpty else {
+          throw invalid("graph.move needs nodes: {id: [x, y]}, graph points of each card's top-left corner.")
+        }
+        var parsed: [String: SIMD2<Float>] = [:]
+        for (id, value) in object { parsed[id] = try AutomationInspector.point(value) }
+        let positions = parsed
+        return try await perform(a) { g in
+          if let missing = positions.keys.first(where: { id in !g.nodes.contains { $0.id == id } }) { return .node(missing) }
+          g.move(positions)
+          return nil
+        }
+      },
+      "graph.connect": { a in
+        let link = try Self.link(a)
+        return try await perform(a) { g in g.connect(link) ? nil : .socket(link.description) }
+      },
+      "graph.disconnect": { a in
+        guard let to = a["to"].string, let input = a["input"].number else {
+          throw invalid("graph.disconnect needs to (a node id) and input (its index).")
+        }
+        return try await perform(a) { g in
+          guard let link = g.links.first(where: { $0.toNode == to && $0.input == Int(input) }) else {
+            return .socket("\(to).in[\(Int(input))]")
+          }
+          g.disconnect(link)
+          return nil
+        }
+      },
+      "graph.delete": { a in
+        let nodes = Set((a["nodes"].array ?? []).compactMap(\.string))
+        return try await perform(a) { g in
+          if !nodes.isEmpty {
+            if let missing = nodes.first(where: { id in !g.nodes.contains { $0.id == id } }) { return .node(missing) }
+            g.select(nodes: nodes)
+          }
+          return g.deleteSelection() ? nil : .nothingSelected
+        }
+      },
+      "graph.activate": { a in
+        let node = a["node"].string
+        let at = try a["at"] == .null ? nil : AutomationInspector.point(a["at"])
+        return try await perform(a) { g in
+          var point = at ?? .zero
+          if let node {
+            guard let n = g.nodes.first(where: { $0.id == node }) else { return .node(node) }
+            if at == nil { point = n.position + n.size * 0.5 }
+          }
+          g.activate(node: node, at: point)
+          return nil
+        }
+      },
+    ]
+  }
+
+  static func invalid(_ message: String) -> AutomationError { AutomationError("invalid_argument", message) }
+
+  /// A link from `from`/`output` to `to`/`input`.
+  static func link(_ a: AutomationValue) throws -> NodeGraphLink {
+    guard let from = a["from"].string, let output = a["output"].number, let to = a["to"].string,
+          let input = a["input"].number else {
+      throw invalid("A link needs from and to (node ids), output and input (socket indices).")
+    }
+    return NodeGraphLink(from: from, Int(output), to: to, Int(input))
+  }
+
+  enum Failure: Sendable {
+    case node(String)
+    case socket(String)
+    case nothingSelected
+  }
+
+  struct Snapshot: Sendable {
+    let label: String
+    let nodes: [NodeGraphNode]
+    let links: [NodeGraphLink]
+    let selection: NodeGraphSelection
+    let viewport: NodeGraphViewport
+    let size: SIMD2<Float>
+  }
+
+  /// Runs `change` on the graph named by `graph` on its thread, then answers `graph.inspect`.
+  static func perform(
+    _ a: AutomationValue, _ change: @escaping @Sendable (NodeGraph) -> Failure?
+  ) async throws -> AutomationValue {
+    let label = a["graph"].string
+    let failure = await NodeGraphRegistry.shared.perform(label) { g in change(g) }
+    guard let failure else {
+      throw AutomationError(
+        "graph_not_found", label.map { "No node graph labelled \($0)." } ?? "No node graph is mounted.",
+        details: ["graphs": .array(NodeGraphRegistry.shared.labels.map { .string($0) })]
+      )
+    }
+    switch failure {
+    case .node(let id)?: throw AutomationError("node_not_found", "The graph has no node \(id).")
+    case .socket(let name)?:
+      throw AutomationError("socket_not_found", "No such link or sockets that accept each other: \(name).")
+    case .nothingSelected?: throw AutomationError("nothing_selected", "Nothing is selected to delete.")
+    case nil: break
+    }
+    await AutomationHost.settle()
+    guard let snapshot = await NodeGraphRegistry.shared.perform(label, { g in
+      Snapshot(label: g.label, nodes: g.nodes, links: g.links, selection: g.selection, viewport: g.viewport, size: g.hitSize)
+    }) else { throw AutomationError("graph_not_found", "The node graph went away.") }
+    return value(snapshot)
+  }
+
+  static func point(_ p: SIMD2<Float>) -> AutomationValue { .array([.number(Double(p.x)), .number(Double(p.y))]) }
+
+  static func value(_ link: NodeGraphLink) -> AutomationValue {
+    ["from": .string(link.fromNode), "output": .number(Double(link.output)), "to": .string(link.toNode),
+     "input": .number(Double(link.input))]
+  }
+
+  static func value(_ s: Snapshot) -> AutomationValue {
+    let linked = Set(s.links.map(\.target))
+    let nodes: [AutomationValue] = s.nodes.map { n in
+      let sockets: (NodeGraphPort.Side, [NodeSocket]) -> AutomationValue = { side, list in
+        .array(list.enumerated().map { i, socket in
+          var v: [String: AutomationValue] = ["name": .string(socket.name), "type": socket.type.map(AutomationValue.string) ?? .null]
+          if side == .input { v["linked"] = .bool(linked.contains(.input(n.id, i))) }
+          return .object(v)
+        })
+      }
+      return [
+        "id": .string(n.id), "title": .string(n.content.title), "position": point(n.position),
+        "size": point(n.size), "selected": .bool(s.selection.nodes.contains(n.id)),
+        "inputs": sockets(.input, n.content.inputs), "outputs": sockets(.output, n.content.outputs),
+      ]
+    }
+    return [
+      "graph": .string(s.label),
+      "nodes": .array(nodes),
+      "links": .array(s.links.map(value)),
+      "selection": [
+        "nodes": .array(s.selection.nodes.sorted().map { .string($0) }),
+        "link": s.selection.link.map(value) ?? .null,
+      ],
+      "viewport": ["offset": point(s.viewport.offset), "zoom": .number(Double(s.viewport.zoom))],
+      "size": point(s.size),
+    ]
+  }
+}

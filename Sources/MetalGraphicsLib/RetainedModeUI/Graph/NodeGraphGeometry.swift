@@ -1,0 +1,166 @@
+import simd
+
+/// The hit tests and measures of a node graph, in graph points unless a name says view: pure
+/// functions of the nodes, links and viewport, which `NodeGraph` and its tests call.
+public enum NodeGraphGeometry {
+  /// How near a press must be to a socket's centre to start a wire from it, in view points.
+  public static let socketGrab: Float = 11
+  /// How near a dragged wire's end must come to a socket to snap to it: 22 view points, kept
+  /// generous when zoomed out (AIStudio's `22·max(zoom, 0.6)`).
+  public static func socketSnap(zoom: Float) -> Float { 22 * max(zoom, 0.6) }
+  /// How near a click must be to a wire to select it, in view points.
+  public static let wireGrab: Float = 6
+
+  /// The topmost node at `point`: the last in drawing order whose card holds it.
+  public static func node(at point: SIMD2<Float>, in nodes: [NodeGraphNode]) -> Int? {
+    nodes.indices.last { nodes[$0].contains(point) }
+  }
+
+  /// The socket whose centre is nearest `point`, within `radius`: either side, or only `side`.
+  public static func socket(
+    near point: SIMD2<Float>, in nodes: [NodeGraphNode], radius: Float, side: NodeGraphPort.Side? = nil
+  ) -> NodeGraphPort? {
+    var best: NodeGraphPort?
+    var bestDistance = radius * radius
+    for node in nodes {
+      // A socket's dot sits on the card's edge: skip cards the point is nowhere near.
+      let size = node.size
+      let local = point - node.position
+      guard local.x > -radius, local.x < size.x + radius, local.y > -radius, local.y < size.y + radius else { continue }
+      if side != .output {
+        for i in node.content.inputs.indices {
+          let d = simd_distance_squared(node.inputPoint(i), point)
+          if d <= bestDistance { bestDistance = d; best = .input(node.id, i) }
+        }
+      }
+      if side != .input {
+        for i in node.content.outputs.indices {
+          let d = simd_distance_squared(node.outputPoint(i), point)
+          if d <= bestDistance { bestDistance = d; best = .output(node.id, i) }
+        }
+      }
+    }
+    return best
+  }
+
+  /// The ends of `link`, output first; nil when either node or socket is gone.
+  public static func ends(
+    of link: NodeGraphLink, in nodes: [NodeGraphNode], index: [String: Int]
+  ) -> (SIMD2<Float>, SIMD2<Float>)? {
+    guard let a = index[link.fromNode], let b = index[link.toNode], link.output >= 0, link.input >= 0,
+          link.output < nodes[a].content.outputs.count, link.input < nodes[b].content.inputs.count else { return nil }
+    return (nodes[a].outputPoint(link.output), nodes[b].inputPoint(link.input))
+  }
+
+  /// How far `point` is from the wire between `start` and `end`, as it is drawn at zoom 1: the
+  /// nearest of 16 segments along its cubic.
+  public static func distance(from point: SIMD2<Float>, toWireFrom start: SIMD2<Float>, to end: SIMD2<Float>) -> Float {
+    let (b, c) = NodeCardDrawing.wireControls(from: start, to: end, scale: 1)
+    var last = start
+    var best = Float.greatestFiniteMagnitude
+    for i in 1 ... 16 {
+      let p = NodeCardDrawing.wirePoint(start, b, c, end, Float(i) / 16)
+      best = min(best, self.distance(from: point, toSegment: last, p))
+      last = p
+    }
+    return best
+  }
+
+  static func distance(from p: SIMD2<Float>, toSegment a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {
+    let ab = b - a
+    let length = simd_length_squared(ab)
+    let t = length > 0 ? simd_clamp(simd_dot(p - a, ab) / length, 0, 1) : 0
+    return simd_distance(p, a + ab * t)
+  }
+
+  /// The wire nearest `point`, within `tolerance`. A wire's box (its ends and controls) is tested
+  /// first, so far ones cost four comparisons.
+  public static func link(
+    near point: SIMD2<Float>, links: [NodeGraphLink], nodes: [NodeGraphNode], index: [String: Int], tolerance: Float
+  ) -> NodeGraphLink? {
+    var best: NodeGraphLink?
+    var bestDistance = tolerance
+    for link in links {
+      guard let (a, d) = self.ends(of: link, in: nodes, index: index) else { continue }
+      let (b, c) = NodeCardDrawing.wireControls(from: a, to: d, scale: 1)
+      let low = simd_min(simd_min(a, b), simd_min(c, d)) - tolerance
+      let high = simd_max(simd_max(a, b), simd_max(c, d)) + tolerance
+      guard point.x >= low.x, point.y >= low.y, point.x <= high.x, point.y <= high.y else { continue }
+      let distance = self.distance(from: point, toWireFrom: a, to: d)
+      if distance <= bestDistance { bestDistance = distance; best = link }
+    }
+    return best
+  }
+
+  /// The nodes whose cards meet the rect between `a` and `b`.
+  public static func nodes(inRectFrom a: SIMD2<Float>, to b: SIMD2<Float>, in nodes: [NodeGraphNode]) -> Set<String> {
+    let low = simd_min(a, b)
+    let high = simd_max(a, b)
+    var result = Set<String>()
+    for node in nodes {
+      let end = node.position + node.size
+      if node.position.x <= high.x, end.x >= low.x, node.position.y <= high.y, end.y >= low.y { result.insert(node.id) }
+    }
+    return result
+  }
+
+  /// The box round `nodes` (all, or the ones in `only`); nil when there are none.
+  public static func bounds(
+    of nodes: [NodeGraphNode], only: Set<String>? = nil
+  ) -> (min: SIMD2<Float>, max: SIMD2<Float>)? {
+    var low = SIMD2<Float>(repeating: .greatestFiniteMagnitude)
+    var high = -low
+    var any = false
+    for node in nodes where only?.contains(node.id) ?? true {
+      low = simd_min(low, node.position)
+      high = simd_max(high, node.position + node.size)
+      any = true
+    }
+    return any ? (low, high) : nil
+  }
+
+  /// The socket at `port`, if the node and socket exist.
+  public static func socket(_ port: NodeGraphPort, in nodes: [NodeGraphNode], index: [String: Int]) -> NodeSocket? {
+    guard let i = index[port.node] else { return nil }
+    let sockets = port.side == .input ? nodes[i].content.inputs : nodes[i].content.outputs
+    return sockets.indices.contains(port.index) ? sockets[port.index] : nil
+  }
+
+  /// Where a wire dragged from `from` and let go at `point` would join, or nil: the nearest socket
+  /// on the other side within `snap` that accepts it (not on its own node); else, when the point
+  /// is on a node with exactly one such socket, that one.
+  public static func target(
+    for from: NodeGraphPort, at point: SIMD2<Float>, nodes: [NodeGraphNode], index: [String: Int], snap: Float
+  ) -> NodeGraphPort? {
+    guard let socket = self.socket(from, in: nodes, index: index) else { return nil }
+    let side: NodeGraphPort.Side = from.side == .output ? .input : .output
+    func fits(_ node: NodeGraphNode, _ i: Int) -> Bool {
+      guard node.id != from.node else { return false }
+      let other = side == .input ? node.content.inputs[i] : node.content.outputs[i]
+      return other.accepts(socket)
+    }
+    var best: NodeGraphPort?
+    var bestDistance = snap * snap
+    for node in nodes {
+      let count = side == .input ? node.content.inputs.count : node.content.outputs.count
+      for i in 0 ..< count where fits(node, i) {
+        let centre = side == .input ? node.inputPoint(i) : node.outputPoint(i)
+        let d = simd_distance_squared(centre, point)
+        if d <= bestDistance { bestDistance = d; best = NodeGraphPort(node.id, side, i) }
+      }
+    }
+    if let best { return best }
+    guard let hit = self.node(at: point, in: nodes) else { return nil }
+    let node = nodes[hit]
+    let count = side == .input ? node.content.inputs.count : node.content.outputs.count
+    let fitting = (0 ..< count).filter { fits(node, $0) }
+    return fitting.count == 1 ? NodeGraphPort(node.id, side, fitting[0]) : nil
+  }
+
+  /// Snaps `value` to the nearest multiple of `grid` (a grid of 0 or less leaves it).
+  @inline(__always)
+  public static func snap(_ value: SIMD2<Float>, to grid: Float) -> SIMD2<Float> {
+    guard grid > 0 else { return value }
+    return (value / grid).rounded(.toNearestOrAwayFromZero) * grid
+  }
+}
