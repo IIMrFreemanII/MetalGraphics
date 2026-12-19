@@ -39,6 +39,10 @@ The selection and the viewport are bindings the graph writes as the user changes
 | `.delete(ids)` | Delete with cards selected | removes them and their links |
 | `.dropWire(port, at:)` | a new wire dropped on empty canvas, graph point | offers the nodes that could take it there (AIStudio's node search) |
 | `.activate(node:at:)` | a double click on a card, or on the canvas (`node` nil) | opens it, or the node search |
+| `.group(ids)` | ⌘G with cards selected | adds a group round them (`NodeGraphGeometry.groupFrame(around:)`) |
+| `.moveGroup(NodeGraphGroupMove)` | a group dragged by its title, on release | sets the group's position and its cards' (`nodes`): one step |
+| `.resizeGroup(id, size:from:)` | a group's corner dragged, on release | sets its size |
+| `.deleteGroup(id)` | Delete with a group selected | removes the group; its cards stay |
 
 `NodeGraphDocument` (nodes and links as plain values) applies edits the plain way, refusing a
 wire that joins sockets of different types or closes a cycle: what the story, the tests or a small
@@ -53,6 +57,10 @@ app keep. AIStudio applies edits to its own `Graph` instead.
   equal types, or either nil or `"*"`. The hue is the dot's and its wires' colour.
 - `NodeGraphLink(from: node, output, to: node, input)`: an input takes one link at most, so a
   link is named by its input (`id`).
+- `NodeGraphGroup(id, title:, at:, size:, hue:)`: a labelled rect behind the cards, AIStudio's
+  `GraphGroup`. A card is in it when the card's top-left corner is inside it
+  (`NodeGraphGeometry.members(of:in:)`), so it is computed, not stored: moving a card out of the
+  rect takes it out. It is at least 120 by 80.
 - `NodeGraphViewport(offset:zoom:)`: a graph point `p` is drawn at `p * zoom + offset`, view
   points from the graph's top-left corner. Zoom stays in 0.2 to 2.5; `fitting(_:in:)` frames a
   rect with a 40-point margin, zooming in no further than 1.5.
@@ -73,7 +81,20 @@ app keep. AIStudio applies edits to its own `Graph` instead.
 | Drag from an output, or back from an empty input | a dashed wire; dropped within 22 view points of a socket that accepts it (or on a card with exactly one such socket), `.connect`; on empty canvas, `.dropWire` |
 | Drag a linked input | picks its wire up: `.reconnect` onto another input, `.disconnect` onto nothing |
 | Double-click | `.activate` |
-| Delete, Esc, F, ⌘A (with focus: a press on the graph gives it) | delete the selected wire or cards; drop a dragged wire, else the wire selection, else the selection; frame the selection or everything; select all |
+| Drag a group's title bar (or the title floating above it) | moves the group and its cards, snapped; a click selects it |
+| Drag a group's bottom-right corner (18 view points) | resizes it, no smaller than 120 by 80 |
+| A group's body | nothing: the pointer passes through, so panning and the marquee work over it |
+| Delete, Esc, F, ⌘A, ⌘G (with focus: a press on the graph gives it) | delete the selected wire, group or cards; drop a dragged wire, else the wire or group selection, else the selection; frame the selection, the group or everything; select all; group the selection |
+
+## Groups
+
+`groups:` are drawn under the wires: a body of the group's hue at 10%, a 28-point title bar at 30%
+with the title (semibold, max(10, 14 × zoom) view points, shrunk to fit), an edge at 55% (a 2-point
+accent while selected) and a grip of three strokes in the bottom-right corner. When the bar would
+be under 16 view points the title floats above the frame instead, in a capsule of the hue at 45%,
+12 points. A group's title is shaped once and scaled. Dragging it draws the group and its cards
+where the pointer has them, and reports one `.moveGroup` on release; a corner drag one
+`.resizeGroup`. AIStudio's group menu (colour, delete with its cards) is the app's.
 
 ## Wires and zooming out
 
@@ -98,7 +119,9 @@ the canvas; the hovered wire is 1.6 times as wide; the selected one has an accen
 
 ## Automation
 
-Each card in view is an item of type `GraphNode` (label: its title, value: its id, `selected`),
+Each group in view is an item of type `GraphGroup` (label: its title, bounds: its title bar or the
+title floating above it, what a click selects and a drag moves) with a `GraphGroupResize` item
+(`title resize`) on its corner. Each card in view is an item of type `GraphNode` (label: its title, value: its id, `selected`),
 and each of its sockets one of type `GraphSocket` (label `title.socket`, value `input` or
 `output`), so `act` clicks and drags them by label and `wait` finds them. The element itself is
 a `NodeGraph` labelled by its label, its `value` the counts (`nodes`, `links`, `selected`,
@@ -126,7 +149,6 @@ edit reaches `onEdit` as the user's would. Table: `docs/Automation.md` ▸ Node 
 
 ## Not yet
 
-Still to come, in the order the migration needs them: groups, reroutes, collapsed cards, the
-minimap, and the card's running, failed and preview states from the canvas's `NodeCard`. A card
+Still to come, in the order the migration needs them: reroutes, collapsed cards, the minimap, and the card's running, failed and preview states from the canvas's `NodeCard`. A card
 zoomed out shows its title in the body only (AIStudio's also shows it in the header). A card's widgets are
 drawn, not edited: an app edits values in an inspector.

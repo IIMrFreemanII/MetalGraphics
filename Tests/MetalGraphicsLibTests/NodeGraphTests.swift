@@ -45,9 +45,11 @@ final class NodeGraphTests: XCTestCase {
   private var selections: [NodeGraphSelection] = []
   private var viewports: [NodeGraphViewport] = []
 
-  private func harness(links: [NodeGraphLink] = [], selection: NodeGraphSelection = .empty) -> (UIHarness, NodeGraph) {
+  private func harness(
+    links: [NodeGraphLink] = [], groups: [NodeGraphGroup] = [], selection: NodeGraphSelection = .empty
+  ) -> (UIHarness, NodeGraph) {
     let graph = NodeGraph(
-      "Test graph", nodes: Self.nodes, links: links, selection: selection,
+      "Test graph", nodes: Self.nodes, links: links, groups: groups, selection: selection,
       viewport: NodeGraphViewport(offset: SIMD2(20, 20), zoom: 1)
     )
     graph.onEdit = { [unowned self] in self.edits.append($0) }
@@ -324,6 +326,94 @@ final class NodeGraphTests: XCTestCase {
     XCTAssertGreaterThan(spread(header(zoom: 0.4)), 80, "the hue at 50%")
     XCTAssertLessThan(spread(header(zoom: 1)), 40, "the hue at 8%")
     XCTAssertLessThan(spread(header(zoom: 0.4, summaryZoom: 0)), 40, "full detail when told to keep it")
+  }
+
+  // MARK: Groups
+
+  /// A group round `c`: (376, 146) to (674, 284), its bar to y 174, drawn at view (396, 166) on.
+  static let group: NodeGraphGroup = {
+    let frame = NodeGraphGeometry.groupFrame(around: ["c"], in: NodeGraphTests.nodes)!
+    return NodeGraphGroup("g", title: "Out", at: frame.position, size: frame.size, hue: .green)
+  }()
+
+  func testAGroupFrameIsTheCardsBoxPaddedWithRoomForItsBar() {
+    XCTAssertEqual(Self.group.position, SIMD2(376, 146))
+    XCTAssertEqual(Self.group.size, SIMD2(298, 138))
+    XCTAssertEqual(NodeGraphGeometry.members(of: Self.group, in: Self.nodes), ["c"])
+    XCTAssertEqual(NodeGraphGeometry.groupHandle(at: SIMD2(430, 155), in: [Self.group], zoom: 1)?.part, .title)
+    XCTAssertEqual(NodeGraphGeometry.groupHandle(at: SIMD2(670, 280), in: [Self.group], zoom: 1)?.part, .corner)
+    XCTAssertNil(NodeGraphGeometry.groupHandle(at: SIMD2(380, 190), in: [Self.group], zoom: 1), "the body is nothing")
+    XCTAssertNil(NodeGraphGeometry.groupHandle(at: SIMD2(430, 140), in: [Self.group], zoom: 1))
+    XCTAssertEqual(
+      NodeGraphGeometry.groupHandle(at: SIMD2(430, 140), in: [Self.group], zoom: 0.4)?.part, .title,
+      "zoomed out, the title floats above the frame"
+    )
+  }
+
+  func testDraggingAGroupsTitleMovesItWithItsCardsOnRelease() {
+    let (h, graph) = self.harness(groups: [Self.group])
+    h.mouseDown(at: SIMD2(450, 175))
+    XCTAssertEqual(graph.selection, NodeGraphSelection(group: "g"))
+    h.mouseDrag(to: SIMD2(470, 185))
+    h.mouseDrag(to: SIMD2(487, 196))
+    XCTAssertTrue(self.edits.isEmpty, "drawn there by the graph until the release")
+    h.mouseUp(at: SIMD2(487, 196))
+    XCTAssertEqual(self.edits, [.moveGroup(NodeGraphGroupMove(
+      group: "g", position: SIMD2(420, 160), start: SIMD2(376, 146),
+      nodes: NodeGraphMove(positions: ["c": SIMD2(444, 214)], start: ["c": SIMD2(400, 200)])
+    ))], "37, 21 moves the group's corner to 413, 167, snapped to 420, 160")
+  }
+
+  func testDraggingAGroupsCornerResizesItNoSmallerThanTheMinimum() {
+    let (h, _) = self.harness(groups: [Self.group])
+    h.drag(from: SIMD2(690, 300), to: SIMD2(500, 250))
+    XCTAssertEqual(self.edits, [.resizeGroup("g", size: SIMD2(120, 88), from: SIMD2(298, 138))])
+  }
+
+  func testAGroupsBodyLetsThePointerThroughToTheCanvas() {
+    let (h, graph) = self.harness(groups: [Self.group])
+    h.drag(from: SIMD2(400, 210), to: SIMD2(430, 220))
+    XCTAssertEqual(graph.viewport.offset, SIMD2(50, 30), "a pan")
+    XCTAssertNil(graph.selection.group)
+  }
+
+  func testDeleteRemovesTheSelectedGroupAloneAndCommandGGroupsTheSelection() {
+    let (h, graph) = self.harness(groups: [Self.group])
+    h.click(at: SIMD2(450, 175))
+    XCTAssertEqual(graph.selection.group, "g")
+    h.press(.delete)
+    XCTAssertEqual(self.edits, [.deleteGroup("g")])
+    self.edits = []
+    h.click(at: SIMD2(120, 30))
+    h.press("g", modifiers: .command)
+    XCTAssertEqual(self.edits, [.group(["a"])])
+  }
+
+  func testTheDocumentAppliesGroupEdits() {
+    var doc = NodeGraphDocument(nodes: Self.nodes, groups: [Self.group])
+    XCTAssertTrue(doc.apply(.group(["a", "b"])))
+    XCTAssertEqual(doc.groups.last?.id, "group2")
+    XCTAssertEqual(doc.groups.last?.hue, .green, "the second of the six hues")
+    XCTAssertTrue(doc.apply(.moveGroup(NodeGraphGroupMove(
+      group: "g", position: SIMD2(420, 160), start: SIMD2(376, 146),
+      nodes: NodeGraphMove(positions: ["c": SIMD2(444, 214)], start: ["c": SIMD2(400, 200)])
+    ))))
+    XCTAssertEqual(doc.groups[0].position, SIMD2(420, 160))
+    XCTAssertEqual(doc.nodes[2].position, SIMD2(444, 214))
+    XCTAssertTrue(doc.apply(.resizeGroup("g", size: SIMD2(10, 10), from: .zero)))
+    XCTAssertEqual(doc.groups[0].size, NodeGraphGroup.minimumSize)
+    XCTAssertTrue(doc.apply(.deleteGroup("g")))
+    XCTAssertEqual(doc.groups.map(\.id), ["group2"])
+    XCTAssertEqual(doc.nodes.count, 3, "its cards stay")
+  }
+
+  func testAGroupIsFoundByItsTitleAndItsCorner() {
+    let (_, graph) = self.harness(groups: [Self.group])
+    let items = graph.automationItems()
+    let title = try! XCTUnwrap(items.first { $0.type == "GraphGroup" })
+    XCTAssertEqual(title.label, "Out")
+    XCTAssertEqual(title.center.y, 180, accuracy: 0.01, "the middle of its bar, which a click selects")
+    XCTAssertTrue(items.contains { $0.type == "GraphGroupResize" && $0.label == "Out resize" })
   }
 
   func testAnEqualNodeListDrawsNothingNew() {

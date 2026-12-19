@@ -825,11 +825,14 @@ enum EditorStories {
       NodeGraphLink(from: "sampler", 0, to: "decode", 0), NodeGraphLink(from: "ckpt", 2, to: "decode", 1),
       NodeGraphLink(from: "decode", 0, to: "save", 0), NodeGraphLink(from: "decode", 0, to: "upscale", 0),
     ]
-    return NodeGraphDocument(nodes: nodes, links: links)
+    // The output stage in a group: its title moves the three cards together.
+    let output = NodeGraphGeometry.groupFrame(around: ["decode", "save", "upscale"], in: nodes)!
+    let groups = [NodeGraphGroup("output", title: "Output", at: output.position, size: output.size, hue: .green)]
+    return NodeGraphDocument(nodes: nodes, links: links, groups: groups)
   }()
 
   static let nodeGraph = ComponentStories(
-    .editor, "NodeGraph", summary: "A node graph editor's canvas: node cards and the wires between them over a dot grid. Drag the canvas or scroll to pan, ⌘-scroll or pinch to zoom, click or ⇧-drag to select, drag cards to move them, drag from a socket to wire it. Controlled: every change is an edit the app applies.",
+    .editor, "NodeGraph", summary: "A node graph editor's canvas: node cards and the wires between them over a dot grid, in groups. Drag the canvas or scroll to pan, ⌘-scroll or pinch to zoom, click or ⇧-drag to select, drag cards to move them, drag from a socket to wire it, drag a group's title to move it with its cards, ⌘G to group the selection. Controlled: every change is an edit the app applies.",
     source: "Sources/MetalGraphicsLib/RetainedModeUI/Graph/NodeGraph.swift",
     args: [
       ArgType("zoom", .number(0.2 ... 2.5, step: 0.05), .number(0.7), "The viewport's zoom: a binding the pointer writes."),
@@ -848,6 +851,7 @@ enum EditorStories {
       let selected = Set(args.string("selected").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
       let graph = NodeGraph(
         "Workflow", nodes: EditorStories.workflow.nodes, links: EditorStories.workflow.links,
+        groups: EditorStories.workflow.groups,
         selection: NodeGraphSelection(nodes: selected),
         viewport: NodeGraphViewport(offset: SIMD2(24, 24), zoom: Float(args.number("zoom"))),
         wireStyle: NodeWireStyle(rawValue: args.option("wireStyle")) ?? .curved
@@ -860,6 +864,7 @@ enum EditorStories {
         guard document.apply(edit), let ui = graph.context else { return }
         graph.setNodes(document.nodes, ui)
         graph.setLinks(document.links, ui)
+        graph.setGroups(document.groups, ui)
       }
       graph.onSelectionChange = { selection in
         context.write("selected", .text(selection.nodes.sorted().joined(separator: ", ")))
@@ -870,7 +875,7 @@ enum EditorStories {
       return graph.frame(width: 1000, height: 300).border(.separator, width: 0.5)
     },
     snippet: { args in
-      "NodeGraph(\"Workflow\", nodes: document.nodes, links: document.links,\n          selection: $selection, viewport: $viewport, wireStyle: .\(args.option("wireStyle"))) { edit in document.apply(edit) }"
+      "NodeGraph(\"Workflow\", nodes: document.nodes, links: document.links, groups: document.groups,\n          selection: $selection, viewport: $viewport, wireStyle: .\(args.option("wireStyle"))) { edit in document.apply(edit) }"
     }
   )
 

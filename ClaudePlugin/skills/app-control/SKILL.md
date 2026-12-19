@@ -47,9 +47,9 @@ tooltip. When a label matches several elements, `type` narrows them, and `within
 beside another label (`"label": "Delete", "within": "Milk"`).
 
 A node graph (`NodeGraph`) shows each card in view as an item of type `GraphNode` (its title) and
-each socket as a `GraphSocket` (`title.socket`), so `act` clicks and drags them by label; the
-`graph.*` commands (`graph.inspect`, `select`, `viewport`, `move`, `connect`, `disconnect`,
-`delete`) edit it through the app's own `onEdit`, when the app serves them.
+each socket as a `GraphSocket` (`title.socket`), and each group by its title bar as a
+`GraphGroup`, so `act` clicks and drags them by label; the `graph.*` commands (`graph.inspect`,
+`select`, `viewport`, `move`, `connect`, `disconnect`, `delete`, `group`, `moveGroup`, `resizeGroup`) edit it through the app's own `onEdit`, when the app serves them.
 
 An AppKit view in the tree (`NativeView`, a web view or a PDF) is one element of type `NativeView`,
 named by its host's `label`; its `value` says where the view was placed (`frame`, `clip`) or

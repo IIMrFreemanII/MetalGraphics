@@ -27,6 +27,8 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public private(set) var label: String
   public private(set) var nodes: [NodeGraphNode] = []
   public private(set) var links: [NodeGraphLink] = []
+  /// Labelled rects behind the cards; drawn under the wires.
+  public private(set) var groups: [NodeGraphGroup] = []
   public private(set) var selection = NodeGraphSelection.empty
   public private(set) var viewport = NodeGraphViewport()
   /// The dots' spacing and what a drag snaps to, in graph points.
@@ -77,6 +79,11 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     /// A wire from `from`, its loose end at a graph point; `pickedUp` when it was a link lifted
     /// off its input.
     case wire(from: NodeGraphPort, pickedUp: NodeGraphLink?, end: float2)
+    /// A group's title pressed: its position and its cards' at the press, and where the drag has
+    /// them now.
+    case moveGroup(id: String, start: float2, press: float2, last: float2, members: [String: float2])
+    /// A group's corner pressed: its size at the press and now.
+    case resizeGroup(id: String, start: float2, press: float2, last: float2)
   }
   private(set) var gesture = Gesture.none
   private var pressView = float2.zero
@@ -85,8 +92,9 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
 
   public init(
     _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
-    selection: NodeGraphSelection = .empty, viewport: NodeGraphViewport = NodeGraphViewport(),
-    wireStyle: NodeWireStyle = .curved, onEdit: ((NodeGraphEdit) -> Void)? = nil
+    groups: [NodeGraphGroup] = [], selection: NodeGraphSelection = .empty,
+    viewport: NodeGraphViewport = NodeGraphViewport(), wireStyle: NodeWireStyle = .curved,
+    onEdit: ((NodeGraphEdit) -> Void)? = nil
   ) {
     self.label = label
     self.wireStyle = wireStyle
@@ -96,6 +104,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     super.init()
     self.nodes = nodes
     self.links = links
+    self.groups = groups
     self.rebuild()
     self.onPress = { [unowned self] down, input in self.press(down, input) }
     self.onDrag = { [unowned self] input in self.drag(input) }
@@ -105,11 +114,12 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   /// A hand-built graph over bindings. In a `@Component` body `$state` is lowered instead.
   public convenience init(
     _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
-    selection: Binding<NodeGraphSelection>, viewport: Binding<NodeGraphViewport>, wireStyle: NodeWireStyle = .curved,
-    onEdit: ((NodeGraphEdit) -> Void)? = nil
+    groups: [NodeGraphGroup] = [], selection: Binding<NodeGraphSelection>, viewport: Binding<NodeGraphViewport>,
+    wireStyle: NodeWireStyle = .curved, onEdit: ((NodeGraphEdit) -> Void)? = nil
   ) {
     self.init(
-      label, nodes: nodes, links: links, selection: selection.wrappedValue, viewport: viewport.wrappedValue,
+      label, nodes: nodes, links: links, groups: groups, selection: selection.wrappedValue,
+      viewport: viewport.wrappedValue,
       wireStyle: wireStyle, onEdit: onEdit
     )
     self.onSelectionChange = { selection.wrappedValue = $0 }
@@ -132,6 +142,29 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     self.nodes = value
     self.rebuild()
     context.invalidate(.render)
+  }
+
+  public func setGroups(_ value: [NodeGraphGroup], _ context: UIContext) {
+    guard value != self.groups else { return }
+    self.groups = value
+    if self.groupTitles.count > value.count {
+      self.groupTitles = self.groupTitles.filter { id, _ in value.contains { $0.id == id } }
+    }
+    context.invalidate(.render)
+  }
+
+  /// A group's title, shaped once (semibold headline) and scaled where it is drawn.
+  private var groupTitles: [String: (title: String, layout: TextLayout)] = [:]
+  private func titleLayout(_ group: NodeGraphGroup) -> TextLayout {
+    if let cached = self.groupTitles[group.id], cached.title == group.title { return cached.layout }
+    var font = Theme.current.typography.headline
+    font.weight = .semibold
+    let layout = layoutText(
+      runs: [TextRunInput(string: group.title, style: TextRunStyle(font: font))], paragraph: TextParagraph(lineLimit: 1),
+      maxSize: float2(.greatestFiniteMagnitude, .greatestFiniteMagnitude), keepsFirstLine: true
+    )
+    self.groupTitles[group.id] = (group.title, layout)
+    return layout
   }
 
   public func setLinks(_ value: [NodeGraphLink], _ context: UIContext) {
@@ -317,7 +350,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
         var nodes = self.selection.nodes
         if nodes.contains(id) { nodes.remove(id) } else { nodes.insert(id) }
         self.select(NodeGraphSelection(nodes: nodes))
-      } else if !self.selection.nodes.contains(id) || self.selection.link != nil {
+      } else if !self.selection.nodes.contains(id) || self.selection.link != nil || self.selection.group != nil {
         self.select(NodeGraphSelection(nodes: self.selection.nodes.contains(id) ? self.selection.nodes : [id]))
       } else if self.selection.nodes.count > 1 {
         // A click without a drag on one of several selected leaves it alone selected.
@@ -327,6 +360,19 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       var start: [String: float2] = [:]
       for node in self.nodes where self.selection.nodes.contains(node.id) { start[node.id] = node.position }
       self.gesture = .move(anchor: id, start: start, press: g, last: start, single: single)
+      return
+    }
+    if !marquee, let (i, part) = NodeGraphGeometry.groupHandle(at: g, in: self.groups, zoom: self.viewport.zoom) {
+      let group = self.groups[i]
+      self.select(NodeGraphSelection(group: group.id))
+      switch part {
+      case .title:
+        var members: [String: float2] = [:]
+        for node in self.nodes where group.contains(node.position) { members[node.id] = node.position }
+        self.gesture = .moveGroup(id: group.id, start: group.position, press: g, last: group.position, members: members)
+      case .corner:
+        self.gesture = .resizeGroup(id: group.id, start: group.size, press: g, last: group.size)
+      }
       return
     }
     self.gesture = marquee ? .marquee(from: g, to: g) : .pan
@@ -362,6 +408,17 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     case .wire(let from, let pickedUp, _):
       self.gesture = .wire(from: from, pickedUp: pickedUp, end: g)
       self.context?.invalidate(.render)
+    case .moveGroup(let id, let start, let press, let last, let members):
+      var position = start + (g - press)
+      if self.snapsToGrid, !free { position = NodeGraphGeometry.snap(position, to: self.grid) }
+      guard position != last else { return }
+      self.gesture = .moveGroup(id: id, start: start, press: press, last: position, members: members)
+      self.context?.invalidate(.render)
+    case .resizeGroup(let id, let start, let press, let last):
+      let size = simd_max(start + (g - press), NodeGraphGroup.minimumSize)
+      guard size != last else { return }
+      self.gesture = .resizeGroup(id: id, start: start, press: press, last: size)
+      self.context?.invalidate(.render)
     }
   }
 
@@ -393,6 +450,17 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       self.context?.invalidate(.render)
       guard self.dragged else { break }
       self.finishWire(from: from, pickedUp: pickedUp, at: g)
+    case .moveGroup(let id, let start, _, let last, let members):
+      guard last != start else { break }
+      self.context?.invalidate(.render)
+      self.onEdit?(.moveGroup(NodeGraphGroupMove(
+        group: id, position: last, start: start,
+        nodes: NodeGraphMove(positions: members.mapValues { $0 + (last - start) }, start: members)
+      )))
+    case .resizeGroup(let id, let start, _, let last):
+      guard last != start else { break }
+      self.context?.invalidate(.render)
+      self.onEdit?(.resizeGroup(id, size: last, from: start))
     }
   }
 
@@ -439,6 +507,9 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   package func handleCanvasKey(_ press: KeyPress, captured: Bool) -> Bool {
     guard press.phase == .down, !captured else { return false }
     let modifiers = press.modifiers.intersection([.command, .control, .option])
+    if modifiers == [.command], press.characters.lowercased() == "g" {
+      return self.groupSelection()
+    }
     if modifiers == [.command], press.characters.lowercased() == "a" {
       self.selectAll()
       return true
@@ -451,7 +522,12 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     }
     let centre = self.hitSize * 0.5
     switch press.characters {
-    case "f", "F": self.frame(self.selection.nodes.isEmpty ? nil : self.selection.nodes)
+    case "f", "F":
+      if let id = self.selection.group, let group = self.groups.first(where: { $0.id == id }) {
+        self.look(NodeGraphViewport.fitting((group.position, group.position + group.size), in: self.hitSize))
+      } else {
+        self.frame(self.selection.nodes.isEmpty ? nil : self.selection.nodes)
+      }
     case "=", "+": self.look(self.viewport.zoomed(to: self.viewport.zoom * 1.2, around: centre))
     case "-": self.look(self.viewport.zoomed(to: self.viewport.zoom / 1.2, around: centre))
     case "0": self.look(self.viewport.zoomed(to: 1, around: centre))
@@ -471,8 +547,43 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     self.select(NodeGraphSelection(nodes: link == nil ? nodes : [], link: link))
   }
 
-  /// What Delete does: the selected wire, else the selected nodes. False when nothing is selected.
+  /// What ⌘G does: asks for a group round the selected cards. False when none is selected.
+  @discardableResult public func groupSelection() -> Bool {
+    guard !self.selection.nodes.isEmpty else { return false }
+    self.onEdit?(.group(self.selection.nodes))
+    return true
+  }
+
+  /// Moves group `id` to `position`, with its cards, as a drag of its title does.
+  public func moveGroup(_ id: String, to position: float2) {
+    guard let group = self.groups.first(where: { $0.id == id }), position != group.position else { return }
+    var members: [String: float2] = [:]
+    for node in self.nodes where group.contains(node.position) { members[node.id] = node.position }
+    self.onEdit?(.moveGroup(NodeGraphGroupMove(
+      group: id, position: position, start: group.position,
+      nodes: NodeGraphMove(positions: members.mapValues { $0 + (position - group.position) }, start: members)
+    )))
+  }
+
+  /// Resizes group `id` (no smaller than `NodeGraphGroup.minimumSize`), as a drag of its corner does.
+  public func resizeGroup(_ id: String, to size: float2) {
+    guard let group = self.groups.first(where: { $0.id == id }) else { return }
+    let size = simd_max(size, NodeGraphGroup.minimumSize)
+    guard size != group.size else { return }
+    self.onEdit?(.resizeGroup(id, size: size, from: group.size))
+  }
+
+  /// Selects group `id`, as a click on its title does.
+  public func select(group id: String) { self.select(NodeGraphSelection(group: id)) }
+
+  /// What Delete does: the selected wire, else the selected group, else the selected nodes. False
+  /// when nothing is selected.
   @discardableResult public func deleteSelection() -> Bool {
+    if let group = self.selection.group {
+      self.select(.empty)
+      self.onEdit?(.deleteGroup(group))
+      return true
+    }
     if let link = self.selection.link {
       self.select(.empty)
       self.onEdit?(.disconnect(link))
@@ -492,7 +603,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       self.context?.invalidate(.render)
       return true
     }
-    if self.selection.link != nil {
+    if self.selection.link != nil || self.selection.group != nil {
       self.select(NodeGraphSelection(nodes: self.selection.nodes))
       return true
     }
@@ -503,7 +614,9 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
 
   /// Fits `nodes` (all when nil) in view: what F does.
   public func frame(_ nodes: Set<String>? = nil) {
-    guard self.hitSize.min() > 0, let bounds = NodeGraphGeometry.bounds(of: self.nodes, only: nodes) else { return }
+    let box = nodes == nil
+      ? NodeGraphGeometry.bounds(of: self.nodes, groups: self.groups) : NodeGraphGeometry.bounds(of: self.nodes, only: nodes)
+    guard self.hitSize.min() > 0, let bounds = box else { return }
     self.look(NodeGraphViewport.fitting(bounds, in: self.hitSize))
   }
 
@@ -568,7 +681,13 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     // while something is selected.
     let picked: NodeGraphLink? = if case .wire(_, let link, _) = self.gesture { link } else { nil }
     // Cards being dragged are drawn where the drag has them, until the release reports the move.
-    let moved: [String: float2]? = if case .move(_, _, _, let last, _) = self.gesture, self.dragged { last } else { nil }
+    let moved: [String: float2]? = switch self.gesture {
+    case .move(_, _, _, let last, _) where self.dragged: last
+    case .moveGroup(_, let start, _, let last, let members) where self.dragged && last != start:
+      members.mapValues { $0 + (last - start) }
+    default: nil
+    }
+    self.drawGroups(renderer, place: place, zoom: zoom, s: s, opacity: opacity, low: low, high: high)
     @inline(__always) func position(_ node: NodeGraphNode) -> float2 { moved?[node.id] ?? node.position }
     let base = max(1.25, 2 * viewport.zoom) / viewport.zoom
     let dims = !self.selection.nodes.isEmpty
@@ -655,6 +774,77 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     }
   }
 
+  /// The groups, under the wires: a body of the hue at 10%, a 28-point title bar at 30% (or, when it
+  /// would be under 16 view points, the title in a capsule above the frame), an edge at 55% (the
+  /// accent while selected), and the resize grip in the bottom-right corner.
+  private func drawGroups(
+    _ renderer: Graphics2D, place: (float2) -> float2, zoom: Float, s: Float, opacity: Float, low: float2, high: float2
+  ) {
+    guard !self.groups.isEmpty else { return }
+    let viewZoom = self.viewport.zoom
+    let floats = NodeGraphGroup.barHeight * viewZoom < 16
+    for group in self.groups {
+      var position = group.position
+      var size = group.size
+      switch self.gesture {
+      case .moveGroup(let id, _, _, let last, _) where id == group.id: position = last
+      case .resizeGroup(let id, _, _, let last) where id == group.id: size = last
+      default: break
+      }
+      let above: Float = floats ? 28 / viewZoom : 0
+      guard position.x + size.x >= low.x, position.y + size.y >= low.y, position.x <= high.x,
+            position.y - above <= high.y else { continue }
+      let o = place(position)
+      let extent = size * zoom
+      let r = 8 * zoom
+      let radii = float4(repeating: r)
+      renderer.draw(roundedRect: o, size: extent, radii: radii, color: float4.hue(group.hue, alpha: 0.10 * opacity))
+      let title = self.titleLayout(group)
+      let label = renderer.resolve(.label).withAlpha(opacity)
+      if !floats {
+        let bar = NodeGraphGroup.barHeight * zoom
+        renderer.draw(
+          roundedRect: o, size: float2(extent.x, bar), radii: float4(0, r, 0, r),
+          color: float4.hue(group.hue, alpha: 0.30 * opacity)
+        )
+        // max(10, 14 × zoom) view points, as AIStudio's; cut short rather than past the bar.
+        let inset = 10 * zoom
+        if title.size.y > 0, extent.x > inset * 2 {
+          let scale = min(max(10, 14 * viewZoom) * s / title.size.y, (extent.x - inset * 2) / max(title.size.x, 1))
+          renderer.draw(
+            textLayout: title, at: float2(o.x + inset, o.y + (bar - title.size.y * scale) * 0.5), color: label,
+            scale: scale
+          )
+        }
+      } else if title.size.y > 0 {
+        // The capsule: 12-point text, 8 by 2 points round it, its bottom 2 points above the frame.
+        let scale = 12 * s / title.size.y
+        let text = title.size * scale
+        let pill = text + float2(16, 4) * s
+        let at = float2(o.x, o.y - 2 * s - pill.y)
+        renderer.draw(
+          roundedRect: at, size: pill, radii: float4(repeating: pill.y * 0.5),
+          color: float4.hue(group.hue, alpha: 0.45 * opacity)
+        )
+        renderer.draw(textLayout: title, at: at + float2(8, 2) * s, color: label, scale: scale)
+      }
+      let selected = self.selection.group == group.id
+      renderer.draw(
+        roundedRect: o, size: extent, radii: radii,
+        color: selected ? float4.accent.withAlpha(opacity) : float4.hue(group.hue, alpha: 0.55 * opacity),
+        strokeWidth: (selected ? 2 : 1) * s
+      )
+      // The grip: three diagonal strokes in the 18-point corner.
+      let corner = o + extent - 4 * s
+      for k in [Float(4), 8, 12] {
+        renderer.draw(
+          stroke: corner - float2(k, 0) * s, to: corner - float2(0, k) * s, width: 1.2 * s,
+          color: float4.hue(group.hue, alpha: 0.8 * opacity)
+        )
+      }
+    }
+  }
+
   /// The dot grid: a dot every `grid` points (doubled while closer than 12 view points), in the
   /// tertiary label at 55%.
   private func drawGrid(_ renderer: Graphics2D, origin: float2, scale s: Float, opacity: Float) {
@@ -710,6 +900,29 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       let hi = simd_min(b, high)
       guard hi.x > lo.x, hi.y > lo.y else { return nil }
       return float4(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+    }
+    // A group is found by its title bar (or the title floating above it), what a click selects and a
+    // drag moves; its corner is `title resize`.
+    let floats = NodeGraphGroup.barHeight * zoom < 16
+    for group in self.groups {
+      let a = self.hitPosition + self.viewport.toView(group.position)
+      let extent = group.size * zoom
+      let bar = floats ? (a - float2(0, 28), a + float2(extent.x, 0)) : (a, a + float2(extent.x, NodeGraphGroup.barHeight * zoom))
+      let key = "graph:\(self.label):group:\(group.id)"
+      if let bounds = clipped(bar.0, bar.1) {
+        items.append(AutomationItem(
+          key: key, type: "GraphGroup", label: group.title, value: .string(group.id), bounds: bounds, visible: true,
+          enabled: true, selected: self.selection.group == group.id, focused: false, depth: 0, parent: nil,
+          actions: ["click", "drag"]
+        ))
+      }
+      if let bounds = clipped(a + extent - 18, a + extent) {
+        items.append(AutomationItem(
+          key: "\(key).resize", type: "GraphGroupResize", label: "\(group.title) resize", value: .string(group.id),
+          bounds: bounds, visible: true, enabled: true, selected: nil, focused: false, depth: 1, parent: key,
+          actions: ["drag"]
+        ))
+      }
     }
     for node in self.nodes {
       let a = self.hitPosition + self.viewport.toView(node.position)
