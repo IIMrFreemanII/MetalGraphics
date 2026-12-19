@@ -75,7 +75,8 @@ The first version for apps in repositories of their own.
   `coverage.py` or `mcp_client.py` differs from the library's.
 - Apps from the template get the coverage check (`Tools/coverage.py`, `coverage.json`), the graph
   hooks in `.claude/settings.json`, and a smoke check of `state.save`/`state.restore`;
-  `new-app.py` runs `Tools/test.py` and the coverage check. `Tools/mcp_client.py` takes a server
+  `new-app.py` runs `Tools/test.py` and the coverage check. An app with no headless mode runs the coverage check
+  live (`"launch": {"mode": "live"}` in its `coverage.json` entry). `Tools/mcp_client.py` takes a server
   entry in place of a name, for an app whose server comes from the plugin.
 - The Claude plugin in `ClaudePlugin/` (marketplace: this repository).
 

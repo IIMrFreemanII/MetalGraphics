@@ -15,7 +15,7 @@ Tools/coverage.json:
       "apps": {
         "Notes": {
           "executable": ".build/debug/Notes",
-          "launch": {"width": 1200, "height": 800},
+          "launch": {"width": 1200, "height": 800},   // "mode": "live" for an app with no headless mode
           "menus": {"File > New Note": "notes.add"},   // menu path → the command it runs
           "ignoreMenus": {"Help > *": "links to the website"},
           "ignoreCommands": {"debug.crash": "debug only"},
@@ -27,7 +27,8 @@ Tools/coverage.json:
     }
 
 Patterns are shell-style (fnmatch); "{app}" stands for the app's name. Every ignore carries
-its reason. For each app it launches a headless session and checks:
+its reason. For each app it launches a session (headless, unless the app's "launch" names
+another mode) and checks:
 
   require      every pattern matches a registered command
   menus        every visible menu item maps to a registered command or is ignored
@@ -87,7 +88,8 @@ def check_app(client, root, config, app, spec, strict):
     if not executable.exists():
         return [f"launch: {executable} is missing (build it first)"], warnings, facts
     try:
-        session = client.tool("launch", executable=str(executable), mode="headless", **spec.get("launch", {}))["session"]
+        launch = {"mode": "headless", **spec.get("launch", {})}
+        session = client.tool("launch", executable=str(executable), **launch)["session"]
     except MCPError as error:
         return [f"launch: {error}"], warnings, facts
     try:

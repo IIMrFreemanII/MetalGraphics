@@ -349,7 +349,7 @@ Run it after a change to an app's UI, commands or menus, or to the automation la
 
 ## Coverage check
 
-`python3 Tools/coverage.py` launches each app headless and fails (exit 1) when automation is missing, in about 1 s:
+`python3 Tools/coverage.py` launches each app headless (or live, for an app whose `coverage.json` entry has `"launch": {"mode": "live"}`: one with no headless mode) and fails (exit 1) when automation is missing, in about 1 s:
 
 - a menu item with no command: `Tools/coverage.json` maps each menu path to the command it runs, or ignores it with a reason (AppKit's own items, text editing that reaches the focused field);
 - a pattern in `require` with no command: every app registers an `*.inspect`, `state.save` and `state.restore`;
