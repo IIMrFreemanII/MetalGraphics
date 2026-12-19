@@ -241,6 +241,10 @@ public final class ImmediateContext {
   @exclusivity(unchecked) @usableFromInline var activeID: UInt64 = 0
   /// The id keyboard input goes to.
   @exclusivity(unchecked) @usableFromInline var focusID: UInt64 = 0
+  /// The native views `nativeView` has shown, by handle: kept for the context's life, so a
+  /// node's payload (a handle) means the same view in every frame.
+  @usableFromInline var nativeHosts: [NativeViewHost] = []
+  @usableFromInline var nativeHostIndex: [ObjectIdentifier: Int32] = [:]
   /// Set by a widget that needs another frame: an animation still running, a click whose result
   /// shows next frame.
   @exclusivity(unchecked) @usableFromInline var wantsFrame = false
@@ -376,6 +380,8 @@ public final class ImmediateContext {
     self.frame &+= 1
     self.size = size
     self.input = input
+    // Another view in the window took the keyboard: nothing here keeps focus.
+    if input.lostKeyFocus { self.focusID = 0 }
     self.blockedByWindow = !self.windows.isEmpty && self.isBlockedByWindow
     // Last frame's layout is still in the columns: what the pointer hits now.
     self.resolveHover()

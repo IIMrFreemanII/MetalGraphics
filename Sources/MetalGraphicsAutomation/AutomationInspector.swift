@@ -143,6 +143,26 @@ final class AutomationInspector: @unchecked Sendable {
     return true
   }
 
+  /// A native view's `value`: where the UI last placed it (window points: `frame`, the shown part
+  /// `clip`, `opacity`) or `hidden`, and how far the view has followed the UI (`lag`).
+  static func nativeValue(_ host: NativeViewHost) -> AutomationValue {
+    func rect(_ r: CGRect) -> AutomationValue {
+      [.number(Double(r.minX)), .number(Double(r.minY)), .number(Double(r.width)), .number(Double(r.height))]
+    }
+    let lag = host.lag
+    var value: [String: AutomationValue] = [
+      "hidden": .bool(host.placement == nil),
+      "lag": ["placements": .number(Double(lag.placements)), "lastMilliseconds": .number(lag.lastMilliseconds),
+              "meanMilliseconds": .number(lag.meanMilliseconds), "maxMilliseconds": .number(lag.maxMilliseconds)],
+    ]
+    if let placement = host.placement {
+      value["frame"] = rect(placement.frame)
+      value["clip"] = rect(placement.clip)
+      value["opacity"] = .number(Double(placement.opacity))
+    }
+    return .object(value)
+  }
+
   static func enabled(_ element: UIElement) -> Bool {
     var current: UIElement? = element
     while let e = current {
@@ -168,6 +188,7 @@ final class AutomationInspector: @unchecked Sendable {
     else if let toggle = element as? Toggle { value = .bool(toggle.isOn) }
     else if let slider = element as? Slider { value = .number(slider.value) }
     else if let text = element as? Text { value = .string(text.text) }
+    else if let native = element as? NativeView { value = Self.nativeValue(native.host) }
     let frame = Self.bounds(of: element)
     var record: [String: AutomationValue] = ["id": .string(id(element)), "type": .string(type), "role": .string(type),
       "parent": element.nearestAncestor(UIElement.self).map { .string(id($0)) } ?? .null,

@@ -48,6 +48,7 @@ final class ImmediateHarness {
       self.graphics.render(into: self.target, pixelsPerPoint: self.pixelsPerPoint) { _ in
         self.content.render(self.graphics)
       }
+      self.graphics.nativeViews.commit(handle: nil)
     }
     self.input.endFrame()
   }

@@ -140,7 +140,7 @@ extension ImmediateContext {
           payload[i], texts: texts, fontKeys: fontKeys, frame: frame, axis: axis, width: size[i].x - (s.padding.y + s.padding.w))
         fit = natural
         least = shrinkable ? 0 : natural
-      case .spacer, .shape, .divider, .icon, .chart:
+      case .spacer, .shape, .divider, .icon, .chart, .native:
         fit = 0
         least = 0
       case .image, .canvas:

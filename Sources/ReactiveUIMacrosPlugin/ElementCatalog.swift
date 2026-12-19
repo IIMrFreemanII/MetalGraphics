@@ -606,6 +606,12 @@ enum ElementCatalog {
     "Scrim": TypeSpec(name: "Scrim", args: [], arity: .leaf),
     "SidebarTitle": TypeSpec(name: "SidebarTitle", args: [ArgSpec(nil, "setTitle", animatable: true)], arity: .leaf),
     "DockGap": TypeSpec(name: "DockGap", args: [ArgSpec("vertical", nil)], arity: .leaf),
+    // An AppKit view in the tree: its host is a value the body passes (a store's, a state's).
+    "NativeView": TypeSpec(
+      name: "NativeView",
+      args: [ArgSpec(nil, "setHost")],
+      arity: .leaf
+    ),
     "KindBadge": TypeSpec(
       name: "KindBadge",
       args: [ArgSpec(nil, "setLetter", animatable: true), ArgSpec("color", "setColor", animatable: true)],

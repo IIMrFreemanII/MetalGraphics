@@ -266,6 +266,8 @@ public final class Graphics2D {
   #endif
   /// This window's vector path atlas. See `VectorBaker`.
   package let vectorBaker = VectorBaker()
+  /// The native views this frame placed (`NativeViewHost`), committed after it is drawn.
+  package let nativeViews = NativeViewFrame()
   /// What a UI layer caches per window for itself, made on first use: the retained UI's
   /// animated glyph shapes and poses (`AnimatedIconCache`).
   package var uiCache: AnyObject?

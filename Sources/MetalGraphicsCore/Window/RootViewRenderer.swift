@@ -228,6 +228,7 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
       root.surfaces.removeAll { $0 === self }
     }
     self.content.unmount()
+    self.graphics2D?.nativeViews.removeAll(handle: self.handle)
     self.graphics2D = nil
     nonisolated(unsafe) let layer = self.layer
     self.layer = nil
@@ -343,6 +344,9 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
         let renderStart = profiler.start()
         self.content.render(graphics)
         profiler.add(.uiRender, since: renderStart)
+        // The native views it drew move, the ones it did not are hidden. Here, not after
+        // `draw`: a frame that settles for automation never runs this body.
+        graphics.nativeViews.commit(handle: self.handle)
       }
       Profiler.end("render")
     }

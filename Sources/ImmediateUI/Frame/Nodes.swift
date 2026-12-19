@@ -4,6 +4,8 @@ import simd
 /// What a node is. One `switch` on it per pass.
 public enum NodeKind: UInt8, BitwiseCopyable, Sendable {
   case root, vstack, hstack, zstack, spacer, text, shape, scroll, list, divider, icon, custom, image, canvas
+  /// An AppKit view (`ui.nativeView`): its payload is the host's index in `nativeHosts`.
+  case native
   /// A chart's plot or a gauge, drawn by `ChartEngine` / `ChartGaugeRenderer`.
   case chart
   /// The candidates of `firstThatFits`: only the first that fits is laid out and shown.
@@ -292,7 +294,7 @@ struct NodeMeta: BitwiseCopyable {
 
 /// What kind of control automation sees.
 public enum AutomationRole: UInt8, BitwiseCopyable, Sendable {
-  case group, text, button, toggle, slider, textField, image, list, row, menu, menuItem, tab, other
+  case group, text, button, toggle, slider, textField, image, list, row, menu, menuItem, tab, other, nativeView
 }
 
 /// What a text node is set in: one of the theme's type roles, resolved against the window's

@@ -98,6 +98,8 @@ public final class UIHarness {
     self.graphics.render(into: self.target, pixelsPerPoint: self.pixelsPerPoint, waitsForGPU: !self.pipelined) { _ in
       self.context.render(root: self.root, self.graphics)
     }
+    // No window: native views only record where they would go (`NativeViewHost.placement`).
+    self.graphics.nativeViews.commit(handle: nil)
     self.input.endFrame()
   }
 
@@ -277,6 +279,13 @@ public final class UIHarness {
   public func dropExternal(_ items: [ExternalItem], at point: float2) {
     self.dragExternal(items, to: point)
     self.input.apply(.externalDrop(point, items))
+    self.step()
+  }
+
+  /// Another view in the window took the keyboard (an AppKit field beside the tree, a
+  /// `NativeView`'s view): the tree's focus goes.
+  public func resignFirstResponder() {
+    self.input.apply(.resignFirstResponder)
     self.step()
   }
 

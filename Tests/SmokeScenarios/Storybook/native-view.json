@@ -1,0 +1,7 @@
+{
+  "name": "a native view's story: its element found by its host's label (JSON)",
+  "steps": [
+    {"run": "storybook.select", "arguments": {"story": "NativeView/In a scroll view"}, "expectResult": [{"path": "story.id", "equals": "NativeView/In a scroll view"}]},
+    {"wait": {"shown": "Calendar", "type": "NativeView"}}
+  ]
+}

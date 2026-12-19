@@ -256,6 +256,7 @@ extension AutomationRole {
     case .menuItem: "MenuItem"
     case .tab: "Tab"
     case .other: "Other"
+    case .nativeView: "NativeView"
     }
   }
 }

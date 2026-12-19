@@ -40,7 +40,7 @@ A new or changed component gets its story in `Sources/Storybook/Stories`; `Compo
 
 ## Threading
 
-Every window runs its frames on a thread of its own; the main thread handles AppKit. What runs where, how the two post to each other, and the rules for code in a tree: `docs/Threading.md`.
+Every window runs its frames on a thread of its own; the main thread handles AppKit. What runs where, how the two post to each other, and the rules for code in a tree: `docs/Threading.md`. An AppKit view inside the UI (`NativeView`, `ui.nativeView`): `docs/NativeViews.md`.
 
 ## Docking
 

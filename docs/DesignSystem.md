@@ -243,6 +243,9 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
 - **Window and docking chrome** (`Docking/DockChrome.swift`): `TrafficLights`, `TitleBar`,
   `FloatingPanel`, `DropMarkers`, `DropPreview`, `DockTab`, `DockTabBar`, `DockGap`, drawn by the
   pieces a `DockArea` uses.
+- **Native views** (`Renderable/NativeView.swift`): `NativeView(host)`, an AppKit view laid out in
+  the tree, cut to its clip, hidden when not drawn; it has no look of its own (the content
+  background under it until the view arrives). `docs/NativeViews.md`.
 - **Lists**: `InsertionLine` (a reorder's 2 pt capsule), `ScrollIndicator`.
 - **Debug**: `.layoutOutline()` frames everything laid out; `ElementInspector.snapshot(of:)` lists
   a tree's elements with their frames.
