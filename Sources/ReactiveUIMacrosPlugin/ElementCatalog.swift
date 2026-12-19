@@ -600,6 +600,15 @@ enum ElementCatalog {
     "MenuSectionHeader": TypeSpec(name: "MenuSectionHeader", args: [ArgSpec(nil, nil)], arity: .leaf),
     // The items closure is made afresh each time the panel opens, so it stays opaque in the constructor.
     "Submenu": TypeSpec(name: "Submenu", args: [ArgSpec(nil, nil)], arity: .leaf, takesContent: false),
+    // `Menu("Sort") { … }`: the title is reactive; the items closure, made afresh each time the menu
+    // opens, is a handler (`presentationContent` gives it the builder), armed on mount, so it may
+    // read and write the component's state and build its components.
+    "Menu": TypeSpec(
+      name: "Menu",
+      args: [ArgSpec(nil, "setTitle", animatable: true),
+             ArgSpec("items", nil, handler: HandlerSpec(property: "items", placeholder: "", adapter: "presentationContent"))],
+      arity: .leaf, takesContent: false
+    ),
     // `trailing` is an element expression, kept in the constructor.
     "PaneHeader": TypeSpec(
       name: "PaneHeader",
@@ -1059,6 +1068,12 @@ enum ElementCatalog {
       name: "glass", labels: [nil, "in"],
       produces: "GlassBackground", setter: nil, combine: .identity,
       argSetters: [ArgSpec(nil, "setMaterial"), ArgSpec("in", "setShape", animatable: true)]
+    ),
+    // `.contextMenu { … }`: a right click opens the items, a handler like `Menu`'s, armed on mount.
+    "contextMenu": ModifierSpec(
+      name: "contextMenu", labels: [nil],
+      produces: "ContextMenuElement", setter: nil, combine: .identity,
+      handler: HandlerSpec(property: "items", placeholder: "()", adapter: "presentationContent")
     ),
     // A tooltip after the pointer rests on the element.
     "help": ModifierSpec(

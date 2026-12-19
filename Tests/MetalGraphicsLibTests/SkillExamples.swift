@@ -167,6 +167,32 @@ final class RenameSheet: SingleChildElement {
 }
 // end-skill-example
 
+// skill-example: menu
+@Component
+final class SortMenu: SingleChildElement {
+  @State var sort: String = "Name"
+  @State var reversed: Bool = false
+
+  @UIElementBuilder var body: [UIElement] {
+    HStack(spacing: 8) {
+      Menu("Sort: " + self.sort) {
+        MenuItem("Name", checked: self.sort == "Name") { self.sort = "Name" }
+        MenuItem("Date", checked: self.sort == "Date") { self.sort = "Date" }
+        MenuSeparator()
+        MenuItem("Reverse Order", checked: self.reversed) { self.reversed.toggle() }
+      }
+      Text(self.reversed ? "Z to A" : "A to Z")
+        .contextMenu {
+          MenuItem("Reset") {
+            self.sort = "Name"
+            self.reversed = false
+          }
+        }
+    }
+  }
+}
+// end-skill-example
+
 // skill-example: element
 /// A bar filled to a fraction: the smallest drawing element. Paint-only changes invalidate
 /// `.render`; a size change would be `invalidateLayout(of:)`.

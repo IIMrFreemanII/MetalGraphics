@@ -330,15 +330,26 @@ public final class MenuPanel : SingleChildElement {
 ///       MenuItem("Name", checked: true) { sort(.name) }
 ///       MenuItem("Date") { sort(.date) }
 ///     }
+///
+/// A `@Component` body holds it as written; its items closure is a handler there, so it may read
+/// and write the component's state and build its own components.
 public final class Menu : SingleChildElement {
-  private let makeItems: () -> [UIElement]
+  /// What the menu shows, made afresh each time it opens. In a `@Component` body it is the trailing
+  /// closure, a handler: `@Component` arms it on mount and clears it on unmount.
+  public var items: (() -> [UIElement])?
   private let face: HittableView
   private let title: Text
   private var menu: PopoverHandle?
   private weak var context: UIContext?
 
-  public init(_ title: String, @UIElementBuilder items: @escaping () -> [UIElement]) {
-    self.makeItems = items
+  public convenience init(_ title: String, @UIElementBuilder items: @escaping () -> [UIElement]) {
+    self.init(title)
+    self.items = items
+  }
+
+  /// A menu whose items are set later: what a `@Component` body's `Menu(title) { … }` builds, its
+  /// items armed as a handler.
+  public init(_ title: String) {
     let title = Text(title).font(FormMetrics.font).foregroundColor(FormMetrics.labelColor)
     self.title = title
     let face = HittableView(onTap: nil) {
@@ -367,7 +378,7 @@ public final class Menu : SingleChildElement {
   /// Opens the menu under the button: its items are made afresh each time.
   public func open() {
     guard let context = self.context, self.menu?.isPresented != true else { return }
-    let list = MenuList(self.makeItems())
+    let list = MenuList(self.items?() ?? [])
     list.onChoose = { [weak self] in
       guard let self, let menu = self.menu, let context = self.context else { return }
       context.dismissPopover(menu, animated: true)
@@ -386,13 +397,15 @@ public final class Menu : SingleChildElement {
 /// An element that opens a menu on a right click: `.contextMenu { … }`. The menu opens under
 /// it, leading-aligned, on menu glass; its items are made afresh each time.
 public final class ContextMenuElement : SingleChildElement {
-  private let makeItems: () -> [UIElement]
+  /// What the menu shows, made afresh each time it opens. In a `@Component` body it is the trailing
+  /// closure, a handler: `@Component` arms it on mount and clears it on unmount.
+  public var items: (() -> [UIElement])?
   private let hit: HittableView
   private var menu: PopoverHandle?
   private weak var context: UIContext?
 
-  init(items: @escaping () -> [UIElement], @UIElementBuilder content: () -> [UIElement]) {
-    self.makeItems = items
+  init(items: (() -> [UIElement])?, @UIElementBuilder content: () -> [UIElement]) {
+    self.items = items
     let hit = HittableView(onTap: nil) {}
     hit.applyContent(content())
     self.hit = hit
@@ -413,7 +426,7 @@ public final class ContextMenuElement : SingleChildElement {
   /// Opens the menu, as a right click does.
   public func open() {
     guard let context = self.context, self.menu?.isPresented != true else { return }
-    let list = MenuList(self.makeItems())
+    let list = MenuList(self.items?() ?? [])
     list.onChoose = { [weak self] in
       guard let self, let menu = self.menu, let context = self.context else { return }
       context.dismissPopover(menu, animated: true)
@@ -428,5 +441,11 @@ public extension UIElement {
   /// Opens a menu of `items` on a right click on this element. See `ContextMenuElement`.
   func contextMenu(@UIElementBuilder _ items: @escaping () -> [UIElement]) -> ContextMenuElement {
     ContextMenuElement(items: items) { self }
+  }
+
+  /// A context menu whose items are set later: what a `@Component` body's `.contextMenu { … }`
+  /// builds, its items armed as a handler on mount.
+  func contextMenu() -> ContextMenuElement {
+    ContextMenuElement(items: nil) { self }
   }
 }
