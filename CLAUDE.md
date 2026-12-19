@@ -74,6 +74,10 @@ Both live in repositories of their own beside this one since December 2026 (`../
 
 `NodeGraph` (node cards and wires, panned, zoomed and wired, with groups, Reroutes, collapsed cards, run states, previews and a minimap; controlled: edits go to the app through `onEdit`; the `graph.*` commands): `docs/NodeGraph.md`.
 
+## Media views
+
+`ImageViewer` (zoom, pan, compare), `MaskPainter` (an inpainting mask), `MediaPlayer` (audio drawn, video through AVKit) and `Waveform`; the `image.*`, `mask.*`, `media.*` commands: `docs/MediaViews.md`.
+
 ## Immediate mode
 
 `ImmediateUI` is a second UI on `MetalGraphicsCore`: the app's code runs every frame. It never imports `MetalGraphicsLib`. It is written data-oriented (flat columns of plain values, indices, linear passes, no allocation in steady state): keep it so, and keep `ImmediateBudgetTests` and `ImmediatePassBenchTests` green in release builds. Guide: `docs/ImmediateMode.md`; porting the rest of the retained UI: `docs/ImmediateParityPlan.md`.

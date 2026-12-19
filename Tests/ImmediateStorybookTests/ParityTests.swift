@@ -23,10 +23,13 @@ final class ParityTests: XCTestCase {
     // AIStudio's graph editor on the retained UI: the canvas of those cards, panned, zoomed and
     // wired; an immediate graph editor would draw and hit-test its own.
     "NodeGraph",
+    // AIStudio's viewers on the retained UI (zoom and compare, the mask painter, the media
+    // player and its waveform); immediate counterparts wait until an immediate app needs them.
+    "ImageViewer", "MaskPainter", "MediaPlayer", "Waveform",
   ]
   /// Retained groups the immediate app does not have: the retained Storybook's own showcase of
-  /// the immediate UI.
-  private static let skippedGroups: Set<String> = ["Immediate"]
+  /// the immediate UI, and Media, whose components are all exempt above.
+  private static let skippedGroups: Set<String> = ["Immediate", "Media"]
 
   private struct Retained {
     var group: String

@@ -117,7 +117,7 @@ public final class ImageManager: @unchecked Sendable {
 
   /// Uploads `image` at the resolution of its largest bitmap. Not cached: whoever holds the
   /// image holds its texture.
-  package func texture(for image: NSImage) -> BitmapTexture? {
+  public func texture(for image: NSImage) -> BitmapTexture? {
     let pointSize = image.size
     guard pointSize.width > 0, pointSize.height > 0 else { return nil }
 
@@ -148,7 +148,7 @@ public final class ImageManager: @unchecked Sendable {
   }
 
   /// Uploads `image`, which is `scale` pixels per point.
-  package func texture(for image: CGImage, scale: Float = 1) -> BitmapTexture? {
+  public func texture(for image: CGImage, scale: Float = 1) -> BitmapTexture? {
     let pixels = SIMD2<Int>(min(image.width, Self.maxPixels), min(image.height, Self.maxPixels))
     let pointSize = float2(Float(pixels.x), Float(pixels.y)) / max(scale, 1e-3)
     return self.upload(pixels: pixels, pointSize: pointSize) { context in

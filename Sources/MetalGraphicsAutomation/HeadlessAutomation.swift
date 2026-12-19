@@ -324,7 +324,11 @@ import simd
       app.step()
     case "scroll":
       let delta = try AutomationInspector.point(request["delta"])
+      // Held modifiers (⌘ to zoom a canvas) are down for the scroll and released after it.
+      let modifiers = try AutomationInspector.modifiers(request["modifiers"])
+      AutomationInput.flags(modifiers).forEach(window.send)
       window.scroll(by: delta, at: try target())
+      AutomationInput.flags(modifiers, releasing: true).forEach(window.send)
     default: throw AutomationError("unsupported_action", "Unknown action \(action).")
     }
   }

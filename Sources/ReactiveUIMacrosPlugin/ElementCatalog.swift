@@ -543,6 +543,34 @@ enum ElementCatalog {
              ArgSpec("onEdit", nil, handler: HandlerSpec(property: "onEdit", placeholder: ""))],
       arity: .leaf
     ),
+    "ImageViewer": TypeSpec(
+      name: "ImageViewer",
+      args: [ArgSpec(nil, "setLabel"), ArgSpec("image", "setImage"), ArgSpec("compare", "setCompare"),
+             ArgSpec("difference", "setDifference"), ArgSpec("mode", "setMode"),
+             ArgSpec("zoom", "setZoom", binding: HandlerSpec(property: "onZoomChange", placeholder: "")),
+             ArgSpec("split", "setSplit", binding: HandlerSpec(property: "onSplitChange", placeholder: "")),
+             ArgSpec("onBackgroundTap", nil, handler: HandlerSpec(property: "onBackgroundTap", placeholder: ""))],
+      arity: .leaf
+    ),
+    "MaskPainter": TypeSpec(
+      name: "MaskPainter",
+      args: [ArgSpec(nil, "setLabel"), ArgSpec("image", "setImage"), ArgSpec("strokes", "setStrokes"),
+             ArgSpec("base", "setBase"), ArgSpec("brush", "setBrush"), ArgSpec("erasing", "setErasing"),
+             ArgSpec("onStroke", nil, handler: HandlerSpec(property: "onStroke", placeholder: ""))],
+      arity: .leaf
+    ),
+    "MediaPlayer": TypeSpec(
+      name: "MediaPlayer",
+      args: [ArgSpec(nil, "setLabel"), ArgSpec("url", "setURL"), ArgSpec("kind", nil), ArgSpec("autoplay", nil),
+             ArgSpec("muted", "setMuted")],
+      arity: .leaf
+    ),
+    "Waveform": TypeSpec(
+      name: "Waveform",
+      args: [ArgSpec("peaks", "setPeaks"), ArgSpec("progress", "setProgress"),
+             ArgSpec("onSeek", nil, handler: HandlerSpec(property: "onSeek", placeholder: ""))],
+      arity: .leaf
+    ),
     "ColorPickerPanel": TypeSpec(
       name: "ColorPickerPanel",
       args: [ArgSpec("selection", "setSelection", animatable: true), ArgSpec("supportsOpacity", nil),

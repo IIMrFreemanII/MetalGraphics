@@ -60,6 +60,16 @@ The first version for apps in repositories of their own.
   `insertReroute(into:at:)`, `centre(on:)`, `NodeGraphMinimap`, `NodeGraphViewport.centred(on:in:)`,
   `NodeGraphGeometry.chevron(at:in:)`, `NodeWireRoute.midpoint`; `graph.collapse`, `graph.reroute`,
   `graph.viewport`'s `center`.
+- Media views (`docs/MediaViews.md`):
+  - `ImageViewer` (zoom, pan, and comparing in split, side-by-side and difference modes), with
+    `ImageViewerMode`, `ImageViewerZoom` and `ImageDifference`.
+  - `MaskPainter`, with `MaskStroke` and `MaskRaster`.
+  - `MediaPlayer` (audio drawn; video in AVKit's `AVPlayerView` through `NativeView`), with
+    `MediaKind`, `MediaPlayback`, `AudioFilePlayback`, `VideoFilePlayback` and `AudioWaveform`.
+  - `Waveform` and `WaveformDrawing`.
+  - `ElementRegistry`.
+  - The `image.*`, `mask.*` and `media.*` commands in `MediaAutomation.commands`.
+  - `ImageManager.texture(for:)` (an `NSImage` or a `CGImage`) is public.
 - `AutomationChildEnvironment`: the environment for an app another app launches.
 - The agent link's `protocolVersion` (1), `AgentProjectRoot`.
 - The scene viewport's selection outline: `SceneDrawOptions.selection` (`SceneSelectionStyle`:

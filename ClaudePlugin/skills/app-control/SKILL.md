@@ -55,6 +55,14 @@ commands (`graph.inspect`, `select`, `viewport` (also `center`), `move`, `connec
 `onEdit`, when the app serves them. `graph.inspect` reports each card's `kind`, `collapsed`, run
 `state` and `preview`.
 
+Media views (`<MetalGraphics>/docs/MediaViews.md`) are found by label:
+- an `ImageViewer`'s image (`label image`) and, in split mode, its divider (`label divider`);
+- a `MaskPainter`'s canvas (`label canvas`): drag on it to paint;
+- an audio `MediaPlayer`'s `Play`/`Pause` button and its waveform (`label waveform`).
+
+The commands are `image.inspect`, `zoom`, `pan` and `split`; `mask.inspect` and `stroke`;
+`media.inspect`, `play`, `pause`, `toggle` and `seek`.
+
 An AppKit view in the tree (`NativeView`, a web view or a PDF) is one element of type `NativeView`,
 named by its host's `label`; its `value` says where the view was placed (`frame`, `clip`) or
 `hidden`, and its `lag`. What is inside the view is not in the tree, and `capture` does not show it

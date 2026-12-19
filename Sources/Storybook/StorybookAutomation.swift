@@ -108,6 +108,7 @@ import MetalGraphicsLib
     for (name, action) in plain { commands["storybook." + name] = { _ in action(); return inspect() } }
     commands.merge(ChartAutomation.commands) { mine, _ in mine }
     commands.merge(NodeGraphAutomation.commands) { mine, _ in mine }
+    commands.merge(MediaAutomation.commands) { mine, _ in mine }
     return commands
   }
 
