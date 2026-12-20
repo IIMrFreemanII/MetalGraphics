@@ -269,6 +269,19 @@ public final class UIHarness {
     self.step()
   }
 
+  /// What the window's view does when the pointer leaves it during a drag of a
+  /// `DragExportable` payload: the drag goes on as an AppKit drag, and the tree's ends with no
+  /// drop, its press released at `point` outside the view. Returns what the AppKit drag would
+  /// carry; empty, and nothing sent, when the drag in progress stays in the tree.
+  @discardableResult
+  public func exportDrag(at point: float2) -> [DragExportItem] {
+    guard let items = self.context.dragExport.items else { return [] }
+    self.input.apply(.dragExported)
+    self.input.apply(.mouseUp(.left, point, inView: false))
+    self.step()
+    return items
+  }
+
   /// The external drag leaving the window, or cancelled.
   public func endExternalDrag() {
     self.input.apply(.externalDragEnded)

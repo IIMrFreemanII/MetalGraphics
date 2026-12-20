@@ -54,6 +54,8 @@ extension Drag: CustomStringConvertible {
   /// `UIContext` to route.
   package var externalDragEvents: [ExternalDragEvent] = []
   package var pastedItems: [[ExternalItem]] = []
+  /// The drag in progress went on as an AppKit drag since the last frame.
+  package var dragExported = false
 
   public var keysPressed: Set<GCKeyCode> = []
   public var keysDown: Set<GCKeyCode> = []
@@ -134,6 +136,7 @@ extension Drag: CustomStringConvertible {
     self.textInputs.removeAll(keepingCapacity: true)
     self.externalDragEvents.removeAll(keepingCapacity: true)
     self.pastedItems.removeAll(keepingCapacity: true)
+    self.dragExported = false
     self.keysDown.removeAll(keepingCapacity: true)
     self.keysUp.removeAll(keepingCapacity: true)
 
@@ -226,6 +229,9 @@ public enum InputEvent: Sendable {
   case externalDrop(float2, [ExternalItem])
   /// ⌘V with no text on the pasteboard but files or an image.
   case pasteItems([ExternalItem])
+  /// The drag in progress left the view as an AppKit drag (`DragExportable`): the drag inside
+  /// the tree ends with no drop. A `mouseUp` outside the view follows it, for the press.
+  case dragExported
 }
 
 public extension Input {
@@ -327,6 +333,9 @@ public extension Input {
 
     case .pasteItems(let items):
       self.pastedItems.append(items)
+
+    case .dragExported:
+      self.dragExported = true
 
     case .pointerExited:
       self.parkPointer()

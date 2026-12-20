@@ -101,6 +101,12 @@ The first version for apps in repositories of their own.
   of a modifier that takes one (`.contextMenu(self.recentItems)`, `.onSubmit(self.save)`). It is
   armed on mount like a closure; before, the reference stayed in the chain and failed to compile.
 - `UIElementBuilder` takes an array of elements as an expression: `.contextMenu { self.items() }`.
+- A drag can leave its window, as SwiftUI's does: `.draggable(url)` (a file `URL`) or
+  `.draggable(text)` (a `String`), or any `DragExportable` payload, goes on as an AppKit drag once
+  the pointer leaves the view, so a SwiftUI or AppKit view beside the tree, or another app, takes
+  it; the drag in the tree then ends with no drop. Other payloads stay in the tree, as before.
+  `UIHarness.exportDrag(at:)` does what the view does, for tests. `WindowContent` has a
+  `dragExport` requirement, with a default.
 
 ### Tools
 

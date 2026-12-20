@@ -19,6 +19,8 @@ struct DragChip : Identifiable, Equatable {
 // - The tasks reorder with `.onMove`, whose action calls the generated
 //   `moveTasks(fromOffsets:toOffset:)` under `withAnimation`: rows keep their elements and slide.
 // - Escape cancels a drag.
+// - The note is `.draggable(String)`: a `String` (or a file `URL`) is `DragExportable`, so dragged
+//   out of the window it goes on as an AppKit drag, and TextEdit or a SwiftUI view takes it.
 @Component
 final class DragDropDemo : SingleChildElement {
   private static let captionFont = TextFont.system(size: 12)
@@ -47,6 +49,7 @@ final class DragDropDemo : SingleChildElement {
   @State var status: String = "Nothing dropped yet"
 
   private var nextID = 1000
+  static let note = "A note from MetalGraphics"
 
   @UIElementBuilder var body: [UIElement] {
     VStack(alignment: .leading, spacing: 12) {
@@ -102,6 +105,16 @@ final class DragDropDemo : SingleChildElement {
       Text(self.status)
         .font(Self.captionFont)
         .foregroundColor(Self.captionColor)
+      HStack(spacing: 8) {
+        Text(DragDropDemo.note)
+          .font(DragDropDemo.chipFont)
+          .padding(DragDropDemo.chipInset)
+          .background(DragDropDemo.taskColor, in: DragDropDemo.chipShape)
+          .draggable(DragDropDemo.note)
+        Text("Drag the note out of the window: another app takes it as text.")
+          .font(Self.captionFont)
+          .foregroundColor(Self.captionColor)
+      }
       Text("Drag a task to reorder the list.")
         .font(Self.captionFont)
         .foregroundColor(Self.captionColor)

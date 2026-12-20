@@ -37,6 +37,8 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
   private let showTextInput: @Sendable (TextInputSnapshot) -> Void
   /// Resumes the paused frames when the earliest wake is due.
   private var wakeTimer: CFRunLoopTimer?
+  /// The drag the view would hand to AppKit, as it last heard: compared by sequence only.
+  private var dragExportSequence = 0
 
   public init(
     scene: WindowScene, layer: CAMetalLayer?,
@@ -326,6 +328,14 @@ open class RootViewRenderer: ViewRenderer, CAMetalDisplayLinkDelegate {
     if textInput != self.textInput {
       self.textInput = textInput
       self.showTextInput(textInput)
+    }
+    // And a drag that would leave the view: one integer compared per frame, the items posted
+    // when a drag starts or ends.
+    let export = self.content.dragExport
+    if export.sequence != self.dragExportSequence, let handle = self.handle {
+      self.dragExportSequence = export.sequence
+      let items = export.items
+      MainQueue.post { MainActor.assumeIsolated { WindowRegistry.view(for: handle)?.dragExport = items } }
     }
 
     // Nothing changed since the last frame, so there is nothing new to present: the layer keeps

@@ -43,6 +43,9 @@ public protocol WindowContent: AnyObject {
   var pointerStyle: PointerStyle { get }
   /// The focused text, for input methods, as the last update left it.
   func textInputSnapshot() -> TextInputSnapshot
+  /// The drag that would leave the view as an AppKit drag, as the last update left it. None by
+  /// default.
+  var dragExport: DragExportState { get }
 
   /// The content's element tree for the profiler's tree view (a build with `MG_PROFILER=1` asks
   /// for it while recording). Empty by default.
@@ -51,4 +54,5 @@ public protocol WindowContent: AnyObject {
 
 extension WindowContent {
   public func profilerTree() -> [ProfilerChunk.TreeNode] { [] }
+  public var dragExport: DragExportState { DragExportState() }
 }

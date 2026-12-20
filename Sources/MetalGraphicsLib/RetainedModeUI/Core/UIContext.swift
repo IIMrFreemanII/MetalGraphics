@@ -736,6 +736,10 @@ public class UIContext {
     // longer pressed by the time this runs, and would otherwise be missed.
     let pointerEvent = input.mouseMoved || input.leftMousePressed || input.mouseDown || input.mouseUp
     let middleEvent = input.middleMouseDown || input.middleMousePressed || input.middleMouseUp
+    // The drag went on as an AppKit drag: before the release that follows it, so nothing drops.
+    if input.dragExported, let drag = self.drag, !drag.isExternal {
+      self.finishDrag(drag)
+    }
     if middleEvent {
       prepareInputGrid()
       self.hitGrid.handleMiddleDrag(input, blocked: blocked)
@@ -1449,6 +1453,7 @@ public class UIContext {
     }
     let drag = DragSession(owner: owner, payload: payload, start: start)
     self.drag = drag
+    if drag.exportItems != nil { self.dragExportSequence &+= 1 }
     if let ghost {
       self.ghostID = ObjectIdentifier(ghost)
       // Once per drag, so `collect` finds where it sits in the paint order.
@@ -1491,6 +1496,14 @@ public class UIContext {
     return target.perform(payload, at: point - target.position)
   }
 
+  /// Bumped when a drag that could leave the view starts or ends.
+  private var dragExportSequence = 0
+
+  /// What the view would hand to AppKit if the pointer left it now (see `DragExportable`).
+  public var dragExport: DragExportState {
+    DragExportState(sequence: self.dragExportSequence, items: self.drag?.exportItems)
+  }
+
   /// Ends the drag without dropping anything: Escape, or its owner going away.
   func cancelDrag() -> Void {
     guard let drag = self.drag else { return }
@@ -1499,6 +1512,7 @@ public class UIContext {
 
   private func finishDrag(_ drag: DragSession) -> Void {
     self.drag = nil
+    if drag.exportItems != nil { self.dragExportSequence &+= 1 }
     self.ghostID = nil
     if let target = drag.target {
       drag.target = nil

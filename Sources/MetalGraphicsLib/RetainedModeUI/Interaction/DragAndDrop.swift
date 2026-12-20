@@ -8,6 +8,13 @@ import simd
 // A payload is any Swift value. A destination for `T` takes a payload that is a `T`; nothing
 // goes through the pasteboard, so nothing leaves the app or comes in from another.
 //
+// What can leave is a `DragExportable` payload (a file `URL`, a `String`): when the pointer leaves
+// the window's view with the button still down, the view starts an AppKit drag with its
+// `dragExportItems`, so a SwiftUI or AppKit view beside the tree, or another app, can take it,
+// and the drag in the tree ends with no drop (`InputEvent.dragExported`). The window's thread
+// tells the view what it would carry when such a drag starts and ends (`DragExportState`, one
+// integer compared per frame).
+//
 // The one thing that does come in from another app is `ExternalItem`: files and images dragged
 // from Finder or elsewhere onto the window. `RetainedLayerView` reads them from the drag's
 // pasteboard once per drag, on the main thread, and posts `.externalDrag`, `.externalDragEnded`
@@ -52,12 +59,17 @@ final class DragSession {
 
   /// Whether it came from outside the app: its payload is an `ExternalPayload`.
   var isExternal: Bool { self.payload is ExternalPayload }
+  /// What it carries out of the view if the pointer leaves it: a `DragExportable` payload's
+  /// items, read once when the drag starts. Nil when it stays in the tree.
+  let exportItems: [DragExportItem]?
 
   init(owner: UIElement?, payload: Any?, start: float2) {
     self.owner = owner
     self.payload = payload
     self.start = start
     self.pointer = start
+    let items = (payload as? DragExportable)?.dragExportItems ?? []
+    self.exportItems = items.isEmpty ? nil : items
   }
 }
 
