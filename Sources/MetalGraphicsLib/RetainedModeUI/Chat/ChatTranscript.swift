@@ -253,6 +253,13 @@ public class AnyChatTranscript : SingleChildElement {
 ///   default): a row recycled away drops out of it.
 ///
 /// Automation: the `transcript.*` commands (`TranscriptAutomation`) find it by `label`.
+///
+/// Cost, measured by `TranscriptMeasureTests` (2,000 turns of Markdown and tool cards, 720 × 900
+/// at 2×, release, 2026-12-21): built and drawn at the bottom in 73 ms with 27 rows made; a page
+/// scrolled in 9 ms with the rows coming into view made and shaped; a token streamed into the
+/// last row in 1 ms (`setMarkdown` and three frames), only its last block made again; idle at
+/// rest. A replaced block lays the window out again (`replaceChildren` starts a layout epoch), so
+/// a token sizes every built row's elements (about 280), not only the streaming row's.
 public final class ChatTranscript<T: Identifiable> : AnyChatTranscript {
   public let list: LazyVStack<T>
 
