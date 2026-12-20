@@ -193,6 +193,32 @@ final class SortMenu: SingleChildElement {
 }
 // end-skill-example
 
+// skill-example: menu-list
+@Component
+final class RecentMenu: SingleChildElement {
+  @State var opened: String = ""
+  let files: [String]
+
+  init(files: [String]) {
+    self.files = files
+    super.init()
+  }
+
+  @UIElementBuilder var body: [UIElement] {
+    HStack(spacing: 8) {
+      Menu("Open Recent", items: self.recentItems)
+      Text(self.opened.isEmpty ? "Nothing open" : self.opened)
+        .contextMenu { self.recentItems() }
+    }
+  }
+
+  /// One item per file, made each time a menu opens.
+  func recentItems() -> [UIElement] {
+    self.files.map { name in MenuItem(name) { self.opened = name } }
+  }
+}
+// end-skill-example
+
 // skill-example: element
 /// A bar filled to a fraction: the smallest drawing element. Paint-only changes invalidate
 /// `.render`; a size change would be `invalidateLayout(of:)`.

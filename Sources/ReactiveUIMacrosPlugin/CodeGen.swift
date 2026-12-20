@@ -847,14 +847,17 @@ struct CodeGen {
       // dropped with the trailing one, as the placeholder replaces them all.
       let main = handler.label ?? "action"
       let others = Set(spec.labeledHandlers.compactMap(\.label))
-      let kept = call.arguments.filter { argument in
-        // Armed on mount, whatever it is: a closure or a reference would hold `self` if left in.
+      let site = spec.mainHandlerSite(call)
+      let kept = call.arguments.enumerated().filter { index, argument in
+        // The main handler, a closure or a reference (`perform: self.tap`), is armed on mount.
+        if site == .argument(index) { return false }
+        // So are the others, whatever they are: either would hold `self` if left in.
         if let label = argument.label?.text, others.contains(label) { return false }
         guard argument.expression.is(ClosureExprSyntax.self), let label = argument.label?.text else {
           return !argument.expression.is(ClosureExprSyntax.self)
         }
         return !(others.contains(label) || (label == main && call.trailingClosure == nil))
-      }
+      }.map(\.element)
       guard !kept.isEmpty else {
         return ".\(member.declName.baseName.text)\(handler.placeholder)"
       }

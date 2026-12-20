@@ -14,6 +14,13 @@ public struct UIElementBuilder {
     [element]
   }
 
+  /// Elements made elsewhere, in order: a menu's items from a list,
+  /// `.contextMenu { self.menuEntries() }`. A `@Component` body still holds only the library's
+  /// elements: there the macro reads each expression, and an array is none of them.
+  public static func buildExpression(_ elements: [UIElement]) -> [UIElement] {
+    elements
+  }
+
   public static func buildBlock(_ components: [UIElement]...) -> [UIElement] {
     components.flatMap { $0 }
   }

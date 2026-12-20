@@ -107,6 +107,27 @@ final class SkillExamplesTests: XCTestCase {
     XCTAssertNil(context.items)
   }
 
+  func testMenuItemsFromAListTakeAMethodOrAnArray() throws {
+    let recent = RecentMenu(files: ["a.txt", "b.txt"])
+    let h = UIHarness(size: float2(400, 300)) { recent }
+    XCTAssertNotNil(h.settle())
+    // `items: self.recentItems`, a method: armed like a closure.
+    let menu = try XCTUnwrap(h.first(Menu.self))
+    menu.open()
+    XCTAssertNotNil(h.settle())
+    XCTAssertEqual(h.overlayAll(MenuItem.self).count, 2, "one item per file")
+    h.overlayAll(MenuItem.self).last?.action?()
+    XCTAssertNotNil(h.settle())
+    XCTAssertTrue(h.all(Text.self).contains { $0.mounted && $0.text == "b.txt" })
+
+    // `.contextMenu { self.recentItems() }`: a builder closure that hands back an array.
+    let context = try XCTUnwrap(h.first(ContextMenuElement.self))
+    XCTAssertEqual(context.items?().count, 2)
+    recent.unmount(h.context)
+    XCTAssertNil(menu.items)
+    XCTAssertNil(context.items)
+  }
+
   func testElementSizesItselfAndRedrawsOnlyOnAChange() {
     let meter = Meter(0.25)
     let h = UIHarness(size: float2(200, 100)) { meter.frame(width: 150) }
@@ -142,7 +163,7 @@ final class SkillExamplesTests: XCTestCase {
   /// region of that name in SkillExamples.swift, line for line (indentation aside).
   func testQuotedExamplesMatchTheCompiledOnes() throws {
     let regions = try Self.regions()
-    XCTAssertEqual(Set(regions.keys), ["component", "list", "model-list", "sheet", "menu", "element", "hand-built"])
+    XCTAssertEqual(Set(regions.keys), ["component", "list", "model-list", "sheet", "menu", "menu-list", "element", "hand-built"])
     var quoted: Set<String> = []
     for file in try Self.quotingFiles() {
       let text = try String(contentsOf: file, encoding: .utf8)

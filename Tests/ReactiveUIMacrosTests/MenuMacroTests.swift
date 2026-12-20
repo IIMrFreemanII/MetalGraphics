@@ -98,4 +98,35 @@ struct MenuMacroTests {
     expectContains(text, "self.__n0b?.items = nil")
     #expect(!text.contains("MenuItem(\"Rename\")\n.font"))
   }
+
+  @Test(".contextMenu takes a method reference: armed like a closure, the chain built with the placeholder")
+  func contextMenuReference() {
+    let (text, diagnostics) = expand(component(
+      states: "  @State var name: String = \"Notes\"",
+      """
+          Text(self.name).contextMenu(self.menuEntries)
+      """
+    ))
+    #expect(diagnostics.isEmpty, "\(diagnostics)")
+    expectContains(text, "let n0b = n0a.contextMenu()")
+    expectContains(text, "self.__n0b?.items = presentationContent(self.menuEntries)")
+    expectContains(text, "self.__n0b?.items = nil")
+    #expect(!text.contains("contextMenu(self.menuEntries)()"))
+  }
+
+  @Test("A labelled handler takes a reference too: .onTapGesture(perform: self.tap)")
+  func labelledHandlerReference() {
+    let (text, diagnostics) = expand(component(
+      states: "  @State var name: String = \"Notes\"",
+      """
+          Text(self.name).onTapGesture(count: 2, perform: self.open)
+      """
+    ))
+    #expect(diagnostics.isEmpty, "\(diagnostics)")
+    // The chain keeps the other arguments and takes the placeholder; the reference is armed on mount.
+    expectContains(text, "let n0b = n0a.onTapGesture(count: 2) { _ in")
+    expectContains(text, "self.__n0b?.tapAction = HittableView.tapAction(self.open)")
+    expectContains(text, "self.__n0b?.tapAction = nil")
+    #expect(!text.contains("n0a.onTapGesture(count: 2, perform: self.open)"))
+  }
 }
