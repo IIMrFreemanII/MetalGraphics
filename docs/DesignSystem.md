@@ -272,8 +272,14 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   message is hovered and always in the tree for automation, `setActions`, `setActionsVisibility(.always)`; while
   `isStreaming`, a `TypingIndicator` after the content: three 5 pt dots 4 apart in `.secondaryLabel`, pulsing in turn
   between 30 % and full over 1.2 s, stepped at 30 Hz on wakes, `TypingDots`),
-  `MarkdownText` (a markdown subset; streamed text keeps the blocks that did not change; links are
-  runs: `linkStyle`, `onLinkTap`, `onLinkHover`, `refreshLinks`, found with `Text.runIndex(atLocal:)`),
+  `MarkdownText` (streamed text keeps the blocks that did not change; links are
+  runs: `linkStyle`, `onLinkTap`, `onLinkHover`, `refreshLinks`, found with `Text.runIndex(atLocal:)`; code blocks
+  on `.fill` rounded `radii.sm` under a 26 pt bar with the language in `.secondaryLabel` subheadline, the app's
+  `codeActions` and a borderless Copy whose `copyCheck` glyph says Copied for 1.5 s, the code in `monoSmall` coloured
+  by the theme's `EditorTheme` through `codeStyler`; pipe tables as a `Grid` at its ideal width in a 0.5 pt
+  `.separator` outline rounded `radii.sm`, the header semibold on `.fill`, hairlines between rows, cells padded 8 × 4;
+  `---` a `Divider` with 4 pt above and below; task boxes 12 pt, `.border` outline or `.accent` with a check;
+  images through a `TextAttachmentProvider`; three list levels inset 16 each; `MarkdownBlockMetrics`),
   `ThinkingBlock` (the reasoning, folded under "Thinking…" or a summary), `ToolCallCard`
   (status glyph, name, summary, duration, chips and an image under it, arguments and result when
   opened; only `.running` animates), `PlanChecklist` ("2 of 5" and a row per step), `DiffView`

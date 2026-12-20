@@ -35,6 +35,73 @@ final class ImmediateChatTextTests: XCTestCase {
     }
   }
 
+  // MARK: Code, tables, images
+
+  final class Copies: @unchecked Sendable {
+    var texts: [String] = []
+    var runs = 0
+    var images: [String] = []
+  }
+
+  func testACodeBlockHasItsBarCopyAndTheAppsActions() throws {
+    let copies = Copies()
+    let saved = Pasteboard.write
+    Pasteboard.write = { text in copies.texts.append(text) }
+    defer { Pasteboard.write = saved }
+    let log = Log()
+    let document = MarkdownDocument("Intro\n\n```swift\nlet x = 1\n```")
+    XCTAssertEqual(document.codeBlockCount, 1)
+    XCTAssertEqual(document.code(ofCodeBlock: 0), "let x = 1")
+    let h = ImmediateHarness(size: float2(460, 200)) { ui in
+      ui.vstack(.fill().alignment(.topLeading)) {
+        if let event = ui.markdownText(document, .frame(width: 420), codeActions: { ref in
+          if ui.button("Run", style: .borderless) { copies.runs += 1 }
+          XCTAssertEqual(ref.index, 0)
+        }) { log.events.append(event) }
+      }
+    }
+    XCTAssertNotNil(h.context.node(labelled: "swift"), "the bar names the language")
+    // Highlighted: `let` is its own run, in the keyword's colour.
+    let code = try XCTUnwrap(document.blocks.first { $0.codeIndex == 0 })
+    XCTAssertEqual(code.runs.text(ofRun: 0).length, 3)
+    XCTAssertEqual(code.runs[0].color, Theme.current.editor[.keyword]?.foreground)
+    h.tap("Copy")
+    XCTAssertEqual(copies.texts, ["let x = 1"])
+    XCTAssertEqual(log.events.last, .copiedCode(0))
+    h.step(frames: 2)
+    XCTAssertGreaterThanOrEqual(code.copiedAt, 0)
+    XCTAssertNotNil(h.context.nextWake, "a wake turns Copied back to Copy")
+    h.step(frames: 300)
+    XCTAssertNil(h.context.nextWake, "back to Copy after 1.5 s, the check's spring settled: nothing more to wake for")
+    h.tap("Run")
+    XCTAssertEqual(copies.runs, 1)
+  }
+
+  func testATablesColumnsLineUpAndAnImageIsTheApps() throws {
+    let copies = Copies()
+    let document = MarkdownDocument("| Pass | Time |\n|---|--:|\n| Layout | 0.4 ms |\n\n- [x] done\n\n---\n\n![cube](cube.png)\n\n![](none.png)")
+    let h = ImmediateHarness(size: float2(460, 400)) { ui in
+      ui.vstack(.fill().alignment(.topLeading)) {
+        ui.markdownText(document, .frame(width: 420)) { _ in } image: { alt, source in
+          let name = String(decoding: UnsafeRawBufferPointer(start: source.pointer, count: Int(source.length)), as: UTF8.self)
+          if name == "cube.png" {
+            copies.images.append(name)
+            ui.rect(.accent, .frame(width: 200, height: 100).help("image"))
+          }
+        }
+      }
+    }
+    h.step()
+    let pass = try XCTUnwrap(h.rect("Pass")), layout = try XCTUnwrap(h.rect("Layout"))
+    XCTAssertEqual(pass.x, layout.x, accuracy: 0.5, "a column's cells start together")
+    let time = try XCTUnwrap(h.rect("Time")), value = try XCTUnwrap(h.rect("0.4 ms"))
+    XCTAssertEqual(time.x + time.z, value.x + value.z, accuracy: 1, "a trailing column ends together")
+    XCTAssertNotNil(h.rect("done"))
+    XCTAssertNotNil(h.rect("image"))
+    XCTAssertTrue(copies.images.contains("cube.png"))
+    XCTAssertNotNil(h.rect("none.png"), "an image the app records nothing for shows its alt text, or its source")
+  }
+
   // MARK: Parsing
 
   func testBlocksAreHeadingParagraphNestedItemsQuoteAndCode() {
@@ -46,7 +113,7 @@ final class ImmediateChatTextTests: XCTestCase {
     XCTAssertEqual(blocks[2], .item(level: 0, marker: "\u{2022}", text: "Updated [Cube](ref:cube)"))
     XCTAssertEqual(blocks[4], .item(level: 1, marker: "\u{2022}", text: "nested note"))
     XCTAssertEqual(blocks[5], .quote("Shaders compile on save."))
-    XCTAssertEqual(blocks[6], .code("let shade = 1.0"))
+    XCTAssertEqual(blocks[6], .code(language: "", text: "let shade = 1.0"))
   }
 
   func testInlineRunsAreBoldItalicCodeAndLinks() {

@@ -42,11 +42,22 @@ public enum MarkdownTextMetrics {
   public static let struckColor: float4 = .secondaryLabel
 }
 
-/// A markdown subset as text: paragraphs, headings, lists of two levels, fenced code, quotes,
-/// and inline bold, italic, code and links. Not in SwiftUI.
+/// Markdown as text: paragraphs, headings, lists of three levels and task lists, fenced code,
+/// quotes, pipe tables, horizontal rules, images, and inline bold, italic, strikethrough, code
+/// and links. Not in SwiftUI.
 ///
 ///     let reply = MarkdownText("Moved **Cube** next to [Key Light](ref:light-1).")
 ///     reply.onLinkTap = { url in select(url) }
+///     reply.codeActions = { block in [Button("Run") { run(block.code) }.buttonStyle(.borderless)] }
+///
+/// **Code blocks** keep their fence's language, which picks a `TextStyler` through
+/// `codeStyler` (Swift and Markdown built in, `MarkdownCode.builtInStyler`); its tokens take the
+/// theme's editor colours. Each block has a bar with its language, the app's `codeActions` and
+/// Copy, which writes the code to the pasteboard through the main thread (`Pasteboard.write`),
+/// says "Copied" for a moment and tells `onCopyCode`. **Images** (a paragraph that is only
+/// `![alt](source)`) are drawn by `attachments`, a `TextAttachmentProvider` as a `TextEditor`'s
+/// block attachments are, at the size it gives for the width; without one, the alt text.
+/// **Tables** are a `Grid` with a header row, each column aligned as its delimiter says.
 ///
 /// Meant for text that streams in: `setMarkdown` is called with the whole text each time it
 /// grows, and only the blocks whose source changed are made again, so the cost of a token is the
@@ -62,12 +73,28 @@ public final class MarkdownText : SingleChildElement {
       if let context = self.context {
         self.refreshLinks(context)
       } else {
-        self.blockViews = self.blockViews.map { self.makeBlockView($0.block) }
+        self.blockViews = self.makeBlockViews(self.blockViews.map(\.block), keeping: [])
         self.column.applyContent(self.blockViews.map(\.element))
       }
     }
   }
   public var onLinkTap: ((URL) -> Void)?
+  /// The styler for a code block's language ("swift"; empty for none); nil draws it plain.
+  /// Setting it makes the code blocks again.
+  public var codeStyler: (String) -> TextStyler? = MarkdownCode.builtInStyler {
+    didSet { self.remake { if case .code = $0 { true } else { false } } }
+  }
+  /// The app's buttons in a code block's bar, before Copy: AIStudio's Run. Setting it makes the
+  /// code blocks again.
+  public var codeActions: ((MarkdownCodeBlock) -> [UIElement])? {
+    didSet { self.remake { if case .code = $0 { true } else { false } } }
+  }
+  /// After a code block's Copy wrote its code to the pasteboard.
+  public var onCopyCode: ((MarkdownCodeBlock) -> Void)?
+  /// What draws the images. Setting it makes the image blocks again.
+  public weak var attachments: TextAttachmentProvider? {
+    didSet { self.remake { if case .image = $0 { true } else { false } } }
+  }
   /// The link under the pointer, nil when it leaves one.
   public var onLinkHover: ((URL?) -> Void)?
 
@@ -79,6 +106,8 @@ public final class MarkdownText : SingleChildElement {
   /// One block's element, and what it takes to find and style its links.
   private final class BlockView {
     let block: MarkdownBlock
+    /// Which code block it is, for a code block; -1 for any other.
+    var codeIndex = -1
     let element: UIElement
     let text: Text?
     let hit: HittableView?
@@ -101,7 +130,7 @@ public final class MarkdownText : SingleChildElement {
   public init(_ markdown: String) {
     self.markdown = markdown
     super.init()
-    self.blockViews = MarkdownBlock.parse(markdown).map { self.makeBlockView($0) }
+    self.blockViews = self.makeBlockViews(MarkdownBlock.parse(markdown), keeping: [])
     self.column.applyContent(self.blockViews.map(\.element))
     self.applyContent([self.column])
   }
@@ -123,16 +152,7 @@ public final class MarkdownText : SingleChildElement {
   public func setMarkdown(_ markdown: String, _ context: UIContext) {
     guard markdown != self.markdown else { return }
     self.markdown = markdown
-    let blocks = MarkdownBlock.parse(markdown)
-    var views: [BlockView] = []
-    views.reserveCapacity(blocks.count)
-    for (index, block) in blocks.enumerated() {
-      if index < self.blockViews.count, self.blockViews[index].block == block {
-        views.append(self.blockViews[index])
-      } else {
-        views.append(self.makeBlockView(block))
-      }
-    }
+    let views = self.makeBlockViews(MarkdownBlock.parse(markdown), keeping: self.blockViews)
     let old = self.blockViews
     self.blockViews = views
     if views.count != old.count || zip(views, old).contains(where: { $0 !== $1 }) {
@@ -160,9 +180,53 @@ public final class MarkdownText : SingleChildElement {
 
   // MARK: - Blocks
 
+  /// A view per block: the one in `keeping` at the same place when its block (and, for code, its
+  /// index) is the same, else a new one.
+  private func makeBlockViews(_ blocks: [MarkdownBlock], keeping old: [BlockView]) -> [BlockView] {
+    var views: [BlockView] = []
+    views.reserveCapacity(blocks.count)
+    var codeIndex = 0
+    for (index, block) in blocks.enumerated() {
+      var code = -1
+      if case .code = block {
+        code = codeIndex
+        codeIndex += 1
+      }
+      if index < old.count, old[index].block == block, old[index].codeIndex == code {
+        views.append(old[index])
+      } else {
+        let view = self.makeBlockView(block, codeIndex: code)
+        view.codeIndex = code
+        views.append(view)
+      }
+    }
+    return views
+  }
+
+  /// Makes the blocks that `which` picks again: a setting they are drawn by changed.
+  private func remake(_ which: (MarkdownBlock) -> Bool) {
+    var changed = false
+    for (index, view) in self.blockViews.enumerated() where which(view.block) {
+      let fresh = self.makeBlockView(view.block, codeIndex: view.codeIndex)
+      fresh.codeIndex = view.codeIndex
+      self.blockViews[index] = fresh
+      changed = true
+    }
+    guard changed else { return }
+    if let context = self.context {
+      self.column.replaceChildren(self.blockViews.map(\.element), context)
+    } else {
+      self.column.applyContent(self.blockViews.map(\.element))
+    }
+  }
+
+  /// The code blocks' views, in order.
+  var codeViews: [MarkdownCodeView] { self.blockViews.compactMap { $0.element as? MarkdownCodeView } }
+
   private func environment(_ span: MarkdownSpan, url: URL?, hovered: Bool) -> TextEnvironment {
     var environment = TextEnvironment()
     if span.code { environment = environment.font(MarkdownTextMetrics.codeFont) }
+    if span.strikethrough { environment = environment.strikethrough(true) }
     if span.bold { environment = environment.fontWeight(.bold) }
     if span.italic { environment = environment.italic() }
     guard let url else { return environment }
@@ -198,7 +262,7 @@ public final class MarkdownText : SingleChildElement {
     return (text, links, linkSpans)
   }
 
-  private func makeBlockView(_ block: MarkdownBlock) -> BlockView {
+  private func makeBlockView(_ block: MarkdownBlock, codeIndex: Int) -> BlockView {
     switch block {
     case .paragraph(let source):
       return self.linked(block, font: MarkdownTextMetrics.bodyFont, source: source) { $0 }
@@ -213,18 +277,64 @@ public final class MarkdownText : SingleChildElement {
         }
         .padding(Inset(left: Float(level) * MarkdownTextMetrics.levelInset))
       }
+    case .task(let level, let checked, let source):
+      return self.linked(block, font: MarkdownTextMetrics.bodyFont, source: source) { text in
+        HStack(alignment: .top, spacing: MarkdownTextMetrics.itemSpacing) {
+          MarkdownCheckbox.make(checked: checked)
+            .padding(Inset(top: MarkdownBlockMetrics.checkboxTop))
+            .frame(width: MarkdownTextMetrics.markerWidth, alignment: .leading)
+          text
+        }
+        .padding(Inset(left: Float(level) * MarkdownTextMetrics.levelInset))
+      }
     case .quote(let source):
       return self.linked(block, font: MarkdownTextMetrics.bodyFont, source: source, color: MarkdownTextMetrics.quoteColor) { text in
         ChatChrome.quoted(text)
       }
-    case .code(let source):
-      let text = Text(source).font(MarkdownTextMetrics.codeFont)
-      let element = text
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(MarkdownTextMetrics.codePadding)
-        .background(MarkdownTextMetrics.codeFill, in: .rect(cornerRadius: MarkdownTextMetrics.codeRadius))
+    case .code(let language, let source):
+      let info = MarkdownCodeBlock(index: codeIndex, language: language, code: source)
+      let view = MarkdownCodeView(info, styler: self.codeStyler(language), actions: self.codeActions?(info) ?? [])
+      view.onCopy = { [weak self] block in self?.onCopyCode?(block) }
+      return BlockView(block: block, element: view, text: nil, hit: nil, help: nil, links: [:], spans: [:])
+    case .rule:
+      let element = Divider().padding(Inset(top: MarkdownBlockMetrics.ruleInset, bottom: MarkdownBlockMetrics.ruleInset))
       return BlockView(block: block, element: element, text: nil, hit: nil, help: nil, links: [:], spans: [:])
+    case .image(let alt, let source):
+      let element = MarkdownImageView(alt: alt, source: source, provider: self.attachments)
+      return BlockView(block: block, element: element, text: nil, hit: nil, help: nil, links: [:], spans: [:])
+    case .table(let table):
+      return BlockView(block: block, element: self.tableElement(table), text: nil, hit: nil, help: nil, links: [:], spans: [:])
     }
+  }
+
+  /// A pipe table: a grid in an outline, the header row on the fill and a hairline between rows.
+  private func tableElement(_ table: MarkdownTable) -> UIElement {
+    func cell(_ source: String, _ alignment: MarkdownTableAlignment, header: Bool) -> UIElement {
+      var font = MarkdownTextMetrics.bodyFont
+      if header { font.weight = .semibold }
+      let (text, _, _) = self.inlineText(source, font: font)
+      let frameAlignment: Alignment = switch alignment {
+      case .leading: .leading
+      case .center: .center
+      case .trailing: .trailing
+      }
+      let padded = text.padding(MarkdownBlockMetrics.cellPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
+      return header ? padded.background(MarkdownBlockMetrics.tableHeaderFill) : padded
+    }
+    var rows: [UIElement] = [GridRow { return table.header.indices.map { cell(table.header[$0], table.alignments[$0], header: true) } }]
+    for row in table.rows {
+      rows.append(Divider(thickness: MarkdownBlockMetrics.tableBorder))
+      rows.append(GridRow { return row.indices.map { cell(row[$0], table.alignments[$0], header: false) } })
+    }
+    let radius = MarkdownTextMetrics.codeRadius
+    // At its ideal size, as wide as its columns' widest cells (a wider table runs past the text
+    // and is cut): its cells fill their rows and columns (for the header's fill and each
+    // column's alignment), which would otherwise take any size offered.
+    return Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) { rows }
+      .fixedSize(horizontal: true, vertical: true)
+      .clipShape(.rect(cornerRadius: radius))
+      .border(.separator, width: MarkdownBlockMetrics.tableBorder, in: .rect(cornerRadius: radius))
   }
 
   /// A block of inline text; with links, its text answers the pointer.

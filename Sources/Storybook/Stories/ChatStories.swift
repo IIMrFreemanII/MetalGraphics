@@ -39,6 +39,54 @@ enum ChatStories {
     ```
     """
 
+  /// A Swift block, highlighted, with the app's Run beside Copy.
+  static let codeMarkdown = """
+    Here is the shading:
+
+    ```swift
+    // Lambert, clamped
+    let shade = max(dot(n, l), 0.0)
+    print(shade)
+    ```
+    """
+
+  /// A table, a task list, a rule, strikethrough and three levels of list.
+  static let richMarkdown = """
+    | Pass | Time | Budget |
+    |:-----|:----:|-------:|
+    | Layout | 0.4 ms | 1 ms |
+    | Draw | 1.2 ms | 4 ms |
+
+    - [x] Parse the reply
+    - [ ] Highlight ~~every~~ the code blocks
+
+    ---
+
+    1. Layout
+      - Stacks
+        - Wrap
+    """
+
+  /// An image block, drawn by the app's attachment provider.
+  static let imageMarkdown = """
+    The render:
+
+    ![A render of the cube](cube.png)
+    """
+
+  /// The stories' image provider: a tinted card the size the image would be, named by its source.
+  final class ImageProvider : TextAttachmentProvider, @unchecked Sendable {
+    static let shared = ImageProvider()
+    func makeElement(for id: TextAttachmentID, source: String?) -> UIElement {
+      Text(source ?? "").font(Theme.current.typography.callout).foregroundColor(.secondaryLabel)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.hue(.indigo).withAlpha(0.18), in: .rect(cornerRadius: Theme.current.radii.md))
+    }
+    func size(for id: TextAttachmentID, source: String?, maxWidth: Float) -> float2 {
+      float2(min(240, maxWidth), 135)
+    }
+  }
+
   static func linkStyle(_ url: URL) -> MarkdownLinkStyle? {
     switch url.path {
     case "cube": MarkdownLinkStyle(hue: .orange, help: "Object Cube")
@@ -113,7 +161,7 @@ enum ChatStories {
   // MARK: MarkdownText
 
   static let markdownText = ComponentStories(
-    .chat, "MarkdownText", summary: "A markdown subset: paragraphs, headings, lists, code, quotes, bold, italic, `code` and links. Links answer taps and hovers, and the app styles them.",
+    .chat, "MarkdownText", summary: "Markdown: paragraphs, headings, three levels of lists and task lists, highlighted code with Copy and the app's actions, tables, rules, images, quotes, bold, italic, strikethrough, `code` and links. Links answer taps and hovers, and the app styles them.",
     source: "Sources/MetalGraphicsLib/RetainedModeUI/Chat/MarkdownText.swift",
     args: [
       ArgType("markdown", .text, .text(sampleMarkdown), "The source."),
@@ -123,9 +171,18 @@ enum ChatStories {
       Story("Streaming", layout: .padded, ["markdown": .text("Working on it: **bol")]),
       Story("Links", layout: .padded, ["markdown": .text("Open [Cube](ref:cube), [Key Light](ref:light) or [Old Sphere](ref:gone).")],
             play: [.hover("Cube"), .click("Cube"), .expectAction("link tapped")]),
+      Story("Code", layout: .padded, ["markdown": .text(codeMarkdown)],
+            play: [.click("Copy"), .expectAction("code copied"), .click("Run"), .expectAction("run")]),
+      Story("Rich", layout: .padded, ["markdown": .text(richMarkdown)]),
+      Story("Image", layout: .padded, ["markdown": .text(imageMarkdown)]),
     ],
     render: { args, context in
       let text = MarkdownText(args.string("markdown"))
+      text.attachments = ImageProvider.shared
+      let run = context.action("run")
+      text.codeActions = { _ in [Button("Run", action: run).buttonStyle(.borderless)] }
+      let copied = context.action("code copied", MarkdownCodeBlock.self)
+      text.onCopyCode = { copied($0) }
       text.linkStyle = ChatStories.linkStyle
       let tapped = context.action("link tapped", URL.self)
       text.onLinkTap = { tapped($0) }

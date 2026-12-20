@@ -154,6 +154,7 @@ final class ChatComponentsTests: XCTestCase {
     XCTAssertNotNil(h.settle())
     assertSnapshot(h.snapshot(), named: "message-actions-typing-light", testCase: self)
     h.context.setTheme(.dark)
+    defer { h.context.setTheme(.light) }
     XCTAssertNotNil(h.settle())
     assertSnapshot(h.snapshot(), named: "message-actions-typing-dark", testCase: self)
   }
@@ -665,7 +666,7 @@ final class ChatComponentsTests: XCTestCase {
     XCTAssertEqual(blocks, [
       .heading(level: 1, text: "Title"), .paragraph("some *text* more"),
       .item(level: 0, marker: "\u{2022}", text: "one"), .item(level: 1, marker: "\u{2022}", text: "nested"),
-      .item(level: 0, marker: "2.", text: "two"), .quote("quoted"), .code("code"),
+      .item(level: 0, marker: "2.", text: "two"), .quote("quoted"), .code(language: "", text: "code"),
     ])
     let spans = MarkdownInline.parse("a **b** *c* `d` [e](ref:x)")
     XCTAssertEqual(spans.map(\.text), ["a ", "b", " ", "c", " ", "d", " ", "e"])
@@ -673,6 +674,120 @@ final class ChatComponentsTests: XCTestCase {
     XCTAssertEqual(spans.map(\.italic), [false, false, false, true, false, false, false, false])
     XCTAssertEqual(spans[5].code, true)
     XCTAssertEqual(spans[7].url, URL(string: "ref:x"))
+  }
+
+  func testACodeBlockIsHighlightedHasCopyAndTheAppsActions() {
+    let copies = CopiedCode()
+    let saved = Pasteboard.write
+    Pasteboard.write = { text in copies.add(text) }
+    defer { Pasteboard.write = saved }
+    var ran: [MarkdownCodeBlock] = []
+    var copied: [MarkdownCodeBlock] = []
+    let markdown = MarkdownText("Intro\n\n```swift\nlet x = 1\n```\n\n```\nplain\n```")
+    markdown.codeActions = { block in [Button("Run") { ran.append(block) }.buttonStyle(.borderless)] }
+    markdown.onCopyCode = { copied.append($0) }
+    let h = UIHarness(size: float2(460, 400)) { markdown.frame(width: 420) }
+    XCTAssertNotNil(h.settle())
+    let views = markdown.codeViews
+    XCTAssertEqual(views.map(\.block), [
+      MarkdownCodeBlock(index: 0, language: "swift", code: "let x = 1"), MarkdownCodeBlock(index: 1, language: "", code: "plain"),
+    ])
+    XCTAssertTrue(texts(h).contains("swift"))
+    XCTAssertTrue(texts(h).contains("code"), "a block with no language says code")
+    // Swift is highlighted: `let` is a run of its own, in the keyword's colour.
+    let swift = views[0].text
+    XCTAssertEqual(swift.runs.first?.string, "let")
+    XCTAssertEqual(swift.runs.first?.style.foreground, Theme.current.editor[.keyword]?.foreground)
+    XCTAssertEqual(views[1].text.runs.count, 1, "no styler, one plain run")
+    // Copy writes the code through `Pasteboard.write`, says so, and goes back.
+    let copyButtons = h.all(Text.self).filter { $0.text == "Copy" }
+    XCTAssertEqual(copyButtons.count, 2)
+    h.click(at: center(copyButtons[0]))
+    XCTAssertEqual(copies.texts, ["let x = 1"])
+    XCTAssertEqual(copied.map(\.index), [0])
+    XCTAssertTrue(texts(h).contains("Copied"))
+    h.advance(MarkdownBlockMetrics.copiedDuration + 0.1)
+    XCTAssertNotNil(h.settle())
+    XCTAssertFalse(texts(h).contains("Copied"))
+    h.click(at: center(h.all(Text.self).filter { $0.text == "Run" }[1]))
+    XCTAssertEqual(ran.map(\.index), [1])
+    XCTAssertNotNil(h.settle())
+    let renders = h.renders
+    h.step(frames: 30)
+    XCTAssertEqual(h.renders, renders, "idle at rest")
+  }
+
+  func testACodeBlockTakesTheEditorColoursOfANewAppearance() {
+    let markdown = MarkdownText("```swift\nlet x = 1\n```")
+    let h = UIHarness(size: float2(400, 160)) { markdown.frame(width: 360) }
+    h.context.setTheme(.light)
+    h.settle()
+    let text = markdown.codeViews[0].text
+    XCTAssertEqual(text.runs.first?.style.foreground, Theme.light.editor[.keyword]?.foreground)
+    h.context.setTheme(.dark)
+    defer { h.context.setTheme(.light) }
+    h.settle()
+    XCTAssertEqual(text.runs.first?.style.foreground, Theme.dark.editor[.keyword]?.foreground)
+    XCTAssertNotEqual(Theme.light.editor[.keyword]?.foreground, Theme.dark.editor[.keyword]?.foreground)
+  }
+
+  func testStreamingIntoACodeBlockRemakesOnlyIt() {
+    let markdown = MarkdownText("Intro\n\n```swift\nlet")
+    let h = UIHarness(size: float2(400, 300)) { markdown.frame(width: 360) }
+    h.settle()
+    let before = markdown.blockElements
+    markdown.setMarkdown("Intro\n\n```swift\nlet x", h.context)
+    h.settle()
+    XCTAssertTrue(markdown.blockElements[0] === before[0])
+    XCTAssertFalse(markdown.blockElements[1] === before[1])
+    XCTAssertEqual(markdown.codeViews.first?.block.code, "let x")
+  }
+
+  func testTablesTasksRulesAndImages() throws {
+    final class Images : TextAttachmentProvider {
+      var made: [String] = []
+      var widths: [Float] = []
+      func makeElement(for id: TextAttachmentID, source: String?) -> UIElement {
+        self.made.append(source ?? "")
+        return Rectangle(.accent)
+      }
+      func size(for id: TextAttachmentID, source: String?, maxWidth: Float) -> float2 {
+        self.widths.append(maxWidth)
+        return float2(min(200, maxWidth), 100)
+      }
+    }
+    let images = Images()
+    let markdown = MarkdownText("""
+      | Pass | Time |
+      |:--|--:|
+      | Layout | 0.4 ms |
+
+      - [x] done
+      - [ ] ~~todo~~
+
+      ---
+
+      ![cube](cube.png)
+      """)
+    markdown.attachments = images
+    let h = UIHarness(size: float2(460, 500)) { markdown.frame(width: 420) }
+    XCTAssertNotNil(h.settle())
+    XCTAssertEqual(h.all(Grid.self).count, 1)
+    for word in ["Pass", "Time", "Layout", "0.4 ms", "done", "todo"] { XCTAssertTrue(texts(h).contains(word), word) }
+    // A trailing column's cells sit at its trailing edge.
+    let header = text(h, "Time"), cell = text(h, "0.4 ms")
+    XCTAssertEqual(header.position.x + header.size.x, cell.position.x + cell.size.x, accuracy: 0.5)
+    XCTAssertNotNil(text(h, "todo").runs.first?.style.strikethrough)
+    XCTAssertEqual(h.all(Divider.self).count, 2, "the table's row line and the rule")
+    XCTAssertEqual(images.made, ["cube.png"])
+    XCTAssertEqual(images.widths.last ?? 0, 420, accuracy: 0.5, "offered the text's width")
+    let image = try XCTUnwrap(h.all(Rectangle.self).first { $0.size == float2(200, 100) }, "sized by the provider")
+    XCTAssertGreaterThan(image.position.y, text(h, "todo").position.y)
+    assertSnapshot(h.snapshot(), named: "markdown-rich-light", testCase: self)
+    h.context.setTheme(.dark)
+    defer { h.context.setTheme(.light) }
+    h.settle()
+    assertSnapshot(h.snapshot(), named: "markdown-rich-dark", testCase: self)
   }
 
   func testUnterminatedMarkupIsPlainText() {
@@ -783,4 +898,10 @@ final class StreamingReply : SingleChildElement {
     }
     .frame(width: 360)
   }
+}
+
+/// What a test's `Pasteboard.write` received.
+final class CopiedCode : @unchecked Sendable {
+  private(set) var texts: [String] = []
+  func add(_ text: String) { self.texts.append(text) }
 }
