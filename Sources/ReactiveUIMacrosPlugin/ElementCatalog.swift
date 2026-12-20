@@ -677,6 +677,7 @@ enum ElementCatalog {
              ArgSpec("onZoom", nil, handler: HandlerSpec(property: "onZoom", placeholder: ""))],
       arity: .leaf
     ),
+    "WindowToolbar": TypeSpec(name: "WindowToolbar", args: [], arity: .single),
     "TitleBar": TypeSpec(name: "TitleBar", args: [ArgSpec(nil, "setTitle", animatable: true), ArgSpec("inactive", nil)], arity: .leaf),
     "DropMarkers": TypeSpec(name: "DropMarkers", args: [ArgSpec("zones", nil), ArgSpec("hovered", "setHovered", animatable: true)], arity: .leaf),
     "DropPreview": TypeSpec(name: "DropPreview", args: [], arity: .leaf),

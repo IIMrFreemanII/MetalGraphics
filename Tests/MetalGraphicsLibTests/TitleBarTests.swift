@@ -49,6 +49,44 @@ final class TitleBarTests: XCTestCase {
     XCTAssertTrue(h.context.titleBarDragRegions.isEmpty)
   }
 
+  /// A window toolbar in the title bar's row: 52 tall, its content past the traffic lights, and
+  /// its empty parts (a plain title among them) drag the window while its buttons don't.
+  func testAWindowToolbarSharesTheTitleBarRow() {
+    let h = UIHarness(size: float2(600, 300)) {
+      VStack(spacing: 0) {
+        WindowToolbar {
+          HStack(spacing: 8) {
+            Text("Editor")
+            Spacer()
+            Button("Run") {}
+          }
+        }
+        Spacer()
+      }
+    }
+    h.settle()
+    let bar = h.first(WindowToolbar.self)
+    XCTAssertEqual(bar?.getSize().y, NavigationMetrics.barHeight)
+    XCTAssertTrue(h.context.titleBarDragRegions.isEmpty)
+
+    h.context.setTitleBar(.standard)
+    h.settle()
+    XCTAssertEqual(bar?.getSize().y, TitleBarInsets.unifiedBarHeight)
+    let title = h.all(Text.self).first { $0.text == "Editor" }
+    XCTAssertGreaterThanOrEqual(title?.position.x ?? 0, TitleBarInsets.standard.leading, "past the traffic lights")
+    let regions = h.context.titleBarDragRegions
+    XCTAssertTrue(self.contains(regions, float2(40, 20)), "the traffic lights' strip")
+    XCTAssertTrue(self.contains(regions, float2(300, 26)), "the bar's empty middle")
+    XCTAssertTrue(self.contains(regions, (title?.position ?? .zero) + float2(4, 4)), "the title is no control")
+    let label = h.all(Text.self).first { $0.text == "Run" }
+    XCTAssertFalse(self.contains(regions, (label?.position ?? .zero) + float2(4, 4)), "the button takes its clicks")
+
+    h.context.setTitleBar(.zero)
+    h.settle()
+    XCTAssertEqual(bar?.getSize().y, NavigationMetrics.barHeight)
+    XCTAssertTrue(h.context.titleBarDragRegions.isEmpty)
+  }
+
   func testTheSelectedSidebarLinkIsMediumWeight() {
     let link = NavigationLink("Inbox", value: "inbox")
     let h = self.split(link)

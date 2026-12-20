@@ -631,10 +631,14 @@ enum WindowStories {
         .frame(height: 300)
         .overlay(alignment: .topLeading) { TrafficLights().padding(Inset(left: 12, top: 18)) }
         VStack(spacing: 0) {
-          NavigationBar(args.string("title"), leading: { () -> [UIElement] in return [] }, trailing: { () -> [UIElement] in
-            return [Button("Run", action: context.action("run")).buttonStyle(.bordered)]
-          })
-          .frame(height: TitleBarInsets.unifiedBarHeight)
+          // In the window's title bar row it is 52 tall, past the traffic lights; here, in a page, 38.
+          WindowToolbar {
+            HStack(spacing: 8) {
+              Text(args.string("title")).font(Theme.current.typography.headline)
+              Spacer()
+              Button("Run", action: context.action("run")).buttonStyle(.bordered)
+            }
+          }
           Text("Content").foregroundColor(.secondaryLabel).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 420, height: 300)
@@ -643,7 +647,10 @@ enum WindowStories {
       .clipShape(.rect(cornerRadius: 10))
       .border(.separator, width: 0.5, in: .rect(cornerRadius: 10))
     },
-    snippet: { _ in "RetainedScene(\"Editor\", id: \"main\", chrome: .translucent) { scene in Root(scene: scene) }" }
+    snippet: { args in
+      "RetainedScene(\"Editor\", id: \"main\", chrome: .translucent) { scene in Root(scene: scene) }\n"
+        + "// At the top of Root's body:\nWindowToolbar {\n  HStack(spacing: 8) {\n    Text(\(swiftString(args.string("title")))).font(Theme.current.typography.headline)\n    Spacer()\n    Button(\"Run\") { run() }.buttonStyle(.bordered)\n  }\n}"
+    }
   )
 
   static let nativeView = ComponentStories(

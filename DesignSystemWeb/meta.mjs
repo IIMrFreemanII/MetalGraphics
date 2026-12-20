@@ -564,7 +564,7 @@ export const components = [
   {
     "name": "Window",
     "group": "Window",
-    "swift": "a translucent window (Core/TitleBar.swift TitleBarInsets)",
+    "swift": "a translucent window (Core/TitleBar.swift TitleBarInsets); its unified bar is WindowToolbar (Navigation/WindowToolbar.swift), ui.windowToolbar immediate",
     "summary": "A macOS window as MetalGraphics frames one: the traffic lights in the leading 78pt, and a bar: title (32, centred title), unified (52, a toolbar in the title row), dock (40, the dock's tab row) or none (content under the lights).",
     "props": [
       [

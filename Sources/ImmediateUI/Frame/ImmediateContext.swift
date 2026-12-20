@@ -130,6 +130,12 @@ public final class ImmediateContext {
   /// The empty parts of the title bar's strip as last worked out, window points from the top left:
   /// a press there drags a translucent window. Empty with no title bar over the content.
   package internal(set) var titleBarDragRegions: [float4] = []
+  /// Where a translucent window's title bar lies over the content (zero in any other window):
+  /// what a widget along the window's top keeps clear of. Set by the window before each frame.
+  public internal(set) var titleBar = TitleBarInsets.zero
+  /// The bar a widget drew in the title bar's row this frame (`windowToolbar`): the window
+  /// centres the traffic lights in it. Zero for none.
+  package var titleBarRow: Float = 0
   @exclusivity(unchecked) var scratchEffects = Column<EffectFrame>(capacity: 8)
   /// Whether `computeReach` ran for this frame's nodes: `render` skips off-screen subtrees only
   /// then (a caller that lays out and draws by hand draws everything).
@@ -379,6 +385,7 @@ public final class ImmediateContext {
   package func beginFrame(size: float2, input: Input, theme: Theme, time: Double, deltaTime: Float) {
     self.frame &+= 1
     self.size = size
+    self.titleBarRow = 0
     self.input = input
     // Another view in the window took the keyboard: nothing here keeps focus.
     if input.lostKeyFocus { self.focusID = 0 }
