@@ -21,7 +21,7 @@ final class StoryMount : SingleChildElement {
 enum ChatStories {
   static let all: [ComponentStories] = [
     chatMessage, markdownText, thinkingBlock, toolCallCard, planChecklist, diffView, approvalCard, choiceCard, inlinePrompt, chatComposer, referenceChip,
-    mentionPopup,
+    mentionPopup, chatTranscript,
   ]
 
   static let sampleMarkdown = """
@@ -571,6 +571,57 @@ enum ChatStories {
     },
     snippet: { _ in
       "let popup = MentionPopup(items: matches) { item in insertChip(for: item) }\npopup.moveSelection(by: 1, context)\npopup.chooseSelected()"
+    }
+  )
+
+  // MARK: ChatTranscript
+
+  /// One turn of the transcript story.
+  struct StoryTurn : Identifiable {
+    let id: Int
+  }
+
+  static let transcriptQuestions = ["How do I make the cube red?", "And move it left?", "Can it spin?"]
+  static let transcriptAnswers = [
+    "Select it and set its colour to red in the inspector.",
+    "Set its x to -2; y and z stay as they are.",
+    "Add a rotation keyframe at 0 s and one at 2 s, a full turn apart.",
+  ]
+
+  static let chatTranscript = ComponentStories(
+    .chat, "ChatTranscript", summary: "A chat's rows, built only near the view, pinned to the bottom while the user is there; Jump to latest when not; rows reached by id.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Chat/ChatTranscript.swift",
+    args: [
+      ArgType("turns", .number(2 ... 200, step: 1), .number(4), "How many rows."),
+      ArgType("streaming", .bool, .bool(false), "The last reply has no text yet: its dots."),
+      ArgType("scrolledUp", .bool, .bool(false), "Starts at the first row, not pinned: Jump to latest shows."),
+    ],
+    stories: [
+      Story("Pinned"),
+      Story("Streaming", ["streaming": .bool(true)]),
+      Story("Scrolled up", ["scrolledUp": .bool(true), "turns": .number(40)], play: [.click("Jump to latest"), .expectAction("pinned")]),
+    ],
+    render: { args, context in
+      let count = Int(args.number("turns"))
+      let streams = args.bool("streaming")
+      let transcript = ChatTranscript("Story transcript", items: (0..<count).map(StoryTurn.init)) { turn in
+        let user = turn.id % 2 == 0
+        let n = (turn.id / 2) % transcriptQuestions.count
+        let last = streams && turn.id == count - 1
+        return ChatMessage(role: user ? .user : .assistant, title: user ? "You" : "Claude", isStreaming: last) {
+          last ? [] : [Text(user ? transcriptQuestions[n] : transcriptAnswers[n]).font(Theme.current.typography.body)]
+        }
+      }
+      let pinned = context.action("pinned")
+      let unpinned = context.action("unpinned")
+      transcript.onPinnedChange = { $0 ? pinned() : unpinned() }
+      let framed = transcript.frame(width: 480, height: 360).background(.contentBackground)
+      return StoryMount(framed) { context in
+        if args.bool("scrolledUp") { transcript.scrollToRow(at: 0, context) }
+      }
+    },
+    snippet: { _ in
+      "ChatTranscript(items: self.turns) { turn in\n  ChatMessage(role: turn.role, title: turn.title) { MarkdownText(turn.text) }\n}"
     }
   )
 }

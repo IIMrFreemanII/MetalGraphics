@@ -56,12 +56,17 @@ public final class ScrollView : SingleChildElement {
     // Laid out where it lands, which positions its content: a write left pending in another
     // context (a panel docked into another window) is not waited for there.
     self.positionPending = false
+    self.contextForLayout = context
     context.registerScrollView(self)
   }
 
   public override func unmount(_ context: UIContext) {
+    self.contextForLayout = nil
     context.unregisterScrollView(self)
   }
+
+  /// Its window's context while mounted: what `setOffsetInLayout` writes through.
+  private weak var contextForLayout: UIContext?
 
   override func forEachChild(_ body: (UIElement) -> Void) {
     super.forEachChild(body)
@@ -190,7 +195,7 @@ public final class ScrollView : SingleChildElement {
 
   /// Stores the offset; the content is positioned for it once, in the frame (H6.2): several
   /// writes in a tick cost one pass, and a write outside the frame costs nothing.
-  private func setOffset(_ value: float2, _ context: UIContext) -> Void {
+  func setOffset(_ value: float2, _ context: UIContext) -> Void {
     let clamped = simd_clamp(value, .zero, self.scrollableSize)
     guard clamped != self.offset else { return }
     self.offset = clamped
@@ -214,6 +219,7 @@ public final class ScrollView : SingleChildElement {
     if used != .zero {
       self.indicator.flash(context)
     }
+    if delta != .zero { self.onWheel?() }
     var remaining = delta - used
     // Less than a point left over is rounding, not a push past the end.
     remaining.replace(with: 0, where: abs(remaining) .< 0.5)
@@ -239,11 +245,26 @@ public final class ScrollView : SingleChildElement {
     context.flushScrollPositions()
   }
 
+  /// After the wheel or trackpad tried to move it (whether it moved or was at its end): what a
+  /// transcript decides whether it still follows the bottom by.
+  var onWheel: (() -> Void)?
+
+  /// Sets the offset from inside a layout pass, before the content is positioned in it: what a
+  /// container that keeps a row still or follows the bottom uses once the content's new size is
+  /// known. Clamped to what can scroll; cancels a running `scrollTo`.
+  func setOffsetInLayout(_ value: float2) {
+    let clamped = simd_clamp(value, .zero, self.scrollableSize)
+    guard clamped != self.offset, let context = self.contextForLayout else { return }
+    context.animator.cancel(self, .offset)
+    self.setOffset(clamped, context)
+  }
+
   /// The content's size changed, and it can size itself again on its own, cheaply: an editor
-  /// whose lines grew. Sizes it again, keeping the offset within reach, and moves the offset by
-  /// `delta` — what keeps the view still when content above it changed height. Without a layout
-  /// pass, unless the scroll view's own size depends on its content.
-  func contentSizeDidChange(_ context: UIContext, offsetBy delta: float2 = .zero) {
+  /// whose lines grew, a row that grew. Sizes it again, keeping the offset within reach, and
+  /// moves the offset by `delta` — what keeps the view still when content above it changed
+  /// height (a scroll anchor). Without a layout pass, unless the scroll view's own size depends
+  /// on its content.
+  public func contentSizeDidChange(_ context: UIContext, offsetBy delta: float2 = .zero) {
     guard let child = self.child else { return }
     guard let proposal = self.lastProposal, proposal.width != nil, proposal.height != nil else {
       context.invalidate(.layout)

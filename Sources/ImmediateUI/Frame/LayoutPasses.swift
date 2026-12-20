@@ -14,6 +14,9 @@ struct ScrollState: BitwiseCopyable {
   /// When the wheel or `setScrollOffset` last moved it, on the frame clock; negative if never.
   /// Its scroll bar shows from then, and fades out shortly after (`scrollBarOpacity`).
   @usableFromInline var flash: Double = -1
+  /// Kept at the end of its content along its axis as it is laid out, however the content grew
+  /// this frame: a transcript following the bottom (`chatTranscript`).
+  @usableFromInline var pinsEnd = false
   @inlinable init() {}
 }
 
@@ -508,6 +511,11 @@ extension ImmediateContext {
         c = nextSibling[Int(c)]
       }
       content += s.spacing * Float(max(count - 1, 0))
+      if k == .scroll, self.scrolls.values[payload].pinsEnd {
+        // At the end of what was laid out now, not last frame: no frame shows it short.
+        scroll[main] = max(0, content - inner[main])
+        self.scrolls.values[payload].offset[main] = scroll[main]
+      }
       let cross = 1 - main
       var cursor = origin[main] + max(0, inner[main] - content) * s.align[main] - scroll[main]
       // On a text baseline: the room above the baseline and below it, over every child.

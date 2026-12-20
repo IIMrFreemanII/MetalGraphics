@@ -46,6 +46,13 @@ public enum StorybookSmoke {
       try await s(Run.storybook.previous().expect { $0.story.id != first })
     }
 
+    Scenario("chat transcript jumps to latest") {
+      // Its button, by label, in either Storybook: shown while scrolled up, gone once pinned.
+      Run.storybook.setAppearance(appearance: "light")
+      Run.storybook.select(story: "ChatTranscript/Scrolled up")
+      Click("Jump to latest").allowsUnsettled()
+    }
+
     Scenario("charts") {
       // A chart by its title and its legend by series name, then the chart commands.
       Run.storybook.setAppearance(appearance: "light")  // one copy of the story, not two
