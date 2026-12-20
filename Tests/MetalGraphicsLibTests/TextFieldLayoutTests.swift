@@ -6,6 +6,19 @@ import MetalGraphicsTesting
 
 @MainActor
 final class TextFieldLayoutTests: XCTestCase {
+  func testAFieldWithNoLabelStartsAtItsEdge() throws {
+    let h = UIHarness(size: float2(300, 80)) {
+      HStack(spacing: 0) {
+        TextField("", text: "", prompt: "Search files").frame(maxWidth: .infinity)
+      }
+      .padding(.leading, 12)
+    }
+    h.settle()
+    let box = try XCTUnwrap(h.first(FieldBox.self))
+    XCTAssertEqual(box.position.x, 12, "no label, so no gap for one")
+    XCTAssertEqual(box.size.x, 288, "and the box takes the width")
+  }
+
   func testNumericUpdatesKeepLayoutLocalAndMatchAFullLayout() throws {
     let field = TextField("", text: "0")
     let h = UIHarness(size: float2(300, 80)) { field.tracking(2).frame(width: 180) }

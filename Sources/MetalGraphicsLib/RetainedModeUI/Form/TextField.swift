@@ -91,10 +91,13 @@ public class TextField : FormControl, TextInputClient {
     self.box = box
     self.focusable = focusable
     // The label keeps its width, the field takes the rest; in a form's row, where it is capped,
-    // the spacer takes what is left, so the field sits at the row's trailing edge.
+    // the spacer takes what is left, so the field sits at the row's trailing edge. With no label
+    // (a search field, named by its prompt) the box starts at the field's leading edge.
     super.init(content: HStack(spacing: FormMetrics.labelSpacing) {
-      if !label.text.isEmpty { label.layoutPriority(2) }
-      Spacer(minLength: 0)
+      if !label.text.isEmpty {
+        label.layoutPriority(2)
+        Spacer(minLength: 0)
+      }
       keys.layoutPriority(1)
     })
     keys.action = { [unowned self] press in self.handle(press) }
