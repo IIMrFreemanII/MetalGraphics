@@ -45,7 +45,9 @@ nothing: tests read `host.placement`.
 ## Input
 
 - **Clicks and keys** in the view are the view's: AppKit sends them there. A click outside it, in
-  the container's edge, goes to the UI.
+  the container's edge, goes to the UI. A command its field leaves unhandled (Escape's
+  `cancelOperation:`) goes on up to the window, not to the UI, so a SwiftUI `.cancelAction` button
+  in the view fires as it would outside a MetalGraphics window.
 - **Focus.** When the view (or any other view in the window) becomes first responder, the
   `MetalWindowView` resigns it and sends `InputEvent.resignFirstResponder`: the UI drops its focus
   (`Input.lostKeyFocus`), so no caret or focus ring stays in a field the keys no longer reach.
