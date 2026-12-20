@@ -797,6 +797,12 @@ extension MetalWindowView: @preconcurrency NSTextInputClient {
   }
 
   override public func doCommand(by selector: Selector) {
+    // A command a field inside a native view didn't handle (Escape's `cancelOperation:`) goes on up
+    // the chain, to the window and its key equivalents.
+    if let responder = self.window?.firstResponder as? NSView, responder !== self, responder.isDescendant(of: self) {
+      super.doCommand(by: selector)
+      return
+    }
     self.textAction(.command(NSStringFromSelector(selector)))
   }
 

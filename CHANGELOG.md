@@ -146,6 +146,9 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- Escape in a field inside a native view (`NativeView`, `ui.nativeView`) never reached the window: the `MetalWindowView`
+  took the field's unhandled `cancelOperation:` for the UI, so a SwiftUI `.cancelAction` button in the view didn't
+  fire. A command from a view inside it now goes on up the responder chain.
 - A `@Component` mounted while another thread wrote a model it reads kept the old value until the next write: it read the model while it was built and subscribed after. Its mount now reads its models again when any was written meanwhile (`ModelObservers.writes`).
 - A right click on a MetalGraphics view makes it the window's first responder, as a left click does, so the menu it
   opens (a `.contextMenu`, a `NodeGraph`'s `menu`) takes ↓, Return and Escape.
