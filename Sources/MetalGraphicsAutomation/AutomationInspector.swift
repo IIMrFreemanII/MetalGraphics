@@ -82,12 +82,19 @@ final class AutomationInspector: @unchecked Sendable {
     if let field = element as? TextField, !field.prompt.isEmpty { return field.prompt }
     guard element is FormControl || element is any Hittable else { return nil }
     var texts: [String] = []
+    // With no text inside, a wrapper that takes presses of its own (a `.contextMenu`'s right click,
+    // an `.onHover`) around an icon is named by the label of the control it holds.
+    var held: String?
     func visit(_ e: UIElement) {
       if let text = e as? Text, !text.text.isEmpty { texts.append(text.text) }
+      if held == nil {
+        if let named = e as? any AutomationLabelled, let label = named.automationLabel, !label.isEmpty { held = label }
+        else if let help = e as? HelpElement, !help.text.isEmpty { held = help.text }
+      }
       e.automationForEachChild(visit)
     }
     element.automationForEachChild(visit)
-    return texts.isEmpty ? nil : texts.joined(separator: " ")
+    return texts.isEmpty ? held : texts.joined(separator: " ")
   }
 
   /// Whether the element is selected, for what has a selected state: a list row, a picker's
