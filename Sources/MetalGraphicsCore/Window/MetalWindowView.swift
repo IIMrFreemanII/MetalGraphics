@@ -453,6 +453,11 @@ public final class MetalWindowView: NSView {
   }
 
   override public func rightMouseDown(with event: NSEvent) {
+    // A right click takes the keyboard, as a left click does: the menu it opens is in the tree, and ↓, Return and
+    // Escape reach it only through this view.
+    if let window = self.window, window.firstResponder !== self, self.acceptsFirstResponder {
+      window.makeFirstResponder(self)
+    }
     let (position, inView) = self.pointer(at: event.locationInWindow)
     self.send(.mouseDown(.right, position, inView: inView, clickCount: event.clickCount))
   }
