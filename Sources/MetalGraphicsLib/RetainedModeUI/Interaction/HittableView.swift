@@ -67,6 +67,11 @@ public class HittableView: SingleChildElement, Hittable, PointerHandling {
   /// Its pointer style, continuous hover, tap gesture and `.gesture`: made by the first that is
   /// set. See `PointerHandling`.
   public var pointer: PointerHandlers?
+  /// Told of every left press that starts over it, whichever view inside takes the press: its
+  /// start, the pointer's moves while it is held, and its end. What a text selection around
+  /// links and buttons follows; it may take the press over with `UIContext.takePress(_:)`, which
+  /// cancels the inner view's tap. A view with only this is hovered but takes no press itself.
+  var onObservedPress: ((ObservedPress, Input) -> Void)?
   /// `.contentShape(_:)`: where in its rect it is hit. Anywhere in it when nil.
   public var hitShape: UIShape?
 
@@ -163,4 +168,12 @@ extension HostFollower {
 
 private struct HostFollowerRef {
   weak var follower: HostFollower?
+}
+
+/// What `HittableView.onObservedPress` is told.
+enum ObservedPress {
+  /// The button went down over it; `taken` is whether a view inside it took the press.
+  case began(taken: Bool)
+  case moved
+  case ended
 }

@@ -292,6 +292,11 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   border), `ReferenceChip` (an 18 pt inline chip, `ReferenceChip.size(...)` is the size it lays out
   at; renamed and deleted states) and `MentionPopup` (the @-list on popover glass, grouped, 300 pt
   wide up to 260 tall). Sizes are in each one's `…Metrics`.
+- **Selectable text** (`Interaction/TextSelection.swift`): `.textSelection(.enabled)` on any element makes
+  every `Text` in it one run of selectable text (drag, double click a word, triple click a text, ⌘A, ⌘C); each
+  `Text` draws its part behind the glyphs in `.selection`, `.selectionInactive` once the scope lost the keys,
+  and the pointer is an I-beam over it. Retained only: an immediate counterpart waits until an immediate app
+  needs it.
 - **Window and docking chrome** (`Docking/DockChrome.swift`): `TrafficLights`, `TitleBar`,
   `FloatingPanel`, `DropMarkers`, `DropPreview`, `DockTab`, `DockTabBar`, `DockGap`, drawn by the
   pieces a `DockArea` uses.

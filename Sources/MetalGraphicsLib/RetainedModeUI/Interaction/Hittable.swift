@@ -30,7 +30,7 @@ extension Hittable {
   /// it neither takes the pointer nor stops it reaching what is under it.
   var handlesEvents: Bool {
     self.onTap != nil || self.onHover != nil || self.onPress != nil || self.onDrag != nil
-      || self.pointer?.handlesEvents == true
+      || self.pointer?.handlesEvents == true || (self as? HittableView)?.onObservedPress != nil
   }
 
   /// Whether a left press on it goes to it.
