@@ -60,6 +60,17 @@ The first version for apps in repositories of their own.
   `insertReroute(into:at:)`, `centre(on:)`, `NodeGraphMinimap`, `NodeGraphViewport.centred(on:in:)`,
   `NodeGraphGeometry.chevron(at:in:)`, `NodeWireRoute.midpoint`; `graph.collapse`, `graph.reroute`,
   `graph.viewport`'s `center`.
+  Editing on the canvas: `NodeWidget(…key:control:lines:)` with `NodeWidgetControl` (`.toggle`,
+  `.field`, `.menu`), a widget of several `lines` (a multiline string's preview), notes
+  (`NodeCardKind.note`, `NodeCardContent.note(_:text:hue:)`, `NodeCardContent.text`), the edit
+  `.setValue(node:key:value:)` and `NodeGraphEdit.noteKey`, `NodeGraph.setValue`,
+  `beginEditing(node:key:)`; a right click's menu, `NodeGraph(…menu:)` with
+  `NodeGraphMenuTarget` and `openMenu(for:at:)`; `NodeGraph(…hiddenWireTypes:)`; the hovered
+  wire's label; `NodeCardMetrics.widgetRow`, `wellFrame`, `noteBody`, `noteHeight`,
+  `NodeCardLayout.wellWidth`; `graph.setValue`, `graph.edit`, `graph.menu`. Cards a drag let go
+  of are drawn there until the app's new nodes arrive.
+- `ExternalItem.text`: plain text dropped on a view, as a `.draggable` string carries out of
+  another MetalGraphics view.
 - Media views (`docs/MediaViews.md`):
   - `ImageViewer` (zoom, pan, and comparing in split, side-by-side and difference modes), with
     `ImageViewerMode`, `ImageViewerZoom` and `ImageDifference`.
@@ -151,3 +162,6 @@ The first version for apps in repositories of their own.
 - The smoke runner's command line moved into `SmokeMain`; `Sources/Smoke` calls it.
 - Test support moved from `Tests/MetalGraphicsLibTests/Support` (and its symlinks) to
   `MetalGraphicsTesting`: a test file imports it.
+- `ExternalItem` has a `.text` case, `NodeCardKind` a `.note` case and `NodeGraphEdit` a
+  `.setValue` case: a `switch` over one of them needs the new case (`.text` comes only from
+  drops, never from a paste).

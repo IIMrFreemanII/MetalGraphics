@@ -858,8 +858,41 @@ enum EditorStories {
     return NodeGraphDocument(nodes: nodes, links: links, groups: groups)
   }()
 
+  /// Cards edited in place: fields, a menu, a toggle, a prompt's preview, and a note.
+  static let editing: NodeGraphDocument = {
+    func socket(_ name: String, _ type: String, _ hue: ThemeHue) -> NodeSocket { NodeSocket(name, hue: hue, type: type) }
+    let model = socket("model", "MODEL", .purple), clip = socket("clip", "CLIP", .yellow)
+    let cond = socket("conditioning", "CONDITIONING", .orange), latent = socket("latent", "LATENT", .pink)
+    func named(_ s: NodeSocket, _ name: String) -> NodeSocket { var s = s; s.name = name; return s }
+    let nodes = [
+      NodeGraphNode("ckpt", at: SIMD2(0, 80), NodeCardContent(
+        title: "Load Checkpoint", hue: .purple, outputs: [model, clip],
+        widgets: [NodeWidget("checkpoint", "sdxl_base_1.0", control: .menu(["sdxl_base_1.0", "flux_dev", "sd_1.5"]))],
+        width: 220)),
+      NodeGraphNode("prompt", at: SIMD2(280, 0), NodeCardContent(
+        title: "Prompt", hue: .orange, inputs: [clip], outputs: [cond],
+        widgets: [NodeWidget("text", "a lighthouse at dusk, waves breaking on the rocks, long exposure", lines: 3)],
+        width: 220)),
+      NodeGraphNode("sampler", at: SIMD2(560, 20), NodeCardContent(
+        title: "KSampler", hue: .indigo, inputs: [model, named(cond, "positive"), named(latent, "latent_image")],
+        outputs: [latent],
+        widgets: [
+          NodeWidget("seed", "4821", control: .field), NodeWidget("steps", "20", control: .field),
+          NodeWidget("sampler", "euler", control: .menu(["euler", "euler_ancestral", "dpmpp_2m"])),
+          NodeWidget("tiled", "false", control: .toggle(false)),
+        ],
+        width: 220)),
+      NodeGraphNode("note", at: SIMD2(280, 170), .note(text: "Seed 4821 gives the lighthouse its beam: keep it when the prompt changes.")),
+    ]
+    let links = [
+      NodeGraphLink(from: "ckpt", 1, to: "prompt", 0), NodeGraphLink(from: "ckpt", 0, to: "sampler", 0),
+      NodeGraphLink(from: "prompt", 0, to: "sampler", 1),
+    ]
+    return NodeGraphDocument(nodes: nodes, links: links)
+  }()
+
   static let nodeGraph = ComponentStories(
-    .editor, "NodeGraph", summary: "A node graph editor's canvas: node cards and the wires between them over a dot grid, in groups, with Reroutes, collapsed cards, run states, previews and a minimap. Drag the canvas or scroll to pan, ⌘-scroll or pinch to zoom, click or ⇧-drag to select, drag cards to move them, drag from a socket to wire it, ⌥-click a wire for a Reroute, click a chevron to collapse a card, drag a group's title to move it with its cards, ⌘G to group the selection, click the minimap to go there. Controlled: every change is an edit the app applies.",
+    .editor, "NodeGraph", summary: "A node graph editor's canvas: node cards and the wires between them over a dot grid, in groups, with Reroutes, collapsed cards, run states, previews and a minimap. Drag the canvas or scroll to pan, ⌘-scroll or pinch to zoom, click or ⇧-drag to select, drag cards to move them, drag from a socket to wire it, ⌥-click a wire for a Reroute, click a chevron to collapse a card, drag a group's title to move it with its cards, ⌘G to group the selection, click the minimap to go there, click a card's field, menu or toggle to edit it in place, double-click a note to edit its words, right-click for a menu of what is under the pointer. Controlled: every change is an edit the app applies.",
     source: "Sources/MetalGraphicsLib/RetainedModeUI/Graph/NodeGraph.swift",
     args: [
       ArgType("zoom", .number(0.2 ... 2.5, step: 0.05), .number(0.7), "The viewport's zoom: a binding the pointer writes."),
@@ -867,6 +900,8 @@ enum EditorStories {
       ArgType("snap", .bool, .bool(true), "A dragged card snaps to the 20-point grid."),
       ArgType("wireStyle", .options(["curved", "rightAngle", "straight"]), .option("curved"), "How wires are drawn: AIStudio's three styles."),
       ArgType("minimap", .bool, .bool(true), "The overview in the bottom-right corner."),
+      ArgType("cards", .options(["workflow", "editing"]), .option("workflow"), "The workflow, or cards edited in place: a click on a field, a menu or a toggle edits it; a double click on a note edits its words."),
+      ArgType("modelWires", .bool, .bool(true), "MODEL wires drawn; off, only while a card they join is selected."),
     ],
     stories: [
       Story("Workflow", layout: .padded),
@@ -875,18 +910,39 @@ enum EditorStories {
       Story("Zoomed out", layout: .padded, ["zoom": .number(0.4), "selected": .text("")]),
       Story("Nothing selected", layout: .padded, ["selected": .text("")]),
       Story("No minimap", layout: .padded, ["minimap": .bool(false)]),
+      Story("Editing in place", layout: .padded, ["cards": .option("editing"), "selected": .text(""), "zoom": .number(1), "minimap": .bool(false)]),
+      Story("Model wires hidden", layout: .padded, ["cards": .option("editing"), "selected": .text(""), "zoom": .number(1), "minimap": .bool(false), "modelWires": .bool(false)]),
     ],
     render: { args, context in
       let selected = Set(args.string("selected").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+      var document = args.option("cards") == "editing" ? EditorStories.editing : EditorStories.workflow
       let graph = NodeGraph(
-        "Workflow", nodes: EditorStories.workflow.nodes, links: EditorStories.workflow.links,
-        groups: EditorStories.workflow.groups,
-        selection: NodeGraphSelection(nodes: selected),
+        "Workflow", nodes: document.nodes, links: document.links, groups: document.groups,
+        selection: NodeGraphSelection(nodes: selected.filter { id in document.nodes.contains { $0.id == id } }),
         viewport: NodeGraphViewport(offset: SIMD2(24, 24), zoom: Float(args.number("zoom"))),
-        wireStyle: NodeWireStyle(rawValue: args.option("wireStyle")) ?? .curved, minimap: args.bool("minimap")
+        wireStyle: NodeWireStyle(rawValue: args.option("wireStyle")) ?? .curved, minimap: args.bool("minimap"),
+        hiddenWireTypes: args.bool("modelWires") ? [] : ["MODEL"]
       )
       graph.snapsToGrid = args.bool("snap")
-      var document = EditorStories.workflow
+      // A right click's menu, for what it is on.
+      graph.menu = { [unowned graph] target, point in
+        switch target {
+        case .canvas:
+          return [MenuItem("Frame All") { graph.frame(nil) }, MenuItem("Select All") { graph.selectAll() }]
+        case .node:
+          return [
+            MenuItem("Collapse") { graph.toggleCollapseSelection() }, MenuSeparator(),
+            MenuItem("Delete", role: .destructive) { graph.deleteSelection() },
+          ]
+        case .link(let link):
+          return [
+            MenuItem("Insert Reroute") { graph.insertReroute(into: link, at: point) },
+            MenuItem("Delete Wire", role: .destructive) { graph.disconnect(link) },
+          ]
+        case .group:
+          return [MenuItem("Delete Group", role: .destructive) { graph.deleteSelection() }]
+        }
+      }
       let log = context.action("edit", String.self)
       graph.onEdit = { [unowned graph] edit in
         log("\(edit)")
@@ -904,7 +960,7 @@ enum EditorStories {
       return graph.frame(width: 1000, height: 360).border(.separator, width: 0.5)
     },
     snippet: { args in
-      "NodeGraph(\"Workflow\", nodes: document.nodes, links: document.links, groups: document.groups,\n          selection: $selection, viewport: $viewport, wireStyle: .\(args.option("wireStyle")),\n          minimap: \(args.bool("minimap"))) { edit in document.apply(edit) }"
+      "NodeGraph(\"Workflow\", nodes: document.nodes, links: document.links, groups: document.groups,\n          selection: $selection, viewport: $viewport, wireStyle: .\(args.option("wireStyle")),\n          minimap: \(args.bool("minimap")), hiddenWireTypes: \(args.bool("modelWires") ? "[]" : "[\"MODEL\"]"),\n          onEdit: { edit in document.apply(edit) }, menu: self.menuItems)"
     }
   )
 

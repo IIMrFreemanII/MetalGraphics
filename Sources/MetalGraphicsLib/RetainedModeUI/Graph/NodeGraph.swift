@@ -50,6 +50,12 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public var onViewportChange: ((NodeGraphViewport) -> Void)?
   /// Called with each edit the user makes.
   public var onEdit: ((NodeGraphEdit) -> Void)?
+  /// The items of the menu a right click opens, for what was clicked and the graph point: menu
+  /// items, separators and submenus, as `.contextMenu` takes. Nil or none: no menu.
+  public var menu: ((NodeGraphMenuTarget, SIMD2<Float>) -> [UIElement])?
+  /// Wires leaving outputs of these types are drawn, and hit, only while one of their cards (or
+  /// the wire) is selected: AIStudio's Model Wires turned off. Their inputs still show linked.
+  public private(set) var hiddenWireTypes: Set<String> = []
 
   public static let idealSize = float2(640, 420)
 
@@ -69,10 +75,25 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   /// Node index by id, a card's shaped text by id, and which inputs are linked (bit per input).
   private var index: [String: Int] = [:]
   private var layouts: [String: NodeCardLayout] = [:]
+  var nodeIndex: [String: Int] { self.index }
+  func cardLayout(_ id: String) -> NodeCardLayout? { self.layouts[id] }
   private var linkedInputs: [String: UInt64] = [:]
   /// Links in and out of each node: what a collapsed card counts.
   private var linkCounts: [String: Int] = [:]
   private var hoveredLink: NodeGraphLink?
+  /// Where the pointer is over the hovered wire, view points: where its label is drawn.
+  var hoverPoint = float2.zero
+  /// The hovered wire's label, shaped once per wire: its type, then where it runs.
+  var hoverLabel: (link: NodeGraphLink, type: TextLayout?, text: TextLayout, hue: ThemeHue)?
+  /// Cards (and a group) a drag let go of, drawn where it left them until the app's new nodes
+  /// (or groups) arrive, so they do not jump back for the frames in between.
+  private var heldNodes: [String: float2]?
+  private var heldGroup: (id: String, position: float2, size: float2)?
+  var heldNodesForTesting: [String: float2]? { self.heldNodes }
+  /// The field or note editor laid over a card, while one is open.
+  var editor: NodeGraphInlineEditor?
+  /// The menu a right click or a widget opened, while it is open.
+  var openMenuHandle: PopoverHandle?
 
   enum Gesture: Equatable {
     case none
@@ -92,6 +113,8 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     case resizeGroup(id: String, start: float2, press: float2, last: float2)
     /// The minimap pressed: the view follows the pointer over the map as it was at the press.
     case minimap(NodeGraphMinimap)
+    /// An editable widget pressed: it is edited on the release, unless the press became a drag.
+    case widget(node: String, index: Int)
   }
   private(set) var gesture = Gesture.none
   private var pressView = float2.zero
@@ -104,10 +127,13 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
     groups: [NodeGraphGroup] = [], selection: NodeGraphSelection = .empty,
     viewport: NodeGraphViewport = NodeGraphViewport(), wireStyle: NodeWireStyle = .curved, minimap: Bool = false,
-    onEdit: ((NodeGraphEdit) -> Void)? = nil
+    hiddenWireTypes: Set<String> = [], onEdit: ((NodeGraphEdit) -> Void)? = nil,
+    menu: ((NodeGraphMenuTarget, SIMD2<Float>) -> [UIElement])? = nil
   ) {
     self.label = label
     self.wireStyle = wireStyle
+    self.hiddenWireTypes = hiddenWireTypes
+    self.menu = menu
     self.showsMinimap = minimap
     self.selection = selection
     self.viewport = viewport
@@ -126,11 +152,13 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public convenience init(
     _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
     groups: [NodeGraphGroup] = [], selection: Binding<NodeGraphSelection>, viewport: Binding<NodeGraphViewport>,
-    wireStyle: NodeWireStyle = .curved, minimap: Bool = false, onEdit: ((NodeGraphEdit) -> Void)? = nil
+    wireStyle: NodeWireStyle = .curved, minimap: Bool = false, hiddenWireTypes: Set<String> = [],
+    onEdit: ((NodeGraphEdit) -> Void)? = nil, menu: ((NodeGraphMenuTarget, SIMD2<Float>) -> [UIElement])? = nil
   ) {
     self.init(
       label, nodes: nodes, links: links, groups: groups, selection: selection.wrappedValue,
-      viewport: viewport.wrappedValue, wireStyle: wireStyle, minimap: minimap, onEdit: onEdit
+      viewport: viewport.wrappedValue, wireStyle: wireStyle, minimap: minimap, hiddenWireTypes: hiddenWireTypes,
+      onEdit: onEdit, menu: menu
     )
     self.onSelectionChange = { selection.wrappedValue = $0 }
     self.onViewportChange = { viewport.wrappedValue = $0 }
@@ -150,6 +178,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public func setNodes(_ value: [NodeGraphNode], _ context: UIContext) {
     guard value != self.nodes else { return }
     self.nodes = value
+    self.heldNodes = nil
     self.rebuild()
     context.invalidate(.render)
   }
@@ -157,6 +186,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public func setGroups(_ value: [NodeGraphGroup], _ context: UIContext) {
     guard value != self.groups else { return }
     self.groups = value
+    self.heldGroup = nil
     if self.groupTitles.count > value.count {
       self.groupTitles = self.groupTitles.filter { id, _ in value.contains { $0.id == id } }
     }
@@ -198,6 +228,13 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     context.invalidate(.render)
   }
 
+  public func setHiddenWireTypes(_ value: Set<String>, _ context: UIContext) {
+    guard value != self.hiddenWireTypes else { return }
+    self.hiddenWireTypes = value
+    self.hoveredLink = nil
+    context.invalidate(.render)
+  }
+
   public func setShowsMinimap(_ value: Bool, _ context: UIContext) {
     guard value != self.showsMinimap else { return }
     self.showsMinimap = value
@@ -232,7 +269,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   static func drawsTheSame(_ a: NodeCardContent, _ b: NodeCardContent) -> Bool {
     guard a.title == b.title, a.hue == b.hue, a.status == b.status, a.width == b.width, a.kind == b.kind,
           a.isCollapsed == b.isCollapsed, a.state == b.state, a.preview == b.preview, a.outputs == b.outputs,
-          a.widgets == b.widgets, a.inputs.count == b.inputs.count else { return false }
+          a.widgets == b.widgets, a.text == b.text, a.inputs.count == b.inputs.count else { return false }
     for i in a.inputs.indices {
       let x = a.inputs[i], y = b.inputs[i]
       if x.name != y.name || x.hue != y.hue || x.type != y.type { return false }
@@ -252,7 +289,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   }
 
   /// Writes the selection and tells the binding.
-  private func select(_ value: NodeGraphSelection) {
+  func select(_ value: NodeGraphSelection) {
     guard value != self.selection else { return }
     self.selection = value
     self.context?.invalidate(.render)
@@ -277,6 +314,8 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   }
 
   public override func unmount(_ context: UIContext) {
+    if let menu = self.openMenuHandle { context.dismissPopover(menu, animated: false) }
+    self.editor?.end(commit: false, context)
     NodeGraphRegistry.shared.unregister(self)
     context.unregisterHittableView(self)
     context.unregisterRenderableView(self)
@@ -317,11 +356,11 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     var link: NodeGraphLink?
     if case .active(let point) = phase, !(self.showsMinimap && self.minimap()?.contains(point) == true) {
       let g = self.viewport.toGraph(point)
-      if NodeGraphGeometry.node(at: g, in: self.nodes) == nil {
-        link = NodeGraphGeometry.link(
-          near: g, links: self.links, nodes: self.nodes, index: self.index,
-          tolerance: NodeGraphGeometry.wireGrab / self.viewport.zoom, style: self.wireStyle
-        )
+      if NodeGraphGeometry.node(at: g, in: self.nodes) == nil { link = self.link(near: g) }
+      if link != nil, point != self.hoverPoint {
+        // The label follows the pointer along the wire.
+        self.hoverPoint = point
+        if link == self.hoveredLink { self.context?.invalidate(.render) }
       }
     }
     guard link != self.hoveredLink else { return }
@@ -352,14 +391,24 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     let g = self.viewport.toGraph(view)
     self.gesture = .none
     self.reroutes = reroute
+    self.heldNodes = nil
+    self.heldGroup = nil
     if self.showsMinimap, let map = self.minimap(), map.contains(view) {
       self.gesture = .minimap(map)
       self.look(self.viewport.centred(on: map.toGraph(view), in: self.hitSize))
       return
     }
     if clickCount >= 2 {
-      let hit = NodeGraphGeometry.node(at: g, in: self.nodes).map { self.nodes[$0].id }
-      self.onEdit?(.activate(node: hit, at: g))
+      let hit = NodeGraphGeometry.node(at: g, in: self.nodes)
+      // A note's body edits its words in place.
+      if let i = hit, self.viewport.zoom >= self.summaryZoom, let body = NodeCardMetrics.noteBody(of: self.nodes[i].content) {
+        let local = g - self.nodes[i].position
+        if local.x >= body.min.x, local.y >= body.min.y, local.x < body.max.x, local.y < body.max.y {
+          self.beginEditing(node: self.nodes[i].id, key: NodeGraphEdit.noteKey)
+          return
+        }
+      }
+      self.onEdit?(.activate(node: hit.map { self.nodes[$0].id }, at: g))
       return
     }
     if self.viewport.zoom >= self.summaryZoom, !toggles, let i = NodeGraphGeometry.chevron(at: g, in: self.nodes) {
@@ -372,6 +421,14 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       } else {
         self.gesture = .wire(from: port, pickedUp: nil, end: g)
       }
+      return
+    }
+    if !toggles, self.viewport.zoom >= self.summaryZoom, let (i, w) = self.widget(at: g) {
+      let id = self.nodes[i].id
+      if !self.selection.nodes.contains(id) || self.selection.link != nil || self.selection.group != nil {
+        self.select(NodeGraphSelection(nodes: [id]))
+      }
+      self.gesture = .widget(node: id, index: w)
       return
     }
     if let hit = NodeGraphGeometry.node(at: g, in: self.nodes) {
@@ -419,7 +476,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     self.lastView = view
     let g = self.viewport.toGraph(view)
     switch self.gesture {
-    case .none: break
+    case .none, .widget: break
     case .minimap(let map):
       self.look(self.viewport.centred(on: map.toGraph(view), in: self.hitSize))
     case .pan:
@@ -462,12 +519,12 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     let g = self.viewport.toGraph(view)
     switch gesture {
     case .none, .minimap: break
+    case .widget(let node, let index):
+      guard !self.dragged else { break }
+      self.editWidget(node: node, index: index)
     case .pan:
       guard !self.dragged else { break }
-      let link = NodeGraphGeometry.link(
-        near: g, links: self.links, nodes: self.nodes, index: self.index,
-        tolerance: NodeGraphGeometry.wireGrab / self.viewport.zoom, style: self.wireStyle
-      )
+      let link = self.link(near: g)
       if self.reroutes, let link {
         self.select(.empty)
         self.onEdit?(.insertReroute(link, at: g))
@@ -480,6 +537,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     case .move(_, let start, _, let last, let single):
       if last != start {
         self.context?.invalidate(.render)
+        self.heldNodes = last
         self.onEdit?(.move(NodeGraphMove(positions: last, start: start)))
       } else if let single, !self.dragged {
         self.select(NodeGraphSelection(nodes: [single]))
@@ -491,6 +549,9 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     case .moveGroup(let id, let start, _, let last, let members):
       guard last != start else { break }
       self.context?.invalidate(.render)
+      let moved = members.mapValues { $0 + (last - start) }
+      if !moved.isEmpty { self.heldNodes = moved }
+      if let group = self.groups.first(where: { $0.id == id }) { self.heldGroup = (id, last, group.size) }
       self.onEdit?(.moveGroup(NodeGraphGroupMove(
         group: id, position: last, start: start,
         nodes: NodeGraphMove(positions: members.mapValues { $0 + (last - start) }, start: members)
@@ -498,6 +559,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     case .resizeGroup(let id, let start, _, let last):
       guard last != start else { break }
       self.context?.invalidate(.render)
+      if let group = self.groups.first(where: { $0.id == id }) { self.heldGroup = (id, group.position, last) }
       self.onEdit?(.resizeGroup(id, size: last, from: start))
     }
   }
@@ -544,6 +606,8 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
 
   package func handleCanvasKey(_ press: KeyPress, captured: Bool) -> Bool {
     guard press.phase == .down, !captured else { return false }
+    // An open menu or editor takes the keys: Escape closes it, not the selection.
+    guard self.openMenuHandle?.isPresented != true, self.editor == nil else { return false }
     let modifiers = press.modifiers.intersection([.command, .control, .option])
     if modifiers == [.command], press.characters.lowercased() == "g" {
       return self.groupSelection()
@@ -768,7 +832,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     case .move(_, _, _, let last, _) where self.dragged: last
     case .moveGroup(_, let start, _, let last, let members) where self.dragged && last != start:
       members.mapValues { $0 + (last - start) }
-    default: nil
+    default: self.heldNodes
     }
     self.drawGroups(renderer, place: place, zoom: zoom, s: s, opacity: opacity, low: low, high: high)
     @inline(__always) func position(_ node: NodeGraphNode) -> float2 { moved?[node.id] ?? node.position }
@@ -779,6 +843,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
         let related = self.selection.nodes.contains(link.fromNode) || self.selection.nodes.contains(link.toNode)
           || link == self.selection.link
         guard related == (pass == 1) else { continue }
+        if !related, !self.hiddenWireTypes.isEmpty, self.isHidden(link) { continue }
         guard let route = NodeGraphGeometry.route(
           of: link, in: self.nodes, index: self.index, style: self.wireStyle, moved: moved
         ) else { continue }
@@ -855,6 +920,10 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
         roundedRect: a, size: extent, radii: .zero, color: float4.accent.withAlpha(opacity), strokeWidth: 1 * s
       )
     default: break
+    }
+
+    if let link = self.hoveredLink, self.gesture == .none || !self.dragged {
+      self.drawHoverLabel(link, renderer, origin: origin, scale: s, opacity: opacity)
     }
 
     if self.showsMinimap {
@@ -941,7 +1010,11 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
       switch self.gesture {
       case .moveGroup(let id, _, _, let last, _) where id == group.id: position = last
       case .resizeGroup(let id, _, _, let last) where id == group.id: size = last
-      default: break
+      default:
+        if let held = self.heldGroup, held.id == group.id {
+          position = held.position
+          size = held.size
+        }
       }
       let above: Float = floats ? 28 / viewZoom : 0
       guard position.x + size.x >= low.x, position.y + size.y >= low.y, position.x <= high.x,

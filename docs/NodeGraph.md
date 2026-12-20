@@ -45,6 +45,7 @@ The selection and the viewport are bindings the graph writes as the user changes
 | `.deleteGroup(id)` | Delete with a group selected | removes the group; its cards stay |
 | `.collapse(ids, collapsed)` | a card's chevron clicked, or ⌥C with cards selected | sets their `isCollapsed` (Reroutes do not collapse) |
 | `.insertReroute(link, at:)` | ⌥-click on a wire, graph point | splits the link with a Reroute centred there (`NodeGraphDocument.insertReroute(into:at:)`) |
+| `.setValue(node:key:value:)` | a widget edited on its card (a toggle clicked, a field's Return or a click outside it, a menu item picked), or a note's words (`key` `NodeGraphEdit.noteKey`) | sets the value, as text: one step |
 
 `NodeGraphDocument` (nodes and links as plain values) applies edits the plain way, refusing a
 wire that joins sockets of different types or closes a cycle: what the story, the tests or a small
@@ -63,7 +64,7 @@ app keep. AIStudio applies edits to its own `Graph` instead.
   `GraphGroup`. A card is in it when the card's top-left corner is inside it
   (`NodeGraphGeometry.members(of:in:)`), so it is computed, not stored: moving a card out of the
   rect takes it out. It is at least 120 by 80.
-- `NodeCardContent` also carries `kind` (`.card` or `.reroute`), `isCollapsed`, `state` (a
+- `NodeCardContent` also carries `kind` (`.card`, `.reroute` or `.note`), `isCollapsed`, `state` (a
   `NodeCardState`) and `preview` (a `NodeCardPreview`): see below. Sizes and socket points follow
   from them (`NodeCardMetrics.size(of:)`, `inputSocket`, `outputSocket`, `overhang`).
 - `NodeGraphViewport(offset:zoom:)`: a graph point `p` is drawn at `p * zoom + offset`, view
@@ -71,6 +72,42 @@ app keep. AIStudio applies edits to its own `Graph` instead.
   rect with a 40-point margin, zooming in no further than 1.5.
 - `NodeGraphGeometry`: the pure hit tests and measures the element uses (`node(at:)`,
   `socket(near:)`, `link(near:)`, `target(for:at:)`, `nodes(inRectFrom:to:)`, `bounds`, `snap`).
+
+## Editing on the canvas
+
+A card's widgets edit in place when their `NodeWidget` says how (`control`, a
+`NodeWidgetControl`); each edit is one `.setValue` naming the widget's `key` (its label unless
+given), for the app to apply and pass back:
+
+- `.toggle(on)`: a checkbox before the label; a click on the row flips it (`"true"`/`"false"`).
+- `.field`: a click on the value's well lays a text field over it, with the keyboard in it and the
+  value selected. Return or a click outside keeps what was typed, Escape gives it up; a scroll
+  outside it keeps it too.
+- `.menu(values)`: a click on the well opens a menu of the values at it, the current one checked.
+- `.none`: shown only.
+
+A widget of several `lines` shows its value alone, wrapped, in a well across the card: a multiline
+string's preview, edited elsewhere (AIStudio's inspector). All happen on the release, so a press
+that becomes a drag edits nothing, and none below `summaryZoom`. A note
+(`NodeCardContent.note(_:text:hue:)`, 250 by 150) is a card washed in its hue with its title and
+words; a double click on its body opens an editor over it (`.setValue` with
+`NodeGraphEdit.noteKey`); its header activates as a card's does. `beginEditing(node:key:)` and
+`setValue(node:key:value:)` do the same from code.
+
+`menu:` builds the items of the menu a right click opens (`MenuItem`, `MenuSeparator`,
+`Submenu`, as `.contextMenu` takes) from what is under the pointer, a `NodeGraphMenuTarget`
+(`.node`, `.link`, `.group` or `.canvas`) and the graph point. A card that was not selected is
+selected first, a wire or a group is selected. `openMenu(for:at:)` opens it from code. While a
+menu or an editor is open it takes the keys: Escape closes it.
+
+`hiddenWireTypes:` hides the wires leaving outputs of those types (AIStudio's Model Wires off):
+they are drawn, and hit, only while a card they join (or the wire) is selected; their inputs still
+show linked. The hovered wire has a label by the pointer on the floating panel's glass: its type in
+its hue, then `From.output → To.input`.
+
+A drop is the app's: wrap the graph in `.dropDestination(for:)`; its point, from the graph's
+top-left corner, is a graph point through `viewport.toGraph`. A `.draggable` string from another
+MetalGraphics view arrives as `ExternalItem.text`.
 
 ## Pointer and keys
 
@@ -93,6 +130,9 @@ app keep. AIStudio applies edits to its own `Graph` instead.
 | ⌥-click a wire | `.insertReroute` there |
 | Click or drag the minimap | moves the view to centre on that point, over the map as it was at the press |
 | ⌥C | `.collapse` of the selected cards, or of their expanding when all are collapsed |
+| Click a toggle, a field's or a menu's well | edits the widget (Editing on the canvas) |
+| Double-click a note's body | edits its words |
+| Right-click | the `menu` for what is under the pointer |
 | Delete, Esc, F, ⌘A, ⌘G (with focus: a press on the graph gives it) | delete the selected wire, group or cards; drop a dragged wire, else the wire or group selection, else the selection; frame the selection, the group or everything; select all; group the selection |
 
 ## Groups
@@ -209,11 +249,15 @@ edit reaches `onEdit` as the user's would. Table: `docs/Automation.md` ▸ Node 
 - **Run states and previews**: a state change reshapes that card's text once; a preview is one
   image quad, from a texture the app loaded once.
 - **Hit tests** are linear in the nodes and links, on a press, a release and a hover move.
+- **Editing**: a widget's well is found on a press by a pass over its card's widgets; a field or
+  a menu is a popover, made when it opens. Hidden wires cost a type lookup per wire on each drawn
+  frame, and a filtered copy of the links on a hover move while any type is hidden. The hovered
+  wire's label is shaped once per wire and drawn on each frame that draws while it is hovered; a
+  hover move over a wire redraws it there.
 - **Nothing per frame** otherwise: no frame observer, no animation.
 
 ## Not yet
 
-A card zoomed out shows its title in the body only (AIStudio's also shows it in the header). A
-card's widgets are drawn, not edited: an app edits values in an inspector. AIStudio's notes,
-subgraphs and video, audio and 3D results (posters of their own) are the app's to draw as cards
-or previews. The running ring does not spin.
+A card zoomed out shows its title in the body only (AIStudio's also shows it in the header).
+AIStudio's subgraphs and video, audio and 3D results (posters of their own) are the app's to draw
+as cards or previews. The running ring does not spin.

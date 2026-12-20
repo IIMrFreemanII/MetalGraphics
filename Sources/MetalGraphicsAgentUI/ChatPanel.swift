@@ -1282,6 +1282,7 @@ public final class ChatPanel: SingleChildElement, @unchecked Sendable {
       case .file(let url):
         guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) else { continue }
         data = (try? Data(contentsOf: url)).flatMap(Self.normalizedPNG)
+      case .text: continue
       }
       guard let data else { continue }
       attachedImages.append((UUID(), data))

@@ -12,6 +12,10 @@ public enum ExternalItem: Sendable, Equatable {
   case file(URL)
   /// An image, as PNG data: a TIFF or any other pasteboard image is converted before it is posted.
   case image(Data)
+  /// Plain text, dropped with neither a file nor an image: what a `.draggable` string carries
+  /// out of another MetalGraphics view (a row of one panel dropped on another). Drops only; a
+  /// paste of text goes to the focused text as text.
+  case text(String)
 }
 
 /// What an external drag or paste is made of, as the window's thread routes it. One drag is a
@@ -40,11 +44,12 @@ package protocol ExternalPasteReceiving: AnyObject {
 
 extension ExternalItem {
   /// The pasteboard types a view registers to take drops of.
-  static package let pasteboardTypes: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff]
+  static package let pasteboardTypes: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff, .string]
 
-  /// The files on `pasteboard`; or, with none, its image as PNG. Files win because Finder puts
-  /// an icon image beside them. Main thread only. Empty when there is neither.
-  static package func read(from pasteboard: NSPasteboard) -> [ExternalItem] {
+  /// The files on `pasteboard`; or, with none, its image as PNG; or, with `text` and neither, its
+  /// string. Files win because Finder puts an icon image beside them. Main thread only. Empty
+  /// when there is none of them.
+  static package func read(from pasteboard: NSPasteboard, text: Bool = false) -> [ExternalItem] {
     let urls = pasteboard.readObjects(
       forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
     ) as? [URL] ?? []
@@ -56,6 +61,9 @@ extension ExternalItem {
     }
     if let tiff = pasteboard.data(forType: .tiff), let png = Self.png(fromTIFF: tiff) {
       return [.image(png)]
+    }
+    if text, let string = pasteboard.string(forType: .string), !string.isEmpty {
+      return [.text(string)]
     }
     return []
   }

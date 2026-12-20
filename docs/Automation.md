@@ -258,7 +258,7 @@ title) with a `GraphGroupResize` on its corner (`title resize`); at full detail 
 | Command | Arguments |
 | --- | --- |
 | `graph.list` | none: `graphs`, the labels of the graphs mounted, newest last |
-| `graph.inspect` | `graph`: `nodes` (`id`, `title`, `position`, `size`, `selected`, `inputs` and `outputs` with `name`, `type` and an input's `linked`, `kind` (`card` or `reroute`), `collapsed`, `state` (null, or `kind` `queued`, `running` with `step` and `total`, `cached`, `done` with `seconds`, `failed` with `message`), and a `preview`'s `placement`, `height` and `image`), `links` (`from`, `output`, `to`, `input`), `groups` (`id`, `title`, `position`, `size`, `hue`, `selected`, `members`), `selection` (`nodes`, `link`, `group`), `viewport` (`offset`, `zoom`), `size`, `wireStyle` (`curved`, `rightAngle`, `straight`), `detail` (`full`, or `title` when zoomed out below `summaryZoom`), `minimap` (`shown`, and its `bounds` in view points); `graph_not_found` lists the labels |
+| `graph.inspect` | `graph`: `nodes` (`id`, `title`, `position`, `size`, `selected`, `inputs` and `outputs` with `name`, `type` and an input's `linked`, `kind` (`card`, `reroute` or `note`, with a note's `text`), `widgets` (`key`, `label`, `value`, `control`: `none`, `toggle`, `field` or `menu` with its `options`), `collapsed`, `state` (null, or `kind` `queued`, `running` with `step` and `total`, `cached`, `done` with `seconds`, `failed` with `message`), and a `preview`'s `placement`, `height` and `image`), `links` (`from`, `output`, `to`, `input`), `groups` (`id`, `title`, `position`, `size`, `hue`, `selected`, `members`), `selection` (`nodes`, `link`, `group`), `viewport` (`offset`, `zoom`), `size`, `wireStyle` (`curved`, `rightAngle`, `straight`), `detail` (`full`, or `title` when zoomed out below `summaryZoom`), `minimap` (`shown`, and its `bounds` in view points); `graph_not_found` lists the labels |
 | `graph.select` | `nodes` (ids), `link` (`from`, `output`, `to`, `input`) or `group` (an id); `add: true` adds nodes to the selection; `node_not_found`, `group_not_found` |
 | `graph.group` | `nodes` (ids), or none for the selection: ⌘G, a `.group` edit; `nothing_selected` |
 | `graph.moveGroup` | `group`, `to` (`[x, y]`, its new top-left): moves it with its cards, as a drag of its title |
@@ -271,6 +271,9 @@ title) with a `GraphGroupResize` on its corner (`title resize`); at full detail 
 | `graph.disconnect` | `to`, `input`: the link arriving there; `socket_not_found` |
 | `graph.delete` | `nodes` (ids), or none for the selection, as Delete: the selected wire, else the selected group (its cards stay), else the cards; `nothing_selected` |
 | `graph.activate` | `node` (its middle unless `at`), or `at` (a graph point) alone: a double click |
+| `graph.setValue` | `node`, `key` (a widget's key, or `text` for a note's words), `value`: a `.setValue`, as editing it on the card; `node_not_found` |
+| `graph.edit` | `node`, `key` (a `field` widget's, or `text` for a note): opens the field or editor over it with the keyboard in it, as a click (a note: a double click) does; `type` into it, Return (or a click outside) keeps it |
+| `graph.menu` | `node`, `group`, a link (`from`, `output`, `to`, `input`), or none for the canvas, and `at` (a view point; the target's middle when left out): opens the right click's menu there, selecting what it is on; `nothing_selected` when the graph has no menu for it |
 
 ### Media views
 
