@@ -253,6 +253,10 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
     at radius `md`.
   - Departures from AIStudio: the divider and knob were white, and are the knob role here; a
     video's controls are AVKit's.
+- **Window toolbar**: `WindowToolbar { row }` (`ui.windowToolbar { … }`), the design canvas's Window with
+  `bar: "unified"`: an app's own toolbar in a translucent window's title bar row, 52 tall at the top with its content
+  past the traffic lights (which the window centres in it) and its empty parts dragging the window; a plain title
+  drags too, a control doesn't. 38 tall anywhere else. On the bar tint, a hairline under it.
 - **Navigation**: `Sidebar(title:)`, `SidebarTitle`, `SidebarLink`, `NavigationBar` in place, and
   `.toolbar(leading:trailing:)` for a page's items in its stack's bar, in the title bar's row
   when the bar is at the window's top. Nothing in the bar is drawn over anything else: with too

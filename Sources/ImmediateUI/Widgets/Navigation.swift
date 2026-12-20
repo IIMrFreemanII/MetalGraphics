@@ -110,4 +110,38 @@ extension ImmediateContext {
     self.append(.divider, Style().frame(height: 0.5).frame(maxWidth: .infinity).background(.separator))
     self.close()
   }
+
+  /// A window's unified toolbar: `content` in a row on the bar tint with a hairline under it.
+  /// At the top left of a translucent window it is 52 tall and starts past the traffic lights,
+  /// which the window centres in it; its empty parts drag the window, as the title bar's strip
+  /// does. Anywhere else, 38 tall: pass `inTitleBar: false` for one that isn't at the window's top
+  /// left (a frame can't know where a widget lands before it is laid out). `WindowToolbar`'s
+  /// counterpart.
+  ///
+  ///     ui.windowToolbar {
+  ///       ui.text("Editor", role: .headline)
+  ///       ui.spacer()
+  ///       if ui.button("Run") { run() }
+  ///     }
+  public func windowToolbar(_ style: Style = .none, inTitleBar: Bool = true, _ content: () -> Void) {
+    let inTitleBar = inTitleBar && self.titleBar.top > 0
+    let height = inTitleBar ? TitleBarInsets.unifiedBarHeight : ListMetrics.barHeight
+    if inTitleBar { self.titleBarRow = max(self.titleBarRow, height) }
+    let leading = inTitleBar ? max(Self.windowToolbarInset, self.titleBar.leading) : Self.windowToolbarInset
+    var outer = style
+    if outer.spec.x.mode == .fit, outer.spec.x.max == .infinity { outer.spec.x.mode = .grow }
+    self.open(.vstack, outer, align: float2(0, 0))
+    var bar = Style().frame(height: height - 0.5).background(.barTint)
+      .padding(leading: leading, trailing: Self.windowToolbarInset).spacing(self.theme.spacing.sm)
+    bar.spec.x.mode = .grow
+    bar.spec.x.max = .infinity
+    self.open(.hstack, bar, align: float2(0, 0.5))
+    content()
+    self.close()
+    self.append(.divider, Style().frame(height: 0.5).frame(maxWidth: .infinity).background(.separator))
+    self.close()
+  }
+
+  /// Between a window toolbar's edges (or the traffic lights) and its content.
+  public static let windowToolbarInset: Float = 12
 }

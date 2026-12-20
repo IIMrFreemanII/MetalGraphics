@@ -103,16 +103,19 @@ enum WindowStory {
         ui.sidebarLink("main.swift", icon: .document, selected: false)
       }
       ui.vstack(.frame(width: 420, height: 300).spacing(0).background(.contentBackground)) {
-        ui.navigationBar(
-          ImText(args[text: title]),
-          trailing: { if ui.button("Run") { env.action("run") } })
+        // Beside the sidebar, not at the window's top left: the 38 pt bar, as in a page.
+        ui.windowToolbar(inTitleBar: false) {
+          ui.text(ImText(args[text: title]), role: .headline)
+          ui.spacer()
+          if ui.button("Run") { env.action("run") }
+        }
         ui.text("Content", color: .secondaryLabel, .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center))
       }
     }
   }
 
   static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
-    out.write("AppScene(\"Editor\", id: \"main\", chrome: .translucent) { ui in … }")
+    out.write("AppScene(\"Editor\", id: \"main\", chrome: .translucent) { ui in\n  ui.windowToolbar {\n    ui.text(\(swiftString(args[text: title])), role: .headline)\n    ui.spacer()\n    if ui.button(\"Run\") { run() }\n  }\n}")
   }
 }
 

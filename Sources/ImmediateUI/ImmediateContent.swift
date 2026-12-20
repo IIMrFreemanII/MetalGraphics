@@ -65,6 +65,7 @@ public final class ImmediateContent: WindowContent {
 
   public func setTitleBar(_ insets: TitleBarInsets) {
     self.titleBar = insets
+    self.context.titleBar = insets
     self.forceFrame = true
   }
 
@@ -92,7 +93,8 @@ public final class ImmediateContent: WindowContent {
     Profiler.begin("immediateLayout")
     self.context.endFrame()
     // Under a translucent window's title bar: where a press drags the window.
-    if self.context.updateTitleBarDragRegions(top: self.titleBar.top, width: size.x) {
+    let strip = self.titleBar.top > 0 ? max(self.titleBar.top, self.context.titleBarRow) : 0
+    if self.context.updateTitleBarDragRegions(top: strip, width: size.x) {
       self.handle?.setTitleBarDragRegions(self.context.titleBarDragRegions)
     }
     Profiler.end("immediateLayout")
