@@ -407,7 +407,8 @@ final class NavigationPages : UIElement {
       entry.handleMount(context, in: self)
     }
     newTop?.isHidden = false
-    context.invalidate([.layout, .treeOrder])
+    context.invalidateLayout(of: self)
+    context.invalidate(.treeOrder)
 
     let outgoingRemoved = oldTop.map { !kept.contains(ObjectIdentifier($0)) } ?? false
     // Pages popped from under the top one go at once; only the top one slides away.
@@ -481,7 +482,8 @@ final class NavigationPages : UIElement {
     } else if self.entries.last !== outgoing {
       outgoing.isHidden = true
     }
-    context.invalidate([.layout, .treeOrder])
+    context.invalidateLayout(of: self)
+    context.invalidate(.treeOrder)
   }
 
   override func unmount(_ context: UIContext) {
@@ -599,7 +601,8 @@ final class StackNavigationBar : UIRenderableElement {
     let hidden = back == nil
     if hidden != self.back.isHidden {
       self.back.isHidden = hidden
-      context.invalidate([.layout, .treeOrder])
+      context.invalidateLayout(of: self)
+      context.invalidate(.treeOrder)
     }
   }
 
@@ -635,7 +638,8 @@ final class StackNavigationBar : UIRenderableElement {
       for item in leading { item.handleMount(context, in: self) }
       for slot in newSlots { slot.handleMount(context, in: self) }
     }
-    context.invalidate([.layout, .treeOrder])
+    context.invalidateLayout(of: self)
+    context.invalidate(.treeOrder)
   }
 
   /// Whether the title has room to be drawn, as of the last layout.

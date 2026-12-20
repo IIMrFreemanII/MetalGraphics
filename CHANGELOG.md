@@ -152,6 +152,11 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- Replacing, inserting or removing children (`replaceChildren`, `insertChild`, `remove(at:)`,
+  `setChild`, so every `@Component` branch swap and list row change, and a `NavigationStack`'s
+  pages) laid the whole window out again; it now sizes only that element and its containers. A
+  token streamed into a 2,000-turn `ChatTranscript` sizes 37 elements, not 284 (every built
+  row), and takes about 0.95 ms rather than 1.36 (release, median of five runs).
 - An icon button named by `.accessibilityLabel` or `.help` inside a `.contextMenu` or an `.onHover` showed in `audit` as
   an unlabeled control: the wrapper took presses of its own and had no text. With no text inside, a wrapper now takes
   the label of the control it holds; a click by that label still goes to the control.

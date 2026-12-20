@@ -214,6 +214,84 @@ final class LayoutCostTests: XCTestCase {
     }
   }
 
+  /// A window of 200 eagerly built rows under `top`: what a change of children must not size.
+  private func rowsUnder(_ top: UIElement) -> (UIHarness, VList<CostIndex>) {
+    let list = VList(alignment: .leading, spacing: 2, items: (0..<200).map(CostIndex.init)) { row in
+      HStack(spacing: 4) {
+        Text("Label \(row.id)").frame(width: 80, alignment: .leading)
+        Text("value \(row.id)")
+      }
+    }
+    let h = UIHarness(size: float2(400, 600)) {
+      VStack(alignment: .leading, spacing: 4) {
+        top
+        ScrollView(.vertical) { list }
+      }
+    }
+    h.settle()
+    return (h, list)
+  }
+
+  func testReplacingChildrenSizesTheirContainersOnly() {
+    let slot = HStack(spacing: 4) { Text("first") }
+    let (h, _) = self.rowsUnder(slot)
+    for step in 0..<8 {
+      let before = self.sizings
+      slot.replaceChildren((0...step % 3).map { Text("item \(step).\($0)") }, h.context)
+      h.step()
+      // The new texts, the slot, the stack around it and the root; the 200 rows are skipped.
+      XCTAssertLessThan(self.sizings - before, 12, "replace \(step)")
+    }
+    self.verifying {
+      for step in 0..<4 {
+        slot.replaceChildren((0...step).map { Text(String(repeating: "wide ", count: $0 + 1)) }, h.context)
+        h.step()
+      }
+    }
+  }
+
+  func testSettingAChildSizesItsContainersOnly() {
+    let slot = Padding(Inset(all: 4)) { Text("first") }
+    let (h, _) = self.rowsUnder(slot)
+    for step in 0..<8 {
+      let before = self.sizings
+      slot.setChild(Text(String(repeating: "x", count: step + 1)).frame(height: Float(10 + step)), h.context)
+      h.step()
+      // The new frame and text, the padding, the stack around it and the root.
+      XCTAssertLessThan(self.sizings - before, 12, "set \(step)")
+    }
+    self.verifying {
+      for step in 0..<4 {
+        slot.setChild(Text("child \(step)").frame(width: Float(40 * (step + 1)), height: 20), h.context)
+        h.step()
+      }
+    }
+  }
+
+  func testInsertingIntoAnEagerListSizesTheNewRowAndItsContainersOnly() {
+    let (h, list) = self.rowsUnder(Text("Title"))
+    for step in 0..<6 {
+      let before = self.sizings
+      list.insertRow(CostIndex(id: 10_000 + step), at: 3, h.context)
+      h.step()
+      // The new row (its stack, frame and texts), the list, the scroll view and what is above;
+      // the 200 rows already there are offered what they were and skipped.
+      XCTAssertLessThan(self.sizings - before, 20, "insert \(step)")
+      let removing = self.sizings
+      list.removeRow(CostIndex(id: 10_000 + step), at: 3, h.context)
+      h.step()
+      XCTAssertLessThan(self.sizings - removing, 20, "remove \(step)")
+    }
+    self.verifying {
+      for step in 0..<4 {
+        list.insertRow(CostIndex(id: 20_000 + step), at: step * 3, h.context)
+        h.step()
+      }
+      list.removeRow(CostIndex(id: 20_000), at: 0, h.context)
+      h.step()
+    }
+  }
+
   // MARK: - Drawing
 
   /// s2's stress rows: eight labels a row, most of the rows below the scroll view's clip.

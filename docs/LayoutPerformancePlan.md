@@ -398,6 +398,12 @@ On the window thread s2 went from 678 to 393 samples in 4 s, and layout from 83 
   - Migrated: the reactive setters for an element's own size and spacing (frame, flex frame,
     padding, stacks, grids, spacer, aspect ratio, image, scroll axes, layout priority), `Text`'s
     own style and text, and `LazyStack`'s insert, remove and new items.
+  - Since December 2026 also changes of children: `MultiChildElement`'s `replaceChildren`,
+    `insertChild` and `remove(at:)`, `SingleChildElement.setChild` (and so every `@Component`
+    branch swap and list row insert or remove through them), and a navigation stack's pages
+    and bar items. Each marks its element and asks for `.treeOrder` apart. A token streamed
+    into a 2,000-turn `ChatTranscript` (`TranscriptMeasureTests`) sized 284 elements before,
+    every built row, and 37 after.
 - **Departure from the plan.**
   - The state sits on each element (`needsLayout`, and the proposal, size and epoch of its last
     sizing), not in a per-window struct of arrays.

@@ -65,7 +65,7 @@ open class MultiChildElement : UIElement {
       self.children = elements
       return
     }
-    context.invalidate([.layout, .treeOrder], animation: animation)
+    self.childrenChanged(context, animation)
 
     let oldIdentities = Set(old.map { ObjectIdentifier($0) })
     let newIdentities = Set(elements.map { ObjectIdentifier($0) })
@@ -130,7 +130,7 @@ open class MultiChildElement : UIElement {
 
   func insertChild(_ element: UIElement, at index: Int, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     self.children.insert(element, at: self.physicalIndex(forLogical: index))
-    context.invalidate([.layout, .treeOrder], animation: animation)
+    self.childrenChanged(context, animation)
 
     if self.mounted {
       self.mountArriving(element, animation, context)
@@ -144,7 +144,7 @@ open class MultiChildElement : UIElement {
 
     if self.mounted, let animation, let transition = elem.transitionOnSpine {
       // Stays in `children` to be drawn, but leaves layout: the rows after it slide up.
-      context.invalidate([.layout, .treeOrder], animation: animation)
+      self.childrenChanged(context, animation)
       self.beginLeaving(elem, transition, animation, context)
       return
     }
@@ -152,9 +152,17 @@ open class MultiChildElement : UIElement {
     self.children.remove(at: physical)
 
     if self.mounted {
-      context.invalidate([.layout, .treeOrder], animation: animation)
+      self.childrenChanged(context, animation)
       elem.handleUnmount(context)
     }
+  }
+
+  /// This element's children changed: it and its containers are sized again, not the whole
+  /// window (the other subtrees are offered what they were and skipped; what arrives is sized
+  /// afresh, as it mounts), and the tree's order is rebuilt.
+  private func childrenChanged(_ context: UIContext, _ animation: UIAnimation?) {
+    context.invalidateLayout(of: self, animation: animation)
+    context.invalidate(.treeOrder)
   }
 
   // MARK: - Transitions
