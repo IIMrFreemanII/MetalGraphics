@@ -76,6 +76,11 @@ Main holds only a window's `WindowHandle`. The renderer is made, used and releas
 window's thread. A closed window's thread unmounts its tree, which unsubscribes it from shared
 models, then ends; anything posted to it afterwards is dropped.
 
+A tree reads its models while it is built, on its window's thread, and subscribes to them once it
+is mounted. A write from another thread in between would reach it nowhere, so each component's
+mount compares `ModelObservers.writes` (every model write, counted) before and after, and reads its
+models again when it moved: a window opened while main writes still shows the latest values.
+
 A presentation shown in a window of its own (`docs/Modals.md`) runs on the thread of the window
 it was shown from, not on one of its own: its content is built by a closure that captures the
 presenter, and writes its bindings. Its `WindowHandle` is a child of that window's

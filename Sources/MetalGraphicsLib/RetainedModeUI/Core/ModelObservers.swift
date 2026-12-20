@@ -72,6 +72,14 @@ public final class ModelObservers: @unchecked Sendable {
   private let lock = NSLock()
   private var windows: [Window] = []
 
+  /// Every model write, in every window: a component reads its models before it subscribes,
+  /// so a write from another thread between the two reaches it nowhere. It compares this before
+  /// and after, and replays what it reads when it moved.
+  private static let writeCount = Atomic<UInt64>(0)
+
+  /// How many model writes there have been (wrapping). Only its changes mean anything.
+  public static var writes: UInt64 { Self.writeCount.load(ordering: .sequentiallyConsistent) }
+
   public init() {}
 
   /// The current thread's list, made when first needed.
@@ -112,6 +120,9 @@ public final class ModelObservers: @unchecked Sendable {
   /// Notifies this property's readers, then `other`'s: the model's list for reads of any
   /// property.
   public func notify(also other: ModelObservers) {
+    // Counted before the windows are read: a component that subscribes after this sees the
+    // count move, and one that subscribed before is in the list.
+    Self.writeCount.wrappingAdd(1, ordering: .sequentiallyConsistent)
     let state = ThreadState.current
     self.notifyOwn(from: state.executor, animation: state.transactionAnimation)
     other.notifyOwn(from: state.executor, animation: state.transactionAnimation)
@@ -120,6 +131,7 @@ public final class ModelObservers: @unchecked Sendable {
   /// Notifies this list's readers alone: for a shared object that keeps one list, such as a
   /// `DockSpace`.
   public func notify() {
+    Self.writeCount.wrappingAdd(1, ordering: .sequentiallyConsistent)
     let state = ThreadState.current
     self.notifyOwn(from: state.executor, animation: state.transactionAnimation)
   }

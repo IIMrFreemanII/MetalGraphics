@@ -145,6 +145,7 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- A `@Component` mounted while another thread wrote a model it reads kept the old value until the next write: it read the model while it was built and subscribed after. Its mount now reads its models again when any was written meanwhile (`ModelObservers.writes`).
 - A right click on a MetalGraphics view makes it the window's first responder, as a left click does, so the menu it
   opens (a `.contextMenu`, a `NodeGraph`'s `menu`) takes ↓, Return and Escape.
 
