@@ -579,6 +579,7 @@ enum ElementCatalog {
              ArgSpec("viewport", "setViewport", binding: HandlerSpec(property: "onViewportChange", placeholder: "")),
              ArgSpec("wireStyle", "setWireStyle"), ArgSpec("minimap", "setShowsMinimap"),
              ArgSpec("hiddenWireTypes", "setHiddenWireTypes"),
+             ArgSpec("grid", "setGrid"), ArgSpec("snaps", "setSnapsToGrid"),
              ArgSpec("onEdit", nil, handler: HandlerSpec(property: "onEdit", placeholder: "")),
              ArgSpec("menu", nil, handler: HandlerSpec(property: "menu", placeholder: ""))],
       arity: .leaf

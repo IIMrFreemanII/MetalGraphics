@@ -109,6 +109,9 @@ A drop is the app's: wrap the graph in `.dropDestination(for:)`; its point, from
 top-left corner, is a graph point through `viewport.toGraph`. A `.draggable` string from another
 MetalGraphics view arrives as `ExternalItem.text`.
 
+`grid:` (20 by default; AIStudio's is 24) is the dots' spacing and what a dragged card snaps to; `snaps:` turns the
+snapping off (⌘ held while dragging lets a card go free either way).
+
 ## Pointer and keys
 
 | Input | Does |

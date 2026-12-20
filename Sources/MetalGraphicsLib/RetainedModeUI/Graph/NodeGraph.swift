@@ -127,10 +127,12 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
     groups: [NodeGraphGroup] = [], selection: NodeGraphSelection = .empty,
     viewport: NodeGraphViewport = NodeGraphViewport(), wireStyle: NodeWireStyle = .curved, minimap: Bool = false,
-    hiddenWireTypes: Set<String> = [], onEdit: ((NodeGraphEdit) -> Void)? = nil,
+    hiddenWireTypes: Set<String> = [], grid: Float = 20, snaps: Bool = true, onEdit: ((NodeGraphEdit) -> Void)? = nil,
     menu: ((NodeGraphMenuTarget, SIMD2<Float>) -> [UIElement])? = nil
   ) {
     self.label = label
+    self.grid = grid
+    self.snapsToGrid = snaps
     self.wireStyle = wireStyle
     self.hiddenWireTypes = hiddenWireTypes
     self.menu = menu
@@ -152,13 +154,14 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public convenience init(
     _ label: String = "Node graph", nodes: [NodeGraphNode] = [], links: [NodeGraphLink] = [],
     groups: [NodeGraphGroup] = [], selection: Binding<NodeGraphSelection>, viewport: Binding<NodeGraphViewport>,
-    wireStyle: NodeWireStyle = .curved, minimap: Bool = false, hiddenWireTypes: Set<String> = [],
-    onEdit: ((NodeGraphEdit) -> Void)? = nil, menu: ((NodeGraphMenuTarget, SIMD2<Float>) -> [UIElement])? = nil
+    wireStyle: NodeWireStyle = .curved, minimap: Bool = false, hiddenWireTypes: Set<String> = [], grid: Float = 20,
+    snaps: Bool = true, onEdit: ((NodeGraphEdit) -> Void)? = nil,
+    menu: ((NodeGraphMenuTarget, SIMD2<Float>) -> [UIElement])? = nil
   ) {
     self.init(
       label, nodes: nodes, links: links, groups: groups, selection: selection.wrappedValue,
       viewport: viewport.wrappedValue, wireStyle: wireStyle, minimap: minimap, hiddenWireTypes: hiddenWireTypes,
-      onEdit: onEdit, menu: menu
+      grid: grid, snaps: snaps, onEdit: onEdit, menu: menu
     )
     self.onSelectionChange = { selection.wrappedValue = $0 }
     self.onViewportChange = { viewport.wrappedValue = $0 }
@@ -226,6 +229,17 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     self.wireStyle = value
     self.hoveredLink = nil
     context.invalidate(.render)
+  }
+
+  /// The dots' spacing and what a drag snaps to.
+  public func setGrid(_ value: Float, _ context: UIContext) {
+    guard value != self.grid else { return }
+    self.grid = value
+    context.invalidate(.render)
+  }
+
+  public func setSnapsToGrid(_ value: Bool, _ context: UIContext) {
+    self.snapsToGrid = value
   }
 
   public func setHiddenWireTypes(_ value: Set<String>, _ context: UIContext) {

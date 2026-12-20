@@ -68,7 +68,8 @@ The first version for apps in repositories of their own.
   `NodeGraphMenuTarget` and `openMenu(for:at:)`; `NodeGraph(…hiddenWireTypes:)`; the hovered
   wire's label; `NodeCardMetrics.widgetRow`, `wellFrame`, `noteBody`, `noteHeight`,
   `NodeCardLayout.wellWidth`; `graph.setValue`, `graph.edit`, `graph.menu`. Cards a drag let go
-  of are drawn there until the app's new nodes arrive.
+  of are drawn there until the app's new nodes arrive. `NodeGraph(…grid:snaps:)`, `setGrid`, `setSnapsToGrid`: a
+  body sets the grid and snapping.
 - `ExternalItem.text`: plain text dropped on a view, as a `.draggable` string carries out of
   another MetalGraphics view.
 - Media views (`docs/MediaViews.md`):
