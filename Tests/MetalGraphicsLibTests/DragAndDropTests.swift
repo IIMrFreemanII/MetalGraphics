@@ -100,6 +100,77 @@ final class DragAndDropTests: XCTestCase {
     XCTAssertEqual(targeted, [])
   }
 
+  func testAFileOrTextDragTellsTheViewWhatItWouldCarryOut() {
+    let file = URL(fileURLWithPath: "/tmp/fox.png")
+    let h = UIHarness {
+      VStack(spacing: 20) {
+        Rectangle(.red).frame(width: 40, height: 40).draggable(file)
+        Rectangle(.green).frame(width: 40, height: 40).draggable(["Load", "Image"])
+        Rectangle(.blue).frame(width: 40, height: 40).draggable(Chip(name: "a"))
+      }
+    }
+    let sources = h.all(DraggableElement.self)
+    let idle = h.context.dragExport.sequence
+    XCTAssertNil(h.context.dragExport.items)
+
+    h.mouseDown(at: self.center(sources[0]))
+    h.mouseDrag(to: self.center(sources[0]) + float2(10, 0))
+    XCTAssertEqual(h.context.dragExport.items, [.file(file)])
+    XCTAssertNotEqual(h.context.dragExport.sequence, idle, "the renderer posts it once")
+    let dragging = h.context.dragExport.sequence
+    h.mouseDrag(to: self.center(sources[0]) + float2(20, 0))
+    XCTAssertEqual(h.context.dragExport.sequence, dragging, "and not again on each move")
+    h.mouseUp(at: self.center(sources[0]) + float2(20, 0))
+    XCTAssertNil(h.context.dragExport.items, "released inside: nothing leaves")
+    XCTAssertNotEqual(h.context.dragExport.sequence, dragging)
+
+    h.mouseDown(at: self.center(sources[1]))
+    h.mouseDrag(to: self.center(sources[1]) + float2(10, 0))
+    XCTAssertEqual(h.context.dragExport.items, [.text("Load"), .text("Image")], "an array carries each")
+    h.mouseUp(at: self.center(sources[1]) + float2(10, 0))
+
+    // A payload of the app's own type stays in the tree.
+    let before = h.context.dragExport.sequence
+    h.mouseDown(at: self.center(sources[2]))
+    h.mouseDrag(to: self.center(sources[2]) + float2(10, 0))
+    XCTAssertTrue(h.context.isDragging)
+    XCTAssertNil(h.context.dragExport.items)
+    XCTAssertEqual(h.context.dragExport.sequence, before)
+    XCTAssertEqual(h.exportDrag(at: float2(-20, 10)), [], "nothing to hand over")
+    h.mouseUp(at: self.center(sources[2]) + float2(10, 0))
+  }
+
+  func testADragThatLeftTheViewDropsNothing() {
+    let file = URL(fileURLWithPath: "/tmp/fox.png")
+    var dropped: [URL] = []
+    var targeted: [Bool] = []
+    let h = UIHarness {
+      HStack(spacing: 40) {
+        Rectangle(.red).frame(width: 40, height: 40).draggable(file)
+        Rectangle(.blue).frame(width: 100, height: 100)
+          .dropDestination(for: URL.self) { items, _ in
+            dropped += items
+            return true
+          } isTargeted: { targeted.append($0) }
+      }
+    }
+    let source = h.first(DraggableElement.self)!
+    let target = h.first(DropDestinationBase.self)!
+    h.mouseDown(at: self.center(source))
+    h.mouseDrag(to: self.center(target))
+    XCTAssertEqual(targeted, [true])
+
+    // Out of the view: AppKit takes it from here, and the release that follows drops nothing.
+    XCTAssertEqual(h.exportDrag(at: float2(-30, 20)), [.file(file)])
+    XCTAssertFalse(h.context.isDragging)
+    XCTAssertEqual(targeted, [true, false])
+    XCTAssertTrue(dropped.isEmpty)
+
+    // Inside, the same drag still drops.
+    h.drag(from: self.center(source), to: self.center(target))
+    XCTAssertEqual(dropped, [file])
+  }
+
   func testShortPressIsAClickNotADrag() {
     let log = Log()
     var taps = 0

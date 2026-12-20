@@ -64,3 +64,52 @@ extension ExternalItem {
     NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
   }
 }
+
+/// What a drag carries out of its window: to an AppKit or SwiftUI view beside the tree, or to
+/// another app (Finder takes a file, a text field takes text). SwiftUI's `.draggable` does the
+/// same with a `Transferable` payload.
+public enum DragExportItem: Sendable, Equatable {
+  /// A file, written to the pasteboard as its URL.
+  case file(URL)
+  /// Text, as a plain string.
+  case text(String)
+}
+
+/// A drag payload that can leave its window. `.draggable(payload)` starts a drag inside the
+/// tree; once the pointer leaves the window's view with the button still down, a payload that is
+/// `DragExportable` goes on as an AppKit drag carrying `dragExportItems`, and the drag inside the
+/// tree ends without a drop. Other payloads stay inside the tree.
+///
+/// A file `URL` and a `String` are exportable; so is an array of exportable values.
+public protocol DragExportable {
+  /// What the AppKit drag carries. Empty: nothing leaves the window.
+  var dragExportItems: [DragExportItem] { get }
+}
+
+extension URL: DragExportable {
+  /// A file URL as the file; any other URL as its text.
+  public var dragExportItems: [DragExportItem] {
+    [self.isFileURL ? .file(self) : .text(self.absoluteString)]
+  }
+}
+
+extension String: DragExportable {
+  public var dragExportItems: [DragExportItem] { [.text(self)] }
+}
+
+extension Array: DragExportable where Element: DragExportable {
+  public var dragExportItems: [DragExportItem] { self.flatMap(\.dragExportItems) }
+}
+
+/// The drag a window's content would hand to AppKit if the pointer left the view now: nil
+/// items for none. `sequence` changes with each drag that starts or ends, so the renderer
+/// compares one integer per frame and posts the items only when it changed.
+public struct DragExportState: Sendable {
+  public var sequence: Int
+  public var items: [DragExportItem]?
+
+  public init(sequence: Int = 0, items: [DragExportItem]? = nil) {
+    self.sequence = sequence
+    self.items = items
+  }
+}

@@ -70,6 +70,7 @@ public final class RetainedContent: WindowContent {
     set { self.context.clock = newValue }
   }
   public var pointerStyle: PointerStyle { self.context.pointerStyle }
+  public var dragExport: DragExportState { self.context.dragExport }
   public func textInputSnapshot() -> TextInputSnapshot { self.context.textInputSnapshot() }
 
   /// The mounted element tree, for the profiler's tree view.

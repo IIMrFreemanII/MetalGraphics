@@ -378,7 +378,46 @@ public final class MetalWindowView: NSView {
   override public func mouseDragged(with event: NSEvent) {
     // A dock window being dragged follows the pointer; the press's own view has nothing to do.
     if Self.dockDrag?.dragged() == true { return }
+    if let items = self.dragExport, !self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
+      self.exportDrag(items, event)
+      return
+    }
     self.sendPointer(event)
+  }
+
+  // MARK: - Drags out of the view
+
+  /// What the tree's drag in progress carries out of the view, sent by the window's thread when
+  /// a drag of a `DragExportable` payload starts (nil when it ends).
+  package var dragExport: [DragExportItem]?
+
+  /// The pointer left the view with an exportable drag: it goes on as an AppKit drag, and the
+  /// tree's drag ends with no drop, its press released outside the view.
+  private func exportDrag(_ items: [DragExportItem], _ event: NSEvent) {
+    self.dragExport = nil
+    let point = self.convert(event.locationInWindow, from: nil)
+    let dragged = items.enumerated().map { i, item -> NSDraggingItem in
+      let writer: NSPasteboardWriting
+      let icon: NSImage
+      switch item {
+      case .file(let url):
+        writer = url as NSURL
+        icon = NSWorkspace.shared.icon(forFile: url.path)
+      case .text(let text):
+        writer = text as NSString
+        icon = NSWorkspace.shared.icon(for: .plainText)
+      }
+      let dragging = NSDraggingItem(pasteboardWriter: writer)
+      let side: CGFloat = 32, offset = CGFloat(i) * 4
+      dragging.setDraggingFrame(
+        NSRect(x: point.x - side / 2 + offset, y: point.y - side / 2 - offset, width: side, height: side),
+        contents: icon)
+      return dragging
+    }
+    let (position, _) = self.pointer(at: event.locationInWindow)
+    self.send(.dragExported)
+    self.send(.mouseUp(.left, position, inView: false))
+    self.beginDraggingSession(with: dragged, event: event, source: self)
   }
 
   override public func mouseMoved(with event: NSEvent) {
@@ -793,4 +832,14 @@ extension MetalWindowView: @preconcurrency NSTextInputClient {
 private final class WeakWindowView: @unchecked Sendable {
   weak var view: MetalWindowView?
   init(_ view: MetalWindowView) { self.view = view }
+}
+
+extension MetalWindowView: NSDraggingSource {
+  /// A drag that left the view copies what it carries: another app or view takes it, the tree
+  /// keeps its own.
+  public func draggingSession(
+    _ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext
+  ) -> NSDragOperation {
+    .copy
+  }
 }
