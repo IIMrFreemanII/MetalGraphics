@@ -203,17 +203,14 @@ struct BodyParser {
       if let argument = call.arguments.first(where: { $0.label == nil }) {
         bound.append(BoundHandler(property: handler.property, closure: argument.expression.trimmed, adapter: handler.adapter))
       }
-    } else if let handler = spec.handler {
-      let label = handler.label ?? "action"
-      let others = Set(spec.labeledHandlers.compactMap(\.label))
-      let closure = call.trailingClosure
-        ?? call.arguments.first(where: { $0.label?.text == label })?.expression.as(ClosureExprSyntax.self)
-        ?? call.arguments.lazy
-          .filter { !others.contains($0.label?.text ?? "") }
-          .compactMap { $0.expression.as(ClosureExprSyntax.self) }.first
-      if let closure {
-        bound.append(BoundHandler(property: handler.property, closure: ExprSyntax(closure), adapter: handler.adapter))
+    } else if let handler = spec.handler, let site = spec.mainHandlerSite(call) {
+      // A closure or a reference, `perform: self.tap`: either would hold `self` if left in the chain.
+      let expression: ExprSyntax
+      switch site {
+      case .trailing: expression = ExprSyntax(call.trailingClosure!)
+      case .argument(let index): expression = Array(call.arguments)[index].expression.trimmed
       }
+      bound.append(BoundHandler(property: handler.property, closure: expression, adapter: handler.adapter))
     }
     for handler in spec.labeledHandlers {
       guard let label = handler.label else { continue }

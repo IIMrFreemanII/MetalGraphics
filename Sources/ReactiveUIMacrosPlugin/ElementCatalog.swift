@@ -137,6 +137,44 @@ struct HandlerSpec {
   }
 }
 
+/// Where a modifier call writes its main handler.
+enum MainHandlerSite: Equatable {
+  /// `.onTap { … }`
+  case trailing
+  /// The argument at this index: `perform: self.tap`, `action: { … }`, `.contextMenu(self.items)`.
+  case argument(Int)
+}
+
+extension ModifierSpec {
+  /// Where `call` writes this modifier's main handler, or nil when it writes none (or `nil`): its
+  /// trailing closure; the argument with the handler's label, a closure or a reference; else its
+  /// first closure; else, for a modifier whose one argument is its handler, that argument, a
+  /// closure or a reference (`.contextMenu(self.menuEntries)`, `.onSubmit(self.save)`). The body
+  /// parser arms what it finds there and the code generator builds the chain without it, so both
+  /// go by this.
+  func mainHandlerSite(_ call: FunctionCallExprSyntax) -> MainHandlerSite? {
+    guard let handler = self.handler, !handler.isArgument else { return nil }
+    if call.trailingClosure != nil { return .trailing }
+    let arguments = Array(call.arguments)
+    let main = handler.label ?? "action"
+    if let index = arguments.firstIndex(where: { $0.label?.text == main }) {
+      return arguments[index].expression.is(NilLiteralExprSyntax.self) ? nil : .argument(index)
+    }
+    let others = Set(self.labeledHandlers.compactMap(\.label))
+    if let index = arguments.firstIndex(where: {
+      !others.contains($0.label?.text ?? "") && $0.expression.is(ClosureExprSyntax.self)
+    }) {
+      return .argument(index)
+    }
+    if self.labels == [nil], arguments.count == 1, arguments[0].label == nil,
+       !arguments[0].expression.is(NilLiteralExprSyntax.self)
+    {
+      return .argument(0)
+    }
+    return nil
+  }
+}
+
 struct ModifierSpec {
   let name: String
   let labels: [String?]

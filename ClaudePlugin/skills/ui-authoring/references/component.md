@@ -190,6 +190,39 @@ final class SortMenu: SingleChildElement {
 - `MenuItem`, `MenuSeparator`, `MenuSectionHeader` and `Submenu(title) { … }` go inside;
   `<MetalGraphics>/docs/DesignSystem.md` ▸ Components has their looks.
 
+Items made from a list, which a builder can't loop over: give the menu a method that returns them,
+`items: self.recentItems` (or `.contextMenu(self.recentItems)`), or call it in the closure, which
+takes an array of elements as it takes one:
+
+<!-- skill-example: menu-list -->
+```swift
+@Component
+final class RecentMenu: SingleChildElement {
+  @State var opened: String = ""
+  let files: [String]
+
+  init(files: [String]) {
+    self.files = files
+    super.init()
+  }
+
+  @UIElementBuilder var body: [UIElement] {
+    HStack(spacing: 8) {
+      Menu("Open Recent", items: self.recentItems)
+      Text(self.opened.isEmpty ? "Nothing open" : self.opened)
+        .contextMenu { self.recentItems() }
+    }
+  }
+
+  /// One item per file, made each time a menu opens.
+  func recentItems() -> [UIElement] {
+    self.files.map { name in MenuItem(name) { self.opened = name } }
+  }
+}
+```
+
+Any handler takes a method the same way: `.onTapGesture(perform: self.open)`, `.onSubmit(self.save)`.
+
 ## Models
 
 `@Model` classes hold state components and windows share; a component reads one through

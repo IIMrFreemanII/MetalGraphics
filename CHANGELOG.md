@@ -96,6 +96,11 @@ The first version for apps in repositories of their own.
 - `Menu(title) { … }` and `.contextMenu { … }` in a `@Component` body: the title is reactive, and
   the items closure is a handler, armed on mount, made each time the menu opens. `Menu.items` and
   `ContextMenuElement.items` (settable), `Menu(_:)` and `contextMenu()` for items set later.
+- A handler in a `@Component` body takes a method as well as a closure: by its label
+  (`.onTapGesture(perform: self.open)`, `Menu("…", items: self.recentItems)`) or as the one argument
+  of a modifier that takes one (`.contextMenu(self.recentItems)`, `.onSubmit(self.save)`). It is
+  armed on mount like a closure; before, the reference stayed in the chain and failed to compile.
+- `UIElementBuilder` takes an array of elements as an expression: `.contextMenu { self.items() }`.
 
 ### Tools
 
