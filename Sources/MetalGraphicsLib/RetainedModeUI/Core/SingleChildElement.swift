@@ -61,7 +61,10 @@ open class SingleChildElement : UIElement {
     // Unmounted, or mounting: `handleMount` mounts the child next, and whoever mounts this
     // element lays it out.
     guard self.mounted, !self.isMounting else { return }
-    context.invalidate([.layout, .treeOrder], animation: animation)
+    // This element and its containers are sized again, not the whole window; the new child is
+    // sized afresh as it mounts.
+    context.invalidateLayout(of: self, animation: animation)
+    context.invalidate(.treeOrder)
 
     if let old {
       if let animation, let transition = old.transitionOnSpine {

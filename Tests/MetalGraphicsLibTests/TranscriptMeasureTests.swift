@@ -132,11 +132,12 @@ final class TranscriptMeasureTests: XCTestCase {
     report.append("earlier blocks kept while streaming: \(kept) of \(checked)")
     XCTAssertEqual(kept, checked, "only the block being typed is made again")
     // The block being typed is made again: its texts (a paragraph's one; a code block's code,
-    // language and Copy) are shaped, no other row's. Its replacement lays the window out again
-    // (`replaceChildren` starts a new layout epoch), so every built row is sized: the elements
-    // sized a token, printed above, are the built rows', not the transcript's 2,000.
+    // language and Copy) are shaped, no other row's. Its replacement marks only the streaming
+    // row's content and its containers (`replaceChildren` calls `invalidateLayout(of:)`), so the
+    // other built rows are skipped: about 37 elements are sized a token, against about 284 when
+    // a replacement laid the whole window out again.
     XCTAssertLessThan(Double(tokenShapings) / 100, 10, "a token reshapes the last block's texts, not the transcript's")
-    XCTAssertLessThan(Double(tokenSizings) / 100, 2_000, "only built rows are sized")
+    XCTAssertLessThan(Double(tokenSizings) / 100, 80, "a token sizes the streaming row and its containers, not every built row")
 
     // At rest: no frame drawn, nothing to wake for.
     XCTAssertNotNil(h.settle())
