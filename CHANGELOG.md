@@ -107,6 +107,9 @@ The first version for apps in repositories of their own.
   it; the drag in the tree then ends with no drop. Other payloads stay in the tree, as before.
   `UIHarness.exportDrag(at:)` does what the view does, for tests. `WindowContent` has a
   `dragExport` requirement, with a default.
+- A `TextField` with no label (a search field, named by its prompt) starts its box at its own
+  leading edge: before, a label's 12-point gap stayed in front of it. Unlabelled fields move 12
+  points left and grow by as much; goldens with one change.
 
 ### Tools
 
