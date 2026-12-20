@@ -732,7 +732,7 @@ package func fastLayoutText(
   }
 
   let width = Float(total - trailing)
-  var line = TextLine(top: 0, baseline: ascent, width: width)
+  var line = TextLine(top: 0, baseline: ascent, width: width, start: 0, end: Int32(count))
   line.glyphs.reserveCapacity(count)
   var x: Double = 0
   var at = 0
@@ -750,7 +750,8 @@ package func fastLayoutText(
       )
       if metrics.hasOutline {
         line.glyphs.append(PlacedGlyph(
-          metrics: metrics, origin: float2(Float(x), 0 + offset), emSize: face.emSize, run: UInt16(truncatingIfNeeded: index)
+          metrics: metrics, origin: float2(Float(x), 0 + offset), emSize: face.emSize, run: UInt16(truncatingIfNeeded: index),
+          cluster: Int32(i), advance: Float(advances[i])
         ))
       }
       x += advances[i]

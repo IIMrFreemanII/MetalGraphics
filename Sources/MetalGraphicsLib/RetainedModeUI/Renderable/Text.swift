@@ -604,6 +604,38 @@ public class Text : UIRenderableElement {
     return nil
   }
 
+  // MARK: - Selection
+
+  /// The characters drawn selected, in UTF-16 offsets into `text`, behind the glyphs in the
+  /// theme's `.selection` (`.selectionInactive` when its scope does not have the keys); nil for
+  /// none. Set by the `TextSelectionScope` around it (`.textSelection(.enabled)`).
+  public private(set) var selectedRange: Range<Int>?
+  public private(set) var isSelectionActive = true
+
+  /// Selects `range` (clamped to the text), or nothing. Redraws only.
+  public func setSelectedRange(_ range: Range<Int>?, active: Bool = true, _ context: UIContext) {
+    let length = self.text.utf16.count
+    let clamped = range.map { max(0, min($0.lowerBound, length))..<max(0, min($0.upperBound, length)) }
+    let value = clamped.flatMap { $0.isEmpty ? nil : $0 }
+    guard value != self.selectedRange || active != self.isSelectionActive else { return }
+    self.selectedRange = value
+    self.isSelectionActive = active
+    context.invalidate()
+  }
+
+  /// The character offset (UTF-16) nearest `point`, in this text's local coordinates (from its
+  /// top left): where a click puts the caret. One walk over one line: for a pointer event.
+  public func characterIndex(atLocal point: float2) -> Int {
+    min(self.layout.characterIndex(atLocal: point), self.text.utf16.count)
+  }
+
+  /// The rectangles (x, y, width, height, local) the characters `range` cover, a line each.
+  public func selectionRects(_ range: Range<Int>) -> [float4] {
+    var rects: [float4] = []
+    self.layout.forEachSelectionRect(range) { rects.append($0) }
+    return rects
+  }
+
   public override func guideValue(_ key: AlignmentKey, _ proposal: ProposedSize, _ size: float2) -> Float? {
     if let own = self.explicitGuide(key, size) { return own }
     switch key.kind {
@@ -634,6 +666,14 @@ public class Text : UIRenderableElement {
     // origin -> top left
     let origin = effect.apply(to: self.position) - renderer.halfSize
     let scale = effect.scale * self.fontScale
+    if let range = self.selectedRange {
+      let fill = (self.isSelectionActive ? float4.selection : float4.selectionInactive).withAlpha(effect.opacity)
+      let zoom = effect.scale
+      self.layout.forEachSelectionRect(range) { rect in
+        renderer.draw(
+          roundedRect: origin + float2(rect.x, rect.y) * zoom, size: float2(rect.z, rect.w) * zoom, radii: .zero, color: fill)
+      }
+    }
     guard self.resolved.hasPaints else {
       renderer.draw(
         textLayout: self.layout, at: origin, color: color, scale: scale, layoutVersion: self.layoutVersion, stamp: &self.drawStamp

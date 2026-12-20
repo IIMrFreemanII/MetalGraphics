@@ -1379,6 +1379,10 @@ enum ElementCatalog {
       produces: "KeyPressElement", setter: nil, combine: .identity,
       handler: HandlerSpec(property: "action", placeholder: "{ _ in .ignored }", adapter: "KeyPressElement.adapt")
     ),
+    // Wraps the subtree in a `TextSelectionScope` (or leaves it, when disabled): constant.
+    "textSelection": ModifierSpec(
+      name: "textSelection", labels: [nil], produces: "UIElement", setter: nil, combine: .identity
+    ),
     "focusable": ModifierSpec(
       name: "focusable", labels: [nil],
       produces: "FocusableElement", setter: "setFocusable", combine: .identity

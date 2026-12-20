@@ -63,6 +63,12 @@ package struct PlacedGlyph {
   package var emSize: Float
   /// Index of the run it belongs to, for its colour.
   package var run: UInt16
+  /// Where in the text, in UTF-16 units, the characters it draws start: what a selection maps a
+  /// point to and a range back to positions with.
+  package var cluster: Int32 = 0
+  /// How far it moves the pen, in points: where the next character starts when nothing is
+  /// between them.
+  package var advance: Float = 0
 }
 
 /// An underline or a strikethrough under part of one line.
@@ -75,7 +81,12 @@ package struct TextDecorationSegment {
 }
 
 package struct TextLine {
-  package init(top: Float, baseline: Float, x: Float = 0, width: Float = 0, glyphs: [PlacedGlyph] = [], decorations: [TextDecorationSegment] = []) {
+  package init(
+    top: Float, baseline: Float, x: Float = 0, width: Float = 0, glyphs: [PlacedGlyph] = [],
+    decorations: [TextDecorationSegment] = [], start: Int32 = 0, end: Int32 = 0
+  ) {
+    self.start = start
+    self.end = end
     self.top = top
     self.baseline = baseline
     self.x = x
@@ -94,6 +105,9 @@ package struct TextLine {
   package var width: Float = 0
   package var glyphs: [PlacedGlyph] = []
   package var decorations: [TextDecorationSegment] = []
+  /// The UTF-16 range of the text the line holds, its line break included.
+  package var start: Int32 = 0
+  package var end: Int32 = 0
 }
 
 /// Text shaped and broken into lines, ready to draw. Positions are relative to the top left
@@ -648,6 +662,9 @@ struct ParagraphShaper {
 
       let width = Float(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
       var textLine = TextLine(top: top, baseline: top + ascent, width: width)
+      let range = CTLineGetStringRange(line)
+      textLine.start = Int32(range.location)
+      textLine.end = Int32(range.location + range.length)
       // an upper bound: a glyph without an outline (a space) is left out
       textLine.glyphs.reserveCapacity(CTLineGetGlyphCount(line))
       let thread = self.context.thread
@@ -668,9 +685,14 @@ struct ParagraphShaper {
         var firstX: Float = 0
         withUnsafeTemporaryAllocation(of: CGGlyph.self, capacity: max(glyphCount, 1)) { glyphs in
           withUnsafeTemporaryAllocation(of: CGPoint.self, capacity: max(glyphCount, 1)) { positions in
-            guard glyphCount > 0, let glyphBase = glyphs.baseAddress, let positionBase = positions.baseAddress else { return }
+          withUnsafeTemporaryAllocation(of: CFIndex.self, capacity: max(glyphCount, 1)) { clusters in
+          withUnsafeTemporaryAllocation(of: CGSize.self, capacity: max(glyphCount, 1)) { advances in
+            guard glyphCount > 0, let glyphBase = glyphs.baseAddress, let positionBase = positions.baseAddress,
+                  let clusterBase = clusters.baseAddress, let advanceBase = advances.baseAddress else { return }
             CTRunGetGlyphs(run, CFRange(), glyphBase)
             CTRunGetPositions(run, CFRange(), positionBase)
+            CTRunGetStringIndices(run, CFRange(), clusterBase)
+            CTRunGetAdvances(run, CFRange(), advanceBase)
             firstX = Float(positionBase[0].x)
             guard !isAttachment else { return }
             for i in 0..<glyphCount {
@@ -680,10 +702,13 @@ struct ParagraphShaper {
               if metrics.hasOutline {
                 textLine.glyphs.append(PlacedGlyph(
                   metrics: metrics, origin: float2(Float(positionBase[i].x), Float(positionBase[i].y) + offset),
-                  emSize: emSize, run: UInt16(truncatingIfNeeded: index)
+                  emSize: emSize, run: UInt16(truncatingIfNeeded: index), cluster: Int32(truncatingIfNeeded: clusterBase[i]),
+                  advance: Float(advanceBase[i].width)
                 ))
               }
             }
+          }
+          }
           }
         }
 

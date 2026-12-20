@@ -317,6 +317,11 @@ public class HittableGrid2D {
   func handlePointer(_ input: Input, time: Double, canvasBlocked: Bool) {
     let point = input.mousePosition
 
+    // Views watching the press, told of its moves wherever the pointer goes.
+    if input.mouseMoved, input.leftMousePressed, !self.pressObservers.isEmpty {
+      for observer in self.pressObservers where observer.mounted { observer.onObservedPress?(.moved, input) }
+    }
+
     // Before looking for a view: a drag goes on wherever the pointer goes, off the view and off
     // the grid included.
     if input.mouseMoved, input.leftMousePressed, let view = self.pressedView, view.isPressed, view.mounted {
@@ -330,6 +335,11 @@ public class HittableGrid2D {
     defer {
       self.endPress(input, time: time)
       self.releasePointerDown(input)
+      if input.leftMouseUp, !self.pressObservers.isEmpty {
+        let observers = self.pressObservers
+        self.pressObservers.removeAll(keepingCapacity: true)
+        for observer in observers where observer.mounted { observer.onObservedPress?(.ended, input) }
+      }
     }
 
     // The button down over the views under the pointer that have followers, whether or not
@@ -359,6 +369,17 @@ public class HittableGrid2D {
 
     if input.leftMouseDown, self.pressedView == nil { self.clearCanvasFocus() }
 
+    // The views around the pointer that watch presses, told it began.
+    if input.leftMouseDown {
+      self.pressObservers.removeAll(keepingCapacity: true)
+      for entry in self.hoverChain {
+        guard let host = entry.view as? HittableView, host.onObservedPress != nil, host.mounted else { continue }
+        self.pressObservers.append(host)
+      }
+      let taken = self.pressedView != nil
+      for observer in self.pressObservers { observer.onObservedPress?(.began(taken: taken), input) }
+    }
+
     var handledSecondary = false
     if !canvasBlocked, input.isWindowKey {
       if input.rightMouseDown, input.isPointerInView, let target = self.canvasTarget(at: input),
@@ -385,6 +406,25 @@ public class HittableGrid2D {
 
   /// Views told the button is down over them, until it comes up.
   private var pointerDownHosts: [HittableView] = []
+  /// Views watching the press in progress (`HittableView.onObservedPress`), until it ends.
+  private var pressObservers: [HittableView] = []
+
+  /// The press in progress, taken over by `view`, which gets its drags and release from now on
+  /// and no tap follows: a text selection that a drag starting on a link becomes. A view with
+  /// a drag of its own keeps its press: false then.
+  @discardableResult
+  func takePress(_ view: HittableView) -> Bool {
+    if let pressed = self.pressedView {
+      if pressed === view { return true }
+      if pressed.onDrag != nil || (pressed as? HittableView)?.pointer?.drag != nil { return false }
+      self.handOffPress(to: view)
+    } else {
+      self.pressedView = view
+      view.isPressed = true
+      self.resolvePointerStyle()
+    }
+    return true
+  }
 
   private func releasePointerDown(_ input: Input) {
     guard input.leftMouseUp, !self.pointerDownHosts.isEmpty else { return }
