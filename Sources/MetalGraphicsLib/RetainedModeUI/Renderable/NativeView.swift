@@ -11,35 +11,97 @@ import MetalGraphicsCore
 ///     NativeView(host).frame(height: 320)
 ///
 /// The view draws above the tree, so an overlay in the tree (a toast, a drag preview) is hidden
-/// under it; keep those away from it. A scroll over it goes to the view (`scrolling: .ui` sends
-/// it to the tree instead). Its clip is a rectangle: a rounded container's corners do not cut it.
-/// The element draws the content background under the view, seen until the view arrives.
-/// Guide: `docs/NativeViews.md`.
+/// under it; keep those away from it. A scroll over it goes to the view, or past it to the tree
+/// in rows that scroll (a `LazyVStack`, a `ChatTranscript`), the host's `.automatic`. Its clip is a
+/// rectangle: a rounded container's corners do not cut it. The element draws the content
+/// background under the view, seen until the view arrives.
+///
+/// In a lazy list's row it is mounted and unmounted as the row is built and recycled; the host
+/// and its view outlive both, so keep the host in the model (one per turn) and hand it to the
+/// row each time it is made. With `sizing: .content` it is as tall as the host's `contentSize`
+/// says (a web widget reporting its page height through `setContentSize`), laid out again when
+/// that changes. Guide: `docs/NativeViews.md`.
 public final class NativeView: UIRenderableElement, AutomationLabelled {
+  /// How a `NativeView` takes its size.
+  public enum Sizing: Sendable {
+    /// What layout offers; the host's `idealSize` where it offers nothing.
+    case layout
+    /// The width layout offers and the height of the host's `contentSize` (its `idealSize`'s
+    /// until the content said).
+    case content
+  }
+
   public private(set) var host: NativeViewHost
+  public let sizing: Sizing
   public private(set) var position: float2 = .zero
   public private(set) var size: float2 = .zero
+  /// In rows that scroll: an `.automatic` host lets the wheel past it.
+  public private(set) var isInScrollingRows = false
+  private weak var context: UIContext?
 
-  public init(_ host: NativeViewHost) {
+  public init(_ host: NativeViewHost, sizing: Sizing = .layout) {
     self.host = host
+    self.sizing = sizing
     super.init()
   }
 
   /// Shows another view here. The one it showed is hidden after the next frame.
   public func setHost(_ host: NativeViewHost, _ context: UIContext) {
     guard host !== self.host else { return }
+    self.stopObserving()
     self.host = host
+    self.observe(context)
     context.invalidateLayout(of: self)
   }
 
   package var automationLabel: String? { self.host.label }
 
-  public override func mount(_ context: UIContext) { context.registerRenderableView(self) }
-  public override func unmount(_ context: UIContext) { context.unregisterRenderableView(self) }
+  public override func mount(_ context: UIContext) {
+    context.registerRenderableView(self)
+    self.context = context
+    var ancestor = self.parent
+    var inRows = false
+    while let element = ancestor {
+      if element is any LazyRowGeometry { inRows = true; break }
+      ancestor = element.parent
+    }
+    self.isInScrollingRows = inRows
+    self.observe(context)
+  }
 
-  /// What it is offered; the host's `idealSize` where layout offers nothing.
+  public override func unmount(_ context: UIContext) {
+    self.stopObserving()
+    context.unregisterRenderableView(self)
+    self.context = nil
+  }
+
+  private func observe(_ context: UIContext) {
+    guard self.sizing == .content, self.mounted || self.context != nil else { return }
+    let box = WeakNativeView(self)
+    self.host.observeContentSize(ObjectIdentifier(self), executor: CoreThreadState.current.executor) {
+      box.contentSizeChanged()
+    }
+  }
+
+  private func stopObserving() {
+    guard self.sizing == .content else { return }
+    self.host.stopObservingContentSize(ObjectIdentifier(self))
+  }
+
+  fileprivate func contentSizeChanged() {
+    guard self.mounted, let context = self.context else { return }
+    context.invalidateLayout(of: self)
+  }
+
+  /// What it is offered; the host's `idealSize` where layout offers nothing. Sized to its
+  /// content, the content's height whatever is offered.
   public override func sizeThatFits(_ proposal: ProposedSize) -> float2 {
-    proposal.replacingUnspecified(with: float2(Float(self.host.idealSize.width), Float(self.host.idealSize.height)))
+    let ideal = float2(Float(self.host.idealSize.width), Float(self.host.idealSize.height))
+    if self.sizing == .content {
+      let height = self.host.contentSize.map { Float($0.height) } ?? ideal.y
+      return float2(proposal.width ?? ideal.x, height)
+    }
+    return proposal.replacingUnspecified(with: ideal)
   }
 
   public override func calcSize(_ proposal: ProposedSize) -> float2 {
@@ -68,6 +130,15 @@ public final class NativeView: UIRenderableElement, AutomationLabelled {
     }
     let shown = frame.intersection(visible)
     guard !shown.isNull, shown.width > 0, shown.height > 0 else { return }
-    renderer.nativeViews.place(self.host, NativeViewPlacement(frame: frame, clip: shown, opacity: effect.opacity))
+    renderer.nativeViews.place(self.host, NativeViewPlacement(
+      frame: frame, clip: shown, opacity: effect.opacity,
+      passesScroll: self.host.scrolling.passesScroll(inScrollingRows: self.isInScrollingRows)))
   }
+}
+
+/// Holds a `NativeView` weakly for the host's content-size callback, which may outlive it.
+private final class WeakNativeView: @unchecked Sendable {
+  weak var view: NativeView?
+  init(_ view: NativeView) { self.view = view }
+  func contentSizeChanged() { self.view?.contentSizeChanged() }
 }
