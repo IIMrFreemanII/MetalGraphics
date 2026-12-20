@@ -266,8 +266,12 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   when the bar is at the window's top. Nothing in the bar is drawn over anything else: with too
   little room (`StackNavigationBar.minimumTitleWidth`, 48) the title is not drawn, and trailing
   items that would reach the leading ones are neither drawn nor hit, the innermost first.
-- **Chat** (`Chat/`), for an agent's transcript: `ChatMessage(role:title:detail:)` (a user bubble, an
-  assistant turn on the page, a centred system note; `setDimmed` for a rewound turn),
+- **Chat** (`Chat/`), for an agent's transcript: `ChatMessage(role:title:detail:isStreaming:) { content } actions: { … }`
+  (a user bubble, an assistant turn on the page, a centred system note; `setDimmed` for a rewound turn; the app's
+  action buttons, copy, retry, edit, branch, at the title row's end, faded in over the theme's hover motion while the
+  message is hovered and always in the tree for automation, `setActions`, `setActionsVisibility(.always)`; while
+  `isStreaming`, a `TypingIndicator` after the content: three 5 pt dots 4 apart in `.secondaryLabel`, pulsing in turn
+  between 30 % and full over 1.2 s, stepped at 30 Hz on wakes, `TypingDots`),
   `MarkdownText` (a markdown subset; streamed text keeps the blocks that did not change; links are
   runs: `linkStyle`, `onLinkTap`, `onLinkHover`, `refreshLinks`, found with `Text.runIndex(atLocal:)`),
   `ThinkingBlock` (the reasoning, folded under "Thinking…" or a summary), `ToolCallCard`

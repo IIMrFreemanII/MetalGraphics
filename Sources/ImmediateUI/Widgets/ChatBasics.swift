@@ -58,6 +58,12 @@ enum ChatChromeMetrics {
   static let choiceTallRowHeight: Float = 38
   static let messagePadding: Float = 10
   static let dimmedOpacity: Float = 0.5
+  /// Between a message's action buttons (an immediate button carries its own padding, about the
+  /// retained one's 10 pt gap); how long they take to fade in or out.
+  static let actionSpacing: Float = 0
+  static let actionsFade: Float = 0.12
+  /// Above and below the typing dots.
+  static let typingInset: Float = 4
   static let thinkingHeaderHeight: Float = 22
   static let thinkingHeaderSpacing: Float = 6
   static let thinkingBodySpacing: Float = 2
@@ -258,15 +264,34 @@ extension ImmediateContext {
   /// at the trailing edge, e.g. "sent mid-turn"; empty for none) over `content`. A user turn sits
   /// on a filled bubble, an assistant's on the page, a system note is centred and has no title
   /// row (draw its text in `.callout`, `.tertiaryLabel`, as the retained one sets it for you).
-  /// `dimmed` half-fades a rewound turn. Not in SwiftUI.
+  /// `dimmed` half-fades a rewound turn. `streaming` puts three pulsing dots after the content
+  /// (`typingIndicator`): a reply with no text yet. `actions` records the app's buttons (copy,
+  /// retry, edit, branch) at the title row's trailing edge (after the content for a system
+  /// note), faded in while the pointer is over the message, or always with
+  /// `alwaysShowsActions`; faded out, they are still recorded, so automation reaches them by
+  /// label. Give messages that share a parent an id each (`ui.id(index:)`). Not in SwiftUI.
   ///
-  ///     ui.chatMessage(role: .assistant, title: "Claude") {
-  ///       ui.text("Done. The cube is red now.")
+  ///     ui.chatMessage(role: .assistant, title: "Claude", streaming: reply.isEmpty) {
+  ///       ui.markdownText(reply)
+  ///     } actions: {
+  ///       if ui.button("Copy", style: .borderless) { copy(reply) }
   ///     }
   public func chatMessage(
-    role: ChatMessageRole, title: ImText, detail: ImText = .empty, dimmed: Bool = false, _ style: Style = .none, content: () -> Void
+    role: ChatMessageRole, title: ImText, detail: ImText = .empty, dimmed: Bool = false, streaming: Bool = false,
+    alwaysShowsActions: Bool = false, _ style: Style = .none, content: () -> Void, actions: () -> Void = {}
   ) {
     let theme = self.theme
+    let key = self.id("Chat message")
+    // Hovered while the pointer is anywhere over it, its buttons included: hit against last
+    // frame's rect, as a drop target is.
+    let state = self.interact(key, disabled: true)
+    let r = self.interactions.values[state.slot].rect, c = self.interactions.values[state.slot].clip
+    let p = self.pointer
+    let inside = self.pointerInside && r.z > 0 && p.x >= max(r.x, c.x) && p.x < min(r.x + r.z, c.z)
+      && p.y >= max(r.y, c.y) && p.y < min(r.y + r.w, c.w)
+    let fade = self.animated(
+      "Chat message actions", to: inside || alwaysShowsActions ? 1 : 0, duration: Double(ChatChromeMetrics.actionsFade),
+      curve: .easeOut)
     var column = Self.fillWidth(style).spacing(theme.spacing.sm)
     switch role {
     case .user:
@@ -276,8 +301,10 @@ extension ImmediateContext {
     case .system:
       break
     }
-    if dimmed { column = column.opacity(ChatChromeMetrics.dimmedOpacity) }
-    self.open(.vstack, column, align: role == .system ? float2(0.5, 0) : float2(0, 0))
+    if dimmed { column = Self.faded(column, ChatChromeMetrics.dimmedOpacity) }
+    self.open(
+      .vstack, column, id: key, align: role == .system ? float2(0.5, 0) : float2(0, 0), flags: .interactive,
+      interact: state.slot)
     if role != .system {
       var titleFont = theme.typography.subheadline
       titleFont.weight = .semibold
@@ -287,13 +314,54 @@ extension ImmediateContext {
       if !detail.isEmpty {
         self.appendText(detail, role: .subheadline, color: .tertiaryLabel, lineLimit: 1, style: Style())
       }
+      self.messageActions(fade, actions)
       self.close()
     }
     self.open(
       .vstack, Style().spacing(theme.spacing.sm).fill(.horizontal), align: role == .system ? float2(0.5, 0) : float2(0, 0))
     content()
     self.close()
+    if streaming {
+      self.typingIndicator(.padding(top: ChatChromeMetrics.typingInset, bottom: ChatChromeMetrics.typingInset))
+    }
+    if role == .system { self.messageActions(fade, actions) }
     self.close()
+  }
+
+  /// `style` with everything under it drawn at `opacity`, as the retained `EffectElement` draws:
+  /// a rewound turn, the actions fading.
+  static func faded(_ style: Style, _ opacity: Float) -> Style {
+    var s = style
+    s.effect.opacity *= opacity
+    s.hasEffect = true
+    return s
+  }
+
+  /// A message's action buttons at `opacity`; left out of layout when `actions` records none.
+  private func messageActions(_ opacity: Float, _ actions: () -> Void) {
+    let row = self.open(.hstack, Self.faded(Style().spacing(ChatChromeMetrics.actionSpacing), opacity), align: float2(1, 0.5))
+    actions()
+    self.close()
+    if self.nodes.firstChild[Int(row)] < 0 { self.nodes.flags[Int(row)].insert(.hidden) }
+  }
+
+  // MARK: Typing indicator
+
+  /// Three dots that pulse in turn, the retained `TypingIndicator`: a reply on its way with no
+  /// text yet. Steps at 30 Hz on wakes (`TypingDots`), so a window showing it draws 30 frames a
+  /// second and none once it is gone. Not in SwiftUI.
+  ///
+  ///     if reply.isEmpty { ui.typingIndicator() }
+  public func typingIndicator(_ style: Style = .none, color: float4 = .secondaryLabel) {
+    let now = self.time
+    self.open(.hstack, style.spacing(TypingDots.gap), align: float2(0, 0.5))
+    for index in 0..<TypingDots.count {
+      self.circle(
+        color.withAlpha(TypingDots.opacity(index, at: now)),
+        .frame(width: TypingDots.diameter, height: TypingDots.diameter))
+    }
+    self.close()
+    self.wake(at: TypingDots.nextStep(after: now))
   }
 
   // MARK: Thinking block

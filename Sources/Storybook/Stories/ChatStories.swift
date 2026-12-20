@@ -67,14 +67,18 @@ enum ChatStories {
       ArgType("detail", .text, .text(""), "A trailing note in the header; empty for none."),
       ArgType("body", .text, .text("Done. The cube is red now."), "The message's text."),
       ArgType("dimmed", .bool, .bool(false), "Half faded: a rewound turn."),
+      ArgType("streaming", .bool, .bool(false), "A reply with no text yet: three pulsing dots after the content."),
+      ArgType("actions", .bool, .bool(false), "Copy, Retry, Edit and Branch at the title row's end, shown while hovered."),
     ],
     stories: [
       Story("Assistant"),
       Story("User", ["role": .option("user"), "title": .text("You"), "detail": .text("sent mid-turn"), "body": .text("Make the cube red and move it left.")]),
       Story("System", ["role": .option("system"), "body": .text("Conversation compacted")]),
       Story("Rewound", ["dimmed": .bool(true)]),
+      Story("Streaming", ["streaming": .bool(true), "body": .text("")]),
+      Story("Actions", ["actions": .bool(true)], play: [.hover("Claude"), .click("Copy"), .expectAction("copy")]),
     ],
-    render: { args, _ in
+    render: { args, context in
       let role: ChatRole = switch args.option("role") {
       case "user": .user
       case "system": .system
@@ -82,13 +86,27 @@ enum ChatStories {
       }
       let detail = args.string("detail")
       let body = args.string("body")
-      let message = ChatMessage(role: role, title: args.string("title"), detail: detail.isEmpty ? nil : detail) {
-        Text(body).font(Theme.current.typography.body)
+      let actions: [UIElement] = args.bool("actions")
+        ? ["Copy", "Retry", "Edit", "Branch"].map { title in
+          Button(title, action: context.action(title.lowercased())).buttonStyle(.borderless)
+        }
+        : []
+      let message = ChatMessage(
+        role: role, title: args.string("title"), detail: detail.isEmpty ? nil : detail, isStreaming: args.bool("streaming")
+      ) {
+        body.isEmpty ? [] : [Text(body).font(Theme.current.typography.body)]
+      } actions: {
+        actions
       }
       return StoryMount(message.frame(width: 420)) { context in message.setDimmed(args.bool("dimmed"), context) }
     },
     snippet: { args in
-      "ChatMessage(role: .\(args.option("role")), title: \(swiftString(args.string("title")))) {\n  Text(\(swiftString(args.string("body"))))\n}"
+      let streams = args.bool("streaming") ? ", isStreaming: true" : ""
+      var code = "ChatMessage(role: .\(args.option("role")), title: \(swiftString(args.string("title")))\(streams)) {\n  Text(\(swiftString(args.string("body"))))\n}"
+      if args.bool("actions") {
+        code += " actions: {\n  Button(\"Copy\") { copy() }.buttonStyle(.borderless)\n  Button(\"Retry\") { retry() }.buttonStyle(.borderless)\n}"
+      }
+      return code
     }
   )
 

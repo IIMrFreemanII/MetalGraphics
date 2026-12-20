@@ -6,7 +6,7 @@ import simd
 // MARK: - ChatMessage
 
 enum ChatMessageStory {
-  static let role = 0, title = 1, detail = 2, body = 3, dimmed = 4
+  static let role = 0, title = 1, detail = 2, body = 3, dimmed = 4, streaming = 5, actions = 6
 
   static func register(_ builder: inout CatalogBuilder) {
     builder.component(
@@ -23,7 +23,13 @@ enum ChatMessageStory {
     .text("detail", "", "A trailing note in the header; empty for none."),
     .text("body", "Done. The cube is red now.", "The message's text."),
     .bool("dimmed", false, "Half faded: a rewound turn."),
+    .bool("streaming", false, "A reply with no text yet: three pulsing dots after the content."),
+    .bool("actions", false, "Copy, Retry, Edit and Branch at the title row's end, shown while hovered."),
   ]
+
+  /// The story's action buttons, in order, and what each logs.
+  static let actionLabels: [ImText] = ["Copy", "Retry", "Edit", "Branch"]
+  static let actionNames = ["copy", "retry", "edit", "branch"]
 
   static let stories: [StorySpec] = [
     StorySpec("Assistant"),
@@ -33,6 +39,8 @@ enum ChatMessageStory {
     ]),
     StorySpec("System", [("role", .option("system")), ("body", .text("Conversation compacted"))]),
     StorySpec("Rewound", [("dimmed", .bool(true))]),
+    StorySpec("Streaming", [("streaming", .bool(true)), ("body", .text(""))]),
+    StorySpec("Actions", [("actions", .bool(true))], play: [.hover("Claude"), .click("Copy"), .expectAction("copy")]),
   ]
 
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
@@ -42,20 +50,33 @@ enum ChatMessageStory {
     default: .assistant
     }
     let text = ImText(args[text: body])
+    let empty = args[text: body].isEmpty
+    let hasActions = args[bool: actions]
     ui.chatMessage(
-      role: kind, title: ImText(args[text: title]), detail: ImText(args[text: detail]), dimmed: args[bool: dimmed], .frame(width: 420)
+      role: kind, title: ImText(args[text: title]), detail: ImText(args[text: detail]), dimmed: args[bool: dimmed],
+      streaming: args[bool: streaming], .frame(width: 420)
     ) {
-      if kind == .system {
+      if empty {
+      } else if kind == .system {
         ui.text(text, role: .callout, color: .tertiaryLabel, .frame(maxWidth: .infinity, alignment: .center))
       } else {
         ui.text(text)
+      }
+    } actions: {
+      guard hasActions else { return }
+      for (i, label) in actionLabels.enumerated() {
+        if ui.button(label, style: .borderless) { env.action(actionNames[i]) }
       }
     }
   }
 
   static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
     let kind = ["user", "assistant", "system"][args[option: role]]
-    out.write("ui.chatMessage(role: .\(kind), title: \(swiftString(args[text: title]))) {\n  ui.text(\(swiftString(args[text: body])))\n}")
+    let streams = args[bool: streaming] ? ", streaming: true" : ""
+    out.write("ui.chatMessage(role: .\(kind), title: \(swiftString(args[text: title]))\(streams)) {\n  ui.text(\(swiftString(args[text: body])))\n}")
+    if args[bool: actions] {
+      out.write(" actions: {\n  if ui.button(\"Copy\", style: .borderless) { copy() }\n  if ui.button(\"Retry\", style: .borderless) { retry() }\n}")
+    }
   }
 }
 

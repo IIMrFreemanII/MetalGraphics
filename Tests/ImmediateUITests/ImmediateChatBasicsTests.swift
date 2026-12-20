@@ -15,6 +15,8 @@ final class ImmediateChatBasicsTests: XCTestCase {
     var chosen: Int?
     var expanded = false
     var toggles = 0
+    var copies = 0
+    var streaming = true
   }
 
   nonisolated static let badges: [ImText] = ["M", "M", "K"]
@@ -207,6 +209,75 @@ final class ImmediateChatBasicsTests: XCTestCase {
     let plain = ink(dimmed: false)
     let faded = ink(dimmed: true)
     XCTAssertNotEqual(plain, faded)
+  }
+
+  /// How far the pixels across `rect` are from the window's background: the ink drawn there.
+  private func ink(_ h: ImmediateHarness, in rect: float4) -> Int {
+    let bg = h.pixel(at: float2(2, 2))
+    var total = 0
+    for x in stride(from: rect.x, to: rect.x + rect.z, by: 1) {
+      let p = h.pixel(at: float2(x, rect.y + rect.w * 0.5))
+      total += abs(Int(p.x) - Int(bg.x)) + abs(Int(p.y) - Int(bg.y)) + abs(Int(p.z) - Int(bg.z))
+    }
+    return total
+  }
+
+  func testMessageActionsFadeInWhileHoveredAndAreReachableAtRest() throws {
+    let m = Model()
+    let h = ImmediateHarness(size: float2(460, 120)) { ui in
+      ui.zstack(.fill().background(.windowBackground).alignment(.topLeading)) {
+        ui.chatMessage(role: .assistant, title: "Claude", .frame(width: 420)) {
+          ui.text("Done.")
+        } actions: {
+          if ui.button("Copy", style: .borderless) { m.copies += 1 }
+          ui.button("Retry", style: .borderless)
+        }
+      }
+    }
+    h.step(frames: 2)
+    let copy = try XCTUnwrap(h.rect("Copy"), "recorded at rest, for automation")
+    let retry = try XCTUnwrap(h.rect("Retry"))
+    XCTAssertEqual(retry.x + retry.z, 420 - 10, accuracy: 1, "at the title row's end")
+    XCTAssertLessThan(copy.x, retry.x)
+    XCTAssertLessThan(ink(h, in: copy), 50, "faded out at rest")
+    let done = try XCTUnwrap(h.rect("Done."))
+    h.move(to: float2(done.x + done.z * 0.5, done.y + done.w * 0.5))
+    h.step(frames: 20)
+    XCTAssertGreaterThan(ink(h, in: copy), 500, "shown while the message is hovered")
+    h.tap("Copy")
+    XCTAssertEqual(m.copies, 1)
+    h.step(frames: 20)
+    XCTAssertGreaterThan(ink(h, in: copy), 500, "the pointer on a button keeps the message hovered")
+    h.move(to: float2(450, 115))
+    h.step(frames: 20)
+    XCTAssertLessThan(ink(h, in: copy), 50)
+  }
+
+  func testAMessageWithNoActionsKeepsItsTitleRow() throws {
+    let h = ImmediateHarness(size: float2(460, 120)) { ui in
+      ui.vstack(.fill().alignment(.topLeading)) {
+        ui.chatMessage(role: .user, title: "You", detail: "sent mid-turn", .frame(width: 420)) { ui.text("Move it left.") }
+      }
+    }
+    let detail = try XCTUnwrap(h.rect("sent mid-turn"))
+    XCTAssertEqual(detail.x + detail.z, 420 - 10, accuracy: 0.5, "an empty actions row takes no room")
+  }
+
+  func testStreamingDotsStepOnWakesAndStopWhenOff() throws {
+    let m = Model()
+    let h = ImmediateHarness(size: float2(460, 80)) { ui in
+      ui.zstack(.fill().background(.windowBackground).alignment(.topLeading)) {
+        ui.chatMessage(role: .assistant, title: "Claude", streaming: m.streaming, .frame(width: 420)) {}
+      }
+    }
+    h.step(frames: 2)
+    XCTAssertNotNil(h.context.nextWake, "the dots ask for their next step")
+    XCTAssertFalse(h.context.wantsFrame, "by a wake, not every frame")
+    m.streaming = false
+    h.content.invalidateRender()
+    h.step(frames: 2)
+    XCTAssertNil(h.context.nextWake, "nothing to wake for once the dots are gone")
+    XCTAssertTrue(h.isIdle)
   }
 
   // MARK: Thinking block
