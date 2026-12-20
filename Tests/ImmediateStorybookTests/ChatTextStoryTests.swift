@@ -31,7 +31,7 @@ final class ChatTextStoryTests: StorybookTestCase {
   }
 
   func testStoryNamesAreTheRetainedOnes() {
-    XCTAssertEqual(self.stories(of: "MarkdownText").map(\.story), ["Reply", "Streaming", "Links"])
+    XCTAssertEqual(self.stories(of: "MarkdownText").map(\.story), ["Reply", "Streaming", "Links", "Code", "Rich", "Image"])
     XCTAssertEqual(self.stories(of: "DiffView").map(\.story), ["Default", "Folded"])
   }
 
@@ -49,7 +49,7 @@ final class ChatTextStoryTests: StorybookTestCase {
         }
       }
     }
-    XCTAssertEqual(drawn, 2 * 5)
+    XCTAssertEqual(drawn, 2 * 8)
   }
 
   func testEveryPlayFunctionPasses() async throws {
@@ -65,7 +65,7 @@ final class ChatTextStoryTests: StorybookTestCase {
         played += 1
       }
     }
-    XCTAssertEqual(played, 1, "the Links story has a play function")
+    XCTAssertEqual(played, 2, "the Links and Code stories have play functions")
   }
 
   func testTappingALinkLogsLinkTapped() async throws {
@@ -113,5 +113,16 @@ final class ChatTextStoryTests: StorybookTestCase {
   }
 
   func testGoldenMarkdownText() throws { try self.golden("MarkdownText") }
+
+  /// The code block's bar and highlighting, and the table, tasks, rule and lists.
+  func testGoldenMarkdownCodeAndRich() throws {
+    for story in ["Code", "Rich", "Image"] {
+      let id = try XCTUnwrap(self.stories(of: "MarkdownText").first { $0.story == story })
+      for (appearance, name) in [(1, "light"), (2, "dark")] {
+        try self.show(id, appearance: appearance)
+        assertSnapshot(self.window.snapshot(of: self.canvasRect), named: "MarkdownText-\(story)-\(name)", testCase: self)
+      }
+    }
+  }
   func testGoldenDiffView() throws { try self.golden("DiffView") }
 }

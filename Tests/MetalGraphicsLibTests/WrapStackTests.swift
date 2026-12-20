@@ -118,6 +118,7 @@ final class WrapStackTests: XCTestCase {
     }
     assertSnapshot(h.snapshot(), named: "wrap-chips-light", testCase: self)
     h.context.setTheme(.dark)
+    defer { h.context.setTheme(.light) }
     h.step()
     assertSnapshot(h.snapshot(), named: "wrap-chips-dark", testCase: self)
   }

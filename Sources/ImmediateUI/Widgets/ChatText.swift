@@ -21,12 +21,22 @@ public struct MarkdownLinkLook: Sendable, Equatable {
   }
 }
 
-/// What `markdownText` reports about its links, by their index in `MarkdownDocument` order.
+/// What `markdownText` reports about its links, by their index in `MarkdownDocument` order,
+/// and its code blocks' Copy, by code block index.
 public enum MarkdownLinkEvent: Equatable, Sendable {
   /// The link was clicked (the frame it was).
   case tapped(Int)
   /// The pointer is over this link, or left one (nil).
   case hovered(Int?)
+  /// Code block `index`'s Copy was clicked: its code is on the pasteboard (`Pasteboard.write`).
+  case copiedCode(Int)
+}
+
+/// A code block as `markdownText` hands it to its `codeActions`: which one, and its language.
+/// `MarkdownDocument.code(ofCodeBlock:)` gives its code.
+public struct MarkdownCodeRef: BitwiseCopyable, Sendable {
+  public var index: Int
+  public var language: ImText
 }
 
 /// A markdown source, parsed into what a frame draws: per block, the styled runs of its text in
@@ -44,6 +54,7 @@ public final class MarkdownDocument: @unchecked Sendable {
   /// How many times the text was parsed: what a test reads to see that an unchanged text was not.
   public private(set) var parseCount = 0
   private let linkLook: ((URL) -> MarkdownLinkLook?)?
+  private let codeStyler: (String) -> TextStyler?
   private(set) var blocks: [Block] = []
   /// Every link in order: which block, and which of the block's links.
   private(set) var links: [LinkRef] = []
@@ -71,13 +82,31 @@ public final class MarkdownDocument: @unchecked Sendable {
     var linkColors: [float4] = []
     /// A link with no look: underlined always, not only under the pointer.
     var linkAlwaysUnderlined: [Bool] = []
+    /// A code block: its index among the code blocks, each run's token (the runs are its
+    /// highlighted code), the appearance its colours were last given for, and when Copy was last
+    /// clicked (on the frame clock; negative for never).
+    var codeIndex = -1
+    var codeTokens: [TextToken] = []
+    var codeAppearance: Appearance?
+    var copiedAt: Double = -1
+    /// A table: each cell's runs, row by row (the header first), and each column's widest cell
+    /// in characters (the body face is monospaced: what the column's width is made from).
+    var cells: [RichTextRuns] = []
+    var columnChars: [Int32] = []
 
     init(_ source: MarkdownBlock) { self.source = source }
   }
 
-  public init(_ text: String = "", linkLook: ((URL) -> MarkdownLinkLook?)? = nil) {
+  /// `codeStyler` picks a code block's highlighter by its fence's language (Swift and Markdown
+  /// built in); its tokens take the theme's editor colours, given again when the appearance
+  /// changes.
+  public init(
+    _ text: String = "", linkLook: ((URL) -> MarkdownLinkLook?)? = nil,
+    codeStyler: @escaping (String) -> TextStyler? = MarkdownCode.builtInStyler
+  ) {
     self.text = text
     self.linkLook = linkLook
+    self.codeStyler = codeStyler
     self.serial = Self.nextSerial
     Self.nextSerial += 1
     self.parse()
@@ -107,6 +136,17 @@ public final class MarkdownDocument: @unchecked Sendable {
     return String(decoding: UnsafeRawBufferPointer(start: text.pointer, count: Int(text.length)), as: UTF8.self)
   }
 
+  /// How many code blocks the text has.
+  public var codeBlockCount: Int { self.blocks.reduce(0) { $0 + ($1.codeIndex >= 0 ? 1 : 0) } }
+
+  /// The code of code block `index`.
+  public func code(ofCodeBlock index: Int) -> String {
+    for block in self.blocks where block.codeIndex == index {
+      if case .code(_, let code) = block.source { return code }
+    }
+    return ""
+  }
+
   /// The kinds of block in order, for tests and tooling.
   public var blockSources: [MarkdownBlock] { self.blocks.map(\.source) }
 
@@ -132,11 +172,19 @@ public final class MarkdownDocument: @unchecked Sendable {
     let parsed = MarkdownBlock.parse(self.text)
     var next: [Block] = []
     next.reserveCapacity(parsed.count)
+    var codeIndex = 0
     for (index, source) in parsed.enumerated() {
-      if index < self.blocks.count, self.blocks[index].source == source {
+      var code = -1
+      if case .code = source {
+        code = codeIndex
+        codeIndex += 1
+      }
+      if index < self.blocks.count, self.blocks[index].source == source, self.blocks[index].codeIndex == code {
         next.append(self.blocks[index])
       } else {
-        next.append(self.makeBlock(source))
+        let block = self.makeBlock(source)
+        block.codeIndex = code
+        next.append(block)
       }
     }
     self.blocks = next
@@ -157,12 +205,50 @@ public final class MarkdownDocument: @unchecked Sendable {
     case .item(_, let marker, let text):
       block.aux.append(marker)
       self.fill(block, text, role: .body, color: .label)
+    case .task(_, _, let text):
+      block.aux.append(" ")
+      self.fill(block, text, role: .body, color: .label)
     case .quote(let text):
       self.fill(block, text, role: .body, color: .secondaryLabel)
-    case .code(let code):
-      block.aux.append(code)
+    case .code(let language, let code):
+      block.aux.append(code.isEmpty ? " " : code)
+      block.aux.append(language.isEmpty ? "code" : language)
+      for run in MarkdownCode.runs(code, styler: self.codeStyler(language)) where block.runs.append(run.text, role: .monoSmall) >= 0 {
+        block.codeTokens.append(run.token)
+      }
+    case .rule:
+      break
+    case .image(let alt, let source):
+      block.aux.append(alt.isEmpty ? source : alt)
+      block.aux.append(source)
+    case .table(let table):
+      block.columnChars = Array(repeating: 0, count: table.header.count)
+      for (r, row) in ([table.header] + table.rows).enumerated() {
+        for (c, cell) in row.enumerated() {
+          let runs = RichTextRuns()
+          var chars = 0
+          for span in MarkdownInline.parse(cell) {
+            runs.append(
+              span.text, role: span.code ? .monoSmall : .body, weight: r == 0 ? .semibold : (span.bold ? .bold : nil),
+              italic: span.italic, strikethrough: span.strikethrough, color: .label)
+            chars += span.text.count
+          }
+          block.cells.append(runs)
+          block.columnChars[c] = max(block.columnChars[c], Int32(chars))
+        }
+      }
     }
     return block
+  }
+
+  /// Gives a code block's runs the editor colours of `theme`, when its appearance is not the one
+  /// they were given for: a recolour, nothing is shaped again.
+  func colourCode(_ block: Block, _ theme: Theme) {
+    guard block.codeAppearance != theme.appearance else { return }
+    block.codeAppearance = theme.appearance
+    for (run, token) in block.codeTokens.enumerated() {
+      block.runs.setPaint(run, color: theme.editor[token]?.foreground ?? .label)
+    }
   }
 
   /// Makes the runs of one block's inline markup.
@@ -174,9 +260,9 @@ public final class MarkdownDocument: @unchecked Sendable {
       if span.code { runRole = .monoSmall }
       if span.bold { runWeight = .bold }
       var underline = false
-      var strike = false
+      var strike = span.strikethrough
       var underlineColor: float4 = .clear
-      var strikeColor: float4 = .clear
+      var strikeColor: float4 = span.strikethrough ? color : .clear
       var look: MarkdownLinkLook?
       if let url = span.url {
         look = self.linkLook?(url)
@@ -217,6 +303,18 @@ public final class MarkdownDocument: @unchecked Sendable {
 /// A `MarkdownText`'s sizes, from the theme and the retained component's values.
 enum ChatTextMetrics {
   static let codePadding: Float = 8
+  static let codeBarHeight: Float = 26
+  static let codeBarInset: Float = 8
+  static let copiedDuration: Double = 1.5
+  static let checkboxSide: Float = 12
+  static let checkSide: Float = 8
+  static let checkboxTop: Float = 3
+  static let ruleInset: Float = 4
+  static let cellPaddingX: Float = 8
+  static let cellPaddingY: Float = 4
+  static let tableBorder: Float = 0.5
+  /// The body face's advance, in ems: JetBrains Mono is monospaced, 600 units of 1000.
+  static let monoAdvance: Float = 0.6
   static let markerWidth: Float = 16
   static let itemSpacing: Float = 6
   static let levelInset: Float = 16
@@ -237,19 +335,31 @@ extension ImmediateContext {
   ///     if let event = ui.markdownText(document, .frame(width: 420)) {
   ///       if case .tapped(let link) = event { select(document.url(ofLink: link)) }
   ///     }
+  ///
+  /// Code blocks have a bar with their language, what `codeActions` records (AIStudio's Run)
+  /// and Copy, which writes the code to the pasteboard, shows "Copied" for 1.5 s and reports
+  /// `.copiedCode(index)`. Tables, task lists, rules and three list levels are drawn as the
+  /// retained `MarkdownText` draws them; a table's columns are as wide as their widest cell in
+  /// the monospaced body face. An image block calls `image` with its alt text and source to
+  /// record it; when that records nothing, the alt text is shown.
   @discardableResult
-  public func markdownText(_ document: MarkdownDocument, _ style: Style = .none) -> MarkdownLinkEvent? {
+  public func markdownText(
+    _ document: MarkdownDocument, _ style: Style = .none, codeActions: (MarkdownCodeRef) -> Void = { _ in },
+    image: (_ alt: ImText, _ source: ImText) -> Void = { _, _ in }
+  ) -> MarkdownLinkEvent? {
     var tapped = -1
     var hovered = -1
+    var copied = -1
     self.id(document.serial) {
       self.open(.vstack, style.spacing(self.theme.spacing.xs).alignment(.leading), align: float2(0, 0.5))
       for b in 0..<document.blocks.count {
         self.id(index: b) {
-          self.markdownBlock(document, b, &hovered, &tapped)
+          self.markdownBlock(document, b, &hovered, &tapped, &copied, codeActions, image)
         }
       }
       self.close()
     }
+    if copied >= 0 { return .copiedCode(copied) }
     if tapped >= 0 {
       self.requestFrame()
       return .tapped(tapped)
@@ -261,12 +371,47 @@ extension ImmediateContext {
     return nil
   }
 
-  private func markdownBlock(_ document: MarkdownDocument, _ index: Int, _ hovered: inout Int, _ tapped: inout Int) {
+  private func markdownBlock(
+    _ document: MarkdownDocument, _ index: Int, _ hovered: inout Int, _ tapped: inout Int, _ copied: inout Int,
+    _ codeActions: (MarkdownCodeRef) -> Void, _ image: (ImText, ImText) -> Void
+  ) {
     let block = document.blocks[index]
     let theme = self.theme
     switch block.source {
     case .paragraph, .heading:
       self.markdownInline(document, index, block, Style(), &hovered, &tapped)
+    case .task(let level, let checked, _):
+      self.open(
+        .hstack,
+        Style().spacing(ChatTextMetrics.itemSpacing).padding(top: 0, leading: Float(level) * ChatTextMetrics.levelInset, bottom: 0, trailing: 0)
+          .alignment(.topLeading), align: float2(0, 0))
+      self.box(Style().frame(width: ChatTextMetrics.markerWidth, alignment: .topLeading).padding(top: ChatTextMetrics.checkboxTop, leading: 0, bottom: 0, trailing: 0)) {
+        let side = ChatTextMetrics.checkboxSide
+        if checked {
+          self.box(Style().frame(width: side, height: side).background(.accent).cornerRadius(theme.radii.xs)) {
+            self.icon(.checkmark, size: ChatTextMetrics.checkSide, color: .accentForeground)
+          }
+        } else {
+          self.box(Style().frame(width: side, height: side).border(.border, width: 1).cornerRadius(theme.radii.xs))
+        }
+      }
+      self.markdownInline(document, index, block, Style(), &hovered, &tapped)
+      self.close()
+    case .rule:
+      self.divider(thickness: 1, Style().padding(top: ChatTextMetrics.ruleInset, leading: 0, bottom: ChatTextMetrics.ruleInset, trailing: 0))
+    case .image:
+      let before = self.nodes.count
+      image(block.aux.text(ofRun: 0), block.aux.text(ofRun: 1))
+      if self.nodes.count == before {
+        var italic = theme.typography.body
+        italic.isItalic = true
+        self.appendText(block.aux.text(ofRun: 0), role: self.font(italic), color: .tertiaryLabel, lineLimit: 0, style: Style())
+      }
+    case .table(let table):
+      self.markdownTable(block, table, theme)
+    case .code:
+      document.colourCode(block, theme)
+      self.markdownCode(block, theme, &copied, codeActions)
     case .item(let level, _, _):
       self.open(
         .hstack,
@@ -283,12 +428,85 @@ extension ImmediateContext {
       self.markdownInline(
         document, index, block, Style().padding(top: 0, leading: ChatTextMetrics.quoteInset, bottom: 0, trailing: 0), &hovered, &tapped)
       self.close()
-    case .code:
-      self.appendText(
-        block.aux.text(ofRun: 0), role: .monoSmall, color: .label, lineLimit: 0,
-        style: Style().frame(maxWidth: .infinity, alignment: .leading).padding(ChatTextMetrics.codePadding)
-          .background(.fill).cornerRadius(theme.radii.sm))
     }
+  }
+
+  /// A code block: its bar (language, the app's actions, Copy) over its highlighted code.
+  private func markdownCode(
+    _ block: MarkdownDocument.Block, _ theme: Theme, _ copied: inout Int, _ codeActions: (MarkdownCodeRef) -> Void
+  ) {
+    self.open(.vstack, Style().fill(.horizontal).background(.fill).cornerRadius(theme.radii.sm), align: float2(0, 0))
+    self.open(
+      .hstack,
+      Style().frame(height: ChatTextMetrics.codeBarHeight).fill(.horizontal).spacing(ChatTextMetrics.itemSpacing)
+        .padding(horizontal: ChatTextMetrics.codeBarInset), align: float2(0, 0.5))
+    let language = block.aux.text(ofRun: 1)
+    self.appendText(language, role: .subheadline, color: .secondaryLabel, lineLimit: 1, style: Style())
+    self.spacer()
+    codeActions(MarkdownCodeRef(index: block.codeIndex, language: language))
+    let showsCopied = block.copiedAt >= 0 && self.time - block.copiedAt < ChatTextMetrics.copiedDuration
+    if showsCopied { self.wake(at: block.copiedAt + ChatTextMetrics.copiedDuration) }
+    let clicked = self.button("Copy", style: .borderless) {
+      self.animatedIcon(.copyCheck, active: showsCopied, color: .accent)
+      self.appendText(showsCopied ? "Copied" : "Copy", role: .body, color: .accent, lineLimit: 1, style: Style())
+    }
+    if clicked {
+      Pasteboard.write(self.codeString(block))
+      block.copiedAt = self.time
+      copied = block.codeIndex
+      self.requestFrame()
+    }
+    self.close()
+    self.divider()
+    if block.runs.count > 0 {
+      self.richText(block.runs, id: "code", Style().frame(maxWidth: .infinity, alignment: .leading).padding(ChatTextMetrics.codePadding))
+    } else {
+      self.box(Style().frame(height: ChatTextMetrics.codePadding * 2))
+    }
+    self.close()
+  }
+
+  /// A code block's code, as a string: only on a Copy.
+  private func codeString(_ block: MarkdownDocument.Block) -> String {
+    if case .code(_, let code) = block.source { return code }
+    return ""
+  }
+
+  /// A pipe table: rows of cells as wide as their column's widest, in an outline, the header on
+  /// the fill and a hairline between rows.
+  private func markdownTable(_ block: MarkdownDocument.Block, _ table: MarkdownTable, _ theme: Theme) {
+    let columns = table.header.count
+    let advance = theme.typography.body.size * ChatTextMetrics.monoAdvance
+    self.open(
+      .vstack, Style().border(.separator, width: ChatTextMetrics.tableBorder).cornerRadius(theme.radii.sm).clipped(),
+      align: float2(0, 0))
+    for r in 0...table.rows.count {
+      if r > 0 { self.divider(thickness: ChatTextMetrics.tableBorder) }
+      self.id(index: r) {
+        var row = Style()
+        if r == 0 { row = row.background(.fill) }
+        self.open(.hstack, row, align: float2(0, 0))
+        for c in 0..<columns {
+          let width = Float(block.columnChars[c]) * advance + 2 * ChatTextMetrics.cellPaddingX
+          let x: Float = switch table.alignments[c] {
+          case .leading: 0
+          case .center: 0.5
+          case .trailing: 1
+          }
+          self.id(index: c) {
+            self.box(
+              Style().frame(minWidth: width).frame(maxHeight: .infinity)
+                .padding(horizontal: ChatTextMetrics.cellPaddingX, vertical: ChatTextMetrics.cellPaddingY)
+                .alignment(Alignment(x, 0))
+            ) {
+              self.richText(block.cells[r * columns + c], id: "cell")
+            }
+          }
+        }
+        self.close()
+      }
+    }
+    self.close()
   }
 
   /// A block's runs as one rich text; with links, in a box that holds a hit node over each.

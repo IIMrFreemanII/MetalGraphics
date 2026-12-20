@@ -36,6 +36,36 @@ enum MarkdownTextStory {
     StorySpec(
       "Links", layout: .padded, [("markdown", .text("Open [Cube](ref:cube), [Key Light](ref:light) or [Old Sphere](ref:gone)."))],
       play: [.hover("Cube"), .click("Cube"), .expectAction("link tapped")]),
+    StorySpec("Code", layout: .padded, [("markdown", .text("""
+      Here is the shading:
+
+      ```swift
+      // Lambert, clamped
+      let shade = max(dot(n, l), 0.0)
+      print(shade)
+      ```
+      """))],
+      play: [.click("Copy"), .expectAction("code copied"), .click("Run"), .expectAction("run")]),
+    StorySpec("Rich", layout: .padded, [("markdown", .text("""
+      | Pass | Time | Budget |
+      |:-----|:----:|-------:|
+      | Layout | 0.4 ms | 1 ms |
+      | Draw | 1.2 ms | 4 ms |
+
+      - [x] Parse the reply
+      - [ ] Highlight ~~every~~ the code blocks
+
+      ---
+
+      1. Layout
+        - Stacks
+          - Wrap
+      """))]),
+    StorySpec("Image", layout: .padded, [("markdown", .text("""
+      The render:
+
+      ![A render of the cube](cube.png)
+      """))]),
   ]
 
   /// How the app styles its links: the retained story's `linkStyle`.
@@ -54,9 +84,18 @@ enum MarkdownTextStory {
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     let document = Self.document
     document.setText(args[text: markdown])
-    switch ui.markdownText(document, .frame(width: 420)) {
+    let event = ui.markdownText(document, .frame(width: 420)) { _ in
+      if ui.button("Run", style: .borderless) { env.action("run") }
+    } image: { _, source in
+      // The retained story's provider: a tinted card the size the image would be, named by its source.
+      ui.box(.frame(width: 240, height: 135).background(.hue(.indigo).withAlpha(0.18)).cornerRadius(ui.theme.radii.md)) {
+        ui.text(source, role: .callout, color: .secondaryLabel)
+      }
+    }
+    switch event {
     case .tapped(let link)?: env.action("link tapped", document.url(ofLink: link).absoluteString)
     case .hovered(let link)?: env.action("link hovered", link.map { document.url(ofLink: $0).absoluteString } ?? "nil")
+    case .copiedCode(let index)?: env.action("code copied", "\(index)")
     case nil: break
     }
   }
@@ -69,7 +108,7 @@ enum MarkdownTextStory {
   static func register(_ builder: inout CatalogBuilder) {
     builder.component(
       .chat, "MarkdownText",
-      summary: "A markdown subset: paragraphs, headings, lists, code, quotes, bold, italic, `code` and links. Links answer taps and hovers, and the app styles them.",
+      summary: "Markdown: paragraphs, headings, three levels of lists and task lists, highlighted code with Copy and the app's actions, tables, rules, images, quotes, bold, italic, strikethrough, `code` and links. Links answer taps and hovers, and the app styles them.",
       source: "Sources/ImmediateUI/Widgets/ChatText.swift",
       args: args, stories: stories, render: render, snippet: snippet)
   }
