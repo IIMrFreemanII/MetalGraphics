@@ -155,6 +155,24 @@ extension ImmediateContext {
           fit = 0
           least = 0
         }
+      case .wrap:
+        // Across: its ideal is one line of everything, and it can narrow to its widest child.
+        // Down, once every width is final: its lines, broken as `place` breaks them.
+        if axis == 0 {
+          var c = firstChild[i]
+          var count = 0
+          while c >= 0 {
+            if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
+            fit += size[Int(c)].x
+            least = max(least, minSize[Int(c)].x)
+            count += 1
+            c = nextSibling[Int(c)]
+          }
+          if count > 1 { fit += s.spacing * Float(count - 1) }
+        } else {
+          fit = self.wrapLines(i, s, inner: size[i].x - (s.padding.y + s.padding.w), place: nil)
+          least = fit
+        }
       case .fits:
         // Along an axis it picks by, it is as big as its first candidate (the ideal) and can
         // shrink to its last; along the other, as big as the biggest still shown.
@@ -307,7 +325,17 @@ extension ImmediateContext {
       let scrolls = k == .scroll && main == axis
       if k == .fits { self.chooseFit(i, axis: axis, inner: inner) }
 
-      if main == axis && !scrolls {
+      if k == .wrap {
+        // Each child keeps its own size, no wider than a line; its lines are what it is.
+        if axis == 0 {
+          while c >= 0 {
+            if skipsLayout(flags[Int(c)]) { c = nextSibling[Int(c)]; continue }
+            let ci = Int(c)
+            if spec[ci].x.mode != .fixed { size[ci].x = max(min(size[ci].x, inner), minSize[ci].x) }
+            c = nextSibling[ci]
+          }
+        }
+      } else if main == axis && !scrolls {
         // Along the stack: everyone starts at their content size; spare room goes to the ones
         // that fill, a shortfall comes out of the ones that can shrink.
         var total: Float = 0
@@ -467,7 +495,9 @@ extension ImmediateContext {
       scroll = self.scrolls.values[payload].offset
     }
 
-    if main >= 0 {
+    if k == .wrap {
+      _ = self.wrapLines(i, s, inner: inner.x, place: (origin, childClip))
+    } else if main >= 0 {
       var content: Float = 0
       var count = 0
       var c = firstChild[i]
@@ -531,6 +561,89 @@ extension ImmediateContext {
         c = nextSibling[ci]
       }
     }
+  }
+
+  /// Breaks the children of the `wrap` node `i` into lines `inner` wide, as greedily as the
+  /// retained `WrapStack`: a line ends before the child that would cross `inner`. Returns the
+  /// height of its lines. With `place`, also places each child: lines at `origin`, each along the
+  /// node's width by its horizontal alignment, each child in its line's height by the vertical.
+  /// Two walks over the children per line; nothing is kept between frames.
+  private func wrapLines(_ i: Int, _ s: LayoutSpec, inner: Float, place: (origin: float2, clip: float4)?) -> Float {
+    let flags = self.nodes.flags.base, size = self.nodes.size.base, spec = self.nodes.spec.base
+    let nextSibling = self.nodes.nextSibling.base, rect = self.nodes.rect.base, clip = self.nodes.clip.base
+    let lineSpacing = Float(bitPattern: UInt32(bitPattern: self.nodes.payload[i]))
+    var widest: Float = 0
+    var top: Float = 0
+    var lines = 0
+    var start = self.nodes.firstChild[i]
+    // The lines' widths are needed to align them, so a placing walk measures the widest first.
+    if let _ = place, s.align.x > 0 {
+      widest = self.wrapLines(i, s, inner: inner, place: nil, widest: true)
+    }
+    while start >= 0 {
+      if skipsLayout(flags[Int(start)]) { start = nextSibling[Int(start)]; continue }
+      var c = start
+      var end: Int32 = -1
+      var width: Float = 0
+      var height: Float = 0
+      var first = true
+      while c >= 0 {
+        let ci = Int(c)
+        if skipsLayout(flags[ci]) { c = nextSibling[ci]; continue }
+        let w = size[ci].x
+        let next = first ? w : width + s.spacing + w
+        if !first, next > inner + 0.001 { break }
+        width = next
+        height = max(height, size[ci].y)
+        first = false
+        c = nextSibling[ci]
+      }
+      end = c
+      if let place {
+        var x = place.origin.x + (widest - width) * (s.align.x > 0 ? s.align.x : 0)
+        var p = start
+        while p != end {
+          let pi = Int(p)
+          if !skipsLayout(flags[pi]) {
+            let cs = size[pi]
+            let at = float2(x, place.origin.y + top + (height - cs.y) * s.align.y) + spec[pi].offset
+            rect[pi] = float4(at.x, at.y, cs.x, cs.y)
+            clip[pi] = place.clip
+            x += cs.x + s.spacing
+          }
+          p = nextSibling[pi]
+        }
+      }
+      widest = max(widest, width)
+      top += height + lineSpacing
+      lines += 1
+      start = end
+    }
+    return lines > 0 ? top - lineSpacing : 0
+  }
+
+  /// `wrapLines`' widest line, for aligning lines on the placing walk.
+  private func wrapLines(_ i: Int, _ s: LayoutSpec, inner: Float, place: (origin: float2, clip: float4)?, widest: Bool) -> Float {
+    let flags = self.nodes.flags.base, size = self.nodes.size.base, nextSibling = self.nodes.nextSibling.base
+    var result: Float = 0
+    var width: Float = 0
+    var first = true
+    var c = self.nodes.firstChild[i]
+    while c >= 0 {
+      let ci = Int(c)
+      c = nextSibling[ci]
+      if skipsLayout(flags[ci]) { continue }
+      let w = size[ci].x
+      let next = first ? w : width + s.spacing + w
+      if !first, next > inner + 0.001 {
+        result = max(result, width)
+        width = w
+      } else {
+        width = next
+      }
+      first = false
+    }
+    return max(result, width)
   }
 
   /// Where the baseline of node `c` lies, down from its top: the first line's (the last's with

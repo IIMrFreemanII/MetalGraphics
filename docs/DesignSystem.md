@@ -125,6 +125,10 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   tiles (selected on `.selection` with an `.accent` icon) beside the shown panel; clicking the shown
   tile collapses it to the column (`DockRail` story, `docs/Docking.md`). Its icons: `ThemeIcon`
   `layers`, `inspector`, `sun`, `photo`, `plus`, `ellipsis`, `sparkle`, `shading`, `refresh`.
+- **`WrapStack(alignment:spacing:lineSpacing:)`** (and `ui.wrapStack`): chips, tags and
+  suggestions left to right, wrapping onto the next line when the width runs out. Each child at
+  its ideal size, no wider than a line; the stack as wide as its widest line. `alignment.horizontal`
+  places the lines, `alignment.vertical` each child within its line. A chip row's gaps are 6 pt.
 - **`KindBadge("S", color: .hue(.badgeStruct))`**: a symbol's kind, 16 pt, white letter.
 - **`Chart { LineMark(…); BarMark(…) }`** (and `ui.chart`): the marks grammar of `docs/Charts.md`:
   plot padding 8, grid lines 1 pt in `.separator`, tick labels in footnote type in

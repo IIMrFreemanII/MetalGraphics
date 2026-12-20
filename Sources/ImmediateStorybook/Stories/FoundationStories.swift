@@ -45,6 +45,12 @@ enum FoundationStories {
       args: DividerStory.args, stories: DividerStory.stories, render: DividerStory.render, snippet: DividerStory.snippet
     )
     builder.component(
+      .foundations, "WrapStack",
+      summary: "Children left to right, wrapping onto the next line when the width runs out: chips, tags, suggestions.",
+      source: "Sources/ImmediateUI/Widgets/Containers.swift",
+      args: WrapStackStory.args, stories: WrapStackStory.stories, render: WrapStackStory.render, snippet: WrapStackStory.snippet
+    )
+    builder.component(
       .foundations, "ScrollIndicator", summary: "A scroll view's bar, on its own: 5 points wide, capsule ended.",
       source: "Sources/ImmediateUI/Widgets/ListRow.swift",
       args: ScrollIndicatorStory.args, stories: ScrollIndicatorStory.stories, render: ScrollIndicatorStory.render,
@@ -418,6 +424,47 @@ enum DividerStory {
     } else {
       out.write("ui.divider(thickness: \(foundationNumber(args[number: thickness])))")
     }
+  }
+}
+
+// MARK: - WrapStack
+
+enum WrapStackStory {
+  static let width = 0, spacing = 1, lineSpacing = 2, alignment = 3
+
+  static let args: [ArgSpec] = [
+    .number("width", 120 ... 480, step: 10, 280, "The width it is offered."),
+    .number("spacing", 0 ... 24, step: 1, 6, "Between neighbours on a line."),
+    .number("lineSpacing", 0 ... 24, step: 1, 6, "Between lines."),
+    .options("alignment", ["leading", "center", "trailing"], "leading", "Where each line sits in the stack's width."),
+  ]
+
+  static let stories: [StorySpec] = [
+    StorySpec("Chips"),
+    StorySpec("Centered", [("alignment", .option("center"))]),
+    StorySpec("Narrow", [("width", .number(140))]),
+  ]
+
+  /// The retained story's chips, in its order.
+  static let labels: [ImText] = ["Swift", "Metal", "Shaders", "A longer suggestion", "UI", "Layout", "Wrap", "Chips and tags"]
+  static let alignments: [Alignment] = [.topLeading, .top, .topTrailing]
+  static let alignmentNames: [String] = ["topLeading", "top", "topTrailing"]
+
+  static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
+    ui.box(.frame(width: args[float: width], alignment: .topLeading)) {
+      ui.wrapStack(
+        spacing: args[float: spacing], lineSpacing: args[float: lineSpacing], alignment: alignments[args[option: alignment]]
+      ) {
+        for label in labels {
+          var on = false
+          _ = ui.toggleChip(label, isOn: &on)
+        }
+      }
+    }
+  }
+
+  static func snippet(_ args: borrowing StoryArgs, _ out: inout [UInt8]) {
+    out.write("ui.wrapStack(spacing: \(foundationNumber(args[number: spacing])), lineSpacing: \(foundationNumber(args[number: lineSpacing])), alignment: .\(alignmentNames[args[option: alignment]])) {\n  ui.toggleChip(\"Swift\", isOn: &swift)\n  ui.toggleChip(\"Metal\", isOn: &metal)\n}")
   }
 }
 

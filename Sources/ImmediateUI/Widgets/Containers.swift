@@ -29,6 +29,21 @@ extension ImmediateContext {
     self.close()
   }
 
+  /// Children left to right, wrapping onto the next line when the width runs out: chips, tags,
+  /// suggestions. `WrapStack`'s immediate counterpart: `spacing` between neighbours on a line,
+  /// `lineSpacing` between lines; `alignment.horizontal` places each line, `alignment.vertical`
+  /// each child in its line's height. Each child is no wider than a line.
+  @inlinable
+  public func wrapStack(
+    spacing: Float = 8, lineSpacing: Float = 8, alignment: Alignment = .topLeading, _ style: Style = .none,
+    _ body: () -> Void
+  ) {
+    self.open(
+      .wrap, style, spacing: spacing, align: alignment.unit, payload: Int32(bitPattern: lineSpacing.bitPattern))
+    body()
+    self.close()
+  }
+
   /// A plain box around `body`, for a style (padding, a background) on a group.
   @inlinable
   public func box(_ style: Style = .none, _ body: () -> Void = {}) {

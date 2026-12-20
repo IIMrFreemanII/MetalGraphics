@@ -10,6 +10,9 @@ public enum NodeKind: UInt8, BitwiseCopyable, Sendable {
   case chart
   /// The candidates of `firstThatFits`: only the first that fits is laid out and shown.
   case fits
+  /// Children left to right, wrapping onto the next line (`wrapStack`): its payload is the line
+  /// spacing's bit pattern, its spec's spacing the gap on a line.
+  case wrap
 }
 
 /// Per-node bits read by every pass.

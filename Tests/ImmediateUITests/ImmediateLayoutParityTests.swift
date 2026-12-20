@@ -90,6 +90,40 @@ final class ImmediateLayoutParityTests: XCTestCase {
     }
   }
 
+  /// `wrapStack` breaks lines where `WrapStack` does, and places each child on its line the same
+  /// way, leading and centred, with a child wider than a line narrowed to it.
+  func testWrapStackBreaksAndAlignsLikeTheRetainedOne() {
+    let size = float2(400, 300)
+    let widths: [Float] = [60, 90, 40, 120, 70, 50, 250, 30]
+    let heights: [Float] = [20, 24, 20, 28, 20, 22, 20, 20]
+    for alignment in [Alignment.topLeading, .top, .bottomTrailing] {
+      let tree = retained(size) {
+        WrapStack(alignment: alignment, spacing: 6, lineSpacing: 10) {
+          return widths.indices.map { i in Rectangle(.accent).frame(width: widths[i], height: heights[i]) }
+        }
+        .frame(width: 240, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      }
+      let h = ImmediateHarness(size: size) { ui in
+        ui.vstack(.alignment(.topLeading).fill()) {
+          ui.box(.frame(width: 240, alignment: .topLeading)) {
+            ui.wrapStack(spacing: 6, lineSpacing: 10, alignment: alignment) {
+              for i in widths.indices {
+                ui.id(index: i) { ui.rect(.accent, .frame(width: widths[i], height: heights[i]).help("chip \(i)")) }
+              }
+            }
+          }
+        }
+      }
+      let rects = all(Rectangle.self, in: tree)
+      XCTAssertEqual(rects.count, widths.count)
+      for i in widths.indices {
+        assertClose(h.rect("chip \(i)"), rect(rects[i]), "chip \(i), \(alignment)")
+      }
+      XCTAssertEqual(all(WrapStack.self, in: tree).first?.lineCount, 5)
+    }
+  }
+
   func testSpacerAndFixedFramesInNestedStacks() {
     let size = float2(400, 200)
     let tree = retained(size) {

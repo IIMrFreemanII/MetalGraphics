@@ -2,7 +2,7 @@ import MetalGraphicsLib
 import simd
 
 enum FoundationStories {
-  static let all: [ComponentStories] = [colors, palette, typography, glass, animatedIcon, divider, scrollIndicator, themeScope]
+  static let all: [ComponentStories] = [colors, palette, typography, glass, animatedIcon, divider, wrapStack, scrollIndicator, themeScope]
 
   static let colors = ComponentStories(
     .foundations, "Colors", summary: "Every colour role, as the theme resolves it in light and dark. Draw with roles, never literal colours.",
@@ -228,6 +228,39 @@ enum FoundationStories {
     },
     snippet: { args in "Divider(thickness: \(swiftNumber(args.number("thickness"))))" }
   )
+
+  static let wrapStack = ComponentStories(
+    .foundations, "WrapStack", summary: "Children left to right, wrapping onto the next line when the width runs out: chips, tags, suggestions.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Layout/WrapStack.swift",
+    args: [
+      ArgType("width", .number(120 ... 480, step: 10), .number(280), "The width it is offered."),
+      ArgType("spacing", .number(0 ... 24, step: 1), .number(6), "Between neighbours on a line."),
+      ArgType("lineSpacing", .number(0 ... 24, step: 1), .number(6), "Between lines."),
+      ArgType("alignment", .options(["leading", "center", "trailing"]), .option("leading"), "Where each line sits in the stack's width."),
+    ],
+    stories: [
+      Story("Chips"),
+      Story("Centered", ["alignment": .option("center")]),
+      Story("Narrow", ["width": .number(140)]),
+    ],
+    render: { args, _ in
+      let alignment: Alignment = switch args.option("alignment") {
+      case "center": .top
+      case "trailing": .topTrailing
+      default: .topLeading
+      }
+      return WrapStack(alignment: alignment, spacing: args.float("spacing"), lineSpacing: args.float("lineSpacing")) {
+        return wrapStackLabels.map { label in ToggleChip(label, isOn: false) }
+      }
+      .frame(width: args.float("width"), alignment: .topLeading)
+    },
+    snippet: { args in
+      "WrapStack(alignment: .\(args.option("alignment") == "center" ? "top" : args.option("alignment") == "trailing" ? "topTrailing" : "topLeading"), spacing: \(swiftNumber(args.number("spacing"))), lineSpacing: \(swiftNumber(args.number("lineSpacing")))) {\n  ToggleChip(\"Swift\", isOn: $swift)\n  ToggleChip(\"Metal\", isOn: $metal)\n}"
+    }
+  )
+
+  /// What the WrapStack stories lay out: chips of different widths.
+  static let wrapStackLabels = ["Swift", "Metal", "Shaders", "A longer suggestion", "UI", "Layout", "Wrap", "Chips and tags"]
 
   static let scrollIndicator = ComponentStories(
     .foundations, "ScrollIndicator", summary: "A scroll view's bar, on its own: 5 points wide, capsule ended.",

@@ -9,8 +9,8 @@ import MetalGraphicsTesting
 /// The Foundations group: every story selects and lays out in light and dark, every play function
 /// passes, and each component's first story has a golden in each appearance.
 final class FoundationStoryTests: StorybookTestCase {
-  private static let components = ["Colors", "Palette", "Typography", "Glass", "AnimatedIcon", "Divider", "ScrollIndicator", "ColorScheme"]
-  private static let storyCounts = [1, 1, 1, 2, 6, 1, 2, 2]
+  private static let components = ["Colors", "Palette", "Typography", "Glass", "AnimatedIcon", "Divider", "WrapStack", "ScrollIndicator", "ColorScheme"]
+  private static let storyCounts = [1, 1, 1, 2, 6, 1, 3, 2, 2]
 
   private var foundationStories: [StoryID] {
     Catalog.shared.allStories.filter { Self.components.contains($0.component) }
@@ -93,6 +93,7 @@ final class FoundationStoryTests: StorybookTestCase {
   func testGlassGolden() throws { try self.golden("Glass/Popover", "Glass") }
   func testAnimatedIconGolden() throws { try self.golden("AnimatedIcon/Every glyph", "AnimatedIcon") }
   func testDividerGolden() throws { try self.golden("Divider/In a column", "Divider") }
+  func testWrapStackGolden() throws { try self.golden("WrapStack/Chips", "WrapStack") }
   func testScrollIndicatorGolden() throws { try self.golden("ScrollIndicator/Vertical", "ScrollIndicator") }
   func testColorSchemeGolden() throws { try self.golden("ColorScheme/A dark card", "ColorScheme") }
 }
