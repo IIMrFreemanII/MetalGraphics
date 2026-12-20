@@ -53,11 +53,27 @@ nothing: tests read `host.placement`.
   (`Input.lostKeyFocus`), so no caret or focus ring stays in a field the keys no longer reach.
   A click back in the UI makes the `MetalWindowView` first responder again. `UIHarness` and apps'
   tests simulate it with `resignFirstResponder()`.
-- **Scrolling** (`NativeViewHost.Scrolling`). `.view` (the default): a scroll over the view goes to
-  it as AppKit sends it, and a view that does not scroll passes it up to the UI. A view that does
-  scroll (a web view, an `NSScrollView`) keeps it, at its edges too: AppKit gives no way to tell
-  a scroll it used from one it did not. `.ui`: every scroll over the view goes to the UI, for a view
-  that need not scroll, inside a list that does.
+- **Scrolling** (`NativeViewHost.Scrolling`). `.automatic` (the default): `.ui` while the view sits
+  in rows that scroll (a `LazyVStack`, a `ChatTranscript`; in immediate mode, any `scroll`, a
+  `chatTranscript`), `.view` anywhere else; each placement says which (`passesScroll`). `.view`: a
+  scroll over the view goes to it as AppKit sends it, and a view that does not scroll passes it up
+  to the UI. A view that does scroll (a web view, an `NSScrollView`) keeps it, at its edges too:
+  AppKit gives no way to tell a scroll it used from one it did not. `.ui`: every scroll over the
+  view goes to the UI, for a view that need not scroll, inside a list that does.
+
+## In a list's rows
+
+A `NativeView` in a lazy list's row (a transcript's web widget) is mounted and unmounted as the row
+is built and recycled, and its view hidden and shown with it. The host and its view outlive the
+element: keep the host in the model, one per turn, and hand it to the row each time `onCreate`
+makes it (a recycled row is made again and gets the same host, so the page is not reloaded).
+
+**Sized to its content.** `NativeView(host, sizing: .content)` (immediate:
+`ui.nativeView(host, sizesToContent: true)`) is as wide as it is offered and as tall as the host's
+`contentSize`, the `idealSize`'s height until the content says. `host.setContentSize(_:)`, from any
+thread (a web view's script message reporting `document.body.scrollHeight`), lays the retained
+elements showing it out again on their windows' threads; an unchanged size tells no one. An
+immediate frame reads `contentSize` as it records: ask the window for a frame when it changes.
 
 ## Limits
 

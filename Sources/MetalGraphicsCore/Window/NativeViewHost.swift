@@ -8,11 +8,15 @@ public struct NativeViewPlacement: Equatable, Sendable {
   /// window. The view is cut to it.
   public var clip: CGRect
   public var opacity: Float
+  /// A scroll over the view goes past it to the UI: its host scrolls `.ui`, or `.automatic` in a
+  /// list that scrolls.
+  public var passesScroll: Bool
 
-  public init(frame: CGRect, clip: CGRect, opacity: Float) {
+  public init(frame: CGRect, clip: CGRect, opacity: Float, passesScroll: Bool = false) {
     self.frame = frame
     self.clip = clip
     self.opacity = opacity
+    self.passesScroll = passesScroll
   }
 }
 
@@ -39,6 +43,19 @@ public final class NativeViewHost: @unchecked Sendable {
     /// Past the view to the UI, always: for a view that does not need to scroll, inside a list
     /// that does.
     case ui
+    /// `.ui` while the view sits in rows that scroll (a `LazyVStack`, a `ChatTranscript`, the
+    /// immediate `chatTranscript` or `scroll`), so a web widget in a chat does not trap the wheel;
+    /// `.view` anywhere else. The default.
+    case automatic
+
+    /// Whether a scroll over the view goes to the UI, for a view placed in scrolling rows or not.
+    public func passesScroll(inScrollingRows: Bool) -> Bool {
+      switch self {
+      case .view: false
+      case .ui: true
+      case .automatic: inScrollingRows
+      }
+    }
   }
 
   /// How far the view followed the UI: the time from a frame placing it to the main thread
@@ -64,15 +81,21 @@ public final class NativeViewHost: @unchecked Sendable {
   private var generation: UInt64 = 0
   private var measured = Lag()
 
+  /// The size its content asked for (`setContentSize`), and who is told when it changes.
+  private var reportedSize: CGSize?
+  private var sizeObservers: [ObjectIdentifier: (executor: ThreadExecutor, body: @Sendable () -> Void)] = [:]
+
   // The main thread's alone.
   nonisolated(unsafe) private var madeView: NSView?
+  /// Whether the placement applied last lets a scroll past the view.
+  nonisolated(unsafe) fileprivate var passesScroll = false
   nonisolated(unsafe) private var container: NativeClipView?
   nonisolated(unsafe) private var applied: UInt64 = 0
 
   /// A host whose view `make` builds on the main thread the first time it is shown. Can be made
   /// on any thread: inside a tree, or by the app on main.
   public init(
-    label: String? = nil, scrolling: Scrolling = .view, idealSize: CGSize = CGSize(width: 320, height: 240),
+    label: String? = nil, scrolling: Scrolling = .automatic, idealSize: CGSize = CGSize(width: 320, height: 240),
     _ make: @escaping @MainActor @Sendable () -> NSView
   ) {
     self.label = label
@@ -84,7 +107,7 @@ public final class NativeViewHost: @unchecked Sendable {
   /// A host for a view the app already made, on the main thread.
   @MainActor
   public convenience init(
-    _ view: NSView, label: String? = nil, scrolling: Scrolling = .view,
+    _ view: NSView, label: String? = nil, scrolling: Scrolling = .automatic,
     idealSize: CGSize = CGSize(width: 320, height: 240)
   ) {
     nonisolated(unsafe) let made = view
@@ -103,6 +126,36 @@ public final class NativeViewHost: @unchecked Sendable {
   /// Where the UI last asked for the view to be, or nil while it is hidden. Any thread.
   public var placement: NativeViewPlacement? {
     self.lock.withLock { self.requested }
+  }
+
+  /// The size the view's content asked for, nil before it said: what a `NativeView` sized to its
+  /// content (`sizing: .content`) takes its height from. Any thread.
+  public var contentSize: CGSize? {
+    self.lock.withLock { self.reportedSize }
+  }
+
+  /// Says how big the view's content is: a web widget reporting its page's height, from its
+  /// script message on main. The elements showing it with `sizing: .content` are laid out again
+  /// on their windows' threads. Any thread; an unchanged size tells no one.
+  public func setContentSize(_ size: CGSize?) {
+    let observers = self.lock.withLock { () -> [(executor: ThreadExecutor, body: @Sendable () -> Void)] in
+      guard size != self.reportedSize else { return [] }
+      self.reportedSize = size
+      return Array(self.sizeObservers.values)
+    }
+    let here = CoreThreadState.current.executor
+    for observer in observers {
+      if observer.executor === here { observer.body() } else { observer.executor.post(observer.body) }
+    }
+  }
+
+  /// `body` runs on `executor`'s thread when the content's size changes, until removed by `key`.
+  package func observeContentSize(_ key: ObjectIdentifier, executor: ThreadExecutor, _ body: @escaping @Sendable () -> Void) {
+    self.lock.withLock { self.sizeObservers[key] = (executor, body) }
+  }
+
+  package func stopObservingContentSize(_ key: ObjectIdentifier) {
+    _ = self.lock.withLock { self.sizeObservers.removeValue(forKey: key) }
   }
 
   /// How far the view has followed the UI so far. Any thread.
@@ -145,6 +198,7 @@ public final class NativeViewHost: @unchecked Sendable {
     container.frame = placement.clip
     view.frame = placement.frame.offsetBy(dx: -placement.clip.minX, dy: -placement.clip.minY)
     container.alphaValue = CGFloat(placement.opacity)
+    self.passesScroll = placement.passesScroll
     container.isHidden = placement.clip.isEmpty || placement.opacity <= 0
     let milliseconds = Double(Self.nanoseconds(mach_absolute_time() &- at)) / 1_000_000
     self.lock.withLock {
@@ -186,7 +240,7 @@ final class NativeClipView: NSView {
   override var isFlipped: Bool { true }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    if self.host.scrolling == .ui, NSApp.currentEvent?.type == .scrollWheel { return nil }
+    if self.host.passesScroll, NSApp.currentEvent?.type == .scrollWheel { return nil }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
   }

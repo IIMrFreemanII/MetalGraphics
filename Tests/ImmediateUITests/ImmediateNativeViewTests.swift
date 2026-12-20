@@ -29,6 +29,37 @@ final class ImmediateNativeViewTests: XCTestCase {
     XCTAssertEqual(placement.opacity, 1)
   }
 
+  func testInAScrollViewAnAutomaticHostPassesTheWheel() throws {
+    let inside = Self.host("Inside"), outside = Self.host("Outside")
+    let own = NativeViewHost(label: "Own", scrolling: .view, idealSize: CGSize(width: 120, height: 80)) { NSView() }
+    _ = ImmediateHarness(size: float2(300, 400)) { ui in
+      ui.vstack(.fill()) {
+        ui.nativeView(outside, .frame(width: 100, height: 40))
+        ui.chatTranscript("chat", count: 2) { i in
+          ui.nativeView(i == 0 ? inside : own, .frame(height: 60))
+        }
+      }
+    }
+    XCTAssertEqual(try XCTUnwrap(outside.placement).passesScroll, false)
+    XCTAssertEqual(try XCTUnwrap(inside.placement).passesScroll, true)
+    XCTAssertEqual(try XCTUnwrap(own.placement).passesScroll, false)
+  }
+
+  func testSizedToItsContentItTakesTheContentsHeight() throws {
+    let host = Self.host("Page")
+    let h = ImmediateHarness(size: float2(300, 500)) { ui in
+      ui.vstack(.fill().alignment(.topLeading)) {
+        ui.nativeView(host, sizesToContent: true)
+      }
+    }
+    XCTAssertEqual(try XCTUnwrap(host.placement).frame.height, 80, "the ideal height until the content says")
+    XCTAssertEqual(try XCTUnwrap(host.placement).frame.width, 300, "the width offered")
+    host.setContentSize(CGSize(width: 300, height: 260))
+    h.content.invalidateRender()
+    h.step()
+    XCTAssertEqual(try XCTUnwrap(host.placement).frame.height, 260)
+  }
+
   func testWithNoSizeItTakesTheHostsIdealSize() throws {
     let host = Self.host()
     let harness = ImmediateHarness { ui in
