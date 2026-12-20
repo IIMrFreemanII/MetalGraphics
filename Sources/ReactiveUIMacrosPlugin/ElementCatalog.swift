@@ -348,6 +348,13 @@ enum ElementCatalog {
              ArgSpec("items", "setItems"), ArgSpec("onCreate", nil)],
       arity: .leaf, takesContent: false, genericOverItemsOf: "items"
     ),
+    // A chat's rows over a lazy stack, pinned to the bottom: rows from `items` like a list's.
+    "ChatTranscript": TypeSpec(
+      name: "ChatTranscript",
+      args: [ArgSpec(nil, "setLabel"), ArgSpec("items", "setItems"), ArgSpec("spacing", nil), ArgSpec("textSelection", nil),
+             ArgSpec("onCreate", nil)],
+      arity: .leaf, takesContent: false, genericOverItemsOf: "items"
+    ),
     "LazyHStack": TypeSpec(
       name: "LazyHStack",
       args: [ArgSpec("alignment", "setAlignment"), ArgSpec("spacing", "setSpacing", animatable: true),

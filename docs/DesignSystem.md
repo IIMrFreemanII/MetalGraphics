@@ -292,6 +292,10 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   border), `ReferenceChip` (an 18 pt inline chip, `ReferenceChip.size(...)` is the size it lays out
   at; renamed and deleted states) and `MentionPopup` (the @-list on popover glass, grouped, 300 pt
   wide up to 260 tall). Sizes are in each one's `…Metrics`.
+- **`ChatTranscript`** (`Chat/ChatTranscript.swift`, and `ui.chatTranscript`): rows 16 pt apart (`spacing.lg`),
+  16 pt above the first and below the last, over a `LazyVStack`; while not following the bottom, a "Jump to
+  latest" capsule on `.glass(.popover)` with the popover shadow, a 9 pt chevron, 12 × 6 padding, 12 pt above the
+  bottom edge. Within 24 pt of the bottom counts as at it (`ChatTranscriptMetrics`).
 - **Selectable text** (`Interaction/TextSelection.swift`): `.textSelection(.enabled)` on any element makes
   every `Text` in it one run of selectable text (drag, double click a word, triple click a text, ⌘A, ⌘C); each
   `Text` draws its part behind the glyphs in `.selection`, `.selectionInactive` once the scope lost the keys,

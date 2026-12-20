@@ -63,6 +63,11 @@ Media views (`<MetalGraphics>/docs/MediaViews.md`) are found by label:
 The commands are `image.inspect`, `zoom`, `pan` and `split`; `mask.inspect` and `stroke`;
 `media.inspect`, `play`, `pause`, `toggle` and `seek`.
 
+A `ChatTranscript` is found by its label (`transcript`, the newest when left out): `transcript.list`,
+`transcript.inspect` (`rows`, `built`, `offset`, `scrollable`, `pinned`, `atBottom`, `firstVisible`,
+`jumpShown`) and `transcript.scroll` (`to`: `top` or `bottom`; `id` or `index` with `anchor`; `by`
+points down, as the wheel). Its button is `Jump to latest`.
+
 An AppKit view in the tree (`NativeView`, a web view or a PDF) is one element of type `NativeView`,
 named by its host's `label`; its `value` says where the view was placed (`frame`, `clip`) or
 `hidden`, and its `lag`. What is inside the view is not in the tree, and `capture` does not show it

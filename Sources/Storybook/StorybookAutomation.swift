@@ -109,6 +109,7 @@ import MetalGraphicsLib
     commands.merge(ChartAutomation.commands) { mine, _ in mine }
     commands.merge(NodeGraphAutomation.commands) { mine, _ in mine }
     commands.merge(MediaAutomation.commands) { mine, _ in mine }
+    commands.merge(TranscriptAutomation.commands) { mine, _ in mine }
     return commands
   }
 

@@ -29,7 +29,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
   public var retainedRowLimit = 256
 
   // Rows built so far, which item each is, and the length each was last measured at.
-  private var elements: [T.ID: UIElement] = [:]
+  var elements: [T.ID: UIElement] = [:]
   private var ids: [ObjectIdentifier: T.ID] = [:]
   private var lengths: [T.ID: Float] = [:]
   private var measuredTotal: Float = 0
@@ -46,7 +46,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
   private var retiredHead = 0
 
   /// The rows built and mounted: `children`, in item order.
-  private var built: Range<Int> = 0..<0
+  var built: Range<Int> = 0..<0
   /// The part of the stack a scroll view last showed, along its axis, from its start.
   private var visible: ClosedRange<Float>? = nil
   private var crossProposal: Float? = nil
@@ -188,7 +188,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
 
   /// Brings the prefix sums up to date with `lengthAt`, after an insert, remove, move or new
   /// items. One pass over the floats, O(rows), and only then.
-  private func rebuildIndex() {
+  func rebuildIndex() {
     guard self.indexDirty else { return }
     self.indexDirty = false
     let count = self.items.count
@@ -201,7 +201,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
 
   /// Where row `index` starts along the axis (`items.count` for the end, spacing included):
   /// unmeasured rows at the estimate. O(log rows).
-  private func start(_ index: Int) -> Float {
+  func start(_ index: Int) -> Float {
     let estimate = Double(self.estimatedLength)
     let measured = self.measuredSums.sum(before: index)
     let counted = self.measuredCounts.sum(before: index)
@@ -214,7 +214,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
   }
 
   /// The first row that ends after `offset`. O(log² rows).
-  private func row(at offset: Float) -> Int {
+  func row(at offset: Float) -> Int {
     var low = 0
     var high = self.items.count
     while low < high {
@@ -394,6 +394,42 @@ public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
       self.place(child, at: origin, in: position)
     }
   }
+}
+
+/// Where a lazy stack's rows are along its axis, by index, measured or estimated: what a
+/// `ChatTranscript` scrolls and anchors by. Each is O(log rows).
+protocol LazyRowGeometry: AnyObject {
+  var rowCount: Int { get }
+  /// The rows built and mounted.
+  var builtRange: Range<Int> { get }
+  /// Where row `index` starts from the stack's start (`rowCount` for its end, spacing included).
+  func rowStart(_ index: Int) -> Float
+  /// The first row that ends after `offset` (`rowCount` past the end).
+  func rowIndex(endingAfter offset: Float) -> Int
+  /// Row `index`'s id, as text.
+  func rowIDString(at index: Int) -> String
+}
+
+extension LazyStack: LazyRowGeometry {
+  var rowCount: Int { self.items.count }
+  var builtRange: Range<Int> { self.built }
+
+  func rowStart(_ index: Int) -> Float {
+    self.rebuildIndex()
+    return self.start(min(max(index, 0), self.items.count))
+  }
+
+  func rowIndex(endingAfter offset: Float) -> Int {
+    self.rebuildIndex()
+    return self.row(at: offset)
+  }
+
+  func rowIDString(at index: Int) -> String {
+    self.items.indices.contains(index) ? String(describing: self.items[index].id) : ""
+  }
+
+  /// The element of item `id`'s row, when it has been built.
+  public func builtElement(for id: T.ID) -> UIElement? { self.elements[id] }
 }
 
 /// Rows of `items`, top to bottom, built only near what the enclosing scroll view shows. See
