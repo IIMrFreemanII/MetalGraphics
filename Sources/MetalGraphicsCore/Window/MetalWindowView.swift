@@ -253,7 +253,7 @@ public final class MetalWindowView: NSView {
     if let cached = self.externalDrag, cached.sequence == sender.draggingSequenceNumber {
       return cached.items
     }
-    let items = ExternalItem.read(from: sender.draggingPasteboard)
+    let items = ExternalItem.read(from: sender.draggingPasteboard, text: true)
     self.externalDrag = (sender.draggingSequenceNumber, items)
     return items
   }

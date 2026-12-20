@@ -252,6 +252,24 @@ public enum NodeGraphEdit: Hashable, Sendable {
   case collapse(Set<String>, Bool)
   /// ⌥-click on a wire: split it with a Reroute at a graph point (the pill's centre), one step.
   case insertReroute(NodeGraphLink, at: SIMD2<Float>)
+  /// A widget edited on its card (a toggle clicked, a field typed in, a menu item picked), or a
+  /// note's words edited (key `NodeGraphEdit.noteKey`): the new value, as text. One step.
+  case setValue(node: String, key: String, value: String)
+
+  /// The key a note's text is set by.
+  public static let noteKey = "text"
+}
+
+/// What a right click on a `NodeGraph` was on: what its `menu` is asked to build items for.
+public enum NodeGraphMenuTarget: Hashable, Sendable {
+  /// The canvas, where nothing else is.
+  case canvas
+  /// A card; it is selected first when it was not.
+  case node(String)
+  /// A wire.
+  case link(NodeGraphLink)
+  /// A group's title bar.
+  case group(String)
 }
 
 /// A graph's nodes and links as plain values, with the edits a `NodeGraph` asks for applied the
@@ -339,6 +357,20 @@ public struct NodeGraphDocument: Hashable, Sendable {
       return changed
     case .insertReroute(let link, let point):
       return self.insertReroute(into: link, at: point) != nil
+    case .setValue(let id, let key, let value):
+      guard let i = self.nodes.firstIndex(where: { $0.id == id }) else { return false }
+      if self.nodes[i].content.kind == .note, key == NodeGraphEdit.noteKey {
+        guard self.nodes[i].content.text != value else { return false }
+        self.nodes[i].content.text = value
+        return true
+      }
+      guard let w = self.nodes[i].content.widgets.firstIndex(where: { $0.key == key }),
+            self.nodes[i].content.widgets[w].value != value else { return false }
+      self.nodes[i].content.widgets[w].value = value
+      if case .toggle = self.nodes[i].content.widgets[w].control {
+        self.nodes[i].content.widgets[w].control = .toggle(value == "true")
+      }
+      return true
     case .dropWire, .activate:
       return false
     }

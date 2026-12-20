@@ -146,6 +146,49 @@ import simd
           return g.insertReroute(into: link, at: at) ? nil : .socket(link.description)
         }
       },
+      "graph.setValue": { a in
+        guard let node = a["node"].string, let key = a["key"].string, let value = a["value"].string else {
+          throw invalid("graph.setValue needs node (an id), key (a widget's key, or text for a note) and value.")
+        }
+        return try await perform(a) { g in
+          guard g.nodes.contains(where: { $0.id == node }) else { return .node(node) }
+          g.setValue(node: node, key: key, value: value)
+          return nil
+        }
+      },
+      "graph.edit": { a in
+        guard let node = a["node"].string, let key = a["key"].string else {
+          throw invalid("graph.edit needs node (an id) and key (a field widget's key, or text for a note).")
+        }
+        return try await perform(a) { g in
+          guard g.nodes.contains(where: { $0.id == node }) else { return .node(node) }
+          return g.beginEditing(node: node, key: key) ? nil : .socket("\(node).\(key)")
+        }
+      },
+      "graph.menu": { a in
+        let at = try a["at"] == .null ? nil : AutomationInspector.point(a["at"])
+        let node = a["node"].string, group = a["group"].string
+        let link = a["to"] == .null ? nil : try Self.link(a)
+        return try await perform(a) { g in
+          let target: NodeGraphMenuTarget
+          var point = at ?? g.hitSize * 0.5
+          if let node {
+            guard let n = g.nodes.first(where: { $0.id == node }) else { return .node(node) }
+            target = .node(node)
+            if at == nil { point = g.viewport.toView(n.position + n.size * 0.5) }
+          } else if let group {
+            guard let found = g.groups.first(where: { $0.id == group }) else { return .group(group) }
+            target = .group(group)
+            if at == nil { point = g.viewport.toView(found.position + SIMD2(found.size.x * 0.5, 14)) }
+          } else if let link {
+            guard g.links.contains(link) else { return .socket(link.description) }
+            target = .link(link)
+          } else {
+            target = .canvas
+          }
+          return g.openMenu(for: target, at: point) ? nil : .nothingSelected
+        }
+      },
       "graph.activate": { a in
         let node = a["node"].string
         let at = try a["at"] == .null ? nil : AutomationInspector.point(a["at"])
@@ -245,9 +288,19 @@ import simd
         "id": .string(n.id), "title": .string(n.content.title), "position": point(n.position),
         "size": point(n.size), "selected": .bool(s.selection.nodes.contains(n.id)),
         "inputs": sockets(.input, n.content.inputs), "outputs": sockets(.output, n.content.outputs),
-        "kind": .string(n.content.kind == .reroute ? "reroute" : "card"), "collapsed": .bool(n.content.isCollapsed),
+        "kind": .string(Self.kind(n.content.kind)), "collapsed": .bool(n.content.isCollapsed),
         "state": state(n.content.state),
       ]
+      if n.content.kind == .note { v["text"] = .string(n.content.text) }
+      if !n.content.widgets.isEmpty {
+        v["widgets"] = .array(n.content.widgets.map { w in
+          var o: [String: AutomationValue] = [
+            "key": .string(w.key), "label": .string(w.label), "value": .string(w.value), "control": .string(Self.control(w.control)),
+          ]
+          if case .menu(let options) = w.control { o["options"] = .array(options.map { .string($0) }) }
+          return .object(o)
+        })
+      }
       if let preview = n.content.preview {
         v["preview"] = [
           "placement": .string(preview.placement == .inside ? "inside" : "below"),
@@ -280,6 +333,23 @@ import simd
         ["shown": true, "bounds": .array([m.x, m.y, m.z, m.w].map { .number(Double($0)) })]
       } ?? ["shown": false],
     ]
+  }
+
+  static func kind(_ kind: NodeCardKind) -> String {
+    switch kind {
+    case .card: "card"
+    case .reroute: "reroute"
+    case .note: "note"
+    }
+  }
+
+  static func control(_ control: NodeWidgetControl) -> String {
+    switch control {
+    case .none: "none"
+    case .toggle: "toggle"
+    case .field: "field"
+    case .menu: "menu"
+    }
   }
 
   /// A card's run state: nil, or its kind with the step, total, seconds or message.

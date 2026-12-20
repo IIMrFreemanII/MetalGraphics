@@ -27,14 +27,45 @@ public struct NodeSocket: Hashable, Sendable {
   }
 }
 
+/// How a card's widget is edited in place on a `NodeGraph`. Each edit is one
+/// `NodeGraphEdit.setValue` naming the widget's `key`; the app applies it and passes the new value
+/// back.
+public enum NodeWidgetControl: Hashable, Sendable {
+  /// Shown only: edited elsewhere (an inspector).
+  case none
+  /// A checkbox before the label, flipped by a click on the row: the value `"true"` or `"false"`.
+  case toggle(Bool)
+  /// Typed in a field laid over the well, as a number or a short string: Return or a click
+  /// outside keeps it, Escape gives it up.
+  case field
+  /// Picked from a menu of these values that opens at the well.
+  case menu([String])
+}
+
 /// A setting on a node: its label, and its value in a small well.
 public struct NodeWidget: Hashable, Sendable {
   public var label: String
   public var value: String
+  /// What `.setValue` names it by: the app's input name. The label when not given.
+  public var key: String
+  public var control: NodeWidgetControl
+  /// Rows it takes. More than one shows the value alone, wrapped to that many lines in a well
+  /// across the card: a multiline string's preview, edited elsewhere.
+  public var lines: Int
 
-  public init(_ label: String, _ value: String) {
+  public init(_ label: String, _ value: String, key: String? = nil, control: NodeWidgetControl = .none, lines: Int = 1) {
     self.label = label
     self.value = value
+    self.key = key ?? label
+    self.control = control
+    self.lines = max(lines, 1)
+  }
+
+  /// Whether a click on the card edits it.
+  public var isEditable: Bool {
+    guard self.lines == 1 else { return false }
+    if case .none = self.control { return false }
+    return true
   }
 }
 
@@ -95,6 +126,9 @@ public enum NodeCardKind: Hashable, Sendable {
   /// A Reroute: a small pill, one input on the left and one output on the right, coloured by
   /// what flows through it, to bend a long wire where the user wants it.
   case reroute
+  /// A note: a card washed in its hue with its title and `text` in it, no sockets; a double click
+  /// on its body edits the text in place.
+  case note
 }
 
 /// What a node card shows: a header (a chevron, a tile with the title's first letter, the title,
@@ -115,13 +149,16 @@ public struct NodeCardContent: Hashable, Sendable {
   public var isCollapsed: Bool
   public var state: NodeCardState?
   public var preview: NodeCardPreview?
+  /// A note's words.
+  public var text: String
 
   public init(
     title: String, hue: ThemeHue = .gray, inputs: [NodeSocket] = [], outputs: [NodeSocket] = [],
     widgets: [NodeWidget] = [], status: String? = nil, isSelected: Bool = false, width: Float = NodeCardMetrics.width,
     kind: NodeCardKind = .card, isCollapsed: Bool = false, state: NodeCardState? = nil,
-    preview: NodeCardPreview? = nil
+    preview: NodeCardPreview? = nil, text: String = ""
   ) {
+    self.text = text
     self.title = title
     self.hue = hue
     self.inputs = inputs
@@ -144,7 +181,12 @@ public struct NodeCardContent: Hashable, Sendable {
     )
   }
 
-  /// Whether it can collapse: a card can, a Reroute cannot.
+  /// A note titled `title` saying `text`, washed in `hue`: AIStudio's Note, 250 by 150.
+  public static func note(_ title: String = "Note", text: String, hue: ThemeHue = .yellow) -> NodeCardContent {
+    NodeCardContent(title: title, hue: hue, kind: .note, text: text)
+  }
+
+  /// Whether it can collapse: a card can, a Reroute or a note cannot.
   public var collapses: Bool { self.kind == .card }
 }
 
@@ -201,14 +243,51 @@ public enum NodeCardMetrics {
   static let badgeIcon: Float = 12
   static let badgeGap: Float = 4
 
+  /// A note's height; its header's.
+  public static let noteHeight: Float = 150
+  public static let noteHeaderHeight: Float = 24
+  /// A toggle's checkbox, and the gap after it.
+  static let checkboxSize: Float = 14
+  static let checkboxGap: Float = 6
+  /// A note's text: this far in from its edges, at most this many lines.
+  static let noteInset: Float = 10
+  static let noteLines = 6
+
   /// The card's size for `content`, in points.
   public static func size(of content: NodeCardContent) -> SIMD2<Float> {
     if content.kind == .reroute { return rerouteSize }
+    if content.kind == .note { return SIMD2(content.width, noteHeight) }
     if content.isCollapsed { return SIMD2(collapsedWidth, headerHeight) }
     let rows = Float(max(content.inputs.count, content.outputs.count))
-    var height = headerHeight + rows * rowHeight + Float(content.widgets.count) * widgetHeight + padding
+    var lines = 0
+    for widget in content.widgets { lines += widget.lines }
+    var height = headerHeight + rows * rowHeight + Float(lines) * widgetHeight + padding
     if let preview = content.preview, preview.placement == .inside { height += preview.height + previewGap }
     return SIMD2(content.width, height)
+  }
+
+  /// Widget `index`'s row, relative to the card's top-left corner: its top and height. Nil for a
+  /// collapsed card, a Reroute or a note, which show none.
+  public static func widgetRow(_ index: Int, of content: NodeCardContent) -> (top: Float, height: Float)? {
+    guard content.kind == .card, !content.isCollapsed, content.widgets.indices.contains(index) else { return nil }
+    var top = headerHeight + Float(max(content.inputs.count, content.outputs.count)) * rowHeight
+    for widget in content.widgets[..<index] { top += Float(widget.lines) * widgetHeight }
+    return (top, Float(content.widgets[index].lines) * widgetHeight)
+  }
+
+  /// Widget `index`'s value well, relative to the card, for a well `width` wide (the card's
+  /// shaped value decides it: `NodeCardLayout.wellWidth`).
+  public static func wellFrame(_ index: Int, width: Float, of content: NodeCardContent) -> (min: SIMD2<Float>, max: SIMD2<Float>)? {
+    guard let row = self.widgetRow(index, of: content) else { return nil }
+    let mid = row.top + row.height * 0.5
+    let x = content.width - widgetInset - width
+    return (SIMD2(x, mid - valueHeight * 0.5), SIMD2(x + width, mid + valueHeight * 0.5))
+  }
+
+  /// A note's body, under its header, relative to the card: what a double click edits.
+  public static func noteBody(of content: NodeCardContent) -> (min: SIMD2<Float>, max: SIMD2<Float>)? {
+    guard content.kind == .note else { return nil }
+    return (SIMD2(0, noteHeaderHeight), SIMD2(content.width, noteHeight))
   }
 
   /// How far under its size a card draws: a preview hanging below it. Hit tests leave it out.
@@ -345,16 +424,49 @@ public final class NodeCardLayout {
     var labels: [TextLayout] = []
     var values: [TextLayout] = []
     var widths: [Float] = []
+    let across = content.width - M.widgetInset * 2
     for widget in content.widgets {
+      if widget.lines > 1 {
+        // The value alone, wrapped, in a well across the card.
+        labels.append(Self.line("", name, nil))
+        values.append(Self.wrapped(widget.value, name, width: across - M.valueInset * 2, lines: widget.lines))
+        widths.append(across)
+        continue
+      }
+      if case .toggle = widget.control {
+        labels.append(Self.line(widget.label, name, across - M.checkboxSize - M.checkboxGap))
+        values.append(Self.line("", name, nil))
+        widths.append(0)
+        continue
+      }
       let value = Self.line(widget.value, name, M.valueMaxWidth - M.valueInset * 2)
       let well = min(max(value.size.x + M.valueInset * 2, M.valueMinWidth), M.valueMaxWidth)
-      labels.append(Self.line(widget.label, name, content.width - M.widgetInset * 2 - M.widgetGap - well))
+      labels.append(Self.line(widget.label, name, across - M.widgetGap - well))
       values.append(value)
       widths.append(well)
     }
     self.widgetLabels = labels
     self.widgetValues = values
     self.valueWidths = widths
+    if content.kind == .note {
+      var noteTitle = type.footnote
+      noteTitle.weight = .semibold
+      self.noteTitle = Self.line(content.title, noteTitle, content.width - M.noteInset * 2)
+      self.noteText = Self.wrapped(content.text, name, width: content.width - M.noteInset * 2, lines: M.noteLines)
+    } else {
+      self.noteTitle = nil
+      self.noteText = nil
+    }
+  }
+
+  /// A note's title and its words, wrapped to the body.
+  let noteTitle: TextLayout?
+  let noteText: TextLayout?
+
+  /// Widget `index`'s value well's width: what `NodeCardMetrics.wellFrame` takes. Zero for a
+  /// toggle, which has none.
+  public func wellWidth(_ index: Int) -> Float {
+    self.valueWidths.indices.contains(index) ? self.valueWidths[index] : 0
   }
 
   /// One line of `text`, cut at an ellipsis past `width`.
@@ -362,6 +474,14 @@ public final class NodeCardLayout {
     layoutText(
       runs: [TextRunInput(string: text, style: TextRunStyle(font: font))], paragraph: TextParagraph(lineLimit: 1),
       maxSize: float2(max(width ?? .greatestFiniteMagnitude, 1), .greatestFiniteMagnitude), keepsFirstLine: true
+    )
+  }
+
+  /// `text` wrapped to `width`, at most `lines` lines, the last cut at an ellipsis.
+  private static func wrapped(_ text: String, _ font: TextFont, width: Float, lines: Int) -> TextLayout {
+    layoutText(
+      runs: [TextRunInput(string: text, style: TextRunStyle(font: font))], paragraph: TextParagraph(lineLimit: lines),
+      maxSize: float2(max(width, 1), .greatestFiniteMagnitude), keepsFirstLine: true
     )
   }
 }
@@ -421,6 +541,11 @@ public enum NodeCardDrawing {
     if reroute {
       self.drawReroute(content, at: origin, size: size, scale: s, opacity: opacity, selected: isSelected,
                        linkedInputs: linkedInputs, in: renderer)
+      return
+    }
+    if content.kind == .note {
+      self.drawNote(layout, at: origin, size: size, radii: radii, scale: s, opacity: opacity, selected: isSelected,
+                    detail: detail, in: renderer)
       return
     }
 
@@ -539,7 +664,47 @@ public enum NodeCardDrawing {
     var y = origin.y + (M.headerHeight + Float(rows) * M.rowHeight) * s
     let fill = float4.fill.withAlpha(opacity)
     for i in 0 ..< content.widgets.count {
-      let rowMid = y + M.widgetHeight * s * 0.5
+      let widget = content.widgets[i]
+      let rowHeight = M.widgetHeight * Float(widget.lines) * s
+      defer { y += rowHeight }
+      if widget.lines > 1 {
+        // The value alone, wrapped, in a well across the card, 2 points in from the row.
+        let wellOrigin = float2(origin.x + M.widgetInset * s, y + 2 * s)
+        let wellSize = float2(layout.valueWidths[i] * s, rowHeight - 4 * s)
+        renderer.draw(
+          roundedRect: wellOrigin, size: wellSize, radii: float4(repeating: renderer.theme.radii.md * s), color: fill
+        )
+        renderer.draw(
+          textLayout: layout.widgetValues[i], at: wellOrigin + M.valueInset * s,
+          color: widget.value.isEmpty ? secondary : primary, scale: s
+        )
+        continue
+      }
+      let rowMid = y + rowHeight * 0.5
+      if case .toggle(let on) = widget.control {
+        let box = M.checkboxSize * s
+        let boxOrigin = float2(origin.x + M.widgetInset * s, rowMid - box * 0.5)
+        let r = float4(repeating: renderer.theme.radii.xs * s)
+        if on {
+          renderer.draw(roundedRect: boxOrigin, size: float2(repeating: box), radii: r, color: float4.accent.withAlpha(opacity))
+          let check = renderer.resolve(.accentForeground).withAlpha(opacity)
+          let c = boxOrigin + box * 0.5
+          renderer.draw(stroke: c + float2(-3.5, 0) * s, to: c + float2(-1, 2.5) * s, width: 1.6 * s, color: check)
+          renderer.draw(stroke: c + float2(-1, 2.5) * s, to: c + float2(3.5, -2.5) * s, width: 1.6 * s, color: check)
+        } else {
+          renderer.draw(roundedRect: boxOrigin, size: float2(repeating: box), radii: r, color: fill)
+          renderer.draw(
+            roundedRect: boxOrigin, size: float2(repeating: box), radii: r, color: float4.border.withAlpha(opacity),
+            strokeWidth: 1 * s
+          )
+        }
+        let label = layout.widgetLabels[i]
+        renderer.draw(
+          textLayout: label,
+          at: float2(boxOrigin.x + box + M.checkboxGap * s, rowMid - label.size.y * s * 0.5), color: primary, scale: s
+        )
+        continue
+      }
       let label = layout.widgetLabels[i]
       renderer.draw(
         textLayout: label, at: float2(origin.x + M.widgetInset * s, rowMid - label.size.y * s * 0.5), color: secondary,
@@ -557,7 +722,6 @@ public enum NodeCardDrawing {
         at: float2(wellX + well - (M.valueInset + value.size.x) * s, rowMid - value.size.y * s * 0.5), color: primary,
         scale: s
       )
-      y += M.widgetHeight * s
     }
 
     // The preview: inside, a well under the rows; below, the image hanging under the card.
@@ -568,6 +732,47 @@ public enum NodeCardDrawing {
       )
     }
     self.drawBelow(content, at: origin, size: size, scale: s, opacity: opacity, in: renderer)
+  }
+
+  /// A note: the card washed in its hue at 22%, its title in a 24-point header, its words under
+  /// it, edged in the hue at 60% (the accent, 2 wide, while selected). Zoomed out, the title
+  /// alone, big, in the body.
+  private static func drawNote(
+    _ layout: NodeCardLayout, at origin: SIMD2<Float>, size: SIMD2<Float>, radii: float4, scale s: Float,
+    opacity: Float, selected: Bool, detail: NodeCardDetail, in renderer: Graphics2D
+  ) {
+    typealias M = NodeCardMetrics
+    let content = layout.content
+    renderer.draw(roundedRect: origin, size: size, radii: radii, color: float4.hue(content.hue, alpha: 0.22 * opacity))
+    renderer.draw(
+      roundedRect: origin, size: size, radii: radii,
+      color: selected ? float4.accent.withAlpha(opacity) : float4.hue(content.hue, alpha: 0.6 * opacity),
+      strokeWidth: (selected ? M.ringWidth : M.hairline) * s
+    )
+    if case .title(let textSize) = detail {
+      let title = layout.summary
+      let room = size - M.noteInset * 2 * s
+      guard title.size.x > 0, title.size.y > 0, room.x > 0, room.y > 0 else { return }
+      let scale = min(textSize / title.size.y, room.x / title.size.x, room.y / title.size.y)
+      renderer.draw(
+        textLayout: title, at: origin + size * 0.5 - title.size * scale * 0.5, color: float4.label.withAlpha(opacity),
+        scale: scale
+      )
+      return
+    }
+    if let title = layout.noteTitle {
+      renderer.draw(
+        textLayout: title,
+        at: float2(origin.x + M.noteInset * s, origin.y + (M.noteHeaderHeight * s - title.size.y * s) * 0.5),
+        color: renderer.resolve(.secondaryLabel).withAlpha(opacity), scale: s
+      )
+    }
+    if let text = layout.noteText {
+      renderer.draw(
+        textLayout: text, at: origin + float2(M.noteInset, M.noteHeaderHeight) * s,
+        color: renderer.resolve(.label).withAlpha(opacity), scale: s
+      )
+    }
   }
 
   /// `NodeCardDetail.title`: the band, the ring, the dots, the big title, the preview.

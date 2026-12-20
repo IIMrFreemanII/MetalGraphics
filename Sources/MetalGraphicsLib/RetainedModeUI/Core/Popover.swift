@@ -44,6 +44,28 @@ extension UIContext {
     return handle
   }
 
+  /// `presentPopover` for an element that points at a part of itself: `anchor` is a rect it
+  /// keeps (a card's value on a `NodeGraph`), `parent` the element the popover belongs to.
+  @discardableResult
+  func presentPopover(
+    _ content: UIElement, anchor: any Hittable, parent: UIElement, alignment: HorizontalAlignment = .leading,
+    material: ThemeMaterial = .menu, attachment: PopoverAttachment = .vertical, chrome: Bool = true,
+    onDismiss: (() -> Void)? = nil
+  ) -> PopoverHandle {
+    let handle = PopoverHandle()
+    let layer = PopoverLayer(
+      content, anchor: anchor, alignment: alignment, modal: false, material: material, attachment: attachment,
+      chrome: chrome
+    )
+    handle.layer = layer
+    layer.onRemoved = { [weak handle] in
+      handle?.layer = nil
+      onDismiss?()
+    }
+    self.present(layer, parent: parent)
+    return handle
+  }
+
   public func dismissPopover(_ handle: PopoverHandle, animated: Bool = true) {
     handle.layer?.dismiss(animated: animated)
   }
@@ -67,6 +89,9 @@ enum PopoverAttachment {
   /// Beside the anchor, at its trailing edge (its leading edge when there is no room), with the
   /// card's top a `gap` above the anchor's, moved up to stay inside the window: a submenu's.
   case beside
+  /// Over the anchor, at least as wide, centred on it vertically, inside the window: a field laid
+  /// over what it edits (a `NodeGraph` card's value).
+  case over
 }
 
 /// The root of one popover: a see-through scrim over the whole window that dismisses on a click,
@@ -99,7 +124,7 @@ final class PopoverLayer : OverlayLayer {
   init(
     _ content: UIElement, anchor: any Hittable, alignment: HorizontalAlignment, modal: Bool,
     prefersAbove: Bool = false, material: ThemeMaterial = .popover,
-    attachment: PopoverAttachment = .vertical, passThrough: Bool = false
+    attachment: PopoverAttachment = .vertical, passThrough: Bool = false, chrome: Bool = true
   ) {
     self.attachment = attachment
     self.passThrough = passThrough
@@ -107,7 +132,8 @@ final class PopoverLayer : OverlayLayer {
     self.alignment = alignment
     self.prefersAbove = prefersAbove
     self.scrim = HittableView(onTap: nil, onPress: modal ? { _, _ in } : nil) {}
-    let card = CardChrome.popover(content, material: material)
+    // Without chrome, the content is the card: a field brings its own.
+    let card = chrome ? CardChrome.popover(content, material: material) : content
     // A tap goes to the topmost view that takes taps, and a press to the topmost that takes
     // presses. This takes both under the content, so a click anywhere on the card — on a
     // slider, which only presses, or on nothing — never reaches the scrim and dismisses.
@@ -150,6 +176,11 @@ final class PopoverLayer : OverlayLayer {
       return
     }
     let ideal = self.card.measure(.unspecified)
+    if self.attachment == .over {
+      let width = min(max(ideal.x, anchor.hitSize.x), windowSize.x - Self.margin * 2)
+      self.cardSize = self.card.layoutSize(ProposedSize(width: width, height: min(ideal.y, windowSize.y - Self.margin * 2)))
+      return
+    }
     if self.attachment == .beside {
       let left = anchor.hitPosition.x
       let right = left + anchor.hitSize.x
@@ -178,6 +209,16 @@ final class PopoverLayer : OverlayLayer {
     guard let anchor = self.anchor else { return }
     let anchorMin = anchor.hitPosition
     let anchorMax = anchorMin + anchor.hitSize
+    if self.attachment == .over {
+      let x = min(max(anchorMin.x, Self.margin), max(self.windowSize.x - Self.margin - self.cardSize.x, Self.margin))
+      let y = min(
+        max(anchorMin.y + (anchor.hitSize.y - self.cardSize.y) * 0.5, Self.margin),
+        max(self.windowSize.y - Self.margin - self.cardSize.y, Self.margin)
+      )
+      self.cardOrigin = float2(x, y)
+      self.card.layoutPosition(self.cardOrigin)
+      return
+    }
     if self.attachment == .beside {
       let x = self.besideLeading ? anchorMin.x - self.cardSize.x : anchorMax.x
       let lowest = max(self.windowSize.y - Self.margin - self.cardSize.y, Self.margin)
