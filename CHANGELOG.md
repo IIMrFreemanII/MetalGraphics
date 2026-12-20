@@ -33,6 +33,7 @@ The first version for apps in repositories of their own.
 
 ### Public API new in this version
 
+- `WrapStack(alignment:spacing:lineSpacing:) { … }` and `ui.wrapStack(spacing:lineSpacing:alignment:)`: children left to right, wrapping onto the next line when the width runs out (chips, tags, suggestions); `setAlignment`, `setSpacing`, `setLineSpacing`, `lineCount`.
 - `WindowToolbar { … }` and `ui.windowToolbar { … }`: an app's own toolbar in a translucent window's title bar row (the design canvas's unified Window bar), its empty parts dragging the window. `ImmediateContext.titleBar` gives a frame the title bar's insets.
 - `RetainedApplication.run(scenes:setup:menus:)` (`MetalApplication`): an app opens its windows
   from scenes. `NSMenu.addCommand(_:key:modifiers:action:)` and `addSubmenu(_:)` fill its menus.

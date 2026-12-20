@@ -315,6 +315,13 @@ enum ElementCatalog {
       args: [ArgSpec("alignment", "setAlignment", animatable: true), ArgSpec("spacing", "setSpacing", animatable: true)],
       arity: .multi
     ),
+    // Chips and tags: left to right, wrapping onto the next line.
+    "WrapStack": TypeSpec(
+      name: "WrapStack",
+      args: [ArgSpec("alignment", "setAlignment", animatable: true), ArgSpec("spacing", "setSpacing", animatable: true),
+             ArgSpec("lineSpacing", "setLineSpacing", animatable: true)],
+      arity: .multi
+    ),
     "ExpandedFrame": TypeSpec(
       name: "ExpandedFrame",
       args: [ArgSpec("axis", "setAxis", animatable: true), ArgSpec("alignment", "setAlignment", animatable: true)],
@@ -868,7 +875,7 @@ enum ElementCatalog {
   /// hide theirs, so a style around them stays a `TextStyleElement`.
   static let textFreeTypes: Set<String> = [
     "Rectangle", "Background", "Frame", "Padding", "VStack", "HStack", "ZStack", "Grid", "GridRow",
-    "ViewThatFits", "LayoutView", "ExpandedFrame", "ScrollView", "Image", "VectorCanvas", "Circle", "Ellipse",
+    "WrapStack", "ViewThatFits", "LayoutView", "ExpandedFrame", "ScrollView", "Image", "VectorCanvas", "Circle", "Ellipse",
     "RoundedRectangle", "Capsule", "Path", "Divider", "Spacer", "FlexFrame", "EmptyElement", "Form",
     "AnimatedIcon",
   ]

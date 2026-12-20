@@ -787,6 +787,7 @@ extension ImmediateContext {
       case .chart: hue = .teal
       case .fits: hue = .badgeEnum
       case .native: hue = .red
+      case .wrap: hue = .teal
       }
       self.useTheme(nodes.themeIndex[i], graphics)
       let width: Float = flags[i].contains(.interactive) ? 2 : 1
