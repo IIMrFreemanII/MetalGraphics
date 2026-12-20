@@ -37,8 +37,52 @@ final class SyncReader : SingleChildElement {
   }
 }
 
+/// A model whose computed property runs a hook after reading `count`: a stand-in for another
+/// thread writing while a tree that reads it is being built.
+/// Outside the model, so setting it is no model write.
+nonisolated(unsafe) private var racingAfterRead: (() -> Void)?
+
+@Model
+final class RacingModel {
+  var count: Int = 1
+
+  var shown: String {
+    let value = self.count
+    let hook = racingAfterRead
+    racingAfterRead = nil
+    hook?()
+    return "\(value)"
+  }
+}
+
+@Component
+final class RacingReader : SingleChildElement {
+  @Bindable let model: RacingModel
+
+  init(model: RacingModel) {
+    self.model = model
+    super.init()
+  }
+
+  @UIElementBuilder var body: [UIElement] {
+    Text(self.model.shown)
+  }
+}
+
 @MainActor
 final class ModelSyncTests: XCTestCase {
+  /// A write from another thread after the tree read the model and before it subscribed still
+  /// reaches it: the mount sees that a model was written meanwhile and reads them again.
+  func testWriteWhileATreeIsBuiltReachesIt() {
+    let model = RacingModel()
+    racingAfterRead = {
+      DispatchQueue.global().sync { model.count = 2 }
+    }
+    let h = UIHarness { RacingReader(model: model) }
+    _ = h.settle()
+    XCTAssertEqual(h.all(Text.self).first?.text, "2")
+  }
+
   private func window(_ model: SyncModel) -> (UIHarness, SyncReader) {
     let reader = SyncReader(model: model)
     return (UIHarness { reader }, reader)

@@ -186,7 +186,12 @@ struct BindableComponentTests {
       self.__refreshModels()
       }
       self.__subscribeModels()
+      if ModelObservers.writes != __writes {
+      self.__refreshModels()
+      }
       """))
+    // A write between reading the models and subscribing is caught: the count is read first.
+    #expect(text.contains("self.__context = context\nlet __writes = ModelObservers.writes\nif !self.__built {"))
     #expect(text.contains("public override func unmount(_ context: UIContext) {\nself.__unsubscribeModels()\nself.__context = nil"))
     #expect(text.contains("private func __refreshModels() {\nself.__modelUpdate_model_count(false)\n}"))
     // `$model` for use outside a body.

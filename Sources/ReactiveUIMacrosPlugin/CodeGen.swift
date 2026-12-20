@@ -92,10 +92,13 @@ struct CodeGen {
       """
     }
     // Unmounted, the component heard no model writes, so a remount always replays what it
-    // reads of its models; its states only when one changed meanwhile.
+    // reads of its models; its states only when one changed meanwhile. It reads its models
+    // (building, or replaying) before it subscribes, so a write from another thread between the
+    // two would reach it nowhere: when any model was written meanwhile, it replays them again.
     return """
     public override func mount(_ context: UIContext) {
       self.\(raw: Naming.context) = context
+      let __writes = ModelObservers.writes
       if !self.__built {
         self.__built = true
         self.setChild(self.\(raw: Naming.build)(context), context)
@@ -106,7 +109,10 @@ struct CodeGen {
         }
         self.\(raw: Naming.refreshModels)()
       }
-      self.\(raw: Naming.subscribeModels)()\(raw: armCall)
+      self.\(raw: Naming.subscribeModels)()
+      if ModelObservers.writes != __writes {
+        self.\(raw: Naming.refreshModels)()
+      }\(raw: armCall)
     }
     """
   }
