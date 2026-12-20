@@ -1,5 +1,6 @@
 @testable import MetalGraphicsLib
 @testable import MetalGraphicsCore
+import ReactiveUI
 import simd
 import XCTest
 import MetalGraphicsTesting
@@ -77,6 +78,106 @@ final class ChatComponentsTests: XCTestCase {
     let h = UIHarness(size: float2(400, 100)) { message }
     h.settle()
     XCTAssertEqual(texts(h), ["Conversation compacted"])
+  }
+
+  /// The fade the actions sit in: the parent of their row.
+  private func actionsOpacity(_ h: UIHarness) -> Float {
+    let button = h.first(Button.self)!
+    var element: UIElement? = button.parent
+    while let e = element, !(e is EffectElement) { element = e.parent }
+    return (element as! EffectElement).opacity
+  }
+
+  func testChatMessageActionsShowWhileHoveredAndStayReachable() {
+    var copied = 0
+    let message = ChatMessage(role: .assistant, title: "Claude") {
+      Text("Done.")
+    } actions: {
+      Button("Copy") { copied += 1 }.buttonStyle(.borderless)
+      Button("Retry") {}.buttonStyle(.borderless)
+    }
+    let h = UIHarness(size: float2(400, 200)) { message.frame(width: 360) }
+    XCTAssertNotNil(h.settle())
+    XCTAssertEqual(actionsOpacity(h), 0, "hidden at rest")
+    XCTAssertEqual(h.all(Button.self).count, 2, "but in the tree, for automation and keys")
+    h.move(to: center(text(h, "Done.")))
+    XCTAssertNotNil(h.settle())
+    XCTAssertTrue(message.isHovered)
+    XCTAssertEqual(actionsOpacity(h), 1, "shown while the message is hovered")
+    // The pointer moving onto a button keeps the message hovered.
+    h.click(at: center(text(h, "Copy")))
+    XCTAssertEqual(copied, 1)
+    XCTAssertNotNil(h.settle())
+    XCTAssertEqual(actionsOpacity(h), 1)
+    h.move(to: float2(395, 195))
+    XCTAssertNotNil(h.settle())
+    XCTAssertEqual(actionsOpacity(h), 0)
+    message.setActionsVisibility(.always, h.context)
+    XCTAssertEqual(actionsOpacity(h), 1)
+    message.setActions([], h.context)
+    XCTAssertNotNil(h.settle())
+    XCTAssertTrue(h.all(Button.self).isEmpty)
+  }
+
+  func testAStreamingMessageShowsDotsThatStepOnWakesAndIdleOnceOff() {
+    let message = ChatMessage(role: .assistant, title: "Claude", isStreaming: true)
+    let h = UIHarness(size: float2(400, 120)) { message.frame(width: 360) }
+    XCTAssertNotNil(h.settle(), "the dots step on timed wakes, not every frame")
+    XCTAssertNotNil(h.first(TypingIndicator.self))
+    XCTAssertNotNil(h.context.nextWakeTime)
+    let before = h.renders
+    h.advance(1)
+    let stepped = h.renders - before
+    XCTAssertGreaterThan(stepped, 20, "about 30 steps a second")
+    XCTAssertLessThanOrEqual(stepped, 31)
+    message.setStreaming(false, h.context)
+    message.setContent([Text("Here it is.")], h.context)
+    XCTAssertNotNil(h.settle())
+    XCTAssertNil(h.first(TypingIndicator.self))
+    XCTAssertNil(h.context.nextWakeTime, "nothing left to wake for")
+    let rest = h.renders
+    h.advance(1)
+    XCTAssertEqual(h.renders, rest, "idle once the dots are gone")
+  }
+
+  func testHoveredActionsAndTypingDotsGolden() {
+    let replied = ChatMessage(role: .assistant, title: "Claude") {
+      Text("Done. The cube is red now.")
+    } actions: {
+      return ["Copy", "Retry", "Edit", "Branch"].map { Button($0) {}.buttonStyle(.borderless) }
+    }
+    let waiting = ChatMessage(role: .assistant, title: "Claude", isStreaming: true)
+    let h = UIHarness(size: float2(400, 130)) {
+      VStack(alignment: .leading, spacing: 12) { replied; waiting }.frame(width: 380)
+    }
+    h.move(to: center(text(h, "Done. The cube is red now.")))
+    XCTAssertNotNil(h.settle())
+    assertSnapshot(h.snapshot(), named: "message-actions-typing-light", testCase: self)
+    h.context.setTheme(.dark)
+    XCTAssertNotNil(h.settle())
+    assertSnapshot(h.snapshot(), named: "message-actions-typing-dark", testCase: self)
+  }
+
+  func testTypingDotsPulseInTurn() {
+    XCTAssertEqual(TypingDots.size, float2(23, 5))
+    let a = TypingDots.opacity(0, at: 0.3), b = TypingDots.opacity(1, at: 0.3)
+    XCTAssertNotEqual(a, b, "a third of a period apart")
+    for t in stride(from: 0.0, to: 2.4, by: 0.05) {
+      let o = TypingDots.opacity(0, at: t)
+      XCTAssertGreaterThanOrEqual(o, TypingDots.restOpacity - 0.0001)
+      XCTAssertLessThanOrEqual(o, 1.0001)
+    }
+    XCTAssertEqual(TypingDots.opacity(2, at: 1.0), TypingDots.opacity(2, at: 1.01), "sampled at 30 Hz")
+  }
+
+  func testAComponentBodyTurnsStreamingOffAndHoldsActions() {
+    let view = StreamingReply()
+    let h = UIHarness(size: float2(400, 160)) { view }
+    XCTAssertNotNil(h.first(TypingIndicator.self))
+    XCTAssertNotNil(h.first(Button.self))
+    view.streaming = false
+    h.step()
+    XCTAssertNil(h.first(TypingIndicator.self))
   }
 
   // MARK: - ThinkingBlock
@@ -666,5 +767,20 @@ final class ChatComponentsTests: XCTestCase {
     XCTAssertEqual(text.runs[0].style.foreground, .hue(.gray))
     XCTAssertEqual(text.runs[0].style.weight, .medium)
     XCTAssertNil(text.runs[0].style.underline)
+  }
+}
+
+/// A reply in a body: `isStreaming` from state, actions in their closure.
+@Component
+final class StreamingReply : SingleChildElement {
+  @State var streaming: Bool = true
+
+  @UIElementBuilder var body: [UIElement] {
+    ChatMessage(role: .assistant, title: "Claude", isStreaming: self.streaming) {
+      Text("Working")
+    } actions: {
+      Button("Copy") {}
+    }
+    .frame(width: 360)
   }
 }

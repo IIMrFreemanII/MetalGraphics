@@ -26,7 +26,7 @@ final class ChatBasicsStoryTests: StorybookTestCase {
     let expected: [String: [String]] = [
       "CompletionList": ["Candidates"],
       "StatusBar": ["Default", "Problem"],
-      "ChatMessage": ["Assistant", "User", "System", "Rewound"],
+      "ChatMessage": ["Assistant", "User", "System", "Rewound", "Streaming", "Actions"],
       "ThinkingBlock": ["Open", "Streaming", "Closed", "Empty"],
       "ApprovalCard": ["Pending", "Allowed", "Allowed for the turn", "Denied"],
       "ChoiceCard": ["Single choice", "Several, with descriptions", "Other answer", "Answered", "Cancelled"],
@@ -67,7 +67,7 @@ final class ChatBasicsStoryTests: StorybookTestCase {
       }
     }
     XCTAssertEqual(
-      played, 7, "ThinkingBlock/Closed, ApprovalCard/Pending, ChoiceCard/Single choice, InlinePrompt/Running, Diff Proposal, Values Proposal, MentionPopup/Second row")
+      played, 8, "ChatMessage/Actions, ThinkingBlock/Closed, ApprovalCard/Pending, ChoiceCard/Single choice, InlinePrompt/Running, Diff Proposal, Values Proposal, MentionPopup/Second row")
   }
 
   // MARK: Interactions

@@ -33,6 +33,7 @@ The first version for apps in repositories of their own.
 
 ### Public API new in this version
 
+- `ChatMessage(role:title:detail:isStreaming:content:actions:)`: an actions slot (the app's copy, retry, edit and branch buttons, shown while the message is hovered, `setActions`, `replaceActions`, `setActionsVisibility`, `ChatMessageActionsVisibility`, `isHovered`) and a streaming indicator (`setStreaming`, `isStreaming`); `TypingIndicator` and the core's `TypingDots`. Immediate: `chatMessage(…streaming:alwaysShowsActions:…actions:)` and `typingIndicator(_:color:)`. An immediate `chatMessage(dimmed: true)` now fades its text too, as the retained one does.
 - `WrapStack(alignment:spacing:lineSpacing:) { … }` and `ui.wrapStack(spacing:lineSpacing:alignment:)`: children left to right, wrapping onto the next line when the width runs out (chips, tags, suggestions); `setAlignment`, `setSpacing`, `setLineSpacing`, `lineCount`.
 - `WindowToolbar { … }` and `ui.windowToolbar { … }`: an app's own toolbar in a translucent window's title bar row (the design canvas's unified Window bar), its empty parts dragging the window. `ImmediateContext.titleBar` gives a frame the title bar's insets.
 - `RetainedApplication.run(scenes:setup:menus:)` (`MetalApplication`): an app opens its windows

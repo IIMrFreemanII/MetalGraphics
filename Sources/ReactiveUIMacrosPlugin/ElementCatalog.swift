@@ -479,8 +479,9 @@ enum ElementCatalog {
     // The chat components: an agent's transcript, its approvals and the composer.
     "ChatMessage": TypeSpec(
       name: "ChatMessage",
-      args: [ArgSpec("role", nil), ArgSpec("title", "setTitle"), ArgSpec("detail", "setDetail")],
-      arity: .multi
+      args: [ArgSpec("role", nil), ArgSpec("title", "setTitle"), ArgSpec("detail", "setDetail"),
+             ArgSpec("isStreaming", "setStreaming")],
+      arity: .multi, namedContents: ["actions": "replaceActions"]
     ),
     "MarkdownText": TypeSpec(name: "MarkdownText", args: [ArgSpec(nil, "setMarkdown")], arity: .leaf),
     "ThinkingBlock": TypeSpec(
