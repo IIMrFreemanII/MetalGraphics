@@ -145,6 +145,9 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- A right click on a MetalGraphics view makes it the window's first responder, as a left click does, so the menu it
+  opens (a `.contextMenu`, a `NodeGraph`'s `menu`) takes ↓, Return and Escape.
+
 - An app with a target named `Agent` can depend on the library: target names are unique across a
   package graph, and the Agent app's target is now `AgentApp` (its product, and so `swift run
   Agent` and `.build/debug/Agent`, keep the name `Agent`).
