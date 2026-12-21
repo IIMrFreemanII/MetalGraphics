@@ -46,11 +46,27 @@ package protocol TextDocumentObserver: AnyObject {
   func document(_ document: TextDocument, didChange change: DocumentChange)
   /// A whole change set was applied, after its `didChange` reports.
   func document(_ document: TextDocument, didApply changes: ChangeSet, origin: EditOrigin)
+  /// The tokens stored with `lines` changed, and nothing else: they are to be drawn again.
+  func document(_ document: TextDocument, didRestyle lines: Range<Int>)
 }
 
 package extension TextDocumentObserver {
   package func document(_ document: TextDocument, didChange change: DocumentChange) {}
   package func document(_ document: TextDocument, didApply changes: ChangeSet, origin: EditOrigin) {}
+  package func document(_ document: TextDocument, didRestyle lines: Range<Int>) {}
+}
+
+/// A token over a range of a document, which may span lines: what a parser outside the editor finds (tree-sitter, a
+/// language server's semantic tokens). `TextDocument.setTokens` stores them with the text.
+public struct DocumentToken: Hashable, Sendable {
+  /// In UTF-16 units of the document.
+  public var range: Range<Int>
+  public var token: TextToken
+
+  public init(_ range: Range<Int>, _ token: TextToken) {
+    self.range = range
+    self.token = token
+  }
 }
 
 /// Told of a document's edits from outside the editor: saving state, a language server kept in
@@ -300,6 +316,83 @@ public final class TextDocument {
     self.notifyRestyled(first ..< last + 1)
   }
 
+  /// Stores `tokens` with the text of `lines` (every line when nil), in place of the tokens stored there: a parse
+  /// made elsewhere, applied when it arrives. Where two tokens overlap the later one wins, so an inner capture listed
+  /// after the outer one shows; a token across lines is cut at each line's end, and `.plain` clears what is under it.
+  /// Only lines whose tokens differ from what they had are restyled, and reshaped when next shown; a line in view is
+  /// drawn again. Stored tokens move with edits and win over a styler's. Returns how many lines changed.
+  ///
+  /// O(tokens × log lines + lines). Typing restyles nothing by itself: the tokens of an edited line move with its text
+  /// until the next parse is set.
+  @discardableResult
+  public func setTokens(_ tokens: [DocumentToken], in lines: Range<Int>? = nil) -> Int {
+    let lines = (lines ?? 0 ..< self.lineCount).clamped(to: 0 ..< self.lineCount)
+    guard !lines.isEmpty else { return 0 }
+    // Each line's start, and its length without the newline, for a binary search per token.
+    var starts: [Int] = []
+    var lengths: [Int32] = []
+    starts.reserveCapacity(lines.count)
+    lengths.reserveCapacity(lines.count)
+    var start = self.lines.start(of: lines.lowerBound)
+    let last = self.lineCount - 1
+    self.lines.forEach(in: lines) { line, _, _, length in
+      starts.append(start)
+      lengths.append(line < last ? length - 1 : length)
+      start += Int(length)
+    }
+    let end = start
+    var byLine = Array(repeating: [TextSpan](), count: lines.count)
+    for token in tokens {
+      let low = max(token.range.lowerBound, starts[0])
+      let high = min(token.range.upperBound, end)
+      guard low < high else { continue }
+      // The last line starting at or before `low`.
+      var a = 0
+      var b = starts.count - 1
+      while a < b {
+        let mid = (a + b + 1) / 2
+        if starts[mid] <= low { a = mid } else { b = mid - 1 }
+      }
+      var index = a
+      while index < starts.count && starts[index] < high {
+        let lineStart = starts[index]
+        let from = Int32(max(low - lineStart, 0))
+        let to = Int32(min(high - lineStart, Int(lengths[index])))
+        if from < to {
+          let span = TextSpan(start: from, end: to, token: token.token)
+          byLine[index] = byLine[index].isEmpty ? [span] : Self.replacingSpans(byLine[index], from ..< to, with: span)
+        }
+        index += 1
+      }
+    }
+    var changed = 0
+    var run: Range<Int>? = nil
+    var runs: [Range<Int>] = []
+    for offset in 0 ..< byLine.count {
+      var spans = byLine[offset]
+      if spans.contains(where: { $0.token == .plain }) { spans.removeAll { $0.token == .plain } }
+      let line = lines.lowerBound + offset
+      guard self.lines.record(of: line).spans != spans else { continue }
+      self.lines.updateRecord(of: line) { record in
+        record.spans = spans
+        record.id = self.nextLineID
+      }
+      self.nextLineID &+= 1
+      changed += 1
+      if let current = run, current.upperBound == line {
+        run = current.lowerBound ..< line + 1
+      } else {
+        if let current = run { runs.append(current) }
+        run = line ..< line + 1
+      }
+    }
+    if let current = run { runs.append(current) }
+    guard !runs.isEmpty else { return 0 }
+    self.revision &+= 1
+    for run in runs { self.notifyRestyled(run) }
+    return changed
+  }
+
   /// Applies `changes` and reports them. Returns them as applied (line endings converted) and
   /// the changes that undo them.
   @discardableResult
@@ -433,11 +526,14 @@ public final class TextDocument {
     }
   }
 
-  /// Reports lines whose stored spans changed, as an edit of no text.
+  /// Reports lines whose stored spans changed, as an edit of no text, and asks for them to be drawn again.
   private func notifyRestyled(_ lines: Range<Int>) {
     let start = self.lines.start(of: lines.lowerBound)
     self.report(DocumentChange(range: start ..< start, insertedLength: 0, firstLine: lines.lowerBound,
                                removedLines: lines.count, insertedLines: lines.count, origin: .program))
+    for observer in self.observers {
+      observer.observer?.document(self, didRestyle: lines)
+    }
   }
 
   // MARK: - Spans

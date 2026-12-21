@@ -166,6 +166,47 @@ final class TextDocumentTests: XCTestCase {
     XCTAssertEqual(document.spans(ofLine: 0), [TextSpan(start: 3, end: 13, token: .error), TextSpan(start: 13, end: 17, token: .output)])
   }
 
+  func testTokensFromAParseAreCutIntoLinesAndTheLaterWins() {
+    let document = TextDocument("let a = \"x\"\n/* two\nlines */ b")
+    let changed = document.setTokens([
+      DocumentToken(0 ..< 3, .keyword),
+      DocumentToken(8 ..< 11, .string),
+      // Inner after outer: the inner one shows.
+      DocumentToken(9 ..< 10, .constant),
+      // Across the newline: cut at each line's end.
+      DocumentToken(12 ..< 27, .comment),
+      // Past the end: clamped.
+      DocumentToken(28 ..< 99, .variable),
+    ])
+    XCTAssertEqual(changed, 3)
+    XCTAssertEqual(document.spans(ofLine: 0), [TextSpan(start: 0, end: 3, token: .keyword), TextSpan(start: 8, end: 9, token: .string),
+                                               TextSpan(start: 9, end: 10, token: .constant), TextSpan(start: 10, end: 11, token: .string)])
+    XCTAssertEqual(document.spans(ofLine: 1), [TextSpan(start: 0, end: 6, token: .comment)])
+    XCTAssertEqual(document.spans(ofLine: 2), [TextSpan(start: 0, end: 8, token: .comment), TextSpan(start: 9, end: 10, token: .variable)])
+  }
+
+  func testSettingTheSameTokensAgainChangesNoLine() {
+    let document = TextDocument((1 ... 50).map { "let v\($0) = \($0)" }.joined(separator: "\n"))
+    func parse() -> [DocumentToken] {
+      (0 ..< document.lineCount).map { DocumentToken(document.lineStart($0) ..< document.lineStart($0) + 3, .keyword) }
+    }
+    XCTAssertEqual(document.setTokens(parse()), 50)
+    let ids = (0 ..< 50).map(document.lineID)
+    let revision = document.revision
+    XCTAssertEqual(document.setTokens(parse()), 0)
+    XCTAssertEqual(document.revision, revision)
+    // An edit in one line, then the next parse: only that line takes new tokens.
+    document.replace(document.lineStart(10) ..< document.lineStart(10) + 3, with: "var")
+    var next = parse()
+    next[10] = DocumentToken(next[10].range, .type)
+    XCTAssertEqual(document.setTokens(next), 1)
+    XCTAssertEqual((0 ..< 50).filter { document.lineID($0) != ids[$0] }, [10])
+    // `.plain` clears, and a range of lines leaves the others alone.
+    XCTAssertEqual(document.setTokens([DocumentToken(document.lineStart(3) ..< document.lineStart(3) + 3, .plain)], in: 3 ..< 4), 1)
+    XCTAssertEqual(document.spans(ofLine: 3), [])
+    XCTAssertEqual(document.spans(ofLine: 4), [TextSpan(start: 0, end: 3, token: .keyword)])
+  }
+
   func testMarksMoveAndReadOnlyRefusesEdits() {
     let document = TextDocument("history\n> ")
     let id = document.readOnly.add(0 ..< 8, ())

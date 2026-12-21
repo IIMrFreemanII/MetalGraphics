@@ -186,6 +186,14 @@ underline (single, thick, squiggle), strikethrough. Only weight, italic, size an
 underlines change the shape of a line; colours are drawn over it. Tokens can also be stored with
 the text (`TextDocument.append(_:token:)`, a console's output); they win over the styler's.
 
+A parse made outside the editor — tree-sitter on another thread, a language server's semantic
+tokens — is stored the same way when it arrives: `TextDocument.setTokens(_:in:)` takes
+`DocumentToken`s (document ranges, which may span lines; where two overlap the later wins, `.plain`
+clears) and replaces each line's stored tokens. Only lines whose tokens differ get new ids, so only
+they are reshaped, and a mounted editor draws them again (`didRestyle`). Between parses an edited
+line's tokens move with its text. Use it without a styler, or for what a styler can't see from one
+line.
+
 Search matches and diagnostics are drawn over tokens when a line is shaped. Diagnostics are
 `TextMarks` on the document and move with the text.
 

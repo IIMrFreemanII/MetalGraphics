@@ -575,6 +575,13 @@ public final class TextEditor : SingleChildElement, TextDocumentObserver, Editor
     }
   }
 
+  package func document(_ document: TextDocument, didRestyle lines: Range<Int>) {
+    // Tokens set from outside (a parse that arrived): the lines in view are shaped again at the end of the frame.
+    guard !self.inCommand else { return }
+    self.scheduleRefresh()
+    self.context?.invalidate(.render)
+  }
+
   package func editorStateDidChangeSelection(_ state: EditorState) {
     if !self.folds.isEmpty { self.unfoldAroundSelection() }
     self.selectionDirty = true
