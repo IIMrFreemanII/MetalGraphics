@@ -46,8 +46,9 @@ public final class MetalWindowView: NSView {
     // A resize shows at once, before the window's thread draws the new size: the last frame
     // stays pinned to the top left rather than stretching, over the colour frames clear to.
     self.metalLayer.contentsGravity = .topLeft
-    if chrome == .translucent {
-      // Premultiplied frames over whatever is behind: the system's blur of the desktop.
+    if chrome.isSeeThrough {
+      // Premultiplied frames over whatever is behind: the system's blur of the desktop, or
+      // (transparent) the desktop itself.
       self.metalLayer.isOpaque = false
       self.metalLayer.backgroundColor = CGColor(gray: 0, alpha: 0)
     } else {
