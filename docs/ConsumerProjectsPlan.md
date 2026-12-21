@@ -30,9 +30,9 @@ app.
 
 | App | Repository | Depends on the library | What `test-consumers.py` runs | Time |
 | --- | --- | --- | --- | --- |
-| Renderer | `../Renderer`, GitHub `IIMrFreemanII/Renderer` (private) | `.package(path: "../MetalGraphics")` | the defaults: `swift build`, `Tools/test.py`, `swift run RendererSmoke --build`, coverage | ⟨renderer⟩ |
-| Editor | `../Editor`, GitHub `IIMrFreemanII/Editor` (private) | `.package(path: "../MetalGraphics")` | the defaults | ⟨editor⟩ |
-| AIStudio | `../AIStudio`, GitHub `IIMrFreemanII/AIStudio` | a path its `Package.swift` finds by walking up to `../MetalGraphics`; `METALGRAPHICS_PATH` overrides it | its `Tools/consumer.json`: `origin/main`, in a copy kept between runs; `scripts/build-app.sh Debug` (xcodebuild: MLX's shaders), `Tools/test.py` on the six targets that use the library, `--smoke-metalgraphics` (`Tools/smoke.py`), `Tools/menubar.py --check`, coverage | ⟨aistudio⟩ |
+| Renderer | `../Renderer`, GitHub `IIMrFreemanII/Renderer` (private) | `.package(path: "../MetalGraphics")` | the defaults: `swift build`, `Tools/test.py`, `swift run RendererSmoke --build`, coverage | 162 s (2026-12-21) |
+| Editor | `../Editor`, GitHub `IIMrFreemanII/Editor` (private) | `.package(path: "../MetalGraphics")` | the defaults | 68 s |
+| AIStudio | `../AIStudio`, GitHub `IIMrFreemanII/AIStudio` | a path its `Package.swift` finds by walking up to `../MetalGraphics`; `METALGRAPHICS_PATH` overrides it | its `Tools/consumer.json`: `origin/main`, in a copy kept between runs; `scripts/build-app.sh Debug` (xcodebuild: MLX's shaders), `Tools/test.py` on the six targets that use the library, `--smoke-metalgraphics` (`Tools/smoke.py`), `Tools/menubar.py --check`, coverage | warm 166 s; 335–380 s after a library change (what uses the library rebuilds); cold 710 s |
 
 AIStudio is the largest app on the library: an AI image, video and audio studio (mlx-swift,
 tree-sitter), moved from SwiftUI to the retained UI in its own `docs/metalgraphics-migration-plan.md`.
@@ -306,8 +306,8 @@ Later (2026-12-21), AIStudio joins the check:
 
 - An app names its own steps in `Tools/consumer.json` (build, environment, test, smoke, coverage;
   the format is in the script's docstring), used instead of the defaults. It is read from the
-  app's checkout, else from its remote's default branch, so a checkout that is behind still finds
-  it.
+  app's checkout, else from its remote's default branch as last fetched, so a checkout that is
+  behind still finds it.
 - Discovery also finds a sibling whose manifest takes the library's path from
   `METALGRAPHICS_PATH`. It is copied, its manifest left alone, and run with the variable pointing
   at a link named `MetalGraphics` beside the copy: Xcode names a path package after its folder,
@@ -321,7 +321,11 @@ Later (2026-12-21), AIStudio joins the check:
   content changed, so the builds stay incremental. The kept folders (`.build`, the built app) are
   cloned from the sibling the first time (`cp -c -R`), then `stage.reset` removes the module
   caches whose precompiled headers point at the sibling's checkout. `--fresh` starts over.
-- Checked: ⟨checked⟩
+- Checked (2026-12-21): `python3 Tools/test-consumers.py` passes all five in 627 s: ViewportClient 23 s,
+  AIStudio 335 s (after a library change: build 112 s, its six library targets' 269 tests 103 s,
+  `--smoke-metalgraphics` 97 s, menu bar 10 s, coverage 10 s), Editor 68 s, Renderer 162 s,
+  Template 37 s. AIStudio alone: warm, nothing changed, 166 s; the first run with its `.build`
+  cloned from the main checkout's (old) one 622 s; cold, with no `.build` at all, 710 s.
 
 ### 6. The Agent app drives apps from any repo
 

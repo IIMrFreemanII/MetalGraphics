@@ -24,9 +24,9 @@ has a Tests folder (`python3 Tools/test.py` when it has that runner, with a warn
 differs from this repository's, else `swift test`); `swift run <X>Smoke --build` for each
 executable product named `…Smoke`; `python3 Tools/coverage.py` when it has one.
 
-A consumer can name its own steps instead, in `Tools/consumer.json` (read from its checkout, or
-from its remote's default branch when the checkout has none, so a checkout that is behind still
-finds it):
+A consumer can name its own steps instead, in `Tools/consumer.json` (read from its checkout, or,
+when the checkout has none, from its remote's default branch as last fetched, so a checkout that
+is behind still finds it):
 
     {
       "stage": {"ref": "origin/main", "keep": [".build", "build"],
