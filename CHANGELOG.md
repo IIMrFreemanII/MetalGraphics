@@ -152,6 +152,11 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- A lazy stack whose rows, built as it was positioned, measured unlike its estimate asked for a
+  layout the pass then dropped, so the stack's length, what followed it and a `ChatTranscript`'s
+  bottom stayed placed by the estimate until something else changed. A layout asked for inside a
+  pass now runs another before the frame draws (`UIContext.layoutPassesPerFrame`, 4 at most),
+  and the stack sizes only itself and its containers again.
 - Replacing, inserting or removing children (`replaceChildren`, `insertChild`, `remove(at:)`,
   `setChild`, so every `@Component` branch swap and list row change, and a `NavigationStack`'s
   pages) laid the whole window out again; it now sizes only that element and its containers. A

@@ -464,6 +464,16 @@ On the window thread s2 went from 678 to 393 samples in 4 s, and layout from 83 
     lines in view, which measures them, and the scroll view learned their real height only
     at the next edit. `TextEditor.calcPosition` now hands it over at once
     (`ScrollView.contentSizeDidChange`, as an edit does), up to 3 rounds.
+  - **Lazy stacks' rows measured in a pass** (December 2026). Rows a lazy stack builds while
+    it is positioned (what the viewport turns out to show) are measured there; when they are
+    unlike its estimate it asked for `invalidate(.layout)`, which the pass then cleared as it
+    ended, so the stack's length, what followed it and a transcript's bottom offset stayed at
+    the estimate until something else changed (1,290 differences over the suite, nearly all
+    `ChatTranscript` rows). `.layout` is now taken off before each pass, not after: a request
+    made inside one runs another, incremental pass in the same frame (the stack calls
+    `invalidateLayout(of: self)`, so only it and its containers are sized again), at most
+    `UIContext.layoutPassesPerFrame` (4) a frame, the rest on the next. A stack asks again only
+    for rows measured for the first time, so the passes end.
 - `LayoutCostTests`: a bar changing width among 300 static rows positions under 20 elements
   (1807 with skipping off), and rows below a taller element move, checked by verify mode. The
   verify pass no longer counts in the cost counters.
