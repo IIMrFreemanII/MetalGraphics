@@ -260,7 +260,7 @@ public class AnyChatTranscript : SingleChildElement {
 /// into the last row in about 1 ms (`setMarkdown` and three frames), only its last block made
 /// again and 37 elements sized (the streaming row and its containers); idle at rest. Scrolling
 /// 60 long replies (3 kB each: lists, a 22-line code block, a table) 120 pt a step: a step that
-/// builds a reply's row shapes about 47 texts, each once, in about 7 ms with the frame drawn.
+/// builds a reply's row shapes about 71 texts in about 7–9 ms with the frame drawn.
 public final class ChatTranscript<T: Identifiable> : AnyChatTranscript {
   public let list: LazyVStack<T>
 

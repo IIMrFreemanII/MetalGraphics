@@ -15,6 +15,23 @@ final class LayoutTests: XCTestCase {
     XCTAssertEqual(b.position, float2(100, 0))
   }
 
+  /// A stack offered no length sizes each child at the length it measured, not at none: what is
+  /// inside a fixed-height frame then fills it. Sized at none, the frame was still 104 tall but
+  /// offered its contents nothing, and a fill in it vanished (AIStudio's preset cards, after
+  /// MetalGraphics#213).
+  func testAStackOfferedNoHeightSizesAFramesContentAtItsHeight() {
+    let fill = Rectangle(.red)
+    _ = UIHarness(size: float2(200, 300)) {
+      ScrollView {
+        VStack(spacing: 0) {
+          ZStack { fill.frame(maxWidth: .infinity, maxHeight: .infinity) }
+            .frame(maxWidth: .infinity, minHeight: 104, maxHeight: 104)
+        }
+      }
+    }
+    XCTAssertEqual(fill.size.y, 104, accuracy: 0.01)
+  }
+
   func testSpacingComesOffTheShare() {
     let a = Rectangle(.red), b = Rectangle(.blue)
     _ = UIHarness(size: float2(210, 50)) { HStack(spacing: 10) { a; b } }
