@@ -184,6 +184,10 @@ The first version for apps in repositories of their own.
   window can report a hover leave to a hit view after its owner is freed, so `HelpElement`,
   `Button`, `ListRow`, `Picker`, `ColorWell`, `ReferenceChip`, `Chart`, the mention popup and dock
   tabs hold their owner weakly in their hover callbacks.
+- An app that dropped a `NativeViewHost` (a chat closing a web page, a chat surface released with
+  its hosts) no longer crashes at the next hit test in the window: the host's container stayed in
+  the window, hidden, and read the freed host. The container holds its host weakly, and the host
+  takes it, with the app's view, out of the window when it goes.
 
 ### Breaking
 

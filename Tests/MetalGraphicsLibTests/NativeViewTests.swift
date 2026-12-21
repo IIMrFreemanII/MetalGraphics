@@ -166,6 +166,34 @@ final class NativeViewTests: XCTestCase {
     XCTAssertNil(container.hitTest(NSPoint(x: 90, y: 90)))
   }
 
+  /// An app that drops its host (a chat closing a web page) takes its container and view out of
+  /// the window; a hit test in the window after it, which used to read the gone host, finds
+  /// neither.
+  func testAReleasedHostTakesItsContainerOutOfTheWindow() throws {
+    let windowView = MetalWindowView(handle: WindowHandle(name: "test"))
+    windowView.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+    let native = NSView()
+    let before = windowView.subviews.count
+    weak var container: NSView?
+    weak var released: NativeViewHost?
+    do {
+      let host = NativeViewHost(native)
+      let placed = CGRect(x: 10, y: 10, width: 100, height: 100)
+      _ = host.request(NativeViewPlacement(frame: placed, clip: placed, opacity: 1))
+      host.apply(in: windowView)
+      _ = host.request(nil)
+      host.apply(in: windowView)
+      container = native.superview
+      released = host
+      XCTAssertTrue(container?.superview === windowView)
+    }
+    XCTAssertNil(released)
+    XCTAssertNil(native.superview?.superview)
+    XCTAssertEqual(windowView.subviews.count, before)
+    XCTAssertNil(container?.superview)
+    XCTAssertFalse(windowView.hitTest(NSPoint(x: 50, y: 50)) === native)
+  }
+
   // MARK: - Focus
 
   /// Another view in the window taking the keyboard (here, the harness's stand-in for it)
