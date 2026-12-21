@@ -70,7 +70,8 @@ enum AgentApp {
   /// (`agent.apps.add` takes a package folder whose apps it can then launch, `agent.apps.forget` one):
   /// `agent.apps`, `agent.connect` (adds a connection and selects it), `agent.disconnect` (the
   /// selected one, or `app`), `agent.status`, `agent.launchable` (the apps it
-  /// can launch and which run) and `agent.launch` (build and start one that is not running, then connect).
+  /// can launch and which run; an app in a package of its own with its `build` command and
+  /// `executable`) and `agent.launch` (build and start one that is not running, then connect).
   @MainActor static var automationCommands: [String: AutomationHost.Command] {
     var commands = AgentAutomation.commands { AgentAppModel.shared.session }
     // Attach only an app that is connected and is not the chat's own.
@@ -97,9 +98,13 @@ enum AgentApp {
     commands["agent.launchable"] = { _ in
       let model = AgentAppModel.shared
       model.refreshApps()
-      return ["apps": .array(model.launchableApps.map {
-                ["app": .string($0.app), "running": .bool($0.pid != nil), "pid": $0.pid.map { .number(Double($0)) } ?? .null,
-                 "folder": $0.folder.map { .string($0) } ?? .null]
+      let known = model.knownApps()
+      return ["apps": .array(model.launchableApps.map { app in
+                let entry = known.first { $0.app == app.app }
+                return ["app": .string(app.app), "running": .bool(app.pid != nil), "pid": app.pid.map { .number(Double($0)) } ?? .null,
+                        "folder": app.folder.map { .string($0) } ?? .null,
+                        "build": entry.map { .array($0.buildCommand.map(AutomationValue.string)) } ?? .null,
+                        "executable": entry.map { .string($0.executablePath) } ?? .null]
               }),
               "connected": model.connection.map { .string($0.app.app) } ?? .null, "status": .string(model.status)]
     }

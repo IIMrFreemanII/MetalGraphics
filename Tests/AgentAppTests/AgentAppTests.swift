@@ -83,6 +83,7 @@ final class AgentAppTests: XCTestCase {
     environment.knownApps = { [unowned self] in self.known }
     environment.rememberKnownApps = { [unowned self] in self.known = $0 }
     environment.executableProducts = { _ in ["Tool2", "Tool2Smoke"] }
+    environment.siblingApps = []
     model.environment = environment
   }
 
@@ -106,6 +107,97 @@ final class AgentAppTests: XCTestCase {
     try await model.launch(app: "Tool2")
     XCTAssertEqual(launchedExecutables, [folder.standardizedFileURL.appendingPathComponent(".build/debug/Tool2").path])
     XCTAssertEqual(model.connection?.app.app, "Tool2")
+  }
+
+  // MARK: - Apps that build their own way
+
+  func testAnEntrySavedBeforeBuildCommandsDecodesWithSwiftBuild() throws {
+    let old = try JSONDecoder().decode([AgentAppModel.KnownApp].self, from: Data(#"[{"app":"Tool2","folder":"/x/Tool2"}]"#.utf8))
+    XCTAssertEqual(old, [AgentAppModel.KnownApp(app: "Tool2", folder: "/x/Tool2")])
+    XCTAssertEqual(old[0].buildCommand, ["swift", "build", "--product", "Tool2"])
+    XCTAssertEqual(old[0].executablePath, "/x/Tool2/.build/debug/Tool2")
+    let own = AgentAppModel.KnownApp(app: "Tool2", folder: "/x/Tool2", build: ["scripts/build.sh"], executable: "build/Tool2.app/Contents/MacOS/Tool2")
+    let saved = try JSONEncoder().encode([own])
+    XCTAssertEqual(try JSONDecoder().decode([AgentAppModel.KnownApp].self, from: saved), [own])
+    XCTAssertEqual(own.buildCommand, ["scripts/build.sh"])
+    XCTAssertEqual(own.executablePath, "/x/Tool2/build/Tool2.app/Contents/MacOS/Tool2")
+  }
+
+  func testAIStudioIsASiblingThatBuildsWithItsScript() {
+    let siblings = AgentAppModel.Environment().siblingApps
+    XCTAssertEqual(siblings, [AgentAppModel.KnownApp(app: "AIStudio", folder: "../AIStudio", build: ["scripts/build-app.sh", "Debug"],
+                                                     executable: "build/AIStudio.app/Contents/MacOS/AIStudio")])
+  }
+
+  /// A source root with a sibling package folder beside it; `Tool2` is that sibling, built with a script.
+  private func siblingLayout() throws -> (root: URL, sibling: URL) {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent("agent-siblings-\(UUID().uuidString)", isDirectory: true)
+    let root = base.appendingPathComponent("Library", isDirectory: true)
+    let sibling = base.appendingPathComponent("Tool2App", isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+    model.environment.sourceRoot = root
+    model.environment.siblingApps = [AgentAppModel.KnownApp(app: "Tool2", folder: "../Tool2App", build: ["scripts/build-app.sh", "Debug"],
+                                                            executable: "build/Tool2.app/Contents/MacOS/Tool2")]
+    return (root, sibling.standardizedFileURL)
+  }
+
+  private final class Commands: @unchecked Sendable {
+    var ran: [([String], String)] = []
+  }
+
+  /// Records each command and the folder it ran in; the launched app is Tool2.
+  private func recordCommands() -> Commands {
+    let commands = Commands()
+    let built = self.built
+    model.environment.run = AgentProcessRunner { arguments, folder, _ in
+      commands.ran.append((arguments, folder.standardizedFileURL.path))
+      built.product = "Tool2"
+      return .init(output: "** BUILD SUCCEEDED **", status: 0, seconds: 1)
+    }
+    return commands
+  }
+
+  func testASiblingFoundBesideTheSourceRootLaunchesWithItsOwnBuildAndExecutable() async throws {
+    let (_, sibling) = try siblingLayout()
+    let commands = recordCommands()
+    XCTAssertTrue(model.launchableApps.contains(AgentAppModel.LaunchableApp(app: "Tool2", pid: nil, folder: sibling.path)))
+    try await model.launch(app: "Tool2")
+    XCTAssertEqual(commands.ran.map(\.0), [["scripts/build-app.sh", "Debug"]])
+    XCTAssertEqual(commands.ran.map(\.1), [sibling.path])
+    XCTAssertEqual(launchedExecutables, [sibling.appendingPathComponent("build/Tool2.app/Contents/MacOS/Tool2").path])
+    XCTAssertEqual(model.connection?.app.app, "Tool2")
+  }
+
+  func testASiblingWhoseFolderIsMissingIsNotListed() throws {
+    _ = try siblingLayout()
+    model.environment.siblingApps[0].folder = "../Elsewhere"
+    XCTAssertFalse(model.launchableApps.contains { $0.app == "Tool2" })
+  }
+
+  func testARememberedEntryOfASiblingBuildsWithTheSiblingsCommandInItsOwnFolder() async throws {
+    _ = try siblingLayout()
+    let worktree = try packageFolder()  // the app connected from another checkout
+    known = [AgentAppModel.KnownApp(app: "Tool2", folder: worktree.standardizedFileURL.path)]
+    let commands = recordCommands()
+    try await model.launch(app: "Tool2")
+    XCTAssertEqual(commands.ran.map(\.0), [["scripts/build-app.sh", "Debug"]])
+    XCTAssertEqual(commands.ran.map(\.1), [worktree.standardizedFileURL.path])
+    XCTAssertEqual(launchedExecutables, [worktree.standardizedFileURL.appendingPathComponent("build/Tool2.app/Contents/MacOS/Tool2").path])
+    XCTAssertEqual(model.launchableApps.filter { $0.app == "Tool2" }.count, 1, "listed once")
+  }
+
+  func testRelaunchOfASiblingBuildsWithItsCommand() async throws {
+    _ = try siblingLayout()
+    pids2 = [300]
+    try model.connect(app: "Tool2")
+    let commands = recordCommands()
+    let turn = AgentTurnInfo(chatID: UUID(), turnID: UUID(), turnNumber: 1, mode: .auto, isInline: false)
+    let outcome = await model.relaunch(reason: "x", turn: turn)
+    XCTAssertFalse(outcome.isError, outcome.recordText)
+    XCTAssertEqual(commands.ran.map(\.0), [["scripts/build-app.sh", "Debug"]])
+    XCTAssertEqual(commands.ran.map(\.1), [tiny2.root.standardizedFileURL.path], "in the running app's own folder")
   }
 
   func testAnAppFolderNeedsAPackage() async {
