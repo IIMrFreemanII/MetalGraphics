@@ -27,6 +27,15 @@ public struct TextFont: Hashable, Sendable {
     }
   }
 
+  /// Makes the bundled JetBrains Mono known by name to AppKit and Core Text in this process
+  /// (`NSFont(name: "JetBrainsMono-Regular", size: 13)`, weights `-Medium`, `-SemiBold`,
+  /// `-Bold`), for an app's own AppKit views that should match its trees: a terminal, a text
+  /// view, a field editor. The trees never need it: they draw the bundled faces directly. Call it
+  /// once at launch, on the main thread (`setup`); later calls do nothing. Returns whether the
+  /// regular face is then found by name. Web views run in another process and don't see it.
+  @MainActor @discardableResult
+  public static func registerBundledFonts() -> Bool { BundledFonts.registerForProcess() }
+
   public enum Weight: Hashable, Sendable, CaseIterable {
     case ultraLight, thin, light, regular, medium, semibold, bold, heavy, black
 

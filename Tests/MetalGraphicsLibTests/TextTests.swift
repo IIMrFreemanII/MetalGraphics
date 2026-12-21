@@ -71,6 +71,18 @@ final class TextTests: XCTestCase {
     XCTAssertEqual(self.postScriptName(.system(size: 13)), "JetBrainsMono-Regular")
   }
 
+  func testBundledFontsRegisterForAnAppsAppKitViews() {
+    XCTAssertTrue(TextFont.registerBundledFonts())
+    XCTAssertTrue(TextFont.registerBundledFonts(), "a second call changes nothing")
+    for name in ["JetBrainsMono-Regular", "JetBrainsMono-Medium", "JetBrainsMono-SemiBold", "JetBrainsMono-Bold"] {
+      XCTAssertEqual(NSFont(name: name, size: 13)?.fontName, name)
+    }
+    // The trees still draw the bundle's own file.
+    XCTAssertEqual(self.postScriptName(.system(size: 13)), "JetBrainsMono-Regular")
+    let url = CTFontCopyAttribute(FontManager.shared.face(for: .body).font, kCTFontURLAttribute) as? URL
+    XCTAssertTrue(url?.path.contains(".bundle") ?? false, url?.path ?? "no URL")
+  }
+
   func testSystemFacesAreDistinctPerWeightAndOpticalSize() {
     self.withSanFrancisco(self.sanFranciscoFaces)
   }
