@@ -169,6 +169,11 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- Once an app's own agent tools had used `AutomationHost.inProcess` (`AgentUITools`, an app's `ui_*` tools), every
+  later `AutomationHost.settle()` of the app's commands waited for every window to go idle, up to 2 s: a window
+  playing a video is never idle, so each such command could take the 2 s, and AIStudio's smoke run took three times
+  as long. The backend `inProcess` makes is now used only while one of its requests runs; `settle()` outside them is
+  what it was before.
 - Automation's `act` on a live window that is not key (an app in the background, a screen that is locked) did
   what a real click there would not: a right click on a canvas (a `NodeGraph`'s menu) and the keys a tree takes only
   while its window is key went nowhere, as `Input.isWindowKey` was false. The window acted on is now the key window

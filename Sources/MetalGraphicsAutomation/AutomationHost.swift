@@ -9,6 +9,13 @@ import simd
   private static var server: AutomationSocketServer?
   private static var headless: HeadlessAutomation?
   private static var live: LiveAutomation?
+  /// `inProcess`'s backend when no session serves this process, made on its first call. It is
+  /// the backend only while an `inProcess` request runs (`inProcessDepth`), so the app's own
+  /// commands outside one settle as they did before it existed.
+  private static var inProcessLive: LiveAutomation?
+  private static var inProcessDepth = 0
+  /// The live backend serving now: the session's, or `inProcess`'s while one of its requests runs.
+  private static var liveBackend: LiveAutomation? { live ?? (inProcessDepth > 0 ? inProcessLive : nil) }
   private static var commands: [String: Command] = [:]
   /// The process's CPU time and the wall clock at the last `perf`, which the next one measures from.
   private static var lastPerf = (wall: ProcessInfo.processInfo.systemUptime, cpu: processCPUSeconds())
@@ -21,11 +28,13 @@ import simd
   /// opened mounted, a caret placed. Most commands change a model the windows read on their next
   /// frame; one that returns state read from the windows awaits this first. Headless: steps the
   /// app until nothing is left to draw (at most 120 frames). Live: waits until every window is
-  /// idle, at most `timeout`. Costs nothing outside a command.
+  /// idle, at most `timeout`. Outside a session it runs `settleForTesting`, and waits only while
+  /// an `inProcess` request runs: the app's agent tools having used `inProcess` once does not
+  /// make every later command wait. Costs nothing outside a command.
   public static func settle(timeout: TimeInterval = 2) async {
     if let headless {
       headless.app.settle(maxFrames: 120)
-    } else if let live {
+    } else if let live = liveBackend {
       let deadline = ProcessInfo.processInfo.systemUptime + timeout
       repeat {
         try? await Task.sleep(nanoseconds: 16_000_000)  // a frame for the windows to start on it
@@ -156,23 +165,30 @@ import simd
 
   /// Runs a request in this process as the socket would, for the app's own agent tools (`ui_*`):
   /// the session's backend when one serves this process, else a `LiveAutomation` of the app's
-  /// windows made on the first call, with no socket and nothing published to discovery. Results
-  /// are the socket's, `changes` included; errors come back as `{"error": …}`. Costs nothing
-  /// until the first call and nothing per frame.
+  /// windows made on the first call, with no socket and nothing published to discovery. That one
+  /// serves only `inProcess`'s requests: `settle()` outside them is unchanged. Results are the
+  /// socket's, `changes` included; errors come back as `{"error": …}`. Costs nothing until the
+  /// first call and nothing per frame.
   public static func inProcess(_ request: AutomationValue) async -> AutomationValue {
-    if headless == nil, live == nil { live = LiveAutomation() }
+    guard headless == nil, live == nil else { return await respond(request) }
+    if inProcessLive == nil { inProcessLive = LiveAutomation() }
+    inProcessDepth += 1
+    defer { inProcessDepth -= 1 }
     return await respond(request)
   }
 
+  /// Whether `settle()` would wait on a live backend now (tests).
+  static var settlesLive: Bool { headless == nil && liveBackend != nil }
+
   private static func execute(_ request: AutomationValue) async throws -> AutomationValue {
     if let headless { return try await headless.execute(request) }
-    if let live { return try await live.execute(request) }
+    if let live = liveBackend { return try await live.execute(request) }
     throw AutomationError("session_closed", "No automation backend is running.")
   }
 
   private static func snapshots() async -> AutomationWindowSnapshots? {
     if let headless { return headless.snapshots() }
-    if let live { return await live.snapshots() }
+    if let live = liveBackend { return await live.snapshots() }
     return nil
   }
 
@@ -310,7 +326,7 @@ import simd
     }
     if condition["idle"].bool == true {
       if let headless { return (headless.app.isIdle, ["idle": .bool(headless.app.isIdle)]) }
-      let idle = await live?.isIdle() ?? true
+      let idle = await liveBackend?.isIdle() ?? true
       return (idle, ["idle": .bool(idle)])
     }
     var query: [String: AutomationValue] = ["op": "inspect", "visible": true, "limit": 1000, "window": window]

@@ -69,7 +69,8 @@ it with their actions), `ui_act` (`click`, right-click with `button: right`, `ho
 with `expected` fields, or `idle`, at most 10 s), `ui_capture` (a window or one control, PNG) and `ui_audit`. They run
 through `AutomationHost.inProcess(_:)`: the session's backend when a headless or live automation session serves the
 process, otherwise a `LiveAutomation` of the app's windows made on the first call (no socket, nothing published; no
-cost until then). Element ids are the graph's too: `mg://element/<window>:e12` and `<window>:e12` name the same
+cost until then). That one serves only `inProcess`'s own requests: the app's commands called outside them settle as
+before (`AutomationHost.settle()` waits on the windows only while one runs). Element ids are the graph's too: `mg://element/<window>:e12` and `<window>:e12` name the same
 control. `ui_act` is `view` (Auto runs it, Ask asks, Plan refuses it); the other four are read-only.
 
 An app adds `AgentUITools.definitions` to its catalog and sends unknown names to `AgentUITools.call(_:_:refusals:)`.
