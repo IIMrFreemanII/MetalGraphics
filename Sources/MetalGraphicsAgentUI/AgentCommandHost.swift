@@ -1,10 +1,12 @@
+import AppGraph
 import Foundation
 import MetalGraphicsAgent
 import MetalGraphicsAutomation
 import MetalGraphicsLib
 
 /// An agent host for an app with no tools of its own: the shared interface, log and core tools,
-/// and the app's automation commands as two tools, `app_commands` and `app_command`.
+/// and the app's automation commands as two tools, `app_commands` and `app_command`; and, when
+/// the app gives it providers (`installGraph`), an app graph for the `graph_*` tools.
 @MainActor
 public final class AgentCommandHost: AgentSessionHost {
   public let appName: String
@@ -13,6 +15,9 @@ public final class AgentCommandHost: AgentSessionHost {
   public let builtInRules: AgentBuiltInRules
   /// The session this host serves, for the files its chat edited (`run_tests {affected: true}`).
   public weak var session: AgentSession?
+  /// The app graph the `graph_*` tools and each turn's `<graph>` block read; nil until
+  /// `installGraph`, and then the tools say the app has none.
+  public private(set) var graph: AppGraphSession?
   private let commands: @MainActor () -> [String: AutomationHost.Command]
   private let about: String
 
@@ -31,7 +36,24 @@ public final class AgentCommandHost: AgentSessionHost {
   public var systemPrompt: String {
     "You work inside \(appName): \(about) Find what you need with ui_inspect (labels, types, values) and the app's "
       + "*.inspect commands, change it with ui_act or app_command (list them with app_commands), and check with ui_capture, "
-      + "ui_audit and perf. This app has no app graph.\n\n" + AgentPrompts.shared
+      + "ui_audit and perf. " + (graph == nil ? "This app has no app graph." : graphLine) + "\n\n" + AgentPrompts.shared
+  }
+
+  private let graphLine = "graph_query finds what the app holds (its documents, this chat, the windows and their labelled "
+    + "controls) by words or mg:// id, with their neighbours; graph_explain reads one node, graph_report gives an overview."
+
+  /// Gives the host an app graph: the app's `providers` (its model's documents), then the session's
+  /// chats and app events, then the windows with their labelled controls. Pull-only: nothing is
+  /// read until a tool or command asks, and nothing runs per frame.
+  @discardableResult
+  public func installGraph(_ providers: [any AppGraphProvider], session: AgentSession) -> AppGraphSession {
+    let graph = AppGraphSession(providers: providers + [
+      ChatGraphProvider(store: session.store, catalog: catalog),
+      AgentEventGraphProvider(inbox: session.events),
+      WindowsGraphProvider(),
+    ])
+    self.graph = graph
+    return graph
   }
 
   public static let commandsTool = AgentToolDefinition(
@@ -160,14 +182,16 @@ public final class AgentCommandApp {
   }
 
   /// Serves the app's agent link: a session on a command host, the panel hooks, the way to open the
-  /// Agent app, and the link itself when it is enabled (debug builds).
+  /// Agent app, and the link itself when it is enabled (debug builds). `graph`: the app's graph
+  /// providers, for an app graph (`AgentCommandHost.installGraph`); nil, none.
   @discardableResult
   public static func serve(app: String, toolServer: String, about: String, commands: @escaping @MainActor () -> [String: AutomationHost.Command],
-                           sourceRoot: URL?, store: AgentChatStore? = nil) -> AgentCommandApp {
+                           sourceRoot: URL?, store: AgentChatStore? = nil, graph: [any AppGraphProvider]? = nil) -> AgentCommandApp {
     let host = AgentCommandHost(appName: app, toolServer: toolServer, commands: commands, about: about, projectRoot: sourceRoot)
     let store = store ?? AgentChatStore(directory: AgentChatStore.defaultDirectory(environment: ProcessInfo.processInfo.environment))
     let session = AgentSession(store: store, host: host, builtInRules: host.builtInRules)
     host.session = session
+    if let graph { host.installGraph(graph, session: session) }
     let panel = AgentCommandPanelHost(session: session)
     let result = AgentCommandApp(host: host, session: session, panel: panel)
     AgentPanelLink.serve(panel, on: session.link)

@@ -102,7 +102,8 @@ the app registered. How to register commands, state save and restore, file dialo
 The library's Agent app (`swift run Agent` in `<MetalGraphics>`) is a chat that drives running
 apps over their agent link: your app serves one in debug builds when it calls
 `AgentCommandApp.serve`. It runs Claude Code with the app's own tools (`ui_*`, `perf`,
-`app_logs`, `app_commands`, `app_command`), relaunches the app inside a turn, and undoes a turn.
+`app_logs`, `app_commands`, `app_command`; the `graph_*` tools when `serve` is given the app's
+graph providers, `graph:`), relaunches the app inside a turn, and undoes a turn.
 Point it at your app once with its sidebar's "Add App Folder…" (or `agent.apps.add` with the
 package folder): it then builds and starts the app there. Its agent reads your CLAUDE.md and these
 skills, can read `<MetalGraphics>` but not change it, and refuses an app built against another

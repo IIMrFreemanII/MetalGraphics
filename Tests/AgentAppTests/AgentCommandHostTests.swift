@@ -1,3 +1,4 @@
+import AppGraph
 import Foundation
 @testable import MetalGraphicsAgent
 import MetalGraphicsAgentUI
@@ -90,6 +91,52 @@ final class AgentCommandHostTests: XCTestCase {
                                        link: InProcessAgentLink(session.link))
       .display(try XCTUnwrap(AgentReference.parse("mg://component/Button")), chat: nil, sentLabel: nil)
     XCTAssertEqual(display.label, "Button")
+    session.link.stop()
+  }
+
+  /// An app's documents as a graph provider, for `installGraph`.
+  private final class Documents: AppGraphProvider {
+    let key = "documents"
+    var titles = ["Zebra crossing"]
+    func stamp() async -> AppGraphStamp? { AppGraphStamp(titles) }
+    func contribute(into builder: inout AppGraphBuilder) async {
+      builder.node("mg://documents", kind: "documents", label: "Documents", group: "documents")
+      for (i, title) in titles.enumerated() {
+        builder.node("mg://document/\(i)", kind: "document", label: title, group: "documents")
+        builder.edge("mg://documents", "mg://document/\(i)", "contains")
+      }
+      builder.summary("\(titles.count) documents")
+    }
+  }
+
+  func testWithoutProvidersThereIsNoGraphAndWithThemTheGraphToolsReadIt() async throws {
+    let bare = makeHost()
+    XCTAssertNil(bare.graph)
+    XCTAssertTrue(bare.systemPrompt.contains("This app has no app graph."))
+    let none = try await bare.graphTool("graph_query", ["query": "Zebra"], chatID: UUID())
+    XCTAssertTrue(none.isError)
+
+    let host = makeHost()
+    let session = AgentSession(store: AgentChatStore(directory: nil), host: host)
+    host.session = session
+    let documents = Documents()
+    let graph = host.installGraph([documents], session: session)
+    XCTAssertTrue(host.graph === graph)
+    XCTAssertFalse(host.systemPrompt.contains("no app graph"))
+    XCTAssertTrue(host.systemPrompt.contains("graph_query"))
+    let found = try await host.graphTool("graph_query", ["query": "Zebra"], chatID: UUID())
+    XCTAssertFalse(found.isError)
+    XCTAssertTrue(found.recordText.contains("mg://document/0"), found.recordText)
+    // The session's chats and the windows come with the app's providers.
+    XCTAssertEqual(graph.providers.map(\.key).first, "documents")
+    XCTAssertGreaterThanOrEqual(graph.providers.count, 3)
+    // Over the link, as the Agent app asks.
+    let remote = try RemoteAppHost(link: InProcessAgentLink(session.link))
+    let summary = await remote.graphSummary(since: nil, label: "your last turn")
+    XCTAssertTrue(summary?.contains("1 documents") == true, summary ?? "nil")
+    documents.titles.append("Horse")
+    let explained = try await remote.graphTool("graph_explain", ["id": "mg://documents"], chatID: UUID())
+    XCTAssertTrue(explained.recordText.contains("Horse"), explained.recordText)
     session.link.stop()
   }
 }

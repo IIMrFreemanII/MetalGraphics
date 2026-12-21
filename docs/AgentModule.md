@@ -247,8 +247,11 @@ The ImmediateStorybook, the Editor and the Demo serve an agent link through `Age
 `run_tests` in debug builds, and their automation commands as two tools, `app_commands` (the names) and
 `app_command` (`name`, `arguments`: runs one, a document change, so Ask mode asks). `AgentCommandApp` adopts it in a few
 lines (the tool bridge flag, the chats folder, `serve`); `AgentCommandPanelHost` answers the panel hooks generically.
-They have no app graph, no `chat.*` commands of their own and no inline edits; the Agent app lists them as
-launchable.
+They have no `chat.*` commands of their own and no inline edits; the Agent app lists them as launchable. An app
+that has a model worth querying gives `serve` its graph providers (`graph: [MyDocumentsProvider()]`, or
+`AgentCommandHost.installGraph(_:session:)`): the host then has an app graph of those, the session's chats and app
+events, and the windows' labelled controls, for the `graph_*` tools and each turn's `<graph>` block, over the link
+too. Without providers the host says the app has no graph.
 
 ## Sweeps
 

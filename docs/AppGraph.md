@@ -113,6 +113,10 @@ let graph = AppGraphSession(providers: [
 commands.merge(AppGraphCommands.commands({ graph })) { _, new in new }
 ```
 
+An app on `AgentCommandHost` (no tools of its own) passes only its model's providers:
+`AgentCommandApp.serve(…, graph: [MyModelGraphProvider()])` adds the session's chats and app events and the windows
+after them.
+
 A provider is `@MainActor`, returns a cheap `AppGraphStamp` (or nil to be read every time), and
 writes nodes, edges, tombstones and summary lines into an `AppGraphBuilder`. Edges may point at
 another provider's nodes; edges whose ends are missing are dropped when fragments merge.
