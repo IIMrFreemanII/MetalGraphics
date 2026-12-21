@@ -93,6 +93,11 @@ The first version for apps in repositories of their own.
   - The `image.*`, `mask.*` and `media.*` commands in `MediaAutomation.commands`.
   - `ImageManager.texture(for:)` (an `NSImage` or a `CGImage`) is public.
 - `AutomationChildEnvironment`: the environment for an app another app launches.
+- Automation's `native menus` with `separators: true` lists the menu bar's separators too, in their
+  places, for a check that compares a whole menu bar (AIStudio's `Tools/menubar.py`).
+  With `refresh: true` it reads each menu as opening it would (its delegate's `menuNeedsUpdate`,
+  then validation), so SwiftUI's commands and dynamic submenus report their current titles,
+  `enabled` and `checked`.
 - The agent link's `protocolVersion` (1), `AgentProjectRoot`.
 - The scene viewport's selection outline: `SceneDrawOptions.selection` (`SceneSelectionStyle`:
   the primary selection's colour, the rest of it, the hovered object's, widths in pixels, and the

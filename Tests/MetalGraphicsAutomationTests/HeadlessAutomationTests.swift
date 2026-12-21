@@ -338,6 +338,8 @@ private final class RowsFixture: @unchecked Sendable {
     let bar = NSMenu(title: "Main")
     let file = NSMenu(title: "File")
     file.addCommand("Count", key: "k") { fixture.clicks += 10 }
+    file.addItem(.separator())
+    file.addCommand("Reset") { fixture.clicks = 0 }
     let holder = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
     holder.submenu = file
     bar.addItem(holder)
@@ -357,6 +359,25 @@ private final class RowsFixture: @unchecked Sendable {
     let menus = try await backend.execute(["op": "native", "action": "menus"])
     let count = try XCTUnwrap(menus["items"].array?.first { $0["title"] == "Count" })
     XCTAssertEqual(count["modifiers"], ["command"])
+    XCTAssertEqual(menus["items"].array?.map(\.["path"]), [["File"], ["File", "Count"], ["File", "Reset"]],
+                   "separators are left out unless asked for")
+    let withSeparators = try await backend.execute(["op": "native", "action": "menus", "separators": true])
+    let listed = try XCTUnwrap(withSeparators["items"].array)
+    XCTAssertEqual(listed.map(\.["path"]), [["File"], ["File", "Count"], ["File", ""], ["File", "Reset"]])
+    XCTAssertEqual(listed[2]["separator"], true, "a separator in its place, under its menu's path")
+    XCTAssertEqual(listed[1]["separator"], .null)
+    // With refresh, a menu its delegate fills when it opens is listed as it would open, not as it was last built.
+    let retitler = Retitler()
+    file.delegate = retitler
+    retitler.title = "Reset All"
+    let reread = try await backend.execute(["op": "native", "action": "menus", "refresh": true])
+    XCTAssertEqual(reread["items"].array?.last?["path"], ["File", "Reset All"])
+  }
+
+  /// Retitles a menu's last item when the menu is about to open, as SwiftUI's commands do.
+  private final class Retitler: NSObject, NSMenuDelegate {
+    var title = ""
+    func menuNeedsUpdate(_ menu: NSMenu) { menu.items.last?.title = title }
   }
 
   nonisolated private static func notes() -> TextEditor {
