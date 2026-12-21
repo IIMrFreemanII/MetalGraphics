@@ -306,6 +306,33 @@ final class MediaViewTests: XCTestCase {
     XCTAssertEqual(MediaAudioView.format(5, tenths: false), "0:05")
   }
 
+  /// Another file while mounted: the old file's view leaves the window (no stale frame observer or native view), the
+  /// new one is mounted, and a frame afterwards reaches only it.
+  func testAnotherFileReplacesTheOldViewInTheWindow() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("media-seturl-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let player = MediaPlayer("Result", url: dir.appendingPathComponent("a.wav"), kind: .audio)
+    let h = UIHarness(size: SIMD2(480, 280)) { player.frame(width: 480, height: 280) }
+    h.settle()
+    let first = try XCTUnwrap(h.all(MediaAudioView.self).first)
+    XCTAssertTrue(first.mounted)
+    player.setURL(dir.appendingPathComponent("b.wav"), h.context)
+    h.settle()
+    XCTAssertFalse(first.mounted, "the old file's view is unmounted")
+    let second = try XCTUnwrap(h.all(MediaAudioView.self).first { $0.mounted })
+    XCTAssertFalse(second === first)
+    player.setURL(dir.appendingPathComponent("c.mov"), h.context)
+    h.settle()
+    XCTAssertFalse(second.mounted)
+    let native = try XCTUnwrap(h.all(NativeView.self).first)
+    XCTAssertTrue(native.mounted, "a video is a native view, mounted")
+    player.setURL(dir.appendingPathComponent("d.wav"), h.context)
+    h.settle()
+    XCTAssertFalse(native.mounted, "and goes when the next file is a sound")
+    h.step(frames: 3)
+  }
+
   func testAMutedPlayerPlaysSilently() {
     let playback = FakePlayback()
     _ = MediaPlayer("Quiet", playback: playback, kind: .audio, muted: true)

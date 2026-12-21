@@ -284,7 +284,7 @@ public final class MediaPlayer: SingleChildElement, AutomationLabelled {
       let audio = MediaAudioView(self, peaks: peaks)
       self.audio = audio
       self.host = nil
-      self.applyContent([audio])
+      self.show(audio)
     case .video:
       self.audio = nil
       let player = UncheckedBox((self.playback as? VideoFilePlayback)?.player)
@@ -295,7 +295,17 @@ public final class MediaPlayer: SingleChildElement, AutomationLabelled {
         return view
       }
       self.host = host
-      self.applyContent([NativeView(host)])
+      self.show(NativeView(host))
+    }
+  }
+
+  /// The player's content: set before it mounts; replaced while mounted (another file, `setURL`) with the old one
+  /// unmounted and the new one mounted, so nothing of the old file's stays registered with the window.
+  private func show(_ content: UIElement) {
+    if self.mounted, let context = self.context {
+      self.setChild(content, context)
+    } else {
+      self.applyContent([content])
     }
   }
 
