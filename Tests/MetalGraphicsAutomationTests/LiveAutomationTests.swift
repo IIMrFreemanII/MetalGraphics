@@ -4,6 +4,30 @@ import MetalGraphicsLib
 import XCTest
 
 @MainActor final class LiveAutomationTests: XCTestCase {
+  /// `inProcess` makes a live backend of its own on its first call; the app's commands that
+  /// settle outside its requests must not start waiting on the windows because of it.
+  func testInProcessBackendDoesNotMakeLaterSettlesWait() async throws {
+    _ = NSApplication.shared
+    let content = RetainedWindowContent(sceneID: "automation-in-process") { _ in Text("In process") }
+    let window = NSWindow(contentRect: NSRect(x: 20, y: 20, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = content.view
+    window.orderFront(nil)
+    final class Count: @unchecked Sendable { var value = 0 }
+    let settled = Count()
+    AutomationHost.settleForTesting = { settled.value += 1 }
+    defer { AutomationHost.settleForTesting = nil; content.close(); window.close() }
+    XCTAssertFalse(AutomationHost.settlesLive)
+    let listed = await AutomationHost.inProcess(["op": "windows"])
+    XCTAssertTrue(listed["windows"].array?.contains { $0["scene"].string == "automation-in-process" } == true, "\(listed)")
+    XCTAssertFalse(AutomationHost.settlesLive, "The in-process backend serves only its own requests.")
+    await AutomationHost.settle()
+    XCTAssertEqual(settled.value, 1, "Outside an in-process request, settle is what it was before one.")
+    // Its requests still wait on the windows as a live session's do.
+    let idle = await AutomationHost.inProcess(["op": "wait", "until": ["idle": true, "timeout": 2]])
+    XCTAssertEqual(idle["satisfied"], true, "\(idle)")
+  }
+
   func testLiveWindowInputCaptureAndStableIdentity() async throws {
     _ = NSApplication.shared
     let content = RetainedWindowContent(sceneID: "automation-live-test") { _ in
