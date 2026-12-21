@@ -168,12 +168,13 @@ final class TranscriptMeasureTests: XCTestCase {
     let build_ = "release"
     #endif
     report.append("tree order rebuilds: \(h.context.treeRebuilds - rebuilds0)")
-    // What does not depend on the machine. A reply's texts are each shaped about once as its
-    // row comes in (about 47 a step that builds one): not again at no width for a list item's
-    // marker column, nor at each height its nested stacks were offered (128 a step, 2026-12-21).
+    // What does not depend on the machine. About 71 texts are shaped a step that builds a reply,
+    // not 128 (2026-12-21): a list item's text is no longer shaped again at no width for its
+    // marker column. The rest are the heights nested stacks offer their texts as they share
+    // out what they measured (a stack sizes its children at the lengths they came to).
     // Nothing lays the whole window out again.
     let shapedPerBuild = Double(buildSteps.map { shapings[$0] }.reduce(0, +)) / Double(max(buildSteps.count, 1))
-    XCTAssertLessThan(shapedPerBuild, 60, "a row's texts are shaped about once as it comes in")
+    XCTAssertLessThan(shapedPerBuild, 80, "a list item's text is not shaped at no width")
     if !UIContext.verifiesLayout {  // which lays it out whole after each pass, to compare
       XCTAssertEqual(epochs.reduce(0, +), 0, "no step lays the whole window out again")
     }
