@@ -93,6 +93,12 @@ public final class MarkdownDocument: @unchecked Sendable {
     /// in characters (the body face is monospaced: what the column's width is made from).
     var cells: [RichTextRuns] = []
     var columnChars: [Int32] = []
+    /// A list item: its marker's length in characters, and its list's widest at its level (set
+    /// for every item of the list when the text is parsed): what the marker column's width is
+    /// made from, in the monospaced body face, so a list that reaches "10." keeps its markers
+    /// on one line and its text lined up.
+    var markerChars: Int32 = 0
+    var markerColumnChars: Int32 = 0
 
     init(_ source: MarkdownBlock) { self.source = source }
   }
@@ -188,11 +194,52 @@ public final class MarkdownDocument: @unchecked Sendable {
       }
     }
     self.blocks = next
+    Self.alignMarkers(next)
     self.links.removeAll(keepingCapacity: true)
     for (b, block) in next.enumerated() {
       for l in 0..<block.linkRuns.count { self.links.append(LinkRef(block: Int32(b), local: Int32(l))) }
     }
     if self.reportedHover >= self.links.count { self.reportedHover = -1 }
+  }
+
+  /// Gives each list, a run of item and task blocks whose first-level items are of one kind
+  /// (bulleted, numbered, tasks), its widest marker per level: one pass at parse time, none per
+  /// frame.
+  private static func alignMarkers(_ blocks: [Block]) {
+    func level(_ block: Block) -> Int? {
+      switch block.source {
+      case .item(let level, _, _), .task(let level, _, _): min(max(level, 0), 3)
+      default: nil
+      }
+    }
+    func kind(_ block: Block) -> Int {
+      switch block.source {
+      case .item(_, let marker, _): marker.first?.isNumber == true ? 1 : 0
+      default: 2
+      }
+    }
+    var start = 0
+    while start < blocks.count {
+      guard level(blocks[start]) != nil else {
+        start += 1
+        continue
+      }
+      var end = start
+      var widest = SIMD4<Int32>(repeating: 0)
+      var first = -1
+      while end < blocks.count, let l = level(blocks[end]) {
+        if l == 0 {
+          if first >= 0, kind(blocks[end]) != first { break }
+          first = kind(blocks[end])
+        }
+        widest[l] = max(widest[l], blocks[end].markerChars)
+        end += 1
+      }
+      for block in blocks[start..<end] {
+        block.markerColumnChars = widest[level(block) ?? 0]
+      }
+      start = end
+    }
   }
 
   private func makeBlock(_ source: MarkdownBlock) -> Block {
@@ -204,6 +251,7 @@ public final class MarkdownDocument: @unchecked Sendable {
       self.fill(block, text, role: level >= 3 ? .subheadline : .headline, weight: level >= 3 ? .semibold : nil, color: .label)
     case .item(_, let marker, let text):
       block.aux.append(marker)
+      block.markerChars = Int32(marker.count)
       self.fill(block, text, role: .body, color: .label)
     case .task(_, _, let text):
       block.aux.append(" ")
@@ -315,6 +363,7 @@ enum ChatTextMetrics {
   static let tableBorder: Float = 0.5
   /// The body face's advance, in ems: JetBrains Mono is monospaced, 600 units of 1000.
   static let monoAdvance: Float = 0.6
+  /// The marker column's least width; a list's widest marker widens it (`markerColumn`).
   static let markerWidth: Float = 16
   static let itemSpacing: Float = 6
   static let levelInset: Float = 16
@@ -385,7 +434,7 @@ extension ImmediateContext {
         .hstack,
         Style().spacing(ChatTextMetrics.itemSpacing).padding(top: 0, leading: Float(level) * ChatTextMetrics.levelInset, bottom: 0, trailing: 0)
           .alignment(.topLeading), align: float2(0, 0))
-      self.box(Style().frame(width: ChatTextMetrics.markerWidth, alignment: .topLeading).padding(top: ChatTextMetrics.checkboxTop, leading: 0, bottom: 0, trailing: 0)) {
+      self.box(Style().frame(width: self.markerColumn(block, theme), alignment: .topLeading).padding(top: ChatTextMetrics.checkboxTop, leading: 0, bottom: 0, trailing: 0)) {
         let side = ChatTextMetrics.checkboxSide
         if checked {
           self.box(Style().frame(width: side, height: side).background(.accent).cornerRadius(theme.radii.xs)) {
@@ -419,7 +468,7 @@ extension ImmediateContext {
           .alignment(.topLeading), align: float2(0, 0))
       self.appendText(
         block.aux.text(ofRun: 0), role: .body, color: .secondaryLabel, lineLimit: 0,
-        style: Style().frame(width: ChatTextMetrics.markerWidth, alignment: .leading))
+        style: Style().frame(width: self.markerColumn(block, theme), alignment: .leading))
       self.markdownInline(document, index, block, Style(), &hovered, &tapped)
       self.close()
     case .quote:
@@ -429,6 +478,13 @@ extension ImmediateContext {
         document, index, block, Style().padding(top: 0, leading: ChatTextMetrics.quoteInset, bottom: 0, trailing: 0), &hovered, &tapped)
       self.close()
     }
+  }
+
+  /// A list item's marker column: as wide as its list's widest marker at its level, in the
+  /// monospaced body face, and at least `markerWidth`.
+  private func markerColumn(_ block: MarkdownDocument.Block, _ theme: Theme) -> Float {
+    let advance = theme.typography.body.size * ChatTextMetrics.monoAdvance
+    return max(ChatTextMetrics.markerWidth, (Float(block.markerColumnChars) * advance).rounded(.up))
   }
 
   /// A code block: its bar (language, the app's actions, Copy) over its highlighted code.

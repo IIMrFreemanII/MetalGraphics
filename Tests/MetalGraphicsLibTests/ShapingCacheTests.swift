@@ -19,6 +19,43 @@ final class ShapingCacheTests: XCTestCase {
     ))]
   }
 
+  // MARK: - Runs set as one stretch
+
+  /// Neighbouring runs that shape alike are one stretch of the typesetter's string (a code
+  /// block's tokens differ only in colour), and every glyph still gets the run its character is
+  /// in; a decorated run, or one in another font, is a stretch of its own.
+  func testRunsThatShapeAlikeAreOneStretchAndEachGlyphKeepsItsRun() throws {
+    let plain = TextRunStyle(font: .body)
+    var bold = TextFont.body
+    bold.weight = .bold
+    let pieces: [(String, TextRunStyle)] = [
+      ("let", plain), (" ", plain), ("", plain), ("value", plain), (" = ", plain),
+      ("link", TextRunStyle(font: .body, underline: true)), (" ", plain), ("Bold", TextRunStyle(font: bold)), ("(1)", plain), ("é", plain),
+    ]
+    let runs = pieces.map { TextRunInput(string: $0.0, style: $0.1) }
+    let source = try XCTUnwrap(ShapingSource(runs: runs, scale: 1))
+    XCTAssertFalse(source.runStarts.isEmpty, "runs were merged")
+    // Stretches: "let value = ", "link", " ", "Bold", "(1)é".
+    var stretches = 0
+    source.string.enumerateAttribute(runAttribute, in: NSRange(location: 0, length: source.string.length)) { _, _, _ in stretches += 1 }
+    XCTAssertEqual(stretches, 5)
+    let layout = layoutText(runs: runs, paragraph: TextParagraph(), maxSize: nil, keepsFirstLine: true, source: source)
+    var offsets: [Int] = []
+    var offset = 0
+    for piece in pieces {
+      offsets.append(offset)
+      offset += piece.0.utf16.count
+    }
+    let glyphs = layout.lines.flatMap(\.glyphs)
+    XCTAssertFalse(glyphs.isEmpty)
+    for glyph in glyphs {
+      let cluster = Int(glyph.cluster)
+      let expected = offsets.indices.last { offsets[$0] <= cluster && !pieces[$0].0.isEmpty }!
+      XCTAssertEqual(Int(glyph.run), expected, "the glyph at \(cluster) is run \(expected)'s")
+    }
+    XCTAssertEqual(ShapingSource(runs: [runs[0]], scale: 1)?.runStarts.isEmpty, true, "a single run needs no table")
+  }
+
   // MARK: - Glyph tables
 
   func testMetricsFromTheTablesEqualTheSharedPath() {

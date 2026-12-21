@@ -159,6 +159,52 @@ final class ChatComponentsTests: XCTestCase {
     assertSnapshot(h.snapshot(), named: "message-actions-typing-dark", testCase: self)
   }
 
+  /// A list that reaches "10.": every marker on one line, the markers' column as wide as the
+  /// widest of them, and the texts lined up past it (the "." of "10." wrapped onto a line of its
+  /// own in a 16 pt column).
+  func testANumberedListToTwelveKeepsItsMarkersOnOneLineGolden() throws {
+    let source = (1...12).map { "\($0). Step \($0)" }.joined(separator: "\n") + "\n\n- A bullet after it"
+    let text = MarkdownText(source)
+    let h = UIHarness(size: float2(240, 330)) { text.frame(width: 220, alignment: .leading) }
+    XCTAssertNotNil(h.settle())
+    let markers = (1...12).map { "\($0)." }
+    let one = try XCTUnwrap(h.all(Text.self).first { $0.text == "1." })
+    for marker in markers {
+      let element = try XCTUnwrap(h.all(Text.self).first { $0.text == marker })
+      XCTAssertEqual(element.getSize().y, one.getSize().y, accuracy: 0.5, "\(marker) is one line")
+    }
+    let first = try XCTUnwrap(h.all(Text.self).first { $0.text == "Step 1" })
+    let twelfth = try XCTUnwrap(h.all(Text.self).first { $0.text == "Step 12" })
+    XCTAssertEqual(first.position.x, twelfth.position.x, accuracy: 0.5, "the texts of one list line up")
+    let ten = try XCTUnwrap(h.all(Text.self).first { $0.text == "10." })
+    XCTAssertGreaterThanOrEqual(first.position.x - ten.position.x, ten.getSize().x + MarkdownTextMetrics.itemSpacing - 0.5)
+    // A list of its own: the bullet keeps the least column.
+    let bullet = try XCTUnwrap(h.all(Text.self).first { $0.text == "A bullet after it" })
+    XCTAssertEqual(bullet.position.x - ten.position.x, MarkdownTextMetrics.markerWidth + MarkdownTextMetrics.itemSpacing, accuracy: 0.5)
+    assertSnapshot(h.snapshot(), named: "markdown-list-to-twelve-light", testCase: self)
+    h.context.setTheme(.dark)
+    defer { h.context.setTheme(.light) }
+    XCTAssertNotNil(h.settle())
+    assertSnapshot(h.snapshot(), named: "markdown-list-to-twelve-dark", testCase: self)
+  }
+
+  /// Streamed: the list's columns widen together once "10." arrives, and keep their elements.
+  func testAStreamedListWidensItsColumnWhenItReachesTen() throws {
+    let nine = (1...9).map { "\($0). Step \($0)" }.joined(separator: "\n")
+    let text = MarkdownText(nine)
+    let h = UIHarness(size: float2(240, 330)) { text.frame(width: 220, alignment: .leading) }
+    XCTAssertNotNil(h.settle())
+    let step1 = try XCTUnwrap(h.all(Text.self).first { $0.text == "Step 1" })
+    let narrow = step1.position.x
+    let kept = text.blockElements
+    text.setMarkdown(nine + "\n10. Step 10", h.context)
+    XCTAssertNotNil(h.settle())
+    XCTAssertTrue(zip(kept, text.blockElements).allSatisfy { $0 === $1 }, "the first nine items are kept")
+    let step10 = try XCTUnwrap(h.all(Text.self).first { $0.text == "Step 10" })
+    XCTAssertGreaterThan(step1.position.x, narrow, "the column widened")
+    XCTAssertEqual(step1.position.x, step10.position.x, accuracy: 0.5)
+  }
+
   func testTypingDotsPulseInTurn() {
     XCTAssertEqual(TypingDots.size, float2(23, 5))
     let a = TypingDots.opacity(0, at: 0.3), b = TypingDots.opacity(1, at: 0.3)

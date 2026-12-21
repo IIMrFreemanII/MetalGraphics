@@ -17,6 +17,7 @@ final class TranscriptMeasureTests: XCTestCase {
     var text: String
     var isTool: Bool { self.id % 5 == 4 }
     var isUser: Bool { self.id % 2 == 0 && !self.isTool }
+    var isUserTurn: Bool { self.id % 2 == 0 }
   }
 
   static func reply(_ n: Int) -> String {
@@ -57,6 +58,128 @@ final class TranscriptMeasureTests: XCTestCase {
   }
 
   private static func format(_ value: Double) -> String { String(format: "%.2f", value) }
+
+  /// A long reply like AIStudio's `--perf-chats` (`perfAnswer`): headings, a numbered list to 8,
+  /// a bulleted one with a nested item, a 22-line code block, a table and a quote, about 3 kB.
+  static func longReply(_ n: Int) -> String {
+    var s = "## Part \(n): the plan\n\nHere is a **structured** approach with `concrete` steps, trade-offs and a sample. "
+      + "Each step builds on the previous one, so work through them in order and *check* the result before moving on.\n\n"
+    s += "### Steps\n\n"
+    for k in 1...8 {
+      s += "\(k). **Step \(k)**: read the `section_\(k)` notes, write a short summary, and link it to [the docs](https://example.com/\(n)/\(k)).\n"
+    }
+    s += "\n### Things to watch\n\n"
+    for k in 1...6 { s += "- Item \(k): keep the *scope* small and measure `metric_\(k)` weekly.\n" }
+    s += "  - A nested point that is long enough to wrap onto a second line, so the indent of wrapped list lines shows how it lines up under the text.\n"
+    s += "\n```swift\n"
+    for k in 0..<22 { s += "let value\(k) = compute(step: \(k), seed: \(n)) // keeps the pipeline \(k) deterministic\n" }
+    s += "```\n\n| Option | Cost | Time | Risk |\n|---|---|---|---|\n"
+    for k in 1...6 { s += "| Option \(k) | $\(k * 10) | \(k) weeks | \(k % 3 == 0 ? "high" : "low") |\n" }
+    s += "\n> Tip: revisit this part after two weeks and adjust the plan.\n\nIn short, start small, measure, and iterate."
+    return s
+  }
+
+  /// Scrolling a chat of long replies top to bottom, 120 pt a step as the wheel does: each step
+  /// timed from the scroll to its frame drawn, rows built as they come into view. What AIStudio's
+  /// `--perf-chats` times (30 pairs of turns), in memory.
+  func testScrollingLongRepliesTopToBottom() throws {
+    let turns = (0..<60).map { i in
+      Turn(id: i, text: i % 2 == 0 ? "Question \(i): how should I structure part \(i / 2) of the plan, and what are the trade-offs?" : Self.longReply(i))
+    }
+    XCTAssertGreaterThan(Self.longReply(1).utf8.count, 2000)
+    let rows = Rows()
+    let state = ThreadState.current
+    let t = ChatTranscript(items: turns) { (turn: Turn) -> UIElement in
+      rows.made += 1
+      let text = MarkdownText(turn.text)
+      rows.markdown[turn.id] = text
+      return ChatMessage(role: turn.isUserTurn ? .user : .assistant, title: turn.isUserTurn ? "You" : "Claude") { text }
+    }
+    // The rest of an app's window beside it, as AIStudio's has (a sidebar of chats, a panel):
+    // what any work done for the whole window, not the transcript, pays for.
+    let sidebar = ScrollView(.vertical) {
+      VStack(alignment: .leading, spacing: 4) {
+        return (0..<300).map { i in
+          HStack(spacing: 6) {
+            Image(icon: .chevronRight).frame(width: 12, height: 12)
+            Text("Chat \(i): a title long enough to be cut").lineLimit(1)
+            Spacer(minLength: 0)
+            Button("Open") {}.buttonStyle(.borderless)
+          }
+          .padding(4)
+          .background(.fill, in: .rect(cornerRadius: 6))
+        }
+      }
+    }
+    .frame(width: 380)
+    let h = UIHarness(size: float2(1100, 900)) { HStack(spacing: 0) { sidebar; t } }
+    XCTAssertNotNil(h.settle())
+    t.scrollToRow(at: 0, anchor: .top, h.context)
+    XCTAssertNotNil(h.settle())
+    XCTAssertLessThanOrEqual(t.offset, ChatTranscriptMetrics.contentInset + 0.5)
+
+    let rebuilds0 = h.context.treeRebuilds
+    var times: [Double] = []
+    var built: [Int] = []
+    var sizings: [Int] = [], shapings: [Int] = [], passes: [Int] = [], epochs: [Int] = [], frames: [Int] = []
+    var steps = 0
+    while t.offset < t.scrollableHeight - 1, steps < 2000 {
+      steps += 1
+      let made = rows.made
+      let s0 = state.layoutSizings, x0 = state.textShapings, p0 = h.context.layoutPasses, e0 = state.layoutEpoch
+      let start = DispatchTime.now().uptimeNanoseconds
+      t.scroll(by: 120, h.context)
+      h.step()
+      times.append(Self.ms(start))
+      // What the step left for later frames (the scroll bar fading out, and any layout a frame
+      // put off past `layoutPassesPerFrame`): not timed, but its layout passes are counted.
+      let p1 = h.context.layoutPasses
+      _ = h.settle()
+      frames.append(h.context.layoutPasses - p1)
+      built.append(rows.made - made)
+      sizings.append(state.layoutSizings - s0)
+      shapings.append(state.textShapings - x0)
+      passes.append(h.context.layoutPasses - p0)
+      epochs.append(Int(state.layoutEpoch &- e0))
+    }
+    XCTAssertEqual(t.offset, t.scrollableHeight, accuracy: 1)
+    XCTAssertEqual(rows.made, 60, "every row built once on the way down")
+    let sorted = times.sorted()
+    let median = sorted[sorted.count / 2]
+    let p95 = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+    var report = [
+      "scroll \(steps) steps of 120 pt, document \(Int(t.scrollableHeight)) pt: median \(Self.format(median)) ms, p95 \(Self.format(p95)) ms, "
+        + "max \(Self.format(sorted.last ?? 0)) ms, total \(Self.format(times.reduce(0, +))) ms, \(times.filter { $0 > 16 }.count) over 16 ms"
+    ]
+    let buildSteps = built.indices.filter { built[$0] > 0 }
+    let quiet = built.indices.filter { built[$0] == 0 }
+    func mean(_ xs: [Int], _ at: [Int]) -> String { at.isEmpty ? "-" : Self.format(Double(at.map { xs[$0] }.reduce(0, +)) / Double(at.count)) }
+    func meanTime(_ at: [Int]) -> String { at.isEmpty ? "-" : Self.format(at.map { times[$0] }.reduce(0, +) / Double(at.count)) }
+    report.append("steps that build a row (\(buildSteps.count)): mean \(meanTime(buildSteps)) ms, \(mean(sizings, buildSteps)) sized, "
+      + "\(mean(shapings, buildSteps)) shaped, \(mean(passes, buildSteps)) passes, \(mean(epochs, buildSteps)) whole-window layouts, \(mean(frames, buildSteps)) passes left to later frames")
+    report.append("steps that build none (\(quiet.count)): mean \(meanTime(quiet)) ms, \(mean(sizings, quiet)) sized, "
+      + "\(mean(shapings, quiet)) shaped, \(mean(passes, quiet)) passes, \(mean(epochs, quiet)) whole-window layouts")
+    for i in buildSteps.prefix(6) {
+      report.append("  step \(i): \(Self.format(times[i])) ms, \(built[i]) built, \(sizings[i]) sized, \(shapings[i]) shaped, \(passes[i]) passes, \(epochs[i]) epochs, \(frames[i]) passes later")
+    }
+    #if DEBUG
+    let build_ = "debug"
+    #else
+    let build_ = "release"
+    #endif
+    report.append("tree order rebuilds: \(h.context.treeRebuilds - rebuilds0)")
+    // What does not depend on the machine. A reply's texts are each shaped about once as its
+    // row comes in (about 47 a step that builds one): not again at no width for a list item's
+    // marker column, nor at each height its nested stacks were offered (128 a step, 2026-12-21).
+    // Nothing lays the whole window out again.
+    let shapedPerBuild = Double(buildSteps.map { shapings[$0] }.reduce(0, +)) / Double(max(buildSteps.count, 1))
+    XCTAssertLessThan(shapedPerBuild, 60, "a row's texts are shaped about once as it comes in")
+    if !UIContext.verifiesLayout {  // which lays it out whole after each pass, to compare
+      XCTAssertEqual(epochs.reduce(0, +), 0, "no step lays the whole window out again")
+    }
+    XCTAssertEqual(frames.reduce(0, +), 0, "no step leaves layout to a later frame")
+    print("TranscriptMeasureTests long replies (\(build_), 1100 × 900 at 2×, the transcript 720 wide beside a 300-row sidebar):\n  " + report.joined(separator: "\n  "))
+  }
 
   func testTwoThousandTurnsBuildScrollStreamAndRest() throws {
     let turns = (0..<2000).map { i in Turn(id: i, text: i % 2 == 0 ? "Question \(i): how does step \(i) work?" : Self.reply(i)) }

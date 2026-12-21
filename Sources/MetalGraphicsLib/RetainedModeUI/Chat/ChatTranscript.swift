@@ -255,11 +255,12 @@ public class AnyChatTranscript : SingleChildElement {
 /// Automation: the `transcript.*` commands (`TranscriptAutomation`) find it by `label`.
 ///
 /// Cost, measured by `TranscriptMeasureTests` (2,000 turns of Markdown and tool cards, 720 × 900
-/// at 2×, release, 2026-12-21): built and drawn at the bottom in 73 ms with 27 rows made; a page
-/// scrolled in 9 ms with the rows coming into view made and shaped; a token streamed into the
-/// last row in 1 ms (`setMarkdown` and three frames), only its last block made again; idle at
-/// rest. A replaced block lays the window out again (`replaceChildren` starts a layout epoch), so
-/// a token sizes every built row's elements (about 280), not only the streaming row's.
+/// at 2×, release, 2026-12-21): built and drawn at the bottom in about 11 ms with 28 rows made; a
+/// page scrolled in about 9 ms with the rows coming into view made and shaped; a token streamed
+/// into the last row in about 1 ms (`setMarkdown` and three frames), only its last block made
+/// again and 37 elements sized (the streaming row and its containers); idle at rest. Scrolling
+/// 60 long replies (3 kB each: lists, a 22-line code block, a table) 120 pt a step: a step that
+/// builds a reply's row shapes about 47 texts, each once, in about 7 ms with the frame drawn.
 public final class ChatTranscript<T: Identifiable> : AnyChatTranscript {
   public let list: LazyVStack<T>
 
