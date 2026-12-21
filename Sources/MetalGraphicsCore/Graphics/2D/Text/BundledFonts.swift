@@ -28,6 +28,22 @@ enum BundledFonts {
     return descriptors
   }()
 
+  /// Registers the four faces with Core Text for this process, once: what
+  /// `TextFont.registerBundledFonts()` does. Returns whether `JetBrainsMono-Regular` is then
+  /// found by name.
+  nonisolated(unsafe) private static var registered = false
+  static package func registerForProcess() -> Bool {
+    if !Self.registered {
+      Self.registered = true
+      for (_, name) in Self.files {
+        if let url = Bundle.module.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts") {
+          CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
+      }
+    }
+    return CTFontCopyPostScriptName(CTFontCreateWithName("JetBrainsMono-Regular" as CFString, 13, nil)) as String == "JetBrainsMono-Regular"
+  }
+
   /// JetBrains Mono at `size`, in the bundled weight nearest `weight`: lighter ones draw
   /// regular, heavier ones bold. Nil when the face is missing from the bundle.
   static package func jetBrainsMono(_ weight: TextFont.Weight, size: CGFloat) -> CTFont? {
