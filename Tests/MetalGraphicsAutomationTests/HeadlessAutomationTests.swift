@@ -42,6 +42,20 @@ private final class DragFixture: @unchecked Sendable {
   }
 }
 
+/// A label that counts double clicks, and one that counts single ones.
+private final class DoubleClickFixture: @unchecked Sendable {
+  var doubles = 0
+  var singles = 0
+  func scene() -> RetainedScene {
+    RetainedScene("Clicks", id: "clicks", defaultSize: CGSize(width: 320, height: 120)) { [self] _ in
+      VStack(spacing: 12) {
+        Text("Twice").frame(width: 120, height: 32).onTapGesture(count: 2) { self.doubles += 1 }
+        Text("Once").frame(width: 120, height: 32).onTapGesture { self.singles += 1 }
+      }
+    }
+  }
+}
+
 /// Rows that each have a "Delete": two plain rows and a list row.
 private final class RowsFixture: @unchecked Sendable {
   var deleted: [String] = []
@@ -166,6 +180,24 @@ private final class RowsFixture: @unchecked Sendable {
       _ = try await backend.execute(["op": "act", "action": "click", "element": .string(id)])
       XCTFail("Removed ID must be rejected")
     } catch let error as AutomationError { XCTAssertEqual(error.code, "stale_element") }
+  }
+
+  func testClickCountMakesADoubleClick() async throws {
+    let fixture = DoubleClickFixture()
+    let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let backend = HeadlessAutomation(app: app)
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Twice"])
+    XCTAssertEqual(fixture.doubles, 0, "one click is no double click")
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Twice", "count": 2])
+    XCTAssertEqual(fixture.doubles, 1)
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Once", "count": 1])
+    XCTAssertEqual(fixture.singles, 1)
+    do {
+      _ = try await backend.execute(["op": "act", "action": "click", "label": "Twice", "count": 4])
+      XCTFail("expected invalid_argument")
+    } catch let error as AutomationError { XCTAssertEqual(error.code, "invalid_argument") }
   }
 
   func testAmbiguousLabelsAndBatchStopsAtFailure() async throws {

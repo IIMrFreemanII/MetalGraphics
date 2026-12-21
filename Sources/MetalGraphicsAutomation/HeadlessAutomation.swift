@@ -290,6 +290,8 @@ import simd
       let modifiers = try AutomationInspector.modifiers(request["modifiers"])
       let end = action == "drag" ? try AutomationInspector.point(request["to"]) : p
       let steps = try Self.integer(request["steps"], default: 8, range: 1...120)
+      // A double or triple click: the presses after the first carry their count, as AppKit's do.
+      let count = action == "click" ? try Self.integer(request["count"], default: 1, range: 1...3) : 1
       func frame(_ events: [InputEvent]) {
         events.forEach(window.send)
         app.step()
@@ -307,6 +309,10 @@ import simd
       }
       if action != "mouseDown" {
         frame([.mouseUp(button, end, inView: HeadlessRect(origin: .zero, size: window.size).contains(end))])
+        for click in stride(from: 2, through: count, by: 1) {
+          frame([.mouseDown(button, p, inView: inView, clickCount: click)])
+          frame([.mouseUp(button, p, inView: inView)])
+        }
         let releases = AutomationInput.flags(modifiers, releasing: true)
         if !releases.isEmpty { frame(releases) }
       }

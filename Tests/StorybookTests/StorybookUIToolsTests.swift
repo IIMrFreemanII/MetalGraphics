@@ -40,6 +40,12 @@ final class StorybookUIToolsTests: StorybookTestCase {
     for name in ["ui_inspect", "ui_wait", "ui_capture", "ui_audit"] { XCTAssertEqual(effects[name], "readOnly", name) }
   }
 
+  func testActSummaryNamesADoubleAndARightClick() {
+    XCTAssertEqual(AgentUITools.summary("ui_act", ["action": "click", "label": "Save", "count": 2]), "double-click Save")
+    XCTAssertEqual(AgentUITools.summary("ui_act", ["action": "click", "label": "Save", "button": "right"]), "right-click Save")
+    XCTAssertEqual(AgentUITools.summary("ui_act", ["action": "click", "label": "Save"]), "click Save")
+  }
+
   func testInspectFindsTheSidebarRowsAndActClicksOne() async throws {
     let found = try await call("ui_inspect", ["label": "Button", "type": "ListRow"])
     XCTAssertFalse(found.isError, found.text)

@@ -300,6 +300,8 @@ import simd
       let steps = try HeadlessAutomation.integer(request["steps"], default: 8, range: 1...120)
       let inView = HeadlessRect(origin: .zero, size: renderer.windowSize).contains(p)
       let action = request["action"].string!
+      // A double or triple click: the presses after the first carry their count, as AppKit's do.
+      let count = action == "click" ? try HeadlessAutomation.integer(request["count"], default: 1, range: 1...3) : 1
       if action == "pointer" { try frame([.pointer(p, inView: inView)]); break }
       if action != "mouseUp" {
         try frame(AutomationInput.flags(modifiers) + [.pointer(p, inView: inView), .mouseDown(button, p, inView: inView, clickCount: 1)])
@@ -312,6 +314,10 @@ import simd
       }
       if action != "mouseDown" {
         try frame([.mouseUp(button, end, inView: HeadlessRect(origin: .zero, size: renderer.windowSize).contains(end))])
+        for click in stride(from: 2, through: count, by: 1) {
+          try frame([.mouseDown(button, p, inView: inView, clickCount: click)])
+          try frame([.mouseUp(button, p, inView: inView)])
+        }
         let releases = AutomationInput.flags(modifiers, releasing: true)
         if !releases.isEmpty { try frame(releases) }
       }

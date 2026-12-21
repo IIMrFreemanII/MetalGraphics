@@ -156,6 +156,9 @@ The first version for apps in repositories of their own.
   (`AgentAppModel.KnownApp.build`, `.executable`; saved entries without them still use `swift build --product` and
   `.build/debug/<App>`), and knows AIStudio beside the library (`../AIStudio`: `scripts/build-app.sh Debug`, then
   `build/AIStudio.app`). `agent.launchable` reports each one's `build` and `executable`.
+- Automation's `act` takes `count` with a click (2 or 3: a double or triple click, the presses after the first
+  carrying their click count, as AppKit's do), live and headless; so do the MCP server's `act` and the agent's
+  `ui_act`.
 
 ### Fixed
 
