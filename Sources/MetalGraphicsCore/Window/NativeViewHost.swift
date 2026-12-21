@@ -115,6 +115,18 @@ public final class NativeViewHost: @unchecked Sendable {
     self.madeView = view
   }
 
+  /// Its container would stay in the window's view after it, and the app's view with it: both
+  /// leave the window on main.
+  deinit {
+    guard let container = self.container else { return }
+    nonisolated(unsafe) let orphan = container
+    if Thread.isMainThread {
+      MainActor.assumeIsolated { orphan.removeFromSuperview() }
+    } else {
+      DispatchQueue.main.async { MainActor.assumeIsolated { orphan.removeFromSuperview() } }
+    }
+  }
+
   /// The view, made now if it was not yet.
   @MainActor public var view: NSView {
     if let view = self.madeView { return view }
@@ -221,9 +233,9 @@ public final class NativeViewHost: @unchecked Sendable {
 }
 
 /// What a native view sits in: cut to the part of it the UI shows, and see-through to clicks
-/// outside the view.
+/// outside the view. Holds its host weakly: one whose host is gone takes no events.
 final class NativeClipView: NSView {
-  private unowned let host: NativeViewHost
+  private weak var host: NativeViewHost?
 
   init(host: NativeViewHost) {
     self.host = host
@@ -240,7 +252,8 @@ final class NativeClipView: NSView {
   override var isFlipped: Bool { true }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    if self.host.passesScroll, NSApp.currentEvent?.type == .scrollWheel { return nil }
+    guard let host = self.host, !self.isHidden else { return nil }
+    if host.passesScroll, NSApp.currentEvent?.type == .scrollWheel { return nil }
     let hit = super.hitTest(point)
     return hit === self ? nil : hit
   }
