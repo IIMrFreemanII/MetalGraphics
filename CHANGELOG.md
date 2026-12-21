@@ -167,6 +167,10 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- Automation's `act` on a live window that is not key (an app in the background, a screen that is locked) did
+  what a real click there would not: a right click on a canvas (a `NodeGraph`'s menu) and the keys a tree takes only
+  while its window is key went nowhere, as `Input.isWindowKey` was false. The window acted on is now the key window
+  for its tree, as a click would make it; the pointer stays where it is.
 - A stack laid out again because one child changed measured its other children again down their whole subtrees,
   and nested stacks ask a child at more proposals in a pass than the four `measure` kept, so each was measured
   again for every proposal above it: AIStudio's chat column measured its composer's row of buttons 115,000 times a

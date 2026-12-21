@@ -48,6 +48,36 @@ import XCTest
     } catch let error as AutomationError { XCTAssertEqual(error.code, "window_not_found") }
   }
 
+  /// An app in the background has no key window, so its trees are not key: a right click on a
+  /// canvas opens nothing for a real event. Automation acts as a click would, on the key window.
+  func testActingOnAWindowThatIsNotKeyActsAsOnTheKeyWindow() async throws {
+    _ = NSApplication.shared
+    final class Targets: @unchecked Sendable { var list: [NodeGraphMenuTarget] = [] }
+    let targets = Targets()
+    let content = RetainedWindowContent(sceneID: "automation-not-key") { _ in
+      let graph = NodeGraph("Canvas", nodes: [NodeGraphNode("a", at: SIMD2(40, 40), NodeCardContent(title: "Card"))], links: [])
+      graph.menu = { target, _ in
+        targets.list.append(target)
+        return [MenuItem("Add Node…") {}]
+      }
+      return graph.frame(width: 480, height: 320)
+    }
+    let window = NSWindow(contentRect: NSRect(x: 20, y: 20, width: 480, height: 320), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = content.view
+    window.makeKeyAndOrderFront(nil)
+    defer { window.orderOut(nil); content.close(); window.close() }
+    // As when the app is not active: the tree heard its window resign key.
+    content.view.windowDidResignKey()
+    let backend = LiveAutomation()
+    let windows = try await backend.execute(["op": "windows"])
+    let id = try XCTUnwrap(windows["windows"].array?.first { $0["scene"].string == "automation-not-key" }?["id"].string)
+    _ = try await backend.execute(["op": "act", "window": .string(id), "action": "click", "button": "right", "point": [400, 260]])
+    XCTAssertEqual(targets.list, [.canvas], "the canvas's menu opened for the right click")
+    let items = try await backend.execute(["op": "inspect", "window": .string(id), "type": "MenuItem"])
+    XCTAssertEqual(items["total"], 1)
+  }
+
   func testManagedSaveModalReturnsChosenURL() throws {
     _ = NSApplication.shared
     let panel = NSSavePanel()

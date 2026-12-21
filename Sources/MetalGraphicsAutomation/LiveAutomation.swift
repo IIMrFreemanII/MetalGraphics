@@ -264,6 +264,11 @@ import simd
   }
 
   private nonisolated static func act(_ request: AutomationValue, inspector: AutomationInspector, renderer: RootViewRenderer, handle: WindowHandle) throws {
+    // The window acted on is the key window for its tree, as a click on it would make it: an
+    // app in the background (a session launched behind other apps, a locked screen) has no key
+    // window, and a tree that is not key ignores a right click on a canvas and its keys
+    // (`Input.isWindowKey`). The pointer stays where it is.
+    handle.send(.becomeKey(pointer: nil))
     func frame(_ events: [InputEvent]) throws {
       for event in events { handle.send(event) }
       guard renderer.automationFrame() else { throw AutomationError("window_not_ready", "Window cannot process a frame") }
