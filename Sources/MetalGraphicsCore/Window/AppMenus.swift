@@ -94,6 +94,18 @@ package extension MetalWindowView {
   @objc package func redo(_ sender: Any?) { self.editCommand("z", code: kVK_ANSI_Z, modifiers: [.command, .shift]) }
   public override func selectAll(_ sender: Any?) { self.editCommand("a", code: kVK_ANSI_A) }
 
+  /// Edit ▸ Delete (`delete:`, an app's own Edit menu; AppKit's text has it): focused text loses
+  /// its selection, as AppKit's does, and nothing else; anything else focused (a node graph's
+  /// selection) gets the Delete key.
+  @objc package func delete(_ sender: Any?) {
+    if self.textInput.isActive {
+      guard self.textInput.selection.length > 0 else { return }
+      self.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+      return
+    }
+    self.editCommand("\u{7F}", code: kVK_Delete, modifiers: [])
+  }
+
   private func editCommand(_ letter: String, code: Int, modifiers: NSEvent.ModifierFlags = .command) {
     if let event = NSApp.currentEvent, event.type == .keyDown, event.charactersIgnoringModifiers?.lowercased() == letter,
        event.modifierFlags.intersection([.command, .shift, .option, .control]) == modifiers {
