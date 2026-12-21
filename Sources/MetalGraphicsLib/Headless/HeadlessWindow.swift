@@ -38,6 +38,8 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
   /// The scene it was opened from; `"dock"` for a dock window.
   public let sceneID: String
   public internal(set) var title: String
+  /// Shows unsaved changes, as `Windows.setTitle(_:edited:for:)` set (`NSWindow.isDocumentEdited`).
+  public internal(set) var isEdited = false
   public let handle: WindowHandle
   package let renderer: RootViewRenderer
 
@@ -226,10 +228,22 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
 
   // MARK: - Window
 
-  /// Resizes the content to `size` points, as a user dragging its edge does, and steps.
+  /// Resizes the content to `size` points, as a user dragging its edge does — no smaller than
+  /// its scene's `minimumSize` — and steps.
   public func resize(to size: float2) {
+    var size = size
+    if let scene = self.app.scenes.first(where: { $0.id == self.sceneID }) {
+      let clamped = scene.clamped(CGSize(width: CGFloat(size.x), height: CGFloat(size.y)))
+      size = float2(Float(clamped.width), Float(clamped.height))
+    }
     self.setContentSize(size)
     self.app.step()
+  }
+
+  /// The title and edited state the app set for its scene.
+  func apply(_ title: WindowTitle) {
+    self.title = title.title
+    self.isEdited = title.edited
   }
 
   /// The new size reaches the tree before its next frame, as the view's resize is posted.

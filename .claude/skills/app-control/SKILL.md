@@ -111,8 +111,8 @@ All six register `state.save` and `state.restore`, so `state` and `relaunch` kee
 
 Live `window` supports open (scene ID), activate, resize (size), and close. `native` (live and headless) supports:
 
-- `menus` to discover paths, enabled state and key equivalents.
-- `menu` with `path: "File > Save Scene As…"` to invoke a menu (or press its shortcut with `act`). The response can be queued because its handler may open a modal loop.
+- `menus` to discover paths, enabled state, check marks and key equivalents, as the user would see each menu on opening it (dynamic submenus and sections built, the app's `enabled`/`checked`/`title` closures read; docs/AppShell.md).
+- `menu` with `path: "File > Save Scene As…"` to invoke a menu (or press its shortcut with `act`). The response can be queued because its handler may open a modal loop. A disabled item is refused (`menu_disabled`).
 - `dialogs` to inspect active native panels and their IDs.
 - `dialog` with the discovered `dialog` ID, `response: "accept"` or `"cancel"`, and an absolute file `path` when choosing a file. Alert responses may use a button title.
 

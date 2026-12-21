@@ -84,7 +84,9 @@ named by its host's `label`; its `value` says where the view was placed (`frame`
   settled; without `duration`, it reports the frames since the last call (mean, max, slow).
 - **Menus and dialogs.** `act` `key` with `command` runs the menu item with that shortcut;
   `native` `menus`/`menu` lists and invokes menu items, `dialogs`/`dialog` answers open and save
-  panels (the app needs `AutomationFileDialogs`).
+  panels (the app needs `AutomationFileDialogs`). `menus` shows each item as it would look opened:
+  dynamic items built, `enabled`/`checked`/title read from the app; `menu` refuses a disabled item
+  (`menu_disabled`). The app's menu bar: `<MetalGraphics>/docs/AppShell.md`.
 
 ## Your app's own commands
 

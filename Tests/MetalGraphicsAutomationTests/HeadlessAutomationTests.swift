@@ -380,6 +380,72 @@ private final class RowsFixture: @unchecked Sendable {
     func menuNeedsUpdate(_ menu: NSMenu) { menu.items.last?.title = title }
   }
 
+  func testNativeMenusShowLiveStateAndDynamicItemsAndRefuseADisabledItem() async throws {
+    _ = NSApplication.shared
+    let fixture = Fixture()
+    let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let original = (NSApp.mainMenu, NSApp.servicesMenu, NSApp.windowsMenu, NSApp.helpMenu)
+    defer { (NSApp.mainMenu, NSApp.servicesMenu, NSApp.windowsMenu, NSApp.helpMenu) = original }
+    var canQueue = false
+    var minimap = true
+    var documents = ["Draft"]
+    AppMenus.install(scenes: [fixture.scene()]) { (bar: AppMenuBar) in
+      let generate = bar.addMenu("Generate")
+      generate.addCommand("Queue", key: "k", enabled: { canQueue }, title: { canQueue ? "Queue Draft" : "Queue" }) {
+        fixture.clicks += 1
+      }
+      bar.view.addCommand("Show Minimap", checked: { minimap }) { minimap.toggle() }
+      bar.window.addDynamicSection {
+        documents.enumerated().map { i, title in AppMenuItem(title, key: String(i + 1)) { fixture.clicks += 100 } }
+      }
+    }
+    let backend = HeadlessAutomation(app: app)
+    func menus() async throws -> [String: AutomationValue] {
+      let items = try await backend.execute(["op": "native", "action": "menus"])["items"].array ?? []
+      return Dictionary(items.map { ($0["title"].string ?? "", $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    var listed = try await menus()
+    let queue = try XCTUnwrap(listed["Queue"])
+    XCTAssertEqual(queue["enabled"], false)
+    XCTAssertEqual(queue["path"], ["Generate", "Queue"])
+    XCTAssertEqual(listed["Show Minimap"]?["checked"], true)
+    XCTAssertEqual(listed["Draft"]?["key"], "1")
+    // A dynamic section's anchor is not one of the menu's lines.
+    let lines = try await backend.execute(["op": "native", "action": "menus", "separators": true])["items"].array ?? []
+    let window = lines.filter { $0["path"].array?.first == "Window" }
+    XCTAssertFalse(window.contains { $0["separator"] == true && $0["hidden"] == true }, "\(window)")
+    let refreshed = try await backend.execute(["op": "native", "action": "menus", "refresh": true])["items"].array ?? []
+    XCTAssertEqual(refreshed.first { $0["title"] == "Queue" }?["enabled"], false)
+    do {
+      _ = try await backend.execute(["op": "native", "action": "menu", "path": ["Generate", "Queue"]])
+      XCTFail("a disabled item is refused")
+    } catch let error as AutomationError {
+      XCTAssertEqual(error.code, "menu_disabled")
+    }
+    // ⌘K with the item disabled goes on to the window.
+    let passed = try await backend.execute(["op": "act", "action": "key", "key": "k", "modifiers": ["command"]])
+    XCTAssertEqual(passed["menu"], .null)
+
+    canQueue = true
+    minimap = false
+    documents = ["Draft", "Notes"]
+    listed = try await menus()
+    XCTAssertEqual(listed["Queue Draft"]?["enabled"], true)
+    XCTAssertEqual(listed["Show Minimap"]?["checked"], false)
+    XCTAssertEqual(listed["Notes"]?["key"], "2")
+    let chosen = try await backend.execute(["op": "native", "action": "menu", "path": "Generate > Queue Draft"])
+    XCTAssertEqual(chosen["queued"], true)
+    let deadline = Date().addingTimeInterval(5)
+    while fixture.clicks == 0, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+    XCTAssertEqual(fixture.clicks, 1)
+    let shortcut = try await backend.execute(["op": "act", "action": "key", "key": "2", "modifiers": ["command"]])
+    XCTAssertEqual(shortcut["menu"], ["Window", "Notes"], "a dynamic section's key equivalent")
+    XCTAssertEqual(fixture.clicks, 101)
+  }
+
   nonisolated private static func notes() -> TextEditor {
     let editor = TextEditor(document: TextDocument(""))
     editor.label = "Notes"

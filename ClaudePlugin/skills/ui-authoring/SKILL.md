@@ -34,6 +34,7 @@ reference; read them there.
 | Custom drawing only your app needs | A `UIRenderableElement` subclass in your app | `<MetalGraphics>/docs/CustomElements.md` |
 | Something that changes every frame | An immediate `AppScene`, or `ImmediateRegion` in a retained tree | §7 |
 | A window | `RetainedScene` in your app's scenes (example: `<MetalGraphics>/Sources/Demo/AppScenes.swift`) | `<MetalGraphics>/docs/Threading.md` ▸ Hosting in AppKit |
+| The app around its windows: Settings, the menu bar, titles, launch, lifecycle | `RetainedApplication.run(scenes:launch:…setup:menus:)` with an `AppMenuBar`, `.settings` scene, `Windows.setTitle` | `<MetalGraphics>/docs/AppShell.md` |
 | Navigation, sheets, docked panels, text, charts | The SwiftUI-named APIs | `<MetalGraphics>/docs/Navigation.md`, `<MetalGraphics>/docs/Modals.md`, `<MetalGraphics>/docs/Docking.md`, `<MetalGraphics>/docs/TextEditor.md`, `<MetalGraphics>/docs/Charts.md` |
 | A tree built in code, outside any body | `UIElementBuilder` by hand | `<MetalGraphics>/docs/CustomElements.md` ▸ Hand-built trees |
 
