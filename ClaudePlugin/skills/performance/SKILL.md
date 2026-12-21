@@ -35,7 +35,8 @@ window, and state shared between windows in a `@Model`, written on events, not p
   writes are cheap, but a write per frame is a frame drawn per frame.
 - In an element class: `.render` for paint-only changes (colour, opacity), `.layout` for size,
   inset, spacing, text, `.treeOrder` only when inserting or removing children. Never `.all`. A
-  change to one element's size says so with `context.invalidateLayout(of: element)`.
+  change to one element's size says so with `context.invalidateLayout(of: element)`: what its
+  `sizeThatFits` answered is kept from pass to pass until then.
 - Skip the write when the value is unchanged, if it can be hit repeatedly (hover, drag).
 - A `@Model` write reaches every subscribed component in every window. A read of a computed
   property subscribes to every write to the model: read stored properties in hot components.

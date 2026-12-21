@@ -155,6 +155,14 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- A stack laid out again because one child changed measured its other children again down their whole subtrees,
+  and nested stacks ask a child at more proposals in a pass than the four `measure` kept, so each was measured
+  again for every proposal above it: AIStudio's chat column measured its composer's row of buttons 115,000 times a
+  pass, 20 ms of every scroll step that brought a row in. `measure` now keeps an element's answers for later passes
+  until it is marked (`invalidateLayout(of:)` on it or inside it), sized, mounted again or re-measured by force,
+  and holds up to 32 proposals a pass (`MeasureReuseTests`). AIStudio's `--perf-chats` scroll: p95 22 → 11 ms, no
+  step over 16 ms (37 of 283 before); switching between kept chats 12 → 2 ms. See **Breaking** for custom
+  elements.
 - A `MarkdownText` list that reached "10." wrapped its "." onto a line of its own: the marker column was 16 pt
   whatever the markers. It is now as wide as the list's widest marker at each level, so the markers stay on one line
   and the texts line up; the immediate `markdownText` sizes it the same way.
@@ -205,6 +213,9 @@ The first version for apps in repositories of their own.
 
 ### Breaking
 
+- What a custom element's `sizeThatFits` answers is kept from one layout pass to the next until the element is
+  marked (`context.invalidateLayout(of:)` on it or inside it), sized or mounted again: one that reads state it
+  changes without marking keeps measuring as before the change. Mark it where the state changes.
 - `WindowChrome` has a `.transparent` case: a `switch` over it needs one more case.
 - `NativeViewHost`'s default `scrolling` is `.automatic`, not `.view`: in a lazy list's rows (or an immediate scroll view) the wheel over the view now scrolls the list. Pass `scrolling: .view` to keep the old behaviour there.
 - `MarkdownBlock.code(String)` is `.code(language:text:)`, and `MarkdownBlock` has `.task`, `.table`, `.rule` and `.image` cases; `MarkdownLinkEvent` has `.copiedCode`. A `switch` over either needs the new cases.

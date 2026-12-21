@@ -84,7 +84,9 @@ public final class Meter: UIRenderableElement {
 - **Layout.** `sizeThatFits` answers a proposal without side effects; `calcSize` sizes the
   element (and its children, through `child.layoutSize(_:)`, never `calcSize`) and stores the
   result; `calcPosition` places it (children through `layoutPosition`). Layout is incremental:
-  the performance skill §2 has the rules.
+  the performance skill §2 has the rules. What `sizeThatFits` answered is kept for later passes
+  until the element is marked (`context.invalidateLayout(of: self)`, on it or inside it), sized
+  or mounted again: a change to anything it reads says so, or the old answer stands.
 - **Drawing.** `render` draws into `Graphics2D` with the effect (opacity, scale, offset) applied.
   Positions are top-left in points; shapes are centred, hence the `renderer.size * 0.5` shift.
   `paintBounds` lets the frame skip an element outside its clip: report it tight.

@@ -65,6 +65,11 @@ effect.
   `layoutPassesPerFrame` passes; the rest waits a frame). A forced re-measure outside a pass,
   for content that changed without marking anything, uses `relayoutSize`.
   `METALGRAPHICS_LAYOUT_VERIFY=1` checks each incremental pass against a full one.
+- `measure` (what stacks share space by) keeps an element's answers for later passes of the
+  epoch until it is marked, sized, mounted again or re-measured by force (`UIElement.measure`,
+  `MeasureCache`): a stack laid out again because one child changed asks its other children in
+  one lookup each, not down their subtrees. So `sizeThatFits` reads only the element's properties
+  and children, and whatever changes what it answers marks the element.
 - Animated writes run every frame, so they must never cause `.treeOrder` — that re-walks the
   whole tree (see the comment in `invalidate(_:)`).
 - A new element property gets a setter in `UIElement+ReactiveSetters.swift` following the
