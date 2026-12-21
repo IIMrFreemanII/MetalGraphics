@@ -39,6 +39,8 @@ The first version for apps in repositories of their own.
 - `MarkdownText` grows: code blocks keep their fence's language and are highlighted by `codeStyler` (`(String) -> TextStyler?`, `MarkdownCode.builtInStyler`: Swift and Markdown), with a bar holding the language, the app's `codeActions` (`(MarkdownCodeBlock) -> [UIElement]`, e.g. Run) and Copy (`Pasteboard.write`, then `onCopyCode`); pipe tables (`MarkdownTable`, `MarkdownTableAlignment`), horizontal rules, `~~strikethrough~~` (`MarkdownSpan.strikethrough`), task lists (`- [ ]`, `- [x]`, read-only boxes), images through `attachments` (a `TextAttachmentProvider`, as `TextEditor`'s block attachments), headings to six levels and lists to three. The core's `MarkdownCode.runs(_:styler:)`. Immediate: `MarkdownDocument(_:linkLook:codeStyler:)`, `markdownText(_:_:codeActions:image:)`, `MarkdownCodeRef`, `code(ofCodeBlock:)`, `codeBlockCount`.
 - `ChatMessage(role:title:detail:isStreaming:content:actions:)`: an actions slot (the app's copy, retry, edit and branch buttons, shown while the message is hovered, `setActions`, `replaceActions`, `setActionsVisibility`, `ChatMessageActionsVisibility`, `isHovered`) and a streaming indicator (`setStreaming`, `isStreaming`); `TypingIndicator` and the core's `TypingDots`. Immediate: `chatMessage(…streaming:alwaysShowsActions:…actions:)` and `typingIndicator(_:color:)`. An immediate `chatMessage(dimmed: true)` now fades its text too, as the retained one does.
 - `WrapStack(alignment:spacing:lineSpacing:) { … }` and `ui.wrapStack(spacing:lineSpacing:alignment:)`: children left to right, wrapping onto the next line when the width runs out (chips, tags, suggestions); `setAlignment`, `setSpacing`, `setLineSpacing`, `lineCount`.
+- `WindowChrome.transparent`: a see-through window that draws only what the tree draws (no blur, no title bar
+  handling), for an overlay over the desktop in a borderless panel; `WindowChrome.isSeeThrough`.
 - `WindowToolbar { … }` and `ui.windowToolbar { … }`: an app's own toolbar in a translucent window's title bar row (the design canvas's unified Window bar), its empty parts dragging the window. `ImmediateContext.titleBar` gives a frame the title bar's insets.
 - `RetainedApplication.run(scenes:setup:menus:)` (`MetalApplication`): an app opens its windows
   from scenes. `NSMenu.addCommand(_:key:modifiers:action:)` and `addSubmenu(_:)` fill its menus.
@@ -185,6 +187,7 @@ The first version for apps in repositories of their own.
 
 ### Breaking
 
+- `WindowChrome` has a `.transparent` case: a `switch` over it needs one more case.
 - `NativeViewHost`'s default `scrolling` is `.automatic`, not `.view`: in a lazy list's rows (or an immediate scroll view) the wheel over the view now scrolls the list. Pass `scrolling: .view` to keep the old behaviour there.
 - `MarkdownBlock.code(String)` is `.code(language:text:)`, and `MarkdownBlock` has `.task`, `.table`, `.rule` and `.image` cases; `MarkdownLinkEvent` has `.copiedCode`. A `switch` over either needs the new cases.
 - The Renderer and the Editor left this repository (`../Renderer`, `../Editor`). `SwiftCodeModel`

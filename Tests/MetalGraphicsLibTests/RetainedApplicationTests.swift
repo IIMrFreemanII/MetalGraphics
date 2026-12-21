@@ -48,6 +48,27 @@ final class RetainedApplicationTests: XCTestCase {
     XCTAssertLessThan(backdrop, metal)
   }
 
+  func testTransparentWindowDrawsOverTheDesktopWithoutABackdrop() async throws {
+    _ = NSApplication.shared
+    let content = RetainedWindowContent(sceneID: "overlay", chrome: .transparent) { _ in Text("Over") }
+    defer { content.close() }
+    let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered, defer: false)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.contentView = content.view
+    defer { panel.close() }
+    await withCheckedContinuation { continuation in
+      DispatchQueue.main.async { continuation.resume() }
+    }
+    XCTAssertFalse(content.view.metalLayer.isOpaque)
+    XCTAssertEqual(content.view.metalLayer.backgroundColor?.alpha, 0)
+    let siblings = content.view.superview?.subviews ?? []
+    XCTAssertFalse(siblings.contains { $0 is NSVisualEffectView }, "no blur behind an overlay")
+    XCTAssertTrue(panel.styleMask.contains(.borderless) && !panel.styleMask.contains(.titled), "its frame is left as the app made it")
+    XCTAssertTrue(WindowChrome.transparent.isSeeThrough && WindowChrome.translucent.isSeeThrough && !WindowChrome.standard.isSeeThrough)
+  }
+
   func testNewWindowMenuRoutesToGroupScene() throws {
     let app = NSApplication.shared
     let originalMenus = (app.mainMenu, app.servicesMenu, app.windowsMenu)

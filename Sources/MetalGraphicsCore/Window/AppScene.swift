@@ -56,6 +56,14 @@ public enum WindowChrome: Sendable {
   /// transparent title bar. What text sits on stays opaque. A headless window draws it opaque,
   /// on `windowBackground`, so snapshots do not depend on the desktop.
   case translucent
+  /// A see-through window that draws only what the tree draws: no blur, no title bar handling,
+  /// nothing behind it. For an overlay over the desktop (a borderless, click-through panel the
+  /// app makes, with `isOpaque = false` and a clear background). A headless window draws it on
+  /// `windowBackground`, as it does a standard one.
+  case transparent
+
+  /// Whether the frames are drawn over whatever is behind the window (translucent, transparent).
+  public var isSeeThrough: Bool { self != .standard }
 }
 
 /// One open window, passed to what builds its content and available through `context.scene`.

@@ -343,6 +343,11 @@ filling the window under the content, and `Graphics2D.background = .clear`. Deta
 windows are translucent too; a popover in a window of its own is the system's `.popover`
 material, rounded.
 
+`.transparent` is for an overlay over the desktop, in a borderless panel the app makes
+(`RetainedWindowContent(sceneID:chrome: .transparent)`, the panel `isOpaque = false` with a clear
+background): a non-opaque layer and a clear background as translucent's, but no blur and no
+title bar handling, so only what the tree draws shows. A headless window draws it opaque.
+
 **Content under the title bar.** The tree fills the window, title bar included, as the canvas
 draws it: a sidebar runs to the top with the traffic lights on it, and the top bar shares the
 title bar's row.

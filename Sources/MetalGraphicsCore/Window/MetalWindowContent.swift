@@ -34,7 +34,7 @@ import MetalKit
       sceneID: sceneID, content: content, restoring: restoring, persist: persist, layer: layer,
       showPointerStyle: showPointerStyle, showTextInput: showTextInput
     )
-    if chrome == .translucent {
+    if chrome.isSeeThrough {
       handle.post { $0.setBackground(.clear) }
     }
 #if DEBUG
