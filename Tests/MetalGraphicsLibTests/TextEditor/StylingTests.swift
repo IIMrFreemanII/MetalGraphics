@@ -185,4 +185,32 @@ final class EditorStylingTests: XCTestCase {
     XCTAssertGreaterThan(h.graphics.grid.maxShapesPerCell, 20)
     XCTAssertLessThan(h.graphics.grid.maxShapesPerCell, 160)
   }
+
+  func testTokensSetFromOutsideAreDrawnAndOnlyTheirLinesReshaped() {
+    // No styler: a parse made elsewhere (tree-sitter) colours the text when it arrives.
+    let editor = TextEditor(document: TextDocument(Self.source))
+    let h = UIHarness(size: float2(320, 240)) { editor }
+    XCTAssertNotNil(h.settle())
+    let document = editor.document
+    func parse(_ token: (Int) -> TextToken) -> [DocumentToken] {
+      (0 ..< document.lineCount).map { DocumentToken(document.lineStart($0) ..< document.lineStart($0) + 4, token($0)) }
+    }
+    XCTAssertEqual(self.token(at: document.lineStart(2), editor), .plain)
+    let renders = h.renders
+    document.setTokens(parse { _ in .keyword })
+    h.step()
+    XCTAssertGreaterThan(h.renders, renders)
+    XCTAssertEqual(self.token(at: document.lineStart(2), editor), .keyword)
+    // The same parse again reshapes nothing; one line's new token reshapes that line.
+    XCTAssertNotNil(h.settle())
+    let shaped = editor.layout.shapedCount
+    document.setTokens(parse { _ in .keyword })
+    h.step()
+    XCTAssertEqual(editor.layout.shapedCount, shaped)
+    document.setTokens(parse { $0 == 3 ? .comment : .keyword })
+    h.step()
+    XCTAssertEqual(editor.layout.shapedCount, shaped + 1)
+    XCTAssertEqual(self.token(at: document.lineStart(3), editor), .comment)
+    XCTAssertNotNil(h.settle())
+  }
 }
