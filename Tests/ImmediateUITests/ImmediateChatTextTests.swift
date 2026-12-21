@@ -1,6 +1,7 @@
 import XCTest
 @testable import ImmediateUI
 @testable import MetalGraphicsCore
+import MetalGraphicsTesting
 
 /// `MarkdownDocument`, `markdownText`, `richText`, `DiffDocument` and `diffView`.
 @MainActor
@@ -100,6 +101,28 @@ final class ImmediateChatTextTests: XCTestCase {
     XCTAssertNotNil(h.rect("image"))
     XCTAssertTrue(copies.images.contains("cube.png"))
     XCTAssertNotNil(h.rect("none.png"), "an image the app records nothing for shows its alt text, or its source")
+  }
+
+  /// A list that reaches "10.": the markers' column is as wide as the widest of them, so none
+  /// wraps and the texts line up; a list after a paragraph keeps the least column.
+  func testANumberedListToTwelveKeepsItsMarkersOnOneLine() throws {
+    let source = (1...12).map { "\($0). Step \($0)" }.joined(separator: "\n") + "\n\nThen:\n\n- A bullet"
+    let document = MarkdownDocument(source)
+    for theme in [Theme.light, Theme.dark] {
+      let tag = theme.appearance == .dark ? "dark" : "light"
+      let h = ImmediateHarness(size: float2(240, 380), theme: theme) { ui in
+        ui.vstack(.fill().alignment(.topLeading)) { ui.markdownText(document, .frame(width: 220)) }
+      }
+      h.step(frames: 2)
+      let one = try XCTUnwrap(h.rect("1.")), ten = try XCTUnwrap(h.rect("10.")), twelve = try XCTUnwrap(h.rect("12."))
+      XCTAssertEqual(ten.w, one.w, accuracy: 0.5, "10. is one line")
+      XCTAssertEqual(twelve.w, one.w, accuracy: 0.5, "12. is one line")
+      let first = try XCTUnwrap(h.rect("Step 1")), last = try XCTUnwrap(h.rect("Step 12"))
+      XCTAssertEqual(first.x, last.x, accuracy: 0.5, "the texts of one list line up")
+      let bullet = try XCTUnwrap(h.rect("A bullet")), dot = try XCTUnwrap(h.rect("\u{2022}"))
+      XCTAssertEqual(bullet.x - dot.x, ChatTextMetrics.markerWidth + ChatTextMetrics.itemSpacing, accuracy: 0.5)
+      assertSnapshot(h.snapshot(), named: "markdown-list-to-twelve-\(tag)", testCase: self)
+    }
   }
 
   // MARK: Parsing

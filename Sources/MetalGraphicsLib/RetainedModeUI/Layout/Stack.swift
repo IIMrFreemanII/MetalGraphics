@@ -14,7 +14,8 @@ import simd
 /// A `Spacer` comes after every other child, whatever their priority, so it takes only what
 /// nobody else did: `HStack { Text(…); Spacer() }` gives the text all but the spacer's minimum
 /// length, while `HStack { Text(…); Rectangle(…) }` shares the width between the two. A stack
-/// asked for its ideal size along its axis asks every child for theirs.
+/// asked for its ideal size along its axis asks every child for theirs, and sizes them offered
+/// no length along it, as they were measured.
 ///
 /// Across its axis a stack offers every child what it was offered, and lines them up on its
 /// alignment guide: `.center` or `.leading`, a text baseline, or a guide of your own, where each
@@ -99,6 +100,12 @@ public class StackElement : MultiChildElement {
     let totalSpacing = self.spacing * Float(count - 1)
 
     self.lengths.removeAll(keepingCapacity: true)
+    // Asked for its ideal length, a stack sizes and lines up its children at theirs, as they
+    // were measured: offered no length, not the length they came to. The two give the same
+    // size, but a stack inside offered a length shares it out, measuring each of its children
+    // at none and at any length first — at every level of nested stacks, and for a text at no
+    // length, shaped once more for each (a reply's list items and paragraphs, 2026-12-21).
+    let idealAlong = proposal[axis] == nil
     if let available = proposal[axis] {
       self.shareSpace(available - totalSpacing, proposal)
     } else {
@@ -111,7 +118,7 @@ public class StackElement : MultiChildElement {
     var main = totalSpacing
     for index in 0..<count {
       let child = self.live[index]
-      let childProposal = proposal.with(axis, self.lengths[index])
+      let childProposal = idealAlong ? proposal : proposal.with(axis, self.lengths[index])
       let size = commit ? child.layoutSize(childProposal) : child.measure(childProposal)
       self.sizes.append(size)
       main += size[axis]
@@ -123,7 +130,7 @@ public class StackElement : MultiChildElement {
     var line: Float = 0
     var beyond: Float = 0
     for index in 0..<count {
-      let guide = self.live[index].alignmentValue(key, proposal.with(axis, self.lengths[index]), self.sizes[index])
+      let guide = self.live[index].alignmentValue(key, idealAlong ? proposal : proposal.with(axis, self.lengths[index]), self.sizes[index])
       self.crossOffsets.append(guide)
       line = max(line, guide)
     }
@@ -149,7 +156,7 @@ public class StackElement : MultiChildElement {
       var origin = float2()
       origin[self.axis] = offset
       origin[1 - self.axis] = self.crossOffsets[index]
-      report(index, origin, proposal.with(self.axis, self.lengths[index]))
+      report(index, origin, proposal[self.axis] == nil ? proposal : proposal.with(self.axis, self.lengths[index]))
       offset += self.sizes[index][self.axis] + self.spacing
     }
     self.live.removeAll(keepingCapacity: true)

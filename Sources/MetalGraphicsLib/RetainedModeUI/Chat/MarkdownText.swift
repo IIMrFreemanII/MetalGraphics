@@ -31,7 +31,9 @@ public enum MarkdownTextMetrics {
   public static let codePadding: Float = 8
   public static var codeRadius: Float { Theme.current.radii.sm }
   public static let codeFill: float4 = .fill
-  /// A list item's marker column, and each nesting level's inset.
+  /// A list item's marker column, and each nesting level's inset. The column is at least this
+  /// wide, and as wide as the widest marker of its list at its level ("10." in a list that
+  /// reaches ten), so the markers of a list line up and none wraps.
   public static let markerWidth: Float = 16
   public static let itemSpacing: Float = 6
   public static let levelInset: Float = 16
@@ -74,6 +76,7 @@ public final class MarkdownText : SingleChildElement {
         self.refreshLinks(context)
       } else {
         self.blockViews = self.makeBlockViews(self.blockViews.map(\.block), keeping: [])
+        self.alignMarkers(nil)
         self.column.applyContent(self.blockViews.map(\.element))
       }
     }
@@ -112,6 +115,16 @@ public final class MarkdownText : SingleChildElement {
     let text: Text?
     let hit: HittableView?
     let help: HelpElement?
+    /// A list item's or task's marker column, the inset that puts its text past it, its level,
+    /// and how wide its marker is set (0 for a task's checkbox): what `alignMarkers` sizes the
+    /// columns of a list by.
+    var marker: Frame?
+    var markerGap: Padding?
+    var markerLevel = 0
+    var markerAdvance: Float = 0
+    /// What kind of list it starts at its first level: 0 bulleted, 1 numbered, 2 tasks. A list of
+    /// another kind right after is a list of its own.
+    var markerKind = 0
     /// Run index to the link it is.
     var links: [Int: URL]
     var spans: [Int: MarkdownSpan]
@@ -131,6 +144,7 @@ public final class MarkdownText : SingleChildElement {
     self.markdown = markdown
     super.init()
     self.blockViews = self.makeBlockViews(MarkdownBlock.parse(markdown), keeping: [])
+    self.alignMarkers(nil)
     self.column.applyContent(self.blockViews.map(\.element))
     self.applyContent([self.column])
   }
@@ -155,6 +169,7 @@ public final class MarkdownText : SingleChildElement {
     let views = self.makeBlockViews(MarkdownBlock.parse(markdown), keeping: self.blockViews)
     let old = self.blockViews
     self.blockViews = views
+    self.alignMarkers(context)
     if views.count != old.count || zip(views, old).contains(where: { $0 !== $1 }) {
       self.column.replaceChildren(views.map(\.element), context)
     }
@@ -203,6 +218,49 @@ public final class MarkdownText : SingleChildElement {
     return views
   }
 
+  /// Sizes the marker columns of each list, a run of item and task blocks whose first-level items
+  /// are of one kind, to its widest marker at each level, at least `markerWidth`: a list that
+  /// reaches "10." widens all its columns together. One pass over the blocks; a column whose
+  /// width is unchanged is not touched, so a streamed token re-sizes nothing here unless it adds
+  /// a wider marker.
+  private func alignMarkers(_ context: UIContext?) {
+    let views = self.blockViews
+    var start = 0
+    while start < views.count {
+      guard views[start].marker != nil else {
+        start += 1
+        continue
+      }
+      var end = start
+      // The levels are 0...2 (`MarkdownBlock.item`): one widest per level.
+      var widest = SIMD4<Float>(repeating: MarkdownTextMetrics.markerWidth)
+      var kind = -1
+      while end < views.count, views[end].marker != nil {
+        if views[end].markerLevel == 0 {
+          if kind >= 0, views[end].markerKind != kind { break }
+          kind = views[end].markerKind
+        }
+        let level = min(max(views[end].markerLevel, 0), 3)
+        widest[level] = max(widest[level], views[end].markerAdvance.rounded(.up))
+        end += 1
+      }
+      for view in views[start..<end] {
+        guard let column = view.marker else { continue }
+        let width = widest[min(max(view.markerLevel, 0), 3)]
+        guard column.width != width else { continue }
+        let gap = Inset(left: width + MarkdownTextMetrics.itemSpacing)
+        if let context {
+          column.setWidth(width, context)
+          view.markerGap?.setInset(gap, context)
+        } else {
+          column.width = width
+          view.markerGap?.inset = gap
+        }
+      }
+      start = end
+    }
+  }
+
   /// Makes the blocks that `which` picks again: a setting they are drawn by changed.
   private func remake(_ which: (MarkdownBlock) -> Bool) {
     var changed = false
@@ -213,6 +271,7 @@ public final class MarkdownText : SingleChildElement {
       changed = true
     }
     guard changed else { return }
+    self.alignMarkers(self.context)
     if let context = self.context {
       self.column.replaceChildren(self.blockViews.map(\.element), context)
     } else {
@@ -269,24 +328,21 @@ public final class MarkdownText : SingleChildElement {
     case .heading(let level, let source):
       return self.linked(block, font: level >= 3 ? MarkdownTextMetrics.subheadingFont : MarkdownTextMetrics.headingFont, source: source) { $0 }
     case .item(let level, let marker, let source):
-      return self.linked(block, font: MarkdownTextMetrics.bodyFont, source: source) { text in
-        HStack(alignment: .top, spacing: MarkdownTextMetrics.itemSpacing) {
-          Text(marker).font(MarkdownTextMetrics.bodyFont).foregroundColor(MarkdownTextMetrics.markerColor)
-            .frame(width: MarkdownTextMetrics.markerWidth, alignment: .leading)
-          text
-        }
-        .padding(Inset(left: Float(level) * MarkdownTextMetrics.levelInset))
-      }
+      let font = MarkdownTextMetrics.bodyFont
+      let column = Text(marker).font(font).foregroundColor(MarkdownTextMetrics.markerColor)
+        .frame(width: MarkdownTextMetrics.markerWidth, alignment: .leading)
+      let view = self.item(block, level: level, column: column, source: source)
+      // Its advance on one line: what the column must hold for it not to wrap.
+      view.markerAdvance = caretOffsets(marker, font: font).last ?? 0
+      view.markerKind = marker.first?.isNumber == true ? 1 : 0
+      return view
     case .task(let level, let checked, let source):
-      return self.linked(block, font: MarkdownTextMetrics.bodyFont, source: source) { text in
-        HStack(alignment: .top, spacing: MarkdownTextMetrics.itemSpacing) {
-          MarkdownCheckbox.make(checked: checked)
-            .padding(Inset(top: MarkdownBlockMetrics.checkboxTop))
-            .frame(width: MarkdownTextMetrics.markerWidth, alignment: .leading)
-          text
-        }
-        .padding(Inset(left: Float(level) * MarkdownTextMetrics.levelInset))
-      }
+      let column = MarkdownCheckbox.make(checked: checked)
+        .padding(Inset(top: MarkdownBlockMetrics.checkboxTop))
+        .frame(width: MarkdownTextMetrics.markerWidth, alignment: .leading)
+      let view = self.item(block, level: level, column: column, source: source)
+      view.markerKind = 2
+      return view
     case .quote(let source):
       return self.linked(block, font: MarkdownTextMetrics.bodyFont, source: source, color: MarkdownTextMetrics.quoteColor) { text in
         ChatChrome.quoted(text)
@@ -305,6 +361,27 @@ public final class MarkdownText : SingleChildElement {
     case .table(let table):
       return BlockView(block: block, element: self.tableElement(table), text: nil, hit: nil, help: nil, links: [:], spans: [:])
     }
+  }
+
+  /// A list item or task: its marker column, and its text past it, as an `HStack` of the two
+  /// would set them, top aligned. Not an `HStack`, which shares its width by measuring each
+  /// child at no width first: a text at no width is shaped once more, every character a line.
+  /// The column's width is known, so the text is offered the rest directly.
+  private func item(_ block: MarkdownBlock, level: Int, column: Frame, source: String) -> BlockView {
+    var gap: Padding?
+    let view = self.linked(block, font: MarkdownTextMetrics.bodyFont, source: source) { text in
+      let padded = text.padding(Inset(left: MarkdownTextMetrics.markerWidth + MarkdownTextMetrics.itemSpacing))
+      gap = padded
+      return ZStack(alignment: .topLeading) {
+        column
+        padded
+      }
+      .padding(Inset(left: Float(level) * MarkdownTextMetrics.levelInset))
+    }
+    view.marker = column
+    view.markerGap = gap
+    view.markerLevel = level
+    return view
   }
 
   /// A pipe table: a grid in an outline, the header row on the fill and a hairline between rows.

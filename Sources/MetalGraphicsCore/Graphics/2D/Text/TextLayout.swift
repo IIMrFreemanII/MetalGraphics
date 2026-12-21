@@ -297,6 +297,10 @@ final package class ShapingSource {
   package let faces: [ResolvedFace]
   package let string: NSAttributedString
   package let typesetter: CTTypesetter
+  /// Where each run starts in `string`, in UTF-16 units, when neighbouring runs that shape
+  /// alike were set as one stretch (`merged`): what a glyph's run is found by, from its
+  /// cluster. Empty when every run is a stretch of its own.
+  package let runStarts: [Int32]
   /// What `ParagraphShaper.truncatedLine` makes before it cuts to a width: the rest of the
   /// paragraph from a line's start as one line, and the ellipsis. Width-independent, so a new
   /// width only truncates again.
@@ -306,14 +310,24 @@ final package class ShapingSource {
     guard let first = runs.first, first.style.font.size > 0, first.style.font.size.isFinite else { return nil }
     var faces: [ResolvedFace] = []
     faces.reserveCapacity(runs.count)
+    // Neighbouring runs that shape alike (the same font, kerning, tracking and baseline, and no
+    // decoration, which is drawn per run) are one stretch of the string, tagged with the first
+    // one's index: a typesetter's cost grows with its attribute runs, and highlighted code is
+    // a run per token (a 22-line Swift block, 417 runs, took 4.5 ms to set, 0.7 ms as one).
+    // Each glyph still gets its own run, by its cluster (`runStarts`).
     let string = NSMutableAttributedString()
-    for (index, run) in runs.enumerated() {
-      let face = FontManager.shared.face(for: run.style.font.withSize(scaledSize(run.style.font.size, scale)))
-      faces.append(face)
-      guard !run.string.isEmpty else { continue }
+    var starts: [Int32] = []
+    starts.reserveCapacity(runs.count)
+    var merged = false
+    var stretch = -1
+    var stretchStart = 0
+    var length = 0
+    func close(_ end: Int) {
+      guard stretch >= 0, end > stretchStart else { return }
+      let run = runs[stretch]
       var attributes: [NSAttributedString.Key: Any] = [
-        .init(kCTFontAttributeName as String): face.font,
-        runAttribute: NSNumber(value: index),
+        .init(kCTFontAttributeName as String): faces[stretch].font,
+        runAttribute: NSNumber(value: stretch),
       ]
       if run.style.kerning != 0 {
         attributes[.init(kCTKernAttributeName as String)] = NSNumber(value: run.style.kerning * scale)
@@ -321,14 +335,41 @@ final package class ShapingSource {
       if run.style.tracking != 0 {
         attributes[.init(kCTTrackingAttributeName as String)] = NSNumber(value: run.style.tracking * scale)
       }
-      string.append(NSAttributedString(string: run.string, attributes: attributes))
+      string.setAttributes(attributes, range: NSRange(location: stretchStart, length: end - stretchStart))
     }
+    string.beginEditing()
+    for (index, run) in runs.enumerated() {
+      let face = FontManager.shared.face(for: run.style.font.withSize(scaledSize(run.style.font.size, scale)))
+      faces.append(face)
+      starts.append(Int32(length))
+      guard !run.string.isEmpty else { continue }
+      let units = run.string.utf16.count
+      if stretch >= 0, Self.shapesAlike(runs[stretch].style, run.style) {
+        merged = true
+      } else {
+        close(length)
+        stretch = index
+        stretchStart = length
+      }
+      string.mutableString.append(run.string)
+      length += units
+    }
+    close(length)
+    string.endEditing()
     self.runs = runs
     self.scale = scale
     self.faces = faces
     self.string = string
+    self.runStarts = merged ? starts : []
     self.typesetter = CTTypesetterCreateWithAttributedString(string)
     CoreThreadState.current.shapingSourcesMade &+= 1
+  }
+
+  /// Whether two neighbouring runs can be set as one stretch: what shaping reads of them is the
+  /// same, and neither is decorated (an underline or a strikethrough is measured per run).
+  @inline(__always)
+  static func shapesAlike(_ a: TextRunStyle, _ b: TextRunStyle) -> Bool {
+    a == b && !a.underline && !a.strikethrough
   }
 
   /// Whether this was built from `runs` at `scale`.
@@ -450,6 +491,7 @@ private func shapeParagraph(
     runs: runs, faces: faces, string: string, typesetter: source.typesetter, maxSize: maxSize, scale: scale
   )
   shaper.source = source
+  shaper.runStarts = source.runStarts
   let lineSpacing = paragraph.lineSpacing
   let lineLimit = paragraph.lineLimit.map { max($0, 1) }
   // a line whose bottom lands a hair past the limit through float error still fits
@@ -548,6 +590,9 @@ fileprivate final class PlacementContext {
 struct ParagraphShaper {
   /// Where cut lines are kept between shapings of the same runs, when there is one.
   package var source: ShapingSource? = nil
+  /// Where each run starts in `string`, when stretches hold several (`ShapingSource.runStarts`):
+  /// a glyph's run is then found by its cluster. Empty: a stretch is one run.
+  package var runStarts: [Int32] = []
   package let runs: [TextRunInput]
   package let faces: [ResolvedFace]
   package let string: NSAttributedString
@@ -695,14 +740,22 @@ struct ParagraphShaper {
             CTRunGetAdvances(run, CFRange(), advanceBase)
             firstX = Float(positionBase[0].x)
             guard !isAttachment else { return }
+            let starts = self.runStarts
+            var glyphRun = index
             for i in 0..<glyphCount {
               let metrics = FontManager.shared.glyphMetrics(
                 face: face, font: runFont, glyph: glyphBase[i], oblique: oblique, thread: thread
               )
               if metrics.hasOutline {
+                // In a stretch of several runs, the run its cluster falls in: on from the last
+                // glyph's, as clusters rise along a line (from the stretch's first otherwise).
+                if !starts.isEmpty {
+                  let cluster = Int32(truncatingIfNeeded: clusterBase[i])
+                  glyphRun = Self.run(containing: cluster, from: starts[glyphRun] <= cluster ? glyphRun : index, starts)
+                }
                 textLine.glyphs.append(PlacedGlyph(
                   metrics: metrics, origin: float2(Float(positionBase[i].x), Float(positionBase[i].y) + offset),
-                  emSize: emSize, run: UInt16(truncatingIfNeeded: index), cluster: Int32(truncatingIfNeeded: clusterBase[i]),
+                  emSize: emSize, run: UInt16(truncatingIfNeeded: glyphRun), cluster: Int32(truncatingIfNeeded: clusterBase[i]),
                   advance: Float(advanceBase[i].width)
                 ))
               }
@@ -731,6 +784,28 @@ struct ParagraphShaper {
       }
       return (textLine, top + ascent + descent + leading)
     }
+  }
+
+  /// The run whose text holds UTF-16 offset `target`, at or after run `first` (whose start is
+  /// at or before it): the last whose start is at or before it. A walk, as the next glyph is
+  /// mostly in the same run or the next; past eight runs, a binary search.
+  @inline(__always)
+  static func run(containing target: Int32, from first: Int, _ starts: [Int32]) -> Int {
+    var run = first
+    var steps = 0
+    while run + 1 < starts.count, starts[run + 1] <= target {
+      run += 1
+      steps += 1
+      if steps == 8 {
+        var low = run, high = starts.count - 1
+        while low < high {
+          let middle = (low + high + 1) / 2
+          if starts[middle] <= target { low = middle } else { high = middle - 1 }
+        }
+        return low
+      }
+    }
+    return run
   }
 
   /// Adds a segment, or extends the one before when it continues it: a run split by a fallback

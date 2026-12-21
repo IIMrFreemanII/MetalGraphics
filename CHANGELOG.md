@@ -154,6 +154,18 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- A `MarkdownText` list that reached "10." wrapped its "." onto a line of its own: the marker column was 16 pt
+  whatever the markers. It is now as wide as the list's widest marker at each level, so the markers stay on one line
+  and the texts line up; the immediate `markdownText` sizes it the same way.
+- Scrolling a `ChatTranscript` of long Markdown replies: a row coming into view shaped its texts about three times
+  over (128 shapings for a 3 kB reply, 47 now) and set a highlighted code block's tokens as one typesetter run each
+  (4.5 ms for 22 lines of Swift, 0.6 now). A stack asked for its ideal length now sizes its children at theirs, not
+  at the length they came to, so a stack inside no longer shares that length out by measuring each child at none
+  and at any first; a `MarkdownText` list item sets its text past its marker without an `HStack`, which measured
+  the text at no width; neighbouring runs that shape alike (`ShapingSource`) are one stretch of the typesetter's
+  string, each glyph still drawn as its own run. A scroll step that builds a reply's row takes about a third less
+  (9–12 ms to 6–8.5 with its frame drawn, release), and a streamed token shapes 4 texts, not 6
+  (`TranscriptMeasureTests.testScrollingLongRepliesTopToBottom`).
 - A lazy stack whose rows, built as it was positioned, measured unlike its estimate asked for a
   layout the pass then dropped, so the stack's length, what followed it and a `ChatTranscript`'s
   bottom stayed placed by the estimate until something else changed. A layout asked for inside a

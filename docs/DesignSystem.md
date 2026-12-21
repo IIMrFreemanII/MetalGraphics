@@ -279,7 +279,9 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   by the theme's `EditorTheme` through `codeStyler`; pipe tables as a `Grid` at its ideal width in a 0.5 pt
   `.separator` outline rounded `radii.sm`, the header semibold on `.fill`, hairlines between rows, cells padded 8 × 4;
   `---` a `Divider` with 4 pt above and below; task boxes 12 pt, `.border` outline or `.accent` with a check;
-  images through a `TextAttachmentProvider`; three list levels inset 16 each; `MarkdownBlockMetrics`),
+  images through a `TextAttachmentProvider`; three list levels inset 16 each, each list's marker column 16 pt or
+  as wide as its widest marker at that level ("10." in a list that reaches ten), its text 6 pt past it, a list of
+  another kind right after (bullets after numbers) a list of its own; `MarkdownBlockMetrics`),
   `ThinkingBlock` (the reasoning, folded under "Thinking…" or a summary), `ToolCallCard`
   (status glyph, name, summary, duration, chips and an image under it, arguments and result when
   opened; only `.running` animates), `PlanChecklist` ("2 of 5" and a row per step), `DiffView`
