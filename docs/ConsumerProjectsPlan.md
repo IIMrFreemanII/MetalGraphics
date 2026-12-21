@@ -20,11 +20,22 @@ app.
 | MCP server in an app | The plugin's `.mcp.json` builds `MetalGraphicsMCP` from the app's own package, so it matches the library version the app uses |
 | Tests and smoke in an app | Public products: `MetalGraphicsTesting` (new), `MetalGraphicsSmoke`, `MetalGraphicsSmokeInProcess` |
 | New app | `Tools/new-app.sh <Name> [folder]` copies `Templates/App` |
-| Keeping apps green | `Tools/test-consumers.py` builds, tests and smoke-checks `Examples/*` and sibling apps |
+| Keeping apps green | `Tools/test-consumers.py` builds, tests and smoke-checks `Examples/*` and sibling apps; an app with steps of its own names them in `Tools/consumer.json` |
 | Agent app | Stays here (`swift run Agent` in `../MetalGraphics`) and drives apps from any repo over the agent link, as the Profiler attaches to any app |
 | Agent app vs Claude Code | The Agent app works on a running app: pick, edit, relaunch, undo. Claude Code does library changes, work across repos, commits and pull requests |
 | Apps that move out | Renderer (with most of `MetalGraphicsRendering`) and Editor (with `SwiftCodeModel`), each to its own repo |
 | Apps that stay | Storybook, ImmediateStorybook, Demo, Profiler, Agent, Benchmarks: the library's docs, tests and tools |
+
+## Apps on the library
+
+| App | Repository | Depends on the library | What `test-consumers.py` runs | Time |
+| --- | --- | --- | --- | --- |
+| Renderer | `../Renderer`, GitHub `IIMrFreemanII/Renderer` (private) | `.package(path: "../MetalGraphics")` | the defaults: `swift build`, `Tools/test.py`, `swift run RendererSmoke --build`, coverage | ⟨renderer⟩ |
+| Editor | `../Editor`, GitHub `IIMrFreemanII/Editor` (private) | `.package(path: "../MetalGraphics")` | the defaults | ⟨editor⟩ |
+| AIStudio | `../AIStudio`, GitHub `IIMrFreemanII/AIStudio` | a path its `Package.swift` finds by walking up to `../MetalGraphics`; `METALGRAPHICS_PATH` overrides it | its `Tools/consumer.json`: `origin/main`, in a copy kept between runs; `scripts/build-app.sh Debug` (xcodebuild: MLX's shaders), `Tools/test.py` on the six targets that use the library, `--smoke-metalgraphics` (`Tools/smoke.py`), `Tools/menubar.py --check`, coverage | ⟨aistudio⟩ |
+
+AIStudio is the largest app on the library: an AI image, video and audio studio (mlx-swift,
+tree-sitter), moved from SwiftUI to the retained UI in its own `docs/metalgraphics-migration-plan.md`.
 
 ## What exists and what is missing
 
@@ -290,6 +301,27 @@ As built (phase 5):
   window of the app's own, which the template does not show. It is built; it has no tests.
 - Checked: both pass (35 s); with `MetalApplication.run` made `package` again, the template fails
   to build and the run exits 1.
+
+Later (2026-12-21), AIStudio joins the check:
+
+- An app names its own steps in `Tools/consumer.json` (build, environment, test, smoke, coverage;
+  the format is in the script's docstring), used instead of the defaults. It is read from the
+  app's checkout, else from its remote's default branch, so a checkout that is behind still finds
+  it.
+- Discovery also finds a sibling whose manifest takes the library's path from
+  `METALGRAPHICS_PATH`. It is copied, its manifest left alone, and run with the variable pointing
+  at a link named `MetalGraphics` beside the copy: Xcode names a path package after its folder,
+  so through the link every library checkout (a worktree too) builds as `MetalGraphics`. One
+  folder per repository: its main checkout, not the worktrees of it beside it. `--from
+  NAME=FOLDER` checks another folder's working tree (an app's branch against a library branch).
+- `stage.ref` checks a commit (`origin/main`, fetched first) rather than the working tree, which
+  for AIStudio is a shared checkout, often behind and holding someone's edits.
+- `stage.keep` keeps the copy between runs (`~/Library/Caches/MetalGraphics/consumers/<App>`,
+  locked while a run uses it) for an app that builds slowly. Each run rewrites only the files whose
+  content changed, so the builds stay incremental. The kept folders (`.build`, the built app) are
+  cloned from the sibling the first time (`cp -c -R`), then `stage.reset` removes the module
+  caches whose precompiled headers point at the sibling's checkout. `--fresh` starts over.
+- Checked: ⟨checked⟩
 
 ### 6. The Agent app drives apps from any repo
 
