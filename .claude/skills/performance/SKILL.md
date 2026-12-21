@@ -58,7 +58,11 @@ effect.
   and its subtree's sizes (the scroll viewport, as lazy stacks and the editor's text do) sets
   `positionsEveryPass`; one that records title-bar drag regions is noticed without it. State
   learned only once positioned (`TitleBarPlacement`) re-sizes the element in place
-  (`resizeInPlace`) rather than asking for a second pass. A forced re-measure outside a pass,
+  (`resizeInPlace`) rather than asking for a second pass. When its own size moves with it
+  (a lazy stack's rows, built as it is positioned, measuring unlike its estimate), it calls
+  `invalidateLayout(of: self)` from `calcPosition`: `UIContext.update` runs another pass,
+  sizing only it and its containers, before the frame draws (at most
+  `layoutPassesPerFrame` passes; the rest waits a frame). A forced re-measure outside a pass,
   for content that changed without marking anything, uses `relayoutSize`.
   `METALGRAPHICS_LAYOUT_VERIFY=1` checks each incremental pass against a full one.
 - Animated writes run every frame, so they must never cause `.treeOrder` — that re-walks the

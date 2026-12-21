@@ -103,18 +103,19 @@ final class TranscriptMeasureTests: XCTestCase {
     let words = Self.reply(replyID).split(separator: " ", omittingEmptySubsequences: false).map(String.init)
     var text = ""
     var tokenTimes: [Double] = []
-    var tokenShapings = 0, tokenSizings = 0
+    var tokenShapings = 0, tokenSizings = 0, tokenPasses = 0
     var kept = 0, checked = 0
     for index in 0..<100 {
       text += (index == 0 ? "" : " ") + words[index % words.count]
       let before = streaming.blockElements
-      let shapings = state.textShapings, sizings = state.layoutSizings
+      let shapings = state.textShapings, sizings = state.layoutSizings, passes = h.context.layoutPasses
       start = DispatchTime.now().uptimeNanoseconds
       streaming.setMarkdown(text, h.context)
       h.step(frames: 3)
       tokenTimes.append(Self.ms(start))
       tokenShapings += state.textShapings - shapings
       tokenSizings += state.layoutSizings - sizings
+      tokenPasses += h.context.layoutPasses - passes
       let after = streaming.blockElements
       if before.count > 1, after.count >= before.count {
         for i in 0..<(before.count - 1) {
@@ -128,7 +129,7 @@ final class TranscriptMeasureTests: XCTestCase {
     report.append(
       "stream 100 tokens at 20 Hz: mean \(Self.format(tokenMean)) ms a token (setMarkdown and 3 frames), max "
         + "\(Self.format(tokenTimes.max() ?? 0)) ms, \(Self.format(Double(tokenShapings) / 100)) texts shaped and "
-        + "\(Self.format(Double(tokenSizings) / 100)) elements sized a token")
+        + "\(Self.format(Double(tokenSizings) / 100)) elements sized and \(Self.format(Double(tokenPasses) / 100)) layout passes a token")
     report.append("earlier blocks kept while streaming: \(kept) of \(checked)")
     XCTAssertEqual(kept, checked, "only the block being typed is made again")
     // The block being typed is made again: its texts (a paragraph's one; a code block's code,

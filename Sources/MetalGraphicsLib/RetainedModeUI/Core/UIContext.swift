@@ -803,64 +803,33 @@ public class UIContext {
     self.flushScrollPositions()
 
     if self.pending.contains(.layout) {
-      self.layoutPasses &+= 1
       self.isLayingOut = true
       defer { self.isLayingOut = false }
       Profiler.begin("layout")
-      root.size = size
-      // A new pass: sizes measured in the last one may be stale.
-      LayoutPass.generation &+= 1
       let thread = ThreadState.current
       #if MG_PROFILER
       let sizingsBefore = thread.layoutSizings
       let skipsBefore = thread.layoutSkips
       #endif
-      thread.titleBar = self.titleBar
-      thread.titleBarDragRegions.removeAll(keepingCapacity: true)
-      thread.positionMarkEpoch &+= 1
-      thread.layoutSizingPhase = true
-      _ = root.layoutSize(ProposedSize(size))
-      thread.layoutSizingPhase = false
-      if let animation = self.layoutAnimation {
-        LayoutPass.current = LayoutPass(context: self, animation: animation, group: self.layoutGroups.last)
-      }
-      // Subtrees nothing was sized in, put where they were, are not positioned again
-      // (`UIElement.layoutPosition`). Not in an animated pass, where every move slides.
-      thread.positionSkipping = UIElement.skipsLayout && self.layoutAnimation == nil
-      root.layoutPosition(.init())
-      LayoutPass.current = nil
-      if thread.titleBarDragRegions != self.titleBarDragRegions {
-        self.titleBarDragRegions = thread.titleBarDragRegions
-        self.onTitleBarDragRegions?(self.titleBarDragRegions)
-      }
-      // After the tree: a popover is placed by its anchor, which that pass just placed. Always
-      // positioned, since the anchor is outside it; what is inside may be skipped.
-      for overlay in self.overlays {
-        _ = overlay.layoutSize(ProposedSize(size))
-        overlay.calcPosition(.zero)
-        // Positioned directly, not through `layoutPosition`: its paint bounds may have moved.
-        overlay.markPaintBoundsMoved(thread.positionMarkEpoch)
-      }
-      // At its ideal size, wherever the pointer is: it is moved there by its effect.
-      if let preview = self.drag?.preview {
-        _ = preview.layoutSize(.unspecified)
-        preview.calcPosition(.zero)
-        preview.markPaintBoundsMoved(thread.positionMarkEpoch)
-      }
-      thread.positionSkipping = false
-      if Self.verifiesLayout, self.layoutAnimation == nil {
+      // A layout asked for inside a pass — a lazy stack whose rows, built as it was positioned,
+      // measured unlike its estimate — is laid out in another pass before this frame draws, as
+      // `.layout` is taken off before each pass, not after. Bounded: what is still asked for
+      // after `layoutPassesPerFrame` passes is laid out on the next frame, which then comes.
+      let animated = self.layoutAnimation != nil
+      var passes = 0
+      repeat {
+        self.pending.remove(.layout)
+        self.layoutPass(root: root, size: size, thread)
+        passes += 1
+      } while self.pending.contains(.layout) && passes < Self.layoutPassesPerFrame
+      // Once settled: a pass followed by another is not expected to agree with a full one. Not
+      // after an animated pass, where every move slides.
+      if Self.verifiesLayout, !animated, !self.pending.contains(.layout) {
         self.verifyIncrementalLayout(root: root, size: size)
-      }
-      self.layoutAnimation = nil
-      if !self.layoutGroups.isEmpty {
-        // After the slides joined the group, so an animation-free pass cannot end it early.
-        self.layoutGroups.forEach { self.animator.release($0) }
-        self.layoutGroups.removeAll()
       }
       assert(TextScope.depth == 0, "a TextStyleElement left its style pushed")
       // `.hitGrid` stays pending: `invalidate(.layout)` added it — unless the pointer rebuilt
       // the grid earlier in this frame, from the layout this pass replaced.
-      self.pending.remove(.layout)
       if gridPredatesLayout {
         self.invalidate(.hitGrid)
       }
@@ -907,6 +876,59 @@ public class UIContext {
     }
   }
 
+  /// How many layout passes a frame runs at most: the first, and those asked for inside one
+  /// (`update`). A lazy stack asks again only for rows it measured for the first time, so the
+  /// passes end; the bound keeps a frame's cost in check when many come into view at once.
+  static let layoutPassesPerFrame = 4
+
+  /// One layout pass over the tree, its overlays and a drag's preview: what `update` runs while
+  /// `.layout` is pending.
+  private func layoutPass(root: Frame, size: float2, _ thread: ThreadState) {
+    self.layoutPasses &+= 1
+    root.size = size
+    // A new pass: sizes measured in the last one may be stale.
+    LayoutPass.generation &+= 1
+    thread.titleBar = self.titleBar
+    thread.titleBarDragRegions.removeAll(keepingCapacity: true)
+    thread.positionMarkEpoch &+= 1
+    thread.layoutSizingPhase = true
+    _ = root.layoutSize(ProposedSize(size))
+    thread.layoutSizingPhase = false
+    if let animation = self.layoutAnimation {
+      LayoutPass.current = LayoutPass(context: self, animation: animation, group: self.layoutGroups.last)
+    }
+    // Subtrees nothing was sized in, put where they were, are not positioned again
+    // (`UIElement.layoutPosition`). Not in an animated pass, where every move slides.
+    thread.positionSkipping = UIElement.skipsLayout && self.layoutAnimation == nil
+    root.layoutPosition(.init())
+    LayoutPass.current = nil
+    if thread.titleBarDragRegions != self.titleBarDragRegions {
+      self.titleBarDragRegions = thread.titleBarDragRegions
+      self.onTitleBarDragRegions?(self.titleBarDragRegions)
+    }
+    // After the tree: a popover is placed by its anchor, which that pass just placed. Always
+    // positioned, since the anchor is outside it; what is inside may be skipped.
+    for overlay in self.overlays {
+      _ = overlay.layoutSize(ProposedSize(size))
+      overlay.calcPosition(.zero)
+      // Positioned directly, not through `layoutPosition`: its paint bounds may have moved.
+      overlay.markPaintBoundsMoved(thread.positionMarkEpoch)
+    }
+    // At its ideal size, wherever the pointer is: it is moved there by its effect.
+    if let preview = self.drag?.preview {
+      _ = preview.layoutSize(.unspecified)
+      preview.calcPosition(.zero)
+      preview.markPaintBoundsMoved(thread.positionMarkEpoch)
+    }
+    thread.positionSkipping = false
+    self.layoutAnimation = nil
+    if !self.layoutGroups.isEmpty {
+      // After the slides joined the group, so an animation-free pass cannot end it early.
+      self.layoutGroups.forEach { self.animator.release($0) }
+      self.layoutGroups.removeAll()
+    }
+  }
+
   // MARK: Frame observers
 
   private var frameRequested = false
@@ -936,7 +958,7 @@ public class UIContext {
   }
 
   /// True during the layout block of `update`. Something mounted then — a lazy stack's row —
-  /// must not change the tree it is in until `afterLayout`, or the layout it asks for is lost.
+  /// must not change the tree it is in until `afterLayout`: the pass is walking it.
   public internal(set) var isLayingOut = false
 
   /// Work that reads the layout and may change state, such as `.onGeometryChange`'s action. It

@@ -7,8 +7,9 @@ import simd
 /// the visible part of the enclosing scroll views plus some overscan, and unmounted, but kept
 /// with its state, once it is well out of it. Rows never built take the average length of the
 /// rows measured so far, so the stack's length is an estimate until every row has been seen;
-/// when a newly built row turns out longer or shorter than that, layout runs again on the next
-/// frame. Outside a scroll view every row is built.
+/// when a row built as the stack is positioned turns out longer or shorter than that, the stack
+/// and its containers are laid out again before the frame is drawn (`UIContext.update` runs
+/// another pass). Outside a scroll view every row is built.
 ///
 /// Along its axis a lazy stack is as long as its rows and spacing; across it, it takes what it
 /// is offered, or its widest row when asked for its ideal size. Rows are offered the stack's
@@ -379,9 +380,17 @@ public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
     if !wanted.isEmpty && (wanted.lowerBound < self.built.lowerBound || wanted.upperBound > self.built.upperBound
         || self.built.count > wanted.count + 64) {
       let added = self.build(wanted)
-      if added && self.sizeBuiltRows() {
-        // Measured unlike their estimate: the stack's length is not what was laid out.
-        self.context?.invalidate(.layout)
+      if added && self.sizeBuiltRows(), let context = self.context {
+        // Measured unlike their estimate: the stack's length is not what was laid out. Only
+        // this stack and its containers are sized again: in another pass of this frame when
+        // this one is a layout pass's, or in this frame's pass when it is a scroll's.
+        if ThreadState.current.layoutSizingPhase {
+          // Positioned while its containers are still being sized, which clear their marks
+          // as they finish: the whole tree, then.
+          context.invalidate(.layout)
+        } else {
+          context.invalidateLayout(of: self)
+        }
       }
     }
 
