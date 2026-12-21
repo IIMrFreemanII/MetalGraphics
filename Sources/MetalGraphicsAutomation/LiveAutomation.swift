@@ -238,7 +238,9 @@ import simd
       try ensureUnblocked(handle)
       let size = try AutomationInspector.point(request["size"])
       guard size.x > 0, size.y > 0, size.x <= 16384, size.y <= 16384 else { throw AutomationError("invalid_size", "Size must be positive and at most 16384 points") }
-      window.setContentSize(NSSize(width: CGFloat(size.x), height: CGFloat(size.y)))
+      // No smaller than the scene lets a user make it, as in a headless session.
+      let minimum = window.contentMinSize
+      window.setContentSize(NSSize(width: max(CGFloat(size.x), minimum.width), height: max(CGFloat(size.y), minimum.height)))
     case "close": try ensureUnblocked(handle); window.performClose(nil)
     default: throw AutomationError("unsupported_action", "Window action must be open, activate, resize or close")
     }

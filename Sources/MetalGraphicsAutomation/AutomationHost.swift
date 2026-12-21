@@ -106,7 +106,7 @@ import simd
     automationApp.configure(app)
     // The live app's menu bar, so a ⌘ or ⌃ key reaches the same commands. An accessory app
     // shows no menu bar.
-    AppMenus.install(scenes: automationApp.scenes, customize: automationApp.menus)
+    automationApp.installMenus()
     if let theme { app.setAppearance(theme == "dark" ? .dark : .light) }
     // A saved state's dock layouts and windows, over whatever `configure` set up.
     if let state {

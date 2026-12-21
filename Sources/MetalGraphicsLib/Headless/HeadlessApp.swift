@@ -97,6 +97,8 @@ import simd
     let executor: ThreadExecutor
     let defaults: UserDefaults
     let opener: (@MainActor (String) -> Void)?
+    let titleHandler: (@MainActor (String, WindowTitle) -> Void)?
+    let titles: [String: WindowTitle]
     let post: @Sendable (@escaping @Sendable () -> Void) -> Void
     let presentedWindows: any PresentedWindowHost
     let pasteboard: @Sendable (String) -> Void
@@ -123,10 +125,15 @@ import simd
     self.saved = Saved(
       executor: state.executor, defaults: UIStorage.defaults,
       opener: Windows.setOpener { [weak self] id in self?.open(id: id) },
+      titleHandler: Windows.setTitleHandler { [weak self] sceneID, title in
+        for window in self?.windows ?? [] where window.sceneID == sceneID { window.apply(title) }
+      },
+      titles: Windows.titles,
       post: MainQueue.post,
       presentedWindows: PresentedWindows.host,
       pasteboard: Pasteboard.write
     )
+    Windows.titles = [:]
     HeadlessPasteboard.shared.text = nil
     Pasteboard.write = { text in HeadlessPasteboard.shared.text = text }
     state.executor = mainExecutor
@@ -168,6 +175,8 @@ import simd
       ThreadState.current.executor = saved.executor
       UIStorage.defaults = saved.defaults
       Windows.setOpener(saved.opener)
+      Windows.setTitleHandler(saved.titleHandler)
+      Windows.titles = saved.titles
       MainQueue.post = saved.post
       PresentedWindows.host = saved.presentedWindows
       Pasteboard.write = saved.pasteboard
@@ -185,7 +194,8 @@ import simd
   /// Opens a window of each scene with the storage it saved (`HeadlessWindow.persisted`), in
   /// order, and steps their first frame; the first group when none of the scenes is declared.
   public func launch(restoring windows: [(sceneID: String, storage: String)]) {
-    let declared = windows.filter { window in self.scenes.contains { $0.id == window.sceneID } }
+    // A settings window is not restored, as the app's is not.
+    let declared = windows.filter { window in self.scenes.contains { $0.id == window.sceneID && $0.kind != .settings } }
     guard !declared.isEmpty else { self.launch(); return }
     for window in declared { self.restoring[window.sceneID, default: []].append(window.storage) }
     for window in declared { self.open(id: window.sceneID) }
@@ -193,33 +203,37 @@ import simd
     self.step()
   }
 
-  /// Opens the first group (or the first scene when all are single) and steps its first frame.
+  /// Opens the first group (or the first scene that is not `.settings` when none is a group) and
+  /// steps its first frame.
   @discardableResult
   public func launch() -> HeadlessWindow? {
-    guard let scene = self.scenes.first(where: { $0.kind == .group }) ?? self.scenes.first else { return nil }
+    guard let scene = self.scenes.first(where: { $0.kind == .group }) ?? self.scenes.first(where: { $0.kind != .settings })
+    else { return nil }
     let window = self.open(id: scene.id)
     self.step()
     return window
   }
 
   /// Opens a window of the scene declared with `id`, as `openWindow(id:)` does — or brings a
-  /// `.single` one that is open to the front — and makes it key. Its first frame is the next
+  /// `.single` or `.settings` one that is open to the front — and makes it key. Its first frame is the next
   /// step's.
   @discardableResult
   public func open(id: String) -> HeadlessWindow {
     guard let scene = self.scenes.first(where: { $0.id == id }) else {
       preconditionFailure("HeadlessApp.open(id: \"\(id)\"): no scene declares it; the scenes are \(self.scenes.map(\.id))")
     }
-    if scene.kind == .single, let open = self.windows.first(where: { $0.sceneID == id }) {
+    if scene.kind != .group, let open = self.windows.first(where: { $0.sceneID == id }) {
       open.show()
       self.makeKey(open)
       return open
     }
     let restoring = self.restoring[id]?.isEmpty == false ? self.restoring[id]!.removeFirst() : ""
+    let size = scene.clamped(scene.defaultSize)
     let window = HeadlessWindow(
-      app: self, sceneID: id, title: scene.title, size: float2(Float(scene.defaultSize.width), Float(scene.defaultSize.height)),
+      app: self, sceneID: id, title: scene.title, size: float2(Float(size.width), Float(size.height)),
       origin: self.cascadeOrigin(), restoring: restoring, content: scene.makeContent
     )
+    if let title = Windows.title(for: id) { window.apply(title) }
     // Under a standard title bar, as the real window's content is: goldens show what makes room
     // for it.
     if scene.chrome == .translucent {

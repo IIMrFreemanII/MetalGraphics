@@ -34,6 +34,9 @@ final class WorkspaceWindow: NSObject, NSWindowDelegate {
 The root closure runs on the window's renderer thread. Apps that open additional windows
 from retained controls can register a main-actor handler with `Windows.setOpener`.
 
+An app with no AppKit code of its own runs `RetainedApplication.run`: scenes, the menu bar, a
+Settings window, titles and lifecycle hooks (docs/AppShell.md).
+
 ## Window content
 
 The window host lives in `MetalGraphicsCore` and knows no UI: a `MetalWindowView` (the NSView),

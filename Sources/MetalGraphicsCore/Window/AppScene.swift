@@ -14,6 +14,11 @@ public struct AppScene: Sendable {
     case group
     /// A request brings the existing window to the front or opens one.
     case single
+    /// The app's settings: one window, opened by the app menu's Settings… (⌘,), titled with the
+    /// scene's title, not resizable unless `withResizable(true)` says so, closed with ⌘W. Never
+    /// the window a launch opens, and never restored at the next launch, as the system's
+    /// settings windows.
+    case settings
   }
 
   /// A new window's size when nothing says otherwise.
@@ -28,6 +33,12 @@ public struct AppScene: Sendable {
   public let chrome: WindowChrome
   /// Makes what each window opened from this scene draws, on the window's thread.
   public let makeContent: @Sendable (WindowScene) -> any WindowContent
+  /// The smallest content size a user can resize the window to (`NSWindow.contentMinSize`);
+  /// nil for AppKit's. `withMinimumSize(_:)` sets it.
+  public private(set) var minimumSize: CGSize?
+  /// Whether the user can resize the window: true unless the scene is `.settings`.
+  /// `withResizable(_:)` sets it.
+  public private(set) var isResizable: Bool
 
   public init(
     _ title: String, id: String, kind: Kind = .group, defaultSize: CGSize = AppScene.standardSize,
@@ -39,11 +50,39 @@ public struct AppScene: Sendable {
     self.defaultSize = defaultSize
     self.chrome = chrome
     self.makeContent = content
+    self.isResizable = kind != .settings
   }
 
   /// The same scene with windows of `size`.
   public func withDefaultSize(_ size: CGSize) -> AppScene {
-    AppScene(self.title, id: self.id, kind: self.kind, defaultSize: size, chrome: self.chrome, content: self.makeContent)
+    var scene = AppScene(self.title, id: self.id, kind: self.kind, defaultSize: size, chrome: self.chrome, content: self.makeContent)
+    scene.minimumSize = self.minimumSize
+    scene.isResizable = self.isResizable
+    return scene
+  }
+
+  /// The same scene with windows the user can't make smaller than `size` (content points).
+  ///
+  ///     RetainedScene("Studio", id: "main", defaultSize: CGSize(width: 1440, height: 900)) { _ in Studio() }
+  ///       .withMinimumSize(CGSize(width: 1000, height: 640))
+  public func withMinimumSize(_ size: CGSize?) -> AppScene {
+    var scene = self
+    scene.minimumSize = size
+    return scene
+  }
+
+  /// The same scene with windows the user can, or can't, resize.
+  public func withResizable(_ resizable: Bool) -> AppScene {
+    var scene = self
+    scene.isResizable = resizable
+    return scene
+  }
+
+  /// `size`, made no smaller than `minimumSize`: what a user resizing a window of this scene
+  /// gets.
+  public func clamped(_ size: CGSize) -> CGSize {
+    guard let minimum = self.minimumSize else { return size }
+    return CGSize(width: max(size.width, minimum.width), height: max(size.height, minimum.height))
   }
 }
 
@@ -107,6 +146,60 @@ public final class WindowScene {
       return
     }
     opener(id)
+  }
+
+  // MARK: Titles
+
+  /// The titles the app set (`setTitle(_:edited:for:)`), by scene id: what each window opened
+  /// from the scene shows, now and later. A host (`HeadlessApp`) swaps them for its life.
+  package static var titles: [String: WindowTitle] = [:]
+  private static var titleHandler: (@MainActor (String, WindowTitle) -> Void)?
+
+  /// Sets the title and the edited state (the dot in the close button, "Edited" in the Window
+  /// menu) of every open window of the scene `sceneID`, and of the windows opened from it later,
+  /// until the next call. From any thread: off the main thread, it is applied once the main
+  /// thread gets to it (`MainQueue`); on it, at once.
+  ///
+  ///     Windows.setTitle(workflow.name, edited: workflow.isDirty, for: "main")
+  nonisolated public static func setTitle(_ title: String, edited: Bool = false, for sceneID: String) {
+    let value = WindowTitle(title: title, edited: edited)
+    if Thread.isMainThread {
+      MainActor.assumeIsolated { self.apply(value, for: sceneID) }
+    } else {
+      MainQueue.post { MainActor.assumeIsolated { self.apply(value, for: sceneID) } }
+    }
+  }
+
+  /// What `setTitle(_:edited:for:)` last set for the scene, or nil: its windows show the
+  /// scene's own title.
+  public static func title(for sceneID: String) -> WindowTitle? { self.titles[sceneID] }
+
+  private static func apply(_ value: WindowTitle, for sceneID: String) {
+    self.titles[sceneID] = value
+    self.titleHandler?(sceneID, value)
+  }
+
+  /// Installs what applies a title to a scene's open windows (the app's window host). Returns
+  /// the previous handler so a temporary host can restore it.
+  @discardableResult
+  package static func setTitleHandler(
+    _ handler: (@MainActor (String, WindowTitle) -> Void)?
+  ) -> (@MainActor (String, WindowTitle) -> Void)? {
+    defer { self.titleHandler = handler }
+    return self.titleHandler
+  }
+}
+
+/// A window's title and whether it shows unsaved changes: what `Windows.setTitle(_:edited:for:)`
+/// sets.
+public struct WindowTitle: Equatable, Sendable {
+  public var title: String
+  /// The document has unsaved changes: AppKit's `isDocumentEdited`.
+  public var edited: Bool
+
+  public init(title: String, edited: Bool = false) {
+    self.title = title
+    self.edited = edited
   }
 }
 

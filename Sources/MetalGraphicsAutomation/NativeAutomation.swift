@@ -8,6 +8,10 @@ import MetalGraphicsAutomationProtocol
   static func execute(_ request: AutomationValue) throws -> AutomationValue {
     switch request["action"].string {
     case "menus":
+      // Without refresh, the app's items as the user would see them on opening their menus:
+      // dynamic sections built, enabled state, check marks and live titles validated; AppKit's
+      // own (Writing Tools, Start Dictation) as they are, so the list doesn't vary with the
+      // Mac's settings. With it, every menu as opening it would read.
       let refresh = request["refresh"].bool == true
       if !refresh { NSApp.mainMenu?.update() }
       return ["items": .array(menuItems(NSApp.mainMenu, separators: request["separators"].bool == true, refresh: refresh))]
@@ -21,11 +25,14 @@ import MetalGraphicsAutomationProtocol
       var selected: NSMenuItem?
       for title in path {
         menu?.update()
+        menu?.prepareAppItems()
         let matches = menu?.items.filter { $0.title == title } ?? []
         guard matches.count == 1, let item = matches.first else { throw AutomationError("menu_not_found", "Menu path is absent or ambiguous at \(title)") }
         selected = item; menu = item.submenu
       }
-      guard let item = selected, item.isEnabled, !item.isHidden, !item.isSeparatorItem, let action = item.action else { throw AutomationError("menu_disabled", "Menu item cannot be invoked") }
+      guard let item = selected, item.isEnabled, !item.isHidden, !item.isSeparatorItem, let action = item.action else {
+        throw AutomationError("menu_disabled", "\(path.joined(separator: " > ")) is disabled now, or opens a submenu: it cannot be chosen")
+      }
       // Native handlers may enter a modal loop. Return before invoking them so a subsequent
       // request can enumerate and dismiss that dialog through the modal run loop.
       enqueue { _ = NSApp.sendAction(action, to: item.target, from: item) }
@@ -45,9 +52,9 @@ import MetalGraphicsAutomationProtocol
     let wanted = (normalized(String(key)), modifiers.intersection(relevant))
     func search(_ menu: NSMenu?, _ path: [String]) -> (NSMenuItem, [String])? {
       guard let menu else { return nil }
-      // As opening it would: a delegate may retitle its items (Show Chat, Hide Chat).
-      menu.delegate?.menuNeedsUpdate?(menu)
-      menu.update()
+      // As opening it would: a delegate may retitle its items (Show Chat, Hide Chat) or
+      // rebuild them (a dynamic section's ⌘1–⌘9).
+      menu.prepareAsOpening()
       for item in menu.items where !item.isSeparatorItem && !item.isHidden {
         let current = path + [item.title]
         if let submenu = item.submenu {
@@ -121,22 +128,21 @@ import MetalGraphicsAutomationProtocol
     RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { work() } }
   }
 
-  /// Every item of `menu` and its submenus, in order. With `refresh`, each menu is read as
-  /// opening it would: its delegate rebuilds or retitles it (SwiftUI's commands, a dynamic
-  /// submenu), then its items are validated, so `enabled`, `checked` and the titles are what the
+  /// Every item of `menu` and its submenus, in order. Each menu's app items are prepared
+  /// first (`NSMenu.prepareAppItems`: dynamic sections built, commands and standard items
+  /// validated). With `refresh`, each menu is read as opening it would: its delegate rebuilds
+  /// or retitles it (SwiftUI's commands, a dynamic submenu), then its items are validated, so `enabled`, `checked` and the titles are what the
   /// user would see (and AppKit adds what it adds on opening, Start Dictation). With
   /// `separators`, a separator is listed too, in its place: `separator: true`, an empty title, and
   /// its menu's path then "".
   private static func menuItems(_ menu: NSMenu?, path: [String] = [], separators: Bool = false, refresh: Bool = false) -> [AutomationValue] {
     guard let menu else { return [] }
-    if refresh {
-      menu.delegate?.menuNeedsUpdate?(menu)
-      menu.update()
-    }
+    if refresh { menu.prepareAsOpening() } else { menu.prepareAppItems() }
     var values: [AutomationValue] = []
     for item in menu.items {
       if item.isSeparatorItem {
-        if separators {
+        // Where a dynamic section's items go is not one of the menu's lines.
+        if separators, !item.isDynamicSectionAnchor {
           values.append(["separator": true, "title": "", "path": .array((path + [""]).map(AutomationValue.string)), "hidden": .bool(item.isHidden)])
         }
         continue

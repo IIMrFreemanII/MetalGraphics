@@ -98,6 +98,10 @@ Build with `MG_PROFILER=1 swift build --scratch-path .build/profiler --product <
 
 The Renderer's and the Storybook's Claude agents run on `MetalGraphicsAgent` (Foundation only) and `MetalGraphicsAgentUI` (the chat panel). An app adopts it with an `AgentSessionHost` and an `AgentPanelHost`. Guide: `docs/AgentModule.md`; tools plan: `docs/AgentToolsPlan.md`.
 
+## App shell
+
+`RetainedApplication.run(scenes:launch:…setup:menus:)`: scenes (`.group`, `.single`, `.settings`, `withMinimumSize`), the menu bar an app fills (`AppMenuBar`: standard items by `StandardItem`, `addMenu`, live `addCommand(…enabled:checked:title:)`, dynamic submenus and sections that `native menus` sees), `Windows.setTitle(_:edited:for:)`, `AppLaunch` (`.headless`), lifecycle hooks. Menus are AppKit, validated when they open: no per-frame cost. `docs/AppShell.md`; tests in `RetainedApplicationTests`.
+
 ## Apps on the library
 
 Apps built on MetalGraphics live in repositories of their own beside this one and depend on it by path (`../MetalGraphics`) while developing. Plan and status: `docs/ConsumerProjectsPlan.md`. What Claude needs in such an app ships as the Claude plugin in `ClaudePlugin/` (marketplace: `.claude-plugin/marketplace.json`): the skills `ui-authoring`, `design-system`, `ui-tests`, `performance`, `app-control`, written for an app author (library paths as `<MetalGraphics>/…`), and an MCP server built from the app's own package. This repository's `.claude/skills` of the same names point at those and add what holds only here: guidance for app authors goes in the plugin, library-only guidance here. `ClaudePluginTests` checks the plugin's paths and links. Apps' tests and smoke checks use the products `MetalGraphicsTesting`, `MetalGraphicsSmoke` and `MetalGraphicsSmokeInProcess`. A new app starts from `Templates/App` with `python3 Tools/new-app.py <Name> [folder]` (default `../<Name>`): it copies and names the template, installs the Claude plugin for it (`--no-plugin` skips that), commits, builds, and runs its tests and smoke checks (about 30 s). A change to the template is checked by scaffolding one.
