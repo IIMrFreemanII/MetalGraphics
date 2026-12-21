@@ -8,8 +8,9 @@ import MetalGraphicsAutomationProtocol
   static func execute(_ request: AutomationValue) throws -> AutomationValue {
     switch request["action"].string {
     case "menus":
-      NSApp.mainMenu?.update()
-      return ["items": .array(menuItems(NSApp.mainMenu))]
+      let refresh = request["refresh"].bool == true
+      if !refresh { NSApp.mainMenu?.update() }
+      return ["items": .array(menuItems(NSApp.mainMenu, separators: request["separators"].bool == true, refresh: refresh))]
     case "menu":
       let path: [String]
       if let parts = request["path"].array { path = parts.compactMap(\.string) }
@@ -120,13 +121,29 @@ import MetalGraphicsAutomationProtocol
     RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { work() } }
   }
 
-  private static func menuItems(_ menu: NSMenu?, path: [String] = []) -> [AutomationValue] {
+  /// Every item of `menu` and its submenus, in order. With `refresh`, each menu is read as
+  /// opening it would: its delegate rebuilds or retitles it (SwiftUI's commands, a dynamic
+  /// submenu), then its items are validated, so `enabled`, `checked` and the titles are what the
+  /// user would see (and AppKit adds what it adds on opening, Start Dictation). With
+  /// `separators`, a separator is listed too, in its place: `separator: true`, an empty title, and
+  /// its menu's path then "".
+  private static func menuItems(_ menu: NSMenu?, path: [String] = [], separators: Bool = false, refresh: Bool = false) -> [AutomationValue] {
     guard let menu else { return [] }
+    if refresh {
+      menu.delegate?.menuNeedsUpdate?(menu)
+      menu.update()
+    }
     var values: [AutomationValue] = []
-    for item in menu.items where !item.isSeparatorItem {
+    for item in menu.items {
+      if item.isSeparatorItem {
+        if separators {
+          values.append(["separator": true, "title": "", "path": .array((path + [""]).map(AutomationValue.string)), "hidden": .bool(item.isHidden)])
+        }
+        continue
+      }
       let current = path + [item.title]
       values.append(["title": .string(item.title), "path": .array(current.map(AutomationValue.string)), "enabled": .bool(item.isEnabled), "hidden": .bool(item.isHidden), "checked": .bool(item.state == .on), "key": .string(item.keyEquivalent), "modifiers": modifierNames(item), "submenu": .bool(item.submenu != nil)])
-      values += menuItems(item.submenu, path: current)
+      values += menuItems(item.submenu, path: current, separators: separators, refresh: refresh)
     }
     return values
   }
