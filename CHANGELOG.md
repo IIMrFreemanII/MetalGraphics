@@ -154,6 +154,11 @@ The first version for apps in repositories of their own.
 - `python3 Tools/test-consumers.py`: the apps on the library, built, tested, smoke-checked and
   coverage-checked against a checkout; it warns when an app's copy of `Tools/test.py`,
   `coverage.py` or `mcp_client.py` differs from the library's.
+- `test-consumers.py` takes an app's own steps from its `Tools/consumer.json` (build, environment,
+  test, smoke, coverage; a commit to check rather than the working tree; a copy kept between runs
+  for an app that builds slowly, its `.build` cloned once). It also finds an app whose manifest
+  reads `METALGRAPHICS_PATH` (AIStudio), checks one folder per repository, and `--from NAME=FOLDER`
+  checks another folder of an app, a worktree say.
 - Apps from the template get the coverage check (`Tools/coverage.py`, `coverage.json`), the graph
   hooks in `.claude/settings.json`, and a smoke check of `state.save`/`state.restore`;
   `new-app.py` runs `Tools/test.py` and the coverage check. An app with no headless mode runs the coverage check
