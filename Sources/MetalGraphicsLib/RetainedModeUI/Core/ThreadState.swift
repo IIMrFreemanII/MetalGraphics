@@ -57,6 +57,9 @@ public final class ThreadState {
   /// the profile print.
   @exclusivity(unchecked) package var layoutSizings = 0
   @exclusivity(unchecked) package var layoutSkips = 0
+  /// How many times `measure` asked an element's `sizeThatFits`, its pass's cache missing: for
+  /// tests.
+  @exclusivity(unchecked) package var measurings = 0
   /// True while a layout pass sizes its tree: see `UIElement.markNeedsPosition`.
   @exclusivity(unchecked) var layoutSizingPhase = false
   /// Starts again with each pass's sizing; see `UIElement.markNeedsPosition`.

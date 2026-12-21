@@ -71,8 +71,10 @@ open class UIElement {
   // containers only differ in what `forEachChild` visits.
   internal final func handleMount(_ context: UIContext, in parent: UIElement?) -> Void {
     guard !self.mounted else { return }
-    // Sized afresh where it lands: what it committed before it was unmounted may not hold.
+    // Sized afresh where it lands: what it committed or measured before it was unmounted may
+    // not hold.
     self.needsLayout = true
+    self.measureCache.forgetLaterPasses()
     if let layer = self as? OverlayLayer {
       layer.mountedFrom = parent
     } else {
@@ -189,20 +191,46 @@ open class UIElement {
   /// `calcSize`.
   ///
   /// Must depend only on the element's properties and its children, never on what the last
-  /// `calcSize` stored: answers are reused for the rest of the layout pass.
+  /// `calcSize` stored: answers are reused for the rest of the layout pass, and in later passes
+  /// while nothing in the element is marked (see `measure`).
   open func sizeThatFits(_ proposal: ProposedSize) -> float2 {
     .zero
   }
 
-  /// `sizeThatFits`, remembered for the rest of the layout pass.
+  /// `sizeThatFits`, remembered for the rest of the layout pass, and for later passes of the
+  /// same layout epoch while nothing in this element changed: it was not marked
+  /// (`invalidateLayout(of:)` on it or inside it), mounted again, sized (`calcSize`, which may
+  /// store what `sizeThatFits` reads, as a lazy stack's row lengths) or re-measured by force
+  /// (`relayoutSize`, on it or inside it). So a stack laid out again because one child changed
+  /// measures its other children, and theirs, in one lookup each, not again down their whole
+  /// subtrees (`MeasureReuseTests`). Only inside a pass's sizing: a measure outside one (a
+  /// presented window fitting its content) starts afresh.
   public final func measure(_ proposal: ProposedSize) -> float2 {
     let generation = LayoutPass.generation
     if let size = self.measureCache.lookup(proposal, generation) {
       return size
     }
+    // Not measured at it in this pass: perhaps in an earlier one, still holding.
+    let thread = ThreadState.current
+    let reuse: UInt32? = UIElement.skipsLayout && thread.layoutSizingPhase && thread.layoutForced == 0 && !self.needsLayout
+      ? thread.layoutEpoch : nil
+    if reuse != nil, let size = self.measureCache.lookup(proposal, generation, reuseEpoch: reuse) {
+      return size
+    }
+    thread.measurings &+= 1
     let size = self.sizeThatFits(proposal)
-    self.measureCache.store(proposal, size, generation)
+    self.measureCache.store(proposal, size, generation, reuseEpoch: reuse)
     return size
+  }
+
+  /// Forgets what `measure` keeps past this pass for this element and every container above it.
+  /// O(depth).
+  internal final func forgetMeasuresUpward() {
+    var current: UIElement? = self
+    while let element = current {
+      element.measureCache.forgetLaterPasses()
+      current = element.parent
+    }
   }
 
   // Unchecked: only this element touches it, on its window's thread, never across a call that could
@@ -249,6 +277,8 @@ open class UIElement {
     // Before sizing, so what is sized inside finds this element already marked and stops.
     self.markNeedsPosition(thread)
     let size = self.calcSize(proposal)
+    // What it measured before may rest on what this sizing changed (a lazy stack's lengths).
+    self.measureCache.forgetLaterPasses()
     self.sizedEpoch = epoch
     self.sizedProposal = proposal
     self.sizedSize = size
@@ -263,6 +293,9 @@ open class UIElement {
     let thread = ThreadState.current
     thread.layoutForced += 1
     defer { thread.layoutForced -= 1 }
+    // Something inside changed without marking anything: what its containers measured of it
+    // may not hold.
+    self.forgetMeasuresUpward()
     return self.layoutSize(proposal)
   }
 
@@ -283,6 +316,7 @@ open class UIElement {
     while let element = current {
       element.needsLayout = true
       element.needsPosition = true
+      element.measureCache.forgetLaterPasses()
       current = element.parent
     }
   }
