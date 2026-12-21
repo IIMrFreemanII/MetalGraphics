@@ -25,6 +25,12 @@ public enum AgentAppSmoke {
       let launchable = try await s.command("agent.launchable")
       let names = (launchable["apps"].array ?? []).compactMap { $0["app"].string }
       try expect(["Storybook", "ImmediateStorybook", "Demo"].allSatisfy(names.contains), "agent.launchable: \(launchable.compact)")
+      // AIStudio, when its folder is beside the library, builds with its own script (xcodebuild).
+      if let aiStudio = launchable["apps"].array?.first(where: { $0["app"].string == "AIStudio" }) {
+        try expect(aiStudio["build"].array?.first?.string == "scripts/build-app.sh"
+                     && aiStudio["executable"].string?.hasSuffix("build/AIStudio.app/Contents/MacOS/AIStudio") == true,
+                   "agent.launchable AIStudio: \(aiStudio.compact)")
+      }
       let chat = try await s.command("chat.inspect")
       try expect(chat["chatID"].string != nil, "chat.inspect: \(chat.compact)")
       do {

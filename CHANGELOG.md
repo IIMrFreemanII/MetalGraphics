@@ -152,6 +152,10 @@ The first version for apps in repositories of their own.
   live (`"launch": {"mode": "live"}` in its `coverage.json` entry). `Tools/mcp_client.py` takes a server
   entry in place of a name, for an app whose server comes from the plugin.
 - The Claude plugin in `ClaudePlugin/` (marketplace: this repository).
+- The Agent app launches and relaunches an app with its own build command and executable when it has them
+  (`AgentAppModel.KnownApp.build`, `.executable`; saved entries without them still use `swift build --product` and
+  `.build/debug/<App>`), and knows AIStudio beside the library (`../AIStudio`: `scripts/build-app.sh Debug`, then
+  `build/AIStudio.app`). `agent.launchable` reports each one's `build` and `executable`.
 
 ### Fixed
 

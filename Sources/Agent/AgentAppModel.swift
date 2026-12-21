@@ -130,10 +130,13 @@ final class AgentAppModel {
     }
     /// How long a relaunched app may take to serve its link again.
     var relaunchTimeout: TimeInterval = 60
-    /// The apps it knows how to build and start.
     /// The apps of this repository it knows how to build and start. Apps in repositories of their
     /// own (the Renderer, the Editor…) are added by folder or remembered once connected.
     var launchable: [String] = ["Storybook", "ImmediateStorybook", "Demo"]
+    /// Apps beside the library that build their own way, each with its folder relative to
+    /// `sourceRoot`: listed (and launchable) when that folder exists, and a remembered entry of
+    /// the same app takes their build command and executable.
+    var siblingApps: [KnownApp] = [AgentAppModel.aiStudio]
     /// Apps in packages of their own it has connected to or been given, with their folders.
     var knownApps: @MainActor () -> [KnownApp] = {
       guard let data = UIStorage.defaults.data(forKey: "agent.knownApps") else { return [] }
@@ -341,11 +344,51 @@ final class AgentAppModel {
     var app: String
     /// The package's folder, absolute.
     var folder: String
+    /// What builds it, run in `folder` through `/usr/bin/env`; nil: `swift build --product <app>`.
+    /// An entry saved before this field decodes with nil.
+    var build: [String]? = nil
+    /// The executable it starts, relative to `folder`; nil: `.build/debug/<app>`.
+    var executable: String? = nil
+
+    /// The command that builds it.
+    var buildCommand: [String] { build ?? ["swift", "build", "--product", app] }
+    /// The executable to start, absolute.
+    var executablePath: String {
+      URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(executable ?? ".build/debug/\(app)").path
+    }
+  }
+
+  /// AIStudio (`../AIStudio`): SwiftPM's command line can't compile MLX's Metal shaders, so it
+  /// builds with its own script (xcodebuild) and runs from its app bundle.
+  nonisolated static let aiStudio = KnownApp(app: "AIStudio", folder: "../AIStudio", build: ["scripts/build-app.sh", "Debug"],
+                                             executable: "build/AIStudio.app/Contents/MacOS/AIStudio")
+
+  /// The apps in packages of their own it can launch: those it remembers, each with its sibling's
+  /// build and executable where it names none, then the siblings found beside the source root.
+  func knownApps() -> [KnownApp] {
+    let siblings: [KnownApp] = environment.siblingApps.compactMap { sibling in
+      guard let root = environment.sourceRoot else { return nil }
+      let folder = root.appendingPathComponent(sibling.folder, isDirectory: true).standardizedFileURL
+      guard FileManager.default.fileExists(atPath: folder.path) else { return nil }
+      var found = sibling
+      found.folder = folder.path
+      return found
+    }
+    var result = environment.knownApps().map { known in
+      var known = known
+      if let sibling = siblings.first(where: { $0.app == known.app }) {
+        known.build = known.build ?? sibling.build
+        known.executable = known.executable ?? sibling.executable
+      }
+      return known
+    }
+    for sibling in siblings where !result.contains(where: { $0.app == sibling.app }) { result.append(sibling) }
+    return result
   }
 
   /// The apps it can launch, in order, then the other apps serving a link.
   var launchableApps: [LaunchableApp] {
-    let known = environment.knownApps()
+    let known = knownApps()
     var result = environment.launchable.map { name in
       LaunchableApp(app: name, pid: apps.last(where: { $0.app == name })?.pid, folder: known.first { $0.app == name }?.folder)
     }
@@ -623,7 +666,8 @@ final class AgentAppModel {
     let started = Date()
     set(.building, for: connection)
     let stopped: @Sendable () async -> Bool = { [weak turn] in await MainActor.run { turn?.isStopping ?? true } }
-    let build = await environment.run.run(["swift", "build", "--product", remote.appName], root, stopped)
+    let command = knownApps().first { $0.app == remote.appName }?.buildCommand ?? ["swift", "build", "--product", remote.appName]
+    let build = await environment.run.run(command, root, stopped)
     let report = AgentBuildReport.parse(build.output, root: root, status: build.status, seconds: build.seconds, cancelled: build.cancelled)
     guard report.succeeded else {
       set(.connected, for: connection)
@@ -733,32 +777,33 @@ final class AgentAppModel {
     }
     // An app it has seen running from a folder of its own builds there; a built-in one in this
     // repository.
-    let root: URL
-    if let known = environment.knownApps().first(where: { $0.app == name }) {
-      root = URL(fileURLWithPath: known.folder, isDirectory: true)
+    let target: KnownApp
+    if let known = knownApps().first(where: { $0.app == name }) {
+      target = known
     } else if environment.launchable.contains(name) {
       guard let source = environment.sourceRoot else {
         throw AutomationError("no_source", "The Agent app has no source tree to build \(name) in (a release build, or METALGRAPHICS_SOURCE_ROOT unset).")
       }
-      root = source
+      target = KnownApp(app: name, folder: source.path)
     } else {
-      let names = environment.launchable + environment.knownApps().map(\.app)
+      let names = environment.launchable + knownApps().map(\.app)
       throw AutomationError("not_launchable", "\(name) is not one of \(names.joined(separator: ", ")). Add its package with agent.apps.add (Add App Folder…).")
     }
     if let other = launchingApp {
       throw AutomationError("busy", "\(other) is being built and started; wait for it.")
     }
+    let root = URL(fileURLWithPath: target.folder, isDirectory: true)
     lastFailure = nil
     launchingApp = name
     changed()
-    let build = await environment.run.run(["swift", "build", "--product", name], root, { false })
+    let build = await environment.run.run(target.buildCommand, root, { false })
     let report = AgentBuildReport.parse(build.output, root: root, status: build.status, seconds: build.seconds, cancelled: build.cancelled)
     guard report.succeeded else {
       endLaunch(failure: "\(name) did not build: " + report.summary(name))
       throw AutomationError("build_failed", report.summary(name))
     }
     let pid: Int32
-    do { pid = try environment.launch(root.appendingPathComponent(".build/debug/\(name)").path, root) } catch {
+    do { pid = try environment.launch(target.executablePath, root) } catch {
       endLaunch(failure: "\(name) did not start: \(error)")
       throw AutomationError("launch_failed", "\(name) was built but did not start: \(error)")
     }

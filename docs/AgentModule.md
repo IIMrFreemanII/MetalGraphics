@@ -159,8 +159,9 @@ CLI's default. Each turn records the model and effort it ran with. Automation: `
 
 `swift run Agent` (target `Agent`, tests `AgentAppTests`) owns the chats and Claude Code apart from the apps. Its window
 lists the apps serving an agent link in a sidebar (a click connects) and, under "Not running", the apps it can launch
-(Storybook and Renderer): a click builds the app (`swift build --product`, in the package root: `METALGRAPHICS_SOURCE_ROOT`
-or the source tree of a debug build), starts `.build/debug/<App>`, waits for its link and connects. At launch it goes
+(Storybook, ImmediateStorybook, Demo, apps of packages of their own): a click builds the app (`swift build --product`, in the
+package root: `METALGRAPHICS_SOURCE_ROOT` or the source tree of a debug build; an app of its own package in its folder, with
+its own command if it has one), starts `.build/debug/<App>` (or its own executable), waits for its link and connects. At launch it goes
 back to `METALGRAPHICS_AGENT_APP`'s app, else the last one it connected to (`UIStorage` key `agent.lastApp`),
 launching it if needed, else the first running one. The status sits under the list, and the connected app's `ChatPanel` (on a
 `RemoteAgentPanelHost`) beside them. `AgentAppModel` holds, per connected app, a `SocketAgentLink`, a `RemoteAppHost`,
@@ -172,7 +173,14 @@ takes the app's new events (posted to its session), picked items (into its compo
 **Apps in repositories of their own** (docs/ConsumerProjectsPlan.md). An app built on the library beside it serves the same
 link (`AgentCommandApp.serve`, in the app template) and connects like a built-in one. The Agent app remembers the folder of
 an app it connected to from another package, and "Add App Folder…" (`agent.apps.add`) adds a package's apps before they
-ever ran: they are built and started there (`AgentAppModel.KnownApp`). The launched app gets `AutomationChildEnvironment`
+ever ran: they are built and started there (`AgentAppModel.KnownApp`). An entry may name its own build command (run in
+its folder through `/usr/bin/env`) and executable (relative to the folder); without them it is `swift build --product
+<App>` and `.build/debug/<App>`, and entries saved before these fields read so. Apps SwiftPM's command line can't build
+are listed in `Environment.siblingApps` with a folder relative to the library's root: AIStudio (`../AIStudio`, MLX's Metal
+shaders need xcodebuild) builds with `scripts/build-app.sh Debug` and runs `build/AIStudio.app/Contents/MacOS/AIStudio`.
+A sibling shows under "Not running" when its folder is there, and a remembered entry of the same app (connected from a
+worktree, say) builds with the sibling's command in its own folder; `app_relaunch` builds with it too. `agent.launchable`
+reports each such app's `build` and `executable`. Another app that builds its own way is added to `siblingApps`. The launched app gets `AutomationChildEnvironment`
 (not the Agent app's own automation identity, when MCP launched it). In such an app's chat the agent's prompt also names
 the library's plugin skills (`AgentPrompts.repository`, from `AgentProjectRoot.library`), Claude Code gets `--add-dir`
 for the library, and the permission gate lets it read the library and never write it (`AgentPermissionGate.library`; the
