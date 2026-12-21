@@ -50,13 +50,13 @@ public enum AgentUITools {
           schema: S.object(target.merging(["labelContains": S.string, "limit": S.integer, "hidden": ["type": "boolean", "description": "Include elements out of view."]]) { a, _ in a }),
           effect: .readOnly),
     .init(name: "ui_act",
-          description: "Act on the app's interface with real input, as a user would: action click (button: right for a context menu), hover, drag (to [x, y]), type (text, into the focused field or the target), key (key: return, escape, tab, up, a…, modifiers: [command, shift, option, control]) or scroll (delta [dx, dy]). Target an element (id), a label (with type), or a point [x, y]. Returns changes: what appeared, went away or changed, and focus. Refused inside the chat panel, its cards and the inline prompt, and for menu items that quit, close or start Claude.",
+          description: "Act on the app's interface with real input, as a user would: action click (button: right for a context menu; count: 2 for a double click), hover, drag (to [x, y]), type (text, into the focused field or the target), key (key: return, escape, tab, up, a…, modifiers: [command, shift, option, control]) or scroll (delta [dx, dy]). Target an element (id), a label (with type), or a point [x, y]. Returns changes: what appeared, went away or changed, and focus. Refused inside the chat panel, its cards and the inline prompt, and for menu items that quit, close or start Claude.",
           schema: S.object(target.merging([
             "action": S.oneOf(["click", "hover", "drag", "type", "key", "scroll"]),
             "point": ["type": "array", "items": S.number, "minItems": 2, "maxItems": 2],
             "to": ["type": "array", "items": S.number, "minItems": 2, "maxItems": 2],
             "delta": ["type": "array", "items": S.number, "minItems": 2, "maxItems": 2],
-            "button": S.oneOf(["left", "right"]),
+            "button": S.oneOf(["left", "right"]), "count": S.integer,
             "text": S.string, "key": S.string, "modifiers": S.strings,
           ]) { a, _ in a }, required: ["action"]),
           effect: .view),
@@ -86,7 +86,9 @@ public enum AgentUITools {
       switch action {
       case "type": return "type \"\((a["text"].string ?? "").prefix(40))\"" + (target.map { " into \($0)" } ?? "")
       case "key": return ((a["modifiers"].array ?? []).compactMap(\.string) + [a["key"].string ?? "?"]).joined(separator: "+")
-      default: return [action == "click" && a["button"].string == "right" ? "right-click" : action, target].compactMap { $0 }.joined(separator: " ")
+      default:
+        let verb = action != "click" ? action : a["button"].string == "right" ? "right-click" : a["count"].number == 2 ? "double-click" : action
+        return [verb, target].compactMap { $0 }.joined(separator: " ")
       }
     case "ui_wait":
       if a["idle"].bool == true { return "idle" }
@@ -272,6 +274,7 @@ public enum AgentUITools {
     case "click":
       request["action"] = "click"
       if a["button"].string == "right" { request["button"] = "right" }
+      if a["count"] != .null { request["count"] = a["count"] }
       if a["modifiers"] != .null { request["modifiers"] = a["modifiers"] }
     case "hover": request["action"] = "pointer"
     case "drag":
