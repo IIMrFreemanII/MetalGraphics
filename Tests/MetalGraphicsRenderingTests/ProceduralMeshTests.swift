@@ -12,8 +12,10 @@ private struct SeededRandom: RandomNumberGenerator {
 }
 
 final class ProceduralMeshTests: XCTestCase {
-  private func volume(_ m: SceneMesh, file: StaticString = #filePath, line: UInt = #line) -> Double
-  {
+  /// `folds` is the area that a triangle may have facing away from its shading.
+  private func volume(
+    _ m: SceneMesh, folds: Float = 0, file: StaticString = #filePath, line: UInt = #line
+  ) -> Double {
     var sum = 0.0
     for i in stride(from: 0, to: m.indices.count, by: 3) {
       let a = Int(m.indices[i])
@@ -21,7 +23,7 @@ final class ProceduralMeshTests: XCTestCase {
       let q = m.positions[Int(m.indices[i + 1])]
       let r = m.positions[Int(m.indices[i + 2])]
       let area = cross(q - p, r - p)
-      XCTAssertGreaterThan(dot(area, m.normals[a]), 0, file: file, line: line)
+      XCTAssertGreaterThan(dot(area, m.normals[a]), -2 * folds, file: file, line: line)
       sum += Double(dot(p, area)) / 6
     }
     return sum
@@ -95,6 +97,18 @@ final class ProceduralMeshTests: XCTestCase {
       sum += cross(p[1] - p[0], p[2] - p[0]) / 2
     }
     return length(sum)
+  }
+  /// How far a mesh is from a closed one where its gaps are alike on both sides: in a closed one, area
+  /// along one axis summed over the place along another cancels out.
+  private func twist(_ m: SceneMesh) -> Double {
+    var sums = simd_double3x3()
+    for i in stride(from: 0, to: m.indices.count, by: 3) {
+      let (a, b, c) = (SIMD3<Double>(m.positions[Int(m.indices[i])]), SIMD3<Double>(m.positions[Int(m.indices[i + 1])]), SIMD3<Double>(m.positions[Int(m.indices[i + 2])]))
+      let area = cross(b - a, c - a) / 2, middle = (a + b + c) / 3
+      sums += simd_double3x3(columns: (area * middle.x, area * middle.y, area * middle.z))
+    }
+    let rest = sums - simd_double3x3(diagonal: SIMD3(repeating: sums[0][0]))
+    return max(length(rest[0]), length(rest[1]), length(rest[2]))
   }
   /// Rays from all around that reach the back of a face first: they went in through a crack.
   private func leaks(_ m: SceneMesh) -> Int {
@@ -194,10 +208,62 @@ final class ProceduralMeshTests: XCTestCase {
     fails(Extrude(.circle(radius: 1), height: 0.4), Extrude(.circle(radius: 0.5), height: 1, rounded: 9, fillet: 0.1))
     fails(disc, Extrude(.circle(radius: 0.2), height: 2, rounded: 9, fillet: 0.6, operation: .subtract))
     fails(disc, Extrude(.circle(radius: 0.2), height: 2, rounded: 9, fillet: 0.1, operation: .intersect))
-    // A notch in the side: its rim runs over the plate's own edge, which must be as round.
+    // A notch in the side: its rim runs over the plate's own round edge.
     let notch = Extrude(.circle(radius: 0.2), height: 0.6, rounded: 9, fillet: 0.03, at: [0.5, 0.3, 0], operation: .subtract)
-    fails(Extrude(.rectangle(width: 1, depth: 1, corner: 0.1), height: 0.6, rounded: 9), notch)
     XCTAssertEqual(leaks(try Geometry { Extrude(.rectangle(width: 1, depth: 1, corner: 0.1), height: 0.6, bevel: 0.05, rounded: 9); notch }.mesh()), 0)
+  }
+  /// A rounded rim runs over edges sharper than itself, each side as if it went on past the edge.
+  func testFilletsCrossSharpEdges() throws {
+    typealias Size = MetalGraphicsRendering.Dimension
+    let f = 0.05
+    func plate(_ corner: Size, _ bevel: Size) -> Extrude {
+      Extrude(.rectangle(width: 1, depth: 1, corner: corner), height: 0.6, bevel: bevel, rounded: 9)
+    }
+    func cut(_ a: Extrude, _ b: (Size?) -> Extrude, _ name: String) throws -> Double {
+      let round = try Geometry { a; b(Size(f)) }.mesh(), sharp = try Geometry { a; b(nil) }.mesh()
+      XCTAssertLessThan(opening(round), 2e-6, name)
+      XCTAssertLessThan(twist(round), 2e-6, name)
+      return volume(sharp) - volume(round, folds: 1e-7)
+    }
+    // A slot through two sides. The ball rolls along its top and around both mouths, where it turns about
+    // the slot's lower corners. At the plate's edge the two roundings share a corner.
+    let slot = try cut(
+      plate(0, 0), { Extrude(.rectangle(width: 0.3, depth: 2), height: 0.4, rounded: 24, fillet: $0, at: [0, 0.3, 0], operation: .subtract) }, "slot")
+    let section = f * f * (1 - 4 * sin(.pi / 16))
+    let rims = 2 * 1.0 + 2 * (0.2 + 0.2 + 0.3), turns = 4 * .pi / 2 * 0.2234 * f
+    XCTAssertEqual(slot, section * (rims + turns) - 4 * f * f * f * (5.0 / 3 - .pi / 2), accuracy: slot * 0.005)
+
+    for (corner, bevel) in [(0.0, 0.0), (0.1, 0), (0.1, 0.02), (0.03, 0.01), (0.0501, 0.0499)] {
+      let a = plate(Size(corner), Size(bevel)), name = "corner \(corner) bevel \(bevel)"
+      // A notch in a side, a bite out of a corner, and a groove in the middle of a side.
+      let notch = try cut(a, { Extrude(.circle(radius: 0.2), height: 0.6, rounded: 9, fillet: $0, at: [0.5, 0.3, 0], operation: .subtract) }, name)
+      let bite = try cut(a, { Extrude(.circle(radius: 0.25), height: 0.6, rounded: 9, fillet: $0, at: [0.45, 0.3, 0.4], operation: .subtract) }, name)
+      let groove = try cut(a, { Extrude(.rectangle(width: 0.4, depth: 2, corner: 0.1), height: 0.2, bevel: 0.06, rounded: 9, fillet: $0, at: [0.5, 0, 0], operation: .subtract) }, name)
+      for removed in [notch, bite, groove] { XCTAssertGreaterThan(removed, 0.2 * section, name) }
+    }
+    _ = try cut(
+      Extrude(.circle(radius: 0.5), height: 0.6, bevel: 0.02, rounded: 12),
+      { Extrude(.circle(radius: 0.2), height: 0.6, rounded: 9, fillet: $0, at: [0.5, 0.3, 0], operation: .subtract) }, "disc")
+
+    // Shapes at random. Those with a wall too thin for the ball may be refused, but none comes out open.
+    var random = SeededRandom(seed: 11), built = 0
+    func any(_ range: ClosedRange<Double>) -> Size { Size(.random(in: range, using: &random)) }
+    for i in 0..<30 {
+      let a = Extrude(
+        i % 5 == 0 ? .circle(radius: 0.5) : .rectangle(width: 1, depth: any(0.6...1), corner: any(0.1...0.28)),
+        height: 0.6, bevel: i % 3 == 0 ? 0 : any(0.002...0.09), rounded: 3 + i % 8)
+      let profile = i % 2 == 0 ? MetalGraphicsRendering.Profile.circle(radius: any(0.15...0.4))
+        : .rectangle(width: any(0.3...0.8), depth: 0.3, corner: any(0.03...0.14))
+      let at = SIMD3(any(-0.5...0.5).value, any(-0.3...0.3).value, any(-0.5...0.5).value)
+      let b = Extrude(profile, height: any(0.3...1.4), rounded: 3 + i % 8, fillet: any(0.02...0.09), at: at, operation: .subtract)
+      do {
+        let mesh = try Geometry { a; b }.mesh()
+        XCTAssertLessThan(opening(mesh), 1e-5, "\(i)")
+        XCTAssertLessThan(twist(mesh), 1e-5, "\(i)")
+        built += 1
+      } catch StudioError.invalid(let message) { XCTAssertTrue(message.contains("fillet"), message) }
+    }
+    XCTAssertGreaterThanOrEqual(built, 24)
   }
   /// Shapes saved before the option existed open without it, and shade flat.
   func testASolidWithoutRoundingIsUnchanged() throws {

@@ -45,6 +45,8 @@ public enum BooleanOperation: String, Codable, Sendable {
 /// `fillet` is the radius that rounds the edge between this solid and the ones before it: it fills
 /// the corner around an added solid, and rounds off the rim of a cut. It needs `rounded` on this
 /// solid and those before it. Solids it joins should overlap, and other cuts should stay clear of it.
+/// A cut's rim may run over edges sharper than the fillet, each side rounded as if it went on past the
+/// edge. That needs a wall at least as thick as the fillet, and a cut that does more than graze the side.
 public struct Extrude: Codable, Equatable, Sendable {
   public let profile: Profile
   public let height, bevel: Dimension
