@@ -1,0 +1,337 @@
+import Foundation
+import simd
+
+/// One step of a material's program, as `studio::Step` reads it.
+struct MaterialStep: Equatable, Sendable {
+  /// x operation, y result register, z sources (a byte each), w a count or option.
+  var code: SIMD4<UInt32>
+  var data: SIMD4<Float>
+}
+
+/// What the shader needs of a surface besides the numbers every object has. Nil for a plain one,
+/// which then costs what it always did.
+struct SurfaceKey: Hashable {
+  let graph: MaterialGraph?
+  let coat, coatRoughness, anisotropy, transmissionRoughness: Float
+  let grain: SIMD3<Float>
+  let turned: Bool
+
+  init?(_ m: SceneMaterial) {
+    let patterned = m.graph?.isPatterned == true
+    guard patterned || (m.coat ?? 0) > 0 || (m.anisotropy ?? 0) > 0 || (m.transmissionRoughness ?? 0) > 0 else { return nil }
+    graph = patterned ? m.graph : nil
+    coat = m.coat ?? 0
+    coatRoughness = m.coatRoughness ?? 0.03
+    anisotropy = m.anisotropy ?? 0
+    transmissionRoughness = m.transmissionRoughness ?? 0
+    grain = m.grain ?? [1, 0, 0]
+    turned = m.turned == true
+  }
+
+  /// Two rows for the whole surface, the steps of its look, then those of its height alone, which
+  /// the shader runs at two more points to find the slope of small bumps. A part's rows are its
+  /// constants and then its steps; `surface` and `height` hold both counts, the steps shifted by 16.
+  func program() throws -> (steps: [MaterialStep], surface: UInt32, height: UInt32) {
+    let length = simd_length(grain)
+    var steps = [
+      MaterialStep(code: [turned ? 1 : 0, 0, 0, 0], data: [coat, coatRoughness, anisotropy, transmissionRoughness]),
+      MaterialStep(code: .zero, data: SIMD4(length > 0 ? grain / length : [1, 0, 0], 0)),
+    ]
+    guard let graph else { return (steps, 0, 0) }
+    let compiler = try MaterialCompiler(graph)
+    let surface = try compiler.surface(), height = try compiler.height()
+    steps[0].code.y = compiler.drives(["emission", "strength", "ior", "anisotropy"]) ? 1 : 0
+    steps += surface.constants + surface.steps + height.constants + height.steps
+    func counts(_ p: MaterialCompiler.Part) -> UInt32 { UInt32(p.constants.count) | UInt32(p.steps.count) << 16 }
+    return (steps, counts(surface), counts(height))
+  }
+}
+
+extension MaterialGraph.Node.Kind {
+  /// Varies from point to point. Everything else is only as varied as what feeds it.
+  var isPattern: Bool {
+    switch self {
+    case .position, .noise, .cells, .scratches, .brushed, .corners, .edges, .facing: true
+    default: false
+    }
+  }
+  var isSurface: Bool { self == .principled || self == .glass || self == .emission }
+}
+
+extension MaterialGraph {
+  /// Whether any node varies across the surface.
+  public var isPatterned: Bool { nodes.contains { $0.kind.isPattern } }
+
+  /// The surface's own controls: its labelled colours and values.
+  public var controls: [Node] { nodes.filter { $0.label != nil && ($0.kind == .color || $0.kind == .value) } }
+}
+
+/// Turns a checked graph into steps. A subgraph of constants becomes one number, a node used twice
+/// runs once, and a register is free again after its last reader.
+private struct MaterialCompiler {
+  typealias Part = (constants: [MaterialStep], steps: [MaterialStep])
+  static let registers = 12
+  private let table: [String: MaterialGraph.Node]
+  private let surfaceNode: MaterialGraph.Node
+  private let typical: [String: SIMD3<Float>]
+  private let depth: [String: Int]
+
+  init(_ graph: MaterialGraph) throws {
+    let nodes = Dictionary(graph.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    guard let output = graph.nodes.first(where: { $0.kind == .output })?.inputs["surface"], let node = nodes[output] else {
+      throw StudioError.invalid("The material has no surface.")
+    }
+    table = nodes
+    surfaceNode = node
+    // Also finds missing nodes and cycles, so that the walks below end.
+    var values = [String: SIMD3<Float>](), depths = [String: Int]()
+    func measure(_ id: String) -> Int {
+      if let d = depths[id] { return d }
+      let d = 1 + (nodes[id]!.inputs.values.map(measure).max() ?? 0)
+      depths[id] = d
+      return d
+    }
+    for id in node.inputs.values {
+      _ = try MaterialGraph.typical(id, nodes, &values)
+      _ = measure(id)
+    }
+    typical = values
+    depth = depths
+  }
+
+  /// The order of `Socket` in the shader.
+  private static let order = [
+    "baseColor", "roughness", "metallic", "emission", "strength", "transmission", "ior", "coat", "coatRoughness",
+    "anisotropy", "transmissionRoughness",
+  ]
+
+  /// Whether any of these sockets varies.
+  func drives(_ sockets: [String]) -> Bool {
+    var varied = [String: Bool]()
+    return sockets.contains { surfaceNode.inputs[$0].map { varies($0, &varied) } == true }
+  }
+  func surface() throws -> Part {
+    var varied = [String: Bool]()
+    let links = Self.order.enumerated().compactMap { i, name in
+      surfaceNode.inputs[name].flatMap { varies($0, &varied) ? (i, $0) : nil }
+    }
+    return try steps(links, masks: true)
+  }
+  func height() throws -> Part {
+    var varied = [String: Bool]()
+    guard let id = surfaceNode.inputs["height"], varies(id, &varied) else { return ([], []) }
+    return try steps([(Self.order.count, id)], masks: false)
+  }
+
+  private func varies(_ id: String, _ memo: inout [String: Bool]) -> Bool {
+    if let known = memo[id] { return known }
+    guard let n = table[id] else { return false }
+    var result = n.kind.isPattern
+    for input in n.inputs.values where varies(input, &memo) { result = true }
+    memo[id] = result
+    return result
+  }
+
+  private func steps(_ links: [(Int, String)], masks: Bool) throws -> Part {
+    var varied = [String: Bool]()
+    // Readers of each node, so that its register is freed after the last one.
+    var readers = [String: Int]()
+    func constant(_ id: String) -> Bool {
+      guard varies(id, &varied) else { return true }
+      // The wear masks need the whole scene; small bumps are found without them.
+      guard !masks, let kind = table[id]?.kind else { return false }
+      return kind == .corners || kind == .edges || kind == .facing
+    }
+    func count(_ id: String) {
+      readers[id, default: 0] += 1
+      guard readers[id] == 1, !constant(id), let n = table[id] else { return }
+      for key in n.inputs.keys.sorted() { count(n.inputs[key]!) }
+    }
+    for (_, id) in links { count(id) }
+
+    var result = [MaterialStep](), constants = [MaterialStep]()
+    var rows = [SIMD3<Float>: UInt32]()
+    var places = [String: UInt32]()
+    var free = Array((0..<UInt32(Self.registers)).reversed())
+    func take() throws -> UInt32 {
+      guard let r = free.popLast() else { throw StudioError.invalid("This material keeps too many patterns at once. Use fewer nodes.") }
+      return r
+    }
+    func done(_ id: String) {
+      guard !constant(id) else { return }
+      readers[id]! -= 1
+      if readers[id] == 0, let r = places.removeValue(forKey: id) { free.append(r) }
+    }
+    func place(_ id: String) throws -> UInt32 {
+      if let r = places[id] { return r }
+      guard let n = table[id] else { throw StudioError.invalid("Missing node \(id).") }
+      if constant(id) {
+        let v = typical[id]!
+        if let row = rows[v] { return row }
+        guard constants.count < 127 else { throw StudioError.invalid("This material has too many constants.") }
+        let row = 0x80 | UInt32(constants.count)
+        constants.append(.init(code: .zero, data: SIMD4(v, 0)))
+        rows[v] = row
+        return row
+      }
+      func setting(_ i: Int) -> Float {
+        let s = n.kind.settings[i]
+        return n.settings?[s.name] ?? s.value
+      }
+      let names = n.kind.sockets
+      let keys = names.needed + names.optional.filter { n.inputs[$0] != nil }
+      // The deeper side first keeps fewer registers waiting; equal sides keep their order.
+      for key in keys.sorted(by: { depth[n.inputs[$0]!]! > depth[n.inputs[$1]!]! }) { _ = try place(n.inputs[key]!) }
+      var sources: UInt32 = 0
+      for (i, key) in keys.enumerated() { sources |= try place(n.inputs[key]!) << UInt32(8 * i) }
+      for key in keys { done(n.inputs[key]!) }
+      let r = try take()
+      places[id] = r
+      // code.w bit 0: the position comes from a node.
+      let placed = keys.contains("position") ? UInt32(1) : 0
+      let axis = simd_length(n.value) > 0 ? simd_normalize(n.value) : SIMD3<Float>(0, 1, 0)
+      switch n.kind {
+      case .position: result.append(.init(code: [1, r, 0, 0], data: .zero))
+      case .noise: result.append(.init(code: [2, r, sources, placed], data: [setting(0), setting(1).rounded(), setting(2), 0]))
+      case .cells: result.append(.init(code: [3, r, sources, placed], data: [setting(0), setting(1), setting(2).rounded(), 0]))
+      case .scratches: result.append(.init(code: [4, r, sources, placed], data: [setting(0), setting(1), setting(2), 0]))
+      case .brushed: result.append(.init(code: [5, r, sources, placed | (setting(1) >= 0.5 ? 2 : 0)], data: SIMD4(axis, setting(0))))
+      case .add: result.append(.init(code: [6, r, sources, 0], data: .zero))
+      case .subtract: result.append(.init(code: [7, r, sources, 0], data: .zero))
+      case .multiply: result.append(.init(code: [8, r, sources, 0], data: .zero))
+      case .mix: result.append(.init(code: [9, r, sources, 0], data: .zero))
+      case .power: result.append(.init(code: [10, r, sources, 0], data: .zero))
+      case .minimum: result.append(.init(code: [11, r, sources, 0], data: .zero))
+      case .maximum: result.append(.init(code: [12, r, sources, 0], data: .zero))
+      case .range: result.append(.init(code: [13, r, sources, 0], data: [setting(0), setting(1), 0, 0]))
+      case .ramp:
+        let stops = n.stops ?? []
+        result.append(.init(code: [14, r, sources, UInt32(stops.count)], data: .zero))
+        for s in stops { result.append(.init(code: .zero, data: SIMD4(s.color, s.position))) }
+      case .corners: result.append(.init(code: [15, r, 0, 0], data: [setting(0), 0, 0, 0]))
+      case .edges: result.append(.init(code: [16, r, 0, 0], data: [setting(0), 0, 0, 0]))
+      case .facing: result.append(.init(code: [17, r, 0, 0], data: SIMD4(axis, 0)))
+      default: throw StudioError.invalid("A surface cannot feed another node.")
+      }
+      return r
+    }
+    for (socket, id) in links.sorted(by: { depth[$0.1]! > depth[$1.1]! }) {
+      let r = try place(id)
+      result.append(.init(code: [18, 0, r, UInt32(socket)], data: .zero))
+      done(id)
+    }
+    return (constants, result)
+  }
+}
+
+extension MaterialGraph {
+  /// A node's value where nothing varies: a pattern stands at its average, wear at none. The
+  /// Outliner, the plain viewport and exports show this.
+  static func typical(_ id: String, _ table: [String: Node], _ memo: inout [String: SIMD3<Float>]) throws -> SIMD3<Float> {
+    var visiting = Set<String>()
+    return try typical(id, table, &memo, &visiting)
+  }
+
+  static let problem = StudioError.invalid("Invalid node graph. Check socket types, links, ranges and cycles.")
+
+  static func typical(
+    _ id: String, _ table: [String: Node], _ memo: inout [String: SIMD3<Float>], _ visiting: inout Set<String>
+  ) throws -> SIMD3<Float> {
+    if let known = memo[id] { return known }
+    guard let n = table[id], !n.kind.isSurface, n.kind != .output, visiting.insert(id).inserted else { throw problem }
+    let sockets = n.kind.sockets
+    guard sockets.needed.allSatisfy({ n.inputs[$0] != nil }),
+      n.inputs.keys.allSatisfy({ sockets.needed.contains($0) || sockets.optional.contains($0) }) else { throw problem }
+    for (name, v) in n.settings ?? [:] {
+      guard let s = n.kind.settings.first(where: { $0.name == name }), s.range.contains(v) else {
+        throw StudioError.invalid("\(name) is not a setting of a \(n.kind.rawValue) node, or is out of its range.")
+      }
+    }
+    var inputs = [String: SIMD3<Float>]()
+    for (key, child) in n.inputs { inputs[key] = try typical(child, table, &memo, &visiting) }
+    func read(_ key: String) -> SIMD3<Float> { inputs[key] ?? .zero }
+    let v: SIMD3<Float>
+    switch n.kind {
+    case .color, .vector: v = n.value
+    case .value: v = SIMD3(repeating: n.value.x)
+    case .position, .scratches, .corners, .edges: v = .zero
+    case .noise, .cells, .brushed: v = SIMD3(repeating: 0.5)
+    case .facing: v = SIMD3(repeating: 0.25)
+    case .add: v = read("a") + read("b")
+    case .subtract: v = read("a") - read("b")
+    case .multiply: v = read("a") * read("b")
+    case .mix: v = read("a") + (read("b") - read("a")) * read("factor").x
+    case .minimum: v = simd_min(read("a"), read("b"))
+    case .maximum: v = simd_max(read("a"), read("b"))
+    case .power:
+      let a = simd_max(read("value"), .zero), e = read("exponent").x
+      v = [pow(a.x, e), pow(a.y, e), pow(a.z, e)]
+    case .range:
+      let from = n.settings?["from"] ?? 0, to = n.settings?["to"] ?? 1
+      guard from != to else { throw problem }
+      let t = min(1, max(0, (read("value").x - from) / (to - from)))
+      v = SIMD3(repeating: t * t * (3 - 2 * t))
+    case .ramp:
+      guard let stops = n.stops, (2...8).contains(stops.count), stops.allSatisfy({ $0.position.isFinite && $0.color.isFiniteVector }),
+        zip(stops, stops.dropFirst()).allSatisfy({ $0.position < $1.position }) else {
+        throw StudioError.invalid("A ramp needs 2 to 8 colours in order of position.")
+      }
+      let t = read("value").x
+      var c = stops[0].color
+      for (a, b) in zip(stops, stops.dropFirst()) where t > a.position {
+        c = a.color + (b.color - a.color) * min(1, (t - a.position) / (b.position - a.position))
+      }
+      v = c
+    case .principled, .output, .emission, .glass: throw problem
+    }
+    guard v.isFiniteVector else { throw problem }
+    visiting.remove(id)
+    memo[id] = v
+    return v
+  }
+
+  /// Check a graph and take its constants into the material. Patterns run in the shader; here they
+  /// count with their average.
+  public func resolve(_ base: SceneMaterial) throws -> SceneMaterial {
+    let invalid = Self.problem
+    guard (2...128).contains(nodes.count), Set(nodes.map(\.id)).count == nodes.count,
+      nodes.allSatisfy({ !$0.id.isEmpty && $0.value.isFiniteVector && ($0.label?.utf8.count ?? 0) <= 48 }),
+      nodes.filter({ $0.kind == .output }).count == 1,
+      let output = nodes.first(where: { $0.kind == .output })
+    else { throw invalid }
+    let table = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+    var memo = [String: SIMD3<Float>]()
+    guard output.inputs.count == 1, let key = output.inputs["surface"], let bsdf = table[key], bsdf.kind.isSurface
+    else { throw invalid }
+    var m = base
+    m.graph = self
+    if bsdf.kind == .glass { m.transmission = 1 }
+    if bsdf.kind == .emission {
+      m.emissionStrength = 1
+      m.emission = bsdf.value
+    }
+    let patterned = isPatterned
+    for (socket, input) in bsdf.inputs {
+      var v = try Self.typical(input, table, &memo)
+      if patterned && !["strength", "ior", "height"].contains(socket) { v = simd_clamp(v, .zero, .one) }
+      switch socket {
+      case "baseColor": m.baseColor = v
+      case "roughness": m.roughness = v.x
+      case "metallic": m.metallic = v.x
+      case "emission": m.emission = v
+      case "strength": m.emissionStrength = v.x
+      case "ior": m.ior = v.x
+      case "transmission": m.transmission = v.x
+      case "transmissionRoughness": m.transmissionRoughness = v.x
+      case "coat": m.coat = v.x
+      case "coatRoughness": m.coatRoughness = v.x
+      case "anisotropy": m.anisotropy = v.x
+      case "height": break
+      default: throw invalid
+      }
+    }
+    guard memo.count + 2 == nodes.count, m.isValid else { throw invalid }
+    if patterned { _ = try SurfaceKey(m)?.program() }
+    return m
+  }
+}

@@ -3,11 +3,15 @@ import Metal
 import simd
 
 public enum StudioMode: String, CaseIterable, Sendable { case classic, realtime, pathTraced, auto }
+/// How linear light becomes display colour. `classic` compresses each channel on its own; `filmic`
+/// leaves colours as they are up to a bright white and keeps their hue in highlights.
+public enum ToneCurve: String, CaseIterable, Sendable { case classic, filmic }
 public struct StudioSettings: Equatable, Sendable {
   public var mode: StudioMode = .classic
   public var samples = 32
   public var bounces = 5
   public var exposure: Float = 0
+  public var tone: ToneCurve = .classic
   public var reflections = true
   public var culling = true
   public var denoise = false

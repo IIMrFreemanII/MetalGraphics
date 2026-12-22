@@ -48,7 +48,12 @@ kernel void poseBounds(uint i [[thread_position_in_grid]], device const Vertex* 
 struct Instance { float4x4 model,normal; float4 color,params,emission; uint4 flags; };
 struct Light { float4 pk,dir,power,params; };
 struct Frame { float4x4 vp; float4 camera; uint4 counts; Light lights[8]; };
-struct Config { float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; };
+// memory: x last slot of the viewport's remembered surface points, y their generation, z this frame's stamp.
+// look: x tone curve, y how much a pixel widens per metre, z its width at the camera, w guide samples.
+struct Config { float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; };
+// Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
+constant bool LAYERED [[function_constant(0)]];
+struct Step { uint4 code; float4 data; };
 struct Maps { uint4 color,mr,normal,emission,span; };
 struct Payload { uint2 jobs[32]; };
 struct Surface { float4 position [[position]]; float3 p,n; float2 uv; uint object [[flat]]; };
@@ -159,9 +164,20 @@ static float random(thread uint& seed) {
 static float3 linearRGB(float3 v) {
  return select(pow((v+0.055f)/1.055f,2.4f),v/12.92f,v<=0.04045f);
 }
-static float3 display(float3 v, float exposure) {
+static float3 display(float3 v, float exposure, float tone) {
  v = max(v*exp2(exposure),0.0f);
- v = v/(1+v);
+ if(tone>0) {
+  // Khronos PBR Neutral: colours stay as they are up to a bright white; above it the peak is
+  // compressed with its hue, and only a very strong light turns white.
+  float low=min3(v.x,v.y,v.z);
+  v-=low<0.08f ? low-6.25f*low*low : 0.04f;
+  float peak=max3(v.x,v.y,v.z), start=0.76f;
+  if(peak>start) {
+   float room=1-start, top=1-room*room/(peak+room-start);
+   v=mix(v*(top/peak),float3(top),1-1/(0.15f*(peak-top)+1));
+  }
+  v=saturate(v);
+ } else v = v/(1+v);
  return select(1.055f*pow(v,1.0f/2.4f)-0.055f,12.92f*v,v<=0.0031308f);
 }
 static float3 tangent(float3 n) {
@@ -183,7 +199,9 @@ static float3 env(float3 d, constant Config& c,device const half4* pixels) {
  if (c.world.y) return c.sky.x*mapRGB(pixels,c.world,float2(0.5f+atan2(d.z,d.x)/(2*M_PI_F)+c.sky.y,acos(clamp(d.y,-1.f,1.f))/M_PI_F));
  return c.sky.x*mix(float3(0.09f,0.1f,0.13f),float3(0.68f,0.79f,1.0f),saturate(d.y*0.5f+0.5f));
 }
-struct Mat { float3 albedo, emission; float rough,metal,trans,ior; };
+// The last six are set by `dress`: the bumped normal under the coat, the way of the grain, then
+// coat, coat roughness, stretch and frost.
+struct Mat { float3 albedo, emission; float rough,metal,trans,ior; float3 n,t; float coat,coatRough,aniso,frost; };
 static Mat material(device const Instance &o,device const Maps &m,float2 uv,device const half4* pixels) {
  float3 mr=mapRGB(pixels,m.mr,uv);
  return {linearRGB(o.color.rgb)*mapRGB(pixels,m.color,uv),linearRGB(o.emission.rgb)*o.params.y*mapRGB(pixels,m.emission,uv),
@@ -224,8 +242,305 @@ static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread
  hit={o+h.distance*d,front?n:-n,uv,id,front};
  return true;
 }
+// MARK: Patterns. Each is 0...1, in metres on the part, and fades to its average where a pixel is
+// too wide to hold it.
+static uint3 scramble(uint3 v) {
+ v=v*1664525u+1013904223u;
+ v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y; v^=v>>16u; v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
+ return v;
+}
+static float3 hash(int3 c) { return float3(scramble(uint3(c))>>8u)*(1.0f/16777216.0f); }
+static float wave(float3 p) {
+ float3 i=floor(p), f=p-i, u=f*f*f*(f*(f*6-15)+10);
+ int3 c=int3(i);
+ float x[4];
+ for(int k=0;k<4;k++) {
+  int3 a=int3(0,k&1,k>>1);
+  float3 g=f-float3(a);
+  x[k]=mix(dot(hash(c+a)*2-1,g),dot(hash(c+a+int3(1,0,0))*2-1,g-float3(1,0,0)),u.x);
+ }
+ return mix(mix(x[0],x[1],u.y),mix(x[2],x[3],u.y),u.z);
+}
+static float fading(float cells) { return saturate(2-4*cells); }
+static float noise(float3 p,float scale,float detail,float rough,float width) {
+ float sum=0, amount=1, whole=0;
+ for(uint i=0;i<uint(detail);i++) {
+  whole+=amount;
+  float seen=fading(width*scale);
+  if(seen>0) sum+=amount*seen*wave(p*scale+float(i)*17.3f);
+  amount*=rough; scale*=2;
+ }
+ return saturate(0.5f+0.85f*sum/whole);
+}
+static float cells(float3 p,float scale,float randomness,float style,float width) {
+ float seen=fading(width*scale*0.7f);
+ if(seen<=0) return 0.5f;
+ p*=scale;
+ float3 i=floor(p), f=p-i;
+ float first=9, second=9, value=0;
+ for(int k=0;k<27;k++) {
+  int3 a=int3(k%3,(k/3)%3,k/9)-1;
+  float3 h=hash(int3(i)+a), g=float3(a)+0.5f+(h-0.5f)*randomness-f;
+  float d=dot(g,g);
+  if(d<first) { second=first; first=d; value=hash(int3(i)+a+31).x; } else second=min(second,d);
+ }
+ float v=style>1.5f ? value : style>0.5f ? saturate(sqrt(second)-sqrt(first)) : saturate(sqrt(first));
+ return mix(0.5f,v,seen);
+}
+// Straight marks: planes through the part, each cut into lengths, wherever they meet the surface.
+static float scratches(float3 p,float3 n,float scale,float density,float thick,float width) {
+ float most=0;
+ for(int k=0;k<5;k++) {
+  float3 a=normalize(hash(int3(k,17,3))-0.5f), b=normalize(cross(a,hash(int3(k,5,11))-0.4f));
+  float lean=sqrt(saturate(1-dot(a,n)*dot(a,n)));
+  if(lean<0.25f) continue;
+  float s=dot(p,a)*scale+0.12f*sin(dot(p,b)*scale*1.7f+float(k)), cell=floor(s);
+  float3 h=hash(int3(int(cell),k,91));
+  if(h.x>density) continue;
+  float away=abs(s-cell-0.15f-0.7f*h.y)/(scale*lean), own=thick*(0.4f+h.z), wide=max(own,width);
+  float along=dot(p,b)*scale*0.6f+h.y*37, piece=floor(along);
+  float size=hash(int3(int(cell),int(piece),k)).y;
+  float here=smoothstep(0.0f,0.12f,0.08f+0.4f*size-abs(along-piece-0.5f));
+  most=max(most,(1-smoothstep(0.35f,1.0f,away/wide))*(own/wide)*here*(0.35f+0.65f*size));
+ }
+ return saturate(most);
+}
+static float brushed(float3 p,float3 axis,float scale,bool turned,float width) {
+ float along=dot(p,axis);
+ float3 q=p-axis*along;
+ float3 at=turned ? float3(along*scale,length(q)*scale,atan2(dot(q,cross(axis,tangent(axis))),dot(q,tangent(axis)))*6)
+                  : q*scale+axis*along*scale*0.008f;
+ float fine=fading(width*scale), broad=fading(width*scale*0.23f);
+ return saturate(0.5f+(fine>0 ? 0.6f*fine*wave(at) : 0)+(broad>0 ? 0.5f*broad*wave(at*float3(0.23f,0.23f,turned ? 1 : 0.23f)+7.7f) : 0));
+}
+
+#define WORLD_PARAMS device const Vertex* v,device const Instance* objects,instance_acceleration_structure scene,device const uint* indices,device const Maps* maps,device const half4* pixels,device const Step* steps,device const uint* parts
+#define WORLD v,objects,scene,indices,maps,pixels,steps,parts
+struct Spot { float3 p,n; Hit hit; float width; uint rays; bool still; };
+// How closed in a point is: short rays out of it. How near an edge: short rays along the surface
+// just below it, which leave a part only where it ends or turns sharply. A viewport frame looks the
+// same ways at every pixel, so it has no noise; a still takes new ways with every sample.
+static float corners(Spot s,float reach,thread uint& seed,WORLD_PARAMS) {
+ float sum=0;
+ intersector<triangle_data,instancing> q;
+ q.assume_geometry_type(geometry_type::triangle);
+ for(uint i=0;i<s.rays;i++) {
+  float2 u=s.still ? float2((float(i)+0.5f)/float(s.rays),fract(float(i)*0.61803399f)) : float2(random(seed),random(seed));
+  auto h=q.intersect(ray(s.hit.p+s.hit.n*0.0002f,sampleDir(s.hit.n,sqrt(1-u.x),2*M_PI_F*u.y),0.0001f,reach),scene,0xFF);
+  if(h.type!=intersection_type::none) { float t=h.distance/reach; sum+=1-t*t; }
+ }
+ return saturate(1.35f*sum/float(s.rays));
+}
+static float edges(Spot s,float reach,thread uint& seed,WORLD_PARAMS) {
+ float3 t=tangent(s.hit.n), b=cross(s.hit.n,t);
+ float sum=0, turn=s.still ? 0 : random(seed);
+ for(uint i=0;i<s.rays;i++) {
+  float a=2*M_PI_F*(float(i)+turn)/float(s.rays);
+  Hit h;
+  float3 o=s.hit.p-s.hit.n*reach*0.25f, d=cos(a)*t+sin(a)*b;
+  if(trace(scene,o,d,h,v,objects,indices,maps,pixels,parts) && !h.front) sum+=saturate(1-distance(o,h.p)/reach);
+ }
+ return saturate(2.2f*sum/float(s.rays));
+}
+
+// A step's source: a register, or one of the constants its rows begin with.
+static float3 input(Step x,uint shift,device const Step* rows,thread const float3* r) {
+ uint at=(x.code.z>>shift)&0xff;
+ return at&0x80 ? rows[at&0x7f].data.xyz : r[at];
+}
+// Runs one part of a material's program and returns the height it ends in, if it has one.
+static float run(device const Step* rows,uint counts,Spot s,thread Mat& m,thread float3& glow,thread float& power,thread uint& seed,WORLD_PARAMS) {
+ uint numbers=counts&0xffff, count=counts>>16;
+ float3 r[12];
+ device const Step* code=rows+numbers;
+ for(uint i=0;i<count;i++) {
+  Step x=code[i];
+  float4 k=x.data;
+  float3 a=0;
+  if(x.code.x>=6 && x.code.x<=14) a=input(x,0,rows,r);
+  else if(x.code.w&1) a=input(x,0,rows,r);
+  else a=s.p;
+  float3 y=0;
+  switch(x.code.x) {
+  case 1: y=s.p; break;
+  case 2: y=noise(a,k.x,k.y,k.z,s.width); break;
+  case 3: y=cells(a,k.x,k.y,k.z,s.width); break;
+  case 4: y=scratches(a,s.n,k.x,k.y,k.z,s.width); break;
+  case 5: y=brushed(a,k.xyz,k.w,(x.code.w&2)!=0,s.width); break;
+  case 6: y=a+input(x,8,rows,r); break;
+  case 7: y=a-input(x,8,rows,r); break;
+  case 8: y=a*input(x,8,rows,r); break;
+  case 9: y=mix(a,input(x,8,rows,r),input(x,16,rows,r).x); break;
+  case 10: y=pow(max(a,0.0f),input(x,8,rows,r).x); break;
+  case 11: y=min(a,input(x,8,rows,r)); break;
+  case 12: y=max(a,input(x,8,rows,r)); break;
+  case 13: { float t=saturate((a.x-k.x)/(k.y-k.x)); y=t*t*(3-2*t); break; }
+  case 14: {
+   y=code[i+1].data.xyz;
+   for(uint j=1;j<x.code.w;j++) {
+    float4 c0=code[i+j].data, c1=code[i+j+1].data;
+    if(a.x>c0.w) y=mix(c0.xyz,c1.xyz,saturate((a.x-c0.w)/(c1.w-c0.w)));
+   }
+   i+=x.code.w;
+   break;
+  }
+  case 15: y=corners(s,k.x,seed,WORLD); break;
+  case 16: y=edges(s,k.x,seed,WORLD); break;
+  case 17: y=saturate(dot(s.hit.n,k.xyz)); break;
+  case 18: {
+   float3 o=input(x,0,rows,r);
+   switch(x.code.w) {
+   case 0: m.albedo=linearRGB(saturate(o)); break;
+   case 1: m.rough=clamp(o.x,0.035f,1.f); break;
+   case 2: m.metal=saturate(o.x); break;
+   case 3: glow=linearRGB(saturate(o)); break;
+   case 4: power=max(o.x,0.f); break;
+   case 5: m.trans=saturate(o.x); break;
+   case 6: m.ior=clamp(o.x,1.f,3.f); break;
+   case 7: m.coat=saturate(o.x); break;
+   case 8: m.coatRough=saturate(o.x); break;
+   case 9: m.aniso=saturate(o.x); break;
+   case 10: m.frost=saturate(o.x); break;
+   default: return o.x;
+   }
+   continue;
+  }
+  default: break;
+  }
+  r[x.code.y]=y;
+ }
+ return 0;
+}
+static float3x3 axes(device const Instance& o) {
+ return float3x3(normalize(o.model[0].xyz),normalize(o.model[1].xyz),normalize(o.model[2].xyz));
+}
+static void lay(thread Mat& m,float3 p,device const Instance& o,device const Step* rows,float3x3 turn) {
+ float3 g=turn*rows[1].data.xyz, t=rows[0].code.x ? cross(g,p-o.model[3].xyz) : g;
+ t-=m.n*dot(m.n,t);
+ m.t=length_squared(t)>1e-10f ? normalize(t) : tangent(m.n);
+}
+// What every point of the surface shares: its coat, stretch and frost.
+static bool cover(thread Mat& m,Hit h,device const Maps* maps,device const Step* steps) {
+ m.n=h.n; m.t=tangent(h.n); m.coat=0; m.coatRough=0.03f; m.aniso=0; m.frost=0;
+ uint at=maps[h.id].span.y;
+ if(!at) return false;
+ float4 k=steps[at].data;
+ m.coat=k.x; m.coatRough=k.y; m.aniso=k.z; m.frost=k.w;
+ return true;
+}
+// Gives a hit the rest of its material: coat, grain, frost, and what its program says.
+static void dress(thread Mat& m,Hit h,float3 view,float width,uint rays,bool still,thread uint& seed,WORLD_PARAMS) {
+ if(!cover(m,h,maps,steps)) return;
+ uint4 span=maps[h.id].span;
+ device const Step* rows=steps+span.y;
+ device const Instance& o=objects[h.id];
+ float3x3 turn=axes(o);
+ float3 off=h.p-o.model[3].xyz;
+ if(span.z>>16 || span.w>>16) {
+  Spot s={off*turn,h.n*turn,h,width/sqrt(max(0.15f,dot(h.n,view))),rays,still};
+  float3 glow=linearRGB(o.emission.rgb), color=m.albedo;
+  float power=o.params.y;
+  device const Step* part=rows+2;
+  if(span.z>>16) {
+   run(part,span.z,s,m,glow,power,seed,WORLD);
+   if(any(color!=m.albedo)) m.albedo*=mapRGB(pixels,maps[h.id].color,h.uv);
+   m.emission=glow*power*mapRGB(pixels,maps[h.id].emission,h.uv);
+  }
+  if(span.w>>16) {
+   part+=(span.z&0xffff)+(span.z>>16);
+   float e=max(s.width*0.6f,0.00004f), level[3];
+   float3 way[2]={m.t,cross(h.n,m.t)}, p=s.p;
+   for(uint i=0;i<3;i++) {
+    if(i) s.p=p+way[i-1]*turn*e;
+    level[i]=run(part,span.w,s,m,glow,power,seed,WORLD);
+   }
+   float2 slope=clamp(float2(level[1]-level[0],level[2]-level[0])/e,-1.5f,1.5f);
+   m.n=normalize(h.n-way[0]*slope.x-way[1]*slope.y);
+   float lean=dot(m.n,view);
+   if(lean<0.02f) m.n=normalize(m.n+view*(0.02f-lean));
+  }
+ }
+ lay(m,h.p,o,rows,turn);
+}
+
+// MARK: Remembered points. Patterns and wear are the same for a spot of a part in every frame, so
+// the viewport works each out once, for a cell about a pixel wide on the part, and keeps it while
+// the camera and the part move. An entry is three words and a tag: 28 bits of its key and the frame
+// that last wanted it. A frame claims a slot at most once, by its tag, and never one it needs itself.
+static uint2 cell(uint id,float3 p,float3 n,float width,uint generation) {
+ float size=exp2(round(log2(max(width,1e-7f))));
+ // Moved off the surface, so that a flat face does not lie on the border of two cells.
+ uint3 h=scramble(uint3(int3(floor(p/size+n*0.31f))));
+ h=scramble(h^uint3(id,as_type<uint>(size),generation));
+ return uint2(h.x,(h.y|16u)&~15u);
+}
+constant uint PROBES=8;
+static bool recall(device const uint4* memory,uint4 where,uint2 key,thread uint3& found) {
+ for(uint i=0;i<PROBES;i++) {
+  uint4 e=memory[(key.x+i)&where.x];
+  if((e.w&~15u)==key.y) { found=e.xyz; return true; }
+ }
+ return false;
+}
+// The slot to fill, or -1 when another thread has the point or there is no room.
+static int claim(device atomic_uint* memory,uint4 where,uint2 key) {
+ uint mine=key.y|where.z;
+ for(uint i=0;i<PROBES;i++) {
+  device atomic_uint* tag=memory+4*((key.x+i)&where.x)+3;
+  uint old=atomic_load_explicit(tag,memory_order_relaxed);
+  if((old&~15u)==key.y) { if(old!=mine) atomic_store_explicit(tag,mine,memory_order_relaxed); return -1; }
+ }
+ for(uint i=0;i<PROBES;i++) {
+  uint slot=(key.x+i)&where.x;
+  device atomic_uint* tag=memory+4*slot+3;
+  uint old=atomic_load_explicit(tag,memory_order_relaxed);
+  while(old==0 || (old&15u)!=where.z)
+   if(atomic_compare_exchange_weak_explicit(tag,&old,mine,memory_order_relaxed,memory_order_relaxed)) return int(slot);
+  if(old==mine) return -1;
+ }
+ return -1;
+}
+static void remember(device atomic_uint* memory,int slot,uint3 v) {
+ for(uint i=0;i<3;i++) atomic_store_explicit(memory+4*slot+i,v[i],memory_order_relaxed);
+}
+constant uint2 MORE=uint2(0x5bd1e995u,0x9e3779b0u);
+// A primary hit in the viewport. A spot that was not found keeps the material's average.
+static void glance(thread Mat& m,Hit h,float width,constant Config& c,device const Instance* objects,
+ device const Maps* maps,device const Step* steps,device const uint4* memory) {
+ if(!cover(m,h,maps,steps)) return;
+ uint4 span=maps[h.id].span;
+ device const Step* rows=steps+span.y;
+ device const Instance& o=objects[h.id];
+ float3x3 turn=axes(o);
+ if(span.z>>16 || span.w>>16) {
+  float3 at=(h.p-o.model[3].xyz)*turn, side=h.n*turn;
+  uint2 key=cell(h.id,at,side,width,c.memory.y);
+  uint3 e;
+  bool known=recall(memory,c.memory,key,e);
+  // A drawn point and a traced one differ by a hair, which near a border means the next cell.
+  for(int i=-1;!known && i<=1;i+=2) {
+   key=cell(h.id,at+float3(i)*width*0.002f,side,width,c.memory.y);
+   known=recall(memory,c.memory,key,e);
+  }
+  if(known) {
+   float4 a=unpack_unorm4x8_to_float(e.x), b=unpack_unorm4x8_to_float(e.y), d=unpack_snorm4x8_to_float(e.z);
+   m.albedo=a.xyz*a.xyz; m.rough=max(a.w,0.035f);
+   m.metal=b.x; m.coat=b.y; m.coatRough=b.z; m.frost=b.w;
+   m.n=normalize(h.n+turn*d.xyz);
+   m.trans=saturate(d.w);
+   if(rows[0].code.y && recall(memory,c.memory,key^MORE,e)) {
+    m.emission=unpack_unorm4x8_to_float(e.x).xyz*as_type<float>(e.y);
+    float4 rest=unpack_unorm4x8_to_float(e.z);
+    m.ior=1+2*rest.x; m.aniso=rest.y;
+   }
+  }
+ }
+ lay(m,h.p,o,rows,turn);
+}
 static float3 F0(Mat m) { float r=(m.ior-1)/(m.ior+1); return mix(float3(r*r),m.albedo,m.metal); }
 static float3 fresnel(float3 f,float cosA) { return f+(1-f)*pow(1-saturate(cosA),5.f); }
+// The same for light from all around: a rough surface gathers less of it at a flat angle.
+static float3 sheen(Mat m,float cosA) { float3 f=F0(m); return f+max(1-m.rough-f,0.f)*pow(1-saturate(cosA),5.f); }
 static float smith(float x,float a2) { return 2*x/(x+sqrt(a2+(1-a2)*x*x)); }
 static float3 bsdf(Mat m,float3 n,float3 v,float3 l,thread float& pdf) {
  float nv=max(dot(n,v),1e-5f),nl=max(dot(n,l),1e-5f);
@@ -237,6 +552,47 @@ static float3 bsdf(Mat m,float3 n,float3 v,float3 l,thread float& pdf) {
  float spec=0.5f+0.5f*m.metal;
  pdf=mix(nl/M_PI_F,D*nh/(4*vh),spec);
  return (1-F)*m.albedo*(1-m.metal)/M_PI_F + F*D*smith(nv,a2)*smith(nl,a2)/(4*nv*nl);
+}
+// Roughness along the grain and across it.
+static float2 stretch(Mat m) {
+ float a=m.rough*m.rough, k=sqrt(1-0.92f*m.aniso);
+ return float2(max(a*k,0.0008f),min(a/k,1.f));
+}
+static float coatChance(Mat m,float3 n,float3 v) { return m.coat>0 ? m.coat*max(0.3f,fresnel(float3(0.04f),dot(n,v)).x) : 0; }
+// The surface under its coat, times the cosine at the light. `n` is the smooth normal the coat has.
+static float3 layered(Mat m,float3 n,float3 v,float3 l,thread float& pdf) {
+ float3 h=normalize(v+l), flow=0;
+ float vh=max(dot(v,h),1e-5f), nl=dot(m.n,l), nv=max(dot(m.n,v),1e-4f), base=0;
+ if(nl>0) {
+  float2 a=stretch(m), a2=a*a;
+  float3 b=cross(m.n,m.t);
+  float nh=saturate(dot(m.n,h));
+  float2 th=float2(dot(m.t,h),dot(b,h)), tv=float2(dot(m.t,v),dot(b,v)), tl=float2(dot(m.t,l),dot(b,l));
+  float k=dot(th*th,1/a2)+nh*nh;
+  float D=1/(M_PI_F*a.x*a.y*k*k);
+  float G=2*nv/(nv+sqrt(dot(tv*tv,a2)+nv*nv))*2*nl/(nl+sqrt(dot(tl*tl,a2)+nl*nl));
+  float3 F=fresnel(F0(m),vh);
+  flow=(1-F)*m.albedo*(1-m.metal)*nl/M_PI_F+F*D*G/(4*nv);
+  base=mix(nl/M_PI_F,D*nh/(4*vh),0.5f+0.5f*m.metal);
+ }
+ pdf=base;
+ if(m.coat>0) {
+  float cv=max(dot(n,v),1e-4f), cl=max(dot(n,l),1e-4f), nh=saturate(dot(n,h));
+  float a=max(m.coatRough*m.coatRough,0.0012f), a2=a*a, k=nh*nh*(a2-1)+1, D=a2/(M_PI_F*k*k);
+  float3 f0=float3(0.04f);
+  float chance=coatChance(m,n,v);
+  flow*=(1-m.coat*fresnel(f0,cv).x)*(1-m.coat*fresnel(f0,cl).x);
+  flow+=m.coat*fresnel(f0,vh).x*D*smith(cv,a2)*smith(cl,a2)/(4*cv);
+  pdf=mix(base,D*nh/(4*vh),chance);
+ }
+ return flow;
+}
+// A facet of frosted glass as seen from `v`.
+static float3 visibleNormal(float3 n,float3 v,float a,float u,float phi) {
+ float3 t=tangent(n), b=cross(n,t), w=normalize(float3(a*dot(v,t),a*dot(v,b),max(dot(v,n),1e-4f)));
+ float z=(1-u)*(1+w.z)-w.z, s=sqrt(saturate(1-z*z));
+ float3 c=float3(s*cos(phi),s*sin(phi),z)+w;
+ return normalize(t*(a*c.x)+b*(a*c.y)+n*max(c.z,1e-5f));
 }
 // Power heuristic for one explicit area sample and one continuation per bounce.
 static float powerWeight(float a, float b) {
@@ -297,23 +653,25 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
     float a=m.rough*m.rough;
     float patch=l.params.x*l.params.y/(dist*dist*float(samples));
     eval.rough=min(1.f,sqrt(sqrt(a*a+patch*0.36f)));
+    if(LAYERED) { float k=m.coatRough*m.coatRough; eval.coatRough=min(1.f,sqrt(sqrt(k*k+patch*0.36f))); }
   }
-  float3 brdf=bsdf(eval,hit.n,v,wi,pdf);
+  float3 brdf=LAYERED ? layered(eval,hit.n,v,wi,pdf) : bsdf(eval,hit.n,v,wi,pdf);
   float mis=1;
   if(!preview && !last && l.pk.w==3) {
     float lightPDF=dist*dist/(l.params.x*l.params.y*max(1e-6f,dot(-wi,l.dir.xyz)));
     mis=powerWeight(lightPDF,pdf*(1-m.trans));
   }
-  total+=brdf*power*nl*mis/float(samples);
+  // `layered` has the cosine in it.
+  total+=LAYERED ? brdf*power*mis/float(samples) : brdf*power*nl*mis/float(samples);
   }
  }
  return total*(1-m.trans);
 }
 
-#define STUDIO_ARGS device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], instance_acceleration_structure scene [[buffer(3)]], device const uint* indices [[buffer(4)]], constant Config& c [[buffer(9)]], device const Maps* maps [[buffer(10)]], device const half4* pixels [[buffer(11)]], device const uint* parts [[buffer(15)]]
+#define STUDIO_ARGS device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], instance_acceleration_structure scene [[buffer(3)]], device const uint* indices [[buffer(4)]], constant Config& c [[buffer(9)]], device const Maps* maps [[buffer(10)]], device const half4* pixels [[buffer(11)]], device const Step* steps [[buffer(14)]], device const uint* parts [[buffer(15)]]
 static float4 shade(Surface s, uint3 corners, device const Vertex* v, constant Frame& f,
  device const Instance* objects, instance_acceleration_structure scene, device const uint* indices,
- constant Config& c, device const Maps* maps, device const half4* pixels, device const uint* parts) {
+ constant Config& c, device const Maps* maps, device const half4* pixels, device const Step* steps, device const uint* parts, device const uint4* memory) {
  uint id=s.object,seed=1;
  float3 view=normalize(f.camera.xyz-s.p),n=normalize(s.n);
  // Derivatives across raster quads vary with primitive ordering. Reconstruct the
@@ -328,37 +686,90 @@ static float4 shade(Surface s, uint3 corners, device const Vertex* v, constant F
  if(dot(n,view)<0) n=-n;
  Hit hit={s.p,n,s.uv,id,true};
  Mat m=material(objects[id],maps[id],s.uv,pixels);
+ float width=c.look.y*distance(f.camera.xyz,s.p)+c.look.z;
+ if(LAYERED) glance(m,hit,width,c,objects,maps,steps,memory);
  uint4 flags=objects[id].flags;
- if(f.counts.z==2) return float4(n*0.5f+0.5f,1);
- if(f.counts.z==4) m={float3(0.6f),float3(0),0.6f,0,0,1.5f};
+ if(f.counts.z==2) return float4((LAYERED ? m.n : n)*0.5f+0.5f,1);
+ if(f.counts.z==4) { m={float3(0.6f),float3(0),0.6f,0,0,1.5f}; m.n=n; m.t=tangent(n); }
  if(flags.y && f.counts.w) {
   float2 g=abs(fract(s.p.xz+0.5f)-0.5f)/max(fwidth(s.p.xz),0.0001f);
   m.albedo*=mix(0.75f,1.f,saturate(min(g.x,g.y)));
  }
  float3 col=m.emission+m.albedo;
  if(f.counts.z!=1 && f.counts.z!=3) {
-  col=m.emission+direct(scene,f,hit,m,view,seed,true)+env(n,c,pixels)*m.albedo*(1-m.metal)*(1-m.trans);
-  float3 d=reflect(-view,n);
-  float3 reflected=env(d,c,pixels);
+  float3 bumped=LAYERED ? m.n : n;
+  col=m.emission+direct(scene,f,hit,m,view,seed,true)+env(bumped,c,pixels)*m.albedo*(1-m.metal)*(1-m.trans);
+  // One reflection is traced. A coat gets it sharp and the surface below reuses it, blurred.
+  float3 d=reflect(-view,LAYERED && m.coat<=0 ? m.n : n);
+  float3 reflected=env(d,c,pixels), sharp=reflected;
   Hit h;
   if(c.sky.z>0 && trace(scene,s.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts)) {
     Mat b=material(objects[h.id],maps[h.id],h.uv,pixels);
-    float3 lit=b.emission+direct(scene,f,h,b,-d,seed,true)+b.albedo*env(h.n,c,pixels)*(1-b.metal);
+    // Reflected and seen through glass, a part shows its average without its patterns.
+    if(LAYERED && cover(b,h,maps,steps)) lay(b,h.p,objects[h.id],steps+maps[h.id].span.y,axes(objects[h.id]));
+    float3 lit=b.emission+direct(scene,f,h,b,-d,seed,true)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
+    if(LAYERED) lit+=env(reflect(d,b.n),c,pixels)*sheen(b,-dot(b.n,d));
     reflected=mix(lit,reflected,m.rough*m.rough);
+    if(LAYERED) sharp=mix(lit,sharp,m.coatRough*m.coatRough);
   }
-  col+=reflected*fresnel(F0(m),dot(n,view));
+  if(LAYERED) {
+   float coat=m.coat*fresnel(float3(0.04f),dot(n,view)).x;
+   col+=reflected*sheen(m,dot(m.n,view))*(1-coat)+sharp*coat;
+   if(m.trans>0.01f) {
+    // What stands behind the glass, straight through. Frost blurs it into the light around it.
+    float3 seen=env(-view,c,pixels);
+    Hit far;
+    if(trace(scene,s.p-n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts)
+       && (far.id!=id || trace(scene,far.p-far.n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts))) {
+     Mat b=material(objects[far.id],maps[far.id],far.uv,pixels);
+     if(cover(b,far,maps,steps)) lay(b,far.p,objects[far.id],steps+maps[far.id].span.y,axes(objects[far.id]));
+     seen=mix(b.emission+direct(scene,f,far,b,view,seed,true)+b.albedo*env(b.n,c,pixels)*(1-b.metal)+env(reflect(-view,b.n),c,pixels)*sheen(b,dot(b.n,view)),seen,m.frost*m.frost);
+    }
+    col+=seen*m.albedo*m.trans*(1-fresnel(F0(m),dot(m.n,view)));
+   }
+  } else col+=reflected*fresnel(F0(m),dot(n,view));
  }
- return float4(display(col,c.optical.x),1);
+ return float4(display(col,c.optical.x,c.look.x),1);
 }
 
-fragment float4 studioShade(Surface s [[stage_in]], uint tri [[primitive_id]], STUDIO_ARGS) {
+fragment float4 studioShade(Surface s [[stage_in]], uint tri [[primitive_id]], STUDIO_ARGS, device const uint4* memory [[buffer(12)]]) {
  uint j=maps[s.object].span.x+3*tri;
  uint3 corners=uint3(indices[j],indices[j+1],indices[j+2]);
- return shade(s,corners,v,f,objects,scene,indices,c,maps,pixels,parts);
+ return shade(s,corners,v,f,objects,scene,indices,c,maps,pixels,steps,parts,memory);
 }
 
-fragment float4 studioMeshShade(ShadedSurface s [[stage_in]], STUDIO_ARGS) {
- return shade(Surface{s.position,s.p,s.n,s.uv,s.object},s.corners,v,f,objects,scene,indices,c,maps,pixels,parts);
+fragment float4 studioMeshShade(ShadedSurface s [[stage_in]], STUDIO_ARGS, device const uint4* memory [[buffer(12)]]) {
+ return shade(Surface{s.position,s.p,s.n,s.uv,s.object},s.corners,v,f,objects,scene,indices,c,maps,pixels,steps,parts,memory);
+}
+
+// Works out the points the next viewport frame will show and has not seen yet.
+kernel void studioRemember(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
+ float2 uv=(float2(xy)+0.5f)/float2(output.get_width(),output.get_height());
+ float4 far=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,1,1), near=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,0,1);
+ float3 o=near.xyz/near.w, d=normalize(far.xyz/far.w-o);
+ Hit h;
+ if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts)) return;
+ uint4 span=maps[h.id].span;
+ if(!(span.z>>16 || span.w>>16)) return;
+ device const Instance& at=objects[h.id];
+ float3x3 turn=axes(at);
+ float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
+ uint2 key=cell(h.id,(h.p-at.model[3].xyz)*turn,h.n*turn,width,c.memory.y);
+ // A lamp or a stretched surface has a second entry beside the first.
+ bool more=steps[span.y].code.y;
+ int slot=claim(memory,c.memory,key), other=more ? claim(memory,c.memory,key^MORE) : -1;
+ if(slot<0 && other<0) return;
+ Mat m=material(at,maps[h.id],h.uv,pixels);
+ uint seed=1;
+ dress(m,h,-d,width,12,true,seed,v,objects,scene,indices,maps,pixels,steps,parts);
+ if(slot>=0) remember(memory,slot,uint3(pack_float_to_unorm4x8(float4(sqrt(saturate(m.albedo)),m.rough)),
+         pack_float_to_unorm4x8(float4(m.metal,m.coat,m.coatRough,m.frost)),
+         pack_float_to_snorm4x8(float4(clamp((m.n-h.n)*turn,-1.f,1.f),m.trans))));
+ if(other>=0) {
+  float power=max3(m.emission.x,m.emission.y,m.emission.z);
+  remember(memory,other,
+   uint3(pack_float_to_unorm4x8(float4(m.emission/max(power,1e-6f),0)),as_type<uint>(power),pack_float_to_unorm4x8(float4((m.ior-1)*0.5f,m.aniso,0,0))));
+ }
 }
 
 kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
@@ -377,6 +788,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
    o=f.camera.xyz+radius*(cos(ang)*x+sin(ang)*y); d=normalize(focus-o);
  }
  float3 sum=0, weight=1; float previousPDF=-1;
+ float width=c.look.z, spread=c.look.y;
  for(uint bounce=0;bounce<c.sampleInfo.y;bounce++) {
    Hit h;
    bool found=trace(scene,o,d,h,v,objects,indices,maps,pixels,parts);
@@ -384,8 +796,43 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
    if(!found) { sum+=weight*env(d,c,pixels); break; }
    Mat m=material(objects[h.id],maps[h.id],h.uv,pixels);
    float3 n=h.n, view=-d;
+   if(LAYERED) {
+     width+=spread*distance(o,h.p);
+     dress(m,h,view,width,bounce ? 1 : 3,false,seed,v,objects,scene,indices,maps,pixels,steps,parts);
+   }
    sum+=weight*(m.emission+direct(scene,f,h,m,view,seed,false,bounce+1==c.sampleInfo.y));
-   if(random(seed)<m.trans) {
+   if(LAYERED) {
+     float a=m.rough*m.rough;
+     if(random(seed)<m.trans) {
+       previousPDF=-1;
+       float eta=h.front ? 1/m.ior : m.ior, frost=m.frost*m.frost;
+       float3 facet=n;
+       if(frost>0.0005f) { float u=random(seed); facet=visibleNormal(m.n,view,frost,u,2*M_PI_F*random(seed)); }
+       float3 r=refract(d,facet,eta);
+       bool mirrored=length_squared(r)<0.001f || random(seed)<fresnel(F0(m),dot(facet,view)).x;
+       d=mirrored ? reflect(d,facet) : r;
+       if((dot(d,n)>0)!=mirrored) break;
+       if(!mirrored) weight*=m.albedo*eta*eta;
+       if(frost>0.0005f) { weight*=smith(abs(dot(m.n,d)),frost*frost); spread=max(spread,frost*0.5f); }
+     } else {
+       float u=random(seed), phi=2*M_PI_F*random(seed);
+       if(random(seed)<coatChance(m,n,view)) {
+         float k=m.coatRough*m.coatRough;
+         d=reflect(-view,sampleDir(n,sqrt((1-u)/(1+(k*k-1)*u)),phi));
+         spread=max(spread,k*0.5f);
+       } else if(random(seed)<0.5f+0.5f*m.metal) {
+         float2 s=stretch(m)*sqrt(u/max(1e-7f,1-u));
+         d=reflect(-view,normalize(m.n+s.x*cos(phi)*m.t+s.y*sin(phi)*cross(m.n,m.t)));
+         spread=max(spread,a*0.5f);
+       } else { d=sampleDir(m.n,sqrt(u),phi); spread=max(spread,0.4f); }
+       if(dot(n,d)<=0) break;
+       float pdf;
+       float3 flow=layered(m,n,view,d,pdf);
+       if(pdf<=1e-10f) break;
+       previousPDF=pdf*(1-m.trans);
+       weight*=flow/pdf;
+     }
+   } else if(random(seed)<m.trans) {
      previousPDF=-1;
      float eta=h.front ? 1/m.ior : m.ior;
      float3 r=refract(d,n,eta);
@@ -414,37 +861,53 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
  }
  float3 result=sample ? mean[idx].xyz+(sum-mean[idx].xyz)/float(sample+1) : sum;
  mean[idx]=float4(result,1);
- output.write(float4(display(result,c.optical.x),1),xy);
+ output.write(float4(display(result,c.optical.x,c.look.x),1),xy);
 }
 
-// Stable, noise-free guide buffers for stationary refinement. Edits reset temporal history.
+// Guide buffers for the denoiser. They are averaged over the same places within a pixel as the
+// picture, so an edge is as soft in one as in the other: guides from pixel centres left it jagged.
+// Behind clear glass they show what is seen through it.
 kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
- texture2d<float,access::write> radiance [[texture(1)]], texture2d<float,access::write> depth [[texture(2)]],
- texture2d<float,access::write> motion [[texture(3)]], texture2d<float,access::write> diffuse [[texture(4)]],
- texture2d<float,access::write> specular [[texture(5)]], texture2d<float,access::write> normal [[texture(6)]],
- texture2d<float,access::write> roughness [[texture(7)]], uint2 xy [[thread_position_in_grid]]) {
+ texture2d<float,access::write> radiance [[texture(1)]], texture2d<float,access::read_write> depth [[texture(2)]],
+ texture2d<float,access::write> motion [[texture(3)]], texture2d<float,access::read_write> diffuse [[texture(4)]],
+ texture2d<float,access::read_write> specular [[texture(5)]], texture2d<float,access::read_write> normal [[texture(6)]],
+ texture2d<float,access::read_write> roughness [[texture(7)]], uint2 xy [[thread_position_in_grid]]) {
  uint2 size=uint2(radiance.get_width(),radiance.get_height());
- float2 uv=(float2(xy)+0.5f)/float2(size);
+ uint idx=xy.y*size.x+xy.x;
+ uint seed=(idx*2654435761u)^(c.sampleInfo.x*2246822519u)^c.sampleInfo.z;
+ float2 uv=(float2(xy)+float2(random(seed),random(seed)))/float2(size);
  float4 a=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,0,1);
  float4 b=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,1,1);
  float3 o=a.xyz/a.w, d=normalize(b.xyz/b.w-o);
- Hit hit;
- float3 albedo=env(d,c,pixels), gloss=0, n=-d;
- float z=1,rough=1;
- if(trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts)) {
+ float3 albedo=0, gloss=0, n=-d, tint=1;
+ float z=1,rough=1,width=c.look.z;
+ for(uint through=0;through<6;through++) {
+   Hit hit;
+   if(!trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts)) { albedo=tint*env(d,c,pixels); break; }
    Mat m=material(objects[hit.id],maps[hit.id],hit.uv,pixels);
-   n=hit.n; albedo=m.albedo*(1-m.metal); gloss=F0(m); rough=m.rough;
-   float4 p=f.vp*float4(hit.p,1);
-   z=saturate(p.z/p.w);
+   if(LAYERED) {
+     width+=c.look.y*distance(o,hit.p);
+     dress(m,hit,-d,width,2,false,seed,v,objects,scene,indices,maps,pixels,steps,parts);
+   }
+   if(!through) { float4 p=f.vp*float4(hit.p,1); z=saturate(p.z/p.w); }
+   n=LAYERED ? m.n : hit.n; albedo=tint*m.albedo*(1-m.metal); gloss=tint*F0(m); rough=m.rough;
+   if(m.trans<0.5f || (LAYERED && m.frost>0.15f)) break;
+   float3 r=refract(d,hit.n,hit.front ? 1/m.ior : m.ior);
+   if(length_squared(r)<0.001f) break;
+   d=r; tint*=m.albedo; o=hit.p-hit.n*0.0002f;
  }
- radiance.write(mean[xy.y*size.x+xy.x],xy);
- depth.write(float4(z),xy); motion.write(float4(0),xy);
- diffuse.write(float4(albedo,1),xy); specular.write(float4(gloss,1),xy);
- normal.write(float4(n,1),xy); roughness.write(float4(rough),xy);
+ float share=1/(c.look.w+1);
+ bool more=c.look.w>0;
+ radiance.write(mean[idx],xy); motion.write(float4(0),xy);
+ depth.write(float4(more ? mix(depth.read(xy).x,z,share) : z),xy);
+ diffuse.write(float4(more ? mix(diffuse.read(xy).xyz,albedo,share) : albedo,1),xy);
+ specular.write(float4(more ? mix(specular.read(xy).xyz,gloss,share) : gloss,1),xy);
+ normal.write(float4(more ? mix(normal.read(xy).xyz,n,share) : n,1),xy);
+ roughness.write(float4(more ? mix(roughness.read(xy).x,rough,share) : rough),xy);
 }
 kernel void studioResolve(constant Config& c [[buffer(9)]], texture2d<float,access::read> clean [[texture(8)]],
  texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
- output.write(float4(display(clean.read(xy).rgb,c.optical.x),1),xy);
+ output.write(float4(display(clean.read(xy).rgb,c.optical.x,c.look.x),1),xy);
 }
 }
 

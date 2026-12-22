@@ -51,7 +51,9 @@ private struct Placement: Sendable {
   let shape: SceneShape
   let mesh: SceneMesh?
   let name: String
+  /// As the recipe has it, and its name there when it has one.
   let material: SceneMaterial
+  var materialID: String?
 }
 
 private final class MeshBakes: @unchecked Sendable {
@@ -92,6 +94,9 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
   public let parents: [Int]
   public let depthRanges: [Range<Int>]
   public let meshes: [String: SceneMesh]
+  /// The recipe's named materials, and their names in its order.
+  public let materials: [String: SceneMaterial]
+  public let materialIDs: [String]
   let actions: RigPlan
   fileprivate let links: [Link]
   fileprivate let placements: [Placement]
@@ -148,6 +153,7 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     var parameters = [RigControl]()
     var parts = [Part]()
     var sockets = [String]()
+    var materials = [String: SceneMaterial]()
     var prototypes = [String: Geometry]()
     var frames = [String: Joint]()
     var ops = [RigOperator]()
@@ -183,6 +189,13 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
       case .part(let p):
         key = p.id
         parts.append(p)
+      case .material(let m):
+        guard validID(m.id) else { throw StudioError.invalid("Invalid material ID \(m.id)") }
+        // Materials have names of their own, so a part may be called what it is made of.
+        key = "@material/" + m.id
+        do { materials[m.id] = try SceneMaterial(m.finish) } catch {
+          throw StudioError.invalid("Material \(m.id): " + error.localizedDescription)
+        }
       }
       guard validID(key), !key.hasPrefix("@socket/"), !key.hasPrefix("@surface/"),
         ids.insert(key).inserted
@@ -295,11 +308,17 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     try withinLimit(total, 4_000_000, "vertices in its prototypes")
     var placements = [Placement]()
     for part in parts {
-      var material = SceneMaterial(
+      let named = part.material.flatMap { materials[$0] }
+      guard part.material == nil || named != nil else {
+        throw StudioError.invalid("Missing material \(part.material!) of part \(part.id)")
+      }
+      var material = named ?? SceneMaterial(
         baseColor: part.color, roughness: part.roughness ?? 0.32, metallic: part.metallic ?? 0.26,
         emission: part.emission ?? .zero, emissionStrength: part.strength ?? 0)
-      material.transmission = part.transmission
-      material.ior = part.ior
+      if named == nil {
+        material.transmission = part.transmission
+        material.ior = part.ior
+      }
       guard material.isValid else {
         throw StudioError.invalid("Invalid material for part " + part.id)
       }
@@ -319,7 +338,8 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
       placements.append(
         Placement(
           parent: parent, local: Frame(p: part.position, q: rotation(part.rotation)), key: part.id,
-          size: part.size, shape: shape, mesh: mesh, name: part.name, material: material))
+          size: part.size, shape: shape, mesh: mesh, name: part.name, material: material,
+          materialID: part.material))
     }
     actions = try plan.binding(placements.map { $0.mesh }, rest)
     self.id = id
@@ -335,6 +355,12 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     parents = compiled.map(\.parent)
     inverseBinds = rest.map { $0.matrix.inverse }
     meshes = assets
+    self.materials = materials
+    materialIDs = recipe.nodes.compactMap { if case .material(let m) = $0 { m.id } else { nil } }
+  }
+  /// The names of the materials its parts wear, by part.
+  public var partMaterials: [String: String] {
+    Dictionary(placements.compactMap { p in p.materialID.map { (p.key, $0) } }, uniquingKeysWith: { a, _ in a })
   }
 }
 public struct SocketMesh: Codable, Equatable, Sendable {
@@ -360,6 +386,16 @@ public struct AssemblyInstance: Codable, Equatable, Sendable {
   /// Motion this placement gives its controls, instead of the recipe's keys. A control held by an
   /// override keeps its keys but does not follow them. An empty list stops the recipe's keys.
   public let keys: [String: [RigKey]]?
+  /// This placement's own version of some of the recipe's named materials.
+  public let materials: [String: SceneMaterial]?
+  /// A named material as this placement wears it.
+  public func material(_ id: String) -> SceneMaterial? { materials?[id] ?? definition.materials[id] }
+  /// The same placement with other materials. An empty list goes back to the recipe's.
+  public func wearing(_ materials: [String: SceneMaterial]) throws -> AssemblyInstance {
+    try AssemblyInstance(
+      definition, overrides: overrides, attachments: attachments, take: take, pushTick: pushTick,
+      paint: paint, brush: brush, keys: keys, materials: materials.isEmpty ? nil : materials)
+  }
   public var pushControl: String? {
     definition.actions.body.map { definition.controls[$0.push].id }
   }
@@ -386,9 +422,10 @@ public struct AssemblyInstance: Codable, Equatable, Sendable {
     _ definition: AssemblyDefinition, overrides: [String: Float] = [:],
     attachments: [String: SocketMesh] = [:], take: [TargetSample]? = nil, pushTick: Int? = nil,
     paint: [String: WeightLayer]? = nil, brush: SkinBrush? = nil,
-    keys: [String: [RigKey]]? = nil
+    keys: [String: [RigKey]]? = nil, materials: [String: SceneMaterial]? = nil
   ) throws {
     self.keys = keys
+    self.materials = materials
     self.definition = definition
     self.overrides = overrides
     self.take = take
@@ -425,6 +462,11 @@ public struct AssemblyInstance: Codable, Equatable, Sendable {
       }
       try c.check(list)
     }
+    for (key, material) in materials ?? [:] {
+      guard definition.materials[key] != nil else { throw StudioError.invalid("Unknown material \(key)") }
+      guard material.isValid else { throw StudioError.invalid("Invalid material \(key)") }
+      if let graph = material.graph { _ = try graph.resolve(material) }
+    }
     for (key, attachment) in attachments {
       let t = attachment.transform
       guard definition.socketIDs.contains(key), attachment.material.isValid,
@@ -440,7 +482,7 @@ public struct AssemblyInstance: Codable, Equatable, Sendable {
 public final class AssemblyPose {
   public private(set) var instance: AssemblyInstance
 
-  /// Painting only changes the skin binding. Keep the current simulation,
+  /// Painting only changes the skin binding, and a material only the look. Keep the current simulation,
   /// including prepared cloth trajectories, while the pointer moves.
   public func updateBinding(_ next: AssemblyInstance) throws -> Bool {
     guard instance.definition == next.definition,
@@ -452,7 +494,13 @@ public final class AssemblyPose {
       animation?.plan.skins = next.paintedPlan().skins
       invalidateFrame()
     }
+    let dressed = instance.materials == next.materials
     instance = next
+    if !dressed {
+      for (i, part) in placements.enumerated() {
+        if let id = part.materialID, let m = next.material(id) { objects[i].material = m }
+      }
+    }
     return true
   }
   private var layerMeshes = [AnatomyMesh]()
@@ -542,7 +590,8 @@ public final class AssemblyPose {
       let id = UUID(uuid: bytes)
       guard ids.insert(id).inserted else { throw StudioError.invalid("Conflicting part identity.") }
       var child = SceneObject(
-        shape: part.shape, name: root.name + " / " + part.name, id: id, material: part.material)
+        shape: part.shape, name: root.name + " / " + part.name, id: id,
+        material: part.materialID.flatMap { instance.materials?[$0] } ?? part.material)
       child.mesh = part.mesh
       child.body = SceneBody(root: root.id, link: part.parent)
       objects.append(child)
