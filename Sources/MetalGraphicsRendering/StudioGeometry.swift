@@ -13,6 +13,8 @@ public struct StudioSettings: Equatable, Sendable {
   public var exposure: Float = 0
   public var tone: ToneCurve = .classic
   public var reflections = true
+  /// Whether the viewport's reflections show the patterns of what they mirror, or its average.
+  public var reflectedPatterns = true
   public var culling = true
   public var denoise = false
   public var aperture: Float = 0

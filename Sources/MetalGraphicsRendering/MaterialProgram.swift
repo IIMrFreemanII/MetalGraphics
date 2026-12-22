@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 /// One step of a material's program, as `studio::Step` reads it.
-struct MaterialStep: Equatable, Sendable {
+struct MaterialStep: Hashable, Sendable {
   /// x operation, y result register, z sources (a byte each), w a count or option.
   var code: SIMD4<UInt32>
   var data: SIMD4<Float>
@@ -46,6 +46,8 @@ struct SurfaceKey: Hashable {
     let compiler = try MaterialCompiler(graph, pictures)
     let surface = try compiler.surface(), height = try compiler.height()
     steps[0].code.y = compiler.drives(["emission", "strength", "ior", "anisotropy"]) ? 1 : 0
+    // Its z is the number of the table that says what its bumps lose with distance (`BumpFades`).
+    steps[0].code.w = compiler.drives(["normal"]) ? 1 : 0
     steps += surface.constants + surface.steps + height.constants + height.steps
     func counts(_ p: MaterialCompiler.Part) -> UInt32 { UInt32(p.constants.count) | UInt32(p.steps.count) << 16 }
     return (steps, counts(surface), counts(height))

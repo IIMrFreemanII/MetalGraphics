@@ -530,6 +530,12 @@ public final class SceneGPU {
   private var lastSettings: StudioSettings?
   private var lastSize = SIMD2<Int>.zero
   public private(set) var sampleCount = 0
+  /// How many quarters of the picture have worked out what they mirror since anything changed. The first
+  /// picture and a change after a frame without one do all at once, a moving picture one a frame.
+  private var mirrorTurns = 4, mirrorRested = true, changing = false
+  /// The patterns in the viewport's reflections are not complete yet: up to three more frames of the
+  /// same picture finish them. Draw those once nothing moves.
+  public private(set) var isSettling = false
   public private(set) var linearBuffer: (any MTLBuffer)?
   /// Submitted meshlet instances before frustum culling.
   public var meshletCount: Int { backend == "mesh" ? cache?.jobCount ?? 0 : 0 }
@@ -781,6 +787,7 @@ public final class SceneGPU {
       refinement = nil
     }
     var refined = false
+    isSettling = false
     if active {
       if studio == nil { studio = try StudioPipelines(device, defaultLibrary) }
       if cache == nil { cache = try makeResources(scene) }
@@ -801,8 +808,11 @@ public final class SceneGPU {
     settings.tone = .classic
     if options.shading != .lit || !active || settings != lastSettings || lastScene != scene || lastCamera != camera || lastSize != pixelSize {
       sampleCount = 0
+      mirrorRested = !changing
+      mirrorTurns = 0
+      changing = true
       if options.shading != .lit || lastSize != pixelSize || options.studio.mode != .pathTraced { linearBuffer = nil }
-    }
+    } else { changing = false }
     // Dirt gathers where objects meet, so it is found again when one moves. Parts that move on their
     // assembly's joints, and bodies in a simulation, carry theirs along.
     if topologyChanged { surfaceGeneration &+= 1 } else if surfacePoints != nil, let last = lastScene, last.objects.count == scene.objects.count {
@@ -1267,6 +1277,7 @@ public final class SceneGPU {
       try generateGrid(cache, slot)
       if !options.shading.inspection {
         try cache.bindMaterials(scene, assetKeys, slot: slot, device: device)
+        try cache.encodeFades(slot, defaultLibrary, device)
         if cache.variant != StudioVariant() && richStudio[cache.variant] == nil {
           richStudio[cache.variant] = try StudioPipelines(device, defaultLibrary, cache.variant)
         }
@@ -1278,11 +1289,13 @@ public final class SceneGPU {
       var config = StudioConfig(inverseVP: vp.inverse,
           sampleInfo: [UInt32(sampleCount),UInt32(clamping: min(64,max(1,s.bounces))),s.seed,camera.projection == .orthographic ? 1 : 0],
           optical: [s.exposure,s.aperture,camera.distance,0], world: cache.world,
-          sky: [scene.world?.strength ?? 1,(scene.world?.rotation ?? 0)/360,s.reflections ? 1 : 0,s.culling ? 1 : 0], look: .zero, memory: .zero)
+          sky: [scene.world?.strength ?? 1,(scene.world?.rotation ?? 0)/360,s.reflections ? 1 : 0,s.culling ? 1 : 0], look: .zero, memory: .zero,
+          screen: [Float(color.width), Float(color.height), 0, 0])
       let pixel = pixelFootprint(config.inverseVP, height: color.height)
       config.look = [s.tone == .classic ? 0 : 1, pixel.y, pixel.x, 0]
       config.world.w = UInt32(cache.jobCount)
       let remembers = layered && !tracing && cache.programmed
+      if !remembers { mirrorTurns = 4 }
       if remembers {
         let slots = 1 << (Int.bitWidth - (max(1 << 18, color.width * color.height * 3 / 2) - 1).leadingZeroBitCount)
         let bytes = min(slots, 1 << 23) * 16
@@ -1291,7 +1304,7 @@ public final class SceneGPU {
           surfacePoints = fresh
         }
         surfaceStamp = surfaceStamp % 15 + 1
-        config.memory = [UInt32(surfacePoints!.length / 16 - 1), surfaceGeneration &+ cache.generation &* 65_537, surfaceStamp, 0]
+        config.memory = [UInt32(surfacePoints!.length / 16 - 1), surfaceGeneration &+ cache.generation &* 65_537, surfaceStamp, s.reflectedPatterns ? 1 + UInt32(mirrorTurns & 3) : 0]
       } else if !layered { surfacePoints = nil }
       if slot.config == nil { slot.config = try sharedBuffer([config],device:device) }
       slot.config!.contents().storeBytes(of: config, as: StudioConfig.self)
@@ -1306,6 +1319,15 @@ public final class SceneGPU {
         encoder.setComputePipelineState(richStudio[cache.variant]!.remember!)
         encoder.setArgumentTable(slot.table)
         encoder.dispatchThreads(threadsPerGrid: MTLSize(width: color.width, height: color.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+        if s.reflectedPatterns, mirrorTurns < 4 {
+          let turns = mirrorRested ? 4 : 1
+          encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+          encoder.setComputePipelineState(richStudio[cache.variant]!.mirror!)
+          encoder.setArgumentTable(slot.table)
+          encoder.dispatchThreads(threadsPerGrid: MTLSize(width: color.width / 2, height: color.height / 2, depth: turns), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+          mirrorTurns += turns
+          isSettling = mirrorTurns < 4
+        }
         encoder.endEncoding()
       }
       if tracing {
@@ -1496,8 +1518,11 @@ private struct StudioConfig {
   var sky: SIMD4<Float>
   /// x tone curve, y a pixel's widening per metre, z its width at the camera, w guide samples.
   var look: SIMD4<Float>
-  /// x last slot of the remembered surface points, y their generation.
+  /// x last slot of the remembered surface points, y their generation, z this frame's stamp, w one more
+  /// than the quarter of the picture whose mirrored points are next, or 0 without them.
   var memory: SIMD4<UInt32>
+  /// The size of the picture in pixels.
+  var screen: SIMD4<Float>
 }
 
 /// How wide one pixel of the picture's middle is: at the camera, and more with every metre.
@@ -1617,7 +1642,7 @@ private final class StudioPipelines: @unchecked Sendable {
   let indexed, mesh: (any MTLRenderPipelineState)?
   let view: (any MTLComputePipelineState)?
   let path: any MTLComputePipelineState
-  let remember: (any MTLComputePipelineState)?
+  let remember, mirror: (any MTLComputePipelineState)?
   var failure: String?
   init(_ device: any MTLDevice, _ library: any MTLLibrary, _ variant: StudioVariant = StudioVariant()) throws {
     let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
@@ -1648,7 +1673,12 @@ private final class StudioPipelines: @unchecked Sendable {
     if variant.kind != .plain {
       compute.computeFunctionDescriptor = fn("studioRemember")
       remember = try compiler.makeComputePipelineState(descriptor: compute)
-    } else { remember = nil }
+      compute.computeFunctionDescriptor = fn("studioMirror")
+      mirror = try compiler.makeComputePipelineState(descriptor: compute)
+    } else {
+      remember = nil
+      mirror = nil
+    }
   }
 }
 
@@ -1886,6 +1916,7 @@ private final class StudioResources {
   }
   private var looks = [Look]()
   private var programs: (any MTLBuffer)?
+  private let fades = BumpFades()
   /// Whether any object needs the shaders with patterns and layers.
   var layered: Bool { variant.kind != .plain }
   private(set) var variant = StudioVariant()
@@ -1953,12 +1984,14 @@ private final class StudioResources {
   /// What the shader calls `Images`.
   func bindPictures(_ slot: FrameSlot, _ index: Int) {
     if images == nil {
-      let buffer = slot.command.device.makeBuffer(length: 16, options: .storageModeShared)!
-      buffer.contents().storeBytes(of: SIMD2(atlas?.gpuAddress ?? 0, handles?.gpuAddress ?? 0), as: SIMD2<UInt64>.self)
+      let buffer = slot.command.device.makeBuffer(length: 24, options: .storageModeShared)!
+      let addresses = [atlas?.gpuAddress ?? 0, handles?.gpuAddress ?? 0, fades.tables?.gpuAddress ?? 0]
+      addresses.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
       images = buffer
     }
     if let atlas { slot.use(atlas) }
     if let handles { slot.use(handles) }
+    if let tables = fades.tables { slot.use(tables) }
     for texture in textures { slot.use(texture) }
     slot.use(images!)
     slot.table.setAddress(images!.gpuAddress, index: index)
@@ -2010,6 +2043,7 @@ private final class StudioResources {
       // Row 0 is never a program, so an offset of 0 says there is none.
       var steps = [MaterialStep(code: .zero, data: .zero)]
       var known = [SurfaceKey: SIMD3<UInt32>]()
+      var bumped = [(row: UInt32, key: BumpFades.Key, object: Int)]()
       looks = scene.objects.map { Look($0.material) }
       let cuts = Dictionary(relief.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
       for (index, o) in scene.objects.enumerated() {
@@ -2023,6 +2057,9 @@ private final class StudioResources {
         if let key = SurfaceKey(o.material) {
           if let old = known[key] { program = old } else {
             let made = try key.program(pictures ?? [:])
+            if made.height != 0 || made.steps[0].code.w != 0 {
+              bumped.append((UInt32(steps.count), BumpFades.Key(made, key.graph!), index))
+            }
             program = [UInt32(steps.count), made.surface, made.height]
             steps += made.steps
             known[key] = program
@@ -2036,6 +2073,9 @@ private final class StudioResources {
           records.append([3, UInt32(cut.rests) &- UInt32(cut.vertices), textured ? 1 : 0, 0])
         } else { records.append([0, 0, textured ? 1 : 0, 0]) }
       }
+      let numbers = try fades.numbers(bumped.map { ($0.key, $0.object, spans[keys[$0.object]]!.count / 3) }, device)
+      for (one, number) in zip(bumped, numbers) { steps[Int(one.row)].code.z = number }
+      images = nil
       maps = try sharedBuffer(records,device:device)
       programs = try sharedBuffer(steps,device:device)
       variant = StudioVariant(
@@ -2046,6 +2086,76 @@ private final class StudioResources {
     }
     func bind(_ b: any MTLBuffer,_ index:Int) { slot.use(b); slot.table.setAddress(b.gpuAddress,index:index) }
     bind(maps!,10); bindPictures(slot,11); bind(programs!,14)
+  }
+  /// Fills the tables of bumps that are new. After `bindMaterials`, before anything is shaded.
+  func encodeFades(_ slot: FrameSlot, _ library: any MTLLibrary, _ device: any MTLDevice) throws {
+    try fades.encode(slot, library, device)
+  }
+}
+
+/// How much of their slope a material's bumps lose where a pixel is too wide for them, so that they can
+/// widen its highlights instead. A table is worked out on the GPU once for every kind of bumps, by
+/// `studioFades`, on the first surface that has them.
+private final class BumpFades {
+  /// What the slopes depend on: the steps that give them, and the pictures these read by number.
+  struct Key: Hashable {
+    let steps: [MaterialStep]
+    let pictures: [UUID]
+    init(_ program: (steps: [MaterialStep], surface: UInt32, height: UInt32), _ graph: MaterialGraph) {
+      let first = 2 + Int(program.surface & 0xffff) + Int(program.surface >> 16), tilts = program.steps[0].code.w != 0
+      steps = [MaterialStep(code: .zero, data: [program.steps[1].data.w, 0, 0, 0])] + program.steps[(tilts ? 2 : first)...]
+      pictures = graph.nodes.compactMap(\.image?.id)
+    }
+  }
+  private struct Job {
+    var out: UInt64
+    var object, triangles: UInt32
+  }
+  static let widths = 16
+  private var known = [Key: UInt32]()
+  private var waiting = [Job]()
+  private var room = 0
+  private(set) var tables: (any MTLBuffer)?
+  private var pipeline: (any MTLComputePipelineState)?
+
+  /// The number of each one's table. Number 0 is none.
+  func numbers(_ list: [(key: Key, object: Int, triangles: Int)], _ device: any MTLDevice) throws -> [UInt32] {
+    if known.count + list.count >= room {
+      // An edit by hand leaves a table behind for every step of it. A frame in flight keeps the old ones.
+      known.removeAll()
+      waiting.removeAll()
+      room = max(512, 2 * list.count + 1)
+      tables = device.makeBuffer(length: room * Self.widths * 8, options: .storageModeShared)
+    }
+    guard let tables else { throw StudioError.invalid("Material allocation failed.") }
+    return list.map { one in
+      if let number = known[one.key] { return number }
+      let number = UInt32(known.count + 1)
+      known[one.key] = number
+      waiting.append(Job(out: tables.gpuAddress + UInt64(Int(number) * Self.widths * 8), object: UInt32(one.object), triangles: UInt32(one.triangles)))
+      return number
+    }
+  }
+
+  func encode(_ slot: FrameSlot, _ library: any MTLLibrary, _ device: any MTLDevice) throws {
+    guard !waiting.isEmpty else { return }
+    if pipeline == nil {
+      let descriptor = MTL4ComputePipelineDescriptor()
+      descriptor.computeFunctionDescriptor = studioFunction("studioFades", library, StudioVariant(.deep, pictured: true))
+      pipeline = try device.makeCompiler(descriptor: MTL4CompilerDescriptor()).makeComputePipelineState(descriptor: descriptor)
+    }
+    let jobs = try sharedBuffer(waiting, device: device)
+    slot.use(jobs)
+    slot.table.setAddress(jobs.gpuAddress, index: 12)
+    guard let encoder = slot.command.makeComputeCommandEncoder() else { throw StudioError.invalid("Material encoding failed.") }
+    // The surfaces may have been cut, posed or placed a moment ago.
+    encoder.barrier(afterQueueStages: .dispatch, beforeStages: .dispatch)
+    encoder.setComputePipelineState(pipeline!)
+    encoder.setArgumentTable(slot.table)
+    encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: Self.widths, height: waiting.count, depth: 1),
+                                 threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
+    encoder.endEncoding()
+    waiting.removeAll()
   }
 }
 
