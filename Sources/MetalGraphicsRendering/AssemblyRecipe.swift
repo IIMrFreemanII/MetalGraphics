@@ -18,6 +18,7 @@ public enum AssemblyNode: Codable, Equatable, Sendable {
   case prototype(Prototype)
   case part(Part)
   case operation(RigOperator)
+  case material(PartMaterial)
 }
 @resultBuilder public enum AssemblyBuilder {
   public static func buildExpression(_ value: RigControl) -> [AssemblyNode] { [.control(value)] }
@@ -26,6 +27,7 @@ public enum AssemblyNode: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Prototype) -> [AssemblyNode] { [.prototype(value)] }
   public static func buildExpression(_ value: Part) -> [AssemblyNode] { [.part(value)] }
   public static func buildExpression(_ value: RigOperator) -> [AssemblyNode] { [.operation(value)] }
+  public static func buildExpression(_ value: PartMaterial) -> [AssemblyNode] { [.material(value)] }
   public static func buildExpression(_ values: [AssemblyNode]) -> [AssemblyNode] { values }
   public static func buildBlock(_ nodes: [AssemblyNode]...) -> [AssemblyNode] {
     nodes.flatMap { $0 }
@@ -155,13 +157,15 @@ public struct Part: Codable, Equatable, Sendable {
   public let strength: Float?
   /// Glass: how much light passes through, 0...1, and its index of refraction.
   public let transmission, ior: Float?
+  /// The `PartMaterial` this part is made of. It replaces the colour and finish above.
+  public let material: String?
   public init(
     _ id: String, _ shape: Shape, on parent: String, name: String? = nil,
     at position: SIMD3<Float> = .zero,
     rotation: SIMD3<Float> = .zero, size: SIMD3<Float> = .one,
     color: SIMD3<Float> = [0.72, 0.75, 0.78], roughness: Float? = nil, metallic: Float? = nil,
     emission: SIMD3<Float>? = nil, strength: Float? = nil, transmission: Float? = nil,
-    ior: Float? = nil
+    ior: Float? = nil, material: String? = nil
   ) {
     self.id = id
     self.name = name ?? id
@@ -177,6 +181,7 @@ public struct Part: Codable, Equatable, Sendable {
     self.strength = strength
     self.transmission = transmission
     self.ior = ior
+    self.material = material
   }
 }
 

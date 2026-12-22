@@ -860,7 +860,11 @@ public class UIContext {
       if self.hitGrid.isHovering {
         self.hitGrid.updateHover(self.parkedInput)
       }
-    } else if !pointerEvent, input.isPointerInView, self.pending.contains(.hitGrid), atRest {
+    } else if !pointerEvent, input.isPointerInView, self.pending.contains(.hitGrid), atRest,
+      // `afterLayout` work asked for another layout: what it mounted has no place yet, and a grid
+      // built now would not be built again once it has.
+      !self.pending.contains(.layout)
+    {
       self.ensureTreeOrder(root)
       self.rebuildHitGrid(graphics)
       self.hitGrid.updateHover(input)

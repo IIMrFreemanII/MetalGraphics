@@ -44,6 +44,16 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   public var emissionStrength: Float
   public var transmission: Float?
   public var ior: Float?
+  /// How far the light that passes through spreads, 0...1. Nil is clear glass.
+  public var transmissionRoughness: Float?
+  /// Clear lacquer over the surface, 0...1, with a roughness of its own (0.03 when nil).
+  public var coat: Float?
+  public var coatRoughness: Float?
+  /// How much highlights stretch across the grain, 0...1. The grain runs along this axis of the
+  /// object (x when nil), or around it when `turned`.
+  public var anisotropy: Float?
+  public var grain: SIMD3<Float>?
+  public var turned: Bool?
   public var graph: MaterialGraph?
   public var emissionMap: SceneImage?
   public var baseMap: SceneImage?
@@ -61,10 +71,32 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
 
   var isValid: Bool {
     (0...1).contains(transmission ?? 0) && (1...3).contains(ior ?? 1.5)
+      && [transmissionRoughness, coat, coatRoughness, anisotropy].allSatisfy { (0...1).contains($0 ?? 0) }
+      && grain.map { $0.isFiniteVector && simd_length($0) > 1e-6 } != false
       && [baseMap, metalRoughMap, normalMap, emissionMap].allSatisfy { $0?.valid != false }
       && baseColor.isFiniteVector && baseColor.min() >= 0 && baseColor.max() <= 1
       && emission.isFiniteVector && emission.min() >= 0 && emission.max() <= 1
       && (0...1).contains(roughness) && (0...1).contains(metallic) && (0...100).contains(emissionStrength)
+  }
+}
+
+extension SceneMaterial {
+  var isLayered: Bool { transmissionRoughness != nil || coat != nil || coatRoughness != nil || anisotropy != nil || grain != nil || turned != nil }
+
+  /// The material of a recipe or preset. Its graph is checked here.
+  public init(_ finish: SurfaceFinish) throws {
+    self.init(baseColor: finish.color, roughness: finish.roughness, metallic: finish.metallic,
+              emission: finish.emission ?? .zero, emissionStrength: finish.strength ?? 0)
+    transmission = finish.transmission
+    transmissionRoughness = finish.transmissionRoughness
+    ior = finish.ior
+    coat = finish.coat
+    coatRoughness = finish.coatRoughness
+    anisotropy = finish.anisotropy
+    grain = finish.grain
+    turned = finish.turned
+    if let graph = finish.graph { self = try graph.resolve(self) }
+    guard isValid else { throw StudioError.invalid("Invalid surface finish.") }
   }
 }
 
@@ -307,7 +339,7 @@ public struct RenderScene: Equatable, Sendable {
       guard let a=scene.objects[i].assembly else {continue}
       let id=a.definition.id
       if let existing=shared[id] {
-        scene.objects[i].assembly=try AssemblyInstance(existing,overrides:a.overrides,attachments:a.attachments,take:a.take,pushTick:a.pushTick,paint:a.paint,brush:a.brush,keys:a.keys)
+        scene.objects[i].assembly=try AssemblyInstance(existing,overrides:a.overrides,attachments:a.attachments,take:a.take,pushTick:a.pushTick,paint:a.paint,brush:a.brush,keys:a.keys,materials:a.materials)
       } else {shared[id]=a.definition}
     }
     return scene
@@ -315,7 +347,7 @@ public struct RenderScene: Equatable, Sendable {
 
   public func save(to url: URL) throws {
     try validate()
-    let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
+    let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
     let file = FileContents(timing: animated ? timing : nil, world: world, version: animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, lightDirection: nil, shadowsEnabled: shadowsEnabled)
     let encoder = JSONEncoder()
