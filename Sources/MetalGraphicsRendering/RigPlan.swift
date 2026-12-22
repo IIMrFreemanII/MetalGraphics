@@ -1,17 +1,6 @@
 import Foundation
 import simd
 
-extension Link {
-  func angle(_ values: [Float], _ tick: Int) -> Float {
-    var v: Float = 0
-    if let d = drive {
-      let cycle = d.cycles * (Float(tick) / 120) + d.phase
-      v = values[slot] * d.gain + d.offset + d.amplitude * sin(2 * Float.pi * cycle)
-    }
-    return min(limits.y, max(limits.x, v))
-  }
-}
-
 struct SkinWeight: Codable, Sendable, Equatable {
   var joints: SIMD4<UInt32>
   var factors: SIMD4<Float>
@@ -114,6 +103,8 @@ struct RigPlan: Sendable {
   var radii = [Float]()
   var reaches = [Reach](), motors = [Motor](), body: Body?
   var skins = [Int: Skin](), sheets = [ClothPattern]()
+  /// Applied to the finished pose, so they need no simulation.
+  var aims = [Aim](), stretches = [Int: Stretch]()
   var empty: Bool {
     !authoredAnatomy && reaches.isEmpty && motors.isEmpty && body == nil && skins.isEmpty
       && sheets.isEmpty
@@ -129,12 +120,16 @@ struct RigPlan: Sendable {
     }
     func joint(_ s: String) throws -> Int { try lookup(s, names) }
     func control(_ s: String) throws -> Int { try lookup(s, controls) }
+    func needsHinge(_ what: String, _ i: Int) -> StudioError {
+      .invalid("\(what) needs hinges; \(names.first { $0.value == i }?.key ?? "a joint") slides")
+    }
     let partMap = Dictionary(
       uniqueKeysWithValues: parts.enumerated().map { ($0.element.id, $0.offset) })
     radii = links.map { link in min(0.095, max(0.036, length(link.local.p) * 0.28)) }
     var layers = [Int: AnatomyProfile]()
     var bound = Set<Int>()
     var simulated = 0
+    var pointing = [(String, String, V3, [String])]()
     for op in ops {
       switch op {
       case .reach(let start, let tip, let t, let x, let y, let z, let blend):
@@ -149,12 +144,14 @@ struct RigPlan: Sendable {
         }
         guard chain.last == first, t.isFiniteVector, simd_abs(t).max() < 10000, reaches.count < 16
         else { throw StudioError.invalid("Invalid IK chain") }
+        if let i = chain.first(where: { links[$0].slides }) { throw needsHinge("Reach", i) }
         reaches.append(
           try Reach(
             chain: chain, tip: last, target: t,
             controls: [x, y, z].map { try $0.map(control) ?? -1 }, mix: control(blend)))
       case .muscle(let j, let f, let e, let l, let a, let b, let force):
         let i = try joint(j)
+        if links[i].slides { throw needsHinge("A muscle", i) }
         guard !motors.contains(where: { $0.joint == i }), a.isFiniteVector, b.isFiniteVector,
           length(a) < 10, length(b) < 10, length(b) > 0.001, force > 0, force <= 10000
         else { throw StudioError.invalid("Invalid muscle attachments") }
@@ -164,6 +161,7 @@ struct RigPlan: Sendable {
             insertion: b, force: force))
       case .anatomy(let name, let b, let m, let f, let a, let s, let sliding):
         let i = try joint(name)
+        if links[i].slides { throw needsHinge("Anatomy", i) }
         guard links[i].parent >= 0, layers[i] == nil,
           [b, m, f, a, s].allSatisfy({ (0.00001...2).contains($0) }), (0...1).contains(sliding)
         else { throw StudioError.invalid("Invalid anatomical dimensions or frame") }
@@ -177,6 +175,7 @@ struct RigPlan: Sendable {
         radii[i] = radius
       case .balance(let hips, let feet, let push, let mass):
         let h = try joint(hips)
+        if let i = links.firstIndex(where: \.slides) { throw needsHinge("Balance", i) }
         let f = try feet.map(joint)
         guard body == nil, mass >= 1, mass <= 1000, links[h].parent < 0,
           links.filter({ $0.parent < 0 }).count == 1, (2...8).contains(f.count),
@@ -194,6 +193,9 @@ struct RigPlan: Sendable {
           })
         else { throw StudioError.invalid("Skin needs a connected chain and a rest-space mesh") }
         skins[i] = Skin(chain: chain, radius: radius)
+      case .aim(let name, let target, let axis, let stretch):
+        // A skin it stretches may be written after it.
+        pointing.append((name, target, axis, stretch))
       case .drape(
         let id, let key, let offset, let width, let height, let cols, let rows, let wind, _,
         let groom):
@@ -209,6 +211,11 @@ struct RigPlan: Sendable {
             id, lookup(id, partMap), joint(key), offset, width, height, cols, rows, control(wind),
             groom))
       }
+    }
+    for (name, target, axis, stretch) in pointing {
+      try addAim(
+        name, target, axis, stretch, names: names, links: links, parts: parts, partMap: partMap,
+        rest: rest)
     }
     profiles = links.indices.map { layers[$0] ?? AnatomyProfile(radius: radii[$0]) }
     for (i, p) in layers where !bound.contains(i) { radii[i] = p.radius }

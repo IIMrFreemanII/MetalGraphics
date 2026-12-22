@@ -90,7 +90,7 @@ public struct OrbitCamera: Equatable, Sendable {
   }
 
   public mutating func frame(_ object: SceneObject, aspect: Float = 1) {
-    if let bounds = object.rig?.workcellBounds ?? object.rig?.crowdInput?.shotBounds ?? object.mesh?.bounds {
+    if let bounds = object.rig?.workcellBounds ?? object.rig?.crowdInput?.shotBounds ?? object.mesh?.bounds ?? object.assembly?.bounds {
       let mid = (bounds.min + bounds.max) * 0.5
       let center = object.transform.matrix * SIMD4(mid, 1)
       target = [center.x,center.y,center.z]

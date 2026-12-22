@@ -33,6 +33,9 @@ The first version for apps in repositories of their own.
 
 ### Public API new in this version
 
+- Assembly recipes: `Joint(kind: .slide)` (limits and drive in metres), `Drive(rate:)`, `RigControl(keys:)` with `RigKey`, `AssemblyInstance` keys that replace them for one placed assembly, `RigOperator.aim(joint:at:axis:stretch:)`, `Part(transmission:ior:)`. All optional: saved recipes open unchanged. A recipe error names its part and the limit it passed.
+- Shapes: `RollingFillet.joined(columns:rows:rings:arc:wall:to:)` and `JoinedFillet`, `SurfaceModel.geometry(creaseAngle:)` and `creased(_:)`, `SurfacePanel.trimmedMesh(checksWalls:)`. `rollingFillet` tries other starts itself, `trimmedMesh` merges slivers.
+- Rigid parts that move with one joint share a ray-tracing structure: an assembly of thousands of small parts draws in less than half the time. `SceneGPU.tracedInstances` counts what the tracer sees, `SceneObject.body` says what an object moves with. `OrbitCamera.frame` frames an assembly by its parts.
 - The app shell (docs/AppShell.md): `RetainedApplication.run(scenes:launch:terminatesAfterLastWindowClosed:shouldClose:shouldQuit:willFinishLaunching:didFinishLaunching:willTerminate:openURLs:setup:menus:)` with `menus: (AppMenuBar) -> Void` (the `(NSMenu, NSMenu)` form still works, built on it). `AppMenuBar`: the `app`, `file`, `edit`, `view`, `window` and a new `help` menu (`NSApp.helpMenu`), `item(_:)` and `index(of:)` of an `AppMenuBar.StandardItem`, `addMenu(_:)` (between View and Window). `NSMenu.addCommand(_:key:modifiers:enabled:checked:title:action:)` (now returns the item; `enabled`, `checked`, `title` closures read when the menu is validated), `insertCommand(…at:action:)`, `addDynamicSubmenu(_:items:)`, `addDynamicSection(items:)`, `insertDynamicSection(at:items:)` over `AppMenuItem` values. `AppScene.Kind.settings` (one fixed window, Settings… ⌘, in the app menu, never restored), `AppScene.withMinimumSize(_:)`, `withResizable(_:)`, `minimumSize`, `isResizable`, `clamped(_:)`. `Windows.setTitle(_:edited:for:)` from any thread, `Windows.title(for:)`, `WindowTitle`; `HeadlessWindow.isEdited`. `AppLaunch` (`.standard`, `.none`, `.headless`, `.background`). `AutomationApp(scenes:configure:commands:menus:)` with an `AppMenuBar` closure. `native menus` lists items validated and dynamic items built; `native menu` refuses a disabled item. Every app's menu bar gains an empty Help menu.
 - An app graph for an app on `AgentCommandHost`: `AgentCommandApp.serve(…, graph:)` takes the app's `AppGraphProvider`s, and `AgentCommandHost.installGraph(_:session:)` adds them with the session's chats and app events and the windows; `AgentCommandHost.graph`. The `graph_*` tools and the per-turn `<graph>` block then answer, over the agent link too; without providers, as before.
 - `TextFont.registerBundledFonts()`: the bundled JetBrains Mono, known by name to the app's own AppKit views (a terminal, a text view) in this process. The trees never needed it.
@@ -242,6 +245,8 @@ The first version for apps in repositories of their own.
 
 ### Breaking
 
+- `RigOperator` has an `.aim` case: a `switch` over it needs one more case. A joint may slide: code that reads
+  `Joint.limits` or a drive as degrees checks `Joint.slides`.
 - What a custom element's `sizeThatFits` answers is kept from one layout pass to the next until the element is
   marked (`context.invalidateLayout(of:)` on it or inside it), sized or mounted again: one that reads state it
   changes without marking keeps measuring as before the change. Mark it where the state changes.

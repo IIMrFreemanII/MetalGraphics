@@ -40,20 +40,36 @@ public enum AssemblyNode: Codable, Equatable, Sendable {
 public struct RigControl: Codable, Equatable, Sendable {
   public let id: String
   public let value, min, max: Float
-  public init(_ id: String, _ value: Float, in bounds: ClosedRange<Float>) {
+  /// The control's motion over the timeline, in time order. Nil holds `value`.
+  public let keys: [RigKey]?
+  public init(
+    _ id: String, _ value: Float, in bounds: ClosedRange<Float>, keys: [RigKey]? = nil
+  ) {
     self.id = id
     self.value = value
     min = bounds.lowerBound
     max = bounds.upperBound
+    self.keys = keys
   }
 }
-/// Linear mapping and optional periodic modulation. Angles are in degrees.
+/// A control's value at a time in seconds.
+public struct RigKey: Codable, Equatable, Sendable {
+  public let time, value: Float
+  public init(_ time: Float, _ value: Float) {
+    self.time = time
+    self.value = value
+  }
+}
+/// Linear mapping, optional periodic modulation and optional steady motion. Degrees on a hinge,
+/// metres on a slide.
 public struct Drive: Codable, Equatable, Sendable {
   public let control: String
   public let gain, offset, amplitude, cycles, phase: Float
+  /// Added every second. A hinge whose limits span a full turn then turns without stopping at them.
+  public let rate: Float?
   public init(
     _ control: String, gain: Float = 1, offset: Float = 0, amplitude: Float = 0, cycles: Float = 0,
-    phase: Float = 0
+    phase: Float = 0, rate: Float? = nil
   ) {
     self.control = control
     self.gain = gain
@@ -61,10 +77,20 @@ public struct Drive: Codable, Equatable, Sendable {
     self.amplitude = amplitude
     self.cycles = cycles
     self.phase = phase
+    self.rate = rate
+  }
+  /// What the drive asks of its joint, before the joint's limits.
+  public func value(_ control: Float, at seconds: Float) -> Float {
+    let wave = control * gain + offset + amplitude * sin(2 * Float.pi * (cycles * seconds + phase))
+    return rate.map { wave + $0 * seconds } ?? wave
   }
 }
+/// A joint turns about its axis in degrees, or slides along it in metres.
 public struct Joint: Codable, Equatable, Sendable {
+  public enum Kind: String, Codable, Sendable { case hinge, slide }
   public let id: String
+  /// Nil is a hinge.
+  public let kind: Kind?
   public let parent: String?
   public let position, rotation, axis: SIMD3<Float>
   public let lower, upper: Float
@@ -72,9 +98,11 @@ public struct Joint: Codable, Equatable, Sendable {
   public init(
     _ id: String, parent: String? = nil, at position: SIMD3<Float> = .zero,
     rotation: SIMD3<Float> = .zero,
-    axis: SIMD3<Float> = [1, 0, 0], limits: ClosedRange<Float> = -180...180, drive: Drive? = nil
+    axis: SIMD3<Float> = [1, 0, 0], limits: ClosedRange<Float> = -180...180, drive: Drive? = nil,
+    kind: Kind? = nil
   ) {
     self.id = id
+    self.kind = kind
     self.parent = parent
     self.position = position
     self.rotation = rotation
@@ -82,6 +110,12 @@ public struct Joint: Codable, Equatable, Sendable {
     self.lower = limits.lowerBound
     self.upper = limits.upperBound
     self.drive = drive
+  }
+  public var slides: Bool { kind == .slide }
+  /// The drive's value within the joint's limits.
+  public func limited(_ value: Float) -> Float {
+    if !slides, drive?.rate != nil, upper - lower >= 360 { return value }
+    return Swift.min(upper, Swift.max(lower, value))
   }
 }
 public struct Socket: Codable, Equatable, Sendable {
@@ -119,12 +153,15 @@ public struct Part: Codable, Equatable, Sendable {
   public let roughness, metallic: Float?
   public let emission: SIMD3<Float>?
   public let strength: Float?
+  /// Glass: how much light passes through, 0...1, and its index of refraction.
+  public let transmission, ior: Float?
   public init(
     _ id: String, _ shape: Shape, on parent: String, name: String? = nil,
     at position: SIMD3<Float> = .zero,
     rotation: SIMD3<Float> = .zero, size: SIMD3<Float> = .one,
     color: SIMD3<Float> = [0.72, 0.75, 0.78], roughness: Float? = nil, metallic: Float? = nil,
-    emission: SIMD3<Float>? = nil, strength: Float? = nil
+    emission: SIMD3<Float>? = nil, strength: Float? = nil, transmission: Float? = nil,
+    ior: Float? = nil
   ) {
     self.id = id
     self.name = name ?? id
@@ -138,6 +175,8 @@ public struct Part: Codable, Equatable, Sendable {
     self.metallic = metallic
     self.emission = emission
     self.strength = strength
+    self.transmission = transmission
+    self.ior = ior
   }
 }
 
@@ -158,6 +197,11 @@ public enum RigOperator: Codable, Equatable, Sendable {
   case balance(hips: String, feet: [String], push: String, mass: Float)
   /// Bind a mesh in assembly rest space to a chain. Radius is the blend distance near the joint.
   case skin(part: String, joints: [String], radius: Float)
+  /// Turn a joint, after the pose, so that `axis` (in the joint's own space) points at another
+  /// joint or socket. Parts of this joint named in `stretch` lengthen and shorten along the axis
+  /// with the distance, as a spring between the two does. A skin named there, whose chain starts at
+  /// this joint, is turned and stretched until the end of its chain lies on the target.
+  case aim(joint: String, at: String, axis: SIMD3<Float>, stretch: [String] = [])
   /// A cloth grid or a group of independent guide strands with interpolated ribbons.
   case drape(
     id: String, on: String, offset: SIMD3<Float>, width: Float, length: Float,

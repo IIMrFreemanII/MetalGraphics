@@ -22,6 +22,7 @@ struct OutlineUniforms {
 kernel void selectionClassify(
   constant OutlineUniforms &u [[buffer(13)]],
   device const uint *classes [[buffer(14)]],
+  device const uint *parts [[buffer(15)]],
   instance_acceleration_structure scene [[buffer(3)]],
   texture2d<ushort, access::write> mask [[texture(8)]],
   uint2 xy [[thread_position_in_grid]]
@@ -37,7 +38,8 @@ kernel void selectionClassify(
   intersector<instancing> nearest;
   nearest.assume_geometry_type(geometry_type::triangle);
   auto visible = nearest.intersect(r, scene, 0xFF);
-  uint visibleObject = visible.type == intersection_type::none ? 0xFFFFFFFFu : visible.user_instance_id;
+  uint visibleObject = visible.type == intersection_type::none ? 0xFFFFFFFFu
+    : parts[visible.user_instance_id + visible.geometry_id];
 
   // The nearest outlined object, through whatever stands in front of it: every triangle is a
   // candidate, and only an outlined object's is committed.
@@ -47,12 +49,12 @@ kernel void selectionClassify(
   intersection_query<instancing> query(r, scene, 0xFF, params);
   uint count = u.counts.x;
   while (query.next()) {
-    uint id = query.get_candidate_user_instance_id();
+    uint id = parts[query.get_candidate_user_instance_id() + query.get_candidate_geometry_id()];
     if (id < count && classes[id] != 0) query.commit_triangle_intersection();
   }
   ushort value = 0;
   if (query.get_committed_intersection_type() == intersection_type::triangle) {
-    uint id = query.get_committed_user_instance_id();
+    uint id = parts[query.get_committed_user_instance_id() + query.get_committed_geometry_id()];
     value = ushort(classes[id] & 3) | (id == visibleObject ? 4 : 0);
   }
   mask.write(ushort4(value, 0, 0, 0), xy);
