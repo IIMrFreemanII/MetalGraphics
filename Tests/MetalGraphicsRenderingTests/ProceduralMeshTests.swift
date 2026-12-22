@@ -265,6 +265,60 @@ final class ProceduralMeshTests: XCTestCase {
     }
     XCTAssertGreaterThanOrEqual(built, 24)
   }
+  /// Rounded rims whose corners stay square meet in creases. The ball rolls along them inside a block,
+  /// and turns about them around a pocket or an added block.
+  func testFilletsOnBevelledSquareCorners() throws {
+    typealias Size = MetalGraphicsRendering.Dimension
+    func block(_ bevel: Double) -> Extrude { Extrude(.rectangle(width: 1, depth: 1), height: 0.6, bevel: Size(bevel), rounded: 9) }
+    func joined(_ a: Extrude, _ b: (Size?) -> Extrude, _ name: String, leaks check: Bool = false) throws -> Double {
+      let round = try Geometry { a; b(0.05) }.mesh(), sharp = try Geometry { a; b(nil) }.mesh()
+      XCTAssertLessThan(opening(round), 2e-6, name)
+      XCTAssertLessThan(twist(round), 2e-6, name)
+      if check { XCTAssertEqual(leaks(round), 0, name) }
+      return volume(sharp) - volume(round, folds: 2e-5)
+    }
+    func pocket(_ bevel: Double) -> (Size?) -> Extrude {
+      { Extrude(.rectangle(width: 0.5, depth: 0.5), height: 0.6, bevel: Size(bevel), rounded: 9, fillet: $0, at: [0, 0.3, 0], operation: .subtract) }
+    }
+    let post: (Size?) -> Extrude = { Extrude(.circle(radius: 0.2), height: 1, rounded: 9, fillet: $0, at: [0, 0.3, 0]) }
+    let plain = (try joined(block(0), pocket(0), "pocket"), try joined(block(0), post, "post"))
+    // Smaller than the ball, a hair to each side of it, and larger.
+    for bevel in [0.02, 0.0499, 0.05, 0.0501, 0.12] {
+      let a = block(bevel), name = "bevel \(bevel)"
+      // Away from the creases, nothing changes.
+      XCTAssertEqual(try joined(a, pocket(bevel), name + " pocket"), plain.0, accuracy: abs(plain.0) * 0.002, name)
+      XCTAssertEqual(try joined(a, post, name + " post"), plain.1, accuracy: abs(plain.1) * 0.002, name)
+      // A bite out of a corner, a groove in a side, and a hole that leaves a wall too thin for the ball.
+      let bite = try joined(a, { Extrude(.circle(radius: 0.25), height: 0.6, rounded: 9, fillet: $0, at: [0.45, 0.3, 0.4], operation: .subtract) }, name + " bite", leaks: bevel == 0.12)
+      let groove = try joined(a, { Extrude(.rectangle(width: 0.4, depth: 2, corner: 0.1), height: 0.2, bevel: 0.06, rounded: 9, fillet: $0, at: [0.5, 0, 0], operation: .subtract) }, name + " groove")
+      let thin = try joined(a, { Extrude(.circle(radius: 0.25), height: 2, rounded: 9, fillet: $0, at: [0.18, 0, 0.12], operation: .subtract) }, name + " thin")
+      for removed in [bite, groove, thin] { XCTAssertGreaterThan(removed, 0.0005, name) }
+      // Two blocks, one over the corner of the other.
+      let corner = try joined(a, { Extrude(.rectangle(width: 0.6, depth: 0.5), height: 0.5, bevel: Size(bevel), rounded: 9, fillet: $0, at: [0.42, 0.23, 0.31]) }, name + " blocks", leaks: bevel == 0.02)
+      XCTAssertLessThan(corner, -0.0005, name)
+    }
+
+    // At random, with walls thicker than the ball or none at all. Few are refused, and none comes out open.
+    var random = SeededRandom(seed: 21), tried = 0, built = 0
+    func any(_ range: ClosedRange<Double>) -> Double { .random(in: range, using: &random) }
+    while tried < 30 {
+      let f = any(0.02...0.08), bevel = any(0.004...0.2), segments = 3 + tried % 7
+      let cut = SIMD3(any(0.1...0.4), any(0.15...0.7), any(0.1...0.4)), at = SIMD3(any(-0.5...0.5), any(-0.3...0.3), any(-0.5...0.5))
+      let walls = (0..<3).flatMap { i in [[0.5, 0.3, 0.5][i] - at[i] - cut[i], [0.5, 0.3, 0.5][i] + at[i] - cut[i]] }
+      guard walls.allSatisfy({ abs($0) > 1.2 * f }), walls.contains(where: { $0 < 0 }) else { continue }
+      tried += 1
+      do {
+        let mesh = try Geometry {
+          Extrude(.rectangle(width: 1, depth: 1), height: 0.6, bevel: Size(bevel), rounded: segments)
+          Extrude(.rectangle(width: Size(2 * cut.x), depth: Size(2 * cut.z)), height: Size(2 * cut.y), bevel: Size(min(any(0...0.1), cut.min() - 0.01)), rounded: segments, fillet: Size(f), at: at, operation: tried % 3 == 0 ? .union : .subtract)
+        }.mesh()
+        XCTAssertLessThan(opening(mesh), 1e-5, "\(tried)")
+        XCTAssertLessThan(twist(mesh), 1e-5, "\(tried)")
+        built += 1
+      } catch StudioError.invalid(let message) { XCTAssertTrue(message.contains("fillet"), message) }
+    }
+    XCTAssertGreaterThanOrEqual(built, 27)
+  }
   /// Shapes saved before the option existed open without it, and shade flat.
   func testASolidWithoutRoundingIsUnchanged() throws {
     let flat = Extrude(.rectangle(width: 1, depth: 1, corner: 0.2), height: 1, bevel: 0.1)
