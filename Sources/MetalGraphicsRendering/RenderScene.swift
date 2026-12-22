@@ -55,6 +55,8 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   public var grain: SIMD3<Float>?
   public var turned: Bool?
   public var graph: MaterialGraph?
+  /// Turns the graph's height into real relief. Nil keeps it to bumps, which only tilt the light.
+  public var relief: MaterialRelief?
   public var emissionMap: SceneImage?
   public var baseMap: SceneImage?
   public var metalRoughMap: SceneImage?
@@ -72,6 +74,7 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   var isValid: Bool {
     (0...1).contains(transmission ?? 0) && (1...3).contains(ior ?? 1.5)
       && [transmissionRoughness, coat, coatRoughness, anisotropy].allSatisfy { (0...1).contains($0 ?? 0) }
+      && relief?.isValid != false
       && grain.map { $0.isFiniteVector && simd_length($0) > 1e-6 } != false
       && [baseMap, metalRoughMap, normalMap, emissionMap].allSatisfy { $0?.valid != false }
       && baseColor.isFiniteVector && baseColor.min() >= 0 && baseColor.max() <= 1
@@ -81,7 +84,7 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
 }
 
 extension SceneMaterial {
-  var isLayered: Bool { transmissionRoughness != nil || coat != nil || coatRoughness != nil || anisotropy != nil || grain != nil || turned != nil }
+  var isLayered: Bool { transmissionRoughness != nil || coat != nil || coatRoughness != nil || anisotropy != nil || grain != nil || turned != nil || relief != nil }
 
   /// The material of a recipe or preset. Its graph is checked here.
   public init(_ finish: SurfaceFinish) throws {
@@ -95,6 +98,7 @@ extension SceneMaterial {
     anisotropy = finish.anisotropy
     grain = finish.grain
     turned = finish.turned
+    relief = finish.relief
     if let graph = finish.graph { self = try graph.resolve(self) }
     guard isValid else { throw StudioError.invalid("Invalid surface finish.") }
   }

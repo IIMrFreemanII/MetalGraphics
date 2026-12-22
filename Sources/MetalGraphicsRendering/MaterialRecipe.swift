@@ -114,6 +114,8 @@ public struct SurfaceFinish: Codable, Hashable, Sendable {
   public var emission: SIMD3<Float>?
   public var strength: Float?
   public var graph: MaterialGraph?
+  /// Makes the graph's height real relief.
+  public var relief: MaterialRelief?
   public init(color: SIMD3<Float> = [0.72, 0.75, 0.78], roughness: Float = 0.5, metallic: Float = 0) {
     self.color = color
     self.roughness = roughness
