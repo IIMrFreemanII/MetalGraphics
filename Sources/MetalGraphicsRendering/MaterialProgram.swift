@@ -15,11 +15,14 @@ struct SurfaceKey: Hashable {
   let coat, coatRoughness, anisotropy, transmissionRoughness: Float
   let grain: SIMD3<Float>
   let turned: Bool
+  let sheen, sheenRoughness, subsurface: Float
+  let sheenColor, reach: SIMD3<Float>
   let relief: MaterialRelief?
 
   init?(_ m: SceneMaterial) {
     let patterned = m.graph?.isPatterned == true
-    guard patterned || m.relief != nil || (m.coat ?? 0) > 0 || (m.anisotropy ?? 0) > 0 || (m.transmissionRoughness ?? 0) > 0 else { return nil }
+    guard patterned || m.relief != nil || (m.coat ?? 0) > 0 || (m.anisotropy ?? 0) > 0 || (m.transmissionRoughness ?? 0) > 0
+      || (m.sheen ?? 0) > 0 || (m.subsurface ?? 0) > 0 else { return nil }
     graph = patterned ? m.graph : nil
     coat = m.coat ?? 0
     coatRoughness = m.coatRoughness ?? 0.03
@@ -27,7 +30,27 @@ struct SurfaceKey: Hashable {
     transmissionRoughness = m.transmissionRoughness ?? 0
     grain = m.grain ?? [1, 0, 0]
     turned = m.turned == true
+    sheen = m.sheen ?? 0
+    sheenRoughness = m.sheenRoughness ?? 0.5
+    sheenColor = m.sheenColor ?? .one
+    subsurface = m.subsurface ?? 0
+    reach = m.subsurfaceRadius ?? SceneMaterial.skinReach
     relief = m.relief
+  }
+
+  /// The sheen's colour (as roots of linear light) and strength, its roughness and the share of light that
+  /// goes under the surface, then the longest way there and the others as parts of it.
+  private var soft: SIMD4<UInt32> {
+    func bytes(_ v: SIMD4<Float>) -> UInt32 {
+      let b = SIMD4<UInt32>((simd_clamp(v, .zero, .one) * 255).rounded(.toNearestOrEven))
+      return b.x | b.y << 8 | b.z << 16 | b.w << 24
+    }
+    func short(_ v: Float) -> UInt32 { UInt32((min(1, max(0, v)) * 65535).rounded()) }
+    let c = SIMD3((0..<3).map { i -> Float in
+      let v = sheenColor[i]
+      return (v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)).squareRoot()
+    }), far = reach.max()
+    return [bytes(SIMD4(c, sheen)), short(sheenRoughness) | short(subsurface) << 16, far.bitPattern, bytes(SIMD4(reach / far, 0))]
   }
 
   /// Two rows for the whole surface, the steps of its look, then those of its height alone, which
@@ -39,13 +62,17 @@ struct SurfaceKey: Hashable {
     let length = simd_length(grain)
     var steps = [
       MaterialStep(code: [turned ? 1 : 0, 0, 0, 0], data: [coat, coatRoughness, anisotropy, transmissionRoughness]),
-      MaterialStep(code: .zero, data: SIMD4(length > 0 ? grain / length : [1, 0, 0], 0)),
+      MaterialStep(code: soft, data: SIMD4(length > 0 ? grain / length : [1, 0, 0], 0)),
     ]
+    if sheen > 0 || subsurface > 0 { steps[0].code.y = 2 }
     if let relief { steps[1].data.w = try relief.reach(graph).gain }
     guard let graph else { return (steps, 0, 0) }
     let compiler = try MaterialCompiler(graph, pictures)
     let surface = try compiler.surface(), height = try compiler.height()
-    steps[0].code.y = compiler.drives(["emission", "strength", "ior", "anisotropy"]) ? 1 : 0
+    // Bit 0: what varies does not fit one remembered point. Bit 1: it is cloth or skin.
+    let fuzzy = compiler.drives(["sheen", "sheenRoughness", "subsurface"])
+    if fuzzy || compiler.drives(["emission", "strength", "ior", "anisotropy"]) { steps[0].code.y |= 1 }
+    if fuzzy { steps[0].code.y |= 2 }
     // Its z is the number of the table that says what its bumps lose with distance (`BumpFades`).
     steps[0].code.w = compiler.drives(["normal"]) ? 1 : 0
     steps += surface.constants + surface.steps + height.constants + height.steps
@@ -148,7 +175,7 @@ private struct MaterialCompiler {
   /// The order of `Socket` in the shader.
   private static let order = [
     "baseColor", "roughness", "metallic", "emission", "strength", "transmission", "ior", "coat", "coatRoughness",
-    "anisotropy", "transmissionRoughness", "normal",
+    "anisotropy", "transmissionRoughness", "normal", "sheen", "sheenRoughness", "subsurface",
   ]
 
   /// Whether any of these sockets varies.
@@ -438,6 +465,9 @@ extension MaterialGraph {
       case "coat": m.coat = v.x
       case "coatRoughness": m.coatRoughness = v.x
       case "anisotropy": m.anisotropy = v.x
+      case "sheen": m.sheen = v.x
+      case "sheenRoughness": m.sheenRoughness = v.x
+      case "subsurface": m.subsurface = v.x
       case "height", "normal": break
       default: throw invalid
       }

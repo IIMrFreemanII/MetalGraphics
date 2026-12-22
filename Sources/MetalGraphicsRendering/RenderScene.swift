@@ -54,6 +54,17 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   public var anisotropy: Float?
   public var grain: SIMD3<Float>?
   public var turned: Bool?
+  /// The soft glow of cloth, 0...1: fibres that stand up catch the light at the edge of a shape. It has a
+  /// colour of its own (display sRGB, white when nil), and the rougher it is the wider it spreads (0.5 when nil).
+  public var sheen: Float?
+  public var sheenColor: SIMD3<Float>?
+  public var sheenRoughness: Float?
+  /// How much of the light goes into the surface and comes out beside, 0...1, as in skin and wax. It
+  /// takes on the base colour on its way. Meant for closed meshes.
+  public var subsurface: Float?
+  /// How far red, green and blue go in there, in metres. `SceneMaterial.skinReach` when nil.
+  public var subsurfaceRadius: SIMD3<Float>?
+  public static let skinReach: SIMD3<Float> = [0.0037, 0.0014, 0.0007]
   public var graph: MaterialGraph?
   /// Turns the graph's height into real relief. Nil keeps it to bumps, which only tilt the light.
   public var relief: MaterialRelief?
@@ -73,8 +84,10 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
 
   var isValid: Bool {
     (0...1).contains(transmission ?? 0) && (1...3).contains(ior ?? 1.5)
-      && [transmissionRoughness, coat, coatRoughness, anisotropy].allSatisfy { (0...1).contains($0 ?? 0) }
+      && [transmissionRoughness, coat, coatRoughness, anisotropy, sheen, sheenRoughness, subsurface].allSatisfy { (0...1).contains($0 ?? 0) }
       && relief?.isValid != false
+      && sheenColor.map { $0.isFiniteVector && $0.min() >= 0 && $0.max() <= 1 } != false
+      && subsurfaceRadius.map { $0.isFiniteVector && $0.min() >= 0.000001 && $0.max() <= 1 } != false
       && grain.map { $0.isFiniteVector && simd_length($0) > 1e-6 } != false
       && [baseMap, metalRoughMap, normalMap, emissionMap].allSatisfy { $0?.valid != false }
       && baseColor.isFiniteVector && baseColor.min() >= 0 && baseColor.max() <= 1
@@ -84,7 +97,8 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
 }
 
 extension SceneMaterial {
-  var isLayered: Bool { transmissionRoughness != nil || coat != nil || coatRoughness != nil || anisotropy != nil || grain != nil || turned != nil || relief != nil }
+  var isLayered: Bool { transmissionRoughness != nil || coat != nil || coatRoughness != nil || anisotropy != nil || grain != nil || turned != nil || relief != nil
+    || sheen != nil || subsurface != nil }
 
   /// The material of a recipe or preset. Its graph is checked here.
   public init(_ finish: SurfaceFinish) throws {
@@ -98,6 +112,11 @@ extension SceneMaterial {
     anisotropy = finish.anisotropy
     grain = finish.grain
     turned = finish.turned
+    sheen = finish.sheen
+    sheenColor = finish.sheenColor
+    sheenRoughness = finish.sheenRoughness
+    subsurface = finish.subsurface
+    subsurfaceRadius = finish.subsurfaceRadius
     relief = finish.relief
     if let graph = finish.graph { self = try graph.resolve(self) }
     guard isValid else { throw StudioError.invalid("Invalid surface finish.") }
@@ -391,12 +410,12 @@ public struct RenderScene: Equatable, Sendable {
   }
 
   /// Whether the scene holds what an app from before version 5 would lose or fail to read: relief, the
-  /// patterns that came with it, pictures of a file or large ones, and meshes saved as bytes.
+  /// patterns that came with it, cloth and skin, pictures of a file or large ones, and meshes saved as bytes.
   private var isRecent: Bool {
     func large(_ image: SceneImage?) -> Bool { image.map { $0.file != nil || $0.pixels.count >= 65536 } == true }
     func recent(_ material: SceneMaterial) -> Bool {
-      material.relief != nil || [material.baseMap, material.metalRoughMap, material.normalMap, material.emissionMap].contains(where: large)
-        || material.graph?.nodes.contains { [.bands, .knurl, .weave, .image].contains($0.kind) || $0.inputs["normal"] != nil } == true
+      material.relief != nil || material.sheen != nil || material.subsurface != nil || [material.baseMap, material.metalRoughMap, material.normalMap, material.emissionMap].contains(where: large)
+        || material.graph?.nodes.contains { [.bands, .knurl, .weave, .image].contains($0.kind) || !Set($0.inputs.keys).isDisjoint(with: ["normal", "sheen", "sheenRoughness", "subsurface"]) } == true
     }
     return large(world?.image) || objects.contains { object in
       recent(object.material) || object.mesh?.isPacked == true
