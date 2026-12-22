@@ -23,6 +23,8 @@ public struct MaterialGraph: Codable, Sendable, Hashable {
       case bands, knurl, weave
       /// Wear, each 0...1: how closed in a point is, how near an edge, how far it faces an axis.
       case corners, edges, facing
+      /// A picture laid onto the surface: a colour, a number, a height 0...1 or, for `normal`, a tilt.
+      case image
       case add, subtract, power, minimum, maximum, range, ramp
     }
     public var id: String
@@ -34,11 +36,13 @@ public struct MaterialGraph: Codable, Sendable, Hashable {
     public var settings: [String: Float]?
     /// The colours of a `ramp`, in order of position.
     public var stops: [Stop]?
+    /// The picture of an `image`. Without one the node is an even grey.
+    public var image: SceneImage?
     /// A name for a colour or value that is one of the material's own controls.
     public var label: String?
     public init(
       _ id: String, _ kind: Kind, value: SIMD3<Float> = .zero, inputs: [String: String] = [:],
-      settings: [String: Float]? = nil, stops: [Stop]? = nil, label: String? = nil
+      settings: [String: Float]? = nil, stops: [Stop]? = nil, label: String? = nil, image: SceneImage? = nil
     ) {
       self.id = id
       self.kind = kind
@@ -47,6 +51,7 @@ public struct MaterialGraph: Codable, Sendable, Hashable {
       self.settings = settings
       self.stops = stops
       self.label = label
+      self.image = image
     }
   }
   public var nodes: [Node]
@@ -75,6 +80,8 @@ public enum PatternLay: Int, CaseIterable, Sendable {
   case around
   /// Around the axis on a face that looks along it, as the letters of a tyre.
   case disc
+  /// By the texture coordinates of the mesh. Only for an `image`.
+  case mapped
 }
 
 extension MaterialGraph.Node.Kind {
@@ -95,12 +102,19 @@ extension MaterialGraph.Node.Kind {
     // is on top when threads is 1.
     case .weave: Self.lay(1200) + [.init("style", 0, 0...2), .init("threads", 0, 0...1)]
     case .corners, .edges: [.init("distance", 0.01, 0.0001...10)]
+    // How wide the picture is, in metres, and how it lies (`PatternLay`). `around` is how many fit the
+    // whole way around the axis or, by texture coordinates, across the mesh's square. Once shows it a
+    // single time and nothing beside it; start is where its lower edge lies along the axis or, on a
+    // disc, away from it.
+    case .image:
+      [.init("size", 0.5, 0.0005...100), .init("lay", 0, 0...Float(PatternLay.mapped.rawValue)), .init("around", 1, 1...1000),
+       .init("angle", 0, -180...180), .init("once", 0, 0...1), .init("start", 0, -100...100)]
     case .range: [.init("from", 0, -100...100), .init("to", 1, -100...100)]
     default: []
     }
   }
   private static func lay(_ scale: Float) -> [NodeSetting] {
-    [.init("scale", scale, 0.01...20000), .init("lay", 0, 0...Float(PatternLay.allCases.count - 1)), .init("around", 24, 1...20000)]
+    [.init("scale", scale, 0.01...20000), .init("lay", 0, 0...Float(PatternLay.disc.rawValue)), .init("around", 24, 1...20000)]
   }
 
   /// The links this kind of node must have, then those it may have.
@@ -111,15 +125,129 @@ extension MaterialGraph.Node.Kind {
     case .mix: (["a", "b", "factor"], [])
     case .power: (["value", "exponent"], [])
     case .range, .ramp: (["value"], [])
-    case .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave: ([], ["position"])
+    case .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave, .image: ([], ["position"])
     case .output: (["surface"], [])
     case .principled, .glass, .emission: ([], Self.surfaceSockets)
     }
   }
   public static let surfaceSockets = [
     "baseColor", "roughness", "metallic", "coat", "coatRoughness", "anisotropy", "transmission",
-    "transmissionRoughness", "ior", "emission", "strength", "height",
+    "transmissionRoughness", "ior", "emission", "strength", "normal", "height",
   ]
+}
+
+/// A picture of a material or of the sky: the bytes of an image file as they were, or scene-linear
+/// RGBA half pixels.
+public struct SceneImage: Hashable, Sendable {
+  /// What the numbers in a file mean.
+  public enum Role: String, Codable, CaseIterable, Sendable {
+    /// Colours as a display shows them.
+    case color
+    /// Plain numbers: roughness, metalness, a mask.
+    case data
+    /// How the surface leans. Red is to the right, green is up.
+    case normal
+    /// Grey: its darkest place is 0 and its brightest 1. Read at 16 bits.
+    case height
+    /// The light of a sky, as bright as it is.
+    case light
+  }
+  public let id: UUID
+  public let width, height: Int
+  /// Empty for the picture of a file.
+  public let pixels: Data
+  public let file: Data?
+  public let role: Role?
+  /// What stands for the picture where it cannot be shown: its average, 0...1, as its node gives it.
+  public let average: SIMD3<Float>
+
+  init(id: UUID = UUID(), width: Int, height: Int, pixels: Data = Data(), file: Data? = nil, role: Role? = nil, average: SIMD3<Float> = [0.5, 0.5, 0.5]) {
+    self.id = id
+    self.width = width
+    self.height = height
+    self.pixels = pixels
+    self.file = file
+    self.role = role
+    self.average = average
+  }
+
+  /// A picture never changes, so its id stands for its bytes: materials are compared every frame.
+  public static func == (a: Self, b: Self) -> Bool {
+    a.id == b.id && a.width == b.width && a.height == b.height && a.role == b.role && a.pixels.count == b.pixels.count
+      && a.file?.count == b.file?.count
+  }
+  public func hash(into h: inout Hasher) { h.combine(id) }
+}
+
+/// The pictures of a file, each kept once however many materials show it. Under `key` in a coder's
+/// `userInfo`, materials write only the id of a picture and find it here when they are read.
+public final class SceneImages: @unchecked Sendable {
+  public static let key = CodingUserInfoKey(rawValue: "MetalGraphics.sceneImages")!
+  public var all: [UUID: SceneImage]
+  public init(_ images: [SceneImage] = []) { all = Dictionary(images.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+
+  /// A picture with its bytes.
+  struct Whole: Codable {
+    let image: SceneImage
+    init(_ image: SceneImage) { self.image = image }
+    init(from decoder: any Decoder) throws { image = try SceneImage(whole: decoder) }
+    func encode(to encoder: any Encoder) throws { try image.encodeWhole(to: encoder, packed: true) }
+  }
+}
+
+extension SceneImage: Codable {
+  private enum CodingKeys: String, CodingKey { case id, width, height, pixels, packed, file, role, average }
+
+  public init(from decoder: any Decoder) throws {
+    if let known = decoder.userInfo[SceneImages.key] as? SceneImages {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      if let image = known.all[try c.decode(UUID.self, forKey: .id)] { self = image; return }
+      guard c.contains(.pixels) || c.contains(.packed) || c.contains(.file) else {
+        throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "The picture is not in this file.")
+      }
+    }
+    try self.init(whole: decoder)
+  }
+  public func encode(to encoder: any Encoder) throws {
+    guard let known = encoder.userInfo[SceneImages.key] as? SceneImages else { return try encodeWhole(to: encoder, packed: false) }
+    known.all[id] = self
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(id, forKey: .id)
+    try c.encode(width, forKey: .width)
+    try c.encode(height, forKey: .height)
+    try c.encodeIfPresent(role, forKey: .role)
+  }
+
+  fileprivate init(whole decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let width = try c.decode(Int.self, forKey: .width), height = try c.decode(Int.self, forKey: .height)
+    var pixels = try c.decodeIfPresent(Data.self, forKey: .pixels) ?? Data()
+    if let packed = try c.decodeIfPresent(Data.self, forKey: .packed) {
+      guard let raw = try? (packed as NSData).decompressed(using: .lzfse) else {
+        throw DecodingError.dataCorruptedError(forKey: .packed, in: c, debugDescription: "Damaged picture.")
+      }
+      pixels = raw as Data
+    }
+    self.init(
+      id: try c.decode(UUID.self, forKey: .id), width: width, height: height, pixels: pixels,
+      file: try c.decodeIfPresent(Data.self, forKey: .file), role: try c.decodeIfPresent(Role.self, forKey: .role),
+      average: try c.decodeIfPresent(SIMD3<Float>.self, forKey: .average) ?? [0.5, 0.5, 0.5])
+  }
+  fileprivate func encodeWhole(to encoder: any Encoder, packed: Bool) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(id, forKey: .id)
+    try c.encode(width, forKey: .width)
+    try c.encode(height, forKey: .height)
+    if let file {
+      try c.encode(file, forKey: .file)
+      try c.encodeIfPresent(role, forKey: .role)
+      try c.encode(average, forKey: .average)
+    } else if packed, let small = try? (pixels as NSData).compressed(using: .lzfse) {
+      try c.encode(small as Data, forKey: .packed)
+    } else {
+      try c.encode(pixels, forKey: .pixels)
+    }
+  }
 }
 
 /// Real relief: a material's `height` moves the surface instead of only tilting the light on it.
@@ -471,6 +599,18 @@ public struct SurfaceWriter {
     scale: Float, style: Float = 0, threads: Bool = false, lay: PatternLay = .sides, axis: SIMD3<Float> = [0, 1, 0], around: Float = 24,
     at: String? = nil
   ) -> String { laid(.weave, lay, axis, around, scale, at, ["style": style, "threads": threads ? 1 : 0]) }
+
+  /// A picture `size` metres wide. See `Kind.settings` for the rest.
+  public mutating func image(
+    _ image: SceneImage, size: Float = 0.5, lay: PatternLay = .sides, axis: SIMD3<Float> = [0, 1, 0], around: Float = 1,
+    angle: Float = 0, once: Bool = false, start: Float = 0, at: String? = nil
+  ) -> String {
+    let id = put(.image, axis, at.map { ["position": $0] } ?? [:], [
+      "size": size, "lay": Float(lay.rawValue), "around": around, "angle": angle, "once": once ? 1 : 0, "start": start,
+    ])
+    nodes[nodes.count - 1].image = image
+    return id
+  }
 
   /// How closed in a point is by what lies within so many metres, its own part or another.
   public mutating func corners(within distance: Float) -> String { put(.corners, .zero, [:], ["distance": distance]) }

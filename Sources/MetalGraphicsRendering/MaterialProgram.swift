@@ -33,7 +33,9 @@ struct SurfaceKey: Hashable {
   /// Two rows for the whole surface, the steps of its look, then those of its height alone, which
   /// the shader runs at two more points to find the slope of small bumps. A part's rows are its
   /// constants and then its steps; `surface` and `height` hold both counts, the steps shifted by 16.
-  func program() throws -> (steps: [MaterialStep], surface: UInt32, height: UInt32) {
+  ///
+  /// `pictures` numbers the pictures the shader has at hand.
+  func program(_ pictures: [UUID: UInt32] = [:]) throws -> (steps: [MaterialStep], surface: UInt32, height: UInt32) {
     let length = simd_length(grain)
     var steps = [
       MaterialStep(code: [turned ? 1 : 0, 0, 0, 0], data: [coat, coatRoughness, anisotropy, transmissionRoughness]),
@@ -41,7 +43,7 @@ struct SurfaceKey: Hashable {
     ]
     if let relief { steps[1].data.w = try relief.reach(graph).gain }
     guard let graph else { return (steps, 0, 0) }
-    let compiler = try MaterialCompiler(graph)
+    let compiler = try MaterialCompiler(graph, pictures)
     let surface = try compiler.surface(), height = try compiler.height()
     steps[0].code.y = compiler.drives(["emission", "strength", "ior", "anisotropy"]) ? 1 : 0
     steps += surface.constants + surface.steps + height.constants + height.steps
@@ -61,10 +63,10 @@ extension MaterialRelief {
   }
 
   /// The steps that move the points of a cut surface.
-  func program(_ graph: MaterialGraph?) throws -> (steps: [MaterialStep], counts: UInt32, gain: Float, top: Float) {
+  func program(_ graph: MaterialGraph?, _ pictures: [UUID: UInt32]) throws -> (steps: [MaterialStep], counts: UInt32, gain: Float, top: Float) {
     let (gain, top) = try reach(graph)
     guard let graph, graph.isPatterned else { return ([], 0, gain, top) }
-    let part = try MaterialCompiler(graph).height()
+    let part = try MaterialCompiler(graph, pictures).height()
     return (part.constants + part.steps, UInt32(part.constants.count) | UInt32(part.steps.count) << 16, gain, top)
   }
 }
@@ -82,16 +84,25 @@ extension MaterialGraph.Node.Kind {
   /// Varies from point to point. Everything else is only as varied as what feeds it.
   var isPattern: Bool {
     switch self {
-    case .position, .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave, .corners, .edges, .facing: true
+    case .position, .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave, .image, .corners, .edges, .facing: true
     default: false
     }
   }
   var isSurface: Bool { self == .principled || self == .glass || self == .emission }
 }
 
+extension MaterialGraph.Node {
+  /// An `image` without a picture is as even as a plain colour.
+  var isPattern: Bool { kind == .image ? image != nil : kind.isPattern }
+  /// A picture that follows the mesh's texture coordinates.
+  var isMapped: Bool { kind == .image && image != nil && (settings?["lay"] ?? 0).rounded() == Float(PatternLay.mapped.rawValue) }
+}
+
 extension MaterialGraph {
   /// Whether any node varies across the surface.
-  public var isPatterned: Bool { nodes.contains { $0.kind.isPattern } }
+  public var isPatterned: Bool { nodes.contains { $0.isPattern } }
+  /// Whether the texture coordinates of the mesh matter to it.
+  var isMapped: Bool { nodes.contains { $0.isMapped } }
 
   /// The surface's own controls: its labelled colours and values.
   public var controls: [Node] { nodes.filter { $0.label != nil && ($0.kind == .color || $0.kind == .value) } }
@@ -106,8 +117,10 @@ private struct MaterialCompiler {
   private let surfaceNode: MaterialGraph.Node
   private let typical: [String: SIMD3<Float>]
   private let depth: [String: Int]
+  private let pictures: [UUID: UInt32]
 
-  init(_ graph: MaterialGraph) throws {
+  init(_ graph: MaterialGraph, _ pictures: [UUID: UInt32] = [:]) throws {
+    self.pictures = pictures
     let nodes = Dictionary(graph.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     guard let output = graph.nodes.first(where: { $0.kind == .output })?.inputs["surface"], let node = nodes[output] else {
       throw StudioError.invalid("The material has no surface.")
@@ -133,7 +146,7 @@ private struct MaterialCompiler {
   /// The order of `Socket` in the shader.
   private static let order = [
     "baseColor", "roughness", "metallic", "emission", "strength", "transmission", "ior", "coat", "coatRoughness",
-    "anisotropy", "transmissionRoughness",
+    "anisotropy", "transmissionRoughness", "normal",
   ]
 
   /// Whether any of these sockets varies.
@@ -170,6 +183,7 @@ private struct MaterialCompiler {
         switch n.kind {
         case .position: r = (SIMD3(repeating: -.infinity), SIMD3(repeating: .infinity))
         case .corners, .edges, .facing: r = (typical[id] ?? .zero, typical[id] ?? .zero)
+        case .image where n.image?.role == .normal: r = (SIMD3(repeating: -5), SIMD3(repeating: 5))
         case .add: r = (read("a").low + read("b").low, read("a").high + read("b").high)
         case .subtract: r = (read("a").low - read("b").high, read("a").high - read("b").low)
         case .multiply:
@@ -204,7 +218,7 @@ private struct MaterialCompiler {
   private func varies(_ id: String, _ memo: inout [String: Bool]) -> Bool {
     if let known = memo[id] { return known }
     guard let n = table[id] else { return false }
-    var result = n.kind.isPattern
+    var result = n.isPattern
     for input in n.inputs.values where varies(input, &memo) { result = true }
     memo[id] = result
     return result
@@ -280,6 +294,14 @@ private struct MaterialCompiler {
         result.append(.init(code: [kind, r, sources, placed | UInt32(setting(1).rounded()) << 4], data: SIMD4(axis, setting(0))))
         let own = (3..<n.kind.settings.count).map(setting) + [0, 0, 0]
         result.append(.init(code: .zero, data: [setting(2).rounded(), own[0], own[1], own[2]]))
+      case .image:
+        // code.w: bit 0 the position, 4 to 6 how it lies, 8 whether it shows only once.
+        let picture = n.image!, role = SceneImage.Role.allCases.firstIndex(of: picture.role ?? .color)!
+        let options = placed | UInt32(setting(1).rounded()) << 4 | (setting(4) >= 0.5 ? 256 : 0)
+        result.append(.init(code: [22, r, sources, options], data: SIMD4(axis, 1 / setting(0))))
+        result.append(.init(
+          code: [pictures[picture.id] ?? 0, UInt32(role), 0, 0],
+          data: [setting(2).rounded(), setting(3) * .pi / 180, setting(5), Float(picture.height) / Float(picture.width)]))
       case .add: result.append(.init(code: [6, r, sources, 0], data: .zero))
       case .subtract: result.append(.init(code: [7, r, sources, 0], data: .zero))
       case .multiply: result.append(.init(code: [8, r, sources, 0], data: .zero))
@@ -340,6 +362,7 @@ extension MaterialGraph {
     case .value: v = SIMD3(repeating: n.value.x)
     case .position, .scratches, .corners, .edges: v = .zero
     case .noise, .cells, .brushed: v = SIMD3(repeating: 0.5)
+    case .image: v = n.image.map { $0.role == .normal ? .zero : $0.average } ?? SIMD3(repeating: 0.5)
     case .facing: v = SIMD3(repeating: 0.25)
     case .bands: v = SIMD3(repeating: n.settings?["fill"] ?? 0.5)
     case .knurl: v = SIMD3(repeating: 0.4)
@@ -400,7 +423,7 @@ extension MaterialGraph {
     let patterned = isPatterned
     for (socket, input) in bsdf.inputs {
       var v = try Self.typical(input, table, &memo)
-      if patterned && !["strength", "ior", "height"].contains(socket) { v = simd_clamp(v, .zero, .one) }
+      if patterned && !["strength", "ior", "height", "normal"].contains(socket) { v = simd_clamp(v, .zero, .one) }
       switch socket {
       case "baseColor": m.baseColor = v
       case "roughness": m.roughness = v.x
@@ -413,7 +436,7 @@ extension MaterialGraph {
       case "coat": m.coat = v.x
       case "coatRoughness": m.coatRoughness = v.x
       case "anisotropy": m.anisotropy = v.x
-      case "height": break
+      case "height", "normal": break
       default: throw invalid
       }
     }

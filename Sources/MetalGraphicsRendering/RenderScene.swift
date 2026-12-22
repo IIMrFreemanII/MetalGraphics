@@ -314,6 +314,45 @@ public struct RenderScene: Equatable, Sendable {
     var lights: [SceneLight]?
     var lightDirection: SIMD3<Float>?
     var shadowsEnabled: Bool
+
+    private enum CodingKeys: String, CodingKey { case timing, world, version, objects, lights, lightDirection, shadowsEnabled, images }
+    init(timing: ShotTiming?, world: StudioWorld?, version: Int, objects: [SceneObject], lights: [SceneLight]?, shadowsEnabled: Bool) {
+      self.timing = timing
+      self.world = world
+      self.version = version
+      self.objects = objects
+      self.lights = lights
+      self.shadowsEnabled = shadowsEnabled
+    }
+    /// The pictures come first when reading and last when writing: the materials between name them.
+    init(from decoder: any Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      if let images = try c.decodeIfPresent([SceneImages.Whole].self, forKey: .images) {
+        let known = decoder.userInfo[SceneImages.key] as? SceneImages
+        for whole in images { known?.all[whole.image.id] = whole.image }
+      }
+      timing = try c.decodeIfPresent(ShotTiming.self, forKey: .timing)
+      world = try c.decodeIfPresent(StudioWorld.self, forKey: .world)
+      version = try c.decode(Int.self, forKey: .version)
+      objects = try c.decode([SceneObject].self, forKey: .objects)
+      lights = try c.decodeIfPresent([SceneLight].self, forKey: .lights)
+      lightDirection = try c.decodeIfPresent(SIMD3<Float>.self, forKey: .lightDirection)
+      shadowsEnabled = try c.decode(Bool.self, forKey: .shadowsEnabled)
+    }
+    func encode(to encoder: any Encoder) throws {
+      var c = encoder.container(keyedBy: CodingKeys.self)
+      try c.encodeIfPresent(timing, forKey: .timing)
+      try c.encodeIfPresent(world, forKey: .world)
+      try c.encode(version, forKey: .version)
+      try c.encode(objects, forKey: .objects)
+      try c.encodeIfPresent(lights, forKey: .lights)
+      try c.encodeIfPresent(lightDirection, forKey: .lightDirection)
+      try c.encode(shadowsEnabled, forKey: .shadowsEnabled)
+      if let known = encoder.userInfo[SceneImages.key] as? SceneImages, !known.all.isEmpty {
+        let images = known.all.values.sorted { $0.id.uuidString < $1.id.uuidString }
+        try c.encode(images.map(SceneImages.Whole.init), forKey: .images)
+      }
+    }
   }
 
   private struct FileError: LocalizedError {
@@ -327,7 +366,9 @@ public struct RenderScene: Equatable, Sendable {
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
     guard (1...5).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
-    let file = try JSONDecoder().decode(FileContents.self, from: data)
+    let decoder = JSONDecoder()
+    decoder.userInfo[SceneImages.key] = SceneImages()
+    let file = try decoder.decode(FileContents.self, from: data)
     var scene: Self
     if version == 1 {
       guard let direction = file.lightDirection else { throw FileError(message: "The scene file has no light direction.") }
@@ -350,12 +391,14 @@ public struct RenderScene: Equatable, Sendable {
   }
 
   /// Whether the scene holds what an app from before version 5 would lose or fail to read: relief, the
-  /// patterns that came with it, and meshes saved as bytes.
+  /// patterns that came with it, pictures of a file or large ones, and meshes saved as bytes.
   private var isRecent: Bool {
+    func large(_ image: SceneImage?) -> Bool { image.map { $0.file != nil || $0.pixels.count >= 65536 } == true }
     func recent(_ material: SceneMaterial) -> Bool {
-      material.relief != nil || material.graph?.nodes.contains { [.bands, .knurl, .weave].contains($0.kind) } == true
+      material.relief != nil || [material.baseMap, material.metalRoughMap, material.normalMap, material.emissionMap].contains(where: large)
+        || material.graph?.nodes.contains { [.bands, .knurl, .weave, .image].contains($0.kind) || $0.inputs["normal"] != nil } == true
     }
-    return objects.contains { object in
+    return large(world?.image) || objects.contains { object in
       recent(object.material) || object.mesh?.isPacked == true
         || object.assembly.map { assembly in
           (assembly.materials ?? [:]).values.contains(where: recent) || assembly.definition.materials.values.contains(where: recent)
@@ -368,8 +411,10 @@ public struct RenderScene: Equatable, Sendable {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, version: isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, lightDirection: nil, shadowsEnabled: shadowsEnabled)
+    let file = FileContents(timing: animated ? timing : nil, world: world, version: isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
     let encoder = JSONEncoder()
+    // Older apps look for the pixels in each material.
+    if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(file).write(to: url, options: .atomic)
   }
@@ -437,8 +482,10 @@ public struct RenderScene: Equatable, Sendable {
         }
       }
       let material = object.material
-      for case let image? in [material.baseMap, material.metalRoughMap, material.normalMap, material.emissionMap] {
-        if let cached = images.updateValue(image, forKey: image.id), cached != image {
+      let pictures = [material.baseMap, material.metalRoughMap, material.normalMap, material.emissionMap] + (material.graph?.nodes.map(\.image) ?? [])
+      for case let image? in pictures {
+        guard image.valid else { throw FileError(message: "Invalid image.") }
+        if let cached = images.updateValue(image, forKey: image.id), cached != image || cached.pixels != image.pixels || cached.file != image.file {
           throw FileError(message: "Conflicting pixels for a shared image.")
         }
       }

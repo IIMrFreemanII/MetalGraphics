@@ -53,6 +53,8 @@ struct ReliefCut: Hashable {
   let band: Float
   let detail: Float
   let limit: Int
+  /// Whether its height follows texture coordinates, so that both sides of a seam have to agree.
+  let mapped: Bool
   let view: ReliefView?
   /// Only a view needs to know where the object is.
   let place: SceneTransform?
@@ -64,6 +66,7 @@ struct ReliefCut: Hashable {
     band = exp2(ceil(log2(1.5 * relief.depth)))
     detail = relief.detail
     limit = policy.limit
+    mapped = object.material.graph?.isMapped == true
     self.view = policy.followsCamera && object.mesh?.copies == nil ? view : nil
     place = self.view == nil ? nil : object.transform
   }
@@ -87,6 +90,7 @@ struct ReliefSeed {
   /// The way it moves, the same for every triangle that meets it smoothly, and how large triangles are here.
   var d: SIMD4<Float>
   /// The way it moves where it lies on a sharp edge: all sides of the edge move their full depth.
+  /// Then how many of the squares of texture coordinates there are to a metre here.
   var m: SIMD4<Float>
 }
 /// A triangle of the part: its corners, then how many pieces the sides AB, AC and BC are cut into. BC
@@ -111,8 +115,12 @@ struct ReliefPatch {
   /// First face, faces.
   var faces: SIMD4<UInt32>
 }
-/// A sharp edge: its ends, and how they move. `studio::Crease`.
-struct ReliefCrease { var a, b, ma, mb: SIMD4<Float> }
+/// A sharp edge or a seam: its ends, and how they move. `studio::Crease`.
+struct ReliefCrease {
+  var a, b, ma, mb: SIMD4<Float>
+  /// The texture coordinates of its two sides at each end, and the two that speak for the place there.
+  var ua = SIMD4<Float>.zero, ub = SIMD4<Float>.zero, ca = SIMD4<Float>.zero, cb = SIMD4<Float>.zero
+}
 
 /// The rows of a cut triangle. Row 0 is corner A alone and the last row is side BC.
 enum ReliefRows {
@@ -143,6 +151,7 @@ struct ReliefPlan {
   private let model: simd_float4x4
   private let scale: SIMD3<Float>
   private let band: Float
+  private let mapped: Bool
 
   /// `positions` and the rest are as the mesh has them; `cut.scale` turns them into metres.
   init(positions: [SIMD3<Float>], normals: [SIMD3<Float>], uv: [SIMD2<Float>], indices: ArraySlice<UInt32>, cut: ReliefCut,
@@ -151,6 +160,7 @@ struct ReliefPlan {
     model = cut.place?.matrix ?? matrix_identity_float4x4
     scale = cut.scale
     band = cut.band
+    mapped = cut.mapped
     let count = positions.count
     // Points in one place, and the normals that meet there. Those within 30 degrees are one side.
     var place = [Int32](repeating: 0, count: count), side = [Int32](repeating: 0, count: count)
@@ -202,8 +212,9 @@ struct ReliefPlan {
     for j in stride(from: 0, to: indices.count, by: 3) {
       corners.append([indices[base + j], indices[base + j + 1], indices[base + j + 2]])
     }
-    try findCreases(place, side, cancelled)
-    try split(cut.detail, cancelled)
+    if mapped { spreadCoordinates(place, first.count) }
+    try findCreases(place, side, first.count, cancelled)
+    try split(cut.detail, &place, first.count, cancelled)
   }
 
   /// A way to move that takes every side of an edge or corner along its own normal by the same amount.
@@ -227,8 +238,34 @@ struct ReliefPlan {
     return min(max(view.size(at: SIMD3(world.x, world.y, world.z), facing: length > 0 ? n / length : .zero), 0.00002), 0.05)
   }
 
-  private mutating func findCreases(_ place: [Int32], _ side: [Int32], _ cancelled: (() -> Bool)?) throws {
-    struct Edge { var key: UInt64; var low, high: Int32; var sharp: Bool }
+  private func uv(_ i: Int) -> SIMD2<Float> { [seeds[i].p.w, seeds[i].n.w] }
+
+  /// How densely the texture lies at each place, the same for all triangles that meet there.
+  private mutating func spreadCoordinates(_ place: [Int32], _ places: Int) {
+    var area = [SIMD2<Float>](repeating: .zero, count: places)
+    for c in corners {
+      let a = seeds[Int(c.x)].p, e = seeds[Int(c.y)].p - a, f = seeds[Int(c.z)].p - a
+      let u = uv(Int(c.y)) - uv(Int(c.x)), v = uv(Int(c.z)) - uv(Int(c.x))
+      let here = SIMD2(abs(u.x * v.y - u.y * v.x), simd_length(simd_cross(SIMD3(e.x, e.y, e.z), SIMD3(f.x, f.y, f.z))))
+      for k in 0..<3 { area[Int(place[Int(c[k])])] += here }
+    }
+    for i in place.indices {
+      let a = area[Int(place[i])]
+      seeds[i].m.w = a.y > 0 ? (a.x / a.y).squareRoot() : 0
+    }
+  }
+
+  private mutating func findCreases(_ place: [Int32], _ side: [Int32], _ places: Int, _ cancelled: (() -> Bool)?) throws {
+    struct Edge { var key: UInt64; var low, high: Int32; var sharp: Bool; var from, to: UInt32 }
+    // Where several seams meet, all of them end in the height of the same two sides.
+    var pairs = [SIMD4<Float>]()
+    if mapped {
+      pairs = [SIMD4<Float>](repeating: SIMD4(repeating: .nan), count: places)
+      for i in place.indices {
+        let p = Int(place[i]), t = uv(i)
+        if pairs[p].x.isNaN { pairs[p] = SIMD4(lowHalf: t, highHalf: t) } else if pairs[p].lowHalf == pairs[p].highHalf { pairs[p].highHalf = t }
+      }
+    }
     let slots = max(16, 1 << (Int.bitWidth - (corners.count * 4).leadingZeroBitCount))
     var table = [Int32](repeating: -1, count: slots)
     var edges = [Edge]()
@@ -244,12 +281,20 @@ struct ReliefPlan {
         while table[slot] >= 0, edges[Int(table[slot])].key != key { slot = (slot + 1) & (slots - 1) }
         if table[slot] < 0 {
           table[slot] = Int32(edges.count)
-          edges.append(Edge(key: key, low: side[a], high: side[b], sharp: false))
+          edges.append(Edge(key: key, low: side[a], high: side[b], sharp: false, from: UInt32(a), to: UInt32(b)))
         } else {
-          let e = Int(table[slot])
-          if !edges[e].sharp, edges[e].low != side[a] || edges[e].high != side[b] {
+          let e = Int(table[slot]), from = Int(edges[e].from), to = Int(edges[e].to)
+          let torn = mapped && (uv(from) != uv(a) || uv(to) != uv(b))
+          if !edges[e].sharp, torn || edges[e].low != side[a] || edges[e].high != side[b] {
             edges[e].sharp = true
-            creases.append(ReliefCrease(a: seeds[a].p, b: seeds[b].p, ma: seeds[a].m, mb: seeds[b].m))
+            var new = ReliefCrease(a: seeds[a].p, b: seeds[b].p, ma: seeds[a].m, mb: seeds[b].m)
+            if mapped {
+              new.ua = SIMD4(lowHalf: uv(from), highHalf: uv(a))
+              new.ub = SIMD4(lowHalf: uv(to), highHalf: uv(b))
+              new.ca = pairs[Int(place[a])]
+              new.cb = pairs[Int(place[b])]
+            }
+            creases.append(new)
           }
         }
       }
@@ -258,16 +303,74 @@ struct ReliefPlan {
 
   /// Sides that need more than 64 pieces are halved first, so that a large triangle can be fine in
   /// one place and coarse in another. Both triangles of a side halve it alike.
-  private mutating func split(_ detail: Float, _ cancelled: (() -> Bool)?) throws {
-    var halves = [UInt64: UInt32]()
-    var open = corners, done = [SIMD3<UInt32>]()
-    done.reserveCapacity(open.count)
-    while !open.isEmpty {
+  ///
+  /// Rows of small triangles only come out well when they run across a triangle. So the long sides of
+  /// one are halved together, and one whose corner lies close to its longest side is halved there.
+  private mutating func split(_ detail: Float, _ place: inout [Int32], _ places: Int, _ cancelled: (() -> Bool)?) throws {
+    // Shorter sides are never halved, which leaves most triangles of a fine mesh out of all this.
+    let least: Float = 12
+    var places = Int32(places), done = [SIMD3<UInt32>](), open = [SIMD3<UInt32>]()
+    done.reserveCapacity(corners.count)
+    for c in corners {
+      if max(wants(c.x, c.y), wants(c.y, c.z), wants(c.z, c.x)) < least { done.append(c) } else { open.append(c) }
+    }
+    // Far beyond any limit, the rest stays whole.
+    while !open.isEmpty, seeds.count < 4_000_000 {
       if cancelled?() == true { throw CancellationError() }
-      var later = [SIMD3<UInt32>]()
-      for c in open {
+      // The sides by place, so that both surfaces of a sharp edge count as one.
+      var known = [UInt64: Int32](minimumCapacity: open.count * 2), long = [Float](), sides = [SIMD3<Int32>]()
+      // The two triangles of each side, and those beyond two where a mesh has them.
+      var owners = [SIMD2<Int32>](), extra = [Int32: [Int32]]()
+      sides.reserveCapacity(open.count)
+      for (n, c) in open.enumerated() {
+        var ids = SIMD3<Int32>.zero
+        for k in 0..<3 {
+          let a = c[k], b = c[(k + 1) % 3], pa = UInt32(place[Int(a)]), pb = UInt32(place[Int(b)])
+          let key = UInt64(min(pa, pb)) << 32 | UInt64(max(pa, pb))
+          if let id = known[key] {
+            ids[k] = id
+            if owners[Int(id)].y < 0 { owners[Int(id)].y = Int32(n) } else { extra[id, default: []].append(Int32(n)) }
+          } else {
+            ids[k] = Int32(long.count)
+            known[key] = ids[k]
+            long.append(wants(a, b))
+            owners.append([Int32(n), -1])
+          }
+        }
+        sides.append(ids)
+      }
+      var middle = [Int32](repeating: -1, count: long.count), fresh = [Int32]()
+      func mark(_ id: Int32) {
+        if middle[Int(id)] < 0 { middle[Int(id)] = places; places += 1; fresh.append(id) }
+      }
+      for ids in sides {
+        let w = SIMD3(long[Int(ids.x)], long[Int(ids.y)], long[Int(ids.z)])
+        for k in 0..<3 where w[k] > 64 { mark(ids[k]) }
+        let most = w.max(), short = w.min(), other = w.sum() - most - short
+        guard most >= least, most <= 64, short > 3, short > 0.25 * most else { continue }
+        // How far the short side runs along the longest one, and how far away from it.
+        let along = (most * most + short * short - other * other) / (2 * most), away = max(short * short - along * along, 0).squareRoot()
+        if along > 4 * away { mark(ids[w.x == most ? 0 : w.y == most ? 1 : 2]) }
+      }
+      if fresh.isEmpty { break }
+      // Around a fan, one long side calls for the next.
+      func follow(_ n: Int32) {
+        let ids = sides[Int(n)]
+        var most: Float = 0
+        for k in 0..<3 where middle[Int(ids[k])] >= 0 { most = max(most, long[Int(ids[k])]) }
+        for k in 0..<3 where middle[Int(ids[k])] < 0 && long[Int(ids[k])] >= max(least, 0.6 * most) { mark(ids[k]) }
+      }
+      while let id = fresh.popLast() {
+        let two = owners[Int(id)]
+        follow(two.x)
+        if two.y >= 0 { follow(two.y) }
+        if let rest = extra[id] { rest.forEach(follow) }
+      }
+      var halves = [UInt64: UInt32](), next = [SIMD3<UInt32>]()
+      next.reserveCapacity(open.count * 2)
+      for (c, ids) in zip(open, sides) {
         var mid = SIMD3<UInt32>(repeating: .max), cuts = 0
-        for k in 0..<3 where wants(c[k], c[(k + 1) % 3]) > 64 {
+        for k in 0..<3 where middle[Int(ids[k])] >= 0 {
           let a = min(c[k], c[(k + 1) % 3]), b = max(c[k], c[(k + 1) % 3])
           let key = UInt64(a) << 32 | UInt64(b)
           if let known = halves[key] { mid[k] = known } else {
@@ -280,26 +383,25 @@ struct ReliefPlan {
             mid[k] = UInt32(seeds.count)
             halves[key] = mid[k]
             seeds.append(new)
+            place.append(middle[Int(ids[k])])
           }
           cuts += 1
         }
-        // Far beyond any limit: leave the rest whole.
-        if cuts == 0 || seeds.count > 4_000_000 { done.append(c); continue }
-        if cuts == 3 {
-          later += [[c.x, mid.x, mid.z], [mid.x, c.y, mid.y], [mid.z, mid.y, c.z], [mid.x, mid.y, mid.z]]
+        if cuts == 0 { next.append(c) } else if cuts == 3 {
+          next += [[c.x, mid.x, mid.z], [mid.x, c.y, mid.y], [mid.z, mid.y, c.z], [mid.x, mid.y, mid.z]]
         } else if cuts == 1 {
           let k = (0..<3).first { mid[$0] != .max }!
-          later += [[c[k], mid[k], c[(k + 2) % 3]], [mid[k], c[(k + 1) % 3], c[(k + 2) % 3]]]
+          next += [[c[k], mid[k], c[(k + 2) % 3]], [mid[k], c[(k + 1) % 3], c[(k + 2) % 3]]]
         } else {
           // The side that stays whole is AB of this turn of the triangle.
           let k = (0..<3).first { mid[$0] == .max }!
           let a = c[k], b = c[(k + 1) % 3], top = c[(k + 2) % 3], right = mid[(k + 1) % 3], left = mid[(k + 2) % 3]
-          later += [[a, b, right], [a, right, left], [left, right, top]]
+          next += [[a, b, right], [a, right, left], [left, right, top]]
         }
       }
-      open = later
+      open = next
     }
-    corners = done
+    corners = done + open
   }
 
   private func wants(_ a: UInt32, _ b: UInt32) -> Float {
