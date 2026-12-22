@@ -123,7 +123,7 @@ final class ReliefTests: XCTestCase {
 
   /// Every side of a triangle has another triangle on it that runs the other way: a surface without
   /// holes. Points in one place count as one.
-  private func openSides(_ points: [SIMD3<Float>], _ indices: [UInt32]) -> [(SIMD3<Float>, SIMD3<Float>)] {
+  static func openSides(_ points: [SIMD3<Float>], _ indices: [UInt32]) -> [(SIMD3<Float>, SIMD3<Float>)] {
     var place = [SIMD3<Float>: Int32](), at = [SIMD3<Float>]()
     let ids = points.map { p in
       if let id = place[p + 0] { return id }
@@ -194,7 +194,7 @@ final class ReliefTests: XCTestCase {
                            material: try SceneMaterial(Self.finish(0.001) { $0.knurl(scale: 320) }))
     let made = try cube.applyingRelief(limit: 200_000)
     let mesh = try XCTUnwrap(made.mesh)
-    XCTAssertEqual(openSides(mesh.positions, mesh.indices).count, 0)
+    XCTAssertEqual(Self.openSides(mesh.positions, mesh.indices).count, 0)
     XCTAssertGreaterThan(mesh.indices.count / 3, 20_000)
     XCTAssertLessThanOrEqual(mesh.indices.count / 3, 200_000)
     XCTAssertNil(made.material.relief)
@@ -283,7 +283,7 @@ final class ReliefTests: XCTestCase {
         stage.gpu.reliefPolicy = policy
         _ = try stage.picture(RenderScene(objects: [object], lights: Self.lights), .pathTraced)
         let cut = try XCTUnwrap(stage.gpu.cutSurface(object.id))
-        let open = openSides(cut.points, cut.indices)
+        let open = Self.openSides(cut.points, cut.indices)
         XCTAssertEqual(open.count, 0, "\(name) \(policy.followsCamera ? "cut for the camera" : "cut evenly"): \(open.prefix(4))")
         XCTAssertGreaterThan(cut.indices.count / 3, 20_000)
       }

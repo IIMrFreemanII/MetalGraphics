@@ -425,26 +425,24 @@ public final class SceneGPU {
     guard !stale.isEmpty else { return [] }
     if reliefPipelines.isEmpty {
       let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
-      reliefPipelines = try ["studio::reliefPoints", "studio::reliefFaces"].map { name in
-        let function = MTL4LibraryFunctionDescriptor()
-        function.library = defaultLibrary
-        function.name = name
+      reliefPipelines = try ["reliefPoints", "reliefFaces"].map { name in
         let descriptor = MTL4ComputePipelineDescriptor()
-        descriptor.computeFunctionDescriptor = function
+        descriptor.computeFunctionDescriptor = studioFunction(name, defaultLibrary, StudioVariant(.deep, pictured: true))
         return try compiler.makeComputePipelineState(descriptor: descriptor)
       }
     }
+    let pictures = try cache.loadPictures(scene, device)
     var jobs = [ReliefJob](), steps = [MaterialStep(code: .zero, data: .zero)]
     for i in stale {
       let asset = cache.relief[i], object = scene.objects[asset.object]
       let relief = object.material.relief!, scale = simd_abs(object.transform.scale), kept = asset.key.relief!.scale
-      let program = try relief.program(object.material.graph)
+      let program = try relief.program(object.material.graph, pictures)
       jobs.append(ReliefJob(
         base: [UInt32(cut.vertices), UInt32(cut.rests), UInt32(cut.indices), UInt32(cut.remap)],
         more: [UInt32(cut.local), UInt32(cut.batches), UInt32(asset.patches.lowerBound), UInt32(steps.count)],
         scale: SIMD4(scale, scale.x / kept.x),
         height: [program.gain, program.top, relief.depth, relief.level * relief.depth],
-        band: [asset.key.relief!.band, 0, 0, 0], program: [program.counts, 0, 0, 0]))
+        band: [asset.key.relief!.band, 0, 0, 0], program: [program.counts, asset.key.relief!.mapped ? 1 : 0, 0, 0]))
       steps += program.steps
       cache.reliefLooks[i] = ReliefLook(object)
     }
@@ -461,6 +459,7 @@ public final class SceneGPU {
     slot.use(uniforms)
     slot.use(programs)
     slot.table.setAddress(programs.gpuAddress, index: 14)
+    cache.bindPictures(slot, 13)
     guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Relief encoding failed.") }
     defer { encoder.endEncoding() }
     // An earlier frame may still trace or draw the points that are about to move.
@@ -1268,11 +1267,12 @@ public final class SceneGPU {
       try generateGrid(cache, slot)
       if !options.shading.inspection {
         try cache.bindMaterials(scene, assetKeys, slot: slot, device: device)
-        if cache.variant != .plain && richStudio[cache.variant] == nil {
+        if cache.variant != StudioVariant() && richStudio[cache.variant] == nil {
           richStudio[cache.variant] = try StudioPipelines(device, defaultLibrary, cache.variant)
         }
       }
       let layered = cache.layered && !options.shading.inspection
+      let rich = cache.variant != StudioVariant() && !options.shading.inspection
       let s = options.studio
       let vp = camera.viewProjection(aspect: Float(color.width)/Float(color.height))
       var config = StudioConfig(inverseVP: vp.inverse,
@@ -1322,13 +1322,13 @@ public final class SceneGPU {
         slot.table.setTexture(color.gpuResourceID,index:0)
         guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Path encoding failed.") }
         encoder.barrier(afterQueueStages: [.accelerationStructure,.dispatch],beforeStages:.dispatch)
-        encoder.setComputePipelineState(layered ? richStudio[cache.variant]!.path : studio.path)
+        encoder.setComputePipelineState(rich ? richStudio[cache.variant]!.path : studio.path)
         encoder.setArgumentTable(slot.table)
         encoder.dispatchThreads(threadsPerGrid: MTLSize(width:color.width,height:color.height,depth:1),threadsPerThreadgroup:MTLSize(width:8,height:8,depth:1))
         encoder.endEncoding()
         backend = "pathTraced"
         if s.denoise {
-          let variant = layered ? cache.variant : .plain
+          let variant = rich ? cache.variant : StudioVariant()
           if denoiser?.variant != variant { denoiser = nil }
           let size = SIMD2(color.width,color.height)
           if denoiser == nil && failedFXSize != size {
@@ -1347,7 +1347,7 @@ public final class SceneGPU {
         return
       }
     }
-    if active, !options.shading.inspection, let cache, let view = richStudio[cache.variant]?.view, cache.variant == .deep {
+    if active, !options.shading.inspection, let cache, let view = richStudio[cache.variant]?.view, cache.variant.kind == .deep {
       if surfacePoints == nil || !cache.programmed { slot.table.setAddress(slot.uniforms.gpuAddress, index: 12) }
       slot.table.setTexture(color.gpuResourceID, index: 0)
       guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Relief view encoding failed.") }
@@ -1392,7 +1392,7 @@ public final class SceneGPU {
                                     znear: 0, zfar: 1))
     if !radiograph { encoder.setDepthStencilState(depthState) }
     if active, var studio, let cache {
-      if inspection == nil && cache.layered { studio = richStudio[cache.variant]! }
+      if inspection == nil && cache.variant != StudioVariant() { studio = richStudio[cache.variant]! }
       let selectedMesh = inspection == nil ? studio.mesh : inspection?.mesh
       if options.shading == .meshlets && selectedMesh == nil {
         encoder.endEncoding()
@@ -1565,12 +1565,21 @@ extension RenderScene {
 
 /// Which code the studio's shaders have. A scene uses the least that shows it, so that what one
 /// scene needs costs nothing in another.
-enum StudioVariant: Sendable {
-  case plain
-  /// Patterns, coats, grain and frost.
-  case layered
-  /// All that and real relief.
-  case deep
+struct StudioVariant: Hashable, Sendable {
+  enum Kind: Sendable {
+    case plain
+    /// Patterns, coats, grain and frost.
+    case layered
+    /// All that and real relief.
+    case deep
+  }
+  var kind = Kind.plain
+  /// Pictures of files, which are textures.
+  var pictured = false
+  init(_ kind: Kind = .plain, pictured: Bool = false) {
+    self.kind = kind
+    self.pictured = pictured
+  }
 }
 
 private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant: StudioVariant) -> MTL4FunctionDescriptor {
@@ -1578,9 +1587,10 @@ private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant
   base.library = library
   base.name = "studio::" + name
   let values = MTLFunctionConstantValues()
-  var layered = variant != .plain, deep = variant == .deep
+  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured
   values.setConstantValue(&layered, type: .bool, index: 0)
   values.setConstantValue(&deep, type: .bool, index: 1)
+  values.setConstantValue(&pictured, type: .bool, index: 2)
   let result = MTL4SpecializedFunctionDescriptor()
   result.functionDescriptor = base
   result.constantValues = values
@@ -1609,11 +1619,11 @@ private final class StudioPipelines: @unchecked Sendable {
   let path: any MTLComputePipelineState
   let remember: (any MTLComputePipelineState)?
   var failure: String?
-  init(_ device: any MTLDevice, _ library: any MTLLibrary, _ variant: StudioVariant = .plain) throws {
+  init(_ device: any MTLDevice, _ library: any MTLLibrary, _ variant: StudioVariant = StudioVariant()) throws {
     let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
     func fn(_ name: String) -> MTL4FunctionDescriptor { studioFunction(name, library, variant) }
     let compute = MTL4ComputePipelineDescriptor()
-    if variant == .deep {
+    if variant.kind == .deep {
       compute.computeFunctionDescriptor = fn("studioView")
       view = try compiler.makeComputePipelineState(descriptor: compute)
       indexed = nil
@@ -1635,7 +1645,7 @@ private final class StudioPipelines: @unchecked Sendable {
     }
     compute.computeFunctionDescriptor = fn("studioPath")
     path = try compiler.makeComputePipelineState(descriptor: compute)
-    if variant != .plain {
+    if variant.kind != .plain {
       compute.computeFunctionDescriptor = fn("studioRemember")
       remember = try compiler.makeComputePipelineState(descriptor: compute)
     } else { remember = nil }
@@ -1851,6 +1861,11 @@ private final class StudioResources {
   let spans: [AssetKey:Range<Int>]
   var maps, atlas: (any MTLBuffer)?
   var world = SIMD4<UInt32>.zero
+  /// The textures of the pictures that come from files, and the number of each. Number 0 is an even grey.
+  private var textures = [any MTLTexture]()
+  private var pictures: [UUID: UInt32]?
+  /// Their handles, then what the shader starts from: where the old atlas and the handles are.
+  private var handles, images: (any MTLBuffer)?
   private var versions = [UUID?]()
   private var offsets = [UUID: SIMD4<UInt32>]()
   /// The parts of every object's material that its program is made from, as they were last frame.
@@ -1872,8 +1887,8 @@ private final class StudioResources {
   private var looks = [Look]()
   private var programs: (any MTLBuffer)?
   /// Whether any object needs the shaders with patterns and layers.
-  var layered: Bool { variant != .plain }
-  private(set) var variant = StudioVariant.plain
+  var layered: Bool { variant.kind != .plain }
+  private(set) var variant = StudioVariant()
   private(set) var programmed = false
   /// Rises whenever a material's program changes.
   private(set) var generation: UInt32 = 0
@@ -1907,6 +1922,48 @@ private final class StudioResources {
     bind(streams.batches,7); bind(streams.jobs,8); bind(placements,13)
     if let cut { bind(cut.rest, 16) }
   }
+  /// Makes the textures of the scene's image files, unless they are the same as before.
+  @discardableResult
+  func loadPictures(_ scene: RenderScene, _ device: any MTLDevice) throws -> [UUID: UInt32] {
+    var found = [UUID: SceneImage]()
+    func add(_ image: SceneImage?) { if let image, image.file != nil { found[image.id] = image } }
+    add(scene.world?.image)
+    for o in scene.objects {
+      let m = o.material
+      add(m.baseMap); add(m.metalRoughMap); add(m.normalMap); add(m.emissionMap)
+      if let graph = m.graph { for node in graph.nodes { if node.kind == .image { add(node.image) } } }
+    }
+    if let pictures, pictures.count == found.count, found.keys.allSatisfy({ pictures[$0] != nil }) { return pictures }
+    let list = found.values.sorted { $0.id.uuidString < $1.id.uuidString }
+    let grey = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: 1, height: 1, mipmapped: false)
+    grey.storageMode = .shared
+    grey.swizzle = MTLTextureSwizzleChannels(red: .red, green: .red, blue: .red, alpha: .one)
+    guard let blank = textures.first ?? device.makeTexture(descriptor: grey) else { throw StudioError.invalid("Image allocation failed.") }
+    blank.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [UInt8(128)], bytesPerRow: 1)
+    textures = [blank] + (try PictureStore.shared.textures(list, device))
+    handles = try sharedBuffer(textures.map(\.gpuResourceID), device: device)
+    images = nil
+    let numbers = Dictionary(uniqueKeysWithValues: list.enumerated().map { ($1.id, UInt32($0 + 1)) })
+    pictures = numbers
+    return numbers
+  }
+  /// Bytes on the GPU of the pictures from files.
+  var pictureBytes: Int { textures.reduce(0) { $0 + $1.allocatedSize } }
+
+  /// What the shader calls `Images`.
+  func bindPictures(_ slot: FrameSlot, _ index: Int) {
+    if images == nil {
+      let buffer = slot.command.device.makeBuffer(length: 16, options: .storageModeShared)!
+      buffer.contents().storeBytes(of: SIMD2(atlas?.gpuAddress ?? 0, handles?.gpuAddress ?? 0), as: SIMD2<UInt64>.self)
+      images = buffer
+    }
+    if let atlas { slot.use(atlas) }
+    if let handles { slot.use(handles) }
+    for texture in textures { slot.use(texture) }
+    slot.use(images!)
+    slot.table.setAddress(images!.gpuAddress, index: index)
+  }
+
   func bindMaterials(_ scene: RenderScene, _ keys: [AssetKey], slot: FrameSlot, device: any MTLDevice) throws {
     var ids: [UUID?] = [scene.world?.image?.id]
     for o in scene.objects {
@@ -1917,64 +1974,78 @@ private final class StudioResources {
     let sameLooks = looks.count == scene.objects.count && scene.objects.withUnsafeBufferPointer { objects in
       looks.withUnsafeBufferPointer { looks in looks.indices.allSatisfy { looks[$0].matches(objects[$0].material) } }
     }
+    if ids != versions || !sameLooks { try loadPictures(scene, device) }
     if ids != versions {
       var pixels = Data(count:8)
       offsets.removeAll()
-      func store(_ image: SceneImage?) throws -> SIMD4<UInt32> {
-        guard let image else { return .zero }
-        if let range = offsets[image.id] { return range }
+      func store(_ image: SceneImage?) throws {
+        guard let image, image.file == nil, offsets[image.id] == nil else { return }
         guard image.valid, pixels.count+image.pixels.count <= min(device.maxBufferLength,Int(UInt32.max)) else {
           throw StudioError.invalid("Image atlas exceeds memory budget.")
         }
         let range = SIMD4<UInt32>(UInt32(pixels.count/8),UInt32(image.width),UInt32(image.height),0)
         pixels.append(image.pixels); offsets[image.id] = range
-        return range
       }
-      let env = try store(scene.world?.image)
+      try store(scene.world?.image)
       for o in scene.objects {
-        for image in [o.material.baseMap, o.material.metalRoughMap, o.material.normalMap, o.material.emissionMap] { _ = try store(image) }
+        for image in [o.material.baseMap, o.material.metalRoughMap, o.material.normalMap, o.material.emissionMap] { try store(image) }
       }
       guard let buffer = pixels.withUnsafeBytes({ device.makeBuffer(bytes:$0.baseAddress!,length:$0.count,options:.storageModeShared) }) else {
         throw StudioError.invalid("Image allocation failed.")
       }
-      atlas = buffer; world = env
+      atlas = buffer
+      images = nil
     }
     if ids != versions || !sameLooks {
       var records = [SIMD4<UInt32>]()
+      /// Where the shader finds a picture: among the textures, or in the atlas.
+      func place(_ image: SceneImage?) -> SIMD4<UInt32> {
+        guard let image else { return .zero }
+        if let number = pictures?[image.id] { return [number, UInt32(image.width), UInt32(image.height), 1] }
+        return offsets[image.id] ?? .zero
+      }
+      world = place(scene.world?.image)
+      // Its last number counts meshlets, so this says that it is a texture.
+      if world.w != 0 { world.x |= 1 << 31 }
       // Row 0 is never a program, so an offset of 0 says there is none.
       var steps = [MaterialStep(code: .zero, data: .zero)]
       var known = [SurfaceKey: SIMD3<UInt32>]()
       looks = scene.objects.map { Look($0.material) }
       let cuts = Dictionary(relief.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
       for (index, o) in scene.objects.enumerated() {
+        var textured = o.material.graph?.isMapped == true
         for image in [o.material.baseMap, o.material.metalRoughMap, o.material.normalMap, o.material.emissionMap] {
-          records.append(image.flatMap { offsets[$0.id] } ?? .zero)
+          let record = place(image)
+          records.append(record)
+          if record.w != 0 { textured = true }
         }
-        var place = SIMD3<UInt32>.zero
+        var program = SIMD3<UInt32>.zero
         if let key = SurfaceKey(o.material) {
-          if let old = known[key] { place = old } else {
-            let program = try key.program()
-            place = [UInt32(steps.count), program.surface, program.height]
-            steps += program.steps
-            known[key] = place
+          if let old = known[key] { program = old } else {
+            let made = try key.program(pictures ?? [:])
+            program = [UInt32(steps.count), made.surface, made.height]
+            steps += made.steps
+            known[key] = program
           }
         }
-        records.append([UInt32(spans[keys[index]]!.lowerBound), place.x, place.y, place.z])
+        records.append([UInt32(spans[keys[index]]!.lowerBound), program.x, program.y, program.z])
         // Bit 0: the surface before it moved is known. Bit 1: its triangles were cut for relief.
-        // Then what turns the number of a point into that of its rest.
+        // Then what turns the number of a point into that of its rest, and whether the shader has to
+        // know how texture coordinates run across it.
         if keys[index].relief != nil, let cut, cuts[keys[index]] != nil {
-          records.append([3, UInt32(cut.rests) &- UInt32(cut.vertices), 0, 0])
-        } else { records.append(.zero) }
+          records.append([3, UInt32(cut.rests) &- UInt32(cut.vertices), textured ? 1 : 0, 0])
+        } else { records.append([0, 0, textured ? 1 : 0, 0]) }
       }
       maps = try sharedBuffer(records,device:device)
       programs = try sharedBuffer(steps,device:device)
-      variant = scene.objects.contains { $0.material.relief != nil } ? .deep : known.isEmpty ? .plain : .layered
+      variant = StudioVariant(
+        scene.objects.contains { $0.material.relief != nil } ? .deep : known.isEmpty ? .plain : .layered, pictured: pictures?.isEmpty == false)
       programmed = known.values.contains { $0.y >> 16 != 0 || $0.z >> 16 != 0 }
       generation &+= 1
       versions = ids
     }
     func bind(_ b: any MTLBuffer,_ index:Int) { slot.use(b); slot.table.setAddress(b.gpuAddress,index:index) }
-    bind(maps!,10); bind(atlas!,11); bind(programs!,14)
+    bind(maps!,10); bindPictures(slot,11); bind(programs!,14)
   }
 }
 

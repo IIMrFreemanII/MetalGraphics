@@ -49,15 +49,22 @@ struct Instance { float4x4 model,normal; float4 color,params,emission; uint4 fla
 struct Light { float4 pk,dir,power,params; };
 struct Frame { float4x4 vp; float4 camera; uint4 counts; Light lights[8]; };
 // memory: x last slot of the viewport's remembered surface points, y their generation, z this frame's stamp.
+// world: the sky's picture like one of `Maps`, but its top bit says that it is a texture; w how many meshlets are drawn.
 // look: x tone curve, y how much a pixel widens per metre, z its width at the camera, w guide samples.
 struct Config { float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; };
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
 // Set besides for a scene with a surface whose rest is known: where each point was before relief moved it.
 constant bool DEEP [[function_constant(1)]];
+// Set for a scene with pictures from files, which are textures.
+constant bool PICTURED [[function_constant(2)]];
 struct Step { uint4 code; float4 data; };
-// rest: x bit 0 the rest is known, bit 1 the triangles were cut for relief; y from a point to its rest.
+// rest: x bit 0 the rest is known, bit 1 the triangles were cut for relief; y from a point to its rest;
+// z whether anything follows the texture coordinates of a picture.
+// A map is its first pixel and size in the old atlas or, with w set, the number of its texture.
 struct Maps { uint4 color,mr,normal,emission,span,rest; };
+struct Picture { texture2d<float> t; };
+struct Images { device const half4* raw; device const Picture* files; };
 struct Rest { packed_float3 p; uint n; };
 static uint packNormal(float3 n) {
  n/=abs(n.x)+abs(n.y)+abs(n.z);
@@ -203,29 +210,46 @@ static float3 sampleDir(float3 n,float cosTheta,float phi) {
  float3 t=tangent(n);
  return n*cosTheta+sqrt(saturate(1-cosTheta*cosTheta))*(cos(phi)*t+sin(phi)*cross(n,t));
 }
-static float3 mapRGB(device const half4* pixels, uint4 map,float2 uv) {
+constexpr sampler REPEAT(filter::linear,mip_filter::linear,address::repeat);
+constexpr sampler WRAP(filter::linear,s_address::repeat,t_address::clamp_to_edge);
+// Which of a texture's smaller versions has pixels about `texels` of its own wide. A little sharper
+// than one to one, since what is shown is averaged again.
+static float level_of(float texels) { return log2(max(texels,1e-6f))-0.5f; }
+// `texels` is how many pixels of the map lie across the point that is asked for.
+static float3 mapRGB(device const Images& pixels, uint4 map,float2 uv,float2 across=0) {
  if (!map.y) return 1.0f;
+ if (PICTURED && map.w) return pixels.files[map.x].t.sample(REPEAT,uv,level(level_of(max(across.x*float(map.y),across.y*float(map.z))))).rgb;
+ device const half4* raw=pixels.raw;
  float2 p=fract(uv)*float2(map.yz)-0.5f;
  uint2 a=uint2(int2(floor(p))+int2(map.yz))%map.yz, b=(a+1)%map.yz;
  float2 w=fract(p);
- return mix(mix(float3(pixels[map.x+a.y*map.y+a.x].rgb),float3(pixels[map.x+a.y*map.y+b.x].rgb),w.x),
-            mix(float3(pixels[map.x+b.y*map.y+a.x].rgb),float3(pixels[map.x+b.y*map.y+b.x].rgb),w.x),w.y);
+ return mix(mix(float3(raw[map.x+a.y*map.y+a.x].rgb),float3(raw[map.x+a.y*map.y+b.x].rgb),w.x),
+            mix(float3(raw[map.x+b.y*map.y+a.x].rgb),float3(raw[map.x+b.y*map.y+b.x].rgb),w.x),w.y);
 }
-static float3 env(float3 d, constant Config& c,device const half4* pixels) {
- if (c.world.y) return c.sky.x*mapRGB(pixels,c.world,float2(0.5f+atan2(d.z,d.x)/(2*M_PI_F)+c.sky.y,acos(clamp(d.y,-1.f,1.f))/M_PI_F));
+static float3 env(float3 d, constant Config& c,device const Images& pixels) {
+ if (c.world.y) {
+  float2 at=float2(0.5f+atan2(d.z,d.x)/(2*M_PI_F)+c.sky.y,acos(clamp(d.y,-1.f,1.f))/M_PI_F);
+  if (PICTURED && c.world.x>>31) return c.sky.x*pixels.files[c.world.x&0x7fffffff].t.sample(WRAP,at,level(0)).rgb;
+  return c.sky.x*mapRGB(pixels,uint4(c.world.xyz,0),at);
+ }
  return c.sky.x*mix(float3(0.09f,0.1f,0.13f),float3(0.68f,0.79f,1.0f),saturate(d.y*0.5f+0.5f));
 }
 // The last six are set by `dress`: the bumped normal under the coat, the way of the grain, then
 // coat, coat roughness, stretch and frost.
 struct Mat { float3 albedo, emission; float rough,metal,trans,ior; float3 n,t; float coat,coatRough,aniso,frost; };
-static Mat material(device const Instance &o,device const Maps &m,float2 uv,device const half4* pixels) {
- float3 mr=mapRGB(pixels,m.mr,uv);
- return {linearRGB(o.color.rgb)*mapRGB(pixels,m.color,uv),linearRGB(o.emission.rgb)*o.params.y*mapRGB(pixels,m.emission,uv),
- clamp(o.color.a*mr.g,0.035f,1.f),o.params.x*mr.b,o.params.z,o.params.w};
-}
 // The rest is set by `settle`, for a scene with relief: the same point and normal before the surface
 // moved, in metres along the part's axes; how far rays start from it, and along what; its triangle's size.
-struct Hit { float3 p,n; float2 uv; uint id; bool front; float3 q,m,up; float lift,size; };
+// `gu` and `gv`: how the texture coordinates grow for every metre along the part's axes. `unfold` sets
+// them, for a scene with pictures.
+struct Hit { float3 p,n; float2 uv; uint id; bool front; float3 q,m,up; float lift,size; float3 gu,gv; };
+static float2 across(Hit h,float width) { return PICTURED ? float2(length(h.gu),length(h.gv))*width : float2(0); }
+// `width` is how much of the surface is averaged, in metres.
+static Mat material(device const Instance &o,device const Maps &m,Hit h,float width,device const Images& pixels) {
+ float2 uv=h.uv, wide=across(h,width);
+ float3 mr=mapRGB(pixels,m.mr,uv,wide);
+ return {linearRGB(o.color.rgb)*mapRGB(pixels,m.color,uv,wide),linearRGB(o.emission.rgb)*o.params.y*mapRGB(pixels,m.emission,uv,wide),
+ clamp(o.color.a*mr.g,0.035f,1.f),o.params.x*mr.b,o.params.z,o.params.w};
+}
 static float3 mappedNormal(float3 n,float3 dp,float3 dq,float2 du,float2 dv,float3 tex) {
  float det = du.x*dv.y-du.y*dv.x;
  if (abs(det)<1e-10f) return n;
@@ -236,6 +260,31 @@ static float3 mappedNormal(float3 n,float3 dp,float3 dq,float2 du,float2 dv,floa
  float3 b=cross(n,t);
  if(dot(b,(dq*du.x-dp*dv.x)/det)<0) b=-b;
  return normalize(float3x3(t,b,n)*(2*tex-1));
+}
+// How two numbers that are known at the corners of a triangle grow across it.
+static void slopes(float3 e,float3 f,float2 du,float2 dv,thread float3& gu,thread float3& gv) {
+ float3 n=cross(e,f);
+ float area=length_squared(n);
+ if(area<1e-24f) { gu=0; gv=0; return; }
+ float3 b=cross(f,n)/area, c=cross(n,e)/area;
+ gu=du.x*b+dv.x*c; gv=du.y*b+dv.y*c;
+}
+static void unfold(thread Hit& h,uint3 at,device const Vertex* v,device const Instance* objects,device const Maps* maps,device const Rest* rests) {
+ h.gu=0; h.gv=0;
+ uint4 rest=maps[h.id].rest;
+ if(!rest.z) return;
+ Vertex a=v[at.x], b=v[at.y], c=v[at.z];
+ float3 e,f;
+ if(DEEP && rest.x) {
+  float3 p=rests[at.x+rest.y].p;
+  e=float3(rests[at.y+rest.y].p)-p; f=float3(rests[at.z+rest.y].p)-p;
+ } else {
+  device const Instance& o=objects[h.id];
+  float3 scale=float3(length(o.model[0].xyz),length(o.model[1].xyz),length(o.model[2].xyz));
+  e=(b.p.xyz-a.p.xyz)*scale; f=(c.p.xyz-a.p.xyz)*scale;
+ }
+ float2 uv=float2(a.p.w,a.n.w);
+ slopes(e,f,float2(b.p.w,b.n.w)-uv,float2(c.p.w,c.n.w)-uv,h.gu,h.gv);
 }
 static void settle(thread Hit& hit,uint3 at,float3 w,float3 d,device const Vertex* v,device const Instance* objects,
  device const Maps* maps,device const Rest* rests) {
@@ -269,8 +318,8 @@ static void settle(thread Hit& hit,uint3 at,float3 w,float3 d,device const Verte
  hit.up=-(w.x*min(0.f,dot(x-turn*A.p.xyz,na))*na+w.y*min(0.f,dot(x-turn*B.p.xyz,nb))*nb+w.z*min(0.f,dot(x-turn*C.p.xyz,nc))*nc);
 }
 static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,
- device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const half4* pixels,device const uint* parts,
- device const Rest* rests,float near=0.00015f) {
+ device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
+ device const Rest* rests,float near=0.00015f,float cone=0.001f) {
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle);
  auto h=q.intersect(ray(o,d,near,INFINITY),scene,0xFF);
@@ -284,12 +333,14 @@ static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread
  float3 n=normalize((objects[id].normal*float4(a.n.xyz*w.x+b.n.xyz*w.y+c.n.xyz*w.z,0)).xyz);
  float2 u0=float2(a.p.w,a.n.w), du=float2(b.p.w,b.n.w)-u0, dv=float2(c.p.w,c.n.w)-u0;
  float2 uv=u0+bc.x*du+bc.y*dv;
+ hit.id=id;
+ if(PICTURED) unfold(hit,uint3(indices[j],indices[j+1],indices[j+2]),v,objects,maps,rests);
  if(maps[id].normal.y) {
   float4x4 m=objects[id].model;
-  n=mappedNormal(n,(m*float4(b.p.xyz-a.p.xyz,0)).xyz,(m*float4(c.p.xyz-a.p.xyz,0)).xyz,du,dv,mapRGB(pixels,maps[id].normal,uv));
+  n=mappedNormal(n,(m*float4(b.p.xyz-a.p.xyz,0)).xyz,(m*float4(c.p.xyz-a.p.xyz,0)).xyz,du,dv,mapRGB(pixels,maps[id].normal,uv,across(hit,cone*h.distance)));
  }
  bool front=dot(n,d)<0;
- hit={o+h.distance*d,front?n:-n,uv,id,front};
+ hit.p=o+h.distance*d; hit.n=front?n:-n; hit.uv=uv; hit.id=id; hit.front=front;
  if(DEEP) settle(hit,uint3(indices[j],indices[j+1],indices[j+2]),w,d,v,objects,maps,rests);
  return true;
 }
@@ -435,9 +486,70 @@ static float laid(uint kind,uint lay,float3 p,float3 n,float3 axis,float scale,f
  return seen<=0 ? 1 : mix(1.f,flatly(kind,float2(turn*around,dot(p,axis)*scale),per,around,own,width),seen);
 }
 
-#define WORLD_PARAMS device const Vertex* v,device const Instance* objects,instance_acceleration_structure scene,device const uint* indices,device const Maps* maps,device const half4* pixels,device const Step* steps,device const uint* parts,device const Rest* rests
+// Where a point lies in the texture coordinates of the mesh, and how they go on around it.
+struct Sheet { float3 p; float2 uv; float3 gu,gv; float dense; };
+static Sheet sheet(Hit h,float3 p) { return {p,h.uv,h.gu,h.gv,sqrt(length(h.gu)*length(h.gv))}; }
+// A picture at one place: `at` counts whole pictures to the right and up, `per` how many there are to a metre.
+// A tilt comes back as a way to lean in the part's axes, along `right` and `up`.
+static float3 peek(texture2d<float> t,uint role,float2 at,float2 per,float3 right,float3 up,float width) {
+ float2 size=float2(t.get_width(),t.get_height());
+ float3 c=t.sample(REPEAT,float2(at.x,1-at.y),level(level_of(max(per.x*size.x,per.y*size.y)*width))).rgb;
+ if(role==0) return select(1.055f*pow(c,1.0f/2.4f)-0.055f,12.92f*c,c<=0.0031308f);
+ if(role==2) { float2 a=c.xy*2-1; return (right*a.x+up*a.y)/sqrt(max(1-dot(a,a),0.04f)); }
+ return c;
+}
+static float3 picture(Step x,Step more,float3 p,float3 n,float width,Sheet s,device const Images& pixels) {
+ texture2d<float> t=pixels.files[more.code.x].t;
+ uint role=more.code.y, lay=(x.code.w>>4)&7;
+ bool once=x.code.w&256;
+ float3 axis=x.data.xyz;
+ float2 per=x.data.w*float2(1,1/more.data.w);
+ float around=more.data.x, a=cos(more.data.y), b=sin(more.data.y), start=more.data.z;
+ if(lay==0) {
+  float3 w=abs(n), sum=0;
+  w*=w; w*=w; w*=w; w=max(w/(w.x+w.y+w.z)-0.05f,0.f);
+  w/=w.x+w.y+w.z;
+  for(uint k=0;k<3;k++) if(w[k]>0) {
+   float3 face=0;
+   face[k]=n[k]<0 ? -1 : 1;
+   float3 u=upward(face), r=cross(u,face), right=r*a+u*b, up=u*a-r*b;
+   float2 at=float2(dot(p,right),dot(p,up))*per+0.5f;
+   if(!once || all(at==saturate(at))) sum+=w[k]*peek(t,role,at,per,right,up,width);
+  }
+  return sum;
+ }
+ if(lay==4) {
+  float2 uv=s.uv+float2(dot(s.gu,p-s.p),dot(s.gv,p-s.p)), at=(float2(uv.x,1-uv.y)-0.5f)*around;
+  at=float2(at.x*a+at.y*b,at.y*a-at.x*b)+0.5f;
+  if(once && any(at!=saturate(at))) return 0;
+  float3 r=length_squared(s.gu)>0 ? normalize(s.gu) : 0, u=length_squared(s.gv)>0 ? -normalize(s.gv) : 0;
+  return peek(t,role,at,s.dense*around,r*a+u*b,u*a-r*b,width);
+ }
+ float3 u=upward(axis), r=cross(u,axis);
+ if(lay==1) {
+  float3 right=r*a+u*b, up=u*a-r*b;
+  float2 at=float2(dot(p,right),dot(p,up))*per+0.5f;
+  // A single marking stays on the side it was put on.
+  if(once && (dot(n,axis)<=0 || any(at!=saturate(at)))) return 0;
+  return peek(t,role,at,per,right,up,width);
+ }
+ float2 q=float2(dot(p,r),dot(p,u));
+ float turn=atan2(q.y,q.x)/(2*M_PI_F), far=max(length(q),1e-6f), ahead=abs(dot(n,axis));
+ float3 out=(r*q.x+u*q.y)/far, side=cross(axis,out);
+ per.x=around/(2*M_PI_F*far);
+ if(lay==3) {
+  float seen=smoothstep(0.3f,0.6f,ahead), y=(far-start)*per.y, way=dot(n,axis)<0 ? 1 : -1;
+  if(seen<=0 || (once && (y<0 || y>1))) return 0;
+  return seen*peek(t,role,float2(way*turn*around,y),per,side*way,out,width);
+ }
+ float seen=1-smoothstep(0.75f,0.95f,ahead), y=(dot(p,axis)-start)*per.y;
+ if(once && (seen<=0 || y<0 || y>1)) return 0;
+ return (once ? seen : 1)*peek(t,role,float2(turn*around,y),per,side,axis,width);
+}
+
+#define WORLD_PARAMS device const Vertex* v,device const Instance* objects,instance_acceleration_structure scene,device const uint* indices,device const Maps* maps,device const Images& pixels,device const Step* steps,device const uint* parts,device const Rest* rests
 #define WORLD v,objects,scene,indices,maps,pixels,steps,parts,rests
-struct Spot { float3 p,n; Hit hit; float width; uint rays; bool still; };
+struct Spot { float3 p,n; Hit hit; float width; uint rays; bool still; Sheet sheet; };
 // How closed in a point is: short rays out of it. How near an edge: short rays along the surface
 // just below it, which leave a part only where it ends or turns sharply. A viewport frame looks the
 // same ways at every pixel, so it has no noise; a still takes new ways with every sample.
@@ -470,7 +582,8 @@ static float3 input(Step x,uint shift,device const Step* rows,thread const float
  return at&0x80 ? rows[at&0x7f].data.xyz : r[at];
 }
 // The steps that need nothing but the point: patterns and arithmetic. False for any other.
-static bool work(Step x,device const Step* code,thread uint& i,device const Step* rows,thread const float3* r,float3 p,float3 n,float width,thread float3& y) {
+static bool work(Step x,device const Step* code,thread uint& i,device const Step* rows,thread const float3* r,float3 p,float3 n,float width,
+ Sheet s,device const Images& pixels,thread float3& y) {
  float4 k=x.data;
  float3 a=0;
  if(x.code.x>=6 && x.code.x<=14) a=input(x,0,rows,r);
@@ -491,6 +604,7 @@ static bool work(Step x,device const Step* code,thread uint& i,device const Step
  case 12: y=max(a,input(x,8,rows,r)); break;
  case 13: { float t=saturate((a.x-k.x)/(k.y-k.x)); y=t*t*(3-2*t); break; }
  case 19: case 20: case 21: y=laid(x.code.x,x.code.w>>4,a,n,k.xyz,k.w,code[++i].data,width); break;
+ case 22: { uint more=++i; if(PICTURED) y=picture(x,code[more],a,n,width,s,pixels); break; }
  case 14: {
   y=code[i+1].data.xyz;
   for(uint j=1;j<x.code.w;j++) {
@@ -505,7 +619,7 @@ static bool work(Step x,device const Step* code,thread uint& i,device const Step
  return true;
 }
 // The height at a point of the part, in metres as its nodes give it, without what is finer than `width`.
-static float height(device const Step* rows,uint counts,float3 p,float3 n,float width) {
+static float height(device const Step* rows,uint counts,float3 p,float3 n,float width,Sheet s,device const Images& pixels) {
  uint numbers=counts&0xffff, count=counts>>16;
  float3 r[12];
  device const Step* code=rows+numbers;
@@ -513,13 +627,13 @@ static float height(device const Step* rows,uint counts,float3 p,float3 n,float 
   Step x=code[i];
   if(x.code.x==18) return input(x,0,rows,r).x;
   float3 y=0;
-  work(x,code,i,rows,r,p,n,width,y);
+  work(x,code,i,rows,r,p,n,width,s,pixels,y);
   r[x.code.y]=y;
  }
  return 0;
 }
 // Runs one part of a material's program and returns the height it ends in, if it has one.
-static float run(device const Step* rows,uint counts,Spot s,thread Mat& m,thread float3& glow,thread float& power,thread uint& seed,WORLD_PARAMS) {
+static float run(device const Step* rows,uint counts,Spot s,thread Mat& m,thread float3& glow,thread float& power,thread float3& tilt,thread uint& seed,WORLD_PARAMS) {
  uint numbers=counts&0xffff, count=counts>>16;
  float3 r[12];
  device const Step* code=rows+numbers;
@@ -527,7 +641,7 @@ static float run(device const Step* rows,uint counts,Spot s,thread Mat& m,thread
   Step x=code[i];
   float4 k=x.data;
   float3 y=0;
-  if(!work(x,code,i,rows,r,s.p,s.n,s.width,y)) switch(x.code.x) {
+  if(!work(x,code,i,rows,r,s.p,s.n,s.width,s.sheet,pixels,y)) switch(x.code.x) {
   case 15: y=corners(s,k.x,seed,WORLD); break;
   case 16: y=edges(s,k.x,seed,WORLD); break;
   case 17: y=saturate(dot(s.hit.n,k.xyz)); break;
@@ -545,6 +659,7 @@ static float run(device const Step* rows,uint counts,Spot s,thread Mat& m,thread
    case 8: m.coatRough=saturate(o.x); break;
    case 9: m.aniso=saturate(o.x); break;
    case 10: m.frost=saturate(o.x); break;
+   case 11: tilt=o; break;
    default: return o.x;
    }
    continue;
@@ -572,26 +687,32 @@ static bool cover(thread Mat& m,Hit h,device const Maps* maps,device const Step*
  m.coat=k.x; m.coatRough=k.y; m.aniso=k.z; m.frost=k.w;
  return true;
 }
+// A bumped normal that still faces the viewer.
+static float3 lean(float3 n,float3 view) {
+ float l=dot(n,view);
+ return l<0.02f ? normalize(n+view*(0.02f-l)) : n;
+}
 // The normal of a surface with relief: the slope of its whole height, on the surface before it moved.
 // `turn` takes that surface's axes to the world.
-static void engrave(thread Mat& m,Hit h,float3 view,device const Step* part,uint counts,float gain,float3 p,float width,float3x3 turn,float3 n) {
+static void engrave(thread Mat& m,Hit h,float3 view,device const Step* part,uint counts,float gain,float3 p,float width,float3x3 turn,float3 n,
+ float3 tilt,device const Images& pixels) {
  float e=max(width*0.6f,0.00001f);
  float3 t=tangent(n), b=cross(n,t);
- float level=height(part,counts,p,n,width);
- float2 slope=float2(height(part,counts,p+t*e,n,width),height(part,counts,p+b*e,n,width))-level;
+ Sheet s=sheet(h,p);
+ float level=height(part,counts,p,n,width,s,pixels);
+ float2 slope=float2(height(part,counts,p+t*e,n,width,s,pixels),height(part,counts,p+b*e,n,width,s,pixels))-level;
  slope*=gain/e;
  // Walls of a groove are steep, but no wall leans back.
  slope*=min(1.f,8/max(length(slope),1e-6f));
- float3 bumped=turn*normalize(n-t*slope.x-b*slope.y);
+ float3 bumped=turn*normalize(n+tilt-t*slope.x-b*slope.y);
  m.n=dot(turn*n,h.n)<0 ? -bumped : bumped;
  // Relief finer than the triangles only tilts the light. Its pits are darker for it.
  float wide=h.size>0 ? h.size : width*6;
  if(width<wide*0.7f) {
-  float deep=(height(part,counts,p,n,wide)-level)*gain;
+  float deep=(height(part,counts,p,n,wide,s,pixels)-level)*gain;
   m.albedo*=1-0.7f*saturate(deep/(wide*0.5f));
  }
- float lean=dot(m.n,view);
- if(lean<0.02f) m.n=normalize(m.n+view*(0.02f-lean));
+ m.n=lean(m.n,view);
 }
 // Gives a hit the rest of its material: coat, grain, frost, and what its program says.
 static void dress(thread Mat& m,Hit h,float3 view,float width,uint rays,bool still,thread uint& seed,WORLD_PARAMS) {
@@ -605,18 +726,21 @@ static void dress(thread Mat& m,Hit h,float3 view,float width,uint rays,bool sti
  if(span.z>>16 || span.w>>16) {
   Spot s={off*turn,h.n*turn,h,width/sqrt(max(0.15f,dot(h.n,view))),rays,still};
   if(rest) { s.p=h.q; s.n=h.m; }
-  float3 glow=linearRGB(o.emission.rgb), color=m.albedo;
+  if(PICTURED) s.sheet=sheet(h,s.p);
+  float3 glow=linearRGB(o.emission.rgb), color=m.albedo, tilt=0;
+  float2 wide=across(h,s.width);
   float power=o.params.y;
   device const Step* part=rows+2;
   if(span.z>>16) {
-   run(part,span.z,s,m,glow,power,seed,WORLD);
-   if(any(color!=m.albedo)) m.albedo*=mapRGB(pixels,maps[h.id].color,h.uv);
-   m.emission=glow*power*mapRGB(pixels,maps[h.id].emission,h.uv);
+   run(part,span.z,s,m,glow,power,tilt,seed,WORLD);
+   if(any(color!=m.albedo)) m.albedo*=mapRGB(pixels,maps[h.id].color,h.uv,wide);
+   m.emission=glow*power*mapRGB(pixels,maps[h.id].emission,h.uv,wide);
+   if(PICTURED && any(tilt!=0)) m.n=lean(normalize(h.n+turn*tilt),view);
   }
   if(span.w>>16) {
    part+=(span.z&0xffff)+(span.z>>16);
    if(DEEP && rows[1].data.w>0) {
-    engrave(m,h,view,part,span.w,rows[1].data.w,s.p,s.width,rest ? turn : float3x3(1),rest ? h.m : h.n);
+    engrave(m,h,view,part,span.w,rows[1].data.w,s.p,s.width,rest ? turn : float3x3(1),rest ? h.m : h.n,PICTURED ? (rest ? tilt : turn*tilt) : float3(0),pixels);
     lay(m,h.p,o,rows,turn);
     return;
    }
@@ -624,12 +748,10 @@ static void dress(thread Mat& m,Hit h,float3 view,float width,uint rays,bool sti
    float3 way[2]={m.t,cross(h.n,m.t)}, p=s.p;
    for(uint i=0;i<3;i++) {
     if(i) s.p=p+way[i-1]*turn*e;
-    level[i]=run(part,span.w,s,m,glow,power,seed,WORLD);
+    level[i]=run(part,span.w,s,m,glow,power,tilt,seed,WORLD);
    }
    float2 slope=clamp(float2(level[1]-level[0],level[2]-level[0])/e,-1.5f,1.5f);
-   m.n=normalize(h.n-way[0]*slope.x-way[1]*slope.y);
-   float lean=dot(m.n,view);
-   if(lean<0.02f) m.n=normalize(m.n+view*(0.02f-lean));
+   m.n=lean(normalize((PICTURED ? h.n+turn*tilt : h.n)-way[0]*slope.x-way[1]*slope.y),view);
   }
  }
  lay(m,h.p,o,rows,turn);
@@ -843,15 +965,17 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
  return total*(1-m.trans);
 }
 
-#define STUDIO_ARGS device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], instance_acceleration_structure scene [[buffer(3)]], device const uint* indices [[buffer(4)]], constant Config& c [[buffer(9)]], device const Maps* maps [[buffer(10)]], device const half4* pixels [[buffer(11)]], device const Step* steps [[buffer(14)]], device const uint* parts [[buffer(15)]], device const Rest* rests [[buffer(16)]]
+#define STUDIO_ARGS device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], instance_acceleration_structure scene [[buffer(3)]], device const uint* indices [[buffer(4)]], constant Config& c [[buffer(9)]], device const Maps* maps [[buffer(10)]], device const Images& pixels [[buffer(11)]], device const Step* steps [[buffer(14)]], device const uint* parts [[buffer(15)]], device const Rest* rests [[buffer(16)]]
 #define SHADE_PARAMS device const Vertex* v, constant Frame& f,\
  device const Instance* objects, instance_acceleration_structure scene, device const uint* indices,\
- constant Config& c, device const Maps* maps, device const half4* pixels, device const Step* steps, device const uint* parts, device const Rest* rests, device const uint4* memory
+ constant Config& c, device const Maps* maps, device const Images& pixels, device const Step* steps, device const uint* parts, device const Rest* rests, device const uint4* memory
 #define SHADE v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory
 static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS);
 static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
  uint id=s.object;
  float3 view=normalize(f.camera.xyz-s.p),n=normalize(s.n);
+ Hit hit={s.p,n,s.uv,id,true};
+ if(PICTURED) unfold(hit,corners,v,objects,maps,rests);
  // Derivatives across raster quads vary with primitive ordering. Reconstruct the
  // tangent frame from the same triangle edges and UV deltas as a traced hit.
  if(maps[id].normal.y) {
@@ -859,17 +983,18 @@ static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
    float4x4 m=objects[id].model;
    float2 uv=float2(a.p.w,a.n.w);
    n=mappedNormal(n,(m*float4(b.p.xyz-a.p.xyz,0)).xyz,(m*float4(d.p.xyz-a.p.xyz,0)).xyz,
-     float2(b.p.w,b.n.w)-uv,float2(d.p.w,d.n.w)-uv,mapRGB(pixels,maps[id].normal,s.uv));
+     float2(b.p.w,b.n.w)-uv,float2(d.p.w,d.n.w)-uv,mapRGB(pixels,maps[id].normal,s.uv,across(hit,c.look.y*distance(f.camera.xyz,s.p)+c.look.z)));
  }
  if(dot(n,view)<0) n=-n;
- return light({s.p,n,s.uv,id,true},view,objects[id].flags.y && f.counts.w ? max(fwidth(s.p.xz),0.0001f) : 1,SHADE);
+ hit.n=n;
+ return light(hit,view,objects[id].flags.y && f.counts.w ? max(fwidth(s.p.xz),0.0001f) : 1,SHADE);
 }
 // What the viewport shows of a point: `fine` is how much of the floor's grid a pixel covers.
 static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
  uint id=hit.id,seed=1;
  float3 n=hit.n;
- Mat m=material(objects[id],maps[id],hit.uv,pixels);
  float width=c.look.y*distance(f.camera.xyz,hit.p)+c.look.z;
+ Mat m=material(objects[id],maps[id],hit,width/max(0.15f,abs(dot(hit.n,view))),pixels);
  if(LAYERED) glance(m,hit,width,c,objects,maps,steps,memory);
  uint4 flags=objects[id].flags;
  if(f.counts.z==2) return float4((LAYERED ? m.n : n)*0.5f+0.5f,1);
@@ -887,7 +1012,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
   float3 reflected=env(d,c,pixels), sharp=reflected;
   Hit h;
   if(c.sky.z>0 && trace(scene,DEEP ? hit.p+hit.up+n*hit.lift : hit.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? hit.lift*0.75f : 0.00015f)) {
-    Mat b=material(objects[h.id],maps[h.id],h.uv,pixels);
+    Mat b=material(objects[h.id],maps[h.id],h,width+c.look.y*distance(hit.p,h.p),pixels);
     // Reflected and seen through glass, a part shows its average without its patterns.
     if(LAYERED && cover(b,h,maps,steps)) lay(b,h.p,objects[h.id],steps+maps[h.id].span.y,axes(objects[h.id]));
     float3 lit=b.emission+direct(scene,f,h,b,-d,seed,true)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
@@ -904,7 +1029,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
     Hit far;
     if(trace(scene,hit.p-n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests)
        && (far.id!=id || trace(scene,far.p-far.n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests))) {
-     Mat b=material(objects[far.id],maps[far.id],far.uv,pixels);
+     Mat b=material(objects[far.id],maps[far.id],far,width+c.look.y*distance(hit.p,far.p),pixels);
      if(cover(b,far,maps,steps)) lay(b,far.p,objects[far.id],steps+maps[far.id].span.y,axes(objects[far.id]));
      seen=mix(b.emission+direct(scene,f,far,b,view,seed,true)+b.albedo*env(b.n,c,pixels)*(1-b.metal)+env(reflect(-view,b.n),c,pixels)*sheen(b,dot(b.n,view)),seen,m.frost*m.frost);
     }
@@ -921,9 +1046,9 @@ struct Seed { float4 p,n,d,m; };
 struct Cut { uint4 corners,counts; };
 struct Piece { uint4 at,span; };
 struct Patch { uint4 at,faces; };
-struct Crease { float4 a,b,ma,mb; };
+struct Crease { float4 a,b,ma,mb,ua,ub,ca,cb; };
 struct Relief { uint4 base,more; float4 scale,height,band; uint4 program; };
-struct Spread { float3 p,n,d; float size; float2 uv; };
+struct Spread { float3 p,n,d; float size; float2 uv; float dense; };
 #define RELIEF_ARGS constant Relief& c [[buffer(1)]], device const Cut* cuts [[buffer(3)]], device const Piece* pieces [[buffer(9)]], device const Patch* patches [[buffer(10)]]
 
 // How many pieces a row has. Rows go from corner A, which is row 0, to side BC.
@@ -934,12 +1059,13 @@ static Spread onSide(Seed a,Seed b,uint k,uint n) {
  if(before(b.p.xyz,a.p.xyz)) { Seed c=a; a=b; b=c; k=n-k; }
  float t=float(k)/float(n);
  float4 p=mix(a.p,b.p,t), m=mix(a.n,b.n,t), d=mix(a.d,b.d,t);
- if(k==0) { p=a.p; d=a.d; m=a.n; }
- if(k==n) { p=b.p; d=b.d; m=b.n; }
- return {p.xyz,normalize(m.xyz),normalize(d.xyz),d.w,float2(p.w,m.w)};
+ float dense=mix(a.m.w,b.m.w,t);
+ if(k==0) { p=a.p; d=a.d; m=a.n; dense=a.m.w; }
+ if(k==n) { p=b.p; d=b.d; m=b.n; dense=b.m.w; }
+ return {p.xyz,normalize(m.xyz),normalize(d.xyz),d.w,float2(p.w,m.w),dense};
 }
 static Spread between(Spread a,Spread b,float t) {
- return {mix(a.p,b.p,t),normalize(mix(a.n,b.n,t)),normalize(mix(a.d,b.d,t)),mix(a.size,b.size,t),mix(a.uv,b.uv,t)};
+ return {mix(a.p,b.p,t),normalize(mix(a.n,b.n,t)),normalize(mix(a.d,b.d,t)),mix(a.size,b.size,t),mix(a.uv,b.uv,t),mix(a.dense,b.dense,t)};
 }
 static Spread spread(Cut cut,device const Seed* seeds,uint row,uint column) {
  Seed a=seeds[cut.corners.x], b=seeds[cut.corners.y], c=seeds[cut.corners.z];
@@ -955,7 +1081,24 @@ static Spread spread(Cut cut,device const Seed* seeds,uint row,uint column) {
  return between(onSide(a,b,kb,n.x),onSide(a,c,kc,n.y),float(column)/float(width));
 }
 
-kernel void reliefPoints(RELIEF_ARGS, device Vertex* v [[buffer(0)]], device Rest* rests [[buffer(16)]], device const Seed* seeds [[buffer(2)]],
+// The height of a place on a seam: half of what each of its two sides has there.
+static float both(device const Step* rows,uint counts,float3 p,float3 n,float width,float4 uv,float dense,device const Images& pixels) {
+ return 0.5f*(height(rows,counts,p,n,width,Sheet{p,uv.xy,0,0,dense},pixels)+height(rows,counts,p,n,width,Sheet{p,uv.zw,0,0,dense},pixels));
+}
+// The one height that both sides of a seam take where they meet, `along` it from end to end. Where
+// several seams end, all of them come to the same.
+static float seam(device const Step* rows,uint counts,Crease e,float along,float grow,float band,float width,float dense,device const Images& pixels) {
+ float3 a=e.a.xyz*grow, b=e.b.xyz*grow;
+ if(along<=0) return both(rows,counts,a,normalize(e.ma.xyz),width,e.ca,dense,pixels);
+ if(along>=1) return both(rows,counts,b,normalize(e.mb.xyz),width,e.cb,dense,pixels);
+ float level=both(rows,counts,mix(a,b,along),normalize(mix(e.ma.xyz,e.mb.xyz,along)),width,mix(e.ua,e.ub,along),dense,pixels);
+ float whole=distance(e.a.xyz,e.b.xyz), da=along*whole/band, db=(1-along)*whole/band;
+ if(da<1) level+=(1-da)*(both(rows,counts,a,normalize(e.ma.xyz),width,e.ca,dense,pixels)-both(rows,counts,a,normalize(e.ma.xyz),width,e.ua,dense,pixels));
+ if(db<1) level+=(1-db)*(both(rows,counts,b,normalize(e.mb.xyz),width,e.cb,dense,pixels)-both(rows,counts,b,normalize(e.mb.xyz),width,e.ub,dense,pixels));
+ return level;
+}
+
+kernel void reliefPoints(RELIEF_ARGS, device const Images& pixels [[buffer(13)]], device Vertex* v [[buffer(0)]], device Rest* rests [[buffer(16)]], device const Seed* seeds [[buffer(2)]],
  device const Crease* creases [[buffer(11)]], device const uint* nearby [[buffer(12)]], device const Step* steps [[buffer(14)]],
  uint group [[threadgroup_position_in_grid]], uint id [[thread_index_in_threadgroup]]) {
  Patch patch=patches[c.more.z+group];
@@ -994,16 +1137,34 @@ kernel void reliefPoints(RELIEF_ARGS, device Vertex* v [[buffer(0)]], device Res
  float3 p=s.p*grow, facing=normalize(way+aside);
  device const Step* rows=steps+c.more.w;
  uint counts=c.program.x;
- float level=height(rows,counts,p,facing,size), rise=clamp((level-c.height.y)*c.height.x,-c.height.z,0.f)+c.height.w;
+ Sheet flat={p,s.uv,0,0,s.dense/grow};
+ if(c.program.y) {
+  Seed A=seeds[cut.corners.x], B=seeds[cut.corners.y], C=seeds[cut.corners.z];
+  float2 uv=float2(A.p.w,A.n.w);
+  slopes((B.p.xyz-A.p.xyz)*grow,(C.p.xyz-A.p.xyz)*grow,float2(B.p.w,B.n.w)-uv,float2(C.p.w,C.n.w)-uv,flat.gu,flat.gv);
+ }
+ float level=height(rows,counts,p,facing,size,flat,pixels), meeting=0;
+ if(c.program.y && which!=~0u) {
+  // Texture coordinates jump at a seam, and the heights with them. Both sides go to one height there.
+  Crease e=creases[which];
+  meeting=seam(rows,counts,e,along,grow,c.band.x,size,flat.dense,pixels);
+  // The coordinates of this side come from the seam: read across the triangle, they would differ a
+  // little in the next one, which has the same point.
+  float3 at=mix(e.a.xyz,e.b.xyz,along)*grow;
+  float4 uv=mix(e.ua,e.ub,along);
+  Sheet own={at,distance(s.uv,uv.xy)<=distance(s.uv,uv.zw) ? uv.xy : uv.zw,0,0,flat.dense};
+  level=nearest<2e-6f ? meeting : level+(1-nearest/c.band.x)*(meeting-height(rows,counts,at,facing,size,own,pixels));
+ }
+ float rise=clamp((level-c.height.y)*c.height.x,-c.height.z,0.f)+c.height.w;
  float3 to=p+way*rise;
  if(any(aside!=0)) {
-  float edge=height(rows,counts,border*grow,facing,size);
+  float edge=c.program.y ? meeting : height(rows,counts,border*grow,facing,size,flat,pixels);
   to+=aside*(clamp((edge-c.height.y)*c.height.x,-c.height.z,0.f)+c.height.w);
  }
  // The slope of what these triangles can show: the smooth normal of the surface they make.
  float3 t=tangent(s.n), b=cross(s.n,t);
  float e=size*0.7f;
- float2 slope=float2(height(rows,counts,p+t*e,facing,size),height(rows,counts,p+b*e,facing,size))-level;
+ float2 slope=float2(height(rows,counts,p+t*e,facing,size,flat,pixels),height(rows,counts,p+b*e,facing,size,flat,pixels))-height(rows,counts,p,facing,size,flat,pixels);
  slope*=c.height.x/e;
  slope*=min(1.f,4/max(length(slope),1e-6f));
  float3 n=normalize(s.n-t*slope.x-b*slope.y);
@@ -1090,7 +1251,7 @@ kernel void studioRemember(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]]
  bool more=steps[span.y].code.y;
  int slot=claim(memory,c.memory,key), other=more ? claim(memory,c.memory,key^MORE) : -1;
  if(slot<0 && other<0) return;
- Mat m=material(at,maps[h.id],h.uv,pixels);
+ Mat m=material(at,maps[h.id],h,width,pixels);
  uint seed=1;
  dress(m,h,-d,width,12,true,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests);
  if(slot>=0) remember(memory,slot,uint3(pack_float_to_unorm4x8(float4(sqrt(saturate(m.albedo)),m.rough)),
@@ -1125,10 +1286,10 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
    bool found=trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? least : 0.00015f);
    if(bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF);
    if(!found) { sum+=weight*env(d,c,pixels); break; }
-   Mat m=material(objects[h.id],maps[h.id],h.uv,pixels);
+   if(LAYERED || PICTURED) width+=spread*distance(o,h.p);
+   Mat m=material(objects[h.id],maps[h.id],h,width,pixels);
    float3 n=h.n, view=-d;
    if(LAYERED) {
-     width+=spread*distance(o,h.p);
      dress(m,h,view,width,bounce ? 1 : 3,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests);
    }
    sum+=weight*(m.emission+direct(scene,f,h,m,view,seed,false,bounce+1==c.sampleInfo.y));
@@ -1218,9 +1379,9 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
  for(uint through=0;through<6;through++) {
    Hit hit;
    if(!trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests)) { albedo=tint*env(d,c,pixels); break; }
-   Mat m=material(objects[hit.id],maps[hit.id],hit.uv,pixels);
+   if(LAYERED || PICTURED) width+=c.look.y*distance(o,hit.p);
+   Mat m=material(objects[hit.id],maps[hit.id],hit,width,pixels);
    if(LAYERED) {
-     width+=c.look.y*distance(o,hit.p);
      dress(m,hit,-d,width,2,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests);
    }
    if(!through) { float4 p=f.vp*float4(hit.p,1); z=saturate(p.z/p.w); }

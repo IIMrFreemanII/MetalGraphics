@@ -162,21 +162,15 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   }
 }
 
-/// Scene-linear RGBA half pixels. Color and data maps are decoded separately on import.
-public struct SceneImage: Codable, Equatable, Sendable {
-  public let id: UUID
-  public let width, height: Int
-  public let pixels: Data
+extension SceneImage {
+  /// Scene-linear RGBA half pixels, row by row from the top.
   public init(width: Int, height: Int, pixels: Data) throws {
-    self.id = UUID()
-    self.width = width
-    self.height = height
-    self.pixels = pixels
+    self.init(id: UUID(), width: width, height: height, pixels: pixels)
     guard valid else { throw StudioError.invalid("Invalid image data.") }
   }
   var valid: Bool {
-    (1...16384).contains(width) && (1...16384).contains(height)
-      && pixels.count == width * height * 8
+    guard (1...16384).contains(width), (1...16384).contains(height), average.isFiniteVector else { return false }
+    return file.map { !$0.isEmpty && role != nil } ?? (pixels.count == width * height * 8)
   }
 }
 

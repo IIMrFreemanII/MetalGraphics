@@ -149,10 +149,13 @@ let package = Package(
       dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "GeometryKernelPlugin"],
       exclude: ["Shaders"],
       swiftSettings: swiftSettings,
+      // Compresses the pictures of materials.
+      linkerSettings: [.linkedLibrary("ate")],
       plugins: ["MetalShaders"]
     ),
     .testTarget(
       name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsPhysics", "MetalGraphicsLib", "MetalGraphicsCore"],
+      exclude: ["Fixtures"],
       swiftSettings: swiftSettings
     ),
 
