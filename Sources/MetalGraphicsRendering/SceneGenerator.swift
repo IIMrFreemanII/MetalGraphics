@@ -113,7 +113,7 @@ extension Geometry {
         throw StudioError.invalid("Invalid point activation.")
       }
     }
-    for step in steps {
+    for (i, step) in steps.enumerated() {
       guard (0..<3).allSatisfy({ abs(step.center[$0]) <= 10000 }) else {
         throw StudioError.invalid("Invalid extrusion position.")
       }
@@ -129,6 +129,14 @@ extension Geometry {
       }
       try check(step.height)
       try check(step.bevel)
+      if let fillet = step.fillet {
+        try check(fillet)
+        guard i > 0, step.operation != .intersect, steps[...i].allSatisfy({ $0.rounded != nil })
+        else {
+          throw StudioError.invalid(
+            "A fillet joins a union or a subtraction to the solids before it. Give them all `rounded`.")
+        }
+      }
     }
     guard Set(overrides.keys).isSubset(of: Set(result.compactMap(\.name))) else {
       throw StudioError.invalid("Unknown generator parameter.")
