@@ -844,10 +844,13 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
 }
 
 #define STUDIO_ARGS device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], instance_acceleration_structure scene [[buffer(3)]], device const uint* indices [[buffer(4)]], constant Config& c [[buffer(9)]], device const Maps* maps [[buffer(10)]], device const half4* pixels [[buffer(11)]], device const Step* steps [[buffer(14)]], device const uint* parts [[buffer(15)]], device const Rest* rests [[buffer(16)]]
-static float4 shade(Surface s, uint3 corners, device const Vertex* v, constant Frame& f,
- device const Instance* objects, instance_acceleration_structure scene, device const uint* indices,
- constant Config& c, device const Maps* maps, device const half4* pixels, device const Step* steps, device const uint* parts, device const Rest* rests, device const uint4* memory, float3 bary=0) {
- uint id=s.object,seed=1;
+#define SHADE_PARAMS device const Vertex* v, constant Frame& f,\
+ device const Instance* objects, instance_acceleration_structure scene, device const uint* indices,\
+ constant Config& c, device const Maps* maps, device const half4* pixels, device const Step* steps, device const uint* parts, device const Rest* rests, device const uint4* memory
+#define SHADE v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory
+static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS);
+static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
+ uint id=s.object;
  float3 view=normalize(f.camera.xyz-s.p),n=normalize(s.n);
  // Derivatives across raster quads vary with primitive ordering. Reconstruct the
  // tangent frame from the same triangle edges and UV deltas as a traced hit.
@@ -859,16 +862,20 @@ static float4 shade(Surface s, uint3 corners, device const Vertex* v, constant F
      float2(b.p.w,b.n.w)-uv,float2(d.p.w,d.n.w)-uv,mapRGB(pixels,maps[id].normal,s.uv));
  }
  if(dot(n,view)<0) n=-n;
- Hit hit={s.p,n,s.uv,id,true};
- if(DEEP) { settle(hit,corners,bary,-view,v,objects,maps,rests); n=hit.n; }
- Mat m=material(objects[id],maps[id],s.uv,pixels);
- float width=c.look.y*distance(f.camera.xyz,s.p)+c.look.z;
+ return light({s.p,n,s.uv,id,true},view,objects[id].flags.y && f.counts.w ? max(fwidth(s.p.xz),0.0001f) : 1,SHADE);
+}
+// What the viewport shows of a point: `fine` is how much of the floor's grid a pixel covers.
+static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
+ uint id=hit.id,seed=1;
+ float3 n=hit.n;
+ Mat m=material(objects[id],maps[id],hit.uv,pixels);
+ float width=c.look.y*distance(f.camera.xyz,hit.p)+c.look.z;
  if(LAYERED) glance(m,hit,width,c,objects,maps,steps,memory);
  uint4 flags=objects[id].flags;
  if(f.counts.z==2) return float4((LAYERED ? m.n : n)*0.5f+0.5f,1);
  if(f.counts.z==4) { m={float3(0.6f),float3(0),0.6f,0,0,1.5f}; m.n=n; m.t=tangent(n); }
  if(flags.y && f.counts.w) {
-  float2 g=abs(fract(s.p.xz+0.5f)-0.5f)/max(fwidth(s.p.xz),0.0001f);
+  float2 g=abs(fract(hit.p.xz+0.5f)-0.5f)/fine;
   m.albedo*=mix(0.75f,1.f,saturate(min(g.x,g.y)));
  }
  float3 col=m.emission+m.albedo;
@@ -879,7 +886,7 @@ static float4 shade(Surface s, uint3 corners, device const Vertex* v, constant F
   float3 d=reflect(-view,LAYERED && m.coat<=0 ? m.n : n);
   float3 reflected=env(d,c,pixels), sharp=reflected;
   Hit h;
-  if(c.sky.z>0 && trace(scene,DEEP ? s.p+hit.up+n*hit.lift : s.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? hit.lift*0.75f : 0.00015f)) {
+  if(c.sky.z>0 && trace(scene,DEEP ? hit.p+hit.up+n*hit.lift : hit.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? hit.lift*0.75f : 0.00015f)) {
     Mat b=material(objects[h.id],maps[h.id],h.uv,pixels);
     // Reflected and seen through glass, a part shows its average without its patterns.
     if(LAYERED && cover(b,h,maps,steps)) lay(b,h.p,objects[h.id],steps+maps[h.id].span.y,axes(objects[h.id]));
@@ -895,7 +902,7 @@ static float4 shade(Surface s, uint3 corners, device const Vertex* v, constant F
     // What stands behind the glass, straight through. Frost blurs it into the light around it.
     float3 seen=env(-view,c,pixels);
     Hit far;
-    if(trace(scene,s.p-n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests)
+    if(trace(scene,hit.p-n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests)
        && (far.id!=id || trace(scene,far.p-far.n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests))) {
      Mat b=material(objects[far.id],maps[far.id],far.uv,pixels);
      if(cover(b,far,maps,steps)) lay(b,far.p,objects[far.id],steps+maps[far.id].span.y,axes(objects[far.id]));
@@ -1051,13 +1058,17 @@ fragment float4 studioMeshShade(ShadedSurface s [[stage_in]], STUDIO_ARGS, devic
  return shade(Surface{s.position,s.p,s.n,s.uv,s.object},s.corners,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory);
 }
 
-// The same for a scene with relief, which needs the place within the triangle.
-fragment float4 studioDeepShade(Surface s [[stage_in]], uint tri [[primitive_id]], float3 bary [[barycentric_coord]], STUDIO_ARGS, device const uint4* memory [[buffer(12)]]) {
- uint j=maps[s.object].span.x+3*tri;
- return shade(s,uint3(indices[j],indices[j+1],indices[j+2]),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory,bary);
-}
-fragment float4 studioDeepMeshShade(ShadedSurface s [[stage_in]], float3 bary [[barycentric_coord]], STUDIO_ARGS, device const uint4* memory [[buffer(12)]]) {
- return shade(Surface{s.position,s.p,s.n,s.uv,s.object},s.corners,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory,bary);
+// The viewport of a scene with relief. Its triangles are about as small as a pixel, and drawing them
+// would shade every pixel several times. A ray finds the one point that shows.
+kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
+ float2 uv=(float2(xy)+0.5f)/float2(output.get_width(),output.get_height());
+ float4 far=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,1,1), near=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,0,1);
+ float3 o=near.xyz/near.w, d=normalize(far.xyz/far.w-o);
+ Hit h;
+ if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests)) { output.write(float4(0.115f,0.14f,0.18f,1),xy); return; }
+ float3 view=normalize(f.camera.xyz-h.p);
+ float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
+ output.write(light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory),xy);
 }
 
 // Works out the points the next viewport frame will show and has not seen yet.

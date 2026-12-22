@@ -267,8 +267,6 @@ public final class SceneGPU {
   public var reliefTriangles: Int { cache?.reliefFaces ?? 0 }
   /// How much larger than asked those triangles are, so that they stay below `ReliefPolicy.limit`.
   public var reliefGrowth: Float { cache?.reliefGrowth ?? 1 }
-  /// Follows rays into the finest relief. For the trial.
-  var followsRays = false
   /// Patterned surface points the viewport has already worked out, and what makes them stale.
   private var surfacePoints: (any MTLBuffer)?
   private var surfaceGeneration: UInt32 = 0
@@ -1285,7 +1283,6 @@ public final class SceneGPU {
         surfaceStamp = surfaceStamp % 15 + 1
         config.memory = [UInt32(surfacePoints!.length / 16 - 1), surfaceGeneration &+ cache.generation &* 65_537, surfaceStamp, 0]
       } else if !layered { surfacePoints = nil }
-      config.memory.w = followsRays ? 1 : 0
       if slot.config == nil { slot.config = try sharedBuffer([config],device:device) }
       slot.config!.contents().storeBytes(of: config, as: StudioConfig.self)
       slot.use(slot.config!)
@@ -1340,6 +1337,18 @@ public final class SceneGPU {
         return
       }
     }
+    if active, !options.shading.inspection, let cache, let view = richStudio[cache.variant]?.view, cache.variant == .deep {
+      if surfacePoints == nil || !cache.programmed { slot.table.setAddress(slot.uniforms.gpuAddress, index: 12) }
+      slot.table.setTexture(color.gpuResourceID, index: 0)
+      guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Relief view encoding failed.") }
+      encoder.barrier(afterQueueStages: [.accelerationStructure, .dispatch], beforeStages: .dispatch)
+      encoder.setComputePipelineState(view)
+      encoder.setArgumentTable(slot.table)
+      encoder.dispatchThreads(threadsPerGrid: MTLSize(width: color.width, height: color.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+      encoder.endEncoding()
+      backend = "traced"
+      return
+    }
     let radiograph = options.shading == .xray
     var inspection: InspectionPipelines?
     if options.shading.inspection, let studio {
@@ -1391,7 +1400,7 @@ public final class SceneGPU {
       } else {
         backend = "indexed"
         fallbackReason = inspection == nil ? studio.failure : inspection?.failure
-        encoder.setRenderPipelineState(inspection?.indexed ?? studio.indexed)
+        encoder.setRenderPipelineState(inspection?.indexed ?? studio.indexed!)
         encoder.setArgumentTable(slot.table, stages:[.vertex,.fragment])
         var base = 0
         for (index, o) in scene.objects.enumerated() {
@@ -1584,28 +1593,36 @@ private final class StudioPipelines: @unchecked Sendable {
     return result
   }
 
-  let indexed: any MTLRenderPipelineState
-  let mesh: (any MTLRenderPipelineState)?
+  /// These draw the viewport, or `view` traces it.
+  let indexed, mesh: (any MTLRenderPipelineState)?
+  let view: (any MTLComputePipelineState)?
   let path: any MTLComputePipelineState
   let remember: (any MTLComputePipelineState)?
   var failure: String?
   init(_ device: any MTLDevice, _ library: any MTLLibrary, _ variant: StudioVariant = .plain) throws {
     let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
     func fn(_ name: String) -> MTL4FunctionDescriptor { studioFunction(name, library, variant) }
-    let deep = variant == .deep
-    let classic = MTL4RenderPipelineDescriptor()
-    classic.vertexFunctionDescriptor = fn("studioVertex")
-    classic.fragmentFunctionDescriptor = fn(deep ? "studioDeepShade" : "studioShade")
-    classic.colorAttachments[0].pixelFormat = .rgba8Unorm
-    indexed = try compiler.makeRenderPipelineState(descriptor: classic)
-    let descriptor = MTL4MeshRenderPipelineDescriptor()
-    descriptor.objectFunctionDescriptor = fn("studioCull")
-    descriptor.meshFunctionDescriptor = fn("studioMesh")
-    descriptor.fragmentFunctionDescriptor = fn(deep ? "studioDeepMeshShade" : "studioMeshShade")
-    descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm
-    do { mesh = try compiler.makeRenderPipelineState(descriptor: descriptor) }
-    catch { failure = error.localizedDescription; mesh = nil }
     let compute = MTL4ComputePipelineDescriptor()
+    if variant == .deep {
+      compute.computeFunctionDescriptor = fn("studioView")
+      view = try compiler.makeComputePipelineState(descriptor: compute)
+      indexed = nil
+      mesh = nil
+    } else {
+      view = nil
+      let classic = MTL4RenderPipelineDescriptor()
+      classic.vertexFunctionDescriptor = fn("studioVertex")
+      classic.fragmentFunctionDescriptor = fn("studioShade")
+      classic.colorAttachments[0].pixelFormat = .rgba8Unorm
+      indexed = try compiler.makeRenderPipelineState(descriptor: classic)
+      let descriptor = MTL4MeshRenderPipelineDescriptor()
+      descriptor.objectFunctionDescriptor = fn("studioCull")
+      descriptor.meshFunctionDescriptor = fn("studioMesh")
+      descriptor.fragmentFunctionDescriptor = fn("studioMeshShade")
+      descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm
+      do { mesh = try compiler.makeRenderPipelineState(descriptor: descriptor) }
+      catch { failure = error.localizedDescription; mesh = nil }
+    }
     compute.computeFunctionDescriptor = fn("studioPath")
     path = try compiler.makeComputePipelineState(descriptor: compute)
     if variant != .plain {
