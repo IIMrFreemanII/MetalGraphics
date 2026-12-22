@@ -474,6 +474,19 @@ public final class SceneGPU {
     return Set(stale.map { cache.relief[$0].key })
   }
 
+  /// The points and triangles of a surface with relief as the last frame placed them, in the object's
+  /// own space. Only for after the frame event signals.
+  func cutSurface(_ object: UUID) -> (points: [SIMD3<Float>], normals: [SIMD3<Float>], uv: [SIMD2<Float>], indices: [UInt32])? {
+    guard let cache, let asset = cache.relief.first(where: { $0.key.relief?.object == object }), let span = cache.spans[asset.key] else { return nil }
+    let vertices = cache.vertices.contents().assumingMemoryBound(to: StudioVertex.self)
+    let indices = Array(UnsafeBufferPointer(start: cache.indices.contents().assumingMemoryBound(to: UInt32.self) + span.lowerBound, count: span.count))
+    guard let first = indices.min(), let last = indices.max() else { return nil }
+    let range = Int(first)...Int(last)
+    return (range.map { SIMD3(vertices[$0].p.x, vertices[$0].p.y, vertices[$0].p.z) },
+            range.map { SIMD3(vertices[$0].n.x, vertices[$0].n.y, vertices[$0].n.z) },
+            range.map { [vertices[$0].p.w, vertices[$0].n.w] }, indices.map { $0 - first })
+  }
+
   // Only tests call this after the frame event signals.
   func posedVertexForTest(_ i:Int) -> SIMD4<Float>? {
     guard let cache,let inputs=cache.bindings,i>=0,i<inputs.length/MemoryLayout<SkinInput>.stride else {return nil}

@@ -251,11 +251,14 @@ static void settle(thread Hit& hit,uint3 at,float3 w,float3 d,device const Verte
  Vertex A=v[at.x], B=v[at.y], C=v[at.z];
  float3 e=turn*(B.p.xyz-A.p.xyz), f=turn*(C.p.xyz-A.p.xyz), flat=cross(e,f);
  float3 smooth=normalize(way*(A.n.xyz*w.x+B.n.xyz*w.y+C.n.xyz*w.z));
- hit.size=sqrt(length(flat))*1.07f;
- hit.lift=min(0.0002f,max(0.00001f,hit.size*0.05f));
  // The triangle says which side is seen: small steep faces have normals that point past the viewer.
+ // A sliver without area has no side of its own.
+ float longest=max(length_squared(e),length_squared(f));
+ bool thin=length(flat)<0.001f*longest;
+ hit.size=max(sqrt(length(flat))*1.07f,0.4f*sqrt(longest));
+ hit.lift=min(0.0002f,max(0.00001f,hit.size*0.05f));
  flat*=dot(flat,smooth)<0 ? -1 : 1;
- hit.front=dot(flat,d)<0;
+ hit.front=dot(thin ? smooth : flat,d)<0;
  float side=hit.front ? 1 : -1;
  hit.n=smooth*side;
  float lean=dot(hit.n,d);
@@ -362,6 +365,76 @@ static float brushed(float3 p,float3 axis,float scale,bool turned,float width) {
  return saturate(0.5f+(fine>0 ? 0.6f*fine*wave(at) : 0)+(broad>0 ? 0.5f*broad*wave(at*float3(0.23f,0.23f,turned ? 1 : 0.23f)+7.7f) : 0));
 }
 
+// MARK: Patterns laid onto a surface. `at` counts repeats, `per` how many there are to a metre each way.
+static float bands(float2 at,float2 per,float angle,float around,float fill,float soft,float width) {
+ float2 way=float2(cos(angle),sin(angle));
+ // Around an axis only a whole number of bands meets itself again.
+ if(around>0) way.x=round(way.x*around)/around;
+ float t=at.x*way.x+at.y*way.y, fine=length(per*way)*width;
+ float away=abs(fract(t)-0.5f)*2, edge=max(soft*min(fill,1-fill),fine);
+ return mix(fill,1-smoothstep(fill-edge,fill+edge,away),fading(fine*0.7f));
+}
+static float knurl(float2 at,float2 per,float sharp,float width) {
+ float fine=(per.x+per.y)*width, seen=fading(fine*0.7f);
+ float a=1-abs(fract(at.x+at.y)*2-1), b=1-abs(fract(at.x-at.y)*2-1);
+ return mix(0.4f,saturate(min(a,b)/mix(0.45f,1.f,sharp)),seen);
+}
+// Whether the thread along y lies on top at a crossing.
+static float over(int2 c,float style) {
+ int k=(c.x+c.y)&3;
+ return style>1.5f ? k!=0 : style>0.5f ? k<2 : (k&1)==0;
+}
+static float weave(float2 at,float2 per,float style,bool threads,float width) {
+ float seen=fading(max(per.x,per.y)*width);
+ int2 c=int2(floor(at));
+ float2 f=at-float2(c)-0.5f;
+ float here=over(c,style);
+ if(threads) return mix(style>1.5f ? 0.75f : 0.5f,here,seen);
+ // Each thread is round, and rises and sinks between a crossing and the next.
+ float up=mix(here,over(c+int2(0,f.y>0 ? 1 : -1),style),smoothstep(0.1f,0.9f,abs(f.y)));
+ float down=1-mix(here,over(c+int2(f.x>0 ? 1 : -1,0),style),smoothstep(0.1f,0.9f,abs(f.x)));
+ float2 round=sqrt(saturate(1-4.2f*f*f));
+ return mix(0.6f,max(round.x*(0.45f+0.55f*up),round.y*(0.45f+0.55f*down)),seen);
+}
+static float flatly(uint kind,float2 at,float2 per,float around,float4 own,float width) {
+ switch(kind) {
+ case 19: return bands(at,per,own.y*M_PI_F/180,around,own.z,own.w,width);
+ case 20: return knurl(at,per,own.y,width);
+ default: return weave(at,per,own.y,own.z>0.5f,width);
+ }
+}
+// Right and up on a face that looks along `a`, as someone in front of it sees them.
+static float3 upward(float3 a) { return abs(a.y)<0.9f ? normalize(float3(0,1,0)-a*a.y) : normalize(float3(0,0,-1)+a*a.z); }
+static float laid(uint kind,uint lay,float3 p,float3 n,float3 axis,float scale,float4 own,float width) {
+ if(lay==0) {
+  float3 w=abs(n);
+  w*=w; w*=w; w*=w; w=max(w/(w.x+w.y+w.z)-0.05f,0.f);
+  w/=w.x+w.y+w.z;
+  float sum=0;
+  for(uint k=0;k<3;k++) if(w[k]>0) {
+   float3 a=0;
+   a[k]=n[k]<0 ? -1 : 1;
+   float3 u=upward(a);
+   sum+=w[k]*flatly(kind,float2(dot(p,cross(u,a)),dot(p,u))*scale,scale,0,own,width);
+  }
+  return sum;
+ }
+ float3 u=upward(axis), r=cross(u,axis);
+ float2 q=float2(dot(p,r),dot(p,u));
+ if(lay==1) return flatly(kind,q*scale,scale,0,own,width);
+ float turn=atan2(q.y,q.x)/(2*M_PI_F), far=max(length(q),1e-6f), around=own.x;
+ float2 per=float2(around/(2*M_PI_F*far),scale);
+ // On a disc letters stand on the axis' side and read clockwise as seen from in front.
+ float ahead=abs(dot(n,axis));
+ if(lay==3) {
+  float seen=smoothstep(0.3f,0.6f,ahead);
+  return seen<=0 ? 1 : mix(1.f,flatly(kind,float2(dot(n,axis)<0 ? turn : -turn,0)*around+float2(0,far*scale),per,around,own,width),seen);
+ }
+ // The ends of a knurled or ribbed bar stay plain.
+ float seen=1-smoothstep(0.75f,0.95f,ahead);
+ return seen<=0 ? 1 : mix(1.f,flatly(kind,float2(turn*around,dot(p,axis)*scale),per,around,own,width),seen);
+}
+
 #define WORLD_PARAMS device const Vertex* v,device const Instance* objects,instance_acceleration_structure scene,device const uint* indices,device const Maps* maps,device const half4* pixels,device const Step* steps,device const uint* parts,device const Rest* rests
 #define WORLD v,objects,scene,indices,maps,pixels,steps,parts,rests
 struct Spot { float3 p,n; Hit hit; float width; uint rays; bool still; };
@@ -417,6 +490,7 @@ static bool work(Step x,device const Step* code,thread uint& i,device const Step
  case 11: y=min(a,input(x,8,rows,r)); break;
  case 12: y=max(a,input(x,8,rows,r)); break;
  case 13: { float t=saturate((a.x-k.x)/(k.y-k.x)); y=t*t*(3-2*t); break; }
+ case 19: case 20: case 21: y=laid(x.code.x,x.code.w>>4,a,n,k.xyz,k.w,code[++i].data,width); break;
  case 14: {
   y=code[i+1].data.xyz;
   for(uint j=1;j<x.code.w;j++) {
@@ -891,7 +965,8 @@ kernel void reliefPoints(RELIEF_ARGS, device Vertex* v [[buffer(0)]], device Res
  }
  Spread s=spread(cut,seeds,row,column);
  // Beside a sharp edge the two sides close up, so that neither sticks out past the other.
- float3 way=s.d;
+ // Sideways it goes with the edge itself: by its own height it would fold over its neighbours.
+ float3 way=s.d, aside=0, border=0;
  float nearest=c.band.x, along=0; uint which=~0u;
  for(uint i=0;i<cut.counts.w;i++) {
   Crease e=creases[nearby[cut.corners.w+i]];
@@ -900,14 +975,24 @@ kernel void reliefPoints(RELIEF_ARGS, device Vertex* v [[buffer(0)]], device Res
   if(away<nearest) { nearest=away; along=t; which=nearby[cut.corners.w+i]; }
  }
  if(which!=~0u) {
-  float t=nearest<2e-6f ? 0 : nearest/c.band.x;
-  way=mix(mix(creases[which].ma.xyz,creases[which].mb.xyz,along),way,t);
+  Crease e=creases[which];
+  float3 mitre=along<=0 ? e.ma.xyz : along>=1 ? e.mb.xyz : mix(e.ma.xyz,e.mb.xyz,along);
+  if(nearest<2e-6f) way=mitre;
+  else {
+   aside=(mitre-way)*(1-nearest/c.band.x);
+   border=mix(e.a.xyz,e.b.xyz,along);
+  }
  }
  float grow=c.scale.w, size=s.size*grow;
- float3 p=s.p*grow, facing=normalize(way);
+ float3 p=s.p*grow, facing=normalize(way+aside);
  device const Step* rows=steps+c.more.w;
  uint counts=c.program.x;
  float level=height(rows,counts,p,facing,size), rise=clamp((level-c.height.y)*c.height.x,-c.height.z,0.f)+c.height.w;
+ float3 to=p+way*rise;
+ if(any(aside!=0)) {
+  float edge=height(rows,counts,border*grow,facing,size);
+  to+=aside*(clamp((edge-c.height.y)*c.height.x,-c.height.z,0.f)+c.height.w);
+ }
  // The slope of what these triangles can show: the smooth normal of the surface they make.
  float3 t=tangent(s.n), b=cross(s.n,t);
  float e=size*0.7f;
@@ -916,7 +1001,7 @@ kernel void reliefPoints(RELIEF_ARGS, device Vertex* v [[buffer(0)]], device Res
  slope*=min(1.f,4/max(length(slope),1e-6f));
  float3 n=normalize(s.n-t*slope.x-b*slope.y);
  uint slot=patch.at.z+id;
- v[c.base.x+slot]={float4((p+way*rise)/c.scale.xyz,s.uv.x),float4(normalize(n*c.scale.xyz),s.uv.y)};
+ v[c.base.x+slot]={float4(to/c.scale.xyz,s.uv.x),float4(normalize(n*c.scale.xyz),s.uv.y)};
  rests[c.base.y+slot]={packed_float3(p),packNormal(s.n)};
 }
 
@@ -943,6 +1028,10 @@ kernel void reliefFaces(RELIEF_ARGS, device const Vertex* v [[buffer(0)]], devic
    for(uint j=span.z;j<span.w;j++) {
     uint3 faces[2]={uint3(lower+j-below,lower+j+1-below,upper+min(j,wide)-from),uint3(upper+j-from,lower+j+1-below,upper+j+1-from)};
     for(uint i=0;i<2;i++) if(j<(i ? wide : next)) {
+     // Metal's builder takes triangles in pairs. One without area takes its neighbour with it and leaves
+     // a hole that rays pass, unless its corners are one and the same point.
+     float3 p0=v[first+faces[i].x].p.xyz, p1=v[first+faces[i].y].p.xyz, p2=v[first+faces[i].z].p.xyz;
+     if(all(p0==p1) || all(p1==p2) || all(p2==p0)) faces[i]=uint3(faces[i].x);
      for(uint q=0;q<3;q++) { local[corners++]=uchar(faces[i][q]); indices[c.base.z+3*face+q]=first+faces[i][q]; }
      face++;
     }

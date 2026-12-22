@@ -82,7 +82,7 @@ extension MaterialGraph.Node.Kind {
   /// Varies from point to point. Everything else is only as varied as what feeds it.
   var isPattern: Bool {
     switch self {
-    case .position, .noise, .cells, .scratches, .brushed, .corners, .edges, .facing: true
+    case .position, .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave, .corners, .edges, .facing: true
     default: false
     }
   }
@@ -274,6 +274,12 @@ private struct MaterialCompiler {
       case .cells: result.append(.init(code: [3, r, sources, placed], data: [setting(0), setting(1), setting(2).rounded(), 0]))
       case .scratches: result.append(.init(code: [4, r, sources, placed], data: [setting(0), setting(1), setting(2), 0]))
       case .brushed: result.append(.init(code: [5, r, sources, placed | (setting(1) >= 0.5 ? 2 : 0)], data: SIMD4(axis, setting(0))))
+      case .bands, .knurl, .weave:
+        // code.w: bit 0 the position, then how it lies. The second row holds what the first has no room for.
+        let kind: UInt32 = n.kind == .bands ? 19 : n.kind == .knurl ? 20 : 21
+        result.append(.init(code: [kind, r, sources, placed | UInt32(setting(1).rounded()) << 4], data: SIMD4(axis, setting(0))))
+        let own = (3..<n.kind.settings.count).map(setting) + [0, 0, 0]
+        result.append(.init(code: .zero, data: [setting(2).rounded(), own[0], own[1], own[2]]))
       case .add: result.append(.init(code: [6, r, sources, 0], data: .zero))
       case .subtract: result.append(.init(code: [7, r, sources, 0], data: .zero))
       case .multiply: result.append(.init(code: [8, r, sources, 0], data: .zero))
@@ -335,6 +341,9 @@ extension MaterialGraph {
     case .position, .scratches, .corners, .edges: v = .zero
     case .noise, .cells, .brushed: v = SIMD3(repeating: 0.5)
     case .facing: v = SIMD3(repeating: 0.25)
+    case .bands: v = SIMD3(repeating: n.settings?["fill"] ?? 0.5)
+    case .knurl: v = SIMD3(repeating: 0.4)
+    case .weave: v = SIMD3(repeating: 0.6)
     case .add: v = read("a") + read("b")
     case .subtract: v = read("a") - read("b")
     case .multiply: v = read("a") * read("b")

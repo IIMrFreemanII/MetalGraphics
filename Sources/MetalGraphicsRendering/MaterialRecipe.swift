@@ -19,6 +19,8 @@ public struct MaterialGraph: Codable, Sendable, Hashable {
       case vector, position
       /// Patterns, each 0...1.
       case noise, cells, scratches, brushed
+      /// Patterns laid onto the surface, each 0...1: ribs or grooves, diamond knurling, woven threads.
+      case bands, knurl, weave
       /// Wear, each 0...1: how closed in a point is, how near an edge, how far it faces an axis.
       case corners, edges, facing
       case add, subtract, power, minimum, maximum, range, ramp
@@ -26,7 +28,7 @@ public struct MaterialGraph: Codable, Sendable, Hashable {
     public var id: String
     public var kind: Kind
     public var inputs: [String: String]
-    /// A colour or number; the axis of `brushed` and `facing`.
+    /// A colour or number; the axis of `brushed`, `facing` and of what is laid onto a surface.
     public var value: SIMD3<Float>
     /// A pattern's numbers by name (`Kind.settings` lists them). What is left out has its default.
     public var settings: [String: Float]?
@@ -63,6 +65,18 @@ public struct NodeSetting: Hashable, Sendable {
   }
 }
 
+/// How a flat pattern is laid onto a surface: the `lay` of its node.
+public enum PatternLay: Int, CaseIterable, Sendable {
+  /// From the side that each place faces most, blended where two meet.
+  case sides
+  /// Straight down along the axis.
+  case flat
+  /// Wrapped around the axis, `around` times.
+  case around
+  /// Around the axis on a face that looks along it, as the letters of a tyre.
+  case disc
+}
+
 extension MaterialGraph.Node.Kind {
   /// The numbers this kind of node has, in the order an editor shows them.
   public var settings: [NodeSetting] {
@@ -73,11 +87,22 @@ extension MaterialGraph.Node.Kind {
     case .scratches: [.init("scale", 12, 0.01...1000), .init("density", 0.4, 0...1), .init("width", 0.0003, 0.00001...0.05)]
     // Lines run along the axis, or around it when turned is 1.
     case .brushed: [.init("scale", 1500, 1...20000), .init("turned", 0, 0...1)]
+    // How many to a metre, how they lie (`PatternLay`) and, around the axis, how many fit the whole way.
+    // At angle 0 bands run along the axis, at 90 they are rings. Fill is how wide a band is of its place.
+    case .bands: Self.lay(200) + [.init("angle", 0, -90...90), .init("fill", 0.5, 0.02...0.98), .init("softness", 0.3, 0...1)]
+    case .knurl: Self.lay(700) + [.init("sharpness", 0.8, 0...1)]
+    // Style 0 is a plain weave, 1 a twill, 2 denim. It shows the threads' height, or which of the two
+    // is on top when threads is 1.
+    case .weave: Self.lay(1200) + [.init("style", 0, 0...2), .init("threads", 0, 0...1)]
     case .corners, .edges: [.init("distance", 0.01, 0.0001...10)]
     case .range: [.init("from", 0, -100...100), .init("to", 1, -100...100)]
     default: []
     }
   }
+  private static func lay(_ scale: Float) -> [NodeSetting] {
+    [.init("scale", scale, 0.01...20000), .init("lay", 0, 0...Float(PatternLay.allCases.count - 1)), .init("around", 24, 1...20000)]
+  }
+
   /// The links this kind of node must have, then those it may have.
   public var sockets: (needed: [String], optional: [String]) {
     switch self {
@@ -86,7 +111,7 @@ extension MaterialGraph.Node.Kind {
     case .mix: (["a", "b", "factor"], [])
     case .power: (["value", "exponent"], [])
     case .range, .ramp: (["value"], [])
-    case .noise, .cells, .scratches, .brushed: ([], ["position"])
+    case .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave: ([], ["position"])
     case .output: (["surface"], [])
     case .principled, .glass, .emission: ([], Self.surfaceSockets)
     }
@@ -338,6 +363,36 @@ public struct SurfaceWriter {
   public mutating func brushed(scale: Float, axis: SIMD3<Float>, turned: Bool) -> String {
     put(.brushed, axis, [:], ["scale": scale, "turned": turned ? 1 : 0])
   }
+
+  /// Where a point lies on its part, in metres, and a place or direction to add to it or stretch it by.
+  public mutating func position() -> String { put(.position) }
+  public mutating func vector(_ v: SIMD3<Float>) -> String { put(.vector, v) }
+  public mutating func least(_ a: String, _ b: String) -> String { put(.minimum, .zero, ["a": a, "b": b]) }
+  public mutating func most(_ a: String, _ b: String) -> String { put(.maximum, .zero, ["a": a, "b": b]) }
+
+  private mutating func laid(
+    _ kind: MaterialGraph.Node.Kind, _ lay: PatternLay, _ axis: SIMD3<Float>, _ around: Float, _ scale: Float, _ at: String?,
+    _ own: [String: Float]
+  ) -> String {
+    let settings = own.merging(["scale": scale, "lay": Float(lay.rawValue), "around": around]) { a, _ in a }
+    return put(kind, axis, at.map { ["position": $0] } ?? [:], settings)
+  }
+  /// Ribs, or grooves between them, `scale` to a metre. At angle 0 they run along the axis and
+  /// `around` of them go around it; at 90 they are rings.
+  public mutating func bands(
+    scale: Float, angle: Float = 0, fill: Float = 0.5, softness: Float = 0.3, lay: PatternLay = .sides,
+    axis: SIMD3<Float> = [0, 1, 0], around: Float = 24, at: String? = nil
+  ) -> String { laid(.bands, lay, axis, around, scale, at, ["angle": angle, "fill": fill, "softness": softness]) }
+  /// Diamonds, `scale` to a metre along the axis and `around` of them around it.
+  public mutating func knurl(
+    scale: Float, sharpness: Float = 0.8, lay: PatternLay = .sides, axis: SIMD3<Float> = [0, 1, 0], around: Float = 24, at: String? = nil
+  ) -> String { laid(.knurl, lay, axis, around, scale, at, ["sharpness": sharpness]) }
+  /// Woven threads, `scale` to a metre: their height or, for two colours, which of them is on top.
+  /// Style 0 is a plain weave, 1 a twill, 2 denim.
+  public mutating func weave(
+    scale: Float, style: Float = 0, threads: Bool = false, lay: PatternLay = .sides, axis: SIMD3<Float> = [0, 1, 0], around: Float = 24,
+    at: String? = nil
+  ) -> String { laid(.weave, lay, axis, around, scale, at, ["style": style, "threads": threads ? 1 : 0]) }
 
   /// How closed in a point is by what lies within so many metres, its own part or another.
   public mutating func corners(within distance: Float) -> String { put(.corners, .zero, [:], ["distance": distance]) }
