@@ -19,6 +19,8 @@ public struct MaterialGraph: Codable, Sendable, Hashable {
       case vector, position
       /// Patterns, each 0...1.
       case noise, cells, scratches, brushed
+      /// Patterns laid onto the surface, each 0...1: ribs or grooves, diamond knurling, woven threads.
+      case bands, knurl, weave
       /// Wear, each 0...1: how closed in a point is, how near an edge, how far it faces an axis.
       case corners, edges, facing
       case add, subtract, power, minimum, maximum, range, ramp
@@ -26,7 +28,7 @@ public struct MaterialGraph: Codable, Sendable, Hashable {
     public var id: String
     public var kind: Kind
     public var inputs: [String: String]
-    /// A colour or number; the axis of `brushed` and `facing`.
+    /// A colour or number; the axis of `brushed`, `facing` and of what is laid onto a surface.
     public var value: SIMD3<Float>
     /// A pattern's numbers by name (`Kind.settings` lists them). What is left out has its default.
     public var settings: [String: Float]?
@@ -63,6 +65,18 @@ public struct NodeSetting: Hashable, Sendable {
   }
 }
 
+/// How a flat pattern is laid onto a surface: the `lay` of its node.
+public enum PatternLay: Int, CaseIterable, Sendable {
+  /// From the side that each place faces most, blended where two meet.
+  case sides
+  /// Straight down along the axis.
+  case flat
+  /// Wrapped around the axis, `around` times.
+  case around
+  /// Around the axis on a face that looks along it, as the letters of a tyre.
+  case disc
+}
+
 extension MaterialGraph.Node.Kind {
   /// The numbers this kind of node has, in the order an editor shows them.
   public var settings: [NodeSetting] {
@@ -73,11 +87,22 @@ extension MaterialGraph.Node.Kind {
     case .scratches: [.init("scale", 12, 0.01...1000), .init("density", 0.4, 0...1), .init("width", 0.0003, 0.00001...0.05)]
     // Lines run along the axis, or around it when turned is 1.
     case .brushed: [.init("scale", 1500, 1...20000), .init("turned", 0, 0...1)]
+    // How many to a metre, how they lie (`PatternLay`) and, around the axis, how many fit the whole way.
+    // At angle 0 bands run along the axis, at 90 they are rings. Fill is how wide a band is of its place.
+    case .bands: Self.lay(200) + [.init("angle", 0, -90...90), .init("fill", 0.5, 0.02...0.98), .init("softness", 0.3, 0...1)]
+    case .knurl: Self.lay(700) + [.init("sharpness", 0.8, 0...1)]
+    // Style 0 is a plain weave, 1 a twill, 2 denim. It shows the threads' height, or which of the two
+    // is on top when threads is 1.
+    case .weave: Self.lay(1200) + [.init("style", 0, 0...2), .init("threads", 0, 0...1)]
     case .corners, .edges: [.init("distance", 0.01, 0.0001...10)]
     case .range: [.init("from", 0, -100...100), .init("to", 1, -100...100)]
     default: []
     }
   }
+  private static func lay(_ scale: Float) -> [NodeSetting] {
+    [.init("scale", scale, 0.01...20000), .init("lay", 0, 0...Float(PatternLay.allCases.count - 1)), .init("around", 24, 1...20000)]
+  }
+
   /// The links this kind of node must have, then those it may have.
   public var sockets: (needed: [String], optional: [String]) {
     switch self {
@@ -86,7 +111,7 @@ extension MaterialGraph.Node.Kind {
     case .mix: (["a", "b", "factor"], [])
     case .power: (["value", "exponent"], [])
     case .range, .ramp: (["value"], [])
-    case .noise, .cells, .scratches, .brushed: ([], ["position"])
+    case .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave: ([], ["position"])
     case .output: (["surface"], [])
     case .principled, .glass, .emission: ([], Self.surfaceSockets)
     }
@@ -95,6 +120,27 @@ extension MaterialGraph.Node.Kind {
     "baseColor", "roughness", "metallic", "coat", "coatRoughness", "anisotropy", "transmission",
     "transmissionRoughness", "ior", "emission", "strength", "height",
   ]
+}
+
+/// Real relief: a material's `height` moves the surface instead of only tilting the light on it.
+public struct MaterialRelief: Codable, Hashable, Sendable {
+  /// From the lowest point to the highest, in metres. The height is stretched to fill it.
+  public var depth: Float
+  /// Where the part's own surface lies in that depth: 0 at the highest point, so that relief only
+  /// goes inwards, 1 at the lowest.
+  public var level: Float
+  /// How large a triangle is in the viewport, in metres. A still chooses its own by the distance.
+  public var detail: Float
+
+  public init(depth: Float = 0.0005, level: Float = 0, detail: Float = 0.0005) {
+    self.depth = depth
+    self.level = level
+    self.detail = detail
+  }
+
+  public static let depths: ClosedRange<Float> = 0.000001...0.02
+  public static let details: ClosedRange<Float> = 0.00005...0.05
+  var isValid: Bool { Self.depths.contains(depth) && (0...1).contains(level) && Self.details.contains(detail) }
 }
 
 /// How a surface looks, without the scene around it: what a recipe gives to its parts and a preset
@@ -114,6 +160,8 @@ public struct SurfaceFinish: Codable, Hashable, Sendable {
   public var emission: SIMD3<Float>?
   public var strength: Float?
   public var graph: MaterialGraph?
+  /// Makes the graph's height real relief.
+  public var relief: MaterialRelief?
   public init(color: SIMD3<Float> = [0.72, 0.75, 0.78], roughness: Float = 0.5, metallic: Float = 0) {
     self.color = color
     self.roughness = roughness
@@ -138,9 +186,11 @@ public struct PartMaterial: Codable, Equatable, Sendable {
 }
 
 /// Ready materials. Each has a colour, one amount of its own, wear and dust; all four stay controls
-/// of the finished graph.
+/// of the finished graph. Those with real relief take its depth from `SceneMaterial.relief`.
 public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
   case clearCoat, brushed, cast, chrome, blued, rubber, leather, frosted
+  /// With real relief.
+  case grainedLeather, ribbedRubber, sandCast, knurled
 
   public var title: String {
     switch self {
@@ -152,6 +202,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .rubber: "Rubber"
     case .leather: "Leather"
     case .frosted: "Frosted Glass"
+    case .grainedLeather: "Grained Leather"
+    case .ribbedRubber: "Ribbed Rubber"
+    case .sandCast: "Sand-Cast Aluminium"
+    case .knurled: "Knurled Steel"
     }
   }
   /// What the preset's own slider is called, and where it starts.
@@ -165,6 +219,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .rubber: ("Texture", 0.5)
     case .leather: ("Texture", 0.5)
     case .frosted: ("Frost", 0.5)
+    case .grainedLeather: ("Creases", 0.5)
+    case .ribbedRubber: ("Texture", 0.4)
+    case .sandCast: ("Pits", 0.4)
+    case .knurled: ("Flats", 0.25)
     }
   }
   public var color: SIMD3<Float> {
@@ -177,6 +235,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .rubber: [0.1, 0.1, 0.105]
     case .leather: [0.32, 0.17, 0.09]
     case .frosted: [0.93, 0.97, 0.98]
+    case .grainedLeather: [0.36, 0.19, 0.1]
+    case .ribbedRubber: [0.1, 0.1, 0.105]
+    case .sandCast: [0.62, 0.63, 0.65]
+    case .knurled: [0.6, 0.6, 0.61]
     }
   }
 
@@ -269,6 +331,49 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
       out.transmission = 1
       out.transmissionRoughness = (amount ?? control.value) * 0.85
       out.ior = 1.5
+    case .grainedLeather:
+      // Pebbles with rounded tops, folds under them, and creases that cut through both.
+      let pebble = g.shaped(g.cells(scale: 520, style: 1), from: 0, to: 0.32)
+      let folds = g.noise(scale: 42, detail: 3, roughness: 0.55)
+      let line = g.minus(g.noise(scale: 34, detail: 4, roughness: 0.62), g.number(0.5))
+      let crease = g.shaped(g.most(line, g.times(line, g.number(-1))), from: 0, to: 0.05)
+      let cut = g.mixed(g.number(1), crease, own)
+      let grain = g.times(g.plus(g.times(pebble, g.number(0.5)), g.times(folds, g.number(0.5))), cut)
+      look["baseColor"] = g.clamped(g.times(paint, g.sum(g.number(0.5), g.times(pebble, g.number(0.3)), g.times(cut, g.number(0.28)))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.clamped(g.sum(g.number(0.72), g.times(pebble, g.number(-0.24)), g.times(worn, g.number(-0.12))))
+      look["height"] = g.times(grain, g.number(0.0009))
+      out.relief = MaterialRelief(depth: 0.0009, detail: 0.0004)
+      bare = (simd_min(tint * 1.5 + 0.06, .one), 0.42, 0)
+    case .ribbedRubber:
+      let ribs = g.bands(scale: 220, angle: 90, fill: 0.55, softness: 0.35, axis: grain)
+      let grit = g.times(g.noise(scale: 900, detail: 2), g.times(own, g.number(0.15)))
+      look["baseColor"] = g.clamped(g.times(paint, g.plus(g.number(0.8), g.times(ribs, g.number(0.3)))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.clamped(g.sum(g.number(0.78), g.times(ribs, g.number(-0.14)), g.times(worn, g.number(-0.1))))
+      look["height"] = g.times(g.plus(ribs, grit), g.number(0.001))
+      out.relief = MaterialRelief(depth: 0.0011, detail: 0.0004)
+    case .sandCast:
+      // The skin that sand leaves on metal, with a pit here and there.
+      let grit = g.noise(scale: 620, detail: 3, roughness: 0.6)
+      let broad = g.noise(scale: 26, detail: 3)
+      let pit = g.shaped(g.cells(scale: 150, style: 0), from: 0.05, to: 0.3)
+      let whole = g.mixed(g.number(1), pit, own)
+      look["baseColor"] = g.clamped(g.times(paint, g.times(g.sum(g.number(0.74), g.times(grit, g.number(0.26)), g.times(broad, g.number(0.2))), g.plus(g.number(0.55), g.times(whole, g.number(0.45))))))
+      look["metallic"] = g.number(0.92)
+      look["roughness"] = g.clamped(g.plus(g.number(0.42), g.times(grit, g.number(0.22))))
+      look["height"] = g.times(g.times(g.plus(g.times(grit, g.number(0.6)), g.times(broad, g.number(0.4))), whole), g.number(0.0006))
+      out.relief = MaterialRelief(depth: 0.0006, detail: 0.0004)
+      bare = (simd_min(tint * 1.18, .one), 0.3, 1)
+    case .knurled:
+      let diamonds = g.knurl(scale: 620, sharpness: 0.9, axis: grain)
+      let top = g.minus(g.number(1), g.times(own, g.number(0.8)))
+      let flat = g.least(diamonds, top)
+      look["baseColor"] = g.clamped(g.times(paint, g.plus(g.number(0.45), g.times(flat, g.number(0.65)))))
+      look["metallic"] = g.number(1)
+      look["roughness"] = g.clamped(g.sum(g.number(0.42), g.times(flat, g.number(-0.16)), g.times(g.noise(scale: 40, detail: 3), g.number(0.08))))
+      look["height"] = g.times(flat, g.number(0.0007))
+      out.relief = MaterialRelief(depth: 0.0007, detail: 0.00035)
     }
     g.age(&look, worn: worn, dusty: dusty, bare: bare)
     out.graph = g.graph(look)
@@ -336,6 +441,36 @@ public struct SurfaceWriter {
   public mutating func brushed(scale: Float, axis: SIMD3<Float>, turned: Bool) -> String {
     put(.brushed, axis, [:], ["scale": scale, "turned": turned ? 1 : 0])
   }
+
+  /// Where a point lies on its part, in metres, and a place or direction to add to it or stretch it by.
+  public mutating func position() -> String { put(.position) }
+  public mutating func vector(_ v: SIMD3<Float>) -> String { put(.vector, v) }
+  public mutating func least(_ a: String, _ b: String) -> String { put(.minimum, .zero, ["a": a, "b": b]) }
+  public mutating func most(_ a: String, _ b: String) -> String { put(.maximum, .zero, ["a": a, "b": b]) }
+
+  private mutating func laid(
+    _ kind: MaterialGraph.Node.Kind, _ lay: PatternLay, _ axis: SIMD3<Float>, _ around: Float, _ scale: Float, _ at: String?,
+    _ own: [String: Float]
+  ) -> String {
+    let settings = own.merging(["scale": scale, "lay": Float(lay.rawValue), "around": around]) { a, _ in a }
+    return put(kind, axis, at.map { ["position": $0] } ?? [:], settings)
+  }
+  /// Ribs, or grooves between them, `scale` to a metre. At angle 0 they run along the axis and
+  /// `around` of them go around it; at 90 they are rings.
+  public mutating func bands(
+    scale: Float, angle: Float = 0, fill: Float = 0.5, softness: Float = 0.3, lay: PatternLay = .sides,
+    axis: SIMD3<Float> = [0, 1, 0], around: Float = 24, at: String? = nil
+  ) -> String { laid(.bands, lay, axis, around, scale, at, ["angle": angle, "fill": fill, "softness": softness]) }
+  /// Diamonds, `scale` to a metre along the axis and `around` of them around it.
+  public mutating func knurl(
+    scale: Float, sharpness: Float = 0.8, lay: PatternLay = .sides, axis: SIMD3<Float> = [0, 1, 0], around: Float = 24, at: String? = nil
+  ) -> String { laid(.knurl, lay, axis, around, scale, at, ["sharpness": sharpness]) }
+  /// Woven threads, `scale` to a metre: their height or, for two colours, which of them is on top.
+  /// Style 0 is a plain weave, 1 a twill, 2 denim.
+  public mutating func weave(
+    scale: Float, style: Float = 0, threads: Bool = false, lay: PatternLay = .sides, axis: SIMD3<Float> = [0, 1, 0], around: Float = 24,
+    at: String? = nil
+  ) -> String { laid(.weave, lay, axis, around, scale, at, ["style": style, "threads": threads ? 1 : 0]) }
 
   /// How closed in a point is by what lies within so many metres, its own part or another.
   public mutating func corners(within distance: Float) -> String { put(.corners, .zero, [:], ["distance": distance]) }

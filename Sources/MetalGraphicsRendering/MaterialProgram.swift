@@ -15,10 +15,11 @@ struct SurfaceKey: Hashable {
   let coat, coatRoughness, anisotropy, transmissionRoughness: Float
   let grain: SIMD3<Float>
   let turned: Bool
+  let relief: MaterialRelief?
 
   init?(_ m: SceneMaterial) {
     let patterned = m.graph?.isPatterned == true
-    guard patterned || (m.coat ?? 0) > 0 || (m.anisotropy ?? 0) > 0 || (m.transmissionRoughness ?? 0) > 0 else { return nil }
+    guard patterned || m.relief != nil || (m.coat ?? 0) > 0 || (m.anisotropy ?? 0) > 0 || (m.transmissionRoughness ?? 0) > 0 else { return nil }
     graph = patterned ? m.graph : nil
     coat = m.coat ?? 0
     coatRoughness = m.coatRoughness ?? 0.03
@@ -26,6 +27,7 @@ struct SurfaceKey: Hashable {
     transmissionRoughness = m.transmissionRoughness ?? 0
     grain = m.grain ?? [1, 0, 0]
     turned = m.turned == true
+    relief = m.relief
   }
 
   /// Two rows for the whole surface, the steps of its look, then those of its height alone, which
@@ -37,6 +39,7 @@ struct SurfaceKey: Hashable {
       MaterialStep(code: [turned ? 1 : 0, 0, 0, 0], data: [coat, coatRoughness, anisotropy, transmissionRoughness]),
       MaterialStep(code: .zero, data: SIMD4(length > 0 ? grain / length : [1, 0, 0], 0)),
     ]
+    if let relief { steps[1].data.w = try relief.reach(graph).gain }
     guard let graph else { return (steps, 0, 0) }
     let compiler = try MaterialCompiler(graph)
     let surface = try compiler.surface(), height = try compiler.height()
@@ -47,11 +50,39 @@ struct SurfaceKey: Hashable {
   }
 }
 
+extension MaterialRelief {
+  /// How much a graph's height is stretched to fill the depth, and its highest value.
+  func reach(_ graph: MaterialGraph?) throws -> (gain: Float, top: Float) {
+    guard let graph, graph.isPatterned, let range = try MaterialCompiler(graph).heightRange() else { return (1, 0) }
+    let span = range.upperBound - range.lowerBound
+    // Heights that follow the position have no such limits: they are metres as they stand.
+    guard span.isFinite, span > 1e-9, span < 10 else { return (1, 0) }
+    return (depth / span, range.upperBound)
+  }
+
+  /// The steps that move the points of a cut surface.
+  func program(_ graph: MaterialGraph?) throws -> (steps: [MaterialStep], counts: UInt32, gain: Float, top: Float) {
+    let (gain, top) = try reach(graph)
+    guard let graph, graph.isPatterned else { return ([], 0, gain, top) }
+    let part = try MaterialCompiler(graph).height()
+    return (part.constants + part.steps, UInt32(part.constants.count) | UInt32(part.steps.count) << 16, gain, top)
+  }
+}
+
+extension MaterialGraph {
+  /// How far the surface's height goes, in metres: from its lowest to its highest possible value.
+  /// Nil without a height that varies.
+  public var heightSpan: Float? {
+    guard isPatterned, let r = try? MaterialCompiler(self).heightRange(), (r.upperBound - r.lowerBound).isFinite else { return nil }
+    return r.upperBound - r.lowerBound
+  }
+}
+
 extension MaterialGraph.Node.Kind {
   /// Varies from point to point. Everything else is only as varied as what feeds it.
   var isPattern: Bool {
     switch self {
-    case .position, .noise, .cells, .scratches, .brushed, .corners, .edges, .facing: true
+    case .position, .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave, .corners, .edges, .facing: true
     default: false
     }
   }
@@ -121,6 +152,53 @@ private struct MaterialCompiler {
     var varied = [String: Bool]()
     guard let id = surfaceNode.inputs["height"], varies(id, &varied) else { return ([], []) }
     return try steps([(Self.order.count, id)], masks: false)
+  }
+
+  /// The least and the most the height can be, from what each node can give.
+  func heightRange() throws -> ClosedRange<Float>? {
+    var varied = [String: Bool]()
+    guard let id = surfaceNode.inputs["height"], varies(id, &varied) else { return nil }
+    typealias Reach = (low: SIMD3<Float>, high: SIMD3<Float>)
+    var memo = [String: Reach]()
+    func reach(_ id: String) -> Reach {
+      if let r = memo[id] { return r }
+      guard let n = table[id] else { return (.zero, .zero) }
+      func read(_ key: String) -> Reach { n.inputs[key].map(reach) ?? (.zero, .zero) }
+      func hull(_ v: [SIMD3<Float>]) -> Reach { (v.dropFirst().reduce(v[0], simd_min), v.dropFirst().reduce(v[0], simd_max)) }
+      let r: Reach
+      if varied[id] != true && !varies(id, &varied) { r = (typical[id] ?? .zero, typical[id] ?? .zero) } else {
+        switch n.kind {
+        case .position: r = (SIMD3(repeating: -.infinity), SIMD3(repeating: .infinity))
+        case .corners, .edges, .facing: r = (typical[id] ?? .zero, typical[id] ?? .zero)
+        case .add: r = (read("a").low + read("b").low, read("a").high + read("b").high)
+        case .subtract: r = (read("a").low - read("b").high, read("a").high - read("b").low)
+        case .multiply:
+          let a = read("a"), b = read("b")
+          r = hull([a.low * b.low, a.low * b.high, a.high * b.low, a.high * b.high])
+        case .mix:
+          let a = read("a"), b = read("b"), f = read("factor")
+          let low = min(max(f.low.x, 0), 1), high = min(max(f.high.x, 0), 1)
+          r = hull([a.low + (b.low - a.low) * low, a.low + (b.low - a.low) * high, a.high + (b.high - a.high) * low, a.high + (b.high - a.high) * high])
+        case .minimum: r = (simd_min(read("a").low, read("b").low), simd_min(read("a").high, read("b").high))
+        case .maximum: r = (simd_max(read("a").low, read("b").low), simd_max(read("a").high, read("b").high))
+        case .power:
+          let a = read("value"), e = read("exponent")
+          let ends = [a.low, a.high].flatMap { v in [e.low.x, e.high.x].map { e in
+            SIMD3(pow(max(v.x, 0), e), pow(max(v.y, 0), e), pow(max(v.z, 0), e))
+          } }
+          r = hull(ends)
+        case .ramp:
+          let colors = (n.stops ?? []).map(\.color)
+          r = colors.isEmpty ? (.zero, .one) : hull(colors)
+        default: r = (.zero, .one)
+        }
+      }
+      memo[id] = r
+      return r
+    }
+    let r = reach(id)
+    guard r.low.x <= r.high.x else { return -.infinity ... .infinity }
+    return r.low.x...r.high.x
   }
 
   private func varies(_ id: String, _ memo: inout [String: Bool]) -> Bool {
@@ -196,6 +274,12 @@ private struct MaterialCompiler {
       case .cells: result.append(.init(code: [3, r, sources, placed], data: [setting(0), setting(1), setting(2).rounded(), 0]))
       case .scratches: result.append(.init(code: [4, r, sources, placed], data: [setting(0), setting(1), setting(2), 0]))
       case .brushed: result.append(.init(code: [5, r, sources, placed | (setting(1) >= 0.5 ? 2 : 0)], data: SIMD4(axis, setting(0))))
+      case .bands, .knurl, .weave:
+        // code.w: bit 0 the position, then how it lies. The second row holds what the first has no room for.
+        let kind: UInt32 = n.kind == .bands ? 19 : n.kind == .knurl ? 20 : 21
+        result.append(.init(code: [kind, r, sources, placed | UInt32(setting(1).rounded()) << 4], data: SIMD4(axis, setting(0))))
+        let own = (3..<n.kind.settings.count).map(setting) + [0, 0, 0]
+        result.append(.init(code: .zero, data: [setting(2).rounded(), own[0], own[1], own[2]]))
       case .add: result.append(.init(code: [6, r, sources, 0], data: .zero))
       case .subtract: result.append(.init(code: [7, r, sources, 0], data: .zero))
       case .multiply: result.append(.init(code: [8, r, sources, 0], data: .zero))
@@ -257,6 +341,9 @@ extension MaterialGraph {
     case .position, .scratches, .corners, .edges: v = .zero
     case .noise, .cells, .brushed: v = SIMD3(repeating: 0.5)
     case .facing: v = SIMD3(repeating: 0.25)
+    case .bands: v = SIMD3(repeating: n.settings?["fill"] ?? 0.5)
+    case .knurl: v = SIMD3(repeating: 0.4)
+    case .weave: v = SIMD3(repeating: 0.6)
     case .add: v = read("a") + read("b")
     case .subtract: v = read("a") - read("b")
     case .multiply: v = read("a") * read("b")

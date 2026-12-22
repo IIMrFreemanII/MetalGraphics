@@ -26,7 +26,10 @@ struct AssetKey: Hashable {
   let walkers:Int
   let moving: UUID?
   let paintID:UUID?
-  init(_ object: SceneObject) {
+  /// Set for a surface whose relief is cut into triangles of its own.
+  let relief: ReliefCut?
+  init(_ object: SceneObject, _ policy: ReliefPolicy = ReliefPolicy(), _ view: ReliefView? = nil) {
+    relief = object.material.relief == nil ? nil : ReliefCut(object, policy, view)
     walkers=object.deformation?.walkers ?? 1
     shape = object.shape
     id = object.mesh?.id
@@ -57,7 +60,21 @@ struct SkinInput {
   let bulge:Float
 }
 
+/// A surface with relief: what it is cut from, and where the GPU writes its share of each stream.
+struct ReliefAsset {
+  let key: AssetKey
+  /// The object whose material moves the points.
+  let object: Int
+  /// Its patches among those of all relief.
+  var patches: Range<Int>
+}
+
 struct StudioGeometry {
+  /// The triangles of every surface with relief, after all the meshes that stay as they are.
+  var relief = [ReliefAsset]()
+  var cuts = ReliefPlan.Streams()
+  /// How much larger than asked the triangles of relief had to become to stay below the limit.
+  private(set) var reliefGrowth: Float = 1
   var bindings=[SkinInput]()
   var movingBatches=[UInt32]()
   var walkerRanges=[SIMD4<UInt32>]()
@@ -81,14 +98,31 @@ struct StudioGeometry {
 
   init(
     _ objects: [SceneObject], builder: MeshletBuilder = .production, trackIDs: Bool = false,
-    cancelled: (() -> Bool)? = nil
+    policy: ReliefPolicy = ReliefPolicy(), view: ReliefView? = nil, cancelled: (() -> Bool)? = nil
   ) throws {
     self.builder = objects.contains(where: { $0.mesh != nil }) ? builder : .source
     let primitives = PrimitiveMeshes()
+    let keys = objects.map { AssetKey($0, policy, view) }
+    var plans = [ReliefPlan]()
     for (i, object) in objects.enumerated() {
       if cancelled?() == true { throw CancellationError() }
-      let key = AssetKey(object)
-      if groups[key] == nil {
+      let key = keys[i]
+      if let cut = key.relief {
+        relief.append(ReliefAsset(key: key, object: i, patches: 0..<0))
+        if let mesh = object.mesh {
+          try mesh.validate()
+          plans.append(try timed("relief plan") {
+            try ReliefPlan(positions: mesh.positions, normals: mesh.normals, uv: mesh.uv, indices: mesh.indices[...], cut: cut, cancelled: cancelled)
+          })
+        } else if let span = primitives.spans[object.shape] {
+          let corners = primitives.vertices[span]
+          plans.append(try ReliefPlan(
+            positions: corners.map { SIMD3($0.position.x, $0.position.y, $0.position.z) },
+            normals: corners.map { SIMD3($0.normal.x, $0.normal.y, $0.normal.z) },
+            uv: corners.map { [$0.position.x + 0.5, $0.position.z + 0.5] }, indices: Array(0..<UInt32(corners.count))[...], cut: cut,
+            cancelled: cancelled))
+        } else { throw StudioError.invalid("Mesh data unavailable.") }
+      } else if groups[key] == nil {
         let start = indices.count
         let vertexBase = vertices.count
         if let mesh = object.mesh {
@@ -175,6 +209,10 @@ struct StudioGeometry {
         }
         groups[key] = begin..<batches.count
       }
+    }
+    try place(plans, policy.limit, cancelled)
+    for (i, object) in objects.enumerated() {
+      let key = keys[i]
       let copies = object.mesh?.copies
       let count = copies?.count ?? 1
       let start = placements.count
@@ -196,6 +234,30 @@ struct StudioGeometry {
         if replica & 4095 == 0 && cancelled?() == true { throw CancellationError() }
         for group in range { jobs.append([UInt32(replica), UInt32(group)]) }
       }
+    }
+  }
+
+  /// Settles how fine relief is cut and gives every surface its place in the streams. The CPU's own
+  /// arrays end before them.
+  private mutating func place(_ plans: [ReliefPlan], _ limit: Int, _ cancelled: (() -> Bool)?) throws {
+    guard !plans.isEmpty else { return }
+    var growth: Float = 1
+    for _ in 0..<6 {
+      let total = plans.reduce(0) { $0 + $1.count(growth: growth) }
+      if total <= limit { break }
+      let next = growth * max(1.02, (Float(total) / Float(max(1, limit))).squareRoot())
+      // A part has at least its own triangles, however coarse the cut.
+      if next > 1000 { break }
+      growth = next
+    }
+    reliefGrowth = growth
+    for (i, var plan) in plans.enumerated() {
+      try plan.finish(growth: growth, cancelled: cancelled)
+      let faces = indices.count / 3 + cuts.faces, group = batches.count + cuts.patches.count
+      relief[i].patches = cuts.patches.count..<(cuts.patches.count + plan.patches.count)
+      spans[relief[i].key] = 3 * faces..<3 * (faces + plan.faces)
+      groups[relief[i].key] = group..<(group + plan.patches.count)
+      cuts.append(plan)
     }
   }
 
