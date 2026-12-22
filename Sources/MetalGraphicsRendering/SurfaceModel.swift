@@ -365,7 +365,10 @@ public struct SurfaceModel: Sendable {
     _ = try surface.halfEdges()
     try data.validate(surface)
   }
-  public func geometry() throws -> Geometry {
+  /// Shading averages normals over the faces that share a point. With a `creaseAngle`, faces that
+  /// meet at more than that many degrees get their own points, which keeps a plate's rim crisp.
+  public func geometry(creaseAngle: Float? = nil) throws -> Geometry {
+    if let creaseAngle { return try creased(creaseAngle).geometry() }
     try validate()
     var g = Geometry(surface: surface)
     g.modelData = data
@@ -603,5 +606,87 @@ extension SurfaceModel {
     if data.cornerUV != nil { data.cornerUV = uv }
     try validate()
     return nextSharp
+  }
+}
+
+extension SurfaceModel {
+  /// Give the faces on either side of an edge sharper than `degrees` their own points. Point data
+  /// follows them; edge data does not, as the split edges are new.
+  public func creased(_ degrees: Float) throws -> SurfaceModel {
+    guard degrees > 0, degrees <= 180 else { throw GeometryInputError.points }
+    let points = surface.points
+    let faces = surface.primitives
+    let limit = cos(degrees * .pi / 180)
+    let normals = faces.map { f -> V in
+      var n = V.zero
+      for i in 1..<(f.count - 1) {
+        n += cross(points[f[i]] - points[f[0]], points[f[i + 1]] - points[f[0]])
+      }
+      return n / max(simd_length(n), 1e-20)
+    }
+    // Every corner starts on its own. Corners that meet across a soft edge share a point again.
+    typealias Side = (low: Int, high: Int, face: Int, a: Int, b: Int)
+    var first = [Int]()
+    var parent = [Int]()
+    var sides = [Side]()
+    for (f, face) in faces.enumerated() {
+      let base = parent.count
+      first.append(base)
+      for i in face.indices {
+        parent.append(base + i)
+        let j = (i + 1) % face.count
+        let forward = face[i] < face[j]
+        sides.append(
+          (
+            min(face[i], face[j]), max(face[i], face[j]), f, base + (forward ? i : j),
+            base + (forward ? j : i)
+          ))
+      }
+    }
+    func root(_ i: Int) -> Int {
+      var i = i
+      while parent[i] != i {
+        parent[i] = parent[parent[i]]
+        i = parent[i]
+      }
+      return i
+    }
+    sides.sort { ($0.low, $0.high, $0.face) < ($1.low, $1.high, $1.face) }
+    for (e, g) in zip(sides, sides.dropFirst())
+    where e.low == g.low && e.high == g.high && dot(normals[e.face], normals[g.face]) > limit {
+      parent[root(e.a)] = root(g.a)
+      parent[root(e.b)] = root(g.b)
+    }
+    var index = [Int](repeating: -1, count: parent.count)
+    var source = [Int]()
+    let split = faces.enumerated().map { f, face in
+      face.indices.map { i -> Int in
+        let r = root(first[f] + i)
+        if index[r] < 0 {
+          index[r] = source.count
+          source.append(face[i])
+        }
+        return index[r]
+      }
+    }
+    guard source.count > Set(source).count else { return self }
+    var out = self
+    out.surface = PolygonSurface(points: source.map { points[$0] }, primitives: split)
+    var used = Set<Int>()
+    var copies = [UInt64: [UInt64]]()
+    out.data.pointIDs = source.map { i in
+      if used.insert(i).inserted { return data.pointIDs[i] }
+      defer { out.nextPoint += 1 }
+      copies[data.pointIDs[i], default: []].append(out.nextPoint)
+      return out.nextPoint
+    }
+    let kept = Set(out.data.pointIDs)
+    out.data.groups = data.groups.mapValues { ids in
+      ids.filter(kept.contains) + ids.flatMap { copies[$0] ?? [] }
+    }
+    out.data.scalars = data.scalars.mapValues { v in source.map { v[$0] } }
+    out.data.vectors = data.vectors?.mapValues { v in source.map { v[$0] } }
+    out.data.channels = data.channels?.filter { $0.value.domain != .edge }
+    return out
   }
 }

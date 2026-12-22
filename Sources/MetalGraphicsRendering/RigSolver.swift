@@ -190,7 +190,9 @@ final class BalanceSolver {
 
 final class RigSolver {
   var plan: RigPlan
-  let links: [Link], values: [Float]
+  let links: [Link]
+  private(set) var values: [Float]
+  private let curves: [(slot: Int, curve: ControlCurve)]
   private var current = -1
   var pose: [Frame]
   private var angles: [Float]
@@ -212,8 +214,10 @@ final class RigSolver {
     preview = samples
   }
   init(
-    _ plan: RigPlan, _ links: [Link], _ values: [Float], _ take: [TargetSample]?, _ pushTick: Int
+    _ plan: RigPlan, _ links: [Link], _ values: [Float], _ take: [TargetSample]?, _ pushTick: Int,
+    curves: [(slot: Int, curve: ControlCurve)] = []
   ) {
+    self.curves = curves
     self.take = take
     self.pushTick = pushTick
     tissues = Array(repeating: TissuePose(), count: links.count)
@@ -236,7 +240,11 @@ final class RigSolver {
   ]()
   var canCache: Bool {
     links.count <= 128 && plan.sheets.allSatisfy { $0.rest.count <= 256 }
-      && diagnostics.particles <= 1024
+      && diagnostics.particles <= 1024 && steadyWind
+  }
+  /// Prepared cloth is solved under one wind.
+  private var steadyWind: Bool {
+    !plan.sheets.contains { sheet in curves.contains { $0.slot == sheet.wind } }
   }
   func remember() { staging.append((pose, muscles, tissues, diagnostics)) }
   func complete() throws {
@@ -257,13 +265,11 @@ final class RigSolver {
   private var trajectories = [Int: [V3]]()
   var ready: Bool { !shots.isEmpty && preview == nil }
   func prepare() throws -> Bool {
-    guard !sheets.isEmpty, links.count <= 128,
-      plan.sheets.allSatisfy({ $0.rest.count <= 256 }), diagnostics.particles <= 1024
-    else { return false }
+    guard !sheets.isEmpty, canCache else { return false }
     if ready { return true }
     var skeleton = plan
     skeleton.sheets = []
-    let solver = RigSolver(skeleton, links, values, take, pushTick)
+    let solver = RigSolver(skeleton, links, values, take, pushTick, curves: curves)
     var frames = [
       (frames: [Frame], muscles: [MuscleState], tissues: [TissuePose], info: RigDiagnostics)
     ]()
@@ -286,7 +292,8 @@ final class RigSolver {
       let span = pose[i].p - pose[j].p
       let len = length(span)
       guard len > 1e-6 else { continue }
-      var drives = SIMD2<Float>(max(0, angles[i]) / 180, max(0, -angles[i]) / 180)
+      let angle = links[i].slides ? 0 : angles[i]
+      var drives = SIMD2<Float>(max(0, angle) / 180, max(0, -angle) / 180)
       if let k = plan.motors.firstIndex(where: { $0.joint == i }) {
         drives = SIMD2(muscles[k].flex, muscles[k].ext)
       }
@@ -327,7 +334,8 @@ final class RigSolver {
     if balance == nil && muscles.isEmpty && sheets.isEmpty && plan.empty { current = target - 1 }
     while current < target {
       current += 1
-      for i in links.indices { angles[i] = links[i].angle(values, current) }
+      for c in curves { values[c.slot] = c.curve.value(Float(current) / 120) }
+      for i in links.indices { angles[i] = links[i].amount(values, current) }
       diagnostics.torque = 0
       diagnostics.contraction = 0
       diagnostics.tissueError = 0
@@ -367,7 +375,7 @@ final class RigSolver {
             let y = dot(axis, cross(a, b))
             if abs(x) + abs(y) < 1e-9 { continue }
             let v = angles[j] + atan2(y, x) * (180 / .pi)
-            angles[j] = min(links[j].limits.y, max(links[j].limits.x, v))
+            angles[j] = links[j].limited(v)
             forward()
           }
         }
@@ -380,6 +388,7 @@ final class RigSolver {
         balance.advance(
           &pose, links, plan.radii, values[balance.spec.push], current, pushTick, &diagnostics)
       }
+      plan.aim(&pose)
       if !deferSheets {
         solveAnatomy()
         solveSheets()
@@ -403,8 +412,7 @@ final class RigSolver {
   private func forward() {
     for i in links.indices {
       let link = links[i]
-      var local = link.local
-      local.q = local.q * simd_quatf(angle: angles[i] * (.pi / 180), axis: link.axis)
+      let local = link.posed(angles[i])
       pose[i] = link.parent < 0 ? local : pose[link.parent].child(local)
     }
   }

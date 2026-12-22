@@ -58,6 +58,8 @@ Pass one simple outer UV polygon with optional disjoint simple holes inside it. 
 
 The implementation limits the input to 4,096 contour points, 512 holes and 500,000 triangles before closing the shell. It rejects crossing, nested or touching loops. Precision-limited features may be rejected. Thickness zero gives an open mesh. Positive thickness offsets along averaged vertex normals and closes the outside rim and each hole.
 
+Many holes need neither a rounded grid nor a turn: points closer than rounding are merged, so they leave no slivers. A contour's own points decide how closely the sheet follows a curved panel. Add points or a `refinement` step where a domed panel is reported as folded. The wall check compares every nearby pair of faces and takes most of the time on large plates. Pass `checksWalls: false` for a plate whose shape is known to be good.
+
 Both `validatedShell` and a positive-thickness `trimmedMesh` test the generated mesh. The tests cover edge pairing, collapsed triangles, reversed offset edges, folded faces, contact between nonadjacent triangles and minimum distance between the two main skins. The minimum defaults to 80% of the requested offset. The narrow rolled lips participate in contact checks but have no skin-to-skin thickness requirement. The kernel reuses the editable surface BVH and checks vertex projections, face crossings and edge pairs in double precision. Faces sharing a vertex are excluded from the pair test. This optional build-time validation checks tessellated geometry and reports errors instead of changing the design to hide a fold.
 
 ## Transverse intersections and rolling fillets
@@ -84,6 +86,14 @@ if let path = curves.first {
 `rollingFillet` solves the intersection of two signed normal offsets at each path station. Positive offsets point along du × dv. Use `reverseFirst` or `reverseSecond` to choose the quadrant. The radius closure receives normalized distance along the input trace. Centers advance along U. V follows the circular arc between contacts on the sphere. Variable radii can produce small circles on the spheres. A closed trace requires matching endpoint radii. Both the solver and the blend require regular input surfaces, nonzero radii and room for the offsets inside the unit domains.
 
 Use `firstUV` and `secondUV` to trim the supporting patches. The method supplies the blend and both paths. The author chooses which side of each support to retain. Offset normals use finite differences. Contacts are solved at the returned stations and interpolated between them, so sample densely for changing curvature or fast radius variation.
+
+The solver tries other starting points itself when the first one fails.
+
+`blend.joined(columns:rows:to:)` stitches a fillet that runs all the way round to both supports and returns a `JoinedFillet`: one `PolygonSurface` with shared points and normals across the joins, and the vertex indices of the rims left open (`firstRims`, `secondRim`), to be capped or built on. The outside is the du × dv side of the first surface.
+
+## Hard edges
+
+`SurfaceModel.geometry(creaseAngle: 30)` gives faces that meet at more than 30 degrees their own points, so a plate's rim stays crisp. Without it normals are averaged as before. `creased(_:)` returns the model itself with those points split.
 
 ## Checks
 

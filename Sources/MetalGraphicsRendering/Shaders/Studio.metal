@@ -202,12 +202,13 @@ static float3 mappedNormal(float3 n,float3 dp,float3 dq,float2 du,float2 dv,floa
  return normalize(float3x3(t,b,n)*(2*tex-1));
 }
 static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,
- device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const half4* pixels) {
+ device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const half4* pixels,device const uint* parts) {
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle);
  auto h=q.intersect(ray(o,d,0.00015f,INFINITY),scene,0xFF);
  if(h.type==intersection_type::none) return false;
- uint id=h.user_instance_id;
+ // Parts that move together are one instance with a geometry each.
+ uint id=parts[h.user_instance_id+h.geometry_id];
  uint j=maps[id].span.x+3*h.primitive_id;
  Vertex a=v[indices[j]], b=v[indices[j+1]], c=v[indices[j+2]];
  float2 bc=h.triangle_barycentric_coord;
@@ -309,10 +310,10 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
  return total*(1-m.trans);
 }
 
-#define STUDIO_ARGS device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], instance_acceleration_structure scene [[buffer(3)]], device const uint* indices [[buffer(4)]], constant Config& c [[buffer(9)]], device const Maps* maps [[buffer(10)]], device const half4* pixels [[buffer(11)]]
+#define STUDIO_ARGS device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], instance_acceleration_structure scene [[buffer(3)]], device const uint* indices [[buffer(4)]], constant Config& c [[buffer(9)]], device const Maps* maps [[buffer(10)]], device const half4* pixels [[buffer(11)]], device const uint* parts [[buffer(15)]]
 static float4 shade(Surface s, uint3 corners, device const Vertex* v, constant Frame& f,
  device const Instance* objects, instance_acceleration_structure scene, device const uint* indices,
- constant Config& c, device const Maps* maps, device const half4* pixels) {
+ constant Config& c, device const Maps* maps, device const half4* pixels, device const uint* parts) {
  uint id=s.object,seed=1;
  float3 view=normalize(f.camera.xyz-s.p),n=normalize(s.n);
  // Derivatives across raster quads vary with primitive ordering. Reconstruct the
@@ -340,7 +341,7 @@ static float4 shade(Surface s, uint3 corners, device const Vertex* v, constant F
   float3 d=reflect(-view,n);
   float3 reflected=env(d,c,pixels);
   Hit h;
-  if(c.sky.z>0 && trace(scene,s.p+n*0.0002f,d,h,v,objects,indices,maps,pixels)) {
+  if(c.sky.z>0 && trace(scene,s.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts)) {
     Mat b=material(objects[h.id],maps[h.id],h.uv,pixels);
     float3 lit=b.emission+direct(scene,f,h,b,-d,seed,true)+b.albedo*env(h.n,c,pixels)*(1-b.metal);
     reflected=mix(lit,reflected,m.rough*m.rough);
@@ -353,11 +354,11 @@ static float4 shade(Surface s, uint3 corners, device const Vertex* v, constant F
 fragment float4 studioShade(Surface s [[stage_in]], uint tri [[primitive_id]], STUDIO_ARGS) {
  uint j=maps[s.object].span.x+3*tri;
  uint3 corners=uint3(indices[j],indices[j+1],indices[j+2]);
- return shade(s,corners,v,f,objects,scene,indices,c,maps,pixels);
+ return shade(s,corners,v,f,objects,scene,indices,c,maps,pixels,parts);
 }
 
 fragment float4 studioMeshShade(ShadedSurface s [[stage_in]], STUDIO_ARGS) {
- return shade(Surface{s.position,s.p,s.n,s.uv,s.object},s.corners,v,f,objects,scene,indices,c,maps,pixels);
+ return shade(Surface{s.position,s.p,s.n,s.uv,s.object},s.corners,v,f,objects,scene,indices,c,maps,pixels,parts);
 }
 
 kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
@@ -378,7 +379,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
  float3 sum=0, weight=1; float previousPDF=-1;
  for(uint bounce=0;bounce<c.sampleInfo.y;bounce++) {
    Hit h;
-   bool found=trace(scene,o,d,h,v,objects,indices,maps,pixels);
+   bool found=trace(scene,o,d,h,v,objects,indices,maps,pixels,parts);
    if(bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF);
    if(!found) { sum+=weight*env(d,c,pixels); break; }
    Mat m=material(objects[h.id],maps[h.id],h.uv,pixels);
@@ -430,7 +431,7 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
  Hit hit;
  float3 albedo=env(d,c,pixels), gloss=0, n=-d;
  float z=1,rough=1;
- if(trace(scene,o,d,hit,v,objects,indices,maps,pixels)) {
+ if(trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts)) {
    Mat m=material(objects[hit.id],maps[hit.id],hit.uv,pixels);
    n=hit.n; albedo=m.albedo*(1-m.metal); gloss=F0(m); rough=m.rough;
    float4 p=f.vp*float4(hit.p,1);

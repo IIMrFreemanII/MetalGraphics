@@ -300,7 +300,7 @@ public enum SmokeRunner {
 
   static let volatileKeys: Set<String> = [
     "revision", "automationRevision", "time", "frames", "idle", "completion", "id", "registrationID", "cameraRevision",
-    "seconds", "polls", "milliseconds", "pid", "session", "path", "directory", "log", "createdAt", "updatedAt", "modified", "date", "settled",
+    "seconds", "polls", "milliseconds", "gpuMilliseconds", "pid", "session", "path", "directory", "log", "createdAt", "updatedAt", "modified", "date", "settled",
   ]
 
   static func normalized(_ value: AutomationValue) -> AutomationValue {

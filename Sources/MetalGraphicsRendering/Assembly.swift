@@ -21,6 +21,11 @@ private func euler(_ q: simd_quatf) -> V3 {
 struct Frame: Sendable {
   var p: V3
   var q: simd_quatf
+  init(p: V3, q: simd_quatf) {
+    self.p = p
+    self.q = q
+  }
+  init(_ position: V3, degrees: V3) { self.init(p: position, q: rotation(degrees)) }
   func child(_ local: Self) -> Self { Self(p: p + q.act(local.p), q: simd_normalize(q * local.q)) }
   var matrix: simd_float4x4 {
     var m = simd_float4x4(q)
@@ -34,6 +39,9 @@ struct Link: Sendable {
   let axis: V3
   let limits: SIMD2<Float>
   let drive: Drive?
+  let slides: Bool
+  /// A hinge that keeps turning at its drive's rate.
+  let free: Bool
 }
 private struct Placement: Sendable {
   let parent: Int
@@ -54,6 +62,19 @@ private final class MeshBakes: @unchecked Sendable {
     lock.withLock { values[index] = result }
   }
   func get(_ index: Int) throws -> SceneMesh { try lock.withLock { try values[index]!.get() } }
+}
+
+/// A part's geometry that could not be built, by the part's name.
+public struct AssemblyBakeError: LocalizedError {
+  public let name: String
+  public let underlying: any Error
+  public var errorDescription: String? { name + ": " + underlying.localizedDescription }
+}
+private func withinLimit(_ count: Int, _ limit: Int, _ what: String) throws {
+  guard count > limit else { return }
+  let style = IntegerFormatStyle<Int>(locale: Locale(identifier: "en_US"))
+  throw StudioError.invalid(
+    "\(count.formatted(style)) \(what); an assembly may have \(limit.formatted(style)).")
 }
 
 /// Compile topology, control references and inverse binds once, outside the display loop.
@@ -119,9 +140,11 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     func validID(_ key: String) -> Bool {
       !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && key.utf8.count <= 96
     }
-    guard source.utf8.count <= Self.maximumSourceBytes, validID(recipe.name),
-      (1...4096).contains(recipe.nodes.count)
-    else { throw StudioError.invalid("Invalid assembly size or name.") }
+    guard validID(recipe.name) else {
+      throw StudioError.invalid("Give the assembly a name of up to 96 bytes.")
+    }
+    try withinLimit(source.utf8.count, Self.maximumSourceBytes, "bytes of source")
+    try withinLimit(recipe.nodes.count, 4096, "nodes")
     var parameters = [RigControl]()
     var parts = [Part]()
     var sockets = [String]()
@@ -137,6 +160,7 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
         guard c.min.isFinite, c.max.isFinite, c.min < c.max, c.min >= (-10000), c.max <= 10000,
           c.value >= c.min, c.value <= c.max
         else { throw StudioError.invalid("Invalid range for \(c.id)") }
+        try c.check(c.keys ?? [])
         parameters.append(c)
       case .joint(let j):
         key = j.id
@@ -166,8 +190,10 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
         throw StudioError.invalid("Duplicate or invalid assembly ID \(key)")
       }
     }
-    guard !parts.isEmpty, parameters.count <= 64, prototypes.count <= 128, frames.count <= 1024
-    else { throw StudioError.invalid("Check assembly part, joint and control counts.") }
+    guard !parts.isEmpty else { throw StudioError.invalid("The assembly has no parts.") }
+    try withinLimit(parameters.count, 64, "controls")
+    try withinLimit(prototypes.count, 128, "prototypes")
+    try withinLimit(frames.count, 1024, "joints and sockets")
     let slots = Dictionary(uniqueKeysWithValues: parameters.enumerated().map { ($1.id, $0) })
     var index = [String: Int]()
     var ordered = [String]()
@@ -193,14 +219,15 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
         let slot = j.drive.flatMap { slots[$0.control] } ?? -1
         if let d = j.drive {
           guard slot >= 0,
-            [d.gain, d.offset, d.amplitude, d.cycles, d.phase].allSatisfy({ abs($0) <= 10000 })
+            [d.gain, d.offset, d.amplitude, d.cycles, d.phase, d.rate ?? 0].allSatisfy({ abs($0) <= 10000 })
           else { throw StudioError.invalid("Invalid drive for \(j.id)") }
         }
         let local = Frame(p: j.position, q: rotation(j.rotation))
         compiled.append(
           Link(
             parent: parent, slot: slot, local: local, axis: normalize(j.axis),
-            limits: [j.lower, j.upper], drive: j.drive))
+            limits: [j.lower, j.upper], drive: j.drive, slides: j.slides,
+            free: !j.slides && j.drive?.rate != nil && j.upper - j.lower >= 360))
         rest.append(parent < 0 ? local : rest[parent].child(local))
         index[j.id] = ordered.count
         ordered.append(j.id)
@@ -212,12 +239,14 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     let plan = try RigPlan(ops, index, compiled, slots, parts, rest)
     for sheet in plan.sheets {
       let key = "@surface/" + sheet.id
-      let mesh = try baked?[key] ?? sheet.mesh()
-      try mesh.validate()
-      guard mesh.positions.count == sheet.weights.count else {
-        throw StudioError.invalid("Invalid sheet topology")
-      }
-      assets[key] = mesh
+      do {
+        let mesh = try baked?[key] ?? sheet.mesh()
+        try mesh.validate()
+        guard mesh.positions.count == sheet.weights.count else {
+          throw StudioError.invalid("Invalid sheet topology")
+        }
+        assets[key] = mesh
+      } catch { throw AssemblyBakeError(name: sheet.id, underlying: error) }
     }
     if let baked, Set(baked.keys) != Set(prototypes.keys).union(assets.keys) {
       throw StudioError.invalid("Prototype set changed.")
@@ -251,19 +280,26 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     } else {
       for lane in 0..<lanes { bake(lane) }
     }
-    for i in work.indices { reusable[work[i].key] = try results.get(i) }
+    for i in work.indices {
+      let key = work[i].key
+      do { reusable[key] = try results.get(i) } catch {
+        let part = parts.first { $0.shape == .mesh(key) }?.name
+        throw AssemblyBakeError(
+          name: part.map { $0 == key ? key : "\($0) (\(key))" } ?? key, underlying: error)
+      }
+    }
     for (key, mesh) in reusable {
       total += mesh.positions.count
-      guard total <= 4_000_000 else {
-        throw StudioError.invalid("Assembly prototype budget exceeded.")
-      }
       assets[key] = mesh
     }
+    try withinLimit(total, 4_000_000, "vertices in its prototypes")
     var placements = [Placement]()
     for part in parts {
-      let material = SceneMaterial(
+      var material = SceneMaterial(
         baseColor: part.color, roughness: part.roughness ?? 0.32, metallic: part.metallic ?? 0.26,
         emission: part.emission ?? .zero, emissionStrength: part.strength ?? 0)
+      material.transmission = part.transmission
+      material.ior = part.ior
       guard material.isValid else {
         throw StudioError.invalid("Invalid material for part " + part.id)
       }
@@ -321,6 +357,9 @@ public struct AssemblyInstance: Codable, Equatable, Sendable {
   public let pushTick: Int?
   public let paint: [String: WeightLayer]?
   public let brush: SkinBrush?
+  /// Motion this placement gives its controls, instead of the recipe's keys. A control held by an
+  /// override keeps its keys but does not follow them. An empty list stops the recipe's keys.
+  public let keys: [String: [RigKey]]?
   public var pushControl: String? {
     definition.actions.body.map { definition.controls[$0.push].id }
   }
@@ -335,8 +374,7 @@ public struct AssemblyInstance: Codable, Equatable, Sendable {
     guard let r = definition.actions.reaches.first, !reachControls.isEmpty else { return nil }
     var t = r.target
     for i in 0..<3 where r.controls[i] >= 0 {
-      let c = definition.controls[r.controls[i]]
-      t[i] += overrides[c.id] ?? c.value
+      t[i] += value(of: definition.controls[r.controls[i]], at: tick)
     }
     if let v = take?.last(where: { $0.tick <= tick })?.value {
       t.x = v.x
@@ -347,8 +385,10 @@ public struct AssemblyInstance: Codable, Equatable, Sendable {
   public init(
     _ definition: AssemblyDefinition, overrides: [String: Float] = [:],
     attachments: [String: SocketMesh] = [:], take: [TargetSample]? = nil, pushTick: Int? = nil,
-    paint: [String: WeightLayer]? = nil, brush: SkinBrush? = nil
+    paint: [String: WeightLayer]? = nil, brush: SkinBrush? = nil,
+    keys: [String: [RigKey]]? = nil
   ) throws {
+    self.keys = keys
     self.definition = definition
     self.overrides = overrides
     self.take = take
@@ -379,6 +419,12 @@ public struct AssemblyInstance: Codable, Equatable, Sendable {
         value <= c.max
       else { throw StudioError.invalid("Unknown or out-of-range control \(key)") }
     }
+    for (key, list) in keys ?? [:] {
+      guard let c = definition.controls.first(where: { $0.id == key }) else {
+        throw StudioError.invalid("Unknown control \(key)")
+      }
+      try c.check(list)
+    }
     for (key, attachment) in attachments {
       let t = attachment.transform
       guard definition.socketIDs.contains(key), attachment.material.isValid,
@@ -399,7 +445,7 @@ public final class AssemblyPose {
   public func updateBinding(_ next: AssemblyInstance) throws -> Bool {
     guard instance.definition == next.definition,
       instance.overrides == next.overrides, instance.attachments == next.attachments,
-      instance.take == next.take, instance.pushTick == next.pushTick
+      instance.take == next.take, instance.pushTick == next.pushTick, instance.keys == next.keys
     else { return false }
     try next.checkPaint()
     if instance.paint != next.paint {
@@ -430,7 +476,8 @@ public final class AssemblyPose {
     tick = nil
   }
   public var diagnostics: RigDiagnostics? { animation?.diagnostics }
-  private let values: [Float]
+  private var values: [Float]
+  private let curves: [(slot: Int, curve: ControlCurve)]
   private var links: [Frame]
   private let placements: [Placement]
   private var last: SceneTransform?
@@ -441,12 +488,14 @@ public final class AssemblyPose {
     self.instance = instance
     rootID = root.id
     let definition = instance.definition
-    values = definition.controls.map { instance.overrides[$0.id] ?? $0.value }
+    values = definition.controls.map { instance.value(of: $0, at: 0) }
+    curves = instance.curves
     animation =
       definition.actions.empty && !interacting && (root.anatomyLayer ?? .surface) == .surface
       ? nil
       : RigSolver(
-        instance.paintedPlan(), definition.links, values, instance.take, instance.pushTick ?? 24)
+        instance.paintedPlan(), definition.links, values, instance.take, instance.pushTick ?? 24,
+        curves: curves)
     layer = root.anatomyLayer ?? .surface
     var shown: [AnatomyLayer]
     switch layer {
@@ -495,6 +544,7 @@ public final class AssemblyPose {
       var child = SceneObject(
         shape: part.shape, name: root.name + " / " + part.name, id: id, material: part.material)
       child.mesh = part.mesh
+      child.body = SceneBody(root: root.id, link: part.parent)
       objects.append(child)
     }
   }
@@ -516,17 +566,15 @@ public final class AssemblyPose {
         layerObjects[i].deformation = layerMeshes[i].motion(animation)
       }
     } else {
+      for c in curves { values[c.slot] = c.curve.value(Float(tick) / 120) }
       for range in definition.depthRanges {
         for i in range {
           let link = definition.links[i]
-          let degrees = link.angle(values, tick)
-          var frame = link.local
-          if degrees != 0 {
-            frame.q = frame.q * simd_quatf(angle: degrees * (.pi / 180), axis: link.axis)
-          }
+          let frame = link.posed(link.amount(values, tick))
           links[i] = link.parent < 0 ? frame : links[link.parent].child(frame)
         }
       }
+      definition.actions.aim(&links)
     }
     let orientation = rotation(root.rotation)
     for i in placements.indices {
@@ -536,10 +584,12 @@ public final class AssemblyPose {
         objects[i].transform = root
         continue
       }
-      let relative = links[part.parent].child(part.local)
+      let (local, size) =
+        definition.actions.stretched(i, part.local, part.size, links) ?? (part.local, part.size)
+      let relative = links[part.parent].child(local)
       objects[i].transform = SceneTransform(
         position: root.position + orientation.act(relative.p * root.scale),
-        rotation: euler(orientation * relative.q), scale: root.scale * part.size)
+        rotation: euler(orientation * relative.q), scale: root.scale * size)
     }
   }
 }

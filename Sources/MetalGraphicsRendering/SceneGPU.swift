@@ -99,6 +99,17 @@ public struct SceneDrawOptions: Equatable, Sendable {
   }
 }
 
+/// Objects that move together, traced as one structure with one geometry per object.
+private struct RigidBatch {
+  /// Indices into the scene's objects. The first one places the others.
+  var members: [Int]
+  let ids: [UUID]
+  let shapes: [AssetKey]
+  /// Each member's place relative to the first.
+  let locals: [simd_float4x4]
+  let structure: any MTLAccelerationStructure
+}
+
 private struct GeometryKey: Equatable {
   var id: UUID
   var shape: AssetKey
@@ -160,7 +171,7 @@ private final class FrameSlot: @unchecked Sendable {
     self.allocator = allocator
     self.command = command
     let layout = MTL4ArgumentTableDescriptor()
-    layout.maxBufferBindCount = 15
+    layout.maxBufferBindCount = 16
     layout.maxTextureBindCount = 9
     layout.initializeBindings = true
     table = try device.makeArgumentTable(descriptor: layout)
@@ -220,6 +231,13 @@ public final class SceneGPU {
   private var rigidPipeline: (any MTLComputePipelineState)?
   public private(set) var rigidDispatches = 0
   private var sceneAS: (any MTLAccelerationStructure)?
+  private var batches = [RigidBatch]()
+  /// Objects that were found to move against the rest of their body.
+  private var loose = Set<UUID>()
+  /// The object behind an instance's `userID` plus the geometry that was hit.
+  private var tracedParts: (any MTLBuffer)?
+  /// How many instances the scene's acceleration structure holds.
+  public private(set) var tracedInstances = 0
 
   private var studio: StudioPipelines?
   private var denoiser: StudioDenoiser?
@@ -664,6 +682,7 @@ public final class SceneGPU {
       meshes = meshes.filter { live.contains($0.key) }
     }
     var top = sceneAS
+    var batches = self.batches
     if posed && options.shading.inspection { meshes=meshes.filter{$0.key.moving == nil} }
     if keys != geometry || top == nil || posed || lastRigidPose != scene.rigidPose {
       if keys.isEmpty || options.shading.inspection {
@@ -675,22 +694,31 @@ public final class SceneGPU {
         defer { encoder.endEncoding() }
         // A refit may consume a structure built by an earlier frame on this queue.
         encoder.barrier(afterQueueStages: [.dispatch,.accelerationStructure], beforeStages: .accelerationStructure)
-        for shape in Set(keys.map(\.shape)) where meshes[shape] == nil || (posed && shape.moving != nil) {
+        let sameTopology = keys.count == geometry.count && zip(keys, geometry).allSatisfy {
+          $0.0.id == $0.1.id && $0.0.shape == $0.1.shape
+        }
+        let batchesChanged = try updateBatches(&batches, keys, scene, changed: !sameTopology || top == nil, encoder: encoder, slot: slot)
+        let batched = Set(batches.flatMap(\.members))
+        let single = Set(keys.indices.lazy.filter { !batched.contains($0) }.map { keys[$0].shape })
+        for shape in single where meshes[shape] == nil || (posed && shape.moving != nil) {
           // Refit of the indexed, GPU-skinned stream can leave stale triangle
           // bounds after a bend. Rebuild only moving meshes and their instance
           // table. Rigid-only changes still take the cheaper instance refit.
           meshes[shape] = try buildMesh(shape, encoder: encoder, slot: slot)
         }
         encoder.barrier(afterEncoderStages: .accelerationStructure, beforeEncoderStages: .accelerationStructure)
-        let sameTopology = keys.count == geometry.count && zip(keys, geometry).allSatisfy {
-          $0.0.id == $0.1.id && $0.0.shape == $0.1.shape
-        }
-        top = try buildInstances(keys, objects: scene.objects, rigid:scene.rigidPose, meshes: meshes, source: sameTopology && !posed ? sceneAS : nil,
+        top = try buildInstances(keys, objects: scene.objects, rigid:scene.rigidPose, meshes: meshes, batches: batches, batched: batched,
+                                 source: sameTopology && !posed && !batchesChanged ? sceneAS : nil,
                                  encoder: encoder, slot: slot)
       }
     }
     for mesh in meshes.values { slot.use(mesh) }
     if let top { slot.use(top) }
+    if let tracedParts {
+      for batch in batches { slot.use(batch.structure) }
+      slot.use(tracedParts)
+      slot.table.setAddress(tracedParts.gpuAddress, index: 15)
+    }
     backend = "classic"
     fallbackReason = nil
     try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hovered, options: options, top: top, color: color, slot: slot)
@@ -735,14 +763,14 @@ public final class SceneGPU {
     if active { cache?.gridSpecs = nil }
     submitted = true
     primitiveAS = meshes
+    self.batches = batches
     lastRigidPose = scene.rigidPose
     geometry = keys
     sceneAS = top
     return ViewportFrame(texture: color, readyEvent: event, readyValue: sequence)
   }
 
-  private func buildMesh(_ shape: AssetKey, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot) throws
-    -> any MTLAccelerationStructure {
+  private func triangles(_ shape: AssetKey, slot: FrameSlot) throws -> MTL4AccelerationStructureTriangleGeometryDescriptor {
     let geometry = MTL4AccelerationStructureTriangleGeometryDescriptor()
     let stride = MemoryLayout<MeshVertex>.stride
     if let span = spans[shape.shape] {
@@ -759,9 +787,101 @@ public final class SceneGPU {
     } else { throw StudioError.invalid("Missing triangle buffers.") }
     geometry.vertexFormat = .float3
     geometry.opaque = true
+    return geometry
+  }
+
+  private func buildMesh(_ shape: AssetKey, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot) throws
+    -> any MTLAccelerationStructure {
     let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
-    descriptor.geometryDescriptors = [geometry]
+    descriptor.geometryDescriptors = [try triangles(shape, slot: slot)]
     return try encodeStructure(descriptor, source: nil, encoder: encoder, slot: slot)
+  }
+
+  /// Puts the small rigid objects of each body into one structure. Every ray that crosses a crowd of long
+  /// parts, such as a wheel's spokes, would otherwise enter each part's box in turn. Returns whether any
+  /// batch is new or gone, which rules out a refit of the instances.
+  private func updateBatches(
+    _ batches: inout [RigidBatch], _ keys: [GeometryKey], _ scene: RenderScene, changed: Bool,
+    encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
+  ) throws -> Bool {
+    // Rigid playback writes each object's place on the GPU.
+    guard scene.rigidPose == nil else {
+      defer { batches = [] }
+      return !batches.isEmpty
+    }
+    /// The members that are not where the batch has them.
+    func astray(_ members: [Int], _ locals: [simd_float4x4]) -> [Int] {
+      let first = keys[members[0]].transform.matrix
+      return zip(members, locals).compactMap { index, local in
+        let a = first * local, b = keys[index].transform.matrix
+        let size = max(simd_length(b.columns.0), simd_length(b.columns.1), simd_length(b.columns.2), 1e-6)
+        let turned = (0..<3).allSatisfy { simd_distance(a[$0], b[$0]) < 1e-3 * size }
+        // Transforms keep Euler angles, which are only good to about 3e-4 near a quarter turn.
+        let apart = simd_distance(b.columns.3, first.columns.3)
+        return turned && simd_distance(a.columns.3, b.columns.3) < 1e-5 * max(1, simd_length(b.columns.3)) + 5e-4 * apart ? nil : index
+      }
+    }
+    if !changed {
+      var strays = [Int]()
+      for batch in batches { strays += astray(batch.members, batch.locals) }
+      if strays.isEmpty { return false }
+      for index in strays { loose.insert(keys[index].id) }
+    } else {
+      loose.formIntersection(keys.map(\.id))
+    }
+    var bodies = [SceneBody: [Int]](), order = [SceneBody]()
+    for (index, object) in scene.objects.enumerated() {
+      guard let body = object.body, keys[index].shape.moving == nil, object.mesh?.copies == nil, !loose.contains(object.id)
+      else { continue }
+      if bodies[body] == nil { order.append(body) }
+      bodies[body, default: []].append(index)
+    }
+    // A mesh in a batch is stored again for each member, so big ones stay on their own.
+    let mostTriangles = 65_536, mostInBatch = 1_048_576
+    var next = [RigidBatch]()
+    for body in order {
+      var parts = [[Int]](), size = mostInBatch
+      for index in bodies[body]! {
+        let shape = keys[index].shape
+        guard let span = spans[shape.shape] ?? cache?.spans[shape], span.count / 3 <= mostTriangles else { continue }
+        if size + span.count / 3 > mostInBatch { parts.append([]); size = 0 }
+        parts[parts.count - 1].append(index)
+        size += span.count / 3
+      }
+      for members in parts where members.count > 1 {
+        let ids = members.map { keys[$0].id }, shapes = members.map { keys[$0].shape }
+        if var same = batches.first(where: { $0.ids == ids && $0.shapes == shapes }), astray(members, same.locals).isEmpty {
+          same.members = members
+          next.append(same)
+          continue
+        }
+        let first = keys[members[0]].transform.matrix.inverse
+        let locals = members.map { first * keys[$0].transform.matrix }
+        let places = try sharedBuffer(locals.map { m -> MTLPackedFloat4x3 in
+          func pack(_ v: SIMD4<Float>) -> MTLPackedFloat3 {
+            var result = MTLPackedFloat3()
+            result.elements = (v.x, v.y, v.z)
+            return result
+          }
+          return MTLPackedFloat4x3(columns: (pack(m.columns.0), pack(m.columns.1), pack(m.columns.2), pack(m.columns.3)))
+        }, device: device)
+        slot.use(places)
+        slot.use(vertices)
+        let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+        descriptor.usage = .preferFastIntersection
+        descriptor.geometryDescriptors = try members.enumerated().map { i, index in
+          let geometry = try triangles(keys[index].shape, slot: slot)
+          geometry.transformationMatrixBuffer = bufferRange(places, offset: i * MemoryLayout<MTLPackedFloat4x3>.stride)
+          geometry.transformationMatrixLayout = .columnMajor
+          return geometry
+        }
+        next.append(RigidBatch(
+          members: members, ids: ids, shapes: shapes, locals: locals,
+          structure: try encodeStructure(descriptor, source: nil, encoder: encoder, slot: slot)))
+      }
+    }
+    batches = next
+    return true
   }
 
   // Both descriptor tables consume the same published history slice.
@@ -814,7 +934,7 @@ public final class SceneGPU {
 
   private func buildInstances(
     _ keys: [GeometryKey], objects: [SceneObject], rigid: SceneRigidPose?, meshes: [AssetKey: any MTLAccelerationStructure],
-    source: (any MTLAccelerationStructure)?, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
+    batches: [RigidBatch], batched: Set<Int>, source: (any MTLAccelerationStructure)?, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
   ) throws -> any MTLAccelerationStructure {
     func pack(_ v: SIMD4<Float>) -> MTLPackedFloat3 {
       var result = MTLPackedFloat3()
@@ -823,19 +943,29 @@ public final class SceneGPU {
     }
     var instances = [MTLIndirectAccelerationStructureInstanceDescriptor]()
     instances.reserveCapacity(objects.reduce(0) { $0 + ($1.mesh?.copies?.count ?? 1) })
-    for (index,key) in keys.enumerated() {
+    func add(_ c: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>), _ user: Int, _ structure: any MTLAccelerationStructure) {
+      instances.append(MTLIndirectAccelerationStructureInstanceDescriptor(
+        transformationMatrix: MTLPackedFloat4x3(columns: (pack(c.0), pack(c.1), pack(c.2), pack(c.3))),
+        options: .opaque, mask: 0xFF, intersectionFunctionTableOffset: 0, userID: UInt32(user),
+        accelerationStructureID: structure.gpuResourceID))
+    }
+    // Objects on their own stand for themselves. A batch lists its members after them.
+    var parts = keys.indices.map(UInt32.init)
+    for batch in batches {
+      add(keys[batch.members[0]].transform.matrix.columns, parts.count, batch.structure)
+      parts += batch.members.map(UInt32.init)
+    }
+    if source == nil || tracedParts == nil { tracedParts = try sharedBuffer(parts, device: device) }
+    for (index,key) in keys.enumerated() where !batched.contains(index) {
       let model = key.transform.matrix
       let c = model.columns
       let copies = objects[index].mesh?.copies
-      let resource = meshes[key.shape]!.gpuResourceID
       for i in 0..<(copies?.count ?? 1) {
         let origin = copies.map { model * SIMD4($0[i],1) } ?? c.3
-        instances.append(MTLIndirectAccelerationStructureInstanceDescriptor(
-          transformationMatrix: MTLPackedFloat4x3(columns: (pack(c.0), pack(c.1), pack(c.2), pack(origin))),
-          options: .opaque, mask: 0xFF, intersectionFunctionTableOffset: 0, userID: UInt32(index),
-          accelerationStructureID: resource))
+        add((c.0, c.1, c.2, origin), index, meshes[key.shape]!)
       }
     }
+    tracedInstances = instances.count
     let buffer = try sharedBuffer(instances, device: device)
     slot.use(buffer)
     if let rigid {

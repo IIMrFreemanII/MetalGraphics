@@ -68,6 +68,11 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   }
 }
 
+public struct SceneBody: Hashable, Sendable {
+  let root: UUID
+  let link: Int
+}
+
 public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public var id: UUID
   public var name: String
@@ -81,6 +86,10 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public var anatomyLayer: AnatomyLayer?
   public var grasps: [Grasp]?
   public internal(set) var deformation: VertexMotion?
+  /// Objects with an equal body move together, as the parts on one joint of an assembly do. The renderer
+  /// traces them as one shape, which is much quicker than one by one. It checks that they do stay together.
+  /// Set by a pose, never saved.
+  public internal(set) var body: SceneBody?
   public var transform: SceneTransform
   public var material: SceneMaterial
 
@@ -298,7 +307,7 @@ public struct RenderScene: Equatable, Sendable {
       guard let a=scene.objects[i].assembly else {continue}
       let id=a.definition.id
       if let existing=shared[id] {
-        scene.objects[i].assembly=try AssemblyInstance(existing,overrides:a.overrides,attachments:a.attachments,take:a.take,pushTick:a.pushTick,paint:a.paint,brush:a.brush)
+        scene.objects[i].assembly=try AssemblyInstance(existing,overrides:a.overrides,attachments:a.attachments,take:a.take,pushTick:a.pushTick,paint:a.paint,brush:a.brush,keys:a.keys)
       } else {shared[id]=a.definition}
     }
     return scene

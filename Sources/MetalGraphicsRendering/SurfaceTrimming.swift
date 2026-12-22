@@ -99,6 +99,77 @@ private struct ContourGrid {
     return parity
   }
 
+  // The cuts split every contour edge they cross. Those extra points can be almost on top of one
+  // another, which leaves slivers whose normals point anywhere once a curved panel lifts them. Take
+  // them out again, so only the points of the contours remain. The triangles around such a point
+  // cover a polygon that is seen whole from it, so clipping ears always fills it.
+  private mutating func removeSplits(keeping contour: Set<UV>) throws {
+    var around = [Set<Int>](repeating: [], count: vertices.count)
+    for (i, t) in triangles.enumerated() { for v in t { around[v].insert(i) } }
+    var dead = Set<Int>()
+    for s in vertices.indices where !contour.contains(vertices[s]) {
+      var next = [Int: Int]()
+      for i in around[s] {
+        guard let k = triangles[i].firstIndex(of: s) else { continue }
+        next[triangles[i][(k + 1) % 3]] = triangles[i][(k + 2) % 3]
+      }
+      // It lies on one edge, with a single fan of triangles from one side of it to the other.
+      let ends = Set(next.values)
+      let starts = next.keys.filter { !ends.contains($0) }
+      guard starts.count == 1, next.count == around[s].count else { continue }
+      var ring = [starts[0]]
+      while let v = next[ring[ring.count - 1]], ring.count <= next.count { ring.append(v) }
+      guard ring.count == next.count + 1 else { continue }
+      func area(_ a: Int, _ b: Int, _ c: Int) -> Double {
+        let p = D(vertices[a])
+        let u = D(vertices[b]) - p
+        let w = D(vertices[c]) - p
+        return u.x * w.y - u.y * w.x
+      }
+      var fill = [[Int]]()
+      var left = ring
+      while left.count > 2 {
+        var best: (at: Int, shape: Double)?
+        for k in left.indices {
+          let a = left[(k + left.count - 1) % left.count]
+          let b = left[k]
+          let c = left[(k + 1) % left.count]
+          let size = area(a, b, c)
+          guard size > 0,
+            !left.contains(where: {
+              $0 != a && $0 != b && $0 != c && area(a, b, $0) >= 0 && area(b, c, $0) >= 0
+                && area(c, a, $0) >= 0
+            })
+          else { continue }
+          let sides = [(a, b), (b, c), (c, a)].map {
+            length_squared(D(vertices[$0.0]) - D(vertices[$0.1]))
+          }
+          let shape = size / sides.max()!
+          if shape > best?.shape ?? 0 { best = (k, shape) }
+        }
+        guard let ear = best?.at else { break }
+        let n = left.count
+        fill.append([left[(ear + n - 1) % n], left[ear], left[(ear + 1) % n]])
+        left.remove(at: ear)
+      }
+      guard left.count == 2 else { continue }
+      for i in around[s] {
+        for v in triangles[i] where v != s { around[v].remove(i) }
+        dead.insert(i)
+      }
+      around[s] = []
+      for t in fill {
+        for v in t { around[v].insert(triangles.count) }
+        triangles.append(t)
+      }
+    }
+    let kept = triangles.indices.filter { !dead.contains($0) }.map { triangles[$0] }
+    let old = vertices
+    vertices = []
+    indices = [:]
+    triangles = kept.map { $0.map { index(old[$0]) } }
+  }
+
   // Trapezoids near vertical tangents can contain long needles. Flip
   // internal diagonals toward a constrained Delaunay triangulation before
   // lifting the chart into 3D. Contour segments are never flipped.
@@ -235,6 +306,7 @@ private struct ContourGrid {
       }
     }
     guard !triangles.isEmpty else { throw SurfaceConstructionError.contour }
+    try removeSplits(keeping: Set(edges.map(\.a)))
     vertices = vertices.map { original[$0] ?? $0 }
     indices = [:]
     for (j, p) in vertices.enumerated() {
@@ -260,15 +332,27 @@ private struct ContourGrid {
   }
 }
 
+/// Whether a triangle, given with its cross product, is no wider than rounding. Compared with its own
+/// size, so that a part may be modelled in metres as well as in millimetres.
+private func isCollapsed(
+  _ n: SIMD3<Float>, _ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>
+) -> Bool {
+  let longest = max(length_squared(a - b), length_squared(b - c), length_squared(c - a))
+  return !(length(n) > longest * 1e-6) || !length_squared(n).isFinite
+}
+
 extension SurfacePanel {
   /// Tessellate a simple polygon and zero or more disjoint holes in the
   /// source UV domain. Winding is inferred, including for a reversed outer
-  /// loop. A positive thickness closes the rims and validates the result.
+  /// loop. Points are added only by `refinement`, so give a contour enough of them to follow the
+  /// panel where it curves. A positive thickness closes the rims and validates the result. That check compares every
+  /// nearby pair of faces: `checksWalls: false` skips it for a plate whose shape is known to be good.
   public func trimmedMesh(
     outer: [UV], holes: [[UV]] = [], refinement: Int = 0, thickness: Float = 0,
-    minimumThickness: Float? = nil
+    minimumThickness: Float? = nil, checksWalls: Bool = true
   ) throws -> Geometry {
-    guard thickness >= 0, thickness.isFinite, thickness > 0 || minimumThickness == nil
+    guard thickness >= 0, thickness.isFinite,
+      thickness > 0 && checksWalls || minimumThickness == nil
     else { throw GeometryInputError.points }
     let grid = try ContourGrid(outer: outer, holes: holes, refinement: refinement)
     var pts = grid.vertices.map { point($0.x, $0.y) }
@@ -277,7 +361,7 @@ extension SurfacePanel {
     var normals = [Point](repeating: .zero, count: pts.count)
     for (i, f) in faces.enumerated() {
       let n = cross(pts[f[1]] - pts[f[0]], pts[f[2]] - pts[f[0]])
-      guard length_squared(n) > 1e-20, length_squared(n).isFinite
+      guard !isCollapsed(n, pts[f[0]], pts[f[1]], pts[f[2]])
       else { throw SurfaceConstructionError.folded(face: i) }
       for j in f { normals[j] += n }
     }
@@ -285,7 +369,7 @@ extension SurfacePanel {
       let count = pts.count
       let n = faces.count
       for (j, normal) in normals.enumerated() {
-        guard length_squared(normal) > 1e-20 else { throw GeometryInputError.topology }
+        guard length_squared(normal) > 0 else { throw GeometryInputError.topology }
         pts.append(pts[j] - normalize(normal) * thickness)
       }
       for f in grid.triangles { faces.append([count + f[0], count + f[2], count + f[1]]) }
@@ -294,9 +378,11 @@ extension SurfacePanel {
         let b = edges[e.next].origin
         faces += [[b, a, count + a], [b, count + a, count + b]]
       }
-      let shell = PolygonSurface(points: pts, primitives: faces)
-      try shell.checkWall(outerCount: count, minimum: minimumThickness ?? 0.8 * thickness) {
-        $0 < n ? 1 : ($0 < 2 * n ? -1 : 0)
+      if checksWalls {
+        let shell = PolygonSurface(points: pts, primitives: faces)
+        try shell.checkWall(outerCount: count, minimum: minimumThickness ?? 0.8 * thickness) {
+          $0 < n ? 1 : ($0 < 2 * n ? -1 : 0)
+        }
       }
     }
     return Geometry(surface: PolygonSurface(points: pts, primitives: faces))
@@ -388,7 +474,7 @@ extension PolygonSurface {
     guard try halfEdges().allSatisfy({ $0.twin != nil }) else { throw GeometryInputError.topology }
     for (id, f) in primitives.enumerated() {
       let n = cross(points[f[1]] - points[f[0]], points[f[2]] - points[f[0]])
-      guard length_squared(n) > 1e-20, length_squared(n).isFinite
+      guard !isCollapsed(n, points[f[0]], points[f[1]], points[f[2]])
       else { throw SurfaceConstructionError.folded(face: id) }
       if skin(id) == 1 {
         let a = points[f[0] + outerCount]
