@@ -140,6 +140,9 @@ private func share<Item, Output>(
   return Array(results.joined())
 }
 
+/// One place of a ball: its center, where it touches a solid, and the normal there.
+private typealias Touch = (center: Point, point: Point, normal: Point)
+
 private struct Solid {
   let faces: [Face]
   /// Each face's normal, and its distance from the origin.
@@ -410,6 +413,77 @@ private struct Solid {
     return stops.enumerated().filter { $0 == 0 || ($1 - stops[$0 - 1]) * size > 1e-6 }.map(\.element)
   }
 
+  /// The edges that faces have inside this solid, where they pass through its own. Each end is the place
+  /// of a ball that touches the face's origin.
+  func edges(of faces: [Face], budget: inout Int) throws -> [(Touch, Touch)] {
+    var result = [(Touch, Touch)]()
+    for face in faces {
+      guard let (part, _, near) = try clip(face, budget: &budget, outside: { _ in }), near, let origin = part.origin
+      else { continue }
+      for (i, a) in part.points.enumerated() {
+        let j = (i + 1) % part.points.count
+        let b = part.points[j]
+        guard simd_distance(a, b) > 1e-7,
+          planes.contains(where: {
+            abs(dot($0, SIMD4(a, -1))) < 1e-7 && abs(dot($0, SIMD4(b, -1))) < 1e-7
+              && abs(dot($0, SIMD4(face.normal, 0))) < 1 - 1e-9
+          })
+        else { continue }
+        func touch(_ t: Double) -> Touch {
+          func mix(_ a: [Point]) -> Point { t == 0 ? a[i] : t == 1 ? a[j] : a[i] + (a[j] - a[i]) * t }
+          return (mix(part.points), mix(origin), normalize(part.curved.map(mix) ?? part.normal))
+        }
+        let stops = seams(a, b)
+        for (from, to) in zip(stops, stops.dropFirst()) { result.append((touch(from), touch(to))) }
+      }
+    }
+    return result
+  }
+
+  /// Where a ball touches the solid that this one was grown from by its radius, with its center at both
+  /// ends of a line on one face.
+  func touches(_ a: Point, _ b: Point, _ radius: Double) -> (Touch, Touch)? {
+    let middle = (a + b) / 2
+    for (i, plane) in planes.enumerated()
+    where abs(dot(plane, SIMD4(a, -1))) < 1e-7 && abs(dot(plane, SIMD4(b, -1))) < 1e-7 {
+      let face = faces[i], n = face.points.count
+      guard (0..<n).allSatisfy({ i in
+        let p = face.points[i], q = face.points[(i + 1) % n]
+        return dot(cross(q - p, middle - p), face.normal) > -1e-7 * simd_distance(p, q)
+      }) else { continue }
+      let back = face.moved(-radius).points
+      func touch(_ c: Point) -> Touch {
+        var best = (-Double.infinity, Point.zero, Point.zero)
+        for i in 2..<n {
+          let (p, q, r) = (face.points[0], face.points[i - 1], face.points[i])
+          let area = dot(cross(q - p, r - p), face.normal)
+          guard area > 1e-16 else { continue }
+          let v = dot(cross(c - p, r - p), face.normal) / area, w = dot(cross(q - p, c - p), face.normal) / area
+          let inside = min(v, w, 1 - v - w)
+          guard inside > best.0 else { continue }
+          func mix(_ a: [Point]) -> Point { a[0] * (1 - v - w) + a[i - 1] * v + a[i] * w }
+          best = (inside, mix(back), face.curved.map(mix) ?? face.normal)
+        }
+        return (c, best.1, normalize(best.2))
+      }
+      return (touch(a), touch(b))
+    }
+    return nil
+  }
+
+  /// The part of a line inside, from 0 to 1.
+  func span(_ a: Point, _ b: Point) -> (Double, Double)? { Solid.span(planes, a, b) }
+
+  static func span(_ planes: [SIMD4<Double>], _ a: Point, _ b: Point) -> (Double, Double)? {
+    var (from, to) = (0.0, 1.0)
+    for plane in planes {
+      let (u, v) = (dot(plane, SIMD4(a, -1)), dot(plane, SIMD4(b, -1)))
+      if u > 0 && v > 0 { return nil }
+      if u > 0 { from = max(from, u / (u - v)) } else if v > 0 { to = min(to, u / (u - v)) }
+    }
+    return from <= to ? (from, to) : nil
+  }
+
   /// Partition into an interior fragment and disjoint exterior fragments.
   /// A coplanar patch is assigned to its last contributing solid.
   func partition(_ face: Face, budget: inout Int, visit: (Face, Bool, Bool) throws -> Void) throws {
@@ -429,6 +503,38 @@ extension BooleanOperation {
   }
 }
 
+/// The way from one direction to another. Straight opposite, any way around would do.
+private func turn(_ a: Point, _ b: Point, _ t: Double) -> Point {
+  let angle = acos(min(max(dot(a, b), -1), 1))
+  let way = a * sin(angle * (1 - t)) + b * sin(angle * t)
+  return angle < 1e-6 || length(way) < 1e-12 ? a : normalize(way)
+}
+
+/// A point behind all planes and in the groove that a ball leaves on its path, close to one. Nil when there is none within the limit.
+private func nearest(
+  to point: Point, behind planes: [SIMD4<Double>], in groove: [(from: Point, to: Point, radius: Double)] = [], _ margin: Double,
+  within limit: Double, of center: Point
+) -> Point? {
+  var p = point
+  for _ in 0..<400 {
+    var worst = (out: -Double.infinity, plane: SIMD4<Double>.zero)
+    for plane in planes {
+      let out = dot(plane, SIMD4(p, -1))
+      if out > worst.out { worst = (out, plane) }
+    }
+    var least = (out: Double.infinity, way: Point.zero)
+    for (a, b, radius) in groove {
+      let along = b - a, t = min(max(dot(p - a, along) / max(length_squared(along), 1e-30), 0), 1), way = p - a - along * t
+      if case let out = length(way) - radius, out < least.out { least = (out, way) }
+    }
+    if !groove.isEmpty, least.out > worst.out { worst = (least.out, SIMD4(normalize(least.way), 0)) }
+    if worst.out < 1e-9 { return p }
+    p -= Point(worst.plane.x, worst.plane.y, worst.plane.z) * (worst.out + margin)
+    guard simd_distance(p, center) < limit else { return nil }
+  }
+  return nil
+}
+
 /// The rounded edge between two solids: the path of a ball that rolls along it, touching both.
 /// The ball rolls outside the material when solids are joined, and inside it at the rim of a cut.
 /// Its center stays where both solids, grown or shrunk by its radius, meet. Trimming a face to where
@@ -442,15 +548,11 @@ private struct Fillet {
   private(set) var firstMoved: Solid
   let secondMoved: Solid
   let radius, firstMove: Double
-  /// Cells thinner than this are left out.
-  private let least: Double
   let rows: Int
   let filling: Bool
   /// The rounded edge. Its faces' normals leave the material.
   private(set) var faces = [Face]()
   private var sides: Sides?
-  /// Whether every flat face of the first solid is a side of its own.
-  private var apart: Bool { sides?.flat == true }
   /// Whether the ball rolls past sharp edges or around creases, where it may not fit.
   var turnsSharply: Bool {
     firstMoved.creased || secondMoved.creased || sides?.planes.contains { !$0.isEmpty } == true
@@ -460,17 +562,13 @@ private struct Fillet {
   /// What the rounding of each side takes away, by pieces of the path: tetrahedra with the ball's
   /// shape, and fewer that only end where it touches.
   private var cuts = [(side: Int, fine: [Cell], coarse: [Cell], lower: Point, upper: Point)]()
-  /// The cuts of each flat side, and its plane.
-  private var groups = [(cuts: Range<Int>, plane: SIMD4<Double>, lower: Point, upper: Point)]()
   private typealias Cell = (corners: [Point], planes: [Face], lower: Point, upper: Point)
 
   /// Nil when the solids do not touch.
-  /// `flat` rounds each flat face of the first solid apart, which works wherever the ball is squeezed.
   init?(
     _ steps: [Extrude], _ solids: [Solid], _ i: Int, _ k: Int, radius: Double, _ values: [String: Double],
-    flat: Double?, budget: inout Int
+    budget: inout Int
   ) throws {
-    least = flat ?? epsilon
     let (first, second) = (solids[i], solids[k])
     guard all(first.lower .<= second.upper + epsilon), all(second.lower .<= first.upper + epsilon) else { return nil }
     var touching = false
@@ -483,13 +581,11 @@ private struct Fillet {
     firstMove = filling == (first.operation != .subtract) ? radius : -radius
     rows = max(2, ((steps[k].rounded ?? 8) + 2) / 3)
     do {
-      let hair = flat != nil ? 0.0000001 : 0.00002
-      firstMoved = flat != nil && firstMove < 0 ? first : try Solid(steps[i], values, grow: firstMove, hair: hair)
-      secondMoved = try Solid(steps[k], values, grow: radius, hair: hair)
+      firstMoved = try Solid(steps[i], values, grow: firstMove)
+      secondMoved = try Solid(steps[k], values, grow: radius)
     } catch { throw StudioError.invalid("The fillet is too large for the solids it joins.") }
     if firstMove < 0 {
-      sides = flat != nil ? try Sides(flat: first, cutBy: second, radius, budget: &budget)
-        : try Sides(first, cutBy: second, radius, budget: &budget)
+      sides = try Sides(first, cutBy: second, radius, budget: &budget)
     }
     try build(first, second, budget: &budget)
     if sides?.creased == true, !partly.isEmpty {
@@ -504,37 +600,11 @@ private struct Fillet {
   /// and normals that leave the material.
   private typealias Arc = [(Point, Point)]
 
-  /// One place on the path: the ball's center, where it touches a solid, and the normal there.
-  private typealias Touch = (center: Point, point: Point, normal: Point)
-
   /// The segments of the path, each the edge that one moved face has inside the other moved solid.
   private func path(_ faces: [Face], _ move: Double, in other: Solid, budget: inout Int) throws -> [(Touch, Touch)] {
-    var result = [(Touch, Touch)]()
-    for face in faces {
-      // From the moved solid back to the solid itself, carried along by the cuts.
-      let back = face.moved(-move)
-      let whole = Face(face.points, normal: face.normal, curved: face.curved, origin: back.points)
-      guard let (part, _, near) = try other.clip(whole, budget: &budget, outside: { _ in }), near,
-        let origin = part.origin
-      else { continue }
-      for (i, a) in part.points.enumerated() {
-        let j = (i + 1) % part.points.count
-        let b = part.points[j]
-        guard simd_distance(a, b) > 1e-7,
-          other.planes.contains(where: {
-            abs(dot($0, SIMD4(a, -1))) < 1e-7 && abs(dot($0, SIMD4(b, -1))) < 1e-7
-              && abs(dot($0, SIMD4(face.normal, 0))) < 1 - 1e-9
-          })
-        else { continue }
-        func touch(_ t: Double) -> Touch {
-          func mix(_ a: [Point]) -> Point { t == 0 ? a[i] : t == 1 ? a[j] : a[i] + (a[j] - a[i]) * t }
-          return (mix(part.points), mix(origin), normalize(part.curved.map(mix) ?? part.normal))
-        }
-        let stops = other.seams(a, b)
-        for (from, to) in zip(stops, stops.dropFirst()) { result.append((touch(from), touch(to))) }
-      }
-    }
-    return result
+    // From the moved solid back to the solid itself, carried along by the cuts.
+    let faces = faces.map { Face($0.points, normal: $0.normal, curved: $0.curved, origin: $0.moved(-move).points) }
+    return try other.edges(of: faces, budget: &budget)
   }
 
   private func key(_ p: Point) -> SIMD3<Int> { SIMD3<Int>(p * 1e6, rounding: .toNearestOrEven) }
@@ -563,14 +633,13 @@ private struct Fillet {
         }
       }
       func end(_ first: Touch, _ second: Touch, in solid: Solid) -> End? {
-        if let apex = sides.apexes[side] { return (first, apex) }
         let key = key(first.center)
         let rim = rims[key] ?? rim((first, second), solid, facets[key] ?? [])
         rims[key] = .some(rim)
         return rim.map { (first, $0) }
       }
       let real = all.compactMap { from, to -> Piece? in
-        guard let (a, b) = touches(from, to, { _ in nil }), let from = end(from, a, in: second),
+        guard let (a, b) = secondMoved.touches(from.center, to.center, radius), let from = end(from, a, in: second),
           let to = end(to, b, in: second)
         else { return nil }
         return (side, from, to, a, b)
@@ -581,15 +650,12 @@ private struct Fillet {
     rolls = Set(loops.filter { !$0.pieces.isEmpty }.map(\.side))
     partly = Set(loops.filter { !$0.whole }.map(\.side))
     if sides.creased, !partly.isEmpty { return }
-    if apart {
-      try cut(pieces.map { ($0.side, $0.from.touch, $0.to.touch, $0.a, $0.b) }, from: first, second, budget: &budget)
-      return
-    }
     firstMoved = Solid(first, clipping: first.faces.compactMap { moved($0, first: true) })
     let places = try partly.isEmpty ? places(budget: &budget) : { _ in nil }
     var strips = [(piece: Int, face: Face)]()
     for (side, (from, p), (to, q), _, _) in pieces {
-      guard let (a, b) = touches(from, to, places) else { continue }
+      guard let touches = secondMoved.touches(from.center, to.center, radius) else { continue }
+      let (a, b) = (places(from.center) ?? touches.0, places(to.center) ?? touches.1)
       let (from, to) = ((from, a), (to, b))
       let (start, end) = (arc(from).map(\.0) + [p], arc(to).map(\.0) + [q])
       let fine = cells(start, end)
@@ -606,89 +672,8 @@ private struct Fillet {
       let rest = others[side] ?? Solid(first, clipping: zip(first.faces, owners).filter { !sides.joined($1, side) }.map(\.0))
       others[side] = rest
       guard let (part, _, _) = try rest.clip(face, budget: &budget, outside: { _ in }) else { continue }
-      faces += try trimmed(part, along: filling, budget: &budget) {
+      faces += try trimmed(part, budget: &budget) {
         sides.joined(cuts[$0].side, cuts[piece].side) ? nil : cuts[$0].fine
-      }
-    }
-  }
-
-  /// Round flat sides: cut from the first solid, outside the second, every tetrahedron between a face
-  /// of the ball's surface and the side's apex. What is left is closed however small the ball's room
-  /// is, for each cell's faces stay wherever no other cell lies on their other side.
-  private mutating func cut(
-    _ pieces: [(side: Int, from: Touch, to: Touch, a: Touch, b: Touch)], from first: Solid, _ second: Solid,
-    budget: inout Int
-  ) throws {
-    guard let sides else { return }
-    let facets = Dictionary(grouping: first.faces.filter { $0.curved != nil }) { sides.side(of: $0.normal) }
-    typealias Edge = [SIMD3<Int>]
-    var strips = [(cell: SIMD2<Int>, face: Face)]()
-    var walls = [Edge: [(cell: SIMD2<Int>, face: Face)]]()
-    for (side, from, to, a, b) in pieces {
-      guard let apex = sides.apexes[side] else { continue }
-      // The curve that a facet stands for shades the ball's surface where it leaves the facet.
-      func shaded(_ touch: Touch) -> Touch {
-        let shades = facets[side, default: []].compactMap { $0.shade(at: touch.point) }
-        return (touch.center, touch.point, shades.max { $0.inside < $1.inside }?.normal ?? touch.normal)
-      }
-      let (start, end) = (arc((shaded(from), a)), arc((shaded(to), b)))
-      // The path may run far past the solid. Whatever else borders on a cell there is out there too.
-      let hull = (start + end).map(\.0) + [apex]
-      let top = sides.level(side), below = (start + end).flatMap { p, _ -> [Point] in
-        let depth = top - dot(p, sides.facing[side].normal!), height = dot(apex, sides.facing[side].normal!) - top
-        return depth < epsilon ? [p] : [p, p + (apex - p) * (depth / (depth + max(height, 0)))]
-      }
-      budget -= first.planes.count / 4 + 10 * rows
-      if budget < 0 { throw tooComplex }
-      if first.planes.contains(where: { plane in below.allSatisfy { dot(plane, SIMD4($0, -1)) > -epsilon } }) {
-        continue
-      }
-      let fine = cells(start.map(\.0) + [apex], end.map(\.0) + [apex])
-      let shades = Dictionary((start + end).map { (key($0.0), $0.1) }) { a, _ in a }
-      let piece = SIMD2(cuts.count, 0)
-      for (i, cell) in fine.enumerated() {
-        let t = cell.corners
-        // Into the cell, which is where a cut's material ends.
-        func face(_ ring: [Point], _ other: Point, curved: [Point]? = nil) -> Face {
-          let n = cross(ring[1] - ring[0], ring[2] - ring[0])
-          let turned = (dot(n, other - ring[0]) < 0) != filling
-          return Face(turned ? ring.reversed() : ring, curved: turned ? curved?.reversed() : curved)
-        }
-        let ball = face(Array(t[..<3]), t[3], curved: t[..<3].map { shades[key($0)] ?? .zero })
-        strips.append((piece &+ SIMD2(0, i), ball))
-        for (u, v, w) in [(0, 1, 2), (1, 2, 0), (2, 0, 1)] {
-          let edge = [key(t[u]), key(t[v])].sorted { ($0.x, $0.y, $0.z) < ($1.x, $1.y, $1.z) }
-          let wall = face([t[u], t[v], apex], t[w])
-          // Two cells on both sides of a wall leave nothing of it.
-          if let i = walls[edge]?.firstIndex(where: { dot($0.face.normal, wall.normal) < 0 }) {
-            walls[edge]?.remove(at: i)
-          } else {
-            walls[edge, default: []].append((piece &+ SIMD2(0, i), wall))
-          }
-        }
-      }
-      cuts.append((side, fine, [], hull.reduce(apex, simd_min), hull.reduce(apex, simd_max)))
-    }
-    for (i, cut) in cuts.enumerated() {
-      if i > 0, cuts[i - 1].side == cut.side {
-        let last = groups.count - 1
-        groups[last].cuts = groups[last].cuts.lowerBound..<(i + 1)
-        groups[last].lower = simd_min(groups[last].lower, cut.lower)
-        groups[last].upper = simd_max(groups[last].upper, cut.upper)
-      } else {
-        let plane = sides.planes[cut.side][0]
-        groups.append((i..<(i + 1), SIMD4(plane.normal, dot(plane.points[0], plane.normal)), cut.lower, cut.upper))
-      }
-    }
-    let all = strips + walls.values.joined().sorted { ($0.cell.x, $0.cell.y) < ($1.cell.x, $1.cell.y) }
-    faces = try share(all, budget: &budget) { item, budget in
-      // Where it lies on a face of a solid, that face is what bounds the rest.
-      guard let (part, aligned, _) = try first.clip(item.face, budget: &budget, outside: { _ in }), aligned == nil
-      else { return [] }
-      var parts = [Face]()
-      _ = try second.clip(part, budget: &budget) { parts.append($0) }
-      return try parts.flatMap { part in
-        try trimmed(part, along: filling, cell: item.cell, budget: &budget) { cuts[$0].fine }
       }
     }
   }
@@ -701,59 +686,15 @@ private struct Fillet {
     return { c in places[key(c)] ?? (exact ? nil : far.first { simd_distance($0.center, c) < 1e-6 }) }
   }
 
-  /// Where the ball touches the second solid past a sharp edge, at both ends of a piece of the path.
-  private func touches(_ a: Touch, _ b: Touch, _ known: (Point) -> Touch?) -> (Touch, Touch)? {
-    let middle = (a.center + b.center) / 2
-    for (i, plane) in secondMoved.planes.enumerated()
-    where [a, b].allSatisfy({ abs(dot(plane, SIMD4($0.center, -1))) < 1e-7 }) {
-      let face = secondMoved.faces[i], n = face.points.count
-      guard (0..<n).allSatisfy({ i in
-        let p = face.points[i], q = face.points[(i + 1) % n]
-        return dot(cross(q - p, middle - p), face.normal) > -1e-7 * simd_distance(p, q)
-      }) else { continue }
-      let back = face.moved(-radius).points
-      func touch(_ c: Point) -> Touch {
-        var best = (-Double.infinity, Point.zero, Point.zero)
-        for i in 2..<n {
-          let (p, q, r) = (face.points[0], face.points[i - 1], face.points[i])
-          let area = dot(cross(q - p, r - p), face.normal)
-          guard area > 1e-16 else { continue }
-          let v = dot(cross(c - p, r - p), face.normal) / area, w = dot(cross(q - p, c - p), face.normal) / area
-          let inside = min(v, w, 1 - v - w)
-          guard inside > best.0 else { continue }
-          func mix(_ a: [Point]) -> Point { a[0] * (1 - v - w) + a[i - 1] * v + a[i] * w }
-          best = (inside, mix(back), face.curved.map(mix) ?? face.normal)
-        }
-        return (c, best.1, normalize(best.2))
-      }
-      return (known(a.center) ?? touch(a.center), known(b.center) ?? touch(b.center))
-    }
-    return nil
-  }
-
   /// A point past the corner that the ball leaves: outside the facets of the first solid's side that
   /// the ball touches there, and in the second solid. Nil when that side does not reach it.
   private func rim(_ at: (Touch, Touch), _ second: Solid, _ facets: [Point]) -> Point? {
     let c = at.0.center, a = normalize(at.0.point - c), b = normalize(at.1.point - c)
     guard 1 + dot(a, b) > 0.02 else { return nil }
     let corner = c + (a + b) * radius / (1 + dot(a, b)), margin = 0.01 * radius
-    let limit = 2 * radius + 4 * simd_distance(corner, at.0.point)
-    var p = corner + a * margin
-    for _ in 0..<400 {
-      var worst = (out: -Double.infinity, way: Point.zero, aim: 0.0)
-      for (plane, face) in zip(second.planes, second.faces) {
-        let out = dot(plane, SIMD4(p, -1))
-        if out > worst.out { worst = (out, -face.normal, out + margin) }
-      }
-      for n in facets {
-        let out = 0.1 * margin - dot(p - at.0.point, n)
-        if out > worst.out { worst = (out, n, out + margin) }
-      }
-      if worst.out < 1e-9 { return p }
-      p += worst.way * worst.aim
-      guard simd_distance(p, corner) < limit else { return nil }
-    }
-    return nil
+    return nearest(
+      to: corner + a * margin, behind: second.planes + facets.map { SIMD4(-$0, -dot($0, at.0.point) - 0.1 * margin) }, margin,
+      within: 2 * radius + 4 * simd_distance(corner, at.0.point), of: corner)
   }
 
   /// Tetrahedra between two sections of what is cut off, each given by its outline. The last point is
@@ -771,7 +712,7 @@ private struct Fillet {
           return Face([t[i]], normal: dot(n, t[other] - t[i]) > 0 ? -n : n)
         }
         // One hardly thicker than what counts as touching has no sure inside.
-        guard zip(planes, [t[3], t[2], t[1], t[0]]).allSatisfy({ dot($1 - $0.points[0], $0.normal) < -least })
+        guard zip(planes, [t[3], t[2], t[1], t[0]]).allSatisfy({ dot($1 - $0.points[0], $0.normal) < -epsilon })
         else { continue }
         cells.append((t, planes, t.reduce(t[0], simd_min), t.reduce(t[0], simd_max)))
       }
@@ -780,25 +721,13 @@ private struct Fillet {
   }
 
   /// What is left of a face outside the cells picked for each piece of the path.
-  /// Beside flat sides, a face that lies on a cell stays when the cell is not on the side of it where
-  /// something is cut, which `along` says is where its normal points. `cell` is the face's own, and of
-  /// two on one place the first one's stays.
-  private func trimmed(
-    _ face: Face, along: Bool, cell own: SIMD2<Int>? = nil, budget: inout Int, _ pick: (Int) -> [Cell]?
-  ) throws -> [Face] {
+  private func trimmed(_ face: Face, budget: inout Int, _ pick: (Int) -> [Cell]?) throws -> [Face] {
     var parts = [face]
-    let lower = face.points.reduce(face.points[0], simd_min) - (apart ? epsilon : 0)
-    let upper = face.points.reduce(face.points[0], simd_max) + (apart ? epsilon : 0)
+    let lower = face.points.reduce(face.points[0], simd_min), upper = face.points.reduce(face.points[0], simd_max)
     func near(_ a: Point, _ b: Point) -> Bool { all(a .<= upper) && all(lower .<= b) }
-    // The side whose face is nearest is likely to take all of it, which ends the search.
-    let middle = SIMD4(face.points.reduce(.zero, +) / Double(face.points.count), -1)
-    budget -= groups.count / 8
-    let order = groups.filter { near($0.lower, $0.upper) }
-      .map { ($0.cuts, dot($0.plane, middle)) }.sorted { $0.1 > $1.1 }
-    let picked = apart ? order.flatMap { Array($0.0) } : Array(cuts.indices)
-    for i in picked where near(cuts[i].lower, cuts[i].upper) {
+    for i in cuts.indices where near(cuts[i].lower, cuts[i].upper) {
       guard !parts.isEmpty else { return [] }
-      for (j, cell) in (pick(i) ?? []).enumerated() where near(cell.lower, cell.upper) && own != SIMD2(i, j) {
+      for cell in pick(i) ?? [] where near(cell.lower, cell.upper) {
         var left = [Face]()
         for part in parts {
           budget -= 1
@@ -818,15 +747,13 @@ private struct Fillet {
           if budget < 0 { throw tooComplex }
           var inside: Face? = part
           var rest = [Face]()
-          var stays = false
           for plane in cell.planes {
             guard let part = inside else { break }
             let split = part.split(by: plane)
             if let outside = split.outside { rest.append(outside) }
             inside = split.inside
-            if apart, split.aligned == along, own.map({ ($0.x, $0.y) < (i, j) }) ?? true { stays = true }
           }
-          left += inside == nil || stays ? [part] : rest
+          left += inside == nil ? [part] : rest
         }
         parts = left
       }
@@ -836,10 +763,9 @@ private struct Fillet {
 
   /// What the rounding of sharp edges leaves of a face, but for what `moved(_:first:)` cuts from it.
   func trimmed(_ face: Face, first: Bool, budget: inout Int) throws -> [Face] {
-    guard let sides, first || apart || !partly.isEmpty else { return [face] }
+    guard let sides, first || !partly.isEmpty else { return [face] }
     let side = first ? sides.side(of: face.normal) : -1
-    return try trimmed(face, along: !first, budget: &budget) {
-      if apart { return cuts[$0].fine }
+    return try trimmed(face, budget: &budget) {
       let same = first && sides.joined(cuts[$0].side, side)
       return !first || same && partly.contains(side) ? cuts[$0].coarse : same ? nil : cuts[$0].fine
     }
@@ -848,7 +774,6 @@ private struct Fillet {
   /// Move a solid's face to where the ball's center touches it. Nil when it needs no cut like that.
   func moved(_ face: Face, first: Bool) -> Face? {
     guard let sides else { return face.moved(first ? firstMove : radius) }
-    if apart { return nil }
     guard first else { return partly.isEmpty ? face.moved(radius) : nil }
     let side = sides.side(of: face.normal)
     return rolls.contains(side) && !partly.contains(side) ? face.moved(firstMove, along: sides.directions(face)) : nil
@@ -856,12 +781,6 @@ private struct Fillet {
 
   private func arc(_ at: (Touch, Touch)) -> Arc {
     let (first, second) = at
-    func turn(_ a: Point, _ b: Point, _ t: Double) -> Point {
-      let angle = acos(min(max(dot(a, b), -1), 1))
-      let way = a * sin(angle * (1 - t)) + b * sin(angle * t)
-      // Straight opposite, any way around would do.
-      return angle < 1e-6 || length(way) < 1e-12 ? a : normalize(way)
-    }
     let c = first.center
     let (la, lb) = (simd_distance(first.point, c), simd_distance(second.point, c))
     let (a, b) = ((first.point - c) / la, (second.point - c) / lb)
@@ -870,9 +789,7 @@ private struct Fillet {
     let (na, nb) = (first.normal * (firstMove > 0 ? side : -side), second.normal * side)
     return (0...rows).map { i in
       let t = Double(i) / Double(rows)
-      // Between opposite normals there is no way to turn, but for the ball's.
-      let normal = apart && dot(na, nb) < -0.99 ? turn(a, b, t) * -side : turn(na, nb, t)
-      return (c + turn(a, b, t) * (la + (lb - la) * t), normal)
+      return (c + turn(a, b, t) * (la + (lb - la) * t), turn(na, nb, t))
     }
   }
 
@@ -910,43 +827,6 @@ private struct Sides {
   /// Facets of a rim that the ball could follow, but does not fit: a point in the middle, the way up
   /// the facet, how far from the middle the ball meets the next one, and how much the rim turns there.
   private var bends = [Int: (middle: Point, slope: Point, half: Double, step: Double)]()
-
-  /// For each side that is flat all over: a point of the cut out past it, or on it. It sees all of the
-  /// ball's path around the cut, so what the rounding removes lies between the two.
-  private(set) var apexes = [Int: Point]()
-  private(set) var flat = false
-  private var levels = [Double]()
-  func level(_ side: Int) -> Double { levels[side] }
-
-  /// Each flat face as a side of its own, carried on without end. The ball's path on it is one loop.
-  init(flat solid: Solid, cutBy other: Solid, _ radius: Double, budget: inout Int) throws {
-    (turn, creased, flat) = (1, false, true)
-    let middle = (other.lower + other.upper) / 2, size = length(other.upper - other.lower) + 4 * radius
-    for face in solid.faces where !facing.contains(where: { simd_distance($0.normal!, face.normal) < 1e-7 }) {
-      let n = face.normal, start = face.points[0]
-      facing.append((n, 0))
-      levels.append(dot(start, n))
-      planes.append([])
-      guard try solid.faces.contains(where: {
-        guard simd_distance($0.normal, n) < 1e-7, let part = try other.clip($0, budget: &budget, outside: { _ in })
-        else { return false }
-        // The other solid may lie against this face from outside.
-        return part.aligned != false
-      }) else { continue }
-      // The cut's surface out past the face, and where it meets it.
-      let beyond = other.faces.compactMap { $0.split(by: Face([start], normal: -n)).inside }.flatMap(\.points)
-      guard !beyond.isEmpty else { continue }
-      let level = beyond.filter { dot($0 - start, n) < 1e-7 }
-      let out = beyond.reduce(.zero, +) / Double(beyond.count)
-      let on = level.isEmpty ? out : level.reduce(.zero, +) / Double(level.count)
-      let height = dot(out - on, n)
-      apexes[facing.count - 1] = on + (out - on) * (height > radius ? radius / height : 1)
-      let along = normalize(cross(n, abs(n.y) < 0.9 ? Point(0, 1, 0) : Point(1, 0, 0))), across = cross(n, along)
-      let foot = middle - n * (dot(middle - start, n) + radius)
-      let corners = [(-1.0, -1.0), (1, -1), (1, 1), (-1, 1)].map { foot + (along * $0.0 + across * $0.1) * size }
-      planes[facing.count - 1] = [Face(corners, normal: n)]
-    }
-  }
 
   /// Nil when the ball fits every edge.
   init?(_ solid: Solid, cutBy other: Solid, _ radius: Double, apart separate: Bool = false, budget: inout Int) throws {
@@ -1135,6 +1015,788 @@ private struct Sides {
   }
 }
 
+/// A recipe's solids and the rounded edges between them, as convex pieces that are added and cut one
+/// after the other. What is left is closed however they overlap: each piece's faces stay wherever no
+/// other piece lies on their far side.
+///
+/// A ball rolls along the edges that a solid makes with what was there before: outside the material
+/// where it is added, and inside where it is cut. It touches the new solid and one of these:
+/// - an earlier solid that was joined the same way, which it rolls around;
+/// - a flat face of one that was not. The ball cannot follow a sharp edge, so each face is rounded as if
+///   it went on without end;
+/// - an earlier rounded edge, unless the ball is too large for it. One of its own size stops there and
+///   leaves a round corner.
+/// What the ball cannot reach lies between its surface and a point past the edge, in tetrahedra.
+private struct Rounding {
+  private struct Contact {
+    var point: Point
+    /// Leaves the material.
+    var normal: Point
+    func mixed(_ b: Contact, _ t: Double) -> Contact {
+      Contact(point: point + (b.point - point) * t, normal: normalize(normal + (b.normal - normal) * t))
+    }
+  }
+
+  /// The ball at one place, where it touches what was there before and the new solid.
+  private struct Place {
+    var center: Point
+    var old, new: Contact
+    func mixed(_ b: Place, _ t: Double) -> Place {
+      t == 0 ? self : t == 1 ? b
+        : Place(center: center + (b.center - center) * t, old: old.mixed(b.old, t), new: new.mixed(b.new, t))
+    }
+  }
+
+  /// What the ball touches: a solid, or a flat face of one.
+  private enum Source: Hashable { case solid(Int), facet(Int, Int) }
+
+  /// The ball's way from one place to the next, and a point past the edge at both.
+  private struct Strip {
+    var from, to: Place
+    var rims: (Point, Point)
+    let sources: [Source]
+    /// The endless face it runs along.
+    var plane: SIMD4<Double>?
+    /// The step whose rounded edge it runs along from the other side.
+    var hollow: Int?
+
+    func part(_ a: Double, _ b: Double) -> Strip {
+      func rim(_ t: Double) -> Point { rims.0 + (rims.1 - rims.0) * t }
+      return Strip(from: from.mixed(to, a), to: from.mixed(to, b), rims: (rim(a), rim(b)), sources: sources, plane: plane, hollow: hollow)
+    }
+  }
+
+  /// The round corner where the ball stops at an edge as round as itself: rows of points on it, from
+  /// that edge to the new solid.
+  private struct Corner {
+    let center, rim: Point
+    let rows: [[Contact]]
+    let sources: [Source]
+  }
+
+  private struct Cell {
+    let planes: [Face]
+    let lower, upper: Point
+  }
+
+  private struct Step {
+    let solid: Solid
+    var radius = 0.0
+    var rows = 0
+    /// The edge stays sharp. Its strips only tell a later ball where to turn about it.
+    var sharp = true
+    var strips = [Strip]()
+    var corners = [Corner]()
+    /// Where two strips meet whose points past the edge differ.
+    var seams = [(place: Place, rims: (Point, Point))]()
+    /// What the strips and corners fill or take away. Nil until it is needed, or after they change.
+    var cells: [Cell]?
+    /// The cells of each strip, and the strips along each face.
+    var chunks = [(cells: Range<Int>, lower: Point, upper: Point)]()
+    var groups = [(chunks: Range<Int>, plane: SIMD4<Double>?, lower: Point, upper: Point)]()
+    /// The cells' faces, but for those between two cells.
+    var skins = [(cell: Int, face: Face)]()
+    var filling: Bool { solid.operation == .union }
+  }
+
+  private var steps = [Step]()
+  /// Cells thinner than this are left out.
+  private let least: Double
+  /// The smallest radius.
+  private(set) var radius = Double.infinity
+
+  init(
+    _ recipe: [Extrude], _ solids: [Solid], _ values: [String: Double], least: Double, scale: Double,
+    budget: inout Int
+  ) throws {
+    self.least = least
+    for (k, step) in recipe.enumerated() {
+      steps.append(Step(solid: solids[k]))
+      let given = (step.fillet.map { fillet in fillet.name.flatMap { values[$0] } ?? fillet.value } ?? 0) * scale
+      let sharp = given <= 0.00001
+      let turned = recipe[(k + 1)...].contains { $0.fillet != nil && $0.operation != step.operation }
+      guard k > 0, step.operation != .intersect, !sharp || turned else { continue }
+      steps[k].sharp = sharp
+      steps[k].radius = sharp ? 0.0001 : given
+      steps[k].rows = max(2, ((step.rounded ?? 8) + 2) / 3)
+      if !sharp { radius = min(radius, given) }
+      do { try roll(recipe, values, k, budget: &budget) } catch StudioError.invalid(let reason) where reason != Self.complex {
+        throw StudioError.invalid("The fillet is too large for the solids it joins.")
+      }
+    }
+    for k in steps.indices { try fill(k, budget: &budget) }
+  }
+
+  private static let complex = tooComplex.localizedDescription
+
+  // MARK: The ball's path
+
+  private mutating func roll(
+    _ recipe: [Extrude], _ values: [String: Double], _ k: Int, budget: inout Int
+  ) throws {
+    let solid = steps[k].solid, radius = steps[k].radius, filling = steps[k].filling
+    let grown = try Solid(recipe[k], values, grow: radius, hair: 0.0000001)
+    /// Whether everything before was joined the same way. The ball then has only convex solids and
+    /// endless faces around it, and all it cannot reach is in sight of any point that they share.
+    let alike = steps[1..<k].allSatisfy { $0.solid.operation == solid.operation }
+    if !alike { for j in 1..<k { try fill(j, budget: &budget) } }
+    var tracks = [(faces: [Face], sources: [Source], apex: Point?, plane: SIMD4<Double>?, facets: [Face], hollow: Int?)]()
+    for i in 0..<k {
+      let old = steps[i].solid
+      guard all(old.lower .<= solid.upper + epsilon), all(solid.lower .<= old.upper + epsilon) else { continue }
+      if (old.operation == .subtract) == !filling {
+        guard let middle = try shared(old, solid, budget: &budget) else { continue }
+        let faces = try Solid(recipe[i], values, grow: radius, hair: 0.0000001).faces.map {
+          Face($0.points, normal: $0.normal, curved: $0.curved, origin: $0.moved(-radius).points)
+        }
+        tracks.append((faces, [.solid(i), .solid(k)], middle, nil, [], nil))
+      } else {
+        for (index, face, apex, facets) in try sides(old, cutBy: solid, radius, budget: &budget) {
+          let plane = SIMD4(face.normal, dot(face.origin![0], face.normal))
+          tracks.append(([face], [.facet(i, index), .solid(k)], apex, plane, facets, nil))
+        }
+      }
+    }
+    var apexes = [[Source]: Point?]()
+    for j in 1..<k where !steps[j].strips.isEmpty {
+      let same = steps[j].filling == filling, size = steps[j].radius
+      guard !same || size > radius * (1 + 1e-6) else { continue }
+      // Over the edge from inside, or around it from outside.
+      var last = [Source]()
+      for (ring, sources) in sheet(steps[j]) {
+        let points = ring.map { $0.contact.point - $0.out * (same ? radius : -radius) }
+        guard all(points.reduce(points[0], simd_min) .<= grown.upper), all(grown.lower .<= points.reduce(points[0], simd_max)),
+          length(cross(points[1] - points[0], points[2] - points[0])) > 1e-14
+        else { continue }
+        let face = Face(points, curved: ring.map(\.contact.normal), origin: ring.map(\.contact.point))
+        if sources == last { tracks[tracks.count - 1].faces.append(face) } else {
+          last = sources
+          tracks.append(([face], sources + [.solid(k)], nil, nil, [], same ? nil : j))
+        }
+      }
+    }
+    // Normals leave the material: a cut's face the other way than its solid's.
+    let turn = filling ? 1.0 : -1
+    let strips = try share(tracks, budget: &budget) { track, budget -> [Strip] in
+      var strips = [Strip]()
+      var sign = 1.0
+      switch track.sources[0] {
+      case .solid(let i), .facet(let i, _):
+        if track.sources.count == 2, steps[i].solid.operation == .subtract { sign = -1 }
+      }
+      let old = behind(track.sources, track.plane)
+      for (from, to) in try grown.edges(of: track.faces, budget: &budget) {
+        guard let (a, b) = grown.touches(from.center, to.center, radius) else { continue }
+        func place(_ old: Touch, _ new: Touch) -> Place {
+          // The curve that a facet stands for shades the ball's surface where it leaves the facet.
+          let shades = track.facets.compactMap { $0.shade(at: old.point) }
+          let normal = shades.max { $0.inside < $1.inside }?.normal ?? old.normal
+          return Place(
+            center: old.center, old: Contact(point: old.point, normal: normal * sign),
+            new: Contact(point: new.point, normal: new.normal * turn))
+        }
+        let places = (place(from, a), place(to, b))
+        var rims = track.apex.map { ($0, $0) }
+        let alone = alike || filling || track.plane == nil ? alike : self.alone(places, track.apex!, k, track.sources[0])
+        if !alone || rims == nil, let p = rim([places.0], solid, radius, behind: old, hollow: track.hollow.map { [$0] } ?? []),
+          let q = rim([places.1], solid, radius, behind: old, hollow: track.hollow.map { [$0] } ?? [])
+        { rims = (p, q) }
+        guard let rims else { continue }
+        let strip = Strip(from: places.0, to: places.1, rims: rims, sources: track.sources, plane: track.plane, hollow: track.hollow)
+        guard matters(strip, before: k, budget: &budget) else { continue }
+        if budget < 0 { throw tooComplex }
+        if alike { strips.append(strip) } else {
+          strips += clear(places.0, places.1, before: k, budget: &budget).map { strip.part($0.0, $0.1) }
+        }
+      }
+      return strips
+    }
+    steps[k].strips = strips
+    if alike {
+      steps[k].strips = strips.compactMap { strip in
+        guard strip.sources.count > 2 else { return strip }
+        let apex = apexes[strip.sources] ?? inner(strip.sources, near: strip.rims.0, 0.01 * radius)
+        apexes[strip.sources] = .some(apex)
+        guard let apex else { return nil }
+        var strip = strip
+        strip.rims = (apex, apex)
+        return strip
+      }
+    }
+    // An edge as round as the ball itself.
+    for j in 1..<k where steps[j].filling == filling && !steps[j].sharp && abs(steps[j].radius - radius) <= radius * 1e-6 {
+      var stops = [Int: [Double]]()
+      for (i, strip) in steps[j].strips.enumerated() {
+        let (a, b) = (strip.from.center, strip.to.center)
+        budget -= grown.planes.count
+        guard let (t, u) = grown.span(a, b) else { continue }
+        for t in Set([t, u]) where t > 0 && t < 1 {
+          let place = strip.from.mixed(strip.to, t)
+          guard let new = grown.touches(place.center, place.center, radius)?.0 else { continue }
+          let contact = Contact(point: new.point, normal: new.normal * turn)
+          let ways = [place.old, place.new, contact].map { normalize($0.point - place.center) }
+          let matrix = simd_double3x3(rows: ways)
+          guard abs(matrix.determinant) > 1e-4 else { continue }
+          // Where the planes that touch the ball there meet.
+          let way = matrix.inverse * Point(repeating: 1)
+          guard length(way) < 20 else { continue }
+          let sources = strip.sources + [.solid(k)]
+          var rim = place.center + way * radius * 1.01
+          if alike {
+            let apex = apexes[sources] ?? inner(sources, near: rim, 0.01 * radius)
+            apexes[sources] = .some(apex)
+            // Around what is left between three cuts without a common point, there is no corner.
+            guard let apex else { continue }
+            rim = apex
+          } else if ![place.old, place.new, contact].allSatisfy({ c in
+            let place = Place(center: place.center, old: c, new: contact)
+            return !clear(place, place, before: k, budget: &budget).isEmpty
+          }) { continue }
+          let rows = arc(place, steps[j].rows, filling).map { start in
+            arc(Place(center: place.center, old: start, new: contact), steps[k].rows, filling)
+          }
+          steps[k].corners.append(Corner(center: place.center, rim: rim, rows: rows, sources: sources))
+          stops[i, default: []].append(t)
+        }
+      }
+      guard !stops.isEmpty else { continue }
+      // The strips that meet at a corner end on its outline.
+      steps[j].strips = steps[j].strips.enumerated().flatMap { i, strip in
+        let at = [0] + (stops[i] ?? []).sorted() + [1]
+        return zip(at, at.dropFirst()).map { strip.part($0, $1) }
+      }
+      steps[j].cells = nil
+    }
+    if !alike { try weld(k, budget: &budget) }
+    let centers = steps[k].corners.map(\.center)
+    guard !centers.isEmpty else { return }
+    steps[k].strips = steps[k].strips.flatMap { strip -> [Strip] in
+      let (a, way) = (strip.from.center, strip.to.center - strip.from.center)
+      let size = length(way)
+      let at = centers.compactMap { c -> Double? in
+        let t = dot(c - a, way) / (size * size)
+        return min(t, 1 - t) * size > 1e-6 && simd_distance(a + way * t, c) < 1e-6 ? t : nil
+      }
+      let stops = [0] + at.sorted() + [1]
+      return zip(stops, stops.dropFirst()).filter { $1 > $0 }.map { strip.part($0, $1) }
+    }
+  }
+
+  /// Whether a face's strip and its apex are away from all other material. Only then is all past the face air.
+  private func alone(_ places: (Place, Place), _ apex: Point, _ k: Int, _ source: Source) -> Bool {
+    guard case .facet(let own, _) = source else { return false }
+    let points = [apex] + [places.0, places.1].flatMap { [$0.old.point, $0.new.point, $0.center] }
+    let lower = points.reduce(apex, simd_min), upper = points.reduce(apex, simd_max)
+    return !steps[..<k].enumerated().contains { i, step in
+      step.filling
+        && (step.chunks.contains { all($0.lower .<= upper) && all(lower .<= $0.upper) }
+          || i != own && !step.solid.planes.contains { plane in points.allSatisfy { dot(plane, SIMD4($0, -1)) > -epsilon } })
+    }
+  }
+
+  /// Whether a strip changes anything. An endless face runs far past its solid, and a cut's rim past
+  /// all material.
+  private func matters(_ strip: Strip, before k: Int, budget: inout Int) -> Bool {
+    let outline = arc(strip.from, steps[k].rows, false) + arc(strip.to, steps[k].rows, false)
+    func meets(_ solid: Solid, _ points: [Point]) -> Bool {
+      budget -= solid.planes.count / 4
+      return !solid.planes.contains { plane in points.allSatisfy { dot(plane, SIMD4($0, -1)) > -epsilon } }
+    }
+    if let plane = strip.plane, case .facet(let i, _) = strip.sources[0] {
+      // Only what is behind the face, in its own solid.
+      return meets(steps[i].solid, outline.flatMap { contact -> [Point] in
+        let p = contact.point, rim = strip.rims.0
+        let depth = -dot(plane, SIMD4(p, -1)), height = dot(plane, SIMD4(rim, -1))
+        return depth < epsilon ? [p] : [p, p + (rim - p) * (depth / (depth + max(height, 0)))]
+      })
+    }
+    guard !steps[k].filling else { return true }
+    let points = outline.map(\.point) + [strip.rims.0, strip.rims.1]
+    let lower = points.reduce(points[0], simd_min), upper = points.reduce(points[0], simd_max)
+    return steps[..<k].contains { step in
+      step.filling
+        && (step.chunks.contains { all($0.lower .<= upper) && all(lower .<= $0.upper) } || meets(step.solid, points))
+    }
+  }
+
+  /// What an earlier solid adds to what a point past the edge has to be behind.
+  private func behind(_ sources: [Source], _ plane: SIMD4<Double>?) -> [SIMD4<Double>] {
+    guard sources.count == 2, plane == nil, case .solid(let i) = sources[0] else { return [] }
+    return steps[i].solid.planes
+  }
+
+  /// Give strips that meet the same place there, and the same point past the edge.
+  private mutating func weld(_ k: Int, budget: inout Int) throws {
+    let near = 0.00002, step = steps[k]
+    var strips = step.strips
+    func place(_ end: Int) -> Place { end % 2 == 0 ? strips[end / 2].from : strips[end / 2].to }
+    func rim(_ end: Int) -> Point { end % 2 == 0 ? strips[end / 2].rims.0 : strips[end / 2].rims.1 }
+    var found = [SIMD3<Int>: [Int]](), groups = [[Int]]()
+    for end in 0..<(2 * strips.count) {
+      let here = place(end), low = SIMD3<Int>((here.center - near) / 0.001, rounding: .down)
+      let high = SIMD3<Int>((here.center + near) / 0.001, rounding: .down)
+      var group: Int?
+      search: for x in low.x...high.x {
+        for y in low.y...high.y {
+          for z in low.z...high.z {
+            group = found[SIMD3(x, y, z)]?.first {
+              let other = place(groups[$0][0])
+              return simd_distance(other.center, here.center) < near && simd_distance(other.old.point, here.old.point) < near
+                && simd_distance(other.new.point, here.new.point) < near
+            }
+            if group != nil { break search }
+          }
+        }
+      }
+      if let group { groups[group].append(end) } else {
+        found[SIMD3<Int>(here.center / 0.001, rounding: .down), default: []].append(groups.count)
+        groups.append([end])
+      }
+    }
+    let fixed = try share(groups.filter { $0.count > 1 }, budget: &budget) { group, budget -> [(ends: [Int], place: Place, rim: Point?)] in
+      let ends = group.filter { strips[$0 / 2].plane != nil } + group.filter { strips[$0 / 2].plane == nil }
+      let first = place(ends[0]), all = ends.map { strips[$0 / 2] }
+      if ends.allSatisfy({ simd_distance(rim($0), rim(ends[0])) < 1e-9 }) { return [(ends, first, rim(ends[0]))] }
+      budget -= 200
+      let rim = self.rim(
+        ends.map(place), step.solid, step.radius, behind: all.enumerated().flatMap { i, strip in
+          all[..<i].contains { $0.sources == strip.sources } ? [] : behind(strip.sources, strip.plane)
+        }, hollow: Set(all.compactMap(\.hollow)).sorted())
+      return [(ends, first, rim)]
+    }
+    steps[k].seams = []
+    for (ends, place, rim) in fixed {
+      for end in ends {
+        if rim == nil, end != ends[0] { steps[k].seams.append((place, (self.rim(strips, ends[0]), self.rim(strips, end)))) }
+        if end % 2 == 0 {
+          strips[end / 2].from = place
+          if let rim { strips[end / 2].rims.0 = rim }
+        } else {
+          strips[end / 2].to = place
+          if let rim { strips[end / 2].rims.1 = rim }
+        }
+      }
+    }
+    steps[k].strips = strips
+  }
+
+  private func rim(_ strips: [Strip], _ end: Int) -> Point { end % 2 == 0 ? strips[end / 2].rims.0 : strips[end / 2].rims.1 }
+
+  /// The middle of what two solids share. Nil when they do not touch.
+  private func shared(_ a: Solid, _ b: Solid, budget: inout Int) throws -> Point? {
+    var points = [Point]()
+    for (one, other) in [(a, b), (b, a)] {
+      for face in one.faces {
+        if let part = try other.clip(face, budget: &budget, outside: { _ in }) { points += part.inside.points }
+      }
+    }
+    return points.isEmpty ? nil : points.reduce(.zero, +) / Double(points.count)
+  }
+
+  /// The flat faces that another solid cuts through, each moved in by the radius and carried on without
+  /// end. The ball's path along one is a loop. The apex is a point of the other solid out past the face,
+  /// or on it. It sees all of the loop, so what the rounding changes lies between the two.
+  private func sides(
+    _ solid: Solid, cutBy other: Solid, _ radius: Double, budget: inout Int
+  ) throws -> [(index: Int, face: Face, apex: Point, facets: [Face])] {
+    let middle = (other.lower + other.upper) / 2, size = length(other.upper - other.lower) + 4 * radius
+    var ways = [Point]()
+    var sides = [(index: Int, face: Face, apex: Point, facets: [Face])]()
+    for (index, face) in solid.faces.enumerated() where !ways.contains(where: { simd_distance($0, face.normal) < 1e-7 }) {
+      let n = face.normal, start = face.points[0]
+      ways.append(n)
+      let facets = solid.faces.filter { simd_distance($0.normal, n) < 1e-7 }
+      guard try facets.contains(where: {
+        guard let part = try other.clip($0, budget: &budget, outside: { _ in }) else { return false }
+        // The other solid may lie against this face from outside.
+        return part.aligned != false
+      }) else { continue }
+      // The other's surface out past the face, and where it meets it.
+      let beyond = other.faces.compactMap { $0.split(by: Face([start], normal: -n)).inside }.flatMap(\.points)
+      guard !beyond.isEmpty else { continue }
+      let level = beyond.filter { dot($0 - start, n) < 1e-7 }
+      let out = beyond.reduce(.zero, +) / Double(beyond.count)
+      let on = level.isEmpty ? out : level.reduce(.zero, +) / Double(level.count)
+      let height = dot(out - on, n)
+      let apex = on + (out - on) * (height > radius ? radius / height : 1)
+      let along = normalize(cross(n, abs(n.y) < 0.9 ? Point(0, 1, 0) : Point(1, 0, 0))), across = cross(n, along)
+      let foot = middle - n * dot(middle - start, n)
+      let corners = [(-1.0, -1.0), (1, -1), (1, 1), (-1, 1)].map { foot + (along * $0.0 + across * $0.1) * size }
+      let moved = Face(corners.map { $0 - n * radius }, normal: n, origin: corners)
+      sides.append((index, moved, apex, facets.filter { $0.curved != nil }))
+    }
+    return sides
+  }
+
+  /// A point past the edge that the ball rolls along: in the new solid, and out past what was there
+  /// before. That is the plane where the ball touches it, more planes, and where another ball rolled on
+  /// the far side, the groove that it left.
+  private func rim(
+    _ places: [Place], _ solid: Solid, _ radius: Double, behind planes: [SIMD4<Double>], hollow: [Int]
+  ) -> Point? {
+    let place = places[0], c = place.center, a = normalize(place.old.point - c), b = normalize(place.new.point - c)
+    guard 1 + dot(a, b) > 0.02 else { return nil }
+    let corner = c + (a + b) * radius / (1 + dot(a, b)), margin = 0.01 * radius
+    let limit = 2 * radius + 4 * simd_distance(corner, place.old.point)
+    var groove = [(Point, Point, Double)]()
+    for j in hollow {
+      let size = steps[j].radius, reach = limit + size
+      groove += steps[j].strips.map { ($0.from.center, $0.to.center, size - 0.1 * margin) }
+        .filter { simd_distance(($0.0 + $0.1) / 2, corner) < reach + simd_distance($0.0, $0.1) / 2 }
+    }
+    let ways = places.map { place -> SIMD4<Double> in
+      let a = normalize(place.old.point - place.center)
+      return SIMD4(-a, -dot(a, place.old.point) - 0.1 * margin)
+    }
+    return nearest(to: corner + a * margin, behind: solid.planes + planes + ways, in: groove, margin, within: limit, of: corner)
+  }
+
+  /// A point that all these share. Nil when there is none.
+  private func inner(_ sources: [Source], near point: Point, _ margin: Double) -> Point? {
+    let planes = sources.flatMap { source in
+      switch source {
+      case .solid(let i): steps[i].solid.planes
+      case .facet(let i, let face): [-steps[i].solid.planes[face]]
+      }
+    }
+    for part in [1, 0.1, 0.01] {
+      if let found = nearest(to: point, behind: planes, margin * part, within: .infinity, of: point) { return found }
+    }
+    return nil
+  }
+
+  /// The parts of the ball's way where it touches something from the right side: past what was there
+  /// before is air when it rolls inside the material, and material when outside.
+  private func clear(_ from: Place, _ to: Place, before k: Int, budget: inout Int) -> [(Double, Double)] {
+    func past(_ place: Place) -> Point {
+      place.old.point + normalize(place.old.point - place.center) * 1e-6
+    }
+    let (a, b) = (past(from), past(to))
+    let lower = simd_min(a, b), upper = simd_max(a, b)
+    func near(_ low: Point, _ high: Point) -> Bool { all(low .<= upper) && all(lower .<= high) }
+    var spans = [[(Double, Double)]](), stops = [0.0, 1]
+    for step in steps[..<k] {
+      var inside = [(Double, Double)]()
+      if near(step.solid.lower, step.solid.upper), let span = step.solid.span(a, b) { inside.append(span) }
+      for group in step.groups where near(group.lower, group.upper) {
+        for chunk in step.chunks[group.chunks] where near(chunk.lower, chunk.upper) {
+          for cell in step.cells![chunk.cells] where near(cell.lower, cell.upper) {
+            budget -= 1
+            if let span = Solid.span(cell.planes.map { SIMD4($0.normal, dot($0.points[0], $0.normal)) }, a, b) { inside.append(span) }
+          }
+        }
+      }
+      spans.append(inside)
+      stops += inside.flatMap { [$0.0, $0.1] }
+    }
+    stops.sort()
+    var parts = [(Double, Double)]()
+    let size = simd_distance(from.center, to.center), whole = size < 1e-7
+    for (t, u) in whole ? [(0, 1)] : Array(zip(stops, stops.dropFirst())) where whole || (u - t) * size > 1e-7 {
+      let middle = (t + u) / 2
+      var material = false
+      for (step, spans) in zip(steps, spans) {
+        material = step.solid.operation.combine(material, spans.contains { $0.0 <= middle && middle <= $0.1 })
+      }
+      guard material == steps[k].filling else { continue }
+      if let last = parts.last, (t - last.1) * size < 1e-7 { parts[parts.count - 1].1 = u } else { parts.append((t, u)) }
+    }
+    return parts
+  }
+
+  // MARK: The ball's surface
+
+  /// The ball's surface at one place, from what was there before to the new solid.
+  private func arc(_ place: Place, _ rows: Int, _ filling: Bool) -> [Contact] {
+    let c = place.center, (na, nb) = (place.old.normal, place.new.normal)
+    let (la, lb) = (simd_distance(place.old.point, c), simd_distance(place.new.point, c))
+    let (a, b) = ((place.old.point - c) / la, (place.new.point - c) / lb)
+    return (0...rows).map { i in
+      let t = Double(i) / Double(rows), way = turn(a, b, t)
+      // Between opposite normals there is no way to turn, but for the ball's.
+      let normal = dot(na, nb) < -0.99 ? way * (filling ? -1 : 1) : turn(na, nb, t)
+      let point = i == 0 ? place.old.point : i == rows ? place.new.point : c + way * (la + (lb - la) * t)
+      return Contact(point: point, normal: normal)
+    }
+  }
+
+  /// The triangles of the ball's surface, with the way out from its center.
+  private func sheet(_ step: Step) -> [(ring: [(contact: Contact, out: Point)], sources: [Source])] {
+    var result = [(ring: [(contact: Contact, out: Point)], sources: [Source])]()
+    for strip in step.strips {
+      let (a, b) = [strip.from, strip.to].map { place in
+        arc(place, step.rows, step.filling).map { (contact: $0, out: normalize($0.point - place.center)) }
+      }.pair
+      for i in 0..<step.rows {
+        result.append(([a[i], a[i + 1], b[i + 1]], strip.sources))
+        result.append(([a[i], b[i + 1], b[i]], strip.sources))
+      }
+    }
+    for corner in step.corners {
+      for (a, b) in zip(corner.rows, corner.rows.dropFirst()) {
+        for i in 0..<(a.count - 1) {
+          for ring in [[a[i], a[i + 1], b[i + 1]], [a[i], b[i + 1], b[i]]] {
+            result.append((ring.map { ($0, normalize($0.point - corner.center)) }, corner.sources))
+          }
+        }
+      }
+    }
+    return result
+  }
+
+  private func key(_ p: Point) -> SIMD3<Int> { SIMD3<Int>(p * 1e6, rounding: .toNearestOrEven) }
+
+  /// Make the cells that a step's strips and corners stand for.
+  private mutating func fill(_ k: Int, budget: inout Int) throws {
+    guard steps[k].cells == nil else { return }
+    let step = steps[k]
+    var made = step
+    var cells = [Cell]()
+    (made.chunks, made.groups, made.skins) = ([], [], [])
+    var walls = [[SIMD3<Int>]: [(cell: Int, face: Face)]]()
+    /// A tetrahedron, whose first three points are on the ball when they have normals.
+    func add(_ t: [Point], _ normals: [Point]? = nil) {
+      guard abs(dot(cross(t[1] - t[0], t[2] - t[0]), t[3] - t[0])) > 1e-18 else { return }
+      let faces = [(0, 1, 2, 3), (0, 1, 3, 2), (0, 2, 3, 1), (1, 2, 3, 0)].map { i, j, l, other -> Face in
+        let n = normalize(cross(t[j] - t[i], t[l] - t[i])), out = dot(n, t[other] - t[i]) < 0
+        let curved = other == 3 ? normals.map { $0.map { step.filling ? $0 : -$0 } } : nil
+        return Face(out ? [t[i], t[j], t[l]] : [t[l], t[j], t[i]], normal: out ? n : -n, curved: out ? curved : curved?.reversed())
+      }
+      // One hardly thicker than what counts as touching has no sure inside.
+      guard zip(faces, [t[3], t[2], t[1], t[0]]).allSatisfy({ dot($1 - $0.points[0], $0.normal) < -least }) else { return }
+      for (i, face) in faces.enumerated() {
+        if i == 0, normals != nil {
+          made.skins.append((cells.count, face))
+          continue
+        }
+        let corners = face.points.map(key).sorted { ($0.x, $0.y, $0.z) < ($1.x, $1.y, $1.z) }
+        // Two cells on both sides of a wall leave nothing of it.
+        if let i = walls[corners]?.firstIndex(where: { dot($0.face.normal, face.normal) < 0 }) {
+          walls[corners]?.remove(at: i)
+        } else {
+          walls[corners, default: []].append((cells.count, face))
+        }
+      }
+      cells.append(Cell(planes: faces, lower: t.reduce(t[0], simd_min), upper: t.reduce(t[0], simd_max)))
+    }
+    func close(_ from: Int, _ plane: SIMD4<Double>?, joins: Bool) {
+      guard cells.count > from else { return }
+      let lower = cells[from...].reduce(cells[from].lower) { simd_min($0, $1.lower) }
+      let upper = cells[from...].reduce(cells[from].upper) { simd_max($0, $1.upper) }
+      made.chunks.append((from..<cells.count, lower, upper))
+      if joins, let last = made.groups.last {
+        made.groups[made.groups.count - 1] = (
+          last.chunks.lowerBound..<made.chunks.count, plane, simd_min(last.lower, lower), simd_max(last.upper, upper))
+      } else {
+        made.groups.append(((made.chunks.count - 1)..<made.chunks.count, plane, lower, upper))
+      }
+    }
+    var last: [Source]?
+    for strip in step.sharp ? [] : step.strips {
+      let from = cells.count
+      let (a, b) = (arc(strip.from, step.rows, step.filling), arc(strip.to, step.rows, step.filling))
+      budget -= 10 * step.rows
+      if budget < 0 { throw tooComplex }
+      let (p, q) = strip.rims
+      for i in 0..<step.rows {
+        add([a[i].point, a[i + 1].point, p, q])
+        for ring in [[a[i], a[i + 1], b[i + 1]], [a[i], b[i + 1], b[i]]] { add(ring.map(\.point) + [q], ring.map(\.normal)) }
+      }
+      close(from, strip.plane, joins: strip.sources == last)
+      if cells.count > from { last = strip.sources }
+    }
+    for (place, rims) in step.sharp ? [] : step.seams {
+      let from = cells.count, arc = arc(place, step.rows, step.filling)
+      for i in 0..<step.rows { add([arc[i].point, arc[i + 1].point, rims.0, rims.1]) }
+      close(from, nil, joins: false)
+    }
+    for corner in step.corners {
+      let from = cells.count
+      for (a, b) in zip(corner.rows, corner.rows.dropFirst()) {
+        for i in 0..<(a.count - 1) {
+          for ring in [[a[i], a[i + 1], b[i + 1]], [a[i], b[i + 1], b[i]]] { add(ring.map(\.point) + [corner.rim], ring.map(\.normal)) }
+        }
+      }
+      close(from, nil, joins: false)
+    }
+    made.skins += walls.values.joined().sorted { $0.cell < $1.cell }
+    made.cells = cells
+    steps[k] = made
+  }
+
+  // MARK: The surface
+
+  /// What bounds the material, and whether each face looks into it.
+  func faces(budget: inout Int) throws -> [(face: Face, flip: Bool)] {
+    var all = [(step: Int, cell: Int, face: Face)]()
+    for (k, step) in steps.enumerated() {
+      all += step.solid.faces.map { (k, -1, $0) } + step.skins.map { (k, $0.cell, $0.face) }
+    }
+    return try share(all, budget: &budget) { item, budget in
+      var parts = [(face: item.face, minus: false, plus: false)]
+      for (k, step) in steps.enumerated() {
+        var next = [(face: Face, minus: Bool, plus: Bool)]()
+        for part in parts {
+          for (face, back, front) in try split(part.face, by: step, own: k == item.step ? item.cell : nil, budget: &budget) {
+            // The last of several faces on one place is what stays there.
+            if k > item.step && back != front { continue }
+            let operation = step.solid.operation
+            let (minus, plus) = (operation.combine(part.minus, back), operation.combine(part.plus, front))
+            if k < item.step || minus != plus { next.append((face, minus, plus)) }
+          }
+        }
+        parts = next
+        if parts.isEmpty { return [] }
+      }
+      return parts.map { ($0.face, $0.plus) }
+    }
+  }
+
+  /// Divide a face by what a step adds or cuts: whether that lies behind each part, and in front.
+  /// `own` is the cell the face is from, or -1 for the step.solid. Of several faces on one place, one stays.
+  private func split(
+    _ face: Face, by step: Step, own: Int?, budget: inout Int
+  ) throws -> [(face: Face, back: Bool, front: Bool)] {
+    var open = [(face: face, back: own != nil, front: false)]
+    var done = [(face: Face, back: Bool, front: Bool)]()
+    let lower = face.points.reduce(face.points[0], simd_min) - epsilon
+    let upper = face.points.reduce(face.points[0], simd_max) + epsilon
+    func near(_ a: Point, _ b: Point) -> Bool { all(a .<= upper) && all(lower .<= b) }
+    if own != -1, near(step.solid.lower, step.solid.upper) {
+      open = []
+      if let (inside, aligned, _) = try step.solid.clip(face, budget: &budget, outside: { open.append(($0, own != nil, false)) }) {
+        switch aligned {
+        case nil: if own == nil { done.append((inside, true, true)) }
+        case true?: if own == nil { open.append((inside, true, false)) }
+        case false?: if own == nil { open.append((inside, false, true)) }
+        }
+      }
+    }
+    guard let cells = step.cells, !cells.isEmpty else { return open + done }
+    // The strip along the nearest face is likely to take all of it, which ends the search.
+    let middle = SIMD4(face.points.reduce(.zero, +) / Double(face.points.count), -1)
+    budget -= step.groups.count / 8
+    let order = step.groups.filter { near($0.lower, $0.upper) }
+      .map { ($0.chunks, $0.plane.map { dot($0, middle) } ?? 0) }.sorted { $0.1 > $1.1 }
+    for (range, _) in order {
+      for chunk in step.chunks[range] where near(chunk.lower, chunk.upper) {
+        for i in chunk.cells where i != own && near(cells[i].lower, cells[i].upper) {
+          guard !open.isEmpty else { return done }
+          let cell = cells[i]
+          var left = [(face: Face, back: Bool, front: Bool)]()
+          for part in open {
+            budget -= 1
+            if cell.planes.contains(where: { plane in
+              var past = false
+              for p in part.face.points {
+                let out = dot(p - plane.points[0], plane.normal)
+                if out < -epsilon { return false }
+                if out > epsilon { past = true }
+              }
+              return past
+            }) {
+              left.append(part)
+              continue
+            }
+            budget -= 4 * part.face.points.count
+            if budget < 0 { throw tooComplex }
+            var inside: Face? = part.face
+            var rest = [Face]()
+            var aligned: Bool?
+            for plane in cell.planes {
+              guard let face = inside else { break }
+              let split = face.split(by: plane)
+              if let outside = split.outside { rest.append(outside) }
+              inside = split.inside
+              if let same = split.aligned { aligned = same }
+            }
+            guard let inside else {
+              left.append(part)
+              continue
+            }
+            let twin = aligned == true && part.back, first = own.map { $0 < i } ?? true
+            if twin, first {
+              left.append(part)
+              continue
+            }
+            left += rest.map { ($0, part.back, part.front) }
+            if twin { continue }
+            let (back, front) = (part.back || aligned != false, part.front || aligned != true)
+            if !back || !front { left.append((inside, back, front)) } else if own == nil { done.append((inside, true, true)) }
+          }
+          open = left
+        }
+      }
+    }
+    return open + done
+  }
+}
+
+extension Array {
+  fileprivate var pair: (Element, Element) { (self[0], self[1]) }
+}
+
+/// A solid's surface as triangles.
+private struct Skin {
+  private var positions = [SIMD3<Float>]()
+  private var normals = [SIMD3<Float>]()
+  private var uv = [SIMD2<Float>]()
+  private var ids = [UInt32]()
+  private let center: Point
+  /// How large the solids are at most.
+  let size: Double
+  /// The faces' areas, each along its normal, and those times where the face is. In a closed surface
+  /// the first cancel out, and the second leave the volume on the diagonal.
+  private var opening = Point.zero
+  private var moment = simd_double3x3()
+
+  init(_ solids: [Solid]) {
+    let middle = solids[0].center
+    center = middle
+    size = 2 * solids.map { reduce_max($0.half + abs($0.center - middle)) }.max()!
+  }
+
+  /// The area of what is missing.
+  var open: Double {
+    let rest = moment - simd_double3x3(diagonal: Point(repeating: moment[0][0]))
+    return max(length(opening), (0..<3).map { length(rest[$0]) }.max()! / size)
+  }
+
+  func mesh(copies: PointCloud?) throws -> SceneMesh {
+    guard !ids.isEmpty else { throw StudioError.invalid("The generator produced an empty solid.") }
+    return try SceneMesh(positions: positions, normals: normals, uv: uv, indices: ids, copies: copies)
+  }
+
+  mutating func add(_ face: Face, flip: Bool) throws {
+    for i in 2..<face.points.count {
+      let (a, b, c) = (face.points[0], face.points[i - 1], face.points[i])
+      let area = cross(b - a, c - a) * (flip ? -0.5 : 0.5), middle = (a + b + c) / 3 - center
+      opening += area
+      moment += simd_double3x3(columns: (area * middle.x, area * middle.y, area * middle.z))
+    }
+    guard positions.count < 250_000 else {
+      throw StudioError.invalid("Generator mesh too large.")
+    }
+    let start = UInt32(positions.count)
+    let normal = flip ? -face.normal : face.normal
+    let axis = abs(normal.y) > 0.95 ? Point(1, 0, 0) : normalize(cross(Point(0, 1, 0), normal))
+    let other = cross(normal, axis)
+    for (i, p) in face.points.enumerated() {
+      positions.append(SIMD3<Float>(p))
+      let shaded = face.curved.map { normalize($0[i]) * (flip ? -1 : 1) } ?? normal
+      normals.append(SIMD3<Float>(shaded))
+      uv.append([Float(dot(p, axis)), Float(dot(p, other))])
+    }
+    for i in 2..<face.points.count {
+      let end = start + UInt32(i)
+      let a = positions[Int(start)]
+      let n = cross(positions[Int(end - 1)] - a, positions[Int(end)] - a)
+      guard length_squared(n) > 1e-20 else { continue }
+      ids += flip ? [start, end, end - 1] : [start, end - 1, end]
+    }
+  }
+}
+
 extension Geometry {
   /// Clip the boundary of each convex extrusion against the other volumes.
   /// Keep exactly those fragments for which the two sides disagree on occupancy.
@@ -1144,12 +1806,12 @@ extension Geometry {
     guard steps.contains(where: { $0.fillet != nil }) else { return try solidMesh(overrides).mesh }
     let first = Result { try solidMesh(overrides) }
     if case .success(let made) = first, made.closed { return made.mesh }
-    // The ball does not fit somewhere, or the surface has a crack.
+    // The ball does not fit somewhere, or rolls over another rounded edge, or the surface has a crack.
     // The second way may too, where the ball only just fits: not with a radius a hair off.
     var complex = false
     for (least, scale) in [(10 * epsilon, 1), (epsilon, 1.00001), (100 * epsilon, 0.99999)] where !complex {
       do {
-        let made = try solidMesh(overrides, flat: (least, scale))
+        let made = try roundedMesh(overrides, least: least, scale: scale)
         if made.closed { return made.mesh }
       } catch {
         complex = error.localizedDescription == tooComplex.localizedDescription
@@ -1165,59 +1827,33 @@ extension Geometry {
       "The fillet does not fit at a sharp edge. Make it smaller, or cut deeper and leave a thicker wall.")
   }
 
-  /// `flat` rounds each flat face apart, which takes longer. It says how thin a cell may be, and what to
-  /// scale the radius by. `closed` is false when a fillet leaves a crack, and `turnsSharply` tells whether
-  /// one has edges to pass where it may not fit.
-  private func solidMesh(
-    _ overrides: [String: Double], flat: (least: Double, scale: Double)? = nil
-  ) throws -> (mesh: SceneMesh, closed: Bool, turnsSharply: Bool) {
+  /// All rounded edges as cells, which takes longer: up to 3 s. `least` is how thin a cell may be, and
+  /// `scale` is for the radius. `closed` is false when a crack is left.
+  private func roundedMesh(
+    _ overrides: [String: Double], least: Double, scale: Double
+  ) throws -> (mesh: SceneMesh, closed: Bool) {
     let solids = try steps.map { try Solid($0, overrides) }
-    var positions = [SIMD3<Float>]()
-    var normals = [SIMD3<Float>]()
-    var uv = [SIMD2<Float>]()
-    var ids = [UInt32]()
-    // About 0.1 s. A rounded rim over many small facets needs more, and up to 3 s with each apart.
-    var budget = flat != nil ? 400_000_000 : 4_000_000 + 12_000_000 * min(steps.count { $0.fillet != nil }, 4)
+    var budget = 400_000_000
+    let rounding = try Rounding(steps, solids, overrides, least: least, scale: scale, budget: &budget)
+    var skin = Skin(solids)
+    for (face, flip) in try rounding.faces(budget: &budget) { try skin.add(face, flip: flip) }
+    return (try skin.mesh(copies: copies), skin.open < 0.001 * rounding.radius * rounding.radius + 1e-9)
+  }
+
+  /// `closed` is false when a fillet leaves a crack, and `turnsSharply` tells whether one has edges to
+  /// pass where it may not fit.
+  private func solidMesh(_ overrides: [String: Double]) throws -> (mesh: SceneMesh, closed: Bool, turnsSharply: Bool) {
+    let solids = try steps.map { try Solid($0, overrides) }
+    // About 0.1 s. A rounded rim over many small facets needs more.
+    var budget = 4_000_000 + 12_000_000 * min(steps.count { $0.fillet != nil }, 4)
     /// Rounded edges, by the two solids they join: a face's owner, then the solid that clips it.
     var fillets = [SIMD2<Int>: Fillet]()
     for (k, step) in steps.enumerated() {
       guard let fillet = step.fillet else { continue }
-      let radius = (fillet.name.flatMap { overrides[$0] } ?? fillet.value) * (flat?.scale ?? 1)
+      let radius = fillet.name.flatMap { overrides[$0] } ?? fillet.value
       guard radius > 0.00001 else { continue }
       for i in 0..<k {
-        fillets[[i, k]] = try Fillet(steps, solids, i, k, radius: radius, overrides, flat: flat?.least, budget: &budget)
-      }
-    }
-    /// The faces' areas, each along its normal, and those times where the face is. In a closed surface
-    /// the first cancel out, and the second leave the volume on the diagonal.
-    var opening = Point.zero
-    var moment = simd_double3x3()
-    func emit(_ face: Face, flip: Bool) throws {
-      for i in 2..<face.points.count {
-        let (a, b, c) = (face.points[0], face.points[i - 1], face.points[i])
-        let area = cross(b - a, c - a) * (flip ? -0.5 : 0.5), middle = (a + b + c) / 3 - solids[0].center
-        opening += area
-        moment += simd_double3x3(columns: (area * middle.x, area * middle.y, area * middle.z))
-      }
-      guard positions.count < 250_000 else {
-        throw StudioError.invalid("Generator mesh too large.")
-      }
-      let start = UInt32(positions.count)
-      let normal = flip ? -face.normal : face.normal
-      let axis = abs(normal.y) > 0.95 ? Point(1, 0, 0) : normalize(cross(Point(0, 1, 0), normal))
-      let other = cross(normal, axis)
-      for (i, p) in face.points.enumerated() {
-        positions.append(SIMD3<Float>(p))
-        let shaded = face.curved.map { normalize($0[i]) * (flip ? -1 : 1) } ?? normal
-        normals.append(SIMD3<Float>(shaded))
-        uv.append([Float(dot(p, axis)), Float(dot(p, other))])
-      }
-      for i in 2..<face.points.count {
-        let end = start + UInt32(i)
-        let a = positions[Int(start)]
-        let n = cross(positions[Int(end - 1)] - a, positions[Int(end)] - a)
-        guard length_squared(n) > 1e-20 else { continue }
-        ids += flip ? [start, end, end - 1] : [start, end - 1, end]
+        fillets[[i, k]] = try Fillet(steps, solids, i, k, radius: radius, overrides, budget: &budget)
       }
     }
     /// A face of a fillet has its first solid as the owner and its second as `joint`.
@@ -1293,19 +1929,15 @@ extension Geometry {
         into: &result)
       return result
     }
-    for (face, flip) in kept { try emit(face, flip: flip) }
+    var skin = Skin(solids)
+    for (face, flip) in kept { try skin.add(face, flip: flip) }
     var closed = true
     let turnsSharply = fillets.values.contains(where: \.turnsSharply)
     if let radius = fillets.values.map(\.radius).min() {
-      let volume = moment[0][0], size = 2 * solids.map { reduce_max($0.half + abs($0.center - solids[0].center)) }.max()!
-      let rest = moment - simd_double3x3(diagonal: Point(repeating: volume))
-      let open = max(length(opening), (0..<3).map { length(rest[$0]) }.max()! / size)
       // Where nothing turns sharply, a corner's hair may leave a crack too fine to see.
-      closed = open < 0.001 * radius * radius + (turnsSharply ? 1e-9 : 0.00004 * size)
+      closed = skin.open < 0.001 * radius * radius + (turnsSharply ? 1e-9 : 0.00004 * skin.size)
     }
-    guard !ids.isEmpty else { throw StudioError.invalid("The generator produced an empty solid.") }
-    let mesh = try SceneMesh(positions: positions, normals: normals, uv: uv, indices: ids, copies: copies)
-    return (mesh, closed, turnsSharply)
+    return (try skin.mesh(copies: copies), closed, turnsSharply)
   }
 }
 
