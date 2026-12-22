@@ -42,16 +42,20 @@ public enum BooleanOperation: String, Codable, Sendable {
 /// `rounded` is how many segments draw a quarter turn: corners and circles are then shaded as the
 /// curves they stand for, and the bevel is a rounded edge instead of a slanted cut. Without it,
 /// a quarter turn has 8 flat faces.
+/// `fillet` is the radius that rounds the edge between this solid and the ones before it: it fills
+/// the corner around an added solid, and rounds off the rim of a cut. It needs `rounded` on this
+/// solid and those before it. Solids it joins should overlap, and other cuts should stay clear of it.
 public struct Extrude: Codable, Equatable, Sendable {
   public let profile: Profile
   public let height, bevel: Dimension
   public let center: SIMD3<Double>
   public let operation: BooleanOperation
   public let rounded: Int?
+  public let fillet: Dimension?
 
   public init(
     _ profile: Profile, height: Dimension, bevel: Dimension = 0, rounded: Int? = nil,
-    at center: SIMD3<Double> = .zero, operation: BooleanOperation = .union
+    fillet: Dimension? = nil, at center: SIMD3<Double> = .zero, operation: BooleanOperation = .union
   ) {
     self.profile = profile
     self.height = height
@@ -59,6 +63,7 @@ public struct Extrude: Codable, Equatable, Sendable {
     self.center = center
     self.operation = operation
     self.rounded = rounded
+    self.fillet = fillet
   }
 }
 
