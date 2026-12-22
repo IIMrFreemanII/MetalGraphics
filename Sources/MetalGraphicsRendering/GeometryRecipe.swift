@@ -46,7 +46,7 @@ public enum BooleanOperation: String, Codable, Sendable {
 /// the corner around an added solid, and rounds off the rim of a cut. It needs `rounded` on this
 /// solid and those before it. Solids it joins should overlap, and other cuts should stay clear of it.
 /// A cut's rim may run over edges sharper than the fillet, each side rounded as if it went on past the
-/// edge. That needs a wall at least as thick as the fillet, and a cut that does more than graze the side.
+/// edge. A wall or a plate thinner than the fillet gets lower where the rounding reaches its far side.
 /// Solids may have a bevel and square corners: their rounded edges then meet in creases.
 public struct Extrude: Codable, Equatable, Sendable {
   public let profile: Profile

@@ -206,7 +206,6 @@ final class ProceduralMeshTests: XCTestCase {
     func fails(_ a: Extrude, _ b: Extrude) { XCTAssertThrowsError(try Geometry { a; b }.mesh()) }
     let disc = Extrude(.circle(radius: 0.5), height: 1, rounded: 9)
     fails(Extrude(.circle(radius: 1), height: 0.4), Extrude(.circle(radius: 0.5), height: 1, rounded: 9, fillet: 0.1))
-    fails(disc, Extrude(.circle(radius: 0.2), height: 2, rounded: 9, fillet: 0.6, operation: .subtract))
     fails(disc, Extrude(.circle(radius: 0.2), height: 2, rounded: 9, fillet: 0.1, operation: .intersect))
     // A notch in the side: its rim runs over the plate's own round edge.
     let notch = Extrude(.circle(radius: 0.2), height: 0.6, rounded: 9, fillet: 0.03, at: [0.5, 0.3, 0], operation: .subtract)
@@ -318,6 +317,73 @@ final class ProceduralMeshTests: XCTestCase {
       } catch StudioError.invalid(let message) { XCTAssertTrue(message.contains("fillet"), message) }
     }
     XCTAssertGreaterThanOrEqual(built, 27)
+  }
+  /// A ball larger than the wall beside a cut, or than the plate around it, rounds both sides until they
+  /// meet. So does one that only just reaches a side.
+  func testFilletsBesideThinWallsAndGrazingCuts() throws {
+    typealias Size = MetalGraphicsRendering.Dimension
+    func build(_ a: Extrude, _ b: Extrude, _ name: String) throws -> SceneMesh {
+      let mesh = try Geometry { a; b }.mesh()
+      XCTAssertLessThan(opening(mesh), 1e-5, name)
+      XCTAssertLessThan(twist(mesh), 1e-5, name)
+      XCTAssertTrue(mesh.normals.allSatisfy { abs(length($0) - 1) < 0.001 }, name)
+      return mesh
+    }
+    /// A hole of radius 0.2 through a disc of 0.5. Around the hole, two quarter circles end the disc.
+    func disc(height: Double, _ f: Double) throws {
+      let mesh = try build(
+        Extrude(.circle(radius: 0.5), height: Size(height), rounded: 24),
+        Extrude(.circle(radius: 0.2), height: 2, rounded: 24, fillet: Size(f), operation: .subtract), "disc \(height)")
+      let steps = 3000, width = 0.3 / Double(steps)
+      let volume = (0..<steps).reduce(0.0) { sum, i in
+        let d = (Double(i) + 0.5) * width, across = max(f - d, 0)
+        return sum + 2 * .pi * (0.2 + d) * width * max(height - 2 * f + 2 * sqrt(f * f - across * across), 0)
+      }
+      // The curves' chords make it a little smaller.
+      XCTAssertEqual(self.volume(mesh, folds: 1e-7), volume, accuracy: volume * 0.015, "disc \(height)")
+    }
+    try disc(height: 0.06, 0.05)
+    try disc(height: 0.1, 0.05)
+    try disc(height: 1, 0.6)
+
+    for (corner, bevel) in [(0.0, 0.0), (0.2, 0), (0.2, 0.03), (0, 0.03), (0, 0.12)] {
+      let a = Extrude(.rectangle(width: 1, depth: 1, corner: Size(corner)), height: 0.6, bevel: Size(bevel), rounded: 7)
+      let name = "corner \(corner) bevel \(bevel)"
+      // Walls of 0.03, 0.1 (as thick as the ball) and 0.01, and cuts 0.01 deep.
+      let cuts = [
+        Extrude(.rectangle(width: 0.5, depth: 0.4), height: 0.6, rounded: 7, fillet: 0.05, at: [0.22, 0.3, 0], operation: .subtract),
+        Extrude(.circle(radius: 0.3), height: 2, rounded: 7, fillet: 0.05, at: [0.1, 0, 0], operation: .subtract),
+        Extrude(.circle(radius: 0.3), height: 0.4, rounded: 7, fillet: 0.05, at: [0, 0.3, 0.19], operation: .subtract),
+        Extrude(.circle(radius: 0.3), height: 0.4, rounded: 7, fillet: 0.05, at: [0.79, 0, 0], operation: .subtract),
+        Extrude(.rectangle(width: 0.4, depth: 0.4, corner: 0.1), height: 0.2, bevel: 0.03, rounded: 7, fillet: 0.05, at: [0, 0.39, 0], operation: .subtract),
+      ]
+      for (i, b) in cuts.enumerated() {
+        let mesh = try build(a, b, "\(name) cut \(i)")
+        if corner > 0, bevel > 0, i < 2 { XCTAssertEqual(leaks(mesh), 0, "\(name) cut \(i)") }
+      }
+    }
+    // One that only touches from outside changes nothing.
+    let block = Extrude(.rectangle(width: 1, depth: 1), height: 0.6, rounded: 7)
+    let beside = Extrude(.rectangle(width: 0.4, depth: 0.4), height: 0.4, rounded: 7, fillet: 0.05, at: [0.7, 0, 0], operation: .subtract)
+    XCTAssertEqual(try volume(build(block, beside, "beside")), 0.6, accuracy: 1e-5)
+
+    // At random, some thinner than the ball all over. None is refused.
+    var random = SeededRandom(seed: 5)
+    func any(_ range: ClosedRange<Double>) -> Double { .random(in: range, using: &random) }
+    for i in 0..<40 {
+      let height = i % 4 == 0 ? any(0.03...0.1) : 0.6, corner = i % 2 == 0 ? 0 : any(0.02...0.4)
+      let bevel = i % 3 == 0 ? 0 : any(0.002...0.2), segments = 3 + i % 6
+      let half = SIMD3(any(0.1...0.45), any(0.1...0.7), any(0.1...0.45))
+      let profile = i % 5 < 2 ? MetalGraphicsRendering.Profile.circle(radius: Size(half.x))
+        : .rectangle(width: Size(2 * half.x), depth: Size(2 * half.z))
+      let a = Extrude(
+        .rectangle(width: 1, depth: 1, corner: Size(corner)), height: Size(height),
+        bevel: Size(min(bevel, height / 2 - 0.002, corner > 0 ? corner - 0.002 : 1)), rounded: segments)
+      let b = Extrude(
+        profile, height: Size(2 * half.y), rounded: segments, fillet: Size(any(0.02...0.08)),
+        at: [any(-0.6...0.6), any(-0.4...0.4) * height, any(-0.6...0.6)], operation: .subtract)
+      _ = try build(a, b, "\(i)")
+    }
   }
   /// Shapes saved before the option existed open without it, and shade flat.
   func testASolidWithoutRoundingIsUnchanged() throws {
