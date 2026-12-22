@@ -111,8 +111,9 @@ struct StudioGeometry {
         relief.append(ReliefAsset(key: key, object: i, patches: 0..<0))
         if let mesh = object.mesh {
           try mesh.validate()
-          plans.append(try ReliefPlan(
-            positions: mesh.positions, normals: mesh.normals, uv: mesh.uv, indices: mesh.indices[...], cut: cut, cancelled: cancelled))
+          plans.append(try timed("relief plan") {
+            try ReliefPlan(positions: mesh.positions, normals: mesh.normals, uv: mesh.uv, indices: mesh.indices[...], cut: cut, cancelled: cancelled)
+          })
         } else if let span = primitives.spans[object.shape] {
           let corners = primitives.vertices[span]
           plans.append(try ReliefPlan(

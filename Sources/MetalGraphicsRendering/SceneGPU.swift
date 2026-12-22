@@ -8,6 +8,16 @@ import ProfilerRuntime
 #endif
 import simd
 
+/// `Profiler.zone` in a build with the profiler, else just the body.
+@inline(__always)
+func timed<R>(_ name: StaticString, _ body: () throws -> R) rethrows -> R {
+  #if MG_PROFILER
+  return try Profiler.zone(name, body)
+  #else
+  return try body()
+  #endif
+}
+
 private struct RenderFailure: LocalizedError {
   let message: String
   init(_ message: String) { self.message = message }
@@ -786,7 +796,7 @@ public final class SceneGPU {
     let posed=deformedVertices>0 && (topologyChanged || lastScene?.objects.map(\.deformation) != scene.objects.map(\.deformation))
     // New batches need current skin bounds, even when the pose itself is unchanged.
     if posed || (refined && deformedVertices > 0), let cache { try deform(scene, cache, slot) }
-    let recut = active ? try cache.map { try cutRelief(scene, $0, slot) } ?? [] : []
+    let recut = active ? try cache.map { cache in try timed("relief") { try cutRelief(scene, cache, slot) } } ?? [] : []
     var settings = options.studio
     settings.exposure = 0
     settings.tone = .classic

@@ -123,6 +123,83 @@ final class ReliefTests: XCTestCase {
     return sides.filter { $0.value != 0 }.map { (at[Int($0.key.x)], at[Int($0.key.y)]) }
   }
 
+  /// How far the points of the wall stand from the axis of `cylinder()` scaled to 45 mm across.
+  private func radii(_ stage: SurfaceStage, _ look: SurfaceFinish) throws -> (least: Float, most: Float, triangles: Int) {
+    var round = SceneObject(shape: .mesh, transform: .init(scale: [0.045, 0.05, 0.045]), material: try SceneMaterial(look))
+    round.id = Self.wall
+    round.mesh = try Self.cylinder(192)
+    _ = try stage.picture(RenderScene(objects: [round], lights: Self.lights), .realtime)
+    let cut = try XCTUnwrap(stage.gpu.cutSurface(round.id))
+    // Away from the rims, where the lid and the wall meet.
+    let r = cut.points.filter { abs($0.y) < 0.4 }.map { simd_length(SIMD2($0.x, $0.z)) * 0.045 }
+    return (try XCTUnwrap(r.min()), try XCTUnwrap(r.max()), cut.indices.count / 3)
+  }
+  private static let wall = UUID()
+
+  func testReliefGoesInwardsAndLevelRaisesIt() throws {
+    let stage = try SurfaceStage(), depth: Float = 0.001
+    for (name, pattern) in [
+      ("knurl", { $0.knurl(scale: 300, lay: .around, around: 40) }),
+      ("bands", { $0.bands(scale: 250, angle: 90, lay: .around) }),
+      ("weave", { $0.weave(scale: 300) }),
+    ] as [(String, (inout SurfaceWriter) -> String)] {
+      let sunk = try radii(stage, Self.finish(depth, pattern))
+      XCTAssertLessThanOrEqual(sunk.most, 0.0225 + 2e-6, "\(name) grows out of its part")
+      XCTAssertGreaterThan(sunk.most - sunk.least, depth * 0.8, "\(name) has no rough outline")
+      XCTAssertLessThan(sunk.most - sunk.least, depth * 1.05, name)
+      let raised = try radii(stage, Self.finish(depth, level: 1, pattern))
+      XCTAssertEqual(raised.most - sunk.most, depth, accuracy: depth * 0.02, name)
+      XCTAssertEqual(raised.triangles, sunk.triangles)
+    }
+  }
+
+  func testAnEditedHeightKeepsTheCut() throws {
+    let stage = try SurfaceStage()
+    let first = try radii(stage, Self.finish(0.001) { $0.knurl(scale: 300, lay: .around, around: 40) })
+    // Within the same band of depths, the triangles stay and only their points move.
+    let second = try radii(stage, Self.finish(0.0008) { $0.knurl(scale: 360, lay: .around, around: 48) })
+    XCTAssertEqual(second.triangles, first.triangles)
+    XCTAssertEqual((second.most - second.least) / (first.most - first.least), 0.8, accuracy: 0.08)
+  }
+
+  func testReliefIsOptionalAndSaved() throws {
+    let plain = try JSONEncoder().encode(SceneMaterial(Self.pebbles(110, depth: 0.002, relief: false)))
+    XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("relief"))
+    XCTAssertNil(try JSONDecoder().decode(SceneMaterial.self, from: plain).relief)
+    let deep = try SceneMaterial(Self.pebbles(110, depth: 0.002, level: 0.5))
+    XCTAssertEqual(try JSONDecoder().decode(SceneMaterial.self, from: JSONEncoder().encode(deep)), deep)
+  }
+
+  func testInspectionShowsTheCutMeshes() throws {
+    let stage = try SurfaceStage()
+    let ball = SceneObject(shape: .sphere, transform: .init(scale: SIMD3(repeating: 0.04)), material: try SceneMaterial(Self.finish(0.001) { $0.weave(scale: 320) }))
+    stage.camera = OrbitCamera(target: .zero, distance: 0.12, yaw: 0, pitch: 0.3)
+    let scene = RenderScene(objects: [ball], lights: Self.lights)
+    for shading in [SceneShading.meshlets, .wireframe, .xray] {
+      stage.options.shading = shading
+      let picture = try stage.picture(scene, .realtime)
+      XCTAssertGreaterThan(Set(picture.bytes).count, 20, "\(shading) shows nothing")
+    }
+  }
+
+  /// How long an edit of a large cut takes. Drawing the sheet measures it.
+  func testEditTime() throws {
+    try XCTSkipUnless(SurfaceStage.folder != nil, "Set SURFACES_OUT to measure.")
+    let stage = try SurfaceStage()
+    stage.camera = OrbitCamera(target: .zero, distance: 0.5, yaw: 0, pitch: 0.3)
+    for step in 0..<12 {
+      var look = Self.pebbles(110, depth: 0.0025, detail: 0.0003)
+      look.graph!.nodes[2].settings!["scale"] = 110 + Float(step)
+      var ball = SceneObject(shape: .sphere, transform: .init(scale: SIMD3(repeating: 0.24)), material: try SceneMaterial(look))
+      ball.id = Self.wall
+      let begin = Date()
+      let frame = try stage.gpu.render(scene: RenderScene(objects: [ball], lights: Self.lights), camera: stage.camera, selected: nil, options: stage.options, pixelSize: [1200, 800])
+      let sent = Date()
+      XCTAssertTrue(frame.readyEvent!.wait(untilSignaledValue: frame.readyValue, timeoutMS: 60_000))
+      print(String(format: "RELIEF edit %d: %.1f ms to send, %.1f ms in all, %d triangles", step, sent.timeIntervalSince(begin) * 1000, Date().timeIntervalSince(begin) * 1000, stage.gpu.reliefTriangles))
+    }
+  }
+
   func testACutSurfaceHasNoGaps() throws {
     let stage = try SurfaceStage()
     let look = try SceneMaterial(Self.finish(0.0012) { $0.weave(scale: 320) })
