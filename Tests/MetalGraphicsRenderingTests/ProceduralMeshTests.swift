@@ -41,6 +41,54 @@ final class ProceduralMeshTests: XCTestCase {
     XCTAssertNil(try bore.mesh().hit([0, 2, 0], [0, -1, 0]))
     XCTAssertNotNil(try bore.mesh().hit([0.8, 2, 0], [0, -1, 0]))
   }
+  /// The normals at every point of a rounded solid must be those of the shape it stands for.
+  func testRoundedSolidsShadeAndMeasureAsCurves() throws {
+    let r = 0.5, h = 0.4, b = 0.1
+    let disc = Geometry { Extrude(.circle(radius: 0.5), height: 0.8, bevel: 0.1, rounded: 16) }
+    let mesh = try disc.mesh()
+    for (p, n) in zip(mesh.positions, mesh.normals) {
+      // The nearest point of the disc shrunk by the edge's radius, then outward from it.
+      let flat = SIMD2(Double(p.x), Double(p.z)), out = length(flat)
+      let core = min(out, r - b), level = min(max(Double(p.y), b - h), h - b)
+      let across = out < 1e-9 ? .zero : flat / out * (out - core)
+      let expected = normalize(SIMD3(across.x, Double(p.y) - level, across.y))
+      XCTAssertEqual(length(SIMD3<Double>(n)), 1, accuracy: 1e-5)
+      XCTAssertGreaterThan(dot(expected, SIMD3<Double>(n)), 0.9999, "\(p) \(n)")
+    }
+    // Pappus: a straight middle, and at each end a rim swept about a smaller disc.
+    let c = r - b
+    let exact = Double.pi * (r * r * 2 * (h - b) + 2 * (c * c * b + .pi * b * b / 2 * c + 2 * b * b * b / 3))
+    XCTAssertEqual(volume(mesh), exact, accuracy: exact * 0.005)
+
+    // Cut by another solid, the rest keeps its curve, and a hole's wall faces into the hole.
+    let bore = try Geometry {
+      Extrude(.circle(radius: 0.5), height: 0.8, bevel: 0.1, rounded: 16)
+      Extrude(.circle(radius: 0.2), height: 2, rounded: 16, operation: .subtract)
+    }.mesh()
+    for (p, n) in zip(bore.positions, bore.normals) where abs(length(SIMD2(p.x, p.z)) - 0.2) < 0.001 && abs(n.y) < 0.5 {
+      XCTAssertLessThan(dot(normalize(SIMD2(p.x, p.z)), SIMD2(n.x, n.z)), -0.999)
+    }
+    XCTAssertEqual(volume(bore), exact - .pi * 0.04 * 0.8, accuracy: exact * 0.005)
+
+    // A square profile keeps its upright edges and rounds only its rims.
+    let box = try Geometry { Extrude(.rectangle(width: 1, depth: 1), height: 1, bevel: 0.1, rounded: 9) }.mesh()
+    XCTAssertTrue(box.normals.allSatisfy { min(abs($0.x), abs($0.z)) < 1e-5 })
+    XCTAssertGreaterThan(volume(box), 0.95)
+    let slab = try Geometry { Extrude(.rectangle(width: 2, depth: 1, corner: 0.3), height: 1, bevel: 0.1, rounded: 9) }.mesh()
+    XCTAssertGreaterThan(volume(slab), 1.8)
+
+    XCTAssertThrowsError(try Geometry { Extrude(.circle(radius: 1), height: 1, rounded: 2) }.mesh())
+  }
+  /// Shapes saved before the option existed open without it, and shade flat.
+  func testASolidWithoutRoundingIsUnchanged() throws {
+    let flat = Extrude(.rectangle(width: 1, depth: 1, corner: 0.2), height: 1, bevel: 0.1)
+    let json = try JSONEncoder().encode(flat)
+    XCTAssertFalse(String(decoding: json, as: UTF8.self).contains("rounded"))
+    XCTAssertEqual(try JSONDecoder().decode(Extrude.self, from: json), flat)
+    let mesh = try Geometry { flat }.mesh()
+    // Two ends, and three bands of 36 faces: each face has one normal.
+    XCTAssertEqual(Set(mesh.normals.map { SIMD3<Int>($0 * 1000) }).count, 2 + 3 * 36)
+  }
   func testParametersBevelAndValidation() throws {
     let g = Geometry {
       Extrude(.rectangle(width: 2, depth: 2), height: 2, bevel: Dimension("Trim", 0, in: 0...1))

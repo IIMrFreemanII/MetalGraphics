@@ -7,9 +7,12 @@ private let epsilon = 1e-8
 private struct Face {
   let points: [Point]
   let normal: Point
+  /// The normals of the curve this face stands for, one a point. Nil shades it flat.
+  let curved: [Point]?
 
-  init(_ points: [Point], normal: Point? = nil) {
+  init(_ points: [Point], normal: Point? = nil, curved: [Point]? = nil) {
     self.points = points
+    self.curved = curved
     self.normal = normal ?? normalize(cross(points[1] - points[0], points[2] - points[0]))
   }
 
@@ -22,19 +25,35 @@ private struct Face {
     if !negative { return (nil, self, nil) }
     var inside = [Point]()
     var outside = [Point]()
+    var insideCurved = [Point]()
+    var outsideCurved = [Point]()
     for i in points.indices {
       let j = (i + 1) % points.count
       let a = distances[i]
       let b = distances[j]
-      if a <= epsilon { inside.append(points[i]) }
-      if a >= -epsilon { outside.append(points[i]) }
+      if a <= epsilon {
+        inside.append(points[i])
+        if let curved { insideCurved.append(curved[i]) }
+      }
+      if a >= -epsilon {
+        outside.append(points[i])
+        if let curved { outsideCurved.append(curved[i]) }
+      }
       if (a > epsilon && b < -epsilon) || (a < -epsilon && b > epsilon) {
         let p = points[i] + (points[j] - points[i]) * (a / (a - b))
         inside.append(p)
         outside.append(p)
+        if let curved {
+          let n = curved[i] + (curved[j] - curved[i]) * (a / (a - b))
+          insideCurved.append(n)
+          outsideCurved.append(n)
+        }
       }
     }
-    return (Face(inside, normal: normal), Face(outside, normal: normal), nil)
+    return (
+      Face(inside, normal: normal, curved: curved == nil ? nil : insideCurved),
+      Face(outside, normal: normal, curved: curved == nil ? nil : outsideCurved), nil
+    )
   }
 }
 
@@ -71,6 +90,7 @@ private struct Solid {
     lower = c - Point(x, h, z)
     upper = c + Point(x, h, z)
     operation = extrusion.operation
+    let segments = extrusion.rounded ?? 8
     func ring(_ y: Double, inset: Double) -> [Point] {
       if r == 0 {
         let w = x - inset
@@ -78,7 +98,6 @@ private struct Solid {
         return [Point(w, y, d), Point(-w, y, d), Point(-w, y, -d), Point(w, y, -d)].map { $0 + c }
       }
       var points = [Point]()
-      let segments = 8
       for (i, sign) in [Point(1, 0, 1), Point(-1, 0, 1), Point(-1, 0, -1), Point(1, 0, -1)]
         .enumerated()
       {
@@ -90,15 +109,42 @@ private struct Solid {
       }
       return points
     }
+    /// The outward directions at a ring's points, without the edge's tilt.
+    let corner = r == x && r == z ? segments : segments + 1
+    let outward: [Point] = r == 0 ? [] : (0..<(4 * corner)).map { i in
+      let a = (Double(i / corner) + Double(i % corner) / Double(segments)) * Double.pi / 2
+      return Point(cos(a), 0, sin(a))
+    }
     let bottom = ring(-h, inset: b)
     let top = ring(h, inset: b)
-    let rings =
+    var rings =
       b == 0 ? [bottom, top] : [bottom, ring(-h + b, inset: 0), ring(h - b, inset: 0), top]
+    /// How far each ring's normals tilt from the side (0) to the ends (±90°).
+    var tilt = [0.0, 0]
+    if extrusion.rounded != nil, b > 0 {
+      let rows = max(2, (segments + 2) / 3)
+      tilt = (0...rows).map { Double($0 - rows) / Double(rows) * .pi / 2 }
+      tilt += tilt.reversed().map { -$0 }
+      rings = tilt.enumerated().map { i, t in
+        ring((i <= rows ? b - h : h - b) + b * sin(t), inset: b * (1 - cos(t)))
+      }
+    }
     var faces = [Face(bottom), Face(top.reversed())]
-    for (lo, hi) in zip(rings, rings.dropFirst()) {
+    for (row, (lo, hi)) in zip(rings, rings.dropFirst()).enumerated() {
       for i in lo.indices {
         let j = (i + 1) % lo.count
-        faces.append(Face([lo[i], hi[i], hi[j], lo[j]]))
+        let points = [lo[i], hi[i], hi[j], lo[j]]
+        guard extrusion.rounded != nil else {
+          faces.append(Face(points))
+          continue
+        }
+        // A square profile keeps its four upright edges: both ends face the way the side does.
+        let side = r == 0 ? normalize(Point(lo[j].z - lo[i].z, 0, lo[i].x - lo[j].x)) : .zero
+        func normal(_ i: Int, _ t: Double) -> Point {
+          (r == 0 ? side : outward[i]) * cos(t) + Point(0, sin(t), 0)
+        }
+        let (a, b) = (tilt[row], tilt[row + 1])
+        faces.append(Face(points, curved: [normal(i, a), normal(i, b), normal(j, b), normal(j, a)]))
       }
     }
     self.faces = faces
@@ -152,9 +198,10 @@ extension Geometry {
       let normal = flip ? -face.normal : face.normal
       let axis = abs(normal.y) > 0.95 ? Point(1, 0, 0) : normalize(cross(Point(0, 1, 0), normal))
       let other = cross(normal, axis)
-      for p in face.points {
+      for (i, p) in face.points.enumerated() {
         positions.append(SIMD3<Float>(p))
-        normals.append(SIMD3<Float>(normal))
+        let shaded = face.curved.map { normalize($0[i]) * (flip ? -1 : 1) } ?? normal
+        normals.append(SIMD3<Float>(shaded))
         uv.append([Float(dot(p, axis)), Float(dot(p, other))])
       }
       for i in 2..<face.points.count {

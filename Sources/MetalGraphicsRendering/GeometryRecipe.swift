@@ -39,14 +39,18 @@ public enum BooleanOperation: String, Codable, Sendable {
 
 /// Extrude a convex profile along Y, centered at the given position.
 /// Bevel trims both rims. The boolean combines this solid with the result so far.
+/// `rounded` is how many segments draw a quarter turn: corners and circles are then shaded as the
+/// curves they stand for, and the bevel is a rounded edge instead of a slanted cut. Without it,
+/// a quarter turn has 8 flat faces.
 public struct Extrude: Codable, Equatable, Sendable {
   public let profile: Profile
   public let height, bevel: Dimension
   public let center: SIMD3<Double>
   public let operation: BooleanOperation
+  public let rounded: Int?
 
   public init(
-    _ profile: Profile, height: Dimension, bevel: Dimension = 0,
+    _ profile: Profile, height: Dimension, bevel: Dimension = 0, rounded: Int? = nil,
     at center: SIMD3<Double> = .zero, operation: BooleanOperation = .union
   ) {
     self.profile = profile
@@ -54,6 +58,7 @@ public struct Extrude: Codable, Equatable, Sendable {
     self.bevel = bevel
     self.center = center
     self.operation = operation
+    self.rounded = rounded
   }
 }
 
