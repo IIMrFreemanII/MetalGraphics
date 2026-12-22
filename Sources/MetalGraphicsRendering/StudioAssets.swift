@@ -47,6 +47,55 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     try validate()
   }
 
+  /// A mesh of this many points is saved as bytes: numbers written out take five times the room.
+  static let packs = 100_000
+  private enum Keys: String, CodingKey { case id, positions, normals, uv, indices, copies, packed }
+  /// The numbers of all points and corners, little-endian, one array after the other.
+  private struct Packed: Codable { let points, corners: Int; let data: Data }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: Keys.self)
+    id = try c.decode(UUID.self, forKey: .id)
+    copies = try c.decodeIfPresent(PointCloud.self, forKey: .copies)
+    guard let packed = try c.decodeIfPresent(Packed.self, forKey: .packed) else {
+      positions = try c.decode([SIMD3<Float>].self, forKey: .positions)
+      normals = try c.decode([SIMD3<Float>].self, forKey: .normals)
+      uv = try c.decode([SIMD2<Float>].self, forKey: .uv)
+      indices = try c.decode([UInt32].self, forKey: .indices)
+      return
+    }
+    let n = packed.points, size = n.multipliedReportingOverflow(by: 32), more = packed.corners.multipliedReportingOverflow(by: 4)
+    guard n > 0, packed.corners > 0, !size.overflow, !more.overflow, packed.data.count == size.partialValue + more.partialValue else {
+      throw StudioError.invalid("Malformed packed mesh.")
+    }
+    (positions, normals, uv, indices) = packed.data.withUnsafeBytes { raw in
+      func value(_ i: Int) -> Float { Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self))) }
+      func three(_ first: Int) -> [SIMD3<Float>] { (0..<n).map { [value(first + 3 * $0), value(first + 3 * $0 + 1), value(first + 3 * $0 + 2)] } }
+      return (three(0), three(3 * n), (0..<n).map { [value(6 * n + 2 * $0), value(6 * n + 2 * $0 + 1)] },
+              (0..<packed.corners).map { UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: (8 * n + $0) * 4, as: UInt32.self)) })
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: Keys.self)
+    try c.encode(id, forKey: .id)
+    try c.encodeIfPresent(copies, forKey: .copies)
+    guard isPacked else {
+      try c.encode(positions, forKey: .positions)
+      try c.encode(normals, forKey: .normals)
+      try c.encode(uv, forKey: .uv)
+      try c.encode(indices, forKey: .indices)
+      return
+    }
+    var words = [UInt32]()
+    words.reserveCapacity(positions.count * 8 + indices.count)
+    for list in [positions, normals] { for v in list { for k in 0..<3 { words.append(v[k].bitPattern.littleEndian) } } }
+    for v in uv { words.append(v.x.bitPattern.littleEndian); words.append(v.y.bitPattern.littleEndian) }
+    for i in indices { words.append(i.littleEndian) }
+    try c.encode(Packed(points: positions.count, corners: indices.count, data: words.withUnsafeBytes { Data($0) }), forKey: .packed)
+  }
+  var isPacked: Bool { positions.count >= Self.packs }
+
   func validate() throws {
     try copies?.validate()
     guard !positions.isEmpty, !indices.isEmpty, indices.count % 3 == 0,

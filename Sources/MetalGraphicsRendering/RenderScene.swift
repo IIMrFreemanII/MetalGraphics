@@ -326,7 +326,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...4).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...5).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let file = try JSONDecoder().decode(FileContents.self, from: data)
     var scene: Self
     if version == 1 {
@@ -349,11 +349,26 @@ public struct RenderScene: Equatable, Sendable {
     return scene
   }
 
+  /// Whether the scene holds what an app from before version 5 would lose or fail to read: relief, the
+  /// patterns that came with it, and meshes saved as bytes.
+  private var isRecent: Bool {
+    func recent(_ material: SceneMaterial) -> Bool {
+      material.relief != nil || material.graph?.nodes.contains { [.bands, .knurl, .weave].contains($0.kind) } == true
+    }
+    return objects.contains { object in
+      recent(object.material) || object.mesh?.isPacked == true
+        || object.assembly.map { assembly in
+          (assembly.materials ?? [:]).values.contains(where: recent) || assembly.definition.materials.values.contains(where: recent)
+            || assembly.definition.meshes.values.contains(where: \.isPacked)
+        } == true
+    }
+  }
+
   public func save(to url: URL) throws {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, version: animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, lightDirection: nil, shadowsEnabled: shadowsEnabled)
+    let file = FileContents(timing: animated ? timing : nil, world: world, version: isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, lightDirection: nil, shadowsEnabled: shadowsEnabled)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(file).write(to: url, options: .atomic)

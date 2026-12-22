@@ -122,6 +122,27 @@ extension MaterialGraph.Node.Kind {
   ]
 }
 
+/// Real relief: a material's `height` moves the surface instead of only tilting the light on it.
+public struct MaterialRelief: Codable, Hashable, Sendable {
+  /// From the lowest point to the highest, in metres. The height is stretched to fill it.
+  public var depth: Float
+  /// Where the part's own surface lies in that depth: 0 at the highest point, so that relief only
+  /// goes inwards, 1 at the lowest.
+  public var level: Float
+  /// How large a triangle is in the viewport, in metres. A still chooses its own by the distance.
+  public var detail: Float
+
+  public init(depth: Float = 0.0005, level: Float = 0, detail: Float = 0.0005) {
+    self.depth = depth
+    self.level = level
+    self.detail = detail
+  }
+
+  public static let depths: ClosedRange<Float> = 0.000001...0.02
+  public static let details: ClosedRange<Float> = 0.00005...0.05
+  var isValid: Bool { Self.depths.contains(depth) && (0...1).contains(level) && Self.details.contains(detail) }
+}
+
 /// How a surface looks, without the scene around it: what a recipe gives to its parts and a preset
 /// makes. Colours are display sRGB.
 public struct SurfaceFinish: Codable, Hashable, Sendable {
@@ -165,9 +186,11 @@ public struct PartMaterial: Codable, Equatable, Sendable {
 }
 
 /// Ready materials. Each has a colour, one amount of its own, wear and dust; all four stay controls
-/// of the finished graph.
+/// of the finished graph. Those with real relief take its depth from `SceneMaterial.relief`.
 public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
   case clearCoat, brushed, cast, chrome, blued, rubber, leather, frosted
+  /// With real relief.
+  case grainedLeather, ribbedRubber, sandCast, knurled
 
   public var title: String {
     switch self {
@@ -179,6 +202,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .rubber: "Rubber"
     case .leather: "Leather"
     case .frosted: "Frosted Glass"
+    case .grainedLeather: "Grained Leather"
+    case .ribbedRubber: "Ribbed Rubber"
+    case .sandCast: "Sand-Cast Aluminium"
+    case .knurled: "Knurled Steel"
     }
   }
   /// What the preset's own slider is called, and where it starts.
@@ -192,6 +219,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .rubber: ("Texture", 0.5)
     case .leather: ("Texture", 0.5)
     case .frosted: ("Frost", 0.5)
+    case .grainedLeather: ("Creases", 0.5)
+    case .ribbedRubber: ("Texture", 0.4)
+    case .sandCast: ("Pits", 0.4)
+    case .knurled: ("Flats", 0.25)
     }
   }
   public var color: SIMD3<Float> {
@@ -204,6 +235,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .rubber: [0.1, 0.1, 0.105]
     case .leather: [0.32, 0.17, 0.09]
     case .frosted: [0.93, 0.97, 0.98]
+    case .grainedLeather: [0.36, 0.19, 0.1]
+    case .ribbedRubber: [0.1, 0.1, 0.105]
+    case .sandCast: [0.62, 0.63, 0.65]
+    case .knurled: [0.6, 0.6, 0.61]
     }
   }
 
@@ -296,6 +331,49 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
       out.transmission = 1
       out.transmissionRoughness = (amount ?? control.value) * 0.85
       out.ior = 1.5
+    case .grainedLeather:
+      // Pebbles with rounded tops, folds under them, and creases that cut through both.
+      let pebble = g.shaped(g.cells(scale: 520, style: 1), from: 0, to: 0.32)
+      let folds = g.noise(scale: 42, detail: 3, roughness: 0.55)
+      let line = g.minus(g.noise(scale: 34, detail: 4, roughness: 0.62), g.number(0.5))
+      let crease = g.shaped(g.most(line, g.times(line, g.number(-1))), from: 0, to: 0.05)
+      let cut = g.mixed(g.number(1), crease, own)
+      let grain = g.times(g.plus(g.times(pebble, g.number(0.5)), g.times(folds, g.number(0.5))), cut)
+      look["baseColor"] = g.clamped(g.times(paint, g.sum(g.number(0.5), g.times(pebble, g.number(0.3)), g.times(cut, g.number(0.28)))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.clamped(g.sum(g.number(0.72), g.times(pebble, g.number(-0.24)), g.times(worn, g.number(-0.12))))
+      look["height"] = g.times(grain, g.number(0.0009))
+      out.relief = MaterialRelief(depth: 0.0009, detail: 0.0004)
+      bare = (simd_min(tint * 1.5 + 0.06, .one), 0.42, 0)
+    case .ribbedRubber:
+      let ribs = g.bands(scale: 220, angle: 90, fill: 0.55, softness: 0.35, axis: grain)
+      let grit = g.times(g.noise(scale: 900, detail: 2), g.times(own, g.number(0.15)))
+      look["baseColor"] = g.clamped(g.times(paint, g.plus(g.number(0.8), g.times(ribs, g.number(0.3)))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.clamped(g.sum(g.number(0.78), g.times(ribs, g.number(-0.14)), g.times(worn, g.number(-0.1))))
+      look["height"] = g.times(g.plus(ribs, grit), g.number(0.001))
+      out.relief = MaterialRelief(depth: 0.0011, detail: 0.0004)
+    case .sandCast:
+      // The skin that sand leaves on metal, with a pit here and there.
+      let grit = g.noise(scale: 620, detail: 3, roughness: 0.6)
+      let broad = g.noise(scale: 26, detail: 3)
+      let pit = g.shaped(g.cells(scale: 150, style: 0), from: 0.05, to: 0.3)
+      let whole = g.mixed(g.number(1), pit, own)
+      look["baseColor"] = g.clamped(g.times(paint, g.times(g.sum(g.number(0.74), g.times(grit, g.number(0.26)), g.times(broad, g.number(0.2))), g.plus(g.number(0.55), g.times(whole, g.number(0.45))))))
+      look["metallic"] = g.number(0.92)
+      look["roughness"] = g.clamped(g.plus(g.number(0.42), g.times(grit, g.number(0.22))))
+      look["height"] = g.times(g.times(g.plus(g.times(grit, g.number(0.6)), g.times(broad, g.number(0.4))), whole), g.number(0.0006))
+      out.relief = MaterialRelief(depth: 0.0006, detail: 0.0004)
+      bare = (simd_min(tint * 1.18, .one), 0.3, 1)
+    case .knurled:
+      let diamonds = g.knurl(scale: 620, sharpness: 0.9, axis: grain)
+      let top = g.minus(g.number(1), g.times(own, g.number(0.8)))
+      let flat = g.least(diamonds, top)
+      look["baseColor"] = g.clamped(g.times(paint, g.plus(g.number(0.45), g.times(flat, g.number(0.65)))))
+      look["metallic"] = g.number(1)
+      look["roughness"] = g.clamped(g.sum(g.number(0.42), g.times(flat, g.number(-0.16)), g.times(g.noise(scale: 40, detail: 3), g.number(0.08))))
+      look["height"] = g.times(flat, g.number(0.0007))
+      out.relief = MaterialRelief(depth: 0.0007, detail: 0.00035)
     }
     g.age(&look, worn: worn, dusty: dusty, bare: bare)
     out.graph = g.graph(look)

@@ -65,6 +65,25 @@ final class ReliefTests: XCTestCase {
     return finish
   }
 
+  func testPresetSheet() throws {
+    try XCTSkipUnless(SurfaceStage.folder != nil, "Set SURFACES_OUT to draw the sheet.")
+    let stage = try SurfaceStage()
+    stage.size = [1600, 700]
+    stage.options.studio.tone = .filmic
+    stage.camera = OrbitCamera(target: [0, 0.0, 0.03], distance: 0.3, yaw: 0, pitch: 0.5)
+    var objects = [SceneObject(shape: .plane, transform: .init(position: [0, -0.025, 0], scale: [2, 1, 2]), material: .init(baseColor: [0.5, 0.5, 0.5], roughness: 0.7))]
+    let presets = SurfacePreset.allCases.filter { $0.finish().relief != nil }
+    for (i, preset) in presets.enumerated() {
+      let x = (Float(i) - Float(presets.count - 1) / 2) * 0.07, look = try SceneMaterial(preset.finish())
+      objects.append(SceneObject(shape: .sphere, transform: .init(position: [x, 0, 0], scale: SIMD3(repeating: 0.05)), material: look))
+      objects.append(SceneObject(shape: .cube, transform: .init(position: [x, -0.015, 0.06], rotation: [0, 25, 0], scale: [0.045, 0.02, 0.04]), material: look))
+    }
+    let scene = RenderScene(objects: objects, lights: Self.lights)
+    _ = try stage.picture(scene, .realtime, name: "presets-view")
+    stage.gpu.reliefPolicy = .still
+    _ = try stage.picture(scene, .pathTraced, samples: 96, name: "presets-still")
+  }
+
   func testPatternSheet() throws {
     try XCTSkipUnless(SurfaceStage.folder != nil, "Set SURFACES_OUT to draw the sheet.")
     let stage = try SurfaceStage()
@@ -168,6 +187,57 @@ final class ReliefTests: XCTestCase {
     XCTAssertNil(try JSONDecoder().decode(SceneMaterial.self, from: plain).relief)
     let deep = try SceneMaterial(Self.pebbles(110, depth: 0.002, level: 0.5))
     XCTAssertEqual(try JSONDecoder().decode(SceneMaterial.self, from: JSONEncoder().encode(deep)), deep)
+  }
+
+  func testReliefBecomesAMesh() throws {
+    var cube = SceneObject(shape: .cube, transform: .init(rotation: [0, 25, 0], scale: [0.034, 0.02, 0.05]),
+                           material: try SceneMaterial(Self.finish(0.001) { $0.knurl(scale: 320) }))
+    let made = try cube.applyingRelief(limit: 200_000)
+    let mesh = try XCTUnwrap(made.mesh)
+    XCTAssertEqual(openSides(mesh.positions, mesh.indices).count, 0)
+    XCTAssertGreaterThan(mesh.indices.count / 3, 20_000)
+    XCTAssertLessThanOrEqual(mesh.indices.count / 3, 200_000)
+    XCTAssertNil(made.material.relief)
+    XCTAssertNil(made.material.graph?.heightSpan)
+    XCTAssertEqual([made.shape, cube.shape], [.mesh, .cube])
+    XCTAssertEqual(made.id, cube.id)
+    // Inside the part's own bounds, and pressed in by about the depth.
+    XCTAssertLessThanOrEqual(simd_reduce_max(simd_abs(mesh.bounds.max)), 0.5 + 1e-4)
+    XCTAssertEqual(mesh.positions.filter { abs($0.x) < 0.3 && abs($0.z) < 0.3 && $0.y > 0 }.map { $0.y * 0.02 }.min()!, 0.009, accuracy: 0.0001)
+    // Both look alike.
+    let stage = try SurfaceStage()
+    stage.camera = OrbitCamera(target: .zero, distance: 0.14, yaw: 0.4, pitch: 0.5)
+    let a = try stage.picture(RenderScene(objects: [cube], lights: Self.lights), .pathTraced, samples: 16, name: "relief-live")
+    let b = try stage.picture(RenderScene(objects: [made], lights: Self.lights), .pathTraced, samples: 16, name: "relief-applied")
+    let x = 0..<a.size.x, y = 0..<a.size.y
+    XCTAssertLessThan(simd_length(a.mean(x, y) - b.mean(x, y)), 0.02)
+    cube.material.relief = nil
+    XCTAssertThrowsError(try cube.applyingRelief())
+  }
+
+  func testScenesWithReliefAreAVersionOfTheirOwn() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    func version(_ scene: RenderScene) throws -> Int? {
+      try scene.save(to: url)
+      XCTAssertEqual(try RenderScene.load(from: url), scene)
+      return (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["version"] as? Int
+    }
+    var object = SceneObject(shape: .cube)
+    XCTAssertEqual(try version(RenderScene(objects: [object])), 2)
+    object.material = try SceneMaterial(Self.pebbles(110, depth: 0.002, relief: false))
+    XCTAssertEqual(try version(RenderScene(objects: [object])), 3)
+    object.material = try SceneMaterial(Self.pebbles(110, depth: 0.002))
+    XCTAssertEqual(try version(RenderScene(objects: [object])), 5)
+    // A large mesh is saved as bytes, 44 for a point and its two triangles, and comes back the same.
+    let side = 330
+    var points = [SIMD3<Float>](), indices = [UInt32]()
+    for y in 0..<side { for x in 0..<side { points.append([Float(x) * 0.013, sin(Float(x * y)), Float(y) / 7]) } }
+    for y in 0..<UInt32(side - 1) { for x in 0..<UInt32(side - 1) { let i = y * UInt32(side) + x; indices += [i, i + 1, i + UInt32(side), i + 1, i + UInt32(side) + 1, i + UInt32(side)] } }
+    object = SceneObject(shape: .mesh)
+    object.mesh = try SceneMesh(positions: points, indices: indices)
+    XCTAssertEqual(try version(RenderScene(objects: [object])), 5)
+    XCTAssertLessThan(try Data(contentsOf: url).count, points.count * 80)
   }
 
   func testInspectionShowsTheCutMeshes() throws {

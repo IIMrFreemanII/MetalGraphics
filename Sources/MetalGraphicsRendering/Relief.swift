@@ -1,27 +1,6 @@
 import Foundation
 import simd
 
-/// Real relief: a material's `height` moves the surface instead of only tilting the light on it.
-public struct MaterialRelief: Codable, Hashable, Sendable {
-  /// From the lowest point to the highest, in metres. The height is stretched to fill it.
-  public var depth: Float
-  /// Where the part's own surface lies in that depth: 0 at the highest point, so that relief only
-  /// goes inwards, 1 at the lowest.
-  public var level: Float
-  /// How large a triangle is in the viewport, in metres. A still chooses its own by the distance.
-  public var detail: Float
-
-  public init(depth: Float = 0.0005, level: Float = 0, detail: Float = 0.0005) {
-    self.depth = depth
-    self.level = level
-    self.detail = detail
-  }
-
-  public static let depths: ClosedRange<Float> = 0.000001...0.02
-  public static let details: ClosedRange<Float> = 0.00005...0.05
-  var isValid: Bool { Self.depths.contains(depth) && (0...1).contains(level) && Self.details.contains(detail) }
-}
-
 /// How a renderer cuts surfaces with relief into triangles.
 public struct ReliefPolicy: Hashable, Sendable {
   /// The most triangles that all relief of a scene may have. Above it every triangle grows alike.

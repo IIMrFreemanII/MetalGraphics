@@ -108,7 +108,7 @@ final class MaterialSurfaceTests: XCTestCase {
     stage.camera = OrbitCamera(target: [0, 0.02, 0], distance: 1.9, yaw: 0, pitch: 0.28)
     for (name, wear, dust) in [("clean", Float(0), Float(0)), ("worn", 0.6, 0.6)] {
       var objects = [SceneObject(shape: .plane, transform: .init(position: [0, -0.1, 0], scale: [4, 1, 4]), material: .init(baseColor: [0.6, 0.6, 0.6], roughness: 0.7))]
-      for (i, preset) in SurfacePreset.allCases.enumerated() {
+      for (i, preset) in SurfacePreset.allCases.prefix(8).enumerated() {
         let x = (Float(i) - 3.5) * 0.26
         let finish = preset.finish(wear: wear, dust: dust)
         objects.append(SceneObject(shape: .sphere, transform: .init(position: [x, 0.02, 0], scale: SIMD3(repeating: 0.2)), material: try SceneMaterial(finish)))
