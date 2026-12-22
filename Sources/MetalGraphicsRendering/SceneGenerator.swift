@@ -117,6 +117,9 @@ extension Geometry {
       guard (0..<3).allSatisfy({ abs(step.center[$0]) <= 10000 }) else {
         throw StudioError.invalid("Invalid extrusion position.")
       }
+      guard step.rounded.map((3...32).contains) ?? true else {
+        throw StudioError.invalid("Rounded must be 3 to 32 segments a quarter turn.")
+      }
       switch step.profile {
       case .circle(let radius): try check(radius)
       case .rectangle(let width, let depth, let corner):
