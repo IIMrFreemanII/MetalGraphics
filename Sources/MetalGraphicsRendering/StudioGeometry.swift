@@ -42,6 +42,14 @@ struct AssetKey: Hashable {
 
 struct StudioVertex: Hashable {
   var p, n: SIMD4<Float>
+  /// Its place and its normal, packed as `studio::packNormal` does.
+  var rest: SIMD4<Float> {
+    let v = SIMD3(n.x, n.y, n.z), o = v / max(abs(v.x) + abs(v.y) + abs(v.z), 1e-9)
+    var e = SIMD2(o.x, o.y)
+    if o.z < 0 { e = (1 - simd_abs(SIMD2(o.y, o.x))) * SIMD2(o.x >= 0 ? 1 : -1, o.y >= 0 ? 1 : -1) }
+    func short(_ x: Float) -> UInt32 { UInt32(UInt16(bitPattern: Int16((min(1, max(-1, x)) * 32767).rounded()))) }
+    return SIMD4(p.x, p.y, p.z, Float(bitPattern: short(e.x) | short(e.y) << 16))
+  }
   init(_ position: SIMD3<Float>, _ normal: SIMD3<Float>, _ uv: SIMD2<Float>) {
     p = SIMD4(position, uv.x)
     n = SIMD4(normal, uv.y)
@@ -78,6 +86,10 @@ struct StudioGeometry {
   /// How much larger than asked the triangles of relief had to become to stay below the limit.
   private(set) var reliefGrowth: Float = 1
   var bindings=[SkinInput]()
+  /// Where the points of bending surfaces lie before they bend, with their packed normals, and what turns
+  /// the number of a point into that of its rest. Patterns stick to these.
+  var rests = [SIMD4<Float>]()
+  var restOffsets = [AssetKey: UInt32]()
   var movingBatches=[UInt32]()
   var walkerRanges=[SIMD4<UInt32>]()
   var paletteCount=0
@@ -177,6 +189,11 @@ struct StudioGeometry {
           for (j,w) in d.weights.enumerated() {
             let base=UInt32(paletteCount)
             bindings.append(SkinInput(rest:vertices[vertexBase+j],refs:w.joints &+ SIMD4(repeating:base),weight:w.factors,vertex:UInt32(vertexBase+j),bulge:w.bulge))
+          }
+          // A crowd's figures share one rest, and have no patterns that stick.
+          if d.walkers == 1 {
+            restOffsets[key] = UInt32(rests.count) &- UInt32(vertexBase)
+            for v in vertices[vertexBase...] { rests.append(v.rest) }
           }
           if d.walkers>1 {
             // Repeat only the writable vertex destinations and index spans.

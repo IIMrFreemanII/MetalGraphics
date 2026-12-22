@@ -1595,15 +1595,18 @@ struct StudioVariant: Hashable, Sendable {
     case plain
     /// Patterns, coats, grain and frost.
     case layered
-    /// All that and real relief.
+    /// All that on surfaces that moved: real relief, and patterns that stick to what bends.
     case deep
   }
   var kind = Kind.plain
   /// Pictures of files, which are textures.
   var pictured = false
-  init(_ kind: Kind = .plain, pictured: Bool = false) {
+  /// Cloth, skin and wax.
+  var soft = false
+  init(_ kind: Kind = .plain, pictured: Bool = false, soft: Bool = false) {
     self.kind = kind
     self.pictured = pictured
+    self.soft = soft
   }
 }
 
@@ -1612,10 +1615,11 @@ private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant
   base.library = library
   base.name = "studio::" + name
   let values = MTLFunctionConstantValues()
-  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured
+  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft
   values.setConstantValue(&layered, type: .bool, index: 0)
   values.setConstantValue(&deep, type: .bool, index: 1)
   values.setConstantValue(&pictured, type: .bool, index: 2)
+  values.setConstantValue(&soft, type: .bool, index: 3)
   let result = MTL4SpecializedFunctionDescriptor()
   result.functionDescriptor = base
   result.constantValues = values
@@ -1794,10 +1798,10 @@ extension SceneObject {
 }
 
 private struct ReliefBuffers {
-  let seeds, triangles, pieces, patches, creases, nearby, rest: any MTLBuffer
+  let seeds, triangles, pieces, patches, creases, nearby: any MTLBuffer
   let vertices, indices, remap, local, batches: Int
-  /// Rest points of bent surfaces come first.
-  let rests = 0
+  /// Rest points of bending surfaces come first.
+  let rests: Int
 
   init?(_ data: StudioGeometry, _ device: any MTLDevice) throws {
     guard !data.relief.isEmpty else { return nil }
@@ -1808,7 +1812,7 @@ private struct ReliefBuffers {
     patches = try sharedBuffer(cuts.patches, device: device)
     creases = try sharedBuffer(cuts.creases, room: 1, device: device)
     nearby = try sharedBuffer(cuts.nearby, room: 1, device: device)
-    rest = try sharedBuffer([SIMD4<Float>](), room: cuts.points, device: device)
+    rests = data.rests.count
     vertices = data.vertices.count
     indices = data.indices.count
     remap = data.remap.count
@@ -1820,6 +1824,9 @@ private struct ReliefBuffers {
 private final class StudioResources {
   let relief: [ReliefAsset]
   let cut: ReliefBuffers?
+  /// Where the points of bending surfaces and of relief lie before they move.
+  let rests: (any MTLBuffer)?
+  let restOffsets: [AssetKey: UInt32]
   let reliefFaces: Int
   let reliefGrowth: Float
   /// How each surface with relief looked when its points last moved.
@@ -1903,16 +1910,22 @@ private final class StudioResources {
     var graph: MaterialGraph?
     var relief: MaterialRelief?
     var numbers: SIMD8<Float>
+    var soft: SIMD16<Float>
     init(_ m: SceneMaterial) {
       graph = m.graph
       relief = m.relief
       numbers = Self.numbers(m)
+      soft = Self.soft(m)
+    }
+    static func soft(_ m: SceneMaterial) -> SIMD16<Float> {
+      let c = m.sheenColor ?? SIMD3(repeating: -1), r = m.subsurfaceRadius ?? SIMD3(repeating: -1)
+      return [m.sheen ?? 0, m.sheenRoughness ?? -1, m.subsurface ?? 0, c.x, c.y, c.z, r.x, r.y, r.z, 0, 0, 0, 0, 0, 0, 0]
     }
     static func numbers(_ m: SceneMaterial) -> SIMD8<Float> {
       let g = m.grain ?? .zero
       return [m.coat ?? 0, m.coatRoughness ?? -1, m.anisotropy ?? 0, m.transmissionRoughness ?? 0, g.x, g.y, g.z, m.turned == true ? 1 : 0]
     }
-    func matches(_ m: SceneMaterial) -> Bool { graph == m.graph && relief == m.relief && numbers == Self.numbers(m) }
+    func matches(_ m: SceneMaterial) -> Bool { graph == m.graph && relief == m.relief && numbers == Self.numbers(m) && soft == Self.soft(m) }
   }
   private var looks = [Look]()
   private var programs: (any MTLBuffer)?
@@ -1940,6 +1953,8 @@ private final class StudioResources {
     reliefGrowth = data.reliefGrowth
     reliefLooks = Array(repeating: nil, count: data.relief.count)
     cut = try ReliefBuffers(data, device)
+    rests = data.rests.isEmpty && cut == nil ? nil : try sharedBuffer(data.rests, room: data.cuts.points, device: device)
+    restOffsets = data.restOffsets
     vertices = try sharedBuffer(data.vertices, room: data.cuts.points, device: device)
     indices = try sharedBuffer(data.indices, room: 3 * data.cuts.faces, device: device)
     placements = try sharedBuffer(data.placements,device:device)
@@ -1951,7 +1966,7 @@ private final class StudioResources {
     func bind(_ b: any MTLBuffer,_ index:Int) { slot.use(b); slot.table.setAddress(b.gpuAddress,index:index) }
     bind(vertices,0); bind(indices,4); bind(streams.remap,5); bind(streams.local,6)
     bind(streams.batches,7); bind(streams.jobs,8); bind(placements,13)
-    if let cut { bind(cut.rest, 16) }
+    if let rests { bind(rests, 16) }
   }
   /// Makes the textures of the scene's image files, unless they are the same as before.
   @discardableResult
@@ -2044,6 +2059,7 @@ private final class StudioResources {
       var steps = [MaterialStep(code: .zero, data: .zero)]
       var known = [SurfaceKey: SIMD3<UInt32>]()
       var bumped = [(row: UInt32, key: BumpFades.Key, object: Int)]()
+      var soft = false, sticks = false
       looks = scene.objects.map { Look($0.material) }
       let cuts = Dictionary(relief.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
       for (index, o) in scene.objects.enumerated() {
@@ -2063,14 +2079,18 @@ private final class StudioResources {
             program = [UInt32(steps.count), made.surface, made.height]
             steps += made.steps
             known[key] = program
+            soft = soft || made.steps[0].code.y & 2 != 0
           }
         }
         records.append([UInt32(spans[keys[index]]!.lowerBound), program.x, program.y, program.z])
         // Bit 0: the surface before it moved is known. Bit 1: its triangles were cut for relief.
-        // Then what turns the number of a point into that of its rest, and whether the shader has to
-        // know how texture coordinates run across it.
+        // Bit 2: it bends. Then what turns the number of a point into that of its rest, and whether the
+        // shader has to know how texture coordinates run across it.
         if keys[index].relief != nil, let cut, cuts[keys[index]] != nil {
           records.append([3, UInt32(cut.rests) &- UInt32(cut.vertices), textured ? 1 : 0, 0])
+        } else if program.y >> 16 != 0 || program.z >> 16 != 0, let offset = restOffsets[keys[index]] {
+          records.append([5, offset, textured ? 1 : 0, 0])
+          sticks = true
         } else { records.append([0, 0, textured ? 1 : 0, 0]) }
       }
       let numbers = try fades.numbers(bumped.map { ($0.key, $0.object, spans[keys[$0.object]]!.count / 3) }, device)
@@ -2079,7 +2099,8 @@ private final class StudioResources {
       maps = try sharedBuffer(records,device:device)
       programs = try sharedBuffer(steps,device:device)
       variant = StudioVariant(
-        scene.objects.contains { $0.material.relief != nil } ? .deep : known.isEmpty ? .plain : .layered, pictured: pictures?.isEmpty == false)
+        sticks || scene.objects.contains { $0.material.relief != nil } ? .deep : known.isEmpty ? .plain : .layered,
+        pictured: pictures?.isEmpty == false, soft: soft)
       programmed = known.values.contains { $0.y >> 16 != 0 || $0.z >> 16 != 0 }
       generation &+= 1
       versions = ids

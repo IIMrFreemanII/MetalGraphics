@@ -131,8 +131,8 @@ extension MaterialGraph.Node.Kind {
     }
   }
   public static let surfaceSockets = [
-    "baseColor", "roughness", "metallic", "coat", "coatRoughness", "anisotropy", "transmission",
-    "transmissionRoughness", "ior", "emission", "strength", "normal", "height",
+    "baseColor", "roughness", "metallic", "coat", "coatRoughness", "anisotropy", "sheen", "sheenRoughness",
+    "subsurface", "transmission", "transmissionRoughness", "ior", "emission", "strength", "normal", "height",
   ]
 }
 
@@ -283,6 +283,12 @@ public struct SurfaceFinish: Codable, Hashable, Sendable {
   public var anisotropy: Float?
   public var grain: SIMD3<Float>?
   public var turned: Bool?
+  /// Cloth: how much its fibres glow at the edge of a shape, 0...1, in what colour and how widely.
+  public var sheen, sheenRoughness: Float?
+  public var sheenColor: SIMD3<Float>?
+  /// Skin and wax: how much light goes in and comes out beside, 0...1, and how far red, green and blue go, in metres.
+  public var subsurface: Float?
+  public var subsurfaceRadius: SIMD3<Float>?
   /// Glass: the light it lets through, how far that light spreads, and the index of refraction.
   public var transmission, transmissionRoughness, ior: Float?
   public var emission: SIMD3<Float>?
@@ -319,6 +325,8 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
   case clearCoat, brushed, cast, chrome, blued, rubber, leather, frosted
   /// With real relief.
   case grainedLeather, ribbedRubber, sandCast, knurled
+  /// Cloth, and what light goes into.
+  case denim, wool, skin, wax
 
   public var title: String {
     switch self {
@@ -334,6 +342,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .ribbedRubber: "Ribbed Rubber"
     case .sandCast: "Sand-Cast Aluminium"
     case .knurled: "Knurled Steel"
+    case .denim: "Denim"
+    case .wool: "Wool"
+    case .skin: "Skin"
+    case .wax: "Wax"
     }
   }
   /// What the preset's own slider is called, and where it starts.
@@ -351,6 +363,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .ribbedRubber: ("Texture", 0.4)
     case .sandCast: ("Pits", 0.4)
     case .knurled: ("Flats", 0.25)
+    case .denim: ("Fading", 0.35)
+    case .wool: ("Fuzz", 0.7)
+    case .skin: ("Pores", 0.5)
+    case .wax: ("Glow", 0.9)
     }
   }
   public var color: SIMD3<Float> {
@@ -367,6 +383,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .ribbedRubber: [0.1, 0.1, 0.105]
     case .sandCast: [0.62, 0.63, 0.65]
     case .knurled: [0.6, 0.6, 0.61]
+    case .denim: [0.13, 0.2, 0.36]
+    case .wool: [0.46, 0.14, 0.13]
+    case .skin: [0.8, 0.59, 0.49]
+    case .wax: [0.93, 0.85, 0.66]
     }
   }
 
@@ -502,6 +522,55 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
       look["roughness"] = g.clamped(g.sum(g.number(0.42), g.times(flat, g.number(-0.16)), g.times(g.noise(scale: 40, detail: 3), g.number(0.08))))
       look["height"] = g.times(flat, g.number(0.0007))
       out.relief = MaterialRelief(depth: 0.0007, detail: 0.00035)
+    case .denim:
+      // Dyed threads over pale ones. The dye goes first where the cloth rubs.
+      let thread = g.weave(scale: 1300, style: 2, threads: true)
+      let cord = g.weave(scale: 1300, style: 2)
+      let faded = g.times(own, g.shaped(g.noise(scale: 14, detail: 4, roughness: 0.6), from: 0.35, to: 0.75))
+      let dyed = g.mixed(paint, g.color(simd_min(tint * 1.6 + 0.16, .one)), faded)
+      let slub = g.plus(g.number(0.78), g.times(g.noise(scale: 260, detail: 3), g.number(0.4)))
+      look["baseColor"] = g.clamped(g.times(g.mixed(g.color(tint * 0.45 + 0.27), dyed, thread), g.times(slub, g.plus(g.number(0.6), g.times(cord, g.number(0.5))))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.86)
+      look["height"] = g.times(cord, g.number(0.0003))
+      out.sheen = 0.3
+      out.sheenColor = simd_min(tint * 0.8 + 0.3, .one)
+      out.sheenRoughness = 0.5
+      bare = (simd_min(tint * 1.7 + 0.2, .one), 0.85, 0)
+    case .wool:
+      // Thick soft yarn, with hairs that stand up from it.
+      let hairs = g.noise(scale: 1500, detail: 3, roughness: 0.65)
+      let loose = g.times(g.minus(g.noise(scale: 420, detail: 3), g.number(0.5)), g.number(0.0022))
+      let yarn = g.weave(scale: 520, style: 1, at: g.plus(g.position(), loose))
+      let felted = g.mixed(yarn, hairs, g.number(0.5))
+      look["baseColor"] = g.clamped(g.times(paint, g.sum(g.number(0.62), g.times(felted, g.number(0.45)), g.times(g.noise(scale: 30, detail: 3), g.number(0.2)))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.95)
+      look["height"] = g.times(felted, g.number(0.0007))
+      look["sheen"] = own
+      out.sheen = amount ?? control.value
+      out.sheenColor = simd_min(tint * 0.75 + 0.25, .one)
+      out.sheenRoughness = 0.55
+    case .skin:
+      let pores = g.shaped(g.cells(scale: 1300, style: 1), from: 0, to: 0.35)
+      let lines = g.noise(scale: 340, detail: 4, roughness: 0.6)
+      let flush = g.shaped(g.noise(scale: 22, detail: 3), from: 0.4, to: 0.75)
+      look["baseColor"] = g.clamped(g.times(paint, g.mixed(g.color(.one), g.color([1.04, 0.84, 0.82]), flush)))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.clamped(g.sum(g.number(0.5), g.times(pores, g.number(-0.1)), g.times(lines, g.number(0.12))))
+      look["height"] = g.times(g.times(g.plus(g.times(pores, g.number(0.4)), g.times(lines, g.number(0.8))), own), g.number(0.00014))
+      out.ior = 1.4
+      out.subsurface = 1
+    case .wax:
+      let broad = g.noise(scale: 28, detail: 3)
+      look["baseColor"] = g.clamped(g.times(paint, g.plus(g.number(0.92), g.times(broad, g.number(0.14)))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.clamped(g.plus(g.number(0.26), g.times(g.noise(scale: 160, detail: 3), g.number(0.26))))
+      look["height"] = g.times(broad, g.number(0.0008))
+      look["subsurface"] = own
+      out.ior = 1.44
+      out.subsurface = amount ?? control.value
+      out.subsurfaceRadius = [0.012, 0.008, 0.004]
     }
     g.age(&look, worn: worn, dusty: dusty, bare: bare)
     out.graph = g.graph(look)

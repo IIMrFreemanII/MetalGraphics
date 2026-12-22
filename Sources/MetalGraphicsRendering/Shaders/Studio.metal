@@ -59,9 +59,11 @@ constant bool LAYERED [[function_constant(0)]];
 constant bool DEEP [[function_constant(1)]];
 // Set for a scene with pictures from files, which are textures.
 constant bool PICTURED [[function_constant(2)]];
+// Set for a scene with cloth, skin or wax.
+constant bool SOFT [[function_constant(3)]];
 struct Step { uint4 code; float4 data; };
-// rest: x bit 0 the rest is known, bit 1 the triangles were cut for relief; y from a point to its rest;
-// z whether anything follows the texture coordinates of a picture.
+// rest: x bit 0 the rest is known, bit 1 the triangles were cut for relief, bit 2 they bend; y from a
+// point to its rest; z whether anything follows the texture coordinates of a picture.
 // A map is its first pixel and size in the old atlas or, with w set, the number of its texture.
 struct Maps { uint4 color,mr,normal,emission,span,rest; };
 struct Picture { texture2d<float> t; };
@@ -238,12 +240,16 @@ static float3 env(float3 d, constant Config& c,device const Images& pixels) {
 }
 // The last six are set by `dress`: the bumped normal under the coat, the way of the grain, then
 // coat, coat roughness, stretch and frost.
-struct Mat { float3 albedo, emission; float rough,metal,trans,ior; float3 n,t; float coat,coatRough,aniso,frost; };
+// Then cloth: the strength of its glow, how far that spreads and its colour. Then how much light goes
+// under the surface and how far each colour gets; -1 is a spot where such light comes out again.
+struct Mat { float3 albedo, emission; float rough,metal,trans,ior; float3 n,t; float coat,coatRough,aniso,frost;
+ float fuzz,fuzzRough; float3 dye; float sub; float3 reach; };
 // The rest is set by `settle`, for a scene with relief: the same point and normal before the surface
 // moved, in metres along the part's axes; how far rays start from it, and along what; its triangle's size.
+// `turn` takes the rest of a surface that bends to where it is now.
 // `gu` and `gv`: how the texture coordinates grow for every metre along the part's axes. `unfold` sets
 // them, for a scene with pictures.
-struct Hit { float3 p,n; float2 uv; uint id; bool front; float3 q,m,up; float lift,size; float3 gu,gv; };
+struct Hit { float3 p,n; float2 uv; uint id; bool front; float3 q,m,up; float lift,size; float3 gu,gv; float3x3 turn; };
 static float2 across(Hit h,float width) { return PICTURED ? float2(length(h.gu),length(h.gv))*width : float2(0); }
 // `width` is how much of the surface is averaged, in metres.
 static Mat material(device const Instance &o,device const Maps &m,Hit h,float width,device const Images& pixels) {
@@ -271,6 +277,7 @@ static void slopes(float3 e,float3 f,float2 du,float2 dv,thread float3& gu,threa
  float3 b=cross(f,n)/area, c=cross(n,e)/area;
  gu=du.x*b+dv.x*c; gv=du.y*b+dv.y*c;
 }
+static float3 sizes(device const Instance& o) { return float3(length(o.model[0].xyz),length(o.model[1].xyz),length(o.model[2].xyz)); }
 static void unfold(thread Hit& h,uint3 at,device const Vertex* v,device const Instance* objects,device const Maps* maps,device const Rest* rests) {
  h.gu=0; h.gv=0;
  uint4 rest=maps[h.id].rest;
@@ -280,13 +287,17 @@ static void unfold(thread Hit& h,uint3 at,device const Vertex* v,device const In
  if(DEEP && rest.x) {
   float3 p=rests[at.x+rest.y].p;
   e=float3(rests[at.y+rest.y].p)-p; f=float3(rests[at.z+rest.y].p)-p;
+  if(rest.x&4) { float3 scale=sizes(objects[h.id]); e*=scale; f*=scale; }
  } else {
-  device const Instance& o=objects[h.id];
-  float3 scale=float3(length(o.model[0].xyz),length(o.model[1].xyz),length(o.model[2].xyz));
+  float3 scale=sizes(objects[h.id]);
   e=(b.p.xyz-a.p.xyz)*scale; f=(c.p.xyz-a.p.xyz)*scale;
  }
  float2 uv=float2(a.p.w,a.n.w);
  slopes(e,f,float2(b.p.w,b.n.w)-uv,float2(c.p.w,c.n.w)-uv,h.gu,h.gv);
+}
+static float3 along(float3 e,float3 n) {
+ e-=n*dot(n,e);
+ return length_squared(e)>1e-16f ? normalize(e) : tangent(n);
 }
 static void settle(thread Hit& hit,uint3 at,float3 w,float3 d,device const Vertex* v,device const Instance* objects,
  device const Maps* maps,device const Rest* rests) {
@@ -296,8 +307,15 @@ static void settle(thread Hit& hit,uint3 at,float3 w,float3 d,device const Verte
  Rest a=rests[at.x+rest.y], b=rests[at.y+rest.y], c=rests[at.z+rest.y];
  hit.q=float3(a.p)*w.x+float3(b.p)*w.y+float3(c.p)*w.z;
  hit.m=normalize(unpackNormal(a.n)*w.x+unpackNormal(b.n)*w.y+unpackNormal(c.n)*w.z);
- if(!(rest.x&2)) return;
  device const Instance& o=objects[hit.id];
+ if(rest.x&4) {
+  // A bent triangle has turned with its normal and with one of its edges.
+  float3 scale=sizes(o), n=hit.front ? hit.n : -hit.n;
+  hit.q*=scale; hit.m=normalize(hit.m/scale);
+  float3 e=along((float3(b.p)-float3(a.p))*scale,hit.m), g=along((o.model*float4(v[at.y].p.xyz-v[at.x].p.xyz,0)).xyz,n);
+  hit.turn=float3x3(g,cross(n,g),n)*transpose(float3x3(e,cross(hit.m,e),hit.m));
+ }
+ if(!(rest.x&2)) return;
  float3x3 turn=float3x3(o.model[0].xyz,o.model[1].xyz,o.model[2].xyz), way=float3x3(o.normal[0].xyz,o.normal[1].xyz,o.normal[2].xyz);
  Vertex A=v[at.x], B=v[at.y], C=v[at.z];
  float3 e=turn*(B.p.xyz-A.p.xyz), f=turn*(C.p.xyz-A.p.xyz), flat=cross(e,f);
@@ -662,6 +680,9 @@ static float run(device const Step* rows,uint counts,Spot s,thread Mat& m,thread
    case 9: m.aniso=saturate(o.x); break;
    case 10: m.frost=saturate(o.x); break;
    case 11: tilt=o; break;
+   case 12: m.fuzz=saturate(o.x); break;
+   case 13: m.fuzzRough=saturate(o.x); break;
+   case 14: m.sub=saturate(o.x); break;
    default: return o.x;
    }
    continue;
@@ -675,18 +696,28 @@ static float run(device const Step* rows,uint counts,Spot s,thread Mat& m,thread
 static float3x3 axes(device const Instance& o) {
  return float3x3(normalize(o.model[0].xyz),normalize(o.model[1].xyz),normalize(o.model[2].xyz));
 }
-static void lay(thread Mat& m,float3 p,device const Instance& o,device const Step* rows,float3x3 turn) {
- float3 g=turn*rows[1].data.xyz, t=rows[0].code.x ? cross(g,p-o.model[3].xyz) : g;
+// From the axes in which a part's patterns lie to the world.
+static float3x3 axes(Hit h,device const Instance& o,device const Maps* maps) { return DEEP && maps[h.id].rest.x&4 ? h.turn : axes(o); }
+static void lay(thread Mat& m,Hit h,device const Instance& o,device const Maps* maps,device const Step* rows,float3x3 turn) {
+ float3 g=turn*rows[1].data.xyz, t=!rows[0].code.x ? g : cross(g,DEEP && maps[h.id].rest.x&4 ? turn*h.q : h.p-o.model[3].xyz);
  t-=m.n*dot(m.n,t);
  m.t=length_squared(t)>1e-10f ? normalize(t) : tangent(m.n);
 }
-// What every point of the surface shares: its coat, stretch and frost.
+// What every point of the surface shares: its coat, stretch and frost, and what makes it cloth or skin.
 static bool cover(thread Mat& m,Hit h,device const Maps* maps,device const Step* steps) {
  m.n=h.n; m.t=tangent(h.n); m.coat=0; m.coatRough=0.03f; m.aniso=0; m.frost=0;
+ if(SOFT) { m.fuzz=0; m.sub=0; }
  uint at=maps[h.id].span.y;
  if(!at) return false;
  float4 k=steps[at].data;
  m.coat=k.x; m.coatRough=k.y; m.aniso=k.z; m.frost=k.w;
+ if(SOFT && steps[at].code.y&2) {
+  uint4 soft=steps[at+1].code;
+  float4 dye=unpack_unorm4x8_to_float(soft.x);
+  float2 more=unpack_unorm2x16_to_float(soft.y);
+  m.fuzz=dye.w; m.dye=dye.xyz*dye.xyz; m.fuzzRough=more.x;
+  m.sub=more.y; m.reach=as_type<float>(soft.z)*unpack_unorm4x8_to_float(soft.w).xyz;
+ }
  return true;
 }
 // Bumps finer than `width` no longer tilt the light, so they roughen it instead. A material knows for
@@ -737,7 +768,7 @@ static void dress(thread Mat& m,Hit h,float3 view,float width,uint rays,bool sti
  uint4 span=maps[h.id].span;
  device const Step* rows=steps+span.y;
  device const Instance& o=objects[h.id];
- float3x3 turn=axes(o);
+ float3x3 turn=axes(h,o,maps);
  float3 off=h.p-o.model[3].xyz;
  uint rest=DEEP ? maps[h.id].rest.x : 0;
  if(span.z>>16 || span.w>>16) {
@@ -759,7 +790,7 @@ static void dress(thread Mat& m,Hit h,float3 view,float width,uint rays,bool sti
    if(DEEP && rows[1].data.w>0) {
     engrave(m,h,view,part,span.w,rows[1].data.w,s.p,s.width,rest ? turn : float3x3(1),rest ? h.m : h.n,PICTURED ? (rest ? tilt : turn*tilt) : float3(0),pixels);
     m.rough=blunt(m.rough,rows,s.width,still,seed,pixels);
-    lay(m,h.p,o,rows,turn);
+    lay(m,h,o,maps,rows,turn);
     return;
    }
    float e=max(s.width*0.6f,0.00004f), level[3];
@@ -773,7 +804,7 @@ static void dress(thread Mat& m,Hit h,float3 view,float width,uint rays,bool sti
   }
   m.rough=blunt(m.rough,rows,s.width,still,seed,pixels);
  }
- lay(m,h.p,o,rows,turn);
+ lay(m,h,o,maps,rows,turn);
 }
 
 // MARK: What bumps lose. For every material with bumps, their slopes are taken at the same points of
@@ -814,7 +845,7 @@ kernel void studioFades(device const Vertex* v [[buffer(0)]],device const Instan
  uint4 span=maps[job.object].span, rest=maps[job.object].rest;
  device const Step* rows=steps+span.y;
  device const Instance& o=objects[job.object];
- float3 scale=float3(length(o.model[0].xyz),length(o.model[1].xyz),length(o.model[2].xyz));
+ float3 scale=sizes(o);
  float width=FINEST*exp2(float(group.x));
  uint seed=lane*2654435761u+1;
  float4 sum=0;
@@ -837,6 +868,7 @@ kernel void studioFades(device const Vertex* v [[buffer(0)]],device const Instan
    Rest ra=rests[at.x+rest.y], rb=rests[at.y+rest.y], rc=rests[at.z+rest.y];
    p=float3(ra.p)*w.x+float3(rb.p)*w.y+float3(rc.p)*w.z;
    n=normalize(unpackNormal(ra.n)*w.x+unpackNormal(rb.n)*w.y+unpackNormal(rc.n)*w.z);
+   if(rest.x&4) { p*=scale; n=normalize(n/scale); }
   } else {
    p=(a.p.xyz*w.x+b.p.xyz*w.y+c.p.xyz*w.z)*scale;
    n=normalize((a.n.xyz*w.x+b.n.xyz*w.y+c.n.xyz*w.z)/scale);
@@ -932,7 +964,7 @@ static void glance(thread Mat& m,Hit h,float3 view,float width,uint blur,uint2 s
  uint4 span=maps[h.id].span;
  device const Step* rows=steps+span.y;
  device const Instance& o=objects[h.id];
- float3x3 turn=axes(o);
+ float3x3 turn=axes(h,o,maps);
  if(span.z>>16 || span.w>>16) {
   float3 at=(h.p-o.model[3].xyz)*turn, side=h.n*turn;
   if(DEEP && maps[h.id].rest.x) { at=h.q; side=h.m; }
@@ -955,14 +987,15 @@ static void glance(thread Mat& m,Hit h,float3 view,float width,uint blur,uint2 s
   }
   if(known) {
    unpack(m,h,turn,e);
-   if(rows[0].code.y && recall(memory,c.memory,key^MORE,e)) {
-    m.emission=unpack_unorm4x8_to_float(e.x).xyz*as_type<float>(e.y);
-    float4 rest=unpack_unorm4x8_to_float(e.z);
+   if(rows[0].code.y&1 && recall(memory,c.memory,key^MORE,e)) {
+    float4 glow=unpack_unorm4x8_to_float(e.x), rest=unpack_unorm4x8_to_float(e.z);
+    m.emission=glow.xyz*as_type<float>(e.y);
     m.ior=1+2*rest.x; m.aniso=rest.y;
+    if(SOFT) { m.fuzz=glow.w; m.fuzzRough=rest.z; m.sub=rest.w; }
    }
   }
  }
- lay(m,h.p,o,rows,turn);
+ lay(m,h,o,maps,rows,turn);
 }
 static float3 F0(Mat m) { float r=(m.ior-1)/(m.ior+1); return mix(float3(r*r),m.albedo,m.metal); }
 static float3 fresnel(float3 f,float cosA) { return f+(1-f)*pow(1-saturate(cosA),5.f); }
@@ -997,10 +1030,29 @@ static float2 stretch(Mat m) {
  return float2(max(a*k,0.0008f),min(a/k,1.f));
 }
 static float coatChance(Mat m,float3 n,float3 v) { return m.coat>0 ? m.coat*max(0.3f,fresnel(float3(0.04f),dot(n,v)).x) : 0; }
-// The surface under its coat, times the cosine at the light. `n` is the smooth normal the coat has.
-static float3 layered(Mat m,float3 n,float3 v,float3 l,thread float& pdf) {
+// How much light the fibres of cloth send back in all: a row for each roughness from 0.1 to 1, along it
+// the root of the cosine at the viewer.
+constant float FIBRES[64]={
+ 3.952,2.677,1.143,0.297,0.036,0.001,0.000,0.000,
+ 1.797,1.475,0.980,0.547,0.243,0.076,0.012,0.000,
+ 1.213,1.055,0.798,0.545,0.330,0.166,0.059,0.006,
+ 0.953,0.852,0.685,0.513,0.356,0.219,0.109,0.028,
+ 0.812,0.737,0.613,0.484,0.362,0.249,0.148,0.060,
+ 0.727,0.666,0.566,0.462,0.361,0.266,0.177,0.092,
+ 0.672,0.620,0.534,0.445,0.359,0.277,0.198,0.119,
+ 0.634,0.588,0.511,0.432,0.356,0.284,0.213,0.141};
+static float fibres(float cosA,float rough) {
+ float x=min(sqrt(saturate(cosA))*7,6.999f), y=clamp((rough-0.1f)/0.9f*7,0.f,6.999f);
+ uint i=uint(x)+8*uint(y);
+ x=fract(x); y=fract(y);
+ return mix(mix(FIBRES[i],FIBRES[i+1],x),mix(FIBRES[i+8],FIBRES[i+9],x),y);
+}
+// The surface under its coat, times the cosine at the light. `n` is the smooth normal the coat has. In a
+// still the light that goes under it is left to `wander`; for the viewport it only loses sight of bumps.
+static float3 layered(Mat m,float3 n,float3 v,float3 l,bool still,thread float& pdf) {
  float3 h=normalize(v+l), flow=0;
  float vh=max(dot(v,h),1e-5f), nl=dot(m.n,l), nv=max(dot(m.n,v),1e-4f), base=0;
+ if(SOFT && m.sub<0) { pdf=max(nl,0.f)/M_PI_F; return pdf; }
  if(nl>0) {
   float2 a=stretch(m), a2=a*a;
   float3 b=cross(m.n,m.t);
@@ -1010,8 +1062,18 @@ static float3 layered(Mat m,float3 n,float3 v,float3 l,thread float& pdf) {
   float D=1/(M_PI_F*a.x*a.y*k*k);
   float G=2*nv/(nv+sqrt(dot(tv*tv,a2)+nv*nv))*2*nl/(nl+sqrt(dot(tl*tl,a2)+nl*nl));
   float3 F=fresnel(F0(m),vh);
-  flow=(1-F)*m.albedo*(1-m.metal)*nl/M_PI_F+F*D*G/(4*nv);
+  flow=(1-F)*m.albedo*(1-m.metal)*(SOFT && !still ? mix(nl,max(dot(n,l),0.f),m.sub) : nl)/M_PI_F;
+  if(SOFT && still) flow*=1-m.sub;
+  flow+=F*D*G/(4*nv);
   base=mix(nl/M_PI_F,D*nh/(4*vh),0.5f+0.5f*m.metal);
+  if(SOFT && m.fuzz>0) {
+   // Fibres stand up from the cloth and glow at a flat angle; what they take does not reach below.
+   float rough=max(m.fuzzRough,0.1f), power=1/(rough*rough), seen=fibres(nv,rough);
+   float glow=(2+power)*pow(max(1-nh*nh,0.f),0.5f*power)/(8*M_PI_F*(nl+nv-nl*nv)*max(1.f,seen));
+   flow*=1-m.fuzz*max3(m.dye.x,m.dye.y,m.dye.z)*min(1.f,max(seen,fibres(nl,rough)));
+   flow+=m.dye*m.fuzz*glow*nl;
+   base=mix(base,0.5f/M_PI_F,0.5f*m.fuzz);
+  }
  }
  pdf=base;
  if(m.coat>0) {
@@ -1057,6 +1119,26 @@ static float3 intersectLights(constant Frame& f,float3 o,float3 d,float limit,fl
  }
  return radiance;
 }
+// How often light goes on when it meets a grain under the surface, for a surface that looks `albedo` from
+// outside (Chiang, Kutz and Burley 2016).
+static float3 kept(float3 albedo) { float3 a=min(albedo,0.995f); return 1-exp(a*(-5.09406f+a*(2.61188f-4.31805f*a))); }
+// Skin and wax in the viewport: a light on the far side shows by how thick the part is towards it. The
+// far side is lit as flatly as this one is turned away, which is so for a slab and for a ball.
+static float3 through(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 wi,float3 power,float dist,bool shadows) {
+ float most=max3(m.reach.x,m.reach.y,m.reach.z);
+ intersector<triangle_data,instancing> q;
+ q.assume_geometry_type(geometry_type::triangle);
+ auto h=q.intersect(ray(hit.p-hit.n*0.00002f,wi,0,min(dist,most*8)),scene,0xFF);
+ if(h.type==intersection_type::none) return 0;
+ // How much a slab lets through where light spreads like heat. `free` is the way from one turn to the next.
+ float3 free=sqrt(3*(1-kept(m.albedo)));
+ float3 left=min(sinh(1.71f*free)/sinh(min(h.distance/m.reach+1.42f*free,20.f)),0.8f);
+ if(shadows) {
+  q.accept_any_intersection(true);
+  if(q.intersect(ray(hit.p-hit.n*0.00002f,wi,h.distance+0.0002f,dist-0.0003f),scene,0xFF).type!=intersection_type::none) return 0;
+ }
+ return left*power*(m.sub*(1-m.metal)*saturate(-dot(hit.n,wi))/M_PI_F);
+}
 static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,thread uint& seed,bool preview,bool last=false) {
  float3 total=0;
  for(uint i=0;i<f.counts.x;i++) {
@@ -1078,6 +1160,7 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
    if(l.pk.w==3) power*=saturate(dot(-wi,l.dir.xyz))/M_PI_F;
   }
   float nl=dot(hit.n,wi);
+  if(SOFT && preview && m.sub>0 && nl<0 && !sample) total+=through(scene,f,hit,m,wi,power,dist,f.counts.y && l.params.z>0);
   if(nl<=0 || all(power<=0)) continue;
   if(f.counts.y && l.params.z>0) {
     intersector<triangle_data,instancing> q;
@@ -1095,7 +1178,7 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
     eval.rough=min(1.f,sqrt(sqrt(a*a+patch*0.36f)));
     if(LAYERED) { float k=m.coatRough*m.coatRough; eval.coatRough=min(1.f,sqrt(sqrt(k*k+patch*0.36f))); }
   }
-  float3 brdf=LAYERED ? layered(eval,hit.n,v,wi,pdf) : bsdf(eval,hit.n,v,wi,pdf);
+  float3 brdf=LAYERED ? layered(eval,hit.n,v,wi,!preview,pdf) : bsdf(eval,hit.n,v,wi,pdf);
   float mis=1;
   if(!preview && !last && l.pk.w==3) {
     float lightPDF=dist*dist/(l.params.x*l.params.y*max(1e-6f,dot(-wi,l.dir.xyz)));
@@ -1161,7 +1244,16 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
  float3 col=m.emission+m.albedo;
  if(f.counts.z!=1 && f.counts.z!=3) {
   float3 bumped=LAYERED ? m.n : n;
-  col=m.emission+direct(scene,f,hit,m,view,seed,true)+env(bumped,c,pixels)*m.albedo*(1-m.metal)*(1-m.trans);
+  col=m.emission+direct(scene,f,hit,m,view,seed,true);
+  float3 around=env(SOFT ? normalize(mix(bumped,n,m.sub)) : bumped,c,pixels), diffuse=m.albedo*(1-m.metal)*(1-m.trans);
+  // The fibres of cloth in the light from all around, and what they leave for the rest.
+  float under=1;
+  if(SOFT && m.fuzz>0) {
+   float glow=m.fuzz*min(1.f,fibres(dot(bumped,view),max(m.fuzzRough,0.1f)));
+   under=1-glow*max3(m.dye.x,m.dye.y,m.dye.z);
+   diffuse=diffuse*under+m.dye*glow;
+  }
+  col+=around*diffuse;
   // One reflection is traced. A coat gets it sharp and the surface below reuses it, blurred.
   float3 d=reflect(-view,LAYERED && m.coat<=0 ? m.n : n);
   float3 reflected=env(d,c,pixels), sharp=reflected;
@@ -1171,7 +1263,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
     // In a dull reflection a part shows its average without its patterns.
     float away=distance(hit.p,h.p), wide=2*(width+c.look.y*away);
     if(LAYERED && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,away),MIRRORED,c,objects,maps,steps,memory);
-    else if(LAYERED && cover(b,h,maps,steps)) lay(b,h.p,objects[h.id],steps+maps[h.id].span.y,axes(objects[h.id]));
+    else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
     float3 lit=b.emission+direct(scene,f,h,b,-d,seed,true)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
     if(LAYERED) lit+=env(reflect(d,b.n),c,pixels)*sheen(b,-dot(b.n,d));
     reflected=mix(lit,reflected,m.rough*m.rough);
@@ -1179,7 +1271,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
   }
   if(LAYERED) {
    float coat=m.coat*fresnel(float3(0.04f),dot(n,view)).x;
-   col+=reflected*sheen(m,dot(m.n,view))*(1-coat)+sharp*coat;
+   col+=reflected*sheen(m,dot(m.n,view))*(under*(1-coat))+sharp*coat;
    if(m.trans>0.01f) {
     // What stands behind the glass, straight through. Frost blurs it into the light around it.
     float3 seen=env(-view,c,pixels);
@@ -1188,7 +1280,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
        && (far.id!=id || trace(scene,far.p-far.n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests))) {
      Mat b=material(objects[far.id],maps[far.id],far,width+c.look.y*distance(hit.p,far.p),pixels);
      if(c.memory.w) glance(b,far,view,2*(width+c.look.y*distance(hit.p,far.p)),0,MIRRORED,c,objects,maps,steps,memory);
-     else if(cover(b,far,maps,steps)) lay(b,far.p,objects[far.id],steps+maps[far.id].span.y,axes(objects[far.id]));
+     else if(cover(b,far,maps,steps)) lay(b,far,objects[far.id],maps,steps+maps[far.id].span.y,axes(far,objects[far.id],maps));
      seen=mix(b.emission+direct(scene,f,far,b,view,seed,true)+b.albedo*env(b.n,c,pixels)*(1-b.metal)+env(reflect(-view,b.n),c,pixels)*sheen(b,dot(b.n,view)),seen,m.frost*m.frost);
     }
     col+=seen*m.albedo*m.trans*(1-fresnel(F0(m),dot(m.n,view)));
@@ -1396,13 +1488,13 @@ static Mat learn(Hit h,float3 view,float width,uint blur,uint rays,uint2 salt,co
  device const Instance& at=objects[h.id];
  Mat m=material(at,maps[h.id],h,width,pixels);
  uint4 span=maps[h.id].span;
- float3x3 turn=axes(at);
- if(!(span.z>>16 || span.w>>16)) { if(cover(m,h,maps,steps)) lay(m,h.p,at,steps+span.y,turn); return m; }
+ float3x3 turn=axes(h,at,maps);
+ if(!(span.z>>16 || span.w>>16)) { if(cover(m,h,maps,steps)) lay(m,h,at,maps,steps+span.y,turn); return m; }
  float3 place=(h.p-at.model[3].xyz)*turn, side=h.n*turn;
  if(DEEP && maps[h.id].rest.x) { place=h.q; side=h.m; }
  uint2 key=cell(h.id,place,side,width,c.memory.y+blur)^salt;
  // A lamp or a stretched surface has a second entry beside the first.
- bool more=steps[span.y].code.y;
+ bool more=steps[span.y].code.y&1;
  int slot=claim(memory,c.memory,key), other=more ? claim(memory,c.memory,key^MORE) : -1;
  uint3 e;
  if(slot<0 && other<0) {
@@ -1417,7 +1509,8 @@ static Mat learn(Hit h,float3 view,float width,uint blur,uint rays,uint2 salt,co
  if(other>=0) {
   float power=max3(m.emission.x,m.emission.y,m.emission.z);
   remember(memory,other,
-   uint3(pack_float_to_unorm4x8(float4(m.emission/max(power,1e-6f),0)),as_type<uint>(power),pack_float_to_unorm4x8(float4((m.ior-1)*0.5f,m.aniso,0,0))));
+   uint3(pack_float_to_unorm4x8(float4(m.emission/max(power,1e-6f),SOFT ? m.fuzz : 0)),as_type<uint>(power),
+    pack_float_to_unorm4x8(float4((m.ior-1)*0.5f,m.aniso,SOFT ? m.fuzzRough : 0,SOFT ? m.sub : 0))));
  }
  unpack(m,h,turn,e);
  return m;
@@ -1459,6 +1552,43 @@ kernel void studioMirror(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],u
   learn(b,-d,2*(width+c.look.y*distance(h.p,b.p)),0,4,MIRRORED,c,memory,WORLD);
 }
 
+// Light that went under the surface of `h` and comes out of the same part elsewhere, where `h` is then.
+// It wanders from one tiny grain to the next, so that each colour gets as far as `reach` before it is lost.
+static bool wander(thread Hit& h,Mat m,thread float3& weight,thread uint& seed,WORLD_PARAMS) {
+ float3 on=kept(m.albedo), dense=1/(max(m.reach,1e-6f)*sqrt(3*(1-on)));
+ float gap=max(0.00001f,0.000002f*max3(abs(h.p.x),abs(h.p.y),abs(h.p.z)));
+ float u=random(seed);
+ float3 o=h.p-h.n*gap, d=sampleDir(-h.n,sqrt(u),2*M_PI_F*random(seed)), w=1;
+ uint id=h.id;
+ intersector<triangle_data,instancing> q;
+ q.assume_geometry_type(geometry_type::triangle);
+ for(uint i=0;i<128;i++) {
+  // Each colour would go another way; one of them leads and all are weighed by how likely it was.
+  float3 pick=w/(w.x+w.y+w.z);
+  float r=random(seed), lead=r<pick.x ? dense.x : r<pick.x+pick.y ? dense.y : dense.z;
+  float far=-log(max(1-random(seed),1e-7f))/lead;
+  auto b=q.intersect(ray(o,d,0,far),scene,0xFF);
+  if(b.type!=intersection_type::none) {
+   if(parts[b.user_instance_id+b.geometry_id]!=id) return false;
+   float3 left=exp(-dense*b.distance);
+   weight*=w*left/dot(pick,left);
+   // Seen from outside, as any other hit is.
+   return trace(scene,o+d*(b.distance+2*gap),-d,h,v,objects,indices,maps,pixels,parts,rests,0) && h.id==id && h.front;
+  }
+  float3 left=dense*exp(-dense*far);
+  w*=on*left/dot(pick,left);
+  o+=d*far;
+  float z=2*random(seed)-1, phi=2*M_PI_F*random(seed), s=sqrt(saturate(1-z*z));
+  d=float3(s*cos(phi),s*sin(phi),z);
+  if(i>7) {
+   float p=min(1.f,max3(w.x,w.y,w.z));
+   if(random(seed)>p) return false;
+   w/=p;
+  }
+ }
+ return false;
+}
+
 kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
  uint2 sz=uint2(output.get_width(),output.get_height());
  uint idx=xy.y*sz.x+xy.x;
@@ -1484,8 +1614,11 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
    if(LAYERED || PICTURED) width+=spread*distance(o,h.p);
    Mat m=material(objects[h.id],maps[h.id],h,width,pixels);
    float3 n=h.n, view=-d;
+   bool dived=false;
    if(LAYERED) {
      dress(m,h,view,width,bounce ? 1 : 3,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests);
+     // Later bounces take skin and wax for a plain colour, and so does the inside of an open mesh.
+     if(SOFT && (bounce>2 || !h.front)) m.sub=0;
    }
    sum+=weight*(m.emission+direct(scene,f,h,m,view,seed,false,bounce+1==c.sampleInfo.y));
    if(LAYERED) {
@@ -1502,11 +1635,29 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
        if(!mirrored) weight*=m.albedo*eta*eta;
        if(frost>0.0005f) { weight*=smith(abs(dot(m.n,d)),frost*frost); spread=max(spread,frost*0.5f); }
      } else {
+       if(SOFT && m.sub>0) {
+         float dive=0.6f*m.sub*(1-m.metal);
+         if(random(seed)<dive) {
+           float nv=max(dot(n,view),0.f), above=m.fuzz>0 ? m.fuzz*max3(m.dye.x,m.dye.y,m.dye.z)*min(1.f,fibres(nv,max(m.fuzzRough,0.1f))) : 0;
+           weight*=(1-fresnel(F0(m),nv))*((1-m.coat*fresnel(float3(0.04f),nv).x)*(1-above)*m.sub*(1-m.metal)/dive);
+           if(!wander(h,m,weight,seed,WORLD)) break;
+           n=h.n; m.n=n; m.sub=-1; m.trans=0; m.emission=0;
+           sum+=weight*direct(scene,f,h,m,n,seed,false,bounce+1==c.sampleInfo.y);
+           float u=random(seed);
+           d=sampleDir(n,sqrt(u),2*M_PI_F*random(seed));
+           previousPDF=max(dot(n,d),1e-5f)/M_PI_F;
+           spread=max(spread,0.4f);
+           dived=true;
+         } else weight/=1-dive;
+       }
+       if(!dived) {
        float u=random(seed), phi=2*M_PI_F*random(seed);
        if(random(seed)<coatChance(m,n,view)) {
          float k=m.coatRough*m.coatRough;
          d=reflect(-view,sampleDir(n,sqrt((1-u)/(1+(k*k-1)*u)),phi));
          spread=max(spread,k*0.5f);
+       } else if(SOFT && m.fuzz>0 && random(seed)<0.5f*m.fuzz) {
+         d=sampleDir(m.n,u,phi); spread=max(spread,0.4f);
        } else if(random(seed)<0.5f+0.5f*m.metal) {
          float2 s=stretch(m)*sqrt(u/max(1e-7f,1-u));
          d=reflect(-view,normalize(m.n+s.x*cos(phi)*m.t+s.y*sin(phi)*cross(m.n,m.t)));
@@ -1514,10 +1665,11 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
        } else { d=sampleDir(m.n,sqrt(u),phi); spread=max(spread,0.4f); }
        if(dot(n,d)<=0) break;
        float pdf;
-       float3 flow=layered(m,n,view,d,pdf);
+       float3 flow=layered(m,n,view,d,true,pdf);
        if(pdf<=1e-10f) break;
        previousPDF=pdf*(1-m.trans);
        weight*=flow/pdf;
+       }
      }
    } else if(random(seed)<m.trans) {
      previousPDF=-1;
@@ -1581,6 +1733,10 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
    }
    if(!through) { float4 p=f.vp*float4(hit.p,1); z=saturate(p.z/p.w); }
    n=LAYERED ? m.n : hit.n; albedo=tint*m.albedo*(1-m.metal); gloss=tint*F0(m); rough=m.rough;
+   if(SOFT && m.fuzz>0) {
+     float glow=m.fuzz*min(1.f,fibres(dot(n,-d),max(m.fuzzRough,0.1f)));
+     albedo=albedo*(1-glow*max3(m.dye.x,m.dye.y,m.dye.z))+tint*m.dye*glow;
+   }
    if(m.trans<0.5f || (LAYERED && m.frost>0.15f)) break;
    float3 r=refract(d,hit.n,hit.front ? 1/m.ior : m.ior);
    if(length_squared(r)<0.001f) break;
