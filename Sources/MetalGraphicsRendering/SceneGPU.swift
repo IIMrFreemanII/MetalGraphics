@@ -178,6 +178,8 @@ private final class FrameSlot: @unchecked Sendable {
   var depth: (any MTLTexture)?
   var inspection: (any MTLTexture)?
   var config: (any MTLBuffer)?
+  /// How many surface points the frame works out.
+  var newCounts: (any MTLBuffer)?
   /// The selection outline's per-pixel classes, its uniforms and its per-object classes.
   var outlineMask: (any MTLTexture)?
   var outlineUniforms: (any MTLBuffer)?
@@ -279,6 +281,8 @@ public final class SceneGPU {
   public var reliefGrowth: Float { cache?.reliefGrowth ?? 1 }
   /// Patterned surface points the viewport has already worked out, and what makes them stale.
   private var surfacePoints: (any MTLBuffer)?
+  /// The points a frame works out apart from the rest.
+  private var newPoints: (any MTLBuffer)?
   private var surfaceGeneration: UInt32 = 0
   /// 1 to 15, one for each frame in turn.
   private var surfaceStamp: UInt32 = 0
@@ -1305,7 +1309,7 @@ public final class SceneGPU {
         }
         surfaceStamp = surfaceStamp % 15 + 1
         config.memory = [UInt32(surfacePoints!.length / 16 - 1), surfaceGeneration &+ cache.generation &* 65_537, surfaceStamp, s.reflectedPatterns ? 1 + UInt32(mirrorTurns & 3) : 0]
-      } else if !layered { surfacePoints = nil }
+      } else if !layered { surfacePoints = nil; newPoints = nil }
       if slot.config == nil { slot.config = try sharedBuffer([config],device:device) }
       slot.config!.contents().storeBytes(of: config, as: StudioConfig.self)
       slot.use(slot.config!)
@@ -1314,17 +1318,44 @@ public final class SceneGPU {
         slot.use(points)
         slot.table.setAddress(points.gpuAddress, index: 12)
         slot.table.setTexture(color.gpuResourceID, index: 0)
+        // A group of 32 threads lists fewer than 12 points of 32 bytes (`MANY` in Studio.metal).
+        let room = (color.width + 7) / 8 * ((color.height + 7) / 8) * 2 * 11 * 32
+        if (newPoints?.length ?? 0) < room {
+          guard let fresh = device.makeBuffer(length: room, options: .storageModePrivate) else { throw RenderFailure("Could not allocate surface points.") }
+          newPoints = fresh
+        }
+        slot.use(newPoints!)
+        slot.table.setAddress(newPoints!.gpuAddress, index: 18)
+        // How many there are, as the arguments of a dispatch: once for what is seen, then for each turn
+        // of what that mirrors.
+        let none = (0..<5).flatMap { [0, 1, 1, 64, 1, 1, UInt32(max($0, 1) - 1), 0] as [UInt32] }
+        if slot.newCounts == nil { slot.newCounts = try sharedBuffer(none, device: device) }
+        let counts = slot.newCounts!
+        counts.contents().copyMemory(from: none, byteCount: none.count * 4)
+        slot.use(counts)
         guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Surface encoding failed.") }
         encoder.barrier(afterQueueStages: [.accelerationStructure, .dispatch, .fragment], beforeStages: .dispatch)
-        encoder.setComputePipelineState(richStudio[cache.variant]!.remember!)
-        encoder.setArgumentTable(slot.table)
-        encoder.dispatchThreads(threadsPerGrid: MTLSize(width: color.width, height: color.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+        let pipelines = richStudio[cache.variant]!
+        // Finds the points that are not known, then works out just those.
+        func learn(_ pass: Int, _ find: any MTLComputePipelineState, grid: MTLSize) {
+          let count = counts.gpuAddress + UInt64(pass * 32)
+          slot.table.setAddress(count, index: 17)
+          encoder.setComputePipelineState(find)
+          encoder.setArgumentTable(slot.table)
+          encoder.dispatchThreads(threadsPerGrid: grid, threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+          encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+          encoder.setComputePipelineState(pipelines.learn!)
+          encoder.setArgumentTable(slot.table)
+          encoder.dispatchThreads(indirectBuffer: count)
+        }
+        learn(0, pipelines.remember!, grid: MTLSize(width: color.width, height: color.height, depth: 1))
         if s.reflectedPatterns, mirrorTurns < 4 {
           let turns = mirrorRested ? 4 : 1
           encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
-          encoder.setComputePipelineState(richStudio[cache.variant]!.mirror!)
-          encoder.setArgumentTable(slot.table)
-          encoder.dispatchThreads(threadsPerGrid: MTLSize(width: color.width / 2, height: color.height / 2, depth: turns), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+          for turn in 0..<turns {
+            if turn > 0 { encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch) }
+            learn(1 + turn, pipelines.mirror!, grid: MTLSize(width: color.width / 2, height: color.height / 2, depth: 1))
+          }
           mirrorTurns += turns
           isSettling = mirrorTurns < 4
         }
@@ -1646,7 +1677,7 @@ private final class StudioPipelines: @unchecked Sendable {
   let indexed, mesh: (any MTLRenderPipelineState)?
   let view: (any MTLComputePipelineState)?
   let path: any MTLComputePipelineState
-  let remember, mirror: (any MTLComputePipelineState)?
+  let remember, mirror, learn: (any MTLComputePipelineState)?
   var failure: String?
   init(_ device: any MTLDevice, _ library: any MTLLibrary, _ variant: StudioVariant = StudioVariant()) throws {
     let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
@@ -1679,9 +1710,12 @@ private final class StudioPipelines: @unchecked Sendable {
       remember = try compiler.makeComputePipelineState(descriptor: compute)
       compute.computeFunctionDescriptor = fn("studioMirror")
       mirror = try compiler.makeComputePipelineState(descriptor: compute)
+      compute.computeFunctionDescriptor = fn("studioLearn")
+      learn = try compiler.makeComputePipelineState(descriptor: compute)
     } else {
       remember = nil
       mirror = nil
+      learn = nil
     }
   }
 }

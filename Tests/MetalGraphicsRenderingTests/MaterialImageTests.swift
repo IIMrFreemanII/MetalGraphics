@@ -397,6 +397,32 @@ final class MaterialImageTests: XCTestCase {
 
   // MARK: Files
 
+  func testLetteringStandsUpAndIsTheSameEachTime() throws {
+    let mark = try SceneImage.lettering("CR 750", rows: 96)
+    XCTAssertEqual(mark, try SceneImage.lettering("CR 750", rows: 96), "The same letters are the same picture")
+    XCTAssertNotEqual(mark, try SceneImage.lettering("CR 751", rows: 96))
+    XCTAssertEqual(mark.role, .height)
+    let pixels = try mark.pixelsOfFile()
+    XCTAssertEqual(SIMD2(mark.width, mark.height), SIMD2(pixels.width, pixels.height))
+    XCTAssertEqual(mark.average.x, pixels.average.x, accuracy: 0.002)
+    let values = pixels.bytes.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }
+    func share(_ rows: Range<Int>) -> Float {
+      let part = values[rows.lowerBound * mark.width..<rows.upperBound * mark.width]
+      return Float(part.filter { $0 > 60000 }.count) / Float(part.count)
+    }
+    XCTAssertEqual(share(0..<8), 0, "Nothing above the letters")
+    XCTAssertEqual(share(88..<96), 0, "Nothing below them")
+    XCTAssertTrue((0.2...0.7).contains(share(20..<76)), "The letters fill \(share(20..<76)) of their line")
+    XCTAssertGreaterThan(values.filter { (6000..<60000).contains($0) }.count, values.count / 50, "Their walls lean")
+    // A picture wider than its text keeps it in the middle; a narrower one shrinks it.
+    let long = try SceneImage.lettering("CR 750", aspect: 20, rows: 96)
+    XCTAssertEqual(long.width, 1920)
+    XCTAssertGreaterThan(long.file!.count, 0)
+    XCTAssertEqual(try SceneImage.lettering("CAFE RACER 100/90-18", aspect: 3, rows: 96).width, 288)
+    XCTAssertThrowsError(try SceneImage.lettering("  "))
+    XCTAssertThrowsError(try SceneImage.lettering("A", aspect: 1000))
+  }
+
   func testAPictureIsSavedOnce() throws {
     // Noise does not pack, as a photograph doesn't.
     var random = SystemRandomNumberGenerator()

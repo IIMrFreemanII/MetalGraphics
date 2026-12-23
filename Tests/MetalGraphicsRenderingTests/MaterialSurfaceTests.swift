@@ -357,6 +357,35 @@ final class MaterialSurfaceTests: XCTestCase {
     XCTAssertEqual(first, try stage.picture(s))
   }
 
+  /// The points that come into view while the camera moves are worked out apart from the ones that find
+  /// them. Each must end up where it is looked for, in the surface and in its mirror image.
+  func testAMovingCameraLeavesNoSpecks() throws {
+    var g = SurfaceWriter()
+    var finish = SurfaceFinish(color: [0.9, 0.6, 0.2], roughness: 0.6)
+    finish.graph = g.graph([
+      "baseColor": g.mixed(g.color([0.9, 0.6, 0.2]), g.color([0.8, 0.5, 0.2]), g.noise(scale: 4, detail: 2)),
+      "roughness": g.number(0.6), "metallic": g.number(0),
+    ])
+    var ball = SceneObject(shape: .sphere, name: "Ball")
+    ball.material = try SceneMaterial(finish)
+    var mirror = SceneObject(shape: .cube, name: "Mirror")
+    mirror.transform.position = [0, -0.7, 0]
+    mirror.transform.scale = [4, 0.2, 4]
+    mirror.material = SceneMaterial(baseColor: [0.9, 0.9, 0.9], roughness: 0.05, metallic: 1)
+    let scene = RenderScene(objects: [ball, mirror], lights: [SceneLight(kind: .directional, direction: [0.4, 0.8, 0.5], intensity: 2)])
+    let moved = try SurfaceStage(), fresh = try SurfaceStage()
+    for k in 0..<40 {
+      moved.camera = OrbitCamera(target: [0, -0.2, 0], distance: 2.4, yaw: 0.5 + Float(k) * 0.004, pitch: 0.3)
+      if k < 39 { _ = try moved.frame(scene) }
+    }
+    fresh.camera = moved.camera
+    for _ in 0..<5 { _ = try moved.frame(scene); _ = try fresh.frame(scene) }
+    let a = try moved.picture(scene, name: "moved"), b = try fresh.picture(scene, name: "fresh")
+    var specks = 0
+    for y in 0..<a.size.y { for x in 0..<a.size.x where simd_reduce_max(abs(a[x, y] - b[x, y])) > 0.12 { specks += 1 } }
+    XCTAssertLessThan(specks, 12, "of \(a.size.x * a.size.y) pixels")
+  }
+
   func testACoatReflectsLikeAMirrorAtItsRim() throws {
     let stage = try SurfaceStage()
     stage.camera = OrbitCamera(target: .zero, distance: 2, yaw: 0, pitch: 0)
