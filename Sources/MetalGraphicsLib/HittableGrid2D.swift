@@ -17,9 +17,10 @@ public struct HittableGridCell {
 ///
 /// The pointer is SwiftUI's. It hovers the topmost view under it that has anything to do with
 /// the pointer, and the views that one sits in; a view covered by another is not hovered. A
-/// press goes to the topmost view under it that takes presses, and stays with it until the
-/// button comes up, wherever the pointer goes: its drag, its pointer style and its tap belong
-/// to it until then.
+/// click is for the topmost view under it that taps or takes presses, and the views that one sits
+/// in: the nearest of them that taps, and the nearest that takes presses. What lies under it gets
+/// nothing of the click. The press stays with its view until the button comes up, wherever the
+/// pointer goes: its drag, its pointer style and its tap belong to it until then.
 public class HittableGrid2D {
   public var position: float2
   public var cellCount: SIMD2<Int>
@@ -165,6 +166,23 @@ public class HittableGrid2D {
     return nil
   }
 
+  /// The view a click is for: the topmost that taps or takes presses. For a press, not one that lets it through.
+  private func clicked(at point: float2, fromCenter: float2, pressing: Bool = false) -> Int? {
+    self.topmost(at: point, fromCenter: fromCenter) {
+      Self.accepts($0, .left) && !(pressing && ($0 as? HittableView)?.letsPressesThrough == true)
+    }
+  }
+
+  /// The view at `index`, or the nearest it sits in that the point also hits, that `takes` its part of the click.
+  private func nearest(from index: Int?, _ point: float2, where takes: (any Hittable) -> Bool) -> Int? {
+    var current = index ?? -1
+    while current >= 0 {
+      if takes(self.views[current]), self.hits(current, point) { return current }
+      current = Int(self.parents[current])
+    }
+    return nil
+  }
+
   // MARK: - Asked by automation
 
   /// Whether `view` is filed, so that the pointer can hit it at all, and takes a press of `button`.
@@ -186,11 +204,13 @@ public class HittableGrid2D {
     func top(_ accepts: (any Hittable) -> Bool) -> (any Hittable)? {
       self.topmost(at: point, fromCenter: fromCenter, where: accepts).map { self.views[$0] }
     }
-    if button == .left { return top { Self.accepts($0, .left) } }
+    let clicked = self.clicked(at: point, fromCenter: fromCenter)
+    if button == .left { return clicked.map { self.views[$0] } }
     // A canvas on top has the other buttons for itself; else the right one opens a menu, wherever that is.
     if let first = top({ $0.handlesEvents }), first is any CanvasInputTarget { return first }
     guard button == .right else { return nil }
-    return top { ($0 as? HittableView)?.onSecondaryTap != nil } ?? top { $0.handlesEvents && $0.onTap != nil }
+    return top { ($0 as? HittableView)?.onSecondaryTap != nil }
+      ?? self.nearest(from: clicked, point, where: { $0.onTap != nil }).map { self.views[$0] }
   }
 
   func canvasTarget(at input: Input) -> (any CanvasInputTarget)? {
@@ -416,8 +436,16 @@ public class HittableGrid2D {
       }
     }
 
-    // A press goes to the topmost view that takes one: the one drawn over the others.
-    if input.leftMouseDown, let index = self.topmost(at: input, where: { $0.handlesEvents && $0.handlesPress }) {
+    // Both parts of a click are found before either is told of it: a handler may change the tree, and what was
+    // under a view that is gone then has not been clicked.
+    let center = input.mousePositionFromCenter
+    var tapped: (any Hittable)?
+    if input.mouseDown {
+      tapped = self.nearest(from: self.clicked(at: point, fromCenter: center), point, where: { $0.onTap != nil }).map { self.views[$0] }
+    }
+
+    if input.leftMouseDown,
+       let index = self.nearest(from: self.clicked(at: point, fromCenter: center, pressing: true), point, where: { $0.handlesPress }) {
       let view = self.views[index]
       self.pressedView = view
       self.pressClickCount = max(input.clickCount, 1)
@@ -458,13 +486,13 @@ public class HittableGrid2D {
     if input.rightMouseUp { self.cancelSecondaryDrag() }
 
     // A right click goes to the topmost view with a context menu under the pointer, if any;
-    // else `onTap` fires on the button going down, left or right, on the topmost view that has one.
+    // else `onTap` fires on the button going down, left or right, on the view the click is for.
     if handledSecondary, !input.leftMouseDown { return }
     if input.rightMouseDown, !handledSecondary,
        let index = self.topmost(at: input, where: { ($0 as? HittableView)?.onSecondaryTap != nil }) {
       (self.views[index] as? HittableView)?.onSecondaryTap?(input)
-    } else if input.mouseDown, let index = self.topmost(at: input, where: { $0.handlesEvents && $0.onTap != nil }) {
-      self.views[index].onTap?(input)
+    } else if let tapped, tapped.mounted {
+      tapped.onTap?(input)
     }
   }
 

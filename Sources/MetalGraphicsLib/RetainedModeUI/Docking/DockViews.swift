@@ -479,9 +479,7 @@ final class DockTabItem : MultiChildElement {
       self.showCloseIcon()
       self.context?.invalidate(.render)
     }
-    // A tap goes to the topmost view that takes taps, and a press to the topmost that takes
-    // presses: this takes both, so closing does not also pick the tab up.
-    self.close.onPress = { _, _ in }
+    // Over the tab's press: a click on it is for it alone, so closing does not also pick the tab up.
     self.close.onTap = { [unowned self] _ in self.onClose?() }
     self.close.onHover = { [weak self] hovered, _ in
       guard let self else { return }
@@ -1148,7 +1146,6 @@ final class DockTitleBar : MultiChildElement {
     for kind in DockWindowButton.Kind.allCases {
       let glyph = DockWindowButton(kind)
       let button = HittableView { glyph }
-      button.onPress = { _, _ in }
       button.onHover = { [unowned glyph] hovered, _ in
         glyph.isHovered = hovered
       }

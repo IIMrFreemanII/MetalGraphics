@@ -227,6 +227,11 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 
 ### Fixed
 
+- One click could run two views that lie over each other. A button and `onTap` act as the mouse goes down,
+  `onTapGesture`, `onPress` and drags take the press, and each kind looked for its own topmost view: a click on a
+  view with `onTapGesture` over a button ran both. A click is now for the topmost view that takes any of these and
+  the views it sits in, never for what lies under it. A layer that is meant to let clicks through needs
+  `.allowsHitTesting(false)`; one that only hovers still does. A right click runs no `onTap` under a cover either.
 - Automation: a press by label or ID (`click`, `drag`, `mouseDown`, the click before `type`) no longer reports
   success when something else covers the target and takes it. It goes to a part that shows, scrolls the target
   clear, or fails with `element_covered` and the name of what is on top. A script that clicked a control under an
