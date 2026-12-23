@@ -15,7 +15,8 @@ import simd
 /// is offered, or its widest row when asked for its ideal size. Rows are offered the stack's
 /// breadth and their ideal length.
 ///
-/// Rows are found by id: `ScrollViewProxy.scrollTo` reaches only rows that are built.
+/// `ScrollViewProxy.scrollTo` also reaches rows not built yet, by their item's id: at the place the
+/// average row length gives them, exact when all rows are of one length.
 public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
   /// 0 for a horizontal stack, 1 for a vertical one.
   let axis: Int
@@ -53,6 +54,8 @@ public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
   private var crossProposal: Float? = nil
   private var crossLength: Float = 0
   private var mainLength: Float = 0
+  /// Where it was last positioned.
+  private var origin: float2 = .zero
   private weak var context: UIContext? = nil
   // Scratch for `build`, reused so building allocates nothing once warmed up.
   private var nextChildren: [UIElement] = []
@@ -367,6 +370,7 @@ public class LazyStack<T: Identifiable> : MultiChildElement, TreeRowSplicing {
   }
 
   public override func calcPosition(_ position: float2) {
+    self.origin = position
     let axis = self.axis
     if let viewport = LazyStackViewport.current {
       let from = viewport.min[axis] - position[axis]
@@ -417,6 +421,8 @@ protocol LazyRowGeometry: AnyObject {
   func rowIndex(endingAfter offset: Float) -> Int
   /// Row `index`'s id, as text.
   func rowIDString(at index: Int) -> String
+  /// Where the row of the item `id` is, in the window; nil without such an item. O(rows).
+  func rowFrame(of id: AnyHashable) -> (position: float2, size: float2)?
 }
 
 extension LazyStack: LazyRowGeometry {
@@ -435,6 +441,15 @@ extension LazyStack: LazyRowGeometry {
 
   func rowIDString(at index: Int) -> String {
     self.items.indices.contains(index) ? String(describing: self.items[index].id) : ""
+  }
+
+  func rowFrame(of id: AnyHashable) -> (position: float2, size: float2)? {
+    guard let id = id.base as? T.ID, let index = self.items.firstIndex(where: { $0.id == id }) else { return nil }
+    let start = self.rowStart(index)
+    var position = self.origin, size = self.getSize()
+    position[self.axis] += start
+    size[self.axis] = self.rowStart(index + 1) - start - (index + 1 < self.items.count ? self.spacing : 0)
+    return (position, size)
   }
 
   /// The element of item `id`'s row, when it has been built.

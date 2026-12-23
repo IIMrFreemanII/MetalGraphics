@@ -53,10 +53,14 @@ final class SceneBatchGPUTests: XCTestCase {
     return next.objects
   }
 
-  private func picture(_ objects: [SceneObject], _ gpu: SceneGPU, mode: StudioMode = .realtime, selected: UUID? = nil) throws -> [UInt8] {
+  private func picture(
+    _ objects: [SceneObject], _ gpu: SceneGPU, mode: StudioMode = .realtime, shading: SceneShading = .lit, selected: UUID? = nil,
+    hidden: Set<UUID> = []
+  ) throws -> [UInt8] {
     let scene = RenderScene(objects: objects, lights: [SceneLight(kind: .directional, direction: [-0.4, 0.8, 0.5], intensity: 2)])
-    var options = SceneDrawOptions(grid: false)
+    var options = SceneDrawOptions(shading: shading, grid: false)
     options.studio.mode = mode
+    options.hidden = hidden
     let camera = OrbitCamera(target: [0, 0.3, 0], distance: 3.5, yaw: 0.5, pitch: 0.5)
     let frame = try gpu.render(scene: scene, camera: camera, selected: selected, options: options, pixelSize: size)
     XCTAssertTrue(try XCTUnwrap(frame.readyEvent).wait(untilSignaledValue: frame.readyValue, timeoutMS: 5000))
@@ -70,6 +74,51 @@ final class SceneBatchGPUTests: XCTestCase {
     command.commit()
     command.waitUntilCompleted()
     return Array(UnsafeBufferPointer(start: bytes.contents().assumingMemoryBound(to: UInt8.self), count: bytes.length))
+  }
+
+  /// A hidden part is gone from the picture, its shadow and its reflection too, as if it were not in the
+  /// scene, and the geometry of the others is not prepared again.
+  func testHiddenPartsAreGoneWithoutPreparingTheScene() throws {
+    let pose = try pose()
+    pose.evaluate(SceneTransform(), tick: 0)
+    let objects = pose.objects
+    let hidden = Set([objects[1].id, objects[3].id])
+    let rest = objects.filter { !hidden.contains($0.id) }
+    let views: [(StudioMode, SceneShading)] = [
+      (.classic, .lit), (.realtime, .lit), (.pathTraced, .lit), (.classic, .solid), (.realtime, .solid), (.classic, .xray), (.realtime, .meshlets),
+    ]
+    for (mode, shading) in views {
+      gpu = try SceneGPU(device: device)
+      let whole = try picture(objects, gpu, mode: mode, shading: shading)
+      let built = gpu.geometryBuilds
+      let without = try picture(objects, gpu, mode: mode, shading: shading, hidden: hidden)
+      XCTAssertEqual(gpu.geometryBuilds, built, "\(mode) \(shading)")
+      if shading == .meshlets { continue }  // Its colours count the groups of the whole scene.
+      let expected = try picture(rest, SceneGPU(device: device), mode: mode, shading: shading)
+      XCTAssertLessThan(differing(without, expected), size.x * size.y / 500, "\(mode) \(shading)")
+      XCTAssertGreaterThan(differing(without, whole), 60, "\(mode) \(shading)")
+      XCTAssertLessThan(differing(try picture(objects, gpu, mode: mode, shading: shading), whole), size.x * size.y / 500, "\(mode) \(shading)")
+    }
+    // Nothing left: an empty picture, not an error.
+    let none = try picture(objects, gpu, hidden: Set(objects.map(\.id)))
+    XCTAssertEqual(none, try picture([], SceneGPU(device: device)))
+  }
+
+  func testHiddenPartsAreClickedThrough() throws {
+    let pose = try pose()
+    pose.evaluate(SceneTransform(), tick: 0)
+    let scene = RenderScene(objects: pose.objects)
+    let camera = OrbitCamera(target: [0.2, 0.7, 0], distance: 3.5, yaw: 0, pitch: 1.4), size = SIMD2<Float>(256, 192)
+    let all = try gpu.selectThrough(scene: scene, camera: camera, viewportSize: size, from: size / 2, to: size / 2)
+    XCTAssertGreaterThan(all.count, 1)
+    XCTAssertEqual(camera.pick(at: size / 2, viewportSize: size, scene: scene), all[0])
+    XCTAssertEqual(camera.pick(at: size / 2, viewportSize: size, scene: scene, hiding: [all[0]]), all[1])
+    XCTAssertEqual(
+      try gpu.selectThrough(scene: scene, camera: camera, viewportSize: size, from: size / 2, to: size / 2, hiding: [all[0]]), Array(all.dropFirst()))
+  }
+
+  private func differing(_ a: [UInt8], _ b: [UInt8]) -> Int {
+    stride(from: 0, to: a.count, by: 4).filter { i in (0..<3).contains { abs(Int(a[i + $0]) - Int(b[i + $0])) > 6 } }.count
   }
 
   /// Draws `objects` as they are and with nothing known about their bodies, and compares.

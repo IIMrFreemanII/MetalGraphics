@@ -123,7 +123,13 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
 - **`EditableListRow(label, badge:, badgeColor:, detail:, selected:)`**: a 26 pt `ListRow` with a
   `KindBadge` that `beginEditing()` swaps for a `TextField` holding the label, all selected: Return
   or focus leaving calls `onRename`, Escape cancels. `wrapRow { $0.draggable(…).contextMenu(…) }`
-  wraps the normal row before it mounts; `onActivate` is the row's.
+  wraps the normal row before it mounts; `onActivate` is the row's. In a tree, `arrowColumn: true`
+  gives it a `TreeRow`'s arrow before the badge (`expanded:`, `setExpanded`, `onToggle`).
+- **`TreeRow(label, detail:, depth:, expanded:, selected:, visibility:)`**: a row of a tree over a
+  `ListRow`: 14 pt further in for each level, a 12 pt arrow column (empty when `expanded` is nil), the
+  label, a count, and an eye that shows while the row is hovered. A `.hidden` row keeps a struck eye
+  and a `.tertiaryLabel` label, a `.partial` one an open eye. It reports `onActivate`, `onToggle` and
+  `onEye`; its arrow and eye are "Open …" and "Hide …" to automation. Put the rows in a `LazyVStack`.
 - **`DockPanelKind(..., tabStyle: .rail)`**: a dock group as an icon rail, a 40 pt column of 28 pt
   tiles (selected on `.selection` with an `.accent` icon) beside the shown panel; clicking the shown
   tile collapses it to the column (`DockRail` story, `docs/Docking.md`). Its icons: `ThemeIcon`

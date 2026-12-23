@@ -675,7 +675,16 @@ enum ElementCatalog {
     "EditableListRow": TypeSpec(
       name: "EditableListRow",
       args: [ArgSpec(nil, "setLabel"), ArgSpec("badge", nil), ArgSpec("badgeColor", nil),
-             ArgSpec("detail", "setDetail"), ArgSpec("selected", "setSelected"), ArgSpec("height", nil)],
+             ArgSpec("detail", "setDetail"), ArgSpec("selected", "setSelected"), ArgSpec("height", nil),
+             ArgSpec("arrowColumn", nil), ArgSpec("expanded", "setExpanded")],
+      arity: .leaf
+    ),
+    // `visibility:` is constant: a row made without an eye has no place for one.
+    "TreeRow": TypeSpec(
+      name: "TreeRow",
+      args: [ArgSpec(nil, "setLabel"), ArgSpec("detail", "setDetail"), ArgSpec("depth", nil),
+             ArgSpec("expanded", "setExpanded"), ArgSpec("selected", "setSelected"), ArgSpec("visibility", nil),
+             ArgSpec("height", nil), ArgSpec("accessibilityLabel", nil)],
       arity: .leaf
     ),
     "SidebarLink": TypeSpec(

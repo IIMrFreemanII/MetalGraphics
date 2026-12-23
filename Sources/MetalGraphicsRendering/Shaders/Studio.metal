@@ -109,7 +109,8 @@ static bool survivesFrustum(uint id, uint2 job, constant Frame& f, device const 
   float4 b = batches[job.y].sphere;
   b.xyz += copy.xyz;
   float4x4 m = transpose(f.vp * objects[uint(copy.w)].model);
-  bool visible = id < c.world.w;
+  // `flags.w` marks an object the viewport hides.
+  bool visible = id < c.world.w && objects[uint(copy.w)].flags.w == 0;
   if (c.sky.w > 0) {
     float4 planes[] = {m[3]+m[0], m[3]-m[0], m[3]+m[1], m[3]-m[1], m[2], m[3]-m[2]};
     for (uint i=0;i<6;i++)

@@ -125,6 +125,17 @@ The first version for apps in repositories of their own.
   it leaves (hover picking); `PointerHandlers.init()` is public for elements of other modules.
 - `ListRow.flash(_:)` and `EditableListRow.flash(_:)`: an accent highlight that fades, for a row
   whose item was chosen elsewhere; its duration is the theme's new `motion.flash`.
+- Trees: `TreeRow` (`TreeRowVisibility`, `TreeRowMetrics`), a list row with an arrow, a level, a count
+  and an eye, and `EditableListRow(arrowColumn:expanded:)` with `setExpanded` and `onToggle` for the
+  row a tree hangs from.
+- `SceneDrawOptions.hidden`, and `hiding:` on `OrbitCamera.pick`, `hit` and `SceneGPU.selectThrough`: objects a viewport
+  leaves out while they stay in the scene, so hiding one prepares no geometry again.
+- `Input.optionPressed` beside `shiftPressed` and `commandPressed`.
+- `ScrollViewProxy.scrollTo` reaches a lazy stack's rows that are not built, by their item's id.
+- Areas of an assembly: `Part(group: "Left arm/Forearm")` says where in the object a part belongs, for
+  a tree of its parts, and `Assembly(_:groups:)` the order to list them in. `AssemblyDefinition.parts` lists the parts with their joint, group, mesh and
+  size, and `AssemblyDefinition.objectID(of:in:)` names the scene object a placed assembly's part is
+  drawn as. Files and recipes without groups are unchanged.
 - Added: `PaneHeader` (a panel's 36 pt header row: title, detail, trailing control, hairline;
   `PaneHeaderMetrics`), `EditableListRow` (a `ListRow` with a `KindBadge` that renames in place),
   `MenuSectionHeader` and `Submenu` for `Menu`, `MenuPanel` and `.contextMenu { }` (with
@@ -189,6 +200,8 @@ The first version for apps in repositories of their own.
 
 ### Fixed
 
+- `OrbitCamera.pick` and `hit` found cloth and skinned meshes where they were made rather than where their
+  motion had them: a click went through a cape, or missed a moving figure's arm.
 - Once an app's own agent tools had used `AutomationHost.inProcess` (`AgentUITools`, an app's `ui_*` tools), every
   later `AutomationHost.settle()` of the app's commands waited for every window to go idle, up to 2 s: a window
   playing a video is never idle, so each such command could take the 2 s, and AIStudio's smoke run took three times

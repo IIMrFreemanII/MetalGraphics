@@ -123,7 +123,7 @@ enum PickerStories {
 }
 
 enum ListStories {
-  static let all: [ComponentStories] = [listRow, editableListRow, kindBadge, insertionLine, table, paneHeader]
+  static let all: [ComponentStories] = [listRow, treeRow, editableListRow, kindBadge, insertionLine, table, paneHeader]
 
   static let listRow = ComponentStories(
     .lists, "ListRow", summary: "A row of a sidebar, tree, outline or list: fixed height, inset, rounded highlight on hover and when selected. With a label, a subtitle, a detail and a status square.",
@@ -182,6 +182,69 @@ enum ListStories {
       parts.append("action: { open() }")
       let badge = args.option("badge")
       return "ListRow(\(parts.joined(separator: ", "))" + (badge == "none" ? ")" : ", content: {\n  KindBadge(\"\(badge)\", color: KindBadge.color(forLetter: \"\(badge)\"))\n})")
+    }
+  )
+
+  static let treeRow = ComponentStories(
+    .lists, "TreeRow", summary: "A row of a tree: an arrow that opens it, its label, a count, and an eye that hides what it stands for. The eye shows while the row is hovered, and stays once something is hidden.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Layout/TreeRow.swift",
+    args: [
+      ArgType("label", .text, .text("Forearm"), "Its label."),
+      ArgType("detail", .text, .text("5"), "At the trailing edge: how many are inside."),
+      ArgType("depth", .number(0 ... 4, step: 1), .number(1), "Its level: 14 pt further in each."),
+      ArgType("arrow", .options(["none", "closed", "open"]), .option("closed"), "Its arrow; none for a row with nothing inside."),
+      ArgType("eye", .options(["none", "shown", "hidden", "partial"]), .option("shown"), "Its eye; partial when some of what is inside is hidden."),
+      ArgType("selected", .bool, .bool(false), "Highlighted."),
+      ArgType("tree", .bool, .bool(false), "A small tree of rows instead of one."),
+    ],
+    stories: [
+      Story("Tree", ["tree": .bool(true)]),
+      Story("Group"),
+      Story("Selected", ["label": .text("Ulna"), "detail": .text(""), "arrow": .option("none"), "selected": .bool(true)]),
+      Story("Hidden", ["eye": .option("hidden")]),
+    ],
+    render: { args, context in
+      func row(
+        _ label: String, _ detail: String?, _ depth: Int, _ expanded: Bool?, _ visibility: TreeRowVisibility?,
+        _ selected: Bool = false
+      ) -> TreeRow {
+        let row = TreeRow(label, detail: detail, depth: depth, expanded: expanded, selected: selected, visibility: visibility)
+        row.onActivate = { _ in context.action("tapped \(label)")() }
+        row.onToggle = { _ in context.action("toggled \(label)")() }
+        row.onEye = { _ in context.action("eye of \(label)")() }
+        return row
+      }
+      guard !args.bool("tree") else {
+        return VStack(alignment: .leading, spacing: 0) {
+          row("Head", "6", 0, false, .shown)
+          row("Left arm", "26", 0, true, .partial)
+          row("Shoulder", "2", 1, false, .shown)
+          row("Forearm", "5", 1, true, .partial)
+          row("Ulna", nil, 2, nil, .shown, true)
+          row("Wrist ring", nil, 2, nil, .hidden)
+          row("Hand", "16", 1, false, .hidden)
+        }.frame(width: 280)
+      }
+      let eye: TreeRowVisibility? = switch args.option("eye") {
+      case "shown": .shown
+      case "hidden": .hidden
+      case "partial": .partial
+      default: nil
+      }
+      let arrow: Bool? = args.option("arrow") == "none" ? nil : args.option("arrow") == "open"
+      return row(
+        args.string("label"), args.string("detail").isEmpty ? nil : args.string("detail"), Int(args.number("depth")),
+        arrow, eye, args.bool("selected")
+      ).frame(width: 280)
+    },
+    snippet: { args in
+      var parts = [swiftString(args.string("label"))]
+      if !args.string("detail").isEmpty { parts.append("detail: \(swiftString(args.string("detail")))") }
+      if args.number("depth") != 0 { parts.append("depth: \(Int(args.number("depth")))") }
+      if args.option("arrow") != "none" { parts.append("expanded: \(args.option("arrow") == "open")") }
+      if args.bool("selected") { parts.append("selected: true") }
+      if args.option("eye") != "none" { parts.append("visibility: .\(args.option("eye"))") }
+      return "let row = TreeRow(\(parts.joined(separator: ", ")))\nrow.onToggle = { _ in open() }\nrow.onEye = { _ in hide() }"
     }
   )
 

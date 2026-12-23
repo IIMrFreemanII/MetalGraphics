@@ -54,6 +54,7 @@ private struct Placement: Sendable {
   /// As the recipe has it, and its name there when it has one.
   let material: SceneMaterial
   var materialID: String?
+  var group: String?
 }
 
 private final class MeshBakes: @unchecked Sendable {
@@ -325,6 +326,13 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
       guard let parent = index[part.parent], validID(part.name), validVector(part.position),
         validVector(part.rotation), validVector(part.size), part.size.min() > 0
       else { throw StudioError.invalid("Invalid placement or parent of \(part.id)") }
+      if let group = part.group {
+        guard validID(group), group.split(separator: "/", omittingEmptySubsequences: false).allSatisfy({
+          !$0.trimmingCharacters(in: .whitespaces).isEmpty
+        }) else {
+          throw StudioError.invalid("Invalid group of \(part.id): use names with a slash between, as Left arm/Forearm.")
+        }
+      }
       var mesh: SceneMesh?
       let shape: SceneShape
       switch part.shape {
@@ -339,7 +347,7 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
         Placement(
           parent: parent, local: Frame(p: part.position, q: rotation(part.rotation)), key: part.id,
           size: part.size, shape: shape, mesh: mesh, name: part.name, material: material,
-          materialID: part.material))
+          materialID: part.material, group: part.group))
     }
     actions = try plan.binding(placements.map { $0.mesh }, rest)
     self.id = id
@@ -358,6 +366,45 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     self.materials = materials
     materialIDs = recipe.nodes.compactMap { if case .material(let m) = $0 { m.id } else { nil } }
   }
+  /// A part of the assembly, for a list of what it consists of.
+  public struct PartInfo: Sendable {
+    public let id, name: String
+    /// The joint or socket it sits on, as an index into `frameIDs`.
+    public let frame: Int
+    /// `Part.group`, or the one that all grouped parts on its joint share.
+    public let group: String?
+    /// The named material it wears, and its material when it has one of its own.
+    public let materialID: String?
+    public let material: SceneMaterial
+    /// Nil for a box or a sphere.
+    public let mesh: SceneMesh?
+    public let shape: SceneShape
+    public let size: SIMD3<Float>
+  }
+
+  /// The parts in the recipe's order. Built anew for each call: keep the result.
+  public var parts: [PartInfo] {
+    var groups = [Int: Set<String>]()
+    for p in placements { if let group = p.group { groups[p.parent, default: []].insert(group) } }
+    return placements.map { p in
+      PartInfo(
+        id: p.key, name: p.name, frame: p.parent, group: p.group ?? groups[p.parent].flatMap { $0.count == 1 ? $0.first : nil },
+        materialID: p.materialID, material: p.material, mesh: p.mesh, shape: p.shape, size: p.size)
+    }
+  }
+
+  /// The scene object that a part is drawn as, for the assembly placed as object `root`. What is
+  /// attached to a socket is the part "@socket/" and the socket's name.
+  public static func objectID(of part: String, in root: UUID) -> UUID {
+    var bytes = root.uuid
+    var hash: UInt64 = 14_695_981_039_346_656_037
+    for b in part.utf8 { hash = (hash ^ UInt64(b)) &* 1_099_511_628_211 }
+    withUnsafeMutableBytes(of: &bytes) { raw in
+      for i in 0..<8 { raw[8 + i] ^= UInt8(truncatingIfNeeded: hash >> (i * 8)) }
+    }
+    return UUID(uuid: bytes)
+  }
+
   /// The names of the materials its parts wear, by part.
   public var partMaterials: [String: String] {
     Dictionary(placements.compactMap { p in p.materialID.map { (p.key, $0) } }, uniquingKeysWith: { a, _ in a })
@@ -581,13 +628,7 @@ public final class AssemblyPose {
     self.placements = placements
     var ids = Set<UUID>()
     for part in placements {
-      var bytes = root.id.uuid
-      var hash: UInt64 = 14_695_981_039_346_656_037
-      for b in part.key.utf8 { hash = (hash ^ UInt64(b)) &* 1_099_511_628_211 }
-      withUnsafeMutableBytes(of: &bytes) { raw in
-        for i in 0..<8 { raw[8 + i] ^= UInt8(truncatingIfNeeded: hash >> (i * 8)) }
-      }
-      let id = UUID(uuid: bytes)
+      let id = AssemblyDefinition.objectID(of: part.key, in: root.id)
       guard ids.insert(id).inserted else { throw StudioError.invalid("Conflicting part identity.") }
       var child = SceneObject(
         shape: part.shape, name: root.name + " / " + part.name, id: id,
