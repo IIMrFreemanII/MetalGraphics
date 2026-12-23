@@ -10,6 +10,8 @@ public enum SurfaceConstructionError: LocalizedError {
   case thinWall(first: Int, second: Int, distance: Double)
   case nonTransverse
   case convergence
+  /// The outline or the panel turns tighter than the rounded edge or the wall allows.
+  case tight(at: SIMD3<Float>)
   public var errorDescription: String? {
     switch self {
     case .contour: return "Use simple, disjoint loops with holes strictly inside the outer contour."
@@ -18,6 +20,9 @@ public enum SurfaceConstructionError: LocalizedError {
     case .thinWall(let a, let b, let d): return "Shell faces \(a) and \(b) are only \(d) apart."
     case .nonTransverse: return "The surfaces do not have a unique transverse contact direction."
     case .convergence: return "The contact solver could not meet the requested tolerance."
+    case .tight(let p):
+      return
+        "The outline or the panel turns too tightly for this edge or wall near (\(p.x), \(p.y), \(p.z)). Round it more, or use a smaller radius or thickness."
     }
   }
 }
@@ -388,6 +393,306 @@ extension SurfacePanel {
     return Geometry(surface: PolygonSurface(points: pts, primitives: faces))
   }
 
+  /// An outline for `trimmedShell`: points along the panel at most `spacing` apart in model units,
+  /// closer in turns, with the corners of `points` rounded. A corner starts to turn `rounding`
+  /// before it and ends as far behind it, so an outline narrower than twice that loses its shape.
+  public func outline(_ points: [UV], spacing: Float, rounding: Float = 0) throws -> [UV] {
+    try traced(points, spacing: spacing, step: spacing, radius: { _ in 0 }, reach: { _, _ in rounding })
+      .map(\.uv)
+  }
+
+  /// The outline with the edge radius at each of its points. The radius changes by at most half of
+  /// the way along the outline, so a fine seam and a thick rim meet without a fold. `reach` says how
+  /// far before a corner it starts to turn; `sharpness` is 1 up to a right angle and then grows with
+  /// the turn, so that the rounded corner keeps the same radius.
+  fileprivate func traced(
+    _ points: [UV], spacing: Float, step: Float, radius: (UV) -> Float, slit: Bool = false,
+    reach: (_ radius: Float, _ sharpness: Float) -> Float
+  ) throws -> [(uv: UV, radius: Float)] {
+    guard points.count >= 3, points.count <= 4096, spacing > 0, spacing.isFinite,
+      points.allSatisfy({ $0.x.isFinite && $0.y.isFinite })
+    else { throw SurfaceConstructionError.contour }
+    // Straight runs of the outline may cross a curved panel: measure them in short steps.
+    let ring = points.indices.flatMap { i -> [UV] in
+      let a = points[i]
+      let b = points[(i + 1) % points.count]
+      let steps = max(1, min(256, Int(distance(point(a.x, a.y), point(b.x, b.y)) / step) + 1))
+      return (0..<steps).map { a + (b - a) * (Float($0) / Float(steps)) }
+    }
+    let places = ring.map { point($0.x, $0.y) }
+    var along: [Float] = [0]
+    along.reserveCapacity(ring.count + 1)
+    for i in ring.indices {
+      along.append(along[i] + distance(places[i], places[(i + 1) % ring.count]))
+    }
+    let total = along[ring.count]
+    guard total.isFinite, total > 0, total / spacing <= 4096 else {
+      throw SurfaceConstructionError.contour
+    }
+    // The running integral of the outline gives the mean over any stretch of it at once.
+    var sums = [SIMD2<Double>.zero]
+    sums.reserveCapacity(ring.count + 1)
+    for i in ring.indices {
+      let mean = SIMD2<Double>(ring[i] + ring[(i + 1) % ring.count]) * 0.5
+      sums.append(sums[i] + mean * Double(along[i + 1] - along[i]))
+    }
+    func limited(_ values: [Float], _ slope: Float) -> [Float] {
+      var v = values
+      let n = v.count
+      for i in 0..<(2 * n) {
+        let j = i % n
+        let k = (i + 1) % n
+        v[k] = min(v[k], v[j] + (along[j + 1] - along[j]) * slope)
+      }
+      for i in (0..<(2 * n)).reversed() {
+        let j = i % n
+        v[j] = min(v[j], v[(j + 1) % n] + (along[j + 1] - along[j]) * slope)
+      }
+      return v
+    }
+    let raw = ring.map(radius)
+    var radii = limited(raw, 0.5)
+    var reaches = limited(raw.map { reach($0, 1) }, 0.3)
+    let n = ring.count
+    var thin = radii
+    for i in ring.indices {
+      let a = places[i] - places[(i + n - 1) % n]
+      let b = places[(i + 1) % n] - places[i]
+      let sizes = length(a) * length(b)
+      guard sizes > 0 else { continue }
+      // Half the turn: a mean over ±w leaves a radius of w cos² / sin of it.
+      let cosine = max(0.05, (1 + dot(a, b) / sizes) / 2)
+      let sharpness = (1 - cosine).squareRoot() / cosine * Float(0.5).squareRoot()
+      guard sharpness > 1.01 else { continue }
+      let wanted = min(total * 0.1, reach(radii[i], sharpness))
+      for way in [1, n - 1] {
+        var k = i
+        var gone: Float = 0
+        while gone < wanted {
+          reaches[k] = max(reaches[k], wanted - gone * 0.3)
+          // A thicker edge waits until the corner is behind it.
+          thin[k] = min(thin[k], radii[i] * 1.1)
+          let next = (k + way) % n
+          let edge = way == 1 ? k : next
+          gone += along[edge + 1] - along[edge]
+          k = next
+        }
+        while reaches[k] < wanted - gone * 0.3 {
+          reaches[k] = wanted - gone * 0.3
+          let next = (k + way) % n
+          let edge = way == 1 ? k : next
+          gone += along[edge + 1] - along[edge]
+          k = next
+        }
+      }
+    }
+    radii = limited(thin, 0.5)
+    func place(_ distance: Float) -> (uv: UV, sum: SIMD2<Double>, radius: Float, reach: Float) {
+      let turns = floor(distance / total)
+      let d = distance - turns * total
+      var lo = 0
+      var hi = ring.count - 1
+      while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if along[mid] <= d { lo = mid } else { hi = mid - 1 }
+      }
+      let a = ring[lo]
+      let b = ring[(lo + 1) % ring.count]
+      let t = (d - along[lo]) / max(along[lo + 1] - along[lo], 1e-12)
+      let p = a + (b - a) * t
+      let part = SIMD2<Double>(a + p) * 0.5 * Double(d - along[lo])
+      let next = (lo + 1) % ring.count
+      return (
+        p, sums[lo] + part + sums[ring.count] * Double(turns),
+        radii[lo] + (radii[next] - radii[lo]) * t, reaches[lo] + (reaches[next] - reaches[lo]) * t
+      )
+    }
+    func rounded(_ d: Float) -> (uv: UV, point: Point, radius: Float, reach: Float) {
+      let p = place(d)
+      let w = p.reach
+      guard w > 0 else { return (p.uv, point(p.uv.x, p.uv.y), p.radius, 0) }
+      let mean = (place(d + w).sum - place(d - w).sum) / Double(2 * w)
+      let uv = UV(Float(mean.x), Float(mean.y))
+      return (uv, point(uv.x, uv.y), p.radius, w)
+    }
+    // Where nothing is rounded, a corner keeps its own point.
+    var stops = [Float(0)]
+    for i in ring.indices.dropFirst() where reaches[i] <= 0 {
+      let n = ring.count
+      let bend = dot(
+        normalize(places[i] - places[i - 1]), normalize(places[(i + 1) % n] - places[i]))
+      if bend < 0.97 { stops.append(along[i]) }
+    }
+    stops.append(total)
+    var result = [(uv: UV, radius: Float)]()
+    func add(_ from: Float, _ a: Point, _ to: Float, _ b: Point, _ depth: Int) {
+      let middle = (from + to) / 2
+      let m = rounded(middle)
+      let left = m.point - a
+      let right = b - m.point
+      let sizes = length(left) * length(right)
+      // The two sides of a slit must follow its bends more closely than it is wide.
+      let turned = sizes > 0 && dot(left, right) < sizes * (slit ? 0.996 : 0.985)
+      if depth < 5, turned, slit || m.reach > 0 && to - from > m.reach * 0.2 {
+        add(from, a, middle, m.point, depth + 1)
+        result.append((m.uv, m.radius))
+        add(middle, m.point, to, b, depth + 1)
+      }
+    }
+    for (from, to) in zip(stops, stops.dropFirst()) where to - from > total * 1e-6 {
+      let count = max(stops.count > 2 ? 1 : 8, Int((max(to - from, 0) / spacing).rounded(.up)))
+      var last = rounded(from)
+      for k in 1...count {
+        let end = from + (to - from) * Float(k) / Float(count)
+        let next = rounded(end)
+        result.append((last.uv, last.radius))
+        add(end - (to - from) / Float(count), last.point, end, next.point, 0)
+        last = next
+      }
+    }
+    guard result.count <= 4096 else { throw SurfaceConstructionError.contour }
+    return result
+  }
+
+  /// A closed shell cut from the panel along a free outline, with openings, an even wall and
+  /// rounded edges. `spacing` is the size of its triangles in model units; `gap` pulls the outer
+  /// outline in by half its width, so that two panels which share an outline leave a seam. The
+  /// outside is the du × dv side, or the other one when `flipped`.
+  ///
+  /// `edge` gives another radius by the place on the outline, in the panel's parameters: a seam
+  /// between two panels stays fine where it runs into a thick rounded rim. `seam` gives a narrower
+  /// gap than `gap` the same way: hairline seams on a plate which stands clear of its other
+  /// neighbours. Both plates at a seam must give it the same width there.
+  ///
+  /// An opening narrower than its two rounded edges is a slit, a fine line cut into the plate. It
+  /// keeps its width and its ends: they are not rounded here, so give them round.
+  ///
+  /// Outlines go through `outline(_:spacing:rounding:)` here. By default corners are rounded just
+  /// enough for the edge. An outline that still turns tighter than its edge, or a panel that bends
+  /// tighter than the wall, is refused with the place. Faces far apart along the shell are not
+  /// tested for contact. The panel is also sampled about one `spacing` outside the outline.
+  public func trimmedShell(
+    outer: [UV], holes: [[UV]] = [], thickness: Float, radius: Float = 0, gap: Float = 0,
+    spacing: Float, rounding: Float? = nil, segments: Int = 4, flipped: Bool = false,
+    edge: ((UV) -> Float)? = nil, seam: ((UV) -> Float)? = nil
+  ) throws -> Geometry {
+    if flipped {
+      func turned(_ loop: [UV]) -> [UV] { loop.map { UV($0.y, $0.x) } }
+      return try SurfacePanel { self.point($1, $0) }.trimmedShell(
+        outer: turned(outer), holes: holes.map(turned), thickness: thickness, radius: radius,
+        gap: gap, spacing: spacing, rounding: rounding, segments: segments,
+        edge: edge.map { f in { f(UV($0.y, $0.x)) } },
+        seam: seam.map { f in { f(UV($0.y, $0.x)) } })
+    }
+    guard thickness > 0, thickness.isFinite, radius >= 0, radius * 2 <= thickness, gap >= 0,
+      gap.isFinite, spacing > 0, spacing.isFinite, (1...32).contains(segments), holes.count <= 512,
+      rounding.map({ $0 >= 0 && $0.isFinite }) ?? true
+    else { throw GeometryInputError.points }
+    func rolled(_ p: UV) -> Float {
+      guard let r = edge?(p), r.isFinite else { return radius }
+      // An edge that is sharp in places keeps a hair of roundness there, for the rows of its rim.
+      return max(thickness * 0.05, min(thickness / 2, r))
+    }
+    func pulled(_ p: UV) -> Float {
+      guard let w = seam?(p), w.isFinite else { return gap * 0.5 }
+      return max(0, min(gap, w)) * 0.5
+    }
+    func isSlit(_ loop: [UV]) -> Bool {
+      let p = loop.map { point($0.x, $0.y) }
+      var area = Point.zero
+      var around: Float = 0
+      for i in p.indices {
+        let next = p[(i + 1) % p.count]
+        area += cross(p[i] - p[0], next - p[0]) / 2
+        around += distance(p[i], next)
+      }
+      return 2 * length(area) < around * 2 * rolled(loop[0])
+    }
+    let edges = try ([outer] + holes).enumerated().map { i, raw -> ShellEdge in
+      let slit = i > 0 && isSlit(raw)
+      var loop = try traced(
+        raw, spacing: spacing, step: edge == nil && seam == nil ? spacing : spacing / 4, radius: rolled,
+        slit: slit
+      ) { rounding == 0 || slit ? 0 : max(2 * ($0 + gap * 0.5) * $1, rounding ?? 0) }
+      var area: Float = 0
+      for i in loop.indices {
+        let a = loop[i].uv - loop[0].uv
+        let b = loop[(i + 1) % loop.count].uv - loop[0].uv
+        area += a.x * b.y - a.y * b.x
+      }
+      if area < 0 { loop.reverse() }
+      while true {
+        let edge = try ShellEdge(
+          self, loop.map(\.uv), outwards: i == 0 ? 1 : -1, radii: loop.map(\.radius),
+          gaps: loop.map { i == 0 ? pulled($0.uv) : 0 }, reach: spacing)
+        let spare = edge.spare(self, within: spacing * 0.1, segments: segments)
+        if spare.isEmpty || loop.count - spare.count < 8 { return edge }
+        for k in spare.reversed() { loop.remove(at: k) }
+      }
+    }
+    let sheet = try ShellSheet(self, edges.map(\.uv), spacing: spacing)
+    let count = sheet.uv.count
+    var pts = [Point]()
+    pts.reserveCapacity(2 * count + 2 * (segments + 1) * edges.reduce(0) { $0 + $1.uv.count })
+    var below = [Point]()
+    below.reserveCapacity(count)
+    for uv in sheet.uv {
+      let f = try ShellFrame(self, uv, spacing)
+      pts.append(f.point)
+      below.append(f.point - f.normal * thickness)
+    }
+    pts += below
+    var faces = sheet.faces
+    faces.reserveCapacity(2 * faces.count + 8 * segments * edges.count)
+    for f in sheet.faces { faces.append([f[0] + count, f[2] + count, f[1] + count]) }
+    for (k, edge) in edges.enumerated() {
+      let rim = sheet.rims[k]
+      var rows = [rim]
+      // Two quarter circles, one from each skin, meet the straight part of the wall between them.
+      if edge.radii.contains(where: { $0 > 0 }) {
+        let straight = thickness - 2 * edge.radii.max()! > thickness * 1e-3
+        for step in (1...(2 * segments)) where step != segments + 1 || straight {
+          let upper = step <= segments
+          let a = Float(upper ? step : 2 * segments + 1 - step) / Float(segments) * .pi / 2
+          rows.append((0..<rim.count).map { pts.count + $0 })
+          for i in rim.indices {
+            let r = edge.radii[i]
+            let drop = r * (1 - cos(a))
+            pts.append(
+              pts[rim[i]] + edge.away[i] * (r * sin(a)) - edge.normals[i]
+                * (upper ? drop : thickness - drop))
+          }
+        }
+      }
+      rows.append(rim.map { $0 + count })
+      for (a, b) in zip(rows, rows.dropFirst()) {
+        for i in rim.indices {
+          let j = (i + 1) % rim.count
+          if k == 0 {
+            faces.append([a[i], b[i], b[j]])
+            faces.append([a[i], b[j], a[j]])
+          } else {
+            faces.append([a[i], b[j], b[i]])
+            faces.append([a[i], a[j], b[j]])
+          }
+        }
+      }
+    }
+    // The inner skin and the edge may only bend, never turn over.
+    for f in sheet.faces {
+      let out = cross(pts[f[1]] - pts[f[0]], pts[f[2]] - pts[f[0]])
+      let a = pts[f[0] + count]
+      let inside = cross(pts[f[1] + count] - a, pts[f[2] + count] - a)
+      guard dot(out, inside) > 0 else { throw SurfaceConstructionError.tight(at: pts[f[0]]) }
+    }
+    // A corner rounded down to almost nothing leaves triangles too thin to draw.
+    for f in faces {
+      let n = cross(pts[f[1]] - pts[f[0]], pts[f[2]] - pts[f[0]])
+      guard length_squared(n) > 1e-20 else { throw SurfaceConstructionError.tight(at: pts[f[0]]) }
+    }
+    return Geometry(surface: PolygonSurface(points: pts, primitives: faces))
+  }
+
   /// Build the standard variable-radius shell and verify the actual mesh
   /// after all offsets and rim operations. Minimum is skin-to-skin, with
   /// the narrow rolled edge excluded. All faces take part in contact checks.
@@ -523,5 +828,311 @@ extension PolygonSurface {
       }
       try visit(0)
     }
+  }
+}
+
+/// The panel's position, normal and derivatives at one place.
+private struct ShellFrame {
+  let point, normal, du, dv: SIMD3<Float>
+
+  init(_ panel: SurfacePanel, _ uv: SIMD2<Float>, _ reach: Float) throws {
+    // A step of a fraction of a triangle, found from a first guess of the panel's stretch.
+    func slope(_ d: SIMD2<Float>, _ first: Float) throws -> SIMD3<Float> {
+      var h = first
+      for _ in 0..<4 {
+        let v = panel.point(uv.x + d.x * h, uv.y + d.y * h)
+          - panel.point(uv.x - d.x * h, uv.y - d.y * h)
+        let size = length(v)
+        guard size.isFinite else { throw GeometryInputError.points }
+        if size > reach * 0.1, size < reach { return v / (2 * h) }
+        h *= size > reach * 1e-4 ? reach * 0.4 / size : 16
+      }
+      throw SurfaceConstructionError.tight(at: panel.point(uv.x, uv.y))
+    }
+    point = panel.point(uv.x, uv.y)
+    du = try slope([1, 0], 1e-3)
+    dv = try slope([0, 1], 1e-3)
+    let n = cross(du, dv)
+    guard length_squared(n) > length_squared(du) * length_squared(dv) * 1e-6 else {
+      throw SurfaceConstructionError.tight(at: point)
+    }
+    normal = normalize(n)
+  }
+
+  /// The parameter step which moves the surface by `d`, by least squares.
+  func step(_ d: SIMD3<Float>) -> SIMD2<Float> {
+    let a = dot(du, du)
+    let b = dot(du, dv)
+    let c = dot(dv, dv)
+    let r = SIMD2<Float>(dot(du, d), dot(dv, d))
+    return SIMD2<Float>(c * r.x - b * r.y, a * r.y - b * r.x) / (a * c - b * b)
+  }
+}
+
+/// One outline moved into the material, with the way its edge rolls at each point.
+private struct ShellEdge {
+  var uv: [SIMD2<Float>]
+  var normals = [SIMD3<Float>]()
+  /// Along the surface away from the material, longer in corners so that the edge keeps its radius.
+  var away = [SIMD3<Float>]()
+  let radii: [Float]
+
+  init(
+    _ panel: SurfacePanel, _ loop: [SIMD2<Float>], outwards: Float, radii: [Float], gaps: [Float],
+    reach: Float
+  ) throws {
+    uv = loop
+    self.radii = radii
+    let before = loop.map { panel.point($0.x, $0.y) }
+    if (gaps + radii).contains(where: { $0 > 0 }) {
+      try measure(panel, outwards, reach)
+      for i in loop.indices {
+        // The first step is exact on a flat panel. The second corrects for the curve.
+        let goal = before[i] - away[i] * (radii[i] + gaps[i])
+        for _ in 0..<2 {
+          let f = try ShellFrame(panel, uv[i], reach)
+          uv[i] += f.step(goal - f.point)
+        }
+      }
+      for i in loop.indices {
+        let j = (i + 1) % loop.count
+        let a = panel.point(uv[i].x, uv[i].y)
+        let b = panel.point(uv[j].x, uv[j].y)
+        guard dot(b - a, before[j] - before[i]) > length_squared(before[j] - before[i]) * 0.02 else {
+          throw SurfaceConstructionError.tight(at: before[i])
+        }
+      }
+    }
+    try measure(panel, outwards, reach)
+  }
+
+  /// Points so close to a neighbour that a triangle with both neighbours, or on the rim between two,
+  /// is too small to draw.
+  /// Moving an outline into the material shrinks its corners, which brings their points together.
+  func spare(_ panel: SurfacePanel, within reach: Float, segments: Int) -> [Int] {
+    let p = uv.map { panel.point($0.x, $0.y) }
+    var found = [Int]()
+    for i in p.indices.dropLast() where found.last != i - 1 || i == 0 {
+      let a = p[i] - p[(i + p.count - 1) % p.count]
+      let b = p[i + 1] - p[i]
+      let near = min(length(a), length(b))
+      let row = radii[i] * 1.5 / Float(segments)
+      if near < reach, length(cross(a, b)) < 1e-9 || radii[i] > 0 && near * row < 1e-9 {
+        found.append(i)
+      }
+    }
+    return found
+  }
+
+  private mutating func measure(_ panel: SurfacePanel, _ outwards: Float, _ reach: Float) throws {
+    let p = uv.map { panel.point($0.x, $0.y) }
+    let n = p.count
+    normals.removeAll(keepingCapacity: true)
+    away.removeAll(keepingCapacity: true)
+    for i in p.indices {
+      let f = try ShellFrame(panel, uv[i], reach)
+      let before = p[i] - p[(i + n - 1) % n]
+      let after = p[(i + 1) % n] - p[i]
+      let a = normalize(cross(normalize(before), f.normal)) * outwards
+      let b = normalize(cross(normalize(after), f.normal)) * outwards
+      normals.append(f.normal)
+      if dot(a, b) > 0.8 {
+        // A smooth stretch: the nearer neighbour tells more about the direction here.
+        away.append(normalize(a * length(after) + b * length(before)))
+      } else {
+        let middle = a + b
+        guard length_squared(middle) > 0.2 else { throw SurfaceConstructionError.tight(at: p[i]) }
+        let m = normalize(middle)
+        away.append(m / max(0.45, dot(m, a)))
+      }
+    }
+  }
+}
+
+/// The flat side of a shell: a regular grid of the panel, joined to the outlines around it. Long
+/// thin triangles across a curved panel would show as facets.
+private struct ShellSheet {
+  typealias UV = SIMD2<Float>
+  private(set) var uv = [UV]()
+  private(set) var faces = [[Int]]()
+  /// For each outline, the points of the sheet along it.
+  private(set) var rims = [[Int]]()
+
+  init(_ panel: SurfacePanel, _ loops: [[UV]], spacing: Float) throws {
+    var lo = loops[0][0]
+    var hi = lo
+    for p in loops[0] {
+      lo = simd_min(lo, p)
+      hi = simd_max(hi, p)
+    }
+    // Cells as large as `spacing` where the panel stretches most.
+    var size = UV.zero
+    for i in 0...8 {
+      for j in 0...8 {
+        let p = lo + (hi - lo) * UV(Float(i), Float(j)) / 8
+        if let f = try? ShellFrame(panel, p, spacing) {
+          size = simd_max(size, UV(length(f.du), length(f.dv)))
+        }
+      }
+    }
+    let wanted = (hi - lo) * size / spacing
+    guard wanted.x.isFinite, wanted.y.isFinite, wanted.x > 0, wanted.y > 0,
+      wanted.x * wanted.y < 500_000
+    else { throw GeometryInputError.points }
+    let nx = max(1, Int(wanted.x.rounded(.up)))
+    let ny = max(1, Int(wanted.y.rounded(.up)))
+    let cell = (hi - lo) / UV(Float(nx), Float(ny))
+    // From here on everything is flat, in cells.
+    let flat = loops.map { $0.map { ($0 - lo) / cell } }
+
+    // A grid point is free when it lies in the material, away from every outline.
+    let width = nx + 1
+    var free = [Bool](repeating: false, count: width * (ny + 1))
+    for j in 0...ny {
+      let y = Float(j) + 1e-4
+      var cuts = [Float]()
+      for loop in flat {
+        for i in loop.indices {
+          let a = loop[i]
+          let b = loop[(i + 1) % loop.count]
+          if (a.y > y) != (b.y > y) { cuts.append(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)) }
+        }
+      }
+      cuts.sort()
+      for k in stride(from: 0, to: cuts.count - cuts.count % 2, by: 2) {
+        let first = max(0, Int(cuts[k].rounded(.up)))
+        let last = min(nx, Int(cuts[k + 1].rounded(.down)))
+        if first <= last { for i in first...last { free[j * width + i] = true } }
+      }
+    }
+    for loop in flat {
+      for i in loop.indices {
+        let a = loop[i]
+        let b = loop[(i + 1) % loop.count]
+        let steps = Int(distance(a, b) * 2) + 1
+        for s in 0..<steps {
+          let p = a + (b - a) * (Float(s) / Float(steps))
+          let x = Int(p.x.rounded())
+          let y = Int(p.y.rounded())
+          for j in max(0, y - 1)...max(0, min(ny, y + 1)) {
+            for i in max(0, x - 1)...max(0, min(nx, x + 1))
+            where distance_squared(UV(Float(i), Float(j)), p) < 0.4 { free[j * width + i] = false }
+          }
+        }
+      }
+    }
+    var full = [Bool](repeating: false, count: width * (ny + 1))
+    for j in 0..<ny {
+      for i in 0..<nx {
+        let k = j * width + i
+        full[k] = free[k] && free[k + 1] && free[k + width] && free[k + width + 1]
+      }
+    }
+    // Cells which touch the rest at a corner only would pinch the outline of the grid.
+    func holds(_ i: Int, _ j: Int) -> Bool {
+      i >= 0 && j >= 0 && i < nx && j < ny && full[j * width + i]
+    }
+    var changed = true
+    while changed {
+      changed = false
+      for j in 0..<ny {
+        for i in 0..<nx where full[j * width + i] {
+          let sides = (holds(i - 1, j) || holds(i + 1, j)) && (holds(i, j - 1) || holds(i, j + 1))
+          let pinched = [-1, 1].contains { holds(i + $0, j + 1) && !holds(i + $0, j) && !holds(i, j + 1) }
+          if !sides || pinched {
+            full[j * width + i] = false
+            changed = true
+          }
+        }
+      }
+    }
+
+    var ids = [UV: Int]()
+    func index(_ p: UV) -> Int {
+      if let known = ids[p] { return known }
+      ids[p] = uv.count
+      uv.append(lo + p * cell)
+      return uv.count - 1
+    }
+    for (loop, raw) in zip(flat, loops) {
+      rims.append(
+        loop.indices.map { i in
+          let k = index(loop[i])
+          uv[k] = raw[i]
+          return k
+        })
+    }
+    // Walk around the full cells with the material on the left.
+    var next = [SIMD2<Int>: SIMD2<Int>]()
+    for j in 0..<ny {
+      for i in 0..<nx where full[j * width + i] {
+        let a = SIMD2(i, j)
+        let b = SIMD2(i + 1, j)
+        let c = SIMD2(i + 1, j + 1)
+        let d = SIMD2(i, j + 1)
+        let q = [a, b, c, d].map { index(UV(Float($0.x), Float($0.y))) }
+        // Alternate the diagonals, so that no direction stands out in the reflections.
+        if (i + j).isMultiple(of: 2) {
+          faces.append([q[0], q[1], q[2]])
+          faces.append([q[0], q[2], q[3]])
+        } else {
+          faces.append([q[0], q[1], q[3]])
+          faces.append([q[1], q[2], q[3]])
+        }
+        if !holds(i, j - 1) { next[a] = b }
+        if !holds(i + 1, j) { next[b] = c }
+        if !holds(i, j + 1) { next[c] = d }
+        if !holds(i - 1, j) { next[d] = a }
+      }
+    }
+    var stairs = [[UV]]()
+    for start in next.keys.sorted(by: { ($0.y, $0.x) < ($1.y, $1.x) }) {
+      var p = start
+      var loop = [UV]()
+      while let q = next.removeValue(forKey: p) {
+        loop.append(UV(Float(p.x), Float(p.y)))
+        p = q
+      }
+      if loop.count > 2 { stairs.append(loop) }
+    }
+    func area(_ loop: [UV]) -> Float {
+      loop.indices.reduce(0) {
+        let a = loop[$1]
+        let b = loop[($1 + 1) % loop.count]
+        return $0 + a.x * b.y - a.y * b.x
+      }
+    }
+    func inside(_ loop: [UV], _ p: UV) -> Bool {
+      var parity = false
+      for i in loop.indices {
+        let a = loop[i]
+        let b = loop[(i + 1) % loop.count]
+        if (a.y > p.y) != (b.y > p.y), p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) {
+          parity.toggle()
+        }
+      }
+      return parity
+    }
+    func strip(_ outer: [UV], _ holes: [[UV]]) throws {
+      let grid = try ContourGrid(outer: outer, holes: holes, refinement: 0)
+      let map = grid.vertices.map(index)
+      for t in grid.triangles { faces.append(t.map { map[$0] }) }
+    }
+    // The grid's own holes each surround one or more openings. What is left lies between the
+    // outline and the outside of the grid.
+    var open = Set(flat.indices.dropFirst())
+    let islands = stairs.filter { area($0) > 0 }
+    for ring in stairs where area(ring) < 0 {
+      let held = open.filter { inside(ring, flat[$0][0]) }
+      // An island can lie inside a hole of the grid where a neck is too narrow for a cell.
+      let within = islands.filter { $0[0] != ring[0] && inside(ring, $0[0] + 0.5) && !$0.contains(ring[0]) }
+        .filter { area($0) < -area(ring) }
+      open.subtract(held)
+      try strip(ring.reversed(), held.sorted().map { flat[$0] } + within)
+    }
+    let outside = islands.filter { island in
+      !stairs.contains { area($0) < 0 && -area($0) > area(island) && inside($0, island[0] + 0.5) }
+    }
+    try strip(flat[0], outside + open.sorted().map { flat[$0] })
   }
 }

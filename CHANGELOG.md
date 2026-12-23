@@ -42,6 +42,7 @@ The first version for apps in repositories of their own.
 - Raised lettering: `SceneImage.lettering(_:aspect:bevel:rows:font:)` draws a line of text as a height picture with sloped edges, for cast marks and tyre walls. `Lettering.swift` belongs to the files an app compiles live with a recipe.
 - The viewport works out new points of patterned surfaces in two steps, those that lie scattered together: a close-up of a costly pattern draws in half the time while the camera moves. The picture is the same.
 - Named materials in an assembly: `PartMaterial("paint", .clearCoat, …)` beside its parts and `Part(material:)`; `AssemblyDefinition.materials`, `AssemblyInstance.wearing(_:)` to change them on one placed assembly.
+- Shells with rounded edges: `SurfacePanel.trimmedShell(outer:holes:thickness:radius:gap:spacing:rounding:segments:flipped:edge:seam:)` cuts a closed plate with a free outline, openings, an even wall and round edges from a curved body; two plates with the same outline leave a seam as wide as `gap`. `SurfacePanel.outline(_:spacing:rounding:)` returns the rounded outline, `Geometry.turned(_:rounding:sides:segments:axis:at:)` makes rings and shafts. docs/SurfaceConstruction.md.
 - `Extrude(…, rounded:)`: corners and circles shaded as smooth curves, and the bevel a rounded edge. Without it, shapes are unchanged.
 - `Extrude(…, fillet:)`: a rounded edge between a solid and the ones before it, on unions and subtractions. A cut's rim may run over edges sharper than the radius, beside walls and through plates thinner than it, and where the cut only grazes a side. Solids may have a bevel and square corners.
 - Shapes: `RollingFillet.joined(columns:rows:rings:arc:wall:to:)` and `JoinedFillet`, `SurfaceModel.geometry(creaseAngle:)` and `creased(_:)`, `SurfacePanel.trimmedMesh(checksWalls:)`. `rollingFillet` tries other starts itself, `trimmedMesh` merges slivers.
@@ -256,6 +257,7 @@ The first version for apps in repositories of their own.
 ### Breaking
 
 - `AssemblyNode` has a new case, `.material(PartMaterial)`: a `switch` over every case needs it.
+- `SurfaceConstructionError` has a new case, `.tight(at:)`: a `switch` over every case needs it.
 - `RigOperator` has an `.aim` case: a `switch` over it needs one more case. A joint may slide: code that reads
   `Joint.limits` or a drive as degrees checks `Joint.slides`.
 - What a custom element's `sizeThatFits` answers is kept from one layout pass to the next until the element is
