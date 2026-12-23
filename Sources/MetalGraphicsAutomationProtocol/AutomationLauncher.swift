@@ -49,15 +49,26 @@ public final class AutomationLauncher: @unchecked Sendable {
   }
 
   /// The `launch` tool's arguments: `executable` (absolute), `mode`, `width`, `height`, `scale`,
-  /// `theme`, `directory`, `preferences` (isolated or user), `build`, `state`, `persist`, and
+  /// `theme`, `directory`, `preferences` (isolated or user), `build`, `hotReload` (saved Swift
+  /// files and shaders reload in the running app; with `build`, built for it), `state`, `persist`, and
   /// `environment` (extra variables, an object of strings). Returns the session's discovery entry
   /// with `directory`, `log` and, when built or restored, `build` and `restored`.
   public func launch(_ arguments: AutomationValue, suite reusedSuite: String? = nil) throws -> AutomationValue {
-    guard let path = arguments["executable"].string, path.hasPrefix("/") else {
+    guard var path = arguments["executable"].string, path.hasPrefix("/") else {
       throw AutomationError("executable", "Supply the absolute path of a built executable")
     }
+    var arguments = arguments
+    let hotReload = arguments["hotReload"].bool == true
     var built: AutomationValue = .null
-    if arguments["build"].bool == true { built = try build(executable: path) }
+    if arguments["build"].bool == true {
+      built = try build(executable: path, hotReload: hotReload)
+      // A build for hot reload is another file; `relaunch` starts from it.
+      if hotReload, var launch = arguments.object, let made = built["executable"].string {
+        path = made
+        launch["executable"] = .string(made)
+        arguments = .object(launch)
+      }
+    }
     guard FileManager.default.isExecutableFile(atPath: path) else {
       throw AutomationError("executable", "Supply the absolute path of a built executable")
     }
@@ -96,6 +107,7 @@ public final class AutomationLauncher: @unchecked Sendable {
       environment["METALGRAPHICS_CHAT_DIRECTORY"] = directory.appendingPathComponent("chats").path
     }
     if let savedState { environment["METALGRAPHICS_AUTOMATION_STATE"] = savedState }
+    if hotReload { environment["METALGRAPHICS_HOT_RELOAD"] = "1" }
     for key in ["width", "height", "scale"] {
       if let value = arguments[key].number {
         guard value.isFinite, value > 0, value <= (key == "scale" ? 4 : 8192) else { throw AutomationError("size", "Invalid \(key)") }
@@ -251,7 +263,9 @@ public final class AutomationLauncher: @unchecked Sendable {
 
   /// `swift build` of the executable's product in the package that holds it. Fails with the
   /// compiler's errors.
-  public func build(executable: String) throws -> AutomationValue {
+  /// `hotReload` builds it with `Tools/hot-reload-build.py` instead, into the package's
+  /// `.build/xcode` (docs/HotReload.md); `executable` is what that made.
+  public func build(executable: String, hotReload: Bool = false) throws -> AutomationValue {
     let product = URL(fileURLWithPath: executable).lastPathComponent
     var package = URL(fileURLWithPath: executable).deletingLastPathComponent()
     while package.path != "/", !FileManager.default.fileExists(atPath: package.appendingPathComponent("Package.swift").path) {
@@ -260,7 +274,9 @@ public final class AutomationLauncher: @unchecked Sendable {
     guard package.path != "/" else { throw AutomationError("build", "No Package.swift holds \(executable)") }
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = ["swift", "build", "--product", product] + (executable.contains("/release/") ? ["-c", "release"] : [])
+    process.arguments = hotReload
+      ? Self.hotReloadBuild(product)
+      : ["swift", "build", "--product", product] + (executable.contains("/release/") ? ["-c", "release"] : [])
     process.currentDirectoryURL = package
     let pipe = Pipe()
     process.standardOutput = pipe
@@ -274,10 +290,18 @@ public final class AutomationLauncher: @unchecked Sendable {
     guard process.terminationStatus == 0 else {
       var seen = Set<String>()
       let errors = output.split(separator: "\n").map(String.init).filter { $0.contains("error:") && seen.insert($0).inserted }
-      throw AutomationError("build_failed", "swift build --product \(product) failed", details: [
+      throw AutomationError("build_failed", "\(hotReload ? "hot-reload-build.py" : "swift build --product") \(product) failed", details: [
         "errors": .array(errors.prefix(30).map(AutomationValue.string)), "seconds": .number(seconds), "output": .string(String(output.suffix(4000)))])
     }
-    return ["product": .string(product), "seconds": .number(seconds)]
+    guard hotReload else { return ["product": .string(product), "seconds": .number(seconds)] }
+    let made = package.appendingPathComponent(".build/xcode/Build/Products/Debug/" + product)
+    return ["product": .string(product), "seconds": .number(seconds), "executable": .string(made.path)]
+  }
+
+  /// The command that builds `product` for hot reload, run in its package.
+  package static func hotReloadBuild(_ product: String) -> [String] {
+    let library = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    return ["python3", library.appendingPathComponent("Tools/hot-reload-build.py").path, product]
   }
 
   /// Rebuilds (unless `build: false`), saves the session's state (unless `state: false`), quits it
@@ -291,7 +315,7 @@ public final class AutomationLauncher: @unchecked Sendable {
     let start = Date()
     var built: AutomationValue = .null
     if arguments["build"].bool != false, let executable = launch["executable"]?.string {
-      built = try build(executable: executable)
+      built = try build(executable: executable, hotReload: launch["hotReload"]?.bool == true)
     }
     var statePath: String?
     var stateError: AutomationValue = .null

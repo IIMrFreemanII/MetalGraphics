@@ -31,7 +31,7 @@ A launched session's preferences are its own, live too: `METALGRAPHICS_DEFAULTS_
 | Tool | Arguments and behavior |
 | --- | --- |
 | `apps` | Lists enabled app instances with session, mode and process ID. |
-| `launch` | Requires executable. Optional mode, width, height, scale, theme and working directory; `preferences` (`isolated`, the default, or `user`); `build: true` to `swift build` the product first; `state`, a folder `state save` wrote, restored at launch; `persist: true` to keep it running after the server exits. |
+| `launch` | Requires executable. Optional mode, width, height, scale, theme and working directory; `preferences` (`isolated`, the default, or `user`); `build: true` to `swift build` the product first; `hotReload: true` to reload saved Swift files and shaders in the running app, built for it with `build: true` (`docs/HotReload.md`); `state`, a folder `state save` wrote, restored at launch; `persist: true` to keep it running after the server exits. |
 | `relaunch` | Rebuilds the session's product (`build: false` skips), saves its state (`state: false` skips), quits it and launches the new build as before with that state restored. A failed build returns the compiler's `errors` and leaves the session running. Returns the new session. |
 | `logs` | The app's output since the last call (`all: true`: from the start), the latest `lines` (100); `errors: true` keeps lines naming an error, warning or failure, `search` those holding a string. |
 | `windows` | Requires session. Returns window instance IDs, scenes and sizes. |

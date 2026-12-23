@@ -28,7 +28,9 @@ let package = Package(
         .product(name: "MetalGraphicsAutomation", package: "MetalGraphics"),
         .product(name: "MetalGraphicsAgentUI", package: "MetalGraphics"),
       ],
-      swiftSettings: swiftSettings
+      swiftSettings: swiftSettings,
+      // Lets InjectionNext swap functions in the running debug app: __LIBRARY__/docs/HotReload.md.
+      linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
     ),
     // The smoke suite, shared by `swift run __APP__Smoke` (through MCP) and the in-memory tests.
     .target(name: "__APP__SmokeChecks", dependencies: [.product(name: "MetalGraphicsSmoke", package: "MetalGraphics")], swiftSettings: swiftSettings),

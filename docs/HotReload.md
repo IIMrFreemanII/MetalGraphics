@@ -1,11 +1,12 @@
 # Hot reload
 
-Save a file and the running Debug app updates in about a second, on the same screen. Everything
-here is `#if DEBUG` (see `Sources/MetalGraphicsLib/HotReload/`). Release is unaffected.
+Save a file and the running Debug app updates in about a second, on the same screen: the library's
+own apps and any app built on it in a repository of its own, live or headless. Everything here is
+`#if DEBUG` (see `Sources/MetalGraphicsCore/HotReload/`). Release is unaffected.
 
 | You edit | What happens | Measured |
 |---|---|---|
-| Swift in `Sources/Demo/` or `Sources/MetalGraphicsLib/` | InjectionNext recompiles the file, rebinds its functions and patches the class vtables. Every window's `ViewRenderer.hotReload()` then rebuilds its UI tree, on the window's own thread. | 0.4–1 s |
+| Swift in the app's package or the library's | InjectionNext recompiles the file, rebinds its functions and patches the class vtables. Every window's `ViewRenderer.hotReload()` then rebuilds its UI tree, on the window's own thread. | 0.4–1 s |
 | `Sources/MetalGraphicsCore/Shaders/*.metal`, `*.h` | `ShaderReloader` recompiles and loads the Metal library once, then each window's `Graphics2D` builds its pipelines from it on the window's thread. | 0.8–2 s |
 | `Sources/ReactiveUIMacrosPlugin/*` | `MacroReloader` rebuilds the plugin, puts it where the compile commands load it (next to the executable), and re-injects every `@Component` and `@Model` file. The UI rebuilds once at the end. | ~8 s + ~1 s per component file |
 
@@ -31,36 +32,53 @@ needs a relaunch.
 
 ## Setup
 
-1. Install **InjectionNext** (github.com/johnno1962/InjectionNext, Releases) into `/Applications`
-   and start it.
-2. Build the package in the default DerivedData, with per-file compile commands in the log, and
-   run it:
+1. Install **InjectionNext** (github.com/johnno1962/InjectionNext, Releases) into `/Applications`.
+   It need not run: the app loads the injection bundle inside it, which then watches and compiles
+   by itself.
+2. Build with Xcode's build system, which logs the command that compiles each file, and run it.
+   **An agent** does both with one call, headless or live:
 
-   ```bash
-   xcodebuild -scheme Demo -destination 'platform=macOS' EMIT_FRONTEND_COMMAND_LINES=YES build
-   # The DerivedData folder of this checkout: its info.plist names the repository.
-   DD=$(dirname "$(grep -l "<string>$PWD</string>" ~/Library/Developer/Xcode/DerivedData/MetalGraphics-*/info.plist)")
-   "$DD/Build/Products/Debug/Demo"
+   ```json
+   {"executable": "<repo>/.build/debug/Renderer", "build": true, "hotReload": true}
    ```
 
-   The console shows `🔥 HotReload: loaded …/macOSInjection.bundle`. `HotReload` sets
-   `INJECTION_PROJECT_ROOT` to the repository (from `#filePath`) before loading the bundle, so
-   InjectionNext starts watching on its own. Its menu bar icon turns orange once the app connects.
-3. After a clean build, choose **InjectionNext ▸ Unhide Symbols**, then build again. See
-   "Default arguments" below for why.
+   (`launch`, `docs/Automation.md`; `relaunch` keeps it.) **By hand**, in the app's folder:
 
-InjectionNext reads compile commands from Xcode's build logs, so a `swift build` (which writes
-none) gets shader reload only. Opening `Package.swift` in Xcode builds into the same DerivedData,
-but a package cannot set `EMIT_FRONTEND_COMMAND_LINES`, and without it Xcode 16.3 and later log no
-per-file commands; build with the command above after changing a file's target or flags.
+   ```bash
+   python3 ../MetalGraphics/Tools/hot-reload-build.py Renderer && .build/xcode/Build/Products/Debug/Renderer
+   ```
 
-Remove the DerivedData folders left by the old `MetalGraphics.xcodeproj` (their `info.plist`
-names it as `WorkspacePath`). When the new logs lack a file, InjectionNext falls back to the old
-ones and compiles it into a module the app no longer has: the reload reports "Rebound 0 symbols".
+   The log shows `🔥 HotReload: loaded …/macOSInjection.bundle`, then for each save
+   `🔥 HotReload: rebuilt the UI tree in 1 window(s)`, or the compile error.
+
+`Tools/hot-reload-build.py` (the library's own apps too: `python3 Tools/hot-reload-build.py Demo`)
+runs `xcodebuild` into the package's `.build/xcode` with a log of the command that compiled each
+file, and does two things beside it:
+
+- It keeps those commands in `.build/xcode/HotReload`. Xcode deletes all but its last few logs, and
+  with them the commands of every file those builds did not compile.
+- It exports default arguments (below) and links the app again.
+
+The first build of a folder takes as long as a clean one; later ones a few seconds. A `swift build`
+logs no compile commands, so such a build reloads shaders only.
+
+### In an app's own repository
+
+- `HotReload` watches the `Sources` of the running app's package and the library's. The package is
+  the nearest folder above the executable with a `Package.swift`, or the one its DerivedData folder
+  names. A launch environment value of `INJECTION_PROJECT_ROOT` (folders separated by commas) replaces both.
+- The app's executable target needs the linker flag below, in Debug.
+- A headless session reloads only when launched with `hotReload` (`METALGRAPHICS_HOT_RELOAD=1`), so
+  smoke and coverage runs do not watch anything.
+- What an app keeps outside its trees is its own to refresh. It observes the notification
+  `INJECTION_BUNDLE_NOTIFICATION`, posted on every injection: the Renderer forms its Android again
+  this way when the recipe is saved. In a headless session such work needs a `wait` with
+  `idle: true` before a `capture`, as nothing else draws the next frame.
 
 ### Why the Debug settings are what they are
 
-- **`-Xlinker -interposable`** (the `Demo` target's Debug `linkerSettings` in `Package.swift`):
+- **`-Xlinker -interposable`** (an executable target's Debug `linkerSettings` in `Package.swift`: `Demo`, the Renderer, the
+  Editor, AIStudio, the app template):
   injected functions replace the old ones by interposing.
 - **`EMIT_FRONTEND_COMMAND_LINES = YES`**: Xcode 16.3 and later only log per-file compile
   commands with this setting.
@@ -82,12 +100,11 @@ into a clean end of input. Remove the filter once swift-syntax is bumped past 60
 
 ### Default arguments
 
-Swift emits default-argument generators as *private external* symbols. A statically linked
-image can use them, but a dynamically loaded one cannot. Injecting a file that relies on a
-library default, such as `Square(position:size:color:)` without `rotation`, fails with
-`symbol not found in flat namespace '…A1_'`. **Unhide Symbols** marks these symbols as exported
-in the object files in DerivedData, and the next build links them that way. Run it again after
-a clean build. Alternatively, pass the argument explicitly.
+Swift emits default-argument generators as *private external* symbols. A statically linked image can
+use them, but a dynamically loaded one cannot, so injecting a file that relies on another file's
+default, such as `Square(position:size:color:)` without `rotation`, would fail with `symbol not found
+in flat namespace '…A1_'`. `hot-reload-build.py` marks them as exported in the object files. If the
+message still appears, the app was built another way: build it with the script and launch it again.
 
 ## What needs a relaunch
 
@@ -103,7 +120,8 @@ a clean build. Alternatively, pass the argument explicitly.
 
 ## Quirks
 
-- InjectionNext sometimes misses the first save after the app connects. Save again.
+- The bundle's file watcher drops the first change it hears of. `HotReload` gives it one of its own
+  half a second after launch (in the temporary folder), so the first save counts.
 - InjectionNext also watches the macro plugin's own sources. When you edit one, it tries to inject
   that file into the app and fails with a `dlopen` or compile error. That error is harmless;
   `MacroReloader` handles those files.

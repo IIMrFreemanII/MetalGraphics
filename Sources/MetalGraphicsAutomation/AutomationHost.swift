@@ -85,6 +85,10 @@ import simd
       server = try AutomationSocketServer(app: ProcessInfo.processInfo.processName, mode: "headless") { request in
         await respond(request)
       }
+#if DEBUG
+      HotReload.startHeadless(
+        windows: { app.windows.filter(\.isOpen).map(\.handle) }, rebuilt: { app.settle(maxFrames: 120) })
+#endif
       nativeApp.run()
       server?.stop(); server = nil
       app.close(); headless = nil

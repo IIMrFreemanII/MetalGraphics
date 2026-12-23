@@ -20,7 +20,7 @@ Benchmarks against SwiftUI live in `Benchmarks/` and run with `python3 Tools/ben
 
 ## Hot reload
 
-Debug builds reload Swift (via InjectionNext), shaders and the ReactiveUI macros live, and restore the selected tab from `UIStorage`. Setup, limits and what still needs a relaunch: `docs/HotReload.md`.
+Debug builds reload Swift (via InjectionNext), shaders and the ReactiveUI macros live, and restore the selected tab from `UIStorage`, in the apps here and in apps in repositories of their own. Iterate that way instead of relaunching: `launch` with `hotReload: true` and `build: true`, then save. Setup, limits and what still needs a relaunch: `docs/HotReload.md`.
 
 ## Writing UI
 

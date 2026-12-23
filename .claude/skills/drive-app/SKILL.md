@@ -116,14 +116,10 @@ what a drag does.
 - Hot reload (`docs/HotReload.md`): with a Debug build running, saving a file in
   `Sources/MetalGraphicsCore/Shaders/` recompiles and swaps the shaders in ~1 s (watch `$S/run.log` for
   `🔥 HotReload: shaders reloaded`), so a shader tweak needs no rebuild or relaunch — edit, wait,
-  `shot`. Swift and macro edits reload too when InjectionNext is running, but only for a build in
-  the *default* DerivedData with per-file commands in its log (InjectionNext reads Xcode's build
-  logs; `swift build` writes none): build and launch as in `docs/HotReload.md` ▸ Setup
-  (`xcodebuild -scheme Demo -destination 'platform=macOS' EMIT_FRONTEND_COMMAND_LINES=YES build`,
-  then the `Demo` in that DerivedData folder's `Build/Products/Debug`). Save with a
-  rename (`sed -i ''`, or write a temp file and `mv`); InjectionNext ignores in-place writes, and
-  may miss the first save after launch. Look for `✅ Hot reload complete` then
-  `🔥 HotReload: rebuilding the UI tree in N window(s)` before taking the shot. Each window's
+  `shot`. Swift and macro edits reload too with InjectionNext installed, but only in a build whose
+  log has per-file commands (`swift build` writes none): build and launch as in
+  `docs/HotReload.md` ▸ Setup. Look for `✅ Hot reload complete` then
+  `🔥 HotReload: rebuilt the UI tree in N window(s)` before taking the shot. Each window's
   selected demo tab is restored from its scene storage. After a rebuild the window stays on its
   tab; a new window, or a relaunch that restores no windows, opens on the last tab picked in any
   window rather than Text.

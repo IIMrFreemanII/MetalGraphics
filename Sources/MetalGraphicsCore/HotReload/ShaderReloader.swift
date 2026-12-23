@@ -64,16 +64,14 @@ package enum ShaderReloader {
       nonisolated(unsafe) let library = loaded
       Task { @MainActor in
         // Each window's `Graphics2D` builds its own pipelines, on the window's thread.
-        for window in WindowRegistry.live {
-          window.post { renderer in
-            guard let graphics = renderer.graphics2D else { return }
-            do {
-              try graphics.reloadShaders(from: library)
-              // Frames skip when nothing is invalidated; without this the old image stays.
-              renderer.content.invalidateRender()
-            } catch {
-              print("🔥 HotReload: shader reload failed, keeping the running shaders\n\(error)")
-            }
+        _ = HotReload.postToWindows { renderer in
+          guard let graphics = renderer.graphics2D else { return }
+          do {
+            try graphics.reloadShaders(from: library)
+            // Frames skip when nothing is invalidated; without this the old image stays.
+            renderer.content.invalidateRender()
+          } catch {
+            print("🔥 HotReload: shader reload failed, keeping the running shaders\n\(error)")
           }
         }
         print("🔥 HotReload: shaders reloaded in \(HotReload.elapsed(since: start))")

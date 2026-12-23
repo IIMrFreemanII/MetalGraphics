@@ -75,6 +75,11 @@ named by its host's `label`; its `value` says where the view was placed (`frame`
 
 ## Edit, relaunch, measure
 
+- **Hot reload**, the fastest loop: `launch` with `hotReload: true` (and `build: true`), and each
+  saved Swift file or shader, the app's or the library's, is in the running session in 1–3 s, state
+  outside the trees kept. `logs` with `search: "🔥"` shows `rebuilt the UI tree` or the compile
+  error. A new stored property, `@State` or override needs `relaunch`. It needs InjectionNext in
+  `/Applications` and the app's `-interposable` linker flag: `<MetalGraphics>/docs/HotReload.md`.
 - **Edit loop.** After changing the app's code, `relaunch` its session: it rebuilds, saves the
   session's state, and comes back with the windows, layout, preferences and the app's own state
   (`state.save`/`state.restore` commands). A compile error comes back as `errors` and the old
