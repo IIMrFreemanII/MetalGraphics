@@ -337,18 +337,14 @@ static void settle(thread Hit& hit,uint3 at,float3 w,float3 d,device const Verte
  float3 na=normalize(way*A.n.xyz)*side, nb=normalize(way*B.n.xyz)*side, nc=normalize(way*C.n.xyz)*side;
  hit.up=-(w.x*min(0.f,dot(x-turn*A.p.xyz,na))*na+w.y*min(0.f,dot(x-turn*B.p.xyz,nb))*nb+w.z*min(0.f,dot(x-turn*C.p.xyz,nc))*nc);
 }
-static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,
- device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
- device const Rest* rests,float near=0.00015f,float cone=0.001f) {
- intersector<triangle_data,instancing> q;
- q.assume_geometry_type(geometry_type::triangle);
- auto h=q.intersect(ray(o,d,near,INFINITY),scene,0xFF);
- if(h.type==intersection_type::none) return false;
- // Parts that move together are one instance with a geometry each.
- uint id=parts[h.user_instance_id+h.geometry_id];
- uint j=maps[id].span.x+3*h.primitive_id;
+// Where on which triangle a ray ends.
+struct Landing { uint id,triangle; float2 bc; float away; };
+// All of a hit but its place. `wide` is how much of a normal map is averaged.
+static void meet(thread Hit& hit,Landing at,float3 d,float wide,
+ device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const Rest* rests) {
+ uint id=at.id, j=maps[id].span.x+3*at.triangle;
  Vertex a=v[indices[j]], b=v[indices[j+1]], c=v[indices[j+2]];
- float2 bc=h.triangle_barycentric_coord;
+ float2 bc=at.bc;
  float3 w=float3(1-bc.x-bc.y,bc);
  float3 n=normalize((objects[id].normal*float4(a.n.xyz*w.x+b.n.xyz*w.y+c.n.xyz*w.z,0)).xyz);
  float2 u0=float2(a.p.w,a.n.w), du=float2(b.p.w,b.n.w)-u0, dv=float2(c.p.w,c.n.w)-u0;
@@ -357,12 +353,30 @@ static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread
  if(PICTURED) unfold(hit,uint3(indices[j],indices[j+1],indices[j+2]),v,objects,maps,rests);
  if(maps[id].normal.y) {
   float4x4 m=objects[id].model;
-  n=mappedNormal(n,(m*float4(b.p.xyz-a.p.xyz,0)).xyz,(m*float4(c.p.xyz-a.p.xyz,0)).xyz,du,dv,mapRGB(pixels,maps[id].normal,uv,across(hit,cone*h.distance)));
+  n=mappedNormal(n,(m*float4(b.p.xyz-a.p.xyz,0)).xyz,(m*float4(c.p.xyz-a.p.xyz,0)).xyz,du,dv,mapRGB(pixels,maps[id].normal,uv,across(hit,wide)));
  }
  bool front=dot(n,d)<0;
- hit.p=o+h.distance*d; hit.n=front?n:-n; hit.uv=uv; hit.id=id; hit.front=front;
+ hit.n=front?n:-n; hit.uv=uv; hit.front=front;
  if(DEEP) settle(hit,uint3(indices[j],indices[j+1],indices[j+2]),w,d,v,objects,maps,rests);
+}
+static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,thread Landing& at,
+ device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
+ device const Rest* rests,float near=0.00015f,float cone=0.001f) {
+ intersector<triangle_data,instancing> q;
+ q.assume_geometry_type(geometry_type::triangle);
+ auto h=q.intersect(ray(o,d,near,INFINITY),scene,0xFF);
+ if(h.type==intersection_type::none) return false;
+ // Parts that move together are one instance with a geometry each.
+ at={parts[h.user_instance_id+h.geometry_id],h.primitive_id,h.triangle_barycentric_coord,h.distance};
+ hit.p=o+h.distance*d;
+ meet(hit,at,d,cone*h.distance,v,objects,indices,maps,pixels,rests);
  return true;
+}
+static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,
+ device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
+ device const Rest* rests,float near=0.00015f,float cone=0.001f) {
+ Landing at;
+ return trace(scene,o,d,hit,at,v,objects,indices,maps,pixels,parts,rests,near,cone);
 }
 // MARK: Patterns. Each is 0...1, in metres on the part, and fades to its average where a pixel is
 // too wide to hold it.
@@ -1482,74 +1496,132 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
  output.write(light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory),xy);
 }
 
-// Works out a point unless it is known, and gives its material as `glance` will find it. `blur` is 0,
-// or from `blurred`.
-static Mat learn(Hit h,float3 view,float width,uint blur,uint rays,uint2 salt,constant Config& c,device atomic_uint* memory,WORLD_PARAMS) {
+// The key of a point as `glance` will ask for it. `blur` is 0, or from `blurred`.
+static uint2 name(Hit h,float width,uint blur,uint2 salt,constant Config& c,device const Instance* objects,device const Maps* maps) {
+ float3x3 turn=axes(h,objects[h.id],maps);
+ float3 place=(h.p-objects[h.id].model[3].xyz)*turn, side=h.n*turn;
+ if(DEEP && maps[h.id].rest.x) { place=h.q; side=h.m; }
+ return cell(h.id,place,side,width,c.memory.y+blur)^salt;
+}
+// A lamp or a stretched surface has a second entry beside the first.
+static bool doubled(Hit h,device const Maps* maps,device const Step* steps) { return steps[maps[h.id].span.y].code.y&1; }
+static bool patterned(Hit h,device const Maps* maps) { return maps[h.id].span.z>>16 || maps[h.id].span.w>>16; }
+// The slots of a point that still has to be worked out, or 0. They are kept, as a point that is found once
+// more differs by a hair, and with it perhaps the slot: the place asked for first in 23 bits, then for each
+// of the two entries how far on it is, from 1.
+static uint wanted(uint2 key,bool two,constant Config& c,device atomic_uint* memory) {
+ uint first=key.x&c.memory.x, slots=0;
+ int one=claim(memory,c.memory,key);
+ if(one>=0) slots=(((uint(one)-first)&c.memory.x)+1)<<23;
+ if(two) {
+  int other=claim(memory,c.memory,key^MORE);
+  if(other>=0) slots|=(((uint(other)-(key.x^MORE.x))&c.memory.x)+1)<<27;
+ }
+ return slots ? slots|first : 0;
+}
+// Works out a point for its slots.
+static void learn(Hit h,float3 view,float width,uint blur,uint rays,uint slots,constant Config& c,device atomic_uint* memory,WORLD_PARAMS) {
  device const Instance& at=objects[h.id];
  Mat m=material(at,maps[h.id],h,width,pixels);
- uint4 span=maps[h.id].span;
- float3x3 turn=axes(h,at,maps);
- if(!(span.z>>16 || span.w>>16)) { if(cover(m,h,maps,steps)) lay(m,h,at,maps,steps+span.y,turn); return m; }
- float3 place=(h.p-at.model[3].xyz)*turn, side=h.n*turn;
- if(DEEP && maps[h.id].rest.x) { place=h.q; side=h.m; }
- uint2 key=cell(h.id,place,side,width,c.memory.y+blur)^salt;
- // A lamp or a stretched surface has a second entry beside the first.
- bool more=steps[span.y].code.y&1;
- int slot=claim(memory,c.memory,key), other=more ? claim(memory,c.memory,key^MORE) : -1;
- uint3 e;
- if(slot<0 && other<0) {
-  cover(m,h,maps,steps);
-  if(recall(memory,c.memory,key,e)) unpack(m,h,turn,e);
-  return m;
- }
- uint seed=1;
+ uint seed=1, first=slots&0x7fffff, one=(slots>>23)&15, two=(slots>>27)&15;
  dress(m,h,view,blur ? FINEST*exp2(float(blur)) : width,rays,true,seed,WORLD);
- e=pack(m,h,turn);
- if(slot>=0) remember(memory,slot,e);
- if(other>=0) {
+ if(one) remember(memory,(first+one-1)&c.memory.x,pack(m,h,axes(h,at,maps)));
+ if(two) {
   float power=max3(m.emission.x,m.emission.y,m.emission.z);
-  remember(memory,other,
+  remember(memory,((first^MORE.x)+two-1)&c.memory.x,
    uint3(pack_float_to_unorm4x8(float4(m.emission/max(power,1e-6f),SOFT ? m.fuzz : 0)),as_type<uint>(power),
     pack_float_to_unorm4x8(float4((m.ior-1)*0.5f,m.aniso,SOFT ? m.fuzzRough : 0,SOFT ? m.sub : 0))));
  }
- unpack(m,h,turn,e);
- return m;
 }
 // What a pixel of the viewport sees.
-static bool sight(uint2 xy,thread float3& d,thread Hit& h,constant Frame& f,constant Config& c,WORLD_PARAMS) {
+static bool sight(uint2 xy,thread float3& d,thread Hit& h,thread Landing& at,constant Frame& f,constant Config& c,WORLD_PARAMS) {
  float2 uv=(float2(xy)+0.5f)/c.screen.xy;
  float4 far=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,1,1), near=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,0,1);
  float3 o=near.xyz/near.w;
  d=normalize(far.xyz/far.w-o);
- return trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests);
+ return trace(scene,o,d,h,at,v,objects,indices,maps,pixels,parts,rests);
 }
-// Works out the points the next viewport frame will show and has not seen yet.
-kernel void studioRemember(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],uint2 xy [[thread_position_in_grid]]) {
+// A frame first finds the points it will show that are not known. Where they are many, the threads that
+// found them work them out at once. Where they are few and scattered, each would keep a whole group
+// waiting, so they go on a list and are worked out after it.
+// `count` and `rest` are the arguments of the second dispatch.
+constant uint MANY=12;
+struct News { atomic_uint count; uint rest[5], turn, none; };
+struct New { uint slots,id,triangle,way; float2 bc; float width,away; };
+static void note(uint slots,Hit h,Landing at,float3 d,float width,uint blur,bool mirrored,constant Config& c,device atomic_uint* memory,
+ device News& news,device New* list,WORLD_PARAMS) {
+ uint before=simd_prefix_exclusive_sum(uint(slots!=0)), all=simd_sum(uint(slots!=0)), from=0;
+ if(all==0) return;
+ if(all>=MANY) {
+  if(slots) learn(h,-d,width,blur,mirrored ? 4 : 12,slots,c,memory,WORLD);
+  return;
+ }
+ if(simd_is_first()) from=atomic_fetch_add_explicit(&news.count,all,memory_order_relaxed);
+ from=simd_broadcast_first(from);
+ if(slots) list[from+before]={slots,at.id|blur<<24|uint(mirrored)<<31,at.triangle,packNormal(d),at.bc,width,at.away};
+}
+kernel void studioLearn(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],device const New* list [[buffer(18)]],uint i [[thread_position_in_grid]]) {
+ New n=list[i];
+ Landing at={n.id&0xffffff,n.triangle,n.bc,n.away};
+ float3 d=unpackNormal(n.way);
+ Hit h;
+ meet(h,at,d,0.001f*n.away,v,objects,indices,maps,pixels,rests);
+ uint j=maps[at.id].span.x+3*at.triangle;
+ float3 a=v[indices[j]].p.xyz;
+ h.p=(objects[at.id].model*float4(a+at.bc.x*(v[indices[j+1]].p.xyz-a)+at.bc.y*(v[indices[j+2]].p.xyz-a),1)).xyz;
+ learn(h,-d,n.width,(n.id>>24)&0x7f,n.id>>31 ? 4 : 12,n.slots,c,memory,WORLD);
+}
+kernel void studioRemember(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],device News& news [[buffer(17)]],device New* list [[buffer(18)]],uint2 xy [[thread_position_in_grid]]) {
  float3 d;
  Hit h;
- if(!sight(xy,d,h,f,c,WORLD)) return;
- uint4 span=maps[h.id].span;
- if(span.z>>16 || span.w>>16) learn(h,-d,c.look.y*distance(f.camera.xyz,h.p)+c.look.z,0,12,0,c,memory,WORLD);
+ Landing at;
+ uint slots=0;
+ float width=0;
+ if(sight(xy,d,h,at,f,c,WORLD) && patterned(h,maps)) {
+  width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
+  slots=wanted(name(h,width,0,0,c,objects,maps),doubled(h,maps,steps),c,memory);
+ }
+ note(slots,h,at,d,width,0,false,c,memory,news,list,WORLD);
 }
 // Then the points that those mirror or let through. They are kept in cells of two pixels by two, so
 // one pixel of four asks, each frame another one.
-kernel void studioMirror(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],uint3 at [[thread_position_in_grid]]) {
+kernel void studioMirror(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],device News& news [[buffer(17)]],device New* list [[buffer(18)]],uint2 xy [[thread_position_in_grid]]) {
  float3 d;
  Hit h,b;
- uint turn=c.memory.w-1+at.z;
- if(!sight(2*at.xy+uint2(turn&1,(turn>>1)&1),d,h,f,c,WORLD)) return;
- float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
- Mat m=learn(h,-d,width,0,12,0,c,memory,WORLD);
- if(c.sky.z>0 && mirrors(m,h.n,-d)) {
-  float3 r=reflect(d,m.coat<=0 ? m.n : h.n);
-  if(trace(scene,DEEP ? h.p+h.up+h.n*h.lift : h.p+h.n*0.0002f,r,b,v,objects,indices,maps,pixels,parts,rests,DEEP ? h.lift*0.75f : 0.00015f)) {
-   float away=distance(h.p,b.p), wide=2*(width+c.look.y*away);
-   learn(b,-r,wide,blurred(m,wide,away),4,MIRRORED,c,memory,WORLD);
+ Landing at;
+ uint turn=c.memory.w-1+news.turn;
+ bool any=sight(2*xy+uint2(turn&1,(turn>>1)&1),d,h,at,f,c,WORLD);
+ float width=0;
+ Mat m;
+ if(any) {
+  width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
+  m=material(objects[h.id],maps[h.id],h,width,pixels);
+  if(cover(m,h,maps,steps)) {
+   uint3 e;
+   if(!patterned(h,maps)) lay(m,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
+   else if(recall(memory,c.memory,name(h,width,0,0,c,objects,maps),e)) unpack(m,h,axes(h,objects[h.id],maps),e);
   }
  }
- if(m.trans>0.01f && trace(scene,h.p-h.n*0.0002f,d,b,v,objects,indices,maps,pixels,parts,rests)
-    && (b.id!=h.id || trace(scene,b.p-b.n*0.0002f,d,b,v,objects,indices,maps,pixels,parts,rests)))
-  learn(b,-d,2*(width+c.look.y*distance(h.p,b.p)),0,4,MIRRORED,c,memory,WORLD);
+ uint slots=0, blur=0;
+ float wide=0;
+ float3 r=d;
+ if(any && c.sky.z>0 && mirrors(m,h.n,-d)) {
+  r=reflect(d,m.coat<=0 ? m.n : h.n);
+  if(trace(scene,DEEP ? h.p+h.up+h.n*h.lift : h.p+h.n*0.0002f,r,b,at,v,objects,indices,maps,pixels,parts,rests,DEEP ? h.lift*0.75f : 0.00015f) && patterned(b,maps)) {
+   float away=distance(h.p,b.p);
+   wide=2*(width+c.look.y*away);
+   blur=blurred(m,wide,away);
+   slots=wanted(name(b,wide,blur,MIRRORED,c,objects,maps),doubled(b,maps,steps),c,memory);
+  }
+ }
+ note(slots,b,at,r,wide,blur,true,c,memory,news,list,WORLD);
+ slots=0;
+ if(any && m.trans>0.01f && trace(scene,h.p-h.n*0.0002f,d,b,at,v,objects,indices,maps,pixels,parts,rests)
+    && (b.id!=h.id || trace(scene,b.p-b.n*0.0002f,d,b,at,v,objects,indices,maps,pixels,parts,rests)) && patterned(b,maps)) {
+  wide=2*(width+c.look.y*distance(h.p,b.p));
+  slots=wanted(name(b,wide,0,MIRRORED,c,objects,maps),doubled(b,maps,steps),c,memory);
+ }
+ note(slots,b,at,d,wide,0,true,c,memory,news,list,WORLD);
 }
 
 // Light that went under the surface of `h` and comes out of the same part elsewhere, where `h` is then.
