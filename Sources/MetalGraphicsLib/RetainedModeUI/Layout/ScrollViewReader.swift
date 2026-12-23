@@ -53,30 +53,34 @@ public final class ScrollViewProxy {
 
   /// Scrolls the innermost scroll view around the element tagged `id` until the element's
   /// `anchor` point lines up with the scroll view's — or, with no anchor, by as little as it
-  /// takes to show it whole. Does nothing when no such element is in the reader.
+  /// takes to show it whole. A row of a lazy stack that is not built is found by its item's id.
+  /// Does nothing when no such element is in the reader.
   ///
   /// Positions come from the last layout pass, so an element added in the same frame is not
   /// reachable until the next one.
   public func scrollTo<ID: Hashable>(_ id: ID, anchor: Alignment? = nil, animation: UIAnimation? = nil) -> Void {
     guard let reader = self.reader, let context = reader.context else { return }
     let key = AnyHashable(id)
-    guard let (scrollView, target) = Self.find(key, in: reader, scrollView: nil) else { return }
-    let origin = target.position - scrollView.contentOrigin
-    scrollView.scrollTo(contentRect: origin, size: target.size, anchor: anchor, context, animation: animation)
+    guard let (scrollView, position, size) = Self.find(key, in: reader, scrollView: nil) else { return }
+    let origin = position - scrollView.contentOrigin
+    scrollView.scrollTo(contentRect: origin, size: size, anchor: anchor, context, animation: animation)
   }
 
   // Depth first, remembering the innermost scroll view on the way down.
   private static func find(
     _ id: AnyHashable, in element: UIElement, scrollView: ScrollView?
-  ) -> (ScrollView, IDElement)? {
+  ) -> (ScrollView, position: float2, size: float2)? {
     let scrollView = (element as? ScrollView) ?? scrollView
     if let tagged = element as? IDElement, tagged.id == id, let scrollView {
-      return (scrollView, tagged)
+      return (scrollView, tagged.position, tagged.size)
     }
-    var found: (ScrollView, IDElement)? = nil
+    var found: (ScrollView, position: float2, size: float2)? = nil
     element.forEachChild { child in
       guard found == nil, !child.isLeaving else { return }
       found = Self.find(id, in: child, scrollView: scrollView)
+    }
+    if found == nil, let scrollView, let row = (element as? any LazyRowGeometry)?.rowFrame(of: id) {
+      return (scrollView, row.position, row.size)
     }
     return found
   }

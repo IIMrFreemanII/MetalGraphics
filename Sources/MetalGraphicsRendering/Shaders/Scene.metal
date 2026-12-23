@@ -14,7 +14,7 @@ struct SceneInstance {
   float4 color;     // rgb base color (display sRGB), a roughness
   float4 params;    // x metallic, y emission strength
   float4 emission;  // rgb emission (display sRGB)
-  uint4 flags;      // x selected, y plane, z hovered (the outline pass draws both)
+  uint4 flags;      // x selected, y plane, z hovered (the outline pass draws both), w hidden
 };
 
 constant constexpr uint kMaxLights = 8;

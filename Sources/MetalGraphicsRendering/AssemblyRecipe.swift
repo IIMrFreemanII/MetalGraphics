@@ -6,8 +6,12 @@ import simd
 public struct Assembly: Codable, Equatable, Sendable {
   public let name: String
   public let nodes: [AssemblyNode]
-  public init(_ name: String, @AssemblyBuilder _ build: () -> [AssemblyNode]) {
+  /// The order to list the parts' outermost groups in, "Head" before "Left arm". Others follow, in the
+  /// order of their first part.
+  public let groups: [String]?
+  public init(_ name: String, groups: [String]? = nil, @AssemblyBuilder _ build: () -> [AssemblyNode]) {
     self.name = name
+    self.groups = groups
     nodes = build()
   }
 }
@@ -159,16 +163,20 @@ public struct Part: Codable, Equatable, Sendable {
   public let transmission, ior: Float?
   /// The `PartMaterial` this part is made of. It replaces the colour and finish above.
   public let material: String?
+  /// Where in the object it belongs, from the outside in, as "Left arm/Forearm": what a list of the
+  /// object's parts is sorted by. It changes nothing in the scene.
+  public let group: String?
   public init(
     _ id: String, _ shape: Shape, on parent: String, name: String? = nil,
     at position: SIMD3<Float> = .zero,
     rotation: SIMD3<Float> = .zero, size: SIMD3<Float> = .one,
     color: SIMD3<Float> = [0.72, 0.75, 0.78], roughness: Float? = nil, metallic: Float? = nil,
     emission: SIMD3<Float>? = nil, strength: Float? = nil, transmission: Float? = nil,
-    ior: Float? = nil, material: String? = nil
+    ior: Float? = nil, material: String? = nil, group: String? = nil
   ) {
     self.id = id
     self.name = name ?? id
+    self.group = group
     self.shape = shape
     self.parent = parent
     self.position = position

@@ -96,6 +96,8 @@ public enum PinchPhase: Sendable { case began, changed, ended }
 
   public var commandPressed = false
   public var shiftPressed = false
+  /// Whether ⌥ is held: what turns a click into its alternative.
+  public var optionPressed: Bool { self.heldModifiers.contains(.option) }
 
   public var doubleClick = false
   public var clickCount = 0

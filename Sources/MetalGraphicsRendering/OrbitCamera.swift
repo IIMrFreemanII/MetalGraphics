@@ -208,8 +208,9 @@ public struct OrbitCamera: Equatable, Sendable {
   }
 
   /// Picks the nearest primitive under a point in the viewport's top-left coordinate system.
-  public func pick(at point: SIMD2<Float>, viewportSize: SIMD2<Float>, scene: RenderScene) -> UUID? {
-    hit(at: point, viewportSize: viewportSize, scene: scene)?.id
+  /// Objects that a viewport hides (`SceneDrawOptions.hidden`) are picked through.
+  public func pick(at point: SIMD2<Float>, viewportSize: SIMD2<Float>, scene: RenderScene, hiding hidden: Set<UUID> = []) -> UUID? {
+    hit(at: point, viewportSize: viewportSize, scene: scene, hiding: hidden)?.id
   }
 
   /// The world point under a point of the viewport, in the plane through the target that faces
@@ -224,7 +225,7 @@ public struct OrbitCamera: Equatable, Sendable {
   /// The nearest primitive under a point in the viewport's top-left coordinate system, and the
   /// world point of its surface there.
   public func hit(at point: SIMD2<Float>, viewportSize: SIMD2<Float>,
-                  scene: RenderScene) -> (id: UUID, point: SIMD3<Float>)? {
+                  scene: RenderScene, hiding hidden: Set<UUID> = []) -> (id: UUID, point: SIMD3<Float>)? {
     guard viewportSize.min() > 0, point.min() >= 0,
           point.x < viewportSize.x, point.y < viewportSize.y else { return nil }
     let ndc = 2 * point / viewportSize - 1
@@ -241,7 +242,7 @@ public struct OrbitCamera: Equatable, Sendable {
     }
     var nearest: Float = .infinity
     var picked: UUID?
-    for object in scene.objects {
+    for object in scene.objects where !hidden.contains(object.id) {
       let inverse = object.transform.matrix.inverse
       let o = inverse * SIMD4(origin, 1)
       let d = inverse * SIMD4(ray, 0)
@@ -260,6 +261,7 @@ public struct OrbitCamera: Equatable, Sendable {
       if let d=object.deformation,let count=d.walkerCount,let mesh=object.mesh {
         return d.walkerHit(mesh,count:count,origin:origin,direction:direction)
       }
+      if let motion = object.deformation { return object.mesh?.hit(origin, direction, moved: motion) }
       return object.mesh?.hit(origin, direction)
     case .sphere:
       let a = simd_dot(direction, direction), b = simd_dot(origin, direction)

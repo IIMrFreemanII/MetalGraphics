@@ -103,6 +103,9 @@ public struct SceneDrawOptions: Equatable, Sendable {
   public var grid: Bool
   /// nil draws no outline.
   public var selection: SceneSelectionStyle? = SceneSelectionStyle()
+  /// Objects that are not drawn and cast no shadow or reflection. They stay in the scene, so hiding and
+  /// showing them prepares no geometry again.
+  public var hidden: Set<UUID> = []
   public init(shading: SceneShading = .lit, grid: Bool = true) {
     self.shading = shading
     self.grid = grid
@@ -254,6 +257,9 @@ public final class SceneGPU {
   private var primitiveAS: [AssetKey: any MTLAccelerationStructure] = [:]
   private var geometry: [GeometryKey] = []
   private var lastRigidPose: SceneRigidPose?
+  private var lastHidden = Set<UUID>()
+  /// How often the geometry of a scene was prepared.
+  private(set) var geometryBuilds = 0
   private var rigidPipeline: (any MTLComputePipelineState)?
   public private(set) var rigidDispatches = 0
   private var sceneAS: (any MTLAccelerationStructure)?
@@ -295,7 +301,7 @@ public final class SceneGPU {
   /// All objects touching a point or rectangle, nearest first, including occluded surfaces.
   /// Coordinates are local points, y down. Run on the render thread on release only.
   public func selectThrough(scene: RenderScene, camera: OrbitCamera, viewportSize size: SIMD2<Float>,
-                            from: SIMD2<Float>, to: SIMD2<Float>) throws -> [UUID] {
+                            from: SIMD2<Float>, to: SIMD2<Float>, hiding hidden: Set<UUID> = []) throws -> [UUID] {
     guard !scene.objects.isEmpty, size.min() > 0 else { return [] }
     let low = simd_max(.zero, simd_min(from, to))
     let high = simd_min(size, simd_max(from, to))
@@ -358,7 +364,7 @@ public final class SceneGPU {
     if let error = failure.withLock({ $0 }) { throw RenderFailure(error) }
     return withExtendedLifetime(depths) {
       let values = depths.contents().assumingMemoryBound(to: UInt32.self)
-      return scene.objects.indices.filter { values[$0] != .max }
+      return scene.objects.indices.filter { values[$0] != .max && !hidden.contains(scene.objects[$0].id) }
         .sorted { values[$0] < values[$1] }.map { scene.objects[$0].id }
     }
   }
@@ -782,6 +788,8 @@ public final class SceneGPU {
     let keys = scene.objects.map { GeometryKey(id: $0.id, shape: AssetKey($0, reliefPolicy, lastView), transform: $0.transform) }
     assetKeys = keys.map(\.shape)
     let topologyChanged = keys.count != geometry.count || !zip(keys,geometry).allSatisfy { $0.shape == $1.shape && $0.id == $1.id }
+    let hiddenChanged = options.hidden != lastHidden
+    let nothing = keys.allSatisfy { options.hidden.contains($0.id) }
     let active = !keys.isEmpty && (options.shading.inspection || options.studio.mode != .classic || scene.needsStudio)
     if options.shading != .lit || !options.studio.denoise || options.studio.mode != .pathTraced || denoiser?.size != pixelSize {
       denoiser = nil
@@ -794,7 +802,7 @@ public final class SceneGPU {
     isSettling = false
     if active {
       if studio == nil { studio = try StudioPipelines(device, defaultLibrary) }
-      if cache == nil { cache = try makeResources(scene) }
+      if cache == nil { cache = try makeResources(scene); geometryBuilds += 1 }
       if let cache {
         if refinement != nil { refined = installRefinement(cache) }
         if !cache.attemptedRefinement { refine(scene, cache) }
@@ -810,7 +818,7 @@ public final class SceneGPU {
     var settings = options.studio
     settings.exposure = 0
     settings.tone = .classic
-    if options.shading != .lit || !active || settings != lastSettings || lastScene != scene || lastCamera != camera || lastSize != pixelSize {
+    if options.shading != .lit || !active || settings != lastSettings || lastScene != scene || hiddenChanged || lastCamera != camera || lastSize != pixelSize {
       sampleCount = 0
       mirrorRested = !changing
       mirrorTurns = 0
@@ -819,7 +827,7 @@ public final class SceneGPU {
     } else { changing = false }
     // Dirt gathers where objects meet, so it is found again when one moves. Parts that move on their
     // assembly's joints, and bodies in a simulation, carry theirs along.
-    if topologyChanged { surfaceGeneration &+= 1 } else if surfacePoints != nil, let last = lastScene, last.objects.count == scene.objects.count {
+    if topologyChanged || hiddenChanged { surfaceGeneration &+= 1 } else if surfacePoints != nil, let last = lastScene, last.objects.count == scene.objects.count {
       let moved = scene.objects.withUnsafeBufferPointer { now in
         last.objects.withUnsafeBufferPointer { old in
           now.indices.contains { now[$0].body == nil && now[$0].physics == nil && now[$0].transform != old[$0].transform }
@@ -841,8 +849,8 @@ public final class SceneGPU {
       top = nil
     }
     if posed && options.shading.inspection { meshes=meshes.filter{$0.key.moving == nil} }
-    if keys != geometry || top == nil || posed || lastRigidPose != scene.rigidPose {
-      if keys.isEmpty || options.shading.inspection {
+    if keys != geometry || top == nil || posed || hiddenChanged || lastRigidPose != scene.rigidPose {
+      if nothing || options.shading.inspection {
         top = nil
       } else {
         guard let encoder = slot.command.makeComputeCommandEncoder() else {
@@ -854,10 +862,13 @@ public final class SceneGPU {
         let sameTopology = keys.count == geometry.count && zip(keys, geometry).allSatisfy {
           $0.0.id == $0.1.id && $0.0.shape == $0.1.shape
         }
-        let batchesChanged = try updateBatches(&batches, keys, scene, changed: !sameTopology || top == nil, encoder: encoder, slot: slot)
+        let batchesChanged = try updateBatches(&batches, keys, scene, hidden: options.hidden, changed: !sameTopology || top == nil || hiddenChanged, encoder: encoder, slot: slot)
         let batched = Set(batches.flatMap(\.members))
-        let single = Set(keys.indices.lazy.filter { !batched.contains($0) }.map { keys[$0].shape })
-        for shape in single where meshes[shape] == nil || (posed && shape.moving != nil) {
+        // Rigid playback writes the place of every object, so there the hidden ones keep an entry no ray meets.
+        let absent = scene.rigidPose == nil ? options.hidden : []
+        let single = Set(keys.indices.lazy.filter { !batched.contains($0) && !absent.contains(keys[$0].id) }.map { keys[$0].shape })
+        // A bending mesh may have moved while it was hidden.
+        for shape in single where meshes[shape] == nil || ((posed || hiddenChanged) && shape.moving != nil) {
           // Refit of the indexed, GPU-skinned stream can leave stale triangle
           // bounds after a bend. Rebuild only moving meshes and their instance
           // table. Rigid-only changes still take the cheaper instance refit.
@@ -865,7 +876,7 @@ public final class SceneGPU {
         }
         encoder.barrier(afterEncoderStages: .accelerationStructure, beforeEncoderStages: .accelerationStructure)
         top = try buildInstances(keys, objects: scene.objects, rigid:scene.rigidPose, meshes: meshes, batches: batches, batched: batched,
-                                 source: sameTopology && !posed && !batchesChanged ? sceneAS : nil,
+                                 hidden: options.hidden, source: sameTopology && !posed && !batchesChanged && !hiddenChanged ? sceneAS : nil,
                                  encoder: encoder, slot: slot)
       }
     }
@@ -886,6 +897,7 @@ public final class SceneGPU {
 
     slot.residency.commit()
     slot.command.endCommandBuffer()
+    let drawn = options
     let options = MTL4CommitOptions()
     let timing = self.timing
     options.addFeedbackHandler { [slot, pipeline, depthState, studio, richStudio, reliefPipelines, denoiser] feedback in
@@ -922,6 +934,7 @@ public final class SceneGPU {
     primitiveAS = meshes
     self.batches = batches
     lastRigidPose = scene.rigidPose
+    lastHidden = drawn.hidden
     geometry = keys
     sceneAS = top
     return ViewportFrame(texture: color, readyEvent: event, readyValue: sequence)
@@ -958,7 +971,7 @@ public final class SceneGPU {
   /// parts, such as a wheel's spokes, would otherwise enter each part's box in turn. Returns whether any
   /// batch is new or gone, which rules out a refit of the instances.
   private func updateBatches(
-    _ batches: inout [RigidBatch], _ keys: [GeometryKey], _ scene: RenderScene, changed: Bool,
+    _ batches: inout [RigidBatch], _ keys: [GeometryKey], _ scene: RenderScene, hidden: Set<UUID>, changed: Bool,
     encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
   ) throws -> Bool {
     // Rigid playback writes each object's place on the GPU.
@@ -988,7 +1001,8 @@ public final class SceneGPU {
     }
     var bodies = [SceneBody: [Int]](), order = [SceneBody]()
     for (index, object) in scene.objects.enumerated() {
-      guard let body = object.body, keys[index].shape.moving == nil, object.mesh?.copies == nil, !loose.contains(object.id)
+      guard let body = object.body, keys[index].shape.moving == nil, object.mesh?.copies == nil, !loose.contains(object.id),
+            !hidden.contains(object.id)
       else { continue }
       if bodies[body] == nil { order.append(body) }
       bodies[body, default: []].append(index)
@@ -1091,7 +1105,7 @@ public final class SceneGPU {
 
   private func buildInstances(
     _ keys: [GeometryKey], objects: [SceneObject], rigid: SceneRigidPose?, meshes: [AssetKey: any MTLAccelerationStructure],
-    batches: [RigidBatch], batched: Set<Int>, source: (any MTLAccelerationStructure)?, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
+    batches: [RigidBatch], batched: Set<Int>, hidden: Set<UUID>, source: (any MTLAccelerationStructure)?, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
   ) throws -> any MTLAccelerationStructure {
     func pack(_ v: SIMD4<Float>) -> MTLPackedFloat3 {
       var result = MTLPackedFloat3()
@@ -1100,10 +1114,10 @@ public final class SceneGPU {
     }
     var instances = [MTLIndirectAccelerationStructureInstanceDescriptor]()
     instances.reserveCapacity(objects.reduce(0) { $0 + ($1.mesh?.copies?.count ?? 1) })
-    func add(_ c: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>), _ user: Int, _ structure: any MTLAccelerationStructure) {
+    func add(_ c: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>), _ user: Int, _ structure: any MTLAccelerationStructure, mask: UInt32 = 0xFF) {
       instances.append(MTLIndirectAccelerationStructureInstanceDescriptor(
         transformationMatrix: MTLPackedFloat4x3(columns: (pack(c.0), pack(c.1), pack(c.2), pack(c.3))),
-        options: .opaque, mask: 0xFF, intersectionFunctionTableOffset: 0, userID: UInt32(user),
+        options: .opaque, mask: mask, intersectionFunctionTableOffset: 0, userID: UInt32(user),
         accelerationStructureID: structure.gpuResourceID))
     }
     // Objects on their own stand for themselves. A batch lists its members after them.
@@ -1114,12 +1128,14 @@ public final class SceneGPU {
     }
     if source == nil || tracedParts == nil { tracedParts = try sharedBuffer(parts, device: device) }
     for (index,key) in keys.enumerated() where !batched.contains(index) {
+      let out = hidden.contains(key.id)
+      if out && rigid == nil { continue }
       let model = key.transform.matrix
       let c = model.columns
       let copies = objects[index].mesh?.copies
       for i in 0..<(copies?.count ?? 1) {
         let origin = copies.map { model * SIMD4($0[i],1) } ?? c.3
-        add((c.0, c.1, c.2, origin), index, meshes[key.shape]!)
+        add((c.0, c.1, c.2, origin), index, meshes[key.shape]!, mask: out ? 0 : 0xFF)
       }
     }
     tracedInstances = instances.count
@@ -1246,7 +1262,7 @@ public final class SceneGPU {
     pass.depthAttachment.clearDepth = 1
     pass.depthAttachment.storeAction = storeDepthForComparison ? .store : .dontCare
     if storeDepthForComparison { comparisonDepth = slot.depth }
-    if scene.objects.isEmpty {
+    if scene.objects.allSatisfy({ options.hidden.contains($0.id) }) {
       guard let clear = slot.command.makeRenderCommandEncoder(descriptor: pass) else { throw RenderFailure("Clear failed.") }
       clear.endEncoding()
       return
@@ -1260,7 +1276,7 @@ public final class SceneGPU {
                       params: [material.metallic, material.emissionStrength, material.transmission ?? 0, material.ior ?? 1.5],
                       emission: SIMD4(material.emission, 0),
                       flags: [object.id == selected || selectedIDs.contains(object.id) ? 1 : 0,
-                              object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, 0])
+                              object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, options.hidden.contains(object.id) ? 1 : 0])
     }
     let instances = try slot.uploadInstances(transforms, device: device)
     slot.use(slot.uniforms)
@@ -1469,10 +1485,11 @@ public final class SceneGPU {
         for (index, o) in scene.objects.enumerated() {
           let count = o.mesh?.copies?.count ?? 1
           let span = cache.spans[assetKeys[index]]!
+          defer { base += count }
+          if options.hidden.contains(o.id) { continue }
           encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: span.count, indexType: .uint32,
             indexBuffer: cache.indices.gpuAddress + UInt64(span.lowerBound * 4), indexBufferLength: span.count * 4,
             instanceCount: count, baseVertex: 0, baseInstance: base)
-          base += count
         }
       }
       encoder.endEncoding()
@@ -1494,7 +1511,7 @@ public final class SceneGPU {
     defer { encoder.endEncoding() }
     encoder.setRenderPipelineState(pipeline)
     encoder.setArgumentTable(slot.table, stages: [.vertex, .fragment])
-    for (index, object) in scene.objects.enumerated() {
+    for (index, object) in scene.objects.enumerated() where !options.hidden.contains(object.id) {
       let span = spans[object.shape]!
       encoder.drawPrimitives(primitiveType: .triangle, vertexStart: span.lowerBound, vertexCount: span.count,
                              instanceCount: 1, baseInstance: index)

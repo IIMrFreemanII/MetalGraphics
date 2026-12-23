@@ -118,4 +118,33 @@ extension RigMotionTests {
       }
     }
   }
+
+  /// Cloth and skin are picked where they are drawn, not where their mesh was made.
+  func testPickingFollowsAMovedMesh() throws {
+    let camera = OrbitCamera(target: .zero, distance: 5, yaw: 0, pitch: 0)
+    let mesh = try SceneMesh(
+      positions: [[-0.5, -0.5, 0], [0.5, -0.5, 0], [0.5, 0.5, 0], [-0.5, 0.5, 0]], normals: Array(repeating: [0, 0, 1], count: 4),
+      uv: [[0, 0], [1, 0], [1, 1], [0, 1]], indices: [0, 1, 2, 0, 2, 3])
+    var cloth = SceneObject(shape: .mesh)
+    cloth.mesh = mesh
+    var scene = RenderScene()
+    scene.objects = [cloth]
+    let size = SIMD2<Float>(200, 200), middle = SIMD2<Float>(100, 100)
+    XCTAssertEqual(camera.pick(at: middle, viewportSize: size, scene: scene), cloth.id)
+    // Its two sides hang from two joints, a metre and a half to the right.
+    var aside = matrix_identity_float4x4
+    aside.columns.3 = [1.5, 0, 0, 1]
+    cloth.deformation = VertexMotion(
+      weights: [SkinWeight(0, 1, 0), SkinWeight(0, 1, 1), SkinWeight(0, 1, 1), SkinWeight(0, 1, 0)], matrices: [SkinMatrix(aside), SkinMatrix(aside)])
+    scene.objects = [cloth]
+    XCTAssertNil(camera.pick(at: middle, viewportSize: size, scene: scene), "it hung there before")
+    let clip = camera.viewProjection(aspect: 1) * SIMD4<Float>(1.5, 0, 0, 1)
+    let there = SIMD2((clip.x / clip.w + 1) * 100, (1 - clip.y / clip.w) * 100)
+    XCTAssertEqual(camera.pick(at: there, viewportSize: size, scene: scene), cloth.id)
+    // The same as picking the mesh frozen in that pose.
+    var frozen = cloth
+    try frozen.freezeDeformation()
+    scene.objects = [frozen]
+    XCTAssertEqual(camera.pick(at: there, viewportSize: size, scene: scene), cloth.id)
+  }
 }

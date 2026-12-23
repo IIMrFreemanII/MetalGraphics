@@ -80,6 +80,10 @@ public final class ListRow : SingleChildElement {
   private weak var context: UIContext?
   /// With a label: the content given, which goes between the status and the label.
   private var accessories: [UIElement] = []
+  /// With a label: what comes after the detail, a `TreeRow`'s eye.
+  private var trailing: UIElement?
+  /// Told when the pointer enters and leaves the row.
+  var onHoverChange: ((Bool) -> Void)?
   private var statusMark: Background?
   private var titleText: Text?
   private var subtitleText: Text?
@@ -112,6 +116,7 @@ public final class ListRow : SingleChildElement {
     hit.onHover = { [weak self] hovered, _ in
       guard let self, let context = self.context else { return }
       self.face.setHovered(hovered, context)
+      self.onHoverChange?(hovered)
     }
   }
 
@@ -171,7 +176,21 @@ public final class ListRow : SingleChildElement {
       self.detailText = text
       children.append(text)
     }
+    if let trailing = self.trailing { children.append(trailing) }
     return children
+  }
+
+  /// Puts an element after the detail, before the row is mounted.
+  func addTrailing(_ element: UIElement) {
+    self.trailing = element
+    self.stack.applyContent(self.labelledContent())
+  }
+
+  /// The label in the tertiary colour, for an item that is hidden; its detail keeps its own.
+  func dimLabel() { self.labelStyle.overrides = self.labelStyle.overrides.foregroundColor(.tertiaryLabel) }
+
+  func setLabelDimmed(_ value: Bool, _ context: UIContext) {
+    self.labelStyle.setForegroundColor(value ? .tertiaryLabel : nil, context)
   }
 
   private var detailColor: float4 {

@@ -13,6 +13,9 @@ import simd
 /// through `onRename`; Escape gives up and the row comes back with the label it had. The row does
 /// not change its own label on a commit: the caller sets it with `setLabel` once it accepts the
 /// name.
+///
+/// In a tree, `arrowColumn` gives it a `TreeRow`'s arrow before the badge: `expanded` and
+/// `setExpanded` turn it, nil leaves the column empty, and a click on it goes to `onToggle`.
 public final class EditableListRow : SingleChildElement {
   public private(set) var label: String
   /// A click on the row: the input says whether it was a double click or had ⌘ held. Forwarded
@@ -20,7 +23,10 @@ public final class EditableListRow : SingleChildElement {
   public var onActivate: ((Input) -> Void)? { didSet { self.listRow.onActivate = self.onActivate } }
   /// The text of the field, on commit: Return, or focus leaving it. Not on Escape.
   public var onRename: ((String) -> Void)?
+  /// A click on the arrow of a row made with `arrowColumn`.
+  public var onToggle: ((Input) -> Void)? { didSet { self.arrow?.onToggle = self.onToggle } }
 
+  private let arrow: DisclosureArrow?
   private let listRow: ListRow
   private let badge: KindBadge
   private let height: Float
@@ -33,7 +39,7 @@ public final class EditableListRow : SingleChildElement {
 
   public init(
     _ label: String, badge letter: String, badgeColor: float4, detail: String? = nil, selected: Bool = false,
-    height: Float = 26
+    height: Float = 26, arrowColumn: Bool = false, expanded: Bool? = nil
   ) {
     self.label = label
     self.letter = letter
@@ -41,12 +47,19 @@ public final class EditableListRow : SingleChildElement {
     self.height = height
     let badge = KindBadge(letter, color: badgeColor)
     self.badge = badge
-    let row = ListRow(label, detail: detail, selected: selected, height: height, spacing: 8, content: { badge })
+    let arrow = arrowColumn ? DisclosureArrow(expanded: expanded, name: label) : nil
+    self.arrow = arrow
+    let row = ListRow(
+      label, detail: detail, selected: selected, height: height, spacing: Self.spacing(arrowColumn),
+      content: { () -> [UIElement] in arrow.map { [$0, badge] } ?? [badge] })
     self.listRow = row
     self.normal = row
     super.init()
     self.applyContent([row])
   }
+
+  /// Between the parts of the row: closer where an arrow comes first.
+  private static func spacing(_ arrowColumn: Bool) -> Float { arrowColumn ? 6 : 8 }
 
   public override func mount(_ context: UIContext) { self.context = context }
   public override func unmount(_ context: UIContext) { self.context = nil }
@@ -74,8 +87,12 @@ public final class EditableListRow : SingleChildElement {
   public func setLabel(_ value: String, _ context: UIContext) {
     guard value != self.label else { return }
     self.label = value
+    self.arrow?.name = value
     self.listRow.setLabel(value, context)
   }
+
+  /// Turns the arrow of a row made with `arrowColumn`; nil for an item with nothing inside.
+  public func setExpanded(_ value: Bool?, _ context: UIContext) { self.arrow?.setExpanded(value, context) }
 
   public func setDetail(_ value: String?, _ context: UIContext) { self.listRow.setDetail(value, context) }
   public func setSelected(_ value: Bool, _ context: UIContext) { self.listRow.setSelected(value, context) }
@@ -108,9 +125,10 @@ public final class EditableListRow : SingleChildElement {
     }
     self.editing = (field, token)
     let editBadge = KindBadge(self.letter, color: self.badgeColor)
-    let edit = ListRow(selected: true, height: self.height, spacing: 8, content: {
-      editBadge
-      field.frame(maxWidth: .infinity)
+    let arrowed = self.arrow != nil
+    let edit = ListRow(selected: true, height: self.height, spacing: Self.spacing(arrowed), content: { () -> [UIElement] in
+      let content = [editBadge, field.frame(maxWidth: .infinity)]
+      return arrowed ? [Rectangle(.clear).frame(width: TreeRowMetrics.arrowWidth, height: 1)] + content : content
     }).onKeyPress(.escape) { [weak self] in
       self?.finish(commit: false, token: token)
       return .handled

@@ -34,6 +34,23 @@ public struct VertexMotion: Equatable, Sendable {
   var walkerCount: Int? = nil
   var walkers: Int { walkerCount ?? 1 }
   public var count: Int { weights.count * walkers }
+
+  /// Where vertex `dst` of the moved mesh is, and its normal, not yet of unit length: what the
+  /// `poseSkin` kernel works out. Vertices of a second walker follow those of the first.
+  func vertex(_ dst: Int, of mesh: SceneMesh) -> (position: V3, normal: V3) {
+    let i = dst % mesh.positions.count
+    let base = dst / mesh.positions.count * 12
+    let w = weights[i]
+    var position = V3.zero, normal = V3.zero
+    for j in 0..<4 where w.factors[j] > 0 {
+      let mat = matrices[base + Int(w.joints[j])]
+      let p = mesh.positions[i] + mesh.normals[i] * (w.bulge * mat.t.w)
+      position +=
+        (mat.rotate(p) + V3(mat.t.x, mat.t.y, mat.t.z) + V3(mat.x.w, mat.y.w, mat.z.w) * w.bulge) * w.factors[j]
+      normal += mat.rotate(mesh.normals[i]) * w.factors[j]
+    }
+    return (position, normal)
+  }
 }
 extension SceneObject {
   public mutating func freezeDeformation() throws {
@@ -55,25 +72,9 @@ extension SceneObject {
       }
     }
     for dst in positions.indices {
-      let i = dst % m.positions.count
-      let base = dst / m.positions.count * 12
-      let w = d.weights[i]
-      func sample(_ j: UInt32) -> (V3, V3) {
-        let mat = d.matrices[base + Int(j)]
-        let normal = m.normals[i]
-        let p = m.positions[i] + normal * (w.bulge * mat.t.w)
-        return (
-          mat.rotate(p) + V3(mat.t.x, mat.t.y, mat.t.z) + V3(mat.x.w, mat.y.w, mat.z.w) * w.bulge,
-          mat.rotate(normal)
-        )
-      }
-      var n = V3.zero
-      for j in 0..<4 where w.factors[j] > 0 {
-        let v = sample(w.joints[j])
-        positions[dst] += v.0 * w.factors[j]
-        n += v.1 * w.factors[j]
-      }
-      normals[dst] = length_squared(n) > 1e-10 ? normalize(n) : m.normals[i]
+      let (position, n) = d.vertex(dst, of: m)
+      positions[dst] = position
+      normals[dst] = length_squared(n) > 1e-10 ? normalize(n) : m.normals[dst % m.positions.count]
     }
     mesh = try SceneMesh(positions: positions, normals: normals, uv: uv, indices: indices)
     deformation = nil
