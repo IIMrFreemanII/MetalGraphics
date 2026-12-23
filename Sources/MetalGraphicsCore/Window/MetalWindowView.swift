@@ -359,7 +359,40 @@ public final class MetalWindowView: NSView {
 
   override public func magnify(with event: NSEvent) {
     self.sendPointer(event)
-    self.send(.magnify(Float(event.magnification)))
+    self.send(.magnify(Float(event.magnification), phase: Self.pinchPhase(event.phase)))
+  }
+
+  override public func smartMagnify(with event: NSEvent) {
+    self.sendPointer(event)
+    self.send(.smartMagnify)
+  }
+
+  package static func pinchPhase(_ phase: NSEvent.Phase) -> PinchPhase? {
+    if phase.contains(.began) { return .began }
+    if phase.contains(.changed) { return .changed }
+    return phase.isDisjoint(with: [.ended, .cancelled]) ? nil : .ended
+  }
+
+  /// The fingers behind a scroll event, or nil for a wheel's: only a trackpad (or a Magic Mouse)
+  /// gives its events phases. Fingers that rest and have not moved yet are no swipe.
+  package static func swipe(
+    points: float2, phase: NSEvent.Phase, momentum: NSEvent.Phase, inverted: Bool, modifiers: NSEvent.ModifierFlags
+  ) -> TrackpadSwipe? {
+    let step: TrackpadSwipe.Phase
+    if !momentum.isEmpty {
+      step = .momentum
+    } else if phase.contains(.began) {
+      step = .began
+    } else if phase.contains(.changed) {
+      step = .changed
+    } else if !phase.isDisjoint(with: [.ended, .cancelled]) {
+      step = .ended
+    } else {
+      return nil
+    }
+    // Content follows the fingers with "Natural scrolling" on, and goes against them with it off.
+    return TrackpadSwipe(delta: inverted ? points : -points, phase: step,
+                         modifiers: modifiers.intersection(.deviceIndependentFlagsMask))
   }
 
   override public func rotate(with event: NSEvent) {
@@ -369,10 +402,12 @@ public final class MetalWindowView: NSView {
   override public func scrollWheel(with event: NSEvent) {
     // A wheel reports lines; a trackpad or Magic Mouse points.
     let pointsPerLine: Float = event.hasPreciseScrollingDeltas ? 1 : 12
+    let points = float2(Float(event.scrollingDeltaX), Float(event.scrollingDeltaY)) * pointsPerLine
     self.sendPointer(event)
     self.send(.scroll(
-      lines: float2(Float(event.deltaX), Float(event.deltaY)),
-      points: float2(Float(event.scrollingDeltaX), Float(event.scrollingDeltaY)) * pointsPerLine
+      lines: float2(Float(event.deltaX), Float(event.deltaY)), points: points,
+      swipe: Self.swipe(points: points, phase: event.phase, momentum: event.momentumPhase,
+                        inverted: event.isDirectionInvertedFromDevice, modifiers: event.modifierFlags)
     ))
   }
 

@@ -42,17 +42,31 @@ extension Hittable {
 /// Pointer and keyboard input for a canvas under the regular clipped hit grid.
 package protocol CanvasInputTarget: Hittable {
   func handleScroll(_ input: Input) -> Bool
+  /// A double tap with two fingers over it.
+  func handleSmartMagnify(_ input: Input) -> Bool
+  /// The fingers of a swipe or a pinch it took have lifted. Momentum may still scroll after it.
+  func endGesture(_ input: Input)
+  /// Whether a trackpad's gestures over it give it the keyboard, as a click on it does.
+  var takesKeyboardFromGestures: Bool { get }
   func beginMiddleDrag(at point: float2)
   func moveMiddleDrag(to point: float2)
   func beginSecondaryDrag(at point: float2) -> Bool
   func moveSecondaryDrag(to point: float2)
   func endSecondaryDrag()
   func handleCanvasKey(_ press: KeyPress, captured: Bool) -> Bool
+  /// The same with the frame's input, for a key that acts where the pointer is.
+  func handleCanvasKey(_ press: KeyPress, captured: Bool, input: Input) -> Bool
   /// Returns true while there is continuous motion requiring another update.
   func updateSecondaryDrag(_ input: Input, time: Double, allowsKeys: Bool) -> Bool
 }
 
 extension CanvasInputTarget {
+  package func handleSmartMagnify(_ input: Input) -> Bool { false }
+  package func endGesture(_ input: Input) {}
+  package var takesKeyboardFromGestures: Bool { false }
+  package func handleCanvasKey(_ press: KeyPress, captured: Bool, input: Input) -> Bool {
+    self.handleCanvasKey(press, captured: captured)
+  }
   package func beginSecondaryDrag(at point: float2) -> Bool { false }
   package func moveSecondaryDrag(to point: float2) {}
   package func endSecondaryDrag() {}

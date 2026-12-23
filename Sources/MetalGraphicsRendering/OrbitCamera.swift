@@ -89,13 +89,86 @@ public struct OrbitCamera: Equatable, Sendable {
     distance = min(max(distance * exp(-amount * 0.035), 0.05), 10000)
   }
 
+  /// Zooms with `anchor`, a world point, staying where it is on screen: the target moves toward
+  /// it going in and away from it going out.
+  public mutating func zoom(by amount: Float, toward anchor: SIMD3<Float>) {
+    let before = distance
+    zoom(by: amount)
+    let next = anchor + (target - anchor) * (distance / before)
+    if next.x.isFinite, next.y.isFinite, next.z.isFinite { target = next }
+  }
+
+  /// Centres on a world point and orbits it from here on, without turning. What is there keeps
+  /// its size on screen: in perspective the camera stays as far from it as it was.
+  public mutating func focus(on point: SIMD3<Float>) {
+    guard point.x.isFinite, point.y.isFinite, point.z.isFinite else { return }
+    if projection == .perspective {
+      distance = min(max(simd_dot(position - point, backward), 0.05), 10000)
+    }
+    target = point
+  }
+
+  /// Turns to the nearest straight view: front, side, top and the ones between, every 45°.
+  public mutating func snapAngles() {
+    let step: Float = .pi / 4
+    setAngles(yaw: (yaw / step).rounded() * step, pitch: (pitch / step).rounded() * step)
+  }
+
+  /// The camera `t` (0...1) of the way to `end`: by the shorter way round, and by ratio in
+  /// distance, so an approach looks even.
+  public func interpolated(to end: OrbitCamera, _ t: Float) -> OrbitCamera {
+    guard t < 1 else { return end }
+    let turn = atan2(sin(end.yaw - yaw), cos(end.yaw - yaw))
+    var camera = end
+    camera.target = target + (end.target - target) * t
+    camera.distance = distance * pow(end.distance / distance, t)
+    camera.setAngles(yaw: yaw + turn * t, pitch: pitch + (end.pitch - pitch) * t)
+    return camera
+  }
+
+  /// Frames everything in `objects`. Planes are left out, being grounds and backdrops, unless
+  /// there is nothing else.
+  public mutating func frame(_ objects: [SceneObject], aspect: Float = 1) {
+    let solid = objects.filter { $0.shape != .plane }
+    var low = SIMD3<Float>(repeating: .infinity), high = -low
+    for object in solid.isEmpty ? objects : solid {
+      let (center, half) = Self.box(object)
+      low = simd_min(low, center - half)
+      high = simd_max(high, center + half)
+    }
+    guard low.x <= high.x else { return }
+    target = (low + high) * 0.5
+    fit(radius: simd_length(high - low) * 0.5, aspect: aspect)
+  }
+
+  /// The middle and half extents of an object's box along the world's axes.
+  private static func box(_ object: SceneObject) -> (center: SIMD3<Float>, half: SIMD3<Float>) {
+    let local = localBounds(object)
+      ?? (min: [-0.5, object.shape == .plane ? 0 : -0.5, -0.5], max: [0.5, object.shape == .plane ? 0 : 0.5, 0.5])
+    let m = object.transform.matrix
+    let center = m * SIMD4((local.min + local.max) * 0.5, 1)
+    let half = (local.max - local.min) * 0.5
+    let x = simd_abs(m.columns.0) * half.x, y = simd_abs(m.columns.1) * half.y, z = simd_abs(m.columns.2) * half.z
+    let extent = x + y + z
+    return ([center.x, center.y, center.z], [extent.x, extent.y, extent.z])
+  }
+
+  private static func localBounds(_ object: SceneObject) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
+    object.rig?.workcellBounds ?? object.rig?.crowdInput?.shotBounds ?? object.mesh?.bounds ?? object.assembly?.bounds
+  }
+
+  /// Backs away until a ball of `radius` round the target fits the narrower way, with a margin.
+  private mutating func fit(radius: Float, aspect: Float) {
+    let angle = atan(tan(fov / 2) * min(max(aspect, 0.001), 1))
+    distance = min(max(radius * 1.15 / sin(angle), 0.05), 10000)
+  }
+
   public mutating func frame(_ object: SceneObject, aspect: Float = 1) {
-    if let bounds = object.rig?.workcellBounds ?? object.rig?.crowdInput?.shotBounds ?? object.mesh?.bounds ?? object.assembly?.bounds {
+    if let bounds = Self.localBounds(object) {
       let mid = (bounds.min + bounds.max) * 0.5
       let center = object.transform.matrix * SIMD4(mid, 1)
       target = [center.x,center.y,center.z]
-      let radius = length((bounds.max - bounds.min) * object.transform.scale) * 0.5
-      distance = min(max(1.15 * radius / sin(atan(tan(fov/2)*min(max(aspect,0.001),1))),0.05),10000)
+      fit(radius: length((bounds.max - bounds.min) * object.transform.scale) * 0.5, aspect: aspect)
       return
     }
     let extents = simd_abs(object.transform.scale) * 0.5
@@ -105,9 +178,8 @@ public struct OrbitCamera: Equatable, Sendable {
     case .mesh, .cube: radius = simd_length(extents)
     case .plane: radius = simd_length(SIMD2(extents.x, extents.z))
     }
-    let angle = atan(tan(fov / 2) * min(max(aspect, 0.001), 1))
     target = object.transform.position
-    distance = min(max(radius * 1.15 / sin(angle), 0.05), 10000)
+    fit(radius: radius, aspect: aspect)
   }
 
   public func viewProjection(aspect: Float) -> simd_float4x4 {
@@ -137,6 +209,22 @@ public struct OrbitCamera: Equatable, Sendable {
 
   /// Picks the nearest primitive under a point in the viewport's top-left coordinate system.
   public func pick(at point: SIMD2<Float>, viewportSize: SIMD2<Float>, scene: RenderScene) -> UUID? {
+    hit(at: point, viewportSize: viewportSize, scene: scene)?.id
+  }
+
+  /// The world point under a point of the viewport, in the plane through the target that faces
+  /// the camera: where to zoom to with nothing there.
+  public func focalPoint(at point: SIMD2<Float>, viewportSize: SIMD2<Float>) -> SIMD3<Float> {
+    guard viewportSize.min() > 0 else { return target }
+    let ndc = 2 * point / viewportSize - 1
+    let half = distance * tan(fov * 0.5)
+    return target + right * (ndc.x * half * viewportSize.x / viewportSize.y) - up * (ndc.y * half)
+  }
+
+  /// The nearest primitive under a point in the viewport's top-left coordinate system, and the
+  /// world point of its surface there.
+  public func hit(at point: SIMD2<Float>, viewportSize: SIMD2<Float>,
+                  scene: RenderScene) -> (id: UUID, point: SIMD3<Float>)? {
     guard viewportSize.min() > 0, point.min() >= 0,
           point.x < viewportSize.x, point.y < viewportSize.y else { return nil }
     let ndc = 2 * point / viewportSize - 1
@@ -163,7 +251,7 @@ public struct OrbitCamera: Equatable, Sendable {
         picked = object.id
       }
     }
-    return picked
+    return picked.map { ($0, origin + ray * nearest) }
   }
 
   private static func hit(_ object: SceneObject, _ origin: SIMD3<Float>, _ direction: SIMD3<Float>) -> Float? {

@@ -200,6 +200,29 @@ private final class RowsFixture: @unchecked Sendable {
     } catch let error as AutomationError { XCTAssertEqual(error.code, "invalid_argument") }
   }
 
+  func testTrackpadGesturesAreRealInput() async throws {
+    let scene = RetainedScene("Trackpad", id: "trackpad", defaultSize: CGSize(width: 200, height: 160)) { _ in
+      ScrollView(.vertical) { Rectangle(.black).frame(width: 100, height: 800) }
+    }
+    let app = HeadlessApp(scenes: [scene])
+    defer { app.close() }
+    let scroller = try XCTUnwrap(app.launch()?.first(ScrollView.self))
+    let backend = HeadlessAutomation(app: app)
+    // Content follows the fingers: up, and the rows below come in.
+    _ = try await backend.execute(["op": "act", "action": "swipe", "point": [100, 80], "delta": [0, -60], "steps": 3])
+    XCTAssertEqual(scroller.offset.y, 60, accuracy: 0.01)
+    let refused: [AutomationValue] = [["amount": .null], ["amount": 40]]
+    for arguments in refused {
+      do {
+        _ = try await backend.execute(["op": "act", "action": "pinch", "point": [100, 80], "amount": arguments["amount"]])
+        XCTFail("an amount is needed")
+      } catch let error as AutomationError { XCTAssertEqual(error.code, "invalid_argument") }
+    }
+    _ = try await backend.execute(["op": "act", "action": "pinch", "point": [100, 80], "amount": 0.5])
+    _ = try await backend.execute(["op": "act", "action": "smartZoom", "point": [100, 80]])
+    XCTAssertEqual(scroller.offset.y, 60, accuracy: 0.01)
+  }
+
   func testAmbiguousLabelsAndBatchStopsAtFailure() async throws {
     let fixture = Fixture()
     let app = HeadlessApp(scenes: [fixture.scene()], pixelsPerPoint: 1)

@@ -153,7 +153,7 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   labelled as the track's boxes are (`FlameGraphEngine`).
 - **`Image(icon: .folder)`**: the design's glyphs (`ThemeIcon`: chevrons, folder, document,
   magnifier, cross, up-down arrows, check, `compare` and `save`, the transport glyphs `play`, `pause`,
-  `stepForward`, `stepBack`, `rewind` and `record`, `nodes`, `timeline`, `study`, `braces`, `zoomIn`,
+  `stepForward`, `stepBack`, `rewind` and `record`, `nodes`, `timeline`, `study`, `orbit`, `braces`, `zoomIn`,
   `zoomOut` and `minus` among them), SVGs baked once into the atlas and tinted like text.
 - **`AnimatedIcon(.folder)`**: the 63 animated glyphs (`AnimatedGlyph`) of the Claude Design
   template "Animated icons": its 56 (chevrons, folder, document, trash, bell, lock, eye,

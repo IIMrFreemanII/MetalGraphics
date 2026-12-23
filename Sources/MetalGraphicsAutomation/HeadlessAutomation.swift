@@ -335,6 +335,16 @@ import simd
       AutomationInput.flags(modifiers).forEach(window.send)
       window.scroll(by: delta, at: try target())
       AutomationInput.flags(modifiers, releasing: true).forEach(window.send)
+    case "swipe", "pinch", "smartZoom":
+      let events = try AutomationInput.gesture(request), p = try target()
+      let modifiers = try AutomationInspector.modifiers(request["modifiers"])
+      AutomationInput.flags(modifiers).forEach(window.send)
+      window.move(to: p)
+      for event in events {
+        window.send(event)
+        app.step()
+      }
+      AutomationInput.flags(modifiers, releasing: true).forEach(window.send)
     default: throw AutomationError("unsupported_action", "Unknown action \(action).")
     }
   }

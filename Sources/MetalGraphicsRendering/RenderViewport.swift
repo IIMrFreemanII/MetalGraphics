@@ -57,25 +57,35 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   public var onManipulate: ((SIMD2<Float>) -> Void)?
   /// Ends a captured press on release, loss of window focus, or unmount.
   public var onEndManipulation: (() -> Void)?
-  /// Primary-button drag delta in points, y down.
+  /// How far a primary-button drag or two fingers on a trackpad moved, in points, y down. While
+  /// it is nil a trackpad's swipe zooms, as a wheel does. The momentum after a swipe is ignored.
   public var onOrbit: ((SIMD2<Float>) -> Void)?
-  /// Shift-primary or middle-button drag delta in points, y down.
+  /// An Option-swipe's delta, for an orbit that goes from one straight view to the next. While
+  /// it is nil the swipe goes to `onOrbit`.
+  public var onSnapOrbit: ((SIMD2<Float>) -> Void)?
+  /// Shift-primary or middle-button drag, or Shift-swipe, delta in points, y down.
   public var onPan: ((SIMD2<Float>) -> Void)?
   /// Secondary-button drag delta in points, y down.
   public var onLook: ((SIMD2<Float>) -> Void)?
   /// While the secondary button is held, receives right/up/forward input, seconds and Shift boost.
   public var onFly: ((SIMD3<Float>, Float, Bool) -> Void)?
-  /// Called when F is pressed while the viewport has keyboard focus.
+  /// Called when F is pressed while the viewport has keyboard focus. A click gives it that, and so
+  /// does a trackpad's swipe or pinch over it.
   public var onFrameSelection: (() -> Void)?
+  /// Shift-F with the pointer over the viewport, or a double tap with two fingers: the pointer's
+  /// local point and the viewport's size. While it is nil Shift-F is F.
+  public var onFocusPoint: ((SIMD2<Float>, SIMD2<Float>) -> Void)?
   /// Called for a key press (down) while the viewport has keyboard focus and the camera is not
   /// flying: with the press's physical key, characters and modifiers. Return true when handled.
   /// It sees Option shortcuts too, which the viewport's own keys ignore.
   public var onKey: ((KeyPress) -> Bool)?
-  /// Called with true when an orbit, pan, look or fly gesture starts and with false when it ends,
-  /// once each per gesture. A pan by the middle button has no end signal and is not reported.
+  /// Called with true when an orbit, pan, look, fly, swipe or pinch gesture starts and with false
+  /// when it ends, once each per gesture. A pan by the middle button has no end signal and is not reported.
   public var onNavigatingChanged: ((Bool) -> Void)?
-  /// Wheel or pinch amount. Positive moves closer.
+  /// Wheel, pinch or Command-swipe amount. Positive moves closer: fingers apart, or swiping up.
   public var onZoom: ((Float) -> Void)?
+  /// The same with the pointer's local point, to zoom toward. When set, replaces `onZoom`.
+  public var onZoomAt: ((Float, SIMD2<Float>) -> Void)?
   /// Delivered once per failed draw attempt. The last successful frame stays visible.
   public var onError: ((Error) -> Void)?
   /// Draws over the frame using its compositor origin, local size in points, effect scale and opacity.
@@ -326,6 +336,23 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
 
   private static let shortcutModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .function]
 
+  package var takesKeyboardFromGestures: Bool { true }
+
+  package func handleCanvasKey(_ press: KeyPress, captured: Bool, input: Input) -> Bool {
+    if !captured, press.key == "f", press.phase == .down, press.modifiers.contains(.shift),
+       press.modifiers.isDisjoint(with: Self.shortcutModifiers), self.focus(input) { return true }
+    return self.handleCanvasKey(press, captured: captured)
+  }
+
+  package func handleSmartMagnify(_ input: Input) -> Bool { self.focus(input) }
+
+  private func focus(_ input: Input) -> Bool {
+    guard let focus = self.onFocusPoint, !self.manipulating, !boxing,
+          input.isPointerInView, self.hitTest(input.mousePosition) else { return false }
+    focus(input.mousePosition - self.hitPosition, self.hitSize)
+    return true
+  }
+
   package func handleCanvasKey(_ press: KeyPress, captured: Bool) -> Bool {
     if boxing, press.phase == .down, press.key == .escape {
       cancelSelection()
@@ -369,10 +396,41 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
 
   package func handleScroll(_ input: Input) -> Bool {
     if self.manipulating || boxing { return true }
-    guard let zoom = self.onZoom else { return false }
-    let amount = input.scrollDelta.y * 0.20 + input.magnification * 28
+    if input.isPinching { self.setNavigating(true) }
+    guard input.hasSwipe, let orbit = self.onOrbit else {
+      return self.zoom(input.scrollDelta.y * 0.20 + input.magnification * 28, input)
+    }
+    // Momentum moves no finger: it is taken, so nothing around scrolls, and the view stands still.
+    let delta = input.swipeDelta, held = input.swipeModifiers
+    _ = self.zoom(input.magnification * 28, input)
+    guard delta != .zero else { return true }
+    self.setNavigating(true)
+    if held.contains(.command) {
+      _ = self.zoom(-delta.y * 0.20, input)
+    } else if held.contains(.shift) {
+      self.onPan?(delta)
+    } else if held.contains(.option), let snap = self.onSnapOrbit {
+      snap(delta)
+    } else {
+      orbit(delta)
+    }
+    return true
+  }
+
+  package func endGesture(_ input: Input) {
+    // A press, a flight or the other gesture may still be moving the camera.
+    if !input.isSwiping, !input.isPinching, !self.flying, !self.isPressed { self.setNavigating(false) }
+  }
+
+  private func zoom(_ amount: Float, _ input: Input) -> Bool {
     guard amount != 0 else { return false }
-    zoom(amount)
+    if let zoom = self.onZoomAt {
+      zoom(amount, input.mousePosition - self.hitPosition)
+    } else if let zoom = self.onZoom {
+      zoom(amount)
+    } else {
+      return false
+    }
     return true
   }
 }

@@ -348,7 +348,13 @@ import simd
       try frame(AutomationInput.flags(modifiers) + [.pointer(p, inView: true)])
       try frame([.scroll(lines: delta / 12, points: delta)])
       if !modifiers.isEmpty { try frame(AutomationInput.flags(modifiers, releasing: true)) }
-    default: throw AutomationError("unsupported_action", "Action must be click, type, key, drag, scroll, pointer, mouseDown, mouseUp, keyDown or keyUp")
+    case "swipe", "pinch", "smartZoom":
+      let events = try AutomationInput.gesture(request), p = try point()
+      let modifiers = try AutomationInspector.modifiers(request["modifiers"])
+      try frame(AutomationInput.flags(modifiers) + [.pointer(p, inView: true)])
+      for event in events { try frame([event]) }
+      if !modifiers.isEmpty { try frame(AutomationInput.flags(modifiers, releasing: true)) }
+    default: throw AutomationError("unsupported_action", "Action must be click, type, key, drag, scroll, swipe, pinch, smartZoom, pointer, mouseDown, mouseUp, keyDown or keyUp")
     }
   }
 

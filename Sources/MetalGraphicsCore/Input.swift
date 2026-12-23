@@ -19,6 +19,35 @@ extension Drag: CustomStringConvertible {
   }
 }
 
+/// Two fingers moving over a trackpad (or one over a Magic Mouse), as `InputEvent.scroll` carries
+/// it beside the scroll it makes: for a canvas that turns or moves what it shows with the
+/// fingers. A mouse's wheel has none.
+public struct TrackpadSwipe: Equatable, Sendable {
+  public enum Phase: Sendable {
+    /// The fingers began to move, moved on, or lifted.
+    case began, changed, ended
+    /// The scroll the system goes on with after the fingers lifted.
+    case momentum
+  }
+
+  /// How far the fingers moved, in points: positive x right, y down, whichever way the system's
+  /// "Natural scrolling" setting has content go.
+  public var delta: float2
+  public var phase: Phase
+  /// What was held with the event itself: `Input.heldModifiers` misses a change made while
+  /// another window was key.
+  public var modifiers: NSEvent.ModifierFlags
+
+  public init(delta: float2 = .zero, phase: Phase, modifiers: NSEvent.ModifierFlags = []) {
+    self.delta = delta
+    self.phase = phase
+    self.modifiers = modifiers
+  }
+}
+
+/// Where a pinch is: its magnification alone does not say when the fingers lift.
+public enum PinchPhase: Sendable { case began, changed, ended }
+
 @preconcurrency public class Input : @unchecked Sendable {
   public let returnOrEnterKey = "\r".uint32[0]
   public let space = " ".uint32[0]
@@ -118,6 +147,21 @@ extension Drag: CustomStringConvertible {
   public var magnification = Float()
   public var rotation = Float()
 
+  /// Whether this frame's scroll came from a trackpad's fingers or the momentum after them.
+  package private(set) var hasSwipe = false
+  /// How far the fingers swiped this frame (`TrackpadSwipe.delta`): zero for momentum.
+  package private(set) var swipeDelta = float2()
+  /// What was held with the frame's last swipe event.
+  package private(set) var swipeModifiers: NSEvent.ModifierFlags = []
+  package private(set) var swipeBegan = false
+  package private(set) var swipeEnded = false
+  package private(set) var pinchEnded = false
+  /// Whether fingers are swiping or pinching, from one frame to the next until they lift.
+  package private(set) var isSwiping = false
+  package private(set) var isPinching = false
+  /// This frame: a double tap with two fingers, "Smart zoom" in the system's settings.
+  package private(set) var smartMagnified = false
+
   public var windowSize = float2()
 
   public func endFrame() {
@@ -152,6 +196,12 @@ extension Drag: CustomStringConvertible {
 
     self.magnification = 0
     self.rotation = 0
+    self.hasSwipe = false
+    self.swipeDelta = float2()
+    self.swipeBegan = false
+    self.swipeEnded = false
+    self.pinchEnded = false
+    self.smartMagnified = false
   }
 }
 
@@ -201,11 +251,14 @@ public enum InputEvent: Sendable {
   case keyUp(Key)
   /// A modifier key went down or up: modifiers send nothing else.
   case flagsChanged(keyCode: UInt16, flags: NSEvent.ModifierFlags)
-  case magnify(Float)
+  /// A pinch's step; `phase` when the trackpad says where in the pinch it is.
+  case magnify(Float, phase: PinchPhase? = nil)
+  /// A double tap with two fingers on the trackpad.
+  case smartMagnify
   case rotate(Float)
   /// `lines` as the wheel reports them; `points`, how far content should move, positive x
-  /// moving it right and y down.
-  case scroll(lines: float2, points: float2)
+  /// moving it right and y down; `swipe`, the fingers that made it, on a trackpad.
+  case scroll(lines: float2, points: float2, swipe: TrackpadSwipe? = nil)
   case pointer(float2, inView: Bool)
   case mouseDown(Button, float2, inView: Bool, clickCount: Int)
   case mouseUp(Button, float2, inView: Bool)
@@ -271,15 +324,29 @@ public extension Input {
     case .flagsChanged(let keyCode, let flags):
       self.flagsChanged(keyCode: keyCode, flags: flags)
 
-    case .magnify(let magnification):
+    case .magnify(let magnification, let phase):
       self.magnification += magnification
+      guard let phase else { return }
+      self.isPinching = phase != .ended
+      self.pinchEnded = self.pinchEnded || phase == .ended
+
+    case .smartMagnify:
+      self.smartMagnified = true
 
     case .rotate(let rotation):
       self.rotation += rotation
 
-    case .scroll(let lines, let points):
+    case .scroll(let lines, let points, let swipe):
       self.mouseScroll += lines
       self.scrollDelta += points
+      guard let swipe else { return }
+      self.hasSwipe = true
+      guard swipe.phase != .momentum else { return }
+      self.swipeDelta += swipe.delta
+      self.swipeModifiers = swipe.modifiers
+      self.isSwiping = swipe.phase != .ended
+      self.swipeBegan = self.swipeBegan || swipe.phase == .began
+      self.swipeEnded = self.swipeEnded || swipe.phase == .ended
 
     case .pointer(let position, let inView):
       self.movePointer(to: position, inView: inView)

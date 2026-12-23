@@ -719,7 +719,8 @@ public class UIContext {
       }
     }
 
-    if (input.scrollDelta != .zero || input.magnification != 0), !blocked {
+    let scrolls = input.scrollDelta != .zero || input.magnification != 0
+    if scrolls, !blocked {
       // Scrolling under a popover would leave it pointing at nothing. Not a sheet's: it stays,
       // and the scroll goes nowhere.
       for overlay in self.overlays.reversed() where !overlay.isDismissing {
@@ -727,9 +728,15 @@ public class UIContext {
         overlay.requestDismiss()
       }
       prepareInputGrid()
-      if self.hitGrid.canvasTarget(at: input)?.handleScroll(input) != true, input.scrollDelta != .zero {
-        self.routeScroll(input)
-      }
+      let taken = self.hitGrid.handleScroll(input)
+      if let canvas = taken.keyboard, !canvasBlocked { self.giveKeyboard(to: canvas) }
+      if !taken.handled, input.scrollDelta != .zero { self.routeScroll(input) }
+    }
+    // Not only while unblocked: a presentation may open under the fingers of a swipe.
+    if input.swipeEnded || input.pinchEnded { self.hitGrid.endGesture(input) }
+    if input.smartMagnified, !canvasBlocked {
+      prepareInputGrid()
+      if let canvas = self.hitGrid.handleSmartMagnify(input) { self.giveKeyboard(to: canvas) }
     }
 
     // `mouseDown`/`mouseUp` too: a click whose down and up both land between two frames is no
@@ -1350,6 +1357,12 @@ public class UIContext {
     }
   }
 
+  /// Gives a canvas the keyboard, from whatever has it, as a click on the canvas does.
+  private func giveKeyboard(to canvas: any CanvasInputTarget) {
+    self.focus(nil)
+    self.hitGrid.focusCanvas(canvas)
+  }
+
   /// Focuses the innermost focusable element under a click, or none when it hits none.
   private func routeFocus(_ input: Input) -> Void {
     self.flushScrollPositions()
@@ -1375,7 +1388,7 @@ public class UIContext {
   private func dispatchKeys(_ input: Input) -> Void {
     for press in input.keyPresses {
       if input.isWindowKey, self.topModal == nil,
-         self.hitGrid.handleCanvasKey(press, allowsKeys: self.focused == nil) { continue }
+         self.hitGrid.handleCanvasKey(press, allowsKeys: self.focused == nil, input: input) { continue }
       if self.offer(press) == .handled { continue }
       if press.key == .tab, press.phase != .up {
         self.moveFocus(backwards: press.modifiers.contains(.shift))

@@ -63,6 +63,9 @@ public class HittableGrid2D {
   /// The right press stays with this canvas, even when the pointer moves across other views.
   private weak var secondaryDragTarget: (any CanvasInputTarget)?
   private weak var focusedCanvas: (any CanvasInputTarget)?
+  /// The canvas a trackpad gesture is over since it began: the rest of the gesture, its end and
+  /// the momentum after it go to that one, wherever the pointer goes meanwhile.
+  private weak var gestureTarget: (any CanvasInputTarget)?
   /// Keeps the window updating while a captured canvas has nonzero movement.
   private(set) var hasContinuousCanvasMotion = false
   /// That view and the ones it sits in, which a tap may land on instead: an inner view that
@@ -163,6 +166,35 @@ public class HittableGrid2D {
     return self.views[index] as? any CanvasInputTarget
   }
 
+  /// Gives the frame's scroll or pinch to the canvas its gesture began over, else to the one
+  /// under the pointer. Whether it took it, and the canvas the keyboard goes to with it, if any.
+  func handleScroll(_ input: Input) -> (handled: Bool, keyboard: (any CanvasInputTarget)?) {
+    let captured = input.hasSwipe && !input.swipeBegan ? self.gestureTarget : nil
+    self.gestureTarget = nil
+    let target = captured?.mounted == true ? captured : self.canvasTarget(at: input)
+    guard let target, target.handleScroll(input) else { return (false, nil) }
+    guard input.hasSwipe || input.isPinching else { return (true, nil) }
+    self.gestureTarget = target
+    let moved = input.swipeDelta != .zero || input.isPinching
+    return (true, moved && target.takesKeyboardFromGestures ? target : nil)
+  }
+
+  /// The canvas under the pointer, if it took a double tap with two fingers.
+  func handleSmartMagnify(_ input: Input) -> (any CanvasInputTarget)? {
+    guard let target = self.canvasTarget(at: input), target.handleSmartMagnify(input) else { return nil }
+    return target
+  }
+
+  /// The fingers lifted: told to the canvas that took their gesture, even one now covered.
+  func endGesture(_ input: Input) {
+    guard let target = self.gestureTarget, target.mounted else { return }
+    target.endGesture(input)
+  }
+
+  func focusCanvas(_ target: any CanvasInputTarget) {
+    self.focusedCanvas = target
+  }
+
   func handleMiddleDrag(_ input: Input, blocked: Bool) {
     if blocked || !input.isWindowKey { self.middleDragTarget = nil; return }
     if input.middleMouseDown {
@@ -191,16 +223,16 @@ public class HittableGrid2D {
     target?.endSecondaryDrag()
   }
 
-  func handleCanvasKey(_ press: KeyPress, allowsKeys: Bool) -> Bool {
+  func handleCanvasKey(_ press: KeyPress, allowsKeys: Bool, input: Input) -> Bool {
     if let target = self.secondaryDragTarget, target.mounted {
       if press.key == .escape, press.phase == .down {
         self.cancelSecondaryDrag()
         return allowsKeys && press.modifiers.intersection([.command, .control, .option, .function]).isEmpty
       }
-      if allowsKeys, target.handleCanvasKey(press, captured: true) { return true }
+      if allowsKeys, target.handleCanvasKey(press, captured: true, input: input) { return true }
     }
     guard allowsKeys, let target = self.focusedCanvas, target.mounted else { return false }
-    return target.handleCanvasKey(press, captured: false)
+    return target.handleCanvasKey(press, captured: false, input: input)
   }
 
   func updateCanvasMotion(_ input: Input, time: Double, blocked: @autoclosure () -> Bool, allowsKeys: Bool) {
