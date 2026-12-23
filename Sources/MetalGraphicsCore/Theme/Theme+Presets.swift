@@ -183,7 +183,7 @@ extension Theme {
     teal: float4(hex: 0x30B0C7), indigo: float4(hex: 0x5856D6), brown: float4(hex: 0xA2845E), gray: float4(hex: 0x8E8E93),
     badgeClass: float4(hex: 0xC9620A), badgeStruct: float4(hex: 0x8944D4), badgeEnum: float4(hex: 0xA66A08),
     badgeProperty: float4(hex: 0x1B7F93), badgeMethod: float4(hex: 0x2F66D8), badgeVariable: float4(hex: 0x3A8445),
-    folder: float4(hex: 0x5AA0F2)
+    folder: float4(hex: 0x5AA0F2), cyan: float4(hex: 0x0B86A3), coral: float4(hex: 0xD2493A), gold: float4(hex: 0x9A6A00)
   )
 
   private static let darkPalette = ThemePalette(
@@ -192,7 +192,7 @@ extension Theme {
     teal: float4(hex: 0x40C8E0), indigo: float4(hex: 0x5E5CE6), brown: float4(hex: 0xAC8E68), gray: float4(hex: 0x98989D),
     badgeClass: float4(hex: 0xC9620A), badgeStruct: float4(hex: 0x8944D4), badgeEnum: float4(hex: 0xA66A08),
     badgeProperty: float4(hex: 0x1B7F93), badgeMethod: float4(hex: 0x2F66D8), badgeVariable: float4(hex: 0x3A8445),
-    folder: float4(hex: 0x64A8F5)
+    folder: float4(hex: 0x64A8F5), cyan: float4(hex: 0x52DEFA), coral: float4(hex: 0xFF806F), gold: float4(hex: 0xF7C660)
   )
 
   // design: the chart palette's values, light and dark; DesignTokenExportTests exports them.

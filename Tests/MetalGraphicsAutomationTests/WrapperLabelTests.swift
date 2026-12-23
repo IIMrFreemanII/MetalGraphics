@@ -39,4 +39,29 @@ final class WrapperLabelTests: XCTestCase {
       _ = try await backend.execute(["op": "act", "action": "click", "label": .string(label)])
     }
   }
+
+  /// A menu with a label of its own shows what is chosen in it: that text is not another name for it,
+  /// or it would stand in the way of whatever else is called so.
+  func testALabelledMenuDoesNotGoByTheTextOnItsFace() async throws {
+    final class Count: @unchecked Sendable { var value = 0 }
+    let opened = Count()
+    let scene = RetainedScene("Rigs", id: "rigs", defaultSize: CGSize(width: 300, height: 200)) { _ in
+      VStack {
+        Button(action: {}) { Image(icon: .figure); Text("Crowd") }.accessibilityLabel("Rig").contextMenu { MenuItem("Fox") {} }
+        Button("Crowd") { opened.value += 1 }
+      }
+    }
+    let app = HeadlessApp(scenes: [scene], pixelsPerPoint: 1)
+    defer { app.close() }
+    app.launch(); app.settle()
+    let backend = HeadlessAutomation(app: app)
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Crowd"])
+    XCTAssertEqual(opened.value, 1)
+    let menu = try await backend.execute(["op": "inspect", "label": "Rig"])
+    XCTAssertTrue(menu["elements"].array?.contains { $0["type"].string == "Button" } == true, "\(menu)")
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Rig"])
+    // What it shows can still be read, as text.
+    let shown = try await backend.execute(["op": "inspect", "label": "Crowd"])
+    XCTAssertEqual(shown["elements"].array?.filter { $0["type"].string == "Text" }.count, 2, "\(shown)")
+  }
 }

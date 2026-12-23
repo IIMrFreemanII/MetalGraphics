@@ -70,6 +70,22 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
   case zoomOut
   /// 12 × 12, stroked: the horizontal stroke of `plus`.
   case minus
+  /// 16 × 14, stroked: two triangles facing each other across a line: copy to the other side.
+  case mirror
+  /// 14 × 14, stroked: an arrow turning back: undo what was set.
+  case reset
+  /// 12 × 12: a keyframe's diamond, outlined and filled.
+  case key, keyFilled
+  /// 14 × 14, stroked: four corners: fill the space.
+  case expand
+  /// 16 × 14, stroked: two arrows running round: play again from the start.
+  case loop
+  /// 12 × 12, filled: a triangle pointing left, `play` turned round.
+  case playBack
+  /// 16 × 16, stroked: a person with arms spread, a figure's rig.
+  case figure
+  /// 16 × 14, stroked: a window in three columns: show or hide the column at the side.
+  case columns
 
   /// The icon's markup.
   public var svg: String {
@@ -215,6 +231,33 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
       Self.lens("M3.2 5 H6.8")
     case .minus:
       Self.stroked(12, 12, "M1.5 6 H10.5", width: 1.4, rounded: true)
+    case .mirror:
+      Self.stroked(16, 14, "M8 1 V13 M5.5 3 V11 H1 Z M10.5 3 V11 H15 Z", width: 1.2, rounded: true)
+    case .reset:
+      Self.stroked(14, 14, "M2 2.2 V5.4 H5.2 M2.4 5.2 A5 5 0 1 1 2.1 8.4", width: 1.3, rounded: true)
+    case .key:
+      Self.stroked(12, 12, "M6 1.6 L10.4 6 L6 10.4 L1.6 6 Z", width: 1.3, rounded: true)
+    case .keyFilled:
+      Self.filled("M6 0.8 L11.2 6 L6 11.2 L0.8 6 Z")
+    case .expand:
+      Self.stroked(14, 14, "M1.5 4.8 V1.5 H4.8 M9.2 1.5 H12.5 V4.8 M12.5 9.2 V12.5 H9.2 M4.8 12.5 H1.5 V9.2", width: 1.3, rounded: true)
+    case .loop:
+      Self.stroked(
+        16, 14, "M1.8 6.6 V5.6 A2 2 0 0 1 3.8 3.6 H13.6 M11.6 1.6 L13.8 3.6 L11.6 5.6 M14.2 7.4 V8.4 A2 2 0 0 1 12.2 10.4 H2.4 "
+          + "M4.4 8.4 L2.2 10.4 L4.4 12.4",
+        width: 1.3, rounded: true
+      )
+    case .playBack:
+      Self.filled("M9 1.5 L1.5 6 L9 10.5 Z")
+    case .columns:
+      Self.stroked(16, 14, "M1.5 1.5 H14.5 V12.5 H1.5 Z M6 1.5 V12.5 M10.5 1.5 V12.5", width: 1.3, rounded: true)
+    case .figure:
+      """
+      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">\
+      <circle cx="8" cy="2.9" r="1.6" fill="none" stroke="currentColor" stroke-width="1.2"/>\
+      <path d="M2.2 5.6 L6.4 7 V9.8 L4.4 14.2 M13.8 5.6 L9.6 7 V9.8 L11.6 14.2 M6.4 7 H9.6 M6.4 9.8 H9.6" fill="none" \
+      stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      """
     }
   }
 
@@ -251,7 +294,8 @@ extension AnimatedGlyph {
   /// The animated glyph of the same name as `icon`, for an icon that has one: `plus` and
   /// `refresh` do; `layers`, `inspector`, `sun`, `photo`, `ellipsis`, `sparkle`, `shading`, `compare`, `save`,
   /// `play`, `pause`, `stepForward`, `stepBack`, `rewind`, `record`, `nodes`, `timeline`, `study`, `orbit`, `zoomIn`,
-  /// `zoomOut`, `minus` and `braces` do not yet.
+  /// `zoomOut`, `minus`, `braces`, `mirror`, `reset`, `key`, `keyFilled`, `expand`, `loop`, `playBack`,
+  /// `figure` and `columns` do not yet.
   public init?(matching icon: ThemeIcon) {
     self.init(rawValue: "\(icon)")
   }

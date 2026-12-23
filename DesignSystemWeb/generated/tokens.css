@@ -127,6 +127,9 @@
   --mg-hue-badge-method: #2F66D8;
   --mg-hue-badge-variable: #3A8445;
   --mg-hue-folder: #5AA0F2;
+  --mg-hue-cyan: #0B86A3;
+  --mg-hue-coral: #D2493A;
+  --mg-hue-gold: #9A6A00;
   --mg-chart-1: #2E78D6;
   --mg-chart-2: #1A9BAA;
   --mg-chart-3: #E8820C;
@@ -314,6 +317,9 @@
   --mg-hue-badge-method: #2F66D8;
   --mg-hue-badge-variable: #3A8445;
   --mg-hue-folder: #64A8F5;
+  --mg-hue-cyan: #52DEFA;
+  --mg-hue-coral: #FF806F;
+  --mg-hue-gold: #F7C660;
   --mg-chart-1: #4C9BFF;
   --mg-chart-2: #3FC6D6;
   --mg-chart-3: #FFA03A;
@@ -501,6 +507,9 @@
     --mg-hue-badge-method: #2F66D8;
     --mg-hue-badge-variable: #3A8445;
     --mg-hue-folder: #64A8F5;
+    --mg-hue-cyan: #52DEFA;
+    --mg-hue-coral: #FF806F;
+    --mg-hue-gold: #F7C660;
     --mg-chart-1: #4C9BFF;
     --mg-chart-2: #3FC6D6;
     --mg-chart-3: #FFA03A;

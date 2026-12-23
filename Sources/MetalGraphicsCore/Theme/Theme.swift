@@ -55,6 +55,10 @@ public struct ThemePalette: Hashable, Sendable {
   public var badgeClass, badgeStruct, badgeEnum, badgeProperty, badgeMethod, badgeVariable: float4
   /// A folder in a file tree.
   public var folder: float4 = float4(hex: 0x5AA0F2)
+  /// A figure's left side, its right side and what both share: a rig's curves, an armature.
+  public var cyan: float4 = float4(hex: 0x0B86A3)
+  public var coral: float4 = float4(hex: 0xD2493A)
+  public var gold: float4 = float4(hex: 0x9A6A00)
 
   public subscript(_ hue: ThemeHue) -> float4 {
     switch hue {
@@ -77,6 +81,9 @@ public struct ThemePalette: Hashable, Sendable {
     case .badgeMethod: self.badgeMethod
     case .badgeVariable: self.badgeVariable
     case .folder: self.folder
+    case .cyan: self.cyan
+    case .coral: self.coral
+    case .gold: self.gold
     }
   }
 }
@@ -87,6 +94,7 @@ public enum ThemeHue: Int, CaseIterable, Sendable {
   case blue, purple, pink, red, orange, yellow, green, mint, teal, indigo, brown, gray
   case badgeClass, badgeStruct, badgeEnum, badgeProperty, badgeMethod, badgeVariable
   case folder
+  case cyan, coral, gold
 }
 
 /// Colours for charts: an ordered categorical series palette, told apart for common colour

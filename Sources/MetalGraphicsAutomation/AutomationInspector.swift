@@ -81,19 +81,30 @@ final class AutomationInspector: @unchecked Sendable {
     if let text = element as? Text { return text.text }
     if let field = element as? TextField, !field.prompt.isEmpty { return field.prompt }
     guard element is FormControl || element is any Hittable else { return nil }
+    // What takes a button's press, inside it, goes by the button's own label.
+    if !(element is FormControl), let button = element.nearestAncestor(FormControl.self) as? Button, let label = button.automationLabel { return label }
     var texts: [String] = []
-    // With no text inside, a wrapper that takes presses of its own (a `.contextMenu`'s right click,
-    // an `.onHover`) around an icon is named by the label of the control it holds.
+    // A wrapper that takes presses of its own (a `.contextMenu`'s right click, an `.onHover`) is named
+    // by the control it holds: around an icon by that control's label, and also around a face with
+    // text (a menu that shows what is chosen in it) when that is all there is.
     var held: String?
-    func visit(_ e: UIElement) {
-      if let text = e as? Text, !text.text.isEmpty { texts.append(text.text) }
-      if held == nil {
-        if let named = e as? any AutomationLabelled, let label = named.automationLabel, !label.isEmpty { held = label }
-        else if let help = e as? HelpElement, !help.text.isEmpty { held = help.text }
+    var controls = 0
+    var beside = false
+    func visit(_ e: UIElement, inside: Bool) {
+      var inside = inside
+      if let text = e as? Text, !text.text.isEmpty {
+        texts.append(text.text)
+        if !inside { beside = true }
       }
-      e.automationForEachChild(visit)
+      if let named = e as? any AutomationLabelled, let label = named.automationLabel, !label.isEmpty {
+        if held == nil { held = label }
+        if !inside { controls += 1 }
+        inside = true
+      } else if held == nil, let help = e as? HelpElement, !help.text.isEmpty { held = help.text }
+      e.automationForEachChild { visit($0, inside: inside) }
     }
-    element.automationForEachChild(visit)
+    element.automationForEachChild { visit($0, inside: false) }
+    if controls == 1, !beside { return held }
     return texts.isEmpty ? held : texts.joined(separator: " ")
   }
 
@@ -194,6 +205,7 @@ final class AutomationInspector: @unchecked Sendable {
     if let field = element as? TextField { value = .string(field is SecureField ? "" : field.text) }
     else if let toggle = element as? Toggle { value = .bool(toggle.isOn) }
     else if let slider = element as? Slider { value = .number(slider.value) }
+    else if let ruler = element as? TimelineRuler { value = .number(ruler.position) }
     else if let text = element as? Text { value = .string(text.text) }
     else if let native = element as? NativeView { value = Self.nativeValue(native.host) }
     else if let graph = element as? NodeGraph {

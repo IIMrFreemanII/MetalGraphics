@@ -477,6 +477,13 @@ enum ElementCatalog {
     ),
     // The design system's small pieces, as the web mirror has them.
     "Tooltip": TypeSpec(name: "Tooltip", args: [ArgSpec(nil, "setText", animatable: true), ArgSpec("multiline", nil)], arity: .leaf),
+    "TimelineRuler": TypeSpec(
+      name: "TimelineRuler",
+      args: [ArgSpec("position", "setPosition"), ArgSpec("last", "setLast"), ArgSpec("step", nil), ArgSpec("major", "setMajor"),
+             ArgSpec("marks", "setMarks"), ArgSpec("tint", nil),
+             ArgSpec("onSeek", nil, handler: HandlerSpec(property: "onSeek", placeholder: "_ in"))],
+      arity: .leaf
+    ),
     "ToggleChip": TypeSpec(
       name: "ToggleChip",
       args: [ArgSpec(nil, "setTitle", animatable: true),
@@ -766,7 +773,7 @@ enum ElementCatalog {
       args: [ArgSpec(nil, "setLabel", animatable: true),
              ArgSpec("value", "setValue", animatable: true,
                      binding: HandlerSpec(property: "onValueChange", placeholder: "", adapter: "Slider.adapt")),
-             ArgSpec("in", nil), ArgSpec("step", nil)],
+             ArgSpec("in", nil), ArgSpec("step", nil), ArgSpec("tint", "setTint")],
       arity: .leaf
     ),
     "Stepper": TypeSpec(

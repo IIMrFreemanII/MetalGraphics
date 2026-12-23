@@ -8,6 +8,8 @@ public final class Slider : FormControl {
   public private(set) var value: Double
   public let range: ClosedRange<Double>
   public let step: Double?
+  /// What fills the track up to the knob: the accent, or the colour of what the value belongs to.
+  public var tint: float4 { self.track.tint }
   /// Where a drag reports each new value. `@Component` arms it with the binding's write-back,
   /// through `adapt`.
   public var onValueChange: ((Double) -> Void)?
@@ -23,7 +25,7 @@ public final class Slider : FormControl {
 
   public init<V: BinaryFloatingPoint>(
     _ label: String = "", value: V, in range: ClosedRange<V> = 0 ... 1, step: V? = nil,
-    onValueChange: ((Double) -> Void)? = nil
+    tint: float4 = .accent, onValueChange: ((Double) -> Void)? = nil
   ) {
     self.value = Double(value)
     self.range = Double(range.lowerBound) ... Double(range.upperBound)
@@ -39,6 +41,7 @@ public final class Slider : FormControl {
       hit
     })
     self.track.progress = self.fraction(of: self.value)
+    self.track.tint = tint
     // Pressing jumps the knob to the pointer; dragging follows it, wherever the pointer goes.
     hit.onPress = { [unowned self] down, input in
       if down {
@@ -56,9 +59,10 @@ public final class Slider : FormControl {
 
   /// A hand-built slider over a binding. In a `@Component` body `$state` is lowered instead.
   public convenience init<V: BinaryFloatingPoint>(
-    _ label: String = "", value: Binding<V>, in range: ClosedRange<V> = 0 ... 1, step: V? = nil
+    _ label: String = "", value: Binding<V>, in range: ClosedRange<V> = 0 ... 1, step: V? = nil,
+    tint: float4 = .accent
   ) {
-    self.init(label, value: value.wrappedValue, in: range, step: step)
+    self.init(label, value: value.wrappedValue, in: range, step: step, tint: tint)
     self.onValueChange = { [unowned self] new in
       value.wrappedValue = V(new)
       if let context = self.context { self.setValue(value.wrappedValue, context) }
@@ -96,14 +100,21 @@ public final class Slider : FormControl {
     self.track.setProgress(self.fraction(of: value), context, animation: animation)
   }
 
+  public func setTint(_ tint: float4, _ context: UIContext) -> Void {
+    guard tint != self.track.tint else { return }
+    self.track.tint = tint
+    context.invalidate(.render)
+  }
+
   public func setLabel(_ value: String, _ context: UIContext, animation: UIAnimation? = nil) -> Void {
     guard value != self.label.text else { return }
     self.label.setText(value, context, animation: animation)
   }
 }
 
-/// A thin track, filled in the accent color up to a round knob at `progress`.
+/// A thin track, filled in `tint` up to a round knob at `progress`.
 final class SliderTrack : FormGraphic {
+  var tint: float4 = FormMetrics.accentColor
   static let height: Float = 20
   static let idealWidth: Float = 180
   static let minWidth: Float = 60
@@ -132,7 +143,7 @@ final class SliderTrack : FormGraphic {
     track.w *= opacity
     let trackOrigin = float2(origin.x, centerY - thickness * 0.5)
     renderer.draw(roundedRect: trackOrigin, size: float2(size.x, thickness), radii: float4(repeating: thickness * 0.5), color: track)
-    var fill = FormMetrics.accentColor
+    var fill = self.tint
     fill.w *= opacity
     renderer.draw(
       roundedRect: trackOrigin, size: float2(knobX - origin.x + knob * 0.5, thickness),
