@@ -159,6 +159,23 @@ final class SharedAutomationHelpersTests: XCTestCase {
 
   // MARK: AutomationLauncher
 
+  /// `launch` with `hotReload` and `build` runs a script of this checkout: it must be there, and say
+  /// what it is without a product.
+  func testTheHotReloadBuildIsAScriptOfThisCheckout() throws {
+    let command = AutomationLauncher.hotReloadBuild("App")
+    XCTAssertEqual(command.last, "App")
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = Array(command.dropLast())
+    let pipe = Pipe()
+    process.standardError = pipe
+    try process.run()
+    let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    XCTAssertEqual(process.terminationStatus, 1)
+    XCTAssertTrue(text.contains("hot-reload-build.py <product>"), text)
+  }
+
   func testLauncherRejectsBadArguments() {
     let launcher = AutomationLauncher()
     XCTAssertThrowsError(try launcher.launch(app: "relative/path")) { XCTAssertEqual(($0 as? AutomationError)?.code, "executable") }

@@ -72,6 +72,15 @@ demand: `__LIBRARY__/docs/AppGraph.md`). A per-frame pass worth timing gets a
 `Profiler.zone("name") { … }`, real only in `MG_PROFILER=1` builds; zone budgets run with
 `python3 Tools/test.py --profiler <tests>` (`__LIBRARY__/docs/Profiler.md`).
 
+## Hot reload
+
+Iterate on a running app, without relaunching: `launch` with `.build/debug/__APP__`, `build: true`
+and `hotReload: true` builds it into `.build/xcode`, then every saved Swift file
+and shader, this package's and the library's, is in the running session in 1–3 s (`logs` says so,
+or gives the compile error). A new stored property, a new `@State` or a new override needs
+`relaunch`. It needs InjectionNext in `/Applications` (it need not run). By hand, and the limits:
+`__LIBRARY__/docs/HotReload.md`.
+
 ## graphify
 
 A knowledge graph of this project's code lives in `graphify-out/` (not committed: when

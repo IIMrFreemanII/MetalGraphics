@@ -9,12 +9,13 @@ import Foundation
 ///    sits next to the app's executable (`ReactiveUIMacrosPlugin`, or `ReactiveUIMacrosPlugin-tool`
 ///    from SwiftPM's older native build system); every `swift-frontend` launches the plugin
 ///    afresh, so the next compile expands with the new code;
-/// 3. re-save every source file that uses `@Component` or `@Model`, unchanged, so InjectionNext recompiles
+/// 3. re-save every source file of the library and the running app that uses `@Component` or
+///    `@Model`, unchanged, so InjectionNext recompiles
 ///    and re-injects each one. `HotReload` coalesces the injections into one tree rebuild.
 ///
 /// Only the plugin reloads. The `ReactiveUI` target (the macro declarations) needs a rebuild.
 package enum MacroReloader {
-  static package func watch(repoRoot: URL) -> FileWatcher? {
+  static package func watch(repoRoot: URL, apps: [URL]) -> FileWatcher? {
     // A bare executable's bundle is the directory it is in; an app's is the `.app` beside it.
     let executableDirectory = Bundle.main.bundleURL.pathExtension == "app"
       ? Bundle.main.bundleURL.deletingLastPathComponent() : Bundle.main.bundleURL
@@ -25,7 +26,8 @@ package enum MacroReloader {
       print("🔥 HotReload: no macro plugin in \(executableDirectory.path); macro reload is off")
       return nil
     }
-    let componentDirectories = ["Sources/Demo", "Sources/Editor", "Sources/MetalGraphicsLib"].map { repoRoot.appending(path: $0) }
+    let componentDirectories = ["Sources/Demo", "Sources/MetalGraphicsLib"].map { repoRoot.appending(path: $0) }
+      + apps.map { $0.appending(path: "Sources") }
     let scratch = repoRoot.appending(path: ".build/hotreload-macros")
     let swiftBuild = ["/usr/bin/xcrun", "swift", "build", "--package-path", repoRoot.path, "--scratch-path", scratch.path]
     let queue = DispatchQueue(label: "HotReload.macros", qos: .userInitiated)

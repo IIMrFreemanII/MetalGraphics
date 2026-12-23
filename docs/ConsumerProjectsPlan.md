@@ -476,7 +476,7 @@ As built (phase 7):
 
 ## Later, not in this plan
 
-- Hot reload (InjectionNext) in consumer apps: `docs/HotReload.md` assumes this repo.
+- ~~Hot reload (InjectionNext) in consumer apps~~: done, `docs/HotReload.md` ▸ In an app's own repository.
 - Profiler attach (`MG_PROFILER=1`) and `AppGraph` providers in a consumer: they are expected to
   work, but nothing here tests them.
 - A docked chat panel inside a consumer app. Phase 6 covers the Agent app driving it, which is the

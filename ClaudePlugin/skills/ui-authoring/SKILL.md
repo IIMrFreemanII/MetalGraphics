@@ -93,8 +93,10 @@ From the library's history (`<MetalGraphics>/docs/UIAuthoringSkillPlan.md` §2):
 
 ## 6. Also part of UI code
 
-- **Relaunch after an edit** with the MCP `relaunch` tool (`app-control`): it rebuilds and brings
-  the windows and the app's state back. Hot reload is set up only in the library's own repo.
+- **See an edit in the running app:** in a session launched with `hotReload: true` (`app-control`)
+  a saved file is in within seconds. A new `@State`, a body change that adds an element or a
+  reactive read, or a new override needs the MCP `relaunch` tool, which rebuilds and brings the
+  windows and the app's state back.
 - **Window state** that survives relaunch goes in the window's `UISceneStorage`
   (`<MetalGraphics>/Sources/MetalGraphicsCore/Storage/UIStorage.swift`); it locks, so a command
   may set it from the main thread.

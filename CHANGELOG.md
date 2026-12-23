@@ -19,6 +19,19 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### Hot reload in an app's own repository
+
+An app beside this checkout reloads its own Swift files as it runs, live or headless, with the
+library's. Its executable target needs `-Xlinker -interposable` in Debug (`Templates/App` has it):
+
+```swift
+linkerSettings: [.unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))]
+```
+
+MCP `launch` takes `hotReload: true`; with `build: true` it builds with
+`Tools/hot-reload-build.py` into `.build/xcode`. A `swift build` loads no injection bundle any more.
+`docs/HotReload.md`.
+
 ### Products an app can depend on
 
 - UI: `MetalGraphicsLib` (with `MetalGraphicsCore`), `ReactiveUI` (`@Component`, `@Model`),
