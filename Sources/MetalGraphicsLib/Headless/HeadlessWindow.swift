@@ -429,6 +429,34 @@ public struct HeadlessRect: Equatable, Sendable, CustomStringConvertible {
     self.app.step()
   }
 
+  /// Two fingers swiping `delta` points over `point`, positive y down, as a trackpad sends it: a
+  /// frame each of `steps`, one for the fingers lifting, and one for `momentum` after it, if any.
+  public func swipe(
+    by delta: float2, at point: float2, modifiers: NSEvent.ModifierFlags = [], steps: Int = 4, momentum: float2 = .zero
+  ) {
+    self.move(to: point)
+    for event in InputEvent.swipe(by: delta, modifiers: modifiers, steps: steps, momentum: momentum) {
+      self.send(event)
+      self.app.step()
+    }
+  }
+
+  /// A pinch over `point`: positive as the fingers move apart, 1 doubling what is under them.
+  public func pinch(by magnification: Float, at point: float2, steps: Int = 4) {
+    self.move(to: point)
+    for event in InputEvent.pinch(by: magnification, steps: steps) {
+      self.send(event)
+      self.app.step()
+    }
+  }
+
+  /// A double tap with two fingers over `point`: the system's "Smart zoom".
+  public func smartMagnify(at point: float2) {
+    self.move(to: point)
+    self.send(.smartMagnify)
+    self.app.step()
+  }
+
   /// A click on this window while a presentation shown from it is up: the presentation takes
   /// it, as a click outside it, and the window gets nothing. Whether it did.
   private func takeClick(at point: float2) -> Bool {
@@ -746,5 +774,27 @@ final class HeadlessWindowState: @unchecked Sendable {
 
   init(persisted: String) {
     self.persisted = persisted
+  }
+}
+
+extension InputEvent {
+  /// A trackpad's swipe, an event a frame: `steps` moves, the fingers lifting, and `momentum`.
+  package static func swipe(
+    by delta: float2, modifiers: NSEvent.ModifierFlags = [], steps: Int, momentum: float2 = .zero
+  ) -> [InputEvent] {
+    func event(_ move: float2, _ phase: TrackpadSwipe.Phase) -> InputEvent {
+      .scroll(lines: move / 12, points: move, swipe: TrackpadSwipe(delta: move, phase: phase, modifiers: modifiers))
+    }
+    let steps = max(steps, 1)
+    var events = (0 ..< steps).map { event(delta / Float(steps), $0 == 0 ? .began : .changed) }
+    events.append(event(.zero, .ended))
+    if momentum != .zero { events.append(event(momentum, .momentum)) }
+    return events
+  }
+
+  package static func pinch(by magnification: Float, steps: Int) -> [InputEvent] {
+    let steps = max(steps, 1)
+    return (0 ..< steps).map { .magnify(magnification / Float(steps), phase: $0 == 0 ? .began : .changed) }
+      + [.magnify(0, phase: .ended)]
   }
 }

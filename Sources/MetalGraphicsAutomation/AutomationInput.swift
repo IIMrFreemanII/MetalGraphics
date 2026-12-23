@@ -28,6 +28,23 @@ enum AutomationInput {
     return events
   }
 
+  /// The events of a trackpad's `swipe` (`delta`, `modifiers`, `steps`), `pinch` (`amount`,
+  /// `steps`) or `smartZoom`, one a frame.
+  static func gesture(_ request: AutomationValue) throws -> [InputEvent] {
+    let steps = try HeadlessAutomation.integer(request["steps"], default: 8, range: 1...120)
+    switch request["action"].string {
+    case "swipe":
+      return InputEvent.swipe(by: try AutomationInspector.point(request["delta"]),
+                              modifiers: try AutomationInspector.modifiers(request["modifiers"]), steps: steps)
+    case "pinch":
+      guard let amount = request["amount"].number, amount.isFinite, abs(amount) <= 10 else {
+        throw AutomationError("invalid_argument", "pinch needs an amount: fingers apart are positive, 1 doubles the size, at most 10.")
+      }
+      return InputEvent.pinch(by: Float(amount), steps: steps)
+    default: return [.smartMagnify]
+    }
+  }
+
   static func key(_ request: AutomationValue) throws -> InputEvent.Key {
     let key = try AutomationInspector.key(request["key"])
     let modifiers = try AutomationInspector.modifiers(request["modifiers"])

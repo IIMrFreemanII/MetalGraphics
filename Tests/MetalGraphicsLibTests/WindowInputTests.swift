@@ -54,6 +54,45 @@ final class WindowInputTests: XCTestCase {
   }
 
   /// Events reach the window's thread in the order the view saw them, and only when it takes them.
+  func testATrackpadsSwipeFollowsTheFingersWhicheverWayContentScrolls() {
+    func swipe(_ phase: NSEvent.Phase, momentum: NSEvent.Phase = [], inverted: Bool = true) -> TrackpadSwipe? {
+      MetalWindowView.swipe(points: [3, -8], phase: phase, momentum: momentum, inverted: inverted, modifiers: .shift)
+    }
+    XCTAssertEqual(swipe(.began), TrackpadSwipe(delta: [3, -8], phase: .began, modifiers: .shift))
+    // With "Natural scrolling" off the same fingers scroll the other way.
+    XCTAssertEqual(swipe(.changed, inverted: false), TrackpadSwipe(delta: [-3, 8], phase: .changed, modifiers: .shift))
+    XCTAssertEqual(swipe(.ended)?.phase, .ended)
+    XCTAssertEqual(swipe(.cancelled)?.phase, .ended)
+    XCTAssertEqual(swipe([], momentum: .changed)?.phase, .momentum)
+    XCTAssertNil(swipe([]), "a wheel")
+    XCTAssertNil(swipe(.mayBegin), "fingers at rest")
+    XCTAssertEqual(MetalWindowView.pinchPhase(.began), .began)
+    XCTAssertEqual(MetalWindowView.pinchPhase(.cancelled), .ended)
+    XCTAssertNil(MetalWindowView.pinchPhase([]))
+  }
+
+  func testAFrameCollectsASwipe() {
+    let input = Input()
+    for event in InputEvent.swipe(by: [6, 9], modifiers: .option, steps: 3) { input.apply(event) }
+    XCTAssertEqual(input.swipeDelta, [6, 9])
+    XCTAssertEqual(input.scrollDelta, [6, 9])
+    XCTAssertEqual(input.swipeModifiers, .option)
+    XCTAssertTrue(input.hasSwipe && input.swipeBegan && input.swipeEnded)
+    XCTAssertFalse(input.isSwiping)
+    input.endFrame()
+    XCTAssertFalse(input.hasSwipe || input.swipeBegan || input.swipeEnded)
+    XCTAssertEqual(input.swipeDelta, .zero)
+    input.apply(.scroll(lines: [0, 1], points: [0, 12], swipe: TrackpadSwipe(delta: [0, 12], phase: .momentum)))
+    XCTAssertTrue(input.hasSwipe)
+    XCTAssertEqual(input.swipeDelta, .zero, "momentum moves no finger")
+    input.apply(.magnify(0.2, phase: .began))
+    XCTAssertTrue(input.isPinching)
+    input.endFrame()
+    XCTAssertTrue(input.isPinching, "until the fingers lift")
+    input.apply(.magnify(0, phase: .ended))
+    XCTAssertTrue(input.pinchEnded && !input.isPinching)
+  }
+
   func testEventsQueueInOrderUntilTaken() {
     let view = self.view()
     view.keyDown(with: self.key(.keyDown, "a", code: 0))

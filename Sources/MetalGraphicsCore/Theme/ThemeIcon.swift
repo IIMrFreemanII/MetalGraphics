@@ -60,6 +60,8 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
   /// 16 × 16, stroked: a set square, a right triangle with a smaller one cut out, and two ticks
   /// on its vertical edge.
   case study
+  /// 16 × 16, stroked: a ball with an arrow going round it, a view's navigation.
+  case orbit
   /// 16 × 16, stroked: a pair of curly braces, a code or script panel's.
   case braces
   /// 12 × 12, stroked: a magnifier with a plus in its lens.
@@ -191,6 +193,14 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
       Self.stroked(
         16, 16, "M2.5 13.5 V2.5 L13.5 13.5 Z M5.5 10.5 V8 L8 10.5 Z M2.5 5.5 H4 M2.5 8.5 H4", width: 1.3, rounded: true
       )
+    case .orbit:
+      // The ring passes behind the ball, so it is left open there and ends in the arrow.
+      Self.stroked(
+        16, 16,
+        "M8 4.6 A3.4 3.4 0 1 1 7.99 4.6 Z M4.2 5.7 C2.6 6.4 1.5 7.3 1.5 8.3 C1.5 10.3 4.4 11.9 8 11.9 C9.2 11.9 10.3 11.7 11.3 11.4 "
+          + "M11.8 5.7 C13.4 6.4 14.5 7.3 14.5 8.3 C14.5 9 14.1 9.7 13.4 10.2 M9.6 9.9 L11.6 11.3 L10.2 13.3",
+        width: 1.3, rounded: true
+      )
     case .braces:
       Self.stroked(
         16, 16,
@@ -240,7 +250,7 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
 extension AnimatedGlyph {
   /// The animated glyph of the same name as `icon`, for an icon that has one: `plus` and
   /// `refresh` do; `layers`, `inspector`, `sun`, `photo`, `ellipsis`, `sparkle`, `shading`, `compare`, `save`,
-  /// `play`, `pause`, `stepForward`, `stepBack`, `rewind`, `record`, `nodes`, `timeline`, `study`, `zoomIn`,
+  /// `play`, `pause`, `stepForward`, `stepBack`, `rewind`, `record`, `nodes`, `timeline`, `study`, `orbit`, `zoomIn`,
   /// `zoomOut`, `minus` and `braces` do not yet.
   public init?(matching icon: ThemeIcon) {
     self.init(rawValue: "\(icon)")
