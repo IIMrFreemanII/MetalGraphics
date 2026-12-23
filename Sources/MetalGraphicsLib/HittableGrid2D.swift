@@ -151,14 +151,46 @@ public class HittableGrid2D {
   /// `views` holds views strongly until the next rebuild, so one unmounted earlier in this very
   /// frame — by a tap handler that removed it — is still reachable, and skipped.
   private func topmost(at input: Input, where accepts: (any Hittable) -> Bool) -> Int? {
-    guard let cell = self.cellIndex(at: input.mousePositionFromCenter) else { return nil }
+    self.topmost(at: input.mousePosition, fromCenter: input.mousePositionFromCenter, where: accepts)
+  }
+
+  private func topmost(at point: float2, fromCenter: float2, where accepts: (any Hittable) -> Bool) -> Int? {
+    guard let cell = self.cellIndex(at: fromCenter) else { return nil }
     for entry in self.cells[cell].entries {
       let index = Int(entry)
-      if accepts(self.views[index]), self.hits(index, input.mousePosition) {
+      if accepts(self.views[index]), self.hits(index, point) {
         return index
       }
     }
     return nil
+  }
+
+  // MARK: - Asked by automation
+
+  /// Whether `view` is filed, so that the pointer can hit it at all, and takes a press of `button`.
+  func takesPress(_ view: any Hittable, _ button: InputEvent.Button) -> Bool {
+    Self.accepts(view, button) && self.views.contains { $0 === view }
+  }
+
+  private static func accepts(_ view: any Hittable, _ button: InputEvent.Button) -> Bool {
+    switch button {
+    case .left: view.handlesEvents && (view.handlesPress || view.onTap != nil)
+    case .right: (view as? HittableView)?.onSecondaryTap != nil || view is any CanvasInputTarget
+    case .middle: view is any CanvasInputTarget
+    }
+  }
+
+  /// What a press of `button` at `point` goes to first, as `handlePointer` sends it: the topmost view that is
+  /// tapped or pressed by it.
+  func pressTarget(at point: float2, fromCenter: float2, _ button: InputEvent.Button) -> (any Hittable)? {
+    func top(_ accepts: (any Hittable) -> Bool) -> (any Hittable)? {
+      self.topmost(at: point, fromCenter: fromCenter, where: accepts).map { self.views[$0] }
+    }
+    if button == .left { return top { Self.accepts($0, .left) } }
+    // A canvas on top has the other buttons for itself; else the right one opens a menu, wherever that is.
+    if let first = top({ $0.handlesEvents }), first is any CanvasInputTarget { return first }
+    guard button == .right else { return nil }
+    return top { ($0 as? HittableView)?.onSecondaryTap != nil } ?? top { $0.handlesEvents && $0.onTap != nil }
   }
 
   func canvasTarget(at input: Input) -> (any CanvasInputTarget)? {
