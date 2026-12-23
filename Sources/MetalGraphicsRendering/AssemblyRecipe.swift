@@ -48,14 +48,41 @@ public struct RigControl: Codable, Equatable, Sendable {
   public let value, min, max: Float
   /// The control's motion over the timeline, in time order. Nil holds `value`.
   public let keys: [RigKey]?
+  /// What else keeps it from its lowest values. Nil leaves only `min`.
+  public let lowest: LinkedLimit?
   public init(
-    _ id: String, _ value: Float, in bounds: ClosedRange<Float>, keys: [RigKey]? = nil
+    _ id: String, _ value: Float, in bounds: ClosedRange<Float>, keys: [RigKey]? = nil,
+    lowest: LinkedLimit? = nil
   ) {
     self.id = id
     self.value = value
     min = bounds.lowerBound
     max = bounds.upperBound
     self.keys = keys
+    self.lowest = lowest
+  }
+}
+/// The least value a control has while another one has a value: an arm that swings further in the
+/// higher it is raised. Straight between the points, level before the first and after the last. The
+/// control keeps the value it was given; its joints stop at the limit.
+public struct LinkedLimit: Codable, Equatable, Sendable {
+  public let control: String
+  /// The other control's value, and the least value there, by the former.
+  public let points: [SIMD2<Float>]
+  public init(_ control: String, _ points: [SIMD2<Float>]) {
+    self.control = control
+    self.points = points
+  }
+  public func value(_ other: Float) -> Float { line(other).value }
+  /// The limit, and how much it moves with the other control there.
+  func line(_ other: Float) -> (value: Float, slope: Float) {
+    guard let first = points.first, let last = points.last else { return (-.infinity, 0) }
+    if other <= first.x { return (first.y, 0) }
+    if other >= last.x { return (last.y, 0) }
+    let i = points.firstIndex { $0.x > other }!
+    let (a, b) = (points[i - 1], points[i])
+    let slope = (b.y - a.y) / (b.x - a.x)
+    return (a.y + slope * (other - a.x), slope)
   }
 }
 /// A control's value at a time in seconds.

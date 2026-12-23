@@ -86,6 +86,7 @@ extension AutomationInspector {
     if let field = element as? TextField { return .string(field is SecureField ? "" : field.text) }
     if let toggle = element as? Toggle { return .bool(toggle.isOn) }
     if let slider = element as? Slider { return .number(slider.value) }
+    if let ruler = element as? TimelineRuler { return .number(ruler.position) }
     return .null
   }
 

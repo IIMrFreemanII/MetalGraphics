@@ -72,11 +72,23 @@ extension AssemblyInstance {
   public func keys(for control: RigControl) -> [RigKey] {
     overrides[control.id] == nil ? keys?[control.id] ?? control.keys ?? [] : []
   }
-  /// A control's value at a tick: held by hand, on its keys, or its default.
+  /// A control's value at a tick: held by hand, on its keys, or its default, and no less than
+  /// another control lets it be.
   public func value(of control: RigControl, at tick: Int) -> Float {
+    max(given(control, at: tick), least(of: control, at: tick))
+  }
+  /// The value it was given, before what another control allows.
+  func given(_ control: RigControl, at tick: Int) -> Float {
     if let held = overrides[control.id] { return held }
     let keys = keys(for: control)
     return keys.isEmpty ? control.value : ControlCurve(keys).value(Float(tick) / 120)
+  }
+  /// The lowest value a control can have at a tick: its own, or what another control allows there.
+  public func least(of control: RigControl, at tick: Int) -> Float {
+    guard let limit = control.lowest,
+      let other = definition.controls.first(where: { $0.id == limit.control })
+    else { return control.min }
+    return max(control.min, limit.value(given(other, at: tick)))
   }
   var curves: [(slot: Int, curve: ControlCurve)] {
     definition.controls.enumerated().compactMap { slot, control in
@@ -119,7 +131,10 @@ extension AssemblyInstance {
 extension Link {
   /// Degrees on a hinge, metres on a slide.
   func amount(_ values: [Float], _ tick: Int) -> Float {
-    limited(drive?.value(values[slot], at: Float(tick) / 120) ?? 0)
+    guard let drive else { return limited(0) }
+    var value = values[slot]
+    if let floor { value = max(value, floor.limit.value(values[floor.slot])) }
+    return limited(drive.value(value, at: Float(tick) / 120))
   }
   func limited(_ value: Float) -> Float {
     free ? value : min(limits.y, max(limits.x, value))

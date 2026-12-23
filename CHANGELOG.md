@@ -136,6 +136,17 @@ The first version for apps in repositories of their own.
   a tree of its parts, and `Assembly(_:groups:)` the order to list them in. `AssemblyDefinition.parts` lists the parts with their joint, group, mesh and
   size, and `AssemblyDefinition.objectID(of:in:)` names the scene object a placed assembly's part is
   drawn as. Files and recipes without groups are unchanged.
+- Posing a figure: `LimbSolver` (inverse kinematics on an assembly's own controls: the values that
+  bring a joint or a socket to a place, or nearest to it, and `LimbReach` with how far off it stays;
+  `level:` keeps a foot's sole, `moved:` lets a dragged limb follow in proportion) and `RigControl(lowest: LinkedLimit(…))`, a
+  lowest value that depends on another control (`AssemblyInstance.least(of:at:)`). Saved recipes open
+  unchanged.
+- `TimelineRuler` with `TimelineMark` (ticks, keys and a playhead), `Slider(tint:)` and `setTint`, the
+  hues `.cyan`, `.coral` and `.gold`, and the icons `mirror`, `reset`, `key`, `keyFilled`, `expand`,
+  `loop`, `playBack`, `figure` and `columns`. **Breaking:** a `switch` over `ThemeHue` or `ThemeIcon` needs the
+  new cases.
+- Automation: a button with an `accessibilityLabel` and the wrappers around it go by that label alone. A
+  menu labelled "Rig" whose face says "Crowd" used to make a click on another "Crowd" ambiguous.
 - Added: `PaneHeader` (a panel's 36 pt header row: title, detail, trailing control, hairline;
   `PaneHeaderMetrics`), `EditableListRow` (a `ListRow` with a `KindBadge` that renames in place),
   `MenuSectionHeader` and `Submenu` for `Menu`, `MenuPanel` and `.contextMenu { }` (with

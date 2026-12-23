@@ -15,7 +15,7 @@ final class ParityTests: XCTestCase {
   private static let exempt: Set<String> = [
     // The Renderer's editor chrome, added to the retained library first; immediate counterparts
     // wait until an immediate app needs them.
-    "PaneHeader", "EditableListRow", "MenuSections", "TreeRow",
+    "PaneHeader", "EditableListRow", "MenuSections", "TreeRow", "TimelineRuler",
     // Also for the Renderer: an interactive ColorWell (a second story of the same component would
     // break the stories' parity with the immediate ColorWell, which has no control form yet) and
     // a node-graph card with its drawing, which an immediate graph editor would write for itself.

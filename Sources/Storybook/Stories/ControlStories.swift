@@ -3,7 +3,7 @@ import simd
 
 enum ControlStories {
   static let all: [ComponentStories] = [
-    button, toggle, textField, secureField, picker, slider, progressView, stepper, toggleChip, disclosureGroup, labeledContent,
+    button, toggle, textField, secureField, picker, slider, timelineRuler, progressView, stepper, toggleChip, disclosureGroup, labeledContent,
   ]
 
   static let buttonStyles = ["bordered", "borderedProminent", "borderless", "plain"]
@@ -169,6 +169,26 @@ enum ControlStories {
     stories: [Story("Default"), Story("Empty", ["value": .number(0)])],
     render: { args, context in Slider(args.string("label"), value: context.number("value"), in: 0 ... 1).frame(width: 360) },
     snippet: { args in "Slider(\(swiftString(args.string("label"))), value: $volume, in: 0 ... 1)" }
+  )
+
+  static let timelineRuler = ComponentStories(
+    .controls, "TimelineRuler", summary: "A timeline's ruler: ticks, a diamond on every key, and a playhead a click or a drag moves.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Form/TimelineRuler.swift",
+    args: [
+      ArgType("position", .number(0 ... 180, step: 1), .number(72), "The frame shown: a binding."),
+      ArgType("last", .number(30 ... 720, step: 30), .number(180), "The last frame."),
+      ArgType("marks", .bool, .bool(true), "Keys on it, some in a colour of their own."),
+    ],
+    stories: [Story("Default"), Story("NoKeys", ["marks": .bool(false)]), Story("Long", ["last": .number(720)])],
+    render: { args, context in
+      let position = context.number("position")
+      let last = args.number("last")
+      let marks = [0, 72, 132, 180].map { TimelineMark($0) } + [TimelineMark(100, color: .hue(.cyan))]
+      return TimelineRuler(
+        position: position.wrappedValue, last: last, marks: args.bool("marks") ? marks.filter { $0.position <= last } : []
+      ) { position.wrappedValue = $0 }.accessibilityLabel("Timeline").frame(width: 360)
+    },
+    snippet: { args in "TimelineRuler(position: frame, last: \(swiftNumber(args.number("last"))), marks: keys) { seek($0) }" }
   )
 
   static let progressView = ComponentStories(

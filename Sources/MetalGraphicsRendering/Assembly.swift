@@ -42,6 +42,8 @@ struct Link: Sendable {
   let slides: Bool
   /// A hinge that keeps turning at its drive's rate.
   let free: Bool
+  /// What its control is kept from, and the slot of the control that says so.
+  var floor: (slot: Int, limit: LinkedLimit)?
 }
 private struct Placement: Sendable {
   let parent: Int
@@ -99,10 +101,10 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
   public let materials: [String: SceneMaterial]
   public let materialIDs: [String]
   let actions: RigPlan
-  fileprivate let links: [Link]
+  let links: [Link]
   fileprivate let placements: [Placement]
   func skinMesh(_ i: Int) -> SceneMesh? { placements[i].mesh }
-  fileprivate let frameIndex: [String: Int]
+  let frameIndex: [String: Int]
   public var partIDs: [String] { placements.map(\.key) }
   public static func == (a: AssemblyDefinition, b: AssemblyDefinition) -> Bool {
     a === b
@@ -209,6 +211,19 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     try withinLimit(prototypes.count, 128, "prototypes")
     try withinLimit(frames.count, 1024, "joints and sockets")
     let slots = Dictionary(uniqueKeysWithValues: parameters.enumerated().map { ($1.id, $0) })
+    var floors = [Int: (slot: Int, limit: LinkedLimit)]()
+    for (i, c) in parameters.enumerated() {
+      guard let limit = c.lowest else { continue }
+      guard let other = slots[limit.control], other != i, parameters[other].lowest == nil,
+        (1...32).contains(limit.points.count),
+        zip(limit.points, limit.points.dropFirst()).allSatisfy({ $0.x < $1.x }),
+        limit.points.allSatisfy({ $0.x.isFinite && $0.y >= c.min && $0.y <= c.max })
+      else {
+        throw StudioError.invalid(
+          "The lowest value of \(c.id) needs another control without one of its own, and points in order within \(c.min)...\(c.max).")
+      }
+      floors[i] = (other, limit)
+    }
     var index = [String: Int]()
     var ordered = [String]()
     var compiled = [Link]()
@@ -241,7 +256,7 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
           Link(
             parent: parent, slot: slot, local: local, axis: normalize(j.axis),
             limits: [j.lower, j.upper], drive: j.drive, slides: j.slides,
-            free: !j.slides && j.drive?.rate != nil && j.upper - j.lower >= 360))
+            free: !j.slides && j.drive?.rate != nil && j.upper - j.lower >= 360, floor: floors[slot]))
         rest.append(parent < 0 ? local : rest[parent].child(local))
         index[j.id] = ordered.count
         ordered.append(j.id)
@@ -583,7 +598,7 @@ public final class AssemblyPose {
     self.instance = instance
     rootID = root.id
     let definition = instance.definition
-    values = definition.controls.map { instance.value(of: $0, at: 0) }
+    values = definition.controls.map { instance.given($0, at: 0) }
     curves = instance.curves
     animation =
       definition.actions.empty && !interacting && (root.anatomyLayer ?? .surface) == .surface

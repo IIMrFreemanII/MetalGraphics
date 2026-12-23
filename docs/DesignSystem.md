@@ -81,6 +81,7 @@ are in the current theme, then lands on the role.
 
 **Palette hues as colours.** `.hue(.teal)`, `.hue(.badgeStruct)`, `.hue(.folder)`: a
 `ThemePalette` entry, resolved when drawn like a role, for colours told apart by hue alone.
+`.cyan`, `.coral` and `.gold` are a figure's left side, its right side and what both share.
 
 **Glass by role.** `.glass(.popover, in: .rect(cornerRadius: 10))` draws the theme's material.
 
@@ -160,7 +161,8 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
 - **`Image(icon: .folder)`**: the design's glyphs (`ThemeIcon`: chevrons, folder, document,
   magnifier, cross, up-down arrows, check, `compare` and `save`, the transport glyphs `play`, `pause`,
   `stepForward`, `stepBack`, `rewind` and `record`, `nodes`, `timeline`, `study`, `orbit`, `braces`, `zoomIn`,
-  `zoomOut` and `minus` among them), SVGs baked once into the atlas and tinted like text.
+  `zoomOut`, `minus`, and a rig's `mirror`, `reset`, `key`, `keyFilled`, `expand`, `loop`, `playBack`, `figure`
+  and `columns` among them), SVGs baked once into the atlas and tinted like text.
 - **`AnimatedIcon(.folder)`**: the 63 animated glyphs (`AnimatedGlyph`) of the Claude Design
   template "Animated icons": its 56 (chevrons, folder, document, trash, bell, lock, eye,
   play/pause, sort, splits, sidebars, the Swift and file-type documents, language badges…) and
@@ -219,7 +221,13 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   panel's being open (one undo step), and `label` names it for automation and its tooltip.
 - **`Slider.onEditingChanged`**: `true` when a press on the track or knob begins an edit (before
   the first value it reports) and `false` when the press ends, once per gesture, also for a click
-  that moves nothing; nothing from a disabled slider.
+  that moves nothing; nothing from a disabled slider. `Slider(…, tint: .hue(.cyan))` fills the track
+  in the colour of what the value belongs to, instead of the accent.
+- **`TimelineRuler(position:, last:, step:, major:, marks:)`**: a timeline's ruler, 34 pt high: a tall
+  `.secondaryLabel` tick every `major`, four short ones between two while there is room, a diamond
+  for each `TimelineMark` (a key, in a colour of its own if it has one) and an `.accent` playhead that
+  a click or a drag moves (`onSeek`, whole steps; `onEditingChanged` around a press). Only a change
+  of position, length or marks redraws.
 - **`NodeCard(NodeCardContent)`** (and `NodeCardDrawing`): a node of a graph editor, as the design
   canvas's `NodeCard`: 250 wide, a 28 pt header on the category hue at 8% with a hue tile holding
   the title's first letter, the title (headline) and an optional status (footnote), a 24 pt row
