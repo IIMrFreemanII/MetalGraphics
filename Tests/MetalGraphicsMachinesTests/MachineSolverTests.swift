@@ -259,6 +259,19 @@ final class MachineSolverTests: XCTestCase {
     XCTAssertNil(run.catchingUp)
   }
 
+  /// A machine that already runs is kept at its speed for the first third of the time it has run, so that a load
+  /// does not stop an engine before its first charge has burnt.
+  func testARunningMachineIsKeptAtItsSpeedAtFirst() throws {
+    let model = MachineModel(
+      bodies: [.rotor("wheel", inertia: 0.02), .rotor("loose", inertia: 0.02)], couplings: [.brake(0, torque: 1, control: 0, grounded: false)],
+      controls: [MachineControl("load", 0.5)], settle: 1.5)
+    var kept = model
+    kept.bodies[0].speed = 100
+    let r = try MachineRun(kept).reading(at: 0).reading
+    XCTAssertEqual(r.speeds[0], 100 - 0.5 / 0.02 * 1, accuracy: 0.05)
+    XCTAssertEqual(r.speeds[1], 0)
+  }
+
   func testTimeScaleSlowsTheMachineAndNotItsPhysics() throws {
     var model = Self.slider(speed: 100)
     model.controls = [MachineControl("Time Scale", 1)]

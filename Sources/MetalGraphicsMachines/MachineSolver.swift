@@ -231,6 +231,20 @@ public final class MachineSolver {
     }
   }
 
+  /// The time that a machine has already run, tick by tick, so that the step follows the speed. What turns at the start
+  /// is kept up to that speed for the first third of it: a load would stop an engine before its first charge has burnt.
+  func advance(settling seconds: Double) {
+    let ticks = Int((seconds * MachineRun.rate).rounded(.up))
+    for tick in 0..<ticks {
+      advance(1 / MachineRun.rate)
+      guard tick < ticks / 3 else { continue }
+      for f in 0..<n {
+        let speed = model.bodies[plan.freedomBody[f]].speed
+        if state[oU + f] * speed < speed * speed { state[oU + f] = speed }
+      }
+    }
+  }
+
   /// The housing already stands on its mounts as its weight presses them, so that it does not drop at the start.
   private func sink() {
     for i in 0..<m { half[i] = 0 }

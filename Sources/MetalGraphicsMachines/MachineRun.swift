@@ -159,11 +159,3 @@ public final class MachineRun: @unchecked Sendable {
     count += 1
   }
 }
-
-extension MachineSolver {
-  /// A long run at its own pace, tick by tick, so that the step follows the speed.
-  func advance(settling seconds: Double) {
-    let ticks = Int((seconds * MachineRun.rate).rounded(.up))
-    for _ in 0..<ticks { advance(1 / MachineRun.rate) }
-  }
-}

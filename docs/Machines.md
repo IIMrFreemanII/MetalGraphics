@@ -63,7 +63,8 @@ Assembly("Pair") {
 | `Cylinder(piston:, …)` | A four-stroke cylinder: air through a throttle and two valves, a timed burn, heat to the walls |
 
 `Machine(timeScale:running:settle:)` names the control that slows its time, the one that says it already
-runs at the start, and how many seconds it has run by then.
+runs at the start, and how many seconds it has run by then. For the first third of those it is kept up to its
+`Start` speeds, so that a load does not stop an engine before its first charge has burnt.
 
 ### Gears and solids
 
