@@ -53,4 +53,6 @@ extension RenderScene {
     else { throw ComputeError.invalidBatch }
     rigidPose = SceneRigidPose(slice: slice, ids: ids, centers: centers)
   }
+  /// Its objects are where their transforms say from here on.
+  public mutating func unbindRigidPose() { rigidPose = nil }
 }

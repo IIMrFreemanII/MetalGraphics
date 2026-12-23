@@ -8,7 +8,8 @@ struct ControlCurve: Equatable, Sendable {
   private let keys: [RigKey]
   private let slopes: [Float]
 
-  init(_ keys: [RigKey]) {
+  /// `joins`: the last key runs on into the first, when it lies at the end of the six seconds and has its value.
+  init(_ keys: [RigKey], joins: Bool = true) {
     self.keys = keys
     let runs = zip(keys, keys.dropFirst()).map { a, b in
       (width: b.time - a.time, slope: (b.value - a.value) / (b.time - a.time))
@@ -24,7 +25,7 @@ struct ControlCurve: Equatable, Sendable {
       return
     }
     var all = [first.slope] + zip(runs, runs.dropFirst()).map(joined) + [last.slope]
-    if keys.count > 2, keys[0].value == keys[keys.count - 1].value, keys[0].time == 0,
+    if joins, keys.count > 2, keys[0].value == keys[keys.count - 1].value, keys[0].time == 0,
       keys[keys.count - 1].time == Self.seconds
     {
       all[0] = joined(last, first)
@@ -45,6 +46,8 @@ struct ControlCurve: Equatable, Sendable {
     }
     let a = keys[low]
     let b = keys[high]
+    // Exactly level, so that what was held by hand comes back as it was.
+    if a.value == b.value, slopes[low] == 0, slopes[high] == 0 { return a.value }
     let width = b.time - a.time
     let t = (seconds - a.time) / width
     let u = 1 - t
@@ -54,15 +57,18 @@ struct ControlCurve: Equatable, Sendable {
 }
 
 extension RigControl {
-  /// Keys lie in time order within the six-second timeline and the control's range.
-  public func check(_ keys: [RigKey]) throws {
-    guard keys.count <= 721, zip(keys, keys.dropFirst()).allSatisfy({ $0.time < $1.time }),
+  /// How far a machine's keys may reach, in seconds. It does not repeat after six, as a rig does.
+  public static let longest: Float = 600
+  /// Keys lie in time order within the six-second timeline, or a machine's, and the control's range.
+  public func check(_ keys: [RigKey], machine: Bool = false) throws {
+    let end = machine ? Self.longest : ControlCurve.seconds
+    guard keys.count <= Int(end * 120) + 1, zip(keys, keys.dropFirst()).allSatisfy({ $0.time < $1.time }),
       keys.allSatisfy({
-        (0...ControlCurve.seconds).contains($0.time) && $0.value >= min && $0.value <= max
+        (0...end).contains($0.time) && $0.value >= min && $0.value <= max
       })
     else {
       throw StudioError.invalid(
-        "Keys of \(id) must be in time order, within 0...6 seconds and \(min)...\(max).")
+        "Keys of \(id) must be in time order, within 0...\(Int(end)) seconds and \(min)...\(max).")
     }
   }
 }
@@ -81,7 +87,7 @@ extension AssemblyInstance {
   func given(_ control: RigControl, at tick: Int) -> Float {
     if let held = overrides[control.id] { return held }
     let keys = keys(for: control)
-    return keys.isEmpty ? control.value : ControlCurve(keys).value(Float(tick) / 120)
+    return keys.isEmpty ? control.value : ControlCurve(keys, joins: definition.machine == nil).value(Float(tick) / 120)
   }
   /// The lowest value a control can have at a tick: its own, or what another control allows there.
   public func least(of control: RigControl, at tick: Int) -> Float {
@@ -93,7 +99,7 @@ extension AssemblyInstance {
   var curves: [(slot: Int, curve: ControlCurve)] {
     definition.controls.enumerated().compactMap { slot, control in
       let keys = keys(for: control)
-      return keys.isEmpty ? nil : (slot, ControlCurve(keys))
+      return keys.isEmpty ? nil : (slot, ControlCurve(keys, joins: definition.machine == nil))
     }
   }
 }
@@ -102,7 +108,7 @@ extension AssemblyInstance {
   /// The box around every part at the start of the timeline, before the object's own transform.
   public var bounds: (min: SIMD3<Float>, max: SIMD3<Float>)? {
     let root = SceneObject(shape: .cube)
-    guard let pose = try? AssemblyPose(self, root: root) else { return nil }
+    guard let pose = try? AssemblyPose(self, root: root, still: true) else { return nil }
     pose.evaluate(root.transform, tick: 0)
     var meshes = [UUID: (min: SIMD3<Float>, max: SIMD3<Float>)]()
     var low = SIMD3<Float>(repeating: .infinity)

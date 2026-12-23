@@ -33,6 +33,16 @@ public struct SceneTransform: Codable, Equatable, Sendable {
   }
 }
 
+extension SceneTransform {
+  /// `part` of the way to another place, turning the short way round.
+  public func mixed(with other: SceneTransform, _ part: Float) -> SceneTransform {
+    guard self != other, part != 0 else { return self }
+    let turn = rotation == other.rotation ? rotation : euler(simd_slerp(degrees(rotation), degrees(other.rotation), part))
+    return SceneTransform(position: simd_mix(position, other.position, .init(repeating: part)), rotation: turn, scale: simd_mix(scale, other.scale, .init(repeating: part)))
+  }
+  private func degrees(_ v: SIMD3<Float>) -> simd_quatf { MetalGraphicsRendering.rotation(v) }
+}
+
 public struct SceneMaterial: Codable, Equatable, Sendable {
   /// Display sRGB components in 0...1. The renderer converts them to linear light for shading.
   public var baseColor: SIMD3<Float>

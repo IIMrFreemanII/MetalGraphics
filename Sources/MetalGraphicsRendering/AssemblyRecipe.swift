@@ -23,6 +23,7 @@ public enum AssemblyNode: Codable, Equatable, Sendable {
   case part(Part)
   case operation(RigOperator)
   case material(PartMaterial)
+  case machine(Machine)
 }
 @resultBuilder public enum AssemblyBuilder {
   public static func buildExpression(_ value: RigControl) -> [AssemblyNode] { [.control(value)] }
@@ -32,6 +33,7 @@ public enum AssemblyNode: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Part) -> [AssemblyNode] { [.part(value)] }
   public static func buildExpression(_ value: RigOperator) -> [AssemblyNode] { [.operation(value)] }
   public static func buildExpression(_ value: PartMaterial) -> [AssemblyNode] { [.material(value)] }
+  public static func buildExpression(_ value: Machine) -> [AssemblyNode] { [.machine(value)] }
   public static func buildExpression(_ values: [AssemblyNode]) -> [AssemblyNode] { values }
   public static func buildBlock(_ nodes: [AssemblyNode]...) -> [AssemblyNode] {
     nodes.flatMap { $0 }
@@ -50,6 +52,17 @@ public struct RigControl: Codable, Equatable, Sendable {
   public let keys: [RigKey]?
   /// What else keeps it from its lowest values. Nil leaves only `min`.
   public let lowest: LinkedLimit?
+  /// It is on, at 1, or off, at 0, and shown as a switch.
+  public let switches: Bool?
+  public init(_ id: String, on: Bool) {
+    self.id = id
+    value = on ? 1 : 0
+    min = 0
+    max = 1
+    keys = nil
+    lowest = nil
+    switches = true
+  }
   public init(
     _ id: String, _ value: Float, in bounds: ClosedRange<Float>, keys: [RigKey]? = nil,
     lowest: LinkedLimit? = nil
@@ -60,6 +73,7 @@ public struct RigControl: Codable, Equatable, Sendable {
     max = bounds.upperBound
     self.keys = keys
     self.lowest = lowest
+    switches = nil
   }
 }
 /// The least value a control has while another one has a value: an arm that swings further in the
@@ -193,17 +207,22 @@ public struct Part: Codable, Equatable, Sendable {
   /// Where in the object it belongs, from the outside in, as "Left arm/Forearm": what a list of the
   /// object's parts is sorted by. It changes nothing in the scene.
   public let group: String?
+  /// The control that shows it, above a half, or hides it. A part that is only there `when` a control is on is
+  /// another view of the others, as a housing cut open is: it has no mass.
+  public let when, unless: String?
   public init(
     _ id: String, _ shape: Shape, on parent: String, name: String? = nil,
     at position: SIMD3<Float> = .zero,
     rotation: SIMD3<Float> = .zero, size: SIMD3<Float> = .one,
     color: SIMD3<Float> = [0.72, 0.75, 0.78], roughness: Float? = nil, metallic: Float? = nil,
     emission: SIMD3<Float>? = nil, strength: Float? = nil, transmission: Float? = nil,
-    ior: Float? = nil, material: String? = nil, group: String? = nil
+    ior: Float? = nil, material: String? = nil, group: String? = nil, when: String? = nil, unless: String? = nil
   ) {
     self.id = id
     self.name = name ?? id
     self.group = group
+    self.when = when
+    self.unless = unless
     self.shape = shape
     self.parent = parent
     self.position = position

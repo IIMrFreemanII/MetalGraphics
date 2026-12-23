@@ -38,6 +38,12 @@ struct AssetKey: Hashable {
     paintID = object.deformation?.paintID
     moving = object.deformation == nil ? nil : object.id
   }
+  /// Whether `other` is the same surface with the same relief, only somewhere else.
+  func isMoved(to other: AssetKey) -> Bool {
+    guard let a = relief, let b = other.relief else { return false }
+    return shape == other.shape && id == other.id && walkers == other.walkers && moving == other.moving && paintID == other.paintID
+      && a.object == b.object && a.band == b.band && a.detail == b.detail && a.limit == b.limit && a.mapped == b.mapped && a.view == b.view
+  }
 }
 
 struct StudioVertex: Hashable {

@@ -1,16 +1,17 @@
 import Foundation
+import MetalGraphicsMachines
 import simd
 
 typealias V3 = SIMD3<Float>
 private func validVector(_ v: V3) -> Bool { v.isFiniteVector && simd_abs(v).max() <= 10000 }
-private func rotation(_ degrees: V3) -> simd_quatf {
+func rotation(_ degrees: V3) -> simd_quatf {
   let v = degrees * (Float.pi / 180)
   let x = simd_quatf(angle: v.x, axis: [1, 0, 0])
   let y = simd_quatf(angle: v.y, axis: [0, 1, 0])
   let z = simd_quatf(angle: v.z, axis: [0, 0, 1])
   return z * y * x
 }
-private func euler(_ q: simd_quatf) -> V3 {
+func euler(_ q: simd_quatf) -> V3 {
   let m = simd_float3x3(q)
   let y = asin(min(1, max(-1, -m[0].z)))
   if abs(m[0].z) > 0.999999 {
@@ -102,6 +103,10 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
   public let materialIDs: [String]
   let actions: RigPlan
   let links: [Link]
+  /// What moves it by forces, for a recipe with a `Machine`.
+  let machine: MachineBuild?
+  /// The parts that a control shows, when it is on or when it is off.
+  let shownBy: [(part: Int, slot: Int, on: Bool)]
   fileprivate let placements: [Placement]
   func skinMesh(_ i: Int) -> SceneMesh? { placements[i].mesh }
   let frameIndex: [String: Int]
@@ -160,7 +165,10 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     var prototypes = [String: Geometry]()
     var frames = [String: Joint]()
     var ops = [RigOperator]()
+    var machine: Machine?
+    var densities = [String: Double]()
     var ids = Set<String>()
+    let moves = recipe.nodes.contains { if case .machine = $0 { true } else { false } }
     for item in recipe.nodes {
       let key: String
       switch item {
@@ -169,7 +177,7 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
         guard c.min.isFinite, c.max.isFinite, c.min < c.max, c.min >= (-10000), c.max <= 10000,
           c.value >= c.min, c.value <= c.max
         else { throw StudioError.invalid("Invalid range for \(c.id)") }
-        try c.check(c.keys ?? [])
+        try c.check(c.keys ?? [], machine: moves)
         parameters.append(c)
       case .joint(let j):
         key = j.id
@@ -199,6 +207,12 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
         do { materials[m.id] = try SceneMaterial(m.finish) } catch {
           throw StudioError.invalid("Material \(m.id): " + error.localizedDescription)
         }
+        densities[m.id] = Double(m.density ?? 7850)
+        guard densities[m.id]! >= 0, densities[m.id]! < 30000 else { throw StudioError.invalid("Material \(m.id) has an impossible density.") }
+      case .machine(let m):
+        guard machine == nil else { throw StudioError.invalid("An assembly has one Machine; put all of it in there.") }
+        machine = m
+        continue
       }
       guard validID(key), !key.hasPrefix("@socket/"), !key.hasPrefix("@surface/"),
         ids.insert(key).inserted
@@ -323,6 +337,7 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     }
     try withinLimit(total, 4_000_000, "vertices in its prototypes")
     var placements = [Placement]()
+    var switched = [(part: Int, slot: Int, on: Bool)]()
     for part in parts {
       let named = part.material.flatMap { materials[$0] }
       guard part.material == nil || named != nil else {
@@ -363,8 +378,24 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
           parent: parent, local: Frame(p: part.position, q: rotation(part.rotation)), key: part.id,
           size: part.size, shape: shape, mesh: mesh, name: part.name, material: material,
           materialID: part.material, group: part.group))
+      for (name, on) in [(part.when, true), (part.unless, false)] {
+        guard let name else { continue }
+        guard let slot = slots[name] else { throw StudioError.invalid("\(part.id) is shown by the control \(name), which does not exist.") }
+        switched.append((placements.count - 1, slot, on))
+      }
     }
+    shownBy = switched
     actions = try plan.binding(placements.map { $0.mesh }, rest)
+    if let machine {
+      let weightless = Set(parts.lazy.filter { $0.when != nil }.map(\.id))
+      guard actions.empty else { throw StudioError.invalid("A machine cannot have limbs, skins, cloth or balance. Springs may use an aim.") }
+      self.machine = try MachineBuild(
+        machine, links: compiled, names: index, ids: ordered,
+        pieces: placements.map {
+          .init(id: $0.key, parent: $0.parent, local: $0.local, size: $0.size, shape: $0.shape, mesh: $0.mesh,
+            density: weightless.contains($0.key) ? 0 : $0.materialID.map { densities[$0]! } ?? 7850)
+        }, controls: parameters, slots: slots)
+    } else { self.machine = nil }
     self.id = id
     self.recipe = recipe
     self.source = source
@@ -522,7 +553,7 @@ public struct AssemblyInstance: Codable, Equatable, Sendable {
       guard let c = definition.controls.first(where: { $0.id == key }) else {
         throw StudioError.invalid("Unknown control \(key)")
       }
-      try c.check(list)
+      try c.check(list, machine: definition.machine != nil)
     }
     for (key, material) in materials ?? [:] {
       guard definition.materials[key] != nil else { throw StudioError.invalid("Unknown material \(key)") }
@@ -567,7 +598,15 @@ public final class AssemblyPose {
   }
   private var layerMeshes = [AnatomyMesh]()
   private var layerObjects = [SceneObject]()
-  public var displayedObjects: [SceneObject] { layerObjects.isEmpty ? objects : layerObjects }
+  public var displayedObjects: [SceneObject] {
+    guard layerObjects.isEmpty else { return layerObjects }
+    let hidden = hiddenParts
+    return hidden.isEmpty ? objects : objects.indices.filter { !hidden.contains($0) }.map { objects[$0] }
+  }
+  /// The parts, by their place in `objects`, that a control hides where the pose is shown.
+  public var hiddenParts: Set<Int> {
+    Set(instance.definition.shownBy.lazy.filter { (self.values[$0.slot] > 0.5) != $0.on }.map(\.part))
+  }
   public let layer: AnatomyLayer
   public let rootID: UUID
   public private(set) var objects: [SceneObject] = []
@@ -587,19 +626,40 @@ public final class AssemblyPose {
   }
   public var diagnostics: RigDiagnostics? { animation?.diagnostics }
   private var values: [Float]
-  private let curves: [(slot: Int, curve: ControlCurve)]
+  private var curves: [(slot: Int, curve: ControlCurve)]
+  private var held = [(slot: Int, still: Float, samples: [ControlSample])]()
+  /// The machine that moves it, with the past it has gone through.
+  let run: MachineRun?
+  private var part = 0.0
+  /// What the machine did where it is shown, and which tick that was.
+  private var seen: (reading: MachineReading, tick: Int)?
+  /// What is steered by hand while it runs, by control.
+  public private(set) var steering: [String: [ControlSample]] = [:]
+  /// Seconds a machine may take to get where it is shown. After that it goes on in the background, and `caught` is
+  /// called as it gets on. Nil waits for it.
+  public var patience: Double?
+  public var caught: (@Sendable (Int) -> Void)?
   private var links: [Frame]
   private let placements: [Placement]
   private var last: SceneTransform?
   private var tick: Int?
   public private(set) var evaluations = 0
-  public init(_ instance: AssemblyInstance, root: SceneObject, interacting: Bool = false) throws {
+  /// `still` leaves a machine at rest. `keeping` is an earlier pose of the same object, whose machine goes on.
+  public init(
+    _ instance: AssemblyInstance, root: SceneObject, interacting: Bool = false, still: Bool = false, keeping old: AssemblyPose? = nil
+  ) throws {
     try instance.validate()
     self.instance = instance
     rootID = root.id
     let definition = instance.definition
     values = definition.controls.map { instance.given($0, at: 0) }
     curves = instance.curves
+    if let build = definition.machine, !still {
+      guard !interacting, (root.anatomyLayer ?? .surface) == .surface else { throw StudioError.invalid("\(root.name) is a machine: it has no anatomy and cannot be held.") }
+      if let old, let past = old.run, old.instance.definition == definition { run = past } else { run = try MachineRun(build.model) }
+      steering = old?.steering ?? [:]
+      run!.steer(Self.controls(instance, curves, steering))
+    } else { run = nil }
     animation =
       definition.actions.empty && !interacting && (root.anatomyLayer ?? .surface) == .surface
       ? nil
@@ -652,17 +712,60 @@ public final class AssemblyPose {
       child.body = SceneBody(root: root.id, link: part.parent)
       objects.append(child)
     }
+    release()
+  }
+  /// What the machine did where it was last shown.
+  var shown: (MachineReading, Int)? { seen.map { ($0.reading, $0.tick) } }
+  /// Steers a machine by hand: from each sample's tick on, until the next.
+  public func steer(_ samples: [String: [ControlSample]]) {
+    guard let run, samples != steering else { return }
+    let first = Set(samples.keys).union(steering.keys).compactMap { key -> Int? in
+      let old = steering[key] ?? [], new = samples[key] ?? [], same = zip(old, new).prefix { $0 == $1 }.count
+      return [old.dropFirst(same).first?.tick, new.dropFirst(same).first?.tick].compactMap { $0 }.min()
+    }.min() ?? 0
+    steering = samples
+    release()
+    run.steer(Self.controls(instance, curves, steering), from: first)
+    tick = nil
+  }
+  /// The controls as the placement has them, and which of them a hand holds.
+  private func release() {
+    let controls = instance.definition.controls
+    values = controls.map { instance.given($0, at: 0) }
+    held = controls.enumerated().compactMap { i, c in steering[c.id].flatMap { $0.isEmpty ? nil : (i, values[i], $0) } }
+  }
+  /// A placement that differs only in how its controls are set goes on with the machine it has. Everything up to the
+  /// first difference stays as it was.
+  public func retake(_ next: AssemblyInstance) -> Bool {
+    guard let run, instance.definition == next.definition, instance.attachments == next.attachments, instance.materials == next.materials
+    else { return false }
+    instance = next
+    curves = next.curves
+    release()
+    run.steer(Self.controls(next, curves, steering))
+    tick = nil
+    return true
   }
   public func matrix(for id: String) -> simd_float4x4? {
     guard let i = instance.definition.frameIndex[id], let last else { return nil }
     return last.matrix * links[i].matrix
   }
-  public func evaluate(_ root: SceneTransform, tick: Int) {
-    guard last != root || self.tick != tick else { return }
+  /// `part` of the way to the next tick, for a machine.
+  public func evaluate(_ root: SceneTransform, tick: Int, part: Double = 0) {
+    guard last != root || self.tick != tick || self.part != part else { return }
     last = root
     self.tick = tick
+    self.part = part
     evaluations += 1
     let definition = instance.definition
+    var turned = [Int: Frame]()
+    if let run, let machine = definition.machine {
+      let now = run.reading(at: tick, part: part, patience: patience, progress: caught)
+      seen = now
+      // It is still on its way: the next call asks again.
+      if now.tick != tick { self.tick = nil }
+      turned = machine.frames(now.reading, definition.links)
+    }
     if let animation {
       animation.seek(tick)
       links = animation.pose
@@ -672,10 +775,14 @@ public final class AssemblyPose {
       }
     } else {
       for c in curves { values[c.slot] = c.curve.value(Float(tick) / 120) }
+      // What a hand holds also moves the joints that follow a control, as a throttle does.
+      for (slot, still, samples) in held {
+        if let v = samples.held(at: tick) { values[slot] = v } else if !curves.contains(where: { $0.slot == slot }) { values[slot] = still }
+      }
       for range in definition.depthRanges {
         for i in range {
           let link = definition.links[i]
-          let frame = link.posed(link.amount(values, tick))
+          let frame = turned[i] ?? link.posed(link.amount(values, tick))
           links[i] = link.parent < 0 ? frame : links[link.parent].child(frame)
         }
       }

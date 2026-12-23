@@ -307,15 +307,21 @@ public struct SurfaceFinish: Codable, Hashable, Sendable {
 public struct PartMaterial: Codable, Equatable, Sendable {
   public let id: String
   public let finish: SurfaceFinish
-  public init(_ id: String, _ finish: SurfaceFinish) {
+  /// kg/m³, for a `Machine` that moves parts made of it. Nil is steel, 7,850; 0 leaves them out of its masses.
+  public let density: Float?
+  public init(_ id: String, _ finish: SurfaceFinish, density: Float? = nil) {
     self.id = id
     self.finish = finish
+    self.density = density
   }
   public init(
     _ id: String, _ preset: SurfacePreset, color: SIMD3<Float>? = nil, wear: Float = 0.2,
-    dust: Float = 0.1, amount: Float? = nil, grain: SIMD3<Float> = [1, 0, 0], turned: Bool = false
+    dust: Float = 0.1, amount: Float? = nil, grain: SIMD3<Float> = [1, 0, 0], turned: Bool = false,
+    density: Float? = nil
   ) {
-    self.init(id, preset.finish(color: color, wear: wear, dust: dust, amount: amount, grain: grain, turned: turned))
+    self.init(
+      id, preset.finish(color: color, wear: wear, dust: dust, amount: amount, grain: grain, turned: turned),
+      density: density ?? preset.density)
   }
 }
 
@@ -367,6 +373,19 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .wool: ("Fuzz", 0.7)
     case .skin: ("Pores", 0.5)
     case .wax: ("Glow", 0.9)
+    }
+  }
+  /// What it is made of weighs, kg/m³. Nil is steel.
+  public var density: Float? {
+    switch self {
+    case .cast, .sandCast: 2700
+    case .rubber, .ribbedRubber: 1150
+    case .leather, .grainedLeather: 900
+    case .frosted: 2500
+    case .denim, .wool: 400
+    case .skin: 1050
+    case .wax: 950
+    case .clearCoat, .brushed, .chrome, .blued, .knurled: nil
     }
   }
   public var color: SIMD3<Float> {

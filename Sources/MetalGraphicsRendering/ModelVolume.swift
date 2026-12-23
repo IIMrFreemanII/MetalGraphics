@@ -27,8 +27,10 @@ public struct SignedVolume: Sendable {
   public func subtract(_ other: Self) -> Self { Self { max(sample($0), -other.sample($0)) } }
   public func intersect(_ other: Self) -> Self { Self { max(sample($0), other.sample($0)) } }
   /// Surface nets. One vertex per sign-changing cell. Each crossing through
-  /// a grid edge joins the four adjacent cells in outward order.
-  public func remesh(minimum: V, maximum: V, resolution n: Int) throws -> SurfaceModel {
+  /// a grid edge joins the four adjacent cells in outward order. Where two walls meet along a line within
+  /// a cell, everything is made of finer, uneven triangles instead; `settled` moves the nearer wall out of
+  /// the way there, by less than a cell, and keeps the even ones.
+  public func remesh(minimum: V, maximum: V, resolution n: Int, settled: Bool = false) throws -> SurfaceModel {
     guard (4...128).contains(n), (maximum - minimum).min() > 0, length(maximum - minimum).isFinite
     else { throw GeometryInputError.points }
     let size = n + 1
@@ -39,15 +41,45 @@ public struct SignedVolume: Sendable {
     let direction: [V] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
     var values = [Float](repeating: 0, count: plane * size)
     var index = [Int](repeating: -1, count: plane * size)
-    for z in 0...n {
-      for y in 0...n {
-        for x in 0...n {
-          let value = sample(minimum + V(Float(x), Float(y), Float(z)) * step)
-          guard value.isFinite else { throw GeometryInputError.points }
-          if value <= 0 && (x == 0 || y == 0 || z == 0 || x == n || y == n || z == n) {
-            throw GeometryInputError.topology
+    // The field is what takes the time: each layer of it on a core of its own.
+    var faults = [GeometryInputError?](repeating: nil, count: size)
+    values.withUnsafeMutableBufferPointer { values in
+      faults.withUnsafeMutableBufferPointer { faults in
+        nonisolated(unsafe) let values = values, faults = faults
+        DispatchQueue.concurrentPerform(iterations: size) { z in
+          for y in 0...n {
+            for x in 0...n {
+              let value = sample(minimum + V(Float(x), Float(y), Float(z)) * step)
+              guard value.isFinite else { faults[z] = .points; return }
+              if value <= 0 && (x == 0 || y == 0 || z == 0 || x == n || y == n || z == n) { faults[z] = .topology; return }
+              values[x + y * size + z * plane] = abs(value) < 1e-7 ? 1e-7 : value
+            }
           }
-          values[x + y * size + z * plane] = abs(value) < 1e-7 ? 1e-7 : value
+        }
+      }
+    }
+    if let fault = faults.lazy.compactMap({ $0 }).first { throw fault }
+    if settled {
+      // A square of the grid with its corners in and out in turns belongs to two walls at once.
+      var again = true, rounds = 0
+      while again, rounds < 16 {
+        again = false
+        rounds += 1
+        for z in 1..<n {
+          for y in 1..<n {
+            for x in 1..<n {
+              let i = x + y * size + z * plane
+              for d in 0..<3 {
+                let u = strides[(d + 1) % 3], v = strides[(d + 2) % 3], inside = values[i] < 0
+                if (values[i + u + v] < 0) != inside || (values[i + u] < 0) == inside || (values[i + v] < 0) == inside { continue }
+                // Only a place that is outside becomes solid, so that this comes to an end.
+                let pair = inside ? (i + u, i + v) : (i, i + u + v)
+                let k = values[pair.0] < values[pair.1] ? pair.0 : pair.1
+                values[k] = -1e-7
+                again = true
+              }
+            }
+          }
         }
       }
     }

@@ -106,6 +106,9 @@ public struct SceneDrawOptions: Equatable, Sendable {
   /// Objects that are not drawn and cast no shadow or reflection. They stay in the scene, so hiding and
   /// showing them prepares no geometry again.
   public var hidden: Set<UUID> = []
+  /// Whether a path-traced sample is added to the ones before it although the objects have moved: how a
+  /// picture is taken while its shutter is open. Objects that bend, and other objects, begin it again.
+  public var blends = false
   public init(shading: SceneShading = .lit, grid: Bool = true) {
     self.shading = shading
     self.grid = grid
@@ -785,7 +788,13 @@ public final class SceneGPU {
     lastView = reliefPolicy.followsCamera && scene.objects.contains(where: { $0.material.relief != nil })
       ? ReliefView(eye: camera.position, viewProjection: camera.viewProjection(aspect: aspect),
                    pixel: pixelFootprint(camera.viewProjection(aspect: aspect).inverse, height: pixelSize.y)) : nil
-    let keys = scene.objects.map { GeometryKey(id: $0.id, shape: AssetKey($0, reliefPolicy, lastView), transform: $0.transform) }
+    let blending = options.blends && options.studio.mode == .pathTraced
+    let keys = scene.objects.enumerated().map { i, object in
+      var shape = AssetKey(object, reliefPolicy, lastView)
+      // A picture made of several moments keeps the relief that was cut for the first of them.
+      if blending, shape.relief != nil, i < geometry.count, geometry[i].id == object.id, geometry[i].shape.isMoved(to: shape) { shape = geometry[i].shape }
+      return GeometryKey(id: object.id, shape: shape, transform: object.transform)
+    }
     assetKeys = keys.map(\.shape)
     let topologyChanged = keys.count != geometry.count || !zip(keys,geometry).allSatisfy { $0.shape == $1.shape && $0.id == $1.id }
     let hiddenChanged = options.hidden != lastHidden
@@ -818,7 +827,8 @@ public final class SceneGPU {
     var settings = options.studio
     settings.exposure = 0
     settings.tone = .classic
-    if options.shading != .lit || !active || settings != lastSettings || lastScene != scene || hiddenChanged || lastCamera != camera || lastSize != pixelSize {
+    let blends = blending && !topologyChanged && !posed && lastScene != nil
+    if options.shading != .lit || !active || settings != lastSettings || (!blends && lastScene != scene) || hiddenChanged || lastCamera != camera || lastSize != pixelSize {
       sampleCount = 0
       mirrorRested = !changing
       mirrorTurns = 0
