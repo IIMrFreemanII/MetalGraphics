@@ -227,6 +227,10 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 
 ### Fixed
 
+- Automation: a press by label or ID (`click`, `drag`, `mouseDown`, the click before `type`) no longer reports
+  success when something else covers the target and takes it. It goes to a part that shows, scrolls the target
+  clear, or fails with `element_covered` and the name of what is on top. A script that clicked a control under an
+  open popover to close it presses Escape or a `point` instead.
 - `OrbitCamera.pick` and `hit` found cloth and skinned meshes where they were made rather than where their
   motion had them: a click went through a cape, or missed a moving figure's arm.
 - Once an app's own agent tools had used `AutomationHost.inProcess` (`AgentUITools`, an app's `ui_*` tools), every

@@ -1473,6 +1473,28 @@ public class UIContext {
     self.pending.remove(.hitGrid)
   }
 
+  // MARK: - Asked by automation
+
+  /// Brings what the pointer can hit up to date. On the window's thread, between frames, before the two below.
+  package func automationRefreshHits(_ root: UIElement) {
+    self.ensureTreeOrder(root)
+    guard self.pending.contains(.hitGrid), let graphics else { return }
+    self.rebuildHitGrid(graphics)
+    // The layout still to come moves things: the frame files them again.
+    if self.pending.contains(.layout) { self.invalidate(.hitGrid) }
+  }
+
+  /// What a press of `button` at `point` (window points) would go to: a click by label is checked with it before it
+  /// is sent.
+  package func automationPressTarget(at point: float2, _ button: InputEvent.Button) -> UIElement? {
+    self.hitGrid.pressTarget(at: point, fromCenter: (point - self.lastSize * 0.5) * float2(1, -1), button) as? UIElement
+  }
+
+  /// Whether a press of `button` could go to `view` at all.
+  package func automationTakesPress(_ view: any Hittable, _ button: InputEvent.Button) -> Bool {
+    self.hitGrid.takesPress(view, button)
+  }
+
   // MARK: - Drag and drop
 
   /// True while something is being dragged.

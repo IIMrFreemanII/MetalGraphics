@@ -130,12 +130,12 @@ import simd
         return try completed(AutomationInspector.png(image), "gpu")
       default:
         try inspector.checkRefused(request, AutomationTree(renderer), size: renderer.windowSize)
-        try Self.act(request, inspector: inspector, renderer: renderer, handle: handle)
+        let report = try Self.act(request, inspector: inspector, renderer: renderer, handle: handle)
         if request["wait"].string == "gpu" {
           guard renderer.automationPixels() != nil else { throw AutomationError("capture_unavailable", "GPU completion is unavailable") }
-          return completed(["ok": true], "gpu")
+          return completed(.object(report.merging(["ok": true]) { $1 }), "gpu")
         }
-        return completed(["ok": true])
+        return completed(.object(report.merging(["ok": true]) { $1 }))
       }
     }
   }
@@ -265,7 +265,9 @@ import simd
             "modal": .bool(NSApp.modalWindow != nil), "completion": "input"]
   }
 
-  private nonisolated static func act(_ request: AutomationValue, inspector: AutomationInspector, renderer: RootViewRenderer, handle: WindowHandle) throws {
+  /// What the result says of where it pressed, when that is not the target's middle (`AutomationReach`).
+  private nonisolated static func act(_ request: AutomationValue, inspector: AutomationInspector, renderer: RootViewRenderer, handle: WindowHandle) throws -> [String: AutomationValue] {
+    var report: [String: AutomationValue] = [:]
     // The window acted on is the key window for its tree, as a click on it would make it: an
     // app in the background (a session launched behind other apps, a locked screen) has no key
     // window, and a tree that is not key ignores a right click on a canvas and its keys
@@ -278,6 +280,18 @@ import simd
     func point() throws -> float2 {
       if request["point"] != .null { return try AutomationInspector.point(request["point"]) }
       return try inspector.bounds(request, AutomationTree(renderer), size: renderer.windowSize, hit: true).center
+    }
+    // Where a press lands on the target, not on what covers it.
+    func pressed() throws -> float2 {
+      if request["point"] != .null { return try AutomationInspector.point(request["point"]) }
+      let reach = try AutomationReach(request, inspector)
+      while true {
+        if let point = try reach.next(AutomationTree(renderer), size: renderer.windowSize) {
+          report = reach.report
+          return point
+        }
+        try frame([])
+      }
     }
     func click(_ p: float2, count: Int = 1) throws {
       let inView = HeadlessRect(origin: .zero, size: renderer.windowSize).contains(p)
@@ -300,7 +314,7 @@ import simd
     }
     switch request["action"].string {
     case "click", "drag", "mouseDown", "mouseUp", "pointer":
-      let p = try point()
+      let p = try ["click", "drag", "mouseDown"].contains(request["action"].string ?? "") ? pressed() : point()
       let button = try AutomationInput.button(request["button"])
       let modifiers = try AutomationInspector.modifiers(request["modifiers"])
       let end = request["action"].string == "drag" ? try AutomationInspector.point(request["to"]) : p
@@ -330,7 +344,7 @@ import simd
       }
     case "type":
       guard let text = request["text"].string, text.count <= 100_000 else { throw AutomationError("invalid_text", "type needs text of at most 100000 characters") }
-      if request["element"] != .null || request["label"] != .null || request["point"] != .null { try click(point()) }
+      if request["element"] != .null || request["label"] != .null || request["point"] != .null { try click(pressed()) }
       // Paste uses the same key/text route as the native view and avoids one frame per character.
       try press("v", modifiers: .command, pasteboard: text)
     case "key": try press(AutomationInspector.key(request["key"]), modifiers: AutomationInspector.modifiers(request["modifiers"]))
@@ -356,6 +370,7 @@ import simd
       if !modifiers.isEmpty { try frame(AutomationInput.flags(modifiers, releasing: true)) }
     default: throw AutomationError("unsupported_action", "Action must be click, type, key, drag, scroll, swipe, pinch, smartZoom, pointer, mouseDown, mouseUp, keyDown or keyUp")
     }
+    return report
   }
 
   private func onRenderer(_ handle: WindowHandle, _ work: @escaping @Sendable (RootViewRenderer) throws -> AutomationValue) async throws -> AutomationValue {

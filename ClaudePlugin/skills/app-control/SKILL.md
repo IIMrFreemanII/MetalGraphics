@@ -32,7 +32,8 @@ the user's. Close it with `session_close` when done.
 1. `windows`, then use the returned window ID when there is more than one.
 2. `inspect` with a label or type filter and a limit. Use element IDs when labels repeat.
 3. `act`: `click`, `type`, `key`, `drag`, `scroll`, `pointer` (hover), by element ID or exact
-   label. Points are window content coordinates, y down.
+   label. Points are window content coordinates, y down. A press by label lands on its target
+   (scrolled clear when needed) or fails with `element_covered`, naming what is on top.
 4. `batch` for an ordered sequence; it stops at the first error and reports what completed.
 5. Read the result's `changes` first (`added`, `removed`, `changed`, `focus`, windows `opened`
    or `closed`): most checks need no `inspect` afterwards. For what happens later, give the

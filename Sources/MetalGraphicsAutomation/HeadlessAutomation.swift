@@ -161,14 +161,16 @@ import simd
       }
       let heldInput = ["mouseDown", "keyDown", "pointer"].contains(request["action"].string ?? "")
       let maximum = try Self.integer(request["settleFrames"], default: heldInput ? 0 : 120, range: 0...600)
+      var report: [String: AutomationValue] = [:]
       if op == "close" { window.close() }
       else {
-        try app.withDeferredRendering { try act(request, window: window, inspector: inspector) }
+        report = try app.withDeferredRendering { try act(request, window: window, inspector: inspector) }
       }
       revision += 1
       let settled = app.settle(maxFrames: maximum) != nil
       if op == "act", request["wait"].string == "gpu", window.isOpen { window.completeRendering() }
-      return metadata(["completed": true, "settled": .bool(settled), "completion": request["wait"].string == "gpu" ? "gpu" : "input"])
+      let result: [String: AutomationValue] = ["completed": true, "settled": .bool(settled), "completion": request["wait"].string == "gpu" ? "gpu" : "input"]
+      return metadata(.object(result.merging(report) { $1 }))
     default: throw AutomationError("unsupported_operation", "Unknown operation \(op).")
     }
   }
@@ -272,7 +274,9 @@ import simd
     return Int(number)
   }
 
-  private func act(_ request: AutomationValue, window: HeadlessWindow, inspector: AutomationInspector) throws {
+  /// What the result says of where it pressed, when that is not the target's middle (`AutomationReach`).
+  private func act(_ request: AutomationValue, window: HeadlessWindow, inspector: AutomationInspector) throws -> [String: AutomationValue] {
+    var report: [String: AutomationValue] = [:]
     let action = request["action"].string ?? ""
     if AutomationInspector.refusal(request) != nil {
       try window.perform { try inspector.checkRefused(request, AutomationTree(window.renderer), size: window.size) }
@@ -283,9 +287,21 @@ import simd
         try inspector.bounds(request, AutomationTree(window.renderer), size: window.size, hit: true).center
       }
     }
+    // Where a press lands on the target, not on what covers it.
+    func pressed() throws -> float2 {
+      if request["point"] != .null { return try AutomationInspector.point(request["point"]) }
+      let reach = try AutomationReach(request, inspector)
+      while true {
+        if let point = try window.perform({ try reach.next(AutomationTree(window.renderer), size: window.size) }) {
+          report = reach.report
+          return point
+        }
+        app.step()
+      }
+    }
     switch action {
     case "click", "drag", "mouseDown", "mouseUp", "pointer":
-      let p = try target()
+      let p = try ["click", "drag", "mouseDown"].contains(action) ? pressed() : target()
       let button = try AutomationInput.button(request["button"])
       let modifiers = try AutomationInspector.modifiers(request["modifiers"])
       let end = action == "drag" ? try AutomationInspector.point(request["to"]) : p
@@ -318,7 +334,7 @@ import simd
       }
     case "type":
       guard let text = request["text"].string, text.count <= 100_000 else { throw AutomationError("invalid_argument", "type requires text of at most 100000 characters.") }
-      if request["element"] != .null || request["label"] != .null || request["point"] != .null { window.click(at: try target()) }
+      if request["element"] != .null || request["label"] != .null || request["point"] != .null { window.click(at: try pressed()) }
       window.type(text)
     case "key": window.press(try AutomationInspector.key(request["key"]), modifiers: try AutomationInspector.modifiers(request["modifiers"]))
     case "keyDown", "keyUp":
@@ -347,5 +363,6 @@ import simd
       AutomationInput.flags(modifiers, releasing: true).forEach(window.send)
     default: throw AutomationError("unsupported_action", "Unknown action \(action).")
     }
+    return report
   }
 }
