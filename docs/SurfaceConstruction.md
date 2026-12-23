@@ -96,6 +96,36 @@ An outline that turns tighter than its edge, or a body that bends tighter than t
 
 `Geometry.turned` makes rings, bearings and shafts: an outline of (distance from the axis, place along it) turned around `axis`. An outline that starts and ends on the axis makes a solid, any other a ring. `rounding` rounds its corners as far as their sides allow.
 
+## Soft shapes on a body
+
+```swift
+let body = side.shaped(step: 0.004) {
+  $0.union(knuckle, .smooth(0.02))
+    .subtract(thumb.swept(through: poses).offset(0.001), .smooth(0.008))
+}
+```
+
+`SurfacePanel.shaped` moves a panel to the surface of a `SignedVolume` built on it: swellings, saddles, grooves, room for a part that moves. The panel arrives in the closure as a volume, solid behind it. The result is a panel with the same parameters, so outlines and openings drawn on the original still fit.
+
+- **Shape the whole body, then cut.** Plates cut with `trimmedShell` from the same shaped panel keep their seam wherever a shape crosses it. A plate cut from the plain panel beside one cut from the shaped panel does not.
+- **Points move along the panel's normal only.** There are no overhangs. Keep a join at least as wide as the shape is high.
+- **The inner wall follows too.** A groove that turns tighter than the wall is refused. Draw fine lines as slits.
+- **`step`** is the length to measure the panel's direction over, about the plates' `spacing`. `flipped` puts the outside on the other side of du × dv, as in `trimmedShell`.
+- Where the normal does not meet the shape, the panel's point is not a number, and `trimmedShell` throws.
+
+A volume is joined with `union`, `subtract` and `intersect` and a `SignedVolume.Join`:
+
+| Join | Shape |
+|---|---|
+| `.sharp` | A crisp edge |
+| `.smooth(size)` | Soft, and its curvature starts from nothing, so reflections run on evenly. It fills a corner by up to 3/16 of its size, and clears a cut by as much |
+| `.round(radius)` | A quarter circle |
+| `.chamfer(size)` | A flat cut across the corner |
+
+The size is how far from the crossing the join begins on each surface, measured at a right angle. The older `union(_:blend:)` reaches as far as `.smooth`, but its curvature jumps where it begins.
+
+`offset` grows or shrinks a volume and `shell` leaves a wall inside its surface. `tube` is a round bar along a line. `swept(through:)` is all the space a part takes in the given poses; it covers nothing between two of them, so space them closer than the room to keep. After a join the distances are a lower bound in places, and an `offset` there moves the surface a little more or less than asked. `remesh` turns any volume into a mesh, which is only as fine as its grid.
+
 ## Transverse intersections and rolling fillets
 
 ```swift
@@ -131,4 +161,4 @@ The solver tries other starting points itself when the first one fails.
 
 ## Checks
 
-From MetalGraphics, run `python3 Tools/test.py MetalGraphicsRenderingTests.SurfaceConstructionTests MetalGraphicsRenderingTests.TrimmedShellTests`. The tests cover exact rational arcs, malformed inputs, seam derivatives, shared adaptive topology, curved circular openings, a genus-two shell, offset failure, closed and open intersections, and variable rolling radii. For rounded shells they cover openings and notches, edge roundness, the width of a seam, an even wall, refused corners with their place, and turned parts.
+From MetalGraphics, run `python3 Tools/test.py MetalGraphicsRenderingTests.SurfaceConstructionTests MetalGraphicsRenderingTests.TrimmedShellTests MetalGraphicsRenderingTests.VolumeJoinTests`. The tests cover exact rational arcs, malformed inputs, seam derivatives, shared adaptive topology, curved circular openings, a genus-two shell, offset failure, closed and open intersections, and variable rolling radii. For rounded shells they cover openings and notches, edge roundness, the width of a seam, an even wall, refused corners with their place, and turned parts. For soft shapes they cover each join's size and curvature, a seam across a swelling, the room left by a sweep, and refused places.
