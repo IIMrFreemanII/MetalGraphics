@@ -62,6 +62,40 @@ Many holes need neither a rounded grid nor a turn: points closer than rounding a
 
 Both `validatedShell` and a positive-thickness `trimmedMesh` test the generated mesh. The tests cover edge pairing, collapsed triangles, reversed offset edges, folded faces, contact between nonadjacent triangles and minimum distance between the two main skins. The minimum defaults to 80% of the requested offset. The narrow rolled lips participate in contact checks but have no skin-to-skin thickness requirement. The kernel reuses the editable surface BVH and checks vertex projections, face crossings and edge pairs in double precision. Faces sharing a vertex are excluded from the pair test. This optional build-time validation checks tessellated geometry and reports errors instead of changing the design to hide a fold.
 
+## Shells with rounded edges
+
+```swift
+typealias UV = SIMD2<Float>
+// A barrel, u around it and v up it, both in metres.
+let body = SurfacePanel { u, v in
+  let r = 0.16 + 0.03 * sin(v * 5)
+  return SIMD3<Float>(r * sin(u / 0.16), v, r * cos(u / 0.16))
+}
+let border: [UV] = [[-0.2, 0.05], [0.2, 0.05], [0.2, 0.4], [-0.2, 0.4]]
+let opening = (0..<48).map { i -> UV in
+  let angle = 2 * Float.pi * Float(i) / 48
+  return UV(0.02, 0.22) + UV(cos(angle), sin(angle)) * 0.05
+}
+let plate = try body.trimmedShell(
+  outer: border, holes: [opening], thickness: 0.0065, radius: 0.003, gap: 0.0012,
+  spacing: 0.006, rounding: 0.012)
+let washer = try Geometry.turned(
+  [[0.01, 0], [0.02, 0], [0.02, 0.004], [0.01, 0.004]], rounding: 0.001, axis: [0, 0, 1])
+```
+
+`trimmedShell` cuts one closed plate out of a curved body: a free outline, openings, an even wall and edges rounded all the way round. Use it for body panels, covers and caps; `trimmedMesh` suits thin sheets whose edges nobody looks at, and keeps every contour point where you put it. The middle of the plate is a regular grid of the surface, so its reflections run smoothly however the outline turns.
+
+- **`gap`** pulls the outer outline in by half its width. Two plates cut with the same outline from the same body leave a real seam of that width. Openings keep their size. `seam` narrows it by the place on the outline: a hairline to one neighbour, room to move beside another. Both plates at a seam give it the same width there.
+- **A slit**, an opening narrower than its two rounded edges, draws a fine line that may end anywhere on the plate. Give it round ends.
+- **`radius`** rounds both sides of the wall, up to half the thickness. `edge` gives another radius by the place on the outline, so that a fine seam can run into a thick rim. It changes by at most half of the way along the outline. It never goes below a twentieth of the thickness, so an edge that is sharp in places keeps a hair of roundness there.
+- **`rounding`** is how far before a corner of the outline it starts to turn. Left out, corners get just enough for their edge. `outline(_:spacing:rounding:)` returns the same rounded outline, for whatever has to follow the plate's edge.
+- **`spacing`** is the size of the triangles. The panel is also sampled about one `spacing` outside the outline, so its surface has to go on there.
+- **`flipped`** puts the outside on the other side of the surface.
+
+An outline that turns tighter than its edge, or a body that bends tighter than the wall, throws `SurfaceConstructionError.tight(at:)` with the place in model units. So does a corner that would leave triangles too thin to draw. A larger `rounding` or a smaller `spacing` helps with both. Faces far apart along the plate are not tested for contact: use `SurfaceIndex.crossings` for that.
+
+`Geometry.turned` makes rings, bearings and shafts: an outline of (distance from the axis, place along it) turned around `axis`. An outline that starts and ends on the axis makes a solid, any other a ring. `rounding` rounds its corners as far as their sides allow.
+
 ## Transverse intersections and rolling fillets
 
 ```swift
@@ -97,4 +131,4 @@ The solver tries other starting points itself when the first one fails.
 
 ## Checks
 
-From MetalGraphics, run `swift test --filter SurfaceConstructionTests`. The tests cover exact rational arcs, malformed inputs, seam derivatives, shared adaptive topology, curved circular openings, a genus-two shell, offset failure, closed and open intersections, and variable rolling radii.
+From MetalGraphics, run `python3 Tools/test.py MetalGraphicsRenderingTests.SurfaceConstructionTests MetalGraphicsRenderingTests.TrimmedShellTests`. The tests cover exact rational arcs, malformed inputs, seam derivatives, shared adaptive topology, curved circular openings, a genus-two shell, offset failure, closed and open intersections, and variable rolling radii. For rounded shells they cover openings and notches, edge roundness, the width of a seam, an even wall, refused corners with their place, and turned parts.

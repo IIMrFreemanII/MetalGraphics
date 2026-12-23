@@ -203,3 +203,96 @@ public struct SurfacePanel {
     return Geometry(surface: PolygonSurface(points: points, primitives: faces))
   }
 }
+
+extension Geometry {
+  /// A solid turned on a lathe: `outline` gives (distance from the axis, place along it) around
+  /// the material. An outline that starts and ends on the axis makes a solid, any other closes on
+  /// itself and makes a ring. Corners are rounded by `rounding`, as far as their sides allow.
+  public static func turned(
+    _ outline: [SIMD2<Float>], rounding: Float = 0, sides: Int = 64, segments: Int = 4,
+    axis: SIMD3<Float> = [0, 1, 0], at center: SIMD3<Float> = .zero
+  ) throws -> Geometry {
+    typealias UV = SIMD2<Float>
+    typealias Point = SIMD3<Float>
+    guard (3...512).contains(sides), (1...32).contains(segments), rounding >= 0,
+      rounding.isFinite, (2...4096).contains(outline.count), length_squared(axis) > 0,
+      outline.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.x >= 0 })
+    else { throw GeometryInputError.points }
+    var path = outline
+    let solid = path[0].x == 0 && path[path.count - 1].x == 0
+    if !solid, path[0] == path[path.count - 1] { path.removeLast() }
+    guard path.count >= 3, !zip(path, path.dropFirst()).contains(where: { $0 == $1 }),
+      !path[(solid ? 1 : 0)..<(solid ? path.count - 1 : path.count)].contains(where: { $0.x <= 0 })
+    else { throw SurfaceConstructionError.contour }
+    // Counterclockwise in (distance, along), so that the outside is on the right.
+    let area = path.indices.reduce(Float(0)) {
+      let a = path[$1]
+      let b = path[($1 + 1) % path.count]
+      return $0 + a.x * b.y - a.y * b.x
+    }
+    guard area != 0 else { throw SurfaceConstructionError.contour }
+    if area < 0 { path.reverse() }
+    var profile = [UV]()
+    for i in path.indices {
+      let p = path[i]
+      if rounding == 0 || solid && (i == 0 || i == path.count - 1) {
+        profile.append(p)
+        continue
+      }
+      let before = path[(i + path.count - 1) % path.count] - p
+      let after = path[(i + 1) % path.count] - p
+      let u = normalize(before)
+      let v = normalize(after)
+      let half = acos(max(-1, min(1, dot(u, v)))) / 2
+      guard half < 1.5, half > 0.05 else {
+        profile.append(p)
+        continue
+      }
+      // Two corners share a side, an end on the axis leaves all of it.
+      func room(_ side: UV, _ other: Int) -> Float {
+        length(side) * (solid && (other == 0 || other == path.count - 1) ? 0.98 : 0.49)
+      }
+      let reach = min(
+        rounding / tan(half), room(before, (i + path.count - 1) % path.count),
+        room(after, (i + 1) % path.count))
+      let radius = reach * tan(half)
+      let middle = p + normalize(u + v) * (radius / sin(half))
+      let from = p + u * reach - middle
+      let to = p + v * reach - middle
+      let sweep = .pi - 2 * half
+      for s in 0...segments {
+        let t = Float(s) / Float(segments)
+        profile.append(
+          middle + (from * sin((1 - t) * sweep) + to * sin(t * sweep)) / sin(sweep))
+      }
+    }
+    let z = normalize(axis)
+    let x = normalize(cross(abs(z.y) < 0.9 ? [0, 1, 0] : [1, 0, 0], z))
+    let y = cross(z, x)
+    var points = [Point]()
+    var rings = [[Int]]()
+    for p in profile {
+      if p.x == 0 {
+        rings.append([points.count])
+        points.append(center + z * p.y)
+        continue
+      }
+      rings.append((0..<sides).map { points.count + $0 })
+      for i in 0..<sides {
+        let a = Float(i) / Float(sides) * 2 * .pi
+        points.append(center + z * p.y + (x * cos(a) + y * sin(a)) * p.x)
+      }
+    }
+    var faces = [[Int]]()
+    for k in rings.indices.dropLast(solid ? 1 : 0) {
+      let a = rings[k]
+      let b = rings[(k + 1) % rings.count]
+      for i in 0..<sides {
+        let j = (i + 1) % sides
+        if a.count > 1 { faces.append([a[i], a[j], b[b.count > 1 ? j : 0]]) }
+        if b.count > 1 { faces.append([a[a.count > 1 ? i : 0], b[j], b[i]]) }
+      }
+    }
+    return Geometry(surface: PolygonSurface(points: points, primitives: faces))
+  }
+}
