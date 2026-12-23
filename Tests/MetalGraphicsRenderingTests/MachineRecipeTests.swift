@@ -1,0 +1,357 @@
+import MetalGraphicsRendering
+import XCTest
+import simd
+
+final class MachineRecipeTests: XCTestCase {
+  // MARK: Gears
+
+  /// How far `points` are outside an outline, at the least: negative where one is inside.
+  private func gap(_ points: [SIMD2<Double>], _ outline: [SIMD2<Double>]) -> Double {
+    points.map { p in
+      var best = Double.infinity, inside = false
+      for i in outline.indices {
+        let u = outline[i], v = outline[(i + 1) % outline.count]
+        let t = min(1, max(0, simd_dot(p - u, v - u) / simd_length_squared(v - u)))
+        best = min(best, simd_length(p - u - (v - u) * t))
+        if (u.y > p.y) != (v.y > p.y), p.x < u.x + (v.x - u.x) * (p.y - u.y) / (v.y - u.y) { inside.toggle() }
+      }
+      return inside ? -best : best
+    }.min() ?? 1
+  }
+  private func placed(_ gear: Gear, _ turn: Double, at center: SIMD2<Double> = .zero) -> [SIMD2<Double>] {
+    gear.outline().map { p in
+      let p = SIMD2<Double>(p)
+      return center + SIMD2(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn))
+    }
+  }
+
+  func testTeethNeverCutAndHaveTheFreePlayAskedFor() throws {
+    let cases: [(Int, Int, Float, Float, Float)] = [(24, 30, 0, 0, 0), (12, 25, 0, 0, 0), (10, 20, 0, 0.3, 0), (17, 22, 20, 0, 0)]
+    for (z1, z2, helix, x1, x2) in cases {
+      let a = Gear(teeth: z1, module: 0.002, width: 0.012, bore: 0.006, helix: helix, shift: x1, turn: 13)
+      var b = Gear(teeth: z2, module: 0.002, width: 0.012, bore: 0.006, helix: -helix, shift: x2)
+      let way = SIMD2<Float>(cos(0.7), sin(0.7)), distance = a.distance(to: b)
+      b = b.meshed(with: a, way: way)
+      let contact = try a.contact(with: b, distance: Double(distance)), center = SIMD2<Double>(way * distance)
+      XCTAssertEqual(contact.backlash, 8e-5, accuracy: 1e-6)
+      XCTAssertGreaterThan(contact.ratio, 1)
+      func between(_ q: Double, _ r: Double) -> Double {
+        let one = placed(a, q), two = placed(b, r, at: center)
+        // Only what is near enough to touch.
+        return min(gap(one.filter { simd_length($0 - center) < Double(b.tip) + 0.001 }, two), gap(two.filter { simd_length($0) < Double(a.tip) + 0.001 }, one))
+      }
+      for i in 0..<4 {
+        let q = Double(i) / 4 * 2 * .pi / Double(z1), r = -q * Double(z1) / Double(z2)
+        XCTAssertGreaterThan(between(q, r), 3.6e-5, "\(z1) and \(z2) teeth at \(i)")
+        guard i == 1 else { continue }
+        func reach(_ way: Double) -> Double {
+          var low = 0.0, high = 3e-4 / contact.second
+          for _ in 0..<9 {
+            let m = (low + high) / 2
+            if between(q, r + way * m) > 0 { low = m } else { high = m }
+          }
+          return low * contact.second
+        }
+        XCTAssertEqual(reach(1) + reach(-1), contact.backlash, accuracy: 1.2e-5)
+      }
+    }
+  }
+
+  func testGearsAreClosedAndHaveTheirVolume() throws {
+    for web in [nil, Gear.Web(thickness: 0.004, rim: 0.004, hub: 0.012, hubWidth: 0.014, holes: 5)] {
+      for helix: Float in [0, 15] {
+        let gear = Gear(teeth: 47, module: 0.002, width: 0.012, bore: 0.006, helix: helix, web: web, turn: 5)
+        let surface = gear.surface()
+        XCTAssertTrue(try surface.halfEdges().allSatisfy { $0.twin != nil })
+        let mesh = try gear.geometry().mesh()
+        let volume = Self.volume(mesh), full = Double.pi * (pow(Double(gear.radius), 2) - 36e-6) * 0.012
+        XCTAssertEqual(volume, web == nil ? full : full * 0.54, accuracy: full * 0.05)
+      }
+    }
+  }
+  private static func volume(_ m: SceneMesh) -> Double {
+    stride(from: 0, to: m.indices.count, by: 3).reduce(0) { sum, i in
+      let p = (0..<3).map { SIMD3<Double>(m.positions[Int(m.indices[i + $0])]) }
+      return sum + simd_dot(p[0], simd_cross(p[1], p[2])) / 6
+    }
+  }
+
+  func testSolidsAreClosed() throws {
+    let square: [SIMD2<Float>] = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map { $0 * 0.05 }
+    let solids: [(PolygonSurface, Double)] = [
+      (Solids.sleeve(inner: 0.01, outer: 0.02, from: 0, to: 0.03, sides: 128), .pi * 3e-4 * 0.03),
+      (Solids.turned([[0, 0], [0.02, 0], [0.02, 0.03], [0, 0.03]], sides: 128, through: 270), .pi * 4e-4 * 0.03 * 0.75),
+      (Solids.plate(Solids.rounded(square, 0.01), holes: [Solids.circle(0.01, at: [0.02, 0.02]), Solids.circle(0.01, at: [-0.02, 0.02]), Solids.circle(0.015, at: [0, -0.025])], from: 0, to: 0.01),
+        (0.01 - (4 - .pi) * 1e-4 - .pi * 4.25e-4) * 0.01),
+      (Solids.coil(radius: 0.012, wire: 0.0018, height: 0.04, turns: 6), .pi * pow(0.0018, 2) * 6 * 2 * .pi * 0.012),
+    ]
+    for (surface, volume) in solids {
+      XCTAssertTrue(try surface.halfEdges().allSatisfy { $0.twin != nil })
+      let mesh = try SurfaceModel(surface).geometry(creaseAngle: 40).mesh()
+      XCTAssertEqual(Self.volume(mesh), volume, accuracy: volume * 0.07)
+    }
+  }
+
+  func testPipesAreClosed() throws {
+    let pipe = Solids.bar([[0, 0, 0], [0.02, 0, 0], [0.04, 0.01, 0]], radius: 0.005, bore: 0.004, sides: 64)
+    XCTAssertTrue(try pipe.halfEdges().allSatisfy { $0.twin != nil })
+    XCTAssertEqual(Self.volume(try SurfaceModel(pipe).geometry(creaseAngle: 40).mesh()), .pi * 9e-6 * 0.0424, accuracy: 3e-8)
+  }
+
+  /// Both halves of a solid cut through have its volume between them, and the cut faces are where they were cut.
+  func testCutsThroughSolids() throws {
+    let plate = Solids.plate(
+      Solids.rounded([[-0.05, -0.05], [0.05, -0.05], [0.05, 0.05], [-0.05, 0.05]], 0.01), holes: [Solids.circle(0.01, at: [0.02, 0.02]), Solids.circle(0.02, at: [-0.02, -0.01])],
+      from: 0, to: 0.01, bevel: 0.001)
+    let gear = Gear(teeth: 24, module: 0.002, width: 0.012, bore: 0.006).surface()
+    for (solid, at, way) in [
+      (plate, SIMD3<Float>(0, 0, 0), SIMD3<Float>(1, 0, 0)), (plate, [0, 0, 0.004], [0, 0, 1]), (plate, [0.01, 0, 0], [1, 2, 0.5]),
+      (gear, .zero, [0, 1, 0]), (Solids.sleeve(inner: 0.01, outer: 0.02, from: 0, to: 0.03), .zero, [1, 0, 0]),
+    ] {
+      func size(_ s: PolygonSurface) throws -> Double { Self.volume(try SurfaceModel(s).geometry(creaseAngle: 40).mesh()) }
+      let one = Solids.cut(solid, at: at, normal: way), two = Solids.cut(solid, at: at, normal: -way), whole = try size(solid)
+      let halves = try (size(Solids.joined([one.rest, one.face])), size(Solids.joined([two.rest, two.face])))
+      XCTAssertEqual(halves.0 + halves.1, whole, accuracy: whole * 2e-4)
+      XCTAssertGreaterThan(min(halves.0, halves.1), whole * 0.2)
+      let n = simd_normalize(way), level = simd_dot(at, n)
+      XCTAssertTrue(one.face.points.allSatisfy { abs(simd_dot($0, n) - level) < 2e-6 })
+      XCTAssertTrue(one.rest.points.allSatisfy { simd_dot($0, n) < level + 2e-6 })
+      for f in one.face.primitives {
+        let p = f.map { one.face.points[$0] }
+        XCTAssertGreaterThanOrEqual(simd_dot(simd_cross(p[1] - p[0], p[2] - p[0]), n), 0)
+      }
+    }
+  }
+
+  /// Points that lie on each other become one, and what has no area is gone.
+  func testCleaningJoinsWhatLiesTogether() throws {
+    let gap: Float = 2e-6
+    let torn = PolygonSurface(
+      points: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [gap, 0, 0]], primitives: [[0, 2, 1], [4, 1, 3], [0, 3, 2], [1, 2, 3], [0, 4, 3], [0, 1, 4]])
+    let clean = Solids.clean(torn)
+    XCTAssertEqual(clean.points.count, 4)
+    XCTAssertEqual(clean.primitives.count, 4)
+    XCTAssertTrue(try clean.halfEdges().allSatisfy { $0.twin != nil })
+  }
+
+  /// A cam's outline touches its roller all the way around, with the few points that its shape needs.
+  func testACamsOutlineTouchesItsRoller() throws {
+    let base: Float = 0.014, roller: Float = 0.008
+    let path = (0..<1440).map { i -> SIMD2<Float> in
+      let a = Float(i) / 1440 * 2 * .pi, s = (a - .pi) / 1.1, lift = abs(s) < 1 ? 0.005 * pow(1 - s * s, 3) : 0
+      return SIMD2(cos(a), sin(a)) * (base + roller + lift)
+    }
+    let outline = Solids.lobe(following: path, roller: roller)
+    XCTAssertLessThan(outline.count, 400)
+    for i in stride(from: 0, to: path.count, by: 15) {
+      let gap = outline.indices.map { k -> Float in
+        let a = outline[k], b = outline[(k + 1) % outline.count], t = min(1, max(0, simd_dot(path[i] - a, b - a) / simd_length_squared(b - a)))
+        return simd_distance(path[i], a + (b - a) * t)
+      }.min()!
+      XCTAssertEqual(gap, roller, accuracy: 5e-6)
+    }
+  }
+
+  /// Two walls that meet along a line inside the grid: closed either way, and even with far fewer triangles when settled.
+  func testSettledRemeshKeepsEvenTriangles() throws {
+    // Balls that touch the way teeth of a grid's squares do.
+    let balls = SignedVolume { p in min(simd_length(p - [0.31, 0.31, 0]) - 0.45, simd_length(p + [0.31, 0.31, 0]) - 0.45) }
+    let low = SIMD3<Float>(repeating: -1), high = SIMD3<Float>(repeating: 1)
+    for n in [23, 24, 25, 40, 41] {
+      let settled = try balls.remesh(minimum: low, maximum: high, resolution: n, settled: true), mesh = try settled.geometry().mesh()
+      XCTAssertEqual(Self.volume(mesh), 2 * 4 / 3 * .pi * pow(0.45, 3), accuracy: 0.08, "\(n)")
+      XCTAssertLessThanOrEqual(mesh.indices.count, try balls.remesh(minimum: low, maximum: high, resolution: n).geometry().mesh().indices.count)
+    }
+  }
+
+  // MARK: Machines
+
+  /// A motor on the small gear, a brake on the large one.
+  private func gears(turn: Float? = nil, distance: Float = 0.071, module: Float = 0.002, motor: Float = 5) throws -> Assembly {
+    let small = Gear(teeth: 24, module: 0.002, width: 0.012, bore: 0.006)
+    var large = Gear(teeth: 47, module: module, width: 0.012, bore: 0.008)
+    large = large.meshed(with: small, way: [0, 1])
+    if let turn { large.turn += turn }
+    let shapes = (try small.geometry(), try large.geometry())
+    return Assembly("Pair") {
+      RigControl("Speed", 300, in: 0...1000)
+      RigControl("Load", 0, in: 0...10)
+      Joint("base")
+      Joint("small", parent: "base", axis: [0, 0, 1])
+      Joint("large", parent: "base", at: [0, distance, 0], axis: [0, 0, 1])
+      Prototype("small mesh", shapes.0)
+      Prototype("large mesh", shapes.1)
+      Part("small gear", .mesh("small mesh"), on: "small")
+      Part("large gear", .mesh("large mesh"), on: "large")
+      Machine {
+        GearPair("small", small, "large", large)
+        Governor("small", holds: "Speed", torque: motor)
+        Brake("large", control: "Load")
+        Friction("small", dry: 0.01)
+      }
+    }
+  }
+
+  func testMassesComeFromTheMeshes() throws {
+    let box = PartMaterial("Aluminium", SurfaceFinish(), density: 2700)
+    let assembly = Assembly("Weights") {
+      box
+      Joint("base")
+      Joint("wheel", parent: "base", axis: [0, 0, 1])
+      Joint("arm", parent: "wheel", at: [0.1, 0, 0], rotation: [0, 0, 30])
+      Part("disc", .box, on: "wheel", size: [0.1, 0.2, 0.05])
+      Part("block", .box, on: "arm", size: [0.1, 0.1, 0.1], material: "Aluminium")
+      Machine { Friction("wheel", dry: 0.1) }
+    }
+    let definition = try AssemblyDefinition(source: "", recipe: assembly)
+    XCTAssertEqual(try XCTUnwrap(definition.machineMasses["wheel"]), 0.001 * 7850 + 0.001 * 2700, accuracy: 1e-6)
+    XCTAssertEqual(definition.machineJoints, ["wheel"])
+    XCTAssertTrue(definition.hasMachine)
+    // It is saved and opened with its recipe.
+    let again = try JSONDecoder().decode(AssemblyDefinition.self, from: JSONEncoder().encode(definition))
+    XCTAssertEqual(again, definition)
+    XCTAssertEqual(again.machineMasses, definition.machineMasses)
+  }
+
+  func testAssemblyMovesByItsMachine() throws {
+    let instance = try AssemblyInstance(AssemblyDefinition(source: "", recipe: gears()))
+    let root = SceneObject(shape: .cube)
+    let pose = try AssemblyPose(instance, root: root)
+    pose.evaluate(root.transform, tick: 240)
+    let state = try XCTUnwrap(pose.machineState)
+    XCTAssertEqual(try XCTUnwrap(state.speed(of: "small")), 300, accuracy: 1)
+    XCTAssertEqual(try XCTUnwrap(state.speed(of: "large")), -300 * 24 / 47, accuracy: 1)
+    // The joint is where the machine says, long after a rig would have begun again.
+    pose.evaluate(root.transform, tick: 1500)
+    let angle = try XCTUnwrap(pose.machineState?.positions["small"]) * .pi / 180, x = try XCTUnwrap(pose.matrix(for: "small")).columns.0
+    XCTAssertEqual(Double(x.x), cos(angle), accuracy: 1e-4)
+    XCTAssertEqual(Double(x.y), sin(angle), accuracy: 1e-4)
+    XCTAssertEqual(pose.machineState?.lead, "small")
+    XCTAssertEqual(Set(instance.definition.machineControls), ["Speed", "Load"])
+    let mean = try XCTUnwrap(pose.machineState(over: 60))
+    XCTAssertEqual(try XCTUnwrap(mean.speed(of: "small")), 300, accuracy: 0.5)
+    XCTAssertEqual(mean.tick, 1500)
+    // Between two ticks it is between them.
+    pose.evaluate(root.transform, tick: 1500, part: 0.5)
+    let half = try XCTUnwrap(pose.machineState?.positions["small"])
+    pose.evaluate(root.transform, tick: 1501)
+    let next = try XCTUnwrap(pose.machineState?.positions["small"])
+    XCTAssertEqual(half, (angle * 180 / .pi + next) / 2, accuracy: 0.05)
+  }
+
+  func testSteeringByHandAndKeepingItRepeatsExactly() throws {
+    let definition = try AssemblyDefinition(source: "", recipe: gears())
+    let root = SceneObject(shape: .cube)
+    let live = try AssemblyPose(AssemblyInstance(definition), root: root)
+    live.evaluate(root.transform, tick: 60)
+    // Taken in hand at 60, moved at 90 and let go at 200.
+    let samples: [String: [ControlSample]] = ["Speed": [.init(60, 137.3), .init(90, 611.7), .init(200, nil)], "Load": [.init(120, 0.7)]]
+    live.steer(["Speed": [.init(60, 137.3)]])
+    live.evaluate(root.transform, tick: 89)
+    live.steer(samples)
+    live.evaluate(root.transform, tick: 400)
+    let seen = try XCTUnwrap(live.machineState)
+
+    let kept = try AssemblyInstance(definition, keys: AssemblyInstance(definition).keys(keeping: samples, until: 400))
+    XCTAssertLessThan(try XCTUnwrap(kept.keys?["Speed"]).count, 10)
+    let replay = try AssemblyPose(kept, root: root)
+    replay.evaluate(root.transform, tick: 400)
+    XCTAssertEqual(replay.machineState, seen)
+    // Keeping a second take on top of the first leaves the rest of it alone.
+    let more: [String: [ControlSample]] = ["Speed": [.init(300, 20), .init(320, nil)]]
+    let twice = try AssemblyInstance(definition, keys: kept.keys(keeping: more, until: 400))
+    XCTAssertTrue(replay.retake(twice))
+    replay.evaluate(root.transform, tick: 250)
+    live.evaluate(root.transform, tick: 250)
+    XCTAssertEqual(replay.machineState, live.machineState)
+    replay.evaluate(root.transform, tick: 330)
+    live.evaluate(root.transform, tick: 330)
+    XCTAssertNotEqual(replay.machineState, live.machineState)
+  }
+
+  /// A joint that follows a control by its drive follows the hand on it too, also where the machine only reads the control.
+  func testAHandOnAControlMovesWhatItDrives() throws {
+    let recipe = Assembly("Throttle") {
+      RigControl("Speed", 300, in: 0...1000)
+      Joint("base")
+      Joint("wheel", parent: "base", axis: [0, 0, 1])
+      Joint("slide", parent: "base", axis: [0, 1, 0], drive: Drive("Speed", gain: 0.001), kind: .slide)
+      Part("disc", .box, on: "wheel")
+      Part("needle", .box, on: "slide")
+      Machine {
+        Governor("wheel", holds: "Speed", torque: 5)
+        Friction("wheel", dry: 0.01)
+      }
+    }
+    let root = SceneObject(shape: .cube), pose = try AssemblyPose(AssemblyInstance(AssemblyDefinition(source: "", recipe: recipe)), root: root)
+    func height(_ tick: Int) throws -> Float {
+      pose.evaluate(root.transform, tick: tick)
+      return try XCTUnwrap(pose.matrix(for: "slide")).columns.3.y
+    }
+    XCTAssertEqual(try height(10), 0.3, accuracy: 1e-5)
+    pose.steer(["Speed": [.init(20, 800), .init(40, nil)]])
+    XCTAssertEqual(try height(30), 0.8, accuracy: 1e-5)
+    XCTAssertEqual(try height(50), 0.3, accuracy: 1e-5)
+  }
+
+  func testWhatCannotWorkSaysWhy() throws {
+    func message(_ recipe: @autoclosure () throws -> Assembly) -> String {
+      do {
+        _ = try AssemblyDefinition(source: "", recipe: recipe())
+        return ""
+      } catch { return error.localizedDescription }
+    }
+    XCTAssertEqual(try message(gears()), "")
+    XCTAssertTrue(try message(gears(distance: 0.0735)).contains("71.000 mm"), try message(gears(distance: 0.0735)))
+    XCTAssertTrue(try message(gears(module: 0.0021)).contains("module"), try message(gears(module: 0.0021)))
+    XCTAssertTrue(try message(gears(turn: 2)).contains("Turn large's gear by -2.0"), try message(gears(turn: 2)))
+    let open = Assembly("Open") {
+      Joint("wheel", axis: [0, 0, 1])
+      Prototype("sheet", Geometry(surface: PolygonSurface(points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], primitives: [[0, 1, 2]])))
+      Part("paper", .mesh("sheet"), on: "wheel")
+      Machine { Friction("wheel", dry: 0.1) }
+    }
+    XCTAssertTrue(message(open).contains("paper is not closed"), message(open))
+    let driven = Assembly("Driven") {
+      RigControl("Turn", 0, in: 0...1)
+      Joint("wheel", axis: [0, 0, 1], drive: Drive("Turn"))
+      Part("disc", .box, on: "wheel")
+      Machine { Friction("wheel", dry: 0.1) }
+    }
+    XCTAssertTrue(message(driven).contains("by its drive Turn"), message(driven))
+    let lost = Assembly("Lost") {
+      Joint("wheel", axis: [0, 0, 1])
+      Part("disc", .box, on: "wheel")
+      Machine { Motor("weel", torque: 1, rpm: 100) }
+    }
+    XCTAssertTrue(message(lost).contains("weel, which does not exist"), message(lost))
+  }
+
+  func testAPartShownByASwitchHasNoMass() throws {
+    func made(_ cut: Bool) throws -> AssemblyDefinition {
+      try AssemblyDefinition(source: "test", recipe: Assembly("Shown") {
+        RigControl("Cutaway", on: false)
+        RigControl("Drive", on: true)
+        Joint("wheel", axis: [0, 0, 1])
+        Part("rim", .box, on: "wheel", size: [0.1, 0.1, 0.1], unless: "Cutaway")
+        if cut { Part("rim, cut", .box, on: "wheel", size: [0.1, 0.05, 0.1], when: "Cutaway") }
+        Machine { Motor("wheel", torque: 1, rpm: 100, control: "Drive") }
+      })
+    }
+    let definition = try made(true), root = SceneObject(shape: .cube)
+    XCTAssertEqual(definition.machineMasses, try made(false).machineMasses)
+    XCTAssertEqual(try XCTUnwrap(definition.machineMasses["wheel"]), 7.85, accuracy: 0.001)
+    let whole = try AssemblyPose(AssemblyInstance(definition), root: root)
+    whole.evaluate(root.transform, tick: 60)
+    XCTAssertEqual(whole.displayedObjects.map(\.name), [whole.objects[0].name])
+    let turned = whole.matrix(for: "wheel")
+    XCTAssertTrue(whole.retake(try AssemblyInstance(definition, overrides: ["Cutaway": 1])))
+    whole.evaluate(root.transform, tick: 60)
+    XCTAssertEqual(whole.displayedObjects.map(\.name), [whole.objects[1].name])
+    XCTAssertEqual(whole.matrix(for: "wheel"), turned)
+    XCTAssertThrowsError(try AssemblyDefinition(source: "test", recipe: Assembly("Shown") {
+      Joint("wheel")
+      Part("rim", .box, on: "wheel", when: "Cut")
+    }))
+  }
+}

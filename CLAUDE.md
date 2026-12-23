@@ -94,6 +94,10 @@ Build with `MG_PROFILER=1 swift build --scratch-path .build/profiler --product <
 
 `AppGraph` turns a running app into a queryable graph, built on demand with no per-frame cost. A new model or panel adds its nodes in a provider. Model, queries, costs, providers: `docs/AppGraph.md`.
 
+## Machines
+
+An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and cylinders that move by the forces in them. The solver is `MetalGraphicsMachines` (CPU, doubles, `-O` in debug builds too, nothing allocated per step); the recipe, `Gear` and `Solids` are in `MetalGraphicsRendering`. Guide and tests: `docs/Machines.md`.
+
 ## Agent module
 
 The Renderer's and the Storybook's Claude agents run on `MetalGraphicsAgent` (Foundation only) and `MetalGraphicsAgentUI` (the chat panel). An app adopts it with an `AgentSessionHost` and an `AgentPanelHost`. Guide: `docs/AgentModule.md`; tools plan: `docs/AgentToolsPlan.md`.

@@ -21,6 +21,7 @@ let package = Package(
     .library(name: "ImmediateUI", targets: ["ImmediateUI"]),
     .library(name: "MetalGraphicsPhysics", targets: ["MetalGraphicsPhysics"]),
     .library(name: "MetalGraphicsRendering", targets: ["MetalGraphicsRendering"]),
+    .library(name: "MetalGraphicsMachines", targets: ["MetalGraphicsMachines"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
     // For apps built on the library: headless test support and the smoke runner.
     .library(name: "MetalGraphicsTesting", targets: ["MetalGraphicsTesting"]),
@@ -138,6 +139,10 @@ let package = Package(
     .plugin(name: "MetalShaders", capability: .buildTool()),
 
     .target(name: "MetalGraphicsPhysics", swiftSettings: swiftSettings),
+    // The solver behind gears and engines: thousands of tiny steps a frame, on the CPU in double precision.
+    // Optimised in debug builds too, where it would otherwise be far slower than real time. docs/Machines.md.
+    .target(name: "MetalGraphicsMachines", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+    .testTarget(name: "MetalGraphicsMachinesTests", dependencies: ["MetalGraphicsMachines"], swiftSettings: swiftSettings),
     .macro(name: "GeometryKernelPlugin", dependencies: [
       .product(name: "SwiftSyntax", package: "swift-syntax"),
       .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
@@ -146,7 +151,7 @@ let package = Package(
     ], swiftSettings: swiftSettings),
     .target(
       name: "MetalGraphicsRendering",
-      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "GeometryKernelPlugin"],
+      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "MetalGraphicsMachines", "GeometryKernelPlugin"],
       exclude: ["Shaders"],
       swiftSettings: swiftSettings,
       // Compresses the pictures of materials.
@@ -154,7 +159,7 @@ let package = Package(
       plugins: ["MetalShaders"]
     ),
     .testTarget(
-      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsPhysics", "MetalGraphicsLib", "MetalGraphicsCore"],
+      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsMachines", "MetalGraphicsPhysics", "MetalGraphicsLib", "MetalGraphicsCore"],
       exclude: ["Fixtures"],
       swiftSettings: swiftSettings
     ),

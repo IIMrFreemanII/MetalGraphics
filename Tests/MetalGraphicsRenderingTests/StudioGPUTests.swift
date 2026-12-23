@@ -326,4 +326,88 @@ final class StudioGPUTests: XCTestCase {
     scene.objects[1].transform.position.x -= 1
     XCTAssertEqual(try pixels(scene), one)
   }
+
+  /// While a shutter is open, each sample has the objects somewhere else and the picture is their mean.
+  func testSamplesOfMovingObjectsBlend() throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    try XCTSkipUnless(device.supportsFamily(.metal4) && device.supportsRaytracingFromRender)
+    let gpu = try SceneGPU(device: device), size = SIMD2(96, 64)
+    var lamp = SceneObject(shape: .cube)
+    lamp.material = SceneMaterial(baseColor: .zero)
+    lamp.material.emission = [1, 1, 1]
+    lamp.material.emissionStrength = 1
+    var scene = RenderScene(objects: [lamp], lights: [])
+    scene.world = StudioWorld()
+    scene.world?.strength = 0
+    let camera = OrbitCamera(target: .zero, yaw: 0, pitch: 0)
+    var options = SceneDrawOptions(grid: false)
+    options.studio.mode = .pathTraced
+    /// The light at the left and at the right of the picture.
+    func shot(_ x: Float) throws -> (Float, Float) {
+      scene.objects[0].transform.position.x = x
+      let f = try gpu.render(scene: scene, camera: camera, selected: nil, options: options, pixelSize: size)
+      XCTAssertTrue(f.readyEvent!.wait(untilSignaledValue: f.readyValue, timeoutMS: 10_000))
+      let mean = try XCTUnwrap(gpu.linearBuffer).contents().assumingMemoryBound(to: SIMD4<Float>.self)
+      func side(_ columns: Range<Int>) -> Float { (0..<size.y).flatMap { y in columns.map { mean[y * size.x + $0].x } }.max()! }
+      return (side(0..<40), side(56..<96))
+    }
+    let left = try shot(-1.5)
+    XCTAssertEqual(left.0, 1, accuracy: 0.02)
+    XCTAssertEqual(left.1, 0, accuracy: 0.02)
+    options.blends = true
+    let both = try shot(1.5)
+    XCTAssertEqual(gpu.sampleCount, 2)
+    XCTAssertEqual(both.0, 0.5, accuracy: 0.02)
+    XCTAssertEqual(both.1, 0.5, accuracy: 0.02)
+    // Another object begins the picture again.
+    scene.objects.append(SceneObject(shape: .sphere))
+    _ = try shot(1.5)
+    XCTAssertEqual(gpu.sampleCount, 1)
+    options.blends = false
+    let right = try shot(1.4)
+    XCTAssertEqual(gpu.sampleCount, 1)
+    XCTAssertEqual(right.1, 1, accuracy: 0.02)
+  }
+
+  /// Relief that is cut for the camera depends on where its object stands. One that moves between the samples of
+  /// a picture keeps the cut of the first.
+  func testReliefStaysCutWhileSamplesBlend() throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    try XCTSkipUnless(device.supportsFamily(.metal4) && device.supportsRaytracingFromRender)
+    let gpu = try SceneGPU(device: device)
+    gpu.reliefPolicy = .still
+    var cast = SceneObject(shape: .cube)
+    cast.material = try SceneMaterial(SurfacePreset.sandCast.finish())
+    cast.transform.scale = [0.1, 0.1, 0.1]
+    var scene = RenderScene(objects: [cast], lights: [])
+    XCTAssertNotNil(cast.material.relief)
+    var options = SceneDrawOptions(grid: false)
+    options.studio.mode = .pathTraced
+    func shot(_ x: Float) throws {
+      scene.objects[0].transform.position.x = x
+      let f = try gpu.render(scene: scene, camera: OrbitCamera(target: .zero, distance: 0.4), selected: nil, options: options, pixelSize: SIMD2(96, 64))
+      XCTAssertTrue(f.readyEvent!.wait(untilSignaledValue: f.readyValue, timeoutMS: 10_000))
+    }
+    try shot(0)
+    let built = gpu.geometryBuilds
+    options.blends = true
+    for i in 1...4 { try shot(Float(i) * 0.01) }
+    XCTAssertEqual(gpu.sampleCount, 5)
+    XCTAssertEqual(gpu.geometryBuilds, built)
+    // The next picture is cut for where it stands.
+    options.blends = false
+    try shot(0.05)
+    XCTAssertEqual(gpu.sampleCount, 1)
+    XCTAssertEqual(gpu.geometryBuilds, built + 1)
+  }
+
+  func testPlacesMixTheShortWayRound() {
+    let a = SceneTransform(position: [0, 1, 0], rotation: [0, 0, 170], scale: .one), b = SceneTransform(position: [2, 1, 0], rotation: [0, 0, -170], scale: [3, 1, 1])
+    let half = a.mixed(with: b, 0.5)
+    XCTAssertEqual(half.position, [1, 1, 0])
+    XCTAssertEqual(half.scale, [2, 1, 1])
+    XCTAssertEqual(abs(half.rotation.z), 180, accuracy: 0.01)
+    XCTAssertEqual(a.mixed(with: b, 0), a)
+    XCTAssertEqual(a.mixed(with: a, 0.3), a)
+  }
 }
