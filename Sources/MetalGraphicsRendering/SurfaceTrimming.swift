@@ -416,7 +416,9 @@ extension SurfacePanel {
     let ring = points.indices.flatMap { i -> [UV] in
       let a = points[i]
       let b = points[(i + 1) % points.count]
-      let steps = max(1, min(256, Int(distance(point(a.x, a.y), point(b.x, b.y)) / step) + 1))
+      let way = distance(point(a.x, a.y), point(b.x, b.y)) / step
+      // A place without a number is refused below, by the length of the whole outline.
+      let steps = way.isFinite ? Int(min(way, 255)) + 1 : 1
       return (0..<steps).map { a + (b - a) * (Float($0) / Float(steps)) }
     }
     let places = ring.map { point($0.x, $0.y) }
@@ -832,7 +834,7 @@ extension PolygonSurface {
 }
 
 /// The panel's position, normal and derivatives at one place.
-private struct ShellFrame {
+struct ShellFrame {
   let point, normal, du, dv: SIMD3<Float>
 
   init(_ panel: SurfacePanel, _ uv: SIMD2<Float>, _ reach: Float) throws {
