@@ -111,6 +111,17 @@ final class BevelGearTests: XCTestCase {
     }
   }
 
+  /// A shifted gear with many teeth, whose space ends in a point or almost: still no two points in one place.
+  func testShiftedGearsAreMeshes() throws {
+    for (teeth, partner, shift) in [(41, 10, -0.43), (41, 10, -0.6), (16, 10, -0.3), (10, 16, 0.3), (10, 41, 0.43), (45, 45, 0), (60, 12, 0.2)] as [(Int, Int, Float)] {
+      let gear = BevelGear(teeth: teeth, partner: partner, module: 0.0045, width: 0.02, bore: 0.012, back: 0.01, shift: shift), rim = gear.outline()
+      let near = rim.indices.map { i -> Double in let a = rim[i], b = rim[(i + 1) % rim.count]; return simd_length(SIMD2(b.x - a.x, (b.y - a.y).remainder(dividingBy: 2 * .pi) * sin(a.x))) }.min()!
+      XCTAssertGreaterThan(near, 1e-5, "\(teeth) teeth, shift \(shift)")
+      XCTAssertNoThrow(try gear.geometry().mesh(), "\(teeth) teeth, shift \(shift)")
+    }
+  }
+
+
   func testWrongPairsAreRefusedByName() {
     let (a, b) = pair(10, 41, shift: 0, backlash: 0)
     XCTAssertThrowsError(try a.contact(with: b)) { XCTAssertTrue("\($0.localizedDescription)".contains("outwards"), "\($0.localizedDescription)") }

@@ -613,11 +613,15 @@ public struct Follow: Codable, Equatable, Sendable {
   public let path: [SIMD2<Float>]?
   /// It goes by how far the leader is ahead of this joint: the small gears in a differential, between a wheel and the ring.
   public let less: String?
-  public init(_ joint: String, _ leader: String, ratio: Float = 1, less: String? = nil) {
+  /// It starts over each time it has gone this far, and stays within half of it to either side: a row of equal teeth or
+  /// links that comes to look the same, as the teeth on a length of belt.
+  public let every: Float?
+  public init(_ joint: String, _ leader: String, ratio: Float = 1, less: String? = nil, every: Float? = nil) {
     self.joint = joint
     self.leader = leader
     self.ratio = ratio
     self.less = less
+    self.every = every
     path = nil
   }
   public init(_ joint: String, _ leader: String, path: [SIMD2<Float>]) {
@@ -626,7 +630,12 @@ public struct Follow: Codable, Equatable, Sendable {
     self.path = path
     ratio = 1
     less = nil
+    every = nil
   }
   /// Its place at a place of its leader, both in their own degrees or metres.
-  public func place(_ leader: Float) -> Float { path.map { smooth($0, leader) } ?? leader * ratio }
+  public func place(_ leader: Float) -> Float {
+    if let path { return smooth(path, leader) }
+    let far = leader * ratio
+    return every.map { far - $0 * (far / $0).rounded() } ?? far
+  }
 }

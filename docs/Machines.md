@@ -65,7 +65,7 @@ Assembly("Pair") {
 | `Cylinder(piston:, …)` | A four-stroke cylinder: air through a throttle and two valves, a timed burn, heat to the walls. `valves: 2` when a joint stands for a pair, `phase: 360` for the later of two that are at the top together |
 | `Belt([joints], teeth:, …)` | A toothed belt around wheels that turn the same way, as the one from a crankshaft to its camshafts |
 | `Manifold(volume:, throat:, …)` | What several cylinders breathe through: one throttle, the chamber behind it and a silencer. With it each cylinder has a `runner` and a `header`, a `Pipe(length:, bore:, port:)`: the air in a pipe has a mass, goes on when the valve shuts and packs what is before it, which is what makes an engine strong at one speed |
-| `Follow(joint, leader, ratio:)`, `Follow(…, path:)` | A joint that goes where another goes: a bearing's balls, a gear that a fork moves, a roller on a star. `less:` another joint, it goes by how far its leader is ahead of that one: the small gears in a differential |
+| `Follow(joint, leader, ratio:)`, `Follow(…, path:)` | A joint that goes where another goes: a bearing's balls, a gear that a fork moves, a roller on a star. `less:` another joint, it goes by how far its leader is ahead of that one: the small gears in a differential. `every:` starts over after so much: the teeth on a length of belt |
 | `Dogs(gear, on:, slide:, count:, play:, undercut:, radius:, faces:, number:)` | Lock a gear to its shaft once a slide has gone in far enough and a dog has come to a gap. Before that their faces rub |
 | `Groove(drum, moves:, path:)` | A drum's groove pushes a slide both ways, with a little play |
 | `Notches(joint, at:, torque:)` | A roller on a star: the joint rests only at these angles |

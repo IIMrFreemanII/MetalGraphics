@@ -92,10 +92,13 @@ struct MachineBuild: Sendable {
     let less: Int?
     let ratio: Double
     let path: GroovePath?
+    let every: Double?
     /// Where it goes with its leader at a place, both in radians or metres.
     func place(_ positions: [Double]) -> Double {
       let leader = positions[body] - (less.map { positions[$0] } ?? 0)
-      return path?.value(leader).place ?? leader * ratio
+      if let path { return path.value(leader).place }
+      let far = leader * ratio
+      return every.map { far - $0 * (far / $0).rounded() } ?? far
     }
   }
   struct Piece {
@@ -186,6 +189,7 @@ struct MachineBuild: Sendable {
       if let path = f.path, path.count < 2 || zip(path, path.dropFirst()).contains(where: { $0.x >= $1.x }) {
         throw fail("\(f.joint) follows \(f.leader) along a path that must rise and have two places or more.")
       }
+      if let every = f.every, !(every > 0) { throw fail("\(f.joint) follows \(f.leader) and starts over every \(every), which must be more than 0.") }
       follows[i] = (to, f)
     }
     guard !moving.isEmpty else { throw fail("The machine moves nothing: name its joints in a coupling.") }
@@ -604,7 +608,8 @@ struct MachineBuild: Sendable {
     followers = follows.sorted { $0.key < $1.key }.map { i, f in
       let one = links[i].slides ? 1 : deg, other = links[f.leader].slides ? 1 : deg
       let path = f.part.path.map { GroovePath($0.map { .init(Double($0.x) * other, Double($0.y) * one) }) }
-      return Follower(link: i, body: bodyOf[f.leader]!, less: f.part.less.flatMap { index[$0] }.flatMap { bodyOf[$0] }, ratio: Double(f.part.ratio) * one / other, path: path)
+      return Follower(link: i, body: bodyOf[f.leader]!, less: f.part.less.flatMap { index[$0] }.flatMap { bodyOf[$0] }, ratio: Double(f.part.ratio) * one / other, path: path,
+        every: f.part.every.map { Double($0) * one })
     }
     lead = crank ?? motor ?? 0
     steers = used
