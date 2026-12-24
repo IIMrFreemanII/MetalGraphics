@@ -143,9 +143,9 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
   }
 
   /// Share validated bakes when their immutable prototype is identical.
-  /// Changing even one control point invalidates that prototype only.
-  public convenience init(updating old: AssemblyDefinition, source: String, recipe: Assembly) throws {
-    try self.init(id: old.id, source: source, recipe: recipe, baked: nil, previous: old)
+  /// Changing even one control point invalidates that prototype only. With an `id` of its own it is another assembly.
+  public convenience init(updating old: AssemblyDefinition, source: String, recipe: Assembly, id: UUID? = nil) throws {
+    try self.init(id: id ?? old.id, source: source, recipe: recipe, baked: nil, previous: old)
   }
 
   private init(id: UUID, source: String, recipe: Assembly, baked: [String: SceneMesh]?,
@@ -222,11 +222,12 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     }
     guard !parts.isEmpty else { throw StudioError.invalid("The assembly has no parts.") }
     try withinLimit(parameters.count, 64, "controls")
-    try withinLimit(prototypes.count, 128, "prototypes")
+    try withinLimit(prototypes.count, 512, "prototypes")
     try withinLimit(frames.count, 1024, "joints and sockets")
     let slots = Dictionary(uniqueKeysWithValues: parameters.enumerated().map { ($1.id, $0) })
     var floors = [Int: (slot: Int, limit: LinkedLimit)]()
     for (i, c) in parameters.enumerated() {
+      if let press = c.press, !(0.01...10).contains(press) { throw StudioError.invalid("\(c.id) must stay pressed for 0.01 to 10 seconds.") }
       guard let limit = c.lowest else { continue }
       guard let other = slots[limit.control], other != i, parameters[other].lowest == nil,
         (1...32).contains(limit.points.count),
@@ -628,6 +629,8 @@ public final class AssemblyPose {
   private var values: [Float]
   private var curves: [(slot: Int, curve: ControlCurve)]
   private var held = [(slot: Int, still: Float, samples: [ControlSample])]()
+  /// What a machine's rider works while they ride, and how the placement has it.
+  private var ridden = [(slot: Int, still: Float)]()
   /// The machine that moves it, with the past it has gone through.
   let run: MachineRun?
   private var part = 0.0
@@ -733,6 +736,7 @@ public final class AssemblyPose {
     let controls = instance.definition.controls
     values = controls.map { instance.given($0, at: 0) }
     held = controls.enumerated().compactMap { i, c in steering[c.id].flatMap { $0.isEmpty ? nil : (i, values[i], $0) } }
+    ridden = instance.definition.machine?.ridden.map { ($0, values[$0]) } ?? []
   }
   /// A placement that differs only in how its controls are set goes on with the machine it has. Everything up to the
   /// first difference stays as it was.
@@ -774,11 +778,14 @@ public final class AssemblyPose {
         layerObjects[i].deformation = layerMeshes[i].motion(animation)
       }
     } else {
+      for (slot, still) in ridden { values[slot] = still }
       for c in curves { values[c.slot] = c.curve.value(Float(tick) / 120) }
       // What a hand holds also moves the joints that follow a control, as a throttle does.
       for (slot, still, samples) in held {
         if let v = samples.held(at: tick) { values[slot] = v } else if !curves.contains(where: { $0.slot == slot }) { values[slot] = still }
       }
+      // So does what a rider works.
+      if let seen { for (slot, v) in seen.reading.ridden { values[slot] = Float(v) } }
       for range in definition.depthRanges {
         for i in range {
           let link = definition.links[i]

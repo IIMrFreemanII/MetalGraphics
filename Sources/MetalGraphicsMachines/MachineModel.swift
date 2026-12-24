@@ -175,6 +175,129 @@ public struct CamLift: Equatable, Sendable {
   }
 }
 
+/// Dogs that lock a gear to the shaft it turns on. They stand on a part that slides along the shaft and turns with it,
+/// and go between the dogs on the gear's side. They meet only where a dog comes to a gap; before, their faces rub, and
+/// their rounded edges throw them apart again.
+public struct MachineDogs: Equatable, Sendable {
+  public var gear, shaft, slide: Int
+  public var count: Int
+  /// The free play between them in radians, and the radius at which they touch.
+  public var play, radius: Double
+  /// Where the slide is when their faces meet. It goes in on the same side: down when this is negative.
+  public var from: Double
+  /// How deep their edges are rounded. A flank carries only below this.
+  public var edge: Double
+  /// How much the flanks lean, in radians. A load then pulls them in.
+  public var undercut: Double
+  public var friction: Double
+  /// N·m a radian between the flanks and N/m between the faces, and their damping as a part of critical.
+  public var stiffness, faces, damping: Double
+  /// The number of the gear they make, for the rider and for reading it.
+  public var number: Int
+  public init(
+    _ gear: Int, on shaft: Int, slide: Int, count: Int, play: Double, radius: Double, from: Double, edge: Double = 0.001,
+    undercut: Double = 0, friction: Double = 0.08, stiffness: Double = 6e4, faces: Double = 2e7, damping: Double = 0.1, number: Int = 0
+  ) {
+    self.gear = gear
+    self.shaft = shaft
+    self.slide = slide
+    self.count = count
+    self.play = play
+    self.radius = radius
+    self.from = from
+    self.edge = edge
+    self.undercut = undercut
+    self.friction = friction
+    self.stiffness = stiffness
+    self.faces = faces
+    self.damping = damping
+    self.number = number
+  }
+}
+
+/// Where a turning drum puts what runs in its groove: through these places at these angles, level at each of them.
+public struct GroovePath: Equatable, Sendable {
+  public struct Point: Equatable, Sendable {
+    public var angle, place: Double
+    public init(_ angle: Double, _ place: Double) {
+      self.angle = angle
+      self.place = place
+    }
+  }
+  public var points: [Point]
+  public init(_ points: [Point]) { self.points = points }
+  public func value(_ angle: Double) -> (place: Double, slope: Double) {
+    guard let i = points.lastIndex(where: { $0.angle <= angle }) else { return (points.first?.place ?? 0, 0) }
+    guard i + 1 < points.count else { return (points[i].place, 0) }
+    let a = points[i], b = points[i + 1], wide = b.angle - a.angle, s = (angle - a.angle) / wide, d = b.place - a.place
+    return (a.place + d * s * s * (3 - 2 * s), d * 6 * s * (1 - s) / wide)
+  }
+}
+
+/// A vehicle's weight, moved by a shaft: `reach` metres of road for each radian, below zero when it goes forwards as the
+/// joint turns down.
+public struct MachineRoad: Equatable, Sendable {
+  public var joint: Int
+  public var mass, reach: Double
+  /// Drag coefficient times frontal area, m², and rolling resistance as a part of the weight.
+  public var drag, rolling: Double
+  /// The control that gives the slope, as rise over run in percent, and the one that brakes, with the force at 1 as a part of the weight.
+  public var hill, brake: Int?
+  public var grip: Double
+  public init(_ joint: Int, mass: Double, reach: Double, drag: Double = 0, rolling: Double = 0, hill: Int? = nil, brake: Int? = nil, grip: Double = 0.8) {
+    self.joint = joint
+    self.mass = mass
+    self.reach = reach
+    self.drag = drag
+    self.rolling = rolling
+    self.hill = hill
+    self.brake = brake
+    self.grip = grip
+  }
+}
+
+/// Somebody who shifts: given the number of a gear, they work the throttle, the clutch and the lever until it is in.
+public struct MachineRider: Equatable, Sendable {
+  /// What the clutch joins the box to, the shaft that drives the road, the drum and the foot lever.
+  public var engine, output, drum, lever: Int
+  /// The drum's rest places in order, each with the number of its gear, 0 for neutral, and how often the engine turns
+  /// for one turn of the output.
+  public struct Place: Equatable, Sendable {
+    public var angle: Double
+    public var gear: Int
+    public var ratio: Double
+    public init(_ angle: Double, gear: Int, ratio: Double) {
+      self.angle = angle
+      self.gear = gear
+      self.ratio = ratio
+    }
+  }
+  public var places: [Place]
+  /// The controls: whether they ride, the gear they are to take, and what they work.
+  public var on, gear, clutch, up, down: Int
+  public var throttle: Int?
+  /// Engine speeds in radians a second: the clutch is pulled below the first, and slips up to the second.
+  public var low, high: Double
+  public init(
+    engine: Int, output: Int, drum: Int, lever: Int, places: [Place], on: Int, gear: Int, clutch: Int, up: Int, down: Int, throttle: Int?,
+    low: Double, high: Double
+  ) {
+    self.engine = engine
+    self.output = output
+    self.drum = drum
+    self.lever = lever
+    self.places = places
+    self.on = on
+    self.gear = gear
+    self.clutch = clutch
+    self.up = up
+    self.down = down
+    self.throttle = throttle
+    self.low = low
+    self.high = high
+  }
+}
+
 /// Everything that can act on or between bodies.
 public enum MachineCoupling: Equatable, Sendable {
   /// The rod hangs on the crank's pin and holds the piston's joint at its other end. Both follow the crank.
@@ -200,13 +323,27 @@ public enum MachineCoupling: Equatable, Sendable {
   case brake(Int, torque: Double, control: Int?, grounded: Bool)
   /// Slips above its torque. A control of 1 lets it take all of it.
   case clutch(Int, Int, torque: Double, control: Int?)
+  /// The same worked by a lever: whole when its control is 0, open when it is 1. Then only `drag` of it is left, by the oil
+  /// between its plates.
+  case pulledClutch(Int, Int, torque: Double, drag: Double, control: Int)
   /// The first can turn the second and never the other way round.
   case freewheel(Int, drives: Int)
   case cylinder(MachineCylinder)
+  case dogs(MachineDogs)
+  /// A drum's groove holds a slide on both sides, with `play` between them.
+  case groove(Int, slide: Int, path: GroovePath, play: Double, stiffness: Double, damping: Double)
+  /// A spring presses a roller into a star, so that its joint rests only at these angles. It cannot go past the first and
+  /// the last. `torque` is what it takes to turn it out of one.
+  case notches(Int, at: [Double], torque: Double)
+  /// A lever's hook takes a drum on by one `step` for each stroke, either way, and slips back over it. `ratio` is the drum's
+  /// turn for the lever's, `lead` how far the hook moves before it touches, and `start` an angle the drum may rest at.
+  case ratchet(Int, drum: Int, step: Double, ratio: Double, lead: Double, start: Double)
+  case road(MachineRoad)
+  case rider(MachineRider)
 
   /// The name used to report its force, by the names of the bodies.
   func name(_ bodies: [MachineBody]) -> String {
-    func n(_ i: Int) -> String { bodies[i].name }
+    func n(_ i: Int) -> String { bodies.indices.contains(i) ? bodies[i].name : "body \(i)" }
     return switch self {
     case .rod(let r, _, _, _): "rod " + n(r)
     case .gears(let g): "gears " + n(g.first) + " " + n(g.second)
@@ -220,8 +357,15 @@ public enum MachineCoupling: Equatable, Sendable {
     case .governor(let a, _, _, _): "governor " + n(a)
     case .brake(let a, _, _, _): "brake " + n(a)
     case .clutch(let a, let b, _, _): "clutch " + n(a) + " " + n(b)
+    case .pulledClutch(let a, let b, _, _, _): "clutch " + n(a) + " " + n(b)
     case .freewheel(let a, let b): "freewheel " + n(a) + " " + n(b)
     case .cylinder(let c): "cylinder " + n(c.piston)
+    case .dogs(let d): "dogs " + n(d.gear) + " " + n(d.shaft)
+    case .groove(let a, let b, _, _, _, _): "groove " + n(a) + " " + n(b)
+    case .notches(let a, _, _): "notches " + n(a)
+    case .ratchet(let a, let b, _, _, _, _): "ratchet " + n(a) + " " + n(b)
+    case .road(let r): "road " + n(r.joint)
+    case .rider(let r): "rider " + n(r.lever)
     }
   }
 }

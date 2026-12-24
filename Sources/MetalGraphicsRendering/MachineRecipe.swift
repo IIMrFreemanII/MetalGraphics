@@ -25,6 +25,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   case housing(Housing), weight(Weight), start(Start)
   case rod(Rod), gears(GearPair), cam(Cam), push(Push), shaft(Shaft), spring(Spring), stop(EndStop), friction(Friction)
   case motor(Motor), governor(Governor), brake(Brake), clutch(Clutch), freewheel(Freewheel), cylinder(Cylinder)
+  case dogs(Dogs), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
 
   /// The joints it acts on. Of two, the first is the one that drives.
   public var joints: [String] {
@@ -46,6 +47,13 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .brake(let b): [b.joint]
     case .clutch(let c): [c.first, c.second]
     case .freewheel(let f): [f.joint, f.drives]
+    case .dogs(let d): [d.gear, d.shaft, d.slide]
+    case .groove(let g): [g.drum, g.slide]
+    case .notches(let n): [n.joint]
+    case .ratchet(let r): [r.lever, r.drum]
+    case .road(let r): [r.joint]
+    case .rider(let r): [r.engine, r.output, r.drum, r.lever]
+    case .follow(let f): [f.leader, f.joint]
     }
   }
 }
@@ -68,6 +76,13 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Clutch) -> [MachinePart] { [.clutch(value)] }
   public static func buildExpression(_ value: Freewheel) -> [MachinePart] { [.freewheel(value)] }
   public static func buildExpression(_ value: Cylinder) -> [MachinePart] { [.cylinder(value)] }
+  public static func buildExpression(_ value: Dogs) -> [MachinePart] { [.dogs(value)] }
+  public static func buildExpression(_ value: Groove) -> [MachinePart] { [.groove(value)] }
+  public static func buildExpression(_ value: Notches) -> [MachinePart] { [.notches(value)] }
+  public static func buildExpression(_ value: Ratchet) -> [MachinePart] { [.ratchet(value)] }
+  public static func buildExpression(_ value: Road) -> [MachinePart] { [.road(value)] }
+  public static func buildExpression(_ value: Rider) -> [MachinePart] { [.rider(value)] }
+  public static func buildExpression(_ value: Follow) -> [MachinePart] { [.follow(value)] }
   public static func buildExpression(_ values: [MachinePart]) -> [MachinePart] { values }
   public static func buildBlock(_ parts: [MachinePart]...) -> [MachinePart] { parts.flatMap { $0 } }
   public static func buildArray(_ parts: [[MachinePart]]) -> [MachinePart] { parts.flatMap { $0 } }
@@ -275,16 +290,27 @@ public struct Brake: Codable, Equatable, Sendable {
     self.grounded = grounded
   }
 }
-/// Joins two joints on one axis until the torque between them passes its own. A control of 0 opens it.
+/// Joins two joints on one axis until the torque between them passes its own. A control of 0 opens it, or one of 1 where a
+/// lever pulls it apart. Then only `drag` is left, by the oil between its plates.
 public struct Clutch: Codable, Equatable, Sendable {
   public let first, second: String
   public let torque: Float
   public let control: String?
+  /// For one that a lever pulls apart.
+  public let drag: Float?
   public init(_ first: String, _ second: String, torque: Float, control: String? = nil) {
     self.first = first
     self.second = second
     self.torque = torque
     self.control = control
+    drag = nil
+  }
+  public init(_ first: String, _ second: String, torque: Float, pulledBy control: String, drag: Float = 0) {
+    self.first = first
+    self.second = second
+    self.torque = torque
+    self.control = control
+    self.drag = drag
   }
 }
 /// Lets the first drive the second, and the second run ahead.
@@ -327,4 +353,171 @@ public struct Cylinder: Codable, Equatable, Sendable {
     self.idle = idle
     self.tuning = tuning
   }
+}
+/// Dogs that lock a gear to the shaft it turns on, once what carries them has gone in far enough along the shaft and one of
+/// them has come to a gap. Before that their faces rub. The slide is what pushes them, as a fork does: `faces` is where it is
+/// when they meet, and they go in on that side.
+public struct Dogs: Codable, Equatable, Sendable {
+  public let gear, shaft, slide: String
+  public let count: Int
+  /// Degrees: what a dog can turn in its gap, and how much its flanks lean, so that a load pulls it in.
+  public let play, undercut: Float
+  /// Where they touch, from the axis, and how deep their edges are rounded.
+  public let radius, edge: Float
+  public let faces: Float
+  public let friction: Float
+  /// The number of the gear they make.
+  public let number: Int
+  public init(
+    _ gear: String, on shaft: String, slide: String, count: Int, play: Float, undercut: Float = 0, radius: Float, edge: Float = 0.001,
+    faces: Float, friction: Float = 0.08, number: Int = 0
+  ) {
+    self.gear = gear
+    self.shaft = shaft
+    self.slide = slide
+    self.count = count
+    self.play = play
+    self.undercut = undercut
+    self.radius = radius
+    self.edge = edge
+    self.faces = faces
+    self.friction = friction
+    self.number = number
+  }
+}
+/// A drum's groove moves a slide both ways. `path` has the drum's angles in degrees, rising, and the slide's place at each in
+/// metres. It is level there and smooth between.
+public struct Groove: Codable, Equatable, Sendable {
+  public let drum, slide: String
+  public let path: [SIMD2<Float>]
+  public let play, stiffness: Float
+  public init(_ drum: String, moves slide: String, play: Float = 0.0002, stiffness: Float = 1e7, path: [SIMD2<Float>]) {
+    self.drum = drum
+    self.slide = slide
+    self.path = path
+    self.play = play
+    self.stiffness = stiffness
+  }
+  /// The slide's place at an angle of the drum.
+  public func place(_ degrees: Float) -> Float { smooth(path, degrees) }
+}
+/// What a path gives at a place: level at each of its points and smooth between, as the solver's `GroovePath` has it. It is
+/// written out because the live editor compiles this file without the solver.
+private func smooth(_ path: [SIMD2<Float>], _ x: Float) -> Float {
+  guard let i = path.lastIndex(where: { $0.x <= x }) else { return path.first?.y ?? 0 }
+  guard i + 1 < path.count else { return path[i].y }
+  let a = path[i], b = path[i + 1], s = (x - a.x) / (b.x - a.x)
+  return a.y + (b.y - a.y) * s * s * (3 - 2 * s)
+}
+/// A spring presses a roller into a star, so that its joint rests only at these angles, and ends at the first and the last.
+/// `torque` is what it takes to turn it out of one.
+public struct Notches: Codable, Equatable, Sendable {
+  public let joint: String
+  public let angles: [Float]
+  public let torque: Float
+  public init(_ joint: String, at angles: [Float], torque: Float) {
+    self.joint = joint
+    self.angles = angles
+    self.torque = torque
+  }
+}
+/// A lever's hook takes a drum one step on with each stroke, either way, and slips back. The drum turns `ratio` times as far
+/// as the lever, after `lead` degrees in which the hook does not touch. `from` is an angle where the drum rests.
+public struct Ratchet: Codable, Equatable, Sendable {
+  public let lever, drum: String
+  public let step, ratio, lead, from: Float
+  public init(_ lever: String, turns drum: String, step: Float, ratio: Float, lead: Float, from: Float = 0) {
+    self.lever = lever
+    self.drum = drum
+    self.step = step
+    self.ratio = ratio
+    self.lead = lead
+    self.from = from
+  }
+}
+/// The weight of a vehicle that a joint moves: `reach` metres of road for each radian, below zero when it goes forwards as
+/// the joint turns down.
+public struct Road: Codable, Equatable, Sendable {
+  public let joint: String
+  public let mass, reach: Float
+  /// Drag coefficient times frontal area in m², and rolling resistance as a part of the weight.
+  public let drag, rolling: Float
+  /// Controls: the slope as rise over run in percent, and the brake from 0 to 1.
+  public let hill, brake: String?
+  /// The brake's force at 1, as a part of the weight.
+  public let grip: Float
+  public init(_ joint: String, mass: Float, reach: Float, drag: Float = 0, rolling: Float = 0, hill: String? = nil, brake: String? = nil, grip: Float = 0.8) {
+    self.joint = joint
+    self.mass = mass
+    self.reach = reach
+    self.drag = drag
+    self.rolling = rolling
+    self.hill = hill
+    self.brake = brake
+    self.grip = grip
+  }
+}
+/// Somebody who shifts. While `on` is above a half they work the throttle, the clutch and the lever themselves, until the
+/// gear whose number `gear` gives is in. They only have what a hand has, so a shift can fail; then they try again.
+public struct Rider: Codable, Equatable, Sendable {
+  public struct Place: Codable, Equatable, Sendable {
+    /// The drum's angle, the number of its gear or 0 for neutral, and the engine's turns for one of the output.
+    public let angle: Float
+    public let gear: Int
+    public let ratio: Float
+    public init(_ angle: Float, gear: Int, ratio: Float = 0) {
+      self.angle = angle
+      self.gear = gear
+      self.ratio = ratio
+    }
+  }
+  /// Joints: what the clutch joins the box to, what moves the road, the drum and the lever.
+  public let engine, output, drum, lever: String
+  public let places: [Place]
+  /// Controls.
+  public let on, gear, clutch, up, down: String
+  public let throttle: String?
+  /// The engine's speeds in rpm between which the clutch slips to pull away. Below the first it is pulled.
+  public let low, high: Float
+  public init(
+    engine: String, output: String, drum: String, lever: String, places: [Place], on: String, gear: String, clutch: String, up: String,
+    down: String, throttle: String? = nil, low: Float, high: Float
+  ) {
+    self.engine = engine
+    self.output = output
+    self.drum = drum
+    self.lever = lever
+    self.places = places
+    self.on = on
+    self.gear = gear
+    self.clutch = clutch
+    self.up = up
+    self.down = down
+    self.throttle = throttle
+    self.low = low
+    self.high = high
+  }
+}
+/// A joint that goes where another goes, `ratio` times as far in its own degrees or metres: a gear that a fork moves along
+/// its shaft, or the balls of a bearing. A slide that follows another along the same line at a ratio of 1 weighs on it;
+/// otherwise its own inertia is left out. With a `path` it goes through these places at these places of its leader, level at
+/// each and smooth between, as in a `Groove`: the roller of a star.
+public struct Follow: Codable, Equatable, Sendable {
+  public let joint, leader: String
+  public let ratio: Float
+  public let path: [SIMD2<Float>]?
+  public init(_ joint: String, _ leader: String, ratio: Float = 1) {
+    self.joint = joint
+    self.leader = leader
+    self.ratio = ratio
+    path = nil
+  }
+  public init(_ joint: String, _ leader: String, path: [SIMD2<Float>]) {
+    self.joint = joint
+    self.leader = leader
+    self.path = path
+    ratio = 1
+  }
+  /// Its place at a place of its leader, both in their own degrees or metres.
+  public func place(_ leader: Float) -> Float { path.map { smooth($0, leader) } ?? leader * ratio }
 }

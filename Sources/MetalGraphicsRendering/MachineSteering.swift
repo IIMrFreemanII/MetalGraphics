@@ -15,14 +15,16 @@ public struct ControlSample: Codable, Equatable, Sendable {
 extension MachineBuild {
   /// Where the joints that the machine moves are, on what they are mounted on.
   func frames(_ now: MachineReading, _ links: [Link]) -> [Int: Frame] {
-    var out = [Int: Frame](minimumCapacity: bodies.count + 1)
-    for (b, i) in bodies.enumerated() {
-      let link = links[i], at = now.positions[b]
-      if slides[b] { out[i] = link.posed(Float(at)) } else {
+    var out = [Int: Frame](minimumCapacity: bodies.count + followers.count + 1)
+    func put(_ i: Int, _ at: Double) {
+      let link = links[i]
+      if link.slides { out[i] = link.posed(Float(at)) } else {
         let turn = at - (at / (2 * .pi)).rounded() * 2 * .pi
         out[i] = Frame(p: link.local.p, q: link.local.q * simd_quatf(angle: Float(turn), axis: link.axis))
       }
     }
+    for (b, i) in bodies.enumerated() { put(i, now.positions[b]) }
+    for f in followers { put(f.link, f.place(now.positions[f.body])) }
     if let housing, let base = now.base {
       let q = base.turn
       out[housing] = links[housing].local.child(Frame(
@@ -59,8 +61,14 @@ public struct MachineState: Equatable, Sendable {
   public let shake: Double
   /// The joint whose speed says how fast the machine runs: a crank under a cylinder, or what a motor turns.
   public let lead: String
+  /// The number of the gear whose dogs are in, 0 between gears and nil without dogs.
+  public let gear: Int?
+  /// How fast it goes along its road, in m/s.
+  public let road: Double?
+  /// The controls that its rider works, as they have them, by name. Empty while nobody rides.
+  public let ridden: [String: Double]
   public static func == (a: Self, b: Self) -> Bool {
-    a.tick == b.tick && a.time == b.time && a.positions == b.positions && a.cylinders == b.cylinders && a.goal == b.goal
+    a.tick == b.tick && a.time == b.time && a.positions == b.positions && a.cylinders == b.cylinders && a.goal == b.goal && a.gear == b.gear && a.ridden == b.ridden
       && a.speeds.elementsEqual(b.speeds) { $0.name == $1.name && $0.value == $1.value }
       && a.forces.elementsEqual(b.forces) { $0.name == $1.name && $0.value == $1.value }
   }
@@ -71,6 +79,8 @@ extension AssemblyDefinition {
   public var hasMachine: Bool { machine != nil }
   /// The controls that act on its machine while it runs, so that they can be steered.
   public var machineControls: [String] { machine.map { m in m.steers.sorted().map { controls[$0].id } } ?? [] }
+  /// The control that slows its machine down.
+  public var machineTimeScale: String? { machine?.model.timeScale.map { controls[$0].id } }
   /// The joints that its machine moves.
   public var machineJoints: [String] { machine?.names ?? [] }
   /// Masses in kg by joint, and the housing's, as the machine has them.
@@ -107,7 +117,8 @@ extension AssemblyPose {
         .init(name: $0, pressure: $1.pressure / 1e5, temperature: $1.temperature - 273.15, burning: $1.burning, intake: $1.intake / 1e5)
       },
       goal: run?.catchingUp?.to, shake: now.base.map { simd_length($0.position) } ?? 0,
-      lead: build.names[build.lead])
+      lead: build.names[build.lead], gear: now.gear, road: now.road,
+      ridden: Dictionary(uniqueKeysWithValues: now.ridden.map { (instance.definition.controls[$0].id, $1) }))
   }
 
   /// The controls at any tick: by hand where they are held, else as the placement has them.
@@ -158,5 +169,11 @@ extension AssemblyInstance {
       out[control.id] = made
     }
     return out
+  }
+  /// A press of a button at a tick: on, and let go after its time. In slow motion that takes longer on the timeline, for
+  /// the machine sees the same press. Nil for a control that is no button.
+  public func press(_ id: String, at tick: Int, timeScale: Float = 1) -> [ControlSample]? {
+    guard let seconds = definition.controls.first(where: { $0.id == id })?.press else { return nil }
+    return [ControlSample(tick, 1), ControlSample(tick + max(1, Int((seconds * 120 / max(0.001, timeScale)).rounded(.up))), nil)]
   }
 }

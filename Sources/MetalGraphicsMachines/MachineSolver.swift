@@ -13,25 +13,41 @@ public final class MachineSolver {
   /// How many numbers a state has.
   public let stateSize: Int
   // Places in the state.
-  let oU, oA, oF, oS, oBase, oGas, oTime: Int
+  let oU, oA, oF, oS, oBase, oGas, oHook, oRide, oTime: Int
   let state: UnsafeMutablePointer<Double>
   let bodies: UnsafeMutablePointer<BodyPlan>
   let rows: UnsafeMutablePointer<RowPlan>
   let rods: UnsafeMutablePointer<RodPlan>
   let gases: UnsafeMutablePointer<CylinderPlan>
   let follows, columnParent, columnFreedom, envelope: UnsafeMutablePointer<Int>
+  let touches, touchFrom: UnsafeMutablePointer<Int>
+  let shares, shareFrom: UnsafeMutablePointer<Int32>
   // What each step works out: joints, bodies, masses, rows.
-  let controls, position, ratio, curve: UnsafeMutablePointer<Double>
+  // `controls` are as they were given, `acting` as the rider has them.
+  let controls, acting, position, ratio, curve: UnsafeMutablePointer<Double>
   let frames: UnsafeMutablePointer<M3>
   let origins, spin, flow, turnRate, pull, columnSpin, columnFlow: UnsafeMutablePointer<V3>
   let fixedMass, mass, lower, load, half, fixed, y, gather, factor: UnsafeMutablePointer<Double>
-  let jacobian, gap, soft, given, push, speedOf, aim: UnsafeMutablePointer<Double>
+  let jacobian, gap, room, surface, soft, given, push, speedOf, aim: UnsafeMutablePointer<Double>
+  /// Each row's part of `y` on the base, and the rows that `gather` has in this step.
+  let baseWay: UnsafeMutablePointer<SIMD8<Double>>
+  let gathered: UnsafeMutablePointer<Bool>
+  let known: UnsafeMutablePointer<Int>
+  private var knownCount = 0
+  /// What all pushes together do, in the terms of `y`.
+  let spread: UnsafeMutablePointer<Double>
+  private var baseSpread = SIMD8<Double>.zero
   let active: UnsafeMutablePointer<Int>
   let fixedStep, right, pending, energies: UnsafeMutablePointer<Double>
   let meshes: UnsafeMutablePointer<(radius: Double, pitch: Double, friction: Double)>
   /// For each mesh the stiffness, then the arm of the friction on the first gear, then on the second.
   let meshTables: UnsafeMutablePointer<Double>
   let cams: UnsafeMutablePointer<CamLift>
+  let dogs: UnsafeMutablePointer<DogPlan>
+  let dogCount: Int
+  /// Where the dogs are in this step.
+  let teeth: UnsafeMutablePointer<DogPlace>
+  let grips: UnsafeMutablePointer<Int>
   let levers: UnsafeMutablePointer<(arm: Double, angle: Double, lash: Double)>
   let stride: Int
   /// The base as one body with the rotors on it.
@@ -44,6 +60,10 @@ public final class MachineSolver {
   let motorCount: Int
   let mounts: UnsafeMutablePointer<MachineMount>
   let mountCount: Int
+  let roads: UnsafeMutablePointer<(road: MachineRoad, freedom: Int, hill: Int)>
+  let roadCount: Int
+  let notches: UnsafeMutablePointer<NotchPlan>
+  let notchCount: Int
   /// Steps taken since `init`, and how many of them had contacts that did not settle.
   public private(set) var steps = 0, unsettled = 0
 
@@ -63,7 +83,9 @@ public final class MachineSolver {
     oS = oF + nr
     oBase = oS + nr
     oGas = oBase + (moving ? 7 : 0)
-    oTime = oGas + plan.cylinders.count * CylinderPlan.stateSize
+    oHook = oGas + plan.cylinders.count * CylinderPlan.stateSize
+    oRide = oHook + plan.ratchets.count
+    oTime = oRide + (plan.rider == nil ? 0 : Ride.size)
     stateSize = oTime + 1
     func doubles(_ count: Int) -> UnsafeMutablePointer<Double> {
       let p = UnsafeMutablePointer<Double>.allocate(capacity: max(1, count))
@@ -88,7 +110,12 @@ public final class MachineSolver {
     follows = copy(plan.follows)
     columnParent = copy(plan.columnParent)
     columnFreedom = copy(plan.columnFreedom)
+    touches = copy(plan.touches)
+    touchFrom = copy(plan.touchFrom)
+    shares = copy(plan.shares)
+    shareFrom = copy(plan.shareFrom)
     controls = doubles(model.controls.count)
+    acting = doubles(model.controls.count)
     position = doubles(nb)
     ratio = doubles(nb)
     curve = doubles(nb)
@@ -113,6 +140,8 @@ public final class MachineSolver {
     factor = doubles(nr * wide)
     jacobian = doubles(nr * 2)
     gap = doubles(nr)
+    room = doubles(nr)
+    surface = doubles(nr)
     soft = doubles(nr)
     given = doubles(nr)
     push = doubles(nr)
@@ -120,6 +149,13 @@ public final class MachineSolver {
     aim = doubles(nr)
     active = .allocate(capacity: max(1, nr))
     active.initialize(repeating: 0, count: max(1, nr))
+    baseWay = .allocate(capacity: max(1, nr))
+    baseWay.initialize(repeating: .zero, count: max(1, nr))
+    gathered = .allocate(capacity: max(1, nr))
+    gathered.initialize(repeating: false, count: max(1, nr))
+    known = .allocate(capacity: max(1, nr))
+    known.initialize(repeating: 0, count: max(1, nr))
+    spread = doubles(stride)
 
     fixedStep = doubles(stride)
     right = doubles(nr)
@@ -131,14 +167,14 @@ public final class MachineSolver {
     cams = copy(plan.cams)
     levers = copy(plan.levers)
 
+    dogs = copy(plan.dogs)
+    dogCount = plan.dogs.count
+    teeth = copy(plan.dogs.map { _ in DogPlace() })
+    grips = copy(plan.grips)
+    notches = copy(plan.notches)
+    notchCount = plan.notches.count
     // Rows of the mass matrix start where their first shared freedom is.
-    var first = Array(0..<m)
-    for b in plan.bodies {
-      let list = plan.columnFreedom[b.columns..<(b.columns + b.columnCount)]
-      if let low = list.min() { for f in list { first[f] = min(first[f], low) } }
-    }
-    for i in n..<max(n, m) { first[i] = 0 }
-    envelope = copy(first)
+    envelope = copy(plan.envelope + [Int](repeating: 0, count: m - n))
 
     var springs = [(body: Int, rate: Double, preload: Double, damping: Double)]()
     var motors = [(body: Int, torque: Double, speed: Double, control: Int)]()
@@ -178,6 +214,17 @@ public final class MachineSolver {
       let d = p.center - middle
       sum += p.inertia + (M3(diagonal: V3(repeating: simd_dot(d, d))) - M3(d * d.x, d * d.y, d * d.z)) * p.mass
     }
+    // A road's weight goes with its shaft. It does not turn, so it has no gyroscopic pull.
+    for r in plan.roads {
+      let b = plan.bodies[r.joint], f = b.freedom, carried = r.mass * r.reach * r.reach
+      guard b.parent < 0, plan.follows[r.joint] < 0 else { throw MachineError("\(model.bodies[r.joint].name) must turn in the housing to carry a road.") }
+      fixedMass[f * stride + f] += carried
+      let a = b.rest * b.axis
+      if moving { for k in 0..<3 { fixedMass[(n + 3 + k) * stride + f] += a[k] * carried } }
+      sum += M3(a * a.x, a * a.y, a * a.z) * carried
+    }
+    roads = copy(plan.roads.map { ($0, plan.bodies[$0.joint].freedom, $0.hill ?? -1) })
+    roadCount = plan.roads.count
     baseMass = weight
     baseCenter = middle
     baseInertia = sum
@@ -194,13 +241,26 @@ public final class MachineSolver {
     for f in 0..<n where !(mass[f * stride + f] > 1e-12) {
       throw MachineError("\(model.bodies[plan.freedomBody[f]].name) has no mass or inertia.")
     }
-    try prepareRows()
+    prepareRows()
   }
 
   deinit {
-    for p in [state, controls, position, ratio, curve, fixedMass, mass, lower, load, half, fixed, y, gather, factor, jacobian, gap, soft, given, push, speedOf, aim, fixedStep, right, pending, energies, meshTables] { p.deallocate() }
+    for p in [
+      state, controls, acting, position, ratio, curve, fixedMass, mass, lower, load, half, fixed, y, gather, factor, jacobian, gap, room, surface, soft, given,
+      push, speedOf, aim, fixedStep, right, pending, energies, meshTables,
+    ] { p.deallocate() }
     for p in [origins, spin, flow, turnRate, pull, columnSpin, columnFlow] { p.deallocate() }
-    for p in [follows, columnParent, columnFreedom, envelope, active] { p.deallocate() }
+    for p in [follows, columnParent, columnFreedom, envelope, touches, touchFrom, active, grips] { p.deallocate() }
+    for p in [shares, shareFrom] { p.deallocate() }
+    baseWay.deallocate()
+    gathered.deallocate()
+    known.deallocate()
+    spread.deallocate()
+    dogs.deallocate()
+    teeth.deallocate()
+    roads.deallocate()
+    notches.deinitialize(count: notchCount)
+    notches.deallocate()
     bodies.deallocate()
     meshes.deallocate()
     cams.deallocate()
@@ -218,7 +278,7 @@ public final class MachineSolver {
   /// Back to the start, with the controls at their own values.
   public func reset(running: Bool = false) {
     for i in 0..<stateSize { state[i] = 0 }
-    for (i, c) in model.controls.enumerated() { controls[i] = c.value }
+    for (i, c) in model.controls.enumerated() { setControl(i, c.value) }
     for f in 0..<n { state[f] = model.bodies[plan.freedomBody[f]].position }
     if moving {
       state[oBase + 6] = 1
@@ -283,7 +343,8 @@ public final class MachineSolver {
   }
 
   /// The softness of the rows: how stiff each is against the masses it moves.
-  private func prepareRows() throws {
+  private func prepareRows() {
+    placeDogs()
     linkRows(0)
     for r in 0..<nr {
       var a = 0.0
@@ -294,7 +355,7 @@ public final class MachineSolver {
       // A cam or lever may stand still where it starts; take its follower alone.
       guard rows[r].k > 0, a > 0 else { continue }
       switch rows[r].kind {
-      case .backlash: rows[r].c = 2 * plan.meshes[rows[r].source].damping * (rows[r].k / a).squareRoot()
+      case .backlash, .contact: if rows[r].zeta > 0 { rows[r].c = 2 * rows[r].zeta * (rows[r].k / a).squareRoot() }
       case .spring:
         // Slow springs keep their swing; ones much faster than a step come to rest instead.
         let fast = (rows[r].k * a).squareRoot() * model.longestStep
@@ -312,7 +373,10 @@ public final class MachineSolver {
     get { Array(UnsafeBufferPointer(start: state, count: stateSize)) }
     set { newValue.withUnsafeBufferPointer { load(from: $0.baseAddress!) } }
   }
-  public func setControl(_ i: Int, _ value: Double) { controls[i] = value }
+  public func setControl(_ i: Int, _ value: Double) {
+    controls[i] = value
+    acting[i] = value
+  }
   /// Changes a body's speed, as a knock does.
   public func setSpeed(_ body: Int, _ value: Double) { state[oU + bodies[body].freedom] = value }
   public func setPosition(_ body: Int, _ value: Double) { state[bodies[body].freedom] = value }
@@ -345,10 +409,12 @@ public final class MachineSolver {
   /// One step: half a step on at the speed it has, the forces and masses there, then the rest at the new speed.
   private func substep(_ h: Double) {
     let u = state + oU, last = state + oA
+    if plan.rider != nil { ride(h) }
     for i in 0..<m { half[i] = u[i] + h / 2 * last[i] }
     for i in 0..<n { state[i] += h / 2 * u[i] }
     if moving { moveBase(h / 2) }
     kinematics()
+    placeDogs()
     assemble(h)
     factorMass()
     for i in 0..<m { fixed[i] = load[i] }
@@ -528,11 +594,17 @@ public final class MachineSolver {
     }
     for i in 0..<motorCount {
       let s = motors[i], b = s.body, f = bodies[b].freedom
-      let on = s.control < 0 ? 1 : controls[s.control]
+      let on = s.control < 0 ? 1 : acting[s.control]
       load[f] += s.torque * on * max(0, 1 - max(0, half[f] * ratio[b] / s.speed)) * ratio[b]
     }
+    for i in 0..<notchCount { load[bodies[notches[i].body].freedom] += notchTorque(notches[i], position[notches[i].body]) }
+    for i in 0..<roadCount {
+      let (road, f, hill) = roads[i], v = half[f] * road.reach, rise = hill < 0 ? 0 : acting[hill] / 100
+      load[f] -= (Self.airDensity / 2 * road.drag * v * abs(v) + road.mass * 9.81 * rise / (1 + rise * rise).squareRoot()) * road.reach
+    }
     // The teeth slide on each other with the force the last step found.
-    for r in 0..<nr where rows[r].kind == .backlash { rub(r, h) }
+    for r in 0..<nr where rows[r].shape == .teeth { rub(r, h) }
+    for i in 0..<dogCount { throwOut(i, h) }
     for i in 0..<plan.cylinders.count where h > 0 {
       let g = gases[i], rod = rods[g.rod], f = bodies[rod.crank].freedom
       load[f] -= pressure(i) * g.area * rod.side * ratio[rod.piston]
@@ -621,9 +693,9 @@ public final class MachineSolver {
       l[i] = 1 / (a[i] - (i > start ? dot(l + start, l + start, i - start) : 0)).squareRoot()
     }
   }
-  @inline(__always) private func solveLower(_ x: UnsafeMutablePointer<Double>, from low: Int = 0) {
-    for i in low..<m {
-      let l = lower + i * stride, start = max(low, envelope[i])
+  @inline(__always) private func solveLower(_ x: UnsafeMutablePointer<Double>) {
+    for i in 0..<m {
+      let l = lower + i * stride, start = envelope[i]
       x[i] = (x[i] - (i > start ? dot(l + start, x + start, i - start) : 0)) * l[i]
     }
   }
@@ -645,29 +717,60 @@ public final class MachineSolver {
 
   /// How each row's gap depends on the freedoms, and how wide it was where the step began.
   private func linkRows(_ h: Double) {
-    let u = state + oU
+    let u = state + oU, mark = state + oS
     for r in 0..<nr {
       let row = rows[r], a = row.first, b = row.second
-      var ja = row.ja, jb = row.jb, g = row.offset
-      switch row.kind {
-      case .contact where b >= 0:
-        // A follower on its cam, or a slide pushed by a lever.
-        if row.onCam {
-          let v = cams[row.source].value(position[b])
-          g = position[a] - v.lift
-          jb = -v.slope
-        } else {
-          let v = levers[row.source], t = position[b] + v.angle
-          g = position[a] - v.arm * (sin(t) - sin(v.angle)) + v.lash
-          jb = -v.arm * cos(t)
-        }
-      default:
+      // `own` is how fast a face moves by something that is no joint of the row.
+      var ja = row.ja, jb = row.jb, g = row.offset, own = 0.0
+      room[r] = row.half
+      switch row.shape {
+      case .joints, .teeth:
         g += ja * position[a]
         if b >= 0 { g += jb * position[b] }
+      case .cam:
+        let v = cams[row.source].value(position[b])
+        g = position[a] - v.lift
+        jb = -v.slope
+      case .lever:
+        let v = levers[row.source], t = position[b] + v.angle
+        g = position[a] - v.arm * (sin(t) - sin(v.angle)) + v.lash
+        jb = -v.arm * cos(t)
+      case .groove:
+        let v = plan.grooves[row.source].value(position[b])
+        g = position[a] - v.place
+        jb = -v.slope
+      case .flanks:
+        let at = teeth[row.source]
+        g = at.angle
+        room[r] = at.locked ? at.room : 1e6
+        if !at.locked { mark[r] = 0 }
+      case .faces:
+        let at = teeth[row.source], dog = dogs[row.source]
+        ja = -dog.way
+        if at.open || at.locked {
+          g = 1
+          mark[r] = 0
+        } else {
+          // Never faster out than an edge could throw it.
+          g = max(at.face - at.depth, -3 * h)
+          own = at.slope * (half[bodies[dog.spec.gear].freedom] - half[bodies[dog.spec.shaft].freedom])
+        }
+      case .ratchet:
+        let hook = plan.ratchets[row.source], reach = hook.ratio * position[b], memory = state + oHook + row.source
+        if abs(reach) <= hook.lead { memory[0] = position[a] }
+        // The step the drum was on when the hook set out. A little short of one still counts as there.
+        let from = (memory[0] - hook.start) / hook.step
+        if reach >= 0 {
+          g = position[a] - hook.start - (from + 0.2).rounded(.down) * hook.step - reach + hook.lead
+          jb = -hook.ratio
+        } else {
+          g = hook.start + (from - 0.2).rounded(.up) * hook.step - position[a] + reach + hook.lead
+          ja = -1
+          jb = hook.ratio
+        }
       }
       ja *= ratio[a]
-      let fa = bodies[a].freedom
-      var before = ja * u[fa]
+      var before = ja * u[bodies[a].freedom] + own
       if b >= 0 {
         jb *= ratio[b]
         before += jb * u[bodies[b].freedom]
@@ -675,7 +778,51 @@ public final class MachineSolver {
       jacobian[r * 2] = ja
       jacobian[r * 2 + 1] = jb
       gap[r] = g - h / 2 * before
+      surface[r] = own
     }
+  }
+
+  // MARK: Gearbox
+
+  /// Whether each gear's dogs are between its shaft's, on their faces or clear of them.
+  @inline(__always) private func placeDogs() {
+    for i in 0..<dogCount {
+      let dog = dogs[i], d = dog.spec, turned = position[d.gear] - position[d.shaft]
+      var at = DogPlace()
+      at.angle = turned - (turned / dog.pitch).rounded() * dog.pitch
+      at.depth = position[d.slide] * dog.way - abs(d.from)
+      at.locked = at.depth > d.edge
+      at.room = d.play / 2 + max(0, at.depth - d.edge) * tan(d.undercut) / d.radius
+      // Beyond the free play comes the rounded edge, and then the flat face.
+      let past = abs(at.angle) - d.play / 2, ramp = d.edge / d.radius
+      at.open = past < 0
+      if past > 0, past < ramp {
+        at.face = d.edge * (1 - past / ramp)
+        at.slope = at.angle > 0 ? -d.radius : d.radius
+      }
+      teeth[i] = at
+    }
+  }
+
+  /// What dogs do across the way they carry, by the forces the last step found: leaning flanks pull each other in, a
+  /// rounded edge that throws the slide out is held back by it, and faces rub.
+  @inline(__always) private func throwOut(_ i: Int, _ h: Double) {
+    let dog = dogs[i], d = dog.spec, at = teeth[i], carried = abs(state[oF + dog.flanks]), pressed = state[oF + dog.faces]
+    if at.locked { load[bodies[d.slide].freedom] += dog.way * carried / d.radius * tan(d.undercut) * ratio[d.slide] }
+    guard pressed > 0 else { return }
+    let fg = bodies[d.gear].freedom, fs = bodies[d.shaft].freedom
+    let size = d.friction * pressed * d.radius, w = half[fg] - half[fs]
+    let calm = 0.5 + 2 * h * size / max(1e-9, min(mass[fg * stride + fg], mass[fs * stride + fs]))
+    let torque = pressed * at.slope - size * w / (abs(w) + calm)
+    load[fg] += torque
+    load[fs] -= torque
+  }
+
+  /// A roller's spring on a star: nothing in a notch and on the tip between two, most half way.
+  @inline(__always) private func notchTorque(_ n: NotchPlan, _ angle: Double) -> Double {
+    var i = 0
+    while i < n.at.count - 2, angle >= n.at[i + 1] { i += 1 }
+    return -n.torque * sin(2 * .pi * (angle - n.at[i]) / (n.at[i + 1] - n.at[i]))
   }
 
   /// Finds the impulses that make every contact push or stand off, and every brake hold or slip.
@@ -683,18 +830,34 @@ public final class MachineSolver {
     guard nr > 0 else { return }
     let mark = state + oS
     for r in 0..<nr {
-      let v = y + r * stride, row = rows[r]
+      let v = y + r * stride, row = rows[r], from = touchFrom[r], to = touchFrom[r + 1]
       for i in 0..<m { v[i] = 0 }
       let fa = bodies[row.first].freedom
-      var low = fa, speed = jacobian[r * 2] * half[fa]
+      var speed = jacobian[r * 2] * half[fa] + surface[r]
       v[fa] = jacobian[r * 2]
       if row.second >= 0 {
         let fb = bodies[row.second].freedom
         v[fb] += jacobian[r * 2 + 1]
         speed += jacobian[r * 2 + 1] * half[fb]
-        low = min(fa, fb)
       }
-      solveLower(v, from: low)
+      // Forward through the masses, only where the row reaches.
+      for t in from..<to {
+        let i = touches[t], l = lower + i * stride
+        var x = v[i]
+        for q in from..<t { x -= l[touches[q]] * v[touches[q]] }
+        v[i] = x * l[i]
+      }
+      var way = SIMD8<Double>.zero
+      for i in n..<m {
+        let l = lower + i * stride
+        var x = v[i]
+        for q in from..<to { x -= l[touches[q]] * v[touches[q]] }
+        for q in n..<i { x -= l[q] * v[q] }
+        v[i] = x * l[i]
+        way[i - n] = v[i]
+      }
+      baseWay[r] = way
+      gathered[r] = false
       speedOf[r] = speed
       var k = row.k
       soft[r] = 0
@@ -702,14 +865,24 @@ public final class MachineSolver {
       switch row.kind {
       case .limited:
         var limit = row.limit
-        if row.source >= 0 { limit = friction(row.source) } else if row.gain != 0 {
-          aim[r] = controls[row.control] * row.gain
-        } else if row.control >= 0 { limit *= max(0, controls[row.control]) }
+        let hand = row.control < 0 ? 1 : max(0, acting[row.control])
+        switch row.rule {
+        case .own: limit *= hand
+        case .cylinder: limit = friction(row.source)
+        case .speed: aim[r] = acting[row.control] * row.more
+        // The lever has some way to go before its plates part, and some after.
+        case .pulled: limit = max(row.more, limit * min(1, max(0, (0.85 - hand) / 0.7)))
+        case .road: if row.control >= 0 { limit += row.more * hand }
+        }
+        for g in row.grip..<(row.grip + row.grips) {
+          let dog = dogs[grips[g]]
+          limit += dog.spec.friction * abs(state[oF + dog.flanks]) / dog.spec.radius
+        }
         given[r] = limit * h
         if limit <= 0 { mark[r] = 2 } else if mark[r] == 2 { mark[r] = 0 }
       case .freewheel: break
       default:
-        if row.kind == .backlash {
+        if row.shape == .teeth {
           let mesh = meshes[row.source]
           k *= share(row.source, (state[oF + r] < 0 ? 1 : -1) * state[fa] * mesh.radius / mesh.pitch)
         }
@@ -719,13 +892,7 @@ public final class MachineSolver {
         given[r] = k / hard
       }
     }
-    for i in 0..<nr {
-      for j in 0...i {
-        let v = dot(y + i * stride, y + j * stride, m)
-        gather[i * nr + j] = v
-        gather[j * nr + i] = v
-      }
-    }
+    knownCount = 0
     // Contacts that would close on their own start closed.
     for r in 0..<nr {
       switch rows[r].kind {
@@ -733,7 +900,7 @@ public final class MachineSolver {
       case .freewheel: if mark[r] == 0, speedOf[r] < 0 { mark[r] = 1 }
       case .backlash: 
         if mark[r] == 0 {
-          if given[r] * (gap[r] - rows[r].half) + speedOf[r] > 0 { mark[r] = 1 } else if given[r] * (gap[r] + rows[r].half) + speedOf[r] < 0 { mark[r] = -1 }
+          if given[r] * (gap[r] - room[r]) + speedOf[r] > 0 { mark[r] = 1 } else if given[r] * (gap[r] + room[r]) + speedOf[r] < 0 { mark[r] = -1 }
         }
       case .spring: mark[r] = 1
       case .limited: break
@@ -753,26 +920,65 @@ public final class MachineSolver {
     }
   }
 
+  /// How much a push on one row speeds up another, for this one and those in use before it.
+  @inline(__always) private func gatherRow(_ i: Int) {
+    guard !gathered[i] else { return }
+    gathered[i] = true
+    known[knownCount] = i
+    knownCount += 1
+    let mine = y + i * stride, way = baseWay[i]
+    for k in 0..<knownCount {
+      let j = known[k], pair = i >= j ? i * (i + 1) / 2 + j : j * (j + 1) / 2 + i, other = y + j * stride
+      var sum = (way * baseWay[j]).sum()
+      for q in Int(shareFrom[pair])..<Int(shareFrom[pair + 1]) { sum += mine[Int(shares[q])] * other[Int(shares[q])] }
+      gather[i * nr + j] = sum
+      gather[j * nr + i] = sum
+    }
+  }
+  @inline(__always) private func spreadPush(_ r: Int, _ size: Double) {
+    let mine = y + r * stride
+    for t in touchFrom[r]..<touchFrom[r + 1] { spread[touches[t]] += size * mine[touches[t]] }
+    baseSpread += size * baseWay[r]
+  }
+  @inline(__always) private func clearSpread() {
+    for i in 0..<n { spread[i] = 0 }
+    baseSpread = .zero
+  }
+  /// How fast a row's gap opens over the step, with everything that pushes.
+  @inline(__always) private func meanSpeed(_ r: Int) -> Double {
+    let mine = y + r * stride
+    var sum = speedOf[r] + (baseWay[r] * baseSpread).sum()
+    for t in touchFrom[r]..<touchFrom[r + 1] { sum += mine[touches[t]] * spread[touches[t]] }
+    return sum
+  }
+
   /// The rows in use, solved together. Those that slip push with what they have.
   private func solveActive(_ mark: UnsafeMutablePointer<Double>) {
     var count = 0
+    clearSpread()
     for r in 0..<nr {
       push[r] = 0
-      if rows[r].kind == .limited {
-        if mark[r] == 0 { active[count] = r; count += 1 } else if mark[r] != 2 { push[r] = mark[r] * given[r] }
-      } else if mark[r] != 0 { active[count] = r; count += 1 }
+      if rows[r].kind == .limited, mark[r] != 0 {
+        if mark[r] != 2 {
+          push[r] = mark[r] * given[r]
+          spreadPush(r, push[r])
+        }
+      } else if rows[r].kind == .limited || mark[r] != 0 {
+        active[count] = r
+        count += 1
+        gatherRow(r)
+      }
     }
     guard count > 0 else { return }
     let wide = (nr + 3) / 4 * 4
     for i in 0..<count {
       let r = active[i], a = gather + r * nr, l = factor + i * wide
-      var b = aim[r] - speedOf[r]
+      var b = aim[r] - meanSpeed(r)
       switch rows[r].kind {
       case .contact, .spring: b -= given[r] * gap[r]
-      case .backlash: b -= given[r] * (gap[r] - mark[r] * rows[r].half)
+      case .backlash: b -= given[r] * (gap[r] - mark[r] * room[r])
       default: break
       }
-      for s in 0..<nr where push[s] != 0 && mark[s] != 0 && rows[s].kind == .limited { b -= a[s] * push[s] }
       for j in 0..<i {
         let lj = factor + j * wide
         l[j] = (a[active[j]] - dot(l, lj, j)) * lj[j]
@@ -789,6 +995,7 @@ public final class MachineSolver {
       push[active[i]] = v
       i -= 1
     }
+    for i in 0..<count { spreadPush(active[i], push[active[i]]) }
   }
 
   /// Whether every row does what its kind allows. Rows that do not are switched: all of them at first, then one
@@ -814,7 +1021,7 @@ public final class MachineSolver {
         } else {
           // It closes when its spring and damper together would push: never pull while the teeth part.
           let v = meanSpeed(r)
-          if given[r] * (gap[r] - row.half) + v > 0 { next = 1 } else if given[r] * (gap[r] + row.half) + v < 0 { next = -1 }
+          if given[r] * (gap[r] - room[r]) + v > 0 { next = 1 } else if given[r] * (gap[r] + room[r]) + v < 0 { next = -1 }
         }
       }
       guard next != mark[r] else { continue }
@@ -834,29 +1041,30 @@ public final class MachineSolver {
     return false
   }
   private var changed = false
-  @inline(__always) private func meanSpeed(_ r: Int) -> Double {
-    speedOf[r] + dot(gather + r * nr, push, nr)
-  }
 
   /// The softer answer for contacts that keep switching: each in turn, many times over.
   private func relax(_ mark: UnsafeMutablePointer<Double>, _ h: Double) {
+    clearSpread()
     for r in 0..<nr {
+      gatherRow(r)
       pending[r] = .infinity
       if rows[r].kind == .contact || rows[r].kind == .freewheel { push[r] = max(0, push[r]) }
       if rows[r].kind == .limited { push[r] = min(given[r], max(-given[r], push[r])) }
+      spreadPush(r, push[r])
     }
     for _ in 0..<60 {
       for r in 0..<nr where mark[r] != 2 {
-        let row = rows[r], own = gather[r * nr + r] + soft[r], v = meanSpeed(r) + soft[r] * push[r]
+        let row = rows[r], own = gather[r * nr + r] + soft[r], v = meanSpeed(r) + soft[r] * push[r], before = push[r]
         switch row.kind {
         case .limited: push[r] = min(given[r], max(-given[r], push[r] + (aim[r] - v) / own))
         case .contact: push[r] = max(0, push[r] - (v + given[r] * gap[r]) / own)
         case .freewheel: push[r] = max(0, push[r] - v / own)
         case .spring: push[r] -= (v + given[r] * gap[r]) / own
         case .backlash:
-          let low = push[r] - (v + given[r] * (gap[r] - row.half)) / own, high = push[r] - (v + given[r] * (gap[r] + row.half)) / own
+          let low = push[r] - (v + given[r] * (gap[r] - room[r])) / own, high = push[r] - (v + given[r] * (gap[r] + room[r])) / own
           push[r] = low < 0 ? low : (high > 0 ? high : 0)
         }
+        if push[r] != before { spreadPush(r, push[r] - before) }
       }
     }
     for r in 0..<nr where mark[r] != 2 {
@@ -871,7 +1079,7 @@ public final class MachineSolver {
 
   // MARK: Gas
 
-  static let airGas = 287.0, airTemperature = 300.0, airPressure = 1e5
+  static let airGas = 287.0, airTemperature = 300.0, airPressure = 1e5, airDensity = 1.2
   // The heat capacity of the gas at constant volume rises with its temperature.
   static let c0 = 700.0, c1 = 0.13, fuelHeat = 44e6
   @inline(__always) static func energy(_ t: Double) -> Double { c0 * t + c1 / 2 * t * t }
@@ -964,7 +1172,7 @@ public final class MachineSolver {
       } else { g[16] -= g[16] * min(1, h / 0.004) }
     }
     plenum = g[3] * inlet / spec.plenum
-    let open = spec.throttle.map { min(1, max(0, controls[$0])) } ?? 1
+    let open = spec.throttle.map { min(1, max(0, acting[$0])) } ?? 1
     let throat = c.throatArea * (spec.idle + (1 - spec.idle) * (1 - cos(open * .pi / 2))) * tune.discharge
     if plenum < Self.airPressure {
       g[3] += min(Self.flow(Self.airPressure, Self.airTemperature, plenum, throat) * h, (1 - plenum / Self.airPressure) * Self.airPressure * spec.plenum / inlet)
@@ -989,7 +1197,7 @@ public final class MachineSolver {
     let was = g[17]
     g[17] = angle
     if g[5] < 0, w > 5, was < -advance, angle >= -advance, angle < 0, was > -200 {
-      let lit = spec.ignition.map { controls[$0] > 0.5 } ?? true, share = g[2] / g[0]
+      let lit = spec.ignition.map { acting[$0] > 0.5 } ?? true, share = g[2] / g[0]
       if lit, rpm < tune.limit, p > 1.5e5, share > 0.4 {
         let full = Self.airPressure * (c.displaced + c.clearance) / inlet
         g[4] = g[2] / (tune.mixture + 1) * Self.fuelHeat * tune.efficiency * min(1, tune.mixture / 14.7)
@@ -1037,11 +1245,11 @@ public final class MachineSolver {
     kinematics()
     let u = state + oU
     var forces = [Double](repeating: 0, count: model.couplings.count)
-    for r in 0..<nr { forces[rows[r].coupling] = state[oF + r] }
+    for r in 0..<nr where rows[r].coupling >= 0 { forces[rows[r].coupling] = state[oF + r] }
     return MachineReading(
       time: state[oTime],
       positions: (0..<nb).map { position[$0] }, speeds: (0..<nb).map { u[bodies[$0].freedom] * ratio[$0] },
-      forces: forces,
+      forces: forces, gear: dogCount > 0 ? gearIn() : nil, road: roadCount > 0 ? u[roads[0].freedom] * roads[0].road.reach : nil, ridden: ridden(),
       base: moving
         ? MachinePlacement(
           position: V3(state[oBase], state[oBase + 1], state[oBase + 2]),
@@ -1052,6 +1260,13 @@ public final class MachineSolver {
           pressure: g[7], temperature: g[14], burning: g[5] >= 0 && g[5] < 0.99, intake: g[3] * Self.airGas * Self.airTemperature / gases[$0].spec.plenum,
           mass: g[0])
       })
+  }
+  private func ridden() -> [Int: Double] {
+    guard let r = plan.rider, state[oRide + Ride.phase] != Ride.off else { return [:] }
+    let mind = state + oRide
+    var out = [r.clutch: mind[Ride.clutch], r.up: mind[Ride.up], r.down: mind[Ride.down]]
+    if let t = r.throttle { out[t] = mind[Ride.throttle] }
+    return out
   }
   /// How fast the base moves, along its own axes.
   public var baseSpeed: SIMD3<Double> { moving ? [state[oU + n], state[oU + n + 1], state[oU + n + 2]] : .zero }
@@ -1084,6 +1299,12 @@ public struct MachineReading: Equatable, Sendable {
   public var positions, speeds: [Double]
   /// By coupling: the force along its line, or the torque.
   public var forces: [Double]
+  /// The number of the gear that is in, 0 for none, or nil without dogs.
+  public var gear: Int?
+  /// Metres a second on the road, forwards when its joint turns that way.
+  public var road: Double?
+  /// The controls that a rider works, as they have them: by control. Empty while they do not ride.
+  public var ridden: [Int: Double] = [:]
   public var base: MachinePlacement?
   public var cylinders: [Cylinder]
 }

@@ -102,30 +102,66 @@ struct BodyPlan {
   var own: Int
 }
 
-enum RowKind: UInt8 { case contact, backlash, spring, limited, freewheel }
+enum RowKind { case contact, backlash, spring, limited, freewheel }
+/// What says how wide a row's gap is: its joints' places in proportion, or a shape between them. A cam's row begins with its
+/// follower, a lever's and a groove's with the slide, those of dogs with the gear and with the slide.
+enum RowShape { case joints, teeth, cam, lever, groove, flanks, faces, ratchet }
+/// What says how much a brake or a clutch can hold: its own size times its control, a cylinder's friction, a lever that lets
+/// go of it, or a road with its brake. One of `speed` holds the speed its control asks for.
+enum LimitRule { case own, cylinder, speed, pulled, road }
 
 /// One thing that acts between two joints, or on one.
 struct RowPlan {
   var kind: RowKind
+  var shape: RowShape
+  /// The coupling whose force it is, or -1 when another row of that says it.
   var coupling: Int
   var first, second: Int
-  /// How much the gap opens with each body's position. A cam's and a lever's are worked out as they turn.
+  /// How much the gap opens with each body's position. A shape's are worked out as it turns.
   var ja, jb: Double
   var offset: Double
-  var k, c, theta, half: Double
-  var limit: Double
+  /// `zeta` is the damping as a part of critical, where that says how large `c` is.
+  var k, c, zeta, theta, half: Double
+  var rule: LimitRule
+  /// `more` is what a clutch still drags when it is pulled, what a road's brake adds, or a governor's speed for each unit.
+  var limit, more: Double
   var control: Int
-  var gain: Double
-  /// The mesh, cam or lever it comes from.
+  /// The mesh, cam, lever, groove, dogs, ratchet or cylinder it comes from.
   var source: Int
   var grounded: Bool
-  /// A contact between a follower and a cam, rather than a slide and a lever.
-  var onCam: Bool
+  /// Friction that grows with the load on dogs: the first of them in `MachinePlan.grips`, and how many.
+  var grip = 0, grips = 0
+}
+
+/// Dogs with the rows that hold them.
+struct DogPlan {
+  let spec: MachineDogs
+  /// 1 when the slide goes up to go in.
+  let way, pitch: Double
+  let flanks, faces: Int
+}
+/// Where dogs are in a step.
+struct DogPlace {
+  /// The gear's turn from the middle of the nearest gap, how deep the slide is past where the faces meet, and how much
+  /// more than half its play a flank has at that depth.
+  var angle = 0.0, depth = 0.0, room = 0.0
+  /// How deep it can go where it is now, and how that changes with the angle.
+  var face = 0.0, slope = 0.0
+  /// In front of a gap, and in it for good.
+  var open = false, locked = false
+}
+struct NotchPlan {
+  let body: Int
+  let torque: Double
+  let at: [Double]
+}
+struct RatchetPlan {
+  let step, ratio, lead, start: Double
 }
 
 struct MeshTable {
   static let size = 64
-  let radius, pitch, friction, damping: Double
+  let radius, pitch, friction: Double
   /// The stiffness by where the teeth are in one pitch, 1 on average, and the arms their friction has on
   /// the first and the second gear.
   var stiffness = [Double](), first = [Double](), second = [Double]()
@@ -134,7 +170,6 @@ struct MeshTable {
     radius = g.radii.x
     pitch = g.pitch
     friction = g.friction
-    damping = g.damping
     let r2 = abs(g.radii.y), path = g.contactRatio * g.pitch
     // Where neither gear slides on the other.
     let still = g.radii.y > 0 ? g.span * g.radii.x / (g.radii.x + r2) : -g.span * g.radii.x / (r2 - g.radii.x)
@@ -203,6 +238,18 @@ struct MachinePlan {
   var cams = [CamLift]()
   var levers = [(arm: Double, angle: Double, lash: Double)]()
   var cylinders = [CylinderPlan]()
+  var dogs = [DogPlan]()
+  var grips = [Int]()
+  var grooves = [GroovePath]()
+  var notches = [NotchPlan]()
+  var ratchets = [RatchetPlan]()
+  var roads = [MachineRoad]()
+  var rider: MachineRider?
+  /// For each row the joint freedoms it moves, from the first, and for each pair of rows those that both do.
+  var touches = [Int](), touchFrom = [Int]()
+  var shares = [Int32](), shareFrom = [Int32]()
+  /// For each freedom the first that it shares a mass with.
+  var envelope = [Int]()
   /// The largest turn in a step, for each freedom.
   var largest = [Double]()
 
@@ -278,12 +325,18 @@ struct MachinePlan {
     func fine(_ body: Int) { largest[freedomOf[body]] = min(largest[freedomOf[body]], model.bodies[body].slides ? .infinity : model.largestTurn) }
 
     func row(
-      _ kind: RowKind, _ coupling: Int, _ a: Int, _ b: Int = -1, ja: Double = 1, jb: Double = 0, offset: Double = 0, k: Double = 0,
-      c: Double = 0, half: Double = 0, limit: Double = 0, control: Int = -1, gain: Double = 0, source: Int = -1, grounded: Bool = false, onCam: Bool = false
+      _ kind: RowKind, shape: RowShape = .joints, _ coupling: Int, _ a: Int, _ b: Int = -1, ja: Double = 1, jb: Double = 0, offset: Double = 0,
+      k: Double = 0, c: Double = 0, zeta: Double = 0, half: Double = 0, rule: LimitRule = .own, limit: Double = 0, more: Double = 0,
+      control: Int = -1, source: Int = -1, grounded: Bool = false
     ) {
       rows.append(RowPlan(
-        kind: kind, coupling: coupling, first: a, second: b, ja: ja, jb: jb, offset: offset, k: k, c: c, theta: 1, half: half,
-        limit: limit, control: control, gain: gain, source: source, grounded: grounded, onCam: onCam))
+        kind: kind, shape: shape, coupling: coupling, first: a, second: b, ja: ja, jb: jb, offset: offset, k: k, c: c, zeta: zeta, theta: 1,
+        half: half, rule: rule, limit: limit, more: more, control: control, source: source, grounded: grounded))
+    }
+    /// Two joints that turn or slide along the same line, and whether they count the same way.
+    func along(_ a: Int, _ b: Int) -> Double {
+      let one = model.bodies[a], two = model.bodies[b]
+      return simd_dot(simd_normalize(one.turn.act(one.axis)), simd_normalize(two.turn.act(two.axis)))
     }
     func hinge(_ i: Int) throws -> MachineBody {
       try check(i)
@@ -301,7 +354,7 @@ struct MachinePlan {
       case .gears(let g):
         let a = try hinge(g.first), b = try hinge(g.second)
         guard a.parent == b.parent else { throw MachineError("The gears \(a.name) and \(b.name) must be mounted on the same part.") }
-        let way = simd_dot(simd_normalize(a.turn.act(a.axis)), simd_normalize(b.turn.act(b.axis)))
+        let way = along(g.first, g.second)
         guard abs(way) > 0.99999 else { throw MachineError("The gears \(a.name) and \(b.name) must have parallel axes.") }
         try positive(g.radii.x, abs(g.radii.y), g.stiffness, g.pitch, g.contactRatio, for: name)
         guard g.backlash >= 0, abs(g.offset) <= g.backlash / 2 + 1e-9 else {
@@ -311,29 +364,28 @@ struct MachinePlan {
         for (body, r) in [(g.first, g.radii.x), (g.second, abs(g.radii.y))] {
           largest[freedomOf[body]] = min(largest[freedomOf[body]], g.pitch / r / 8)
         }
-        row(.backlash, index, g.first, g.second, ja: g.radii.x, jb: g.radii.y * (way < 0 ? -1 : 1), offset: g.offset,
-          k: g.stiffness, half: g.backlash / 2, source: meshes.count)
+        row(.backlash, shape: .teeth, index, g.first, g.second, ja: g.radii.x, jb: g.radii.y * (way < 0 ? -1 : 1), offset: g.offset,
+          k: g.stiffness, zeta: g.damping, half: g.backlash / 2, source: meshes.count)
         meshes.append(MeshTable(g))
       case .cam(let a, let f, let lift, let k, let c):
         _ = try hinge(a)
         try check(f)
         try positive(lift.height, lift.duration, k, for: name)
         fine(a)
-        row(.contact, index, f, a, ja: 1, jb: 0, k: k, c: c, source: cams.count, onCam: true)
+        row(.contact, shape: .cam, index, f, a, k: k, c: c, source: cams.count)
         cams.append(lift)
       case .push(let a, let s, let arm, let angle, let lash, let k, let c):
         _ = try hinge(a)
         try check(s)
         try positive(arm, k, for: name)
-        row(.contact, index, s, a, ja: 1, jb: 0, k: k, c: c, source: levers.count)
+        row(.contact, shape: .lever, index, s, a, k: k, c: c, source: levers.count)
         levers.append((arm, angle, lash))
       case .shaft(let a, let b, let k, let c):
         try check(a)
         try check(b)
         try positive(k, for: name)
-        let one = model.bodies[a], two = model.bodies[b]
-        let way = simd_dot(simd_normalize(one.turn.act(one.axis)), simd_normalize(two.turn.act(two.axis)))
-        guard one.slides == two.slides, abs(way) > 0.99999 else { throw MachineError("The \(name) must join two parts on one axis.") }
+        let way = along(a, b)
+        guard model.bodies[a].slides == model.bodies[b].slides, abs(way) > 0.99999 else { throw MachineError("The \(name) must join two parts on one axis.") }
         row(.spring, index, a, b, ja: 1, jb: way < 0 ? 1 : -1, k: k, c: c)
       case .spring(let a, _, _, _): try check(a)
       case .stop(let a, let limit, let above, let k, let c):
@@ -351,7 +403,7 @@ struct MachinePlan {
       case .governor(let a, let torque, let gain, let c):
         try check(a)
         try positive(torque, for: name)
-        row(.limited, index, a, limit: torque, control: try control(c), gain: gain)
+        row(.limited, index, a, rule: .speed, limit: torque, more: gain, control: try control(c))
       case .brake(let a, let torque, let c, let grounded):
         try check(a)
         try positive(torque, for: name)
@@ -361,6 +413,12 @@ struct MachinePlan {
         _ = try hinge(b)
         try positive(torque, for: name)
         row(.limited, index, a, b, ja: 1, jb: -1, limit: torque, control: try control(c))
+      case .pulledClutch(let a, let b, let torque, let drag, let c):
+        _ = try hinge(a)
+        _ = try hinge(b)
+        try positive(torque, for: name)
+        guard drag >= 0, drag < torque else { throw MachineError("The \(name) must drag less than it can carry.") }
+        row(.limited, index, a, b, ja: 1, jb: -1, rule: .pulled, limit: torque, more: drag, control: try control(c))
       case .freewheel(let a, let b):
         _ = try hinge(a)
         _ = try hinge(b)
@@ -377,11 +435,114 @@ struct MachinePlan {
           throw MachineError("The \(name) needs a bore, and a compression between 1.5 and 30.")
         }
         fine(c.crank)
-        row(.limited, index, c.crank, limit: 0, source: cylinders.count)
+        row(.limited, index, c.crank, rule: .cylinder, source: cylinders.count)
         cylinders.append(CylinderPlan(c, rod: i, rods[i], coupling: index))
+      case .dogs(let d):
+        let gear = try hinge(d.gear), shaft = try hinge(d.shaft)
+        try check(d.slide)
+        let slide = model.bodies[d.slide]
+        guard slide.slides else { throw MachineError("\(slide.name) turns, and the \(name) need something that slides.") }
+        guard along(d.gear, d.shaft) > 0.99999 else { throw MachineError("\(gear.name) and \(shaft.name) must turn about one axis, the same way.") }
+        try positive(Double(d.count), d.radius, d.stiffness, d.faces, abs(d.from), d.edge, for: name)
+        let pitch = 2 * .pi / Double(d.count)
+        guard d.play > 0, d.play + 2 * d.edge / d.radius < pitch else {
+          throw MachineError("The \(name) leave no room for a dog: \(d.count) of them with \(d.play * 180 / .pi)° of play.")
+        }
+        guard d.undercut >= 0, d.undercut < 0.5, d.friction >= 0 else { throw MachineError("The \(name) need an undercut below 30°.") }
+        dogs.append(DogPlan(spec: d, way: d.from < 0 ? -1 : 1, pitch: pitch, flanks: rows.count, faces: rows.count + 1))
+        row(.backlash, shape: .flanks, index, d.gear, d.shaft, ja: 1, jb: -1, k: d.stiffness, zeta: d.damping, half: d.play / 2, source: dogs.count - 1)
+        row(.contact, shape: .faces, -1, d.slide, k: d.faces, zeta: d.damping, source: dogs.count - 1)
+      case .groove(let a, let s, let path, let play, let k, let zeta):
+        _ = try hinge(a)
+        try check(s)
+        try positive(k, for: name)
+        let angles = path.points.map(\.angle)
+        guard angles.count > 1, zip(angles, angles.dropFirst()).allSatisfy({ $0 < $1 }), play >= 0, path.points.allSatisfy({ $0.place.isFinite }) else {
+          throw MachineError("The path of the \(name) needs two or more places, by rising angle.")
+        }
+        // A tenth of its steepest part in a step at most.
+        let least = zip(angles, angles.dropFirst()).map { $1 - $0 }.min()!
+        largest[freedomOf[a]] = min(largest[freedomOf[a]], least / 10)
+        row(.backlash, shape: .groove, index, s, a, k: k, zeta: zeta, half: play / 2, source: grooves.count)
+        grooves.append(path)
+      case .notches(let a, let at, let torque):
+        _ = try hinge(a)
+        try positive(torque, for: name)
+        guard at.count > 1, zip(at, at.dropFirst()).allSatisfy({ $0 < $1 }) else { throw MachineError("The \(name) need two or more angles, rising.") }
+        let least = zip(at, at.dropFirst()).map { $1 - $0 }.min()!
+        largest[freedomOf[a]] = min(largest[freedomOf[a]], least / 10)
+        // Both of its ends are one row. Its bed there is as hard as a stop.
+        row(.backlash, index, a, offset: -(at[0] + at[at.count - 1]) / 2, k: torque * 4000, zeta: 0.3, half: (at[at.count - 1] - at[0]) / 2 + least / 40)
+        notches.append(NotchPlan(body: a, torque: torque, at: at))
+      case .ratchet(let a, let d, let step, let ratio, let lead, let start):
+        _ = try hinge(a)
+        _ = try hinge(d)
+        try positive(step, abs(ratio), for: name)
+        guard lead >= 0, lead < step / 2 else { throw MachineError("The hook of the \(name) must touch within half a step.") }
+        row(.contact, shape: .ratchet, index, d, a, k: 3000, zeta: 0.3, source: ratchets.count)
+        ratchets.append(RatchetPlan(step: step, ratio: ratio, lead: lead, start: start))
+      case .road(let r):
+        _ = try hinge(r.joint)
+        try positive(r.mass, abs(r.reach), for: name)
+        guard r.drag >= 0, r.rolling >= 0, r.grip >= 0 else { throw MachineError("The \(name) needs drag and grip of zero or more.") }
+        let weight = r.mass * 9.81 * abs(r.reach)
+        row(.limited, index, r.joint, rule: .road, limit: weight * r.rolling, more: weight * r.grip, control: try control(r.brake), grounded: model.base != nil)
+        _ = try control(r.hill)
+        roads.append(r)
+      case .rider(let r):
+        for i in [r.engine, r.output, r.drum, r.lever] { _ = try hinge(i) }
+        for c in [r.on, r.gear, r.clutch, r.up, r.down] { _ = try control(c) }
+        _ = try control(r.throttle)
+        guard rider == nil else { throw MachineError("A machine has one rider.") }
+        let angles = r.places.map(\.angle)
+        guard angles.count > 1, zip(angles, angles.dropFirst()).allSatisfy({ $0 < $1 }), r.low > 0, r.low < r.high else {
+          throw MachineError("The \(name) needs the drum's places by rising angle, and the engine's speeds.")
+        }
+        rider = r
       }
+    }
+    // Loaded dogs hold the part they slide with: by its own friction, or by some of theirs.
+    for slide in Set(dogs.map(\.spec.slide)).sorted() {
+      let mine = dogs.indices.filter { dogs[$0].spec.slide == slide && dogs[$0].spec.friction > 0 }
+      guard !mine.isEmpty else { continue }
+      let dry = rows.indices.first { r in
+        guard rows[r].coupling >= 0, case .friction(let a, _, _) = model.couplings[rows[r].coupling] else { return false }
+        return a == slide
+      }
+      if dry == nil { row(.limited, -1, slide) }
+      let r = dry ?? rows.count - 1
+      (rows[r].grip, rows[r].grips) = (grips.count, mine.count)
+      grips += mine
     }
     guard rows.count <= 64 else { throw MachineError("The machine has \(rows.count) contacts, springs and brakes; it may have 64.") }
     for c in [model.timeScale, model.running] { _ = try control(c) }
+    skipZeros()
+  }
+
+  /// Most rows move two joints of dozens. What each of them reaches through the masses that joints share, and what every
+  /// two have in common, does not change.
+  private mutating func skipZeros() {
+    envelope = Array(0..<freedoms)
+    for b in bodies {
+      let list = columnFreedom[b.columns..<(b.columns + b.columnCount)]
+      if let low = list.min() { for f in list { envelope[f] = min(envelope[f], low) } }
+    }
+    var sets = [[Int]]()
+    for r in rows {
+      var on = Set([bodies[r.first].freedom])
+      if r.second >= 0 { on.insert(bodies[r.second].freedom) }
+      for i in 0..<freedoms where !on.contains(i) && on.contains(where: { $0 < i && $0 >= envelope[i] }) { on.insert(i) }
+      sets.append(on.sorted())
+      touchFrom.append(touches.count)
+      touches += sets[sets.count - 1]
+    }
+    touchFrom.append(touches.count)
+    for i in sets.indices {
+      for j in 0...i {
+        shareFrom.append(Int32(shares.count))
+        shares += sets[i].filter(sets[j].contains).map(Int32.init)
+      }
+    }
+    shareFrom.append(Int32(shares.count))
   }
 }

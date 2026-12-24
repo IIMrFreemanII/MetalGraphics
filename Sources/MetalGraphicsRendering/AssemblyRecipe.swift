@@ -54,6 +54,10 @@ public struct RigControl: Codable, Equatable, Sendable {
   public let lowest: LinkedLimit?
   /// It is on, at 1, or off, at 0, and shown as a switch.
   public let switches: Bool?
+  /// It is a button that stays on this long, in seconds of the machine's own time, and then goes off by itself.
+  public let press: Float?
+  /// It counts, such as gears: only whole numbers mean something.
+  public let whole: Bool?
   public init(_ id: String, on: Bool) {
     self.id = id
     value = on ? 1 : 0
@@ -62,10 +66,24 @@ public struct RigControl: Codable, Equatable, Sendable {
     keys = nil
     lowest = nil
     switches = true
+    press = nil
+    whole = nil
+  }
+  /// A button, such as one that a foot steps on: `RigControl("Shift Up", press: 0.12)`.
+  public init(_ id: String, press seconds: Float) {
+    self.id = id
+    value = 0
+    min = 0
+    max = 1
+    keys = nil
+    lowest = nil
+    switches = true
+    press = seconds
+    whole = nil
   }
   public init(
     _ id: String, _ value: Float, in bounds: ClosedRange<Float>, keys: [RigKey]? = nil,
-    lowest: LinkedLimit? = nil
+    lowest: LinkedLimit? = nil, whole: Bool = false
   ) {
     self.id = id
     self.value = value
@@ -74,6 +92,8 @@ public struct RigControl: Codable, Equatable, Sendable {
     self.keys = keys
     self.lowest = lowest
     switches = nil
+    press = nil
+    self.whole = whole ? true : nil
   }
 }
 /// The least value a control has while another one has a value: an arm that swings further in the

@@ -81,7 +81,8 @@ extension AssemblyInstance {
   /// A control's value at a tick: held by hand, on its keys, or its default, and no less than
   /// another control lets it be.
   public func value(of control: RigControl, at tick: Int) -> Float {
-    max(given(control, at: tick), least(of: control, at: tick))
+    let value = max(given(control, at: tick), least(of: control, at: tick))
+    return control.whole == true ? value.rounded() : value
   }
   /// The value it was given, before what another control allows.
   func given(_ control: RigControl, at tick: Int) -> Float {
