@@ -76,7 +76,7 @@ Both live in repositories of their own beside this one since December 2026 (`../
 
 ## Media views
 
-`ImageViewer` (zoom, pan, compare), `MaskPainter` (an inpainting mask), `MediaPlayer` (audio drawn, video through AVKit) and `Waveform`; the `image.*`, `mask.*`, `media.*` commands: `docs/MediaViews.md`.
+`ImageViewer` (zoom, pan, compare), `MaskPainter` (an inpainting mask), `MediaPlayer` (audio drawn, video through AVKit), `Waveform` and `SpectrumView` (what is heard, by frequency); the `image.*`, `mask.*`, `media.*` commands: `docs/MediaViews.md`.
 
 ## Immediate mode
 
@@ -97,6 +97,8 @@ Build with `MG_PROFILER=1 swift build --scratch-path .build/profiler --product <
 ## Machines
 
 An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and cylinders that move by the forces in them. The solver is `MetalGraphicsMachines` (CPU, doubles, `-O` in debug builds too, nothing allocated per step); the recipe, `Gear` and `Solids` are in `MetalGraphicsRendering`. Guide and tests: `docs/Machines.md`.
+
+`MetalGraphicsSound` makes their sound from what the solver writes down (`SoundTrack`, `SoundScene`, `SoundStream`), measures it and writes WAV and MP4 files; beside the frame, on the app's own threads: `docs/Sound.md`.
 
 ## Agent module
 

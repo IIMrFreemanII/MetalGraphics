@@ -261,6 +261,8 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   hairline `.border`, groups at 18% and cards at 70% of their hues, the part in view in
   `.selection` with a 1 pt `.accent` edge (AIStudio's). `docs/NodeGraph.md`.
 - **Media** (`docs/MediaViews.md`):
+  - **`SpectrumView`**: columns in `.chart(0)` on `.contentBackground`, the louder the less see-through; the
+    frequencies as `.secondaryLabel` captions at the left, marks as lines from `.chart(1)` on with their names at the end.
   - **`ImageViewer`**: the image fitted with 24 points round it under the popover shadow. The
     split's divider is 2 points of `.controlKnob` with a 28-point `.controlKnob` knob (control
     shadow) and ‹ › in `.label`. "A" and "B" sit in tooltip-glass capsules, 20 points in from the

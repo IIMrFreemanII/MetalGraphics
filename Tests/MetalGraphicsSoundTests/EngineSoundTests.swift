@@ -163,6 +163,26 @@ final class EngineSoundTests: XCTestCase {
     XCTAssertEqual(notes[1].hertz, turns * Double(s.track.run.model.couplings.filter { if case .cylinder = $0 { true } else { false } }.count) / 2, accuracy: 0.01)
   }
 
+  /// The simulation goes in steps far longer than a sample. Four times as many change nothing that one hears.
+  func testMoreStepsSoundTheSame() throws {
+    var model = engine(rpm: 3000)
+    let steps = [model.longestStep, model.longestStep / 4]
+    let octaves = try steps.map { step -> [[(middle: Double, level: Double)]] in
+      model.longestStep = step
+      let run = try MachineRun(model, controls: controls(steady()))
+      _ = run.reading(at: 242)
+      let track = try XCTUnwrap(SoundTrack(run))
+      XCTAssertTrue(track.work(to: 240))
+      return track.sources.indices.map { s in SoundMeasure(samples(track, s, from: 36_000, count: 60_000)).octaves.map { ($0.middle, $0.level) } }
+    }
+    for s in octaves[0].indices {
+      for (a, b) in zip(octaves[0][s], octaves[1][s]) where (120...8100).contains(a.middle) {
+        measured("source \(s), \(a.middle) Hz: \(a.level) and \(b.level) dB")
+        XCTAssertEqual(a.level, b.level, accuracy: 2, "source \(s), \(a.middle) Hz")
+      }
+    }
+  }
+
   func testWithoutASilencerTheExhaustIsLouder() throws {
     let with = try sounds(3000, steady()).weighted[0], without = try sounds(3000, steady(silencer: 0)).weighted[0]
     measured("exhaust dB(A) at 3000 rpm: silenced \(with), without \(without), \(without - with) dB more")

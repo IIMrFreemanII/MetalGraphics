@@ -72,6 +72,10 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - A scene far from the origin is as sharp as one at it. Rays through the picture lost several pixels a few hundred metres out, where a car is after a minute
 - A cylinder whose crankpin points straight down at rest fires half a turn on, as one that points up fires at rest. Before, which of its two turns it fired on hung on a rounding error
 - `AssemblyPose.journey` says how far a vehicle has gone, for a camera to go with it. `AssemblyInstance.bounds` leaves out parts that a control hides
+- The sound of machines (docs/Sound.md): a new product `MetalGraphicsSound`. `SoundTrack` works out what a `MachineRun` sounds like, `SoundScene` what reaches a listener of it, `SoundStream`, `SoundLevel` and `SoundOutput` play it live, `SoundFile` and `MovieFile` write WAV and MP4 files, `SoundMeasure` and `SoundSpectrum` measure it. In a recipe `Exhaust`, `Inlet`, `GearCase` and `FrameTubes`; in the solver `MachineRun.listen(for:)`, `told(from:)`, `changed(since:)` and `MachineModel.voice`. A mixer, `SoundMix`, is saved with a scene (`RenderScene.mix`). **Breaking:** a `switch` over `MachinePart` needs the new cases
+- What an engine leaves unburnt catches in its hot exhaust (docs/Machines.md ▸ What it sounds like): `AfterBurn`, `MachineRun.flames(at:into:)`, and `SmokePuff.glow` for fire among the smoke, live and path traced
+- `SpectrumView` with `SpectrumStore` (docs/MediaViews.md): what is heard, by frequency, as it goes on, with lines for notes that are known
+- `AssemblyDefinition.machineBounds(of:)`: where the parts of an assembly's machine lie at rest, for telling what is near them
 - Motion blur: `SceneDrawOptions.blends` adds a path-traced sample although objects or the camera have moved, `SceneTransform.mixed(with:_:)`, `RenderScene.unbindRigidPose()`.
 - `SignedVolume.remesh` samples its field on all cores, with the same result.
 - Raised lettering: `SceneImage.lettering(_:aspect:bevel:rows:font:)` draws a line of text as a height picture with sloped edges, for cast marks and tyre walls. `Lettering.swift` belongs to the files an app compiles live with a recipe.
