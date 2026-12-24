@@ -10,11 +10,15 @@ public struct MachineWorld: Equatable, Sendable {
   public var path: MachinePath?
   /// How high the level ground is, where that is not what the chassis says.
   public var level: Double?
-  public init(ground: [MachineGround] = [], loose: [MachineLoose] = [], path: MachinePath? = nil, level: Double? = nil) {
+  /// Whether `ground` is all there is once every wheel begins over it. Beyond its edges a vehicle then falls, until 20 m under the
+  /// level ground. What the chassis itself raises from the ground is only there while its control is not 0.
+  public var ends: Bool
+  public init(ground: [MachineGround] = [], loose: [MachineLoose] = [], path: MachinePath? = nil, level: Double? = nil, ends: Bool = false) {
     self.ground = ground
     self.loose = loose
     self.path = path
     self.level = level
+    self.ends = ends
   }
   public var isEmpty: Bool { ground.isEmpty && loose.isEmpty && path == nil && level == nil }
   /// Says what a vehicle cannot have around it, without one: `up` points away from the ground.

@@ -535,19 +535,19 @@ public final class MachineGroup {
       let (p, k) = bodies[d.engine], s = parts[p].solver, box = parts.first { $0.solver.dogCount > 0 }?.solver
       Drive.go(
         d, .init(engine: abs(s.state[s.oU + s.bodies[k].freedom]), gear: box?.gearIn() ?? 0, speed: seen.speed, place: seen.place, way: seen.way, turning: seen.turning),
-        .init(base: a.base, steers: c.handling.steers, stops: c.handling.stops), course, up: c.ground.up, waiting: settling, mind: mind, given: given, h)
+        .init(base: a.base, steers: c.handling.steers, stops: c.handling.stops, side: d.bends * c.handling.grip * 9.81), course, up: c.ground.up, waiting: settling, mind: mind, given: given, h)
     } else { mind[Drive.phase] = Drive.off }
-    for (i, v) in Self.worked(d, mind, steers: course != nil) {
+    for (i, v) in Self.worked(d, mind) {
       let value = on ? v : given[i]
       c.acting[i] = value
       for p in parts { p.solver.acting[i] = value }
     }
   }
   /// The controls that a driver works, as they have them.
-  private static func worked(_ d: MachineDriver, _ mind: UnsafePointer<Double>, steers: Bool) -> [(Int, Double)] {
+  private static func worked(_ d: MachineDriver, _ mind: UnsafePointer<Double>) -> [(Int, Double)] {
     var out = [(d.throttle, mind[Drive.throttle]), (d.clutch, mind[Drive.clutch]), (d.gear, mind[Drive.gear])]
     if let b = d.brake { out.append((b, mind[Drive.brake])) }
-    if let s = d.steering, steers { out.append((s, mind[Drive.steering])) }
+    if let s = d.steering { out.append((s, mind[Drive.steering])) }
     if let s = d.starter { out.append((s, mind[Drive.starter])) }
     return out
   }
@@ -572,7 +572,7 @@ public final class MachineGroup {
     let all = parts.map { $0.solver.read() }
     var hands = rider.map { Ride.worked($0, own + links.count) } ?? [:], getsOn: MachineDrive?
     if let d = driver, driving[Drive.phase] != Drive.off {
-      for (i, v) in Self.worked(d, driving, steers: course != nil) { hands[i] = v }
+      for (i, v) in Self.worked(d, driving) { hands[i] = v }
       getsOn = MachineDrive(along: course.map { _ in driving[Drive.along] }, aside: course.map { _ in driving[Drive.aside] }, wanted: driving[Drive.wanted])
     }
     let vehicle = chassis?.read()

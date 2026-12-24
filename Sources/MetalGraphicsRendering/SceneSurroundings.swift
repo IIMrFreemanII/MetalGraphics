@@ -130,10 +130,11 @@ struct VehiclePlace {
       let corners = points.map { inside($0) }
       out.ground.append(MachineGround(t.name, corners: corners, indices: faces, grip: min(1.2, Double(t.physics.friction) / 0.6)))
     }
-    // Under what is marked as ground lies the level one, as deep as that goes.
+    // Under what is marked as ground lies the level one, as deep as that goes, unless the vehicle begins on what is marked.
     if !s.ground.isEmpty {
       let up = drawn.q.inverse.act(V3(0, 1, 0)).double
       out.level = simd_dot(inside(V3(root.position.x, lowest, root.position.z)), up)
+      out.ends = true
     }
     for t in s.loose {
       let size = t.transform.scale / root.scale, p = t.physics, shape: MachineLoose.Shape

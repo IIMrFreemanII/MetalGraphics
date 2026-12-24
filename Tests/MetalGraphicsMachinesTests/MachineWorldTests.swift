@@ -76,6 +76,36 @@ final class MachineWorldTests: XCTestCase {
     XCTAssertEqual(r.vehicle!.corners.reduce(0) { $0 + $1.load }, mass(g.model) * 9.81, accuracy: 60)
   }
 
+  /// 3 m of plate in front of the wheels, and nothing after it.
+  func testFallsOverTheEdgeOfItsGround() throws {
+    func plate(from x: Double) -> MachineGround { MachineGround("plate", corners: [[x, 0, -3], [3, 0, -3], [3, 0, 3], [x, 0, 3]], indices: [0, 2, 1, 0, 3, 2]) }
+    var hidden = plate(from: -5)
+    (hidden.name, hidden.control, hidden.gain, hidden.axis, hidden.slides) = ("hidden", 2, 0.1, [0, 1, 0], true)
+    hidden.corners = hidden.corners.map { [$0.x + 8, -0.003, $0.z] }
+    let ball = MachineLoose("ball", .ball(center: .zero, radius: 0.1), at: [2.5, 0.1, 2], mass: 1, speed: [3, 0, 0])
+    func height(_ world: MachineWorld, _ seconds: Double = 1.5) throws -> (car: Double, ball: Double) {
+      var m = car(world, speed: 8)
+      m.chassis!.ground = [hidden]
+      let g = try MachineGroup(m)
+      g.reset(running: true)
+      run(g, seconds)
+      let r = g.read()
+      return (r.base!.position.y, r.loose[0].position.y)
+    }
+    let world = MachineWorld(ground: [plate(from: -5)], loose: [ball], level: 0, ends: true), fallen = try height(world)
+    XCTAssertLessThan(fallen.car, -2)
+    XCTAssertLessThan(fallen.ball, -1)
+    // The floor, 20 m further down.
+    let landed = try height(world, 6)
+    XCTAssertGreaterThan(landed.car, -21)
+    XCTAssertLessThan(landed.car, -17)
+    XCTAssertEqual(landed.ball, -19.9, accuracy: 0.05)
+    // A wheel that begins beside the plate stands on level ground, and that has no end.
+    let beside = MachineWorld(ground: [plate(from: -1)], loose: [ball], level: 0, ends: true)
+    XCTAssertEqual(try height(beside).car, 0, accuracy: 0.05)
+    XCTAssertEqual(try height(MachineWorld(ground: [plate(from: -5)], loose: [ball], level: 0)).ball, 0.1, accuracy: 0.01)
+  }
+
   func testAWheelsSideIsHard() throws {
     var flung = crate("crate", [0, 0.25, 2], mass: 20)
     flung.speed = [0, 0, -4]

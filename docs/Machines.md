@@ -151,7 +151,7 @@ Driver(
 
 While the control `on` is set they hold `speed`, in km/h, with the same pedals, wheel and stick as a hand, which are theirs then
 (`machineState.ridden`). They see how fast the vehicle and the engine go and where it is, no more. They slip the clutch between
-`low` and `high` rpm to pull away, shift up between `easy` and `hard` by how much they press, lift when the driven wheels spin, and
+`low` and `high` rpm to pull away, and turn the engine no faster than the speed they were given needs, shift up between `easy` and `hard` by how much they press, lift when the driven wheels spin, and
 start an engine that stands. For less than first gear does at `low` rpm the clutch slips all the way, and holds the speed. A gear's `ratio` is the engine's turns for one of the wheels.
 
 With a path (`SceneObject.path`, a `DrivePath` in the scene) they also steer. The path is a smooth line through its points. Before they
@@ -159,12 +159,16 @@ set off they work out how fast each place of it can be driven: `bends` is the pa
 time. They stop at the end of an open path. `machineState.vehicle` has the speed they mean to go (`wanted`), the metres `along` the
 path and how far left of it they are (`aside`).
 
+Without a path they go straight on in the direction they have, however fast, for as long as `steering` is 0. A hand that sets it to something else
+steers; back at 0 they hold the new direction.
+
 ### What lies around a vehicle
 
 `AssemblyPose(…, among: SceneSurroundings(of: vehicle, in: objects))` puts a vehicle among the objects of its scene that have physics:
 
 - **Mass 0 is ground**, as it stands at the first tick: meshes, boxes, planes and spheres. Below it lies level ground as deep as the
-  lowest of it. A friction of 0.6 holds a tyre as the road does.
+  lowest of it, unless every wheel begins over it: then it is all the ground there is, and what goes over its edge falls 20 m. What the
+  vehicle's own `Ground` stands there counts then only while its control is not 0. A friction of 0.6 holds a tyre as the road does.
 - **A mass makes it loose:** it falls, slides, rolls, stacks and is knocked over, and pushes back at the vehicle. A box, a ball, or the
   shape without dents around a mesh, of 64 points at most. `velocity`, `angular` and `impulses` count. `strewn` on the pose has where each is.
 - **What hangs on joints** stays with the `RigidWorld`: a vehicle goes through it. What it hangs on is ground for both, if its mass is
@@ -209,6 +213,7 @@ the rest: `turned`, `sleeve`, `plate`, `bar`, `coil`, a cam's `lobe`, and `cut` 
 
 | Names | What | Default |
 |---|---|---|
+| `leak` | The gap past the rings, in m²: the slower the engine turns, the more gas it loses. 3e-7 is about what a sound engine has | 0 |
 | `discharge` | Flow through throttle and valves, as a part of the ideal | 0.65 |
 | `sparkIdle`, `sparkMore`, `sparkFrom`, `sparkFull` | Degrees before the top at rest, more with speed, between two rpm | 8, 22, 1200, 3500 |
 | `limit` | No spark above this rpm, so that it cannot run away | none |
