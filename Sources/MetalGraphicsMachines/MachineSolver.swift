@@ -90,6 +90,16 @@ public final class MachineSolver {
   /// How long the faces of each dogs swing on each other.
   private var bounce = [Double]()
   private(set) var grounds = [(row: Int, axis: V3)]()
+  /// What writes down how it went when it runs alone, and the sizes of the rows' impulses since they were last taken, for that.
+  var tap: MachineTap?
+  private var heard: UnsafeMutablePointer<Double>?
+  func hear() -> UnsafeMutablePointer<Double> {
+    if let heard { return heard }
+    let p = UnsafeMutablePointer<Double>.allocate(capacity: max(1, nr))
+    p.initialize(repeating: 0, count: max(1, nr))
+    heard = p
+    return p
+  }
   /// Steps taken since `init`, and how many of them had contacts that did not settle.
   public private(set) var steps = 0, unsettled = 0
 
@@ -277,6 +287,7 @@ public final class MachineSolver {
   }
 
   deinit {
+    heard?.deallocate()
     for p in [
       state, controls, acting, position, ratio, curve, fixedMass, mass, lower, load, half, fixed, y, gather, factor, jacobian, gap, room, soft, given,
       push, speedOf, aim, fixedStep, right, pending, energies, meshTables, outside,
@@ -508,7 +519,14 @@ public final class MachineSolver {
     guard seconds > 0, part > 0 else { return }
     let count = max(1, Int((seconds / step).rounded(.up)))
     let h = seconds / Double(count), whole = part >= 1 ? Double(count) : part * Double(count)
-    for _ in 0..<Int(whole) { substep(h) }
+    if let tap {
+      // As many rows as a listener needs, not one for every step.
+      let rows = max(1, Int((seconds * MachineTap.rate).rounded(.up))), every = max(1, count / rows)
+      for i in 0..<Int(whole) {
+        substep(h)
+        if (count - 1 - i) % every == 0 { tap.tell(Double(i + 1) * h) }
+      }
+    } else { for _ in 0..<Int(whole) { substep(h) } }
     let rest = whole - whole.rounded(.down)
     if rest > 1e-9 { substep(h * rest) }
   }
@@ -556,6 +574,7 @@ public final class MachineSolver {
     }
     if footing != nil { moveFooting(h / 2) }
     for r in 0..<nr { state[oF + r] = push[r] / rows[r].theta / h }
+    if let heard { for r in 0..<nr { heard[r] += abs(push[r] / rows[r].theta) } }
     for g in grounds { fromGround += g.axis * push[g.row] }
     if let m = model.manifold { breathe(m, h) }
     for i in 0..<plan.cylinders.count { burn(i, h) }

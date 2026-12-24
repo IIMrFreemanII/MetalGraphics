@@ -43,6 +43,8 @@ public final class MachineGroup {
   private let ownSize: Int
   /// The time between two meetings that the lightest end of a cut shaft can bear.
   let meeting: Double
+  /// What writes down how it went, while it is set. Nothing the machine does depends on it.
+  var tap: MachineTap? { didSet { lone?.tap = tap } }
 
   struct Part {
     let solver: MachineSolver
@@ -349,6 +351,24 @@ public final class MachineGroup {
   public var steps: Int { parts.reduce(chassis?.steps ?? 0) { $0 + $1.solver.steps } }
   public var unsettled: Int { parts.reduce(0) { $0 + $1.solver.unsettled } }
 
+  /// The solver that has a cylinder, a coupling or a body, and its number there.
+  func cylinder(_ i: Int) -> (MachineSolver, Int)? {
+    if let lone { return (0..<lone.plan.cylinders.count).contains(i) ? (lone, i) : nil }
+    return cylinders.indices.contains(i) ? (parts[cylinders[i].part].solver, cylinders[i].index) : nil
+  }
+  func holder(_ coupling: Int) -> (MachineSolver, Int)? {
+    if let lone { return (lone, coupling) }
+    return couplings.indices.contains(coupling) && couplings[coupling].part >= 0 ? (parts[couplings[coupling].part].solver, couplings[coupling].index) : nil
+  }
+  func holder(ofBody i: Int) -> (MachineSolver, Int)? {
+    if let lone { return model.bodies.indices.contains(i) ? (lone, i) : nil }
+    return bodies.indices.contains(i) && bodies[i].part >= 0 ? (parts[bodies[i].part].solver, bodies[i].index) : nil
+  }
+  func acting(_ control: Int) -> UnsafePointer<Double>? {
+    guard model.controls.indices.contains(control) else { return nil }
+    return UnsafePointer((chassis?.acting ?? parts[0].solver.acting) + control)
+  }
+
   // MARK: Steps
 
   /// Runs for a time. A `part` of 0.4 does the first 40% of the same steps, and the last of them in part.
@@ -358,7 +378,10 @@ public final class MachineGroup {
     chassis?.begin(seconds)
     let count = max(1, Int((seconds / meeting - 1e-9).rounded(.up)))
     let h = seconds / Double(count), whole = part >= 1 ? Double(count) : part * Double(count)
-    for _ in 0..<Int(whole) { meet(h, 1) }
+    for i in 0..<Int(whole) {
+      meet(h, 1)
+      tap?.tell(Double(i + 1) * h)
+    }
     let rest = whole - whole.rounded(.down)
     if rest > 1e-9 { meet(h, rest) }
   }

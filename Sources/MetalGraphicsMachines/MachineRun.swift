@@ -28,6 +28,8 @@ public final class MachineRun: @unchecked Sendable {
   private var goal = -1, working = false
   private var watchers = [(Int) -> Void]()
   private let width, size: Int
+  /// What somebody listens for, what it told of the last ticks, and the ticks at which it was steered another way.
+  private var heeded = [MachineSign](), tap: MachineTap?, told = [Int: MachineTold](), turns = [Int]()
   /// The controls that what it does depends on.
   private let felt: [Int]
 
@@ -63,6 +65,8 @@ public final class MachineRun: @unchecked Sendable {
         guard felt.allSatisfy({ scratch[$0] == old[$0] }) else {
           // The state at this tick came from the controls before it; only the first tick's also comes from its own.
           count = tick == 0 ? 0 : tick + 1
+          turns.append(tick)
+          for k in told.keys where k >= tick { told[k] = nil }
           if count > 0 { for i in 0..<width { old[i] = scratch[i] } }
           trail = trail?.cut(after: count - 1)
           break
@@ -104,6 +108,47 @@ public final class MachineRun: @unchecked Sendable {
       solver.advance(seconds(), part: part)
     }
     return (solver.read(), shown)
+  }
+
+  /// Asks it to tell these signs of every tick from now on, for `told`. None: it tells nothing. This changes nothing it does.
+  public func listen(for signs: [MachineSign]) {
+    lock.withLock {
+      guard signs != heeded else { return }
+      heeded = signs
+      tap = signs.isEmpty ? nil : MachineTap(signs, in: solver)
+      told.removeAll()
+    }
+  }
+  /// What it told on its way from a tick to the next one, or nil while it does not know that yet. Ticks that went by long ago or before
+  /// anyone listened are gone through once more.
+  public func told(from tick: Int) -> MachineTold? {
+    lock.withLock {
+      guard let tap, tick >= 0, tick + 1 < count else { return nil }
+      if let t = told[tick] { return t }
+      solver.load(from: states[tick / block] + (tick % block) * size)
+      take(inputs[tick / block] + (tick % block) * width)
+      return tell(tap, tick)
+    }
+  }
+  /// The first tick from which it went another way than what was told before, or nil. `seen` is how many changes the caller knows of.
+  public func changed(since seen: inout Int) -> Int? {
+    lock.withLock {
+      defer { seen = turns.count }
+      return seen < turns.count ? turns[seen...].min() : nil
+    }
+  }
+  /// Goes on from a tick to the next and writes down how.
+  @discardableResult private func tell(_ tap: MachineTap, _ tick: Int) -> MachineTold {
+    let seconds = seconds()
+    tap.begin()
+    solver.tap = tap
+    solver.advance(seconds)
+    solver.tap = nil
+    let t = tap.told(seconds)
+    told[tick] = t
+    // Two seconds are enough for whoever keeps up.
+    if told.count > 300 { for k in told.keys where k < tick - 240 || k > tick + 60 { told[k] = nil } }
+    return t
   }
 
   /// The marks that a vehicle's tyres have left on the road by a tick, or by the last one that is known: the first `count` of a trail.
@@ -181,7 +226,7 @@ public final class MachineRun: @unchecked Sendable {
       let before = count - 1
       solver.load(from: states[before / block] + (before % block) * size)
       take(inputs[before / block] + (before % block) * width)
-      solver.advance(seconds())
+      if let tap { tell(tap, before) } else { solver.advance(seconds()) }
     }
     solver.save(into: states[count / block] + (count % block) * size)
     if let trail {
