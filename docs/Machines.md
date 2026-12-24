@@ -128,7 +128,14 @@ Machine {
   over, so camber, toe and caster are what the drawn points give.
 - **A `Coilover` without `free`** has the spring that lets the vehicle stand as it is drawn, lower only by what its tyres give.
 - **A `Tyre`** holds more the more it slips, up to its `grip`, and then less, down to `sliding`. Braking and turning share it. Its
-  force builds up over the way it rolls, and at a standstill it holds like a spring.
+  force builds up over the way it rolls, and at a standstill it holds like a spring. `pressure` is in bar: a soft one gives more
+  and rolls harder. With a `lean` above 0 it pushes to the side it leans to, by that part of what it does at a slip angle as large.
+- **`Tyre(…heat: TyreHeat())`** warms up. Half of what slipping takes goes into its tread and bending warms the rest; the road and
+  the air cool the tread. It holds best at 80 °C: 95% of that at 50 °C, where it starts, 84% at 20 °C, 88% at 130 °C. `grip` and
+  `sliding` are what it holds at its best. The pressure follows the inside by the gas law. The rubber on the road gets much hotter
+  than the tread while it slides: from 200 °C on it crumbles, and the crumbs carry the heat off. `cold` names a control that has it
+  start as cold as the air. `machineState.vehicle.wheels[…].warmth` has `tread`, `inside`, `contact`, `pressure` and `burns`, the W
+  that crumbs take. How it cools and warms is fitted to a radial tyre on a flat road ([US DOT, Table 19](https://rosap.ntl.bts.gov/view/dot/11691/dot_11691_DS1.pdf)).
 - **`Ground`** is any closed parts of a joint that is no part of the vehicle; a control may turn or slide that joint. Spheres
   are refused. Two that overlap both push, so keep them apart. A vehicle drawn over a slope starts standing on it.
 - **`Differential(ring, left:, right:, holds:, control:)`**: the ring turns at the mean of both, which share its torque. `holds` is
