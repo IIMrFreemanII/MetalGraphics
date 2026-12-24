@@ -28,7 +28,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   case dogs(Dogs), synchro(Synchro), gate(Gate), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
   case chassis(Chassis), wishbones(Wishbones), antiRollBar(AntiRollBar), rack(SteeringRack), ground(Ground), differential(Differential)
   case manifold(Manifold), belt(Belt), driver(Driver)
-  case exhaust(Exhaust), inlet(Inlet)
+  case exhaust(Exhaust), inlet(Inlet), gearCase(GearCase)
 
   /// The joints it acts on. Of two, the first is the one that drives.
   public var joints: [String] {
@@ -71,6 +71,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .driver(let d): [d.engine]
     case .exhaust(let e): [e.joint]
     case .inlet(let i): [i.joint]
+    case .gearCase(let c): [c.joint]
     }
   }
 }
@@ -110,6 +111,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Manifold) -> [MachinePart] { [.manifold(value)] }
   public static func buildExpression(_ value: Exhaust) -> [MachinePart] { [.exhaust(value)] }
   public static func buildExpression(_ value: Inlet) -> [MachinePart] { [.inlet(value)] }
+  public static func buildExpression(_ value: GearCase) -> [MachinePart] { [.gearCase(value)] }
   public static func buildExpression(_ value: AntiRollBar) -> [MachinePart] { [.antiRollBar(value)] }
   public static func buildExpression(_ value: SteeringRack) -> [MachinePart] { [.rack(value)] }
   public static func buildExpression(_ value: Ground) -> [MachinePart] { [.ground(value)] }
@@ -508,6 +510,19 @@ public struct Inlet: Codable, Equatable, Sendable {
     self.length = length
     self.bore = bore
     self.mouth = mouth
+  }
+}
+/// A housing around gears, for its sound alone: its middle, in the space of a joint, and how large it is against the block of a car's engine. All teeth, dogs,
+/// cones and clutches ring in the nearest one, or in the block of an engine that is nearer still. Without any there is one around all of them.
+public struct GearCase: Codable, Equatable, Sendable {
+  public let name, joint: String
+  public let at: SIMD3<Float>
+  public let size: Float
+  public init(_ name: String, _ joint: String, at: SIMD3<Float> = .zero, size: Float = 0.6) {
+    self.name = name
+    self.joint = joint
+    self.at = at
+    self.size = size
   }
 }
 /// Dogs that lock a gear to the shaft it turns on, once what carries them has gone in far enough along the shaft and one of

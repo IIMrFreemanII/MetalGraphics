@@ -5,7 +5,7 @@ import simd
 /// easily and one where it is not. Below its lowest note it hardly sounds at all, as it is stiff.
 ///
 /// The notes and how long they ring are chosen; bolts and oil make that short. How loud: as blocks of car engines are, which let through
-/// some 105 dB less than there is in a cylinder at 500 Hz, and 87 dB less at 2 kHz.
+/// some 110 dB less than there is in a cylinder at 500 Hz, 100 dB less at 1 kHz and 88 dB less from 2 to 4 kHz.
 struct CaseSound {
   typealias Notes = SIMD16<Float>
   /// Kept: the last two pushes and the last two swings of every note.
@@ -13,7 +13,7 @@ struct CaseSound {
   private let k, a1, a2, loud: Notes
 
   /// `size` is how large it is against the block of a car's engine: a smaller one rings higher. `gain`: Pa at 1 m for a push of 1 N where it sounds best, from
-  /// 1.5 to 5 kHz. At 500 Hz it is a tenth of that.
+  /// 1.8 to 5 kHz. At 1 kHz it is a quarter of that, at 500 Hz a thirtieth.
   init(_ memory: SoundMemory, size: Double, gain: Double, damping: Double = 0.045, seed: Int = 0) {
     at = memory.takeWide(4 * 8)
     var k = Notes.zero, a1 = k, a2 = k, loud = k
@@ -25,7 +25,7 @@ struct CaseSound {
       a1[i] = Float(2 * (w * w - 1) / d)
       a2[i] = Float((1 - 2 * z * w + w * w) / d)
       // Low ones send out little, and little gets to the high ones.
-      loud[i] = Float(gain * 0.105 * (i % 2 == 0 ? 1 : -1) * own / 1500 / (1 + pow(own / 3200, 3)))
+      loud[i] = Float(gain * 0.12 * (i % 2 == 0 ? 1 : -1) * pow(own / 2000, 2.5) / (1 + pow(own / 3000, 4.5)))
     }
     (self.k, self.a1, self.a2, self.loud) = (k, a1, a2, loud)
   }

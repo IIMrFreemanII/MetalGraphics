@@ -7,8 +7,10 @@ struct IntakePipes {
   private var runners: [WavePipe], throat: WavePipe
   private var mouth: OpenEnd, sound: MouthSound
   /// Kept: the chamber's pressure and that by which the pipes were filled, what went out at the mouth last, how much mass came in in all, and what
-  /// runs through the throttle. Then, for one sample, the waves at all ends.
-  private let chamber, last, waves, hiss: Int
+  /// runs through the throttle. Then, for one sample, the waves at all ends. And how far the throttle's plate has got.
+  private let chamber, last, waves, hiss, plate: Int
+  /// The plate has weight: it follows whoever moves it in about a hundredth of a second, and does not stop the air at once.
+  private static let follows = 1 - exp(-1 / (0.006 * Air.rate))
   private let noise: SoundNoise
   private let volume: Double, slit: Double
   static let heat = 293.0
@@ -25,6 +27,7 @@ struct IntakePipes {
     last = memory.take(2)
     waves = memory.take(2 * count + 2)
     hiss = memory.take(2)
+    plate = memory.take(2)
     noise = SoundNoise(memory, seed: 2)
     self.volume = volume
     slit = .pi * tube.bore
@@ -54,8 +57,12 @@ struct IntakePipes {
   @inline(__always) func wave(_ m: UnsafeMutablePointer<Double>, _ h: Int) -> Double { m[waves + runners.count + h] }
 
   /// So much comes back out of every valve, in m³/s of the pipe's air, with the throttle so far open, in m². Gives the pressure at 1 m from the mouth.
-  @inline(__always) mutating func go(_ m: UnsafeMutablePointer<Double>, _ enters: UnsafePointer<Double>, opening: Double) -> Double {
-    let n = runners.count, ends = m + waves, starts = ends + n, over = m[chamber] - PipeGas.around
+  @inline(__always) mutating func go(_ m: UnsafeMutablePointer<Double>, _ enters: UnsafePointer<Double>, opening wanted: Double) -> Double {
+    let p = m + plate
+    if p[1] == 0 { (p[0], p[1]) = (wanted, wanted) }
+    p[0] += Self.follows * (wanted - p[0])
+    p[1] += Self.follows * (p[0] - p[1])
+    let opening = p[1], n = runners.count, ends = m + waves, starts = ends + n, over = m[chamber] - PipeGas.around
     var gains = 0.0
     for h in 0..<n {
       let pipe = runners[h], flow = through(2 * ends[h] - over, pipe.impedance, pipe.gas.density / (4 * pipe.area * pipe.area))

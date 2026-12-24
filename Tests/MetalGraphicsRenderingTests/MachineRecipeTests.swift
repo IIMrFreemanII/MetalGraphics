@@ -1,6 +1,8 @@
-import MetalGraphicsRendering
+import MetalGraphicsMachines
 import XCTest
 import simd
+
+@testable import MetalGraphicsRendering
 
 final class MachineRecipeTests: XCTestCase {
   // MARK: Gears
@@ -609,5 +611,94 @@ final class MachineRecipeTests: XCTestCase {
       if (try? SurfaceModel(disc).geometry(creaseAngle: 32).mesh()) == nil { refused.append("disc \(from)") }
     }
     XCTAssertEqual(refused, [])
+  }
+
+  // MARK: Pipes
+
+  /// One cylinder in an engine that stands turned a quarter about y, a metre off.
+  private func single(_ words: [MachinePart], silencer: Bool = true) -> Assembly {
+    Assembly("Single") {
+      if silencer { RigControl("Silencer", on: true) }
+      Joint("base")
+      Joint("engine", parent: "base", at: [1, 0.5, 0], rotation: [0, 90, 0])
+      Joint("crank", parent: "engine", axis: [0, 0, 1])
+      Joint("rod", parent: "crank", at: [0, 0.04, 0], axis: [0, 0, 1])
+      Joint("piston", parent: "engine", at: [0, 0.18, 0], axis: [0, 1, 0], kind: .slide)
+      Part("wheel", .box, on: "crank", size: [0.1, 0.1, 0.03])
+      Part("stick", .box, on: "rod", size: [0.02, 0.14, 0.02])
+      Part("head", .box, on: "piston", size: [0.08, 0.05, 0.08])
+      Machine {
+        Rod("rod", on: "crank", to: "piston", length: 0.14)
+        Cylinder("piston", bore: 0.08, compression: 9)
+        words
+      }
+    }
+  }
+  private func voiced(_ words: [MachinePart]) throws -> (voice: MachineVoice.Engine, model: MachineModel) {
+    let model = try XCTUnwrap(AssemblyDefinition(source: "", recipe: single(words)).machine).model
+    return (try XCTUnwrap(model.voice.engine), model)
+  }
+  private func near(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertLessThan(simd_distance(a, b), 1e-5, "\(what): \(a), not \(b)", file: file, line: line)
+  }
+  private var pieces: [Exhaust.Piece] { [.init(0.3, bore: 0.04), .init(0.4, bore: 0.045, can: 0.12)] }
+
+  func testAnExhaustAndAnInletArriveInTheMachinesSpace() throws {
+    let (voice, model) = try voiced([
+      .exhaust(Exhaust("engine", pieces, mouth: [0.2, 0, -1], silencer: "Silencer", end: [0.1, 0, -0.3], way: [0, 0, -2])),
+      .inlet(Inlet("engine", length: 0.09, bore: 0.035, mouth: [0, 0.3, 0.2])),
+    ])
+    XCTAssertEqual(voice.pipes.map(\.length), [0.3, 0.4].map { Double(Float($0)) })
+    XCTAssertEqual(voice.pipes.map(\.bore), [0.04, 0.045].map { Double(Float($0)) })
+    XCTAssertNil(voice.pipes[0].can)
+    XCTAssertEqual(try XCTUnwrap(voice.pipes[1].can), 0.12, accuracy: 1e-6)
+    near(voice.mouth, [0, 0.5, -0.2], "the mouth")
+    near(voice.end, [0.7, 0.5, -0.1], "the end")
+    near(voice.way, [-1, 0, 0], "the way")
+    near(voice.inlet, [1.2, 0.8, 0], "the inlet")
+    near(voice.block, [1, 0.68, 0], "the block")
+    XCTAssertEqual(voice.throat.length, 0.09, accuracy: 1e-6)
+    XCTAssertEqual(voice.throat.bore, 0.035, accuracy: 1e-6)
+    let silencer = try XCTUnwrap(voice.silencer)
+    XCTAssertEqual(model.controls[silencer].name, "Silencer")
+    XCTAssertTrue(model.drawn.contains(silencer), "a new value of it is taken though the machine does not move by it")
+  }
+
+  func testAnExhaustWithoutAWayBlowsFromItsEndTowardsItsMouth() throws {
+    let (voice, _) = try voiced([.exhaust(Exhaust("engine", pieces, mouth: [0, 0, -1], end: [0, 0, -0.5]))])
+    near(voice.way, [-1, 0, 0], "the way")
+    XCTAssertNil(voice.silencer)
+  }
+
+  func testWithoutTheWordsAnEngineStillHasAVoice() throws {
+    let (voice, _) = try voiced([])
+    XCTAssertFalse(voice.pipes.isEmpty)
+    XCTAssertTrue(voice.pipes.allSatisfy { $0.length > 0 && $0.bore > 0 })
+    XCTAssertTrue(voice.pipes.contains { $0.can != nil }, "silenced")
+    XCTAssertGreaterThan(voice.header.length, 0)
+    XCTAssertGreaterThan(voice.runner.length, 0)
+    XCTAssertGreaterThan(voice.throat.bore, 0)
+    XCTAssertGreaterThan(voice.volume, 0)
+    XCTAssertNil(voice.silencer)
+    XCTAssertEqual(simd_length(voice.way), 1, accuracy: 1e-6)
+    XCTAssertGreaterThan(simd_distance(voice.mouth, voice.block), 0.1)
+  }
+
+  func testPipesThatCannotWorkSayWhy() {
+    func message(_ words: [MachinePart]) -> String {
+      do {
+        _ = try AssemblyDefinition(source: "", recipe: single(words))
+        return ""
+      } catch { return error.localizedDescription }
+    }
+    let good = MachinePart.exhaust(Exhaust("engine", pieces, mouth: [0, 0, -1], silencer: "Silencer"))
+    XCTAssertEqual(message([good]), "")
+    let lost = message([.exhaust(Exhaust("engine", pieces, mouth: [0, 0, -1], silencer: "Muffler"))])
+    XCTAssertTrue(lost.contains("Muffler"), lost)
+    XCTAssertTrue(message([good, good]).contains("one Exhaust"), message([good, good]))
+    XCTAssertTrue(message([.exhaust(Exhaust("tail", pieces, mouth: .zero))]).contains("tail"))
+    XCTAssertTrue(message([.exhaust(Exhaust("engine", [], mouth: .zero))]).contains("Exhaust"))
+    XCTAssertTrue(message([.exhaust(Exhaust("engine", [.init(0, bore: 0.04)], mouth: .zero))]).contains("length"))
+    XCTAssertTrue(message([.inlet(Inlet("engine", length: 0.1, bore: 0, mouth: .zero))]).contains("bore"))
   }
 }

@@ -18,7 +18,8 @@ struct ExhaustPipes {
   /// Parts of the speed's pressure that are lost: where pipes meet, where one widens into a can, where it narrows again, and along the wall
   /// for each length as long as the pipe is wide.
   private static let meets = 0.4, widens = 0.3, narrows = 0.3, wall = 0.025
-  private static let cold = 288.0, start = 700.0
+  /// K that the pipes' walls have, and what is in them at first.
+  private static let cold = 380.0, start = 700.0
 
   init(_ memory: SoundMemory, count: Int, header: MachineVoice.Tube, chain tubes: [MachineVoice.Tube]) {
     headers = (0..<count).map { _ in WavePipe(memory, length: header.length, bore: header.bore) }
@@ -54,25 +55,27 @@ struct ExhaustPipes {
   /// The gas is as hot as it comes, less what the pipes take on its way. `heat` and `flow` say how hot it leaves a cylinder and how much, in kg/s.
   mutating func warm(_ m: UnsafeMutablePointer<Double>, _ seconds: Double, _ count: Int, heat: (Int) -> Double, flow: (Int) -> Double) {
     let share = 1 - exp(-seconds / 0.2)
-    var mean = 0.0, all = 1e-9
+    var mean = 0.0, all = 1e-9, runs = 0.0
     for h in headers.indices {
       let at = m + heats + h, was = at.pointee, weight = min(1, max(0, flow(h)) / 0.03), much = 1e-6 + abs(m[flows + 2 * h + 1])
-      at.pointee += min(1, share * weight * 3) * (Self.cooled(heat(h), headers[h].length / headerBore) - was)
+      at.pointee += min(1, share * weight * 3) * (Self.cooled(heat(h), headers[h].length / headerBore, max(0, m[flows + 2 * h + 1]) * headers[h].gas.density) - was)
       headers[h].ramp(from: PipeGas(was), to: PipeGas(at.pointee), over: count)
       mean += at.pointee * much
       all += much
+      runs += max(0, m[flows + 2 * h + 1]) * headers[h].gas.density
     }
     var now = mean / all
     for c in 0..<pieces {
       let at = m + heats + headers.count + c, was = at.pointee
-      now = Self.cooled(now, chain[c].length / bores[c])
+      now = Self.cooled(now, chain[c].length / bores[c], runs)
       at.pointee += share * (now - was)
       chain[c].ramp(from: PipeGas(was), to: PipeGas(at.pointee), over: count)
     }
     mouth.fit(chain[pieces - 1])
     sound.fit(bore: bores[pieces - 1])
   }
-  private static func cooled(_ kelvin: Double, _ lengths: Double) -> Double { cold + (kelvin - cold) * exp(-0.008 * lengths) }
+  /// So warm after so many times a pipe's width. The less gas goes through, in kg/s, the more its walls take from each part of it.
+  private static func cooled(_ kelvin: Double, _ lengths: Double, _ runs: Double) -> Double { cold + (kelvin - cold) * exp(-0.006 * lengths * (1 + 0.007 / max(1e-5, runs))) }
 
   /// Takes what has come to all ends. Then `wave` is what stands before a cylinder's valve.
   @inline(__always) func arrive(_ m: UnsafeMutablePointer<Double>) {

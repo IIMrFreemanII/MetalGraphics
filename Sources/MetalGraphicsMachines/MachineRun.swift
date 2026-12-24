@@ -220,7 +220,14 @@ public final class MachineRun: @unchecked Sendable {
     if burns.count > tick + 1 { burns[tick + 1] = next } else { burns.append(next) }
     return (burns[tick], next)
   }
-  public func burnt(_ tick: Int) -> (new: Bool, waits: Float, warmth: Float, kg: Float) { lock.withLock { (burns[tick].begins(within: 1.0 / 120), burns[tick].waits, burns[tick].warmth, burns[tick].burnt) } }
+  /// The machine's own seconds from the tick before to this one.
+  private func long(_ tick: Int) -> Double {
+    (model.timeScale.map { min(1, max(0.0001, inputs[(tick - 1) / block][((tick - 1) % block) * width + $0])) } ?? 1) / Self.rate
+  }
+  /// What burns in the exhaust at a tick, for tests: whether a bang began since the one before, the kg of mixture that wait, how many K the pipe has, and the kg of the last bang.
+  package func burnt(_ tick: Int) -> (new: Bool, waits: Float, warmth: Float, kg: Float) {
+    lock.withLock { (tick > 0 && burns[tick].begins(within: long(tick)), burns[tick].waits, burns[tick].warmth, burns[tick].burnt) }
+  }
   /// The flames at the end of an engine's exhaust at a tick, or at the last one that is known, where a `MachineVoice` has its places.
   /// They are added to `out`.
   public func flames(at tick: Int, into out: inout [SmokePuff]) {
@@ -228,8 +235,10 @@ public final class MachineRun: @unchecked Sendable {
       guard breathes, count > 0, let pipe = model.voice.engine else { return }
       let last = min(tick, count - 1)
       var age: Float = 0
-      for k in stride(from: last, to: max(0, last - 400), by: -1) {
-        let long = (model.timeScale.map { min(1, max(0.0001, inputs[(k - 1) / block][((k - 1) % block) * width + $0])) } ?? 1) / Self.rate
+      // As far back as the last bang began: that every tick knows.
+      for k in stride(from: last, to: max(0, last - 4000), by: -1) {
+        guard burns[k].burnt > 0, age + burns[k].age < 0.1 else { break }
+        let long = long(k)
         if burns[k].begins(within: long) {
           burns[k].flame(age + burns[k].age, pipe, silenced: pipe.silencer.map { inputs[last / block][(last % block) * width + $0] > 0.5 } ?? true, seed: k, into: &out)
         }

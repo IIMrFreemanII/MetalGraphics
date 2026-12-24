@@ -11,6 +11,8 @@ public enum MachineSign: Hashable, Sendable {
   case place(Int), speed(Int)
   /// The size of all pushes of a coupling, in N or N·m: the mean since it was told last, so that no knock is missed.
   case force(Int)
+  /// The push in N between the faces of dogs that are not in yet, a mean like `force`.
+  case faces(Int)
   /// A control as the rider or the driver has it.
   case control(Int)
   /// kg of mixture that burn in the exhaust in a second.
@@ -71,6 +73,7 @@ final class MachineTap {
       case .speed(let i): group.wire(i).map { .number($0.speed) } ?? .nothing
       case .force(let i):
         group.holder(i).map { s, k in .mean(s.hear(), (0..<s.nr).filter { s.rows[$0].coupling == k }) } ?? .nothing
+      case .faces(let i): group.holder(i).flatMap { s, k in s.faces(k).map { .mean(s.hear(), [$0]) } } ?? .nothing
       case .control(let i): group.acting(i).map { .number($0) } ?? .nothing
       case .afterBurn: .nothing
       }

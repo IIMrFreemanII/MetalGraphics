@@ -16,6 +16,10 @@ struct SoundSpan {
   }
   /// As it is at the end.
   @inline(__always) func last(_ channel: Int) -> Double { rows.2[channel] }
+  /// Whether next to nothing is told of it here.
+  @inline(__always) func quiet(_ channel: Int) -> Bool {
+    abs(rows.0[channel]) + abs(rows.1[channel]) + abs(rows.2[channel]) + abs(rows.3[channel]) < 1e-3
+  }
   var seconds: Double { times[2] - times[1] }
 
   /// What rows at these times count at a time between the second and the third.

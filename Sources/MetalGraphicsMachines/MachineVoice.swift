@@ -24,8 +24,8 @@ public struct MachineVoice: Equatable, Sendable {
     public var way: SIMD3<Double>
     /// The pipe to each cylinder, the chamber before them in m³, and the throat in front of it that ends in the open.
     public var runner: Tube, volume: Double, throat: Tube, inlet: SIMD3<Double>
-    /// The middle of its cylinders.
-    public var block: SIMD3<Double>
+    /// The middle of its cylinders, and the couplings that shake its block: teeth, dogs, cones and clutches.
+    public var block: SIMD3<Double>, works: [Int] = []
     public init(
       header: Tube, pipes: [Tube], mouth: SIMD3<Double>, silencer: Int? = nil, end: SIMD3<Double>? = nil, way: SIMD3<Double>? = nil, runner: Tube, volume: Double, throat: Tube,
       inlet: SIMD3<Double>, block: SIMD3<Double> = .zero
@@ -43,6 +43,22 @@ public struct MachineVoice: Equatable, Sendable {
       self.block = block
     }
   }
+  /// A housing that rings with the teeth, dogs, cones and clutches in it. `size` is how large it is against the block of a car's engine.
+  public struct Case: Equatable, Sendable {
+    public var name: String, place: SIMD3<Double>, size: Double
+    /// Those couplings, by their places in the model.
+    public var works: [Int]
+    public init(_ name: String, place: SIMD3<Double>, size: Double = 0.6, works: [Int]) {
+      self.name = name
+      self.place = place
+      self.size = size
+      self.works = works
+    }
+  }
   public var engine: Engine?
-  public init(engine: Engine? = nil) { self.engine = engine }
+  public var cases: [Case]
+  public init(engine: Engine? = nil, cases: [Case] = []) {
+    self.engine = engine
+    self.cases = cases
+  }
 }

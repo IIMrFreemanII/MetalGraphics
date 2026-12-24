@@ -106,6 +106,8 @@ public final class MachineSolver {
     heard = p
     return p
   }
+  /// The row of the faces of the dogs that a coupling is.
+  func faces(_ coupling: Int) -> Int? { (0..<dogCount).first { rows[dogs[$0].flanks].coupling == coupling }.map { dogs[$0].faces } }
   /// Steps taken since `init`, and how many of them had contacts that did not settle.
   public private(set) var steps = 0, unsettled = 0
 

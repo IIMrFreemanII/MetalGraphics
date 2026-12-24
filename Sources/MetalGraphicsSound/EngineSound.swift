@@ -39,12 +39,14 @@ struct EngineSound {
 
   /// Pa at 1 m from the block for a N on a piston, and how much better a valve's seat does that. By what is known of car engines at 1 m: some 60 dB(A) idling,
   /// 80 at half their speed and 95 at full.
+  /// How warm a cylinder's walls are, in K, and the kg of gas for each m² of them that come to that in a sample: at 200 W for each m² and K.
+  private static let wall = 430.0, walls = 200 / 820 / Air.rate
   private static let rings = 5e-3, taps = 1.5
 
-  /// Adds the pressures at 1 m from both mouths and from the block, in Pa, for every sample of a span.
+  /// Adds the pressures at 1 m from both mouths and from the block, in Pa, for every sample of a span. `pushed` is what else shakes the block.
   mutating func play(
     _ m: UnsafeMutablePointer<Double>, _ span: SoundSpan, exhaust out: UnsafeMutablePointer<Double>, intake into: UnsafeMutablePointer<Double>,
-    block around: UnsafeMutablePointer<Double>
+    block around: UnsafeMutablePointer<Double>, pushed: UnsafePointer<CaseSound.Notes>
   ) {
     let count = span.count, n = cylinders.count
     guard count > 0 else { return }
@@ -53,7 +55,7 @@ struct EngineSound {
     exhaust.warm(m, span.seconds, count, heat: { own[$0 * Self.each + 1] }, flow: { outs[$0] * pipes.gas($0).density })
     intake.fill(m, count)
     for i in 0..<count {
-      var push = CaseSound.Notes.zero
+      var push = pushed[i]
       for c in 0..<n {
         push += pushes[c] * Float((span.value(cylinders[c].pressure, i) - PipeGas.around) * cylinders[c].area)
         var knock = 0.0
@@ -86,6 +88,9 @@ struct EngineSound {
         mass -= goes + returns
         energy -= kappa * (goes * (goes > 0 ? heat : exhaust.gas(c).heat) + returns * (returns > 0 ? heat : IntakePipes.heat))
         mass = max(1e-8, mass)
+        // Its walls take heat, from thin gas most of it: else the same gas would get hotter with every turn that goes in and out.
+        let takes = Self.walls * (2 * k.area + 3.5 * volume / k.area.squareRoot())
+        energy += (Self.wall - energy / mass) * min(0.5 * mass, takes)
         (g[0], g[1], g[2]) = (mass, min(4000, max(150, energy / mass)), volume)
       }
       out[i] += exhaust.go(m, outs, grows: max(0, span.value(burns, i)) * ExhaustPipes.bang)

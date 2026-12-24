@@ -7,7 +7,7 @@ extension MachineBuild {
   static func voice(
     _ machine: Machine, _ model: MachineModel, at: [Frame], bodies: [Int], index: [String: Int], slot: (String?) throws -> Int?
   ) throws -> MachineVoice {
-    var out = MachineVoice(), exhaust: Exhaust?, inlet: Inlet?
+    var out = MachineVoice(), exhaust: Exhaust?, inlet: Inlet?, cases = [GearCase]()
     for part in machine.parts {
       switch part {
       case .exhaust(let e):
@@ -19,6 +19,9 @@ extension MachineBuild {
       case .inlet(let i):
         guard i.length > 0, i.bore > 0 else { throw StudioError.invalid("The Inlet of \(i.joint) needs a length and a bore.") }
         inlet = i
+      case .gearCase(let c):
+        guard c.size > 0.05, c.size < 20, !cases.contains(where: { $0.name == c.name }) else { throw StudioError.invalid("The GearCase \(c.name) needs a name of its own and a size.") }
+        cases.append(c)
       default: break
       }
     }
@@ -48,6 +51,28 @@ extension MachineBuild {
         header: header, pipes: pipes, mouth: mouth, silencer: try slot(exhaust?.silencer), end: end, way: way, runner: runner, volume: volume, throat: front, inlet: inlets,
         block: block)
     }
+    out.cases = cases.map { .init($0.name, place: place($0.joint, $0.at), size: Double($0.size), works: []) }
+    // What works with teeth, dogs, cones or plates rings in the housing next to it.
+    let works = model.couplings.indices.compactMap { i in Self.works(model.couplings[i]).map { (i, $0.reduce(SIMD3<Double>.zero) { $0 + at[bodies[$1]].p.double } / Double($0.count)) } }
+    if out.engine == nil, out.cases.isEmpty, !works.isEmpty {
+      out.cases = [.init("Gears", place: works.reduce(.zero) { $0 + $1.1 } / Double(works.count), works: [])]
+    }
+    for (i, p) in works {
+      let near = out.cases.indices.min { simd_distance(out.cases[$0].place, p) < simd_distance(out.cases[$1].place, p) }
+      if let e = out.engine, near.map({ simd_distance(e.block, p) < simd_distance(out.cases[$0].place, p) }) ?? true { out.engine!.works.append(i) } else { out.cases[near!].works.append(i) }
+    }
+    out.cases.removeAll { $0.works.isEmpty }
     return out
+  }
+  /// The bodies between which something of a coupling is heard.
+  private static func works(_ c: MachineCoupling) -> [Int]? {
+    switch c {
+    case .gears(let g): [g.first, g.second]
+    case .dogs(let d): [d.gear, d.shaft]
+    case .synchro(let s): [s.gear, s.shaft]
+    case .clutch(let a, let b, _, _), .pulledClutch(let a, let b, _, _, _): [a, b]
+    case .notches(let a, _, _): [a]
+    default: nil
+    }
   }
 }

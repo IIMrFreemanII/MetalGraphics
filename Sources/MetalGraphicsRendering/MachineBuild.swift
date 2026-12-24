@@ -135,7 +135,7 @@ struct MachineBuild: Sendable {
       }
       switch part {
       case .housing, .weight, .start, .cylinder, .manifold, .follow, .antiRollBar: break
-      case .exhaust, .inlet: _ = try link(part.joints[0])
+      case .exhaust, .inlet, .gearCase: _ = try link(part.joints[0])
       case .chassis(let c):
         guard chassis == nil else { throw fail("The machine has two chassis, \(ids[chassis!.link]) and \(c.joint).") }
         chassis = (try link(c.joint), c)
@@ -389,7 +389,7 @@ struct MachineBuild: Sendable {
         manifold = MachineManifold(
           throat: Double(m.throat), volume: Double(m.volume), idle: Double(m.idle), throttle: try slot(m.throttle), silencer: Double(m.silencer))
         continue
-      case .housing, .weight, .start, .follow, .chassis, .wishbones, .antiRollBar, .rack, .ground, .driver, .exhaust, .inlet: continue
+      case .housing, .weight, .start, .follow, .chassis, .wishbones, .antiRollBar, .rack, .ground, .driver, .exhaust, .inlet, .gearCase: continue
       case .differential(let d):
         next = .differential(try body(d.joint), try body(d.left), try body(d.right), stiffness: Double(d.stiffness), holds: Double(d.holds), control: try slot(d.control))
         forces.append("Differential " + d.joint)

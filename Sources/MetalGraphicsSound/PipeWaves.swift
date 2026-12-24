@@ -49,10 +49,12 @@ struct WaveLine {
     let edge = (7 * (s[Self.two] + s[Self.one]) - (s[Self.three] + p)) / 12
     s[Self.sum] += s[Self.two]
     (s[Self.three], s[Self.two], s[Self.one]) = (s[Self.two], s[Self.one], p)
-    let sooner = min(delay - 3, max(-delay, steep * edge))
-    let t1 = n - 1 + delay - sooner, sum1 = s[Self.sum] - sooner * edge / 2
+    // Three samples at least, and exactly: a rounding error less, and one that is due would be missing.
+    let takes = max(3, delay - max(-delay, steep * edge)), sooner = delay - takes
+    let t1 = n - 1 + takes, sum1 = s[Self.sum] - sooner * edge / 2
     let t0 = s[Self.time], sum0 = s[Self.meets], p0 = s[Self.slope], long = t1 - t0
-    var k = min(t0, t1).rounded(.up)
+    // What came in already is not touched: it would come in once more when the ring goes round.
+    var k = max(n + 2, min(t0, t1).rounded(.up))
     let last = max(t0, t1)
     while k <= last {
       let u = abs(long) > 1e-9 ? (k - t0) / long : 1, v = 1 - u

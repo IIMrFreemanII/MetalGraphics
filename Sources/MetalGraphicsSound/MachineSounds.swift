@@ -20,6 +20,11 @@ final class MachineSounds {
   private let memory = SoundMemory()
   private var engine: (sound: EngineSound, voice: MachineVoice.Engine, exhaust: Int, intake: Int, block: Int)?
   private let silencer: Int?
+  /// What works in the block, and every other housing.
+  private var works: GearSound?
+  private var cases = [(sound: CaseSound, works: GearSound, place: SIMD3<Double>, source: Int)]()
+  /// Pa at 1 m for a N on a housing of gears: chosen, less than an engine's block, as it is small and hangs in rubber.
+  private static let rings = 1.5e-3
   /// Which signs are means over the time since the row before.
   private let means: [Bool]
 
@@ -64,11 +69,17 @@ final class MachineSounds {
       engine = (
         EngineSound(memory, columns, throttle: ear.hears(.throttleOpening(0)), silencer: silencer, burns: ear.hears(.afterBurn), v),
         v, source("Exhaust", .exhaust), source("Intake", .intake), source("Engine", .engine))
+      works = GearSound(memory, &ear, model, works: v.works, seed: 1)
+    }
+    if tone == nil {
+      for (i, c) in model.voice.cases.enumerated() {
+        cases.append((CaseSound(memory, size: c.size, gain: Self.rings, seed: i + 5), GearSound(memory, &ear, model, works: c.works, seed: i + 5), c.place, source(c.name, .gears)))
+      }
     }
     self.sources = sources
     self.silencer = silencer
     signs = ear.signs
-    means = signs.map { if case .force = $0 { true } else { false } }
+    means = signs.map { if case .force = $0 { true } else if case .faces = $0 { true } else { false } }
     rows = [Double](repeating: 0, count: 4 * signs.count)
     short = [Double](repeating: 0, count: signs.count)
     weights = .allocate(capacity: Self.most)
@@ -76,9 +87,11 @@ final class MachineSounds {
     small = .allocate(capacity: Self.most * max(1, sources.count))
   }
   private let weights: UnsafeMutablePointer<SIMD4<Double>>
+  private let pushes = UnsafeMutablePointer<CaseSound.Notes>.allocate(capacity: MachineSounds.most)
   private let sound: UnsafeMutablePointer<Double>, small: UnsafeMutablePointer<Float16>
   deinit {
     weights.deallocate()
+    pushes.deallocate()
     sound.deallocate()
     small.deallocate()
   }
@@ -91,6 +104,7 @@ final class MachineSounds {
       if source == e.intake { at = e.voice.inlet }
       if source == e.block { at = e.voice.block }
     }
+    for c in cases where c.source == source { at = c.place }
     return told.frame.map { $0.position + $0.turn.act(at) } ?? at
   }
 
@@ -141,7 +155,16 @@ final class MachineSounds {
         let base = p.baseAddress!
         let span = SoundSpan(rows: (base, base + w, base + 2 * w, base + 3 * w), times: times, weights: weights, count: n)
         if let (_, _, exhaust, intake, block) = engine {
-          engine!.sound.play(memory.values, span, exhaust: sound + exhaust * Self.most, intake: sound + intake * Self.most, block: sound + block * Self.most)
+          pushes.update(repeating: .zero, count: n)
+          works?.play(memory.values, span, into: pushes)
+          engine!.sound.play(
+            memory.values, span, exhaust: sound + exhaust * Self.most, intake: sound + intake * Self.most, block: sound + block * Self.most, pushed: pushes)
+        }
+        for c in cases {
+          pushes.update(repeating: .zero, count: n)
+          c.works.play(memory.values, span, into: pushes)
+          let out = sound + c.source * Self.most
+          for i in 0..<n { out[i] += c.sound.ring(memory.values, pushes[i]) }
         }
         if let tone { for i in 0..<n { sound[i] = sin(2 * .pi * tone * Double(clock + i) / Air.rate) } }
       }

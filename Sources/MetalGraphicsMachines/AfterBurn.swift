@@ -51,7 +51,7 @@ public struct AfterBurn: Equatable, Sendable {
         next.age = min(long, -next.fuse)
         next.lasts = 0.003 + 0.007 * chance()
       }
-    } else if next.waits > Self.least, next.warmth > Self.hot || spent.w > 1e-5, next.age > lasts + 0.004, chance() < 1 - exp(-Self.often * long) {
+    } else if next.waits > Self.least, next.warmth > Self.hot || spent.w > 1.2e-3 * seconds, next.age > lasts + 0.004, chance() < 1 - exp(-Self.often * long) {
       next.fuse = 0.002 + 0.006 * chance()
     }
     return next
