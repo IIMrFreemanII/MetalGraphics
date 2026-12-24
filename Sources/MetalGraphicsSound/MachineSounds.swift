@@ -29,6 +29,8 @@ final class MachineSounds {
   private var things = [(sound: ThingSound, source: Int)]()
   /// Where each source is on the machine. What lies about is where it is told to be.
   private var spots = [SIMD3<Double>]()
+  /// The same for whoever wants to know what sounds near a part, by source: an exhaust ends in two places, with and without its silencer. None for what lies about.
+  let rests: [[SIMD3<Double>]]
   /// Pa at 1 m for a N on a housing of gears: chosen, less than an engine's block, as it is small and hangs in rubber.
   private static let rings = 1.5e-3
   /// Which signs are means over the time since the row before.
@@ -105,6 +107,8 @@ final class MachineSounds {
       }
     }
     self.spots = spots
+    let ends = engine.flatMap { e in e.voice.silencer.map { _ in (e.exhaust, e.voice.end) } }, first = things.first?.source ?? sources.count
+    rests = spots.indices.map { s in s >= first ? [] : ends.map { $0.0 == s ? [spots[s], $0.1] : [spots[s]] } ?? [spots[s]] }
     self.sources = sources
     self.silencer = silencer
     signs = ear.signs

@@ -36,7 +36,7 @@ private func steady(ignition: Double = 1, silencer: Double = 1, throttle: Double
 
 /// What the three sources give over some seconds, once it has settled.
 private struct Sounds {
-  var exhaust: [Float], intake: [Float], engine: [Float]
+  var track: SoundTrack, exhaust: [Float], intake: [Float], engine: [Float]
   var all: [[Float]] { [exhaust, intake, engine] }
   /// dB(A) of each, and of all together.
   var weighted: [Double] { all.map { SoundMeasure($0).weighted } }
@@ -49,7 +49,7 @@ private func sounds(_ rpm: Double, _ hand: @escaping Hand, ticks: Int = 240, fro
   XCTAssertTrue(track.work(to: ticks))
   let count = ticks * 400 - from
   func one(_ name: String) throws -> [Float] { samples(track, try XCTUnwrap(track.sources.firstIndex { $0.name == name }), from: from, count: count) }
-  return Sounds(exhaust: try one("Exhaust"), intake: try one("Intake"), engine: try one("Engine"))
+  return Sounds(track: track, exhaust: try one("Exhaust"), intake: try one("Intake"), engine: try one("Engine"))
 }
 
 private func noise(_ count: Int) -> [Double] {
@@ -151,6 +151,16 @@ final class EngineSoundTests: XCTestCase {
     measured("block dB(A): 1500 rpm \(slow), 4000 rpm \(fast); at 3000 rpm fired \(fired), motored \(motored)")
     XCTAssertGreaterThan(fired, motored)
     XCTAssertGreaterThan(fast, slow)
+  }
+
+  func testItsTurnsAndItsFiringAreKnown() throws {
+    let s = try sounds(3000, steady())
+    let notes = s.track.notes(at: 200)
+    XCTAssertEqual(notes.map(\.kind), [.turns, .firing])
+    let turns = abs(s.track.run.reading(at: 200).reading.speeds[0]) / (2 * .pi)
+    XCTAssertEqual(turns, 50, accuracy: 2)
+    XCTAssertEqual(notes[0].hertz, turns, accuracy: 0.01)
+    XCTAssertEqual(notes[1].hertz, turns * Double(s.track.run.model.couplings.filter { if case .cylinder = $0 { true } else { false } }.count) / 2, accuracy: 0.01)
   }
 
   func testWithoutASilencerTheExhaustIsLouder() throws {

@@ -318,12 +318,13 @@ final class LooseSolver {
         }
       }
       guard !sleeps(i) else { continue }
-      if let heard, force[i] != .zero { heard[i] += simd_length(force[i] + gravity * t.mass) * h }
       let turn = frames[i].turn, back = turn.transpose, was = back * vector(i, Self.spin)
       let v = vector(i, Self.flow) + (gravity + force[i] / t.mass) * h
       let w = turn * (was + t.light * (back * torque[i] - simd_cross(was, t.inertia * was)) * h), half = w * (h / 2)
       let x = vector(i, 0) + v * h, q = simd_normalize(simd_quatd(ix: half.x, iy: half.y, iz: half.z, r: 1) * simd_quatd(ix: s[3], iy: s[4], iz: s[5], r: s[6]))
-      let slow = simd_length_squared(v) + simd_length_squared(w) * t.radius * t.radius < Self.calm * Self.calm
+      let fast = simd_length_squared(v) + simd_length_squared(w) * t.radius * t.radius, slow = fast < Self.calm * Self.calm
+      // What only settles is not heard.
+      if let heard, force[i] != .zero { heard[i] += simd_length(force[i] + gravity * t.mass) * h * min(1, max(0, (fast.squareRoot() - 0.04) / 0.1)) }
       s[Self.still] = slow ? s[Self.still] + h : 0
       let stops = sleeps(i)
       for k in 0..<3 {

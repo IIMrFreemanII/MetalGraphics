@@ -26,6 +26,8 @@ final class ParityTests: XCTestCase {
     // AIStudio's viewers on the retained UI (zoom and compare, the mask painter, the media
     // player and its waveform); immediate counterparts wait until an immediate app needs them.
     "ImageViewer", "MaskPainter", "MediaPlayer", "Waveform",
+    // The Renderer's picture of what is heard; it draws itself in any `Graphics2D` that has its texture.
+    "SpectrumView",
   ]
   /// Retained groups the immediate app does not have: the retained Storybook's own showcase of
   /// the immediate UI, and Media, whose components are all exempt above.

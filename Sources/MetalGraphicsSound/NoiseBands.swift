@@ -46,7 +46,7 @@ struct NoiseBands {
   func add(_ m: UnsafeMutablePointer<Double>, _ count: Int, loud: SIMD8<Double>, into out: UnsafeMutablePointer<Double>) {
     let raw = UnsafeMutableRawPointer(m + at), noise = raw.assumingMemoryBound(to: SIMD8<UInt32>.self), s = raw.assumingMemoryBound(to: Eight.self), f = Self.filter
     let was = s[5]
-    guard loud.max() > 1e-12 || was.max() > 1e-6 else {
+    guard loud.max() > 1e-12 || was.max() > 0 else {
       s[5] = .zero
       return
     }
@@ -58,7 +58,8 @@ struct NoiseBands {
       let down = SIMD8(0, give[0], give[1], give[2], give[3], give[4], give[5], give[6]) * SIMD8(0, f.high[0], f.high[1], f.high[2], f.high[3], f.high[4], f.high[5], f.high[6])
       give *= want / (give * f.own + up + down)
     }
-    let gain = Eight(give.squareRoot()), step = (gain - was) / Float(count), k = f.k * f.k
+    // Told to be silent it gets there, not nearly.
+    let gain = loud.max() > 1e-12 ? Eight(give.squareRoot()) : .zero, step = (gain - was) / Float(count), k = f.k * f.k
     var g = was, x = noise[0], (b1, b2, c1, c2) = (s[1], s[2], s[3], s[4])
     for i in 0..<count {
       x ^= x &<< 13

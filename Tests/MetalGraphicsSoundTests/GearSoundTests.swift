@@ -90,6 +90,25 @@ final class GearSoundTests: XCTestCase {
     }
   }
 
+  func testTheNoteOfTheTeethIsKnownFromTheSpeeds() throws {
+    for (scale, want) in [(nil, 1200.0), (0.25, 300)] as [(Double?, Double)] {
+      let run = try MachineRun(pair(timeScale: scale))
+      _ = run.reading(at: 125)
+      let track = try XCTUnwrap(SoundTrack(run))
+      XCTAssertTrue(track.work(to: 122))
+      let notes = track.notes(at: 120)
+      XCTAssertEqual(notes.map(\.name), ["box teeth"])
+      XCTAssertEqual(notes.first?.kind, .teeth)
+      XCTAssertEqual(notes.first?.hertz ?? 0, want, accuracy: 0.02 * want, "as it is heard")
+      XCTAssertEqual(track.notes(at: 4000), [], "not known yet")
+    }
+    let idle = try MachineRun(pair(load: 0))
+    _ = idle.reading(at: 125)
+    let track = try XCTUnwrap(SoundTrack(idle))
+    XCTAssertTrue(track.work(to: 122))
+    XCTAssertEqual(track.notes(at: 120), [], "teeth that pass nothing on")
+  }
+
   func testTwiceTheTorqueIsSixDecibelsLouder() throws {
     let levels = try [20.0, 40].map { try hum(second(heard(pair(load: $0), ticks: 250).sound), teeth * 40).level }
     measured("gears with 20 and 40 N·m: \(levels) dB, \(levels[1] - levels[0]) dB more")

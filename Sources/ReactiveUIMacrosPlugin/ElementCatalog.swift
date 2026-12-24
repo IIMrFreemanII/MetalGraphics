@@ -634,6 +634,11 @@ enum ElementCatalog {
              ArgSpec("onSeek", nil, handler: HandlerSpec(property: "onSeek", placeholder: ""))],
       arity: .leaf
     ),
+    "SpectrumView": TypeSpec(
+      name: "SpectrumView",
+      args: [ArgSpec(nil, "setLabel"), ArgSpec(nil, "setStore"), ArgSpec("placeholder", "setPlaceholder")],
+      arity: .leaf
+    ),
     "ColorPickerPanel": TypeSpec(
       name: "ColorPickerPanel",
       args: [ArgSpec("selection", "setSelection", animatable: true), ArgSpec("supportsOpacity", nil),

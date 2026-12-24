@@ -440,6 +440,22 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     }
   }
 
+  /// The box about each of some parts with all at rest, in the space in which its machine says where things are, as `MachineVoice` does.
+  public func machineBounds(of parts: Set<String>) -> [String: (min: SIMD3<Float>, max: SIMD3<Float>)] {
+    let base = machine?.drawn.map(\.matrix.inverse) ?? matrix_identity_float4x4
+    var out = [String: (min: SIMD3<Float>, max: SIMD3<Float>)]()
+    for p in placements where parts.contains(p.key) {
+      let box = p.mesh?.bounds ?? (min: SIMD3(repeating: -0.5), max: SIMD3(repeating: 0.5)), m = base * inverseBinds[p.parent].inverse * p.local.matrix
+      var low = SIMD3<Float>(repeating: .infinity), high = -low
+      for k in 0..<8 {
+        let q = m * SIMD4(SIMD3(k & 1 == 0 ? box.min.x : box.max.x, k & 2 == 0 ? box.min.y : box.max.y, k & 4 == 0 ? box.min.z : box.max.z) * p.size, 1)
+        (low, high) = (simd_min(low, SIMD3(q.x, q.y, q.z)), simd_max(high, SIMD3(q.x, q.y, q.z)))
+      }
+      out[p.key] = (low, high)
+    }
+    return out
+  }
+
   /// The scene object that a part is drawn as, for the assembly placed as object `root`. What is
   /// attached to a socket is the part "@socket/" and the socket's name.
   public static func objectID(of part: String, in root: UUID) -> UUID {

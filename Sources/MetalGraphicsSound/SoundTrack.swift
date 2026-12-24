@@ -2,13 +2,16 @@ import Foundation
 import MetalGraphicsMachines
 import simd
 
-/// The kinds of sound, as a mixer has them.
-public enum SoundGroup: String, CaseIterable, Codable, Sendable { case exhaust, intake, engine, gears, tyres, brakes, wind, road }
-
 /// Something of a machine that sounds at one place.
 public struct SoundSource: Equatable, Sendable {
   public let name: String
   public let group: SoundGroup
+}
+
+/// A note that a machine has because something in it comes round so often.
+public struct SoundNote: Equatable, Sendable {
+  public enum Kind: String, Sendable { case turns, firing, teeth }
+  public let kind: Kind, name: String, hertz: Double
 }
 
 /// The sound of a machine along a time line, by its own clock: 48,000 samples for every second that its time goes on, of what each of its sources
@@ -19,6 +22,9 @@ public struct SoundSource: Equatable, Sendable {
 public final class SoundTrack: @unchecked Sendable {
   public let run: MachineRun
   public let sources: [SoundSource]
+  /// Where each source is on the machine at rest, in the space of `MachineVoice`. The end of an exhaust has two places, with its silencer and without. What only lies in the
+  /// machine's way has none.
+  public var rests: [[SIMD3<Double>]] { voice.rests }
   /// Bytes of samples that are kept.
   private let room: Int
   private let lock = NSLock()
@@ -160,6 +166,32 @@ public final class SoundTrack: @unchecked Sendable {
       let i = max(0, min(frames.count - 2, Int(tick)))
       return frames[i] + (frames[i + 1] - frames[i]) * min(1, max(0, tick - Double(i)))
     }
+  }
+
+  /// The notes that its speeds give it at a tick, as they are heard: slow motion makes them deeper. The turns of its crank and the strokes that fire, and in each of its
+  /// housings the teeth that do the most. Empty where the machine is not known yet, and for what stands.
+  public func notes(at tick: Int) -> [SoundNote] {
+    guard tick >= 0, tick < known else { return [] }
+    let pace = lock.withLock { (begins[tick + 1] - begins[tick]) * MachineRun.rate }, now = run.reading(at: tick).reading, model = run.model
+    var out = [SoundNote]()
+    func add(_ kind: SoundNote.Kind, _ name: String, _ hertz: Double) { if hertz * pace > 1 { out.append(.init(kind: kind, name: name, hertz: hertz * pace)) } }
+    let cranks = model.couplings.compactMap { if case .rod(_, let crank, _, _) = $0 { crank } else { nil } }
+    if let crank = cranks.first {
+      let turns = abs(now.speeds[crank]) / (2 * .pi)
+      add(.turns, "Turns", turns)
+      // Four strokes: every cylinder fires at every other turn.
+      add(.firing, "Firing", turns * Double(cranks.count) / 2)
+    }
+    for c in model.voice.cases {
+      var most = 1.0, hertz = 0.0
+      for i in c.works {
+        guard case .gears(let g) = model.couplings[i] else { continue }
+        let watts = abs(now.forces[i] * g.radii.x * now.speeds[g.first])
+        if watts > most { (most, hertz) = (watts, abs(now.speeds[g.first] * g.radii.x / g.pitch)) }
+      }
+      add(.teeth, "\(c.name) teeth", hertz)
+    }
+    return out
   }
 
   // MARK: What a listener needs

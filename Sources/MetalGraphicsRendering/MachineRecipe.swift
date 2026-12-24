@@ -28,7 +28,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   case dogs(Dogs), synchro(Synchro), gate(Gate), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
   case chassis(Chassis), wishbones(Wishbones), antiRollBar(AntiRollBar), rack(SteeringRack), ground(Ground), differential(Differential)
   case manifold(Manifold), belt(Belt), driver(Driver)
-  case exhaust(Exhaust), inlet(Inlet), gearCase(GearCase)
+  case exhaust(Exhaust), inlet(Inlet), gearCase(GearCase), frameTubes(FrameTubes)
 
   /// The joints it acts on. Of two, the first is the one that drives.
   public var joints: [String] {
@@ -66,7 +66,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .rack(let r): [r.joint]
     case .ground(let g): [g.joint]
     case .differential(let d): [d.joint, d.left, d.right]
-    case .manifold: []
+    case .manifold, .frameTubes: []
     case .belt(let b): b.joints
     case .driver(let d): [d.engine]
     case .exhaust(let e): [e.joint]
@@ -112,6 +112,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Exhaust) -> [MachinePart] { [.exhaust(value)] }
   public static func buildExpression(_ value: Inlet) -> [MachinePart] { [.inlet(value)] }
   public static func buildExpression(_ value: GearCase) -> [MachinePart] { [.gearCase(value)] }
+  public static func buildExpression(_ value: FrameTubes) -> [MachinePart] { [.frameTubes(value)] }
   public static func buildExpression(_ value: AntiRollBar) -> [MachinePart] { [.antiRollBar(value)] }
   public static func buildExpression(_ value: SteeringRack) -> [MachinePart] { [.rack(value)] }
   public static func buildExpression(_ value: Ground) -> [MachinePart] { [.ground(value)] }
@@ -523,6 +524,15 @@ public struct GearCase: Codable, Equatable, Sendable {
     self.joint = joint
     self.at = at
     self.size = size
+  }
+}
+/// Tubes of a `Chassis` that the wind goes across, for its sound alone: how wide they are and how long all of them that it reaches, in metres. They hum higher the
+/// faster it drives and the thinner they are.
+public struct FrameTubes: Codable, Equatable, Sendable {
+  public let width, length: Float
+  public init(width: Float, length: Float) {
+    self.width = width
+    self.length = length
   }
 }
 /// Dogs that lock a gear to the shaft it turns on, once what carries them has gone in far enough along the shaft and one of

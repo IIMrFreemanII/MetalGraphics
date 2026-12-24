@@ -1,3 +1,4 @@
+import MetalGraphicsMachines
 import XCTest
 import MetalGraphicsPhysics
 import simd
@@ -489,6 +490,41 @@ final class ChassisRecipeTests: XCTestCase {
         }
       })) { XCTAssertTrue($0.localizedDescription.contains(expected), $0.localizedDescription) }
     }
+  }
+
+  func testTheTubesOfAFrameAreHeardInTheWind() throws {
+    func voice(_ extra: [MachinePart]) throws -> MachineVoice {
+      let definition = try AssemblyDefinition(source: "", recipe: car(Car(extra: extra)))
+      return try XCTUnwrap(definition.machine).model.voice
+    }
+    XCTAssertNil(try voice([]).tubes)
+    let tubes = try XCTUnwrap(voice([.frameTubes(FrameTubes(width: 0.025, length: 3))]).tubes)
+    XCTAssertEqual(tubes.width, 0.025, accuracy: 1e-6)
+    XCTAssertEqual(tubes.length, 3, accuracy: 1e-6)
+    XCTAssertThrowsError(try voice([.frameTubes(FrameTubes(width: 0, length: 3))])) { XCTAssertTrue($0.localizedDescription.contains("a width and a length"), $0.localizedDescription) }
+    XCTAssertThrowsError(try voice([.frameTubes(FrameTubes(width: 0.025, length: 3)), .frameTubes(FrameTubes(width: 0.03, length: 3))])) {
+      XCTAssertTrue($0.localizedDescription.contains("once"), $0.localizedDescription)
+    }
+    let recipe = Assembly("Alone") {
+      Joint("a", axis: [0, 0, 1])
+      Part("body", .box, on: "a")
+      Machine {
+        Friction("a", dry: 1)
+        FrameTubes(width: 0.025, length: 3)
+      }
+    }
+    XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: recipe)) { XCTAssertTrue($0.localizedDescription.contains("need a Chassis"), $0.localizedDescription) }
+  }
+
+  func testTheBoxOfAPartIsWhereItsMachineIs() throws {
+    // The frame lies 0.2 m up and the machine's space begins there.
+    let definition = try AssemblyDefinition(source: "", recipe: car())
+    let boxes = definition.machineBounds(of: ["tyre fr", "tyre rl", "nothing"])
+    XCTAssertEqual(Set(boxes.keys), ["tyre fr", "tyre rl"])
+    let right = try XCTUnwrap(boxes["tyre fr"]), left = try XCTUnwrap(boxes["tyre rl"])
+    XCTAssertEqual(simd_distance((right.min + right.max) / 2, [0, Self.radius - 0.2, 0.68]), 0, accuracy: 1e-4)
+    XCTAssertEqual(simd_distance(right.max - right.min, [0.4, 0.4, 0.15]), 0, accuracy: 1e-4)
+    XCTAssertEqual(simd_distance((left.min + left.max) / 2, [-2.3, Self.radius - 0.2, -0.68]), 0, accuracy: 1e-4)
   }
 
   func testAVehiclesRecipeIsSavedAsItIs() throws {

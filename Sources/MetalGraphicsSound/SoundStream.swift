@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsMachines
 import simd
 
 /// What a listener hears of a scene while time goes on, piece by piece, for loudspeakers that must never wait. It keeps up with a clock that is not quite as fast,
@@ -21,6 +22,12 @@ public struct SoundStream {
   /// How many machines were missing in the last piece, as they are not worked out so far yet.
   public private(set) var missing = 0
 
+  /// Whether it also measures every group at the listener, which costs a little more.
+  public var measures = false
+  /// Pa², the mean square of every group in the last piece, where it measures. What is silent is missing.
+  public private(set) var groups = [SoundGroup: Double]()
+  private var part = [[Float]](repeating: [Float](repeating: 0, count: 2 * piece), count: 2)
+
   public init() {}
 
   /// The last tick that has to be known for the next piece, when that shall lie at `wanted`.
@@ -35,6 +42,7 @@ public struct SoundStream {
     let n = Self.piece
     for c in 0..<2 { for i in 0..<(2 * n) { sound[c][i] = 0 } }
     missing = 0
+    groups.removeAll(keepingCapacity: true)
     if let wanted {
       let from = begin(wanted)
       if from != at { head = nil }
@@ -43,12 +51,12 @@ public struct SoundStream {
       // A microphone has no sides.
       let sided = listener.right != nil
       let first = SoundListener(a.0 + (drift?(from) ?? .zero), right: sided ? a.1 : nil), last = SoundListener(b.0 + (drift?(to) ?? .zero), right: sided ? b.1 : nil)
-      for p in players {
-        guard p.track.known > max(0, Int(to)) else {
-          missing += 1
-          continue
-        }
-        SoundScene.add(p, from: from, to: to, listener: (first, last), into: &sound)
+      let ready = players.filter { $0.track.known > max(0, Int(to)) }
+      missing = players.count - ready.count
+      if measures {
+        for g in SoundGroup.allCases { add(g, of: ready, from: from, to: to, (first, last)) }
+      } else {
+        for p in ready { SoundScene.add(p, from: from, to: to, listener: (first, last), into: &sound) }
       }
       at = from + step
     } else {
@@ -64,6 +72,24 @@ public struct SoundStream {
       }
     }
     return out
+  }
+  private mutating func add(_ group: SoundGroup, of players: [SoundPlayer], from: Double, to: Double, _ listener: (SoundListener, SoundListener)) {
+    let mine = players.compactMap { p -> SoundPlayer? in
+      var p = p
+      for s in p.gains.indices where p.track.sources[s].group != group { p.gains[s] = 0 }
+      return p.gains.contains { $0 > 0 } ? p : nil
+    }
+    guard !mine.isEmpty else { return }
+    var sum = 0.0
+    for c in 0..<2 { for i in 0..<(2 * Self.piece) { part[c][i] = 0 } }
+    for p in mine { SoundScene.add(p, from: from, to: to, listener: listener, into: &part) }
+    for c in 0..<2 {
+      for i in 0..<(2 * Self.piece) {
+        sound[c][i] += part[c][i]
+        if i < Self.piece { sum += Double(part[c][i] * part[c][i]) }
+      }
+    }
+    if sum > 0 { groups[group] = sum / Double(2 * Self.piece) }
   }
   /// Whether anything of it is still to be heard after it became silent.
   public var rings: Bool { rest.contains { $0.contains { $0 != 0 } } }

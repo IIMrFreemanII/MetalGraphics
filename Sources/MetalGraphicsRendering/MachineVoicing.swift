@@ -22,6 +22,11 @@ extension MachineBuild {
       case .gearCase(let c):
         guard c.size > 0.05, c.size < 20, !cases.contains(where: { $0.name == c.name }) else { throw StudioError.invalid("The GearCase \(c.name) needs a name of its own and a size.") }
         cases.append(c)
+      case .frameTubes(let t):
+        guard model.chassis != nil else { throw StudioError.invalid("FrameTubes hum in the wind, so they need a Chassis.") }
+        guard out.tubes == nil else { throw StudioError.invalid("A machine names its FrameTubes once.") }
+        guard t.width > 0.002, t.length > 0 else { throw StudioError.invalid("FrameTubes need a width and a length.") }
+        out.tubes = .init(width: Double(t.width), length: Double(t.length))
       default: break
       }
     }

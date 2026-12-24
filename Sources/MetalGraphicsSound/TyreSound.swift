@@ -66,15 +66,18 @@ struct TyreSound {
     // All of the tread slides once it has used up its grip, and none of it below two thirds of that.
     let part = min(1, max(0, (use - 0.65) / 0.35)), sliding = part * part * (3 - 2 * part)
     let power = max(0, -simd_dot(slip, SIMD2(span.last(forceAlong), span.last(forceAcross)))) * sliding
-    var loud = Self.rolling(rolls, load) + power * Self.watt * Self.rubs, dry = 1.0
+    var loud = Self.rolling(rolls, load), rubs = power * Self.watt, dry = 1.0
     if let water {
       let depth = max(0, span.last(water)), covers = 1 - exp(-depth / 0.42)
       dry = 1 - covers
       let fast = max(rolls, slides) / 22.2, wet = covers * pow(max(1, depth), 0.6) * fast * fast * fast * fast * (load / Self.usual).squareRoot()
       loud += Self.hisses * (wet * NoiseBands.square(80))
+      // It carries most of the tread, and greases the rest.
+      rubs *= 1 - 0.9 * covers
     }
+    loud += rubs * Self.rubs
     bands.add(m, span.count, loud: loud, into: out)
-    squeal(m, span, load: load * sliding, slides: slides, better: Self.better * dry, into: out)
+    squeal(m, span, load: load * sliding * (0.1 + 0.9 * dry), slides: slides, better: Self.better * dry, into: out)
   }
 
   /// The tread's blocks are pulled along by the road, and swing.

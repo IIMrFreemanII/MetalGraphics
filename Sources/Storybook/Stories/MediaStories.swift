@@ -4,9 +4,9 @@ import ImageIO
 import MetalGraphicsLib
 
 /// AIStudio's viewers: a zoomable image and a compare view, a mask painter, a media player and a
-/// waveform.
+/// waveform. And the Renderer's picture of a sound.
 enum MediaStories {
-  static let all: [ComponentStories] = [imageViewer, maskPainter, mediaPlayer, waveform]
+  static let all: [ComponentStories] = [imageViewer, maskPainter, mediaPlayer, waveform, spectrum]
 
   /// The wallpaper as A; as B the same in black and white; and their difference.
   static let photo: CGImage? = {
@@ -160,5 +160,32 @@ enum MediaStories {
       return bar.frame(width: 320, height: 32)
     },
     snippet: { args in "Waveform(peaks: peaks, progress: \(args.number("progress"))) { fraction in player.seek(fraction: fraction) }" }
+  )
+
+  /// An engine that goes up through two gears: its firing with three overtones, and a hiss.
+  static let engineSpectrum: SpectrumStore = {
+    let store = SpectrumStore(rows: 160, columns: 400, seconds: 10, hertz: 25...16_000)
+    for n in 0 ..< 400 {
+      let u = Double(n) / 400, turns = u < 0.5 ? 25 + 160 * u : 60 + 90 * (u - 0.5)
+      let column = (0 ..< 160).map { r -> Float in
+        let hertz = 25 * pow(640, Double(r) / 159)
+        var power = pow(10, 3.2 + 0.6 * sin(Double(n * 31 + r * 17)) - abs(log2(hertz / 2000)) * 0.4)
+        for k in 1 ... 4 { power += pow(10, 9.6 - Double(k)) * exp(-pow(log2(hertz / (turns * 2 * Double(k))) * 24, 2)) }
+        return Float(10 * log10(power))
+      }
+      store.append(column, marks: [.init("Turns", hertz: turns), .init("Firing", hertz: turns * 2)])
+    }
+    return store
+  }()
+  static let spectrum = ComponentStories(
+    .media, "SpectrumView", summary: "A sound's last moments: time to the right, frequencies upwards as on a piano, the louder the stronger. Lines follow what should be heard. It is drawn only when a column comes.",
+    source: "Sources/MetalGraphicsLib/RetainedModeUI/Media/SpectrumView.swift",
+    args: [ArgType("silent", .bool, .bool(false), "Before anything was heard.")],
+    stories: [Story("Engine", layout: .padded), Story("Silent", layout: .padded, ["silent": .bool(true)])],
+    render: { args, _ in
+      let store = args.bool("silent") ? SpectrumStore(rows: 160, columns: 400, seconds: 10, hertz: 25...16_000) : engineSpectrum
+      return SpectrumView("Spectrum", store).frame(width: 480, height: 200).border(.separator, width: 0.5)
+    },
+    snippet: { _ in "let store = SpectrumStore(rows: 160, columns: 400, seconds: 10, hertz: 25...16_000)\nSpectrumView(\"Spectrum\", store)\n// from any thread: store.append(levels, marks: [.init(\"Firing\", hertz: 120)])" }
   )
 }
