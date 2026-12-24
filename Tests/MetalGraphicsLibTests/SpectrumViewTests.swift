@@ -104,7 +104,8 @@ final class SpectrumViewTests: XCTestCase {
     let before = h.renders, done = expectation(description: "added")
     DispatchQueue.global().async {
       s.append((0..<40).map { Float($0) })
-      done.fulfill()
+      // After what the store has posted to the window's thread, which is this one.
+      DispatchQueue.main.async { done.fulfill() }
     }
     wait(for: [done], timeout: 5)
     h.settle()
