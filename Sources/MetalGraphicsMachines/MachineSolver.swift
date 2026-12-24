@@ -70,6 +70,14 @@ public final class MachineSolver {
   /// moment and spin it has on the base. `MachineGroup` sets them.
   let outside: UnsafeMutablePointer<Double>
   var outsideForce = V3.zero, outsideMoment = V3.zero, outsideSpin = V3.zero
+  /// What the mounts stand on when that moves: where it is and how it moves, in the world. `MachineGroup` sets it at each meeting, and
+  /// takes what the mounts have given it since: how much push, and how much turning about its place.
+  struct Footing {
+    var place: V3, turn: simd_quatd
+    var flow = V3.zero, spin = V3.zero
+    var pushed = V3.zero, twisted = V3.zero
+  }
+  var footing: Footing?
   /// What the ground gave in turn, in N·m·s: counted when `grounds` names the rows it holds, by their axes in the housing.
   var fromGround = V3.zero
   /// For a part in a housing that another part moves: gravity less how that accelerates, and how fast its turning grows, both
@@ -306,7 +314,9 @@ public final class MachineSolver {
     for (i, c) in model.controls.enumerated() { setControl(i, c.value) }
     for f in 0..<n { state[f] = model.bodies[plan.freedomBody[f]].position }
     if moving {
-      state[oBase + 6] = 1
+      let from = footing?.turn ?? simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+      for k in 0..<3 { (state[oBase + k], state[oBase + 3 + k]) = (footing?.place[k] ?? 0, from.imag[k]) }
+      state[oBase + 6] = from.real
       sink()
     }
     if running { for f in 0..<n { state[oU + f] = model.bodies[plan.freedomBody[f]].speed } }
@@ -420,11 +430,13 @@ public final class MachineSolver {
     let x = (0..<6).map { k[$0][6] / k[$0][$0] }
     let turn = simd_normalize(simd_quatd(ix: x[3] / 2, iy: x[4] / 2, iz: x[5] / 2, r: 1))
     guard x.allSatisfy(\.isFinite) else { return }
+    var down = V3(x[0], x[1], x[2]), whole = turn
+    if let g = footing { (down, whole) = (g.place + g.turn.act(down), simd_normalize(g.turn * turn)) }
     for i in 0..<3 {
-      state[oBase + i] = x[i]
-      state[oBase + 3 + i] = turn.imag[i]
+      state[oBase + i] = down[i]
+      state[oBase + 3 + i] = whole.imag[i]
     }
-    state[oBase + 6] = turn.real
+    state[oBase + 6] = whole.real
   }
 
   /// The softness of the rows: how stiff each is against the masses it moves.
@@ -508,6 +520,7 @@ public final class MachineSolver {
     for i in 0..<m { half[i] = u[i] + h / 2 * last[i] }
     for i in 0..<n { state[i] += h / 2 * u[i] }
     if moving { moveBase(h / 2) }
+    if footing != nil { moveFooting(h / 2) }
     kinematics()
     placeDogs(h)
     placeRings()
@@ -541,6 +554,7 @@ public final class MachineSolver {
       moveBase(h / 2)
       for k in 0..<6 { u[n + k] = load[k] }
     }
+    if footing != nil { moveFooting(h / 2) }
     for r in 0..<nr { state[oF + r] = push[r] / rows[r].theta / h }
     for g in grounds { fromGround += g.axis * push[g.row] }
     if let m = model.manifold { breathe(m, h) }
@@ -561,6 +575,13 @@ public final class MachineSolver {
     p[4] = q.imag.y
     p[5] = q.imag.z
     p[6] = q.real
+  }
+
+  /// What the mounts stand on goes on as it did when they last met.
+  @inline(__always) private func moveFooting(_ h: Double) {
+    let w = footing!.spin * (h / 2)
+    footing!.place += footing!.flow * h
+    footing!.turn = simd_normalize(simd_quatd(ix: w.x, iy: w.y, iz: w.z, r: 1) * footing!.turn)
   }
 
   @inline(__always) private func kinematics() {
@@ -728,8 +749,17 @@ public final class MachineSolver {
       let x = V3(state[oBase], state[oBase + 1], state[oBase + 2])
       for i in 0..<mountCount {
         let k = mounts[i], arm = q.act(k.place)
-        let speed = q.act(baseFlow + simd_cross(baseSpin, k.place))
-        let f = q.inverse.act(-(k.stiffness * (x + arm - k.place) + k.damping * speed))
+        var speed = q.act(baseFlow + simd_cross(baseSpin, k.place)), f: V3
+        if let g = footing {
+          let out = x + arm - g.place, back = g.turn.inverse
+          speed -= g.flow + simd_cross(g.spin, out)
+          let push = g.turn.act(k.stiffness * (back.act(out) - k.place) + k.damping * back.act(speed))
+          footing!.pushed += push * h
+          footing!.twisted += simd_cross(out, push) * h
+          f = q.inverse.act(-push)
+        } else {
+          f = q.inverse.act(-(k.stiffness * (x + arm - k.place) + k.damping * speed))
+        }
         force -= f
         moment -= simd_cross(k.place, f)
       }
@@ -1594,7 +1624,8 @@ public struct MachineReading: Equatable, Sendable {
   /// The controls that a rider works, as they have them: by control. Empty while they do not ride.
   public var ridden: [Int: Double] = [:]
   public var base: MachinePlacement?
-  /// What a chassis does. Then `base` is its frame's place.
+  /// What a chassis does. Then `base` is its frame's place, and `housing` how far a housing on mounts in it has moved there.
   public var vehicle: MachineVehicle?
+  public var housing: MachinePlacement?
   public var cylinders: [Cylinder]
 }

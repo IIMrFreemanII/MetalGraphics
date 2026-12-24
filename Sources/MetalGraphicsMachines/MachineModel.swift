@@ -115,11 +115,21 @@ public struct MachineBase: Equatable, Sendable {
   public var center: SIMD3<Double>
   public var inertia: simd_double3x3
   public var mounts: [MachineMount]
-  public init(mass: Double, center: SIMD3<Double>, inertia: simd_double3x3, mounts: [MachineMount]) {
+  /// With a chassis the mounts stand on that: where the housing is in the chassis's space at rest, and what hangs in it. All other
+  /// bodies hang in the chassis.
+  public var place: SIMD3<Double>, turn: simd_quatd
+  public var carries: Set<Int>
+  public init(
+    mass: Double, center: SIMD3<Double>, inertia: simd_double3x3, mounts: [MachineMount], place: SIMD3<Double> = .zero,
+    turn: simd_quatd = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), carries: Set<Int> = []
+  ) {
     self.mass = mass
     self.center = center
     self.inertia = inertia
     self.mounts = mounts
+    self.place = place
+    self.turn = turn
+    self.carries = carries
   }
 }
 public struct MachineMount: Equatable, Sendable {

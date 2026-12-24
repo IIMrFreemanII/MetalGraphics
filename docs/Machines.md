@@ -47,7 +47,7 @@ Assembly("Pair") {
 
 | Part | What it does |
 |---|---|
-| `Housing(joint, mounts:)` | What everything is mounted on, on springy `Mount`s: it shakes. Without one the machine is bolted down |
+| `Housing(joint, mounts:)` | What everything is mounted on, on springy `Mount`s: it shakes. Without one the machine is bolted down. In a vehicle it stands in the `Chassis`, and holds only what hangs from it |
 | `Weight(joint, kg, inertia:)`, `Weight(joint, kg, at:, size:)` | A mass of its own. The second lies in a box around a place on the joint |
 | `Start(joint, rpm:)` | Its speed when the machine already runs; what is geared to it starts to match |
 | `Rod(joint, on:, to:, length:)` | A connecting rod between a crank and a slide |
@@ -134,6 +134,10 @@ Machine {
 - **`Differential(ring, left:, right:, holds:, control:)`**: the ring turns at the mean of both, which share its torque. `holds` is
   what its plates take before one side runs ahead.
 - **`Chassis(speed:)`** starts it rolling when the machine already runs. Wheels, shafts and gears start at the speed that goes with it.
+- **An engine on mounts** is a `Housing` whose joint hangs from the chassis's, with all that turns in it on that joint. It leans
+  against the torque it gives and lags when the vehicle speeds up or brakes, and the frame takes what the mounts push. Only a
+  `Shaft` with `apart: true` can join what hangs in the housing to what hangs in the chassis. `machineState.shake` is how far the
+  housing has moved in the frame.
 - **Cut the shafts to the wheels** with `apart: true`: the vehicle takes longer steps than what drives it.
 
 `machineState.vehicle` has each wheel's load, slip, the part of its grip in use and its lift, the speed along the frame's own axes,
@@ -219,7 +223,9 @@ tick, so any earlier one is there at once, and an edit runs again only what foll
   lower arm and each wheel, and one for the rack. It takes a step of a quarter of a millisecond, `MachineChassis.longestStep`, and
   shafts that are `apart` join its wheels to the rest. How hard the ground pushes a tyre follows from how much of the wheel's
   circle lies in it, so that a tyre climbs an edge and does not jump onto it. `MeshTree` finds the triangles near a wheel without
-  trying all of them.
+  trying all of them. A housing in a vehicle keeps its own places and speeds in the world, so that what its rotors do as the
+  vehicle turns comes out by itself. Its mounts stand on where the frame is and goes at each meeting, and the frame gets what
+  they pushed since.
 - It allocates nothing after `init`, and the target is compiled with `-O` in debug builds as well: a
   machine runs live in an app that is being worked on.
 
@@ -238,6 +244,6 @@ lie on the GPU. An object that bends, or another object, begins the picture agai
 `MachinePartsTests` holds a machine in parts to the same in one piece. `MetalGraphicsMachinesTests` holds the solver to formulas (flywheels, a twisting shaft, piston motion, shaking
 forces, gear play and efficiency, compression, the energy of the burn; for a gearbox a clutch's time and heat, dogs
 that catch or rattle, a coasting vehicle). `SynchroSolverTests` does so for a cone ring: how long it takes, what it keeps out, a worn one, and five speeds with a stick. `ChassisSolverTests` compares a vehicle with formulas: its loads, a hill, braking, coasting,
-cornering, rolling over, a differential on ice, bounces that lose nothing. `MeshTreeTests` holds the tree to trying every
+cornering, rolling over, a differential on ice, bounces that lose nothing, and a housing on mounts in it: as on a stand when the frame is too heavy to move, and with no momentum made or lost when both float. `MeshTreeTests` holds the tree to trying every
 triangle. `ChassisRecipeTests` drives a car of boxes, `BevelGearTests` turns pairs through each other's teeth. `MachineRecipeTests` does the same for gears,
 solids and assemblies, `StudioGPUTests` for blended samples.

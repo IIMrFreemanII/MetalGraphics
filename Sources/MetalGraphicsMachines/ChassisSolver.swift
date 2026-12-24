@@ -76,6 +76,8 @@ final class ChassisSolver {
   let outside: UnsafeMutablePointer<Double>
   /// What the machine it carries gives it. `MachineGroup` sets them.
   var outsideForce = V3.zero, outsideMoment = V3.zero, outsideSpin = V3.zero
+  /// What stands on mounts in it, for how it sits at the start: its mass and where that is.
+  var cargo: (mass: Double, center: V3)?
   let controls: UnsafeMutablePointer<Double>
   private(set) var steps = 0
 
@@ -286,7 +288,7 @@ final class ChassisSolver {
   private func stand() {
     let up = ground.up, g = simd_length(gravity)
     let one = simd_normalize(simd_cross(up, abs(up.x) < 0.9 ? V3(1, 0, 0) : V3(0, 0, 1))), two = simd_cross(up, one)
-    var total = baseMass, middle = baseCenter * baseMass
+    var total = baseMass + (cargo?.mass ?? 0), middle = baseCenter * baseMass + (cargo.map { $0.center * $0.mass } ?? .zero)
     for i in 0..<count {
       total += corners[i].mass
       middle += (poses[i].at + poses[i].turn * corners[i].center) * corners[i].mass

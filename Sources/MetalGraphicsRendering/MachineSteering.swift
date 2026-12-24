@@ -30,6 +30,7 @@ extension MachineBuild {
       return Frame(p: SIMD3<Float>(placement.position), q: simd_quatf(ix: Float(q.imag.x), iy: Float(q.imag.y), iz: Float(q.imag.z), r: Float(q.real)))
     }
     if let housing, let base = now.base { out[housing] = links[housing].local.child(frame(base)) }
+    if let mounted, let lean = now.housing { out[mounted] = links[mounted].local.child(frame(lean)) }
     if let vehicle = now.vehicle {
       for (u, corner) in zip(uprights, vehicle.corners) {
         // Moved in the chassis's space, then seen from what it hangs on again.
@@ -78,7 +79,7 @@ public struct MachineState: Equatable, Sendable {
   public let cylinders: [Cylinder]
   /// The tick it is on its way to, when it is not there yet.
   public let goal: Int?
-  /// How far the housing has moved on its mounts, in metres. 0 for a vehicle.
+  /// How far the housing has moved on its mounts, in metres. 0 for a vehicle with nothing on mounts.
   public let shake: Double
   /// The joint whose speed says how fast the machine runs: a crank under a cylinder, or what a motor turns.
   public let lead: String
@@ -111,7 +112,8 @@ extension AssemblyDefinition {
   public var machineMasses: [String: Double] {
     guard let machine else { return [:] }
     var out = Dictionary(uniqueKeysWithValues: zip(machine.names, machine.model.bodies.map(\.mass)))
-    if let i = machine.housing, let mass = machine.model.base?.mass ?? machine.model.chassis?.mass { out[frameIDs[i]] = mass }
+    if let i = machine.housing, let mass = machine.model.chassis?.mass ?? machine.model.base?.mass { out[frameIDs[i]] = mass }
+    if let i = machine.mounted, let mass = machine.model.base?.mass { out[frameIDs[i]] = mass }
     for (u, corner) in zip(machine.uprights, machine.model.chassis?.corners ?? []) { out[frameIDs[u.link]] = corner.mass }
     return out
   }
@@ -147,7 +149,7 @@ extension AssemblyPose {
       cylinders: zip(build.cylinders, now.cylinders).map {
         .init(name: $0, pressure: $1.pressure / 1e5, temperature: $1.temperature - 273.15, burning: $1.burning, intake: $1.intake / 1e5)
       },
-      goal: run?.catchingUp?.to, shake: now.vehicle == nil ? now.base.map { simd_length($0.position) } ?? 0 : 0,
+      goal: run?.catchingUp?.to, shake: (now.vehicle == nil ? now.base : now.housing).map { simd_length($0.position) } ?? 0,
       lead: build.names[build.lead], gear: now.gear, road: now.road,
       ridden: Dictionary(uniqueKeysWithValues: now.ridden.map { (instance.definition.controls[$0].id, $1) }),
       vehicle: now.vehicle.map { v in
