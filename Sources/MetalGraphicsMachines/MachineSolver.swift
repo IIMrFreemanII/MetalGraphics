@@ -13,7 +13,7 @@ public final class MachineSolver {
   /// How many numbers a state has.
   public let stateSize: Int
   // Places in the state.
-  let oU, oA, oF, oS, oBase, oGas, oShared, oHook, oRide, oTime: Int
+  let oU, oA, oF, oS, oBase, oGas, oShared, oHook, oRing, oRide, oTime: Int
   let state: UnsafeMutablePointer<Double>
   let bodies: UnsafeMutablePointer<BodyPlan>
   let rows: UnsafeMutablePointer<RowPlan>
@@ -48,6 +48,8 @@ public final class MachineSolver {
   /// Where the dogs are in this step.
   let teeth: UnsafeMutablePointer<DogPlace>
   let grips: UnsafeMutablePointer<Int>
+  let rings: UnsafeMutablePointer<RingPlan>
+  let ringCount: Int
   let levers: UnsafeMutablePointer<(arm: Double, angle: Double, lash: Double)>
   let stride: Int
   /// The base as one body with the rotors on it.
@@ -102,7 +104,8 @@ public final class MachineSolver {
     oGas = oBase + (moving ? 7 : 0)
     oShared = oGas + plan.cylinders.count * CylinderPlan.stateSize
     oHook = oShared + (model.manifold == nil ? 0 : 3)
-    oRide = oHook + plan.ratchets.count
+    oRing = oHook + plan.ratchets.count
+    oRide = oRing + 2 * plan.rings.count
     oTime = oRide + (plan.rider == nil ? 0 : Ride.size)
     stateSize = oTime + 1
     func doubles(_ count: Int) -> UnsafeMutablePointer<Double> {
@@ -187,6 +190,8 @@ public final class MachineSolver {
 
     dogs = copy(plan.dogs)
     dogCount = plan.dogs.count
+    rings = copy(plan.rings)
+    ringCount = plan.rings.count
     teeth = copy(plan.dogs.map { _ in DogPlace() })
     bounce = plan.dogs.map { _ in .infinity }
     grips = copy(plan.grips)
@@ -276,6 +281,7 @@ public final class MachineSolver {
     known.deallocate()
     spread.deallocate()
     dogs.deallocate()
+    rings.deallocate()
     teeth.deallocate()
     roads.deallocate()
     notches.deinitialize(count: notchCount)
@@ -504,6 +510,7 @@ public final class MachineSolver {
     if moving { moveBase(h / 2) }
     kinematics()
     placeDogs(h)
+    placeRings()
     assemble(h)
     factorMass()
     for i in 0..<m { fixed[i] = load[i] }
@@ -704,6 +711,7 @@ public final class MachineSolver {
       load[f] += s.torque * on * max(0, 1 - max(0, half[f] * ratio[b] / s.speed)) * ratio[b]
     }
     for i in 0..<notchCount { load[bodies[notches[i].body].freedom] += notchTorque(notches[i], position[notches[i].body]) }
+    for i in plan.gates.indices { hand(i) }
     for i in 0..<roadCount {
       let (road, f, hill) = roads[i], v = half[f] * road.reach, rise = hill < 0 ? 0 : acting[hill] / 100
       load[f] -= (Self.airDensity / 2 * road.drag * v * abs(v) + road.mass * 9.81 * rise / (1 + rise * rise).squareRoot()) * road.reach
@@ -865,6 +873,31 @@ public final class MachineSolver {
           own = at.slope * (u[bodies[gear].freedom] * ratio[gear] - u[bodies[shaft].freedom] * ratio[shaft])
           g = at.face - at.depth + h / 2 * own
         }
+      case .ring:
+        let ring = rings[row.source], s = ring.spec, memory = state + oRing + 2 * row.source
+        ja = -ring.way
+        if memory[0] == RingPlan.through {
+          g = 1
+          mark[r] = 0
+        } else {
+          g = -(position[a] * ring.way - abs(s.from))
+          if memory[0] != RingPlan.before {
+            // Aside it goes with the gear on it, by the lean of the points.
+            let slope = memory[0] * s.points
+            g += slope * (position[s.gear] - position[s.shaft] - memory[1])
+            own = slope * (u[bodies[s.gear].freedom] * ratio[s.gear] - u[bodies[s.shaft].freedom] * ratio[s.shaft])
+          }
+        }
+      case .finger:
+        // The finger is in one rail. The others are locked where they are, in the middle.
+        let gate = plan.gates[row.source]
+        if picked(row.source) == a {
+          g = position[a] - gate.arm * position[b]
+          jb = -gate.arm
+        } else {
+          g = position[a]
+          room[r] = Self.locked
+        }
       case .ratchet:
         let hook = plan.ratchets[row.source], reach = hook.ratio * position[b], memory = state + oHook + row.source
         if abs(reach) <= hook.lead { memory[0] = position[a] }
@@ -934,6 +967,55 @@ public final class MachineSolver {
     load[fs] -= torque
   }
 
+  /// How far a rail that the stick has not picked can still move, and how near the middle the stick must be to pick another.
+  static let locked = 0.0004, middle = 0.0006
+
+  /// Whether each ring still stands before its sleeve, by the forces the last step found.
+  @inline(__always) private func placeRings() {
+    for i in 0..<ringCount {
+      let ring = rings[i], s = ring.spec, memory = state + oRing + 2 * i
+      let depth = position[s.slide] * ring.way - abs(s.from), turned = position[s.gear] - position[s.shaft]
+      if depth < 0 { memory[0] = RingPlan.before } else if memory[0] == RingPlan.before {
+        let pressed = state[oF + ring.stop], held = state[oF + ring.cone]
+        guard pressed > 0 else { continue }
+        if state[oS + ring.cone] == 0 {
+          // The gear turns with the shaft. The points only have to turn it a little further, the way the friction did.
+          if abs(held) < s.points * pressed {
+            memory[0] = held < 0 ? -1 : 1
+            memory[1] = turned
+          }
+        } else if s.points > s.cone { memory[0] = RingPlan.through }
+      } else if memory[0] != RingPlan.through, depth > s.through || memory[0] * (turned - memory[1]) * s.points > s.through {
+        memory[0] = RingPlan.through
+      }
+    }
+  }
+  /// The rail that the stick is in: the nearest across.
+  private func picked(_ gate: Int) -> Int {
+    let g = plan.gates[gate], x = position[g.across]
+    var best = 0
+    for i in 1..<g.at.count where abs(g.at[i] - x) < abs(g.at[best] - x) { best = i }
+    return g.rails[best]
+  }
+  /// The hand on the stick: to the middle, across, and into the gear, with no more than it has. It goes by where the stick is
+  /// and keeps nothing in mind.
+  private func hand(_ gate: Int) {
+    let g = plan.gates[gate], x = position[g.across], y = position[g.stick], wanted = Int(acting[g.gear].rounded())
+    let place = g.places.first { $0.gear == wanted }
+    let there = place.map { g.at[$0.rail] } ?? x, wide = g.at.count > 1 ? abs(g.at[1] - g.at[0]) : 1
+    let long = g.places.reduce(0) { max($0, abs($1.stick)) }
+    let inPlane = abs(there - x) < 0.06 * wide, middle = abs(y * g.arm) < Self.middle
+    let along = inPlane ? place?.stick ?? 0 : 0
+    // Without a gear to go to it stays in its plane.
+    let aside = middle ? there : g.at.min { abs($0 - x) < abs($1 - x) }!
+    func push(_ body: Int, _ way: Double, _ most: Double, _ over: Double) {
+      let f = bodies[body].freedom, k = most / over, c = 1.4 * (k * mass[f * stride + f]).squareRoot()
+      load[f] += min(most, max(-most, k * way)) - c * half[f]
+    }
+    push(g.stick, along - y, g.push, long * 0.25)
+    push(g.across, aside - x, g.side, wide * 0.25)
+  }
+
   /// A roller's spring on a star: nothing in a notch and on the tip between two, most half way.
   @inline(__always) private func notchTorque(_ n: NotchPlan, _ angle: Double) -> Double {
     var i = 0
@@ -964,6 +1046,13 @@ public final class MachineSolver {
       if row.shape == .faces, !teeth[row.source].open, !teeth[row.source].locked {
         let d = dogs[row.source].spec, slope = teeth[row.source].slope
         for (b, way) in [(d.gear, slope * ratio[d.gear]), (d.shaft, -slope * ratio[d.shaft])] {
+          v[bodies[b].freedom] += way
+          speed += way * half[bodies[b].freedom]
+        }
+      }
+      if row.shape == .ring, abs(state[oRing + 2 * row.source]) == 1 {
+        let s = rings[row.source].spec, slope = state[oRing + 2 * row.source] * s.points
+        for (b, way) in [(s.gear, slope * ratio[s.gear]), (s.shaft, -slope * ratio[s.shaft])] {
           v[bodies[b].freedom] += way
           speed += way * half[bodies[b].freedom]
         }
@@ -1001,6 +1090,8 @@ public final class MachineSolver {
         // The lever has some way to go before its plates part, and some after.
         case .pulled: limit = max(row.more, limit * min(1, max(0, (0.85 - hand) / 0.7)))
         case .road: if row.control >= 0 { limit += row.more * hand }
+        // A ring that has been turned aside turns with the gear, and holds nothing.
+        case .cone: limit *= state[oRing + 2 * row.source] == RingPlan.before ? max(0, state[oF + rings[row.source].stop]) : 0
         }
         for g in row.grip..<(row.grip + row.grips) {
           let dog = dogs[grips[g]]

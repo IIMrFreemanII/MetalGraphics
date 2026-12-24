@@ -419,6 +419,60 @@ final class MachineRecipeTests: XCTestCase {
     }
   }
 
+  func testAStickShiftsThroughAConeRing() throws {
+    let ring = Synchro("gear", on: "shaft", slide: "rail", faces: 0.002, radius: 0.03, friction: 0.1, points: 0.035)
+    // μ·r / sin of the cone's angle, and a wedge with friction.
+    XCTAssertEqual(ring.cone, 0.1 * 0.03 / 0.11320, accuracy: 1e-5)
+    XCTAssertEqual(ring.aside, 0.0206, accuracy: 1e-4)
+    func box(rail: String = "rail") -> Assembly {
+      Assembly("Stick") {
+        RigControl("Gear", 0, in: -1...1, whole: true)
+        Joint("base")
+        Joint("gear", parent: "base", axis: [0, 0, 1])
+        Joint("shaft", parent: "base", axis: [0, 0, 1])
+        Joint("rail", parent: "base", at: [0, 0.05, 0], axis: [0, 0, 1], limits: -0.01...0.01, kind: .slide)
+        Joint("other rail", parent: "base", at: [0.02, 0.05, 0], axis: [0, 0, 1], limits: -0.01...0.01, kind: .slide)
+        Joint("sleeve", parent: "shaft", axis: [0, 0, 1], limits: -0.01...0.01, kind: .slide)
+        Joint("across", parent: "base", at: [0, 0.1, 0], axis: [0, 0, 1])
+        Joint("stick", parent: "across", axis: [1, 0, 0])
+        for name in ["gear", "shaft", "rail", "other rail", "stick"] { Part(name + " body", .box, on: name, at: [0, name == "stick" ? 0.1 : 0, 0], size: [0.02, 0.02, 0.02]) }
+        Machine {
+          Weight("gear", 1, inertia: 0.02)
+          Weight("shaft", 1, inertia: 0.01)
+          Weight("across", 0.1, inertia: 0.002)
+          Weight("stick", 0.3, inertia: 0.01)
+          for name in ["rail", "other rail"] {
+            Weight(name, 0.8)
+            Notches(name, at: [-0.0085, 0, 0.0085], torque: 60)
+          }
+          Start("gear", rpm: 1000)
+          Brake("shaft", torque: 400)
+          ring
+          Dogs("gear", on: "shaft", slide: "rail", count: 36, play: 1, radius: 0.03, edge: 4.5 * 0.03 * .pi / 180, faces: 0.0045, number: 1)
+          Gate("stick", across: "across", rails: ["rail", "other rail"], at: [-6, 6], arm: 0.04, gear: "Gear", places: [.init(1, on: rail, at: 12.2), .init(-1, on: "other rail", at: 12.2)])
+          Follow("sleeve", "rail")
+        }
+      }
+    }
+    let definition = try AssemblyDefinition(source: "", recipe: box())
+    XCTAssertEqual(definition.machineControls, ["Gear"])
+    let root = SceneObject(shape: .cube), pose = try AssemblyPose(AssemblyInstance(definition), root: root)
+    pose.steer(["Gear": [ControlSample(12, 1)]])
+    pose.evaluate(root.transform, tick: 24)
+    var state = try XCTUnwrap(pose.machineState)
+    XCTAssertEqual(state.gear, 0)
+    XCTAssertEqual(try XCTUnwrap(state.positions["rail"]), 0.002, accuracy: 1e-4)
+    // 20 N·m on a finger of 4 cm, less the spring in the rail, stop it within 0.02 · 104.7 / (440 · 0.0265) s.
+    pose.evaluate(root.transform, tick: 48)
+    state = try XCTUnwrap(pose.machineState)
+    XCTAssertEqual(state.gear, 1)
+    XCTAssertEqual(try XCTUnwrap(state.positions["rail"]), 0.0085, accuracy: 3e-4)
+    XCTAssertEqual(try XCTUnwrap(state.positions["other rail"]), 0, accuracy: 3e-4)
+    XCTAssertEqual(try XCTUnwrap(state.positions["across"]), -6, accuracy: 0.5)
+    XCTAssertEqual(try XCTUnwrap(state.speed(of: "gear")), 0, accuracy: 30)
+    XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: box(rail: "gear"))) { XCTAssertTrue($0.localizedDescription.contains("no rail gear"), $0.localizedDescription) }
+  }
+
   func testAGearIsShiftedByItsForkAndReadBack() throws {
     let definition = try AssemblyDefinition(source: "", recipe: shifter())
     XCTAssertEqual(Set(definition.machineControls), ["Speed", "Clutch", "Up", "Down", "Rider", "Gear", "Hill"])

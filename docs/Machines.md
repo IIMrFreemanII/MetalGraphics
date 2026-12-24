@@ -62,13 +62,15 @@ Assembly("Pair") {
 | `Brake(joint, torque:, control:)`, `Clutch(a, b, torque:, control:)` | Hold until their torque is passed, then slip |
 | `Clutch(a, b, torque:, pulledBy:, drag:)` | One that a lever pulls apart: it holds at 0, and at 1 only `drag` is left |
 | `Freewheel(a, drives:)` | Drives one way, lets it run ahead the other |
-| `Cylinder(piston:, …)` | A four-stroke cylinder: air through a throttle and two valves, a timed burn, heat to the walls. `valves: 2` when a joint stands for a pair, `phase: 360` for the later of two that are at the top together |
+| `Cylinder(piston:, …)` | A four-stroke cylinder: air through a throttle and two valves, a timed burn, heat to the walls. `valves: 2` when a joint stands for a pair, `phase: 360` for the later of two that are at the top together. Without one it burns at the first top from the crank's zero on: half a turn on for a pin that points down |
 | `Belt([joints], teeth:, …)` | A toothed belt around wheels that turn the same way, as the one from a crankshaft to its camshafts |
 | `Manifold(volume:, throat:, …)` | What several cylinders breathe through: one throttle, the chamber behind it and a silencer. With it each cylinder has a `runner` and a `header`, a `Pipe(length:, bore:, port:)`: the air in a pipe has a mass, goes on when the valve shuts and packs what is before it, which is what makes an engine strong at one speed |
 | `Follow(joint, leader, ratio:)`, `Follow(…, path:)` | A joint that goes where another goes: a bearing's balls, a gear that a fork moves, a roller on a star. `less:` another joint, it goes by how far its leader is ahead of that one: the small gears in a differential. `every:` starts over after so much: the teeth on a length of belt |
 | `Dogs(gear, on:, slide:, count:, play:, undercut:, radius:, faces:, number:)` | Lock a gear to its shaft once a slide has gone in far enough and a dog has come to a gap. Before that their faces rub |
+| `Synchro(gear, on:, slide:, faces:, radius:, points:)` | A cone ring that brings a gear to its shaft's speed, and keeps the sleeve out until it has |
+| `Gate(stick, across:, rails:, at:, arm:, gear:, places:)` | A gear stick with the hand on it: it picks a rail and pushes it, to the gear that a control names |
 | `Groove(drum, moves:, path:)` | A drum's groove pushes a slide both ways, with a little play |
-| `Notches(joint, at:, torque:)` | A roller on a star: the joint rests only at these angles |
+| `Notches(joint, at:, torque:)` | A roller on a star, or a ball in a rail: the joint rests only at these places |
 | `Ratchet(lever, turns:, step:, ratio:, lead:, from:)` | A lever's hook takes a drum one step on with each stroke, either way, and slips back |
 | `Road(joint, mass:, reach:, drag:, rolling:, hill:, brake:)` | A vehicle's weight on a shaft, with wind, tyres, a hill and a brake |
 | `Chassis`, `Wishbones`, `AntiRollBar`, `SteeringRack`, `Ground`, `Differential` | A vehicle on tyres (▸ A vehicle) |
@@ -87,6 +89,14 @@ a load does not hold a gear in. `edge` is how deep the edges of both are broken,
 other out when they turn too fast to go in, and what the slide gains the gear and the shaft lose.
 All of a gearbox's misses come from these forces: dogs that rattle, a gear that waits at a standstill until something
 turns, an engine that stalls when its clutch is dropped.
+
+A car's gears have a `Synchro` before their `Dogs`. The sleeve presses the ring onto the gear's cone, whose friction gives
+`cone` N·m for each newton; the ring's leaning points want to turn it aside with `aside` N·m for each. As long as the cone
+slips it has more, and the sleeve waits. Once the gear turns with the shaft it needs next to nothing, and the ring goes aside.
+So the time of a shift is speed × inertia ÷ (force × `cone`); an engine that the clutch still joins to the gear keeps it out;
+and a ring worn until `cone` is less than `aside` lets the sleeve through at any speed, to grind on the gear's teeth. Those are
+pointed: `edge` reaches half the way from one to the next. A gear without a ring, as reverse, goes in at a standstill.
+A `Gate` has one finger for all its rails, and locks those it is not in. Its hand has no more than `push` and `side`.
 
 `machineState` has the `gear` that is in (`number` of its `Dogs`, 0 for none), the `road` speed in m/s, and what a
 `Rider` does with each control (`ridden`). A rider has only what a hand has: the same controls and what can be read.
@@ -227,7 +237,7 @@ lie on the GPU. An object that bends, or another object, begins the picture agai
 
 `MachinePartsTests` holds a machine in parts to the same in one piece. `MetalGraphicsMachinesTests` holds the solver to formulas (flywheels, a twisting shaft, piston motion, shaking
 forces, gear play and efficiency, compression, the energy of the burn; for a gearbox a clutch's time and heat, dogs
-that catch or rattle, a coasting vehicle). `ChassisSolverTests` compares a vehicle with formulas: its loads, a hill, braking, coasting,
+that catch or rattle, a coasting vehicle). `SynchroSolverTests` does so for a cone ring: how long it takes, what it keeps out, a worn one, and five speeds with a stick. `ChassisSolverTests` compares a vehicle with formulas: its loads, a hill, braking, coasting,
 cornering, rolling over, a differential on ice, bounces that lose nothing. `MeshTreeTests` holds the tree to trying every
 triangle. `ChassisRecipeTests` drives a car of boxes, `BevelGearTests` turns pairs through each other's teeth. `MachineRecipeTests` does the same for gears,
 solids and assemblies, `StudioGPUTests` for blended samples.

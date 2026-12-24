@@ -65,7 +65,11 @@ struct RodPlan {
     let low = ((length - radius) * (length - radius) - offset * offset).squareRoot()
     top = side * high
     stroke = high - low
-    topAngle = atan2(offset, side * high) - angle
+    // Half a turn is always the one ahead: a pin just as far to either side must not decide on which turn its cylinder fires.
+    var ahead = atan2(offset, side * high) - angle
+    while ahead > .pi + 1e-6 { ahead -= 2 * .pi }
+    while ahead < -.pi + 1e-6 { ahead += 2 * .pi }
+    topAngle = ahead
   }
   struct Value {
     var piston, slope, curve, rod, rodSlope, rodCurve: Double
@@ -105,10 +109,10 @@ struct BodyPlan {
 enum RowKind { case contact, backlash, spring, limited, freewheel }
 /// What says how wide a row's gap is: its joints' places in proportion, or a shape between them. A cam's row begins with its
 /// follower, a lever's and a groove's with the slide, those of dogs with the gear and with the slide.
-enum RowShape { case joints, teeth, cam, lever, groove, flanks, faces, ratchet }
+enum RowShape { case joints, teeth, cam, lever, groove, flanks, faces, ratchet, ring, finger }
 /// What says how much a brake or a clutch can hold: its own size times its control, a cylinder's friction, a lever that lets
-/// go of it, or a road with its brake. One of `speed` holds the speed its control asks for.
-enum LimitRule { case own, cylinder, speed, pulled, road }
+/// go of it, a road with its brake, or the ring that is pushed onto a cone. One of `speed` holds the speed its control asks for.
+enum LimitRule { case own, cylinder, speed, pulled, road, cone }
 
 /// One thing that acts between two joints, or on one.
 struct RowPlan {
@@ -151,6 +155,14 @@ struct DogPlace {
   var face = 0.0, slope = 0.0
   /// In front of a gap, and in it for good.
   var open = false, locked = false
+}
+/// A cone ring with the rows that hold the sleeve before it and the gear on it.
+struct RingPlan {
+  /// Before the sleeve; turned aside by it, up or down; and out of its way.
+  static let before = 0.0, through = 2.0
+  let spec: MachineSynchro
+  let way: Double
+  let stop, cone: Int
 }
 struct NotchPlan {
   let body: Int
@@ -252,6 +264,10 @@ struct MachinePlan {
   var dogs = [DogPlan]()
   var grips = [Int]()
   var grooves = [GroovePath]()
+  var rings = [RingPlan]()
+  var gates = [MachineGate]()
+  /// The rows of the gates' rails, one gate after another.
+  var fingers = [Int]()
   var notches = [NotchPlan]()
   var ratchets = [RatchetPlan]()
   var roads = [MachineRoad]()
@@ -480,7 +496,8 @@ struct MachinePlan {
         guard along(d.gear, d.shaft) > 0.99999 else { throw MachineError("\(gear.name) and \(shaft.name) must turn about one axis, the same way.") }
         try positive(Double(d.count), d.radius, d.stiffness, d.faces, abs(d.from), d.edge, for: name)
         let pitch = 2 * .pi / Double(d.count)
-        guard d.play > 0, d.play + 2 * d.edge / d.radius < pitch else {
+        // Edges that meet leave a point.
+        guard d.play > 0, d.play + 2 * d.edge / d.radius < pitch * (1 + 1e-6) else {
           throw MachineError("The \(name) leave no room for a dog: \(d.count) of them with \(d.play * 180 / .pi)° of play.")
         }
         guard d.undercut >= 0, d.undercut < 0.5, d.friction >= 0 else { throw MachineError("The \(name) need an undercut below 30°.") }
@@ -500,8 +517,32 @@ struct MachinePlan {
         largest[freedomOf[a]] = min(largest[freedomOf[a]], least / 10)
         row(.backlash, shape: .groove, index, s, a, k: k, zeta: zeta, half: play / 2, source: grooves.count)
         grooves.append(path)
+      case .synchro(let s):
+        let gear = try hinge(s.gear), shaft = try hinge(s.shaft)
+        try check(s.slide)
+        guard model.bodies[s.slide].slides else { throw MachineError("\(model.bodies[s.slide].name) turns, and the \(name) needs something that slides.") }
+        guard along(s.gear, s.shaft) > 0.99999 else { throw MachineError("\(gear.name) and \(shaft.name) must turn about one axis, the same way.") }
+        try positive(abs(s.from), s.through, s.cone, s.points, s.stiffness, for: name)
+        rings.append(RingPlan(spec: s, way: s.from < 0 ? -1 : 1, stop: rows.count, cone: rows.count + 1))
+        row(.contact, shape: .ring, index, s.slide, k: s.stiffness, zeta: s.damping, source: rings.count - 1)
+        row(.limited, -1, s.gear, s.shaft, ja: 1, jb: -1, rule: .cone, limit: s.cone, source: rings.count - 1)
+      case .gate(let g):
+        try check(g.stick)
+        try check(g.across)
+        _ = try control(g.gear)
+        try positive(abs(g.arm), g.push, g.side, g.stiffness, for: name)
+        guard g.play >= 0, !g.rails.isEmpty, g.rails.count == g.at.count, g.places.allSatisfy({ g.rails.indices.contains($0.rail) }) else {
+          throw MachineError("The \(name) needs a place across for each of its rails, and gears that lie on them.")
+        }
+        for (i, rail) in g.rails.enumerated() {
+          try check(rail)
+          guard model.bodies[rail].slides else { throw MachineError("\(model.bodies[rail].name) turns, and the \(name) needs rails that slide.") }
+          row(.backlash, shape: .finger, i == 0 ? index : -1, rail, g.stick, k: g.stiffness, zeta: 0.3, half: g.play / 2, source: gates.count)
+          fingers.append(rows.count - 1)
+        }
+        gates.append(g)
       case .notches(let a, let at, let torque):
-        _ = try hinge(a)
+        try check(a)
         try positive(torque, for: name)
         guard at.count > 1, zip(at, at.dropFirst()).allSatisfy({ $0 < $1 }) else { throw MachineError("The \(name) need two or more angles, rising.") }
         let least = zip(at, at.dropFirst()).map { $1 - $0 }.min()!
@@ -571,6 +612,7 @@ struct MachinePlan {
       if r.third >= 0 { on.insert(bodies[r.third].freedom) }
       // An edge pushes the slide out and the two that turn apart.
       if r.shape == .faces { for b in [dogs[r.source].spec.gear, dogs[r.source].spec.shaft] { on.insert(bodies[b].freedom) } }
+      if r.shape == .ring { for b in [rings[r.source].spec.gear, rings[r.source].spec.shaft] { on.insert(bodies[b].freedom) } }
       for i in 0..<freedoms where !on.contains(i) && on.contains(where: { $0 < i && $0 >= envelope[i] }) { on.insert(i) }
       sets.append(on.sorted())
       touchFrom.append(touches.count)
