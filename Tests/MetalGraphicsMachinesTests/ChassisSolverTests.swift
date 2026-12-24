@@ -372,6 +372,195 @@ final class ChassisSolverTests: XCTestCase {
     XCTAssertGreaterThan(holding.way, 1.2 * open.way)
   }
 
+  // MARK: A housing on mounts in it
+
+  private static let rubber = 2.5e5, unit = 90.0
+  /// The car with a housing on four mounts, drawn with its z forwards. In it, `inside` hang by the housing's own axes; `more` hang in the frame.
+  private func carrying(
+    _ inside: [MachineBody], more: [MachineBody] = [], cuts: [Int] = [], heavier: Double = 1, couplings: (Int) -> [MachineCoupling]
+  ) -> MachineModel {
+    var model = car()
+    model.chassis!.mass *= heavier
+    model.chassis!.inertia *= heavier
+    let first = model.bodies.count
+    model.bodies += inside + more
+    model.couplings = couplings(first)
+    model.cuts = cuts
+    let places: [SIMD3<Double>] = [[-0.2, -0.05, -0.25], [0.2, -0.05, -0.25], [-0.2, -0.05, 0.25], [0.2, -0.05, 0.25]]
+    model.base = MachineBase(
+      mass: Self.unit, center: [0, 0.05, 0], inertia: simd_double3x3(diagonal: [5, 5, 2]),
+      mounts: places.map { MachineMount(at: $0, stiffness: .init(repeating: Self.rubber), damping: .init(repeating: 900)) },
+      place: [-0.55, 0.35, 0], turn: simd_quatd(angle: .pi / 2, axis: [0, 1, 0]), carries: Set(first..<(first + inside.count)))
+    return model
+  }
+  /// Everything in such a car: its mass, its middle as drawn in the frame's space, and what it weighs against turning about the frame's y there.
+  private func whole(_ m: MachineModel) -> (mass: Double, middle: SIMD3<Double>, around: Double) {
+    let c = m.chassis!, base = m.base!, turn = simd_double3x3(base.turn)
+    var parts: [(mass: Double, at: SIMD3<Double>, around: Double)] = [(c.mass, c.center, c.inertia[1][1])]
+    parts.append((base.mass, base.place + turn * base.center, (turn * base.inertia * turn.transpose)[1][1]))
+    for k in c.corners { parts.append((k.mass, k.center, k.inertia[1][1])) }
+    for (i, b) in m.bodies.enumerated() {
+      let inside = base.carries.contains(i), at = b.place + b.center
+      let own = inside ? turn * b.inertia * turn.transpose : b.inertia
+      parts.append((b.mass, inside ? base.place + turn * at : at, own[1][1]))
+    }
+    var mass = 0.0, sum = SIMD3<Double>.zero, around = 0.0
+    for p in parts {
+      mass += p.mass
+      sum += p.at * p.mass
+    }
+    let middle = sum / mass
+    for p in parts {
+      let d = p.at - middle
+      around += p.around + p.mass * (d.x * d.x + d.z * d.z)
+    }
+    return (mass, middle, around)
+  }
+  private func housing(_ g: MachineGroup) -> MachinePlacement { g.read().housing! }
+  /// Turned from its rest, as a vector by the housing's axes.
+  private func lean(_ g: MachineGroup) -> SIMD3<Double> { 2 * housing(g).turn.imag * (housing(g).turn.real < 0 ? -1 : 1) }
+
+  func testAHousingInItRestsOnItsMountsAndItsWeightOnTheWheels() throws {
+    let model = carrying([.rotor("crank", at: [0, 0, 0.1], mass: 10, inertia: 0.05)]) { [.friction($0, dry: 1, drag: 0)] }
+    let g = try group(model, running: false), start = housing(g), own = Self.unit + 10
+    XCTAssertEqual(start.position.y, -own * Self.g / (4 * Self.rubber), accuracy: 0.05 * own * Self.g / (4 * Self.rubber))
+    var most = 0.0
+    run(g, 2) { _ in most = max(most, simd_length(self.housing(g).position - start.position)) }
+    XCTAssertLessThan(most, 0.1 * abs(start.position.y), "it drops at the start")
+    let n = loads(g), all = whole(model), weight = all.mass * Self.g
+    XCTAssertEqual(n.reduce(0, +), weight, accuracy: 0.002 * weight)
+    XCTAssertEqual((n[0] + n[1]) / n.reduce(0, +), (all.middle.x + Self.base) / Self.base, accuracy: 0.004)
+  }
+
+  /// Far above the ground and without weight.
+  private func afloat(_ model: MachineModel) throws -> MachineGroup {
+    var model = model
+    stiffen(&model, rate: 4e5, damping: 1e4)
+    model.gravity = .zero
+    model.chassis!.level = -50
+    model.chassis!.drag = 0
+    return try group(model, running: false)
+  }
+
+  /// A frame so heavy that nothing moves it is a stand.
+  func testInAFrameThatNothingMovesItShakesAsOnAStand() throws {
+    let shaker = MachineBody("shaker", at: [0.05, 0.1, 0], mass: 6, center: [0.01, 0, 0], inertia: simd_double3x3(diagonal: [0.02, 0.02, 0.03]))
+    let model = carrying([shaker], heavier: 1000) { [.motor($0, torque: 20, speed: 260, control: nil)] }
+    var stand = MachineModel(base: model.base, bodies: [shaker], couplings: [.motor(0, torque: 20, speed: 260, control: nil)])
+    stand.base!.carries = []
+    stand.gravity = .zero
+    let a = try afloat(model), b = try group(stand, running: false)
+    var size = SIMD3<Double>.zero, off = SIMD3<Double>.zero, turned = 0.0, wrong = 0.0
+    for _ in 0..<1200 {
+      a.advance(1 / 1200)
+      b.advance(1 / 1200)
+      let x = housing(a), y = b.read().base!
+      size += y.position * y.position
+      off += (x.position - y.position) * (x.position - y.position)
+      turned += simd_length_squared(y.turn.imag)
+      wrong += simd_length_squared(x.turn.imag - y.turn.imag)
+    }
+    for k in 0..<2 {
+      XCTAssertGreaterThan((size[k] / 1200).squareRoot(), 1e-5)
+      XCTAssertLessThan((off[k] / size[k]).squareRoot(), 0.05, "axis \(k)")
+    }
+    XCTAssertLessThan((wrong / turned).squareRoot(), 0.05)
+  }
+
+  /// Far from the ground and without weight, what the housing has the frame takes over, and no more.
+  func testMountsNeitherMakeNorLoseMomentum() throws {
+    // Pushed: all of it goes on with what the housing had.
+    var model = carrying([.rotor("crank", at: [0, 0, 0.1], mass: 10, inertia: 0.05)]) { [.friction($0, dry: 1, drag: 0)] }
+    var g = try afloat(model)
+    let s = g.parts[g.owner].solver, own = Self.unit + 10, push = SIMD3(0.3, 0.2, 1)
+    for k in 0..<3 { s.state[s.oU + s.n + k] = push[k] }
+    // The two take this up at the housing's place, so the whole turns too: its middle goes straight.
+    let all = whole(model), rest = all.middle
+    func middle() -> SIMD3<Double> { let p = place(g); return p.position + p.turn.act(rest) }
+    run(g, 1)
+    let from = middle()
+    run(g, 1)
+    let went = middle() - from, wanted = model.base!.turn.act(push) * (own / all.mass)
+    XCTAssertLessThan(simd_length(went - wanted), 0.01 * simd_length(wanted), "\(went) \(wanted)")
+
+    // A motor in the housing winds up a wheel in the frame: all else turns the other way.
+    let upright = simd_double3x3(diagonal: [0.2, 0.4, 0.2])
+    model = carrying(
+      [MachineBody("motor", at: .zero, axis: [0, 1, 0], mass: 5, inertia: 0.1 * upright)],
+      more: [MachineBody("wheel", at: [-0.55, 0.6, 0], axis: [0, 1, 0], mass: 10, inertia: upright)], cuts: [1]
+    ) { [.motor($0, torque: 60, speed: 300, control: nil), .shaft($0, $0 + 1, stiffness: 4000, damping: 2)] }
+    g = try afloat(model)
+    run(g, 1.5)
+    let r = g.read(), w = r.vehicle!.turning.y
+    let spun = 0.04 * r.speeds[13] + 0.4 * r.speeds[14]
+    XCTAssertGreaterThan(spun, 50)
+    XCTAssertEqual(whole(model).around * w, -spun, accuracy: 0.01 * spun)
+  }
+
+  /// A motor across the housing drives the rear axle: the housing leans against the shaft and lags behind.
+  func testItDrivesAndLeansOnItsMounts() throws {
+    // Along the frame's z, seen by the housing.
+    let across = SIMD3<Double>(-1, 0, 0), turn = simd_quatd(angle: .pi / 2, axis: [0, 1, 0])
+    XCTAssertLessThan(simd_distance(turn.act(across), [0, 0, 1]), 1e-9)
+    var model = carrying(
+      [MachineBody("motor", at: turn.inverse.act([0, Self.radius - 0.35, 0]), axis: across, mass: 5, inertia: simd_double3x3(diagonal: [0.02, 0.02, 0.02]))],
+      more: [
+        .rotor("ring", at: [-2.6, Self.radius, 0], inertia: 0.05), .rotor("left side", at: [-2.6, Self.radius, -0.2], inertia: 0.01),
+        .rotor("right side", at: [-2.6, Self.radius, 0.2], inertia: 0.01),
+      ], cuts: [1, 3, 4]
+    ) { [
+        .motor($0, torque: -500, speed: -4000, control: nil), .shaft($0, $0 + 1, stiffness: 8000, damping: 3),
+        .differential($0 + 1, $0 + 2, $0 + 3, stiffness: 2e5, holds: 0, control: nil),
+        .shaft($0 + 2, 2, stiffness: 6000, damping: 2), .shaft($0 + 3, 3, stiffness: 6000, damping: 2),
+      ] }
+    model.chassis!.drag = 0
+    let g = try group(model, running: false)
+    run(g, 1)
+    let count = 120
+    var torque = 0.0, faster = 0.0, leans = SIMD3<Double>.zero, lags = 0.0
+    let still = housing(try group(model, running: false))
+    run(g, Double(count) * Self.tick) { _ in
+      let r = g.read()
+      torque += r.forces[1] / Double(count)
+      faster += r.vehicle!.faster.x / Double(count)
+      leans += self.lean(g) / Double(count)
+      lags += self.housing(g).position.z / Double(count)
+    }
+    XCTAssertGreaterThan(faster, 1)
+    // It goes by what the shaft gives.
+    let spins = (0.05 + 2 * 0.01 + 4 * 0.75) / (Self.radius * Self.radius), carried = whole(model).mass + spins
+    XCTAssertEqual(faster, abs(torque) / Self.radius / carried, accuracy: 0.05 * faster)
+    // Across it the mounts are 0.25 m out and 0.05 m under its place, and its weight, which lags too, is 0.1 m above them.
+    let own = Self.unit + 5, stiff = 4 * Self.rubber * (0.25 * 0.25 + 0.05 * 0.05), tilt = turn.act(leans - 2 * still.turn.imag).z
+    let wanted = (abs(torque) + own * faster * 0.1) / stiff
+    XCTAssertEqual(tilt, wanted, accuracy: 0.05 * wanted, "it leans the way the motor pushes it")
+    let behind = -own * faster / (4 * Self.rubber) - 0.05 * wanted
+    XCTAssertEqual(lags - still.position.z, behind, accuracy: 0.05 * abs(behind))
+  }
+
+  func testAHousingInItGoesOnFromWhereItWasSavedAndRefusesWhatCannotBe() throws {
+    let model = carrying(
+      [.rotor("motor", at: .zero, inertia: 0.03)],
+      more: [MachineBody("wheel", at: [-1.5, 0.35, 0], axis: [1, 0, 0], mass: 4, inertia: simd_double3x3(diagonal: [0.05, 0.05, 0.05]))], cuts: [1]
+    ) { [.motor($0, torque: 60, speed: 300, control: nil), .shaft($0, $0 + 1, stiffness: 4000, damping: 2)] }
+    let a = try group(model, running: false), b = try group(model, running: false)
+    run(a, 0.5)
+    b.snapshot = a.snapshot
+    for g in [a, b] { run(g, 0.5) }
+    XCTAssertEqual(a.snapshot, b.snapshot)
+    // The motor turns the housing the other way.
+    XCTAssertLessThan(lean(a).z, -1e-4)
+    var bad = model
+    bad.cuts = []
+    refused(bad, "wheel and motor act on each other")
+    bad = model
+    bad.couplings.append(.brake(13, torque: 10, control: nil, grounded: true))
+    refused(bad, "the ground")
+    bad = model
+    bad.base!.carries = []
+    refused(bad, "Nothing moves in the housing")
+  }
+
   // MARK: Energy and steps
 
   /// The frame's height alone says how much energy there is when nothing else moves: at the top of a bounce. So that
@@ -476,12 +665,13 @@ final class ChassisSolverTests: XCTestCase {
 
   // MARK: Refusals
 
-  func testItRefusesWhatCannotBeByName() {
-    func refused(_ model: MachineModel, _ part: String, line: UInt = #line) {
-      XCTAssertThrowsError(try MachineGroup(model), line: line) {
-        XCTAssertTrue("\($0)".contains(part), "\($0)", line: line)
-      }
+  private func refused(_ model: MachineModel, _ part: String, line: UInt = #line) {
+    XCTAssertThrowsError(try MachineGroup(model), line: line) {
+      XCTAssertTrue("\($0)".contains(part), "\($0)", line: line)
     }
+  }
+
+  func testItRefusesWhatCannotBeByName() {
     var model = car()
     model.couplings = [.friction(1, dry: 1, drag: 0)]
     refused(model, Self.names[1])
@@ -494,6 +684,6 @@ final class ChassisSolverTests: XCTestCase {
     refused(model, "cap")
     model = car()
     model.base = MachineBase(mass: 1, center: .zero, inertia: simd_double3x3(diagonal: [1, 1, 1]), mounts: [])
-    refused(model, "chassis")
+    refused(model, "Nothing moves in the housing")
   }
 }

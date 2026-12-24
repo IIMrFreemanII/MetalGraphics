@@ -64,9 +64,9 @@ extension simd_quatf {
 /// A recipe's machine, checked against its joints and meshes, and ready to run.
 struct MachineBuild: Sendable {
   let model: MachineModel
-  /// The link of each body, and of the housing or the chassis.
+  /// The link of each body, and of the housing or the chassis; and with both, of the housing on its mounts in the chassis.
   let bodies: [Int]
-  let housing: Int?
+  let housing: Int?, mounted: Int?
   /// How the chassis is turned as it is drawn.
   let facing: simd_quatf?
   /// The link of each corner's upright, where its parent is in the chassis's space, and the name of its wheel.
@@ -155,9 +155,7 @@ struct MachineBuild: Sendable {
       }
       if case .antiRollBar(let b) = part { bars.append(b) }
     }
-    if let chassis {
-      if let housing { throw fail("The machine has a housing \(ids[housing.link]) and a chassis \(ids[chassis.link]). It can have one of the two.") }
-    } else {
+    if chassis == nil {
       if let w = corners.first { throw fail("The wheel \(w.part.wheel) has Wishbones but the machine has no Chassis.") }
       if let b = bars.first { throw fail("The anti-roll bar of \(b.first) and \(b.second) needs a Chassis.") }
       if let rack { throw fail("The steering rack \(rack.joint) needs a Chassis.") }
@@ -170,13 +168,15 @@ struct MachineBuild: Sendable {
       }
       guard bar.first != bar.second else { throw fail("The anti-roll bar names \(bar.first) twice.") }
     }
-    let frameLink = housing?.link ?? chassis?.link
+    // What bodies are mounted on: the housing, the chassis, or the housing in the chassis as well as that itself.
+    let frameLink = chassis?.link ?? housing?.link
+    let bases = Set([housing?.link, chassis?.link].compactMap { $0 })
     let uprightLinks = Set(corners.map(\.upright)), groundLinks = Set(grounds.map(\.link))
     var follows = [Int: (leader: Int, part: Follow)]()
     for part in machine.parts {
       guard case .follow(let f) = part else { continue }
       let i = try link(f.joint), to = try link(f.leader)
-      guard !moving.contains(i), i != frameLink, !uprightLinks.contains(i), !groundLinks.contains(i) else {
+      guard !moving.contains(i), !bases.contains(i), !uprightLinks.contains(i), !groundLinks.contains(i) else {
         throw fail("\(f.joint) follows \(f.leader) and is moved by the machine as well.")
       }
       guard moving.contains(to) else { throw fail("\(f.joint) follows \(f.leader), which the machine does not move.") }
@@ -216,10 +216,10 @@ struct MachineBuild: Sendable {
     }
     for g in grounds {
       let i = g.link
-      guard !moving.contains(i), !uprightLinks.contains(i), i != chassis?.link else { throw fail("The ground \(ids[i]) is a part of the vehicle as well.") }
+      guard !moving.contains(i), !uprightLinks.contains(i), !bases.contains(i) else { throw fail("The ground \(ids[i]) is a part of the vehicle as well.") }
       try standing(i, "ground")
     }
-    for w in corners where moving.contains(w.upright) || w.upright == chassis?.link {
+    for w in corners where moving.contains(w.upright) || bases.contains(w.upright) {
       throw fail("The upright \(ids[w.upright]) is moved by the machine as well.")
     }
 
@@ -231,7 +231,7 @@ struct MachineBuild: Sendable {
     for (i, l) in links.enumerated() {
       let rest = l.posed(l.amount(values, 0))
       world.append(l.parent < 0 ? rest : world[l.parent].child(rest))
-      if moving.contains(i) || i == frameLink || uprightLinks.contains(i) || groundLinks.contains(i) {
+      if moving.contains(i) || bases.contains(i) || uprightLinks.contains(i) || groundLinks.contains(i) {
         owner.append(i)
         placed.append(Frame(p: .zero, q: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)))
       } else if l.parent < 0 {
@@ -252,10 +252,14 @@ struct MachineBuild: Sendable {
         guard on(w.upright) == chassis.link else { throw fail("The upright \(ids[w.upright]) is not on the chassis \(ids[chassis.link]).") }
         guard on(w.wheel) == w.upright else { throw fail("The wheel \(ids[w.wheel]) is not on its upright \(ids[w.upright]).") }
       }
+      if let housing {
+        guard on(housing.link) == chassis.link else { throw fail("The housing \(ids[housing.link]) is not on the chassis \(ids[chassis.link]).") }
+        guard !links[housing.link].slides, links[housing.link].drive == nil else { throw fail("The housing \(ids[housing.link]) must be a hinge that no control turns.") }
+      }
     }
     if let frameLink {
       let wheels = Set(corners.map(\.wheel))
-      if let loose = order.first(where: { !wheels.contains($0) && Self.root($0, links, owner, moving) != frameLink }) {
+      if let loose = order.first(where: { !wheels.contains($0) && !bases.contains(Self.root($0, links, owner, moving)) }) {
         throw fail("\(ids[loose]) is not mounted on the \(chassis == nil ? "housing" : "chassis") \(ids[frameLink]).")
       }
     }
@@ -266,7 +270,7 @@ struct MachineBuild: Sendable {
     for part in machine.parts {
       if case .weight(let w) = part {
         let i = try link(w.joint)
-        guard i == frameLink || moving.contains(i) || uprightLinks.contains(i) else {
+        guard bases.contains(i) || moving.contains(i) || uprightLinks.contains(i) else {
           throw fail("\(w.joint) does not move by itself, so its weight belongs to \(owner[i] < 0 ? "nothing" : ids[owner[i]]).")
         }
         guard w.mass > 0, w.inertia.map({ $0 > 0 }) ?? true, w.size.map({ $0.min() > 0 }) ?? true else { throw fail("The weight of \(w.joint) must be above zero.") }
@@ -348,6 +352,11 @@ struct MachineBuild: Sendable {
       base = MachineBase(mass: m.mass, center: m.center, inertia: m.inertia, mounts: housing.mounts.map {
         MachineMount(at: $0.position.double, stiffness: SIMD3(repeating: Double($0.stiffness)), damping: SIMD3(repeating: Double($0.damping)))
       })
+      if chassis != nil {
+        let l = links[housing.link], at = placed[l.parent].child(l.local)
+        (base!.place, base!.turn) = (at.p.double, at.q.double)
+        base!.carries = Set(order.indices.filter { Self.root(order[$0], links, owner, moving) == housing.link })
+      }
       gravity = world[housing.link].q.inverse.act(V3(0, -9.81, 0)).double
     }
     /// The chassis joint as drawn, in the object's space.
@@ -504,6 +513,11 @@ struct MachineBuild: Sendable {
 
     // Speeds to start with go through gears and shafts.
     var speeds = [Double?](repeating: nil, count: list.count)
+    /// A body's axis, seen from the housing it is in, or from the chassis.
+    func line(_ b: Int) -> SIMD3<Double> {
+      let own = list[b].turn.act(list[b].axis)
+      return chassis != nil && base?.carries.contains(b) == true ? base!.turn.act(own) : own
+    }
     for s in starts { speeds[s.body] = Double(s.rpm) * turnsPerMinute }
     if let chassis, let drawnFrame, chassis.part.speed != .zero {
       let up = drawnFrame.q.inverse.act(V3(0, 1, 0)).double
@@ -519,7 +533,7 @@ struct MachineBuild: Sendable {
         let (a, b, ratio): (Int, Int, Double)
         switch c {
         case .gears(let g):
-          let way = g.cones == nil ? simd_dot(list[g.first].turn.act(list[g.first].axis), list[g.second].turn.act(list[g.second].axis)) : 1
+          let way = g.cones == nil ? simd_dot(line(g.first), line(g.second)) : 1
           (a, b, ratio) = (g.first, g.second, -g.radii.x / g.radii.y * (way < 0 ? -1 : 1))
         case .differential(let ring, let x, let y, _, _, _):
           if speeds[ring] == nil, let v = speeds[x], let w = speeds[y] {
@@ -528,9 +542,10 @@ struct MachineBuild: Sendable {
           }
           (a, b, ratio) = speeds[ring] == nil ? (x, x, 1) : (ring, speeds[x] == nil ? x : y, 1)
         case .belt(let x, let y, let r, _, _):
-          let way = simd_dot(list[x].turn.act(list[x].axis), list[y].turn.act(list[y].axis))
+          let way = simd_dot(line(x), line(y))
           (a, b, ratio) = (x, y, r.x / r.y * (way < 0 ? -1 : 1))
-        case .shaft(let x, let y, _, _), .clutch(let x, let y, _, _), .pulledClutch(let x, let y, _, _, _): (a, b, ratio) = (x, y, 1)
+        case .shaft(let x, let y, _, _): (a, b, ratio) = (x, y, simd_dot(line(x), line(y)) < 0 ? -1 : 1)
+        case .clutch(let x, let y, _, _), .pulledClutch(let x, let y, _, _, _): (a, b, ratio) = (x, y, 1)
         default: continue
         }
         if let v = speeds[a], speeds[b] == nil {
@@ -588,6 +603,7 @@ struct MachineBuild: Sendable {
     _ = try MachineGroup(model)
     bodies = order
     self.housing = frameLink
+    mounted = chassis == nil ? nil : housing?.link
     facing = drawnFrame?.q
     uprights = corners.map { (link: $0.upright, mount: placed[links[$0.upright].parent], wheel: ids[$0.wheel]) }
     ground = zip(grounds, vehicle?.ground ?? []).map { (link: $0.link, gain: $1.gain) }

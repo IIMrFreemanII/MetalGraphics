@@ -248,6 +248,54 @@ final class ChassisRecipeTests: XCTestCase {
     }
   }
 
+  /// The car with a box on four mounts, drawn with its z forwards. A crank across the car turns in it and drives the carrier.
+  private func withUnit(_ c: Car = Car()) -> Car {
+    var c = c
+    c.nodes = [
+      .joint(Joint("bed", parent: "frame", at: SIMD3(-0.6, 0.25, 0) - c.origin)),
+      .joint(Joint("unit", parent: "bed", at: [0, 0.05, 0], rotation: [0, 90, 0])),
+      .joint(Joint("crank", parent: "unit", at: [0, 0.02, 0.1], axis: [-1, 0, 0])),
+      .part(Part("unit body", .box, on: "unit", at: [0, 0.05, 0], size: [0.4, 0.3, 0.5])), .part(Part("crank body", .box, on: "crank", size: [0.1, 0.1, 0.1])),
+    ]
+    let feet = [SIMD3<Float>(-0.2, 0, -0.25), [0.2, 0, -0.25], [-0.2, 0, 0.25], [0.2, 0, 0.25]]
+    c.extra = [
+      .housing(Housing("unit", mounts: feet.map { Mount($0, stiffness: 2e5, damping: 900) })), .weight(Weight("unit", 90)), .weight(Weight("crank", 10, inertia: 0.05)),
+      .motor(Motor("crank", torque: -400, rpm: -900, control: "tilt")), .shaft(Shaft("crank", "carrier", stiffness: 8000, damping: 5, apart: true)),
+    ]
+    return c
+  }
+
+  func testAnEngineOnMountsRidesAndLeansInIt() throws {
+    let still = try pose(withUnit(), ["tilt": 0])
+    let later = try vehicle(still, at: 120), masses = still.instance.definition.machineMasses
+    XCTAssertEqual(masses["frame"], 500)
+    XCTAssertEqual(masses["unit"], 90)
+    XCTAssertTrue(still.instance.definition.machineControls.contains("tilt"))
+    let weight = masses.values.reduce(0, +) * 9.81
+    XCTAssertEqual(later.wheels.reduce(0) { $0 + $1.load }, weight, accuracy: weight * 0.005)
+    // The mounts give by its weight, and its joint goes down in the frame as far.
+    let sinks = 100 * 9.81 / 8e5
+    XCTAssertEqual(try XCTUnwrap(still.machineState).shake, sinks, accuracy: 0.05 * sinks)
+    func inFrame(_ pose: AssemblyPose) throws -> simd_float4x4 { try matrix(pose, "frame").inverse * matrix(pose, "unit") }
+    let rest = try inFrame(still)
+    XCTAssertEqual(position(rest).y, 0.3 - 0.2 - Float(sinks), accuracy: 1e-4)
+    XCTAssertEqual(position(rest).x, -0.6, accuracy: 1e-4)
+    XCTAssertLessThan(simd_distance(rest.columns.2, [1, 0, 0, 0]), 2e-3)
+
+    let driven = try pose(withUnit(), ["tilt": 1]), goes = try vehicle(driven, at: 120), state = try XCTUnwrap(driven.machineState)
+    XCTAssertGreaterThan(goes.place.x, 0.5)
+    // The crank is pushed backwards about the frame's z, so the unit's nose rises.
+    let shaft = try XCTUnwrap(state.forces.first { $0.name == "Shaft crank carrier" }).value, lean = try Double(inFrame(driven).columns.2.y - rest.columns.2.y)
+    XCTAssertEqual(lean, abs(shaft) / (8e5 * 0.25 * 0.25), accuracy: 0.15 * lean)
+
+    // It goes along from the start, and it does not matter where the frame's joint is or which way the car stands.
+    for (origin, yaw) in [(SIMD3<Float>(0, 0.2, 0), Float(0)), ([-1, 0.4, 0.1], 70)] {
+      let rolling = try pose(withUnit(Car(origin: origin, yaw: yaw, speed: 12)), ["tilt": 0])
+      XCTAssertEqual(try vehicle(rolling, at: 60).speed.x, 12, accuracy: 0.3)
+      XCTAssertEqual(try XCTUnwrap(rolling.machineState).shake, sinks, accuracy: 0.1 * sinks)
+    }
+  }
+
   func testWhatCannotDriveSaysWhy() throws {
     func refused(_ expected: String, _ change: (inout Car) -> Void, line: UInt = #line) {
       var c = Car()
@@ -257,7 +305,7 @@ final class ChassisRecipeTests: XCTestCase {
       }
     }
     refused("two chassis, frame and site") { $0.extra = [.chassis(Chassis("site"))] }
-    refused("a housing frame and a chassis frame") { $0.extra = [.housing(Housing("frame", mounts: [Mount(.zero, stiffness: 1, damping: 1)]))] }
+    refused("housing frame is not on the chassis frame") { $0.extra = [.housing(Housing("frame", mounts: [Mount(.zero, stiffness: 1, damping: 1)]))] }
     refused("wheel fl has Wishbones but the machine has no Chassis") { $0.chassis = false }
     refused("wheel fr is not on its upright upright fr") { $0.wheelOn = "frame" }
     refused("upright fr is not on the chassis frame") { $0.uprightOn = "site" }
@@ -267,6 +315,14 @@ final class ChassisRecipeTests: XCTestCase {
     refused("idler is not mounted on the chassis frame") {
       $0.nodes = [.joint(Joint("idler", parent: "site")), .part(Part("idler body", .box, on: "idler", size: [0.1, 0.1, 0.1]))]
       $0.extra = [.friction(Friction("idler", dry: 1))]
+    }
+    refused("a hinge that no control turns") {
+      $0 = self.withUnit()
+      $0.nodes[1] = .joint(Joint("unit", parent: "bed", kind: .slide))
+    }
+    refused("crank and carrier act on each other") {
+      $0 = self.withUnit()
+      $0.extra[4] = .shaft(Shaft("crank", "carrier", stiffness: 8000, damping: 5))
     }
     refused("wheel rr cannot Start") { $0.extra = [.start(Start("wheel rr", rpm: 10))] }
     refused("The ground carrier is a part of the vehicle") { $0.extra = [.ground(Ground("carrier"))] }

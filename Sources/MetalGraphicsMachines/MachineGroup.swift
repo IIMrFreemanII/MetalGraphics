@@ -9,7 +9,9 @@ import simd
 /// Parts share the housing. One of them moves it, the one with the most in it that is out of balance. The others feel it
 /// shake, a meeting later, and give it what they change of their momentum and their spin, so that nothing of either is lost.
 ///
-/// With a chassis all of them are carried in that, and a shaft that is apart may end at one of its wheels.
+/// With a chassis all of them are carried in that, and a shaft that is apart may end at one of its wheels. With a housing on mounts in
+/// the chassis some hang in the one and some in the other. The housing goes first, over ground that moves as the chassis did when they
+/// met, and the chassis then takes what the mounts have pushed.
 ///
 /// Without cuts and a chassis it is the one `MachineSolver`, bit for bit.
 public final class MachineGroup {
@@ -45,6 +47,8 @@ public final class MachineGroup {
     let from: Int
     /// What turns in the housing without moving it: each freedom with its axis there and what it weighs against turning.
     let turning: [(freedom: Int, axis: V3, inertia: Double)]
+    /// Whether it hangs in the chassis, not in the housing.
+    let inFrame: Bool
   }
   private struct Link {
     let coupling: Int
@@ -52,14 +56,20 @@ public final class MachineGroup {
     let first, second: (part: Int, freedom: Int)
     /// -1 where the two count their angles against each other.
     let way, stiffness, damping: Double
+    /// The two axes where each end hangs, when one hangs in the housing and one in the chassis: then their own turning counts too.
+    var axes: (V3, V3)?
+    var firstInFrame = false
   }
+  /// The housing's mass and centre, with all that hangs in it.
+  private let load: MachineBase?
 
   public init(_ model: MachineModel) throws {
     self.model = model
     guard !model.cuts.isEmpty || model.chassis != nil else {
       let one = try MachineSolver(model)
       (lone, chassis, chassisFrom, hung) = (one, nil, 0, [:])
-      parts = [Part(solver: one, from: 0, turning: [])]
+      parts = [Part(solver: one, from: 0, turning: [], inFrame: false)]
+      load = nil
       stateSize = one.stateSize
       (links, rider, owner, meeting, ownSize) = ([], nil, -1, .infinity, 0)
       (bodies, couplings, cylinders) = ([], [], [])
@@ -71,7 +81,6 @@ public final class MachineGroup {
     let count = model.bodies.count
     var hung = [Int: ChassisSolver.Part]()
     if let c = model.chassis {
-      guard model.base == nil else { throw MachineError("A machine stands on mounts or on a chassis, not on both.") }
       func take(_ i: Int, _ part: ChassisSolver.Part) throws {
         guard model.bodies.indices.contains(i), hung[i] == nil else { throw MachineError("Two parts of the chassis are the same body, or it does not exist.") }
         hung[i] = part
@@ -124,6 +133,22 @@ public final class MachineGroup {
       for b in all.dropFirst() { try join(all[0], b) }
     }
     let roots = (0..<count).filter { find($0) == $0 && hung[$0] == nil }
+    let both = model.base != nil && model.chassis != nil
+    /// Whether a body hangs in the chassis.
+    func framed(_ i: Int) -> Bool {
+      guard model.chassis != nil else { return false }
+      var i = i
+      while let p = model.bodies[i].parent { i = p }
+      return !(both && model.base!.carries.contains(i))
+    }
+    if both {
+      for i in 0..<count where hung[i] == nil && framed(i) != framed(find(i)) {
+        let other = (0..<count).first { find($0) == find(i) && framed($0) == framed(find(i)) }!
+        throw MachineError("\(model.bodies[i].name) and \(model.bodies[other].name) act on each other, but one hangs in the housing and one in the chassis. Only a shaft that is apart can join them.")
+      }
+      guard roots.contains(where: { !framed($0) }) else { throw MachineError("Nothing moves in the housing on the chassis.") }
+      for case .brake(let b, _, _, true) in model.couplings where !framed(b) { throw MachineError("The brake of \(model.bodies[b].name) holds on to the ground, which moves under a housing in a chassis.") }
+    }
     for i in model.cuts {
       guard model.couplings.indices.contains(i), case .shaft(let a, let b, _, _) = model.couplings[i] else { throw MachineError("A cut names a shaft that does not exist.") }
       guard find(a) != find(b) else {
@@ -172,27 +197,31 @@ public final class MachineGroup {
     var owner = -1
     if model.base != nil {
       let shaking = try plans.map { m in try MachinePlan(m).bodies.reduce(0.0) { $1.constant ? $0 : $0 + $1.mass } }
-      owner = shaking.indices.max { shaking[$0] < shaking[$1] }!
+      owner = shaking.indices.filter { !framed(roots[$0]) }.max { shaking[$0] < shaking[$1] }!
     }
     var made = [Part](), from = 0
-    var whole = model.base ?? model.chassis.map { MachineBase(mass: $0.mass, center: $0.center, inertia: $0.inertia, mounts: []) }
+    var whole = model.base, carrying = model.chassis.map { MachineBase(mass: $0.mass, center: $0.center, inertia: $0.inertia, mounts: []) }
     for p in plans.indices where p != owner {
-      let s = try MachineSolver(plans[p])
-      if whole != nil { whole = s.weighing(on: whole!) }
-      made.append(Part(solver: s, from: 0, turning: whole == nil ? [] : s.turnInHousing()))
+      let s = try MachineSolver(plans[p]), inFrame = framed(roots[p])
+      if inFrame { carrying = s.weighing(on: carrying!) } else if whole != nil { whole = s.weighing(on: whole!) }
+      made.append(Part(solver: s, from: 0, turning: whole == nil && carrying == nil ? [] : s.turnInHousing(), inFrame: inFrame))
     }
     if owner >= 0 {
       var m = plans[owner]
       m.base = whole
-      made.insert(Part(solver: try MachineSolver(m), from: 0, turning: []), at: owner)
+      let s = try MachineSolver(m)
+      made.insert(Part(solver: s, from: 0, turning: [], inFrame: false), at: owner)
+      if both { whole = s.weighing(on: whole!) }
     }
     made = made.map { p in
       defer { from += p.solver.stateSize }
-      return Part(solver: p.solver, from: from, turning: p.turning)
+      return Part(solver: p.solver, from: from, turning: p.turning, inFrame: p.inFrame)
     }
     parts = made
     self.owner = owner
-    let frame = try model.chassis.map { try ChassisSolver($0, whole: whole!, model: model) }
+    load = both ? whole : nil
+    let frame = try model.chassis.map { try ChassisSolver($0, whole: carrying!, model: model) }
+    if both, let l = whole { frame!.cargo = (l.mass, model.base!.place + model.base!.turn.act(l.center)) }
     chassis = frame
     chassisFrom = from
     from += frame?.stateSize ?? 0
@@ -201,17 +230,23 @@ public final class MachineGroup {
     links = model.cuts.map { i in
       guard case .shaft(let a, let b, let k, let c) = model.couplings[i] else { fatalError() }
       let one = model.bodies[a], two = model.bodies[b]
-      let way: Double = simd_dot(one.turn.act(one.axis), two.turn.act(two.axis)) < 0 ? -1 : 1
+      func seen(_ v: V3, _ i: Int) -> V3 { both && !framed(i) ? model.base!.turn.act(v) : v }
+      let way: Double = simd_dot(seen(one.turn.act(one.axis), a), seen(two.turn.act(two.axis), b)) < 0 ? -1 : 1
       for end in [a, b] {
         let at = bodyAt[end], inertia = at.part < 0 ? frame!.spin(at.index) : made[at.part].solver.turning(at.index)
         most = min(most, 0.6 * (inertia / k).squareRoot(), c > 0 ? 0.6 * inertia / c : .infinity)
       }
       func at(_ i: Int) -> (part: Int, freedom: Int) { bodyAt[i].part < 0 ? (-1, bodyAt[i].index) : (bodyAt[i].part, made[bodyAt[i].part].solver.bodies[bodyAt[i].index].freedom) }
-      return Link(coupling: i, first: at(a), second: at(b), way: way, stiffness: k, damping: c)
+      var link = Link(coupling: i, first: at(a), second: at(b), way: way, stiffness: k, damping: c)
+      if both, framed(a) != framed(b) {
+        link.axes = (one.turn.act(simd_normalize(one.axis)), two.turn.act(simd_normalize(two.axis)))
+        link.firstInFrame = framed(a)
+      }
+      return link
     }
     meeting = most
     (bodies, couplings, cylinders) = (bodyAt, couplingAt, cylinderAt)
-    ownSize = links.count + (riding == nil ? 0 : Ride.size) + 12
+    ownSize = links.count + (riding == nil ? 0 : Ride.size) + (both ? 24 : 12)
     stateSize = from + ownSize
     own = .allocate(capacity: ownSize)
     own.initialize(repeating: 0, count: ownSize)
@@ -221,22 +256,44 @@ public final class MachineGroup {
   // MARK: State
 
   public func reset(running: Bool = false) {
-    for p in parts { p.solver.reset(running: running) }
     chassis?.reset(running: running)
+    if load != nil { parts[owner].solver.footing = footing() }
+    for p in parts { p.solver.reset(running: running) }
+    if load != nil, running {
+      // It goes along from the start.
+      let s = parts[owner].solver, g = s.footing!, q = turned(s).inverse, v = q.act(g.flow), w = q.act(g.spin)
+      for k in 0..<3 { (s.state[s.oU + s.n + k], s.state[s.oU + s.n + 3 + k]) = (v[k], w[k]) }
+    }
     for i in 0..<ownSize { own[i] = 0 }
     remember()
   }
   /// Takes what is carried in the housing as it moves now, so that this does not push it.
   private func remember() {
     guard owner >= 0 || chassis != nil else { return }
-    let held = own + ownSize - 6
-    var flow = V3.zero, spin = V3.zero
-    for (i, p) in parts.enumerated() where i != owner {
-      let m = p.solver.momentum(now: true)
-      flow += m.flow
-      spin += m.spin
+    func remember(_ inFrame: Bool) {
+      let held = shake(inFrame) + 6
+      var flow = V3.zero, spin = V3.zero
+      for (i, p) in parts.enumerated() where i != owner && p.inFrame == inFrame {
+        let m = p.solver.momentum(now: true)
+        flow += m.flow
+        spin += m.spin
+      }
+      for k in 0..<3 { (held[k], held[3 + k]) = (flow[k], spin[k]) }
     }
-    for k in 0..<3 { (held[k], held[3 + k]) = (flow[k], spin[k]) }
+    if owner >= 0 { remember(false) }
+    if chassis != nil { remember(true) }
+  }
+  /// How the housing, or the chassis, accelerated last, and the momentum of what it carries.
+  @inline(__always) private func shake(_ inFrame: Bool) -> UnsafeMutablePointer<Double> { own + ownSize - (load != nil && !inFrame ? 24 : 12) }
+  /// Where the chassis has the housing's place at rest, and how that moves.
+  private func footing() -> MachineSolver.Footing {
+    let c = chassis!, base = model.base!, q = c.facing, u = c.speeds, arm = q.act(base.place), w = q.act(V3(u[3], u[4], u[5]))
+    return .init(
+      place: V3(c.state[0], c.state[1], c.state[2]) + arm, turn: simd_normalize(q * base.turn), flow: q.act(V3(u[0], u[1], u[2])) + simd_cross(w, arm), spin: w)
+  }
+  private func turned(_ s: MachineSolver) -> simd_quatd {
+    let p = s.state + s.oBase + 3
+    return simd_quatd(ix: p[0], iy: p[1], iz: p[2], r: p[3])
   }
   public func save(into p: UnsafeMutablePointer<Double>) {
     for part in parts { part.solver.save(into: p + part.from) }
@@ -317,32 +374,88 @@ public final class MachineGroup {
       for i in 0..<c.count { c.outside[i] = 0 }
       if !links.isEmpty { c.pose() }
     }
-    for (i, l) in links.enumerated() {
-      let a = end(l.first), b = end(l.second), rate = a.speed - l.way * b.speed
-      // By the twist it has half way.
-      let torque = l.stiffness * (a.angle - l.way * b.angle + rate * h / 2) + l.damping * rate
-      own[i] = -torque
-      twist(l.first, -torque)
-      twist(l.second, l.way * torque)
-    }
     guard owner >= 0 || chassis != nil else {
+      for (i, l) in links.enumerated() {
+        let torque = pull(i, l, h, .zero, .zero)
+        twist(l.first, -torque)
+        twist(l.second, l.way * torque)
+      }
       for p in parts { p.solver.advance(h, part: part) }
       return
     }
-    // What carries them all: how it moves and turns, and which way it faces.
-    let v: UnsafeMutablePointer<Double>, place: UnsafeMutablePointer<Double>
-    if let c = chassis { (v, place) = (c.speeds, c.state + ChassisSolver.turn) } else {
-      let base = parts[owner].solver
-      (v, place) = (base.state + base.oU + base.n, base.state + base.oBase + 3)
+    // How the housing leans in the chassis, and how fast, by its own axes; and what a shaft between the two gives each.
+    var lean = V3.zero, leaning = V3.zero, onHousing = V3.zero, onFrame = V3.zero
+    if load != nil {
+      let s = parts[owner].solver, g = footing(), q = turned(s), r = g.turn.inverse * q, u = s.state + s.oU + s.n + 3
+      s.footing = g
+      lean = r.imag * (r.real < 0 ? -2 : 2)
+      leaning = V3(u[0], u[1], u[2]) - q.inverse.act(g.spin)
     }
+    for (i, l) in links.enumerated() {
+      let torque = pull(i, l, h, lean, leaning)
+      twist(l.first, -torque)
+      twist(l.second, l.way * torque)
+      guard let axes = l.axes else { continue }
+      if l.firstInFrame {
+        onFrame -= axes.0 * torque
+        onHousing += axes.1 * (l.way * torque)
+      } else {
+        onHousing -= axes.0 * torque
+        onFrame += axes.1 * (l.way * torque)
+      }
+    }
+    let span = h * part
+    var pushed = V3.zero
+    if owner >= 0 {
+      let s = parts[owner].solver
+      carry(false, s.state + s.oU + s.n, s.state + s.oBase + 3, h, part) { push, moment, spin in
+        (s.outsideForce, s.outsideMoment, s.outsideSpin) = (push / span, moment / span + onHousing, spin)
+        s.advance(h, part: part)
+      }
+      if load != nil, let c = chassis, let g = s.footing {
+        // From the housing's place at rest to the chassis's own, in its axes.
+        let back = c.facing.inverse
+        pushed = back.act(g.pushed)
+        onFrame += (back.act(g.twisted) + simd_cross(model.base!.place, pushed)) / span
+      }
+    }
+    if let c = chassis {
+      carry(true, c.speeds, c.state + ChassisSolver.turn, h, part) { push, moment, spin in
+        (c.outsideForce, c.outsideMoment, c.outsideSpin) = ((push + pushed) / span, moment / span + onFrame, spin)
+        c.advance(span)
+      }
+    }
+  }
+  /// What a cut shaft carries, by the twist it has half way.
+  @inline(__always) private func pull(_ i: Int, _ l: Link, _ h: Double, _ lean: V3, _ leaning: V3) -> Double {
+    var a = end(l.first), b = end(l.second)
+    if let axes = l.axes {
+      if l.firstInFrame {
+        b.angle += simd_dot(axes.1, lean)
+        b.speed += simd_dot(axes.1, leaning)
+      } else {
+        a.angle += simd_dot(axes.0, lean)
+        a.speed += simd_dot(axes.0, leaning)
+      }
+    }
+    let rate = a.speed - l.way * b.speed
+    let torque = l.stiffness * (a.angle - l.way * b.angle + rate * h / 2) + l.damping * rate
+    own[i] = -torque
+    return torque
+  }
+
+  /// All that hangs in the housing or in the chassis, and then that itself: `v` is how it moves and turns, `place` which way it faces.
+  @inline(__always) private func carry(
+    _ inFrame: Bool, _ v: UnsafeMutablePointer<Double>, _ place: UnsafeMutablePointer<Double>, _ h: Double, _ part: Double, _ advance: (V3, V3, V3) -> Void
+  ) {
     let w = v + 3
-    let before = V3(w[0], w[1], w[2]), flow = V3(v[0], v[1], v[2]), shake = own + ownSize - 12, held = shake + 6
+    let before = V3(w[0], w[1], w[2]), flow = V3(v[0], v[1], v[2]), shake = shake(inFrame), held = shake + 6
     let twisted = V3(shake[3], shake[4], shake[5])
     let down = simd_quatd(ix: place[0], iy: place[1], iz: place[2], r: place[3]).inverse.act(model.gravity) - V3(shake[0], shake[1], shake[2])
     // What turns in the housing goes first, as if that stood still. What its spin changes by, the housing gets.
     let heldFlow = V3(held[0], held[1], held[2]), heldSpin = V3(held[3], held[4], held[5])
     var moment = heldSpin, spin = heldSpin / 2, push = heldFlow, newFlow = V3.zero, newSpin = V3.zero
-    for (i, p) in parts.enumerated() where i != owner {
+    for (i, p) in parts.enumerated() where i != owner && p.inFrame == inFrame {
       let u = p.solver.state + p.solver.oU
       for t in p.turning {
         let l = t.axis * (t.inertia * u[t.freedom])
@@ -368,14 +481,7 @@ public final class MachineGroup {
     push -= newFlow
     moment -= newSpin
     spin += newSpin / 2
-    if let c = chassis {
-      (c.outsideForce, c.outsideMoment, c.outsideSpin) = (push / (h * part), moment / (h * part), spin)
-      c.advance(h * part)
-    } else {
-      let base = parts[owner].solver
-      (base.outsideForce, base.outsideMoment, base.outsideSpin) = (push / (h * part), moment / (h * part), spin)
-      base.advance(h, part: part)
-    }
+    advance(push, moment, spin)
     let gained = V3(w[0], w[1], w[2]) - before, faster = V3(v[0], v[1], v[2]) - flow
     let moved = faster / (h * part) + simd_cross(before + gained / 2, flow + faster / 2)
     for k in 0..<3 {
@@ -397,6 +503,11 @@ public final class MachineGroup {
 
   // MARK: Readings
 
+  /// How far the housing is from its place at rest in the chassis, by its own axes.
+  private func leaned(_ now: MachinePlacement) -> MachinePlacement {
+    let g = footing(), back = g.turn.inverse
+    return MachinePlacement(position: back.act(now.position - g.place), turn: simd_normalize(back * now.turn))
+  }
   /// Heat released, heat lost to the walls, work on the piston, heat out through the valves less what came
   /// in, in joules since the last call, and the highest pressure. Then it starts from nothing again.
   public func takeEnergy(_ cylinder: Int) -> (heat: Double, wall: Double, work: Double, exhaust: Double, peak: Double) {
@@ -414,7 +525,7 @@ public final class MachineGroup {
       time: time, positions: moves.map(\.0), speeds: moves.map(\.1),
       forces: couplings.map { $0.part >= 0 ? all[$0.part].forces[$0.index] : $0.index >= 0 ? own[$0.index] : 0 },
       gear: all.lazy.compactMap(\.gear).first, road: all.lazy.compactMap(\.road).first, ridden: rider.map { Ride.worked($0, mind) } ?? [:],
-      base: vehicle?.frame ?? (owner >= 0 ? all[owner].base : nil), vehicle: vehicle?.vehicle, cylinders: cylinders.map { all[$0.part].cylinders[$0.index] })
+      base: vehicle?.frame ?? (owner >= 0 ? all[owner].base : nil), vehicle: vehicle?.vehicle, housing: load.flatMap { _ in leaned(all[owner].base!) }, cylinders: cylinders.map { all[$0.part].cylinders[$0.index] })
   }
 }
 
