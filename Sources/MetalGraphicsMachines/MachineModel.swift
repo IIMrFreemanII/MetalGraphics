@@ -7,6 +7,8 @@ import simd
 public struct MachineModel: Equatable, Sendable {
   /// What the joints without a parent are mounted on. Nil is the ground.
   public var base: MachineBase?
+  /// Instead of a base, a vehicle's frame that drives over the ground.
+  public var chassis: MachineChassis?
   /// Parents come before their children.
   public var bodies: [MachineBody]
   public var couplings: [MachineCoupling]
@@ -27,11 +29,12 @@ public struct MachineModel: Equatable, Sendable {
   public var cuts: [Int]
 
   public init(
-    base: MachineBase? = nil, bodies: [MachineBody], couplings: [MachineCoupling],
+    base: MachineBase? = nil, chassis: MachineChassis? = nil, bodies: [MachineBody], couplings: [MachineCoupling],
     controls: [MachineControl] = [], timeScale: Int? = nil, settle: Double = 0, running: Int? = nil,
     gravity: SIMD3<Double> = [0, -9.81, 0], longestStep: Double = 5e-5, largestTurn: Double = .pi / 360, cuts: [Int] = []
   ) {
     self.base = base
+    self.chassis = chassis
     self.bodies = bodies
     self.couplings = couplings
     self.controls = controls
@@ -139,10 +142,12 @@ public struct GearMesh: Equatable, Sendable {
   /// How the load is shared: base pitch, contact ratio, overlap ratio, the first gear's radius of
   /// curvature where contact starts, and the sum of both gears' radii of curvature.
   public var pitch, contactRatio, overlap, approach, span: Double
+  /// The pitch cones' half angles of two bevel gears, whose axes cross. Nil for gears side by side.
+  public var cones: SIMD2<Double>?
   public init(
     _ first: Int, _ second: Int, radii: SIMD2<Double>, backlash: Double, offset: Double = 0,
     stiffness: Double, damping: Double = 0.07, friction: Double = 0, pitch: Double,
-    contactRatio: Double, overlap: Double = 0, approach: Double, span: Double
+    contactRatio: Double, overlap: Double = 0, approach: Double, span: Double, cones: SIMD2<Double>? = nil
   ) {
     self.first = first
     self.second = second
@@ -157,6 +162,7 @@ public struct GearMesh: Equatable, Sendable {
     self.overlap = overlap
     self.approach = approach
     self.span = span
+    self.cones = cones
   }
 }
 
@@ -330,6 +336,9 @@ public enum MachineCoupling: Equatable, Sendable {
   /// The same worked by a lever: whole when its control is 0, open when it is 1. Then only `drag` of it is left, by the oil
   /// between its plates.
   case pulledClutch(Int, Int, torque: Double, drag: Double, control: Int)
+  /// The first turns as fast as the mean of the other two, which share its torque. Between those two it takes `holds` before
+  /// one can turn faster than the other, for each unit of the control.
+  case differential(Int, Int, Int, stiffness: Double, holds: Double, control: Int?)
   /// The first can turn the second and never the other way round.
   case freewheel(Int, drives: Int)
   case cylinder(MachineCylinder)
@@ -363,6 +372,7 @@ public enum MachineCoupling: Equatable, Sendable {
     case .clutch(let a, let b, _, _): "clutch " + n(a) + " " + n(b)
     case .pulledClutch(let a, let b, _, _, _): "clutch " + n(a) + " " + n(b)
     case .freewheel(let a, let b): "freewheel " + n(a) + " " + n(b)
+    case .differential(let a, _, _, _, _, _): "differential " + n(a)
     case .cylinder(let c): "cylinder " + n(c.piston)
     case .dogs(let d): "dogs " + n(d.gear) + " " + n(d.shaft)
     case .groove(let a, let b, _, _, _, _): "groove " + n(a) + " " + n(b)

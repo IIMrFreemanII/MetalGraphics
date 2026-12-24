@@ -23,9 +23,10 @@ public struct Machine: Codable, Equatable, Sendable {
 
 public enum MachinePart: Codable, Equatable, Sendable {
   case housing(Housing), weight(Weight), start(Start)
-  case rod(Rod), gears(GearPair), cam(Cam), push(Push), shaft(Shaft), spring(Spring), stop(EndStop), friction(Friction)
+  case rod(Rod), gears(GearPair), bevels(Bevels), cam(Cam), push(Push), shaft(Shaft), spring(Spring), stop(EndStop), friction(Friction)
   case motor(Motor), governor(Governor), brake(Brake), clutch(Clutch), freewheel(Freewheel), cylinder(Cylinder)
   case dogs(Dogs), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
+  case chassis(Chassis), wishbones(Wishbones), antiRollBar(AntiRollBar), rack(SteeringRack), ground(Ground), differential(Differential)
 
   /// The joints it acts on. Of two, the first is the one that drives.
   public var joints: [String] {
@@ -36,6 +37,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .cylinder(let c): [c.piston]
     case .rod(let r): [r.joint, r.crank, r.piston]
     case .gears(let g): [g.first, g.second]
+    case .bevels(let g): [g.first, g.second]
     case .cam(let c): [c.joint, c.follower]
     case .push(let p): [p.joint, p.slide]
     case .shaft(let s): [s.first, s.second]
@@ -54,6 +56,12 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .road(let r): [r.joint]
     case .rider(let r): [r.engine, r.output, r.drum, r.lever]
     case .follow(let f): [f.leader, f.joint]
+    case .chassis(let c): [c.joint]
+    case .wishbones(let w): [w.wheel, w.upright, w.lower, w.upper]
+    case .antiRollBar(let b): [b.first, b.second]
+    case .rack(let r): [r.joint]
+    case .ground(let g): [g.joint]
+    case .differential(let d): [d.joint, d.left, d.right]
     }
   }
 }
@@ -64,6 +72,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Start) -> [MachinePart] { [.start(value)] }
   public static func buildExpression(_ value: Rod) -> [MachinePart] { [.rod(value)] }
   public static func buildExpression(_ value: GearPair) -> [MachinePart] { [.gears(value)] }
+  public static func buildExpression(_ value: Bevels) -> [MachinePart] { [.bevels(value)] }
   public static func buildExpression(_ value: Cam) -> [MachinePart] { [.cam(value)] }
   public static func buildExpression(_ value: Push) -> [MachinePart] { [.push(value)] }
   public static func buildExpression(_ value: Shaft) -> [MachinePart] { [.shaft(value)] }
@@ -83,6 +92,12 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Road) -> [MachinePart] { [.road(value)] }
   public static func buildExpression(_ value: Rider) -> [MachinePart] { [.rider(value)] }
   public static func buildExpression(_ value: Follow) -> [MachinePart] { [.follow(value)] }
+  public static func buildExpression(_ value: Chassis) -> [MachinePart] { [.chassis(value)] }
+  public static func buildExpression(_ value: Wishbones) -> [MachinePart] { [.wishbones(value)] }
+  public static func buildExpression(_ value: AntiRollBar) -> [MachinePart] { [.antiRollBar(value)] }
+  public static func buildExpression(_ value: SteeringRack) -> [MachinePart] { [.rack(value)] }
+  public static func buildExpression(_ value: Ground) -> [MachinePart] { [.ground(value)] }
+  public static func buildExpression(_ value: Differential) -> [MachinePart] { [.differential(value)] }
   public static func buildExpression(_ values: [MachinePart]) -> [MachinePart] { values }
   public static func buildBlock(_ parts: [MachinePart]...) -> [MachinePart] { parts.flatMap { $0 } }
   public static func buildArray(_ parts: [[MachinePart]]) -> [MachinePart] { parts.flatMap { $0 } }
@@ -118,10 +133,19 @@ public struct Weight: Codable, Equatable, Sendable {
   public let mass: Float
   /// kg·m² about the joint's axis, half of that across it.
   public let inertia: Float?
+  /// Instead: the mass lies in a box around a place on the joint.
+  public let place, size: SIMD3<Float>?
   public init(_ joint: String, _ mass: Float, inertia: Float? = nil) {
     self.joint = joint
     self.mass = mass
     self.inertia = inertia
+    (place, size) = (nil, nil)
+  }
+  public init(_ joint: String, _ mass: Float, at place: SIMD3<Float>, size: SIMD3<Float>) {
+    self.joint = joint
+    self.mass = mass
+    inertia = nil
+    (self.place, self.size) = (place, size)
   }
 }
 /// How fast a joint turns when the machine is already running, in turns a minute. What its gears and shafts drive
@@ -153,6 +177,22 @@ public struct GearPair: Codable, Equatable, Sendable {
   /// N/m for each metre of the teeth's width.
   public let stiffness: Float
   public init(_ first: String, _ gear: Gear, _ second: String, _ other: Gear, friction: Float = 0.06, stiffness: Float = 2e10) {
+    self.first = first
+    self.second = second
+    gears = [gear, other]
+    self.friction = friction
+    self.stiffness = stiffness
+  }
+}
+/// Two bevel gears in mesh, on joints whose z axes cross at a right angle where both joints stand. Each gear lies on its
+/// own z axis, away from there.
+public struct Bevels: Codable, Equatable, Sendable {
+  public let first, second: String
+  public let gears: [BevelGear]
+  public let friction: Float
+  /// N/m for each metre of the teeth's width.
+  public let stiffness: Float
+  public init(_ first: String, _ gear: BevelGear, _ second: String, _ other: BevelGear, friction: Float = 0.06, stiffness: Float = 1.4e10) {
     self.first = first
     self.second = second
     gears = [gear, other]
@@ -511,10 +551,13 @@ public struct Follow: Codable, Equatable, Sendable {
   public let joint, leader: String
   public let ratio: Float
   public let path: [SIMD2<Float>]?
-  public init(_ joint: String, _ leader: String, ratio: Float = 1) {
+  /// It goes by how far the leader is ahead of this joint: the small gears in a differential, between a wheel and the ring.
+  public let less: String?
+  public init(_ joint: String, _ leader: String, ratio: Float = 1, less: String? = nil) {
     self.joint = joint
     self.leader = leader
     self.ratio = ratio
+    self.less = less
     path = nil
   }
   public init(_ joint: String, _ leader: String, path: [SIMD2<Float>]) {
@@ -522,6 +565,7 @@ public struct Follow: Codable, Equatable, Sendable {
     self.leader = leader
     self.path = path
     ratio = 1
+    less = nil
   }
   /// Its place at a place of its leader, both in their own degrees or metres.
   public func place(_ leader: Float) -> Float { path.map { smooth($0, leader) } ?? leader * ratio }

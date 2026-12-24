@@ -430,6 +430,10 @@ public final class MachineSolver {
         let f = bodies[body].freedom, j = jacobian[r * 2 + side]
         a += j * j / mass[f * stride + f]
       }
+      if rows[r].third >= 0 {
+        let f = bodies[rows[r].third].freedom
+        a += rows[r].jc * rows[r].jc / mass[f * stride + f]
+      }
       // A cam or lever may stand still where it starts; take its follower alone.
       guard rows[r].k > 0, a > 0 else { continue }
       if rows[r].shape == .faces { bounce[rows[r].source] = 2 * .pi / (rows[r].k * a).squareRoot() }
@@ -820,13 +824,17 @@ public final class MachineSolver {
     let u = state + oU, mark = state + oS
     for r in 0..<nr {
       let row = rows[r], a = row.first, b = row.second
-      // `own` is how fast a face moves by the turning of its dogs.
+      // `own` is how fast a face moves by the turning of its dogs, or a differential by its third shaft.
       var ja = row.ja, jb = row.jb, g = row.offset, own = 0.0
       room[r] = row.half
       switch row.shape {
       case .joints, .teeth:
         g += ja * position[a]
         if b >= 0 { g += jb * position[b] }
+        if row.third >= 0 {
+          g += row.jc * position[row.third]
+          own = row.jc * u[bodies[row.third].freedom]
+        }
       case .cam:
         let v = cams[row.source].value(position[b])
         g = position[a] - v.lift
@@ -945,6 +953,11 @@ public final class MachineSolver {
         let fb = bodies[row.second].freedom
         v[fb] += jacobian[r * 2 + 1]
         speed += jacobian[r * 2 + 1] * half[fb]
+      }
+      if row.third >= 0 {
+        let fc = bodies[row.third].freedom
+        v[fc] += row.jc
+        speed += row.jc * half[fc]
       }
       if row.shape == .faces, !teeth[row.source].open, !teeth[row.source].locked {
         let d = dogs[row.source].spec, slope = teeth[row.source].slope
@@ -1412,5 +1425,7 @@ public struct MachineReading: Equatable, Sendable {
   /// The controls that a rider works, as they have them: by control. Empty while they do not ride.
   public var ridden: [Int: Double] = [:]
   public var base: MachinePlacement?
+  /// What a chassis does. Then `base` is its frame's place.
+  public var vehicle: MachineVehicle?
   public var cylinders: [Cylinder]
 }

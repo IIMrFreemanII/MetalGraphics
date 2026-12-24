@@ -119,6 +119,8 @@ struct RowPlan {
   var first, second: Int
   /// How much the gap opens with each body's position. A shape's are worked out as it turns.
   var ja, jb: Double
+  /// A differential joins three.
+  var third = -1, jc = 0.0
   var offset: Double
   /// `zeta` is the damping as a part of critical, where that says how large `c` is.
   var k, c, zeta, theta, half: Double
@@ -171,8 +173,10 @@ struct MeshTable {
     pitch = g.pitch
     friction = g.friction
     let r2 = abs(g.radii.y), path = g.contactRatio * g.pitch
+    // Bevel gears touch as wider ones side by side would, and only a part of that friction turns them.
+    let lean = g.cones.map { SIMD2(cos($0.x), cos($0.y)) } ?? .one, wide = SIMD2(g.radii.x, r2) / lean
     // Where neither gear slides on the other.
-    let still = g.radii.y > 0 ? g.span * g.radii.x / (g.radii.x + r2) : -g.span * g.radii.x / (r2 - g.radii.x)
+    let still = g.radii.y > 0 ? g.span * wide.x / (wide.x + wide.y) : -g.span * g.radii.x / (r2 - g.radii.x)
     func share(_ s: Double) -> Double {
       let x = s / path
       guard x > 0, x < 1 else { return 0 }
@@ -190,8 +194,8 @@ struct MeshTable {
           let one = g.approach + s, two = abs(g.span - one)
           let way: Double = one > still ? 1 : -1
           sum += w
-          a += w * way * one
-          b += w * way * two
+          a += w * way * one * lean.x
+          b += w * way * two * lean.y
         }
       }
       stiffness.append(sum)
@@ -356,7 +360,7 @@ struct MachinePlan {
       case .gears(let g):
         let a = try hinge(g.first), b = try hinge(g.second)
         guard a.parent == b.parent else { throw MachineError("The gears \(a.name) and \(b.name) must be mounted on the same part.") }
-        let way = along(g.first, g.second)
+        let way = g.cones == nil ? along(g.first, g.second) : 1
         guard abs(way) > 0.99999 else { throw MachineError("The gears \(a.name) and \(b.name) must have parallel axes.") }
         try positive(g.radii.x, abs(g.radii.y), g.stiffness, g.pitch, g.contactRatio, for: name)
         guard g.backlash >= 0, abs(g.offset) <= g.backlash / 2 + 1e-9 else {
@@ -421,6 +425,17 @@ struct MachinePlan {
         try positive(torque, for: name)
         guard drag >= 0, drag < torque else { throw MachineError("The \(name) must drag less than it can carry.") }
         row(.limited, index, a, b, ja: 1, jb: -1, rule: .pulled, limit: torque, more: drag, control: try control(c))
+      case .differential(let a, let b, let c, let k, let holds, let hand):
+        for i in [a, b, c] {
+          guard try hinge(i).parent == nil, follows[i] < 0 else { throw MachineError("The \(name) must join three shafts in the housing.") }
+        }
+        guard along(a, b) > 0.99999, along(a, c) > 0.99999, a != b, b != c, a != c else { throw MachineError("The \(name) needs three parts that turn about one axis, the same way.") }
+        try positive(k, for: name)
+        guard holds >= 0 else { throw MachineError("The \(name) holds with a torque of zero or more.") }
+        row(.spring, index, a, b, ja: 1, jb: -0.5, k: k)
+        rows[rows.count - 1].third = c
+        rows[rows.count - 1].jc = -0.5
+        if holds > 0 { row(.limited, -1, b, c, ja: 1, jb: -1, limit: holds, control: try control(hand)) }
       case .freewheel(let a, let b):
         _ = try hinge(a)
         _ = try hinge(b)
@@ -535,6 +550,7 @@ struct MachinePlan {
     for r in rows {
       var on = Set([bodies[r.first].freedom])
       if r.second >= 0 { on.insert(bodies[r.second].freedom) }
+      if r.third >= 0 { on.insert(bodies[r.third].freedom) }
       // An edge pushes the slide out and the two that turn apart.
       if r.shape == .faces { for b in [dogs[r.source].spec.gear, dogs[r.source].spec.shaft] { on.insert(bodies[b].freedom) } }
       for i in 0..<freedoms where !on.contains(i) && on.contains(where: { $0 < i && $0 >= envelope[i] }) { on.insert(i) }
