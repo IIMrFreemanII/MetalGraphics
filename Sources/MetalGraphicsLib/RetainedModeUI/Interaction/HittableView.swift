@@ -75,6 +75,9 @@ public class HittableView: SingleChildElement, Hittable, PointerHandling {
   /// It takes taps, and a press on it is for what lies under it: a control's popover closes with a click beside
   /// it, which also puts the cursor in the field there.
   var letsPressesThrough = false
+  /// Its `onTap` leaves the click to an `onTapGesture` around it too. A row: `ListRow(…).onTapGesture { }` is a
+  /// handler of the row's, beside its action. What is tapped inside it still has the click for itself.
+  var sharesTaps = false
   /// `.contentShape(_:)`: where in its rect it is hit. Anywhere in it when nil.
   public var hitShape: UIShape?
 

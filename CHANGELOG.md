@@ -233,6 +233,14 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
   view with `onTapGesture` over a button ran both. A click is now for the topmost view that takes any of these and
   the views it sits in, never for what lies under it. A layer that is meant to let clicks through needs
   `.allowsHitTesting(false)`; one that only hovers still does. A right click runs no `onTap` under a cover either.
+- A button in a clickable view clicked the view too, when one acted on the press (`Button`, a control, `onTap`) and
+  the other on the release (`onTapGesture`): Pin in a session's row also opened the session, a double click on it
+  also renamed it. One click now taps one view, the innermost that taps. **Breaking** for a view that relied on both:
+  put both handlers on the same view (`.onTap { }.onTapGesture(count: 2) { }` with nothing between them). An
+  `onTapGesture` on a `ListRow` or around a table still runs beside the row's action, so
+  `ListRow(action: {}) { … }.onTapGesture { }` works as before, without the row's buttons opening it.
+- A click on text beside its links goes to the view around it: a paragraph with a link in a clickable card did
+  nothing there. A click that closes a control's popover no longer runs the `onTapGesture` of what is under it.
 - Automation: a press by label or ID (`click`, `drag`, `mouseDown`, the click before `type`) no longer reports
   success when something else covers the target and takes it. It goes to a part that shows, scrolls the target
   clear, or fails with `element_covered` and the name of what is on top. A script that clicked a control under an

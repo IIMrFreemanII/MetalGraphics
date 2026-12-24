@@ -85,7 +85,9 @@ public final class Table<T: Identifiable> : SingleChildElement {
     }
     let id = item.id
     let highlight = TableRowHighlight(table: self, id: id, content: TableCells(self.layout, cells: cells))
-    return HittableView(onTap: { [unowned self] input in self.rowTapped(id, input) }) { highlight }
+    let row = HittableView(onTap: { [unowned self] input in self.rowTapped(id, input) }) { highlight }
+    row.sharesTaps = true
+    return row
   }
 
   private func makeHeader() -> TableHeader {

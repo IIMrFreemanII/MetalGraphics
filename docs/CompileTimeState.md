@@ -783,6 +783,11 @@ comes up: its drag, its pointer style and its tap. `onTap` still fires as the bu
 A click is for the topmost element that takes any of these, and the elements it sits in: a row's
 `onTap` and the drag of the list around it share one click, but nothing that lies under them, as in
 a `ZStack`, gets any of it. An element that only hovers lets clicks through.
+One click taps one element, the innermost that taps: a `Button`, a control or an `onTap` in an element
+with `onTapGesture` does not tap that one as well, nor the other way round. An `onTapGesture(count: 2)`
+leaves a single click to what is around it, and text with links every click beside a link. Handlers set
+on the same element all run (`.onTap { }.onTapGesture(count: 2) { }`), and so do a `ListRow`'s or a table
+row's action and an `onTapGesture` put on the row.
 `UIContext.pointerStyle` is the cursor the view shows. When content moves under a pointer that
 does not — a layout change, a scroll — the hover catches up once the content is at rest.
 

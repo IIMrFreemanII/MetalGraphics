@@ -60,7 +60,9 @@ public enum ListRowMetrics {
 ///
 ///     ListRow(message, subtitle: "Sources/App/main.swift:2:1", status: .warning, height: 38, spacing: 10)
 public final class ListRow : SingleChildElement {
-  /// What a tap runs. `@Component` arms it on mount and clears it on unmount, like `onTap`.
+  /// What a tap runs, as the button goes down. An `onTapGesture` put on the row runs too, as it
+  /// comes up; a button in the row has its click for itself. `@Component` arms it on mount and
+  /// clears it on unmount, like `onTap`.
   public var action: (() -> Void)?
   /// Optional input-aware action, used instead of `action` for modifier-based selection.
   public var onActivate: ((Input) -> Void)?
@@ -106,6 +108,7 @@ public final class ListRow : SingleChildElement {
     face.selectionStyle = selectionStyle
     self.face = face
     let hit = HittableView(onTap: nil) { face }
+    hit.sharesTaps = true
     self.hit = hit
     super.init()
     self.applyContent([hit])

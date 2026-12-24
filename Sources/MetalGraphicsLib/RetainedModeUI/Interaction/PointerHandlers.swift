@@ -15,6 +15,9 @@ public final class PointerHandlers {
   public var tapAction: ((float2) -> Void)?
   public var tapCount = 1
   public var tapSpace: CoordinateSpace = .local
+  /// Where in it, from its top left corner, a tap is its own: the links of a text. A tap elsewhere
+  /// is for what is around it. Anywhere when nil.
+  var tapArea: ((float2) -> Bool)?
 
   public var gesture: (any Gesture)? {
     // Cast once, here, rather than on every event.
@@ -40,6 +43,17 @@ public final class PointerHandlers {
     if let action = self.tapAction, self.tapCount == count { return action }
     if let tap = self.tap, tap.count == count, let ended = tap.ended { return { _ in ended() } }
     return nil
+  }
+
+  func takesTap(at point: float2, in view: any Hittable) -> Bool {
+    self.tapArea?(point - view.hitPosition) ?? true
+  }
+
+  /// Whether the `count`th click in a row is its own, so that no view around it is tapped by it. One
+  /// that waits for more clicks leaves it to them.
+  func claimsTap(ofCount count: Int, at point: float2, in view: any Hittable) -> Bool {
+    let claims = (self.tapAction != nil && self.tapCount <= count) || (self.tap.map { $0.ended != nil && $0.count <= count } ?? false)
+    return claims && self.takesTap(at: point, in: view)
   }
 
   /// Made by an element of another module that keeps its own (a scene viewport).

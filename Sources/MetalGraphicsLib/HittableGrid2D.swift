@@ -19,7 +19,9 @@ public struct HittableGridCell {
 /// the pointer, and the views that one sits in; a view covered by another is not hovered. A
 /// click is for the topmost view under it that taps or takes presses, and the views that one sits
 /// in: the nearest of them that taps, and the nearest that takes presses. What lies under it gets
-/// nothing of the click. The press stays with its view until the button comes up, wherever the
+/// nothing of the click. One click taps one view, whether it acts as the button goes down (`onTap`,
+/// a button) or as it comes up (`onTapGesture`): a button in a row that is clicked does not click
+/// the row. The press stays with its view until the button comes up, wherever the
 /// pointer goes: its drag, its pointer style and its tap belong to it until then.
 public class HittableGrid2D {
   public var position: float2
@@ -69,8 +71,9 @@ public class HittableGrid2D {
   private weak var gestureTarget: (any CanvasInputTarget)?
   /// Keeps the window updating while a captured canvas has nonzero movement.
   private(set) var hasContinuousCanvasMotion = false
-  /// That view and the ones it sits in, which a tap may land on instead: an inner view that
-  /// only handles double clicks leaves a single click to the one around it.
+  /// Whose tap gesture the click may still be as the button comes up: that view and the ones it
+  /// sits in, since an inner view that only handles double clicks leaves a single click to the one
+  /// around it. Only the view already tapped as the button went down, when one was.
   private var pressChain: [Entry] = []
   private var pressClickCount = 0
   /// The pointer style when the press began, kept while it lasts.
@@ -440,8 +443,18 @@ public class HittableGrid2D {
     // under a view that is gone then has not been clicked.
     let center = input.mousePositionFromCenter
     var tapped: (any Hittable)?
+    // The view whose click this is alone: no other's tap gesture follows as the button comes up.
+    var owner: Int?
     if input.mouseDown {
-      tapped = self.nearest(from: self.clicked(at: point, fromCenter: center), point, where: { $0.onTap != nil }).map { self.views[$0] }
+      // Tap gestures are the left button's.
+      let count = input.leftMouseDown ? max(input.clickCount, 1) : 0
+      let index = self.nearest(from: self.clicked(at: point, fromCenter: center), point) {
+        $0.onTap != nil || (count > 0 && $0.pointer?.claimsTap(ofCount: count, at: point, in: $0) == true)
+      }
+      if let index, self.views[index].onTap != nil {
+        tapped = self.views[index]
+        if (tapped as? HittableView)?.sharesTaps != true { owner = index }
+      }
     }
 
     if input.leftMouseDown,
@@ -450,7 +463,11 @@ public class HittableGrid2D {
       self.pressedView = view
       self.pressClickCount = max(input.clickCount, 1)
       self.pressChain.removeAll(keepingCapacity: true)
-      self.chain(from: index, point, into: &self.pressChain)
+      if let owner {
+        self.pressChain.append(Entry(view: self.views[owner], clip: self.clips[owner]))
+      } else {
+        self.chain(from: index, point, into: &self.pressChain)
+      }
       self.pressStyle = self.pointerStyle
       view.isPressed = true
       if !canvasBlocked { self.focusedCanvas = view as? any CanvasInputTarget }
@@ -559,10 +576,11 @@ public class HittableGrid2D {
       return
     }
     // A tap: released over the view it went down on, or one around it, that takes this many
-    // clicks.
+    // clicks there.
     for entry in self.pressChain {
       guard let target = entry.view, target.mounted, (entry.clip?.contains(point) ?? true), target.hitTest(point),
-            let pointer = target.pointer, let tap = pointer.tap(forCount: self.pressClickCount)
+            let pointer = target.pointer, pointer.takesTap(at: point, in: target),
+            let tap = pointer.tap(forCount: self.pressClickCount)
       else { continue }
       tap(Self.location(point, in: pointer.tapSpace, of: target))
       return
