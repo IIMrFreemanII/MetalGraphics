@@ -73,7 +73,8 @@ public struct RigidSettings: Codable, Equatable, Sendable {
           && $0.lower <= $0.upper && abs($0.speed) <= 1e4 && (0...1e7).contains($0.effort)
       }),
       impulses.allSatisfy({
-        (0...719).contains($0.tick) && length($0.impulse) < 1e6 && length($0.lever) < 1e5
+        // The bodies here run six seconds; what a vehicle has around it runs as long as the shot.
+        (0..<72_000).contains($0.tick) && length($0.impulse) < 1e6 && length($0.lever) < 1e5
       })
     else { throw ComputeError.invalidBatch }
   }

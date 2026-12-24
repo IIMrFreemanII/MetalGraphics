@@ -22,7 +22,7 @@ final class LooseSolver {
   /// speed, in m/s, it is ten times softer.
   private static let gentle = 0.5
 
-  private struct Thing {
+  struct Thing {
     let hull: HullShape?
     let radius, mass: Double
     /// Where the centre of mass is in its own drawing, how it weighs against turning, and the inverse.
@@ -89,23 +89,7 @@ final class LooseSolver {
     self.ground = ground
     self.gravity = gravity
     count = loose.count
-    things = try loose.map { s in
-      guard s.mass > 0, s.mass.isFinite, s.grip >= 0, (0...1).contains(s.bounce) else { throw MachineError("\(s.name) needs a mass, a grip of zero or more and a bounce of 0 to 1.") }
-      let l = log(max(1e-3, s.bounce)), calm = -l / (.pi * .pi + l * l).squareRoot()
-      func made(_ hull: HullShape?, _ radius: Double, _ center: V3, _ inertia: M3) -> Thing {
-        Thing(
-          hull: hull, radius: radius, mass: s.mass, center: center, inertia: inertia, light: inertia.inverse, grip: s.grip, bounce: s.bounce, calm: calm, place: s.place,
-          facing: simd_normalize(s.turn), speed: s.speed, spin: s.spin, pushes: s.pushes)
-      }
-      switch s.shape {
-      case .hull(let points):
-        let h = try HullShape(points, name: s.name)
-        return made(h, h.radius, h.center, h.inertia * s.mass)
-      case .ball(let center, let radius):
-        guard radius > 0.005 else { throw MachineError("\(s.name) is too small to be loose.") }
-        return made(nil, radius, center, M3(diagonal: V3(repeating: 0.4 * s.mass * radius * radius)))
-      }
-    }
+    things = try loose.map(Self.thing)
     hulls = try bumpers.map { try HullShape($0.points, name: "A solid of the vehicle") }
     solids = bumpers.map { ($0.frame, $0.axle) }
     bodies = hulls.map(\.center)
@@ -122,6 +106,24 @@ final class LooseSolver {
     reset()
   }
   deinit { state.deallocate() }
+
+  static func thing(_ s: MachineLoose) throws -> Thing {
+    guard s.mass > 0, s.mass.isFinite, s.grip >= 0, (0...1).contains(s.bounce) else { throw MachineError("\(s.name) needs a mass, a grip of zero or more and a bounce of 0 to 1.") }
+    let l = log(max(1e-3, s.bounce)), calm = -l / (.pi * .pi + l * l).squareRoot()
+    func made(_ hull: HullShape?, _ radius: Double, _ center: V3, _ inertia: M3) -> Thing {
+      Thing(
+        hull: hull, radius: radius, mass: s.mass, center: center, inertia: inertia, light: inertia.inverse, grip: s.grip, bounce: s.bounce, calm: calm, place: s.place,
+        facing: simd_normalize(s.turn), speed: s.speed, spin: s.spin, pushes: s.pushes)
+    }
+    switch s.shape {
+    case .hull(let points):
+      let h = try HullShape(points, name: s.name)
+      return made(h, h.radius, h.center, h.inertia * s.mass)
+    case .ball(let center, let radius):
+      guard radius > 0.005 else { throw MachineError("\(s.name) is too small to be loose.") }
+      return made(nil, radius, center, M3(diagonal: V3(repeating: 0.4 * s.mass * radius * radius)))
+    }
+  }
 
   /// What the whole vehicle weighs, and against turning.
   func weigh(_ mass: Double, _ center: V3, _ inertia: M3) { bulk = (mass, center, inertia.inverse) }

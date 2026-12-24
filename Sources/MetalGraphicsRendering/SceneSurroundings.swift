@@ -41,23 +41,55 @@ public struct SceneSurroundings: Equatable, Sendable {
   var path: DrivePath?
   public init() {}
   public var isEmpty: Bool { ground.isEmpty && loose.isEmpty && path == nil }
+  /// What it stands on, and what it moves.
+  public var groundIDs: Set<UUID> { Set(ground.map(\.id)) }
+  public var looseIDs: Set<UUID> { Set(loose.map(\.id)) }
 
   /// The vehicle whose surroundings the loose things of a scene are: the first one. All vehicles stand on the ground.
   public static func host(_ objects: [SceneObject]) -> UUID? { objects.first { $0.assembly?.definition.isVehicle == true }?.id }
-  /// Whether a vehicle can take it: a shape of its own with physics, which hangs on no joint.
-  public static func takes(_ object: SceneObject, in objects: [SceneObject]) -> Bool {
-    guard let p = object.physics, p.joints.isEmpty, object.assembly == nil, object.rig == nil, object.clip == nil, object.mesh?.copies == nil,
-      object.generator?.animated != true, object.generator?.study == nil
-    else { return false }
-    return !objects.contains { $0.physics?.joints.contains { $0.target == object.id } == true }
+  /// The loose things that a scene's first vehicle has, and the rigid bodies no longer: shapes of their own with a mass, which
+  /// hang on no joint. What a scene with a workcell has loose stays with its hand.
+  public static func loose(in objects: [SceneObject]) -> Set<UUID> {
+    guard host(objects) != nil, !objects.contains(where: { $0.rig?.kind == .workcell }) else { return [] }
+    let held = held(objects)
+    return Set(objects.lazy.filter { $0.physics?.mass != 0 && takes($0, held) }.map(\.id))
   }
-  /// What `vehicle` finds. Things that hang on joints, and what they stand on, are the rigid bodies' own.
+  /// What joints hang on.
+  private static func held(_ objects: [SceneObject]) -> Set<UUID> { objects.reduce(into: []) { all, o in o.physics?.joints.forEach { all.insert($0.target) } } }
+  private static func takes(_ o: SceneObject, _ held: Set<UUID>) -> Bool {
+    guard let p = o.physics, p.joints.isEmpty, o.assembly == nil, o.rig == nil, o.clip == nil, o.mesh?.copies == nil else { return false }
+    return o.generator?.animated != true && o.generator?.study == nil && (p.mass == 0 || !held.contains(o.id))
+  }
+  /// Where a ray in the scene first meets the ground: what is marked as it, or the level at that height. For a path drawn on it.
+  public func ground(from eye: SIMD3<Float>, along way: SIMD3<Float>, level: Float) -> SIMD3<Float>? {
+    var best = Float.infinity
+    let fall = level - eye.y
+    if abs(way.y) > 1e-6, fall / way.y > 0 { best = fall / way.y }
+    for t in ground {
+      let (points, faces) = VehiclePlace.faces(t), back = t.transform.matrix.inverse
+      let e4 = back * SIMD4(eye, 1), w4 = back * SIMD4(way, 0), e = SIMD3(e4.x, e4.y, e4.z), w = SIMD3(w4.x, w4.y, w4.z)
+      for i in stride(from: 0, to: faces.count, by: 3) {
+        let a = points[Int(faces[i])], one = points[Int(faces[i + 1])] - a, two = points[Int(faces[i + 2])] - a
+        let p = cross(w, two), det = dot(one, p)
+        guard abs(det) > 1e-12 else { continue }
+        let s = e - a, u = dot(s, p) / det, q = cross(s, one), v = dot(w, q) / det
+        guard u >= 0, v >= 0, u + v <= 1 else { continue }
+        let far = dot(two, q) / det
+        if far > 0, far < best { best = far }
+      }
+    }
+    return best.isFinite ? eye + way * best : nil
+  }
+  /// Says what a vehicle cannot have around it.
+  public func validate() throws { try VehiclePlace(root: .init(), drawn: Frame(.zero, degrees: .zero)).world(self)?.validate() }
+
+  /// What `vehicle` finds. Things that hang on joints are the rigid bodies' own.
   public init(of vehicle: SceneObject, in objects: [SceneObject]) {
     guard vehicle.assembly?.definition.isVehicle == true else { return }
     path = vehicle.path.flatMap { $0.points.count > 1 ? $0 : nil }
-    let first = Self.host(objects) == vehicle.id
+    let held = Self.held(objects), mine = Self.host(objects) == vehicle.id ? Self.loose(in: objects) : []
     for o in objects {
-      guard let p = o.physics, Self.takes(o, in: objects), p.mass == 0 || first else { continue }
+      guard let p = o.physics, p.mass == 0 ? Self.takes(o, held) : mine.contains(o.id) else { continue }
       let thing = Thing(id: o.id, name: o.name, shape: o.shape, mesh: o.mesh, transform: o.transform, physics: p)
       if p.mass == 0 { ground.append(thing) } else { loose.append(thing) }
     }
@@ -132,7 +164,7 @@ struct VehiclePlace {
   }
 
   /// A thing's triangles in its own space.
-  private static func faces(_ t: SceneSurroundings.Thing) -> (points: [V3], faces: [UInt32]) {
+  static func faces(_ t: SceneSurroundings.Thing) -> (points: [V3], faces: [UInt32]) {
     switch t.shape {
     case .mesh: return (t.mesh?.positions ?? [], t.mesh?.indices ?? [])
     case .cube: return MachineBuild.box

@@ -372,9 +372,16 @@ final class ChassisRecipeTests: XCTestCase {
     hinged.physics!.joints = [RigidJoint(target: slab.id, kind: .hinge)]
     let scene = [plain, first, free, hinged, slab, second]
     XCTAssertEqual(SceneSurroundings.host(scene), first.id)
-    // What a joint holds to is no longer the vehicle's to stand on: both stay with the rigid bodies.
+    // What hangs on a joint stays with the rigid bodies. What it hangs from is ground all the same.
     XCTAssertEqual(SceneSurroundings(of: first, in: scene).loose.map(\.name), ["free"])
-    XCTAssertTrue(SceneSurroundings(of: first, in: scene).ground.isEmpty)
+    XCTAssertEqual(SceneSurroundings(of: first, in: scene).ground.map(\.name), ["slab"])
+    XCTAssertEqual(SceneSurroundings.loose(in: scene), [free.id])
+    XCTAssertTrue(SceneSurroundings.loose(in: [free, slab]).isEmpty, "No vehicle takes them.")
+    hinged.physics!.joints = [RigidJoint(target: free.id, kind: .hinge)]
+    XCTAssertTrue(SceneSurroundings.loose(in: [first, free, hinged]).isEmpty)
+    var cell = SceneObject(shape: .cube)
+    cell.rig = MotionRig(.workcell)
+    XCTAssertTrue(SceneSurroundings.loose(in: [first, free, cell]).isEmpty, "The hand may want it.")
     hinged.physics!.joints = []
     let all = [plain, first, free, hinged, slab, second]
     let a = SceneSurroundings(of: first, in: all), b = SceneSurroundings(of: second, in: all)
@@ -383,6 +390,19 @@ final class ChassisRecipeTests: XCTestCase {
     XCTAssertEqual(b.ground.map(\.name), ["slab"])
     XCTAssertTrue(b.loose.isEmpty, "Loose things belong to the first vehicle.")
     XCTAssertTrue(SceneSurroundings(of: free, in: all).isEmpty)
+
+    XCTAssertNoThrow(try a.validate())
+    // Where a pointer meets the ground: on the slab, which is a plane at 0 of a metre, or on the level beside it.
+    var high = slab
+    high.transform = SceneTransform(position: [0, 0.4, 0], rotation: [0, 0, 20], scale: [2, 1, 2])
+    let hill = SceneSurroundings(of: first, in: [first, high])
+    let on = try XCTUnwrap(hill.ground(from: [0.5, 5, 0.2], along: [0, -1, 0], level: 0))
+    XCTAssertLessThan(simd_distance(on, [0.5, 0.4 + 0.5 * tan(20 * .pi / 180), 0.2]), 1e-4)
+    XCTAssertLessThan(simd_distance(try XCTUnwrap(hill.ground(from: [3, 5, 0], along: [0.1, -1, 0], level: 0)), [3.5, 0, 0]), 1e-4)
+    XCTAssertNil(hill.ground(from: [3, 5, 0], along: [0, 1, 0], level: 0))
+    var flat = crate("flat", [0, 0, 0])
+    flat.transform.scale.y = 1e-7
+    XCTAssertThrowsError(try SceneSurroundings(of: first, in: [first, flat]).validate()) { XCTAssertTrue($0.localizedDescription.contains("flat"), $0.localizedDescription) }
 
     // Only what the machine feels makes it begin again.
     let pose = try AssemblyPose(first.assembly!, root: first, among: a)

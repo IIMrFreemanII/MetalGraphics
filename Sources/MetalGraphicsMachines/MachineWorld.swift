@@ -17,6 +17,14 @@ public struct MachineWorld: Equatable, Sendable {
     self.level = level
   }
   public var isEmpty: Bool { ground.isEmpty && loose.isEmpty && path == nil && level == nil }
+  /// Says what a vehicle cannot have around it, without one: `up` points away from the ground.
+  public func validate(up: SIMD3<Double> = SIMD3(0, 1, 0)) throws {
+    for g in ground {
+      do { _ = try MeshTree(corners: g.corners, indices: g.indices) } catch { throw MachineError("The ground \(g.name): \(error.localizedDescription)") }
+    }
+    for l in loose { _ = try LooseSolver.thing(l) }
+    if let path { _ = try DriveCourse(path, up: up, side: 5, stop: 5) }
+  }
 }
 
 /// A way over the ground for a `MachineDriver`: the places it goes through, smooth between them.
