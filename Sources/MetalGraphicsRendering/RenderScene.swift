@@ -298,6 +298,8 @@ public struct RenderScene: Equatable, Sendable {
   var rigidPose: SceneRigidPose?
   /// What its vehicles have left behind: marks on the road, and smoke.
   public internal(set) var traces = [RoadTraces]()
+  /// The hair as it stands now. Never saved: a groom makes it.
+  public var hair = [SceneHair]()
   public static let maxLights = 8
   public static let defaultLightDirection: SIMD3<Float> = [-0.8, 1.2, 0.7]
 

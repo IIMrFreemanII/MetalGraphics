@@ -1,6 +1,7 @@
 import Foundation
 import Metal
 import MetalFX
+import MetalGraphicsHair
 import MetalGraphicsPhysics
 import os
 #if MG_PROFILER
@@ -198,6 +199,9 @@ private final class FrameSlot: @unchecked Sendable {
   var outlineUniforms: (any MTLBuffer)?
   var outlineClasses: (any MTLBuffer)?
   private var retained: [any MTLAllocation] = []
+  /// The hair the frame shows: once let go, its memory is used for other hair.
+  var hair = [HairStrands]()
+  var hairSets: (any MTLBuffer)?
 
   init(device: any MTLDevice) throws {
     guard let allocator = device.makeCommandAllocator(), let command = device.makeCommandBuffer() else {
@@ -220,6 +224,7 @@ private final class FrameSlot: @unchecked Sendable {
   func begin() {
     residency.removeAllAllocations()
     retained.removeAll(keepingCapacity: true)
+    hair.removeAll(keepingCapacity: true)
     allocator.reset()
     command.beginCommandBuffer(allocator: allocator)
     command.useResidencySet(residency)
@@ -278,6 +283,11 @@ public final class SceneGPU {
   private var loose = Set<UUID>()
   /// The object behind an instance's `userID` plus the geometry that was hit.
   private var tracedParts: (any MTLBuffer)?
+  private lazy var hairStore = HairStore(device)
+  /// The hair that rays meet, as of the last frame.
+  private var tracedHair = [SceneHair]()
+  /// Bytes on the GPU of the curves that rays meet.
+  public var hairStructureBytes: Int { hairStore.bytes }
   /// How many instances the scene's acceleration structure holds.
   public private(set) var tracedInstances = 0
 
@@ -812,6 +822,10 @@ public final class SceneGPU {
     let topologyChanged = keys.count != geometry.count || !zip(keys,geometry).allSatisfy { $0.shape == $1.shape && $0.id == $1.id }
     let hiddenChanged = options.hidden != lastHidden
     let nothing = keys.allSatisfy { options.hidden.contains($0.id) }
+    // Only the path tracer meets hair with rays.
+    let hairs = options.shading == .lit && options.studio.mode == .pathTraced
+      ? Array(scene.hair.lazy.filter { !options.hidden.contains($0.id) }.prefix(HairStore.most)) : []
+    let hairMoved = hairs.count != tracedHair.count || !zip(hairs, tracedHair).allSatisfy { $0.strands == $1.strands && $0.place == $1.place }
     let active = !keys.isEmpty && (options.shading.inspection || options.studio.mode != .classic || scene.needsStudio)
     if options.shading != .lit || !options.studio.denoise || options.studio.mode != .pathTraced || denoiser?.size != pixelSize {
       denoiser = nil
@@ -872,8 +886,8 @@ public final class SceneGPU {
       top = nil
     }
     if posed && options.shading.inspection { meshes=meshes.filter{$0.key.moving == nil} }
-    if keys != geometry || top == nil || posed || hiddenChanged || lastRigidPose != scene.rigidPose {
-      if nothing || options.shading.inspection {
+    if keys != geometry || top == nil || posed || hiddenChanged || hairMoved || lastRigidPose != scene.rigidPose {
+      if (nothing && hairs.isEmpty) || options.shading.inspection {
         top = nil
       } else {
         guard let encoder = slot.command.makeComputeCommandEncoder() else {
@@ -897,12 +911,19 @@ public final class SceneGPU {
           // table. Rigid-only changes still take the cheaper instance refit.
           meshes[shape] = try buildMesh(shape, encoder: encoder, slot: slot)
         }
+        for (strands, descriptor, buffers) in try hairStore.missing(hairs) {
+          for buffer in buffers { slot.use(buffer) }
+          hairStore.keep(strands, try encodeStructure(descriptor, source: nil, encoder: encoder, slot: slot))
+        }
         encoder.barrier(afterEncoderStages: .accelerationStructure, beforeEncoderStages: .accelerationStructure)
-        top = try buildInstances(keys, objects: scene.objects, rigid:scene.rigidPose, meshes: meshes, batches: batches, batched: batched,
-                                 hidden: options.hidden, source: sameTopology && !posed && !batchesChanged && !hiddenChanged ? sceneAS : nil,
+        top = try buildInstances(keys, objects: scene.objects, rigid:scene.rigidPose, meshes: meshes, batches: batches, batched: batched, hair: hairs,
+                                 hidden: options.hidden, source: sameTopology && !posed && !batchesChanged && !hiddenChanged && !hairMoved ? sceneAS : nil,
                                  encoder: encoder, slot: slot)
       }
     }
+    tracedHair = hairs
+    for hair in hairs { if let structure = hairStore.structure(hair.strands) { slot.use(structure) } }
+    slot.hair = hairs.map(\.strands)
     for mesh in meshes.values { slot.use(mesh) }
     if let top { slot.use(top) }
     if let tracedParts {
@@ -1128,7 +1149,7 @@ public final class SceneGPU {
 
   private func buildInstances(
     _ keys: [GeometryKey], objects: [SceneObject], rigid: SceneRigidPose?, meshes: [AssetKey: any MTLAccelerationStructure],
-    batches: [RigidBatch], batched: Set<Int>, hidden: Set<UUID>, source: (any MTLAccelerationStructure)?, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
+    batches: [RigidBatch], batched: Set<Int>, hair: [SceneHair], hidden: Set<UUID>, source: (any MTLAccelerationStructure)?, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
   ) throws -> any MTLAccelerationStructure {
     func pack(_ v: SIMD4<Float>) -> MTLPackedFloat3 {
       var result = MTLPackedFloat3()
@@ -1149,7 +1170,6 @@ public final class SceneGPU {
       add(keys[batch.members[0]].transform.matrix.columns, parts.count, batch.structure)
       parts += batch.members.map(UInt32.init)
     }
-    if source == nil || tracedParts == nil { tracedParts = try sharedBuffer(parts, device: device) }
     for (index,key) in keys.enumerated() where !batched.contains(index) {
       let out = hidden.contains(key.id)
       if out && rigid == nil { continue }
@@ -1161,6 +1181,13 @@ public final class SceneGPU {
         add((c.0, c.1, c.2, origin), index, meshes[key.shape]!, mask: out ? 0 : 0xFF)
       }
     }
+    // Hair is met by its own rays only, and says that it is hair.
+    let strands = parts.count
+    parts += hair.indices.map { 0x8000_0000 | UInt32($0) }
+    for (i, one) in hair.enumerated() {
+      if let structure = hairStore.structure(one.strands) { add(one.place.columns, strands + i, structure, mask: 0x02) }
+    }
+    if source == nil || tracedParts == nil { tracedParts = try sharedBuffer(parts, device: device) }
     tracedInstances = instances.count
     let buffer = try sharedBuffer(instances, device: device)
     slot.use(buffer)
@@ -1296,6 +1323,21 @@ public final class SceneGPU {
     }
   }
 
+  /// Puts the hair where the shaders find it.
+  private func showHair(_ config: inout StudioConfig, _ slot: FrameSlot) throws {
+    guard !tracedHair.isEmpty else { return }
+    let size = MemoryLayout<HairUniform>.stride
+    if slot.hairSets == nil { slot.hairSets = device.makeBuffer(length: HairStore.most * size, options: .storageModeShared) }
+    guard let sets = slot.hairSets else { throw RenderFailure("Could not allocate hair.") }
+    for (i, hair) in tracedHair.enumerated() {
+      let points = try hair.strands.buffer(on: device)
+      slot.use(points)
+      sets.contents().storeBytes(of: HairUniform(hair, points), toByteOffset: i * size, as: HairUniform.self)
+    }
+    slot.use(sets)
+    config.hair = sets.gpuAddress
+  }
+
   /// Puts the smoke where the shaders find it.
   private func showSmoke(_ scene: RenderScene, _ camera: OrbitCamera, _ size: SIMD2<Int>, _ config: inout StudioConfig, _ slot: FrameSlot) throws {
     try timed("smoke") {
@@ -1368,7 +1410,7 @@ public final class SceneGPU {
     pass.depthAttachment.storeAction = storeDepthForComparison || smoky ? .store : .dontCare
     var veil = SIMD4<UInt32>.zero
     if storeDepthForComparison { comparisonDepth = slot.depth }
-    if scene.objects.allSatisfy({ options.hidden.contains($0.id) }) {
+    if tracedHair.isEmpty, scene.objects.allSatisfy({ options.hidden.contains($0.id) }) {
       guard let clear = slot.command.makeRenderCommandEncoder(descriptor: pass) else { throw RenderFailure("Clear failed.") }
       clear.endEncoding()
       return
@@ -1408,9 +1450,11 @@ public final class SceneGPU {
         if cache.variant != StudioVariant() && richStudio[cache.variant] == nil {
           richStudio[cache.variant] = try StudioPipelines(device, defaultLibrary, cache.variant)
         }
+        if tracing, !tracedHair.isEmpty, richStudio[cache.variant.withHair] == nil {
+          richStudio[cache.variant.withHair] = try StudioPipelines(device, defaultLibrary, cache.variant.withHair)
+        }
       }
       let layered = cache.layered && !options.shading.inspection
-      let rich = cache.variant != StudioVariant() && !options.shading.inspection
       let s = options.studio
       var config = StudioConfig(inverseVP: camera.sightlines(aspect: Float(color.width)/Float(color.height)),
           sampleInfo: [UInt32(sampleCount),UInt32(clamping: min(64,max(1,s.bounces))),s.seed,camera.projection == .orthographic ? 1 : 0],
@@ -1433,6 +1477,7 @@ public final class SceneGPU {
         config.memory = [UInt32(surfacePoints!.length / 16 - 1), surfaceGeneration &+ cache.generation &* 65_537, surfaceStamp, s.reflectedPatterns ? 1 + UInt32(mirrorTurns & 3) : 0]
       } else if !layered { surfacePoints = nil; newPoints = nil }
       if !options.shading.inspection { try showTraces(scene, &config, slot) }
+      if tracing { try showHair(&config, slot) }
       if smoky { try showSmoke(scene, camera, SIMD2(color.width, color.height), &config, slot); veil = config.veil }
       if slot.config == nil { slot.config = try sharedBuffer([config],device:device) }
       slot.config!.contents().storeBytes(of: config, as: StudioConfig.self)
@@ -1499,13 +1544,13 @@ public final class SceneGPU {
         slot.table.setTexture(color.gpuResourceID,index:0)
         guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Path encoding failed.") }
         encoder.barrier(afterQueueStages: [.accelerationStructure,.dispatch],beforeStages:.dispatch)
-        encoder.setComputePipelineState(rich ? richStudio[cache.variant]!.path : studio.path)
+        let variant = tracedHair.isEmpty ? cache.variant : cache.variant.withHair
+        encoder.setComputePipelineState(variant != StudioVariant() ? richStudio[variant]!.path : studio.path)
         encoder.setArgumentTable(slot.table)
         encoder.dispatchThreads(threadsPerGrid: MTLSize(width:color.width,height:color.height,depth:1),threadsPerThreadgroup:MTLSize(width:8,height:8,depth:1))
         encoder.endEncoding()
         backend = "pathTraced"
         if s.denoise {
-          let variant = rich ? cache.variant : StudioVariant()
           if denoiser?.variant != variant { denoiser = nil }
           let size = SIMD2(color.width,color.height)
           if denoiser == nil && failedFXSize != size {
@@ -1685,6 +1730,8 @@ private struct StudioConfig {
   var traces = SIMD4<UInt32>.zero
   var trails: UInt64 = 0, smoke: UInt64 = 0, wisps = MTLResourceID()
   var veil = SIMD4<UInt32>.zero
+  /// The sets of hairs that the path tracer meets.
+  var hair: UInt64 = 0
 }
 
 /// How wide one pixel of the picture's middle is: at the camera, and more with every metre.
@@ -1746,7 +1793,7 @@ extension RenderScene {
   /// Shows something the plain viewport cannot draw.
   fileprivate var needsStudio: Bool {
     objects.contains { $0.mesh != nil || $0.state != nil } || !traces.isEmpty || world != nil || lights.contains { $0.kind == .area }
-      || objects.contains { $0.material.isLayered || $0.material.graph?.isPatterned == true }
+      || !hair.isEmpty || objects.contains { $0.material.isLayered || $0.material.graph?.isPatterned == true }
   }
 }
 
@@ -1765,6 +1812,13 @@ struct StudioVariant: Hashable, Sendable {
   var pictured = false
   /// Cloth, skin and wax.
   var soft = false
+  /// Hair, which only the path tracer meets.
+  var hairy = false
+  var withHair: Self {
+    var copy = self
+    copy.hairy = true
+    return copy
+  }
   init(_ kind: Kind = .plain, pictured: Bool = false, soft: Bool = false) {
     self.kind = kind
     self.pictured = pictured
@@ -1777,11 +1831,12 @@ private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant
   base.library = library
   base.name = "studio::" + name
   let values = MTLFunctionConstantValues()
-  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft
+  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy
   values.setConstantValue(&layered, type: .bool, index: 0)
   values.setConstantValue(&deep, type: .bool, index: 1)
   values.setConstantValue(&pictured, type: .bool, index: 2)
   values.setConstantValue(&soft, type: .bool, index: 3)
+  values.setConstantValue(&hairy, type: .bool, index: 4)
   let result = MTL4SpecializedFunctionDescriptor()
   result.functionDescriptor = base
   result.constantValues = values
@@ -1816,6 +1871,12 @@ private final class StudioPipelines: @unchecked Sendable {
     let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
     func fn(_ name: String) -> MTL4FunctionDescriptor { studioFunction(name, library, variant) }
     let compute = MTL4ComputePipelineDescriptor()
+    if variant.hairy {
+      compute.computeFunctionDescriptor = fn("studioPath")
+      path = try compiler.makeComputePipelineState(descriptor: compute)
+      (view, smoke, indexed, mesh, remember, mirror, learn) = (nil, nil, nil, nil, nil, nil, nil)
+      return
+    }
     if variant.kind == .deep {
       compute.computeFunctionDescriptor = fn("studioView")
       view = try compiler.makeComputePipelineState(descriptor: compute)
