@@ -73,6 +73,10 @@ struct MachineBuild: Sendable {
   let lead: Int
   /// The controls that act on it while it runs, by their place.
   let steers: Set<Int>
+  /// Those that its rider works.
+  let ridden: [Int]
+  /// Joints that copy a body: their link, and what to multiply its place with, in its own units.
+  let followers: [(link: Int, body: Int, ratio: Double)]
 
   struct Piece {
     let id: String
@@ -102,9 +106,19 @@ struct MachineBuild: Sendable {
         housing = (try link(h.joint), h.mounts)
       }
       switch part {
-      case .housing, .weight, .start, .cylinder: break
+      case .housing, .weight, .start, .cylinder, .follow: break
       default: for name in part.joints { moving.insert(try link(name)) }
       }
+    }
+    var follows = [Int: (leader: Int, ratio: Float)]()
+    for part in machine.parts {
+      guard case .follow(let f) = part else { continue }
+      let i = try link(f.joint), to = try link(f.leader)
+      guard !moving.contains(i), i != housing?.link else { throw fail("\(f.joint) follows \(f.leader) and is moved by the machine as well.") }
+      guard moving.contains(to) else { throw fail("\(f.joint) follows \(f.leader), which the machine does not move.") }
+      guard links[i].drive == nil else { throw fail("\(f.joint) follows \(f.leader) and its drive \(links[i].drive!.control). Take the drive away.") }
+      guard follows[i] == nil else { throw fail("\(f.joint) follows two joints.") }
+      follows[i] = (to, f.ratio)
     }
     guard !moving.isEmpty else { throw fail("The machine moves nothing: name its joints in a coupling.") }
     if let housing, moving.contains(housing.link) { throw fail("The housing \(ids[housing.link]) stands on mounts and cannot turn as well.") }
@@ -114,6 +128,8 @@ struct MachineBuild: Sendable {
     // What each joint is fixed to, and where it sits there with everything at rest.
     let values = controls.map(\.value)
     var owner = [Int](), placed = [Frame](), world = [Frame]()
+    // A slide that is pushed along weighs on what pushes it, and turns with what it sits on.
+    var carried = [Int: Int]()
     for (i, l) in links.enumerated() {
       let rest = l.posed(l.amount(values, 0))
       world.append(l.parent < 0 ? rest : world[l.parent].child(rest))
@@ -126,6 +142,9 @@ struct MachineBuild: Sendable {
       } else {
         owner.append(owner[l.parent])
         placed.append(placed[l.parent].child(rest))
+      }
+      if let f = follows[i], owner[i] >= 0, l.slides, links[f.leader].slides, f.ratio == 1 { carried[i] = f.leader } else if l.parent >= 0, owner[i] != i {
+        carried[i] = carried[l.parent]
       }
     }
     let bodyOf = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
@@ -153,6 +172,7 @@ struct MachineBuild: Sendable {
     }
     var known = [UUID: Moments]()
     var sums = [Int: Moments]()
+    var pushed = [(from: Int, to: Int, part: Moments)]()
     for piece in pieces where owner[piece.parent] >= 0 && piece.density > 0 {
       let to = owner[piece.parent]
       if weights[to]?.inertia != nil { continue }
@@ -170,7 +190,8 @@ struct MachineBuild: Sendable {
         }
       default: own = .box
       }
-      sums[to, default: Moments()] += piece.density * own.placed(placed[piece.parent].child(piece.local), size: piece.size)
+      let part = piece.density * own.placed(placed[piece.parent].child(piece.local), size: piece.size)
+      if let slide = carried[piece.parent] { pushed.append((to, slide, part)) } else { sums[to, default: Moments()] += part }
     }
     func mass(_ i: Int) -> (mass: Double, center: SIMD3<Double>, inertia: simd_double3x3) {
       var out = sums[i]?.body ?? (0, .zero, simd_double3x3(0))
@@ -183,10 +204,23 @@ struct MachineBuild: Sendable {
       out.mass = Double(w.mass)
       return out
     }
+    // Seen from the shaft it only turns; its weight is on the slide.
+    var extra = [Int: (mass: Double, turning: simd_double3x3)]()
+    for p in pushed {
+      let line = simd_normalize(links[p.from].axis.double), about = p.part.second
+      let spin = about.columns.0.x + about.columns.1.y + about.columns.2.z - simd_dot(line, about * line)
+      extra[p.from, default: (0, simd_double3x3(0))].turning += simd_double3x3(diagonal: SIMD3(repeating: spin / 2)) + Moments.outer(line, line) * (spin / 2)
+      extra[p.to, default: (0, simd_double3x3(0))].mass += p.part.volume
+    }
     var list = [MachineBody]()
     for i in order {
       let l = links[i], up = l.parent < 0 ? -1 : owner[l.parent]
-      let at = l.parent < 0 ? l.local : placed[l.parent].child(l.local), m = mass(i)
+      let at = l.parent < 0 ? l.local : placed[l.parent].child(l.local)
+      var m = mass(i)
+      if let more = extra[i] {
+        m.mass += more.mass
+        m.inertia += more.turning
+      }
       list.append(MachineBody(
         ids[i], on: bodyOf[up], slides: l.slides, at: at.p.double,
         turn: simd_normalize(simd_quatd(ix: Double(at.q.imag.x), iy: Double(at.q.imag.y), iz: Double(at.q.imag.z), r: Double(at.q.real))),
@@ -217,7 +251,7 @@ struct MachineBuild: Sendable {
     for part in machine.parts {
       let next: MachineCoupling
       switch part {
-      case .housing, .weight, .start: continue
+      case .housing, .weight, .start, .follow: continue
       case .rod(let r):
         next = .rod(try body(r.joint), crank: try body(r.crank), piston: try body(r.piston), length: Double(r.length))
         forces.append("Rod " + r.joint)
@@ -256,7 +290,9 @@ struct MachineBuild: Sendable {
         next = .brake(try body(b.joint), torque: Double(b.torque), control: try slot(b.control), grounded: b.grounded)
         forces.append("Brake " + b.joint)
       case .clutch(let c):
-        next = .clutch(try body(c.first), try body(c.second), torque: Double(c.torque), control: try slot(c.control))
+        if let drag = c.drag {
+          next = .pulledClutch(try body(c.first), try body(c.second), torque: Double(c.torque), drag: Double(drag), control: try slot(c.control)!)
+        } else { next = .clutch(try body(c.first), try body(c.second), torque: Double(c.torque), control: try slot(c.control)) }
         forces.append("Clutch \(c.first) \(c.second)")
       case .freewheel(let f):
         next = .freewheel(try body(f.joint), drives: try body(f.drives))
@@ -273,6 +309,33 @@ struct MachineBuild: Sendable {
           throttle: try slot(c.throttle), ignition: try slot(c.ignition), throat: Double(c.throat), idle: Double(c.idle), tuning: try Self.tuning(c.tuning)))
         forces.append("Cylinder " + c.piston)
         cylinders.append(c.piston)
+      case .dogs(let d):
+        next = .dogs(MachineDogs(
+          try body(d.gear), on: try body(d.shaft), slide: try body(d.slide), count: d.count, play: Double(d.play) * deg, radius: Double(d.radius),
+          from: Double(d.faces), edge: Double(d.edge), undercut: Double(d.undercut) * deg, friction: Double(d.friction), number: d.number))
+        forces.append("Dogs \(d.gear) \(d.shaft)")
+      case .groove(let g):
+        next = .groove(try body(g.drum), slide: try body(g.slide), path: GroovePath(g.path.map { .init(Double($0.x) * deg, Double($0.y)) }),
+          play: Double(g.play), stiffness: Double(g.stiffness), damping: 0.2)
+        forces.append("Groove \(g.drum) \(g.slide)")
+      case .notches(let n):
+        next = .notches(try body(n.joint), at: n.angles.map { Double($0) * deg }, torque: Double(n.torque))
+        forces.append("Notches " + n.joint)
+      case .ratchet(let r):
+        next = .ratchet(try body(r.lever), drum: try body(r.drum), step: Double(r.step) * deg, ratio: Double(r.ratio), lead: Double(r.lead) * deg, start: Double(r.from) * deg)
+        forces.append("Ratchet \(r.lever) \(r.drum)")
+      case .road(let r):
+        next = .road(MachineRoad(
+          try body(r.joint), mass: Double(r.mass), reach: Double(r.reach), drag: Double(r.drag), rolling: Double(r.rolling),
+          hill: try slot(r.hill), brake: try slot(r.brake), grip: Double(r.grip)))
+        forces.append("Road " + r.joint)
+      case .rider(let r):
+        next = .rider(MachineRider(
+          engine: try body(r.engine), output: try body(r.output), drum: try body(r.drum), lever: try body(r.lever),
+          places: r.places.map { .init(Double($0.angle) * deg, gear: $0.gear, ratio: Double($0.ratio)) },
+          on: try slot(r.on)!, gear: try slot(r.gear)!, clutch: try slot(r.clutch)!, up: try slot(r.up)!, down: try slot(r.down)!, throttle: try slot(r.throttle),
+          low: Double(r.low) * turnsPerMinute, high: Double(r.high) * turnsPerMinute))
+        forces.append("Rider " + r.lever)
       }
       couplings.append(next)
     }
@@ -289,7 +352,7 @@ struct MachineBuild: Sendable {
         case .gears(let g):
           let way = simd_dot(list[g.first].turn.act(list[g.first].axis), list[g.second].turn.act(list[g.second].axis))
           (a, b, ratio) = (g.first, g.second, -g.radii.x / g.radii.y * (way < 0 ? -1 : 1))
-        case .shaft(let x, let y, _, _), .clutch(let x, let y, _, _): (a, b, ratio) = (x, y, 1)
+        case .shaft(let x, let y, _, _), .clutch(let x, let y, _, _), .pulledClutch(let x, let y, _, _, _): (a, b, ratio) = (x, y, 1)
         default: continue
         }
         if let v = speeds[a], speeds[b] == nil {
@@ -314,7 +377,7 @@ struct MachineBuild: Sendable {
     slides = list.map(\.slides)
     self.forces = forces
     self.cylinders = cylinders
-    var crank: Int?, motor: Int?, used = Set<Int>()
+    var crank: Int?, motor: Int?, used = Set<Int>(), worked = [Int]()
     if let t = model.timeScale { used.insert(t) }
     for c in model.couplings {
       switch c {
@@ -324,11 +387,21 @@ struct MachineBuild: Sendable {
       case .motor(let b, _, _, let control): motor = motor ?? b; if let control { used.insert(control) }
       case .governor(let b, _, _, let control): motor = motor ?? b; used.insert(control)
       case .brake(_, _, let control, _), .clutch(_, _, _, let control): if let control { used.insert(control) }
+      case .pulledClutch(_, _, _, _, let control): used.insert(control)
+      case .road(let r): used.formUnion([r.hill, r.brake].compactMap { $0 })
+      case .rider(let r):
+        worked = [r.clutch, r.up, r.down, r.throttle].compactMap { $0 }
+        used.formUnion(worked + [r.on, r.gear])
       default: break
       }
     }
+    followers = follows.sorted { $0.key < $1.key }.map { i, f in
+      let one = links[i].slides ? 1 : deg, other = links[f.leader].slides ? 1 : deg
+      return (i, bodyOf[f.leader]!, Double(f.ratio) * one / other)
+    }
     lead = crank ?? motor ?? 0
     steers = used
+    ridden = worked
   }
 
   /// The housing, or the outermost joint that is mounted on nothing that moves.

@@ -354,4 +354,114 @@ final class MachineRecipeTests: XCTestCase {
       Part("rim", .box, on: "wheel", when: "Cut")
     }))
   }
+
+  // MARK: Gearbox parts
+
+  /// A shaft whose gear slides on it, pushed by a fork that a drum moves, onto a gear that runs free.
+  private func shifter(follow: [MachinePart] = [.follow(Follow("sliding", "fork"))], rider: Bool = false) throws -> Assembly {
+    let small = Gear(teeth: 20, module: 0.0025, width: 0.012, bore: 0.012)
+    var large = Gear(teeth: 27, module: 0.0025, width: 0.012, bore: 0.012)
+    large = large.meshed(with: small, way: [1, 0])
+    let shapes = (try small.geometry(), try large.geometry())
+    return Assembly("Shifter") {
+      RigControl("Drum", 0, in: 0...60)
+      RigControl("Speed", 0, in: 0...3000)
+      RigControl("Clutch", 0, in: 0...1)
+      RigControl("Up", on: false)
+      RigControl("Down", on: false)
+      RigControl("Rider", on: rider)
+      RigControl("Gear", 0, in: 0...1)
+      RigControl("Hill", 0, in: -20...20)
+      Joint("base")
+      Joint("motor", parent: "base", at: [0, 0, 0.1], axis: [0, 0, 1])
+      Joint("shaft", parent: "base", axis: [0, 0, 1])
+      Joint("sliding", parent: "shaft", axis: [0, 0, 1], limits: -0.01...0.01, kind: .slide)
+      Joint("free", parent: "base", at: [small.distance(to: large), 0, 0], axis: [0, 0, 1])
+      Joint("output", parent: "base", at: [small.distance(to: large), 0, 0], axis: [0, 0, 1])
+      Joint("fork", parent: "base", at: [0, 0.05, 0], axis: [0, 0, 1], limits: -0.01...0.01, kind: .slide)
+      Joint("drum", parent: "base", at: [0, 0.1, 0], axis: [0, 0, 1])
+      Joint("lever", parent: "base", at: [0, 0.15, 0], axis: [0, 0, 1])
+      Joint("plate", parent: "motor", axis: [0, 0, 1], limits: 0...0.01, drive: Drive("Clutch", gain: 0.002), kind: .slide)
+      Prototype("small", shapes.0)
+      Prototype("large", shapes.1)
+      Part("gear", .mesh("small"), on: "sliding")
+      Part("other", .mesh("large"), on: "free")
+      for (name, size) in [("motor", 0.08), ("shaft", 0.02), ("output", 0.02), ("drum", 0.03), ("lever", 0.03)] as [(String, Float)] {
+        Part(name + " body", .box, on: name, size: [size, size, 0.05])
+      }
+      Part("fork body", .box, on: "fork", size: [0.02, 0.02, 0.02])
+      Machine {
+        Governor("motor", holds: "Speed", torque: 40)
+        Clutch("motor", "shaft", torque: 60, pulledBy: "Clutch", drag: 0.2)
+        GearPair("shaft", small, "free", large)
+        Dogs("free", on: "output", slide: "fork", count: 5, play: 20, undercut: 3, radius: 0.02, faces: 0.002, number: 1)
+        Groove("drum", moves: "fork", path: [[0, 0], [5, 0], [55, 0.006], [60, 0.006]])
+        Friction("fork", dry: 3, drag: 5)
+        Notches("drum", at: [0, 60], torque: 1)
+        Friction("drum", dry: 0.1, drag: 0.002)
+        Ratchet("lever", turns: "drum", step: 60, ratio: 3, lead: 4)
+        Spring("lever", rate: 14, damping: 0.12)
+        Motor("lever", torque: 14, rpm: 115, control: "Up")
+        Motor("lever", torque: -14, rpm: -115, control: "Down")
+        EndStop("lever", above: 22, stiffness: 5000, damping: 3)
+        EndStop("lever", below: -22, stiffness: 5000, damping: 3)
+        Road("output", mass: 200, reach: -0.12, drag: 0.6, rolling: 0.015, hill: "Hill")
+        Rider(engine: "motor", output: "output", drum: "drum", lever: "lever", places: [.init(0, gear: 0), .init(60, gear: 1, ratio: 1.35)],
+          on: "Rider", gear: "Gear", clutch: "Clutch", up: "Up", down: "Down", low: 500, high: 1200)
+        follow
+      }
+    }
+  }
+
+  func testAGearIsShiftedByItsForkAndReadBack() throws {
+    let definition = try AssemblyDefinition(source: "", recipe: shifter())
+    XCTAssertEqual(Set(definition.machineControls), ["Speed", "Clutch", "Up", "Down", "Rider", "Gear", "Hill"])
+    let instance = try AssemblyInstance(definition, overrides: ["Speed": 1500])
+    let root = SceneObject(shape: .cube), pose = try AssemblyPose(instance, root: root)
+    pose.steer(["Clutch": [ControlSample(60, 1), ControlSample(120, 0)], "Up": [ControlSample(80, 1), ControlSample(95, 0)]])
+    pose.evaluate(root.transform, tick: 70)
+    XCTAssertEqual(pose.machineState?.gear, 0)
+    XCTAssertEqual(pose.machineState?.ridden, [:])
+    pose.evaluate(root.transform, tick: 115)
+    let state = try XCTUnwrap(pose.machineState), place = try XCTUnwrap(state.positions["fork"])
+    XCTAssertEqual(state.gear, 1)
+    XCTAssertEqual(place, 0.006, accuracy: 2e-4)
+    // The gear is where its fork is, and turns with its shaft.
+    let gear = try XCTUnwrap(pose.matrix(for: "sliding")), shaft = try XCTUnwrap(pose.matrix(for: "shaft"))
+    XCTAssertEqual(Double(gear.columns.3.z), place, accuracy: 1e-6)
+    XCTAssertEqual(gear.columns.0.x, shaft.columns.0.x, accuracy: 1e-6)
+    pose.evaluate(root.transform, tick: 600)
+    XCTAssertGreaterThan(try XCTUnwrap(pose.machineState?.road), 5)
+  }
+
+  func testARiderMovesWhatFollowsTheControls() throws {
+    let instance = try AssemblyInstance(AssemblyDefinition(source: "", recipe: shifter(rider: true)), overrides: ["Speed": 1500, "Gear": 1])
+    let root = SceneObject(shape: .cube), pose = try AssemblyPose(instance, root: root)
+    var most: Float = 0
+    for tick in stride(from: 0, to: 120, by: 2) {
+      pose.evaluate(root.transform, tick: tick)
+      let lift = try XCTUnwrap(pose.matrix(for: "plate")).columns.3.z - 0.1
+      XCTAssertEqual(Double(lift), 0.002 * (pose.machineState?.ridden["Clutch"] ?? 0), accuracy: 1e-6)
+      most = max(most, lift)
+    }
+    XCTAssertEqual(most, 0.002, accuracy: 1e-5)
+    XCTAssertEqual(pose.machineState?.gear, 1)
+    // Once nobody rides the lever is where the control has it.
+    pose.steer(["Rider": [ControlSample(20, 0)]])
+    pose.evaluate(root.transform, tick: 30)
+    XCTAssertEqual(try XCTUnwrap(pose.matrix(for: "plate")).columns.3.z, 0.1, accuracy: 1e-6)
+  }
+
+  func testWhatIsPushedWeighsOnWhatPushesIt() throws {
+    let loose = try AssemblyDefinition(source: "", recipe: shifter(follow: [])).machineMasses
+    let pushed = try AssemblyDefinition(source: "", recipe: shifter()).machineMasses
+    let gear = try XCTUnwrap(loose["shaft"]) - (try XCTUnwrap(pushed["shaft"]))
+    XCTAssertGreaterThan(gear, 0.1)
+    XCTAssertEqual(try XCTUnwrap(pushed["fork"]) - (try XCTUnwrap(loose["fork"])), gear, accuracy: 1e-9)
+    for (follow, text) in [(Follow("fork", "drum"), "moved by the machine as well"), (Follow("sliding", "base"), "does not move"), (Follow("plate", "drum"), "its drive")] {
+      XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: shifter(follow: [.follow(follow)]))) {
+        XCTAssertTrue($0.localizedDescription.contains(text), $0.localizedDescription)
+      }
+    }
+  }
 }
