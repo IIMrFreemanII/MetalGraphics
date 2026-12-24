@@ -152,7 +152,7 @@ Driver(
 While the control `on` is set they hold `speed`, in km/h, with the same pedals, wheel and stick as a hand, which are theirs then
 (`machineState.ridden`). They see how fast the vehicle and the engine go and where it is, no more. They slip the clutch between
 `low` and `high` rpm to pull away, shift up between `easy` and `hard` by how much they press, lift when the driven wheels spin, and
-start an engine that stands. A gear's `ratio` is the engine's turns for one of the wheels.
+start an engine that stands. For less than first gear does at `low` rpm the clutch slips all the way, and holds the speed. A gear's `ratio` is the engine's turns for one of the wheels.
 
 With a path (`SceneObject.path`, a `DrivePath` in the scene) they also steer. The path is a smooth line through its points. Before they
 set off they work out how fast each place of it can be driven: `bends` is the part of the tyres' grip they use, and they brake in

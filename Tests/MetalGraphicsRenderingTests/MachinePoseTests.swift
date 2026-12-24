@@ -6,7 +6,7 @@ import simd
 
 final class MachinePoseTests: XCTestCase {
   func testLegacyRigAndPreparedParts() throws {
-    for kind in [RigKind.robot, .vehicle, .mechanism] {
+    for kind in [RigKind.robot, .mechanism] {
       let rig = try JSONDecoder().decode(
         MotionRig.self, from: JSONEncoder().encode(MotionRig(kind)))
       XCTAssertNil(rig.machine)
@@ -31,6 +31,19 @@ final class MachinePoseTests: XCTestCase {
         }
       }
     }
+  }
+  /// Scenes of older versions name a Vehicle: they open, and it draws nothing by itself.
+  func testAnOldVehicleIsStillRead() throws {
+    var rig = MotionRig(.vehicle)
+    rig.machine = MachineSettings()
+    rig.machine?.steer = 0.4
+    let again = try JSONDecoder().decode(MotionRig.self, from: JSONEncoder().encode(rig))
+    XCTAssertEqual(again.machine?.steer, 0.4)
+    XCTAssertNoThrow(try again.validate())
+    XCTAssertNil(again.machineInput)
+    var pose = RigPose(root: SceneObject(shape: .cube, name: "Root"))
+    pose.evaluate(again, tick: 60, arm: ArmState(), target: .zero)
+    XCTAssertTrue(pose.parts.isEmpty)
   }
   func testRotatedAxlesAndSlider() throws {
     var root = SceneObject(shape: .cube, name: "Drive")

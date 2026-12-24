@@ -148,6 +148,23 @@ final class MachineDriveTests: XCTestCase {
     XCTAssertGreaterThan(toy.engine, 50)
   }
 
+  /// Slower than the engine turns in first, 2.4 m/s here: the clutch slips all the way.
+  func testTheyCreep() {
+    for speed in [0.8, 1.2, 2] {
+      var toy = Toy(), most = 0.0, slowest = Double.infinity, sum = 0.0
+      toy.given[1] = speed
+      for i in 0..<20_000 {
+        toy.step(nil)
+        most = max(most, toy.speed)
+        if i >= 10_000 { (sum, slowest) = (sum + toy.speed / 10_000, min(slowest, toy.engine)) }
+      }
+      XCTAssertLessThan(most, speed + 0.2)
+      XCTAssertEqual(sum, speed, accuracy: 0.15)
+      XCTAssertGreaterThan(slowest, 60)
+      XCTAssertEqual(toy.gear, 1)
+    }
+  }
+
   func testTheyFollowAPathAndComeBackToIt() throws {
     let course = try DriveCourse(circle(25), up: Self.up, side: 6, stop: 4.5)
     var toy = Toy()

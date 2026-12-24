@@ -323,6 +323,9 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 
 ### Breaking
 
+- The Vehicle rig is gone: `VehicleFrame`, `MachineFrame.car` and `MachineKind.vehicle`. `RigKind.vehicle` and its
+  `MachineSettings` are still read, and draw nothing. Build a vehicle from a `Machine` with a `Chassis`
+  (docs/Machines.md ▸ A vehicle).
 - `MachinePart` has new cases (`bevels`, `chassis`, `wishbones`, `antiRollBar`, `rack`, `ground`, `differential`, `driver`): a `switch` over it needs them or a `default`
 - `AssemblyNode` has a new case, `.material(PartMaterial)`: a `switch` over every case needs it.
 - `SurfaceConstructionError` has a new case, `.tight(at:)`: a `switch` over every case needs it.

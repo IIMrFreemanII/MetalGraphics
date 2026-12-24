@@ -9,22 +9,6 @@ enum MachineMeshes {
   static let wheel = lathe(0, inner: 0.265)
   static let disc = lathe(0, inner: 0.001)
   static let gears = (10...36).map { lathe($0, inner: 0.18) }
-  static let road: SceneMesh? = {
-    var p = [V]()
-    var indices = [UInt32]()
-    for i in 0...48 {
-      for j in 0...20 {
-        let z = Float(j) * 0.15 - 1.5
-        let x = (Float(i) / 24 - 1) * 0.53 + 0.29 * z
-        p.append([x, VehicleFrame.elevation(x, z, 1), z])
-        if i > 0 && j > 0 {
-          let k = UInt32(p.count - 1)
-          indices += [k - 22, k - 21, k, k - 22, k, k - 1]
-        }
-      }
-    }
-    return try? SceneMesh(positions: p, indices: indices)
-  }()
   private static func rounded() -> SceneMesh? {
     var p = [V]()
     var normals = [V]()

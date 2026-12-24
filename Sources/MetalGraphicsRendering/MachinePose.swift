@@ -35,7 +35,6 @@ extension RigPose {
   mutating func drawMachine(_ input: MachineInput, _ frame: MachineFrame, debug: Bool) {
     switch frame {
     case .walker(let w): drawRobot(input, w, debug)
-    case .car(let c): drawCar(input, c, debug)
     case .gears(let g): drawLinkage(input, g, debug)
     }
   }
@@ -107,64 +106,6 @@ extension RigPose {
         MachineMeshes.disc)
       shaft("Support", w.path, w.path + w.side * w.support, 0.025, 0.025, marine)
     }
-  }
-  private mutating func drawCar(_ input: MachineInput, _ c: VehicleFrame, _ debug: Bool) {
-    let attitude = ry(-c.heading) * rz(c.pitch) * rx(-c.roll)
-    func local(_ offset: P) -> P { c.center + attitude.act(offset) }
-    let enamel = P(0.94, 0.30, 0.086)
-    let glass = P(0.095, 0.226, 0.293)
-    piece("Chassis", local([0, -0.115, 0]), [1.96, 0.21, 0.84], graphite, attitude)
-    piece("Body", c.center, [2.04, 0.315, 0.945], enamel, attitude)
-    piece("Hood", local([0.649, 0.159, 0]), [0.677, 0.092, 0.882], enamel, attitude)
-    piece(
-      "Cabin", local([-0.228, 0.337, 0]), [1.245, 0.438, 0.854], glass, attitude,
-      MachineMeshes.block, 0.56)
-    piece("Roof", local([-0.228, 0.558, 0]), [1.28, 0.086, 0.91], ivory, attitude)
-    piece("Grille", local([1.012, 0.015, 0]), [0.047, 0.152, 0.55], graphite, attitude)
-    for j in 0..<3 {
-      piece(
-        "Slat\(j)", local([1.039, Float(j) * 0.04 - 0.025, 0]), [0.012, 0.011, 0.49], steel,
-        attitude)
-    }
-    for side: Float in [-1, 1] {
-      piece(
-        "Bumper\(side)", local([side * 1.012, -0.134, 0]), [0.115, 0.107, 0.984], steel, attitude)
-      piece(
-        "Lamp\(side)", local([1.018, 0.046, side * 0.358]), [0.15, 0.15, 0.055], white,
-        attitude * ry(.pi / 2), MachineMeshes.disc)
-      piece(
-        "Tail\(side)", local([-1.02, 0.045, side * 0.36]), [0.047, 0.148, 0.115],
-        c.brake > 0 ? [1, 0.17, 0.04] : [0.43, 0.05, 0.02], attitude)
-      piece(
-        "Pillar\(side)", local([-0.264, 0.342, side * 0.43]), [0.063, 0.39, 0.037], enamel, attitude
-      )
-      piece(
-        "Sill\(side)", local([-0.23, 0.165, side * 0.442]), [1.27, 0.049, 0.048], ivory, attitude)
-      piece(
-        "Mirror\(side)", local([0.30, 0.282, side * 0.504]), [0.092, 0.086, 0.14], graphite,
-        attitude)
-    }
-    for i in 0..<4 {
-      let side: Float = i % 2 == 0 ? -1 : 1
-      let hub = c.hub(i)
-      let q = ry(-c.heading - c.steering[i]) * rz(-c.spin[i])
-      piece("Tire\(i)", hub, [0.55, 0.55, 0.201], [0.08, 0.093, 0.098], q, MachineMeshes.wheel)
-      piece("Rim\(i)", hub, [0.309, 0.309, 0.206], ivory, q, MachineMeshes.disc, 0.48)
-      let cap = hub + q.act([0, 0, side * 0.111])
-      piece("Axle\(i)", cap, [0.121, 0.121, 0.032], graphite, q, MachineMeshes.disc)
-      for j in 0..<5 {
-        let spoke = q * rz(Float(j) * 2 * .pi / 5)
-        piece(
-          "Bolt\(i).\(j)", cap + spoke.act([0.099, 0, 0]), [0.041, 0.041, 0.016], steel, spoke,
-          MachineMeshes.disc, 0.69)
-      }
-      if debug {
-        shaft("Load\(i)", hub, hub + P(0, c.normal[i] / 1700, 0), 0.027, 0.027, saffron)
-      }
-    }
-    piece(
-      "Ramp", [0, -0.0005, 0], [1, max(0.001, input.settings.bump), 1], marine, rz(0),
-      MachineMeshes.road)
   }
   private mutating func drawLinkage(_ input: MachineInput, _ g: TransmissionFrame, _ debug: Bool) {
     let s = input.settings

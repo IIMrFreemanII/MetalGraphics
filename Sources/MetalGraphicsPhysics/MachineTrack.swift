@@ -3,7 +3,6 @@ import simd
 
 public enum MachineFrame: Sendable {
   case walker(WalkerFrame)
-  case car(VehicleFrame)
   case gears(TransmissionFrame)
 }
 
@@ -13,13 +12,11 @@ public final class MachineTrack {
   public let input: MachineInput
   public private(set) var prepared = false
   private var walkers = [WalkerFrame]()
-  private var cars = [VehicleFrame]()
   private var gears = [TransmissionFrame]()
   public init(_ input: MachineInput) {
     self.input = input
     switch input.kind {
     case .robot: walkers = [WalkerFrame(input)]
-    case .vehicle: cars = [VehicleFrame()]
     case .mechanism: break
     }
   }
@@ -34,13 +31,6 @@ public final class MachineTrack {
         walkers.append(next)
       }
       return .walker(walkers[t])
-    case .vehicle:
-      while cars.count <= t {
-        var next = cars.last!
-        next.advance(input, tick: cars.count)
-        cars.append(next)
-      }
-      return .car(cars[t])
     case .mechanism:
       return .gears(prepared ? gears[t] : TransmissionFrame(input, tick: t))
     }
@@ -73,15 +63,6 @@ public final class MachineTrack {
           b.append(SIMD4(w.ankle(i), w.yaw))
         }
       }
-    case .vehicle:
-      mode = 1
-      _ = sample(720)
-      for car in cars {
-        for i in 0..<4 {
-          a.append(SIMD4(car.center, car.heading))
-          b.append([VehicleFrame.axle[i], VehicleFrame.track[i], car.hubHeight[i], car.steering[i]])
-        }
-      }
     case .mechanism:
       mode = 2
       for tick in 0..<n {
@@ -104,10 +85,6 @@ public final class MachineTrack {
         walkers[i].leftKnee = [l.x, l.y, l.z]
         walkers[i].rightKnee = [r.x, r.y, r.z]
         walkers[i].error = max(l.w, r.w)
-      case .vehicle:
-        let j = i * 4
-        cars[i].preparedX = [out[j].x, out[j + 1].x, out[j + 2].x, out[j + 3].x]
-        cars[i].preparedZ = [out[j].z, out[j + 1].z, out[j + 2].z, out[j + 3].z]
       case .mechanism:
         gears.append(TransmissionFrame(s, values: out[i]))
       }
@@ -129,9 +106,6 @@ public final class MachineTrack {
         if(dot(n,n)<1e-8f) n=float3(cos(b.w),0,-sin(b.w));
         float d=sqrt(max(0.f,a.w*a.w-0.25f*dot(v,v)));
         out[i]=float4((a.xyz+b.xyz)*0.5f+normalize(n)*d,max(0.f,length(v)-2*a.w));
-      } else if(c.x==1) {
-        float co=cos(a.w),si=sin(a.w);
-        out[i]=float4(a.x+co*b.x-si*b.y,b.z,a.z+si*b.x+co*b.y,b.w);
       } else {
         float driver=(a.x*a.y+2*a.z)*M_PI_F;
         float follower=driver*(-b.x/b.y);

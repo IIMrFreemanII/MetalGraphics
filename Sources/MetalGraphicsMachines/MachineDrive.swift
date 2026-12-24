@@ -226,12 +226,14 @@ enum Drive {
     }
     // The feet: what they want to speed up by.
     let faster = slowing + 1.5 * (limit - v), stands = there || limit < 0.3 && v < 0.5
-    if faster < -0.8 || stands {
+    // Slower than the engine turns in the lowest gear: the clutch holds the speed, and the brake is near.
+    let creeps = limit * d.gears[0].ratio < d.low
+    if faster < (creeps ? -0.25 : -0.8) || stands {
       mind[foot] = max(0, mind[foot] - h * 4)
-      mind[brake] = stands ? 0.4 : min(1, max(0, -faster - 0.3) / max(0.1, knows.stops))
+      mind[brake] = stands ? 0.4 : min(1, max(0, -faster - (creeps ? 0 : 0.3)) / max(0.1, knows.stops))
     } else {
       mind[brake] = 0
-      if abs(limit - v) < 1.5 { mind[foot] = min(1, max(0, mind[foot] + h * 0.4 * (limit - v))) }
+      if creeps { mind[foot] = max(0, mind[foot] - h) } else if abs(limit - v) < 1.5 { mind[foot] = min(1, max(0, mind[foot] + h * 0.4 * (limit - v))) }
     }
     var gas = mind[brake] > 0 ? 0 : min(1, max(0, mind[foot] + 0.5 * (limit - v)))
     mind[pedal] += (gas - mind[pedal]) * min(1, 2 * h)
@@ -309,6 +311,7 @@ enum Drive {
         // Away from standing: the clutch slips as far as the engine keeps its speed.
         clutch = min(1, max(0, (d.high - engine) / (d.high - d.low)))
       }
+      if wants == 0, limit * d.gears[0].ratio < d.low { clutch = max(clutch, min(1, 1 - (limit + 0.15 - v) / 0.5)) }
       if mind[phase] == release {
         quick = 1 / 0.25
         throttle = gas * (1 - 0.7 * mind[Drive.clutch])
