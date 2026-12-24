@@ -187,8 +187,8 @@ final class RigCurvesTests: XCTestCase {
       "70 controls; an assembly may have 64.")
     XCTAssertEqual(message { try self.pose(Assembly("Empty") { Joint("j") }) }, "The assembly has no parts.")
     XCTAssertEqual(
-      message { try AssemblyDefinition(source: String(repeating: " ", count: 131_073), recipe: Assembly("Big") { Joint("j"); parts(1) }) },
-      "131,073 bytes of source; an assembly may have 131,072.")
+      message { try AssemblyDefinition(source: String(repeating: " ", count: 262_145), recipe: Assembly("Big") { Joint("j"); parts(1) }) },
+      "262,145 bytes of source; an assembly may have 262,144.")
   }
 
   func testABadMeshIsNamed() {

@@ -22,11 +22,14 @@ public struct MachineModel: Equatable, Sendable {
   /// The longest step in seconds, and the largest turn of a shaft whose load depends on its angle.
   public var longestStep: Double
   public var largestTurn: Double
+  /// The shafts, by their place in `couplings`, at which `MachineGroup` takes it apart: what is on either side of them
+  /// goes at its own pace.
+  public var cuts: [Int]
 
   public init(
     base: MachineBase? = nil, bodies: [MachineBody], couplings: [MachineCoupling],
     controls: [MachineControl] = [], timeScale: Int? = nil, settle: Double = 0, running: Int? = nil,
-    gravity: SIMD3<Double> = [0, -9.81, 0], longestStep: Double = 5e-5, largestTurn: Double = .pi / 360
+    gravity: SIMD3<Double> = [0, -9.81, 0], longestStep: Double = 5e-5, largestTurn: Double = .pi / 360, cuts: [Int] = []
   ) {
     self.base = base
     self.bodies = bodies
@@ -38,6 +41,7 @@ public struct MachineModel: Equatable, Sendable {
     self.gravity = gravity
     self.longestStep = longestStep
     self.largestTurn = largestTurn
+    self.cuts = cuts
   }
 }
 
@@ -185,7 +189,7 @@ public struct MachineDogs: Equatable, Sendable {
   public var play, radius: Double
   /// Where the slide is when their faces meet. It goes in on the same side: down when this is negative.
   public var from: Double
-  /// How deep their edges are rounded. A flank carries only below this.
+  /// How deep the edges of both are broken, together. A flank carries only below this.
   public var edge: Double
   /// How much the flanks lean, in radians. A load then pulls them in.
   public var undercut: Double
@@ -195,8 +199,8 @@ public struct MachineDogs: Equatable, Sendable {
   /// The number of the gear they make, for the rider and for reading it.
   public var number: Int
   public init(
-    _ gear: Int, on shaft: Int, slide: Int, count: Int, play: Double, radius: Double, from: Double, edge: Double = 0.001,
-    undercut: Double = 0, friction: Double = 0.08, stiffness: Double = 6e4, faces: Double = 2e7, damping: Double = 0.1, number: Int = 0
+    _ gear: Int, on shaft: Int, slide: Int, count: Int, play: Double, radius: Double, from: Double, edge: Double = 0.0005,
+    undercut: Double = 0, friction: Double = 0.08, stiffness: Double = 6e4, faces: Double = 2e7, damping: Double = 0.2, number: Int = 0
   ) {
     self.gear = gear
     self.shaft = shaft
