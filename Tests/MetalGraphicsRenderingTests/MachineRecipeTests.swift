@@ -349,6 +349,9 @@ final class MachineRecipeTests: XCTestCase {
     whole.evaluate(root.transform, tick: 60)
     XCTAssertEqual(whole.displayedObjects.map(\.name), [whole.objects[1].name])
     XCTAssertEqual(whole.matrix(for: "wheel"), turned)
+    // The view of it leaves out what is not shown.
+    XCTAssertEqual(try XCTUnwrap(AssemblyInstance(definition, overrides: ["Cutaway": 1]).bounds).max.y, 0.025, accuracy: 1e-5)
+    XCTAssertEqual(try XCTUnwrap(AssemblyInstance(definition).bounds).max.y, 0.05, accuracy: 1e-5)
     XCTAssertThrowsError(try AssemblyDefinition(source: "test", recipe: Assembly("Shown") {
       Joint("wheel")
       Part("rim", .box, on: "wheel", when: "Cut")
