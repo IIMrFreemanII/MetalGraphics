@@ -40,7 +40,9 @@ public struct SoundStream {
       if from != at { head = nil }
       let step = Self.step * (1 + min(Self.hurry, max(-Self.hurry, (wanted - from) * 0.01))), to = from + 2 * step
       let (a, b) = move(listener)
-      let first = SoundListener(a.0 + (drift?(from) ?? .zero), right: a.1), last = SoundListener(b.0 + (drift?(to) ?? .zero), right: b.1)
+      // A microphone has no sides.
+      let sided = listener.right != nil
+      let first = SoundListener(a.0 + (drift?(from) ?? .zero), right: sided ? a.1 : nil), last = SoundListener(b.0 + (drift?(to) ?? .zero), right: sided ? b.1 : nil)
       for p in players {
         guard p.track.known > max(0, Int(to)) else {
           missing += 1

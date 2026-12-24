@@ -87,8 +87,7 @@ public final class SoundTrack: @unchecked Sendable {
     }
     kept -= Self.size(segments[k].samples)
     voice.load(segments[k].state)
-    let state = segments[k].state, start = segments[k].first
-    segments[k] = Segment(state: state, samples: sources.map { _ in [] }, first: start)
+    segments.removeLast()
     begins.removeSubrange((k * Self.ticks + 1)...)
     places.removeSubrange((k * Self.ticks * sources.count)...)
     if !frames.isEmpty { frames.removeSubrange((k * Self.ticks)...) }
@@ -130,8 +129,9 @@ public final class SoundTrack: @unchecked Sendable {
       }
     }
     kept += Self.size(samples)
-    segments[k].samples = samples
+    // Others go for it, not these.
     forget()
+    segments[k].samples = samples
   }
 
   /// How far a vehicle has gone from where it began at a place on the time line, in ticks, in the space of its machine. Zero for what stands.
