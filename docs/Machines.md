@@ -125,7 +125,8 @@ Machine {
 - **Cut the shafts to the wheels** with `apart: true`: the vehicle takes longer steps than what drives it.
 
 `machineState.vehicle` has each wheel's load, slip, the part of its grip in use and its lift, the speed along the frame's own axes,
-the torque on the steering wheel and how far the frame has moved.
+the torque on the steering wheel and how far the frame has moved. `journey` of its `AssemblyPose` is that way in
+the scene, for a camera to go with it.
 
 ### Bevel gears
 

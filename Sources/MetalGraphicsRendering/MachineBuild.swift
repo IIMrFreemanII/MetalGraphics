@@ -67,6 +67,8 @@ struct MachineBuild: Sendable {
   /// The link of each body, and of the housing or the chassis.
   let bodies: [Int]
   let housing: Int?
+  /// How the chassis is turned as it is drawn.
+  let facing: simd_quatf?
   /// The link of each corner's upright, where its parent is in the chassis's space, and the name of its wheel.
   let uprights: [(link: Int, mount: Frame, wheel: String)]
   /// The link of each part of the ground, and its radians or metres for each unit of its control.
@@ -540,6 +542,7 @@ struct MachineBuild: Sendable {
     _ = try MachineGroup(model)
     bodies = order
     self.housing = frameLink
+    facing = drawnFrame?.q
     uprights = corners.map { (link: $0.upright, mount: placed[links[$0.upright].parent], wheel: ids[$0.wheel]) }
     ground = zip(grounds, vehicle?.ground ?? []).map { (link: $0.link, gain: $1.gain) }
     names = order.map { ids[$0] }

@@ -644,7 +644,7 @@ public final class AssemblyPose {
   public var caught: (@Sendable (Int) -> Void)?
   private var links: [Frame]
   private let placements: [Placement]
-  private var last: SceneTransform?
+  private(set) var last: SceneTransform?
   private var tick: Int?
   public private(set) var evaluations = 0
   /// `still` leaves a machine at rest. `keeping` is an earlier pose of the same object, whose machine goes on.

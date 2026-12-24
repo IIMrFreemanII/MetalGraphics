@@ -130,6 +130,12 @@ extension AssemblyPose {
     for i in now.cylinders.indices { now.cylinders[i].pressure = past.reduce(0) { max($0, $1.cylinders[i].pressure) } }
     return state(now, at: tick)
   }
+  /// How far its vehicle has gone from where it is drawn, in the scene. Nil for what is none.
+  public var journey: SIMD3<Float>? {
+    guard let last, let facing = instance.definition.machine?.facing, let (now, _) = shown, let base = now.base else { return nil }
+    let way = last.matrix * SIMD4(facing.act(SIMD3<Float>(base.position)), 0)
+    return SIMD3(way.x, way.y, way.z)
+  }
   private func state(_ now: MachineReading, at tick: Int) -> MachineState? {
     guard let build = instance.definition.machine else { return nil }
     let turn = 30 / Double.pi
