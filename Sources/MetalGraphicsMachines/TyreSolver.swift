@@ -13,11 +13,16 @@ final class GroundPlan {
     let gain, quick: Double
     /// Where it is now: a place of the mesh is at `turn * x + move`. How fast it turns or slides.
     var turn = M3(1), move = V3.zero, spin = V3.zero, flow = V3.zero
+    /// Lies in the ground, where there is none.
+    var gone = false
   }
-  let up: V3, level: Double
+  let up: V3
+  private(set) var level: Double
   var pieces: [Piece]
   /// So many of them stand where a control has them. The others are things that lie about, which `LooseSolver` moves.
   let fixed: Int
+  /// So many of them, the chassis's own, are gone while their controls are at 0: there is no level ground for them to lie in.
+  private var own = 0
   /// For each eye that looks at the ground and each piece the triangles near it, in a box somewhat larger than it needs.
   private var near: [(lower: V3, upper: V3, list: [Int32])]
   private let eyes: Int
@@ -43,6 +48,12 @@ final class GroundPlan {
   }
   deinit { found.deallocate() }
 
+  /// Takes the level ground away when all these places are over the pieces from `own` on, but for a floor far below.
+  func end(own: Int, under places: [V3]) {
+    let was = level
+    level -= 20
+    if places.allSatisfy({ under($0, from: own) != nil }) { self.own = own } else { level = was }
+  }
   /// Adds what lies about, as solid meshes about their own centres of mass.
   func hold(_ loose: [(mesh: (corners: [V3], indices: [UInt32]), grip: Double)]) throws {
     for l in loose {
@@ -66,6 +77,7 @@ final class GroundPlan {
   /// Moves the pieces to where their controls have them, `state` being by piece, at `speed`.
   func place(_ i: Int, _ value: Double, _ speed: Double) {
     let p = pieces[i], a = value * p.gain, v = speed * p.gain
+    pieces[i].gone = i < own && p.control >= 0 && value == 0
     if p.slides {
       pieces[i].move = p.axis * a
       pieces[i].flow = p.axis * v
@@ -79,10 +91,10 @@ final class GroundPlan {
   @inline(__always) func speed(_ i: Int, at x: V3) -> V3 { pieces[i].flow + simd_cross(pieces[i].spin, x - pieces[i].place) }
 
   /// The highest ground under a place, or up to three metres above it, against the pull of the weight. Nil is the level ground.
-  func under(_ x: V3) -> (height: Double, normal: V3)? {
+  func under(_ x: V3, from first: Int = 0) -> (height: Double, normal: V3)? {
     var best: (height: Double, normal: V3)?
     let from = x + up * 3, to = x + up * (level - simd_dot(x, up))
-    for p in pieces {
+    for p in pieces[first...] where !p.gone {
       let back = p.turn.transpose, a = back * (from - p.move), b = back * (to - p.move)
       guard all(simd_min(a, b) .<= p.tree.upper), all(simd_max(a, b) .>= p.tree.lower), let hit = p.tree.hit(from: a, to: b) else { continue }
       let normal = p.turn * p.tree.triangle(hit.triangle).normal, height = simd_dot(from + (to - from) * hit.t, up)
@@ -121,7 +133,7 @@ final class GroundPlan {
       hidden += sign * slice([from, -height], [to, -height])
       covered += sign * (to - from)
     }
-    for i in pieces.indices {
+    for i in pieces.indices where !pieces[i].gone {
       let piece = pieces[i], back = piece.turn.transpose, c = back * (center - piece.move)
       let low = c - radius, high = c + radius
       guard all(low .<= piece.tree.upper), all(high .>= piece.tree.lower) else { continue }
@@ -206,7 +218,7 @@ final class GroundPlan {
     var best: (depth: Double, normal: V3, flow: V3, grip: Double)?
     let low = level - simd_dot(outer, up)
     if low > 0 { best = (low, up, .zero, 1) }
-    for i in 0..<fixed {
+    for i in 0..<fixed where !pieces[i].gone {
       let p = pieces[i], back = p.turn.transpose, a = back * (inner - p.move), b = back * (outer - p.move)
       guard all(simd_min(a, b) .<= p.tree.upper), all(simd_max(a, b) .>= p.tree.lower), let hit = p.tree.hit(from: a, to: b) else { continue }
       let n = p.tree.triangle(hit.triangle).normal, depth = -simd_dot(b - a, n) * (1 - hit.t)

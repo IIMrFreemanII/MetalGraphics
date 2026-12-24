@@ -1,9 +1,9 @@
 import Foundation
 import simd
 
-/// Somebody at the wheel, who holds a speed, shifts, and follows the world's path where there is one. They have the pedals, the
-/// wheel and the stick for it, as anybody who takes over from them. They look at how fast the vehicle goes, where it is and how fast
-/// the engine turns.
+/// Somebody at the wheel, who holds a speed, shifts, and follows the world's path where there is one. Without one they go straight on
+/// until somebody else steers. They have the pedals, the wheel and the stick for it, as anybody who takes over from them. They look at
+/// how fast the vehicle goes, where it is and how fast the engine turns.
 public struct MachineDriver: Equatable, Sendable {
   public struct Gear: Equatable, Sendable {
     /// What the gear's control is set to for it.
@@ -18,7 +18,7 @@ public struct MachineDriver: Equatable, Sendable {
   /// Controls: whether they drive, and how fast at most, in `unit` metres a second.
   public var on, speed: Int
   public var unit: Double
-  /// What they work. Without steering or a path they leave the wheel to others; the starter they use when the engine stands.
+  /// What they work. Without a path they take the wheel only while its control is at 0; the starter they use when the engine stands.
   public var throttle, clutch, gear: Int
   public var brake, steering, starter: Int?
   /// The engine's shaft.
@@ -178,9 +178,15 @@ final class DriveCourse {
 
 /// What a driver keeps in mind from one moment to the next. It is part of the state, so that they do the same again.
 enum Drive {
-  static let phase = 0, since = 1, clutch = 2, throttle = 3, brake = 4, gear = 5, steering = 6, along = 7, foot = 8, trim = 9, aside = 10, wanted = 11, starter = 12, pedal = 13, size = 14
+  static let phase = 0, since = 1, clutch = 2, throttle = 3, brake = 4, gear = 5, steering = 6, along = 7, foot = 8, trim = 9, aside = 10, wanted = 11, starter = 12, pedal = 13
+  /// Without a path: 1 once they go along a straight line, and the seconds they look for one before; which way that goes and a place on it, seen from above.
+  static let straight = 14, way = 15, first = 16, second = 17, size = 18
   /// Off; on the road; pulling the clutch; moving the stick; letting the clutch out.
   static let off = 0.0, on = 1.0, pull = 2.0, stick = 3.0, release = 4.0
+
+  /// How much of what the engine turns too fast by in the lowest gear a vehicle gains when the clutch bites: an engine weighs in
+  /// it like a third of the vehicle, and it still burns a little after the pedal is up.
+  static let gives = 0.4
 
   /// What they see: the engine's speed and the gear that is in; how the vehicle goes forwards; its middle between the axles, which way
   /// that moves and how fast it turns, seen from above.
@@ -189,9 +195,13 @@ enum Drive {
     var place, way: V3, turning: Double
   }
   /// What they know of the vehicle: metres between its axles, how far a wheel turns for all of the steering, and how much it
-  /// brakes with all of the brake.
+  /// brakes with all of the brake; and the acceleration they allow in bends.
   struct Knows {
-    var base = 1.0, steers = 0.0, stops = 0.0
+    var base = 1.0, steers = 0.0, stops = 0.0, side = 5.9
+  }
+  /// What they steer along: which way it goes here, how it bends here and where they look, and how far they are to its left.
+  private struct Guide {
+    var way: V3, bend = 0.0, soon = 0.0, aside: Double
   }
 
   static func go(_ d: MachineDriver, _ seen: Seen, _ knows: Knows, _ course: DriveCourse?, up: V3, waiting: Bool, mind: UnsafeMutablePointer<Double>, given: UnsafePointer<Double>, _ h: Double) {
@@ -216,8 +226,18 @@ enum Drive {
         slowing = min(0, (plan * plan - pow(c.fast(ahead - 1), 2)) / 2)
       }
       there = !c.closed && c.length - now.s < 0.5 && v < 0.5
-      if !there { limit = min(limit, steer(d, seen, knows, c, up: up, mind, sees, h)) }
-    } else if let c = d.steering { mind[steering] = min(1, max(-1, given[c])) }
+      if !there {
+        let guide = Guide(way: c.way(now.s), bend: c.bend(now.s), soon: c.bend(now.s + max(0, v) * sees), aside: now.aside)
+        limit = min(limit, steer(d, seen, knows, guide, up: up, mind, h))
+      }
+    } else if let c = d.steering {
+      let hand = min(1, max(-1, given[c]))
+      if hand == 0, knows.steers != 0, let guide = ahead(seen, up: up, mind, h) { limit = min(limit, steer(d, seen, knows, guide, up: up, mind, h)) } else {
+        mind[steering] = hand
+        mind[trim] = 0
+        if hand != 0 { mind[straight] = 0 }
+      }
+    }
     mind[wanted] = there ? 0 : limit
     guard !waiting else {
       // Until the time line begins they stand on the brake.
@@ -228,16 +248,18 @@ enum Drive {
     let faster = slowing + 1.5 * (limit - v), stands = there || limit < 0.3 && v < 0.5
     // Slower than the engine turns in the lowest gear: the clutch holds the speed, and the brake is near.
     let creeps = limit * d.gears[0].ratio < d.low
+    // Away from standing: what the engine turns too fast by still goes into the vehicle once the clutch holds.
+    let place = d.gears.firstIndex { $0.number == seen.gear }, engine = seen.engine
+    let soon = v + (place == 0 && !creeps ? gives * max(0, engine / d.gears[0].ratio - v) : 0)
     if faster < (creeps ? -0.25 : -0.8) || stands {
       mind[foot] = max(0, mind[foot] - h * 4)
       mind[brake] = stands ? 0.4 : min(1, max(0, -faster - (creeps ? 0 : 0.3)) / max(0.1, knows.stops))
     } else {
       mind[brake] = 0
-      if creeps { mind[foot] = max(0, mind[foot] - h) } else if abs(limit - v) < 1.5 { mind[foot] = min(1, max(0, mind[foot] + h * 0.4 * (limit - v))) }
+      if creeps { mind[foot] = max(0, mind[foot] - h) } else if abs(limit - v) < 0.6 { mind[foot] = min(1, max(0, mind[foot] + h * 0.4 * (limit - soon))) }
     }
-    var gas = mind[brake] > 0 ? 0 : min(1, max(0, mind[foot] + 0.5 * (limit - v)))
+    var gas = mind[brake] > 0 ? 0 : min(1, max(0, mind[foot] + 0.5 * (limit - soon)))
     mind[pedal] += (gas - mind[pedal]) * min(1, 2 * h)
-    let place = d.gears.firstIndex { $0.number == seen.gear }, engine = seen.engine
     // No more than the tyres take: what the driven wheels are faster by. In a bend they have less to spare.
     let used = course.map { min(1, abs($0.bend(mind[along])) * v * v / $0.side) } ?? 0
     if let p = place, mind[clutch] < 0.5 {
@@ -246,25 +268,40 @@ enum Drive {
     }
     gears(d, engine, place, gas, stands: stands, limit: limit, v: v, mind, h)
   }
+  /// The straight line they began to go along once nobody else steered and the vehicle went straight.
+  private static func ahead(_ seen: Seen, up: V3, _ mind: UnsafeMutablePointer<Double>, _ h: Double) -> Guide? {
+    let one = simd_normalize(simd_cross(up, abs(up.x) < 0.9 ? V3(1, 0, 0) : V3(0, 0, 1))), two = simd_cross(up, one)
+    if mind[straight] < 1 {
+      // After a bend the vehicle takes a moment to go straight.
+      mind[straight] += h
+      guard abs(seen.turning) < 0.02 || mind[straight] > 0.5 else { return nil }
+      mind[straight] = 1
+      mind[way] = atan2(simd_dot(seen.way, two), simd_dot(seen.way, one))
+      (mind[first], mind[second]) = (simd_dot(seen.place, one), simd_dot(seen.place, two))
+    }
+    let along = one * cos(mind[way]) + two * sin(mind[way])
+    return Guide(way: along, aside: simd_dot(seen.place - one * mind[first] - two * mind[second], simd_cross(up, along)))
+  }
 
   /// The wheel, so that the vehicle bends its way as the path does, and a little more towards it. Gives how fast that can be driven.
-  private static func steer(_ d: MachineDriver, _ seen: Seen, _ knows: Knows, _ course: DriveCourse, up: V3, _ mind: UnsafeMutablePointer<Double>, _ sees: Double, _ h: Double) -> Double {
+  private static func steer(_ d: MachineDriver, _ seen: Seen, _ knows: Knows, _ guide: Guide, up: V3, _ mind: UnsafeMutablePointer<Double>, _ h: Double) -> Double {
     guard d.steering != nil, knows.steers != 0 else { return .infinity }
-    let v = max(0, seen.speed), s = mind[along], way = course.way(s)
+    let v = max(0, seen.speed), way = guide.way
     let off = atan2(simd_dot(up, simd_cross(way, seen.way)), simd_dot(way, seen.way))
     // It goes back to the path at half a right angle at most, and no bend is narrower than the tyres or the wheels allow.
-    let quick = min(0.45, 3.4 / max(1, v)), back = -1.8 * quick * (off + min(0.7, max(-0.7, quick * mind[aside] / 1.8)))
-    let narrow = min(tan(abs(knows.steers)) / knows.base, 1.2 * course.side / max(1, v * v))
-    let want = min(narrow, max(-narrow, course.bend(s + v * sees) + back))
+    // The faster it goes the later it answers to the wheel, and a hand as quick as at 80 km/h would make it swerve.
+    let calm = min(1, 22 / max(1, v)), quick = min(0.45, 3.4 * calm / max(1, v)), back = -1.8 * quick * (off + min(0.7, max(-0.7, quick * guide.aside / 1.8)))
+    let narrow = min(tan(abs(knows.steers)) / knows.base, 1.2 * knows.side / max(1, v * v))
+    let want = min(narrow, max(-narrow, guide.soon + back))
     if v > 2, abs(back) < 0.05 {
       // What the tyres slip by, they learn.
       let does = seen.turning / v
-      mind[trim] = min(0.15, max(-0.15, mind[trim] + h * 1.5 * (course.bend(s) + back - does) * knows.base * min(1, v / 8)))
+      mind[trim] = min(0.15, max(-0.15, mind[trim] + h * 1.5 * calm * (guide.bend + back - does) * knows.base * min(1, v / 8)))
     } else { mind[trim] *= 1 - min(1, h) }
     let angle = atan(knows.base * want) + mind[trim]
     let hand = min(1, max(-1, angle / knows.steers)), most = 3 * h
     mind[steering] += min(most, max(-most, hand - mind[steering]))
-    return max(3, (course.side / max(1e-6, abs(back))).squareRoot())
+    return max(3, (knows.side / max(1e-6, abs(back))).squareRoot())
   }
 
   /// The clutch, the stick and the throttle between them.
@@ -307,7 +344,7 @@ enum Drive {
       if bound < 0.9 * d.low, gas < 0.01 {
         // Coming to a stop, or standing in gear.
         clutch = 1
-      } else if engine < d.low { clutch = 1 } else if bound < d.high, engine - bound > 0.05 * d.high {
+      } else if engine < d.low { clutch = 1 } else if bound < d.high, engine - bound > 0.05 * d.high, v < 0.9 * limit {
         // Away from standing: the clutch slips as far as the engine keeps its speed.
         clutch = min(1, max(0, (d.high - engine) / (d.high - d.low)))
       }

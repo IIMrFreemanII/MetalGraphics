@@ -579,6 +579,8 @@ public struct CylinderTuning: Equatable, Sendable {
   /// The walls in kelvin once the engine is warm, and the seconds of burning that takes. One that is not already
   /// running starts as cold as the air.
   public var wall = 440.0, warming = 1.0
+  /// The gap past the rings in m², through which gas gets out of the cylinder: the slower the engine, the more of it.
+  public var leak = 0.0
   /// Friction as mean pressure in bar: at rest, by gas pressure, by piston speed and its square.
   public var friction = 0.35, frictionPressure = 0.005, frictionSpeed = 0.09, frictionSquare = 0.0009
   /// Exhaust back pressure in bar for each (g/s)².

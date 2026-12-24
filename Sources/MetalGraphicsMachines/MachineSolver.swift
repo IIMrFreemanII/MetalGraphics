@@ -1494,6 +1494,12 @@ public final class MachineSolver {
         g[16] += (out / h * 1000 - g[16]) * min(1, h / 0.004)
       } else { g[16] -= g[16] * min(1, h / 0.004) }
     }
+    if tune.leak > 0, p > Self.airPressure {
+      let out = min(Self.flow(p, t, Self.airPressure, tune.leak) * h, g[0] * 0.2)
+      filled -= out
+      fresh -= out * part
+      heat -= out * Self.enthalpy(t)
+    }
     plenum = g[3] * inlet / c.before
     let open = spec.throttle.map { min(1, max(0, acting[$0])) } ?? 1
     let throat = c.throatArea * (spec.idle + (1 - spec.idle) * (1 - cos(open * .pi / 2))) * tune.discharge

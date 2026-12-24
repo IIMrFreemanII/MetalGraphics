@@ -712,7 +712,7 @@ struct MachineBuild: Sendable {
     let names: [String: WritableKeyPath<CylinderTuning, Double>] = [
       "discharge": \.discharge, "sparkIdle": \.sparkIdle, "sparkMore": \.sparkMore, "sparkFrom": \.sparkFrom, "sparkFull": \.sparkFull,
       "burn": \.burn, "burnThin": \.burnThin, "efficiency": \.efficiency, "mixture": \.mixture, "heat": \.heat, "wall": \.wall, "warming": \.warming, "limit": \.limit,
-      "friction": \.friction, "frictionPressure": \.frictionPressure, "frictionSpeed": \.frictionSpeed, "frictionSquare": \.frictionSquare,
+      "leak": \.leak, "friction": \.friction, "frictionPressure": \.frictionPressure, "frictionSpeed": \.frictionSpeed, "frictionSquare": \.frictionSquare,
       "silencer": \.silencer,
     ]
     var out = CylinderTuning()

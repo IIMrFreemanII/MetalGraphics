@@ -205,6 +205,7 @@ final class ChassisSolver {
       land.level = w.level ?? c.level
     }
     ground = try GroundPlan(land, up: up, controls: model.controls.count)
+    if model.world?.ends == true { ground.end(own: c.ground.count, under: corners.map { $0.linkage.pivot + $0.linkage.ball + $0.hub }) }
     // The frame, and the sides of its wheels.
     var solids = [(frame: Int, axle: V3?, points: [V3])]()
     if let w = model.world, !w.loose.isEmpty {

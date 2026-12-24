@@ -192,7 +192,7 @@ final class LooseSolver {
       for j in 0..<i where (awake || !sleeps(j)) && simd_distance(frames[j].origin, x) < r + things[j].radius + reach[j] { pairs.append(Pair(one: i, two: .thing(j))) }
       guard awake else { continue }
       if simd_dot(x, up) - ground.level < r { pairs.append(Pair(one: i, two: .level)) }
-      for k in 0..<ground.fixed {
+      for k in 0..<ground.fixed where !ground.pieces[k].gone {
         let p = ground.pieces[k], c = p.turn.transpose * (x - p.move), wide = r + 0.05
         if all(c - wide .<= p.tree.upper), all(c + wide .>= p.tree.lower) { pairs.append(Pair(one: i, two: .piece(k))) }
       }

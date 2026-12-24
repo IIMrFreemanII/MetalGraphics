@@ -86,6 +86,8 @@ final class MachineDriveTests: XCTestCase {
     var mind = [Double](repeating: 0, count: Drive.size), given = [1, 15.0, 0, 0, 0, 0, 0, 0]
     var place = V.zero, heading = 0.0, speed = 0.0, engine = 0.0, gear = 0, moving = 0.0, turning = 0.0, shifts = 0
     var hill = 0.0
+    /// How much the vehicle turns by itself for each metre.
+    var pulls = 0.0
 
     mutating func step(_ course: DriveCourse?, waiting: Bool = false, _ h: Double = 0.001) {
       let d = Self.driver, way = V(sin(heading), 0, cos(heading)), knows = Drive.Knows(base: 2.3, steers: -0.55, stops: 11)
@@ -109,7 +111,7 @@ final class MachineDriveTests: XCTestCase {
       var force = carried * ratio - 0.4 * speed * speed - 60 - 600 * 9.81 * hill
       if speed > 0 || force > brake { force -= brake } else { force = 0 }
       speed = max(0, speed + force / 600 * h)
-      turning = speed * tan(mind[Drive.steering] * -0.55) / 2.3
+      turning = speed * (tan(mind[Drive.steering] * -0.55) / 2.3 + pulls)
       heading += turning * h
       place += V(sin(heading), 0, cos(heading)) * (speed * h)
     }
@@ -163,6 +165,47 @@ final class MachineDriveTests: XCTestCase {
       XCTAssertGreaterThan(slowest, 60)
       XCTAssertEqual(toy.gear, 1)
     }
+  }
+
+  /// Between creeping and the engine's usual speeds: what turns in the engine must not push the vehicle past the speed.
+  func testTheyPullAwayNoFasterThanTheyMeanToGo() {
+    for speed in [2.6, 2.8, 3.3, 4.2] {
+      var toy = Toy(), most = 0.0
+      toy.given[1] = speed
+      for _ in 0..<15_000 {
+        toy.step(nil)
+        most = max(most, toy.speed)
+      }
+      XCTAssertLessThan(most, speed + 0.14)
+      XCTAssertEqual(toy.speed, speed, accuracy: 0.05)
+      XCTAssertEqual(toy.mind[Drive.clutch], 0, accuracy: 0.01, "It holds.")
+    }
+  }
+
+  /// Without a path they go on as they began, though the vehicle pulls to one side, and as somebody else left it.
+  func testTheyGoStraightOn() {
+    var toy = Toy(), most = 0.0
+    (toy.given[1], toy.pulls) = (15, 0.002)
+    for _ in 0..<500 { toy.step(nil, waiting: true) }
+    for _ in 0..<25_000 {
+      toy.step(nil)
+      most = max(most, abs(toy.place.x))
+    }
+    XCTAssertGreaterThan(toy.place.z, 300)
+    XCTAssertLessThan(most, 0.1)
+    XCTAssertEqual(toy.heading, 0, accuracy: 0.002)
+    // A bend by hand, and straight on from there.
+    toy.given[6] = -0.2
+    for _ in 0..<1000 { toy.step(nil) }
+    XCTAssertEqual(toy.mind[Drive.steering], -0.2)
+    toy.given[6] = 0
+    for _ in 0..<500 { toy.step(nil) }
+    let from = toy.place, way = V(sin(toy.heading), 0, cos(toy.heading))
+    XCTAssertGreaterThan(toy.heading, 0.3)
+    for _ in 0..<10_000 { toy.step(nil) }
+    let gone = toy.place - from
+    XCTAssertGreaterThan(simd_dot(gone, way), 140)
+    XCTAssertLessThan(simd_length(gone - way * simd_dot(gone, way)), 0.5)
   }
 
   func testTheyFollowAPathAndComeBackToIt() throws {
