@@ -98,6 +98,10 @@ Build with `MG_PROFILER=1 swift build --scratch-path .build/profiler --product <
 
 An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and cylinders that move by the forces in them. The solver is `MetalGraphicsMachines` (CPU, doubles, `-O` in debug builds too, nothing allocated per step); the recipe, `Gear` and `Solids` are in `MetalGraphicsRendering`. Guide and tests: `docs/Machines.md`.
 
+## Hair
+
+`MetalGraphicsHair` holds hair as data and draws nothing; `MetalGraphicsRendering` traces it (`Shaders/HairFibre.h`, `Shaders/Hair.h`, `SceneHair`). A scene without hair must keep its pictures bit for bit. Guide, measurements: `docs/Hair.md`. A change to it runs `python3 Tools/test.py MetalGraphicsHairTests MetalGraphicsRenderingTests.HairTracingTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
+
 ## Agent module
 
 The Renderer's and the Storybook's Claude agents run on `MetalGraphicsAgent` (Foundation only) and `MetalGraphicsAgentUI` (the chat panel). An app adopts it with an `AgentSessionHost` and an `AgentPanelHost`. Guide: `docs/AgentModule.md`; tools plan: `docs/AgentToolsPlan.md`.

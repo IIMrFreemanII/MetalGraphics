@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 #include <metal_raytracing>
+#include "Hair.h"
 using namespace metal;
 using namespace metal::raytracing;
 namespace studio {
@@ -63,6 +64,7 @@ struct Config {
  // x how many trails of marks; y how many groups of smoke there are, z how many puffs, and w its time in seconds. `veil` is where
  // the picture shows some: the first pixel and how many. See SmokeVeil.
  uint4 traces; device const Trail* trails; device const float4* smoke; texture3d<float> wisps; uint4 veil;
+ device const HairSet* hair;
 };
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
@@ -376,7 +378,7 @@ static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread
  device const Rest* rests,float near=0.00015f,float cone=0.001f) {
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle);
- auto h=q.intersect(ray(o,d,near,INFINITY),scene,0xFF);
+ auto h=q.intersect(ray(o,d,near,INFINITY),scene,SOLID);
  if(h.type==intersection_type::none) return false;
  // Parts that move together are one instance with a geometry each.
  at={parts[h.user_instance_id+h.geometry_id],h.primitive_id,h.triangle_barycentric_coord,h.distance};
@@ -389,6 +391,24 @@ static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread
  device const Rest* rests,float near=0.00015f,float cone=0.001f) {
  Landing at;
  return trace(scene,o,d,hit,at,v,objects,indices,maps,pixels,parts,rests,near,cone);
+}
+// The same for a scene with hair: what the ray meets first is `s` where `tuft` is set, or else `hit`.
+static bool traceHair(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,thread Strand& s,thread bool& tuft,
+ device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
+ device const Rest* rests,device const HairSet* sets,float near) {
+ auto h=hairRay().intersect(ray(o,d,near,INFINITY),scene,0xFF);
+ tuft=false;
+ if(h.type==intersection_type::none) return false;
+ uint part=parts[h.user_instance_id+h.geometry_id];
+ if(h.type==intersection_type::curve) {
+  tuft=true;
+  s=strand(sets,part&0x7fffffff,h.primitive_id,h.curve_parameter,o,d);
+  hit.p=s.p;
+  return true;
+ }
+ hit.p=o+h.distance*d;
+ meet(hit,{part,h.primitive_id,h.triangle_barycentric_coord,h.distance},d,0.001f*h.distance,v,objects,indices,maps,pixels,rests);
+ return true;
 }
 // MARK: Patterns. Each is 0...1, in metres on the part, and fades to its average where a pixel is
 // too wide to hold it.
@@ -606,7 +626,7 @@ static float corners(Spot s,float reach,thread uint& seed,WORLD_PARAMS) {
  q.assume_geometry_type(geometry_type::triangle);
  for(uint i=0;i<s.rays;i++) {
   float2 u=s.still ? float2((float(i)+0.5f)/float(s.rays),fract(float(i)*0.61803399f)) : float2(random(seed),random(seed));
-  auto h=q.intersect(ray(s.hit.p+s.hit.n*0.0002f,sampleDir(s.hit.n,sqrt(1-u.x),2*M_PI_F*u.y),0.0001f,reach),scene,0xFF);
+  auto h=q.intersect(ray(s.hit.p+s.hit.n*0.0002f,sampleDir(s.hit.n,sqrt(1-u.x),2*M_PI_F*u.y),0.0001f,reach),scene,SOLID);
   if(h.type!=intersection_type::none) { float t=h.distance/reach; sum+=1-t*t; }
  }
  return saturate(1.35f*sum/float(s.rays));
@@ -1277,14 +1297,14 @@ static float3 through(instance_acceleration_structure scene,constant Frame& f,Hi
  float most=max3(m.reach.x,m.reach.y,m.reach.z);
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle);
- auto h=q.intersect(ray(hit.p-hit.n*0.00002f,wi,0,min(dist,most*8)),scene,0xFF);
+ auto h=q.intersect(ray(hit.p-hit.n*0.00002f,wi,0,min(dist,most*8)),scene,SOLID);
  if(h.type==intersection_type::none) return 0;
  // How much a slab lets through where light spreads like heat. `free` is the way from one turn to the next.
  float3 free=sqrt(3*(1-kept(m.albedo)));
  float3 left=min(sinh(1.71f*free)/sinh(min(h.distance/m.reach+1.42f*free,20.f)),0.8f);
  if(shadows) {
   q.accept_any_intersection(true);
-  if(q.intersect(ray(hit.p-hit.n*0.00002f,wi,h.distance+0.0002f,dist-0.0003f),scene,0xFF).type!=intersection_type::none) return 0;
+  if(q.intersect(ray(hit.p-hit.n*0.00002f,wi,h.distance+0.0002f,dist-0.0003f),scene,SOLID).type!=intersection_type::none) return 0;
  }
  return left*power*(m.sub*(1-m.metal)*saturate(-dot(hit.n,wi))/M_PI_F);
 }
@@ -1312,11 +1332,9 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
   if(SOFT && preview && m.sub>0 && nl<0 && !sample) total+=through(scene,f,hit,m,wi,power,dist,f.counts.y && l.params.z>0);
   if(nl<=0 || all(power<=0)) continue;
   if(f.counts.y && l.params.z>0) {
-    intersector<triangle_data,instancing> q;
-    q.assume_geometry_type(geometry_type::triangle); q.accept_any_intersection(true);
     float3 from=DEEP ? hit.p+hit.up+hit.n*hit.lift : hit.p+hit.n*0.0002f;
     float near=DEEP ? hit.lift*0.5f : 0.0001f;
-    if(q.intersect(ray(from,wi,near,dist-0.0003f),scene,0xFF).type!=intersection_type::none) continue;
+    if(shadowed(scene,from,wi,near,dist-0.0003f)) continue;
   }
   float pdf;
   Mat eval=m;
@@ -1338,6 +1356,36 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
   }
  }
  return total*(1-m.trans);
+}
+
+// Light straight from the lamps onto a hair, as much of it as goes on to where the ray came from.
+static float3 directHair(instance_acceleration_structure scene,constant Frame& f,Strand s,fibre::Fibre b,fibre::Way w,float3 wo,thread uint& seed,bool last) {
+ float3 total=0;
+ for(uint i=0;i<f.counts.x;i++) {
+  Light l=f.lights[i];
+  float3 wi=l.dir.xyz, power=linearRGB(l.power.xyz)*l.power.w;
+  float dist=INFINITY;
+  if(l.pk.w!=0) {
+   float3 delta=l.pk.xyz-s.p;
+   if(l.pk.w==3) {
+    float3 t=tangent(wi);
+    float2 p=float2(random(seed)-0.5f,random(seed)-0.5f);
+    delta+=t*p.x*l.params.x+cross(wi,t)*p.y*l.params.y;
+   }
+   dist=max(length(delta),0.001f); wi=delta/dist; power/=dist*dist;
+   if(l.pk.w==2) power*=smoothstep(l.dir.w,l.params.y,dot(-wi,l.dir.xyz));
+   if(l.pk.w==3) power*=saturate(dot(-wi,l.dir.xyz))/M_PI_F;
+  }
+  if(all(power<=0)) continue;
+  float pdf;
+  float3 flow=fibre::evaluate(b,w,wo,inward(s,wi),pdf);
+  if(l.pk.w==3 && !last) power*=powerWeight(dist*dist/(l.params.x*l.params.y*max(1e-6f,dot(-wi,l.dir.xyz))),pdf);
+  flow*=power;
+  if(max3(flow.x,flow.y,flow.z)<1e-7f) continue;
+  if(f.counts.y && l.params.z>0 && shadowed(scene,leaving(s,wi),wi,0,dist-0.0003f)) continue;
+  total+=flow;
+ }
+ return total;
 }
 
 #define STUDIO_ARGS device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], instance_acceleration_structure scene [[buffer(3)]], device const uint* indices [[buffer(4)]], constant Config& c [[buffer(9)]], device const Maps* maps [[buffer(10)]], device const Images& pixels [[buffer(11)]], device const Step* steps [[buffer(14)]], device const uint* parts [[buffer(15)]], device const Rest* rests [[buffer(16)]]
@@ -1830,7 +1878,7 @@ static bool wander(thread Hit& h,Mat m,thread float3& weight,thread uint& seed,W
   float3 pick=w/(w.x+w.y+w.z);
   float r=random(seed), lead=r<pick.x ? dense.x : r<pick.x+pick.y ? dense.y : dense.z;
   float far=-log(max(1-random(seed),1e-7f))/lead;
-  auto b=q.intersect(ray(o,d,0,far),scene,0xFF);
+  auto b=q.intersect(ray(o,d,0,far),scene,SOLID);
   if(b.type!=intersection_type::none) {
    if(parts[b.user_instance_id+b.geometry_id]!=id) return false;
    float3 left=exp(-dense*b.distance);
@@ -1868,16 +1916,47 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
  }
  float3 sum=0, weight=1; float previousPDF=-1;
  float width=c.look.z, spread=c.look.y, least=0.00015f;
+ uint tufts=0;
  for(uint bounce=0;bounce<c.sampleInfo.y;bounce++) {
    Hit h;
-   bool found=trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? least : 0.00015f);
+   Strand s;
+   bool tuft=false;
+   bool found=HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,c.hair,least)
+                    : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? least : 0.00015f);
    if(c.traces.y) {
      Haze smoke=haze(o,d,found ? distance(o,h.p) : NOTHING,f,c,pixels);
      sum+=weight*(1-smoke.left)*smoke.light;
      weight*=smoke.left;
    }
-   if(bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF);
+   if(HAIRY ? bounce+tufts>0 : bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF);
    if(!found) { sum+=weight*env(d,c,pixels); break; }
+   if(HAIRY && tuft) {
+     // Light goes through many hairs before it is lost, so they are not counted with the other bounces.
+     tufts++;
+     fibre::Fibre b=fibreOf(c.hair,s);
+     float3 wo=inward(s,-d);
+     fibre::Way w=fibre::enter(b,wo);
+     sum+=weight*directHair(scene,f,s,b,w,wo,seed,tufts==HAIR_BOUNCES);
+     if(tufts>=HAIR_BOUNCES) break;
+     float pick=random(seed), u=random(seed);
+     float3 wi=fibre::scatter(b,w,wo,pick,float2(u,random(seed)));
+     float pdf;
+     float3 flow=fibre::evaluate(b,w,wo,wi,pdf);
+     if(!(pdf>1e-9f)) break;
+     weight*=flow/pdf;
+     previousPDF=pdf;
+     d=outward(s,wi);
+     o=leaving(s,d);
+     least=0;
+     if(LAYERED || PICTURED) { width+=c.look.y*distance(o,h.p); spread=max(spread,0.4f); }
+     if(tufts>6) {
+       float p=min(max3(weight.x,weight.y,weight.z),1.f);
+       if(random(seed)>=p) break;
+       weight/=p;
+     }
+     bounce--;
+     continue;
+   }
    if(LAYERED || PICTURED) width+=spread*distance(o,h.p);
    Mat m=material(objects[h.id],maps[h.id],h,width,pixels);
    float3 n=h.n, view=-d;
@@ -1962,7 +2041,10 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
    if(DEEP) {
      least=h.lift*0.75f;
      o=dot(n,d)>0 ? h.p+h.up+n*h.lift : h.p-n*h.lift;
-   } else o=h.p+n*(dot(n,d)>0 ? 0.0002f : -0.0002f);
+   } else {
+     o=h.p+n*(dot(n,d)>0 ? 0.0002f : -0.0002f);
+     if(HAIRY) least=0.00015f;
+   }
    if(bounce>=3) {
      float p=clamp(max3(weight.x,weight.y,weight.z),0.05f,0.95f);
      if(random(seed)>p) break;
@@ -1992,7 +2074,15 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
  float z=1,rough=1,width=c.look.z;
  for(uint through=0;through<6;through++) {
    Hit hit;
-   if(!trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests)) { albedo=tint*env(d,c,pixels); break; }
+   Strand s;
+   bool tuft=false;
+   if(!(HAIRY ? traceHair(scene,o,d,hit,s,tuft,v,objects,indices,maps,pixels,parts,rests,c.hair,0.00015f)
+              : trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests))) { albedo=tint*env(d,c,pixels); break; }
+   if(HAIRY && tuft) {
+     if(!through) { float4 p=f.vp*float4(hit.p,1); z=saturate(p.z/p.w); }
+     n=s.side; albedo=tint*exp(-2.5f*sqrt(absorbs(c.hair[s.set],s.hair))); gloss=tint*0.05f; rough=0.45f;
+     break;
+   }
    if(LAYERED || PICTURED) width+=c.look.y*distance(o,hit.p);
    Mat m=material(objects[hit.id],maps[hit.id],hit,width,pixels);
    if(LAYERED) {
