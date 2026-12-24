@@ -111,6 +111,15 @@ public final class MachineRun: @unchecked Sendable {
     lock.withLock { trail.map { ($0, $0.hand(at: min(tick, count - 1))) } }
   }
 
+  /// The smoke over a vehicle's tyres at a tick, or at the last one that is known. `out` is emptied first.
+  public func smoke(at tick: Int, into out: inout [SmokePuff]) {
+    lock.withLock {
+      let corners = scuff.count
+      guard corners > 0, count > 0 else { return out.removeAll() }
+      TyreSmoke.puffs(at: min(tick, count - 1), corners: corners, scuffs: { scuffs[$0 / block][$0 % block * corners + $1] }, into: &out)
+    }
+  }
+
   /// What the machine did at the last `count` ticks before and at a tick, as far as they are known, oldest first.
   public func past(_ ticks: Int, at tick: Int) -> [MachineReading] {
     lock.withLock {

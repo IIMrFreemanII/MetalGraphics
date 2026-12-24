@@ -33,7 +33,7 @@ final class SkidMarksGPUTests: XCTestCase {
     state.road = marked
     floor.state = state
     var scene = RenderScene(objects: [floor], lights: [SceneLight(kind: .directional, direction: [0.2, 1, 0.3], intensity: 2)])
-    if let trail { scene.traces = [RoadTraces(trail: trail, marks: trail.hand(at: tick), place: place)] }
+    if let trail { scene.traces = [RoadTraces(trail: trail, marks: trail.hand(at: tick), smoke: [], seconds: 0, place: place)] }
     return scene
   }
   /// How much darker a place on the road is than without marks.

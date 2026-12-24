@@ -838,15 +838,17 @@ public final class AssemblyPose {
       paint.paint(v, values, marked: (run?.marks(at: seen.tick)?.count ?? 0) > 0, &objects)
     }
   }
-  /// Shows in a scene what this vehicle does to the ground: water as deep as it drives through, and the marks of its tyres. They lie on
+  private var smoke = [SmokePuff]()
+  /// Shows in a scene what this vehicle does to the ground: water as deep as it drives through, the marks of its tyres, and their smoke. Marks lie on
   /// what is marked as ground and, where nothing is, on planes that lie level where it stands.
   public func leaveTraces(in scene: inout RenderScene) {
     guard let seen, let vehicle = seen.reading.vehicle, let run, let last, let drawn = stood?.drawn else { return }
     let depth = vehicle.water
-    if let (trail, count) = run.marks(at: seen.tick), count > 0 {
+    run.smoke(at: seen.tick, into: &smoke)
+    if let (trail, count) = run.marks(at: seen.tick), count > 0 || !smoke.isEmpty {
       // The machine began where the vehicle stood then, unless nothing is around it: then it takes its road along.
       let root = surroundings.isEmpty ? last : stood!.root
-      scene.traces.append(RoadTraces(trail: trail, marks: count, place: root.matrix * drawn.matrix))
+      scene.traces.append(RoadTraces(trail: trail, marks: count, smoke: smoke, seconds: smoke.isEmpty ? 0 : Float(seen.tick) / 120, place: root.matrix * drawn.matrix))
     }
     let marks = !scene.traces.isEmpty
     guard depth > 0 || marks else { return }
