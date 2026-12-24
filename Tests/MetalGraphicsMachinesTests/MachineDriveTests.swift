@@ -223,6 +223,29 @@ final class MachineDriveTests: XCTestCase {
     XCTAssertEqual(toy.speed, (6 * 25 as Double).squareRoot(), accuracy: 0.6, "As fast as its bend allows.")
   }
 
+  /// With the driven wheels 7% too fast in a bend that takes all the grip there is, they give a third of the throttle. Where the
+  /// same bend at the same speed leaves half of the grip, they give more.
+  func testTheyGiveLessThrottleInAWetBend() throws {
+    let course = try DriveCourse(circle(25), up: Self.up, side: 6, stop: 4.5)
+    var dry = Drive.Knows(base: 2.3, steers: -0.55, stops: 11), wet = dry
+    (dry.side, wet.side, wet.wet) = (6, 6, (0.5, 0))
+    func throttle(_ knows: Drive.Knows) -> Double {
+      var mind = [Double](repeating: 0, count: Drive.size)
+      let speed = (0.5 * 6 * 25 as Double).squareRoot(), given = [1, 30.0, 0, 0, 0, 2, 0, 0]
+      let seen = Drive.Seen(engine: 25 * speed * 1.07, gear: 2, speed: speed, place: .zero, way: course.way(0), turning: speed / 25)
+      mind[Drive.phase] = Drive.on
+      (mind[Drive.gear], mind[Drive.foot], mind[Drive.pedal]) = (2, 1, 1)
+      mind.withUnsafeMutableBufferPointer { m in
+        given.withUnsafeBufferPointer { g in
+          for _ in 0..<200 { Drive.go(Toy.driver, seen, knows, course, up: Self.up, waiting: false, mind: m.baseAddress!, given: g.baseAddress!, 0.001) }
+        }
+      }
+      return mind[Drive.throttle]
+    }
+    XCTAssertEqual(throttle(wet), 0.33, accuracy: 0.05)
+    XCTAssertEqual(throttle(dry), 0.83, accuracy: 0.05)
+  }
+
   func testTheyStopAtTheEnd() throws {
     let course = try DriveCourse(MachinePath([[0, 0, 0], [0, 0, 30], [5, 0, 60], [5, 0, 80]]), up: Self.up, side: 6, stop: 4.5)
     var toy = Toy()
