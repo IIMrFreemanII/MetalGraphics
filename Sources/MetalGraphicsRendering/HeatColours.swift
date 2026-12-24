@@ -2,22 +2,7 @@ import Foundation
 import MetalGraphicsMachines
 import simd
 
-/// Shows how warm a vehicle's tyres and discs are. While its control is on, they go from blue over green to red. From 500 °C on
-/// a disc also glows, whether it is on or not.
-public struct HeatColours: Codable, Equatable, Sendable {
-  public let control: String?
-  /// Material names. Of all parts on a wheel's joint, those with them are coloured.
-  public let tyre, disc: String
-  /// °C for blue and for red.
-  public let tyres, discs: ClosedRange<Float>
-  public init(_ control: String? = nil, tyre: String, disc: String, tyres: ClosedRange<Float> = 20...120, discs: ClosedRange<Float> = 20...600) {
-    self.control = control
-    self.tyre = tyre
-    self.disc = disc
-    self.tyres = tyres
-    self.discs = discs
-  }
-
+extension HeatColours {
   /// Blue, cyan, green, yellow and red, in even steps.
   static let scale: [SIMD3<Float>] = [[0.10, 0.22, 0.90], [0.05, 0.62, 0.85], [0.12, 0.72, 0.22], [0.96, 0.80, 0.10], [0.90, 0.10, 0.07]]
   /// The colour of a temperature, display sRGB.

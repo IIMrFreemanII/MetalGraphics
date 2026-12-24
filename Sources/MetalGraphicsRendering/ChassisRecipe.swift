@@ -31,6 +31,22 @@ public struct Chassis: Codable, Equatable, Sendable {
     self.feelers = feelers
   }
 }
+/// Shows how warm a vehicle's tyres and discs are. While its control is on, they go from blue over green to red. From 500 °C on
+/// a disc also glows, whether it is on or not.
+public struct HeatColours: Codable, Equatable, Sendable {
+  public let control: String?
+  /// Material names. Of all parts on a wheel's joint, those with them are coloured.
+  public let tyre, disc: String
+  /// °C for blue and for red.
+  public let tyres, discs: ClosedRange<Float>
+  public init(_ control: String? = nil, tyre: String, disc: String, tyres: ClosedRange<Float> = 20...120, discs: ClosedRange<Float> = 20...600) {
+    self.control = control
+    self.tyre = tyre
+    self.disc = disc
+    self.tyres = tyres
+    self.discs = discs
+  }
+}
 /// How the air pushes a vehicle, by the numbers of `MachineAir`: `side` is drag coefficient times area seen from the side, `front` and
 /// `rear` lift coefficient times area over each axle, all in m². Below zero they press it down.
 public struct AirPush: Codable, Equatable, Sendable {
