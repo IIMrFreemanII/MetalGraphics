@@ -834,20 +834,31 @@ public final class AssemblyPose {
         position: root.position + orientation.act(relative.p * root.scale),
         rotation: euler(orientation * relative.q), scale: root.scale * size)
     }
-    if let paint, let v = seen?.reading.vehicle { paint.paint(v, values, &objects) }
+    if let paint, let seen, let v = seen.reading.vehicle {
+      paint.paint(v, values, marked: (run?.marks(at: seen.tick)?.count ?? 0) > 0, &objects)
+    }
   }
-  /// Wets the ground of a scene as deep as the water is that this vehicle drives through: what is marked as ground and, where nothing
-  /// is, planes that lie level where it stands.
-  public func flood(_ scene: inout [SceneObject]) {
-    guard let depth = seen?.reading.vehicle?.water, depth > 0, let last else { return }
+  /// Shows in a scene what this vehicle does to the ground: water as deep as it drives through, and the marks of its tyres. They lie on
+  /// what is marked as ground and, where nothing is, on planes that lie level where it stands.
+  public func leaveTraces(in scene: inout RenderScene) {
+    guard let seen, let vehicle = seen.reading.vehicle, let run, let last, let drawn = stood?.drawn else { return }
+    let depth = vehicle.water
+    if let (trail, count) = run.marks(at: seen.tick), count > 0 {
+      // The machine began where the vehicle stood then, unless nothing is around it: then it takes its road along.
+      let root = surroundings.isEmpty ? last : stood!.root
+      scene.traces.append(RoadTraces(trail: trail, marks: count, place: root.matrix * drawn.matrix))
+    }
+    let marks = !scene.traces.isEmpty
+    guard depth > 0 || marks else { return }
     let marked = surroundings.groundIDs
-    for i in scene.indices {
-      let o = scene[i], t = o.transform
+    for i in scene.objects.indices {
+      let o = scene.objects[i], t = o.transform
       let level = marked.isEmpty && o.shape == .plane && o.assembly == nil && abs(t.position.y - last.position.y) < 0.03 && rotation(t.rotation).act(V3(0, 1, 0)).y > 0.999
       guard marked.contains(o.id) || level else { continue }
       var state = o.state ?? SurfaceState()
       state.water = max(state.water, Float(depth))
-      scene[i].state = state
+      state.road = state.road || marks
+      scene.objects[i].state = state
     }
   }
 }

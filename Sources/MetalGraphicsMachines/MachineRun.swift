@@ -17,6 +17,10 @@ public final class MachineRun: @unchecked Sendable {
   private let block = 256
   private var states = [UnsafeMutablePointer<Double>]()
   private var inputs = [UnsafeMutablePointer<Double>]()
+  /// What a vehicle's tyres did to the road at every tick, and the marks they left there.
+  private var scuffs = [UnsafeMutablePointer<Scuff>]()
+  private var scuff = [Scuff]()
+  private var trail: SkidTrail?
   /// How many ticks are known, from the first.
   private var count = 0
   private var controls: Controls
@@ -33,6 +37,10 @@ public final class MachineRun: @unchecked Sendable {
     width = max(1, model.controls.count)
     size = solver.stateSize
     felt = model.controls.indices.filter { !model.drawn.contains($0) }
+    if let corners = solver.chassis?.count {
+      scuff = Array(repeating: .air, count: corners)
+      trail = SkidTrail(corners: corners)
+    }
     scratch = .allocate(capacity: width)
     scratch.initialize(repeating: 0)
     let own = model.controls.map(\.value)
@@ -40,6 +48,7 @@ public final class MachineRun: @unchecked Sendable {
   }
   deinit {
     for p in states + inputs { p.deallocate() }
+    for p in scuffs { p.deallocate() }
     scratch.deallocate()
   }
 
@@ -55,6 +64,7 @@ public final class MachineRun: @unchecked Sendable {
           // The state at this tick came from the controls before it; only the first tick's also comes from its own.
           count = tick == 0 ? 0 : tick + 1
           if count > 0 { for i in 0..<width { old[i] = scratch[i] } }
+          trail = trail?.cut(after: count - 1)
           break
         }
       }
@@ -94,6 +104,11 @@ public final class MachineRun: @unchecked Sendable {
       solver.advance(seconds(), part: part)
     }
     return (solver.read(), shown)
+  }
+
+  /// The marks that a vehicle's tyres have left on the road by a tick, or by the last one that is known: the first `count` of a trail.
+  public func marks(at tick: Int) -> (trail: SkidTrail, count: Int)? {
+    lock.withLock { trail.map { ($0, $0.hand(at: min(tick, count - 1))) } }
   }
 
   /// What the machine did at the last `count` ticks before and at a tick, as far as they are known, oldest first.
@@ -142,6 +157,7 @@ public final class MachineRun: @unchecked Sendable {
     if count % block == 0, states.count == count / block {
       states.append(.allocate(capacity: block * size))
       inputs.append(.allocate(capacity: block * width))
+      if !scuff.isEmpty { scuffs.append(.allocate(capacity: block * scuff.count)) }
     }
     controls(count, scratch)
     let mine = inputs[count / block] + (count % block) * width
@@ -159,6 +175,12 @@ public final class MachineRun: @unchecked Sendable {
       solver.advance(seconds())
     }
     solver.save(into: states[count / block] + (count % block) * size)
+    if let trail {
+      solver.chassis!.scuffs(&scuff)
+      trail.add(scuff)
+      let mine = scuffs[count / block] + (count % block) * scuff.count
+      for i in scuff.indices { mine[i] = scuff[i] }
+    }
     count += 1
   }
 }

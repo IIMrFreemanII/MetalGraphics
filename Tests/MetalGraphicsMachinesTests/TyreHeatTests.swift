@@ -253,6 +253,39 @@ final class TyreHeatTests: XCTestCase {
     }
   }
 
+  /// The marks at a tick are those of a run that goes straight there, whatever was looked at or steered before.
+  func testAStopLeavesTheSameMarksHoweverOneGetsThere() throws {
+    let model = car(parallel: false, tyre: MachineTyre(radius: Self.radius, heat: MachineTyreHeat()), speed: 100 / 3.6)
+    func braking(from tick: Int) -> MachineRun.Controls { { t, out in (out[Self.steer], out[Self.brake]) = (0, t < tick ? 0 : 8) } }
+    func marks(_ run: MachineRun, _ tick: Int) throws -> [SkidMark] {
+      _ = run.reading(at: tick)
+      let (trail, count) = try XCTUnwrap(run.marks(at: tick))
+      var all = [SkidMark]()
+      trail.read(0..<count) { all = Array($0) }
+      return all
+    }
+    let straight = try MachineRun(model, controls: braking(from: 30)), run = try MachineRun(model, controls: braking(from: 60))
+    let end = try marks(straight, 180), half = try marks(straight, 90)
+    XCTAssertGreaterThan(end.count, 200)
+    XCTAssertGreaterThan(half.count, 40)
+    XCTAssertEqual(half, Array(end.prefix(half.count)))
+    // Four strips, each as long as the way it slid.
+    let xs = end.map(\.to.x)
+    XCTAssertGreaterThan(xs.max()! - xs.min()!, 20)
+    XCTAssertEqual(try marks(run, 50), [])
+    let late = try marks(run, 180), trail = run.marks(at: 180)!.trail
+    XCTAssertGreaterThan(late.count, 100)
+    XCTAssertNotEqual(late, end)
+    // Earlier brakes: what was seen of the old marks stays with those who saw it.
+    run.steer(braking(from: 30))
+    XCTAssertEqual(try marks(run, 180), end)
+    XCTAssertFalse(run.marks(at: 180)!.trail === trail)
+    var kept = [SkidMark]()
+    trail.read(0..<late.count) { kept = Array($0) }
+    XCTAssertEqual(kept, late)
+    XCTAssertEqual(try marks(run, 90), half)
+  }
+
   func testARollingWheelInAGentleTurnDoesNotBurn() throws {
     let g = try group(car(parallel: false, tyre: MachineTyre(radius: Self.radius, heat: MachineTyreHeat()), speed: 100 / 3.6), running: true)
     var contact = 0.0, burns = 0.0, turning = 0.0

@@ -188,6 +188,8 @@ private final class FrameSlot: @unchecked Sendable {
   var depth: (any MTLTexture)?
   var inspection: (any MTLTexture)?
   var config: (any MTLBuffer)?
+  /// The trails of marks that the scene shows.
+  var trails: (any MTLBuffer)?
   /// How many surface points the frame works out.
   var newCounts: (any MTLBuffer)?
   /// The selection outline's per-pixel classes, its uniforms and its per-object classes.
@@ -543,6 +545,9 @@ public final class SceneGPU {
   }
 
   private var lastScene: RenderScene?
+  /// What is on the GPU of the marks of each vehicle in the scene.
+  private var skids = [SkidStore]()
+  private static let mostTrails = 8
   private var lastCamera: OrbitCamera?
   private var lastSettings: StudioSettings?
   private var lastSize = SIMD2<Int>.zero
@@ -1261,6 +1266,32 @@ public final class SceneGPU {
     encoder.endEncoding()
   }
 
+  /// Marks on the road go to the shaders as they come: only new ones are taken over.
+  private func showTraces(_ scene: RenderScene, _ config: inout StudioConfig, _ slot: FrameSlot) throws {
+    guard !scene.traces.isEmpty else {
+      skids = []
+      return
+    }
+    try timed("skid marks") {
+      let shown = scene.traces.prefix(Self.mostTrails)
+      skids = try shown.map { t in try skids.first { $0.trail === t.trail } ?? SkidStore(t.trail, device: device, frames: slots.count) }
+      var trails = [SkidStore.Uniform]()
+      for (store, t) in zip(skids, shown) {
+        try store.take(t.marks)
+        guard let (uniform, buffers) = store.uniform(t.marks, at: t.place) else { continue }
+        for b in buffers { slot.use(b) }
+        trails.append(uniform)
+      }
+      guard !trails.isEmpty else { return }
+      let size = MemoryLayout<SkidStore.Uniform>.stride
+      if slot.trails == nil { slot.trails = device.makeBuffer(length: Self.mostTrails * size, options: .storageModeShared) }
+      guard let buffer = slot.trails else { throw RenderFailure("Could not allocate skid marks.") }
+      buffer.contents().copyMemory(from: trails, byteCount: trails.count * size)
+      slot.use(buffer)
+      (config.traces.x, config.trails) = (UInt32(trails.count), buffer.gpuAddress)
+    }
+  }
+
   private func draw(
     scene: RenderScene, camera: OrbitCamera, selected: UUID?, selectedIDs: Set<UUID>, hovered: UUID?, options: SceneDrawOptions, top: (any MTLAccelerationStructure)?,
     color: any MTLTexture, slot: FrameSlot
@@ -1290,7 +1321,7 @@ public final class SceneGPU {
                       params: [material.metallic, material.emissionStrength, material.transmission ?? 0, material.ior ?? 1.5],
                       emission: SIMD4(material.emission, 0),
                       flags: [object.id == selected || selectedIDs.contains(object.id) ? 1 : 0,
-                              object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, options.hidden.contains(object.id) ? 1 : 0],
+                              object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, (options.hidden.contains(object.id) ? 1 : 0) | (object.state?.road == true ? 2 : 0)],
                       tint: object.state?.tint ?? .zero, state: object.state.map { SIMD4($0.glow, $0.water) } ?? .zero)
     }
     let instances = try slot.uploadInstances(transforms, device: device)
@@ -1340,6 +1371,7 @@ public final class SceneGPU {
         surfaceStamp = surfaceStamp % 15 + 1
         config.memory = [UInt32(surfacePoints!.length / 16 - 1), surfaceGeneration &+ cache.generation &* 65_537, surfaceStamp, s.reflectedPatterns ? 1 + UInt32(mirrorTurns & 3) : 0]
       } else if !layered { surfacePoints = nil; newPoints = nil }
+      if !options.shading.inspection { try showTraces(scene, &config, slot) }
       if slot.config == nil { slot.config = try sharedBuffer([config],device:device) }
       slot.config!.contents().storeBytes(of: config, as: StudioConfig.self)
       slot.use(slot.config!)
@@ -1585,6 +1617,9 @@ private struct StudioConfig {
   var memory: SIMD4<UInt32>
   /// The size of the picture in pixels.
   var screen: SIMD4<Float>
+  /// x how many trails of marks there are at `trails`.
+  var traces = SIMD4<UInt32>.zero
+  var trails: UInt64 = 0
 }
 
 /// How wide one pixel of the picture's middle is: at the camera, and more with every metre.

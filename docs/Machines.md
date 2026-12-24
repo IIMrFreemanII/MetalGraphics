@@ -150,7 +150,12 @@ Machine {
 - **`Chassis(…heat: HeatColours("Heat", tyre: "Tyre", disc: "Disc"))`** colours the parts on the wheels' joints whose material has that name
   while the control is on: tyres from blue at 20 °C over green to red at 120, discs to red at 600. Discs glow from 500 °C on, with it
   or without. The colours, the glow and a wet road's shine are laid over the material and never saved (`SceneObject.state`). Parts of
-  `Ground` get wet by themselves; `AssemblyPose.flood` wets the scene's ground, for the app that shows it.
+  `Ground` get wet by themselves; `AssemblyPose.leaveTraces` wets the scene's ground, for the app that shows it.
+- **Tyres with `heat` leave marks** where they slide: how dark follows the work of the rubber on the road, in J/m². They are a pure
+  function of the drive (`MachineRun.marks(at:)`, `SkidMarks`), so the same after playing, after a jump and in a video.
+  `AssemblyPose.leaveTraces` puts them into the scene (`RenderScene.traces`, never saved); they lie on what is marked as ground, on
+  level planes where nothing is, and on parts of `Ground`. Live and traced shaders look them up by squares of 12.5 cm: 0.2 ms at
+  1920 × 1080 for a stop or a doughnut, 1.2 ms where dozens of faint ones lie over each other, nothing without marks.
 - **`Ground`** is any closed parts of a joint that is no part of the vehicle; a control may turn or slide that joint. Spheres
   are refused. Two that overlap both push, so keep them apart. A vehicle drawn over a slope starts standing on it.
 - **`Differential(ring, left:, right:, holds:, control:)`**: the ring turns at the mean of both, which share its torque. `holds` is
