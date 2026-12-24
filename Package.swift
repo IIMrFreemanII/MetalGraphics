@@ -22,6 +22,7 @@ let package = Package(
     .library(name: "MetalGraphicsPhysics", targets: ["MetalGraphicsPhysics"]),
     .library(name: "MetalGraphicsRendering", targets: ["MetalGraphicsRendering"]),
     .library(name: "MetalGraphicsMachines", targets: ["MetalGraphicsMachines"]),
+    .library(name: "MetalGraphicsSound", targets: ["MetalGraphicsSound"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
     // For apps built on the library: headless test support and the smoke runner.
     .library(name: "MetalGraphicsTesting", targets: ["MetalGraphicsTesting"]),
@@ -143,6 +144,9 @@ let package = Package(
     // Optimised in debug builds too, where it would otherwise be far slower than real time. docs/Machines.md.
     .target(name: "MetalGraphicsMachines", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
     .testTarget(name: "MetalGraphicsMachinesTests", dependencies: ["MetalGraphicsMachines"], swiftSettings: swiftSettings),
+    // What a machine sounds like, worked out from what its solver does. Optimised in debug builds for the same reason. docs/Sound.md.
+    .target(name: "MetalGraphicsSound", dependencies: ["MetalGraphicsMachines"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+    .testTarget(name: "MetalGraphicsSoundTests", dependencies: ["MetalGraphicsSound", "MetalGraphicsMachines"], swiftSettings: swiftSettings),
     .macro(name: "GeometryKernelPlugin", dependencies: [
       .product(name: "SwiftSyntax", package: "swift-syntax"),
       .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
