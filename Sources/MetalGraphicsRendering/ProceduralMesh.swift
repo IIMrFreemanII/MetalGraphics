@@ -1363,6 +1363,32 @@ extension PolygonSurface {
         if !found { throw GeometryInputError.topology }
       }
     }
-    return try SceneMesh(positions: points, indices: triangles, copies: copies)
+    return try SceneMesh(positions: points, indices: triangles, copies: copies, inner: innerSides(triangles) ?? [])
+  }
+
+  /// `SceneMesh.inner` for the triangles that this surface's faces were cut into, face after face.
+  /// Nil when these are not they.
+  func innerSides(_ triangles: [UInt32]) -> [UInt8]? {
+    guard primitives.contains(where: { $0.count > 3 }) else { return [] }
+    guard triangles.count == primitives.reduce(0, { $0 + 3 * ($1.count - 2) }) else { return nil }
+    var place = [Int](repeating: -1, count: points.count)
+    var result = [UInt8]()
+    result.reserveCapacity(triangles.count / 3)
+    var next = 0
+    for face in primitives {
+      for (i, point) in face.enumerated() { place[point] = i }
+      for _ in 2..<face.count {
+        var sides: UInt8 = 0
+        for k in 0..<3 {
+          let a = Int(triangles[next + k]), b = Int(triangles[next + (k + 1) % 3])
+          guard a < place.count, b < place.count, place[a] >= 0, place[b] >= 0 else { return nil }
+          if (place[a] + 1) % face.count != place[b] { sides |= 1 << k }
+        }
+        result.append(sides)
+        next += 3
+      }
+      for point in face { place[point] = -1 }
+    }
+    return result
   }
 }

@@ -312,7 +312,7 @@ extension Geometry {
       columns: columns,
       controls: KernelControls(amount: amount, time: time), backend: backend ?? d.backend)
     let mesh = try SceneMesh(
-      positions: report.positions, uv: rest.uv, indices: rest.indices, copies: rest.copies)
+      positions: report.positions, uv: rest.uv, indices: rest.indices, copies: rest.copies, inner: rest.inner)
     return (try renderUV(mesh), report, mask)
   }
   public func mesh(overrides: [String: Double] = [:]) throws -> SceneMesh {
@@ -407,6 +407,6 @@ extension Geometry {
       }
     }
     return try SceneMesh(
-      positions: positions, normals: normals, uv: uv, indices: indices, copies: mesh.copies)
+      positions: positions, normals: normals, uv: uv, indices: indices, copies: mesh.copies, inner: mesh.inner)
   }
 }

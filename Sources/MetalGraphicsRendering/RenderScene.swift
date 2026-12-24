@@ -196,6 +196,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     try mesh?.validate()
     generator = try c.decodeIfPresent(GeneratorInstance.self, forKey: .generator)
     try generator?.validate()
+    // Files from before the wireframe drew whole faces do not say how they were cut.
+    if let old = mesh, old.inner.isEmpty, let inner = generator?.definition.geometry.surface?.innerSides(old.indices) { mesh?.inner = inner }
     assembly = try c.decodeIfPresent(AssemblyInstance.self, forKey: .assembly)
     try assembly?.validate()
     anatomyLayer = try c.decodeIfPresent(AnatomyLayer.self, forKey: .anatomyLayer)

@@ -1620,7 +1620,8 @@ public final class SceneGPU {
         encoder.endEncoding()
         throw RenderFailure(inspection?.failure ?? "Mesh shaders unavailable.")
       }
-      if let mesh = selectedMesh, options.studio.mode != .classic || options.shading == .meshlets {
+      // Only meshlets know which sides of their triangles are sides of faces.
+      if let mesh = selectedMesh, options.studio.mode != .classic || options.shading == .meshlets || options.shading == .wireframe {
         backend = "mesh"
         encoder.setRenderPipelineState(mesh)
         encoder.setArgumentTable(slot.table, stages:[.object,.mesh,.fragment])
@@ -1778,8 +1779,8 @@ private final class InspectionPipelines {
     indexed = try compiler.makeRenderPipelineState(descriptor: classic)
     let descriptor = MTL4MeshRenderPipelineDescriptor()
     descriptor.objectFunctionDescriptor = fn(profiling ? "profileCull" : "studioCull")
-    descriptor.meshFunctionDescriptor = fn("studioMesh")
-    descriptor.fragmentFunctionDescriptor = fragment
+    descriptor.meshFunctionDescriptor = fn("studioInspectionMesh")
+    descriptor.fragmentFunctionDescriptor = radiograph ? fragment : fn("studioMeshInspect")
     configure(descriptor.colorAttachments[0])
     do { mesh = try compiler.makeRenderPipelineState(descriptor: descriptor) }
     catch { failure = error.localizedDescription; mesh = nil }
@@ -2098,10 +2099,10 @@ private final class StudioResources {
       for j in 0..<islands { parent[j] = j }
       for tri in 0..<Int(r.w) {
         let base = Int(r.z) + tri * 3
-        var a = Int(corners[base])
+        var a = Int(corners[base] & 63)
         while parent[a] != a { a = parent[a] }
         for j in 1...2 {
-          var b = Int(corners[base+j])
+          var b = Int(corners[base+j] & 63)
           while parent[b] != b { b = parent[b] }
           if a != b { parent[b] = a; islands -= 1 }
         }

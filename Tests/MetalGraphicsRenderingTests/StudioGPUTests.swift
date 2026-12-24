@@ -80,7 +80,7 @@ final class StudioGPUTests: XCTestCase {
         XCTAssertTrue((1...126).contains(r.w))
         let center = SIMD3(batch.bounds.x, batch.bounds.y, batch.bounds.z)
         for i in Int(r.z)..<Int(r.z + 3 * r.w) {
-          let index = Int(data.local[i])
+          let index = Int(data.local[i] & 63)  // above: whether the side is one of its face
           XCTAssertLessThan(index, Int(r.y))
           let global = data.remap[Int(r.x) + index]
           XCTAssertEqual(global, data.indices[Int(data.sourceTriangles[i / 3]) * 3 + i % 3])
