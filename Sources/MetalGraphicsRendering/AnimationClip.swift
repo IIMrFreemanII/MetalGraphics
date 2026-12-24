@@ -184,7 +184,7 @@ extension SceneObject {
     return try SceneMesh(
       positions: v.map { [$0.position.x, $0.position.y, $0.position.z] },
       normals: v.map { [$0.normal.x, $0.normal.y, $0.normal.z] },
-      indices: (0..<UInt32(v.count)).map { $0 })
+      indices: (0..<UInt32(v.count)).map { $0 }, inner: source.innerSides(shape))
   }
 
   /// Import fixed-topology point samples via the same Metal skinning path.

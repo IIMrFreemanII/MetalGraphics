@@ -67,7 +67,8 @@ struct StudioBatch {
   var range: SIMD4<UInt32>
 }
 
-/// The AS index stream remains in source triangle order. Raster meshlets use local 8-bit indices.
+/// The AS index stream remains in source triangle order. Raster meshlets use local 8-bit indices, whose
+/// bit 6 marks a side that `SceneMesh.inner` names.
 struct SkinInput {
   let rest:StudioVertex
   let refs:SIMD4<UInt32>
@@ -173,7 +174,7 @@ struct StudioGeometry {
         let strategy: MeshletBuilder = object.mesh == nil ? .source : builder
         var partition = MeshletPartition(
           vertices: vertices, indices: indices, start: start,
-          vertexBase: vertexBase, builder: strategy)
+          vertexBase: vertexBase, builder: strategy, inner: object.mesh?.inner ?? primitives.innerSides(object.shape))
         scratchBytes = max(scratchBytes, partition.scratchBytes)
         local.reserveCapacity(indices.count)
         while partition.hasNext {

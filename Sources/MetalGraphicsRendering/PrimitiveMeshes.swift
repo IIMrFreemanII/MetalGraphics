@@ -14,6 +14,9 @@ struct MeshVertex {
 struct PrimitiveMeshes {
   var vertices: [MeshVertex] = []
   var spans: [SceneShape: Range<Int>] = [:]
+  /// See `SceneMesh.inner`.
+  private var inner: [UInt8] = []
+  func innerSides(_ shape: SceneShape) -> [UInt8] { spans[shape].map { Array(inner[$0.lowerBound / 3..<$0.upperBound / 3]) } ?? [] }
 
   init() {
     typealias V = SIMD3<Float>
@@ -31,6 +34,7 @@ struct PrimitiveMeshes {
     let planeStart = self.vertices.count
     self.vertices += face(y, tangent: z, bitangent: x, center: .zero)
     self.spans[.plane] = planeStart..<self.vertices.count
+    self.inner = Array(repeatElement([4, 1], count: self.vertices.count / 6).joined())
 
     let sphereStart = self.vertices.count
     let rings = 32, segments = 64
@@ -49,8 +53,9 @@ struct PrimitiveMeshes {
       for segment in 0..<segments {
         let a = vertex(ring, segment), b = vertex(ring, segment + 1)
         let c = vertex(ring + 1, segment), d = vertex(ring + 1, segment + 1)
-        if ring > 0 { self.vertices += [a, b, c] }
-        if ring + 1 < rings { self.vertices += [b, d, c] }
+        // The faces at the poles are triangles.
+        if ring > 0 { self.vertices += [a, b, c]; self.inner.append(ring + 1 < rings ? 2 : 0) }
+        if ring + 1 < rings { self.vertices += [b, d, c]; self.inner.append(ring > 0 ? 4 : 0) }
       }
     }
     self.spans[.sphere] = sphereStart..<self.vertices.count

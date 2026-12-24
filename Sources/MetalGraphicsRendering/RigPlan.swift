@@ -76,7 +76,8 @@ extension SceneObject {
       positions[dst] = position
       normals[dst] = length_squared(n) > 1e-10 ? normalize(n) : m.normals[dst % m.positions.count]
     }
-    mesh = try SceneMesh(positions: positions, normals: normals, uv: uv, indices: indices)
+    let inner = Array(repeatElement(m.inner, count: d.walkers).joined())
+    mesh = try SceneMesh(positions: positions, normals: normals, uv: uv, indices: indices, inner: inner)
     deformation = nil
   }
 }

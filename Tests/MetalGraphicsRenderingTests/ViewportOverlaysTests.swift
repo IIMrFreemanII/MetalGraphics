@@ -94,6 +94,33 @@ final class ViewportOverlaysGPUTests: XCTestCase {
     XCTAssertLessThan(bright, 8)
   }
 
+  /// The graphics card draws a square as two triangles. The line between them is no side of the square.
+  func testWireframeDrawsTheSidesOfFacesOnly() throws {
+    let square = PolygonSurface(points: [[-1, 0, 1], [1, 0, 1], [1, 0, -1], [-1, 0, -1]], primitives: [[0, 1, 2, 3]])
+    let whole = try Geometry(surface: square).mesh()
+    let cut = try SceneMesh(positions: whole.positions, indices: whole.indices)
+    let camera = OrbitCamera(target: .zero, distance: 3.4, yaw: 0, pitch: .pi / 2)
+    for mode in [StudioMode.classic, .realtime] {
+      var options = SceneDrawOptions(shading: .wireframe, grid: false)
+      options.studio.mode = mode
+      /// How many lines the row crosses.
+      func lines(_ object: SceneObject, row: Int) throws -> Int {
+        let image = try render(RenderScene(objects: [object]), camera: camera, options: options)
+        let bright = (0..<size.x).map { image[(row * size.x + $0) * 4 + 2] > 100 }
+        return zip(bright, bright.dropFirst()).filter { !$0 && $1 }.count
+      }
+      func object(_ mesh: SceneMesh) -> SceneObject {
+        var object = SceneObject(shape: .mesh)
+        object.mesh = mesh
+        return object
+      }
+      let row = size.y * 2 / 5
+      XCTAssertEqual(try lines(object(whole), row: row), 2, "\(mode)")
+      XCTAssertEqual(try lines(object(cut), row: row), 3, "\(mode)")
+      XCTAssertEqual(try lines(SceneObject(shape: .cube, transform: .init(scale: [2, 0.1, 2])), row: row), 2, "\(mode)")
+    }
+  }
+
   func testGridSwitchChangesGround() throws {
     let scene = RenderScene(objects: [SceneObject(shape: .plane, name: "G", transform: .init(scale: [12, 1, 12]),
                                                   color: [0.5, 0.5, 0.5])],

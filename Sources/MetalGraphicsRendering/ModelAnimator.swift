@@ -252,7 +252,7 @@ public final class ModelAnimator {
       ]
       ramp = try SceneImage(width: 4, height: 1, pixels: palette.withUnsafeBytes { Data($0) })
       mapped = try SceneMesh(
-        positions: mesh.positions, normals: mesh.normals, uv: uv, indices: mesh.indices)
+        positions: mesh.positions, normals: mesh.normals, uv: uv, indices: mesh.indices, inner: mesh.inner)
     } else if study != .surface {
       let h = study == .uv ? 256 : 1
       var pixels = [SIMD4<Float16>]()
@@ -273,7 +273,7 @@ public final class ModelAnimator {
       }
       ramp = try SceneImage(width: 256, height: h, pixels: pixels.withUnsafeBytes { Data($0) })
       mapped = try SceneMesh(
-        positions: mesh.positions, normals: mesh.normals, uv: uv, indices: mesh.indices)
+        positions: mesh.positions, normals: mesh.normals, uv: uv, indices: mesh.indices, inner: mesh.inner)
     }
   }
   private func elbowTrack(_ c: BodyDynamics) throws -> ElbowTrack {

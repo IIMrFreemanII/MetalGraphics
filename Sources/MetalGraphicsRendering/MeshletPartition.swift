@@ -11,6 +11,7 @@ import simd
 struct MeshletPartition {
   private let vertices: [StudioVertex]
   private let indices: [UInt32]
+  private let inner: [UInt8]
   private let start: Int
   private let vertexBase: Int
   private let count: Int
@@ -21,10 +22,11 @@ struct MeshletPartition {
 
   init(
     vertices: [StudioVertex], indices: [UInt32], start: Int, vertexBase: Int,
-    builder: MeshletBuilder
+    builder: MeshletBuilder, inner: [UInt8] = []
   ) {
     self.vertices = vertices
     self.indices = indices
+    self.inner = inner
     self.start = start
     self.vertexBase = vertexBase
     count = (indices.count - start) / 3
@@ -279,6 +281,7 @@ struct MeshletPartition {
       if remap.count - offset + missing(face) > 64 { break }
       let i = start + face * 3
       if trackIDs { ids.append(UInt32(i / 3)) }
+      let sides = inner.isEmpty ? 0 : inner[face]
       for j in i..<(i + 3) {
         let index = indices[j]
         let slot = Int(index) - vertexBase
@@ -290,7 +293,8 @@ struct MeshletPartition {
           lo = simd_min(lo, v)
           hi = simd_max(hi, v)
         }
-        local.append(lookup[slot])
+        // A slot takes six bits. The seventh says that the side from here to the next corner is inner.
+        local.append(lookup[slot] | (sides >> UInt8(j - i) & 1) << 6)
       }
       if state.isEmpty {
         cursor += 1

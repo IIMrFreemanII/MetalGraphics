@@ -105,7 +105,16 @@ struct ShadedSurface {
   uint object [[flat]];
   uint3 corners [[flat]];
 };
-using Mesh = metal::mesh<Surface,Face,64,126,topology::triangle>;
+// The sides that only cut a face with more corners, one bit each, as in `SceneMesh.inner`.
+struct Sides { uint inner [[flat]]; };
+struct InspectedSurface {
+  float4 position [[position]];
+  float3 p,n;
+  float2 uv;
+  uint object [[flat]];
+  uint inner [[flat]];
+};
+template<typename P> using Mesh = metal::mesh<Surface,P,64,126,topology::triangle>;
 
 // xyz = local translation, w = owning scene object, shared by rasterization and selection.
 kernel void generateGrid(uint i [[thread_position_in_grid]], device float4* copies [[buffer(13)]],
@@ -164,11 +173,12 @@ static Surface transform(Vertex v, device const Instance &o, constant Frame& f, 
   float4 w = o.model * float4(v.p.xyz,1);
   return {f.vp*w,w.xyz,(o.normal*float4(v.n.xyz,0)).xyz,float2(v.p.w,v.n.w),id};
 }
-[[mesh]] void studioMesh(Mesh out, const object_data Payload &payload [[payload]],
- uint group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], device const Vertex* v [[buffer(0)]],
- constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]],
- device const uint* remap [[buffer(5)]], device const uchar* local [[buffer(6)]],
- device const Batch* batches [[buffer(7)]], device const float4* copies [[buffer(13)]], device const uint2* jobs [[buffer(8)]]) {
+static void describe(thread Face &out, uint3 corners, uint3 sides) { out = {corners}; }
+static void describe(thread Sides &out, uint3 corners, uint3 sides) { out = {sides.x | sides.y<<1 | sides.z<<2}; }
+// Bits 0 to 5 of a local index are a slot of the meshlet. Bit 6 says that the side from there is inner.
+template<typename P> static void emitMeshlet(Mesh<P> out, const object_data Payload &payload, uint group, uint tid,
+ device const Vertex* v, constant Frame& f, device const Instance* objects, device const uint* remap,
+ device const uchar* local, device const Batch* batches, device const float4* copies, device const uint2* jobs) {
   uint2 job = payload.jobs[group];
   float4 copy = copies[f.counts.z == 7 ? jobs[job.x].x : job.x];
   uint object = uint(copy.w);
@@ -181,12 +191,25 @@ static Surface transform(Vertex v, device const Instance &o, constant Frame& f, 
   }
   for (uint tri=tid; tri<r.w; tri+=64) {
     uint j=3*tri;
-    uint a=local[r.z+j], b=local[r.z+j+1], c=local[r.z+j+2];
-    out.set_index(j,a);
-    out.set_index(j+1,b);
-    out.set_index(j+2,c);
-    out.set_primitive(tri, Face{uint3(remap[r.x+a],remap[r.x+b],remap[r.x+c])});
+    uint3 side=uint3(local[r.z+j],local[r.z+j+1],local[r.z+j+2]), slot=side&63;
+    out.set_index(j,slot.x);
+    out.set_index(j+1,slot.y);
+    out.set_index(j+2,slot.z);
+    P face;
+    describe(face,uint3(remap[r.x+slot.x],remap[r.x+slot.y],remap[r.x+slot.z]),side>>6);
+    out.set_primitive(tri,face);
   }
+}
+#define MESHLET_ARGS const object_data Payload &payload [[payload]], \
+ uint group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], device const Vertex* v [[buffer(0)]], \
+ constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], \
+ device const uint* remap [[buffer(5)]], device const uchar* local [[buffer(6)]], \
+ device const Batch* batches [[buffer(7)]], device const float4* copies [[buffer(13)]], device const uint2* jobs [[buffer(8)]]
+[[mesh]] void studioMesh(Mesh<Face> out, MESHLET_ARGS) {
+  emitMeshlet<Face>(out,payload,group,tid,v,f,objects,remap,local,batches,copies,jobs);
+}
+[[mesh]] void studioInspectionMesh(Mesh<Sides> out, MESHLET_ARGS) {
+  emitMeshlet<Sides>(out,payload,group,tid,v,f,objects,remap,local,batches,copies,jobs);
 }
 vertex Surface studioVertex(uint id [[vertex_id]], uint obj [[instance_id]],
  device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]],
@@ -2137,19 +2160,20 @@ static float inspectionGrid(float2 p) {
   return max(line.x,line.y);
 }
 
-// Barycentric gradients give distance to each actual triangle edge in pixels.
-// Transition smoothly to a faint surface tone below pixel-sized triangles.
-static float wireCoverage(float3 b) {
+// Barycentric gradients give distance to each side of the face in pixels, leaving out the inner
+// ones that cut it into triangles. Transition smoothly to a faint surface tone below pixel-sized faces.
+static float wireCoverage(float3 b, uint inner) {
+  // Each weight belongs to the corner across from its side.
+  float3 side = float3(!(inner & 2),!(inner & 4),!(inner & 1));
   float3 dx = dfdx(b), dy = dfdy(b);
   float3 altitude = rsqrt(max(dx*dx+dy*dy, 1e-12f));
-  float3 distance = b*altitude;
-  float radius = 1.0f / dot(1.0f/altitude,float3(1));
+  float3 distance = b*altitude + (1-side)*1e6f;
+  float radius = 1.0f / max(dot(1.0f/altitude,side),1e-6f);
   float edge = 1-smoothstep(0.05f,1.02f,min3(distance.x,distance.y,distance.z));
   return mix(0.23f,edge,smoothstep(0.22f,1.9f,radius));
 }
 
-fragment float4 studioInspect(Surface s [[stage_in]], float3 bary [[barycentric_coord]],
- constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], constant Config& c [[buffer(9)]]) {
+static float4 inspect(Surface s, float3 bary, uint inner, constant Frame& f, device const Instance* objects, constant Config& c) {
   float depth;
   float3 n = inspectionNormal(s,f,c,depth);
   // The flat varying carries the unculled job ID in Meshlets mode. Split it
@@ -2177,7 +2201,7 @@ fragment float4 studioInspect(Surface s [[stage_in]], float3 bary [[barycentric_
   if (f.counts.z==7) return float4(n.xy,float(s.object & 2047u),float((s.object >> 11)+1));
   uint4 flags = objects[s.object].flags;
   float mark = flags.x ? 2 : flags.z ? 3 : 1;
-  float ink = f.counts.z==3 ? wireCoverage(bary) : 0;
+  float ink = f.counts.z==3 ? wireCoverage(bary,inner) : 0;
   if (flags.y) {
     if (f.counts.w) ink = max(ink,inspectionGrid(s.p.xz));
     if (mark == 1) mark = 4;
@@ -2188,6 +2212,14 @@ fragment float4 studioInspect(Surface s [[stage_in]], float3 bary [[barycentric_
   float residual = (depth-z)*1024.0f / max(abs(z),0.0001f);
   float detail = clamp(residual+0.5f, 0.0625f, 0.9375f);
   return float4(n.xy,z,mark + (round(ink*31)+detail)/32);
+}
+fragment float4 studioInspect(Surface s [[stage_in]], float3 bary [[barycentric_coord]],
+ constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], constant Config& c [[buffer(9)]]) {
+  return inspect(s,bary,0,f,objects,c);
+}
+fragment float4 studioMeshInspect(InspectedSurface s [[stage_in]], float3 bary [[barycentric_coord]],
+ constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], constant Config& c [[buffer(9)]]) {
+  return inspect({s.position,s.p,s.n,s.uv,s.object},bary,s.inner,f,objects,c);
 }
 static float inspectionDepth(float4 g) {
   return g.z + (fract(g.w*32)-0.5f) * max(abs(g.z),0.0001f)/1024.0f;
@@ -2372,9 +2404,9 @@ kernel void selectThrough(uint group [[threadgroup_position_in_grid]], uint lane
   float depth = 2;
   for (uint j=lane; j<batch.span.w; j+=32) {
     uint base = batch.span.z + 3*j;
-    float4 a = m * float4(v[remap[batch.span.x + local[base]]].p.xyz,1);
-    float4 b = m * float4(v[remap[batch.span.x + local[base+1]]].p.xyz,1);
-    float4 c = m * float4(v[remap[batch.span.x + local[base+2]]].p.xyz,1);
+    float4 a = m * float4(v[remap[batch.span.x + (local[base]&63)]].p.xyz,1);
+    float4 b = m * float4(v[remap[batch.span.x + (local[base+1]&63)]].p.xyz,1);
+    float4 c = m * float4(v[remap[batch.span.x + (local[base+2]&63)]].p.xyz,1);
     depth = min(depth,selectionDepth(a,b,c,box));
   }
   depth = simd_min(depth);

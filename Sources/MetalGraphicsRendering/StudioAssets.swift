@@ -17,11 +17,16 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   public let uv: [SIMD2<Float>]
   public let indices: [UInt32]
   public let copies: PointCloud?
+  /// For each triangle, which of its sides only cut a face with more corners into triangles: bit 0 the side
+  /// from its first corner to its second, bit 1 the next, bit 2 the last. The wireframe leaves them out.
+  /// Empty when every triangle is a face.
+  public internal(set) var inner: [UInt8]
   public init(
     positions: [SIMD3<Float>], normals: [SIMD3<Float>] = [], uv: [SIMD2<Float>] = [],
-    indices: [UInt32], copies: PointCloud? = nil
+    indices: [UInt32], copies: PointCloud? = nil, inner: [UInt8] = []
   ) throws {
     id = UUID()
+    self.inner = inner
     self.positions = positions
     self.indices = indices
     self.copies = copies
@@ -49,7 +54,7 @@ public struct SceneMesh: Codable, Equatable, Sendable {
 
   /// A mesh of this many points is saved as bytes: numbers written out take five times the room.
   static let packs = 100_000
-  private enum Keys: String, CodingKey { case id, positions, normals, uv, indices, copies, packed }
+  private enum Keys: String, CodingKey { case id, positions, normals, uv, indices, copies, packed, inner }
   /// The numbers of all points and corners, little-endian, one array after the other.
   private struct Packed: Codable { let points, corners: Int; let data: Data }
 
@@ -57,6 +62,7 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     let c = try decoder.container(keyedBy: Keys.self)
     id = try c.decode(UUID.self, forKey: .id)
     copies = try c.decodeIfPresent(PointCloud.self, forKey: .copies)
+    inner = try c.decodeIfPresent(Data.self, forKey: .inner).map(Array.init) ?? []
     guard let packed = try c.decodeIfPresent(Packed.self, forKey: .packed) else {
       positions = try c.decode([SIMD3<Float>].self, forKey: .positions)
       normals = try c.decode([SIMD3<Float>].self, forKey: .normals)
@@ -80,6 +86,7 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     var c = encoder.container(keyedBy: Keys.self)
     try c.encode(id, forKey: .id)
     try c.encodeIfPresent(copies, forKey: .copies)
+    if !inner.isEmpty { try c.encode(Data(inner), forKey: .inner) }
     guard isPacked else {
       try c.encode(positions, forKey: .positions)
       try c.encode(normals, forKey: .normals)
@@ -100,6 +107,7 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     try copies?.validate()
     guard !positions.isEmpty, !indices.isEmpty, indices.count % 3 == 0,
       uv.count == positions.count, normals.count == positions.count,
+      inner.isEmpty || inner.count == indices.count / 3,
       indices.allSatisfy({ Int($0) < positions.count }),
       positions.allSatisfy(\.isFiniteVector),
       normals.allSatisfy({ $0.isFiniteVector && length_squared($0) > 0 }),
