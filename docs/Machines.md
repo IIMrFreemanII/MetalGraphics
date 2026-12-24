@@ -167,9 +167,12 @@ path and how far left of it they are (`aside`).
   lowest of it. A friction of 0.6 holds a tyre as the road does.
 - **A mass makes it loose:** it falls, slides, rolls, stacks and is knocked over, and pushes back at the vehicle. A box, a ball, or the
   shape without dents around a mesh, of 64 points at most. `velocity`, `angular` and `impulses` count. `strewn` on the pose has where each is.
-- **What hangs on joints** stays with the `RigidWorld`, with all it hangs on. Loose things go to the scene's first vehicle; every
-  vehicle stands on the ground.
+- **What hangs on joints** stays with the `RigidWorld`: a vehicle goes through it. What it hangs on is ground for both, if its mass is
+  0. Loose things go to the scene's first vehicle; every vehicle stands on the ground. With a workcell in the scene, the `RigidWorld`
+  keeps all of them. `SceneSurroundings.loose(in:)` has the ones a vehicle takes, so that nothing else moves them.
 - They are part of the machine's state at every tick, so any tick can be shown and always looks the same.
+- `validate()` throws what cannot be, by the object's name. `ground(from:along:level:)` is where a ray meets the ground, for a hand
+  that draws a path on it.
 - `fits(_:at:)` says whether a pose still has the surroundings of a scene. A colour does not matter; a place does.
 
 A `MachineModel` takes the same as a `MachineWorld`, in the vehicle's own frame.
