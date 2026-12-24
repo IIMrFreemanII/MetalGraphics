@@ -150,6 +150,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public var assembly: AssemblyInstance?
   public var anatomyLayer: AnatomyLayer?
   public var grasps: [Grasp]?
+  /// For a vehicle: the way its driver follows.
+  public var path: DrivePath?
   public internal(set) var deformation: VertexMotion?
   /// Objects with an equal body move together, as the parts on one joint of an assembly do. The renderer
   /// traces them as one shape, which is much quicker than one by one. It checks that they do stay together.
@@ -182,7 +184,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     self.material = material
   }
 
-  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip }
+  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -196,6 +198,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     try assembly?.validate()
     anatomyLayer = try c.decodeIfPresent(AnatomyLayer.self, forKey: .anatomyLayer)
     grasps = try c.decodeIfPresent([Grasp].self, forKey: .grasps)
+    path = try c.decodeIfPresent(DrivePath.self, forKey: .path)
+    try path?.validate()
     physics = try c.decodeIfPresent(RigidSettings.self, forKey: .physics)
     clip = try c.decodeIfPresent(AnimationClip.self, forKey: .clip)
     rig = try c.decodeIfPresent(MotionRig.self, forKey: .rig)
@@ -218,6 +222,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     try c.encodeIfPresent(assembly, forKey: .assembly)
     try c.encodeIfPresent(anatomyLayer, forKey: .anatomyLayer)
     try c.encodeIfPresent(grasps, forKey: .grasps)
+    try c.encodeIfPresent(path, forKey: .path)
     try c.encodeIfPresent(physics, forKey: .physics)
     try c.encodeIfPresent(clip, forKey: .clip)
     try c.encodeIfPresent(rig, forKey: .rig)
@@ -471,6 +476,7 @@ public struct RenderScene: Equatable, Sendable {
       guard (object.shape == .mesh) == (object.mesh != nil) else { throw FileError(message: "Missing or unexpected mesh.") }
       try object.clip?.validate(object)
       try object.rig?.validate()
+      try object.path?.validate()
       if let settings = object.physics {
         try settings.validate()
         guard object.rig == nil, object.assembly == nil, object.mesh?.copies == nil,

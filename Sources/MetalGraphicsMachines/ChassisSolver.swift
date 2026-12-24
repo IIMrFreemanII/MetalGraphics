@@ -326,7 +326,7 @@ final class ChassisSolver {
     }
   }
 
-  /// The loads that keep it level, the frame as much lower as its tyres give, the arms where each carries its load, and
+  /// On the floor it is drawn on: the loads that keep it level, the frame as much lower as its tyres give, the arms where each carries its load, and
   /// springs that hold it there.
   private func stand() {
     let up = ground.up, g = simd_length(gravity)
@@ -355,7 +355,7 @@ final class ChassisSolver {
         let p = poses[i], hub = p.turn * k.hub, rises = simd_dot(p.ballWay + simd_cross(p.armTurn, hub), up)
         guard abs(rises) > 1e-3 else { break }
         let steep = simd_dot(p.turn * k.axle, up), lean = max(0.3, (1 - steep * steep).squareRoot())
-        let high = ground.level + sinks + (k.tyre.radius - k.tyre.crown) * lean + k.tyre.crown - n / k.tyre.stiffness
+        let high = spec.level + sinks + (k.tyre.radius - k.tyre.crown) * lean + k.tyre.crown - n / k.tyre.stiffness
         state[oQ + 2 * i] -= max(-0.05, min(0.05, (simd_dot(p.at + hub, up) - high) / rises))
         poses[i] = k.linkage.pose(state[oQ + 2 * i], state[oQ + 2 * count], 0, 0, from: p.whole)
       }
@@ -374,7 +374,7 @@ final class ChassisSolver {
   /// no wheel is in it.
   private func land() {
     let up = ground.up, one = simd_normalize(simd_cross(up, abs(up.x) < 0.9 ? V3(1, 0, 0) : V3(0, 0, 1))), two = simd_cross(up, one)
-    let hubs = (0..<count).map { poses[$0].at + poses[$0].turn * corners[$0].hub }, stands = hubs.map { simd_dot(at + $0, up) - ground.level }
+    let hubs = (0..<count).map { poses[$0].at + poses[$0].turn * corners[$0].hub }, stands = hubs.map { simd_dot(at + $0, up) - spec.level }
     guard hubs.contains(where: { ground.under(at + $0) != nil }) else { return }
     func misses(_ x: [V3]) -> [Double] {
       x.indices.map { i in

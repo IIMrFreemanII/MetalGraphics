@@ -1,4 +1,5 @@
 import XCTest
+import MetalGraphicsPhysics
 import simd
 
 @testable import MetalGraphicsRendering
@@ -17,6 +18,8 @@ final class ChassisRecipeTests: XCTestCase {
     var tilted = false
     var chassis = true
     var speed: Float = 0
+    /// Its own shape, for what it runs into.
+    var bumper = false
     var rack = true
     var bar = "wheel fr"
     var extra: [MachinePart] = []
@@ -62,7 +65,10 @@ final class ChassisRecipeTests: XCTestCase {
     }
     var machine = corners
     if c.chassis {
-      machine.append(.chassis(Chassis("frame", drag: 0.7, speed: [c.speed, 0, 0], feelers: [Feeler(from: SIMD3(0, 0.35, 0) - o, to: SIMD3(0.5, 0.15, 0) - o)])))
+      machine.append(.chassis(Chassis("frame", drag: 0.7, speed: [c.speed, 0, 0], feelers: c.bumper ? (0..<8).map { i -> Feeler in
+        let p = SIMD3<Float>(i & 1 == 0 ? 0.5 : -2.7, i & 2 == 0 ? 0.15 : 0.6, i & 4 == 0 ? -0.5 : 0.5)
+        return Feeler(from: SIMD3(p.x * 0.8, 0.35, 0) - o, to: p - o)
+      } : [Feeler(from: SIMD3(0, 0.35, 0) - o, to: SIMD3(0.5, 0.15, 0) - o)])))
     }
     if c.rack { machine.append(.rack(SteeringRack("rack", control: "steer", travel: 0.04, reach: 0.012))) }
     machine += [
@@ -296,6 +302,116 @@ final class ChassisRecipeTests: XCTestCase {
     }
   }
 
+  // MARK: What lies around it
+
+  /// The car in a scene: moved, and turned so that it looks along -z.
+  private func placed(_ c: Car = Car(speed: 8, bumper: true)) throws -> SceneObject {
+    var o = SceneObject(shape: .cube, name: "Car", transform: SceneTransform(position: [3, 0, 5], rotation: [0, 90, 0]))
+    o.assembly = try AssemblyInstance(AssemblyDefinition(source: "", recipe: car(c)))
+    return o
+  }
+  private func crate(_ name: String, _ at: SIMD3<Float>, mass: Float = 10) -> SceneObject {
+    var o = SceneObject(shape: .cube, name: name, transform: SceneTransform(position: at, rotation: [0, 30, 0], scale: [0.4, 0.5, 0.4]))
+    o.physics = RigidSettings(mass: mass)
+    return o
+  }
+  private func shown(_ vehicle: SceneObject, _ others: [SceneObject]) throws -> AssemblyPose {
+    try AssemblyPose(vehicle.assembly!, root: vehicle, among: SceneSurroundings(of: vehicle, in: others + [vehicle]))
+  }
+
+  func testItKnocksOverWhatLiesInTheScene() throws {
+    let vehicle = try placed()
+    let near = crate("near", [3, 0.25, 0]), far = crate("far", [-6, 0.25, 2])
+    var ball = SceneObject(shape: .sphere, name: "ball", transform: SceneTransform(position: [3.3, 0.15, -2], scale: [0.3, 0.3, 0.3]))
+    ball.physics = RigidSettings(mass: 0.5)
+    let pose = try shown(vehicle, [near, far, ball])
+    pose.evaluate(vehicle.transform, tick: 0)
+    for o in [near, far, ball] {
+      XCTAssertLessThan(simd_distance(try XCTUnwrap(pose.strewn[o.id]).position, o.transform.position), 0.002, o.name)
+    }
+    XCTAssertLessThan(simd_distance(pose.strewn[far.id]!.rotation, [0, 30, 0]), 0.01)
+    pose.evaluate(vehicle.transform, tick: 150)
+    XCTAssertLessThan(pose.strewn[near.id]!.position.z, -3, "The car pushes it the way it goes in the scene.")
+    XCTAssertLessThan(pose.strewn[ball.id]!.position.z, -4)
+    XCTAssertLessThan(simd_distance(pose.strewn[far.id]!.position, far.transform.position), 0.002)
+    let slower = pose.machineState!.vehicle!.speed.x, alone = try shown(vehicle, [])
+    alone.evaluate(vehicle.transform, tick: 150)
+    XCTAssertTrue(alone.strewn.isEmpty)
+    XCTAssertLessThan(slower, alone.machineState!.vehicle!.speed.x - 0.1)
+    // Back again, as it was.
+    let there = pose.strewn[near.id]!
+    pose.evaluate(vehicle.transform, tick: 10)
+    pose.evaluate(vehicle.transform, tick: 150)
+    XCTAssertEqual(pose.strewn[near.id]!.position, there.position)
+    XCTAssertEqual(pose.strewn[near.id]!.rotation, there.rotation)
+  }
+
+  func testItStandsOnWhatIsMarkedAsGround() throws {
+    // A slab under all of it, 0.3 m high, whose top a mirrored scale turns inside out.
+    var slab = SceneObject(shape: .cube, name: "slab", transform: SceneTransform(position: [3, 0.15, 6.2], scale: [-4, 0.3, 6]))
+    slab.physics = RigidSettings(mass: 0)
+    var vehicle = try placed(Car())
+    vehicle.transform.position.y = 0.3
+    let pose = try shown(vehicle, [slab]), level = try shown(vehicle, [])
+    for p in [pose, level] { p.evaluate(vehicle.transform, tick: 120) }
+    XCTAssertEqual(position(pose.matrix(for: "frame")!).y, position(level.matrix(for: "frame")!).y, accuracy: 0.002)
+    // Off its end it falls to the scene's floor.
+    slab.transform.position.z = 20
+    let fallen = try shown(vehicle, [slab])
+    fallen.evaluate(vehicle.transform, tick: 240)
+    // Its tyres hold where they landed, with the wheels a little further in, so that it stands a centimetre higher.
+    XCTAssertEqual(position(fallen.matrix(for: "frame")!).y, position(level.matrix(for: "frame")!).y - 0.3, accuracy: 0.015)
+  }
+
+  func testWhatAVehicleTakes() throws {
+    let first = try placed(), second = try placed()
+    var slab = SceneObject(shape: .plane, name: "slab")
+    slab.physics = RigidSettings(mass: 0)
+    let free = crate("free", [0, 1, 0])
+    var hinged = crate("hinged", [0, 2, 0]), plain = SceneObject(shape: .cube)
+    hinged.physics!.joints = [RigidJoint(target: slab.id, kind: .hinge)]
+    let scene = [plain, first, free, hinged, slab, second]
+    XCTAssertEqual(SceneSurroundings.host(scene), first.id)
+    // What a joint holds to is no longer the vehicle's to stand on: both stay with the rigid bodies.
+    XCTAssertEqual(SceneSurroundings(of: first, in: scene).loose.map(\.name), ["free"])
+    XCTAssertTrue(SceneSurroundings(of: first, in: scene).ground.isEmpty)
+    hinged.physics!.joints = []
+    let all = [plain, first, free, hinged, slab, second]
+    let a = SceneSurroundings(of: first, in: all), b = SceneSurroundings(of: second, in: all)
+    XCTAssertEqual(a.loose.map(\.name), ["free", "hinged"])
+    XCTAssertEqual(a.ground.map(\.name), ["slab"])
+    XCTAssertEqual(b.ground.map(\.name), ["slab"])
+    XCTAssertTrue(b.loose.isEmpty, "Loose things belong to the first vehicle.")
+    XCTAssertTrue(SceneSurroundings(of: free, in: all).isEmpty)
+
+    // Only what the machine feels makes it begin again.
+    let pose = try AssemblyPose(first.assembly!, root: first, among: a)
+    var painted = all
+    painted[2].color = [1, 0, 0]
+    plain.transform.position.x = 4
+    painted[0] = plain
+    XCTAssertTrue(pose.fits(SceneSurroundings(of: first, in: painted), at: first.transform))
+    painted[2].transform.position.x = 1
+    XCTAssertFalse(pose.fits(SceneSurroundings(of: first, in: painted), at: first.transform))
+    var moved = first.transform
+    moved.position.x += 1
+    XCTAssertFalse(pose.fits(a, at: moved))
+    let alone = try AssemblyPose(first.assembly!, root: first)
+    XCTAssertTrue(alone.fits(SceneSurroundings(), at: moved))
+  }
+
+  func testAPathIsSavedWithItsVehicle() throws {
+    var vehicle = try placed()
+    vehicle.path = DrivePath([[0, 0, 0], [0, 0, 10], [5, 0, 20]], closed: true)
+    let again = try JSONDecoder().decode(SceneObject.self, from: JSONEncoder().encode(vehicle))
+    XCTAssertEqual(again.path, vehicle.path)
+    XCTAssertEqual(SceneSurroundings(of: vehicle, in: [vehicle]).path, vehicle.path)
+    vehicle.path!.points = [[0, 0, 0]]
+    XCTAssertTrue(SceneSurroundings(of: vehicle, in: [vehicle]).isEmpty, "One point is no way yet.")
+    vehicle.path!.points = [[.nan, 0, 0]]
+    XCTAssertThrowsError(try vehicle.path!.validate())
+  }
+
   func testWhatCannotDriveSaysWhy() throws {
     func refused(_ expected: String, _ change: (inout Car) -> Void, line: UInt = #line) {
       var c = Car()
@@ -312,6 +428,10 @@ final class ChassisRecipeTests: XCTestCase {
     refused("names body, which") { $0.bar = "body" }
     refused("wheel fl steers, but there is no SteeringRack") { $0.rack = false }
     refused("rack, which is not a wheel") { $0.bar = "rack" }
+    func someone(_ engine: String) -> Driver {
+      Driver(engine: engine, gears: [.init(1, ratio: 1)], on: "drive", speed: "steer", throttle: "drive", clutch: "brake", gear: "tilt", low: 100, high: 200, easy: 300, hard: 400)
+    }
+    refused("two drivers") { $0.extra = [.driver(someone("carrier")), .driver(someone("carrier"))] }
     refused("idler is not mounted on the chassis frame") {
       $0.nodes = [.joint(Joint("idler", parent: "site")), .part(Part("idler body", .box, on: "idler", size: [0.1, 0.1, 0.1]))]
       $0.extra = [.friction(Friction("idler", dry: 1))]
@@ -336,7 +456,7 @@ final class ChassisRecipeTests: XCTestCase {
     for (part, expected) in [
       (MachinePart.antiRollBar(AntiRollBar("a", "a", rate: 1)), "anti-roll bar of a and a needs a Chassis"),
       (.rack(SteeringRack("a", control: "c", travel: 1, reach: 1)), "steering rack a needs a Chassis"),
-      (.ground(Ground("a")), "ground a needs a Chassis"),
+      (.ground(Ground("a")), "ground a needs a Chassis"), (.driver(someone("a")), "Driver of a needs a Chassis"),
     ] {
       XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: Assembly("Alone") {
         Joint("a")

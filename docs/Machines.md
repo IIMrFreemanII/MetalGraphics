@@ -140,6 +140,40 @@ Machine {
   housing has moved in the frame.
 - **Cut the shafts to the wheels** with `apart: true`: the vehicle takes longer steps than what drives it.
 
+### Somebody at the wheel
+
+```swift
+Driver(
+  engine: "flywheel", gears: [.init(1, ratio: 13.5), .init(2, ratio: 8.6), .init(3, ratio: 5.8)], on: "Driver", speed: "Drive Speed",
+  throttle: "Throttle", brake: "Brake", clutch: "Clutch", gear: "Gear", steering: "Steering", starter: "Starter",
+  low: 1100, high: 2300, easy: 3000, hard: 6400)
+```
+
+While the control `on` is set they hold `speed`, in km/h, with the same pedals, wheel and stick as a hand, which are theirs then
+(`machineState.ridden`). They see how fast the vehicle and the engine go and where it is, no more. They slip the clutch between
+`low` and `high` rpm to pull away, shift up between `easy` and `hard` by how much they press, lift when the driven wheels spin, and
+start an engine that stands. A gear's `ratio` is the engine's turns for one of the wheels.
+
+With a path (`SceneObject.path`, a `DrivePath` in the scene) they also steer. The path is a smooth line through its points. Before they
+set off they work out how fast each place of it can be driven: `bends` is the part of the tyres' grip they use, and they brake in
+time. They stop at the end of an open path. `machineState.vehicle` has the speed they mean to go (`wanted`), the metres `along` the
+path and how far left of it they are (`aside`).
+
+### What lies around a vehicle
+
+`AssemblyPose(…, among: SceneSurroundings(of: vehicle, in: objects))` puts a vehicle among the objects of its scene that have physics:
+
+- **Mass 0 is ground**, as it stands at the first tick: meshes, boxes, planes and spheres. Below it lies level ground as deep as the
+  lowest of it. A friction of 0.6 holds a tyre as the road does.
+- **A mass makes it loose:** it falls, slides, rolls, stacks and is knocked over, and pushes back at the vehicle. A box, a ball, or the
+  shape without dents around a mesh, of 64 points at most. `velocity`, `angular` and `impulses` count. `strewn` on the pose has where each is.
+- **What hangs on joints** stays with the `RigidWorld`, with all it hangs on. Loose things go to the scene's first vehicle; every
+  vehicle stands on the ground.
+- They are part of the machine's state at every tick, so any tick can be shown and always looks the same.
+- `fits(_:at:)` says whether a pose still has the surroundings of a scene. A colour does not matter; a place does.
+
+A `MachineModel` takes the same as a `MachineWorld`, in the vehicle's own frame.
+
 `machineState.vehicle` has each wheel's load, slip, the part of its grip in use and its lift, the speed along the frame's own axes,
 the torque on the steering wheel and how far the frame has moved. `journey` of its `AssemblyPose` is that way in
 the scene, for a camera to go with it.
@@ -226,6 +260,10 @@ tick, so any earlier one is there at once, and an edit runs again only what foll
   trying all of them. A housing in a vehicle keeps its own places and speeds in the world, so that what its rotors do as the
   vehicle turns comes out by itself. Its mounts stand on where the frame is and goes at each meeting, and the frame gets what
   they pushed since.
+- **Loose things** (`LooseSolver`) are worked out with the vehicle, in its steps of a quarter of a millisecond, and only near what
+  moves: what lies still sleeps. Contacts are stiff springs, softer for the first half centimetre a second of a deep one, so nothing
+  jumps. What a vehicle and what it hits give each other is equal and opposite in the same step: momentum is kept to 0.1% in a crash
+  into 48 crates, which adds a millisecond to a frame in a debug build.
 - It allocates nothing after `init`, and the target is compiled with `-O` in debug builds as well: a
   machine runs live in an app that is being worked on.
 
@@ -245,5 +283,6 @@ lie on the GPU. An object that bends, or another object, begins the picture agai
 forces, gear play and efficiency, compression, the energy of the burn; for a gearbox a clutch's time and heat, dogs
 that catch or rattle, a coasting vehicle). `SynchroSolverTests` does so for a cone ring: how long it takes, what it keeps out, a worn one, and five speeds with a stick. `ChassisSolverTests` compares a vehicle with formulas: its loads, a hill, braking, coasting,
 cornering, rolling over, a differential on ice, bounces that lose nothing, and a housing on mounts in it: as on a stand when the frame is too heavy to move, and with no momentum made or lost when both float. `MeshTreeTests` holds the tree to trying every
-triangle. `ChassisRecipeTests` drives a car of boxes, `BevelGearTests` turns pairs through each other's teeth. `MachineRecipeTests` does the same for gears,
+triangle. `LooseSolverTests` drops, stacks, slides, rolls and bounces, `MachineWorldTests` drives a car into crates and compares the momentum, and
+`MachineDriveTests` has a driver on a vehicle that is a point with wheels. `ChassisRecipeTests` drives a car of boxes, and through things in a scene, `BevelGearTests` turns pairs through each other's teeth. `MachineRecipeTests` does the same for gears,
 solids and assemblies, `StudioGPUTests` for blended samples.

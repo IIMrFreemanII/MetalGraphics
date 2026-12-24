@@ -59,6 +59,8 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - Bevel gears (docs/Machines.md ▸ Bevel gears): `BevelGear` and `Bevels`. `Weight(_:_:at:size:)` puts a mass in a box, `Follow(…less:)` follows the difference of two joints
 - Engines with several cylinders (docs/Machines.md): `Manifold` with a `Pipe` to and from each cylinder, in which the gas has weight, `Cylinder(…phase:valves:)`, `Belt`, and `Cam(…fullness:)` for a flat follower. Exhaust that a nearly shut throttle draws back into the intake no longer burns again, so an engine idles a little slower at the same `idle` gap. `Follow(…every:)` starts over after so much: the teeth on a length of belt
 - A car's gearbox (docs/Machines.md ▸ A gearbox): `Synchro`, a cone ring that brings a gear to speed and keeps the sleeve out until it has, and `Gate`, a gear stick with the hand on it. `Notches` hold a slide as well, with places in metres. The edges of `Dogs` may meet in a point. **Breaking** for a `switch` over `MachinePart` or `MachineCoupling` without a `default`: the new cases `synchro` and `gate`
+- What lies around a vehicle (docs/Machines.md ▸ What lies around a vehicle): objects of the scene with physics are its ground or lie loose, and push back (`SceneSurroundings`, `AssemblyPose(…among:)`, `strewn`, `MachineWorld`)
+- `Driver` (docs/Machines.md ▸ Somebody at the wheel): holds a speed, shifts, and follows a `DrivePath`, saved as `SceneObject.path`
 - A cylinder whose crankpin points straight down at rest fires half a turn on, as one that points up fires at rest. Before, which of its two turns it fired on hung on a rounding error
 - `AssemblyPose.journey` says how far a vehicle has gone, for a camera to go with it. `AssemblyInstance.bounds` leaves out parts that a control hides
 - Motion blur: `SceneDrawOptions.blends` adds a path-traced sample although objects or the camera have moved, `SceneTransform.mixed(with:_:)`, `RenderScene.unbindRigidPose()`.
@@ -321,7 +323,7 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 
 ### Breaking
 
-- `MachinePart` has new cases (`bevels`, `chassis`, `wishbones`, `antiRollBar`, `rack`, `ground`, `differential`): a `switch` over it needs them or a `default`
+- `MachinePart` has new cases (`bevels`, `chassis`, `wishbones`, `antiRollBar`, `rack`, `ground`, `differential`, `driver`): a `switch` over it needs them or a `default`
 - `AssemblyNode` has a new case, `.material(PartMaterial)`: a `switch` over every case needs it.
 - `SurfaceConstructionError` has a new case, `.tight(at:)`: a `switch` over every case needs it.
 - `RigOperator` has an `.aim` case: a `switch` over it needs one more case. A joint may slide: code that reads

@@ -107,10 +107,11 @@ final class DriveCourse {
   let closed: Bool
   let length: Double
   let count: Int
+  /// The accelerations they allow in bends and before them.
+  let side: Double
   private let gap: Double
   private let place, way: [V3], bend, fast: [Double]
 
-  /// `side` and `stop` are the accelerations they allow in bends and before them.
   init(_ path: MachinePath, up: V3, side: Double, stop: Double) throws {
     let line = path.line(0.1).map { $0 - up * simd_dot($0, up) }
     let loops = path.closed && line.count > 2
@@ -139,8 +140,12 @@ final class DriveCourse {
     let bend = (0..<count).map { i in (-2...2).reduce(0) { $0 + turn[at(i + $1)] } / 5 }
     var fast = bend.map { ($0 == 0 ? 1e4 : min(1e4, side / abs($0))) }
     if !loops { fast[count - 1] = 0 }
-    for i in stride(from: loops ? 2 * count - 1 : count - 2, through: 0, by: -1) { fast[i % count] = min(fast[i % count], fast[at(i % count + 1)] + 2 * stop * gap) }
-    (self.closed, self.length, self.count, self.gap) = (loops, all, count, gap)
+    // What a tyre holds in a bend it does not brake with.
+    for i in stride(from: loops ? 2 * count - 1 : count - 2, through: 0, by: -1) {
+      let k = i % count, next = fast[at(k + 1)], used = min(1, abs(bend[k]) * next / side)
+      fast[k] = min(fast[k], next + 2 * stop * gap * max(0.1, (1 - used * used).squareRoot()))
+    }
+    (self.closed, self.length, self.count, self.gap, self.side) = (loops, all, count, gap, side)
     (self.place, self.way, self.bend, self.fast) = (place, way, bend, fast.map { $0.squareRoot() })
   }
 
@@ -173,7 +178,7 @@ final class DriveCourse {
 
 /// What a driver keeps in mind from one moment to the next. It is part of the state, so that they do the same again.
 enum Drive {
-  static let phase = 0, since = 1, clutch = 2, throttle = 3, brake = 4, gear = 5, steering = 6, along = 7, foot = 8, trim = 9, aside = 10, wanted = 11, starter = 12, size = 13
+  static let phase = 0, since = 1, clutch = 2, throttle = 3, brake = 4, gear = 5, steering = 6, along = 7, foot = 8, trim = 9, aside = 10, wanted = 11, starter = 12, pedal = 13, size = 14
   /// Off; on the road; pulling the clutch; moving the stick; letting the clutch out.
   static let off = 0.0, on = 1.0, pull = 2.0, stick = 3.0, release = 4.0
 
@@ -199,8 +204,8 @@ enum Drive {
       if let c = course { mind[along] = c.nearest(seen.place) }
     }
     mind[since] += h
-    let v = seen.speed, sees = 0.2
-    var limit = max(0, given[d.speed] * d.unit), slowing = 0.0
+    let v = seen.speed, sees = 0.25
+    var limit = max(0, given[d.speed] * d.unit), slowing = 0.0, there = false
     if let c = course {
       let now = c.follow(mind[along], seen.place, up: up)
       (mind[along], mind[aside]) = (now.s, now.aside)
@@ -210,47 +215,54 @@ enum Drive {
         limit = plan
         slowing = min(0, (plan * plan - pow(c.fast(ahead - 1), 2)) / 2)
       }
-      steer(d, seen, knows, c, up: up, mind, sees, h)
+      there = !c.closed && c.length - now.s < 0.5 && v < 0.5
+      if !there { limit = min(limit, steer(d, seen, knows, c, up: up, mind, sees, h)) }
     } else if let c = d.steering { mind[steering] = min(1, max(-1, given[c])) }
-    mind[wanted] = limit
+    mind[wanted] = there ? 0 : limit
     guard !waiting else {
       // Until the time line begins they stand on the brake.
       (mind[clutch], mind[throttle], mind[brake], mind[gear], mind[starter]) = (1, 0, 0.5, 0, 0)
       return
     }
     // The feet: what they want to speed up by.
-    let faster = slowing + 1.5 * (limit - v), stands = limit < 0.3 && v < 0.5
+    let faster = slowing + 1.5 * (limit - v), stands = there || limit < 0.3 && v < 0.5
     if faster < -0.8 || stands {
       mind[foot] = max(0, mind[foot] - h * 4)
       mind[brake] = stands ? 0.4 : min(1, max(0, -faster - 0.3) / max(0.1, knows.stops))
     } else {
       mind[brake] = 0
-      mind[foot] = min(1, max(0, mind[foot] + h * 0.35 * (limit - v)))
+      if abs(limit - v) < 1.5 { mind[foot] = min(1, max(0, mind[foot] + h * 0.4 * (limit - v))) }
     }
-    var gas = faster < -0.3 || stands ? 0 : min(1, max(0, mind[foot] + 0.25 * (limit - v)))
+    var gas = mind[brake] > 0 ? 0 : min(1, max(0, mind[foot] + 0.5 * (limit - v)))
+    mind[pedal] += (gas - mind[pedal]) * min(1, 2 * h)
     let place = d.gears.firstIndex { $0.number == seen.gear }, engine = seen.engine
-    // No more than the tyres take: what the driven wheels are faster by.
+    // No more than the tyres take: what the driven wheels are faster by. In a bend they have less to spare.
+    let used = course.map { min(1, abs($0.bend(mind[along])) * v * v / $0.side) } ?? 0
     if let p = place, mind[clutch] < 0.5 {
       let slip = (engine / d.gears[p].ratio - v) / max(4, v)
-      gas = min(gas, max(0, 1 - (slip - 0.08) / 0.12))
+      gas = min(gas, max(0, 1 - (slip - 0.08 + 0.05 * used) / (0.12 - 0.06 * used)))
     }
     gears(d, engine, place, gas, stands: stands, limit: limit, v: v, mind, h)
   }
 
-  /// The wheel, so that the vehicle bends its way as the path does, and a little more towards it.
-  private static func steer(_ d: MachineDriver, _ seen: Seen, _ knows: Knows, _ course: DriveCourse, up: V3, _ mind: UnsafeMutablePointer<Double>, _ sees: Double, _ h: Double) {
-    guard d.steering != nil, knows.steers != 0 else { return }
+  /// The wheel, so that the vehicle bends its way as the path does, and a little more towards it. Gives how fast that can be driven.
+  private static func steer(_ d: MachineDriver, _ seen: Seen, _ knows: Knows, _ course: DriveCourse, up: V3, _ mind: UnsafeMutablePointer<Double>, _ sees: Double, _ h: Double) -> Double {
+    guard d.steering != nil, knows.steers != 0 else { return .infinity }
     let v = max(0, seen.speed), s = mind[along], way = course.way(s)
     let off = atan2(simd_dot(up, simd_cross(way, seen.way)), simd_dot(way, seen.way))
-    let quick = min(0.45, 2.4 / max(1, v)), want = course.bend(s + v * sees) - 1.8 * quick * off - quick * quick * mind[aside]
-    if v > 2 {
+    // It goes back to the path at half a right angle at most, and no bend is narrower than the tyres or the wheels allow.
+    let quick = min(0.45, 3.4 / max(1, v)), back = -1.8 * quick * (off + min(0.7, max(-0.7, quick * mind[aside] / 1.8)))
+    let narrow = min(tan(abs(knows.steers)) / knows.base, 1.2 * course.side / max(1, v * v))
+    let want = min(narrow, max(-narrow, course.bend(s + v * sees) + back))
+    if v > 2, abs(back) < 0.05 {
       // What the tyres slip by, they learn.
       let does = seen.turning / v
-      mind[trim] = min(0.15, max(-0.15, mind[trim] + h * 1.5 * (course.bend(s) - does) * knows.base * min(1, v / 8)))
+      mind[trim] = min(0.15, max(-0.15, mind[trim] + h * 1.5 * (course.bend(s) + back - does) * knows.base * min(1, v / 8)))
     } else { mind[trim] *= 1 - min(1, h) }
-    let angle = atan(knows.base * min(0.4, max(-0.4, want))) + mind[trim]
+    let angle = atan(knows.base * want) + mind[trim]
     let hand = min(1, max(-1, angle / knows.steers)), most = 3 * h
     mind[steering] += min(most, max(-most, hand - mind[steering]))
+    return max(3, (course.side / max(1e-6, abs(back))).squareRoot())
   }
 
   /// The clutch, the stick and the throttle between them.
@@ -276,11 +288,11 @@ enum Drive {
       if place == wants, since > 0.05 { enter(release) }
     default:
       // The gear for this speed: a higher one once the engine is fast for what is asked of it, a lower one when it is slow.
-      let fast = d.easy + (d.hard - d.easy) * min(1, max(0, (gas - 0.35) / 0.5))
+      let press = mind[pedal], fast = d.easy + (d.hard - d.easy) * min(1, max(0, (press - 0.35) / 0.5))
       var next = wants
       if place != wants { next = max(0, wants) } else if mind[phase] == on, since > 0.4 {
-        if wants + 1 < d.gears.count, turns(wants) > fast, gas > 0 || turns(wants) > d.hard { next = wants + 1 }
-        if wants > 0, turns(wants - 1) < 0.8 * fast, turns(wants) < 0.55 * fast || turns(wants) < 1.15 * d.high { next = wants - 1 }
+        if wants + 1 < d.gears.count, turns(wants) > d.hard || turns(wants) > fast && since > 1 && press > 0.02 { next = wants + 1 }
+        if wants > 0, turns(wants) < 0.85 * d.high || turns(wants - 1) < 0.65 * fast && since > 1 { next = wants - 1 }
       }
       if next != wants || place != wants {
         mind[gear] = Double(d.gears[next].number)

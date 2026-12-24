@@ -67,8 +67,8 @@ struct MachineBuild: Sendable {
   /// The link of each body, and of the housing or the chassis; and with both, of the housing on its mounts in the chassis.
   let bodies: [Int]
   let housing: Int?, mounted: Int?
-  /// How the chassis is turned as it is drawn.
-  let facing: simd_quatf?
+  /// Where the chassis is drawn.
+  let drawn: Frame?
   /// The link of each corner's upright, where its parent is in the chassis's space, and the name of its wheel.
   let uprights: [(link: Int, mount: Frame, wheel: String)]
   /// The link of each part of the ground, and its radians or metres for each unit of its control.
@@ -124,7 +124,7 @@ struct MachineBuild: Sendable {
     var housing: (link: Int, mounts: [Mount])?
     var chassis: (link: Int, part: Chassis)?
     var corners = [(part: Wishbones, wheel: Int, upright: Int, lower: Int, upper: Int)]()
-    var bars = [AntiRollBar](), rack: SteeringRack?, grounds = [(link: Int, part: Ground)]()
+    var bars = [AntiRollBar](), rack: SteeringRack?, driver: Driver?, grounds = [(link: Int, part: Ground)]()
     for part in machine.parts {
       if case .housing(let h) = part {
         guard housing == nil else { throw fail("The machine has two housings, \(ids[housing!.link]) and \(h.joint).") }
@@ -142,6 +142,10 @@ struct MachineBuild: Sendable {
         guard !corners.contains(where: { $0.wheel == corner.1 }) else { throw fail("The wheel \(w.wheel) is on two uprights.") }
         corners.append(corner)
         moving.formUnion([corner.1, corner.3, corner.4])
+      case .driver(let d):
+        guard driver == nil else { throw fail("The machine has two drivers.") }
+        _ = try link(d.engine)
+        driver = d
       case .ground(let g):
         let i = try link(g.joint)
         guard !grounds.contains(where: { $0.link == i }) else { throw fail("\(g.joint) is ground twice.") }
@@ -382,7 +386,7 @@ struct MachineBuild: Sendable {
         manifold = MachineManifold(
           throat: Double(m.throat), volume: Double(m.volume), idle: Double(m.idle), throttle: try slot(m.throttle), silencer: Double(m.silencer))
         continue
-      case .housing, .weight, .start, .follow, .chassis, .wishbones, .antiRollBar, .rack, .ground: continue
+      case .housing, .weight, .start, .follow, .chassis, .wishbones, .antiRollBar, .rack, .ground, .driver: continue
       case .differential(let d):
         next = .differential(try body(d.joint), try body(d.left), try body(d.right), stiffness: Double(d.stiffness), holds: Double(d.holds), control: try slot(d.control))
         forces.append("Differential " + d.joint)
@@ -559,6 +563,16 @@ struct MachineBuild: Sendable {
     }
     for (i, v) in speeds.enumerated() { if let v { list[i].speed = v } }
 
+    var driving: MachineDriver?
+    if let d = driver {
+      guard chassis != nil, let rolls = corners.first(where: { !$0.part.steers })?.part.tyre.radius else { throw fail("The Driver of \(d.engine) needs a Chassis with wheels that do not steer.") }
+      driving = MachineDriver(
+        on: try slot(d.on)!, speed: try slot(d.speed)!, throttle: try slot(d.throttle)!, brake: try slot(d.brake), clutch: try slot(d.clutch)!, gear: try slot(d.gear)!,
+        steering: try slot(d.steering), starter: try slot(d.starter), engine: try body(d.engine), gears: d.gears.map { .init($0.number, ratio: Double($0.ratio / rolls)) },
+        low: Double(d.low) * turnsPerMinute, high: Double(d.high) * turnsPerMinute, easy: Double(d.easy) * turnsPerMinute, hard: Double(d.hard) * turnsPerMinute,
+        bends: Double(d.bends))
+    }
+
     var vehicle: MachineChassis?
     if let chassis, let drawnFrame {
       let m = mass(chassis.link), c = chassis.part
@@ -598,13 +612,13 @@ struct MachineBuild: Sendable {
     model = MachineModel(
       base: base, chassis: vehicle, bodies: list, couplings: couplings, controls: controls.map { MachineControl($0.id, Double($0.value)) },
       timeScale: try slot(machine.timeScale), settle: Double(machine.settle), running: try slot(machine.running), gravity: gravity,
-      manifold: manifold, cuts: cuts)
+      manifold: manifold, cuts: cuts, driver: driving)
     // Everything else that can be wrong is found by making it.
     _ = try MachineGroup(model)
     bodies = order
     self.housing = frameLink
     mounted = chassis == nil ? nil : housing?.link
-    facing = drawnFrame?.q
+    self.drawn = drawnFrame
     uprights = corners.map { (link: $0.upright, mount: placed[links[$0.upright].parent], wheel: ids[$0.wheel]) }
     ground = zip(grounds, vehicle?.ground ?? []).map { (link: $0.link, gain: $1.gain) }
     names = order.map { ids[$0] }
@@ -618,6 +632,10 @@ struct MachineBuild: Sendable {
       if let r = v.rack { used.insert(r.control) }
       used.formUnion(v.corners.flatMap { $0.brakes.map(\.control) })
       used.formUnion(v.ground.compactMap(\.control))
+    }
+    if let d = model.driver {
+      worked = [d.throttle, d.brake, d.clutch, d.gear, d.steering, d.starter].compactMap { $0 }
+      used.formUnion(worked + [d.on, d.speed])
     }
     for c in model.couplings {
       switch c {
@@ -648,6 +666,11 @@ struct MachineBuild: Sendable {
     ridden = worked
   }
 
+  /// The triangles of a cube. Bit 0 of a corner's number is its side along x, bit 1 along y, bit 2 along z.
+  static let box: (points: [V3], faces: [UInt32]) = (
+    (0..<8).map { V3($0 & 1 == 0 ? -0.5 : 0.5, $0 & 2 == 0 ? -0.5 : 0.5, $0 & 4 == 0 ? -0.5 : 0.5) },
+    [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]].flatMap { (f: [UInt32]) in [f[0], f[1], f[2], f[0], f[2], f[3]] }
+  )
   /// What stands on a ground joint, as triangles in the chassis's space as drawn.
   private static func terrain(
     _ g: Ground, link: Int, links: [Link], world: [Frame], frame: Frame, owner: [Int], placed: [Frame], pieces: [Piece], control: Int?
@@ -664,9 +687,7 @@ struct MachineBuild: Sendable {
         guard let mesh = piece.mesh else { continue }
         (points, faces) = (mesh.positions, mesh.indices)
       default:
-        // Bit 0 of a corner's number is its side along x, bit 1 along y, bit 2 along z.
-        points = (0..<8).map { V3($0 & 1 == 0 ? -0.5 : 0.5, $0 & 2 == 0 ? -0.5 : 0.5, $0 & 4 == 0 ? -0.5 : 0.5) }
-        faces = [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]].flatMap { (f: [UInt32]) in [f[0], f[1], f[2], f[0], f[2], f[3]] }
+        (points, faces) = box
       }
       let first = UInt32(corners.count), mirrored = piece.size.x * piece.size.y * piece.size.z < 0
       corners += points.map { inside(at.p + at.q.act(piece.size * $0)) }

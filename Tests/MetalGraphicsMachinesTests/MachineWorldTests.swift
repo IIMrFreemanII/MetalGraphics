@@ -109,17 +109,4 @@ final class MachineWorldTests: XCTestCase {
     _ = two.reading(at: 31)
     XCTAssertEqual(two.reading(at: 200).reading, end)
   }
-
-  func testCostOfManyCrates() throws {
-    let wall = pile(48, at: 4, across: 4, high: 4)
-    let bare = try MachineGroup(car(.init(), speed: 15)), full = try MachineGroup(car(.init(loose: wall), speed: 15))
-    var out = ""
-    for (name, g) in [("bare", bare), ("full", full)] {
-      g.reset(running: true)
-      let start = DispatchTime.now().uptimeNanoseconds
-      run(g, 3)
-      out += "\(name) \(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6 / 180) ms a frame, speed \(g.read().vehicle!.speed.x), compared \(g.chassis!.loose.compared)\n"
-    }
-    try out.write(toFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().path + "/../../.build/cost.txt", atomically: true, encoding: .utf8)
-  }
 }

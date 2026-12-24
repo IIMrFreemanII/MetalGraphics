@@ -65,6 +65,8 @@ public struct MachineState: Equatable, Sendable {
     public let hands: Double
     /// Where the frame is, moved from where it is drawn.
     public let place: SIMD3<Double>
+    /// While its driver drives: the m/s they mean to go here, and with a path the metres along it and to the left of it.
+    public let wanted, along, aside: Double?
   }
   /// The tick it is for, and the machine's own time in seconds.
   public let tick: Int
@@ -134,7 +136,7 @@ extension AssemblyPose {
   }
   /// How far its vehicle has gone from where it is drawn, in the scene. Nil for what is none.
   public var journey: SIMD3<Float>? {
-    guard let last, let facing = instance.definition.machine?.facing, let (now, _) = shown, let base = now.base else { return nil }
+    guard let last, let facing = instance.definition.machine?.drawn?.q, let (now, _) = shown, let base = now.base else { return nil }
     let way = last.matrix * SIMD4(facing.act(SIMD3<Float>(base.position)), 0)
     return SIMD3(way.x, way.y, way.z)
   }
@@ -155,7 +157,7 @@ extension AssemblyPose {
       vehicle: now.vehicle.map { v in
         .init(
           wheels: zip(build.uprights, v.corners).map { .init(name: $0.wheel, load: $1.load, along: $1.slip.x, across: $1.slip.y, use: $1.use, lift: $1.lift) },
-          speed: v.speed, hands: v.hands, place: now.base?.position ?? .zero)
+          speed: v.speed, hands: v.hands, place: now.base?.position ?? .zero, wanted: now.drive?.wanted, along: now.drive?.along, aside: now.drive?.aside)
       })
   }
 

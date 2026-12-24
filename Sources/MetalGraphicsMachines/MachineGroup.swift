@@ -68,6 +68,7 @@ public final class MachineGroup {
 
   public init(_ model: MachineModel) throws {
     self.model = model
+    guard model.driver == nil || model.chassis != nil else { throw MachineError("A driver needs a chassis with one axle that steers.") }
     guard !model.cuts.isEmpty || model.chassis != nil else {
       let one = try MachineSolver(model)
       (lone, chassis, chassisFrom, hung) = (one, nil, 0, [:])
