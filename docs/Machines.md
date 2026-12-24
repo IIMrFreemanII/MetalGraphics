@@ -55,6 +55,7 @@ Assembly("Pair") {
 | `Cam(joint, lifts:, height:, center:, duration:)` | Lifts a rocker or a slide, which may leave it |
 | `Push(joint, on:, arm:, angle:, lash:)` | The end of a rocker on a slide |
 | `Shaft(a, b, stiffness:, damping:)` | A shaft that twists |
+| `Shaft(…, apart: true)` | The same between two halves of a large machine that nothing else joins: each is worked out on its own (▸ The solver) |
 | `Spring`, `EndStop`, `Friction` | On one joint |
 | `Motor(joint, torque:, rpm:, control:)` | Its torque falls to none at `rpm`. Both negative: the other way |
 | `Governor(joint, holds:, torque:)` | Holds the speed that a control asks for |
@@ -79,7 +80,8 @@ runs at the start, and how many seconds it has run by then. For the first third 
 A gear that turns on its shaft and one that slides along it are joints of their own; `Dogs` lock one to the shaft of
 the other. `play` is how far a dog turns in its gap, in degrees: the more it is, the greater a difference of speed
 they still catch at, and the harder they do. `undercut` leans their flanks, so that a load pulls them together; at 0
-a load does not hold a gear in. Dogs whose edges are rounded throw each other out when they turn too fast to go in.
+a load does not hold a gear in. `edge` is how deep the edges of both are broken, together: by those they throw each
+other out when they turn too fast to go in, and what the slide gains the gear and the shaft lose.
 All of a gearbox's misses come from these forces: dogs that rattle, a gear that waits at a standstill until something
 turns, an engine that stalls when its clutch is dropped.
 
@@ -139,11 +141,18 @@ tick, so any earlier one is there at once, and an edit runs again only what foll
 - **Everything between joints is a row** in one small system per step: exact (a rod's pin), springy (a
   shaft, a mount), one-sided (teeth, cams, valve seats) or limited (friction, brakes, clutches). Stiff rows
   are implicit, which keeps teeth stable and damps ringing that is much quicker than a step.
-- **The step** is at most 50 µs and half a degree of the fastest shaft, chosen at the start of a tick. It is a
+- **The step** is at most 50 µs and half a degree of the fastest shaft, chosen at the start of a tick, and shorter
+  while dogs are on their way in: whether they catch hangs on how their faces bounce. It is a
   leapfrog step that works out masses and forces once, at its middle. A crank, rod and piston that turn
   freely keep their energy within 0.1% over 1,000 turns.
 - **Only what touches is solved.** Contacts that would stay open are left out of the system, and each row is worked out
   only through the joints it reaches: a frame of the Renderer's Engine at 3,000 rpm takes 3 ms instead of 6.
+- **A large machine in parts.** The cost of a step grows with the cube of its contacts, of which one part may have 96. A
+  `Shaft` that is `apart` cuts a machine in two, `MachineGroup`: each half takes its own steps, and every quarter of a
+  millisecond (sooner on light shafts) they tell each other the shaft's torque. The half that is most out of balance
+  moves the housing; the others feel that shake and give back what they change of their momentum. Swings, speeds and
+  the housing's shake are as in one piece, to 0.1% and 2%. A chance, as whether a dog catches this time or the next, may fall
+  out differently. The Renderer's Power Unit takes 3 ms a frame in parts and 5.3 in one piece.
 - **A speed at one tick** is that at the end of a step. On a light shaft held between two stiff springs it can be a few
   rad/s off its mean; its place is right. `machineState(over:)` takes speeds from places: show and compare those.
 - It allocates nothing after `init`, and the target is compiled with `-O` in debug builds as well: a
@@ -161,7 +170,7 @@ lie on the GPU. An object that bends, or another object, begins the picture agai
 
 ## Tests
 
-`MetalGraphicsMachinesTests` holds the solver to formulas (flywheels, a twisting shaft, piston motion, shaking
+`MachinePartsTests` holds a machine in parts to the same in one piece. `MetalGraphicsMachinesTests` holds the solver to formulas (flywheels, a twisting shaft, piston motion, shaking
 forces, gear play and efficiency, compression, the energy of the burn; for a gearbox a clutch's time and heat, dogs
 that catch or rattle, a coasting vehicle). `MachineRecipeTests` does the same for gears,
 solids and assemblies, `StudioGPUTests` for blended samples.

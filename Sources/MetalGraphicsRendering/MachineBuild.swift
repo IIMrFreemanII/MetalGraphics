@@ -255,7 +255,7 @@ struct MachineBuild: Sendable {
       return s
     }
     func unit(_ b: Int) -> Double { list[b].slides ? 1 : deg }
-    var couplings = [MachineCoupling]()
+    var couplings = [MachineCoupling](), cuts = [Int]()
     var forces = [String]()
     var cylinders = [String]()
     for part in machine.parts {
@@ -278,6 +278,7 @@ struct MachineBuild: Sendable {
           stiffness: Double(p.stiffness), damping: Double(p.damping))
         forces.append("Push \(p.joint) \(p.slide)")
       case .shaft(let s):
+        if s.apart == true { cuts.append(couplings.count) }
         next = .shaft(try body(s.first), try body(s.second), stiffness: Double(s.stiffness), damping: Double(s.damping))
         forces.append("Shaft \(s.first) \(s.second)")
       case .spring(let s):
@@ -378,9 +379,9 @@ struct MachineBuild: Sendable {
 
     model = MachineModel(
       base: base, bodies: list, couplings: couplings, controls: controls.map { MachineControl($0.id, Double($0.value)) },
-      timeScale: try slot(machine.timeScale), settle: Double(machine.settle), running: try slot(machine.running), gravity: gravity)
+      timeScale: try slot(machine.timeScale), settle: Double(machine.settle), running: try slot(machine.running), gravity: gravity, cuts: cuts)
     // Everything else that can be wrong is found by making it.
-    _ = try MachineSolver(model)
+    _ = try MachineGroup(model)
     bodies = order
     self.housing = housing?.link
     names = order.map { ids[$0] }

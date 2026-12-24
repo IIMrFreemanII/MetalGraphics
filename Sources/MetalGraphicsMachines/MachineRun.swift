@@ -13,7 +13,7 @@ public final class MachineRun: @unchecked Sendable {
 
   public let model: MachineModel
   private let lock = NSLock()
-  private let solver: MachineSolver
+  private let solver: MachineGroup
   private let block = 256
   private var states = [UnsafeMutablePointer<Double>]()
   private var inputs = [UnsafeMutablePointer<Double>]()
@@ -27,7 +27,7 @@ public final class MachineRun: @unchecked Sendable {
 
   public init(_ model: MachineModel, controls: Controls? = nil) throws {
     self.model = model
-    solver = try MachineSolver(model)
+    solver = try MachineGroup(model)
     width = max(1, model.controls.count)
     size = solver.stateSize
     scratch = .allocate(capacity: width)

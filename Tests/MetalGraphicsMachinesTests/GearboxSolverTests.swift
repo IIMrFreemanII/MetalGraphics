@@ -79,7 +79,7 @@ final class GearboxSolverTests: XCTestCase {
       XCTAssertEqual(s.unsettled, 0, "\(speed)")
       return s.time * speed / (72 * Self.turn)
     }
-    // 1 mm at 200 m/s² takes 3.2 ms, in which the play of 20° passes at 110 rad/s.
+    // Half a millimetre at 200 m/s² takes 2.2 ms, in which the play of 20° passes at 156 rad/s.
     for slow in [5.0, 20, 60] { XCTAssertLessThan(try passes(slow), 1, "\(slow)") }
     for fast in [250.0, 500] { XCTAssertGreaterThan(try passes(fast), 5, "\(fast)") }
     // Once in they knock about in their play, and in the end are one.

@@ -87,7 +87,7 @@ private func withinLimit(_ count: Int, _ limit: Int, _ what: String) throws {
 /// Encoded definitions include accepted prototype meshes. Decoding never evaluates Swift.
 public final class AssemblyDefinition: Codable, Equatable, Sendable {
   /// Shared by live assembly editors and stored recipe validation.
-  public static let maximumSourceBytes = 128 * 1024
+  public static let maximumSourceBytes = 256 * 1024
   public let id: UUID
   public let source: String
   public let recipe: Assembly

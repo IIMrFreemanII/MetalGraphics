@@ -47,5 +47,5 @@ The inner and outer faces meet at the two rounded rims. The result is a closed m
 - `adaptiveShell` uses this grid up to the refinement budget. It accepts the same trim, gap, thickness and variable radius controls as `shell`. Tolerance applies to the sampled design surface. The separate `segments` parameter controls the rim. For a strict tolerance check `reachedTolerance` before accepting a shell.
 - Keep each rim radius below half the wall thickness and leave enough room in the first grid interval for the bevel and half-gap. Excessive refinement at a rim can cause a fold. When two parts require matching seams, use a shared parameter sequence for the common edge.
 
-Assembly validation and the live assembly editor share `AssemblyDefinition.maximumSourceBytes` (128 KiB of UTF-8). Stored assembly recipes contain the baked geometry and never evaluate Swift during decoding.
+Assembly validation and the live assembly editor share `AssemblyDefinition.maximumSourceBytes` (256 KiB of UTF-8). Stored assembly recipes contain the baked geometry and never evaluate Swift during decoding.
 

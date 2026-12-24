@@ -200,14 +200,19 @@ public struct Push: Codable, Equatable, Sendable {
   }
 }
 /// A shaft between two joints on one axis, which twists: N·m and N·m·s a radian.
+///
+/// With `apart` the machine is worked out as two, one on either side of it, each at its own pace: for a soft shaft between an
+/// engine and what it drives. Nothing else may join the two, but both may stand in one housing.
 public struct Shaft: Codable, Equatable, Sendable {
   public let first, second: String
   public let stiffness, damping: Float
-  public init(_ first: String, _ second: String, stiffness: Float, damping: Float) {
+  public let apart: Bool?
+  public init(_ first: String, _ second: String, stiffness: Float, damping: Float, apart: Bool = false) {
     self.first = first
     self.second = second
     self.stiffness = stiffness
     self.damping = damping
+    self.apart = apart ? true : nil
   }
 }
 /// Pulls its joint back towards zero: N and N/m, or N·m and N·m a radian.
@@ -362,14 +367,14 @@ public struct Dogs: Codable, Equatable, Sendable {
   public let count: Int
   /// Degrees: what a dog can turn in its gap, and how much its flanks lean, so that a load pulls it in.
   public let play, undercut: Float
-  /// Where they touch, from the axis, and how deep their edges are rounded.
+  /// Where they touch, from the axis, and how deep the edges of both are broken, together.
   public let radius, edge: Float
   public let faces: Float
   public let friction: Float
   /// The number of the gear they make.
   public let number: Int
   public init(
-    _ gear: String, on shaft: String, slide: String, count: Int, play: Float, undercut: Float = 0, radius: Float, edge: Float = 0.001,
+    _ gear: String, on shaft: String, slide: String, count: Int, play: Float, undercut: Float = 0, radius: Float, edge: Float = 0.0005,
     faces: Float, friction: Float = 0.08, number: Int = 0
   ) {
     self.gear = gear

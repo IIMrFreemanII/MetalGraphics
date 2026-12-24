@@ -145,7 +145,7 @@ struct DogPlace {
   /// The gear's turn from the middle of the nearest gap, how deep the slide is past where the faces meet, and how much
   /// more than half its play a flank has at that depth.
   var angle = 0.0, depth = 0.0, room = 0.0
-  /// How deep it can go where it is now, and how that changes with the angle.
+  /// How deep it can go at the start of the step, and how that changes with the angle over all of the step.
   var face = 0.0, slope = 0.0
   /// In front of a gap, and in it for good.
   var open = false, locked = false
@@ -252,6 +252,8 @@ struct MachinePlan {
   var envelope = [Int]()
   /// The largest turn in a step, for each freedom.
   var largest = [Double]()
+  /// The contacts, springs and brakes that are worked out at once. Their time grows with the cube of how many are in use.
+  static let mostRows = 96
 
   init(_ model: MachineModel) throws {
     let count = model.bodies.count
@@ -407,7 +409,7 @@ struct MachinePlan {
       case .brake(let a, let torque, let c, let grounded):
         try check(a)
         try positive(torque, for: name)
-        row(.limited, index, a, limit: torque, control: try control(c), grounded: grounded && model.base != nil)
+        row(.limited, index, a, limit: torque, control: try control(c), grounded: grounded)
       case .clutch(let a, let b, let torque, let c):
         _ = try hinge(a)
         _ = try hinge(b)
@@ -486,7 +488,7 @@ struct MachinePlan {
         try positive(r.mass, abs(r.reach), for: name)
         guard r.drag >= 0, r.rolling >= 0, r.grip >= 0 else { throw MachineError("The \(name) needs drag and grip of zero or more.") }
         let weight = r.mass * 9.81 * abs(r.reach)
-        row(.limited, index, r.joint, rule: .road, limit: weight * r.rolling, more: weight * r.grip, control: try control(r.brake), grounded: model.base != nil)
+        row(.limited, index, r.joint, rule: .road, limit: weight * r.rolling, more: weight * r.grip, control: try control(r.brake), grounded: true)
         _ = try control(r.hill)
         roads.append(r)
       case .rider(let r):
@@ -514,7 +516,9 @@ struct MachinePlan {
       (rows[r].grip, rows[r].grips) = (grips.count, mine.count)
       grips += mine
     }
-    guard rows.count <= 64 else { throw MachineError("The machine has \(rows.count) contacts, springs and brakes; it may have 64.") }
+    guard rows.count <= Self.mostRows else {
+      throw MachineError("The machine has \(rows.count) contacts, springs and brakes; it may have \(Self.mostRows). Let a shaft between two halves of it be `apart`.")
+    }
     for c in [model.timeScale, model.running] { _ = try control(c) }
     skipZeros()
   }
@@ -531,6 +535,8 @@ struct MachinePlan {
     for r in rows {
       var on = Set([bodies[r.first].freedom])
       if r.second >= 0 { on.insert(bodies[r.second].freedom) }
+      // An edge pushes the slide out and the two that turn apart.
+      if r.shape == .faces { for b in [dogs[r.source].spec.gear, dogs[r.source].spec.shaft] { on.insert(bodies[b].freedom) } }
       for i in 0..<freedoms where !on.contains(i) && on.contains(where: { $0 < i && $0 >= envelope[i] }) { on.insert(i) }
       sets.append(on.sorted())
       touchFrom.append(touches.count)

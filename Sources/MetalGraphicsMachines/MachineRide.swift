@@ -12,16 +12,38 @@ extension MachineSolver {
   func gearIn() -> Int {
     for i in 0..<dogCount {
       let d = dogs[i]
-      if position[d.spec.slide] * d.way - abs(d.spec.from) > d.spec.edge { return d.spec.number }
+      if state[bodies[d.spec.slide].freedom] * d.way - abs(d.spec.from) > d.spec.edge { return d.spec.number }
     }
     return 0
   }
 
+  func ride(_ r: MachineRider, _ h: Double) {
+    let u = state + oU
+    let seen = Ride.Seen(
+      engine: abs(u[bodies[r.engine].freedom]), output: u[bodies[r.output].freedom], drum: state[bodies[r.drum].freedom], lever: state[bodies[r.lever].freedom],
+      gear: gearIn())
+    Ride.go(r, seen, mind: state + oRide, controls: controls, acting: acting, h)
+  }
+}
+
+extension Ride {
+  /// What a rider goes by: the speeds of the engine and of what the box drives, where the drum and the lever are, and the gear.
+  struct Seen {
+    var engine, output, drum, lever: Double
+    var gear: Int
+  }
+  /// The controls as the rider has them, or nothing while they do not ride.
+  static func worked(_ r: MachineRider, _ mind: UnsafePointer<Double>) -> [Int: Double] {
+    guard mind[phase] != off else { return [:] }
+    var out = [r.clutch: mind[clutch], r.up: mind[up], r.down: mind[down]]
+    if let t = r.throttle { out[t] = mind[throttle] }
+    return out
+  }
   /// One step of the rider's work: what their hands and their foot do next, from the speeds and the place of the drum.
   /// They have only the throttle, the clutch and the lever for it, as anybody who takes over from them.
-  func ride(_ h: Double) {
-    guard let r = plan.rider else { return }
-    let mind = state + oRide, u = state + oU
+  static func go(
+    _ r: MachineRider, _ seen: Seen, mind: UnsafeMutablePointer<Double>, controls: UnsafePointer<Double>, acting: UnsafeMutablePointer<Double>, _ h: Double
+  ) {
     guard controls[r.on] > 0.5 else {
       for c in [r.clutch, r.up, r.down] { acting[c] = controls[c] }
       if let t = r.throttle { acting[t] = controls[t] }
@@ -34,11 +56,10 @@ extension MachineSolver {
       mind[Ride.phase] = Ride.on
     }
     let given = r.throttle.map { min(1, max(0, controls[$0])) } ?? 1
-    let speed = abs(u[bodies[r.engine].freedom]), out = u[bodies[r.output].freedom]
-    let drum = state[bodies[r.drum].freedom], lever = state[bodies[r.lever].freedom]
+    let speed = seen.engine, out = seen.output, drum = seen.drum, lever = seen.lever, gear = seen.gear
     let near = r.places.indices.min { abs(r.places[$0].angle - drum) < abs(r.places[$1].angle - drum) }!
     let wanted = Int(controls[r.gear].rounded()), goal = r.places.firstIndex { $0.gear == wanted } ?? near
-    let gear = gearIn(), there = near == goal && gear == r.places[goal].gear
+    let there = near == goal && gear == r.places[goal].gear
     mind[Ride.since] += h
     let since = mind[Ride.since]
     func enter(_ phase: Double) {
