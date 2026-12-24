@@ -282,7 +282,7 @@ FrameTubes(width: 0.025, length: 6)
 - **`FrameTubes(width:, length:)`** are the tubes of a `Chassis` that the wind goes across: they hum.
 
 **Bangs:** with the throttle shut or the ignition cut, a cylinder's charge does not all burn. What goes out unburnt gathers in the exhaust and
-catches there once that is hot enough (`AfterBurn`): it bangs, and `MachineRun.flames(at:into:)` has a flame at the open end when the silencer is off, which `leaveTraces` puts into the
+catches there once that is hot enough (`AfterBurn`): it bangs, and `MachineRun.flames(at:into:)` has a flame at the open end, which few bangs reach through a silencer. `leaveTraces` puts it into the
 scene beside the tyres' smoke.
 
 ## Running it
