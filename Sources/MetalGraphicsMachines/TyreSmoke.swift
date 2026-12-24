@@ -1,16 +1,19 @@
 import Foundation
 import simd
 
-/// A soft ball of smoke.
+/// A soft ball of smoke or of fire.
 public struct SmokePuff: Equatable, Sendable {
   /// Its middle in the ground's space and its radius, in metres.
   public var ball: SIMD4<Float>
   /// How much of the light a ray through its middle loses: the optical depth there.
   public var depth: Float
+  /// How bright it glows by itself. Then it is fire: it takes no light away, and `depth` counts for nothing.
+  public var glow: Float
 
-  public init(ball: SIMD4<Float>, depth: Float) {
+  public init(ball: SIMD4<Float>, depth: Float, glow: Float = 0) {
     self.ball = ball
     self.depth = depth
+    self.glow = glow
   }
 }
 

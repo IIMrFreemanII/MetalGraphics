@@ -21,6 +21,9 @@ public final class MachineRun: @unchecked Sendable {
   private var scuffs = [UnsafeMutablePointer<Scuff>]()
   private var scuff = [Scuff]()
   private var trail: SkidTrail?
+  /// What burns in an engine's exhaust, by tick. Empty without an engine.
+  private var burns = [AfterBurn]()
+  private let breathes: Bool
   /// How many ticks are known, from the first.
   private var count = 0
   private var controls: Controls
@@ -40,6 +43,7 @@ public final class MachineRun: @unchecked Sendable {
     size = solver.stateSize
     felt = model.controls.indices.filter { !model.drawn.contains($0) }
     shown = model.drawn
+    breathes = model.couplings.contains { if case .cylinder = $0 { true } else { false } }
     if let corners = solver.chassis?.count {
       scuff = Array(repeating: .air, count: corners)
       trail = SkidTrail(corners: corners)
@@ -150,9 +154,9 @@ public final class MachineRun: @unchecked Sendable {
     let seconds = seconds(), frame = solver.chassis?.frame
     tap.begin()
     solver.tap = tap
-    solver.advance(seconds)
+    let burns = run(from: tick)
     solver.tap = nil
-    let t = tap.told(seconds, frame: frame)
+    let t = tap.told(seconds, frame: frame, burns)
     told[tick] = t
     // Two seconds are enough for whoever keeps up.
     if told.count > 300 { for k in told.keys where k < tick - 240 || k > tick + 60 { told[k] = nil } }
@@ -207,6 +211,34 @@ public final class MachineRun: @unchecked Sendable {
     }
   }
 
+  /// Goes on from a tick to the next, and gives what burns in the exhaust at both.
+  @discardableResult private func run(from tick: Int) -> (before: AfterBurn, after: AfterBurn)? {
+    _ = solver.takeSpent()
+    solver.advance(seconds())
+    guard breathes else { return nil }
+    let next = burns[tick].after(solver.takeSpent(), seconds(), seed: tick)
+    if burns.count > tick + 1 { burns[tick + 1] = next } else { burns.append(next) }
+    return (burns[tick], next)
+  }
+  public func burnt(_ tick: Int) -> (new: Bool, waits: Float, warmth: Float, kg: Float) { lock.withLock { (burns[tick].begins(within: 1.0 / 120), burns[tick].waits, burns[tick].warmth, burns[tick].burnt) } }
+  /// The flames at the end of an engine's exhaust at a tick, or at the last one that is known, where a `MachineVoice` has its places.
+  /// They are added to `out`.
+  public func flames(at tick: Int, into out: inout [SmokePuff]) {
+    lock.withLock {
+      guard breathes, count > 0, let pipe = model.voice.engine else { return }
+      let last = min(tick, count - 1)
+      var age: Float = 0
+      for k in stride(from: last, to: max(0, last - 400), by: -1) {
+        let long = (model.timeScale.map { min(1, max(0.0001, inputs[(k - 1) / block][((k - 1) % block) * width + $0])) } ?? 1) / Self.rate
+        if burns[k].begins(within: long) {
+          burns[k].flame(age + burns[k].age, pipe, silenced: pipe.silencer.map { inputs[last / block][(last % block) * width + $0] > 0.5 } ?? true, seed: k, into: &out)
+        }
+        age += Float(long)
+        if age > 0.08 { break }
+      }
+    }
+  }
+
   private func take(_ values: UnsafeMutablePointer<Double>) {
     for i in 0..<model.controls.count { solver.setControl(i, values[i]) }
     scale = model.timeScale.map { min(1, max(0.0001, values[$0])) } ?? 1
@@ -230,11 +262,12 @@ public final class MachineRun: @unchecked Sendable {
       solver.reset(running: running)
       take(mine)
       if running, model.settle > 0 { solver.advance(settling: model.settle) }
+      if breathes { burns = [AfterBurn(warmth: running ? AfterBurn.warm : AfterBurn.cold)] }
     } else {
       let before = count - 1
       solver.load(from: states[before / block] + (before % block) * size)
       take(inputs[before / block] + (before % block) * width)
-      if let tap { tell(tap, before) } else { solver.advance(seconds()) }
+      if let tap { tell(tap, before) } else { run(from: before) }
     }
     solver.save(into: states[count / block] + (count % block) * size)
     if let trail {

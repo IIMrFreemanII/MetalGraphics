@@ -2,7 +2,7 @@ import MetalGraphicsMachines
 import simd
 
 /// The smoke of a scene as the shaders take it (`haze` in Studio.metal): a ball around every sixteen puffs, so that a ray passes most of
-/// them by at once, then the puffs: the middle, and in the last number two halves, the radius and how dense it is.
+/// them by at once, then the puffs: the middle, and in the last number two halves, the radius and how dense it is, or below 0 how bright.
 struct SmokeVeil {
   static let together = 16
   private(set) var rows = [SIMD4<Float>]()
@@ -27,7 +27,8 @@ struct SmokeVeil {
       for p in t.smoke {
         let at = t.place * SIMD4(p.ball.x, p.ball.y, p.ball.z, 1)
         // A ray through the middle of a ball that is (1 - r²)² dense goes through 16/15 of it.
-        let radius = Float16(p.ball.w * size), dense = Float16(p.depth * 15 / 16)
+        // Fire is below 0.
+        let radius = Float16(p.ball.w * size), dense = Float16((p.glow > 0 ? -p.glow : p.depth) * 15 / 16)
         rows.append(SIMD4(at.x, at.y, at.z, Float(bitPattern: UInt32(radius.bitPattern) | UInt32(dense.bitPattern) << 16)))
       }
     }

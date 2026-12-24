@@ -180,6 +180,8 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
   hues `.cyan`, `.coral` and `.gold`, and the icons `mirror`, `reset`, `key`, `keyFilled`, `expand`,
   `loop`, `playBack`, `figure` and `columns`. **Breaking:** a `switch` over `ThemeHue` or `ThemeIcon` needs the
   new cases.
+- The icons `speaker` and `speakerOff`, for sound on and off. **Breaking:** a `switch` over `ThemeIcon` needs the
+  two new cases.
 - Automation: a button with an `accessibilityLabel` and the wrappers around it go by that label alone. A
   menu labelled "Rig" whose face says "Crowd" used to make a click on another "Crowd" ambiguous.
 - Added: `PaneHeader` (a panel's 36 pt header row: title, detail, trailing control, hairline;

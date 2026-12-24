@@ -86,6 +86,8 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
   case figure
   /// 16 × 14, stroked: a window in three columns: show or hide the column at the side.
   case columns
+  /// 16 × 14, stroked: a loudspeaker with two arcs, and with a cross in their place: sound on and off.
+  case speaker, speakerOff
 
   /// The icon's markup.
   public var svg: String {
@@ -251,6 +253,10 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
       Self.filled("M9 1.5 L1.5 6 L9 10.5 Z")
     case .columns:
       Self.stroked(16, 14, "M1.5 1.5 H14.5 V12.5 H1.5 Z M6 1.5 V12.5 M10.5 1.5 V12.5", width: 1.3, rounded: true)
+    case .speaker:
+      Self.speaker("M10.3 4.9 C11.5 6.1 11.5 7.9 10.3 9.1 M12.4 2.9 C14.7 5.2 14.7 8.8 12.4 11.1")
+    case .speakerOff:
+      Self.speaker("M10.3 5.2 L13.9 8.8 M13.9 5.2 L10.3 8.8")
     case .figure:
       """
       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">\
@@ -259,6 +265,11 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
       stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       """
     }
+  }
+
+  /// The loudspeaker, with what stands to its right.
+  private static func speaker(_ right: String) -> String {
+    stroked(16, 14, "M1.6 4.8 H4.4 L7.8 2 V12 L4.4 9.2 H1.6 Z " + right, width: 1.3, rounded: true)
   }
 
   /// A 12 × 12 filled shape.
@@ -295,7 +306,7 @@ extension AnimatedGlyph {
   /// `refresh` do; `layers`, `inspector`, `sun`, `photo`, `ellipsis`, `sparkle`, `shading`, `compare`, `save`,
   /// `play`, `pause`, `stepForward`, `stepBack`, `rewind`, `record`, `nodes`, `timeline`, `study`, `orbit`, `zoomIn`,
   /// `zoomOut`, `minus`, `braces`, `mirror`, `reset`, `key`, `keyFilled`, `expand`, `loop`, `playBack`,
-  /// `figure` and `columns` do not yet.
+  /// `figure`, `columns`, `speaker` and `speakerOff` do not yet.
   public init?(matching icon: ThemeIcon) {
     self.init(rawValue: "\(icon)")
   }

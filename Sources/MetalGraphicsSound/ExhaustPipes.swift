@@ -5,9 +5,9 @@ import MetalGraphicsMachines
 /// the open. What is heard is the change of what flows out at the end.
 struct ExhaustPipes {
   private var headers: [WavePipe], chain: [WavePipe]
-  private var mouth: OpenEnd
+  private var mouth: OpenEnd, sound: MouthSound
   /// Kept: the heat of each header and each piece of the chain, the flow at each header's end and its mean and the mean at the end of each
-  /// piece, what went out last and how much mass in all, and the hiss at the mouth. Then, for one sample, the waves at all ends.
+  /// piece, how much mass went out in all, and the hiss at the mouth. Then, for one sample, the waves at all ends.
   private let heats, flows, last, hiss, waves: Int
   private let noise: SoundNoise
   private let headerBore: Double, bores: [Double]
@@ -29,10 +29,11 @@ struct ExhaustPipes {
         packing: t.can.map { can in .init(from: 180, leaves: pow(10, -min(34, 26 * (t.length / 0.5) * (can / t.bore - 1) / 1.5) / 20)) }, steepens: t.can == nil)
     }
     mouth = OpenEnd(memory)
+    sound = MouthSound(memory)
     heats = memory.take(count + tubes.count)
     for i in 0..<(count + tubes.count) { memory.values[heats + i] = Self.start }
     flows = memory.take(2 * count + tubes.count)
-    last = memory.take(2)
+    last = memory.take(1)
     hiss = memory.take(2)
     waves = memory.take(3 * count + 2 * tubes.count)
     noise = SoundNoise(memory, seed: 1)
@@ -45,7 +46,7 @@ struct ExhaustPipes {
   /// With its silencer, or cut off before it.
   mutating func set(silenced: Bool) { pieces = silenced ? all : short }
   /// kg that have gone out.
-  func gone(_ m: UnsafeMutablePointer<Double>) -> Double { m[last + 1] }
+  func gone(_ m: UnsafeMutablePointer<Double>) -> Double { m[last] }
   /// The gas at a cylinder's valve.
   @inline(__always) func gas(_ h: Int) -> PipeGas { headers[h].gas }
   @inline(__always) func impedance(_ h: Int) -> Double { headers[h].impedance }
@@ -69,6 +70,7 @@ struct ExhaustPipes {
       chain[c].ramp(from: PipeGas(was), to: PipeGas(at.pointee), over: count)
     }
     mouth.fit(chain[pieces - 1])
+    sound.fit(bore: bores[pieces - 1])
   }
   private static func cooled(_ kelvin: Double, _ lengths: Double) -> Double { cold + (kelvin - cold) * exp(-0.008 * lengths) }
 
@@ -86,8 +88,11 @@ struct ExhaustPipes {
   }
   @inline(__always) func wave(_ m: UnsafeMutablePointer<Double>, _ h: Int) -> Double { m[waves + headers.count + h] }
 
-  /// Lets so much in at every valve, in m³/s, and gives the pressure at 1 m from the mouth, in Pa.
-  @inline(__always) mutating func go(_ m: UnsafeMutablePointer<Double>, _ enters: UnsafePointer<Double>) -> Double {
+  /// m³ that a kg of mixture grows by as it burns where the headers meet: 44 MJ for a kg of petrol, of which there is one in 15.7, less what the walls get.
+  static let bang = 44e6 / 15.7 * 0.75 * (PipeGas.kappa - 1) / PipeGas.kappa / PipeGas.around
+
+  /// Lets so much in at every valve, in m³/s, and as much more as `grows` where the headers meet. Gives the pressure at 1 m from the mouth, in Pa.
+  @inline(__always) mutating func go(_ m: UnsafeMutablePointer<Double>, _ enters: UnsafePointer<Double>, grows: Double = 0) -> Double {
     let n = headers.count, ends = m + waves, starts = ends + n, resists = starts + n, far = resists + n, near = far + all
     // Where the headers meet. Along with the flow in each goes its loss.
     let first = chain[0], z = first.impedance
@@ -103,7 +108,7 @@ struct ExhaustPipes {
     var hot = 0.0
     for h in 0..<n { hot += headers[h].gas.heat }
     shrinks *= 1 - first.gas.heat * Double(n) / hot
-    let p = (sum - shrinks) / ease
+    let p = (sum - shrinks + grows) / ease
     for h in 0..<n {
       let pipe = headers[h], flow = (2 * ends[h] - p) / resists[h]
       m[flows + 2 * h] = flow
@@ -125,11 +130,10 @@ struct ExhaustPipes {
     }
     let end = mouth.meet(m, far[pieces - 1])
     chain[pieces - 1].send(m, start: into, end: end.back)
-    let tail = chain[pieces - 1], s = m + last, change = end.flow - s[0]
-    s[0] = end.flow
-    s[1] += end.flow * tail.gas.density / Air.rate
+    let tail = chain[pieces - 1]
+    m[last] += end.flow * tail.gas.density / Air.rate
     for c in 0..<pieces { chain[c].slide() }
-    return Air.density * Air.rate / (4 * .pi) * change + blow(m, end.flow / tail.area, bores[pieces - 1])
+    return sound.hear(m, end.flow) + blow(m, end.flow / tail.area, bores[pieces - 1])
   }
   private static func friction(_ p: WavePipe) -> Double { wall * p.length / (4 * p.area / .pi).squareRoot() * p.gas.density / (2 * p.area * p.area) }
 

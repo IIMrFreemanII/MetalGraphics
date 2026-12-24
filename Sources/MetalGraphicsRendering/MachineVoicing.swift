@@ -34,12 +34,19 @@ extension MachineBuild {
       let pieces = exhaust?.pieces.map { MachineVoice.Tube(length: Double($0.length), bore: Double($0.bore), can: $0.can.map(Double.init)) }
       let pipes = pieces ?? [.init(length: 0.7, bore: header.bore * 1.15), .init(length: 0.5, bore: header.bore * 1.15, can: header.bore * 2.9)]
       let throat = model.manifold?.throat ?? first.throat
+      var mouth: SIMD3<Double> = block + SIMD3<Double>(0, -0.2, 0.8), end: SIMD3<Double>?, way: SIMD3<Double>?
+      if let e = exhaust {
+        mouth = place(e.joint, e.mouth)
+        end = e.end.map { place(e.joint, $0) }
+        way = e.way.map { simd_normalize(at[index[e.joint]!].q.act($0)).double }
+      }
+      let inlets: SIMD3<Double> = inlet.map { place($0.joint, $0.mouth) } ?? block + SIMD3<Double>(0, 0.1, -0.4)
+      let front: MachineVoice.Tube = inlet.map { .init(length: Double($0.length), bore: Double($0.bore)) } ?? .init(length: 0.1, bore: throat)
+      let runner: MachineVoice.Tube = first.runner.map(tube) ?? .init(length: 0.1, bore: first.throat)
+      let volume: Double = model.manifold?.volume ?? max(first.plenum, 2e-4)
       out.engine = .init(
-        header: header, pipes: pipes, mouth: exhaust.map { place($0.joint, $0.mouth) } ?? block + [0, -0.2, 0.8],
-        silencer: try slot(exhaust?.silencer), end: exhaust.flatMap { e in e.end.map { place(e.joint, $0) } },
-        runner: first.runner.map(tube) ?? .init(length: 0.1, bore: first.throat), volume: model.manifold?.volume ?? max(first.plenum, 2e-4),
-        throat: inlet.map { .init(length: Double($0.length), bore: Double($0.bore)) } ?? .init(length: 0.1, bore: throat),
-        inlet: inlet.map { place($0.joint, $0.mouth) } ?? block + [0, 0.1, -0.4], block: block)
+        header: header, pipes: pipes, mouth: mouth, silencer: try slot(exhaust?.silencer), end: end, way: way, runner: runner, volume: volume, throat: front, inlet: inlets,
+        block: block)
     }
     return out
   }

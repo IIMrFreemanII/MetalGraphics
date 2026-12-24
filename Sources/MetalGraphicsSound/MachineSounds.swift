@@ -18,7 +18,7 @@ final class MachineSounds {
   static let most = 1024
   let sources: [SoundSource], signs: [MachineSign]
   private let memory = SoundMemory()
-  private var engine: (sound: EngineSound, voice: MachineVoice.Engine, exhaust: Int, intake: Int)?
+  private var engine: (sound: EngineSound, voice: MachineVoice.Engine, exhaust: Int, intake: Int, block: Int)?
   private let silencer: Int?
   /// Which signs are means over the time since the row before.
   private let means: [Bool]
@@ -50,18 +50,20 @@ final class MachineSounds {
       sources.append(SoundSource(name: name, group: group))
       return sources.count - 1
     }
-    let cylinders = model.couplings.filter { if case .cylinder = $0 { true } else { false } }.count
+    let cylinders = model.couplings.compactMap { if case .cylinder(let c) = $0 { c } else { nil } }
     var silencer: Int?
     if tone != nil { _ = (source("Tone", .engine), ear.hears(.pressure(-1))) }
-    if tone == nil, let v = model.voice.engine, cylinders > 0 {
+    if tone == nil, let v = model.voice.engine, !cylinders.isEmpty {
       silencer = v.silencer.map { ear.hears(.control($0)) }
-      let columns = (0..<cylinders).map { i in
-        EngineSound.Cylinder(
-          pressure: ear.hears(.pressure(i)), heat: ear.hears(.heat(i)), volume: ear.hears(.volume(i)), exhaust: ear.hears(.exhaustOpening(i)), intake: ear.hears(.intakeOpening(i)))
+      let columns = cylinders.enumerated().map { i, c in
+        let seats = model.couplings.indices.filter { if case .stop(let body, _, _, _, _) = model.couplings[$0] { body == c.intake || body == c.exhaust } else { false } }
+        return EngineSound.Cylinder(
+          pressure: ear.hears(.pressure(i)), heat: ear.hears(.heat(i)), volume: ear.hears(.volume(i)), exhaust: ear.hears(.exhaustOpening(i)), intake: ear.hears(.intakeOpening(i)),
+          knocks: seats.map { ear.hears(.force($0)) }, area: .pi * c.bore * c.bore / 4)
       }
       engine = (
-        EngineSound(memory, columns, throttle: ear.hears(.throttleOpening(0)), silencer: silencer, v),
-        v, source("Exhaust", .exhaust), source("Intake", .intake))
+        EngineSound(memory, columns, throttle: ear.hears(.throttleOpening(0)), silencer: silencer, burns: ear.hears(.afterBurn), v),
+        v, source("Exhaust", .exhaust), source("Intake", .intake), source("Engine", .engine))
     }
     self.sources = sources
     self.silencer = silencer
@@ -87,6 +89,7 @@ final class MachineSounds {
     if let e = engine {
       if source == e.exhaust { at = silencer.map { told.values[$0] < 0.5 } == true ? e.voice.end : e.voice.mouth }
       if source == e.intake { at = e.voice.inlet }
+      if source == e.block { at = e.voice.block }
     }
     return told.frame.map { $0.position + $0.turn.act(at) } ?? at
   }
@@ -137,7 +140,9 @@ final class MachineSounds {
       rows.withUnsafeBufferPointer { p in
         let base = p.baseAddress!
         let span = SoundSpan(rows: (base, base + w, base + 2 * w, base + 3 * w), times: times, weights: weights, count: n)
-        if let (_, _, exhaust, intake) = engine { engine!.sound.play(memory.values, span, exhaust: sound + exhaust * Self.most, intake: sound + intake * Self.most) }
+        if let (_, _, exhaust, intake, block) = engine {
+          engine!.sound.play(memory.values, span, exhaust: sound + exhaust * Self.most, intake: sound + intake * Self.most, block: sound + block * Self.most)
+        }
         if let tone { for i in 0..<n { sound[i] = sin(2 * .pi * tone * Double(clock + i) / Air.rate) } }
       }
       // It begins softly, as nothing was there before.

@@ -92,6 +92,12 @@ public final class MachineSolver {
   private(set) var grounds = [(row: Int, axis: V3)]()
   /// What writes down how it went when it runs alone, and the sizes of the rows' impulses since they were last taken, for that.
   var tap: MachineTap?
+  /// What went out through the exhaust valves since somebody asked last.
+  private var spent = AfterBurn.Spent.zero
+  func takeSpent() -> AfterBurn.Spent {
+    defer { spent = .zero }
+    return spent
+  }
   private var heard: UnsafeMutablePointer<Double>?
   func hear() -> UnsafeMutablePointer<Double> {
     if let heard { return heard }
@@ -1497,6 +1503,7 @@ public final class MachineSolver {
           filled -= out
           fresh -= out * part
           heat -= out * Self.enthalpy(t)
+          spent += AfterBurn.Spent(out, out * part, out * t, t > AfterBurn.lights ? out : 0)
           if piped {
             g[20] += out
             g[21] += out * Self.enthalpy(t)

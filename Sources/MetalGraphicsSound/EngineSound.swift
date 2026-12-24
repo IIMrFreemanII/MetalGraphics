@@ -6,18 +6,25 @@ import MetalGraphicsMachines
 /// While its valves are shut a cylinder has what the machine says: there it burns and is pressed together. From the moment a valve opens its gas goes its
 /// own way here, driven by the piston and by the waves in the pipes, which the machine knows only roughly. The machine never hears of it.
 struct EngineSound {
-  /// Where a cylinder's pressure in Pa, its heat in K, its volume in m³ and the openings of its valves in m² stand in a row.
-  struct Cylinder { var pressure, heat, volume, exhaust, intake: Int }
-  private let cylinders: [Cylinder], throttle: Int, silencer: Int?
+  /// Where a cylinder's pressure in Pa, its heat in K, its volume in m³ and the openings of its valves in m² stand in a row, and the force in N with which its valves
+  /// come to rest. `area` is its piston's, in m².
+  struct Cylinder { var pressure, heat, volume, exhaust, intake: Int, knocks: [Int], area: Double }
+  private let cylinders: [Cylinder], throttle: Int, silencer: Int?, burns: Int
+  private let block: CaseSound, pushes, knocks: [CaseSound.Notes]
   private var exhaust: ExhaustPipes, intake: IntakePipes
   /// Kept for each cylinder: its mass and heat, its volume, and what flows out and in, in m³/s of the pipe's gas. And how much has gone through all
   /// exhaust valves and all intake valves, in kg.
   private let gases: Int, sums: Int
   private static let each = 3
 
-  /// `throttle` and `silencer` are columns too, of its opening in m² and of the control that takes the silencer off below a half.
-  init(_ memory: SoundMemory, _ cylinders: [Cylinder], throttle: Int, silencer: Int?, _ voice: MachineVoice.Engine) {
+  /// Other columns: the throttle's opening in m², the control that takes the silencer off below a half, and kg of mixture that burn in the exhaust in a second.
+  init(_ memory: SoundMemory, _ cylinders: [Cylinder], throttle: Int, silencer: Int?, burns: Int, _ voice: MachineVoice.Engine) {
     self.cylinders = cylinders
+    self.burns = burns
+    let many = Double(cylinders.count)
+    block = CaseSound(memory, size: 0.55 + 0.45 * min(1.5, many / 4), gain: Self.rings, seed: cylinders.count)
+    pushes = cylinders.indices.map { CaseSound.reach((Double($0) + 0.5) / many) }
+    knocks = cylinders.indices.map { CaseSound.reach((Double($0) + 0.5) / many, seed: 3) * Float(Self.taps) }
     self.throttle = throttle
     self.silencer = silencer
     exhaust = ExhaustPipes(memory, count: cylinders.count, header: voice.header, chain: voice.pipes)
@@ -30,8 +37,15 @@ struct EngineSound {
     (exhaust.gone(m), intake.come(m), m[sums], m[sums + 1])
   }
 
-  /// Adds the pressures at 1 m from both mouths, in Pa, for every sample of a span.
-  mutating func play(_ m: UnsafeMutablePointer<Double>, _ span: SoundSpan, exhaust out: UnsafeMutablePointer<Double>, intake into: UnsafeMutablePointer<Double>) {
+  /// Pa at 1 m from the block for a N on a piston, and how much better a valve's seat does that. By what is known of car engines at 1 m: some 60 dB(A) idling,
+  /// 80 at half their speed and 95 at full.
+  private static let rings = 5e-3, taps = 1.5
+
+  /// Adds the pressures at 1 m from both mouths and from the block, in Pa, for every sample of a span.
+  mutating func play(
+    _ m: UnsafeMutablePointer<Double>, _ span: SoundSpan, exhaust out: UnsafeMutablePointer<Double>, intake into: UnsafeMutablePointer<Double>,
+    block around: UnsafeMutablePointer<Double>
+  ) {
     let count = span.count, n = cylinders.count
     guard count > 0 else { return }
     let own = m + gases, outs = own + n * Self.each, ins = outs + n, pipes = exhaust
@@ -39,6 +53,14 @@ struct EngineSound {
     exhaust.warm(m, span.seconds, count, heat: { own[$0 * Self.each + 1] }, flow: { outs[$0] * pipes.gas($0).density })
     intake.fill(m, count)
     for i in 0..<count {
+      var push = CaseSound.Notes.zero
+      for c in 0..<n {
+        push += pushes[c] * Float((span.value(cylinders[c].pressure, i) - PipeGas.around) * cylinders[c].area)
+        var knock = 0.0
+        for k in cylinders[c].knocks { knock += span.value(k, i) }
+        push += knocks[c] * Float(knock)
+      }
+      around[i] += block.ring(m, push)
       exhaust.arrive(m)
       intake.arrive(m)
       for c in 0..<n {
@@ -66,7 +88,7 @@ struct EngineSound {
         mass = max(1e-8, mass)
         (g[0], g[1], g[2]) = (mass, min(4000, max(150, energy / mass)), volume)
       }
-      out[i] += exhaust.go(m, outs)
+      out[i] += exhaust.go(m, outs, grows: max(0, span.value(burns, i)) * ExhaustPipes.bang)
       into[i] += intake.go(m, ins, opening: max(1e-7, span.value(throttle, i)))
     }
   }

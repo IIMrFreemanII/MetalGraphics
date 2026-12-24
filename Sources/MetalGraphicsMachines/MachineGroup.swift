@@ -46,6 +46,8 @@ public final class MachineGroup {
   /// What writes down how it went, while it is set. Nothing the machine does depends on it.
   var tap: MachineTap? { didSet { lone?.tap = tap } }
 
+  func takeSpent() -> AfterBurn.Spent { parts.reduce(.zero) { $0 + $1.solver.takeSpent() } }
+
   struct Part {
     let solver: MachineSolver
     /// Where its state begins.

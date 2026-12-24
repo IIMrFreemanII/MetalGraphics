@@ -846,9 +846,25 @@ public final class AssemblyPose {
     }
   }
   private var smoke = [SmokePuff]()
-  /// Shows in a scene what this vehicle does to the ground: water as deep as it drives through, the marks of its tyres, and their smoke. Marks lie on
+  /// Whether this machine leaves anything in a scene: `leaveTraces`.
+  public var leaves: Bool { instance.definition.isVehicle || run?.model.voice.engine != nil }
+  /// Shows in a scene the fire at this machine's exhaust, and what a vehicle does to the ground: water as deep as it drives through, the marks of its tyres, and their smoke. Marks lie on
   /// what is marked as ground and, where nothing is, on planes that lie level where it stands.
   public func leaveTraces(in scene: inout RenderScene) {
+    if let seen, let run, let last {
+      smoke.removeAll(keepingCapacity: true)
+      run.flames(at: seen.tick, into: &smoke)
+      if !smoke.isEmpty {
+        // Its places go with the frame of a vehicle.
+        if seen.reading.vehicle != nil, let frame = seen.reading.base {
+          for i in smoke.indices {
+            let b = smoke[i].ball, p = SIMD3<Float>(frame.position + frame.turn.act(SIMD3<Double>(Double(b.x), Double(b.y), Double(b.z))))
+            smoke[i].ball = SIMD4(p, b.w)
+          }
+        }
+        scene.traces.append(RoadTraces(trail: nil, marks: 0, smoke: smoke, seconds: Float(seen.tick) / 120, place: machinePlace(last)))
+      }
+    }
     guard let seen, let vehicle = seen.reading.vehicle, let run, let last, let drawn = stood?.drawn else { return }
     let depth = vehicle.water
     run.smoke(at: seen.tick, into: &smoke)
@@ -857,7 +873,7 @@ public final class AssemblyPose {
       let root = surroundings.isEmpty ? last : stood!.root
       scene.traces.append(RoadTraces(trail: trail, marks: count, smoke: smoke, seconds: smoke.isEmpty ? 0 : Float(seen.tick) / 120, place: root.matrix * drawn.matrix))
     }
-    let marks = !scene.traces.isEmpty
+    let marks = scene.traces.contains { $0.trail != nil }
     guard depth > 0 || marks else { return }
     let marked = surroundings.groundIDs
     for i in scene.objects.indices {

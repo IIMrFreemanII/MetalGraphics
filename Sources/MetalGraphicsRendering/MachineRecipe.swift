@@ -472,7 +472,7 @@ public struct Manifold: Codable, Equatable, Sendable {
 }
 /// What the cylinders blow through after their own pipes, piece by piece to the open end, for its sound alone. In metres. A piece with a `can` is a
 /// silencer: wool around a pierced pipe of the bore, in a can that wide. `mouth` is where it ends, in the space of a joint. With a control,
-/// `silencer`, that is below a half the pipe ends before the first can, at `end`.
+/// `silencer`, that is below a half the pipe ends before the first can, at `end`. `way` is where the gas flies there; without it, on from `end` to `mouth`.
 public struct Exhaust: Codable, Equatable, Sendable {
   public struct Piece: Codable, Equatable, Sendable {
     public let length, bore: Float
@@ -488,12 +488,14 @@ public struct Exhaust: Codable, Equatable, Sendable {
   public let mouth: SIMD3<Float>
   public let silencer: String?
   public let end: SIMD3<Float>?
-  public init(_ joint: String, _ pieces: [Piece], mouth: SIMD3<Float>, silencer: String? = nil, end: SIMD3<Float>? = nil) {
+  public let way: SIMD3<Float>?
+  public init(_ joint: String, _ pieces: [Piece], mouth: SIMD3<Float>, silencer: String? = nil, end: SIMD3<Float>? = nil, way: SIMD3<Float>? = nil) {
     self.joint = joint
     self.pieces = pieces
     self.mouth = mouth
     self.silencer = silencer
     self.end = end
+    self.way = way
   }
 }
 /// Where the air comes in, for its sound alone: the throat in front of the chamber or the valve, in metres, and its mouth in the space of a joint.

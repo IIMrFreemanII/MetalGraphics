@@ -20,12 +20,14 @@ public struct MachineVoice: Equatable, Sendable {
     public var header: Tube, pipes: [Tube], mouth: SIMD3<Double>
     /// The control that takes the silencer off below a half. Then all ends before the first can, at `end`.
     public var silencer: Int?, end: SIMD3<Double>
+    /// The way the gas flies there, of length 1.
+    public var way: SIMD3<Double>
     /// The pipe to each cylinder, the chamber before them in m³, and the throat in front of it that ends in the open.
     public var runner: Tube, volume: Double, throat: Tube, inlet: SIMD3<Double>
     /// The middle of its cylinders.
     public var block: SIMD3<Double>
     public init(
-      header: Tube, pipes: [Tube], mouth: SIMD3<Double>, silencer: Int? = nil, end: SIMD3<Double>? = nil, runner: Tube, volume: Double, throat: Tube,
+      header: Tube, pipes: [Tube], mouth: SIMD3<Double>, silencer: Int? = nil, end: SIMD3<Double>? = nil, way: SIMD3<Double>? = nil, runner: Tube, volume: Double, throat: Tube,
       inlet: SIMD3<Double>, block: SIMD3<Double> = .zero
     ) {
       self.header = header
@@ -33,6 +35,7 @@ public struct MachineVoice: Equatable, Sendable {
       self.mouth = mouth
       self.silencer = silencer
       self.end = end ?? mouth
+      self.way = way ?? (simd_distance(self.end, mouth) > 1e-6 ? simd_normalize(mouth - self.end) : [0, 0, -1])
       self.runner = runner
       self.volume = volume
       self.throat = throat

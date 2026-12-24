@@ -13,6 +13,8 @@ public enum MachineSign: Hashable, Sendable {
   case force(Int)
   /// A control as the rider or the driver has it.
   case control(Int)
+  /// kg of mixture that burn in the exhaust in a second.
+  case afterBurn
 }
 
 /// What a machine told from one tick to the next: rows of numbers, one for each sign, in the order they were asked for.
@@ -45,9 +47,12 @@ final class MachineTap {
   private var wires = [Wire]()
   private(set) var times = [Double](), values = [Double]()
   private var since = 0.0
+  /// The column of what burns in the exhaust, which is known only when the tick is over.
+  private let late: Int?
 
   /// Nil where the machine has no such thing.
   init(_ signs: [MachineSign], in group: MachineGroup) {
+    late = signs.firstIndex(of: .afterBurn)
     wires = signs.map { sign in
       switch sign {
       case .pressure(let i): group.gas(i).map { .number($0.state + 7) } ?? .nothing
@@ -67,6 +72,7 @@ final class MachineTap {
       case .force(let i):
         group.holder(i).map { s, k in .mean(s.hear(), (0..<s.nr).filter { s.rows[$0].coupling == k }) } ?? .nothing
       case .control(let i): group.acting(i).map { .number($0) } ?? .nothing
+      case .afterBurn: .nothing
       }
     }
   }
@@ -105,7 +111,10 @@ final class MachineTap {
       values.append(v)
     }
   }
-  func told(_ seconds: Double, frame: MachinePlacement?) -> MachineTold { MachineTold(seconds: seconds, times: times, width: wires.count, frame: frame, values: values) }
+  func told(_ seconds: Double, frame: MachinePlacement?, _ burns: (before: AfterBurn, after: AfterBurn)?) -> MachineTold {
+    if let late, let burns { for (i, t) in times.enumerated() { values[i * wires.count + late] = burns.after.burning(at: t, of: seconds, before: burns.before) } }
+    return MachineTold(seconds: seconds, times: times, width: wires.count, frame: frame, values: values)
+  }
 }
 
 extension MachineGroup {
