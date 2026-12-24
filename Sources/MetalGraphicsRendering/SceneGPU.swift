@@ -106,8 +106,8 @@ public struct SceneDrawOptions: Equatable, Sendable {
   /// Objects that are not drawn and cast no shadow or reflection. They stay in the scene, so hiding and
   /// showing them prepares no geometry again.
   public var hidden: Set<UUID> = []
-  /// Whether a path-traced sample is added to the ones before it although the objects have moved: how a
-  /// picture is taken while its shutter is open. Objects that bend, and other objects, begin it again.
+  /// Whether a path-traced sample is added to the ones before it although the objects or the camera have moved: how
+  /// a picture is taken while its shutter is open. Objects that bend, and other objects, begin it again.
   public var blends = false
   public init(shading: SceneShading = .lit, grid: Bool = true) {
     self.shading = shading
@@ -828,7 +828,7 @@ public final class SceneGPU {
     settings.exposure = 0
     settings.tone = .classic
     let blends = blending && !topologyChanged && !posed && lastScene != nil
-    if options.shading != .lit || !active || settings != lastSettings || (!blends && lastScene != scene) || hiddenChanged || lastCamera != camera || lastSize != pixelSize {
+    if options.shading != .lit || !active || settings != lastSettings || (!blends && (lastScene != scene || lastCamera != camera)) || hiddenChanged || lastSize != pixelSize {
       sampleCount = 0
       mirrorRested = !changing
       mirrorTurns = 0

@@ -339,7 +339,7 @@ final class StudioGPUTests: XCTestCase {
     var scene = RenderScene(objects: [lamp], lights: [])
     scene.world = StudioWorld()
     scene.world?.strength = 0
-    let camera = OrbitCamera(target: .zero, yaw: 0, pitch: 0)
+    var camera = OrbitCamera(target: .zero, yaw: 0, pitch: 0)
     var options = SceneDrawOptions(grid: false)
     options.studio.mode = .pathTraced
     /// The light at the left and at the right of the picture.
@@ -359,6 +359,11 @@ final class StudioGPUTests: XCTestCase {
     XCTAssertEqual(gpu.sampleCount, 2)
     XCTAssertEqual(both.0, 0.5, accuracy: 0.02)
     XCTAssertEqual(both.1, 0.5, accuracy: 0.02)
+    // The camera may go along: the light is then where it was in the picture.
+    camera = OrbitCamera(target: [1.5, 0, 0], yaw: 0, pitch: 0)
+    XCTAssertEqual(try shot(0).0, 2 / 3, accuracy: 0.02)
+    XCTAssertEqual(gpu.sampleCount, 3)
+    camera = OrbitCamera(target: .zero, yaw: 0, pitch: 0)
     // Another object begins the picture again.
     scene.objects.append(SceneObject(shape: .sphere))
     _ = try shot(1.5)
