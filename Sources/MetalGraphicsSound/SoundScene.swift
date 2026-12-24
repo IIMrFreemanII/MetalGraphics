@@ -50,6 +50,7 @@ public enum SoundScene {
     guard count > 0 else { return }
     let steps = (count + hop - 1) / hop
     player.track.reading { tape in
+      guard tape.any else { return }
       var reads = [Double](repeating: 0, count: steps + 1), louds = reads, times = reads, ticks = [Int](repeating: 0, count: steps + 1), sound = [Float]()
       for k in 0...steps {
         let at = from + (to - from) * Double(min(count, k * hop)) / Double(count)

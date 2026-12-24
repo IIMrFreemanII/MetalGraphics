@@ -35,7 +35,9 @@ public final class SoundTrack: @unchecked Sendable {
   }
   private var segments = [Segment](), voice, spare: MachineSounds
   /// By tick, the machine's own seconds when it begins, and where every source is then.
-  private var begins = [0.0], places = [SIMD3<Double>]()
+  private var begins = [0.0], places = [SIMD3<Double>](), frames = [SIMD3<Double>]()
+  /// What the voice remembered before the last ticks: whoever steers changes only those.
+  private var recent = [(tick: Int, state: MachineSounds.State)]()
   private var turns = 0, kept = 0
 
   /// Nil when the machine makes no sound.
@@ -71,21 +73,38 @@ public final class SoundTrack: @unchecked Sendable {
     let k = first / Self.ticks
     for s in segments[(k + 1)...] { kept -= Self.size(s.samples) }
     segments.removeSubrange((k + 1)...)
+    recent.removeAll { $0.tick > first }
+    if let (tick, state) = recent.last, tick > k * Self.ticks, segments[k].samples != nil {
+      let count = state.clock - segments[k].first
+      kept -= Self.size(segments[k].samples)
+      for s in sources.indices { segments[k].samples![s].removeLast(segments[k].samples![s].count - count) }
+      kept += Self.size(segments[k].samples)
+      voice.load(state)
+      begins.removeSubrange((tick + 1)...)
+      places.removeSubrange((tick * sources.count)...)
+      if !frames.isEmpty { frames.removeSubrange(tick...) }
+      return
+    }
     kept -= Self.size(segments[k].samples)
     voice.load(segments[k].state)
     let state = segments[k].state, start = segments[k].first
     segments[k] = Segment(state: state, samples: sources.map { _ in [] }, first: start)
     begins.removeSubrange((k * Self.ticks + 1)...)
     places.removeSubrange((k * Self.ticks * sources.count)...)
+    if !frames.isEmpty { frames.removeSubrange((k * Self.ticks)...) }
+    recent.removeAll()
   }
   private static func size(_ samples: [[Float16]]?) -> Int { (samples ?? []).reduce(0) { $0 + $1.count * 2 } }
 
   private func add(_ told: MachineTold) {
-    let tick = begins.count - 1
+    let tick = begins.count - 1, state = voice.state
     if tick % Self.ticks == 0 {
-      segments.append(Segment(state: voice.state, samples: sources.map { _ in [] }, first: voice.clock))
+      segments.append(Segment(state: state, samples: sources.map { _ in [] }, first: voice.clock))
       forget()
     }
+    recent.append((tick, state))
+    if recent.count > 12 { recent.removeFirst() }
+    if let frame = told.frame { frames.append(frame.position) }
     voice.play(told, from: begins[tick]) { count, sample in
       for s in sources.indices { segments[segments.count - 1].samples![s].append(contentsOf: UnsafeBufferPointer(start: sample + s * MachineSounds.most, count: count)) }
       kept += count * 2 * sources.count
@@ -115,12 +134,23 @@ public final class SoundTrack: @unchecked Sendable {
     forget()
   }
 
+  /// How far a vehicle has gone from where it began at a place on the time line, in ticks, in the space of its machine. Zero for what stands.
+  public func journey(at tick: Double) -> SIMD3<Double> {
+    lock.withLock {
+      guard frames.count > 1 else { return .zero }
+      let i = max(0, min(frames.count - 2, Int(tick)))
+      return frames[i] + (frames[i + 1] - frames[i]) * min(1, max(0, tick - Double(i)))
+    }
+  }
+
   // MARK: What a listener needs
 
   /// Runs with nothing else changing it.
   func reading<T>(_ body: (borrowing Reader) -> T) -> T { lock.withLock { body(Reader(track: self)) } }
   struct Reader: ~Copyable {
     fileprivate let track: SoundTrack
+    /// Whether anything is known of it.
+    var any: Bool { track.begins.count > 1 }
     /// The machine's own time at a place on the time line, in ticks.
     func time(at tick: Double) -> Double {
       let b = track.begins, last = b.count - 1, i = max(0, min(last - 1, Int(tick)))

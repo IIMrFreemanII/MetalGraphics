@@ -30,7 +30,8 @@ final class MachineSounds {
   private(set) var clock = 0
 
   struct State {
-    fileprivate let memory: [Double], engine: EngineSound?, rows: [Double], times: SIMD4<Double>, had: Int, short: [Double], since: Double, clock: Int
+    fileprivate let memory: [Double], engine: EngineSound?, rows: [Double], times: SIMD4<Double>, had: Int, short: [Double], since: Double
+    let clock: Int
   }
   var state: State { State(memory: memory.snapshot, engine: engine?.sound, rows: rows, times: times, had: had, short: short, since: since, clock: clock) }
   func load(_ s: State) {
