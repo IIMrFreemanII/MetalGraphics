@@ -65,6 +65,25 @@ final class SpectrumViewTests: XCTestCase {
     XCTAssertEqual(view.height(1000), 0.5, accuracy: 1e-6)
   }
 
+  /// Its ground and the lines at 100 Hz, 1 and 10 kHz go from edge to edge.
+  func testItsGroundAndItsLinesGoAllTheWay() {
+    let s = store(), view = SpectrumView("Sound", s)
+    let h = UIHarness(size: SIMD2(200, 120)) { view.frame(width: 200, height: 120).background(.destructive) }
+    s.append([Float](repeating: 0, count: 40))
+    h.settle()
+    let image = h.snapshot(), data = image.dataProvider!.data! as Data, scale = image.width / 200
+    func color(_ x: Int, _ y: Int) -> [UInt8] {
+      let at = y * image.bytesPerRow + (x * scale + scale / 2) * image.bitsPerPixel / 8
+      return [data[at], data[at + 1], data[at + 2]]
+    }
+    let ground = color(100, 20 * scale)
+    for (x, y) in [(1, 1), (198, 1), (1, 118), (198, 118)] { XCTAssertEqual(color(x, y * scale), ground, "\(x), \(y)") }
+    // Where the line at 1 kHz is, at both sides alike.
+    let rows = (55 * scale..<65 * scale).filter { color(60, $0) != ground }
+    XCTAssertFalse(rows.isEmpty)
+    for y in rows { XCTAssertEqual(color(190, y), color(60, y)) }
+  }
+
   func testItDrawsOnlyWhenAColumnComes() {
     let s = store()
     let h = UIHarness(size: SIMD2(200, 120)) { SpectrumView("Sound", s).frame(width: 200, height: 120) }

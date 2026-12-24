@@ -217,7 +217,7 @@ public final class SpectrumView: UIRenderableElement, AutomationLabelled {
       let c = renderer.resolve(role)
       return c.withAlpha(c.w * alpha * opacity)
     }
-    renderer.draw(square: Square(position: origin, size: whole, color: color(.contentBackground)))
+    renderer.draw(square: Square(position: origin + whole * 0.5, size: whole, color: color(.contentBackground)))
     guard !shown.isEmpty, let picture else {
       let t = text(placeholder)
       renderer.draw(textLayout: t, at: origin + (whole - t.size * s) * 0.5, color: color(.tertiaryLabel), scale: s)
@@ -237,7 +237,7 @@ public final class SpectrumView: UIRenderableElement, AutomationLabelled {
     // Frequencies that one knows.
     for (hertz, name) in [(100.0, "100"), (1000, "1k"), (10_000, "10k")] where store.hertz.contains(hertz) {
       let y = origin.y + height(hertz) * whole.y, t = text(name)
-      renderer.draw(square: Square(position: float2(origin.x, y), size: float2(whole.x, 0.5 * s), color: color(.separator)))
+      renderer.draw(square: Square(position: float2(origin.x + whole.x * 0.5, y), size: float2(whole.x, 0.5 * s), color: color(.separator)))
       renderer.draw(textLayout: t, at: float2(origin.x + 4 * s, y - t.size.y * s - 1 * s), color: color(.secondaryLabel), scale: s)
     }
     // Every line in at most a hundred pieces, between the same columns while it goes to the left.
