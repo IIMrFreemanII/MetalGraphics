@@ -63,10 +63,12 @@ public struct MachineCorner: Equatable, Sendable {
   public var spring: MachineCoilover
   public var tyre: MachineTyre
   public var brakes: [MachineWheelBrake]
+  /// What the brakes rub on. Without, they hold the same however hot they would be.
+  public var disc: MachineDisc?
   public init(
     wheel: Int, lower: Int, upper: Int, lowerBall: SIMD3<Double>, upperBall: SIMD3<Double>, rodOuter: SIMD3<Double>, rodInner: SIMD3<Double>,
     steers: Bool = false, mass: Double, center: SIMD3<Double>, inertia: simd_double3x3, spring: MachineCoilover, tyre: MachineTyre,
-    brakes: [MachineWheelBrake] = []
+    brakes: [MachineWheelBrake] = [], disc: MachineDisc? = nil
   ) {
     self.wheel = wheel
     self.lower = lower
@@ -82,6 +84,7 @@ public struct MachineCorner: Equatable, Sendable {
     self.spring = spring
     self.tyre = tyre
     self.brakes = brakes
+    self.disc = disc
   }
 }
 
@@ -261,6 +264,8 @@ public struct MachineVehicle: Equatable, Sendable {
     public var touch: SIMD3<Double>?
     /// Nil for a tyre that does not warm up.
     public var warmth: Warmth?
+    /// Nil for a brake that does not warm up.
+    public var disc: Disc?
   }
   /// How warm a tyre is.
   public struct Warmth: Equatable, Sendable {
@@ -272,6 +277,11 @@ public struct MachineVehicle: Equatable, Sendable {
     public var burns: Double
     /// J that it was given since it started, and gave away.
     public var made, given: Double
+  }
+  /// How warm a brake's disc is.
+  public struct Disc: Equatable, Sendable {
+    /// °C, and the J that it was given since it started and gave away.
+    public var celsius, made, given: Double
   }
   public var corners: [Corner]
   /// Along the frame's axes: its speed, how fast it turns, and how fast both change. The speed is that of the frame's own origin.

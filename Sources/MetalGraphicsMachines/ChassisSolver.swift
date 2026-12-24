@@ -87,8 +87,8 @@ final class ChassisSolver {
   static let place = 0, turn = 3
   let oU, oA, oQ, oCorner, oGround, oTime: Int
   /// What a corner remembers: its tread's springs, the wheel's turn as the frame sees it, its upright's turn, and to be read
-  /// its load, slip, force and use, what the brake held, where it touches, and how warm the tyre is.
-  static let bristle = 0, seen = 2, whole = 3, shown = 7, brake = 13, spot = 14, warm = 17, cornerSize = 17 + TyreHeat.size
+  /// its load, slip, force and use, what the brake held, where it touches, and how warm the tyre and the disc are.
+  static let bristle = 0, seen = 2, whole = 3, shown = 7, brake = 13, spot = 14, warm = 17, disc = 17 + TyreHeat.size, cornerSize = 17 + TyreHeat.size + BrakeHeat.size
 
   private struct CornerPlan {
     let linkage: LinkagePlan
@@ -100,6 +100,7 @@ final class ChassisSolver {
     let rate, bump, rebound, shortest, longest, stop: Double
     var free: Double
     let brakes: [MachineWheelBrake]
+    let disc: MachineDisc?
     let steers: Bool
     /// The upper arm's hinge, to be read.
     let highPivot, highAxis, highArm: V3
@@ -171,6 +172,11 @@ final class ChassisSolver {
         guard b.torque >= 0 else { throw MachineError("The brake of \(wheel.name) needs a torque of zero or more.") }
         try control(b.control)
       }
+      if let d = k.disc {
+        guard min(d.mass, d.area, d.across, d.fall) > 0, min(d.keeps, d.glows) >= 0, d.best > 20, (0...1).contains(d.fades) else {
+          throw MachineError("The disc of \(wheel.name) needs a weight and a size.")
+        }
+      }
       // An arm weighs at its ball what it takes to swing it; the rest hangs on the frame.
       func arm(_ a: MachineBody, _ ball: V3) -> Double {
         let axis = simd_normalize(a.axis), out = a.turn.inverse.act(ball - a.place), far = simd_length(out - axis * simd_dot(out, axis))
@@ -192,7 +198,7 @@ final class ChassisSolver {
       let plan = CornerPlan(
         linkage: LinkagePlan(lower: lower, upper: upper, corner: k, rack: k.steers ? slide : nil), tyre: t, mass: all, center: middle - k.lowerBall, inertia: inertia,
         hub: hub - k.lowerBall, axle: axle, spin: spin, springTop: k.spring.top, springArm: k.spring.bottom - lower.place, rate: k.spring.rate, bump: k.spring.bump,
-        rebound: k.spring.rebound, shortest: long - k.spring.inward, longest: long + k.spring.outward, stop: k.spring.stop, free: k.spring.free ?? long, brakes: k.brakes,
+        rebound: k.spring.rebound, shortest: long - k.spring.inward, longest: long + k.spring.outward, stop: k.spring.stop, free: k.spring.free ?? long, brakes: k.brakes, disc: k.disc,
         steers: k.steers, highPivot: upper.place, highAxis: high, highArm: Self.square(k.upperBall - upper.place, high), reach: simd_length(k.lowerBall - lower.place))
       let p = plan.linkage.pose(0, 0, 0, 0, from: simd_quatd(ix: 0, iy: 0, iz: 0, r: 1))
       guard p.closed, simd_length(p.armTurn).isFinite, simd_length(p.armTurn) < 100, simd_length(p.rackTurn) < 1000 else {
@@ -329,6 +335,7 @@ final class ChassisSolver {
         let start = heat.cold.map { controls[$0] > 0.5 } == true ? heat.around : heat.start
         (memory[Self.warm + TyreHeat.tread], memory[Self.warm + TyreHeat.inside]) = (start, start)
       }
+      if let d = corners[i].disc { memory[Self.disc + BrakeHeat.disc] = d.start }
     }
     pose()
     stand()
@@ -659,9 +666,21 @@ final class ChassisSolver {
 
   /// Brakes hold with what they have, and no more than it takes to stop a wheel within the step.
   private func brake(_ h: Double) {
+    rub(h)
+    for i in 0..<count {
+      guard let d = corners[i].disc else { continue }
+      let memory = state + oCorner + i * Self.cornerSize
+      // The speed in the middle of the step, as the torque works on it.
+      let turns = state[oU + 2 * i + 1] + h / 2 * x[2 * i + 1]
+      BrakeHeat.step(d, memory + Self.disc, rubs: abs(memory[Self.brake] * turns), air: simd_length(V3(half[b0], half[b0 + 1], half[b0 + 2])), h)
+    }
+  }
+  /// The part of its torque that a brake has as warm as it is.
+  private func holds(_ i: Int) -> Double { corners[i].disc.map { BrakeHeat.hold($0, state[oCorner + i * Self.cornerSize + Self.disc + BrakeHeat.disc]) } ?? 1 }
+  private func rub(_ h: Double) {
     var any = false
     for i in 0..<count {
-      let most = corners[i].brakes.reduce(0) { $0 + $1.torque * max(0, acting[$1.control]) } * h
+      let most = corners[i].brakes.reduce(0) { $0 + $1.torque * max(0, acting[$1.control]) } * holds(i) * h
       load[2 * i + 1] = most
       load[2 * i] = 0
       state[oCorner + i * Self.cornerSize + Self.brake] = 0
@@ -729,16 +748,23 @@ final class ChassisSolver {
     let between = Self.square(mean(front) - mean(rear), up), base = simd_length(between)
     return base > 0.1 ? ((mean(front) + mean(rear)) / 2, between / base, base) : nil
   }()
-  /// How far the front wheels turn to the left for all of the steering, how much all of the brake slows it, and its grip at the start.
-  private(set) lazy var handling: (steers: Double, stops: Double, grip: Double) = {
+  /// How far the front wheels turn to the left for all of the steering, its weight, and its grip at the start.
+  private(set) lazy var handling: (steers: Double, mass: Double, grip: Double) = {
     let front = corners.indices.filter { corners[$0].steers }, still = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
     var turn = 0.0
     if let r = rack {
       for i in front { turn += simd_dot(corners[i].linkage.pose(0, 0, 0, 0, from: still).rackTurn, ground.up) * r.travel / Double(front.count) }
     }
     let all = baseMass + (cargo?.mass ?? 0) + corners.reduce(0) { $0 + $1.mass }
-    return (turn, corners.reduce(0) { $0 + $1.brakes.reduce(0) { $0 + $1.torque } / $1.tyre.radius } / all, corners.map { k in k.tyre.grip * (k.tyre.heat.map { TyreHeat.hold($0, $0.start) } ?? 1) }.min() ?? 1)
+    return (turn, all, corners.map { k in k.tyre.grip * (k.tyre.heat.map { TyreHeat.hold($0, $0.start) } ?? 1) }.min() ?? 1)
   }()
+  /// How much all of a brake slows it, as warm as its discs are.
+  func stops(by control: Int?) -> Double {
+    (0..<count).reduce(0) { sum, i in
+      let k = corners[i]
+      return sum + k.brakes.reduce(0) { $0 + ($1.control == control ? $1.torque : 0) } * holds(i) / k.tyre.radius
+    } / handling.mass
+  }
   /// What its tyres hold as warm as they are.
   var grip: Double {
     (0..<count).map { i in
@@ -776,7 +802,11 @@ final class ChassisSolver {
           }
           return .init(
             upright: MachinePlacement(position: p.at - p.turn * spec.corners[i].lowerBall, turn: p.whole), lift: simd_dot(p.at + p.turn * k.hub - k.linkage.pivot, ground.up) - drawn[i],
-            spring: spring(i, state[oQ + 2 * i]).long, load: g[0], slip: [g[1], g[2]], force: [g[3], g[4]], use: g[5], touch: g[0] > 0 ? vector(memory + Self.spot) : nil, warmth: warmth)
+            spring: spring(i, state[oQ + 2 * i]).long, load: g[0], slip: [g[1], g[2]], force: [g[3], g[4]], use: g[5], touch: g[0] > 0 ? vector(memory + Self.spot) : nil, warmth: warmth,
+            disc: k.disc.map { _ in
+              let m = memory + Self.disc
+              return .init(celsius: m[BrakeHeat.disc], made: m[BrakeHeat.made], given: m[BrakeHeat.given])
+            })
         }, speed: v, turning: w, faster: vector(last + b0) + simd_cross(w, v), swinging: vector(last + b0 + 3), hands: hands, ground: (0..<ground.fixed).map { state[oGround + $0] }))
   }
   /// A wheel's, an arm's or the rack's place and speed.

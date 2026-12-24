@@ -597,7 +597,12 @@ struct MachineBuild: Sendable {
                 road: Double($0.road), keeps: Double($0.keeps), best: Double($0.best), range: Double($0.range), crumbles: Double($0.crumbles), filled: Double($0.filled),
                 cold: slot($0.cold))
             }),
-          brakes: try w.brakes.map { MachineWheelBrake(Double($0.torque), control: try slot($0.control)!) })
+          brakes: try w.brakes.map { MachineWheelBrake(Double($0.torque), control: try slot($0.control)!) },
+          disc: w.disc.map {
+            MachineDisc(
+              mass: Double($0.mass), area: Double($0.area), across: Double($0.across), start: Double($0.start), around: Double($0.around), keeps: Double($0.keeps),
+              glows: Double($0.glows), best: Double($0.best), gains: Double($0.gains), fades: Double($0.fades), fall: Double($0.fall))
+          })
       }
       let wheel = { (name: String) in corners.firstIndex { $0.part.wheel == name }! }
       let terrain = try grounds.map { g in

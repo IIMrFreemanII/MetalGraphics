@@ -136,6 +136,10 @@ Machine {
   than the tread while it slides: from 200 °C on it crumbles, and the crumbs carry the heat off. `cold` names a control that has it
   start as cold as the air. `machineState.vehicle.wheels[…].warmth` has `tread`, `inside`, `contact`, `pressure` and `burns`, the W
   that crumbs take. How it cools and warms is fitted to a radial tyre on a flat road ([US DOT, Table 19](https://rosap.ntl.bts.gov/view/dot/11691/dot_11691_DS1.pdf)).
+- **`Wishbones(…disc: BrakeDisc(mass: 2.3, area: 0.071, across: 0.24))`** lets the brakes warm up: 95% of what they stop goes into
+  the disc, and the air and its glow take that away. The pads hold 10% more at 400 °C than cold, and at 700 °C a third less than
+  that. `machineState.vehicle.wheels[…].disc` has its `celsius`. A wheel may have several brakes, such as a second `WheelBrake`
+  of the rear ones for a handbrake; they rub on the same disc. A `Driver` counts on the brake that is theirs.
 - **`Ground`** is any closed parts of a joint that is no part of the vehicle; a control may turn or slide that joint. Spheres
   are refused. Two that overlap both push, so keep them apart. A vehicle drawn over a slope starts standing on it.
 - **`Differential(ring, left:, right:, holds:, control:)`**: the ring turns at the mean of both, which share its torque. `holds` is

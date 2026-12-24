@@ -39,9 +39,11 @@ public struct Wishbones: Codable, Equatable, Sendable {
   public let coilover: Coilover
   public let tyre: Tyre
   public let brakes: [WheelBrake]
+  /// What the brakes rub on. Without, they hold the same after any number of stops.
+  public let disc: BrakeDisc?
   public init(
     wheel: String, upright: String, lower: String, upper: String, lowerBall: SIMD3<Float>, upperBall: SIMD3<Float>, rodInner: SIMD3<Float>,
-    rodOuter: SIMD3<Float>, steers: Bool = false, coilover: Coilover, tyre: Tyre, brakes: [WheelBrake] = []
+    rodOuter: SIMD3<Float>, steers: Bool = false, coilover: Coilover, tyre: Tyre, brakes: [WheelBrake] = [], disc: BrakeDisc? = nil
   ) {
     self.wheel = wheel
     self.upright = upright
@@ -55,6 +57,7 @@ public struct Wishbones: Codable, Equatable, Sendable {
     self.coilover = coilover
     self.tyre = tyre
     self.brakes = brakes
+    self.disc = disc
   }
 }
 /// A spring around a damper, from the frame to the lower arm.
@@ -141,6 +144,27 @@ public struct WheelBrake: Codable, Equatable, Sendable {
   public init(_ torque: Float, control: String) {
     self.torque = torque
     self.control = control
+  }
+}
+/// A brake's disc, which stops warm and air cools, by the numbers of `MachineDisc`. Its pads hold best when it is hot, and fade when
+/// it is too hot.
+public struct BrakeDisc: Codable, Equatable, Sendable {
+  public let mass, area, across, start, around, keeps, glows, best, gains, fades, fall: Float
+  public init(
+    mass: Float, area: Float, across: Float, start: Float = 20, around: Float = 20, keeps: Float = 0.95, glows: Float = 0.55, best: Float = 400, gains: Float = 0.1,
+    fades: Float = 1.0 / 3, fall: Float = 300
+  ) {
+    self.mass = mass
+    self.area = area
+    self.across = across
+    self.start = start
+    self.around = around
+    self.keeps = keeps
+    self.glows = glows
+    self.best = best
+    self.gains = gains
+    self.fades = fades
+    self.fall = fall
   }
 }
 /// A bar that twists when one of two wheels rises more than the other: N/m at each wheel for the difference.

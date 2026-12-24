@@ -535,7 +535,7 @@ public final class MachineGroup {
       let grip = c.grip, (p, k) = bodies[d.engine], s = parts[p].solver, box = parts.first { $0.solver.dogCount > 0 }?.solver
       Drive.go(
         d, .init(engine: abs(s.state[s.oU + s.bodies[k].freedom]), gear: box?.gearIn() ?? 0, speed: seen.speed, place: seen.place, way: seen.way, turning: seen.turning),
-        .init(base: a.base, steers: c.handling.steers, stops: c.handling.stops, side: d.bends * grip * 9.81, holds: grip / c.handling.grip), course, up: c.ground.up, waiting: settling, mind: mind, given: given, h)
+        .init(base: a.base, steers: c.handling.steers, stops: c.stops(by: d.brake), side: d.bends * grip * 9.81, holds: grip / c.handling.grip), course, up: c.ground.up, waiting: settling, mind: mind, given: given, h)
     } else { mind[Drive.phase] = Drive.off }
     for (i, v) in Self.worked(d, mind) {
       let value = on ? v : given[i]
