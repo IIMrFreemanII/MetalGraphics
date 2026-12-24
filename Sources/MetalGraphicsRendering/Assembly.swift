@@ -440,6 +440,22 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     }
   }
 
+  /// The box about each of some parts with all at rest, in the space in which its machine says where things are, as `MachineVoice` does.
+  public func machineBounds(of parts: Set<String>) -> [String: (min: SIMD3<Float>, max: SIMD3<Float>)] {
+    let base = machine?.drawn.map(\.matrix.inverse) ?? matrix_identity_float4x4
+    var out = [String: (min: SIMD3<Float>, max: SIMD3<Float>)]()
+    for p in placements where parts.contains(p.key) {
+      let box = p.mesh?.bounds ?? (min: SIMD3(repeating: -0.5), max: SIMD3(repeating: 0.5)), m = base * inverseBinds[p.parent].inverse * p.local.matrix
+      var low = SIMD3<Float>(repeating: .infinity), high = -low
+      for k in 0..<8 {
+        let q = m * SIMD4(SIMD3(k & 1 == 0 ? box.min.x : box.max.x, k & 2 == 0 ? box.min.y : box.max.y, k & 4 == 0 ? box.min.z : box.max.z) * p.size, 1)
+        (low, high) = (simd_min(low, SIMD3(q.x, q.y, q.z)), simd_max(high, SIMD3(q.x, q.y, q.z)))
+      }
+      out[p.key] = (low, high)
+    }
+    return out
+  }
+
   /// The scene object that a part is drawn as, for the assembly placed as object `root`. What is
   /// attached to a socket is the part "@socket/" and the socket's name.
   public static func objectID(of part: String, in root: UUID) -> UUID {
@@ -735,6 +751,13 @@ public final class AssemblyPose {
     }
     release()
   }
+  /// The machine that runs in it, for what follows it along the timeline, as its sound does.
+  public var machine: MachineRun? { run }
+  /// From the space in which a machine says where its parts are, `MachineVoice`, to the scene.
+  public func machinePlace(_ root: SceneTransform) -> simd_float4x4 {
+    guard let stood, instance.definition.machine?.model.chassis != nil else { return root.matrix }
+    return (surroundings.isEmpty ? root : stood.root).matrix * stood.drawn.matrix
+  }
   /// What the machine did where it was last shown.
   var shown: (MachineReading, Int)? { seen.map { ($0.reading, $0.tick) } }
   /// Steers a machine by hand: from each sample's tick on, until the next.
@@ -839,9 +862,25 @@ public final class AssemblyPose {
     }
   }
   private var smoke = [SmokePuff]()
-  /// Shows in a scene what this vehicle does to the ground: water as deep as it drives through, the marks of its tyres, and their smoke. Marks lie on
+  /// Whether this machine leaves anything in a scene: `leaveTraces`.
+  public var leaves: Bool { instance.definition.isVehicle || run?.model.voice.engine != nil }
+  /// Shows in a scene the fire at this machine's exhaust, and what a vehicle does to the ground: water as deep as it drives through, the marks of its tyres, and their smoke. Marks lie on
   /// what is marked as ground and, where nothing is, on planes that lie level where it stands.
   public func leaveTraces(in scene: inout RenderScene) {
+    if let seen, let run, let last {
+      smoke.removeAll(keepingCapacity: true)
+      run.flames(at: seen.tick, into: &smoke)
+      if !smoke.isEmpty {
+        // Its places go with the frame of a vehicle.
+        if seen.reading.vehicle != nil, let frame = seen.reading.base {
+          for i in smoke.indices {
+            let b = smoke[i].ball, p = SIMD3<Float>(frame.position + frame.turn.act(SIMD3<Double>(Double(b.x), Double(b.y), Double(b.z))))
+            smoke[i].ball = SIMD4(p, b.w)
+          }
+        }
+        scene.traces.append(RoadTraces(trail: nil, marks: 0, smoke: smoke, seconds: Float(seen.tick) / 120, place: machinePlace(last)))
+      }
+    }
     guard let seen, let vehicle = seen.reading.vehicle, let run, let last, let drawn = stood?.drawn else { return }
     let depth = vehicle.water
     run.smoke(at: seen.tick, into: &smoke)
@@ -850,7 +889,7 @@ public final class AssemblyPose {
       let root = surroundings.isEmpty ? last : stood!.root
       scene.traces.append(RoadTraces(trail: trail, marks: count, smoke: smoke, seconds: smoke.isEmpty ? 0 : Float(seen.tick) / 120, place: root.matrix * drawn.matrix))
     }
-    let marks = !scene.traces.isEmpty
+    let marks = scene.traces.contains { $0.trail != nil }
     guard depth > 0 || marks else { return }
     let marked = surroundings.groundIDs
     for i in scene.objects.indices {

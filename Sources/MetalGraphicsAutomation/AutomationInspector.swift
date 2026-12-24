@@ -220,6 +220,10 @@ final class AutomationInspector: @unchecked Sendable {
                "split": .number(Double(viewer.split))]
     }
     else if let painter = element as? MaskPainter { value = ["strokes": .number(Double(painter.strokes.count))] }
+    else if let spectrum = element as? SpectrumView {
+      value = ["columns": .number(Double(spectrum.store.count)), "loudest": spectrum.store.loudest.map { .number($0) } ?? .null,
+               "marks": .object(Dictionary(spectrum.store.last.map { ($0.name, .number($0.hertz)) }) { $1 })]
+    }
     else if let player = element as? MediaPlayer {
       value = ["kind": .string(player.kind.rawValue), "playing": .bool(player.isPlaying),
                "position": .number(player.position), "duration": .number(player.duration)]

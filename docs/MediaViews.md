@@ -1,11 +1,12 @@
 # Media views
 
-Four retained elements for looking at results, built for AIStudio's results pane, viewer and
+Four retained elements for looking at results and one for looking at sound. The four were built for AIStudio's results pane, viewer and
 mask editor (`../AIStudio/docs/metalgraphics-migration-plan.md`, phase 2):
 - `ImageViewer`: zoom, pan and compare.
 - `MaskPainter`: paints an inpainting mask.
 - `MediaPlayer`: plays audio or video.
 - `Waveform`: draws an audio file's loudness.
+- `SpectrumView`: draws what is heard, by frequency, as it goes on (built for the Renderer).
 
 Their stories are in the Storybook's *Media* group (`Sources/Storybook/Stories/MediaStories.swift`).
 
@@ -136,6 +137,27 @@ player's actions are `play`, `pause`, `toggle`, `seek(to:)` and `seek(fraction:)
 `Waveform` is the bars alone: a history row's thumbnail, or a seek bar when it has `onSeek`.
 `WaveformDrawing.draw` draws them in any `Graphics2D`.
 
+## SpectrumView
+
+```swift
+let store = SpectrumStore(rows: 160, columns: 400, seconds: 10, hertz: 25...16_000)
+SpectrumView("Spectrum", store, placeholder: "Play to see the sound")
+store.append(levels, marks: [.init("Firing", hertz: 120)])     // dB by row, from any thread
+```
+
+A sound's last moments: time from left to right with the newest at the right edge, frequencies
+upwards in equal steps for the ear, the louder the stronger, in the first chart colour. Lines at
+100, 1k and 10k Hz. A `Mark` says where something should be heard; the marks of one name make a
+line with that name at its end, so one sees whether the sound follows it.
+
+`MetalGraphicsSound`'s `SoundSpectrum` makes such columns, forty a second, from samples; any other
+source of levels will do.
+
+**Cost.** A column that comes writes a strip of one texel by `rows` into the texture and draws two
+pictures and at most a hundred strokes per line; the store keeps `rows × columns` bytes. With no
+new column nothing runs. The texture is a ring, with a few columns to spare, so that no column is
+written that a frame on its way to the screen reads.
+
 ## Automation
 
 Each element is found by its label through its registry (`ImageViewer.registry`,
@@ -153,10 +175,11 @@ By label:
 | MediaPlayer (audio) | the button (`MediaPlayButton`) | `Play` or `Pause` | |
 | MediaPlayer (audio) | the waveform (`Waveform`) | `label waveform` | the position as a share |
 | MediaPlayer (video) | a `NativeView` | the player's label | |
+| SpectrumView | itself | its label | `columns`, `loudest` in Hz, `marks` by name in Hz |
 
 ## Not yet
 
-- No immediate counterparts (`ImmediateStorybookTests.ParityTests` exempts the four); they wait
+- No immediate counterparts (`ImmediateStorybookTests.ParityTests` exempts the five); they wait
   until an immediate app needs them.
 - The viewer's split has no zoom of its own beyond the shared one.
 - The painter does not zoom.

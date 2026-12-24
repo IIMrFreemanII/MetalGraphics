@@ -1299,12 +1299,12 @@ public final class SceneGPU {
 
   /// Marks on the road go to the shaders as they come: only new ones are taken over.
   private func showTraces(_ scene: RenderScene, _ config: inout StudioConfig, _ slot: FrameSlot) throws {
-    guard !scene.traces.isEmpty else {
+    guard scene.traces.contains(where: { $0.trail != nil }) else {
       skids = []
       return
     }
     try timed("skid marks") {
-      let shown = scene.traces.prefix(Self.mostTrails)
+      let shown = scene.traces.compactMap { t in t.trail.map { (trail: $0, marks: t.marks, place: t.place) } }.prefix(Self.mostTrails)
       skids = try shown.map { t in try skids.first { $0.trail === t.trail } ?? SkidStore(t.trail, device: device, frames: slots.count) }
       var trails = [SkidStore.Uniform]()
       for (store, t) in zip(skids, shown) {

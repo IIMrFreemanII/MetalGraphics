@@ -161,8 +161,8 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
 - **`Image(icon: .folder)`**: the design's glyphs (`ThemeIcon`: chevrons, folder, document,
   magnifier, cross, up-down arrows, check, `compare` and `save`, the transport glyphs `play`, `pause`,
   `stepForward`, `stepBack`, `rewind` and `record`, `nodes`, `timeline`, `study`, `orbit`, `braces`, `zoomIn`,
-  `zoomOut`, `minus`, and a rig's `mirror`, `reset`, `key`, `keyFilled`, `expand`, `loop`, `playBack`, `figure`
-  and `columns` among them), SVGs baked once into the atlas and tinted like text.
+  `zoomOut`, `minus`, and a rig's `mirror`, `reset`, `key`, `keyFilled`, `expand`, `loop`, `playBack`, `figure`,
+  `columns`, `speaker` and `speakerOff` among them), SVGs baked once into the atlas and tinted like text.
 - **`AnimatedIcon(.folder)`**: the 63 animated glyphs (`AnimatedGlyph`) of the Claude Design
   template "Animated icons": its 56 (chevrons, folder, document, trash, bell, lock, eye,
   play/pause, sort, splits, sidebars, the Swift and file-type documents, language badges…) and
@@ -261,6 +261,8 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   hairline `.border`, groups at 18% and cards at 70% of their hues, the part in view in
   `.selection` with a 1 pt `.accent` edge (AIStudio's). `docs/NodeGraph.md`.
 - **Media** (`docs/MediaViews.md`):
+  - **`SpectrumView`**: columns in `.chart(0)` on `.contentBackground`, the louder the less see-through; the
+    frequencies as `.secondaryLabel` captions at the left, marks as lines from `.chart(1)` on with their names at the end.
   - **`ImageViewer`**: the image fitted with 24 points round it under the popover shadow. The
     split's divider is 2 points of `.controlKnob` with a 28-point `.controlKnob` knob (control
     shadow) and ‹ › in `.label`. "A" and "B" sit in tooltip-glass capsules, 20 points in from the

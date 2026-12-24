@@ -1135,14 +1135,14 @@ kernel void studioWisps(texture3d<float,access::write> output [[texture(0)]],uin
  output.write(float4(mix(0.2f,2.4f,smoothstep(0.28f,0.72f,0.5f+0.46f*sum))/2.5f),at);
 }
 constexpr sampler WISPS(filter::linear,address::repeat);
-// What smoke lets through on the way from `o` along `d` to `far`, and the light that it sends back itself.
-struct Haze { float3 light; float left; };
+// What smoke lets through on the way from `o` along `d` to `far`, the light that it sends back itself, and that of fire.
+struct Haze { float3 light; float left; float3 fire; };
 // The way through a ball that is (1-r²)² dense, from its middle: `k` is how much of 1 is left for the way at that distance from the middle.
 static float inside(float k,float t) { float s=t*t; return t*(k*k+s*(-2.f/3*k+0.2f*s)); }
 // How far a ray goes that hits nothing: no infinity, which fast maths may take for anything.
 constant float NOTHING=1e6;
-// What a ray has gone through: how much, that times how far away and which way out it was.
-struct Gone { float sum=0, at=0; float3 n=0; };
+// What a ray has gone through: how much, that times how far away and which way out it was, and the light of fire.
+struct Gone { float sum=0, at=0; float3 n=0, fire=0; };
 static void through(thread Gone& g,float4 p,float3 o,float3 d,float far,constant Config& c) {
  half2 more=as_type<half2>(p.w);
  float3 way=p.xyz-o;
@@ -1155,13 +1155,19 @@ static void through(thread Gone& g,float4 p,float3 o,float3 d,float far,constant
  // All puffs share one pattern, each where the ray is in it. It rises with them. A turn hides that it repeats after 2.3 m.
  const float3x3 turned=float3x3(float3(0.36f,0.48f,-0.8f),float3(-0.8f,0.6f,0),float3(0.48f,0.64f,0.6f))*0.44f;
  float3 here=o+d*(s+0.5f*(from+to)*more.x)-float3(0,0.45f*as_type<float>(c.traces.w),0);
+ if(more.y<0) {
+  // Fire: yellow in the middle, red at its edge, and torn.
+  float glow=-2.5f*more.y*(inside(k,to)-inside(k,from))*c.wisps.sample(WISPS,turned*here*3.7f,level(0)).x;
+  g.fire+=glow*mix(float3(1,0.16f,0.02f),float3(1,0.62f,0.24f),saturate(1.4f*k*glow));
+  return;
+ }
  float depth=2.5f*more.y*(inside(k,to)-inside(k,from))*c.wisps.sample(WISPS,turned*here,level(0)).x;
  g.sum+=depth;
  g.at+=depth*s;
  g.n+=depth*(off+from*d);
 }
 static Haze lit(Gone g,float3 o,float3 d,constant Frame& f,constant Config& c,device const Images& pixels) {
- if(g.sum<0.001f) return {float3(0),1};
+ if(g.sum<0.001f) return {float3(0),1,g.fire};
  float3 p=o+d*(g.at/g.sum), n=g.n/max(length(g.n),1e-5f);
  // Light goes about in it so much that the far side is not dark.
  float3 light=env(normalize(n+float3(0,0.5f,0)),c,pixels);
@@ -1177,7 +1183,7 @@ static Haze lit(Gone g,float3 o,float3 d,constant Frame& f,constant Config& c,de
   }
   light+=power*(0.55f+0.45f*dot(n,wi))/M_PI_F;
  }
- return {0.85f*light,exp(-g.sum)};
+ return {0.85f*light,exp(-g.sum),g.fire};
 }
 static Haze haze(float3 o,float3 d,float far,constant Frame& f,constant Config& c,device const Images& pixels) {
  Gone gone;
@@ -1192,7 +1198,10 @@ static Haze haze(float3 o,float3 d,float far,constant Frame& f,constant Config& 
  return lit(gone,o,d,f,c,pixels);
 }
 // The same over what the viewport shows already.
-static float3 veiled(float3 shown,Haze h,constant Config& c) { return h.left<0.999f ? mix(display(h.light,c.optical.x,c.look.x),shown,h.left) : shown; }
+static float3 veiled(float3 shown,Haze h,constant Config& c) {
+ if(h.left<0.999f) shown=mix(display(h.light,c.optical.x,c.look.x),shown,h.left);
+ return h.fire.x>0 ? 1-(1-saturate(shown))*(1-display(h.fire,c.optical.x,c.look.x)) : shown;
+}
 // Whether a surface mirrors enough for the patterns in its reflection to be seen. How much of what is
 // `away` metres off runs together in it, as a power of two of FINEST.
 static bool mirrors(Mat m,float3 n,float3 view) {
@@ -1757,7 +1766,7 @@ kernel void studioSmoke(constant Frame& f [[buffer(1)]],constant Config& c [[buf
  Gone gone;
  for(uint i=0;i<words;i++)
   for(uint bits=atomic_load_explicit(&near[i],memory_order_relaxed);bits;bits&=bits-1) through(gone,c.smoke[c.traces.y+32*i+ctz(bits)],o,d,far,c);
- if(gone.sum>=0.001f) shown.write(float4(veiled(shown.read(xy).xyz,lit(gone,o,d,f,c,pixels),c),1),xy);
+ if(gone.sum>=0.001f || gone.fire.x>0) shown.write(float4(veiled(shown.read(xy).xyz,lit(gone,o,d,f,c,pixels),c),1),xy);
 }
 
 // The key of a point as `glance` will ask for it. `blur` is 0, or from `blurred`.
@@ -1948,7 +1957,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
                     : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? least : 0.00015f);
    if(c.traces.y) {
      Haze smoke=haze(o,d,found ? distance(o,h.p) : NOTHING,f,c,pixels);
-     sum+=weight*(1-smoke.left)*smoke.light;
+     sum+=weight*((1-smoke.left)*smoke.light+smoke.fire);
      weight*=smoke.left;
    }
    if(HAIRY ? bounce+tufts>0 : bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF);

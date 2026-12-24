@@ -35,6 +35,8 @@ public struct MachineModel: Equatable, Sendable {
   /// The shafts, by their place in `couplings`, at which `MachineGroup` takes it apart: what is on either side of them
   /// goes at its own pace.
   public var cuts: [Int]
+  /// How it sounds.
+  public var voice = MachineVoice()
 
   public init(
     base: MachineBase? = nil, chassis: MachineChassis? = nil, bodies: [MachineBody], couplings: [MachineCoupling],

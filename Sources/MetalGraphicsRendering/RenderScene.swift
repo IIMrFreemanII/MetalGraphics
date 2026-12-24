@@ -1,5 +1,6 @@
 import Foundation
 import simd
+import MetalGraphicsMachines
 import MetalGraphicsPhysics
 
 /// Unit meshes centered at the origin. The plane lies in XZ. All three span one unit across.
@@ -306,6 +307,8 @@ public struct RenderScene: Equatable, Sendable {
 
   public var objects: [SceneObject]
   public var world: StudioWorld?
+  /// How much is heard of each kind of sound its machines make.
+  public var mix = SoundMix()
   /// At most `maxLights`.
   public var lights: [SceneLight]
   public var shadowsEnabled: Bool
@@ -351,16 +354,18 @@ public struct RenderScene: Equatable, Sendable {
   private struct FileContents: Codable {
     var timing: ShotTiming?
     var world: StudioWorld?
+    var mix: SoundMix?
     var version: Int
     var objects: [SceneObject]
     var lights: [SceneLight]?
     var lightDirection: SIMD3<Float>?
     var shadowsEnabled: Bool
 
-    private enum CodingKeys: String, CodingKey { case timing, world, version, objects, lights, lightDirection, shadowsEnabled, images }
-    init(timing: ShotTiming?, world: StudioWorld?, version: Int, objects: [SceneObject], lights: [SceneLight]?, shadowsEnabled: Bool) {
+    private enum CodingKeys: String, CodingKey { case timing, world, mix, version, objects, lights, lightDirection, shadowsEnabled, images }
+    init(timing: ShotTiming?, world: StudioWorld?, mix: SoundMix?, version: Int, objects: [SceneObject], lights: [SceneLight]?, shadowsEnabled: Bool) {
       self.timing = timing
       self.world = world
+      self.mix = mix
       self.version = version
       self.objects = objects
       self.lights = lights
@@ -375,6 +380,7 @@ public struct RenderScene: Equatable, Sendable {
       }
       timing = try c.decodeIfPresent(ShotTiming.self, forKey: .timing)
       world = try c.decodeIfPresent(StudioWorld.self, forKey: .world)
+      mix = try c.decodeIfPresent(SoundMix.self, forKey: .mix)
       version = try c.decode(Int.self, forKey: .version)
       objects = try c.decode([SceneObject].self, forKey: .objects)
       lights = try c.decodeIfPresent([SceneLight].self, forKey: .lights)
@@ -385,6 +391,7 @@ public struct RenderScene: Equatable, Sendable {
       var c = encoder.container(keyedBy: CodingKeys.self)
       try c.encodeIfPresent(timing, forKey: .timing)
       try c.encodeIfPresent(world, forKey: .world)
+      try c.encodeIfPresent(mix, forKey: .mix)
       try c.encode(version, forKey: .version)
       try c.encode(objects, forKey: .objects)
       try c.encodeIfPresent(lights, forKey: .lights)
@@ -420,6 +427,7 @@ public struct RenderScene: Equatable, Sendable {
     }
     scene.timing = file.timing ?? ShotTiming()
     scene.world = file.world
+    scene.mix = file.mix ?? SoundMix()
     try scene.validate()
     var shared=[UUID:AssemblyDefinition]()
     for i in scene.objects.indices {
@@ -453,7 +461,7 @@ public struct RenderScene: Equatable, Sendable {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, version: isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }

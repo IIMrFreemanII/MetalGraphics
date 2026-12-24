@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsMachines
 import MetalGraphicsRendering
 import XCTest
 import simd
@@ -22,6 +23,19 @@ final class SceneTests: XCTestCase {
     XCTAssertThrowsError(try RenderScene.load(from: file)) { error in
       XCTAssertTrue(error.localizedDescription.contains("99"))
     }
+  }
+
+  func testTheMixOfItsSoundsIsSavedWithTheScene() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    var scene = RenderScene.starter
+    try scene.save(to: file)
+    XCTAssertFalse(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("mix"), "as it was before")
+    scene.mix[.exhaust].level = -6
+    scene.mix[.wind].muted = true
+    try scene.save(to: file)
+    XCTAssertEqual(try RenderScene.load(from: file).mix, scene.mix)
+    XCTAssertEqual(try RenderScene.load(from: file), scene)
   }
 
   func testPicksClosestTransformedPrimitive() {

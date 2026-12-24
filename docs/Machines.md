@@ -261,6 +261,30 @@ the rest: `turned`, `sleeve`, `plate`, `bar`, `coil`, a cam's `lobe`, and `cut` 
 The crank is at 0 with the piston at the top between compression and power, and burns every second turn
 from there. The cams have to open the valves for that.
 
+### What it sounds like
+
+Four words of a recipe are for the sound alone; nothing moves otherwise with them (`docs/Sound.md`). Every engine and every pair of gears is heard without them, too,
+with pipes and a housing of the usual size.
+
+```swift
+Exhaust("engine", [.init(0.75, bore: 0.044), .init(0.56, bore: 0.044, can: 0.11), .init(0.06, bore: 0.04)],
+  mouth: [0.8, 0.2, -1.2], silencer: "Silencer", end: [0.8, 0.2, -0.6], way: [1, 0, 0])
+Inlet("engine", length: 0.1, bore: 0.05, mouth: [-0.4, 0.6, 0])
+GearCase("Gearbox", "gearbox", at: [0, 0, -0.2], size: 0.6)
+FrameTubes(width: 0.025, length: 6)
+```
+
+- **`Exhaust(joint, pieces, mouth:)`** is what comes after the headers, piece by piece to the open end, in metres. One with a `can` is a silencer. While the control
+  that `silencer` names is below a half, the pipe stops before the first can, at `end`. `way` is where the gas flies there.
+- **`Inlet(joint, length:, bore:, mouth:)`** is the throat in front of the chamber, and where its mouth is.
+- **`GearCase(name, joint, at:, size:)`** is a housing in which the teeth, dogs, cones and clutches next to it ring. `size` is against the block of a car's engine. Without
+  one, those beside an engine ring in its block.
+- **`FrameTubes(width:, length:)`** are the tubes of a `Chassis` that the wind goes across: they hum.
+
+**Bangs:** with the throttle shut or the ignition cut, a cylinder's charge does not all burn. What goes out unburnt gathers in the exhaust and
+catches there once that is hot enough (`AfterBurn`): it bangs, and `MachineRun.flames(at:into:)` has a flame at the open end, which few bangs reach through a silencer. `leaveTraces` puts it into the
+scene beside the tyres' smoke.
+
 ## Running it
 
 `AssemblyPose.evaluate(root, tick:, part:)` poses it, `part` of the way to the next of 120 ticks a second.

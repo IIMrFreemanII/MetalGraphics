@@ -21,6 +21,9 @@ public final class MachineRun: @unchecked Sendable {
   private var scuffs = [UnsafeMutablePointer<Scuff>]()
   private var scuff = [Scuff]()
   private var trail: SkidTrail?
+  /// What burns in an engine's exhaust, by tick. Empty without an engine.
+  private var burns = [AfterBurn]()
+  private let breathes: Bool
   /// How many ticks are known, from the first.
   private var count = 0
   private var controls: Controls
@@ -28,8 +31,10 @@ public final class MachineRun: @unchecked Sendable {
   private var goal = -1, working = false
   private var watchers = [(Int) -> Void]()
   private let width, size: Int
-  /// The controls that what it does depends on.
-  private let felt: [Int]
+  /// What somebody listens for, what it told of the last ticks, and the ticks at which it was steered another way.
+  private var heeded = [MachineSign](), tap: MachineTap?, told = [Int: MachineTold](), turns = [Int]()
+  /// The controls that what it does depends on, and those that it only looks or sounds by.
+  private let felt, shown: [Int]
 
   public init(_ model: MachineModel, controls: Controls? = nil) throws {
     self.model = model
@@ -37,6 +42,8 @@ public final class MachineRun: @unchecked Sendable {
     width = max(1, model.controls.count)
     size = solver.stateSize
     felt = model.controls.indices.filter { !model.drawn.contains($0) }
+    shown = model.drawn
+    breathes = model.couplings.contains { if case .cylinder = $0 { true } else { false } }
     if let corners = solver.chassis?.count {
       scuff = Array(repeating: .air, count: corners)
       trail = SkidTrail(corners: corners)
@@ -57,12 +64,21 @@ public final class MachineRun: @unchecked Sendable {
   public func steer(_ next: @escaping Controls, from first: Int = 0) {
     lock.withLock {
       controls = next
+      var turned = false
       for tick in max(0, first)..<max(count, first, 0) {
         next(tick, scratch)
         let old = inputs[tick / block] + (tick % block) * width
+        if shown.contains(where: { scratch[$0] != old[$0] }) {
+          for i in shown { old[i] = scratch[i] }
+          told[tick] = nil
+          if !turned { turns.append(tick) }
+          turned = true
+        }
         guard felt.allSatisfy({ scratch[$0] == old[$0] }) else {
           // The state at this tick came from the controls before it; only the first tick's also comes from its own.
           count = tick == 0 ? 0 : tick + 1
+          turns.append(tick)
+          for k in told.keys where k >= tick { told[k] = nil }
           if count > 0 { for i in 0..<width { old[i] = scratch[i] } }
           trail = trail?.cut(after: count - 1)
           break
@@ -104,6 +120,47 @@ public final class MachineRun: @unchecked Sendable {
       solver.advance(seconds(), part: part)
     }
     return (solver.read(), shown)
+  }
+
+  /// Asks it to tell these signs of every tick from now on, for `told`. None: it tells nothing. This changes nothing it does.
+  public func listen(for signs: [MachineSign]) {
+    lock.withLock {
+      guard signs != heeded else { return }
+      heeded = signs
+      tap = signs.isEmpty ? nil : MachineTap(signs, in: solver)
+      told.removeAll()
+    }
+  }
+  /// What it told on its way from a tick to the next one, or nil while it does not know that yet. Ticks that went by long ago or before
+  /// anyone listened are gone through once more.
+  public func told(from tick: Int) -> MachineTold? {
+    lock.withLock {
+      guard let tap, tick >= 0, tick + 1 < count else { return nil }
+      if let t = told[tick] { return t }
+      solver.load(from: states[tick / block] + (tick % block) * size)
+      take(inputs[tick / block] + (tick % block) * width)
+      return tell(tap, tick)
+    }
+  }
+  /// The first tick from which it went another way than what was told before, or nil. `seen` is how many changes the caller knows of.
+  public func changed(since seen: inout Int) -> Int? {
+    lock.withLock {
+      defer { seen = turns.count }
+      return seen < turns.count ? turns[seen...].min() : nil
+    }
+  }
+  /// Goes on from a tick to the next and writes down how.
+  @discardableResult private func tell(_ tap: MachineTap, _ tick: Int) -> MachineTold {
+    let seconds = seconds(), frame = solver.chassis?.frame, things = tap.things(solver)
+    tap.begin()
+    solver.tap = tap
+    let burns = run(from: tick)
+    solver.tap = nil
+    let t = tap.told(seconds, frame: frame, things: things, burns)
+    told[tick] = t
+    // Two seconds are enough for whoever keeps up.
+    if told.count > 300 { for k in told.keys where k < tick - 240 || k > tick + 60 { told[k] = nil } }
+    return t
   }
 
   /// The marks that a vehicle's tyres have left on the road by a tick, or by the last one that is known: the first `count` of a trail.
@@ -154,6 +211,43 @@ public final class MachineRun: @unchecked Sendable {
     }
   }
 
+  /// Goes on from a tick to the next, and gives what burns in the exhaust at both.
+  @discardableResult private func run(from tick: Int) -> (before: AfterBurn, after: AfterBurn)? {
+    _ = solver.takeSpent()
+    solver.advance(seconds())
+    guard breathes else { return nil }
+    let next = burns[tick].after(solver.takeSpent(), seconds(), seed: tick)
+    if burns.count > tick + 1 { burns[tick + 1] = next } else { burns.append(next) }
+    return (burns[tick], next)
+  }
+  /// The machine's own seconds from the tick before to this one.
+  private func long(_ tick: Int) -> Double {
+    (model.timeScale.map { min(1, max(0.0001, inputs[(tick - 1) / block][((tick - 1) % block) * width + $0])) } ?? 1) / Self.rate
+  }
+  /// What burns in the exhaust at a tick, for tests: whether a bang began since the one before, the kg of mixture that wait, how many K the pipe has, and the kg of the last bang.
+  package func burnt(_ tick: Int) -> (new: Bool, waits: Float, warmth: Float, kg: Float) {
+    lock.withLock { (tick > 0 && burns[tick].begins(within: long(tick)), burns[tick].waits, burns[tick].warmth, burns[tick].burnt) }
+  }
+  /// The flames at the end of an engine's exhaust at a tick, or at the last one that is known, where a `MachineVoice` has its places.
+  /// They are added to `out`.
+  public func flames(at tick: Int, into out: inout [SmokePuff]) {
+    lock.withLock {
+      guard breathes, count > 0, let pipe = model.voice.engine else { return }
+      let last = min(tick, count - 1)
+      var age: Float = 0
+      // As far back as the last bang began: that every tick knows.
+      for k in stride(from: last, to: max(0, last - 4000), by: -1) {
+        guard burns[k].burnt > 0, age + burns[k].age < 0.1 else { break }
+        let long = long(k)
+        if burns[k].begins(within: long) {
+          burns[k].flame(age + burns[k].age, pipe, silenced: pipe.silencer.map { inputs[last / block][(last % block) * width + $0] > 0.5 } ?? true, seed: k, into: &out)
+        }
+        age += Float(long)
+        if age > 0.08 { break }
+      }
+    }
+  }
+
   private func take(_ values: UnsafeMutablePointer<Double>) {
     for i in 0..<model.controls.count { solver.setControl(i, values[i]) }
     scale = model.timeScale.map { min(1, max(0.0001, values[$0])) } ?? 1
@@ -177,11 +271,12 @@ public final class MachineRun: @unchecked Sendable {
       solver.reset(running: running)
       take(mine)
       if running, model.settle > 0 { solver.advance(settling: model.settle) }
+      if breathes { burns = [AfterBurn(warmth: running ? AfterBurn.warm : AfterBurn.cold)] }
     } else {
       let before = count - 1
       solver.load(from: states[before / block] + (before % block) * size)
       take(inputs[before / block] + (before % block) * width)
-      solver.advance(seconds())
+      if let tap { tell(tap, before) } else { run(from: before) }
     }
     solver.save(into: states[count / block] + (count % block) * size)
     if let trail {

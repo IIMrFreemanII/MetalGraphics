@@ -82,6 +82,17 @@ final class LooseSolver {
   var frozen = false
   /// Comparisons of two shapes since it was made, to be measured.
   private(set) var compared = 0
+  /// By thing, N·s that threw it while something touched it, while somebody listens. Whoever does sets them to 0.
+  private var heard: UnsafeMutablePointer<Double>?
+  func hear() -> UnsafeMutablePointer<Double> {
+    if let heard { return heard }
+    let p = UnsafeMutablePointer<Double>.allocate(capacity: max(1, count))
+    p.initialize(repeating: 0, count: max(1, count))
+    heard = p
+    return p
+  }
+  /// Where their centres of mass are.
+  var places: [V3] { frames.map(\.origin) }
 
   init(
     _ loose: [MachineLoose], solids bumpers: [(frame: Int, axle: V3?, points: [V3])], ground: GroundPlan, gravity: V3
@@ -105,7 +116,10 @@ final class LooseSolver {
     reach = .init(repeating: 0, count: count)
     reset()
   }
-  deinit { state.deallocate() }
+  deinit {
+    state.deallocate()
+    heard?.deallocate()
+  }
 
   static func thing(_ s: MachineLoose) throws -> Thing {
     guard s.mass > 0, s.mass.isFinite, s.grip >= 0, (0...1).contains(s.bounce) else { throw MachineError("\(s.name) needs a mass, a grip of zero or more and a bounce of 0 to 1.") }
@@ -308,7 +322,9 @@ final class LooseSolver {
       let v = vector(i, Self.flow) + (gravity + force[i] / t.mass) * h
       let w = turn * (was + t.light * (back * torque[i] - simd_cross(was, t.inertia * was)) * h), half = w * (h / 2)
       let x = vector(i, 0) + v * h, q = simd_normalize(simd_quatd(ix: half.x, iy: half.y, iz: half.z, r: 1) * simd_quatd(ix: s[3], iy: s[4], iz: s[5], r: s[6]))
-      let slow = simd_length_squared(v) + simd_length_squared(w) * t.radius * t.radius < Self.calm * Self.calm
+      let fast = simd_length_squared(v) + simd_length_squared(w) * t.radius * t.radius, slow = fast < Self.calm * Self.calm
+      // What only settles is not heard.
+      if let heard, force[i] != .zero { heard[i] += simd_length(force[i] + gravity * t.mass) * h * min(1, max(0, (fast.squareRoot() - 0.04) / 0.1)) }
       s[Self.still] = slow ? s[Self.still] + h : 0
       let stops = sleeps(i)
       for k in 0..<3 {

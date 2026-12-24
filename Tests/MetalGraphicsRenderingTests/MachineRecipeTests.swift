@@ -1,6 +1,8 @@
-import MetalGraphicsRendering
+import MetalGraphicsMachines
 import XCTest
 import simd
+
+@testable import MetalGraphicsRendering
 
 final class MachineRecipeTests: XCTestCase {
   // MARK: Gears
@@ -609,5 +611,232 @@ final class MachineRecipeTests: XCTestCase {
       if (try? SurfaceModel(disc).geometry(creaseAngle: 32).mesh()) == nil { refused.append("disc \(from)") }
     }
     XCTAssertEqual(refused, [])
+  }
+
+  // MARK: Pipes
+
+  /// One cylinder in an engine that stands turned a quarter about y, a metre off.
+  private func single(_ words: [MachinePart], silencer: Bool = true) -> Assembly {
+    Assembly("Single") {
+      if silencer { RigControl("Silencer", on: true) }
+      Joint("base")
+      Joint("engine", parent: "base", at: [1, 0.5, 0], rotation: [0, 90, 0])
+      Joint("crank", parent: "engine", axis: [0, 0, 1])
+      Joint("rod", parent: "crank", at: [0, 0.04, 0], axis: [0, 0, 1])
+      Joint("piston", parent: "engine", at: [0, 0.18, 0], axis: [0, 1, 0], kind: .slide)
+      Part("wheel", .box, on: "crank", size: [0.1, 0.1, 0.03])
+      Part("stick", .box, on: "rod", size: [0.02, 0.14, 0.02])
+      Part("head", .box, on: "piston", size: [0.08, 0.05, 0.08])
+      Machine {
+        Rod("rod", on: "crank", to: "piston", length: 0.14)
+        Cylinder("piston", bore: 0.08, compression: 9)
+        words
+      }
+    }
+  }
+  private func voiced(_ words: [MachinePart]) throws -> (voice: MachineVoice.Engine, model: MachineModel) {
+    let model = try XCTUnwrap(AssemblyDefinition(source: "", recipe: single(words)).machine).model
+    return (try XCTUnwrap(model.voice.engine), model)
+  }
+  private func near(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertLessThan(simd_distance(a, b), 1e-5, "\(what): \(a), not \(b)", file: file, line: line)
+  }
+  private var pieces: [Exhaust.Piece] { [.init(0.3, bore: 0.04), .init(0.4, bore: 0.045, can: 0.12)] }
+
+  func testAnExhaustAndAnInletArriveInTheMachinesSpace() throws {
+    let (voice, model) = try voiced([
+      .exhaust(Exhaust("engine", pieces, mouth: [0.2, 0, -1], silencer: "Silencer", end: [0.1, 0, -0.3], way: [0, 0, -2])),
+      .inlet(Inlet("engine", length: 0.09, bore: 0.035, mouth: [0, 0.3, 0.2])),
+    ])
+    XCTAssertEqual(voice.pipes.map(\.length), [0.3, 0.4].map { Double(Float($0)) })
+    XCTAssertEqual(voice.pipes.map(\.bore), [0.04, 0.045].map { Double(Float($0)) })
+    XCTAssertNil(voice.pipes[0].can)
+    XCTAssertEqual(try XCTUnwrap(voice.pipes[1].can), 0.12, accuracy: 1e-6)
+    near(voice.mouth, [0, 0.5, -0.2], "the mouth")
+    near(voice.end, [0.7, 0.5, -0.1], "the end")
+    near(voice.way, [-1, 0, 0], "the way")
+    near(voice.inlet, [1.2, 0.8, 0], "the inlet")
+    near(voice.block, [1, 0.68, 0], "the block")
+    XCTAssertEqual(voice.throat.length, 0.09, accuracy: 1e-6)
+    XCTAssertEqual(voice.throat.bore, 0.035, accuracy: 1e-6)
+    let silencer = try XCTUnwrap(voice.silencer)
+    XCTAssertEqual(model.controls[silencer].name, "Silencer")
+    XCTAssertTrue(model.drawn.contains(silencer), "a new value of it is taken though the machine does not move by it")
+  }
+
+  func testAnExhaustWithoutAWayBlowsFromItsEndTowardsItsMouth() throws {
+    let (voice, _) = try voiced([.exhaust(Exhaust("engine", pieces, mouth: [0, 0, -1], end: [0, 0, -0.5]))])
+    near(voice.way, [-1, 0, 0], "the way")
+    XCTAssertNil(voice.silencer)
+  }
+
+  func testWithoutTheWordsAnEngineStillHasAVoice() throws {
+    let (voice, _) = try voiced([])
+    XCTAssertFalse(voice.pipes.isEmpty)
+    XCTAssertTrue(voice.pipes.allSatisfy { $0.length > 0 && $0.bore > 0 })
+    XCTAssertTrue(voice.pipes.contains { $0.can != nil }, "silenced")
+    XCTAssertGreaterThan(voice.header.length, 0)
+    XCTAssertGreaterThan(voice.runner.length, 0)
+    XCTAssertGreaterThan(voice.throat.bore, 0)
+    XCTAssertGreaterThan(voice.volume, 0)
+    XCTAssertNil(voice.silencer)
+    XCTAssertEqual(simd_length(voice.way), 1, accuracy: 1e-6)
+    XCTAssertGreaterThan(simd_distance(voice.mouth, voice.block), 0.1)
+  }
+
+  func testPipesThatCannotWorkSayWhy() {
+    func message(_ words: [MachinePart]) -> String {
+      do {
+        _ = try AssemblyDefinition(source: "", recipe: single(words))
+        return ""
+      } catch { return error.localizedDescription }
+    }
+    let good = MachinePart.exhaust(Exhaust("engine", pieces, mouth: [0, 0, -1], silencer: "Silencer"))
+    XCTAssertEqual(message([good]), "")
+    let lost = message([.exhaust(Exhaust("engine", pieces, mouth: [0, 0, -1], silencer: "Muffler"))])
+    XCTAssertTrue(lost.contains("Muffler"), lost)
+    XCTAssertTrue(message([good, good]).contains("one Exhaust"), message([good, good]))
+    XCTAssertTrue(message([.exhaust(Exhaust("tail", pieces, mouth: .zero))]).contains("tail"))
+    XCTAssertTrue(message([.exhaust(Exhaust("engine", [], mouth: .zero))]).contains("Exhaust"))
+    XCTAssertTrue(message([.exhaust(Exhaust("engine", [.init(0, bore: 0.04)], mouth: .zero))]).contains("length"))
+    XCTAssertTrue(message([.inlet(Inlet("engine", length: 0.1, bore: 0, mouth: .zero))]).contains("bore"))
+  }
+
+  // MARK: Gear cases
+
+  /// Pairs of gears at places along x, each with a clutch, dogs with their cone and notches beside it; with an engine, its cylinder at the origin.
+  private func boxes(_ places: [Float], words: [MachinePart] = [], engine: Bool = false) throws -> Assembly {
+    let small = Gear(teeth: 24, module: 0.002, width: 0.012, bore: 0.006)
+    var large = Gear(teeth: 47, module: 0.002, width: 0.012, bore: 0.008)
+    large = large.meshed(with: small, way: [0, 1])
+    let shapes = (try small.geometry(), try large.geometry())
+    return Assembly("Boxes") {
+      RigControl("Speed", 300, in: 0...1000)
+      Joint("base")
+      Prototype("small mesh", shapes.0)
+      Prototype("large mesh", shapes.1)
+      if engine {
+        Joint("crank", parent: "base", axis: [0, 0, 1])
+        Joint("rod", parent: "crank", at: [0, 0.04, 0], axis: [0, 0, 1])
+        Joint("piston", parent: "base", at: [0, 0.18, 0], axis: [0, 1, 0], kind: .slide)
+        Part("wheel", .box, on: "crank", size: [0.1, 0.1, 0.03])
+        Part("stick", .box, on: "rod", size: [0.02, 0.14, 0.02])
+        Part("head", .box, on: "piston", size: [0.08, 0.05, 0.08])
+      }
+      for (i, x) in places.enumerated() {
+        Joint("small \(i)", parent: "base", at: [x, 0, 0.2], axis: [0, 0, 1])
+        Joint("large \(i)", parent: "base", at: [x, 0.071, 0.2], axis: [0, 0, 1])
+        Joint("shaft \(i)", parent: "base", at: [x, 0.071, 0.2], axis: [0, 0, 1])
+        Joint("fork \(i)", parent: "base", at: [x, 0.15, 0.2], axis: [0, 0, 1], limits: -0.01...0.01, kind: .slide)
+        Part("small gear \(i)", .mesh("small mesh"), on: "small \(i)")
+        Part("large gear \(i)", .mesh("large mesh"), on: "large \(i)")
+        Part("shaft body \(i)", .box, on: "shaft \(i)", size: [0.02, 0.02, 0.05])
+        Part("fork body \(i)", .box, on: "fork \(i)", size: [0.02, 0.02, 0.02])
+      }
+      Machine {
+        if engine {
+          Rod("rod", on: "crank", to: "piston", length: 0.14)
+          Cylinder("piston", bore: 0.08, compression: 9)
+        }
+        for (i, _) in places.enumerated() {
+          Governor("small \(i)", holds: "Speed", torque: 5)
+          GearPair("small \(i)", small, "large \(i)", large)
+          Dogs("large \(i)", on: "shaft \(i)", slide: "fork \(i)", count: 5, play: 20, radius: 0.02, faces: 0.002, number: i + 1)
+          Synchro("large \(i)", on: "shaft \(i)", slide: "fork \(i)", faces: 0.001, radius: 0.02, points: 0.015)
+          Clutch("small \(i)", "shaft \(i)", torque: 5)
+          Notches("fork \(i)", at: [0, 0.006], torque: 20)
+        }
+        words
+      }
+    }
+  }
+  private func made(_ recipe: Assembly) throws -> MachineModel { try XCTUnwrap(AssemblyDefinition(source: "", recipe: recipe).machine).model }
+  /// The couplings that are heard in a housing.
+  private func heard(_ model: MachineModel) -> [Int] {
+    model.couplings.indices.filter {
+      switch model.couplings[$0] {
+      case .gears, .dogs, .synchro, .clutch, .pulledClutch, .notches: true
+      default: false
+      }
+    }
+  }
+  private func gearCase(_ name: String, _ joint: String = "base", at: SIMD3<Float>, size: Float = 0.6) -> MachinePart {
+    .gearCase(GearCase(name, joint, at: at, size: size))
+  }
+
+  func testAGearCaseIsACaseWithItsNamePlaceAndSize() throws {
+    let model = try made(boxes([0], words: [gearCase("Transfer", "large 0", at: [0.1, 0.02, -0.05], size: 0.35)]))
+    let box = try XCTUnwrap(model.voice.cases.first)
+    XCTAssertEqual(model.voice.cases.count, 1)
+    XCTAssertEqual(box.name, "Transfer")
+    near(box.place, [0.1, 0.091, 0.15], "the place")
+    XCTAssertEqual(box.size, 0.35, accuracy: 1e-6)
+    XCTAssertEqual(box.works.sorted(), heard(model))
+    XCTAssertEqual(box.works.count, 5, "teeth, dogs, a cone, a clutch and notches")
+  }
+
+  func testEachThingThatWorksRingsInTheNearestCaseAndInNoOther() throws {
+    let model = try made(boxes([0, 1, 2], words: [gearCase("Left", at: [-0.1, 0, 0.2]), gearCase("Right", at: [2.1, 0, 0.2])]))
+    let cases = model.voice.cases, all = cases.flatMap(\.works)
+    XCTAssertEqual(all.sorted(), heard(model))
+    XCTAssertEqual(all.count, 15)
+    // The middle pair is as far from both, so only the outer two are asked which.
+    for box in cases {
+      for i in box.works {
+        let bodies: [Int] =
+          switch model.couplings[i] {
+          case .gears(let g): [g.first, g.second]
+          case .dogs(let d): [d.gear, d.shaft]
+          case .synchro(let s): [s.gear, s.shaft]
+          case .clutch(let a, let b, _, _): [a, b]
+          case .notches(let a, _, _): [a]
+          default: []
+          }
+        let number = bodies.map { Int(String(model.bodies[$0].name.last!))! }.first!
+        if number != 1 { XCTAssertEqual(box.name, number == 0 ? "Left" : "Right", "\(model.bodies[bodies[0]].name)") }
+      }
+    }
+    XCTAssertEqual(Set(cases.map(\.name)), ["Left", "Right"])
+  }
+
+  func testWhatIsNearerToTheEngineRingsInItsBlock() throws {
+    let model = try made(boxes([0, 2], words: [gearCase("Far", at: [2, 0, 0.2])], engine: true))
+    let engine = try XCTUnwrap(model.voice.engine), box = try XCTUnwrap(model.voice.cases.first)
+    XCTAssertEqual((engine.works + box.works).sorted(), heard(model), "each in one of the two")
+    XCTAssertEqual(engine.works.count, 5)
+    XCTAssertEqual(box.works.count, 5)
+    XCTAssertTrue(engine.works.allSatisfy { i in box.works.allSatisfy { $0 != i } })
+    // Without a case the block has them all.
+    let alone = try made(boxes([0, 2], engine: true))
+    XCTAssertEqual(try XCTUnwrap(alone.voice.engine).works.sorted(), heard(alone))
+    XCTAssertTrue(alone.voice.cases.isEmpty)
+  }
+
+  func testWithoutAGearCaseThereIsOneAtTheMeanOfThem() throws {
+    let model = try made(boxes([0, 1]))
+    let box = try XCTUnwrap(model.voice.cases.first)
+    XCTAssertEqual(model.voice.cases.map(\.name), ["Gears"])
+    XCTAssertEqual(box.works.sorted(), heard(model))
+    // The mean of the places of the ten, each between its bodies: teeth at half the gears' distance, dogs and cone at the larger gear, the clutch half
+    // way, and the notches at the fork.
+    let height = (0.0355 + 0.071 + 0.071 + 0.0355 + 0.15) / 5
+    near(box.place, [0.5, height, 0.2], "the place")
+    // A case that nothing is near enough to is left out.
+    let two = try made(boxes([0], words: [gearCase("Near", at: [0, 0, 0.2]), gearCase("Idle", at: [50, 0, 0])]))
+    XCTAssertEqual(two.voice.cases.map(\.name), ["Near"])
+  }
+
+  func testGearCasesThatCannotWorkSayWhy() {
+    func message(_ words: [MachinePart]) -> String {
+      do {
+        _ = try AssemblyDefinition(source: "", recipe: boxes([0], words: words))
+        return ""
+      } catch { return error.localizedDescription }
+    }
+    XCTAssertEqual(message([gearCase("Box", at: .zero)]), "")
+    let lost = message([gearCase("Box", "nowhere", at: .zero)])
+    XCTAssertTrue(lost.contains("nowhere, which does not exist"), lost)
+    XCTAssertTrue(message([gearCase("Box", at: .zero), gearCase("Box", at: [1, 0, 0])]).contains("Box"), "two of one name")
+    XCTAssertTrue(message([gearCase("Box", at: .zero, size: 0)]).contains("size"))
   }
 }

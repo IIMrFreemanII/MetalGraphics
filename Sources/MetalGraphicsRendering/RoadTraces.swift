@@ -1,12 +1,13 @@
 import MetalGraphicsMachines
 import simd
 
-/// What a vehicle has left behind where it is shown: marks on the road, and smoke over it. Never saved.
+/// What a machine leaves behind where it is shown: marks on the road, smoke over it, and fire at its exhaust. Never saved.
 public struct RoadTraces: Equatable, Sendable {
-  let trail: SkidTrail
+  /// Nil for what stands.
+  let trail: SkidTrail?
   /// How many of the trail's marks there are by now.
   public let marks: Int
-  /// What there is of smoke now, in the ground's space.
+  /// What there is of smoke and fire now, in the ground's space.
   public let smoke: [SmokePuff]
   /// The time in seconds while there is smoke, which moves on in itself; else 0.
   let seconds: Float
@@ -16,7 +17,7 @@ public struct RoadTraces: Equatable, Sendable {
   /// The marks, in the order in which they came.
   public var pieces: [SkidMark] {
     var all = [SkidMark]()
-    trail.read(0..<marks) { all = Array($0) }
+    trail?.read(0..<marks) { all = Array($0) }
     return all
   }
 

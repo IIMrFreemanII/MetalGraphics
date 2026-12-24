@@ -81,6 +81,15 @@ final class ChassisSolver {
   /// As they were given, and as a driver has them.
   let controls, acting: UnsafeMutablePointer<Double>
   private(set) var steps = 0
+  /// N·s with which its frame hit something, and J that it rubbed there, while somebody listens. Whoever does sets them to 0.
+  private var heard: UnsafeMutablePointer<Double>?
+  func hear() -> UnsafeMutablePointer<Double> {
+    if let heard { return heard }
+    let p = UnsafeMutablePointer<Double>.allocate(capacity: 2)
+    p.initialize(repeating: 0, count: 2)
+    heard = p
+    return p
+  }
 
   /// A state: the frame's place and turn, the speeds of every freedom and how fast those changed last, in the order of the
   /// matrix, then the places of arms, wheels and rack, what each corner remembers, the ground, and the time.
@@ -515,7 +524,12 @@ final class ChassisSolver {
       let push = back * (hit.normal * size - along * (f.grip * hit.grip * size / (simd_length(along) + 0.05)))
       force += push
       moment += simd_cross(f.outer, push)
+      if let heard {
+        heard[0] += size * h
+        heard[1] += f.grip * hit.grip * size * simd_length(along) * h
+      }
     }
+    if let heard { heard[0] += simd_length(loose.push) * h }
     // The rack in its hands.
     if let r = rack {
       let hand = rackHold * (min(1, max(-1, acting[r.control])) * r.travel - s) - rackCalm * sv, over = abs(s) - r.travel
@@ -822,6 +836,8 @@ final class ChassisSolver {
 
   // MARK: Readings
 
+  /// Where its frame is.
+  var frame: MachinePlacement { MachinePlacement(position: at, turn: facing) }
   func read() -> (frame: MachinePlacement, vehicle: MachineVehicle) {
     pose()
     let u = state + oU, last = state + oA
@@ -847,6 +863,17 @@ final class ChassisSolver {
               return .init(celsius: m[BrakeHeat.disc], made: m[BrakeHeat.made], given: m[BrakeHeat.given])
             })
         }, speed: v, turning: w, faster: vector(last + b0) + simd_cross(w, v), swinging: vector(last + b0 + 3), hands: hands, ground: (0..<ground.fixed).map { state[oGround + $0] }, water: depth))
+  }
+  /// Where a number of a wheel is kept.
+  func wire(_ i: Int, _ sign: MachineWheelSign) -> UnsafePointer<Double>? {
+    guard (0..<count).contains(i) else { return nil }
+    let memory = state + oCorner + i * Self.cornerSize
+    switch sign {
+    case .load, .slipAlong, .slipAcross, .forceAlong, .forceAcross, .use: return UnsafePointer(memory + Self.shown + sign.rawValue)
+    case .brake: return UnsafePointer(memory + Self.brake)
+    case .place: return UnsafePointer(state + oQ + 2 * i + 1)
+    case .speed: return UnsafePointer(state + oU + 2 * i + 1)
+    }
   }
   /// What each tyre does to the ground now.
   func scuffs(_ out: inout [Scuff]) {
@@ -913,7 +940,10 @@ final class ChassisSolver {
     return facing.act(sum)
   }
 
-  deinit { for p in [state, outside, controls, acting, mass, load, half, x, w] { p.deallocate() } }
+  deinit {
+    for p in [state, outside, controls, acting, mass, load, half, x, w] { p.deallocate() }
+    heard?.deallocate()
+  }
 
   /// What a point of 1 kg at `d` weighs against turning about the origin.
   private static func point(_ d: V3) -> M3 { M3(diagonal: V3(repeating: simd_dot(d, d))) - M3(d * d.x, d * d.y, d * d.z) }
