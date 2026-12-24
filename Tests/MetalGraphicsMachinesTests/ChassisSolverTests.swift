@@ -15,7 +15,7 @@ final class ChassisSolverTests: XCTestCase {
 
   /// Front axle at x = 0, forwards is +x, the left side at -z. Bodies: wheels 0...3, lower arms 4...7, upper arms 8...11,
   /// the rack 12. `parallel` has arms and rod level, parallel and equally long, so that a wheel keeps its angles.
-  private func car(parallel: Bool = false, tyre: MachineTyre = MachineTyre(radius: ChassisSolverTests.radius), speed: Double = 0) -> MachineModel {
+  func car(parallel: Bool = false, tyre: MachineTyre = MachineTyre(radius: ChassisSolverTests.radius), speed: Double = 0) -> MachineModel {
     var wheels = [MachineBody](), lowers = [MachineBody](), uppers = [MachineBody](), corners = [MachineCorner]()
     for i in 0..<4 {
       let front = i < 2, s: Double = i % 2 == 0 ? -1 : 1, x = front ? 0 : -Self.base, name = Self.names[i]

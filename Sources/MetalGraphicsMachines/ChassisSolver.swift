@@ -77,8 +77,9 @@ final class ChassisSolver {
   /// What the machine it carries gives it. `MachineGroup` sets them.
   var outsideForce = V3.zero, outsideMoment = V3.zero, outsideSpin = V3.zero
   /// What stands on mounts in it, for how it sits at the start: its mass and where that is.
-  var cargo: (mass: Double, center: V3)?
-  let controls: UnsafeMutablePointer<Double>
+  var cargo: (mass: Double, center: V3)? { didSet { weigh() } }
+  /// As they were given, and as a driver has them.
+  let controls, acting: UnsafeMutablePointer<Double>
   private(set) var steps = 0
 
   /// A state: the frame's place and turn, the speeds of every freedom and how fast those changed last, in the order of the
@@ -111,6 +112,9 @@ final class ChassisSolver {
   private let baseMass: Double, baseCenter: V3, baseInertia: M3
   private let gravity: V3
   let ground: GroundPlan
+  /// What lies about. Its state comes after the vehicle's own.
+  let loose: LooseSolver
+  private let ownSize: Int
   /// The matrix: two rows for each corner, the rack's and the frame's six.
   private let m, r0, b0: Int
   private let mass, load, half, x, w: UnsafeMutablePointer<Double>
@@ -195,7 +199,25 @@ final class ChassisSolver {
     (baseMass, baseCenter, baseInertia) = (all, middle, inertia)
     gravity = model.gravity
     let up = simd_length(model.gravity) > 1e-6 ? -simd_normalize(model.gravity) : V3(0, 1, 0)
-    ground = try GroundPlan(c, up: up, controls: model.controls.count)
+    var land = c
+    if let w = model.world {
+      land.ground += w.ground
+      land.level = w.level ?? c.level
+    }
+    ground = try GroundPlan(land, up: up, controls: model.controls.count)
+    // The frame, and the sides of its wheels.
+    var solids = [(frame: Int, axle: V3?, points: [V3])]()
+    if let w = model.world, !w.loose.isEmpty {
+      for h in c.solids { solids.append((0, nil, h)) }
+      for (i, k) in corners.enumerated() {
+        let one = simd_normalize(simd_cross(k.axle, abs(k.axle.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0))), two = simd_cross(k.axle, one)
+        solids.append((i + 1, k.axle, (0..<32).map { j in
+          let a = Double(j / 2) * .pi / 8
+          return k.axle * (j % 2 == 0 ? k.tyre.crown : -k.tyre.crown) + (one * cos(a) + two * sin(a)) * (k.tyre.radius - 0.005)
+        }))
+      }
+    }
+    loose = try LooseSolver(model.world?.loose ?? [], solids: solids, ground: ground, gravity: model.gravity)
     r0 = 2 * count
     b0 = r0 + 1
     m = b0 + 6
@@ -204,17 +226,19 @@ final class ChassisSolver {
     oQ = oA + m
     oCorner = oQ + 2 * count + 1
     oGround = oCorner + Self.cornerSize * count
-    oTime = oGround + c.ground.count
-    stateSize = oTime + 1
+    oTime = oGround + ground.fixed
+    ownSize = oTime + 1
+    stateSize = ownSize + loose.stateSize
     func doubles(_ n: Int) -> UnsafeMutablePointer<Double> {
       let p = UnsafeMutablePointer<Double>.allocate(capacity: max(1, n))
       p.initialize(repeating: 0, count: max(1, n))
       return p
     }
-    state = doubles(stateSize)
+    state = doubles(ownSize)
     outside = doubles(count)
     controls = doubles(model.controls.count)
-    for (i, c) in model.controls.enumerated() { controls[i] = c.value }
+    acting = doubles(model.controls.count)
+    for (i, c) in model.controls.enumerated() { (controls[i], acting[i]) = (c.value, c.value) }
     mass = doubles(m * m)
     load = doubles(m)
     half = doubles(m)
@@ -228,11 +252,29 @@ final class ChassisSolver {
       guard (0..<count).contains(b.first), (0..<count).contains(b.second), b.first != b.second, b.rate >= 0 else { throw MachineError("A bar must join two wheels.") }
       return (b.first, b.second, b.rate)
     }
+    weigh()
+  }
+  private func weigh() {
+    let parts = [(baseMass, baseCenter)] + corners.map { ($0.mass, $0.linkage.pivot + $0.linkage.ball + $0.center) } + (cargo.map { [($0.mass, $0.center)] } ?? [])
+    let all = parts.reduce(0) { $0 + $1.0 }, middle = parts.reduce(V3.zero) { $0 + $1.1 * $1.0 } / all
+    loose.weigh(all, middle, parts.reduce(baseInertia) { $0 + Self.point($1.1 - middle) * $1.0 })
   }
   // MARK: State
 
-  func save(into p: UnsafeMutablePointer<Double>) { p.update(from: state, count: stateSize) }
-  func load(from p: UnsafePointer<Double>) { state.update(from: p, count: stateSize) }
+  func save(into p: UnsafeMutablePointer<Double>) {
+    p.update(from: state, count: ownSize)
+    loose.save(into: p + ownSize)
+  }
+  func load(from p: UnsafePointer<Double>) {
+    state.update(from: p, count: ownSize)
+    loose.load(from: p + ownSize)
+  }
+  /// Begins a tick of so many seconds.
+  func begin(_ seconds: Double) {
+    guard loose.count > 0 else { return }
+    pose()
+    loose.begin(seconds)
+  }
   var time: Double { state[oTime] }
   /// The frame's speeds, along its own axes: moving, then turning.
   var speeds: UnsafeMutablePointer<Double> { state + oU + b0 }
@@ -263,14 +305,15 @@ final class ChassisSolver {
   /// At rest where it is drawn, its wheels as far into their springs as its weight presses them, and the ground where its
   /// controls have it now.
   func reset(running: Bool) {
-    for i in 0..<stateSize { state[i] = 0 }
+    for i in 0..<ownSize { state[i] = 0 }
     state[6] = 1
-    for i in ground.pieces.indices {
+    loose.reset()
+    for i in 0..<ground.fixed {
       let c = ground.pieces[i].control
       state[oGround + i] = c < 0 ? 0 : controls[c]
       ground.place(i, state[oGround + i], 0)
     }
-    if let r = rack { state[oQ + 2 * count] = min(1, max(-1, controls[r.control])) * r.travel }
+    if let r = rack { state[oQ + 2 * count] = min(1, max(-1, acting[r.control])) * r.travel }
     for i in 0..<count { state[oCorner + i * Self.cornerSize + Self.whole + 3] = 1 }
     pose()
     stand()
@@ -371,13 +414,14 @@ final class ChassisSolver {
   func advance(_ h: Double) {
     let u = state + oU, last = state + oA
     for i in 0..<m { half[i] = u[i] + h / 2 * last[i] }
-    for i in ground.pieces.indices {
+    for i in 0..<ground.fixed {
       let p = ground.pieces[i], now = state[oGround + i]
       let speed = p.control < 0 ? 0 : max(-p.quick, min(p.quick, (controls[p.control] - now) / max(h, 0.05)))
       ground.place(i, now + speed * h / 2, speed)
       state[oGround + i] = now + speed * h
     }
     move(h / 2)
+    if loose.count > 0 { loose.act(h, vehicle: solidFrame) }
     assemble(h)
     factor()
     for i in 0..<m { x[i] = load[i] }
@@ -393,6 +437,7 @@ final class ChassisSolver {
       u[i] += h * x[i]
     }
     move(h / 2)
+    if loose.count > 0 { loose.advance(h) }
     state[oTime] += h
     steps += 1
   }
@@ -403,6 +448,15 @@ final class ChassisSolver {
     let q = facing
     at += q.act(v) * h
     facing = simd_normalize(q * simd_quatd(ix: w.x, iy: w.y, iz: w.z, r: 1))
+  }
+
+  /// Where the frame is at the middle of a step and how it moves, or one of the wheels on its upright.
+  private func solidFrame(_ k: Int) -> LooseSolver.Frame {
+    let v = V3(half[b0], half[b0 + 1], half[b0 + 2]), w = V3(half[b0 + 3], half[b0 + 4], half[b0 + 5]), frame = M3(facing)
+    guard k > 0 else { return .init(origin: at, turn: frame, flow: frame * v, spin: frame * w, pivot: at) }
+    let i = k - 1, p = poses[i], hub1 = p.turn * corners[i].hub, hub = p.at + hub1, x = at + frame * hub
+    let along = (p.ballWay + simd_cross(p.armTurn, hub1)) * half[2 * i] + simd_cross(p.rackTurn, hub1) * half[r0]
+    return .init(origin: x, turn: frame * p.turn, flow: frame * (v + simd_cross(w, hub) + along), spin: frame * (w + p.spin), pivot: x)
   }
 
   /// The masses and the loads at the middle of a step. With `h` of zero nothing that has a memory pushes.
@@ -417,6 +471,10 @@ final class ChassisSolver {
     force -= vc * (Self.airDensity / 2 * spec.drag * simd_length(vc))
     var moment = simd_cross(baseCenter, force - outsideForce) - simd_cross(w, baseInertia * w + outsideSpin) + outsideMoment
     var all = baseMass, middle = baseCenter * baseMass, about = baseInertia + Self.point(baseCenter) * baseMass
+    if h > 0, loose.count > 0 {
+      force += back * loose.push
+      moment += back * loose.moment
+    }
     for f in spec.feelers {
       let outer = place + frame * f.outer
       guard let hit = ground.pierced(from: place + frame * f.inner, to: outer) else { continue }
@@ -428,7 +486,7 @@ final class ChassisSolver {
     }
     // The rack in its hands.
     if let r = rack {
-      let hand = rackHold * (min(1, max(-1, controls[r.control])) * r.travel - s) - rackCalm * sv, over = abs(s) - r.travel
+      let hand = rackHold * (min(1, max(-1, acting[r.control])) * r.travel - s) - rackCalm * sv, over = abs(s) - r.travel
       load[r0] = hand - (over > 0 ? (s > 0 ? 1 : -1) * 2e6 * over : 0)
       mass[r0 * m + r0] = rackMass
     } else { mass[r0 * m + r0] = 1 }
@@ -560,7 +618,9 @@ final class ChassisSolver {
     (memory[0], memory[1]) = (bristle.x, bristle.y)
     let shown = memory + Self.shown
     (shown[0], shown[1], shown[2], shown[3], shown[4], shown[5]) = (weight, slip.x, slip.y, grip.force.x, grip.force.y, grip.use)
-    let force = n * weight + ahead * grip.force.x + side * grip.force.y
+    let rub = ahead * grip.force.x + side * grip.force.y, force = n * weight + rub
+    // What lies about gets its part of that back.
+    for q in ground.touched { loose.pushed(q.piece - ground.fixed, -(q.pull * (weight / size) + rub * (q.length / o.length)), at: q.at) }
     let resist = -t.rolling * weight * t.radius * tanh(spin * 5), trail = grip.moment * spin / (abs(spin) + 0.5)
     return (max(weight, 1e-12), force, simd_cross(foot, force) + n * trail + axle * resist)
   }
@@ -569,7 +629,7 @@ final class ChassisSolver {
   private func brake(_ h: Double) {
     var any = false
     for i in 0..<count {
-      let most = corners[i].brakes.reduce(0) { $0 + $1.torque * max(0, controls[$1.control]) } * h
+      let most = corners[i].brakes.reduce(0) { $0 + $1.torque * max(0, acting[$1.control]) } * h
       load[2 * i + 1] = most
       load[2 * i] = 0
       state[oCorner + i * Self.cornerSize + Self.brake] = 0
@@ -625,6 +685,37 @@ final class ChassisSolver {
     }
   }
 
+  // MARK: What a driver knows
+
+  /// The middle between the axles and the way from the rear to the front one, in the frame as drawn, by which wheels steer. Nil
+  /// when all or none of them do.
+  private(set) lazy var axles: (middle: V3, ahead: V3, base: Double)? = {
+    let hubs = corners.map { $0.linkage.pivot + $0.linkage.ball + $0.hub }, up = ground.up
+    let front = corners.indices.filter { corners[$0].steers }, rear = corners.indices.filter { !corners[$0].steers }
+    guard !front.isEmpty, !rear.isEmpty else { return nil }
+    func mean(_ of: [Int]) -> V3 { of.reduce(V3.zero) { $0 + hubs[$1] } / Double(of.count) }
+    let between = Self.square(mean(front) - mean(rear), up), base = simd_length(between)
+    return base > 0.1 ? ((mean(front) + mean(rear)) / 2, between / base, base) : nil
+  }()
+  /// How far the front wheels turn to the left for all of the steering, how much all of the brake slows it, and its grip.
+  private(set) lazy var handling: (steers: Double, stops: Double, grip: Double) = {
+    let front = corners.indices.filter { corners[$0].steers }, still = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+    var turn = 0.0
+    if let r = rack {
+      for i in front { turn += simd_dot(corners[i].linkage.pose(0, 0, 0, 0, from: still).rackTurn, ground.up) * r.travel / Double(front.count) }
+    }
+    let all = baseMass + (cargo?.mass ?? 0) + corners.reduce(0) { $0 + $1.mass }
+    return (turn, corners.reduce(0) { $0 + $1.brakes.reduce(0) { $0 + $1.torque } / $1.tyre.radius } / all, corners.map(\.tyre.grip).min() ?? 1)
+  }()
+  /// How the middle between the axles moves now.
+  func seenByDriver() -> (place: V3, way: V3, speed: Double, turning: Double)? {
+    guard let a = axles else { return nil }
+    let u = state + oU, q = facing, w = V3(u[b0 + 3], u[b0 + 4], u[b0 + 5]), v = V3(u[b0], u[b0 + 1], u[b0 + 2]) + simd_cross(w, a.middle), up = ground.up
+    let ahead = Self.square(q.act(a.ahead), up), flow = Self.square(q.act(v), up), speed = simd_dot(flow, simd_normalize(ahead)), x = at + q.act(a.middle)
+    // Too slow to see where it goes: where it points.
+    return (x - up * simd_dot(x, up), speed > 1 ? simd_normalize(flow) : simd_normalize(ahead), speed, simd_dot(q.act(w), up))
+  }
+
   // MARK: Readings
 
   func read() -> (frame: MachinePlacement, vehicle: MachineVehicle) {
@@ -632,7 +723,7 @@ final class ChassisSolver {
     let u = state + oU, last = state + oA
     func vector(_ p: UnsafeMutablePointer<Double>) -> V3 { V3(p[0], p[1], p[2]) }
     var hands = 0.0
-    if let r = rack { hands = (rackHold * (min(1, max(-1, controls[r.control])) * r.travel - state[oQ + 2 * count]) - rackCalm * u[r0]) * r.reach }
+    if let r = rack { hands = (rackHold * (min(1, max(-1, acting[r.control])) * r.travel - state[oQ + 2 * count]) - rackCalm * u[r0]) * r.reach }
     let v = vector(u + b0), w = vector(u + b0 + 3)
     return (
       MachinePlacement(position: at, turn: facing),
@@ -642,7 +733,7 @@ final class ChassisSolver {
           return .init(
             upright: MachinePlacement(position: p.at - p.turn * spec.corners[i].lowerBall, turn: p.whole), lift: simd_dot(p.at + p.turn * k.hub - k.linkage.pivot, ground.up) - drawn[i],
             spring: spring(i, state[oQ + 2 * i]).long, load: g[0], slip: [g[1], g[2]], force: [g[3], g[4]], use: g[5])
-        }, speed: v, turning: w, faster: vector(last + b0) + simd_cross(w, v), swinging: vector(last + b0 + 3), hands: hands, ground: ground.pieces.indices.map { state[oGround + $0] }))
+        }, speed: v, turning: w, faster: vector(last + b0) + simd_cross(w, v), swinging: vector(last + b0 + 3), hands: hands, ground: (0..<ground.fixed).map { state[oGround + $0] }))
   }
   /// A wheel's, an arm's or the rack's place and speed.
   enum Part: Equatable { case wheel(Int), lower(Int), upper(Int), rack }
@@ -684,7 +775,17 @@ final class ChassisSolver {
     return sum
   }
 
-  deinit { for p in [state, outside, controls, mass, load, half, x, w] { p.deallocate() } }
+  /// Of all that hangs from the frame, and the frame, in the world. Like the energy for tests.
+  var momentum: V3 {
+    let u = state + oU
+    for i in 0..<m { half[i] = u[i] }
+    assemble(0)
+    var sum = V3.zero
+    for k in 0..<3 { for j in 0..<m { sum[k] += mass[max(b0 + k, j) * m + min(b0 + k, j)] * u[j] } }
+    return facing.act(sum)
+  }
+
+  deinit { for p in [state, outside, controls, acting, mass, load, half, x, w] { p.deallocate() } }
 
   /// What a point of 1 kg at `d` weighs against turning about the origin.
   private static func point(_ d: V3) -> M3 { M3(diagonal: V3(repeating: simd_dot(d, d))) - M3(d * d.x, d * d.y, d * d.z) }

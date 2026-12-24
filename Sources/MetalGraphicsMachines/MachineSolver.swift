@@ -1627,5 +1627,9 @@ public struct MachineReading: Equatable, Sendable {
   /// What a chassis does. Then `base` is its frame's place, and `housing` how far a housing on mounts in it has moved there.
   public var vehicle: MachineVehicle?
   public var housing: MachinePlacement?
+  /// Where the things are that lie about around a vehicle, by their place in the model's world.
+  public var loose: [MachinePlacement] = []
+  /// How its driver gets on, while they drive.
+  public var drive: MachineDrive?
   public var cylinders: [Cylinder]
 }

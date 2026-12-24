@@ -9,6 +9,10 @@ public struct MachineModel: Equatable, Sendable {
   public var base: MachineBase?
   /// Instead of a base, a vehicle's frame that drives over the ground.
   public var chassis: MachineChassis?
+  /// What a vehicle finds around it.
+  public var world: MachineWorld?
+  /// Who drives it.
+  public var driver: MachineDriver?
   /// Parents come before their children.
   public var bodies: [MachineBody]
   public var couplings: [MachineCoupling]
@@ -34,7 +38,7 @@ public struct MachineModel: Equatable, Sendable {
     base: MachineBase? = nil, chassis: MachineChassis? = nil, bodies: [MachineBody], couplings: [MachineCoupling],
     controls: [MachineControl] = [], timeScale: Int? = nil, settle: Double = 0, running: Int? = nil,
     gravity: SIMD3<Double> = [0, -9.81, 0], longestStep: Double = 5e-5, largestTurn: Double = .pi / 360,
-    manifold: MachineManifold? = nil, cuts: [Int] = []
+    manifold: MachineManifold? = nil, cuts: [Int] = [], world: MachineWorld? = nil, driver: MachineDriver? = nil
   ) {
     self.base = base
     self.chassis = chassis
@@ -49,6 +53,8 @@ public struct MachineModel: Equatable, Sendable {
     self.largestTurn = largestTurn
     self.manifold = manifold
     self.cuts = cuts
+    self.world = world
+    self.driver = driver
   }
 }
 
