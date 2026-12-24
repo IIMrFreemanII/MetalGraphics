@@ -277,7 +277,7 @@ enum Drive {
     var gas = mind[brake] > 0 ? 0 : min(1, max(0, mind[foot] + 0.5 * (limit - soon)))
     mind[pedal] += (gas - mind[pedal]) * min(1, 2 * h)
     // No more than the tyres take: what the driven wheels are faster by. In a bend they have less to spare.
-    let used = course.map { min(1, abs($0.bend(mind[along])) * v * v / $0.side) } ?? 0
+    let used = course.map { min(1, abs($0.bend(mind[along])) * v * v / ($0.side * knows.left(v))) } ?? 0
     if let p = place, mind[clutch] < 0.5 {
       let slip = (engine / d.gears[p].ratio - v) / max(4, v)
       gas = min(gas, max(0, 1 - (slip - 0.08 + 0.05 * used) / (0.12 - 0.06 * used)))
