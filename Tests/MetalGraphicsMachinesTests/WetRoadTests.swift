@@ -227,6 +227,31 @@ final class WetRoadTests: XCTestCase {
     XCTAssertGreaterThan(fell[2], 1.5 * fell[0], "5 mm against dry: \(fell)")
   }
 
+  /// In the dry the locked wheels crumble. Under water, which boils at 100 °C, the rubber does not get hot enough, so there is neither
+  /// a mark nor smoke.
+  func testTyresDoNotBurnUnderWater() throws {
+    func stop(_ depth: Double) throws -> (hottest: Double, burns: Double, marks: Int, smoke: Int) {
+      let model = car(tyre: MachineTyre(radius: Self.radius, heat: MachineTyreHeat()), speed: [80 / 3.6, 0, 0], depth: depth)
+      let run = try MachineRun(model) { t, out in (out[Self.steer], out[Self.brake], out[Self.second], out[Self.wet]) = (0, t < 12 ? 0 : 8, 0, depth) }
+      var hottest = 0.0, burns = 0.0, puffs = [SmokePuff]()
+      for t in 0...200 {
+        for w in run.reading(at: t).0.vehicle!.corners { (hottest, burns) = (max(hottest, w.warmth!.contact), max(burns, w.warmth!.burns)) }
+      }
+      run.smoke(at: 200, into: &puffs)
+      return (hottest, burns, run.marks(at: 200)!.count, puffs.count)
+    }
+    let dry = try stop(0), damp = try stop(0.3), wet = try stop(3)
+    XCTAssertGreaterThan(dry.hottest, 200)
+    XCTAssertGreaterThan(dry.marks, 100)
+    XCTAssertGreaterThan(dry.smoke, 10)
+    XCTAssertLessThan(damp.burns, dry.burns)
+    XCTAssertGreaterThan(wet.hottest, 90, "it still rubs")
+    XCTAssertLessThan(wet.hottest, 140)
+    XCTAssertLessThan(wet.burns, 1)
+    XCTAssertEqual(wet.marks, 0)
+    XCTAssertEqual(wet.smoke, 0)
+  }
+
   // MARK: The same again
 
   private func wetStop(_ step: Double) throws -> (way: Double, state: [Double]) {

@@ -50,6 +50,9 @@ enum TyreHeat {
   private static let takes = 788.0, soft = 40.0
   /// Air at 30 °C: W/(m·K) and m²/s.
   private static let carries = 0.0263, thick = 1.6e-5
+  /// W/m² that boiling water takes from what is hotter, at most: Zuber's 0.131 · 2.257e6 · √0.598 · (0.0589 · 9.81 · 958)^¼. It does so from
+  /// about 30 K over its 100 °C on.
+  private static let boils = 1.1e6, ramp = 30.0
 
   /// The part of its best grip that a tyre has at a temperature.
   static func hold(_ t: MachineTyreHeat, _ tread: Double) -> Double {
@@ -71,7 +74,9 @@ enum TyreHeat {
     _ t: MachineTyreHeat, _ m: UnsafeMutablePointer<Double>, radius: Double, slips: Double, bends: Double, area: Double, patch: Double, holds: Double, rolls: Double,
     air: Double, wet: Double = 0, _ h: Double
   ) {
-    let skin = m[tread], deep = m[inside], hot = m[flash].squareRoot(), kept = t.keeps * max(0, slips)
+    let skin = m[tread], deep = m[inside], hot = m[flash].squareRoot(), rubs = t.keeps * max(0, slips)
+    // Water between rubber and road boils before the rubber crumbles.
+    let kept = wet > 0 ? max(0, rubs - boils * wet * area * min(1, max(0, (skin + hot - 100) / ramp))) : rubs
     // Heat goes into thick rubber with the root of the time, which a wheel that rolls gives it only as long as it is on the road.
     let source = area > 0 ? 4 / .pi * pow(kept / area / takes, 2) : 0, leaves = 1 + (area > 0 ? rolls / (2 * patch) : 0)
     let over = max(0, skin + hot - t.crumbles) / soft, stays = over > 0 ? exp(-over) : 1, gain = source * stays * stays

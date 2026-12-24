@@ -156,6 +156,8 @@ Machine {
   `AssemblyPose.leaveTraces` puts them into the scene (`RenderScene.traces`, never saved); they lie on what is marked as ground, on
   level planes where nothing is, and on parts of `Ground`. Live and traced shaders look them up by squares of 12.5 cm: 0.2 ms at
   1920 × 1080 for a stop or a doughnut, 1.2 ms where dozens of faint ones lie over each other, nothing without marks.
+- **Not on a wet road**: water between rubber and road boils at 100 °C and takes up to 1.1 MW per m² (Zuber's formula), more than a slide gives
+  it, so the rubber does not get hot enough to crumble. A damp road takes some of it.
 - **They smoke, too** (`MachineRun.smoke(at:into:)`, `TyreSmoke`): a puff every 0.05 s from each tyre whose rubber crumbles, as thick as
   its work. It is thrown after the wheel, stopped by the air, rises, grows and is gone in 3.4 s; it depends only on what the tyres did in
   that time. `leaveTraces` puts it into the scene as at most 256 soft balls. The shaders add them up along each ray, in front of what is
