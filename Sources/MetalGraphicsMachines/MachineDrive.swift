@@ -198,6 +198,8 @@ enum Drive {
   /// brakes with all of the brake; and the acceleration they allow in bends.
   struct Knows {
     var base = 1.0, steers = 0.0, stops = 0.0, side = 5.9
+    /// What the tyres hold now, as a part of what the path was planned with.
+    var holds = 1.0
   }
   /// What they steer along: which way it goes here, how it bends here and where they look, and how far they are to its left.
   private struct Guide {
@@ -220,10 +222,10 @@ enum Drive {
       let now = c.follow(mind[along], seen.place, up: up)
       (mind[along], mind[aside]) = (now.s, now.aside)
       // A little ahead, as their feet need time.
-      let ahead = now.s + max(0, v) * 0.15, plan = c.fast(ahead)
+      let ahead = now.s + max(0, v) * 0.15, less = knows.holds.squareRoot(), plan = c.fast(ahead) * less
       if plan < limit {
         limit = plan
-        slowing = min(0, (plan * plan - pow(c.fast(ahead - 1), 2)) / 2)
+        slowing = min(0, (plan * plan - pow(c.fast(ahead - 1) * less, 2)) / 2)
       }
       there = !c.closed && c.length - now.s < 0.5 && v < 0.5
       if !there {

@@ -58,6 +58,8 @@ public struct MachineState: Equatable, Sendable {
       public let name: String
       /// N on the ground, m/s of slip, the part of its grip it uses, and metres it is above where it is drawn.
       public let load, along, across, use, lift: Double
+      /// How warm its tyre is, nil for one that does not warm up.
+      public let warmth: MachineVehicle.Warmth?
     }
     public let wheels: [Wheel]
     /// m/s along the frame's own axes, and N·m on the steering wheel.
@@ -156,7 +158,7 @@ extension AssemblyPose {
       ridden: Dictionary(uniqueKeysWithValues: now.ridden.map { (instance.definition.controls[$0].id, $1) }),
       vehicle: now.vehicle.map { v in
         .init(
-          wheels: zip(build.uprights, v.corners).map { .init(name: $0.wheel, load: $1.load, along: $1.slip.x, across: $1.slip.y, use: $1.use, lift: $1.lift) },
+          wheels: zip(build.uprights, v.corners).map { .init(name: $0.wheel, load: $1.load, along: $1.slip.x, across: $1.slip.y, use: $1.use, lift: $1.lift, warmth: $1.warmth) },
           speed: v.speed, hands: v.hands, place: now.base?.position ?? .zero, wanted: now.drive?.wanted, along: now.drive?.along, aside: now.drive?.aside)
       })
   }

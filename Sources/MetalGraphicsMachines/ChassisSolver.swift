@@ -87,8 +87,8 @@ final class ChassisSolver {
   static let place = 0, turn = 3
   let oU, oA, oQ, oCorner, oGround, oTime: Int
   /// What a corner remembers: its tread's springs, the wheel's turn as the frame sees it, its upright's turn, and to be read
-  /// its load, slip, force and use, and what the brake held.
-  static let bristle = 0, seen = 2, whole = 3, shown = 7, brake = 13, cornerSize = 14
+  /// its load, slip, force and use, what the brake held, where it touches, and how warm the tyre is.
+  static let bristle = 0, seen = 2, whole = 3, shown = 7, brake = 13, spot = 14, warm = 17, cornerSize = 17 + TyreHeat.size
 
   private struct CornerPlan {
     let linkage: LinkagePlan
@@ -159,6 +159,13 @@ final class ChassisSolver {
       guard t.radius > 0.02, t.crown > 0, t.crown < t.radius, t.stiffness > 0, t.along > 0, t.across > 0, t.grip > 0, t.sliding > 0, t.fade > 0, t.load > 0, t.settleAlong > 0,
         t.settleAcross > 0
       else { throw MachineError("The tyre of \(wheel.name) needs sizes above zero.") }
+      guard (0.3...10).contains(t.pressure) else { throw MachineError("The tyre of \(wheel.name) needs a pressure of 0.3 to 10 bar.") }
+      if let heat = t.heat {
+        guard min(heat.tread, heat.inside, heat.width, heat.range) > 0, min(heat.through, heat.road, heat.keeps) >= 0 else {
+          throw MachineError("The tyre of \(wheel.name) needs something to warm up.")
+        }
+        if let c = heat.cold { try control(c) }
+      }
       guard k.spring.rate > 0, k.spring.stop > 0, k.spring.bump >= 0, k.spring.rebound >= 0 else { throw MachineError("The spring of \(wheel.name) needs a rate.") }
       for b in k.brakes {
         guard b.torque >= 0 else { throw MachineError("The brake of \(wheel.name) needs a torque of zero or more.") }
@@ -315,7 +322,14 @@ final class ChassisSolver {
       ground.place(i, state[oGround + i], 0)
     }
     if let r = rack { state[oQ + 2 * count] = min(1, max(-1, acting[r.control])) * r.travel }
-    for i in 0..<count { state[oCorner + i * Self.cornerSize + Self.whole + 3] = 1 }
+    for i in 0..<count {
+      let memory = state + oCorner + i * Self.cornerSize
+      memory[Self.whole + 3] = 1
+      if let heat = corners[i].tyre.heat {
+        let start = heat.cold.map { controls[$0] > 0.5 } == true ? heat.around : heat.start
+        (memory[Self.warm + TyreHeat.tread], memory[Self.warm + TyreHeat.inside]) = (start, start)
+      }
+    }
     pose()
     stand()
     land()
@@ -323,7 +337,7 @@ final class ChassisSolver {
     for k in 0..<3 { state[oU + b0 + k] = spec.speed[k] }
     for i in 0..<count {
       let ahead = simd_cross(poses[i].turn * corners[i].axle, ground.up), t = corners[i].tyre
-      state[oU + 2 * i + 1] = simd_dot(simd_normalize(ahead), spec.speed) / (t.radius - state[oCorner + i * Self.cornerSize + Self.shown] / t.stiffness / 3)
+      state[oU + 2 * i + 1] = simd_dot(simd_normalize(ahead), spec.speed) / (t.radius - state[oCorner + i * Self.cornerSize + Self.shown] / stiffness(i) / 3)
     }
   }
 
@@ -347,7 +361,7 @@ final class ChassisSolver {
     }
     guard abs(sum.determinant) > 1e-9, g > 0 else { return }
     let share = sum.inverse * (V3(1, simd_dot(middle, one), simd_dot(middle, two)) * (total * g))
-    let sinks = (0..<count).reduce(0) { $0 + max(0, simd_dot(feet[$1], share)) / corners[$1].tyre.stiffness } / Double(count)
+    let sinks = (0..<count).reduce(0) { $0 + max(0, simd_dot(feet[$1], share)) / stiffness($1) } / Double(count)
     at = -up * sinks
     for i in 0..<count {
       let k = corners[i], n = max(0, simd_dot(feet[i], share))
@@ -356,7 +370,7 @@ final class ChassisSolver {
         let p = poses[i], hub = p.turn * k.hub, rises = simd_dot(p.ballWay + simd_cross(p.armTurn, hub), up)
         guard abs(rises) > 1e-3 else { break }
         let steep = simd_dot(p.turn * k.axle, up), lean = max(0.3, (1 - steep * steep).squareRoot())
-        let high = spec.level + sinks + (k.tyre.radius - k.tyre.crown) * lean + k.tyre.crown - n / k.tyre.stiffness
+        let high = spec.level + sinks + (k.tyre.radius - k.tyre.crown) * lean + k.tyre.crown - n / stiffness(i)
         state[oQ + 2 * i] -= max(-0.05, min(0.05, (simd_dot(p.at + hub, up) - high) / rises))
         poses[i] = k.linkage.pose(state[oQ + 2 * i], state[oQ + 2 * count], 0, 0, from: p.whole)
       }
@@ -398,6 +412,11 @@ final class ChassisSolver {
       if abs(plane.x) + a < 1e-9 { break }
     }
     at += up * max(0, misses(hubs.map { at + facing.act($0) }).max() ?? 0)
+  }
+  /// A tyre's, with the air it has now.
+  private func stiffness(_ i: Int) -> Double {
+    let t = corners[i].tyre
+    return TyreHeat.stiffness(t, TyreHeat.pressure(t, inside: state[oCorner + i * Self.cornerSize + Self.warm + TyreHeat.inside]))
   }
   @inline(__always) private func remember(_ memory: UnsafeMutablePointer<Double>, _ q: simd_quatd) {
     let g = memory + Self.whole
@@ -585,9 +604,11 @@ final class ChassisSolver {
   private func touch(_ i: Int, _ memory: UnsafeMutablePointer<Double>, _ centre: V3, _ axle: V3, _ runs: V3, _ turns: V3, _ spin: Double, _ h: Double) -> (load: Double, force: V3, moment: V3) {
     let t = corners[i].tyre, up = ground.up, steep = simd_dot(axle, up), level = (1 - steep * steep).squareRoot()
     var bristle = SIMD2(memory[0], memory[1])
+    let warm = memory + Self.warm, air = TyreHeat.pressure(t, inside: warm[TyreHeat.inside])
     func off() -> (Double, V3, V3) {
       for j in 0..<2 { memory[j] = 0 }
       for j in 0..<6 { memory[Self.shown + j] = 0 }
+      if let heat = t.heat { TyreHeat.step(heat, warm, radius: t.radius, slips: 0, bends: 0, area: 0, patch: 1, holds: 0, rolls: 0, air: simd_length(runs), h) }
       return (0, .zero, .zero)
     }
     guard level > 0.05 else { return off() }
@@ -612,17 +633,27 @@ final class ChassisSolver {
     let sink = deep * lean, share = min(4, size * lean / (2 * patch)), inward = (n - axle * simd_dot(n, axle)) / lean
     let foot = -inward * (t.radius - t.crown) - n * (t.crown - sink / 3)
     let speed = runs + simd_cross(turns, foot) - o.flow / o.length
-    let weight = max(0, t.stiffness * sink - t.damping * simd_dot(speed, n)) * share
+    let weight = max(0, TyreHeat.stiffness(t, air) * sink - t.damping * simd_dot(speed, n)) * share
     let ahead = simd_normalize(simd_cross(axle, n)), side = simd_cross(ahead, n)
     let slip = SIMD2(simd_dot(speed, ahead), simd_dot(speed, side))
-    let grip = Tyre.pull(t, bristle: &bristle, slip: slip, rolls: abs(spin) * t.radius, load: weight, grip: o.grip / o.length, patch: patch, h)
+    let rolls = abs(spin) * t.radius, holds = t.heat.map { TyreHeat.hold($0, warm[TyreHeat.tread]) } ?? 1
+    // It leans as if it slipped a little to the other side.
+    let pulled = t.lean == 0 ? slip : slip - SIMD2(0, t.lean * asin(min(1, max(-1, simd_dot(axle, n)))) * rolls)
+    let grip = Tyre.pull(t, bristle: &bristle, slip: pulled, rolls: rolls, load: weight, grip: o.grip / o.length * holds, patch: patch, h)
     (memory[0], memory[1]) = (bristle.x, bristle.y)
+    let spot = centre + foot
+    for j in 0..<3 { memory[Self.spot + j] = spot[j] }
     let shown = memory + Self.shown
     (shown[0], shown[1], shown[2], shown[3], shown[4], shown[5]) = (weight, slip.x, slip.y, grip.force.x, grip.force.y, grip.use)
     let rub = ahead * grip.force.x + side * grip.force.y, force = n * weight + rub
     // What lies about gets its part of that back.
     for q in ground.touched { loose.pushed(q.piece - ground.fixed, -(q.pull * (weight / size) + rub * (q.length / o.length)), at: q.at) }
-    let resist = -t.rolling * weight * t.radius * tanh(spin * 5), trail = grip.moment * spin / (abs(spin) + 0.5)
+    let resist = -TyreHeat.rolling(t, air) * weight * t.radius * tanh(spin * 5), trail = grip.moment * spin / (abs(spin) + 0.5)
+    if let heat = t.heat {
+      TyreHeat.step(
+        heat, warm, radius: t.radius, slips: -simd_dot(grip.force, slip), bends: -resist * spin, area: weight / (air * 1e5), patch: patch, holds: 1 - grip.use, rolls: rolls,
+        air: simd_length(runs), h)
+    }
     return (max(weight, 1e-12), force, simd_cross(foot, force) + n * trail + axle * resist)
   }
 
@@ -698,7 +729,7 @@ final class ChassisSolver {
     let between = Self.square(mean(front) - mean(rear), up), base = simd_length(between)
     return base > 0.1 ? ((mean(front) + mean(rear)) / 2, between / base, base) : nil
   }()
-  /// How far the front wheels turn to the left for all of the steering, how much all of the brake slows it, and its grip.
+  /// How far the front wheels turn to the left for all of the steering, how much all of the brake slows it, and its grip at the start.
   private(set) lazy var handling: (steers: Double, stops: Double, grip: Double) = {
     let front = corners.indices.filter { corners[$0].steers }, still = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
     var turn = 0.0
@@ -706,8 +737,15 @@ final class ChassisSolver {
       for i in front { turn += simd_dot(corners[i].linkage.pose(0, 0, 0, 0, from: still).rackTurn, ground.up) * r.travel / Double(front.count) }
     }
     let all = baseMass + (cargo?.mass ?? 0) + corners.reduce(0) { $0 + $1.mass }
-    return (turn, corners.reduce(0) { $0 + $1.brakes.reduce(0) { $0 + $1.torque } / $1.tyre.radius } / all, corners.map(\.tyre.grip).min() ?? 1)
+    return (turn, corners.reduce(0) { $0 + $1.brakes.reduce(0) { $0 + $1.torque } / $1.tyre.radius } / all, corners.map { k in k.tyre.grip * (k.tyre.heat.map { TyreHeat.hold($0, $0.start) } ?? 1) }.min() ?? 1)
   }()
+  /// What its tyres hold as warm as they are.
+  var grip: Double {
+    (0..<count).map { i in
+      let t = corners[i].tyre
+      return t.grip * (t.heat.map { TyreHeat.hold($0, state[oCorner + i * Self.cornerSize + Self.warm + TyreHeat.tread]) } ?? 1)
+    }.min() ?? 1
+  }
   /// How the middle between the axles moves now.
   func seenByDriver() -> (place: V3, way: V3, speed: Double, turning: Double)? {
     guard let a = axles else { return nil }
@@ -730,10 +768,15 @@ final class ChassisSolver {
       MachinePlacement(position: at, turn: facing),
       MachineVehicle(
         corners: (0..<count).map { i in
-          let k = corners[i], p = poses[i], g = state + oCorner + i * Self.cornerSize + Self.shown
+          let k = corners[i], p = poses[i], memory = state + oCorner + i * Self.cornerSize, g = memory + Self.shown, warm = memory + Self.warm
+          let warmth = k.tyre.heat.map { _ in
+            MachineVehicle.Warmth(
+              tread: warm[TyreHeat.tread], inside: warm[TyreHeat.inside], contact: warm[TyreHeat.tread] + warm[TyreHeat.flash].squareRoot(),
+              pressure: TyreHeat.pressure(k.tyre, inside: warm[TyreHeat.inside]), burns: warm[TyreHeat.burns], made: warm[TyreHeat.made], given: warm[TyreHeat.given])
+          }
           return .init(
             upright: MachinePlacement(position: p.at - p.turn * spec.corners[i].lowerBall, turn: p.whole), lift: simd_dot(p.at + p.turn * k.hub - k.linkage.pivot, ground.up) - drawn[i],
-            spring: spring(i, state[oQ + 2 * i]).long, load: g[0], slip: [g[1], g[2]], force: [g[3], g[4]], use: g[5])
+            spring: spring(i, state[oQ + 2 * i]).long, load: g[0], slip: [g[1], g[2]], force: [g[3], g[4]], use: g[5], touch: g[0] > 0 ? vector(memory + Self.spot) : nil, warmth: warmth)
         }, speed: v, turning: w, faster: vector(last + b0) + simd_cross(w, v), swinging: vector(last + b0 + 3), hands: hands, ground: (0..<ground.fixed).map { state[oGround + $0] }))
   }
   /// A wheel's, an arm's or the rack's place and speed.
@@ -769,7 +812,7 @@ final class ChassisSolver {
       sum += k.rate / 2 * (s - k.free) * (s - k.free) + k.stop / 2 * (pow(min(0, s - k.shortest), 2) + pow(max(0, s - k.longest), 2))
       let axle = frame * (p.turn * k.axle), steep = simd_dot(axle, up), lean = max(0.3, (1 - steep * steep).squareRoot())
       let sink = max(0, (k.tyre.radius - k.tyre.crown) * lean + k.tyre.crown - (simd_dot(at + frame * hub, up) - ground.level))
-      sum += k.tyre.stiffness / 2 * sink * sink
+      sum += stiffness(i) / 2 * sink * sink
       lifts.append(simd_dot(hub - k.linkage.pivot, up) - drawn[i])
     }
     for b in bars { sum += b.rate / 2 * pow(lifts[b.first] - lifts[b.second], 2) }

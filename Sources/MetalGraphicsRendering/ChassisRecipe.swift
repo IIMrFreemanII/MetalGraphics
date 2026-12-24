@@ -83,11 +83,12 @@ public struct Coilover: Codable, Equatable, Sendable {
 }
 /// A tyre, by the numbers of `MachineTyre`.
 public struct Tyre: Codable, Equatable, Sendable {
-  public let radius, crown, stiffness, damping, along, across, grip, sliding, fade, load, less, settleAlong, settleAcross, trail, rolling: Float
+  public let radius, crown, stiffness, damping, along, across, grip, sliding, fade, load, less, settleAlong, settleAcross, trail, rolling, pressure, lean: Float
+  public let heat: TyreHeat?
   public init(
     radius: Float, crown: Float = 0.06, stiffness: Float = 190_000, damping: Float = 400, along: Float = 20, across: Float = 16, grip: Float = 1.05,
     sliding: Float = 0.8, fade: Float = 6, load: Float = 1600, less: Float = 0.1, settleAlong: Float = 0.12, settleAcross: Float = 0.35,
-    trail: Float = 1, rolling: Float = 0.012
+    trail: Float = 1, rolling: Float = 0.012, pressure: Float = 2, lean: Float = 0, heat: TyreHeat? = nil
   ) {
     self.radius = radius
     self.crown = crown
@@ -104,6 +105,33 @@ public struct Tyre: Codable, Equatable, Sendable {
     self.settleAcross = settleAcross
     self.trail = trail
     self.rolling = rolling
+    self.pressure = pressure
+    self.lean = lean
+    self.heat = heat
+  }
+}
+/// How a tyre warms up, by the numbers of `MachineTyreHeat`.
+public struct TyreHeat: Codable, Equatable, Sendable {
+  public let start, around, tread, inside, width, through, road, keeps, best, range, crumbles, filled: Float
+  /// A control that has it start as cold as the air while it is on.
+  public let cold: String?
+  public init(
+    start: Float = 50, around: Float = 20, tread: Float = 490, inside: Float = 11_500, width: Float = 0.165, through: Float = 195, road: Float = 900, keeps: Float = 0.5,
+    best: Float = 80, range: Float = 137.5, crumbles: Float = 200, filled: Float = 50, cold: String? = nil
+  ) {
+    self.start = start
+    self.around = around
+    self.tread = tread
+    self.inside = inside
+    self.width = width
+    self.through = through
+    self.road = road
+    self.keeps = keeps
+    self.best = best
+    self.range = range
+    self.crumbles = crumbles
+    self.filled = filled
+    self.cold = cold
   }
 }
 /// Dry friction between a wheel and its upright: N·m for each unit of its control.
