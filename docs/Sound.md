@@ -67,7 +67,7 @@ the ear's own shape (ears differ by time and level only), and air that swallows 
 
 ## Cost
 
-For a frame of 1/60 s of the Renderer's Car, with 15 sources, in a debug build: 1.2 ms to make the sound, 0.24 ms to listen to it with two
+For a frame of 1/60 s of the Renderer's Car, with 15 sources, about 0.6 ms to make the sound in a release build. In a debug build 1.2 ms, 0.24 ms to listen to it with two
 ears, and 0.5% more for the solver to write down what is needed. All of it runs beside the frame, on threads of its own. Nothing of it runs for a machine that no one listens to.
 With `SoundStream.measures` it also measures each group, for a mixer that is open.
 
