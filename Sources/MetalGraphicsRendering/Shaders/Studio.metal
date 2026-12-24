@@ -45,13 +45,14 @@ kernel void poseBounds(uint i [[thread_position_in_grid]], device const Vertex* 
 }
 
 
-struct Instance { float4x4 model,normal; float4 color,params,emission; uint4 flags; };
+struct Instance { float4x4 model,normal; float4 color,params,emission; uint4 flags; float4 tint,state; };
 struct Light { float4 pk,dir,power,params; };
 struct Frame { float4x4 vp; float4 camera; uint4 counts; Light lights[8]; };
 // memory: x last slot of the viewport's remembered surface points, y their generation, z this frame's stamp,
 // w one more than the quarter of the picture whose mirrored points are next, or 0 without them.
 // world: the sky's picture like one of `Maps`, but its top bit says that it is a texture; w how many meshlets are drawn.
 // look: x tone curve, y how much a pixel widens per metre, z its width at the camera, w guide samples.
+// `inverseVP` is seen from the camera, without its place: see `sightline`.
 struct Config { float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; float4 screen; };
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
@@ -1012,6 +1013,22 @@ static void glance(thread Mat& m,Hit h,float3 view,float width,uint blur,uint2 s
  }
  lay(m,h,o,maps,rows,turn);
 }
+// What a machine's state lays over a material: a colour, water, and light. It comes last, for it changes while the material stays.
+static void stain(thread Mat& m,device const Instance& o) {
+ float4 tint=o.tint, state=o.state;
+ if(tint.w>0) {
+  m.albedo=mix(m.albedo,linearRGB(tint.rgb),tint.w); m.metal*=1-tint.w; m.rough=mix(m.rough,0.6f,tint.w);
+  if(LAYERED) { m.coat*=1-tint.w; m.aniso*=1-tint.w; }
+ }
+ if(state.w>0) {
+  // The film throws light back into the stone, so that less comes out. Once it covers the grain it is a mirror.
+  float wet=1-exp(-state.w/0.42f), film=saturate(state.w/1.5f);
+  m.albedo*=1-0.55f*wet*(1-m.metal);
+  if(LAYERED) { m.coat=max(m.coat,wet); m.coatRough=mix(0.3f,0.04f,film); m.rough=mix(m.rough,m.rough*0.7f,wet); }
+  else m.rough=mix(m.rough,mix(0.35f,0.08f,film),wet);
+ }
+ m.emission+=state.rgb;
+}
 static float3 F0(Mat m) { float r=(m.ior-1)/(m.ior+1); return mix(float3(r*r),m.albedo,m.metal); }
 static float3 fresnel(float3 f,float cosA) { return f+(1-f)*pow(1-saturate(cosA),5.f); }
 // The same for light from all around: a rough surface gathers less of it at a flat angle.
@@ -1212,6 +1229,15 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
  constant Config& c, device const Maps* maps, device const Images& pixels, device const Step* steps, device const uint* parts, device const Rest* rests, device const uint4* memory
 #define SHADE v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory
 static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS);
+// The ray through a point of the picture, (0,0) to (1,1) from its top left. The camera's place is
+// added last: in the matrix it is divided by the near plane's distance, a millimetre or so, and a
+// few hundred metres from the origin that costs the ray several pixels.
+static void sightline(float2 uv,constant Frame& f,constant Config& c,thread float3& o,thread float3& d) {
+ float4 far=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,1,1), near=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,0,1);
+ o=near.xyz/near.w;
+ d=normalize(far.xyz/far.w-o);
+ o+=f.camera.xyz;
+}
 static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
  uint id=s.object;
  float3 view=normalize(f.camera.xyz-s.p),n=normalize(s.n);
@@ -1232,8 +1258,8 @@ static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
   // Drawn corners lie on a grid, which moves a point by up to 1/256 of a pixel: as much as a whole
   // row of cells on a flat floor. `studioRemember` found it by this ray.
   float2 at=s.position.xy/c.screen.xy;
-  float4 far=c.inverseVP*float4(2*at.x-1,1-2*at.y,1,1), near=c.inverseVP*float4(2*at.x-1,1-2*at.y,0,1);
-  float3 o=near.xyz/near.w, d=normalize(far.xyz/far.w-o), a=v[corners.x].p.xyz;
+  float3 o,d,a=v[corners.x].p.xyz;
+  sightline(at,f,c,o,d);
   float4x4 m=objects[id].model;
   float3 g=cross((m*float4(v[corners.y].p.xyz-a,0)).xyz,(m*float4(v[corners.z].p.xyz-a,0)).xyz);
   float down=dot(d,g);
@@ -1249,6 +1275,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
  float width=c.look.y*distance(f.camera.xyz,hit.p)+c.look.z;
  Mat m=material(objects[id],maps[id],hit,width/max(0.15f,abs(dot(hit.n,view))),pixels);
  if(LAYERED) glance(m,hit,view,width,0,0,c,objects,maps,steps,memory);
+ stain(m,objects[id]);
  uint4 flags=objects[id].flags;
  if(f.counts.z==2) return float4((LAYERED ? m.n : n)*0.5f+0.5f,1);
  if(f.counts.z==4) { m={float3(0.6f),float3(0),0.6f,0,0,1.5f}; m.n=n; m.t=tangent(n); }
@@ -1279,6 +1306,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
     float away=distance(hit.p,h.p), wide=2*(width+c.look.y*away);
     if(LAYERED && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,away),MIRRORED,c,objects,maps,steps,memory);
     else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
+    stain(b,objects[h.id]);
     float3 lit=b.emission+direct(scene,f,h,b,-d,seed,true)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
     if(LAYERED) lit+=env(reflect(d,b.n),c,pixels)*sheen(b,-dot(b.n,d));
     reflected=mix(lit,reflected,m.rough*m.rough);
@@ -1296,6 +1324,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
      Mat b=material(objects[far.id],maps[far.id],far,width+c.look.y*distance(hit.p,far.p),pixels);
      if(c.memory.w) glance(b,far,view,2*(width+c.look.y*distance(hit.p,far.p)),0,MIRRORED,c,objects,maps,steps,memory);
      else if(cover(b,far,maps,steps)) lay(b,far,objects[far.id],maps,steps+maps[far.id].span.y,axes(far,objects[far.id],maps));
+     stain(b,objects[far.id]);
      seen=mix(b.emission+direct(scene,f,far,b,view,seed,true)+b.albedo*env(b.n,c,pixels)*(1-b.metal)+env(reflect(-view,b.n),c,pixels)*sheen(b,dot(b.n,view)),seen,m.frost*m.frost);
     }
     col+=seen*m.albedo*m.trans*(1-fresnel(F0(m),dot(m.n,view)));
@@ -1487,9 +1516,8 @@ fragment float4 studioMeshShade(ShadedSurface s [[stage_in]], STUDIO_ARGS, devic
 // The viewport of a scene with relief. Its triangles are about as small as a pixel, and drawing them
 // would shade every pixel several times. A ray finds the one point that shows.
 kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
- float2 uv=(float2(xy)+0.5f)/float2(output.get_width(),output.get_height());
- float4 far=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,1,1), near=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,0,1);
- float3 o=near.xyz/near.w, d=normalize(far.xyz/far.w-o);
+ float3 o,d;
+ sightline((float2(xy)+0.5f)/float2(output.get_width(),output.get_height()),f,c,o,d);
  Hit h;
  if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests)) { output.write(float4(0.115f,0.14f,0.18f,1),xy); return; }
  float3 view=normalize(f.camera.xyz-h.p);
@@ -1536,10 +1564,8 @@ static void learn(Hit h,float3 view,float width,uint blur,uint rays,uint slots,c
 }
 // What a pixel of the viewport sees.
 static bool sight(uint2 xy,thread float3& d,thread Hit& h,thread Landing& at,constant Frame& f,constant Config& c,WORLD_PARAMS) {
- float2 uv=(float2(xy)+0.5f)/c.screen.xy;
- float4 far=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,1,1), near=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,0,1);
- float3 o=near.xyz/near.w;
- d=normalize(far.xyz/far.w-o);
+ float3 o;
+ sightline((float2(xy)+0.5f)/c.screen.xy,f,c,o,d);
  return trace(scene,o,d,h,at,v,objects,indices,maps,pixels,parts,rests);
 }
 // A frame first finds the points it will show that are not known. Where they are many, the threads that
@@ -1668,9 +1694,8 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
  uint sample=c.sampleInfo.x;
  uint seed=(idx*2654435761u)^(sample*2246822519u)^c.sampleInfo.z;
  float2 uv=(float2(xy)+float2(random(seed),random(seed)))/float2(sz);
- float4 far=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,1,1);
- float4 near=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,0,1);
- float3 o=near.xyz/near.w, d=normalize(far.xyz/far.w-o);
+ float3 o,d;
+ sightline(uv,f,c,o,d);
  if(c.optical.y>0 && c.sampleInfo.w==0) {
    float3 x=normalize(c.inverseVP[0].xyz),y=normalize(c.inverseVP[1].xyz);
    float ang=2*M_PI_F*random(seed), radius=c.optical.y*sqrt(random(seed));
@@ -1693,6 +1718,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
      // Later bounces take skin and wax for a plain colour, and so does the inside of an open mesh.
      if(SOFT && (bounce>2 || !h.front)) m.sub=0;
    }
+   stain(m,objects[h.id]);
    sum+=weight*(m.emission+direct(scene,f,h,m,view,seed,false,bounce+1==c.sampleInfo.y));
    if(LAYERED) {
      float a=m.rough*m.rough;
@@ -1791,9 +1817,8 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
  uint idx=xy.y*size.x+xy.x;
  uint seed=(idx*2654435761u)^(c.sampleInfo.x*2246822519u)^c.sampleInfo.z;
  float2 uv=(float2(xy)+float2(random(seed),random(seed)))/float2(size);
- float4 a=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,0,1);
- float4 b=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,1,1);
- float3 o=a.xyz/a.w, d=normalize(b.xyz/b.w-o);
+ float3 o,d;
+ sightline(uv,f,c,o,d);
  float3 albedo=0, gloss=0, n=-d, tint=1;
  float z=1,rough=1,width=c.look.z;
  for(uint through=0;through<6;through++) {
@@ -1804,6 +1829,7 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
    if(LAYERED) {
      dress(m,hit,-d,width,2,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests);
    }
+   stain(m,objects[hit.id]);
    if(!through) { float4 p=f.vp*float4(hit.p,1); z=saturate(p.z/p.w); }
    n=LAYERED ? m.n : hit.n; albedo=tint*m.albedo*(1-m.metal); gloss=tint*F0(m); rough=m.rough;
    if(SOFT && m.fuzz>0) {

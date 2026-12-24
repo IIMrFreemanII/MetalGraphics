@@ -93,6 +93,27 @@ final class MaterialSurfaceTests: XCTestCase {
     SceneLight(kind: .directional, direction: [0.5, 0.9, 0.6], intensity: 2.2),
     SceneLight(kind: .directional, direction: [-0.8, 0.4, 0.3], intensity: 0.7, castsShadows: false),
   ]
+  /// A car drives hundreds of metres in a minute. Rays that lose the camera's place among the digits
+  /// show it there in blocks, some pixels wide.
+  func testFarFromTheOriginAPictureIsAsSharp() throws {
+    let stage = try SurfaceStage()
+    let brushed = try SceneMaterial(SurfacePreset.brushed.finish(wear: 0.3, dust: 0))
+    for (label, material) in [("plain", SceneMaterial(baseColor: [0.8, 0.8, 0.8], roughness: 0.6)), ("brushed", brushed)] {
+      func scene(_ far: SIMD3<Float>) -> RenderScene {
+        let box = SceneObject(shape: .cube, transform: .init(position: far, rotation: [20, 30, 0]), material: material)
+        return RenderScene(objects: [box], lights: [SceneLight(kind: .directional, direction: [0.5, 0.9, 0.6], intensity: 2.2)])
+      }
+      for mode in [StudioMode.classic, .realtime, .pathTraced] {
+        stage.camera = OrbitCamera(target: .zero, distance: 1.6, yaw: 0.9, pitch: 0.4)
+        let near = try stage.picture(scene(.zero), mode, samples: 16)
+        let place = SIMD3<Float>(300, 0, 256)
+        stage.camera = OrbitCamera(target: place, distance: 1.6, yaw: 0.9, pitch: 0.4)
+        let far = try stage.picture(scene(place), mode, samples: 16, name: "far \(label) \(mode)")
+        XCTAssertLessThan(near.difference(far), 0.0001, "\(label) \(mode)")
+      }
+    }
+  }
+
   private func scene(_ finish: SurfaceFinish, _ shape: SceneShape = .sphere, scale: Float = 1) throws -> RenderScene {
     RenderScene(
       objects: [SceneObject(shape: shape, transform: .init(scale: SIMD3(repeating: scale)), material: try SceneMaterial(finish))],

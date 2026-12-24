@@ -651,6 +651,7 @@ public final class AssemblyPose {
   public var caught: (@Sendable (Int) -> Void)?
   private var links: [Frame]
   private let placements: [Placement]
+  private var paint: StatePaint?
   private(set) var last: SceneTransform?
   private var tick: Int?
   public private(set) var evaluations = 0
@@ -728,6 +729,9 @@ public final class AssemblyPose {
       child.mesh = part.mesh
       child.body = SceneBody(root: root.id, link: part.parent)
       objects.append(child)
+    }
+    if run != nil, let build = definition.machine, build.model.chassis != nil {
+      paint = StatePaint(build, links: definition.links, names: definition.frameIndex, parts: placements.map { ($0.parent, $0.materialID) })
     }
     release()
   }
@@ -829,6 +833,21 @@ public final class AssemblyPose {
       objects[i].transform = SceneTransform(
         position: root.position + orientation.act(relative.p * root.scale),
         rotation: euler(orientation * relative.q), scale: root.scale * size)
+    }
+    if let paint, let v = seen?.reading.vehicle { paint.paint(v, values, &objects) }
+  }
+  /// Wets the ground of a scene as deep as the water is that this vehicle drives through: what is marked as ground and, where nothing
+  /// is, planes that lie level where it stands.
+  public func flood(_ scene: inout [SceneObject]) {
+    guard let depth = seen?.reading.vehicle?.water, depth > 0, let last else { return }
+    let marked = surroundings.groundIDs
+    for i in scene.indices {
+      let o = scene[i], t = o.transform
+      let level = marked.isEmpty && o.shape == .plane && o.assembly == nil && abs(t.position.y - last.position.y) < 0.03 && rotation(t.rotation).act(V3(0, 1, 0)).y > 0.999
+      guard marked.contains(o.id) || level else { continue }
+      var state = o.state ?? SurfaceState()
+      state.water = max(state.water, Float(depth))
+      scene[i].state = state
     }
   }
 }

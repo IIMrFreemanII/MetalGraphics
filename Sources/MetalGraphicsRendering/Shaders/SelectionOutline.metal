@@ -8,7 +8,8 @@ using namespace metal::raytracing;
 // encodes it; SceneSelectionStyle is its Swift side.
 
 struct OutlineUniforms {
-  float4x4 inverseVP;
+  float4x4 inverseVP;  // seen from the camera, without its place
+  float4 camera;       // its place
   float4 primary;   // display sRGB rgb, a opacity: the primary selection
   float4 others;    // the rest of the selection
   float4 hover;     // the object under the pointer
@@ -33,7 +34,7 @@ kernel void selectionClassify(
   float4 far = u.inverseVP * float4(2 * uv.x - 1, 1 - 2 * uv.y, 1, 1);
   float4 near = u.inverseVP * float4(2 * uv.x - 1, 1 - 2 * uv.y, 0, 1);
   float3 origin = near.xyz / near.w;
-  ray r(origin, normalize(far.xyz / far.w - origin), 0, INFINITY);
+  ray r(u.camera.xyz + origin, normalize(far.xyz / far.w - origin), 0, INFINITY);
 
   intersector<instancing> nearest;
   nearest.assume_geometry_type(geometry_type::triangle);

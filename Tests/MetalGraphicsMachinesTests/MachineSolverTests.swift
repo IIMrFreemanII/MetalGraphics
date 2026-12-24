@@ -288,6 +288,20 @@ final class MachineSolverTests: XCTestCase {
     XCTAssertEqual(part.positions[0], (now.positions[0] + next.positions[0]) / 2, accuracy: 0.02)
   }
 
+  /// A switch for colours does not set a drive of minutes back to its start.
+  func testAControlThatIsOnlyDrawnKeepsAllThatIsKnown() throws {
+    var model = Self.pair([.governor(0, torque: 5, gain: 1, control: 0)])
+    model.controls = [MachineControl("speed", 100), MachineControl("colours", 0)]
+    model.drawn = [1]
+    let run = try MachineRun(model, controls: { _, out in (out[0], out[1]) = (100, 0) })
+    let far = run.reading(at: 90).reading
+    run.steer { _, out in (out[0], out[1]) = (100, 1) }
+    XCTAssertEqual(run.known, 90)
+    XCTAssertEqual(run.reading(at: 90).reading, far)
+    run.steer { tick, out in (out[0], out[1]) = (tick < 40 ? 100 : 20, 1) }
+    XCTAssertEqual(run.known, 40)
+  }
+
   func testALongWayIsGoneInTheBackground() throws {
     let run = try MachineRun(Self.pair([.governor(0, torque: 5, gain: 1, control: 0)]))
     let arrived = expectation(description: "arrived")

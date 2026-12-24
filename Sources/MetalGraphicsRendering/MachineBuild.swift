@@ -73,6 +73,8 @@ struct MachineBuild: Sendable {
   let uprights: [(link: Int, mount: Frame, wheel: String)]
   /// The link of each part of the ground, and its radians or metres for each unit of its control.
   let ground: [(link: Int, gain: Double)]
+  /// How its tyres and discs show how warm they are, and the control that lets them.
+  let heat: (colours: HeatColours, slot: Int?)?
   let names: [String]
   let slides: [Bool]
   /// The name of each coupling's force, and what kind it is.
@@ -623,7 +625,7 @@ struct MachineBuild: Sendable {
         level: -Double(drawnFrame.p.y), ground: terrain, speed: c.speed.double)
     }
 
-    model = MachineModel(
+    var model = MachineModel(
       base: base, chassis: vehicle, bodies: list, couplings: couplings, controls: controls.map { MachineControl($0.id, Double($0.value)) },
       timeScale: try slot(machine.timeScale), settle: Double(machine.settle), running: try slot(machine.running), gravity: gravity,
       manifold: manifold, cuts: cuts, driver: driving)
@@ -635,6 +637,7 @@ struct MachineBuild: Sendable {
     self.drawn = drawnFrame
     uprights = corners.map { (link: $0.upright, mount: placed[links[$0.upright].parent], wheel: ids[$0.wheel]) }
     ground = zip(grounds, vehicle?.ground ?? []).map { (link: $0.link, gain: $1.gain) }
+    heat = try chassis?.part.heat.map { ($0, try slot($0.control)) }
     names = order.map { ids[$0] }
     slides = list.map(\.slides)
     self.forces = forces
@@ -677,6 +680,8 @@ struct MachineBuild: Sendable {
         every: f.part.every.map { Double($0) * one })
     }
     lead = crank ?? motor ?? 0
+    if let shown = heat?.slot, !used.contains(shown) { model.drawn = [shown] }
+    self.model = model
     steers = used
     ridden = worked
   }

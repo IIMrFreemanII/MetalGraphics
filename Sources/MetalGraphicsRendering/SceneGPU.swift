@@ -55,6 +55,9 @@ private struct Instance {
   var emission: SIMD4<Float>
   /// x selected, y plane, z hovered.
   var flags: SIMD4<UInt32>
+  /// What a machine's state lays over it: a colour (display sRGB) and how much of it; then light (linear), w millimetres of water.
+  var tint: SIMD4<Float>
+  var state: SIMD4<Float>
 }
 
 public enum SceneShading: String, CaseIterable, Codable, Sendable { case lit, unlit, normals, wireframe, clay, solid, xray, meshlets, zebra, meanCurvature, gaussian, continuity
@@ -90,6 +93,7 @@ public struct SceneSelectionStyle: Equatable, Sendable {
 /// `SelectionOutline.metal`'s uniforms.
 private struct OutlineUniforms {
   var inverseVP: simd_float4x4
+  var camera: SIMD4<Float>
   var primary: SIMD4<Float>
   var others: SIMD4<Float>
   var hover: SIMD4<Float>
@@ -787,7 +791,7 @@ public final class SceneGPU {
     let aspect = Float(pixelSize.x) / Float(pixelSize.y)
     lastView = reliefPolicy.followsCamera && scene.objects.contains(where: { $0.material.relief != nil })
       ? ReliefView(eye: camera.position, viewProjection: camera.viewProjection(aspect: aspect),
-                   pixel: pixelFootprint(camera.viewProjection(aspect: aspect).inverse, height: pixelSize.y)) : nil
+                   pixel: pixelFootprint(camera.sightlines(aspect: aspect), height: pixelSize.y)) : nil
     let blending = options.blends && options.studio.mode == .pathTraced
     let keys = scene.objects.enumerated().map { i, object in
       var shape = AssetKey(object, reliefPolicy, lastView)
@@ -1232,7 +1236,7 @@ public final class SceneGPU {
     }
     let aspect = Float(color.width) / Float(color.height)
     uniforms.contents().storeBytes(of: OutlineUniforms(
-      inverseVP: camera.viewProjection(aspect: aspect).inverse, primary: style.primary, others: style.others, hover: style.hover,
+      inverseVP: camera.sightlines(aspect: aspect), camera: SIMD4(camera.position, 1), primary: style.primary, others: style.others, hover: style.hover,
       widths: [style.width, style.hoverWidth, style.hiddenOpacity, 0], counts: [UInt32(count), 0, 0, 0]), as: OutlineUniforms.self)
     for allocation in [classes, uniforms] as [any MTLAllocation] { slot.use(allocation) }
     slot.use(mask)
@@ -1286,7 +1290,8 @@ public final class SceneGPU {
                       params: [material.metallic, material.emissionStrength, material.transmission ?? 0, material.ior ?? 1.5],
                       emission: SIMD4(material.emission, 0),
                       flags: [object.id == selected || selectedIDs.contains(object.id) ? 1 : 0,
-                              object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, options.hidden.contains(object.id) ? 1 : 0])
+                              object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, options.hidden.contains(object.id) ? 1 : 0],
+                      tint: object.state?.tint ?? .zero, state: object.state.map { SIMD4($0.glow, $0.water) } ?? .zero)
     }
     let instances = try slot.uploadInstances(transforms, device: device)
     slot.use(slot.uniforms)
@@ -1315,8 +1320,7 @@ public final class SceneGPU {
       let layered = cache.layered && !options.shading.inspection
       let rich = cache.variant != StudioVariant() && !options.shading.inspection
       let s = options.studio
-      let vp = camera.viewProjection(aspect: Float(color.width)/Float(color.height))
-      var config = StudioConfig(inverseVP: vp.inverse,
+      var config = StudioConfig(inverseVP: camera.sightlines(aspect: Float(color.width)/Float(color.height)),
           sampleInfo: [UInt32(sampleCount),UInt32(clamping: min(64,max(1,s.bounces))),s.seed,camera.projection == .orthographic ? 1 : 0],
           optical: [s.exposure,s.aperture,camera.distance,0], world: cache.world,
           sky: [scene.world?.strength ?? 1,(scene.world?.rotation ?? 0)/360,s.reflections ? 1 : 0,s.culling ? 1 : 0], look: .zero, memory: .zero,
@@ -1641,7 +1645,7 @@ private final class InspectionPipelines {
 extension RenderScene {
   /// Shows something the plain viewport cannot draw.
   fileprivate var needsStudio: Bool {
-    objects.contains { $0.mesh != nil } || world != nil || lights.contains { $0.kind == .area }
+    objects.contains { $0.mesh != nil || $0.state != nil } || world != nil || lights.contains { $0.kind == .area }
       || objects.contains { $0.material.isLayered || $0.material.graph?.isPatterned == true }
   }
 }

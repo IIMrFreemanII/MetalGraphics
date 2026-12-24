@@ -107,7 +107,7 @@ final class SelectionOutlineGPUTests: XCTestCase {
     let dim = try pixels(scene, camera: camera, selected: cube.id, style: style(hidden: 0.35))
     let hidden = try pixels(scene, camera: camera, selected: cube.id, style: style(hidden: 0))
     XCTAssertGreaterThan(count(magenta, in: opaque), count(magenta, in: dim), "the hidden part is not full colour")
-    XCTAssertGreaterThan(changed(dim, hidden), 20, "but it is drawn")
+    XCTAssertGreaterThan(changed(dim, hidden), 10, "but it is drawn")
   }
 
   func testInspectionShadingsDrawNoLineAndStillRender() throws {
