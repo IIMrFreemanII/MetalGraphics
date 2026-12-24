@@ -30,6 +30,26 @@ struct CaseSound {
     (self.k, self.a1, self.a2, self.loud) = (k, a1, a2, loud)
   }
 
+  /// Sixteen notes in Hz and how loud each is, in Pa at 1 m for a N that pushes it, by their numbers and by their notes. Each gets louder where a push comes in time with it.
+  init(_ memory: SoundMemory, damping: Double, seed: Int, hertz: (Double) -> Double, loud: (Double) -> Double) {
+    at = memory.takeWide(4 * 8)
+    var k = Notes.zero, a1 = k, a2 = k, louds = k
+    for i in 0..<16 {
+      let spread = Double(((i + seed) * 7) % 16) / 16 - 0.5, note = min(0.42 * Air.rate, hertz(max(0, Double(i) + 0.55 * spread)))
+      let w = tan(.pi * note / Air.rate), z = damping * (1 + 0.5 * Double((i * 5 + seed) % 7) / 7), d = 1 + 2 * z * w + w * w
+      k[i] = Float(1 / d)
+      a1[i] = Float(2 * (w * w - 1) / d)
+      a2[i] = Float((1 - 2 * z * w + w * w) / d)
+      louds[i] = Float(loud(note) * (i % 2 == 0 ? 1 : -1))
+    }
+    (self.k, self.a1, self.a2, self.loud) = (k, a1, a2, louds)
+  }
+  /// Whether nothing of it swings any more. Then it is still.
+  func still(_ m: UnsafeMutablePointer<Double>) -> Bool {
+    let s = UnsafeMutableRawPointer(m + at).assumingMemoryBound(to: Notes.self)
+    return simd_reduce_max(simd_abs(s[2])) < 1e-2 && simd_reduce_max(simd_abs(s[3])) < 1e-2
+  }
+
   /// How well a push at some place moves each note. `along` goes from 0 to 1 through the housing.
   static func reach(_ along: Double, seed: Int = 0) -> Notes {
     var r = Notes.zero

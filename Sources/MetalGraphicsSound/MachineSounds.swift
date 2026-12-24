@@ -23,6 +23,12 @@ final class MachineSounds {
   /// What works in the block, and every other housing.
   private var works: GearSound?
   private var cases = [(sound: CaseSound, works: GearSound, place: SIMD3<Double>, source: Int)]()
+  /// A vehicle's wheels, each with its tyre and its brake, the wind, its frame and what lies about.
+  private var wheels = [(tyre: TyreSound, brake: BrakeSound?, sources: (Int, Int))]()
+  private var wind: (sound: WindSound, source: Int)?, frame: (sound: FrameSound, source: Int)?
+  private var things = [(sound: ThingSound, source: Int)]()
+  /// Where each source is on the machine. What lies about is where it is told to be.
+  private var spots = [SIMD3<Double>]()
   /// Pa at 1 m for a N on a housing of gears: chosen, less than an engine's block, as it is small and hangs in rubber.
   private static let rings = 1.5e-3
   /// Which signs are means over the time since the row before.
@@ -76,10 +82,38 @@ final class MachineSounds {
         cases.append((CaseSound(memory, size: c.size, gain: Self.rings, seed: i + 5), GearSound(memory, &ear, model, works: c.works, seed: i + 5), c.place, source(c.name, .gears)))
       }
     }
+    var spots = [SIMD3<Double>](repeating: .zero, count: sources.count)
+    for c in cases { spots[c.source] = c.place }
+    if let e = engine { (spots[e.exhaust], spots[e.intake], spots[e.block]) = (e.voice.mouth, e.voice.inlet, e.voice.block) }
+    if tone == nil, let c = model.chassis {
+      func add(_ name: String, _ group: SoundGroup, _ place: SIMD3<Double>) -> Int {
+        spots.append(place)
+        return source(name, group)
+      }
+      let up = -simd_normalize(model.gravity), water = c.water?.control
+      for (i, k) in c.corners.enumerated() {
+        let body = model.bodies[k.wheel], hub = body.place + body.turn.act(body.center), name = body.name.hasSuffix(" wheel") ? String(body.name.dropLast(6)) : body.name
+        let title = name.prefix(1).uppercased() + name.dropFirst()
+        let tyre = TyreSound(memory, &ear, wheel: i, radius: k.tyre.radius, water: water), brake = k.brakes.isEmpty ? nil : BrakeSound(memory, &ear, wheel: i)
+        // Most of it comes from where the tread meets the road.
+        wheels.append((tyre, brake, (add("\(title) tyre", .tyres, hub - up * (k.tyre.radius - 0.05)), brake == nil ? -1 : add("\(title) brake", .brakes, hub))))
+      }
+      if c.drag > 0 { wind = (WindSound(memory, &ear, drag: c.drag, tubes: model.voice.tubes), add("Wind", .wind, c.air?.place ?? c.center)) }
+      frame = (FrameSound(memory, &ear, wheels: c.corners.count), add("Frame", .road, c.center))
+      for (i, l) in (model.world?.loose ?? []).enumerated() {
+        things.append((ThingSound(memory, &ear, thing: i, size: l.size, mass: l.mass), add(l.name, .road, .zero)))
+      }
+    }
+    self.spots = spots
     self.sources = sources
     self.silencer = silencer
     signs = ear.signs
-    means = signs.map { if case .force = $0 { true } else if case .faces = $0 { true } else { false } }
+    means = signs.map {
+      switch $0 {
+      case .force, .faces, .knock, .bump, .scrape: true
+      default: false
+      }
+    }
     rows = [Double](repeating: 0, count: 4 * signs.count)
     short = [Double](repeating: 0, count: signs.count)
     weights = .allocate(capacity: Self.most)
@@ -98,13 +132,9 @@ final class MachineSounds {
 
   /// Where a source is at a tick, in the space in which the machine's ground lies.
   func place(_ source: Int, _ told: MachineTold) -> SIMD3<Double> {
-    var at = SIMD3<Double>.zero
-    if let e = engine {
-      if source == e.exhaust { at = silencer.map { told.values[$0] < 0.5 } == true ? e.voice.end : e.voice.mouth }
-      if source == e.intake { at = e.voice.inlet }
-      if source == e.block { at = e.voice.block }
-    }
-    for c in cases where c.source == source { at = c.place }
+    if let first = things.first?.source, source >= first { return source - first < told.things.count ? told.things[source - first] : .zero }
+    var at = spots[source]
+    if let e = engine, source == e.exhaust, let s = silencer, told.values[s] < 0.5 { at = e.voice.end }
     return told.frame.map { $0.position + $0.turn.act(at) } ?? at
   }
 
@@ -166,6 +196,13 @@ final class MachineSounds {
           let out = sound + c.source * Self.most
           for i in 0..<n { out[i] += c.sound.ring(memory.values, pushes[i]) }
         }
+        for w in wheels {
+          w.tyre.add(memory.values, span, into: sound + w.sources.0 * Self.most)
+          w.brake?.add(memory.values, span, into: sound + w.sources.1 * Self.most)
+        }
+        if let w = wind { w.sound.add(memory.values, span, into: sound + w.source * Self.most) }
+        if let f = frame { f.sound.add(memory.values, span, into: sound + f.source * Self.most) }
+        for t in things { t.sound.add(memory.values, span, into: sound + t.source * Self.most) }
         if let tone { for i in 0..<n { sound[i] = sin(2 * .pi * tone * Double(clock + i) / Air.rate) } }
       }
       // It begins softly, as nothing was there before.

@@ -17,6 +17,21 @@ public enum MachineSign: Hashable, Sendable {
   case control(Int)
   /// kg of mixture that burn in the exhaust in a second.
   case afterBurn
+  /// What the wheel at a corner of a vehicle does.
+  case wheel(Int, MachineWheelSign)
+  /// m/s of a vehicle's frame along its own axis x, y or z.
+  case frame(Int)
+  /// N that throw a thing that lies about, by its place in the machine's world, while something touches it: a mean like `force`. At rest it has none.
+  case knock(Int)
+  /// N with which a vehicle's frame hits the ground and what lies about, and W that it rubs there. Means.
+  case bump, scrape
+}
+/// Of a wheel.
+public enum MachineWheelSign: Int, Hashable, Sendable {
+  /// N on the ground, m/s of the tread over it along and across the wheel, N that hold it there along and across, and the part of its grip that it uses.
+  case load, slipAlong, slipAcross, forceAlong, forceAcross, use
+  /// N·m of its brake, its angle in rad and its speed in rad/s.
+  case brake, place, speed
 }
 
 /// What a machine told from one tick to the next: rows of numbers, one for each sign, in the order they were asked for.
@@ -28,6 +43,8 @@ public struct MachineTold: Sendable {
   public let width: Int
   /// Where a vehicle's frame was at the tick, in the space in which the ground lies.
   public let frame: MachinePlacement?
+  /// Where what lies about was then, by its centre of mass in the same space. Empty unless `knock` was asked for.
+  public let things: [SIMD3<Double>]
   public let values: [Double]
   public var rows: Int { times.count }
 }
@@ -51,10 +68,13 @@ final class MachineTap {
   private var since = 0.0
   /// The column of what burns in the exhaust, which is known only when the tick is over.
   private let late: Int?
+  /// Whether anybody wants to know where the things are.
+  private let looks: Bool
 
   /// Nil where the machine has no such thing.
   init(_ signs: [MachineSign], in group: MachineGroup) {
     late = signs.firstIndex(of: .afterBurn)
+    looks = signs.contains { if case .knock = $0 { true } else { false } }
     wires = signs.map { sign in
       switch sign {
       case .pressure(let i): group.gas(i).map { .number($0.state + 7) } ?? .nothing
@@ -76,6 +96,11 @@ final class MachineTap {
       case .faces(let i): group.holder(i).flatMap { s, k in s.faces(k).map { .mean(s.hear(), [$0]) } } ?? .nothing
       case .control(let i): group.acting(i).map { .number($0) } ?? .nothing
       case .afterBurn: .nothing
+      case .wheel(let i, let sign): group.chassis?.wire(i, sign).map { .number($0) } ?? .nothing
+      case .frame(let k): group.chassis.flatMap { (0..<3).contains(k) ? .number(UnsafePointer($0.speeds + k)) : nil } ?? .nothing
+      case .knock(let i): group.chassis.flatMap { (0..<$0.loose.count).contains(i) ? .mean($0.loose.hear(), [i]) : nil } ?? .nothing
+      case .bump: group.chassis.map { .mean($0.hear(), [0]) } ?? .nothing
+      case .scrape: group.chassis.map { .mean($0.hear(), [1]) } ?? .nothing
       }
     }
   }
@@ -84,6 +109,7 @@ final class MachineTap {
     return .opening(free ? UnsafePointer(s.state + s.bodies[body].freedom) : UnsafePointer(s.position + body), round: few * .pi * seat * Double(g.plan.spec.valves), most: few * most)
   }
 
+  func things(_ group: MachineGroup) -> [SIMD3<Double>] { looks ? group.chassis?.loose.places ?? [] : [] }
   func begin() {
     times.removeAll(keepingCapacity: true)
     values.removeAll(keepingCapacity: true)
@@ -114,9 +140,9 @@ final class MachineTap {
       values.append(v)
     }
   }
-  func told(_ seconds: Double, frame: MachinePlacement?, _ burns: (before: AfterBurn, after: AfterBurn)?) -> MachineTold {
+  func told(_ seconds: Double, frame: MachinePlacement?, things: [SIMD3<Double>], _ burns: (before: AfterBurn, after: AfterBurn)?) -> MachineTold {
     if let late, let burns { for (i, t) in times.enumerated() { values[i * wires.count + late] = burns.after.burning(at: t, of: seconds, before: burns.before) } }
-    return MachineTold(seconds: seconds, times: times, width: wires.count, frame: frame, values: values)
+    return MachineTold(seconds: seconds, times: times, width: wires.count, frame: frame, things: things, values: values)
   }
 }
 

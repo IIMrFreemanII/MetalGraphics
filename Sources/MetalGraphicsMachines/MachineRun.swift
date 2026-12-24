@@ -151,12 +151,12 @@ public final class MachineRun: @unchecked Sendable {
   }
   /// Goes on from a tick to the next and writes down how.
   @discardableResult private func tell(_ tap: MachineTap, _ tick: Int) -> MachineTold {
-    let seconds = seconds(), frame = solver.chassis?.frame
+    let seconds = seconds(), frame = solver.chassis?.frame, things = tap.things(solver)
     tap.begin()
     solver.tap = tap
     let burns = run(from: tick)
     solver.tap = nil
-    let t = tap.told(seconds, frame: frame, burns)
+    let t = tap.told(seconds, frame: frame, things: things, burns)
     told[tick] = t
     // Two seconds are enough for whoever keeps up.
     if told.count > 300 { for k in told.keys where k < tick - 240 || k > tick + 60 { told[k] = nil } }

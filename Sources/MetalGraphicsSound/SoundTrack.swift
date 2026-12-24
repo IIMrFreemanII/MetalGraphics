@@ -28,9 +28,16 @@ public final class SoundTrack: @unchecked Sendable {
   private struct Segment {
     /// What the voice remembered before its first tick.
     let state: MachineSounds.State
-    /// Its samples, source by source, or nil while they are given up. `first` is the number of the first.
+    /// Its samples, source by source, or nil while they are given up. A source that was silent all along has none. `first` is the number of the first,
+    /// `count` how many there are.
     var samples: [[Float16]]?
     let first: Int
+    var count = 0
+    /// What is silent takes no room.
+    mutating func pack() {
+      guard samples != nil else { return }
+      for s in samples!.indices where samples![s].allSatisfy({ $0 == 0 }) { samples![s] = [] }
+    }
     var used = 0
   }
   private var segments = [Segment](), voice, spare: MachineSounds
@@ -77,7 +84,10 @@ public final class SoundTrack: @unchecked Sendable {
     if let (tick, state) = recent.last, tick > k * Self.ticks, segments[k].samples != nil {
       let count = state.clock - segments[k].first
       kept -= Self.size(segments[k].samples)
-      for s in sources.indices { segments[k].samples![s].removeLast(segments[k].samples![s].count - count) }
+      for s in sources.indices {
+        if segments[k].samples![s].isEmpty { segments[k].samples![s] = [Float16](repeating: 0, count: count) } else { segments[k].samples![s].removeLast(segments[k].count - count) }
+      }
+      segments[k].count = count
       kept += Self.size(segments[k].samples)
       voice.load(state)
       begins.removeSubrange((tick + 1)...)
@@ -98,6 +108,11 @@ public final class SoundTrack: @unchecked Sendable {
   private func add(_ told: MachineTold) {
     let tick = begins.count - 1, state = voice.state
     if tick % Self.ticks == 0 {
+      if let last = segments.indices.last {
+        kept -= Self.size(segments[last].samples)
+        segments[last].pack()
+        kept += Self.size(segments[last].samples)
+      }
       segments.append(Segment(state: state, samples: sources.map { _ in [] }, first: voice.clock))
       forget()
     }
@@ -106,6 +121,7 @@ public final class SoundTrack: @unchecked Sendable {
     if let frame = told.frame { frames.append(frame.position) }
     voice.play(told, from: begins[tick]) { count, sample in
       for s in sources.indices { segments[segments.count - 1].samples![s].append(contentsOf: UnsafeBufferPointer(start: sample + s * MachineSounds.most, count: count)) }
+      segments[segments.count - 1].count += count
       kept += count * 2 * sources.count
     }
     for s in sources.indices { places.append(voice.place(s, told)) }
@@ -128,10 +144,13 @@ public final class SoundTrack: @unchecked Sendable {
         for s in sources.indices { samples[s].append(contentsOf: UnsafeBufferPointer(start: sample + s * MachineSounds.most, count: count)) }
       }
     }
-    kept += Self.size(samples)
+    var made = segments[k]
+    made.samples = samples
+    made.pack()
+    kept += Self.size(made.samples)
     // Others go for it, not these.
     forget()
-    segments[k].samples = samples
+    segments[k].samples = made.samples
   }
 
   /// How far a vehicle has gone from where it began at a place on the time line, in ticks, in the space of its machine. Zero for what stands.
@@ -175,15 +194,16 @@ public final class SoundTrack: @unchecked Sendable {
       let first = (c - p(i - 1)) / 2, second = (p(i + 2) - a) / 2
       return v * v * (1 + 2 * u) * a + u * u * (1 + 2 * v) * c + u * v * (v * first - u * second)
     }
-    /// The samples of a source from a number on, silence where there are none.
-    func samples(_ source: Int, from: Int, into out: inout [Float], count: Int) {
+    /// The samples of a source from a number on, silence where there are none. Says whether any of them is heard.
+    @discardableResult func samples(_ source: Int, from: Int, into out: inout [Float], count: Int) -> Bool {
       if out.count < count { out = [Float](repeating: 0, count: count) }
       var at = from, end = from + count
       for i in 0..<count { out[i] = 0 }
       let last = track.voice.clock
       at = max(0, at)
       end = min(end, last)
-      guard at < end else { return }
+      guard at < end else { return false }
+      var any = false
       var low = 0, high = track.segments.count
       while high - low > 1 {
         let mid = (low + high) / 2
@@ -194,12 +214,15 @@ public final class SoundTrack: @unchecked Sendable {
         track.segments[low].used = track.begins.count
         let first = track.segments[low].first, mine = track.segments[low].samples![source]
         while at < end, at - first < mine.count {
-          out[at - from] = Float(mine[at - first])
+          let x = mine[at - first]
+          any = any || x != 0
+          out[at - from] = Float(x)
           at += 1
         }
         low += 1
         if low < track.segments.count { at = max(at, track.segments[low].first) }
       }
+      return any
     }
   }
 }

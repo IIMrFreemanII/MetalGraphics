@@ -200,7 +200,7 @@ final class EngineSoundTests: XCTestCase {
         zeroed[r * t.width + column] = 0
       }
       loud.play(t, from: begin) { n, p in with += UnsafeBufferPointer(start: p + exhaust * MachineSounds.most, count: n).map { Float($0) } }
-      quiet.play(MachineTold(seconds: t.seconds, times: t.times, width: t.width, frame: t.frame, values: zeroed), from: begin) { n, p in
+      quiet.play(MachineTold(seconds: t.seconds, times: t.times, width: t.width, frame: t.frame, things: t.things, values: zeroed), from: begin) { n, p in
         without += UnsafeBufferPointer(start: p + exhaust * MachineSounds.most, count: n).map { Float($0) }
       }
       begin += t.seconds
@@ -245,5 +245,33 @@ final class EngineSoundTests: XCTestCase {
     _ = one.run.reading(at: 242)
     XCTAssertTrue(one.track.work(to: 240))
     XCTAssertEqual(all(one.track), want, "steered back to tick 100")
+  }
+
+  /// A wave that steepens is kept in a ring, where each sample is due once. One that came in late came in again when the ring went round, as a step out of
+  /// nowhere. The pipe is shut at both ends by half of what arrives, turned over, with a slow push at one. No step may be larger than one and a half
+  /// times the largest of its first 5,000 samples after the 2,000 in which it fills, which are the steep fronts it makes itself. It takes more than some
+  /// 110 kPa for a sample to be sent off with the fewest samples there are, which is where it came late: 40 kPa alone never does.
+  func testALoudWaveNeverComesInTwice() {
+    for push in [40_000.0, 120_000, 150_000] {
+      var worst = [String]()
+      for kelvin in [350.0, 420, 500, 580, 660, 740, 820, 900, 980, 1060, 1140, 1220, 1300] {
+        let memory = SoundMemory()
+        var pipe = WavePipe(memory, length: 0.5, bore: 0.044, steepens: true)
+        pipe.fill(PipeGas(kelvin))
+        let m = memory.values
+        var was = 0.0, bound = 0.0, most = 0.0
+        for n in 0..<200_000 {
+          let far = pipe.atEnd(m), near = pipe.atStart(m)
+          pipe.send(m, start: -0.5 * near + push * sin(2 * .pi * 130 * Double(n) / 48_000), end: -0.5 * far)
+          let step = abs(far - was)
+          was = far
+          if n >= 2000, n < 7000 { bound = max(bound, step) } else if n >= 7000 { most = max(most, step) }
+        }
+        XCTAssertGreaterThan(bound, 0)
+        worst.append("\(Int(kelvin)): \((most / bound * 100).rounded() / 100)")
+        XCTAssertLessThanOrEqual(most, 1.5 * bound, "\(push) Pa, \(kelvin) K: a step of \(most) Pa, its own are up to \(bound)")
+      }
+      measured("loud wave, push \(push) Pa: largest later step over the largest early one, by K: \(worst.joined(separator: ", "))")
+    }
   }
 }

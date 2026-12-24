@@ -84,7 +84,7 @@ public enum SoundScene {
             }
             let low = Int(reads.min()!.rounded(.down)) - 8, high = Int(reads.max()!.rounded(.down)) + 9
             guard high > 0, high - low < 4_000_000 else { continue }
-            tape.samples(s, from: low, into: &sound, count: high - low)
+            guard tape.samples(s, from: low, into: &sound, count: high - low) else { continue }
             sound.withUnsafeBufferPointer { sound in
               out[channel].withUnsafeMutableBufferPointer { out in
                 for k in 0..<steps {

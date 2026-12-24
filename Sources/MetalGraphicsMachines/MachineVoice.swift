@@ -55,10 +55,20 @@ public struct MachineVoice: Equatable, Sendable {
       self.works = works
     }
   }
+  /// Tubes of a vehicle's frame that the wind goes across: how wide they are, and how long all of them that it reaches.
+  public struct Tubes: Equatable, Sendable {
+    public var width, length: Double
+    public init(width: Double, length: Double) {
+      self.width = width
+      self.length = length
+    }
+  }
   public var engine: Engine?
   public var cases: [Case]
-  public init(engine: Engine? = nil, cases: [Case] = []) {
+  public var tubes: Tubes?
+  public init(engine: Engine? = nil, cases: [Case] = [], tubes: Tubes? = nil) {
     self.engine = engine
     self.cases = cases
+    self.tubes = tubes
   }
 }
