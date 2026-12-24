@@ -384,7 +384,7 @@ struct MachineBuild: Sendable {
         forces.append("Gears \(g.first) \(g.second)")
       case .cam(let c):
         let f = try body(c.follower)
-        next = .cam(try body(c.joint), follower: f, lift: CamLift(height: Double(c.height) * unit(f), center: Double(c.center) * deg, duration: Double(c.duration) * deg),
+        next = .cam(try body(c.joint), follower: f, lift: CamLift(height: Double(c.height) * unit(f), center: Double(c.center) * deg, duration: Double(c.duration) * deg, fullness: Double(c.fullness ?? 0)),
           stiffness: Double(c.stiffness), damping: Double(c.damping))
         forces.append("Cam \(c.joint) \(c.follower)")
       case .push(let p):
@@ -395,6 +395,15 @@ struct MachineBuild: Sendable {
         if s.apart == true { cuts.append(couplings.count) }
         next = .shaft(try body(s.first), try body(s.second), stiffness: Double(s.stiffness), damping: Double(s.damping))
         forces.append("Shaft \(s.first) \(s.second)")
+      case .belt(let b):
+        guard b.joints.count > 1, b.joints.count == b.teeth.count, b.pitch > 0 else { throw fail("A Belt needs two or more joints, and as many numbers of teeth.") }
+        for i in b.joints.indices {
+          let j = (i + 1) % b.joints.count
+          couplings.append(.belt(
+            try body(b.joints[i]), try body(b.joints[j]), radii: [Double(b.radius(i)), Double(b.radius(j))], stiffness: Double(b.stiffness), damping: Double(b.damping)))
+          forces.append("Belt \(b.joints[i]) \(b.joints[j])")
+        }
+        continue
       case .spring(let s):
         next = .spring(try body(s.joint), rate: Double(s.rate), preload: Double(s.preload), damping: Double(s.damping))
         forces.append("Spring " + s.joint)
@@ -499,6 +508,9 @@ struct MachineBuild: Sendable {
             changed = true
           }
           (a, b, ratio) = speeds[ring] == nil ? (x, x, 1) : (ring, speeds[x] == nil ? x : y, 1)
+        case .belt(let x, let y, let r, _, _):
+          let way = simd_dot(list[x].turn.act(list[x].axis), list[y].turn.act(list[y].axis))
+          (a, b, ratio) = (x, y, r.x / r.y * (way < 0 ? -1 : 1))
         case .shaft(let x, let y, _, _), .clutch(let x, let y, _, _), .pulledClutch(let x, let y, _, _, _): (a, b, ratio) = (x, y, 1)
         default: continue
         }

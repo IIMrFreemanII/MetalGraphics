@@ -208,7 +208,7 @@ struct MeshTable {
 }
 
 struct CylinderPlan {
-  static let stateSize = 23
+  static let stateSize = 24
   let rod: Int
   let area, clearance, displaced: Double
   let spec: MachineCylinder
@@ -384,6 +384,7 @@ struct MachinePlan {
         _ = try hinge(a)
         try check(f)
         try positive(lift.height, lift.duration, k, for: name)
+        guard (0...1.5).contains(lift.fullness) else { throw MachineError("The \(name) needs a fullness of 0 to 1.5.") }
         fine(a)
         row(.contact, shape: .cam, index, f, a, k: k, c: c, source: cams.count)
         cams.append(lift)
@@ -393,6 +394,12 @@ struct MachinePlan {
         try positive(arm, k, for: name)
         row(.contact, shape: .lever, index, s, a, k: k, c: c, source: levers.count)
         levers.append((arm, angle, lash))
+      case .belt(let a, let b, let radii, let k, let c):
+        _ = (try hinge(a), try hinge(b))
+        let way = along(a, b)
+        try positive(k, radii.x, radii.y, for: name)
+        guard abs(way) > 0.99999 else { throw MachineError("The \(name) needs two parallel axes.") }
+        row(.spring, index, a, b, ja: radii.x, jb: way < 0 ? radii.y : -radii.y, k: k, c: c)
       case .shaft(let a, let b, let k, let c):
         try check(a)
         try check(b)

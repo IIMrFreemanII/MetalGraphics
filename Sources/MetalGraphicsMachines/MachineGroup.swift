@@ -424,7 +424,8 @@ extension MachineCoupling {
     switch self {
     case .rod(let r, let c, let p, _): [r, c, p]
     case .gears(let g): [g.first, g.second]
-    case .cam(let a, let b, _, _, _), .push(let a, let b, _, _, _, _, _), .shaft(let a, let b, _, _), .clutch(let a, let b, _, _), .pulledClutch(let a, let b, _, _, _),
+    case .cam(let a, let b, _, _, _), .push(let a, let b, _, _, _, _, _), .shaft(let a, let b, _, _), .belt(let a, let b, _, _, _), .clutch(let a, let b, _, _),
+      .pulledClutch(let a, let b, _, _, _),
       .freewheel(let a, let b), .groove(let a, let b, _, _, _, _), .ratchet(let a, let b, _, _, _, _): [a, b]
     case .spring(let a, _, _, _), .stop(let a, _, _, _, _), .friction(let a, _, _), .motor(let a, _, _, _), .governor(let a, _, _, _), .brake(let a, _, _, _),
       .notches(let a, _, _): [a]
@@ -445,6 +446,7 @@ extension MachineCoupling {
     case .cam(let a, let b, let lift, let k, let c): return .cam(to(a), follower: to(b), lift: lift, stiffness: k, damping: c)
     case .push(let a, let b, let arm, let angle, let lash, let k, let c): return .push(to(a), slide: to(b), arm: arm, angle: angle, lash: lash, stiffness: k, damping: c)
     case .shaft(let a, let b, let k, let c): return .shaft(to(a), to(b), stiffness: k, damping: c)
+    case .belt(let a, let b, let radii, let k, let c): return .belt(to(a), to(b), radii: radii, stiffness: k, damping: c)
     case .spring(let a, let rate, let preload, let c): return .spring(to(a), rate: rate, preload: preload, damping: c)
     case .stop(let a, let limit, let above, let k, let c): return .stop(to(a), limit: limit, above: above, stiffness: k, damping: c)
     case .friction(let a, let dry, let drag): return .friction(to(a), dry: dry, drag: drag)

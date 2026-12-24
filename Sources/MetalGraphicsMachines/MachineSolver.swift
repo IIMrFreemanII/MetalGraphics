@@ -101,7 +101,7 @@ public final class MachineSolver {
     oBase = oS + nr
     oGas = oBase + (moving ? 7 : 0)
     oShared = oGas + plan.cylinders.count * CylinderPlan.stateSize
-    oHook = oShared + (model.manifold == nil ? 0 : 2)
+    oHook = oShared + (model.manifold == nil ? 0 : 3)
     oRide = oHook + plan.ratchets.count
     oTime = oRide + (plan.rider == nil ? 0 : Ride.size)
     stateSize = oTime + 1
@@ -1229,6 +1229,7 @@ public final class MachineSolver {
     g[7] = Self.airPressure
     g[14] = Self.airTemperature
     for k in 19..<CylinderPlan.stateSize { g[k] = 0 }
+    g[23] = g[3]
     if plan.behind > 0 {
       g[20] = Self.airPressure * plan.behind / (Self.airGas * Self.exhaustTemperature)
       g[21] = g[20] * Self.energy(Self.exhaustTemperature)
@@ -1236,6 +1237,7 @@ public final class MachineSolver {
     if model.manifold != nil {
       state[oShared] = Self.airPressure * chamber / (Self.airGas * Self.airTemperature)
       state[oShared + 1] = 0
+      state[oShared + 2] = state[oShared]
     }
     let angle = (state[bodies[rod.crank].freedom] - rod.topAngle) * 180 / .pi + plan.spec.phase
     g[17] = angle - (angle / 720).rounded() * 720
@@ -1274,9 +1276,13 @@ public final class MachineSolver {
     let throat = .pi * m.throat * m.throat / 4 * (m.idle + (1 - m.idle) * (1 - cos(open * .pi / 2)))
     var pressure = s[0] * inlet / space
     if pressure < Self.airPressure {
-      s[0] += min(Self.flow(Self.airPressure, Self.airTemperature, pressure, throat * 0.8) * h, (1 - pressure / Self.airPressure) * Self.airPressure * space / inlet)
+      let f = min(Self.flow(Self.airPressure, Self.airTemperature, pressure, throat * 0.8) * h, (1 - pressure / Self.airPressure) * Self.airPressure * space / inlet)
+      s[0] += f
+      s[2] += f
     } else {
-      s[0] -= min(Self.flow(pressure, Self.airTemperature, Self.airPressure, throat * 0.8) * h, (1 - Self.airPressure / pressure) * s[0])
+      let f = min(Self.flow(pressure, Self.airTemperature, Self.airPressure, throat * 0.8) * h, (1 - Self.airPressure / pressure) * s[0])
+      s[2] -= f * s[2] / s[0]
+      s[0] -= f
     }
     pressure = s[0] * inlet / space
     let back = Self.airPressure + m.silencer * 1e5 * s[1] * s[1]
@@ -1286,9 +1292,11 @@ public final class MachineSolver {
       if let p = c.spec.runner {
         let port = g[3] * inlet / c.before
         g[19] = Self.push(g[19], from: pressure, to: port, density: max(pressure, port) / inlet, p, h)
-        let f = max(-g[3] * 0.2, min(s[0] * 0.2, g[19] * h))
+        let f = max(-g[3] * 0.2, min(s[0] * 0.2, g[19] * h)), clean = f * (f > 0 ? s[2] / s[0] : g[23] / g[3])
         s[0] -= f
+        s[2] -= clean
         g[3] += f
+        g[23] += clean
       }
       if let p = c.spec.header {
         let t = Self.temperature(g[21] / g[20]), port = g[20] * Self.airGas * t / c.behind
@@ -1322,16 +1330,19 @@ public final class MachineSolver {
       if area > 0 {
         if plenum > p {
           let f = min(Self.flow(plenum, Self.airTemperature, p, area) * h, g[3] * 0.2)
+          let clean = f * g[23] / g[3]
           filled += f
-          fresh += f
+          fresh += clean
           heat += f * Self.enthalpy(Self.airTemperature)
           g[3] -= f
+          g[23] -= clean
         } else {
           let f = min(Self.flow(p, t, plenum, area) * h, g[0] * 0.2)
           filled -= f
           fresh -= f * part
           heat -= f * Self.enthalpy(t)
           g[3] += f
+          g[23] += f * part
         }
       }
     }
@@ -1366,7 +1377,9 @@ public final class MachineSolver {
     let open = spec.throttle.map { min(1, max(0, acting[$0])) } ?? 1
     let throat = c.throatArea * (spec.idle + (1 - spec.idle) * (1 - cos(open * .pi / 2))) * tune.discharge
     if spec.runner == nil, plenum < Self.airPressure {
-      g[3] += min(Self.flow(Self.airPressure, Self.airTemperature, plenum, throat) * h, (1 - plenum / Self.airPressure) * Self.airPressure * spec.plenum / inlet)
+      let f = min(Self.flow(Self.airPressure, Self.airTemperature, plenum, throat) * h, (1 - plenum / Self.airPressure) * Self.airPressure * spec.plenum / inlet)
+      g[3] += f
+      g[23] += f
     }
 
     // The spark, once every two turns, and the burn that follows it.

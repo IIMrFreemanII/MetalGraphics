@@ -52,7 +52,7 @@ Assembly("Pair") {
 | `Start(joint, rpm:)` | Its speed when the machine already runs; what is geared to it starts to match |
 | `Rod(joint, on:, to:, length:)` | A connecting rod between a crank and a slide |
 | `GearPair`, `Bevels` | Two gears in mesh, with free play, springy teeth and their sliding friction: side by side, or bevel gears (▸ Bevel gears) |
-| `Cam(joint, lifts:, height:, center:, duration:)` | Lifts a rocker or a slide, which may leave it |
+| `Cam(joint, lifts:, height:, center:, duration:)` | Lifts a rocker or a slide, which may leave it. `fullness: 1` keeps it open longer near the top and rounds its nose, for a flat follower |
 | `Push(joint, on:, arm:, angle:, lash:)` | The end of a rocker on a slide |
 | `Shaft(a, b, stiffness:, damping:)` | A shaft that twists |
 | `Shaft(…, apart: true)` | The same between two halves of a large machine that nothing else joins: each is worked out on its own (▸ The solver) |
@@ -63,6 +63,7 @@ Assembly("Pair") {
 | `Clutch(a, b, torque:, pulledBy:, drag:)` | One that a lever pulls apart: it holds at 0, and at 1 only `drag` is left |
 | `Freewheel(a, drives:)` | Drives one way, lets it run ahead the other |
 | `Cylinder(piston:, …)` | A four-stroke cylinder: air through a throttle and two valves, a timed burn, heat to the walls. `valves: 2` when a joint stands for a pair, `phase: 360` for the later of two that are at the top together |
+| `Belt([joints], teeth:, …)` | A toothed belt around wheels that turn the same way, as the one from a crankshaft to its camshafts |
 | `Manifold(volume:, throat:, …)` | What several cylinders breathe through: one throttle, the chamber behind it and a silencer. With it each cylinder has a `runner` and a `header`, a `Pipe(length:, bore:, port:)`: the air in a pipe has a mass, goes on when the valve shuts and packs what is before it, which is what makes an engine strong at one speed |
 | `Follow(joint, leader, ratio:)`, `Follow(…, path:)` | A joint that goes where another goes: a bearing's balls, a gear that a fork moves, a roller on a star. `less:` another joint, it goes by how far its leader is ahead of that one: the small gears in a differential |
 | `Dogs(gear, on:, slide:, count:, play:, undercut:, radius:, faces:, number:)` | Lock a gear to its shaft once a slide has gone in far enough and a dog has come to a gap. Before that their faces rub |

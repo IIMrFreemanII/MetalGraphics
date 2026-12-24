@@ -27,7 +27,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   case motor(Motor), governor(Governor), brake(Brake), clutch(Clutch), freewheel(Freewheel), cylinder(Cylinder)
   case dogs(Dogs), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
   case chassis(Chassis), wishbones(Wishbones), antiRollBar(AntiRollBar), rack(SteeringRack), ground(Ground), differential(Differential)
-  case manifold(Manifold)
+  case manifold(Manifold), belt(Belt)
 
   /// The joints it acts on. Of two, the first is the one that drives.
   public var joints: [String] {
@@ -64,6 +64,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .ground(let g): [g.joint]
     case .differential(let d): [d.joint, d.left, d.right]
     case .manifold: []
+    case .belt(let b): b.joints
     }
   }
 }
@@ -96,6 +97,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Follow) -> [MachinePart] { [.follow(value)] }
   public static func buildExpression(_ value: Chassis) -> [MachinePart] { [.chassis(value)] }
   public static func buildExpression(_ value: Wishbones) -> [MachinePart] { [.wishbones(value)] }
+  public static func buildExpression(_ value: Belt) -> [MachinePart] { [.belt(value)] }
   public static func buildExpression(_ value: Manifold) -> [MachinePart] { [.manifold(value)] }
   public static func buildExpression(_ value: AntiRollBar) -> [MachinePart] { [.antiRollBar(value)] }
   public static func buildExpression(_ value: SteeringRack) -> [MachinePart] { [.rack(value)] }
@@ -208,14 +210,17 @@ public struct Cam: Codable, Equatable, Sendable {
   public let joint, follower: String
   /// How far, in the follower's degrees or metres; and at which angles of the cam.
   public let height, center, duration: Float
+  /// 0 for a pointed cam. Up to 1.5 stays open longer near the top, with a rounder nose: what a flat follower needs.
+  public let fullness: Float?
   public let stiffness, damping: Float
   /// Stiffness is in N/m, or N·m a radian for a rocker.
-  public init(_ joint: String, lifts follower: String, height: Float, center: Float, duration: Float, stiffness: Float = 4e4, damping: Float = 3) {
+  public init(_ joint: String, lifts follower: String, height: Float, center: Float, duration: Float, fullness: Float = 0, stiffness: Float = 4e4, damping: Float = 3) {
     self.joint = joint
     self.follower = follower
     self.height = height
     self.center = center
     self.duration = duration
+    self.fullness = fullness == 0 ? nil : fullness
     self.stiffness = stiffness
     self.damping = damping
   }
@@ -224,7 +229,7 @@ public struct Cam: Codable, Equatable, Sendable {
     var x = degrees - center
     x -= 360 * (x / 360).rounded()
     let s = x / (duration / 2), u = 1 - s * s
-    return abs(s) < 1 ? height * u * u * u : 0
+    return abs(s) < 1 ? height * u * u * u * (1 + (fullness ?? 0) * s * s) : 0
   }
 }
 /// The end of a rocker presses on a slide and may leave it: `arm` metres from its axis, `angle` degrees from square
@@ -241,6 +246,21 @@ public struct Push: Codable, Equatable, Sendable {
     self.stiffness = stiffness
     self.damping = damping
   }
+}
+/// A toothed belt around wheels that turn the same way, in the order in which it runs around them. Tight enough that no length of it
+/// ever hangs: each gives a little both ways, N/m and N·s/m. `pitch` is from tooth to tooth, in metres.
+public struct Belt: Codable, Equatable, Sendable {
+  public let joints: [String], teeth: [Int]
+  public let pitch, stiffness, damping: Float
+  public init(_ joints: [String], teeth: [Int], pitch: Float = 0.008, stiffness: Float = 1.5e6, damping: Float = 200) {
+    self.joints = joints
+    self.teeth = teeth
+    self.pitch = pitch
+    self.stiffness = stiffness
+    self.damping = damping
+  }
+  /// The radius at which it runs around a wheel.
+  public func radius(_ i: Int) -> Float { Float(teeth[i]) * pitch / (2 * .pi) }
 }
 /// A shaft between two joints on one axis, which twists: N·m and N·m·s a radian.
 ///

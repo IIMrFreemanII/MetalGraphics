@@ -174,10 +174,13 @@ public struct GearMesh: Equatable, Sendable {
 /// step in the speed or the acceleration. In radians of the cam and units of the follower's joint.
 public struct CamLift: Equatable, Sendable {
   public var height, center, duration: Double
-  public init(height: Double, center: Double, duration: Double) {
+  /// 0 for a pointed cam. Up to 1.5 stays open longer near the top, with a rounder nose.
+  public var fullness: Double
+  public init(height: Double, center: Double, duration: Double, fullness: Double = 0) {
     self.height = height
     self.center = center
     self.duration = duration
+    self.fullness = fullness
   }
   @inline(__always) public func value(_ angle: Double) -> (lift: Double, slope: Double) {
     var x = angle - center
@@ -185,7 +188,8 @@ public struct CamLift: Equatable, Sendable {
     let half = duration / 2, s = x / half
     guard s > -1, s < 1 else { return (0, 0) }
     let u = 1 - s * s
-    return (height * u * u * u, -6 * height * s * u * u / half)
+    let full = 1 + fullness * s * s
+    return (height * u * u * u * full, height * s * u * u * (2 * fullness * u - 6 * full) / half)
   }
 }
 
@@ -323,6 +327,8 @@ public enum MachineCoupling: Equatable, Sendable {
   case push(Int, slide: Int, arm: Double, angle: Double, lash: Double, stiffness: Double, damping: Double)
   /// A shaft that twists, or a slide's link that gives, between two joints.
   case shaft(Int, Int, stiffness: Double, damping: Double)
+  /// One free length of a toothed belt between two wheels of these radii, tight enough never to hang: N/m and N·s/m.
+  case belt(Int, Int, radii: SIMD2<Double>, stiffness: Double, damping: Double)
   /// Pulls its joint towards zero with preload + rate × position.
   case spring(Int, rate: Double, preload: Double, damping: Double)
   /// An end stop: the position is never below (`above` false) or above the limit.
@@ -367,6 +373,7 @@ public enum MachineCoupling: Equatable, Sendable {
     case .cam(let a, let b, _, _, _): "cam " + n(a) + " " + n(b)
     case .push(let a, let b, _, _, _, _, _): "push " + n(a) + " " + n(b)
     case .shaft(let a, let b, _, _): "shaft " + n(a) + " " + n(b)
+    case .belt(let a, let b, _, _, _): "belt " + n(a) + " " + n(b)
     case .spring(let a, _, _, _): "spring " + n(a)
     case .stop(let a, _, _, _, _): "stop " + n(a)
     case .friction(let a, _, _): "friction " + n(a)
