@@ -170,10 +170,16 @@ public struct MachineTyre: Equatable, Sendable {
   public var trail: Double
   /// Rolling resistance as a part of the load.
   public var rolling: Double
+  /// In bar over the air outside. `stiffness` and `rolling` are those at 2 bar.
+  public var pressure: Double
+  /// How much it pushes to the side it leans to, as a part of what it does at a slip angle as large.
+  public var lean: Double
+  /// How it warms up. Without, it always holds as it does at its best.
+  public var heat: MachineTyreHeat?
   public init(
     radius: Double, crown: Double = 0.06, stiffness: Double = 190_000, damping: Double = 400, along: Double = 20, across: Double = 16,
     grip: Double = 1.05, sliding: Double = 0.8, fade: Double = 6, load: Double = 1600, less: Double = 0.1, settleAlong: Double = 0.12,
-    settleAcross: Double = 0.35, trail: Double = 1, rolling: Double = 0.012
+    settleAcross: Double = 0.35, trail: Double = 1, rolling: Double = 0.012, pressure: Double = 2, lean: Double = 0, heat: MachineTyreHeat? = nil
   ) {
     self.radius = radius
     self.crown = crown
@@ -190,6 +196,9 @@ public struct MachineTyre: Equatable, Sendable {
     self.settleAcross = settleAcross
     self.trail = trail
     self.rolling = rolling
+    self.pressure = pressure
+    self.lean = lean
+    self.heat = heat
   }
 }
 
@@ -248,6 +257,21 @@ public struct MachineVehicle: Equatable, Sendable {
     public var slip, force: SIMD2<Double>
     /// How much of its grip it uses, 1 when it slides.
     public var use: Double
+    /// Where it touches the ground, in the ground's space. Nil in the air.
+    public var touch: SIMD3<Double>?
+    /// Nil for a tyre that does not warm up.
+    public var warmth: Warmth?
+  }
+  /// How warm a tyre is.
+  public struct Warmth: Equatable, Sendable {
+    /// °C of its tread, of its walls with the air in them, and of the rubber that leaves the road now.
+    public var tread, inside, contact: Double
+    /// In bar over the air outside.
+    public var pressure: Double
+    /// W that crumbs of rubber carry off: what leaves marks and smoke.
+    public var burns: Double
+    /// J that it was given since it started, and gave away.
+    public var made, given: Double
   }
   public var corners: [Corner]
   /// Along the frame's axes: its speed, how fast it turns, and how fast both change. The speed is that of the frame's own origin.

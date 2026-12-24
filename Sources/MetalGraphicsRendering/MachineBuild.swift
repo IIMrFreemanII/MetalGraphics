@@ -589,7 +589,14 @@ struct MachineBuild: Sendable {
           tyre: MachineTyre(
             radius: Double(t.radius), crown: Double(t.crown), stiffness: Double(t.stiffness), damping: Double(t.damping), along: Double(t.along),
             across: Double(t.across), grip: Double(t.grip), sliding: Double(t.sliding), fade: Double(t.fade), load: Double(t.load), less: Double(t.less),
-            settleAlong: Double(t.settleAlong), settleAcross: Double(t.settleAcross), trail: Double(t.trail), rolling: Double(t.rolling)),
+            settleAlong: Double(t.settleAlong), settleAcross: Double(t.settleAcross), trail: Double(t.trail), rolling: Double(t.rolling),
+            pressure: Double(t.pressure), lean: Double(t.lean),
+            heat: try t.heat.map {
+              try MachineTyreHeat(
+                start: Double($0.start), around: Double($0.around), tread: Double($0.tread), inside: Double($0.inside), width: Double($0.width), through: Double($0.through),
+                road: Double($0.road), keeps: Double($0.keeps), best: Double($0.best), range: Double($0.range), crumbles: Double($0.crumbles), filled: Double($0.filled),
+                cold: slot($0.cold))
+            }),
           brakes: try w.brakes.map { MachineWheelBrake(Double($0.torque), control: try slot($0.control)!) })
       }
       let wheel = { (name: String) in corners.firstIndex { $0.part.wheel == name }! }
