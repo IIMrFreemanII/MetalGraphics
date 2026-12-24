@@ -135,6 +135,7 @@ struct MachineBuild: Sendable {
       }
       switch part {
       case .housing, .weight, .start, .cylinder, .manifold, .follow, .antiRollBar: break
+      case .exhaust, .inlet: _ = try link(part.joints[0])
       case .chassis(let c):
         guard chassis == nil else { throw fail("The machine has two chassis, \(ids[chassis!.link]) and \(c.joint).") }
         chassis = (try link(c.joint), c)
@@ -388,7 +389,7 @@ struct MachineBuild: Sendable {
         manifold = MachineManifold(
           throat: Double(m.throat), volume: Double(m.volume), idle: Double(m.idle), throttle: try slot(m.throttle), silencer: Double(m.silencer))
         continue
-      case .housing, .weight, .start, .follow, .chassis, .wishbones, .antiRollBar, .rack, .ground, .driver: continue
+      case .housing, .weight, .start, .follow, .chassis, .wishbones, .antiRollBar, .rack, .ground, .driver, .exhaust, .inlet: continue
       case .differential(let d):
         next = .differential(try body(d.joint), try body(d.left), try body(d.right), stiffness: Double(d.stiffness), holds: Double(d.holds), control: try slot(d.control))
         forces.append("Differential " + d.joint)
@@ -629,6 +630,8 @@ struct MachineBuild: Sendable {
       base: base, chassis: vehicle, bodies: list, couplings: couplings, controls: controls.map { MachineControl($0.id, Double($0.value)) },
       timeScale: try slot(machine.timeScale), settle: Double(machine.settle), running: try slot(machine.running), gravity: gravity,
       manifold: manifold, cuts: cuts, driver: driving)
+    let still = drawnFrame.map { f in world.map { Frame(p: f.q.inverse.act($0.p - f.p), q: f.q.inverse * $0.q) } } ?? world
+    model.voice = try Self.voice(machine, model, at: still, bodies: order, index: index, slot: slot)
     // Everything else that can be wrong is found by making it.
     _ = try MachineGroup(model)
     bodies = order
@@ -680,7 +683,7 @@ struct MachineBuild: Sendable {
         every: f.part.every.map { Double($0) * one })
     }
     lead = crank ?? motor ?? 0
-    if let shown = heat?.slot, !used.contains(shown) { model.drawn = [shown] }
+    model.drawn = Set([heat?.slot, model.voice.engine?.silencer].compactMap { $0 }).subtracting(used).sorted()
     self.model = model
     steers = used
     ridden = worked

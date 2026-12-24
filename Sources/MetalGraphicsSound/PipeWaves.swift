@@ -111,9 +111,11 @@ struct WavePipe {
     let c = gas.speed, radius = (area / .pi).squareRoot()
     // Kirchhoff's losses at 5 kHz with the toughness that gas has when so hot, and as much again for what is rough and bent.
     let tough = 1.5e-5 * pow(gas.heat / 288, 1.7)
+    let kept = exp(-2.9 * (Double.pi * 5000 * tough).squareRoot() / (radius * c) * length)
+    // What takes the high notes also holds the low ones up for a moment. Most of that is part of the way, some a real wall does too.
+    let held = 0.75 * (1 - kept) * (1 - Self.corner) / Self.corner
     return SIMD4(
-      length / c * Air.rate, steepens ? length * (PipeGas.kappa + 1) / 2 * Air.rate / (gas.density * c * c * c) : 0, gas.density * c / area,
-      exp(-2.9 * (Double.pi * 5000 * tough).squareRoot() / (radius * c) * length))
+      length / c * Air.rate - held, steepens ? length * (PipeGas.kappa + 1) / 2 * Air.rate / (gas.density * c * c * c) : 0, gas.density * c / area, kept)
   }
   @inline(__always) private func wall(_ m: UnsafeMutablePointer<Double>, _ i: Int, _ p: Double) -> Double {
     let low = m + walls + i
@@ -134,21 +136,20 @@ struct WavePipe {
 /// Wool around a pierced pipe: it lets low notes pass and takes most of the high ones.
 struct Packing {
   struct Spec: Equatable {
-    /// The frequency from which it takes, in Hz, how much of the highest is left for one way through, and of the lowest.
-    var from: Double, leaves: Double, low: Double
+    /// The frequency from which it takes, in Hz, and how much of the highest is left after one way through.
+    var from: Double, leaves: Double
   }
   private static let stages = 3
-  private let at: Int, b0, b1, a1: Double, low: Double
+  private let at: Int, b0, b1, a1: Double
   init(_ memory: SoundMemory, _ s: Spec) {
     at = memory.take(4 * Self.stages)
     // Each stage falls from 1 to its share between two corners.
     let share = pow(s.leaves, 1 / Double(Self.stages)), k = 2 * Air.rate / (2 * .pi * s.from)
     let d = 1 + k
     (b0, b1, a1) = ((1 + share * k) / d, (1 - share * k) / d, (1 - k) / d)
-    low = s.low
   }
   @inline(__always) func pass(_ m: UnsafeMutablePointer<Double>, _ way: Int, _ p: Double) -> Double {
-    var x = p * low
+    var x = p
     for i in 0..<Self.stages {
       let s = m + at + 2 * (way * Self.stages + i), y = b0 * x + b1 * s[0] - a1 * s[1]
       (s[0], s[1]) = (x, y)
@@ -166,7 +167,8 @@ struct OpenEnd {
   private var e0 = 0.0, e1 = 0.0, e2 = 0.0, g1 = 0.0, g2 = 0.0, jet = 0.0, impedance = 1.0
   init(_ memory: SoundMemory) { at = memory.take(5) }
   mutating func fit(_ pipe: WavePipe, jets: Bool = true) {
-    let radius = (pipe.area / .pi).squareRoot(), k = 2 * Air.rate * radius / pipe.gas.speed, n1 = 0.167, d1 = 1.393, d2 = 0.457, d0 = 1 + d1 * k + d2 * k * k
+    // Of the notes that matter, those at 3 kHz come out exactly.
+    let radius = (pipe.area / .pi).squareRoot(), true3 = 2 * Double.pi * 3000, k = true3 / tan(true3 / (2 * Air.rate)) * radius / pipe.gas.speed, n1 = 0.167, d1 = 1.393, d2 = 0.457, d0 = 1 + d1 * k + d2 * k * k
     (e0, e1, e2) = ((1 + n1 * k) / d0, 2 / d0, (1 - n1 * k) / d0)
     (g1, g2) = ((2 - 2 * d2 * k * k) / d0, (1 - d1 * k + d2 * k * k) / d0)
     impedance = pipe.impedance

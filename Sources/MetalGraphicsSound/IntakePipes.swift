@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsMachines
 
 /// What an engine breathes in through: a mouth, a throttle, a chamber behind it, and from there a pipe to each cylinder. All of it is air as
 /// cold as outside, but behind a shut throttle there is little of it.
@@ -12,7 +13,7 @@ struct IntakePipes {
   static let heat = 293.0
   private static func air(_ pressure: Double) -> PipeGas { PipeGas(heat, pressure: max(4e3, pressure), kappa: 1.4) }
 
-  init(_ memory: SoundMemory, count: Int, runner: SoundTube, volume: Double, throat tube: SoundTube) {
+  init(_ memory: SoundMemory, count: Int, runner: MachineVoice.Tube, volume: Double, throat tube: MachineVoice.Tube) {
     runners = (0..<count).map { _ in WavePipe(memory, length: runner.length, bore: runner.bore, steepens: false) }
     throat = WavePipe(memory, length: tube.length, bore: tube.bore, steepens: false)
     mouth = OpenEnd(memory)

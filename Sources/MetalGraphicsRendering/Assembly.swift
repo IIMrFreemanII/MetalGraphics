@@ -735,6 +735,13 @@ public final class AssemblyPose {
     }
     release()
   }
+  /// The machine that runs in it, for what follows it along the timeline, as its sound does.
+  public var machine: MachineRun? { run }
+  /// From the space in which a machine says where its parts are, `MachineVoice`, to the scene.
+  public func machinePlace(_ root: SceneTransform) -> simd_float4x4 {
+    guard let stood, instance.definition.machine?.model.chassis != nil else { return root.matrix }
+    return (surroundings.isEmpty ? root : stood.root).matrix * stood.drawn.matrix
+  }
   /// What the machine did where it was last shown.
   var shown: (MachineReading, Int)? { seen.map { ($0.reading, $0.tick) } }
   /// Steers a machine by hand: from each sample's tick on, until the next.

@@ -30,8 +30,8 @@ public final class MachineRun: @unchecked Sendable {
   private let width, size: Int
   /// What somebody listens for, what it told of the last ticks, and the ticks at which it was steered another way.
   private var heeded = [MachineSign](), tap: MachineTap?, told = [Int: MachineTold](), turns = [Int]()
-  /// The controls that what it does depends on.
-  private let felt: [Int]
+  /// The controls that what it does depends on, and those that it only looks or sounds by.
+  private let felt, shown: [Int]
 
   public init(_ model: MachineModel, controls: Controls? = nil) throws {
     self.model = model
@@ -39,6 +39,7 @@ public final class MachineRun: @unchecked Sendable {
     width = max(1, model.controls.count)
     size = solver.stateSize
     felt = model.controls.indices.filter { !model.drawn.contains($0) }
+    shown = model.drawn
     if let corners = solver.chassis?.count {
       scuff = Array(repeating: .air, count: corners)
       trail = SkidTrail(corners: corners)
@@ -59,9 +60,16 @@ public final class MachineRun: @unchecked Sendable {
   public func steer(_ next: @escaping Controls, from first: Int = 0) {
     lock.withLock {
       controls = next
+      var turned = false
       for tick in max(0, first)..<max(count, first, 0) {
         next(tick, scratch)
         let old = inputs[tick / block] + (tick % block) * width
+        if shown.contains(where: { scratch[$0] != old[$0] }) {
+          for i in shown { old[i] = scratch[i] }
+          told[tick] = nil
+          if !turned { turns.append(tick) }
+          turned = true
+        }
         guard felt.allSatisfy({ scratch[$0] == old[$0] }) else {
           // The state at this tick came from the controls before it; only the first tick's also comes from its own.
           count = tick == 0 ? 0 : tick + 1
@@ -139,12 +147,12 @@ public final class MachineRun: @unchecked Sendable {
   }
   /// Goes on from a tick to the next and writes down how.
   @discardableResult private func tell(_ tap: MachineTap, _ tick: Int) -> MachineTold {
-    let seconds = seconds()
+    let seconds = seconds(), frame = solver.chassis?.frame
     tap.begin()
     solver.tap = tap
     solver.advance(seconds)
     solver.tap = nil
-    let t = tap.told(seconds)
+    let t = tap.told(seconds, frame: frame)
     told[tick] = t
     // Two seconds are enough for whoever keeps up.
     if told.count > 300 { for k in told.keys where k < tick - 240 || k > tick + 60 { told[k] = nil } }

@@ -822,6 +822,8 @@ final class ChassisSolver {
 
   // MARK: Readings
 
+  /// Where its frame is.
+  var frame: MachinePlacement { MachinePlacement(position: at, turn: facing) }
   func read() -> (frame: MachinePlacement, vehicle: MachineVehicle) {
     pose()
     let u = state + oU, last = state + oA

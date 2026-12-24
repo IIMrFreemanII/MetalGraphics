@@ -28,6 +28,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   case dogs(Dogs), synchro(Synchro), gate(Gate), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
   case chassis(Chassis), wishbones(Wishbones), antiRollBar(AntiRollBar), rack(SteeringRack), ground(Ground), differential(Differential)
   case manifold(Manifold), belt(Belt), driver(Driver)
+  case exhaust(Exhaust), inlet(Inlet)
 
   /// The joints it acts on. Of two, the first is the one that drives.
   public var joints: [String] {
@@ -68,6 +69,8 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .manifold: []
     case .belt(let b): b.joints
     case .driver(let d): [d.engine]
+    case .exhaust(let e): [e.joint]
+    case .inlet(let i): [i.joint]
     }
   }
 }
@@ -105,6 +108,8 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Belt) -> [MachinePart] { [.belt(value)] }
   public static func buildExpression(_ value: Driver) -> [MachinePart] { [.driver(value)] }
   public static func buildExpression(_ value: Manifold) -> [MachinePart] { [.manifold(value)] }
+  public static func buildExpression(_ value: Exhaust) -> [MachinePart] { [.exhaust(value)] }
+  public static func buildExpression(_ value: Inlet) -> [MachinePart] { [.inlet(value)] }
   public static func buildExpression(_ value: AntiRollBar) -> [MachinePart] { [.antiRollBar(value)] }
   public static func buildExpression(_ value: SteeringRack) -> [MachinePart] { [.rack(value)] }
   public static func buildExpression(_ value: Ground) -> [MachinePart] { [.ground(value)] }
@@ -463,6 +468,44 @@ public struct Manifold: Codable, Equatable, Sendable {
     self.throttle = throttle
     self.idle = idle
     self.silencer = silencer
+  }
+}
+/// What the cylinders blow through after their own pipes, piece by piece to the open end, for its sound alone. In metres. A piece with a `can` is a
+/// silencer: wool around a pierced pipe of the bore, in a can that wide. `mouth` is where it ends, in the space of a joint. With a control,
+/// `silencer`, that is below a half the pipe ends before the first can, at `end`.
+public struct Exhaust: Codable, Equatable, Sendable {
+  public struct Piece: Codable, Equatable, Sendable {
+    public let length, bore: Float
+    public let can: Float?
+    public init(_ length: Float, bore: Float, can: Float? = nil) {
+      self.length = length
+      self.bore = bore
+      self.can = can
+    }
+  }
+  public let joint: String
+  public let pieces: [Piece]
+  public let mouth: SIMD3<Float>
+  public let silencer: String?
+  public let end: SIMD3<Float>?
+  public init(_ joint: String, _ pieces: [Piece], mouth: SIMD3<Float>, silencer: String? = nil, end: SIMD3<Float>? = nil) {
+    self.joint = joint
+    self.pieces = pieces
+    self.mouth = mouth
+    self.silencer = silencer
+    self.end = end
+  }
+}
+/// Where the air comes in, for its sound alone: the throat in front of the chamber or the valve, in metres, and its mouth in the space of a joint.
+public struct Inlet: Codable, Equatable, Sendable {
+  public let joint: String
+  public let length, bore: Float
+  public let mouth: SIMD3<Float>
+  public init(_ joint: String, length: Float, bore: Float, mouth: SIMD3<Float>) {
+    self.joint = joint
+    self.length = length
+    self.bore = bore
+    self.mouth = mouth
   }
 }
 /// Dogs that lock a gear to the shaft it turns on, once what carries them has gone in far enough along the shaft and one of

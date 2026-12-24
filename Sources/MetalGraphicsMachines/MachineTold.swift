@@ -22,6 +22,8 @@ public struct MachineTold: Sendable {
   /// By row, its own seconds since the tick. The last is `seconds`.
   public let times: [Double]
   public let width: Int
+  /// Where a vehicle's frame was at the tick, in the space in which the ground lies.
+  public let frame: MachinePlacement?
   public let values: [Double]
   public var rows: Int { times.count }
 }
@@ -103,7 +105,7 @@ final class MachineTap {
       values.append(v)
     }
   }
-  func told(_ seconds: Double) -> MachineTold { MachineTold(seconds: seconds, times: times, width: wires.count, values: values) }
+  func told(_ seconds: Double, frame: MachinePlacement?) -> MachineTold { MachineTold(seconds: seconds, times: times, width: wires.count, frame: frame, values: values) }
 }
 
 extension MachineGroup {
