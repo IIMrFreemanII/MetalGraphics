@@ -401,7 +401,10 @@ public struct Groove: Codable, Equatable, Sendable {
   }
   /// The slide's place at an angle of the drum.
   public func place(_ degrees: Float) -> Float { Float(solver.value(Double(degrees)).place) }
-  var solver: GroovePath { GroovePath(path.map { .init(Double($0.x), Double($0.y)) }) }
+  var solver: GroovePath { GroovePath(path) }
+}
+extension GroovePath {
+  init(_ path: [SIMD2<Float>]) { self.init(path.map { .init(Double($0.x), Double($0.y)) }) }
 }
 /// A spring presses a roller into a star, so that its joint rests only at these angles, and ends at the first and the last.
 /// `torque` is what it takes to turn it out of one.
@@ -494,13 +497,24 @@ public struct Rider: Codable, Equatable, Sendable {
 }
 /// A joint that goes where another goes, `ratio` times as far in its own degrees or metres: a gear that a fork moves along
 /// its shaft, or the balls of a bearing. A slide that follows another along the same line at a ratio of 1 weighs on it;
-/// otherwise its own inertia is left out.
+/// otherwise its own inertia is left out. With a `path` it goes through these places at these places of its leader, level at
+/// each and smooth between, as in a `Groove`: the roller of a star.
 public struct Follow: Codable, Equatable, Sendable {
   public let joint, leader: String
   public let ratio: Float
+  public let path: [SIMD2<Float>]?
   public init(_ joint: String, _ leader: String, ratio: Float = 1) {
     self.joint = joint
     self.leader = leader
     self.ratio = ratio
+    path = nil
   }
+  public init(_ joint: String, _ leader: String, path: [SIMD2<Float>]) {
+    self.joint = joint
+    self.leader = leader
+    self.path = path
+    ratio = 1
+  }
+  /// Its place at a place of its leader, both in their own degrees or metres.
+  public func place(_ leader: Float) -> Float { path.map { Float(GroovePath($0).value(Double(leader)).place) } ?? leader * ratio }
 }

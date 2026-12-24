@@ -76,8 +76,15 @@ struct MachineBuild: Sendable {
   /// Those that its rider works.
   let ridden: [Int]
   /// Joints that copy a body: their link, and what to multiply its place with, in its own units.
-  let followers: [(link: Int, body: Int, ratio: Double)]
+  let followers: [Follower]
 
+  struct Follower: Sendable {
+    let link, body: Int
+    let ratio: Double
+    let path: GroovePath?
+    /// Where it goes with its leader at a place, both in radians or metres.
+    func place(_ leader: Double) -> Double { path?.value(leader).place ?? leader * ratio }
+  }
   struct Piece {
     let id: String
     let parent: Int
@@ -110,7 +117,7 @@ struct MachineBuild: Sendable {
       default: for name in part.joints { moving.insert(try link(name)) }
       }
     }
-    var follows = [Int: (leader: Int, ratio: Float)]()
+    var follows = [Int: (leader: Int, part: Follow)]()
     for part in machine.parts {
       guard case .follow(let f) = part else { continue }
       let i = try link(f.joint), to = try link(f.leader)
@@ -118,7 +125,10 @@ struct MachineBuild: Sendable {
       guard moving.contains(to) else { throw fail("\(f.joint) follows \(f.leader), which the machine does not move.") }
       guard links[i].drive == nil else { throw fail("\(f.joint) follows \(f.leader) and its drive \(links[i].drive!.control). Take the drive away.") }
       guard follows[i] == nil else { throw fail("\(f.joint) follows two joints.") }
-      follows[i] = (to, f.ratio)
+      if let path = f.path, path.count < 2 || zip(path, path.dropFirst()).contains(where: { $0.x >= $1.x }) {
+        throw fail("\(f.joint) follows \(f.leader) along a path that must rise and have two places or more.")
+      }
+      follows[i] = (to, f)
     }
     guard !moving.isEmpty else { throw fail("The machine moves nothing: name its joints in a coupling.") }
     if let housing, moving.contains(housing.link) { throw fail("The housing \(ids[housing.link]) stands on mounts and cannot turn as well.") }
@@ -143,7 +153,7 @@ struct MachineBuild: Sendable {
         owner.append(owner[l.parent])
         placed.append(placed[l.parent].child(rest))
       }
-      if let f = follows[i], owner[i] >= 0, l.slides, links[f.leader].slides, f.ratio == 1 { carried[i] = f.leader } else if l.parent >= 0, owner[i] != i {
+      if let f = follows[i], owner[i] >= 0, l.slides, links[f.leader].slides, f.part.ratio == 1, f.part.path == nil { carried[i] = f.leader } else if l.parent >= 0, owner[i] != i {
         carried[i] = carried[l.parent]
       }
     }
@@ -397,7 +407,8 @@ struct MachineBuild: Sendable {
     }
     followers = follows.sorted { $0.key < $1.key }.map { i, f in
       let one = links[i].slides ? 1 : deg, other = links[f.leader].slides ? 1 : deg
-      return (i, bodyOf[f.leader]!, Double(f.ratio) * one / other)
+      let path = f.part.path.map { GroovePath($0.map { .init(Double($0.x) * other, Double($0.y) * one) }) }
+      return Follower(link: i, body: bodyOf[f.leader]!, ratio: Double(f.part.ratio) * one / other, path: path)
     }
     lead = crank ?? motor ?? 0
     steers = used

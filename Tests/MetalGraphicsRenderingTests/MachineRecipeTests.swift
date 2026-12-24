@@ -357,8 +357,10 @@ final class MachineRecipeTests: XCTestCase {
 
   // MARK: Gearbox parts
 
+  /// A roller that a star on the drum lifts by 8° between its two notches.
+  private static let star = Follow("roller", "drum", path: [[0, 0], [30, 8], [60, 0]])
   /// A shaft whose gear slides on it, pushed by a fork that a drum moves, onto a gear that runs free.
-  private func shifter(follow: [MachinePart] = [.follow(Follow("sliding", "fork"))], rider: Bool = false) throws -> Assembly {
+  private func shifter(follow: [MachinePart] = [.follow(Follow("sliding", "fork")), .follow(MachineRecipeTests.star)], rider: Bool = false) throws -> Assembly {
     let small = Gear(teeth: 20, module: 0.0025, width: 0.012, bore: 0.012)
     var large = Gear(teeth: 27, module: 0.0025, width: 0.012, bore: 0.012)
     large = large.meshed(with: small, way: [1, 0])
@@ -381,6 +383,7 @@ final class MachineRecipeTests: XCTestCase {
       Joint("fork", parent: "base", at: [0, 0.05, 0], axis: [0, 0, 1], limits: -0.01...0.01, kind: .slide)
       Joint("drum", parent: "base", at: [0, 0.1, 0], axis: [0, 0, 1])
       Joint("lever", parent: "base", at: [0, 0.15, 0], axis: [0, 0, 1])
+      Joint("roller", parent: "base", axis: [0, 0, 1])
       Joint("plate", parent: "motor", axis: [0, 0, 1], limits: 0...0.01, drive: Drive("Clutch", gain: 0.002), kind: .slide)
       Prototype("small", shapes.0)
       Prototype("large", shapes.1)
@@ -432,6 +435,14 @@ final class MachineRecipeTests: XCTestCase {
     XCTAssertEqual(gear.columns.0.x, shaft.columns.0.x, accuracy: 1e-6)
     pose.evaluate(root.transform, tick: 600)
     XCTAssertGreaterThan(try XCTUnwrap(pose.machineState?.road), 5)
+    var most: Float = 0
+    for tick in 80..<100 {
+      pose.evaluate(root.transform, tick: tick)
+      let drum = Float(try XCTUnwrap(pose.machineState?.positions["drum"])), way = try XCTUnwrap(pose.matrix(for: "roller")).columns.0
+      XCTAssertEqual(atan2(way.y, way.x) * 180 / .pi, Self.star.place(drum), accuracy: 1e-3)
+      most = max(most, Self.star.place(drum))
+    }
+    XCTAssertGreaterThan(most, 4)
   }
 
   func testARiderMovesWhatFollowsTheControls() throws {
@@ -458,10 +469,32 @@ final class MachineRecipeTests: XCTestCase {
     let gear = try XCTUnwrap(loose["shaft"]) - (try XCTUnwrap(pushed["shaft"]))
     XCTAssertGreaterThan(gear, 0.1)
     XCTAssertEqual(try XCTUnwrap(pushed["fork"]) - (try XCTUnwrap(loose["fork"])), gear, accuracy: 1e-9)
-    for (follow, text) in [(Follow("fork", "drum"), "moved by the machine as well"), (Follow("sliding", "base"), "does not move"), (Follow("plate", "drum"), "its drive")] {
+    for (follow, text) in [(Follow("fork", "drum"), "moved by the machine as well"), (Follow("sliding", "base"), "does not move"), (Follow("plate", "drum"), "its drive"), (Follow("sliding", "drum", path: [[1, 0], [0, 1]]), "must rise")] {
       XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: shifter(follow: [.follow(follow)]))) {
         XCTAssertTrue($0.localizedDescription.contains(text), $0.localizedDescription)
       }
     }
+  }
+
+  /// Corners that are almost straight make no hairs that a mesh refuses.
+  func testGearsAndPlatesWithManyHolesAreMeshes() throws {
+    var refused = [String]()
+    for (teeth, shift) in [(14, 0.2021), (14, 0), (18, 0.27), (21, -0.17), (21, 0), (22, -0.18), (24, -0.27), (27, -0.29), (33, 0), (45, 0.1)] as [(Int, Float)] {
+      let gear = Gear(teeth: teeth, module: 0.0025, width: 0.012, bore: 0.01255, shift: shift)
+      if (try? gear.geometry().mesh()) == nil { refused.append("\(teeth) teeth, shift \(shift)") }
+    }
+    func around(_ count: Int, _ r: Float, _ from: Float) -> [SIMD2<Float>] {
+      (0..<count).map { let a = (from + Float($0) * 360 / Float(count)) * .pi / 180; return SIMD2(cos(a), sin(a)) * r }
+    }
+    for from in stride(from: Float(0), to: 20, by: 2) {
+      let slots = (0..<5).map { i in
+        Solids.arc(0.058, from: Float(i) * 72 - 25, to: Float(i) * 72 + 25, points: 8) + Solids.arc(0.028, from: Float(i) * 72 + 25, to: Float(i) * 72 - 25, points: 8)
+      }
+      let disc = Solids.plate(
+        Solids.circle(0.084, points: 96), holes: [Solids.circle(0.0219, points: 48)] + slots + around(18, 0.074, from).map { Solids.circle(0.0035, at: $0, points: 18) },
+        from: 0, to: 0.004, bevel: 0.0002)
+      if (try? SurfaceModel(disc).geometry(creaseAngle: 32).mesh()) == nil { refused.append("disc \(from)") }
+    }
+    XCTAssertEqual(refused, [])
   }
 }

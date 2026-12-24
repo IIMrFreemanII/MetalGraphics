@@ -24,7 +24,7 @@ extension MachineBuild {
       }
     }
     for (b, i) in bodies.enumerated() { put(i, now.positions[b]) }
-    for f in followers { put(f.link, now.positions[f.body] * f.ratio) }
+    for f in followers { put(f.link, f.place(now.positions[f.body])) }
     if let housing, let base = now.base {
       let q = base.turn
       out[housing] = links[housing].local.child(Frame(

@@ -222,7 +222,7 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     }
     guard !parts.isEmpty else { throw StudioError.invalid("The assembly has no parts.") }
     try withinLimit(parameters.count, 64, "controls")
-    try withinLimit(prototypes.count, 128, "prototypes")
+    try withinLimit(prototypes.count, 512, "prototypes")
     try withinLimit(frames.count, 1024, "joints and sockets")
     let slots = Dictionary(uniqueKeysWithValues: parameters.enumerated().map { ($1.id, $0) })
     var floors = [Int: (slot: Int, limit: LinkedLimit)]()

@@ -434,6 +434,42 @@ public enum Solids {
       }
     }
     if ring.count == 3 { out.append(ring) }
+    return evened(points, out)
+  }
+  /// The same area with the diagonals that make its triangles as even as they get. Without it corners that lie almost in
+  /// a line leave hairs that no mesh takes.
+  static func evened(_ p: [Point], _ triangles: [[Int]]) -> [[Int]] {
+    var out = triangles, owner = [SIMD2<Int>: Int]()
+    func point(_ i: Int) -> SIMD2<Double> { SIMD2(Double(p[i].x), Double(p[i].y)) }
+    func twice(_ a: Int, _ b: Int, _ c: Int) -> Double {
+      let u = point(b) - point(a), v = point(c) - point(a)
+      return u.x * v.y - u.y * v.x
+    }
+    func own(_ t: Int) { for i in 0..<3 { owner[SIMD2(out[t][i], out[t][(i + 1) % 3])] = t } }
+    for t in out.indices { own(t) }
+    var open = out.flatMap { t in (0..<3).map { SIMD2(t[$0], t[($0 + 1) % 3]) } }, left = 40 * out.count
+    while let edge = open.popLast(), left > 0 {
+      let a = edge.x, b = edge.y
+      guard let t = owner[edge], let u = owner[SIMD2(b, a)], t != u else { continue }
+      let c = out[t].first { $0 != a && $0 != b }!, d = out[u].first { $0 != a && $0 != b }!
+      guard c != d, owner[SIMD2(c, d)] == nil, owner[SIMD2(d, c)] == nil else { continue }
+      // Turned only when both new ones are real, and when the angles across the diagonal are more than half a turn.
+      let one = twice(a, d, c), two = twice(d, b, c)
+      guard one > 0, two > 0 else { continue }
+      func wide(_ at: Int) -> Double {
+        let u = point(a) - point(at), v = point(b) - point(at)
+        return atan2(abs(u.x * v.y - u.y * v.x), u.x * v.x + u.y * v.y)
+      }
+      guard wide(c) + wide(d) > .pi + 1e-6 else { continue }
+      owner[edge] = nil
+      owner[SIMD2(b, a)] = nil
+      out[t] = [a, d, c]
+      out[u] = [d, b, c]
+      own(t)
+      own(u)
+      open += [SIMD2(a, d), SIMD2(d, b), SIMD2(b, c), SIMD2(c, a)]
+      left -= 1
+    }
     return out
   }
 }
@@ -530,7 +566,8 @@ public struct Gear: Codable, Equatable, Sendable {
     }
     let top = s.tip
     var out = (0..<fillet).map { fine[$0 * (fine.count - 1) / fillet] }
-    let a = max(0, start * start - s.base * s.base).squareRoot(), b = max(0, top * top - s.base * s.base).squareRoot()
+    // Right at its base an involute is bent too tightly for its edge to be broken.
+    let a = max(0.0144 * s.normal * s.normal, start * start - s.base * s.base).squareRoot(), b = max(0, top * top - s.base * s.base).squareRoot()
     for i in 0...flank {
       let along = a + (b - a) * Double(i) / Double(flank), at = (s.base * s.base + along * along).squareRoot()
       out.append([at, space(at)])

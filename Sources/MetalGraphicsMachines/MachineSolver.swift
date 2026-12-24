@@ -599,7 +599,7 @@ public final class MachineSolver {
     }
     for i in 0..<notchCount { load[bodies[notches[i].body].freedom] += notchTorque(notches[i], position[notches[i].body]) }
     for i in 0..<roadCount {
-      let (road, f, hill) = roads[i], v = half[f] * road.reach, rise = hill < 0 ? 0 : acting[hill]
+      let (road, f, hill) = roads[i], v = half[f] * road.reach, rise = hill < 0 ? 0 : acting[hill] / 100
       load[f] -= (Self.airDensity / 2 * road.drag * v * abs(v) + road.mass * 9.81 * rise / (1 + rise * rise).squareRoot()) * road.reach
     }
     // The teeth slide on each other with the force the last step found.

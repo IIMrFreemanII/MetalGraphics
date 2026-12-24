@@ -48,7 +48,7 @@ final class GearboxSolverTests: XCTestCase {
   func testAHillHoldsAndRollsBack() throws {
     let s = try MachineSolver(MachineModel(
       bodies: [.rotor("shaft", inertia: 1e-3)], couplings: [.road(MachineRoad(0, mass: 200, reach: 0.1, rolling: 0.015, hill: 0, brake: 1))],
-      controls: [MachineControl("hill", 0.2), MachineControl("brake", 1)]))
+      controls: [MachineControl("hill", 20), MachineControl("brake", 1)]))
     s.advance(1)
     XCTAssertEqual(s.read().positions[0], 0, accuracy: 1e-9)
     s.setControl(1, 0)

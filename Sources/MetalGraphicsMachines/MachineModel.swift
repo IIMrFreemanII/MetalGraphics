@@ -241,7 +241,7 @@ public struct MachineRoad: Equatable, Sendable {
   public var mass, reach: Double
   /// Drag coefficient times frontal area, m², and rolling resistance as a part of the weight.
   public var drag, rolling: Double
-  /// The control that gives the slope, as rise over run, and the one that brakes, with the force at 1 as a part of the weight.
+  /// The control that gives the slope, as rise over run in percent, and the one that brakes, with the force at 1 as a part of the weight.
   public var hill, brake: Int?
   public var grip: Double
   public init(_ joint: Int, mass: Double, reach: Double, drag: Double = 0, rolling: Double = 0, hill: Int? = nil, brake: Int? = nil, grip: Double = 0.8) {
