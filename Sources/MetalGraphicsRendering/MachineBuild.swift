@@ -617,7 +617,9 @@ struct MachineBuild: Sendable {
             try body($0.joint), control: try slot($0.control)!, travel: Double($0.travel), reach: Double($0.reach), wheel: Double($0.wheel),
             stiffness: Double($0.stiffness), damping: Double($0.damping))
         },
-        drag: Double(c.drag), feelers: c.feelers.map { MachineFeeler(from: $0.inner.double, to: $0.outer.double) },
+        drag: Double(c.drag),
+        air: c.air.map { MachineAir(place: $0.place.double, side: Double($0.side), front: Double($0.front), rear: Double($0.rear)) },
+        water: try c.water.map { MachineWater(control: try slot($0.control)!, width: Double($0.width)) }, feelers: c.feelers.map { MachineFeeler(from: $0.inner.double, to: $0.outer.double) },
         level: -Double(drawnFrame.p.y), ground: terrain, speed: c.speed.double)
     }
 
@@ -642,6 +644,7 @@ struct MachineBuild: Sendable {
     if let t = model.manifold?.throttle { used.insert(t) }
     if let v = vehicle {
       if let r = v.rack { used.insert(r.control) }
+      if let w = v.water { used.insert(w.control) }
       used.formUnion(v.corners.flatMap { $0.brakes.map(\.control) })
       used.formUnion(v.ground.compactMap(\.control))
     }

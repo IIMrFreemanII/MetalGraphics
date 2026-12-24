@@ -198,8 +198,18 @@ enum Drive {
   /// brakes with all of the brake; and the acceleration they allow in bends.
   struct Knows {
     var base = 1.0, steers = 0.0, stops = 0.0, side = 5.9
-    /// What the tyres hold now, as a part of what the path was planned with.
+    /// What the tyres hold now on a dry road, as a part of their load and of what the path was planned with.
+    var grip = 1.0
     var holds = 1.0
+    /// What water leaves of that while they stand, and how much of it is lost for each (m/s)². Nil on a dry road.
+    var wet: (share: Double, lifts: Double)?
+    /// How fast they can go here where that would be `dry` with the tyres as they were.
+    func fast(_ dry: Double) -> Double {
+      let v = dry * holds.squareRoot()
+      return wet.map { WetRoad.drives(v, $0.share, $0.lifts) } ?? v
+    }
+    /// The part of the grip that is left at a speed.
+    func left(_ v: Double) -> Double { wet.map { $0.share * max(WetRoad.least, 1 - $0.lifts * v * v) } ?? 1 }
   }
   /// What they steer along: which way it goes here, how it bends here and where they look, and how far they are to its left.
   private struct Guide {
@@ -218,14 +228,16 @@ enum Drive {
     mind[since] += h
     let v = seen.speed, sees = 0.25
     var limit = max(0, given[d.speed] * d.unit), slowing = 0.0, there = false
+    // Never so fast that the tyres nearly float.
+    if let w = knows.wet { limit = min(limit, 0.7 / w.lifts.squareRoot()) }
     if let c = course {
       let now = c.follow(mind[along], seen.place, up: up)
       (mind[along], mind[aside]) = (now.s, now.aside)
       // A little ahead, as their feet need time.
-      let ahead = now.s + max(0, v) * 0.15, less = knows.holds.squareRoot(), plan = c.fast(ahead) * less
+      let ahead = now.s + max(0, v) * 0.15, plan = knows.fast(c.fast(ahead))
       if plan < limit {
         limit = plan
-        slowing = min(0, (plan * plan - pow(c.fast(ahead - 1) * less, 2)) / 2)
+        slowing = min(0, (plan * plan - pow(knows.fast(c.fast(ahead - 1)), 2)) / 2)
       }
       there = !c.closed && c.length - now.s < 0.5 && v < 0.5
       if !there {
@@ -256,6 +268,8 @@ enum Drive {
     if faster < (creeps ? -0.25 : -0.8) || stands {
       mind[foot] = max(0, mind[foot] - h * 4)
       mind[brake] = stands ? 0.4 : min(1, max(0, -faster - (creeps ? 0 : 0.3)) / max(0.1, knows.stops))
+      // The front wheels lock first, at three quarters of what all four could do. In the wet that is soon.
+      if !stands, knows.wet != nil { mind[brake] = min(mind[brake], 0.65 * knows.grip * 9.81 * knows.left(v) / max(0.1, knows.stops)) }
     } else {
       mind[brake] = 0
       if creeps { mind[foot] = max(0, mind[foot] - h) } else if abs(limit - v) < 0.6 { mind[foot] = min(1, max(0, mind[foot] + h * 0.4 * (limit - soon))) }
@@ -288,12 +302,12 @@ enum Drive {
   /// The wheel, so that the vehicle bends its way as the path does, and a little more towards it. Gives how fast that can be driven.
   private static func steer(_ d: MachineDriver, _ seen: Seen, _ knows: Knows, _ guide: Guide, up: V3, _ mind: UnsafeMutablePointer<Double>, _ h: Double) -> Double {
     guard d.steering != nil, knows.steers != 0 else { return .infinity }
-    let v = max(0, seen.speed), way = guide.way
+    let v = max(0, seen.speed), way = guide.way, side = knows.side * knows.left(v)
     let off = atan2(simd_dot(up, simd_cross(way, seen.way)), simd_dot(way, seen.way))
     // It goes back to the path at half a right angle at most, and no bend is narrower than the tyres or the wheels allow.
     // The faster it goes the later it answers to the wheel, and a hand as quick as at 80 km/h would make it swerve.
     let calm = min(1, 22 / max(1, v)), quick = min(0.45, 3.4 * calm / max(1, v)), back = -1.8 * quick * (off + min(0.7, max(-0.7, quick * guide.aside / 1.8)))
-    let narrow = min(tan(abs(knows.steers)) / knows.base, 1.2 * knows.side / max(1, v * v))
+    let narrow = min(tan(abs(knows.steers)) / knows.base, 1.2 * side / max(1, v * v))
     let want = min(narrow, max(-narrow, guide.soon + back))
     if v > 2, abs(back) < 0.05 {
       // What the tyres slip by, they learn.
@@ -303,7 +317,7 @@ enum Drive {
     let angle = atan(knows.base * want) + mind[trim]
     let hand = min(1, max(-1, angle / knows.steers)), most = 3 * h
     mind[steering] += min(most, max(-most, hand - mind[steering]))
-    return max(3, (knows.side / max(1e-6, abs(back))).squareRoot())
+    return max(3, (side / max(1e-6, abs(back))).squareRoot())
   }
 
   /// The clutch, the stick and the throttle between them.

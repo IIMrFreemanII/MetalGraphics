@@ -140,6 +140,13 @@ Machine {
   the disc, and the air and its glow take that away. The pads hold 10% more at 400 °C than cold, and at 700 °C a third less than
   that. `machineState.vehicle.wheels[…].disc` has its `celsius`. A wheel may have several brakes, such as a second `WheelBrake`
   of the rear ones for a handbrake; they rub on the same disc. A `Driver` counts on the brake that is theirs.
+- **`Chassis(…water: RoadWater("Wet Road"))`** lets a control flood all the ground with so many millimetres. A wet road leaves a tyre 0.8 of
+  its grip at 60 km/h when damp, 0.6 under 1.5 mm and 0.5 under 5; at 100 km/h 0.7, 0.4 and 0.1, by Michelin's table. A soft tyre
+  floats earlier: with 2 bar and 5 mm at 108 km/h. The water also holds the wheels back and cools their tread.
+  `machineState.vehicle.water` is how deep it is. A `Driver` knows it: they take bends slower, brake softer, and stay under
+  0.7 of the speed at which the tyres float.
+- **`Chassis(…air: AirPush(at:side:front:rear:))`** says where the air pushes, how much it takes hold of from the side, and how much it
+  lifts each axle. Without it, `drag` holds back at the centre of mass, whichever way the vehicle points.
 - **`Ground`** is any closed parts of a joint that is no part of the vehicle; a control may turn or slide that joint. Spheres
   are refused. Two that overlap both push, so keep them apart. A vehicle drawn over a slope starts standing on it.
 - **`Differential(ring, left:, right:, holds:, control:)`**: the ring turns at the mean of both, which share its torque. `holds` is

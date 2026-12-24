@@ -66,10 +66,10 @@ enum TyreHeat {
   static func rolling(_ t: MachineTyre, _ pressure: Double) -> Double { t.rolling * pow(pressure / 2, -0.4) }
 
   /// A step of `h`. Slipping and bending take so many W, `area` m² with half the length `patch` are on the road, `holds` of them
-  /// without sliding, and the tread rolls and goes through the air so fast.
+  /// without sliding, and the tread rolls and goes through the air so fast. `wet` is how much of the road is under water.
   static func step(
     _ t: MachineTyreHeat, _ m: UnsafeMutablePointer<Double>, radius: Double, slips: Double, bends: Double, area: Double, patch: Double, holds: Double, rolls: Double,
-    air: Double, _ h: Double
+    air: Double, wet: Double = 0, _ h: Double
   ) {
     let skin = m[tread], deep = m[inside], hot = m[flash].squareRoot(), kept = t.keeps * max(0, slips)
     // Heat goes into thick rubber with the root of the time, which a wheel that rolls gives it only as long as it is on the road.
@@ -78,8 +78,10 @@ enum TyreHeat {
     let slope = leaves + (over > 0 ? gain / (soft * max(1, hot)) : 0)
     m[flash] = max(0, m[flash] + h * (gain - m[flash] * leaves) / (1 + h * slope))
     let round = 2 * .pi * radius, all = round * t.width, long = 2 * radius * t.width / (2 * radius + t.width)
-    let blown = 5 + 0.0239 * carries / long * pow(air * long / thick, 0.805)
-    let up = t.through * all * (deep - skin), out = (blown * max(0, all - area) + t.road * max(0, rolls).squareRoot() * area * holds) * (skin - t.around)
+    // A film of water goes round with the tread and dries off, which takes four times what air does. In between, water takes heat in
+    // better than stone.
+    let blown = (5 + 0.0239 * carries / long * pow(air * long / thick, 0.805)) * (1 + 3 * wet), road = t.road * (1 + 0.8 * wet)
+    let up = t.through * all * (deep - skin), out = (blown * max(0, all - area) + road * max(0, rolls).squareRoot() * area * holds) * (skin - t.around)
     m[tread] = skin + h * (kept * stays + up - out) / t.tread
     m[inside] = deep + h * (bends - up) / t.inside
     m[made] += h * (kept * stays + bends)
