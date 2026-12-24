@@ -3,6 +3,8 @@ import MetalGraphicsPhysics
 import simd
 
 public enum RigKind: String, Codable, CaseIterable, Sendable {
+  /// `vehicle` is what older versions had; it draws nothing, and an app turns it into
+  /// something of its own.
   case arm, robot, humanoid, quadruped, human, vehicle, plant, mechanism, cable, crowd, workcell
 }
 public struct TargetSample: Codable, Equatable, Sendable {
@@ -70,7 +72,9 @@ public struct MotionRig: Codable, Equatable, Sendable {
       try flexible.validate()
     }
     if let machine {
-      guard MachineKind(rawValue: kind.rawValue) != nil else { throw ComputeError.invalidBatch }
+      guard kind == .vehicle || MachineKind(rawValue: kind.rawValue) != nil else {
+        throw ComputeError.invalidBatch
+      }
       try machine.validate()
     }
     func valid(_ v: SIMD2<Float>?) -> Bool {

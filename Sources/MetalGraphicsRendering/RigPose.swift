@@ -140,10 +140,12 @@ public struct RigPose {
           }
         }
       }
-    case .robot, .vehicle, .mechanism:
+    case .robot, .mechanism:
       if let input = rig.machineInput {
         drawMachine(input, machine ?? MachineTrack(input).sample(tick), debug: rig.debug)
       }
+    // Older versions' rig: see `RigKind`.
+    case .vehicle: break
     case .workcell:
       // The scene's rigid world evaluates all participants together.
       break

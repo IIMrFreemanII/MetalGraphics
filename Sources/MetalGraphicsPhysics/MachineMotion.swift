@@ -1,10 +1,11 @@
 import Foundation
 import simd
 
-public enum MachineKind: String, Sendable { case robot, vehicle, mechanism }
+public enum MachineKind: String, Sendable { case robot, mechanism }
 public enum LegModule: String, Codable, Sendable, CaseIterable { case standard, long, heavy }
 
 /// Authored values in SI units. Steering and turn angles are in radians.
+/// `steer`, `brake`, `bump`, `spring` and `friction` are those of the Vehicle that older versions had; an app reads them to open its scenes.
 public struct MachineSettings: Codable, Equatable, Sendable {
   public var leg = LegModule.standard
   public var stride: Float = 0.29, turn: Float = 0.84, stop: Float = 4.5
