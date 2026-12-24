@@ -1,0 +1,295 @@
+import XCTest
+import simd
+
+@testable import MetalGraphicsRendering
+
+final class ChassisRecipeTests: XCTestCase {
+  private static let radius: Float = 0.289
+  private static let names = ["fl", "fr", "rl", "rr"]
+
+  /// What a test changes about the car.
+  private struct Car {
+    var origin: SIMD3<Float> = [0, 0.2, 0]
+    var shift: SIMD3<Float> = .zero
+    var yaw: Float = 0
+    /// The ramp's tilt as drawn, and whether a control tilts it instead. No ramp without either.
+    var ramp: Float?
+    var tilted = false
+    var chassis = true
+    var speed: Float = 0
+    var rack = true
+    var bar = "wheel fr"
+    var extra: [MachinePart] = []
+    var nodes: [AssemblyNode] = []
+    /// The joints that a mistake hangs elsewhere.
+    var wheelOn: String?
+    var uprightOn: String?
+  }
+
+  /// A car of boxes, x forwards, y up, z to the right, the front axle at x = 0 and the rear one at -2.3, on the floor.
+  private func car(_ c: Car = Car()) -> Assembly {
+    let o = c.origin, half: Float = 0.68
+    var nodes = [AssemblyNode]()
+    var corners = [MachinePart]()
+    for (name, x, s, rod) in [("fl", 0, -1, -0.11), ("fr", 0, 1, -0.11), ("rl", -2.3, -1, 0.12), ("rr", -2.3, 1, 0.12)] as [(String, Float, Float, Float)] {
+      let front = x == 0
+      let lowerHinge = SIMD3(x, 0.17, 0.30 * s), upperHinge = SIMD3(x, 0.36, 0.36 * s)
+      let lowerBall = SIMD3(x + 0.004, 0.16, (half - 0.07) * s), upperBall = SIMD3(x - 0.012, 0.40, (half - 0.10) * s)
+      let hub = SIMD3(x, Self.radius, half * s)
+      nodes += [
+        .joint(Joint("upright " + name, parent: c.uprightOn.flatMap { name == "fr" ? $0 : nil } ?? "frame", at: lowerBall - o)),
+        .joint(Joint("wheel " + name, parent: c.wheelOn.flatMap { name == "fr" ? $0 : nil } ?? "upright " + name, at: hub - lowerBall, axis: [0, 0, 1])),
+        .joint(Joint("lower " + name, parent: "frame", at: lowerHinge - o, axis: [1, 0, 0])),
+        .joint(Joint("upper " + name, parent: "frame", at: upperHinge - o, axis: [1, 0, 0])),
+        .part(Part("upright body " + name, .box, on: "upright " + name, at: [0, 0.12, 0], size: [0.08, 0.24, 0.05])),
+        .part(Part("tyre " + name, .box, on: "wheel " + name, size: [0.4, 0.4, 0.15])),
+        .part(Part("lower arm " + name, .box, on: "lower " + name, at: [0, 0, 0.155 * s], size: [0.04, 0.03, 0.31])),
+        .part(Part("upper arm " + name, .box, on: "upper " + name, at: [0, 0.02, 0.11 * s], size: [0.04, 0.03, 0.22])),
+      ]
+      let rate: Float = front ? 42000 : 36000, damping: Float = front ? 3200 : 2800
+      corners.append(.wishbones(Wishbones(
+        wheel: "wheel " + name, upright: "upright " + name, lower: "lower " + name, upper: "upper " + name, lowerBall: lowerBall - o,
+        upperBall: upperBall - o, rodInner: SIMD3(x + rod, 0.22, 0.325 * s) - o, rodOuter: SIMD3(x + rod, 0.215, (half - 0.085) * s) - o, steers: front,
+        coilover: Coilover(top: SIMD3(x, 0.52, 0.40 * s) - o, bottom: SIMD3(x, 0.165, (half - 0.16) * s) - o, rate: rate, bump: damping, rebound: damping),
+        tyre: Tyre(radius: Self.radius), brakes: [WheelBrake(500, control: "brake")])))
+    }
+    let ramp = c.ramp != nil || c.tilted
+    if ramp {
+      nodes += [
+        .joint(Joint("ramp", parent: "site", at: [1, 0, 0], rotation: [0, 0, c.ramp ?? 0], axis: [0, 0, 1])),
+        .part(Part("slab", .box, on: "ramp", at: [4, -0.05, 0], size: [8, 0.1, 4])),
+      ]
+    }
+    var machine = corners
+    if c.chassis {
+      machine.append(.chassis(Chassis("frame", drag: 0.7, speed: [c.speed, 0, 0], feelers: [Feeler(from: SIMD3(0, 0.35, 0) - o, to: SIMD3(0.5, 0.15, 0) - o)])))
+    }
+    if c.rack { machine.append(.rack(SteeringRack("rack", control: "steer", travel: 0.04, reach: 0.012))) }
+    machine += [
+      .antiRollBar(AntiRollBar("wheel fl", c.bar, rate: 8000)),
+      .differential(Differential("carrier", left: "out l", right: "out r")),
+      .motor(Motor("carrier", torque: -400, rpm: -900, control: "drive")),
+      .shaft(Shaft("out l", "wheel rl", stiffness: 3000, damping: 12, apart: true)),
+      .shaft(Shaft("out r", "wheel rr", stiffness: 3000, damping: 12, apart: true)),
+      .weight(Weight("frame", 500)), .weight(Weight("rack", 2)), .weight(Weight("carrier", 6, inertia: 0.05)),
+      .weight(Weight("out l", 1, inertia: 0.01)), .weight(Weight("out r", 1, inertia: 0.01)),
+    ]
+    for name in Self.names {
+      machine += [
+        .weight(Weight("upright " + name, 8)), .weight(Weight("wheel " + name, 12, inertia: 0.5)), .weight(Weight("lower " + name, 3)),
+        .weight(Weight("upper " + name, 2)),
+      ]
+    }
+    if ramp { machine.append(.ground(Ground("ramp", control: c.tilted ? "tilt" : nil, gain: c.tilted ? 1 : 0, quick: 2))) }
+    machine += c.extra
+    return Assembly("Car") {
+      RigControl("drive", 0, in: 0...1)
+      RigControl("steer", 0, in: -1...1)
+      RigControl("brake", 0, in: 0...1)
+      RigControl("tilt", 4, in: 0...10)
+      Joint("site", at: c.shift, rotation: [0, c.yaw, 0])
+      Joint("frame", parent: "site", at: o)
+      Joint("rack", parent: "frame", at: SIMD3(-0.11, 0.22, 0) - o, axis: [0, 0, 1], kind: .slide)
+      Joint("carrier", parent: "frame", at: SIMD3(-2.3, 0.29, 0) - o, axis: [0, 0, 1])
+      Joint("out l", parent: "frame", at: SIMD3(-2.3, 0.29, -0.15) - o, axis: [0, 0, 1])
+      Joint("out r", parent: "frame", at: SIMD3(-2.3, 0.29, 0.15) - o, axis: [0, 0, 1])
+      Part("body", .box, on: "frame", at: SIMD3(-1.15, 0.35, 0) - o, size: [2.4, 0.2, 0.6])
+      Part("rack body", .box, on: "rack", size: [0.04, 0.04, 0.65])
+      Part("carrier body", .box, on: "carrier", size: [0.1, 0.1, 0.1])
+      Part("out l body", .box, on: "out l", size: [0.05, 0.05, 0.05])
+      Part("out r body", .box, on: "out r", size: [0.05, 0.05, 0.05])
+      nodes
+      c.nodes
+      Machine { machine }
+    }
+  }
+
+  private let root = SceneObject(shape: .cube)
+  private func pose(_ c: Car = Car(), _ overrides: [String: Float] = [:]) throws -> AssemblyPose {
+    let definition = try AssemblyDefinition(source: "", recipe: car(c))
+    return try AssemblyPose(AssemblyInstance(definition, overrides: overrides), root: root)
+  }
+  private func vehicle(_ pose: AssemblyPose, at tick: Int) throws -> MachineState.Vehicle {
+    pose.evaluate(root.transform, tick: tick)
+    return try XCTUnwrap(pose.machineState?.vehicle)
+  }
+  private func matrix(_ pose: AssemblyPose, _ id: String) throws -> simd_float4x4 { try XCTUnwrap(pose.matrix(for: id)) }
+  private func position(_ m: simd_float4x4) -> SIMD3<Float> { SIMD3(m.columns.3.x, m.columns.3.y, m.columns.3.z) }
+  private func point(_ m: simd_float4x4, _ p: SIMD3<Float>) -> SIMD3<Float> {
+    let v = m * SIMD4(p, 1)
+    return SIMD3(v.x, v.y, v.z)
+  }
+  /// Degrees to the left that a joint has turned about the upright direction.
+  private func heading(_ m: simd_float4x4) -> Float { atan2(-m.columns.0.z, m.columns.0.x) * 180 / .pi }
+
+  func testItStandsOnItsWheels() throws {
+    let pose = try pose()
+    let first = try vehicle(pose, at: 1), later = try vehicle(pose, at: 120)
+    let masses = pose.instance.definition.machineMasses
+    XCTAssertEqual(masses["frame"], 500)
+    XCTAssertEqual(masses["upright fr"], 8)
+    let weight = masses.values.reduce(0, +) * 9.81
+    XCTAssertEqual(later.wheels.map(\.name), Self.names.map { "wheel " + $0 })
+    XCTAssertEqual(later.wheels.reduce(0) { $0 + $1.load }, weight, accuracy: weight * 0.005)
+    XCTAssertLessThan(simd_length(later.place - first.place), 1e-3)
+    XCTAssertLessThan(simd_length(later.speed), 1e-3)
+    XCTAssertEqual(pose.machineState?.shake, 0)
+    XCTAssertEqual(Set(pose.instance.definition.machineControls), ["drive", "steer", "brake"])
+  }
+
+  func testItDrivesAndItsJointsFollow() throws {
+    let pose = try pose(Car(), ["drive": 0.5])
+    let start = try vehicle(pose, at: 60)
+    let turned = try XCTUnwrap(pose.machineState?.positions)
+    let end = try vehicle(pose, at: 240)
+    let way = end.place.x - start.place.x
+    XCTAssertGreaterThan(way, 0.5)
+    for (i, name) in Self.names.enumerated() {
+      let angle = try XCTUnwrap(pose.machineState?.positions["wheel " + name]) - (try XCTUnwrap(turned["wheel " + name]))
+      XCTAssertEqual(-angle * .pi / 180 * Double(Self.radius), way, accuracy: way * 0.03, name)
+      let wheel = try matrix(pose, "wheel " + name), upright = try matrix(pose, "upright " + name), lower = try matrix(pose, "lower " + name)
+      XCTAssertEqual(Double(position(wheel).y), Double(Self.radius) - end.wheels[i].load / 190_000, accuracy: 1e-3, name)
+      let s: Float = i % 2 == 0 ? -1 : 1
+      // The upright is at the arm's end and carries the wheel at its hub.
+      XCTAssertLessThan(simd_distance(position(upright), point(lower, [0.004, -0.01, 0.31 * s])), 1e-4, name)
+      XCTAssertLessThan(simd_distance(position(wheel), point(upright, [-0.004, Self.radius - 0.16, 0.07 * s])), 1e-4, name)
+    }
+    let frame = try matrix(pose, "frame")
+    XCTAssertLessThan(simd_distance(position(frame), SIMD3<Float>(end.place) + [0, 0.2, 0]), 1e-4)
+  }
+
+  /// Its driveline starts at the speed that goes with its wheels.
+  func testItCanStartRolling() throws {
+    var c = Car()
+    c.speed = 15
+    let definition = try AssemblyDefinition(source: "", recipe: car(c)), bodies = try XCTUnwrap(definition.machine?.model.bodies)
+    let wheels = -15 / Double(Self.radius)
+    for name in Self.names.map({ "wheel " + $0 }) + ["carrier", "out l", "out r"] {
+      XCTAssertEqual(try XCTUnwrap(bodies.first { $0.name == name }).speed, wheels, accuracy: 1e-3, name)
+    }
+  }
+
+  func testItSteers() throws {
+    let pose = try pose(Car(), ["drive": 0.4])
+    pose.steer(["steer": [ControlSample(60, 0.6)]])
+    let state = try vehicle(pose, at: 300)
+    let frame = try matrix(pose, "frame")
+    XCTAssertGreaterThan(heading(frame), 5)
+    XCTAssertLessThan(state.place.z, -0.05)
+    for name in Self.names {
+      let turn = heading(frame.inverse * (try matrix(pose, "upright " + name)))
+      if name.hasPrefix("f") { XCTAssertGreaterThan(turn, 3, name) } else { XCTAssertLessThan(abs(turn), 0.5, name) }
+    }
+  }
+
+  func testWhereTheFrameJointIsDoesNotChangeTheRun() throws {
+    let moved = Car(origin: [0, 0.35, 0], shift: [3, 0, -2], yaw: 33, ramp: 5)
+    let one = try pose(Car(ramp: 5), ["drive": 0.5]), two = try pose(moved, ["drive": 0.5])
+    for pose in [one, two] { pose.steer(["steer": [ControlSample(30, 0.2)]]) }
+    let a = try vehicle(one, at: 120), b = try vehicle(two, at: 120)
+    XCTAssertGreaterThan(a.place.x, 0.3)
+    XCTAssertLessThan(simd_length(a.place - b.place), 1e-3)
+    for name in Self.names {
+      let p = try matrix(one, "site").inverse * (try matrix(one, "wheel " + name))
+      let q = try matrix(two, "site").inverse * (try matrix(two, "wheel " + name))
+      XCTAssertLessThan(simd_distance(position(p), position(q)), 1e-3, name)
+    }
+  }
+
+  func testItDrivesUpTheGround() throws {
+    let pose = try pose(Car(ramp: 5), ["drive": 1])
+    let end = try vehicle(pose, at: 240)
+    XCTAssertGreaterThan(end.place.x, 2)
+    XCTAssertGreaterThan(end.place.y, 0.08)
+    XCTAssertEqual(position(try matrix(pose, "ramp")), [1, 0, 0])
+
+    let tilted = try self.pose(Car(tilted: true))
+    XCTAssertEqual(Set(tilted.instance.definition.machineControls), ["drive", "steer", "brake", "tilt"])
+    func tilt(_ tick: Int) throws -> Float {
+      tilted.evaluate(root.transform, tick: tick)
+      let x = try matrix(tilted, "ramp").columns.0
+      return atan2(x.y, x.x) * 180 / .pi
+    }
+    XCTAssertEqual(try tilt(10), 4, accuracy: 1e-3)
+    tilted.steer(["tilt": [ControlSample(20, 6)]])
+    XCTAssertEqual(try tilt(80), 5, accuracy: 0.05)
+    XCTAssertEqual(try tilt(200), 6, accuracy: 1e-3)
+  }
+
+  func testAnAimPointsAtAnUpright() throws {
+    var c = Car()
+    c.nodes = [
+      .socket(Socket("seat", on: "upright fr", at: [0, 0.05, -0.04])),
+      .joint(Joint("strut", parent: "frame", at: SIMD3(0, 0.52, 0.40) - c.origin)),
+      .part(Part("strut body", .box, on: "strut", at: [0, -0.1, 0], size: [0.03, 0.2, 0.03])),
+      .operation(.aim(joint: "strut", at: "seat", axis: [0, -1, 0])),
+    ]
+    let pose = try pose(c, ["drive": 0.4])
+    pose.steer(["steer": [ControlSample(30, 1)]])
+    var last = SIMD3<Float>.zero
+    for tick in [1, 180] {
+      _ = try vehicle(pose, at: tick)
+      let strut = try matrix(pose, "strut"), seat = position(try matrix(pose, "seat"))
+      let down = simd_normalize(-SIMD3(strut.columns.1.x, strut.columns.1.y, strut.columns.1.z))
+      XCTAssertLessThan(simd_distance(down, simd_normalize(seat - position(strut))), 1e-4)
+      let there = point(try matrix(pose, "frame").inverse, seat)
+      XCTAssertGreaterThan(simd_distance(there, last), 0.005)
+      last = there
+    }
+  }
+
+  func testWhatCannotDriveSaysWhy() throws {
+    func refused(_ expected: String, _ change: (inout Car) -> Void, line: UInt = #line) {
+      var c = Car()
+      change(&c)
+      XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: car(c)), line: line) {
+        XCTAssertTrue($0.localizedDescription.contains(expected), $0.localizedDescription, line: line)
+      }
+    }
+    refused("two chassis, frame and site") { $0.extra = [.chassis(Chassis("site"))] }
+    refused("a housing frame and a chassis frame") { $0.extra = [.housing(Housing("frame", mounts: [Mount(.zero, stiffness: 1, damping: 1)]))] }
+    refused("wheel fl has Wishbones but the machine has no Chassis") { $0.chassis = false }
+    refused("wheel fr is not on its upright upright fr") { $0.wheelOn = "frame" }
+    refused("upright fr is not on the chassis frame") { $0.uprightOn = "site" }
+    refused("names body, which") { $0.bar = "body" }
+    refused("wheel fl steers, but there is no SteeringRack") { $0.rack = false }
+    refused("rack, which is not a wheel") { $0.bar = "rack" }
+    refused("idler is not mounted on the chassis frame") {
+      $0.nodes = [.joint(Joint("idler", parent: "site")), .part(Part("idler body", .box, on: "idler", size: [0.1, 0.1, 0.1]))]
+      $0.extra = [.friction(Friction("idler", dry: 1))]
+    }
+    refused("wheel rr cannot Start") { $0.extra = [.start(Start("wheel rr", rpm: 10))] }
+    refused("The ground carrier is a part of the vehicle") { $0.extra = [.ground(Ground("carrier"))] }
+    refused("The ground out r") { $0.extra = [.ground(Ground("out r"))] }
+    refused("ball is a sphere") {
+      $0.nodes = [.joint(Joint("rock", parent: "site", at: [5, 0, 0])), .part(Part("ball", .sphere, on: "rock"))]
+      $0.extra = [.ground(Ground("rock"))]
+    }
+
+    // Without a chassis each of the others says that it needs one.
+    for (part, expected) in [
+      (MachinePart.antiRollBar(AntiRollBar("a", "a", rate: 1)), "anti-roll bar of a and a needs a Chassis"),
+      (.rack(SteeringRack("a", control: "c", travel: 1, reach: 1)), "steering rack a needs a Chassis"),
+      (.ground(Ground("a")), "ground a needs a Chassis"),
+    ] {
+      XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: Assembly("Alone") {
+        Joint("a")
+        Joint("b")
+        Part("a body", .box, on: "a")
+        Part("b body", .box, on: "b")
+        Machine {
+          [part]
+          Friction("b", dry: 1)
+        }
+      })) { XCTAssertTrue($0.localizedDescription.contains(expected), $0.localizedDescription) }
+    }
+  }
+
+  func testAVehiclesRecipeIsSavedAsItIs() throws {
+    let definition = try AssemblyDefinition(source: "", recipe: car(Car(tilted: true)))
+    let again = try JSONDecoder().decode(AssemblyDefinition.self, from: JSONEncoder().encode(definition))
+    XCTAssertEqual(again.recipe, definition.recipe)
+    XCTAssertEqual(again, definition)
+    XCTAssertEqual(again.machineMasses, definition.machineMasses)
+  }
+}

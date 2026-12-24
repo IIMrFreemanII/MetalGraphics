@@ -24,11 +24,19 @@ extension MachineBuild {
       }
     }
     for (b, i) in bodies.enumerated() { put(i, now.positions[b]) }
-    for f in followers { put(f.link, f.place(now.positions[f.body])) }
-    if let housing, let base = now.base {
-      let q = base.turn
-      out[housing] = links[housing].local.child(Frame(
-        p: SIMD3<Float>(base.position), q: simd_quatf(ix: Float(q.imag.x), iy: Float(q.imag.y), iz: Float(q.imag.z), r: Float(q.real))))
+    for f in followers { put(f.link, f.place(now.positions)) }
+    func frame(_ placement: MachinePlacement) -> Frame {
+      let q = placement.turn
+      return Frame(p: SIMD3<Float>(placement.position), q: simd_quatf(ix: Float(q.imag.x), iy: Float(q.imag.y), iz: Float(q.imag.z), r: Float(q.real)))
+    }
+    if let housing, let base = now.base { out[housing] = links[housing].local.child(frame(base)) }
+    if let vehicle = now.vehicle {
+      for (u, corner) in zip(uprights, vehicle.corners) {
+        // Moved in the chassis's space, then seen from what it hangs on again.
+        let moved = frame(corner.upright).child(u.mount.child(links[u.link].local)), back = u.mount.q.inverse
+        out[u.link] = Frame(p: back.act(moved.p - u.mount.p), q: simd_normalize(back * moved.q))
+      }
+      for (g, value) in zip(ground, vehicle.ground) { put(g.link, value * g.gain) }
     }
     return out
   }
@@ -44,6 +52,19 @@ public struct MachineState: Equatable, Sendable {
     /// The pressure behind the throttle, in bar.
     public let intake: Double
   }
+  public struct Vehicle: Equatable, Sendable {
+    public struct Wheel: Equatable, Sendable {
+      public let name: String
+      /// N on the ground, m/s of slip, the part of its grip it uses, and metres it is above where it is drawn.
+      public let load, along, across, use, lift: Double
+    }
+    public let wheels: [Wheel]
+    /// m/s along the frame's own axes, and N·m on the steering wheel.
+    public let speed: SIMD3<Double>
+    public let hands: Double
+    /// Where the frame is, moved from where it is drawn.
+    public let place: SIMD3<Double>
+  }
   /// The tick it is for, and the machine's own time in seconds.
   public let tick: Int
   public let time: Double
@@ -57,7 +78,7 @@ public struct MachineState: Equatable, Sendable {
   public let cylinders: [Cylinder]
   /// The tick it is on its way to, when it is not there yet.
   public let goal: Int?
-  /// How far the housing has moved on its mounts, in metres.
+  /// How far the housing has moved on its mounts, in metres. 0 for a vehicle.
   public let shake: Double
   /// The joint whose speed says how fast the machine runs: a crank under a cylinder, or what a motor turns.
   public let lead: String
@@ -67,8 +88,11 @@ public struct MachineState: Equatable, Sendable {
   public let road: Double?
   /// The controls that its rider works, as they have them, by name. Empty while nobody rides.
   public let ridden: [String: Double]
+  /// What a chassis does, nil without one.
+  public let vehicle: Vehicle?
   public static func == (a: Self, b: Self) -> Bool {
     a.tick == b.tick && a.time == b.time && a.positions == b.positions && a.cylinders == b.cylinders && a.goal == b.goal && a.gear == b.gear && a.ridden == b.ridden
+      && a.vehicle == b.vehicle
       && a.speeds.elementsEqual(b.speeds) { $0.name == $1.name && $0.value == $1.value }
       && a.forces.elementsEqual(b.forces) { $0.name == $1.name && $0.value == $1.value }
   }
@@ -83,11 +107,12 @@ extension AssemblyDefinition {
   public var machineTimeScale: String? { machine?.model.timeScale.map { controls[$0].id } }
   /// The joints that its machine moves.
   public var machineJoints: [String] { machine?.names ?? [] }
-  /// Masses in kg by joint, and the housing's, as the machine has them.
+  /// Masses in kg by joint, with the housing's or the chassis's and the uprights', as the machine has them.
   public var machineMasses: [String: Double] {
     guard let machine else { return [:] }
     var out = Dictionary(uniqueKeysWithValues: zip(machine.names, machine.model.bodies.map(\.mass)))
-    if let i = machine.housing, let base = machine.model.base { out[frameIDs[i]] = base.mass }
+    if let i = machine.housing, let mass = machine.model.base?.mass ?? machine.model.chassis?.mass { out[frameIDs[i]] = mass }
+    for (u, corner) in zip(machine.uprights, machine.model.chassis?.corners ?? []) { out[frameIDs[u.link]] = corner.mass }
     return out
   }
 }
@@ -116,9 +141,14 @@ extension AssemblyPose {
       cylinders: zip(build.cylinders, now.cylinders).map {
         .init(name: $0, pressure: $1.pressure / 1e5, temperature: $1.temperature - 273.15, burning: $1.burning, intake: $1.intake / 1e5)
       },
-      goal: run?.catchingUp?.to, shake: now.base.map { simd_length($0.position) } ?? 0,
+      goal: run?.catchingUp?.to, shake: now.vehicle == nil ? now.base.map { simd_length($0.position) } ?? 0 : 0,
       lead: build.names[build.lead], gear: now.gear, road: now.road,
-      ridden: Dictionary(uniqueKeysWithValues: now.ridden.map { (instance.definition.controls[$0].id, $1) }))
+      ridden: Dictionary(uniqueKeysWithValues: now.ridden.map { (instance.definition.controls[$0].id, $1) }),
+      vehicle: now.vehicle.map { v in
+        .init(
+          wheels: zip(build.uprights, v.corners).map { .init(name: $0.wheel, load: $1.load, along: $1.slip.x, across: $1.slip.y, use: $1.use, lift: $1.lift) },
+          speed: v.speed, hands: v.hands, place: now.base?.position ?? .zero)
+      })
   }
 
   /// The controls at any tick: by hand where they are held, else as the placement has them.

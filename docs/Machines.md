@@ -48,10 +48,10 @@ Assembly("Pair") {
 | Part | What it does |
 |---|---|
 | `Housing(joint, mounts:)` | What everything is mounted on, on springy `Mount`s: it shakes. Without one the machine is bolted down |
-| `Weight(joint, kg, inertia:)` | A mass of its own |
+| `Weight(joint, kg, inertia:)`, `Weight(joint, kg, at:, size:)` | A mass of its own. The second lies in a box around a place on the joint |
 | `Start(joint, rpm:)` | Its speed when the machine already runs; what is geared to it starts to match |
 | `Rod(joint, on:, to:, length:)` | A connecting rod between a crank and a slide |
-| `GearPair` | Two gears in mesh, with free play, springy teeth and their sliding friction |
+| `GearPair`, `Bevels` | Two gears in mesh, with free play, springy teeth and their sliding friction: side by side, or bevel gears (▸ Bevel gears) |
 | `Cam(joint, lifts:, height:, center:, duration:)` | Lifts a rocker or a slide, which may leave it |
 | `Push(joint, on:, arm:, angle:, lash:)` | The end of a rocker on a slide |
 | `Shaft(a, b, stiffness:, damping:)` | A shaft that twists |
@@ -63,12 +63,13 @@ Assembly("Pair") {
 | `Clutch(a, b, torque:, pulledBy:, drag:)` | One that a lever pulls apart: it holds at 0, and at 1 only `drag` is left |
 | `Freewheel(a, drives:)` | Drives one way, lets it run ahead the other |
 | `Cylinder(piston:, …)` | A four-stroke cylinder: air through a throttle and two valves, a timed burn, heat to the walls |
-| `Follow(joint, leader, ratio:)`, `Follow(…, path:)` | A joint that goes where another goes: a bearing's balls, a gear that a fork moves, a roller on a star |
+| `Follow(joint, leader, ratio:)`, `Follow(…, path:)` | A joint that goes where another goes: a bearing's balls, a gear that a fork moves, a roller on a star. `less:` another joint, it goes by how far its leader is ahead of that one: the small gears in a differential |
 | `Dogs(gear, on:, slide:, count:, play:, undercut:, radius:, faces:, number:)` | Lock a gear to its shaft once a slide has gone in far enough and a dog has come to a gap. Before that their faces rub |
 | `Groove(drum, moves:, path:)` | A drum's groove pushes a slide both ways, with a little play |
 | `Notches(joint, at:, torque:)` | A roller on a star: the joint rests only at these angles |
 | `Ratchet(lever, turns:, step:, ratio:, lead:, from:)` | A lever's hook takes a drum one step on with each stroke, either way, and slips back |
 | `Road(joint, mass:, reach:, drag:, rolling:, hill:, brake:)` | A vehicle's weight on a shaft, with wind, tyres, a hill and a brake |
+| `Chassis`, `Wishbones`, `AntiRollBar`, `SteeringRack`, `Ground`, `Differential` | A vehicle on tyres (▸ A vehicle) |
 | `Rider(engine:, output:, drum:, lever:, places:, …)` | Somebody who works throttle, clutch and lever until the gear that a control asks for is in |
 
 `Machine(timeScale:running:settle:)` names the control that slows its time, the one that says it already
@@ -88,6 +89,52 @@ turns, an engine that stalls when its clutch is dropped.
 `machineState` has the `gear` that is in (`number` of its `Dogs`, 0 for none), the `road` speed in m/s, and what a
 `Rider` does with each control (`ridden`). A rider has only what a hand has: the same controls and what can be read.
 While their switch is on, those controls are theirs.
+
+### A vehicle
+
+```swift
+Machine {
+  Chassis("frame", drag: 0.75)
+  Weight("frame", 500, at: [0, 0.45, 0], size: [1.3, 0.7, 3.4])
+  Wishbones(
+    wheel: "wheel", upright: "upright", lower: "lower arm", upper: "upper arm",
+    lowerBall: [0.56, 0.165, 1.1], upperBall: [0.54, 0.405, 1.1], rodInner: [0.26, 0.21, 0.98], rodOuter: [0.55, 0.215, 0.98], steers: true,
+    coilover: Coilover(top: [0.33, 0.52, 1.1], bottom: [0.47, 0.19, 1.1], rate: 55_000, bump: 2000, rebound: 3600),
+    tyre: Tyre(radius: 0.289), brakes: [WheelBrake(850, control: "Brake")])
+  // … three more, and the weights of their joints
+  AntiRollBar("wheel", "other wheel", rate: 8000)
+  SteeringRack("rack", control: "Steering", travel: 0.05, reach: 0.007)
+  Ground("ramp", control: "Ramp", gain: 1)
+}
+```
+
+- **The chassis** is the joint that all others are mounted on. It drives freely over level ground, which is the object's own
+  floor, y = 0, and over what `Ground` stands there. `Feeler`s are its corners that rub on the ground when they get there.
+- **All places are in the chassis joint's space** as drawn, in metres, those on the upright and on the arms too.
+- **`Wishbones`** hold a wheel: the wheel's joint is a child of the upright's, and the upright's a child of the chassis. Both arms
+  are hinges on the chassis. The machine works out where the upright goes from the lower arm and the rack, with nothing left
+  over, so camber, toe and caster are what the drawn points give.
+- **A `Coilover` without `free`** has the spring that lets the vehicle stand as it is drawn, lower only by what its tyres give.
+- **A `Tyre`** holds more the more it slips, up to its `grip`, and then less, down to `sliding`. Braking and turning share it. Its
+  force builds up over the way it rolls, and at a standstill it holds like a spring.
+- **`Ground`** is any closed parts of a joint that is no part of the vehicle; a control may turn or slide that joint. Spheres
+  are refused. Two that overlap both push, so keep them apart. A vehicle drawn over a slope starts standing on it.
+- **`Differential(ring, left:, right:, holds:, control:)`**: the ring turns at the mean of both, which share its torque. `holds` is
+  what its plates take before one side runs ahead.
+- **`Chassis(speed:)`** starts it rolling when the machine already runs. Wheels, shafts and gears start at the speed that goes with it.
+- **Cut the shafts to the wheels** with `apart: true`: the vehicle takes longer steps than what drives it.
+
+`machineState.vehicle` has each wheel's load, slip, the part of its grip in use and its lift, the speed along the frame's own axes,
+the torque on the steering wheel and how far the frame has moved.
+
+### Bevel gears
+
+`BevelGear(teeth:partner:module:width:…)` is a straight bevel gear for two shafts at a right angle. It lies on its own +z axis, with
+the point where both axes meet at the origin, so both joints of `Bevels(first, gear, second, other)` stand there. Its flanks are
+the involute drawn on a ball, which passes the turning on evenly. `shift` moves the small gear's teeth outwards and the other's
+inwards by as much; fewer than about 16 teeth need it. `meshed(with:at:from:)` turns one so that its teeth fall into the other's: the
+two angles say where each gear's partner lies around its own axis. Both axes point away from the meeting point, so the second
+gear turns the other way.
 
 ### Controls for a hand
 
@@ -155,6 +202,11 @@ tick, so any earlier one is there at once, and an edit runs again only what foll
   out differently. The Renderer's Power Unit takes 3 ms a frame in parts and 5.3 in one piece.
 - **A speed at one tick** is that at the end of a step. On a light shaft held between two stiff springs it can be a few
   rad/s off its mean; its place is right. `machineState(over:)` takes speeds from places: show and compare those.
+- **A vehicle** is a part of its own in a `MachineGroup`, `ChassisSolver`. Fifteen numbers move it: six for the frame, one for each
+  lower arm and each wheel, and one for the rack. It takes a step of a quarter of a millisecond, `MachineChassis.longestStep`, and
+  shafts that are `apart` join its wheels to the rest. How hard the ground pushes a tyre follows from how much of the wheel's
+  circle lies in it, so that a tyre climbs an edge and does not jump onto it. `MeshTree` finds the triangles near a wheel without
+  trying all of them.
 - It allocates nothing after `init`, and the target is compiled with `-O` in debug builds as well: a
   machine runs live in an app that is being worked on.
 
@@ -172,5 +224,7 @@ lie on the GPU. An object that bends, or another object, begins the picture agai
 
 `MachinePartsTests` holds a machine in parts to the same in one piece. `MetalGraphicsMachinesTests` holds the solver to formulas (flywheels, a twisting shaft, piston motion, shaking
 forces, gear play and efficiency, compression, the energy of the burn; for a gearbox a clutch's time and heat, dogs
-that catch or rattle, a coasting vehicle). `MachineRecipeTests` does the same for gears,
+that catch or rattle, a coasting vehicle). `ChassisSolverTests` compares a vehicle with formulas: its loads, a hill, braking, coasting,
+cornering, rolling over, a differential on ice, bounces that lose nothing. `MeshTreeTests` holds the tree to trying every
+triangle. `ChassisRecipeTests` drives a car of boxes, `BevelGearTests` turns pairs through each other's teeth. `MachineRecipeTests` does the same for gears,
 solids and assemblies, `StudioGPUTests` for blended samples.
