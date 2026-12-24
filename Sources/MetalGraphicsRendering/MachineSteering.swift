@@ -69,6 +69,8 @@ public struct MachineState: Equatable, Sendable {
     public let hands: Double
     /// Where the frame is, moved from where it is drawn.
     public let place: SIMD3<Double>
+    /// Millimetres of water on the ground.
+    public let water: Double
     /// While its driver drives: the m/s they mean to go here, and with a path the metres along it and to the left of it.
     public let wanted, along, aside: Double?
   }
@@ -163,7 +165,7 @@ extension AssemblyPose {
           wheels: zip(build.uprights, v.corners).map {
             .init(name: $0.wheel, load: $1.load, along: $1.slip.x, across: $1.slip.y, use: $1.use, lift: $1.lift, warmth: $1.warmth, disc: $1.disc)
           },
-          speed: v.speed, hands: v.hands, place: now.base?.position ?? .zero, wanted: now.drive?.wanted, along: now.drive?.along, aside: now.drive?.aside)
+          speed: v.speed, hands: v.hands, place: now.base?.position ?? .zero, water: v.water, wanted: now.drive?.wanted, along: now.drive?.along, aside: now.drive?.aside)
       })
   }
 

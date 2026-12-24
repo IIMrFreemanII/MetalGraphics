@@ -10,14 +10,43 @@ public struct Chassis: Codable, Equatable, Sendable {
   public let joint: String
   /// Drag coefficient times frontal area, m².
   public let drag: Float
+  /// How the air pushes from the side and from below. Without, it only holds back, at the centre of mass.
+  public let air: AirPush?
+  /// Water on all the ground it drives on.
+  public let water: RoadWater?
   /// Metres a second it has when the machine already runs, along the frame's own axes.
   public let speed: SIMD3<Float>
   public let feelers: [Feeler]
-  public init(_ joint: String, drag: Float = 0, speed: SIMD3<Float> = .zero, feelers: [Feeler] = []) {
+  public init(
+    _ joint: String, drag: Float = 0, air: AirPush? = nil, water: RoadWater? = nil, speed: SIMD3<Float> = .zero, feelers: [Feeler] = []
+  ) {
     self.joint = joint
     self.drag = drag
+    self.air = air
+    self.water = water
     self.speed = speed
     self.feelers = feelers
+  }
+}
+/// How the air pushes a vehicle, by the numbers of `MachineAir`: `side` is drag coefficient times area seen from the side, `front` and
+/// `rear` lift coefficient times area over each axle, all in m². Below zero they press it down.
+public struct AirPush: Codable, Equatable, Sendable {
+  public let place: SIMD3<Float>
+  public let side, front, rear: Float
+  public init(at place: SIMD3<Float>, side: Float, front: Float = 0, rear: Float = 0) {
+    self.place = place
+    self.side = side
+    self.front = front
+    self.rear = rear
+  }
+}
+/// A control that floods the ground with so many millimetres of water. `width` is how much of a tyre's width pushes it away, in metres.
+public struct RoadWater: Codable, Equatable, Sendable {
+  public let control: String
+  public let width: Float
+  public init(_ control: String, width: Float = 0.165) {
+    self.control = control
+    self.width = width
   }
 }
 /// A corner of the frame that rubs on the ground when it gets there. `inner` is a place inside the frame straight behind it.

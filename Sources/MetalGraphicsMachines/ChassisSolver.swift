@@ -133,7 +133,7 @@ final class ChassisSolver {
     let count = c.corners.count
     self.count = count
     guard (1...8).contains(count) else { throw MachineError("A chassis has 1 to 8 wheels, not \(count).") }
-    guard c.mass > 0, c.drag >= 0 else { throw MachineError("The chassis needs a mass, and a drag of zero or more.") }
+    guard c.mass > 0, c.drag >= 0, (c.air?.side ?? 0) >= 0 else { throw MachineError("The chassis needs a mass, and a drag of zero or more.") }
     func body(_ i: Int) throws -> MachineBody {
       guard model.bodies.indices.contains(i) else { throw MachineError("The chassis names a body that does not exist.") }
       return model.bodies[i]
@@ -495,8 +495,13 @@ final class ChassisSolver {
     // The frame itself.
     let vc = v + simd_cross(w, baseCenter)
     var force = (down - simd_cross(w, vc)) * baseMass + outsideForce
-    force -= vc * (Self.airDensity / 2 * spec.drag * simd_length(vc))
+    if spec.air == nil { force -= vc * (Self.airDensity / 2 * spec.drag * simd_length(vc)) }
     var moment = simd_cross(baseCenter, force - outsideForce) - simd_cross(w, baseInertia * w + outsideSpin) + outsideMoment
+    if let a = spec.air {
+      let wind = blow(a, v, w)
+      force += wind.force
+      moment += wind.moment
+    }
     var all = baseMass, middle = baseCenter * baseMass, about = baseInertia + Self.point(baseCenter) * baseMass
     if h > 0, loose.count > 0 {
       force += back * loose.push
@@ -643,7 +648,15 @@ final class ChassisSolver {
     let weight = max(0, TyreHeat.stiffness(t, air) * sink - t.damping * simd_dot(speed, n)) * share
     let ahead = simd_normalize(simd_cross(axle, n)), side = simd_cross(ahead, n)
     let slip = SIMD2(simd_dot(speed, ahead), simd_dot(speed, side))
-    let rolls = abs(spin) * t.radius, holds = t.heat.map { TyreHeat.hold($0, warm[TyreHeat.tread]) } ?? 1
+    let rolls = abs(spin) * t.radius
+    var holds = t.heat.map { TyreHeat.hold($0, warm[TyreHeat.tread]) } ?? 1, drags = V3.zero, wet = 0.0
+    let depth = depth
+    if depth > 0, let water = spec.water {
+      let way = runs - o.flow / o.length, over = way - n * simd_dot(way, n), fast = simd_length(over)
+      holds *= WetRoad.hold(depth, pressure: air, speed: fast)
+      drags = over * (-WetRoad.holdsBack(depth, width: water.width, pressure: air, speed: fast) / max(0.1, fast))
+      wet = WetRoad.covers(depth)
+    }
     // It leans as if it slipped a little to the other side.
     let pulled = t.lean == 0 ? slip : slip - SIMD2(0, t.lean * asin(min(1, max(-1, simd_dot(axle, n)))) * rolls)
     let grip = Tyre.pull(t, bristle: &bristle, slip: pulled, rolls: rolls, load: weight, grip: o.grip / o.length * holds, patch: patch, h)
@@ -659,9 +672,26 @@ final class ChassisSolver {
     if let heat = t.heat {
       TyreHeat.step(
         heat, warm, radius: t.radius, slips: -simd_dot(grip.force, slip), bends: -resist * spin, area: weight / (air * 1e5), patch: patch, holds: 1 - grip.use, rolls: rolls,
-        air: simd_length(runs), h)
+        air: simd_length(runs), wet: wet, h)
     }
-    return (max(weight, 1e-12), force, simd_cross(foot, force) + n * trail + axle * resist)
+    // Water presses on a round tyre towards its axle, so it does not turn the wheel.
+    return (max(weight, 1e-12), spec.water == nil ? force : force + drags, simd_cross(foot, force) + n * trail + axle * resist)
+  }
+
+  /// What the air does to the frame, about its origin.
+  private func blow(_ a: MachineAir, _ v: V3, _ w: V3) -> (force: V3, moment: V3) {
+    let past = v + simd_cross(w, a.place), fast = simd_length(past), up = ground.up, k = Self.airDensity / 2 * fast
+    guard let along = axles else {
+      let push = -past * (k * spec.drag)
+      return (push, simd_cross(a.place, push))
+    }
+    // Each way it takes hold of another area.
+    let side = simd_cross(up, along.ahead), across = simd_dot(past, side)
+    let push = -(past - side * across) * (k * spec.drag) - side * (across * k * a.side)
+    let ahead = simd_dot(past, along.ahead), rises = Self.airDensity / 2 * ahead * abs(ahead), way = along.ahead * (along.base / 2)
+    // Backwards it lifts as little as it would press.
+    let front = up * max(0, rises) * a.front, rear = up * max(0, rises) * a.rear
+    return (push + front + rear, simd_cross(a.place, push) + simd_cross(along.middle + way, front) + simd_cross(along.middle - way, rear))
   }
 
   /// Brakes hold with what they have, and no more than it takes to stop a wheel within the step.
@@ -765,7 +795,16 @@ final class ChassisSolver {
       return sum + k.brakes.reduce(0) { $0 + ($1.control == control ? $1.torque : 0) } * holds(i) / k.tyre.radius
     } / handling.mass
   }
-  /// What its tyres hold as warm as they are.
+  /// Millimetres of water on the ground.
+  var depth: Double { spec.water.map { max(0, acting[$0.control]) } ?? 0 }
+  /// What the water leaves of the grip while it stands, and how much of that it takes for each (m/s)². Nil in the dry.
+  var wet: (share: Double, lifts: Double)? {
+    let depth = depth
+    guard depth > 0 else { return nil }
+    let soft = (0..<count).map { TyreHeat.pressure(corners[$0].tyre, inside: state[oCorner + $0 * Self.cornerSize + Self.warm + TyreHeat.inside]) }.min() ?? 2
+    return (WetRoad.share(depth), WetRoad.lifts(depth, soft))
+  }
+  /// What its tyres hold on a dry road as warm as they are.
   var grip: Double {
     (0..<count).map { i in
       let t = corners[i].tyre
@@ -807,7 +846,7 @@ final class ChassisSolver {
               let m = memory + Self.disc
               return .init(celsius: m[BrakeHeat.disc], made: m[BrakeHeat.made], given: m[BrakeHeat.given])
             })
-        }, speed: v, turning: w, faster: vector(last + b0) + simd_cross(w, v), swinging: vector(last + b0 + 3), hands: hands, ground: (0..<ground.fixed).map { state[oGround + $0] }))
+        }, speed: v, turning: w, faster: vector(last + b0) + simd_cross(w, v), swinging: vector(last + b0 + 3), hands: hands, ground: (0..<ground.fixed).map { state[oGround + $0] }, water: depth))
   }
   /// A wheel's, an arm's or the rack's place and speed.
   enum Part: Equatable { case wheel(Int), lower(Int), upper(Int), rack }

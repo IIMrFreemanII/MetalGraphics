@@ -11,8 +11,12 @@ public struct MachineChassis: Equatable, Sendable {
   public var corners: [MachineCorner]
   public var bars: [MachineBar]
   public var rack: MachineRack?
-  /// Drag coefficient times frontal area, m², at the centre of mass.
+  /// Drag coefficient times frontal area, m², at the centre of mass or where its `air` is.
   public var drag: Double
+  /// Where the air pushes, and how it does from the side and from below. Without, it only holds back, at the centre of mass.
+  public var air: MachineAir?
+  /// Nil for a road that is always dry.
+  public var water: MachineWater?
   /// Where the frame can touch the ground.
   public var feelers: [MachineFeeler]
   /// Solids without dents, each by its corners, that things lying about bump into. None is the one around the ends of its feelers.
@@ -29,7 +33,7 @@ public struct MachineChassis: Equatable, Sendable {
 
   public init(
     mass: Double, center: SIMD3<Double>, inertia: simd_double3x3, corners: [MachineCorner], bars: [MachineBar] = [], rack: MachineRack? = nil,
-    drag: Double = 0, feelers: [MachineFeeler] = [], solids: [[SIMD3<Double>]]? = nil, level: Double = 0, ground: [MachineGround] = [], speed: SIMD3<Double> = .zero,
+    drag: Double = 0, air: MachineAir? = nil, water: MachineWater? = nil, feelers: [MachineFeeler] = [], solids: [[SIMD3<Double>]]? = nil, level: Double = 0, ground: [MachineGround] = [], speed: SIMD3<Double> = .zero,
     longestStep: Double = 2.5e-4
   ) {
     self.mass = mass
@@ -39,12 +43,30 @@ public struct MachineChassis: Equatable, Sendable {
     self.bars = bars
     self.rack = rack
     self.drag = drag
+    self.air = air
+    self.water = water
     self.feelers = feelers
     self.solids = solids ?? (feelers.count > 3 ? [feelers.map(\.outer)] : [])
     self.level = level
     self.ground = ground
     self.speed = speed
     self.longestStep = longestStep
+  }
+}
+
+/// How the air pushes a vehicle that turns out of its way, and lifts it.
+public struct MachineAir: Equatable, Sendable {
+  /// The middle of what it pushes on, in the frame as drawn.
+  public var place: SIMD3<Double>
+  /// Drag coefficient times area seen from the side, m². From the front it is the chassis's `drag`.
+  public var side: Double
+  /// Lift coefficient times area, m², over the front and the rear axle. Below zero it presses them down.
+  public var front, rear: Double
+  public init(place: SIMD3<Double>, side: Double, front: Double = 0, rear: Double = 0) {
+    self.place = place
+    self.side = side
+    self.front = front
+    self.rear = rear
   }
 }
 
@@ -290,4 +312,6 @@ public struct MachineVehicle: Equatable, Sendable {
   public var hands: Double
   /// The parts of the ground, as far as their controls have moved them.
   public var ground: [Double]
+  /// Millimetres of water on it.
+  public var water = 0.0
 }
