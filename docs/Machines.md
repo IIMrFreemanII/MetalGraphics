@@ -3,8 +3,8 @@
 Gears, cranks, springs, clutches and engines that move by the forces in them. `MetalGraphicsMachines`
 is the solver: a few dozen joints and what acts between them, stepped on the CPU in double precision.
 `MetalGraphicsRendering` lets an assembly hold one: its joints are the bodies, its meshes their masses.
-The Renderer's Engine and Gear Train are built on it (`docs/Renderer.md` ▸ Machines there), and why it
-is as it is: `docs/MechanicalSimulationPlan.md` there.
+The Renderer's Engine, Gear Train, Gearbox and Power Unit are built on it (`docs/Renderer.md` ▸ Machines there),
+and why it is as it is: `docs/MechanicalSimulationPlan.md` and `docs/GearboxPlan.md` there.
 
 ## In an assembly
 
@@ -59,12 +59,39 @@ Assembly("Pair") {
 | `Motor(joint, torque:, rpm:, control:)` | Its torque falls to none at `rpm`. Both negative: the other way |
 | `Governor(joint, holds:, torque:)` | Holds the speed that a control asks for |
 | `Brake(joint, torque:, control:)`, `Clutch(a, b, torque:, control:)` | Hold until their torque is passed, then slip |
+| `Clutch(a, b, torque:, pulledBy:, drag:)` | One that a lever pulls apart: it holds at 0, and at 1 only `drag` is left |
 | `Freewheel(a, drives:)` | Drives one way, lets it run ahead the other |
 | `Cylinder(piston:, …)` | A four-stroke cylinder: air through a throttle and two valves, a timed burn, heat to the walls |
+| `Follow(joint, leader, ratio:)`, `Follow(…, path:)` | A joint that goes where another goes: a bearing's balls, a gear that a fork moves, a roller on a star |
+| `Dogs(gear, on:, slide:, count:, play:, undercut:, radius:, faces:, number:)` | Lock a gear to its shaft once a slide has gone in far enough and a dog has come to a gap. Before that their faces rub |
+| `Groove(drum, moves:, path:)` | A drum's groove pushes a slide both ways, with a little play |
+| `Notches(joint, at:, torque:)` | A roller on a star: the joint rests only at these angles |
+| `Ratchet(lever, turns:, step:, ratio:, lead:, from:)` | A lever's hook takes a drum one step on with each stroke, either way, and slips back |
+| `Road(joint, mass:, reach:, drag:, rolling:, hill:, brake:)` | A vehicle's weight on a shaft, with wind, tyres, a hill and a brake |
+| `Rider(engine:, output:, drum:, lever:, places:, …)` | Somebody who works throttle, clutch and lever until the gear that a control asks for is in |
 
 `Machine(timeScale:running:settle:)` names the control that slows its time, the one that says it already
 runs at the start, and how many seconds it has run by then. For the first third of those it is kept up to its
 `Start` speeds, so that a load does not stop an engine before its first charge has burnt.
+
+### A gearbox
+
+A gear that turns on its shaft and one that slides along it are joints of their own; `Dogs` lock one to the shaft of
+the other. `play` is how far a dog turns in its gap, in degrees: the more it is, the greater a difference of speed
+they still catch at, and the harder they do. `undercut` leans their flanks, so that a load pulls them together; at 0
+a load does not hold a gear in. Dogs whose edges are rounded throw each other out when they turn too fast to go in.
+All of a gearbox's misses come from these forces: dogs that rattle, a gear that waits at a standstill until something
+turns, an engine that stalls when its clutch is dropped.
+
+`machineState` has the `gear` that is in (`number` of its `Dogs`, 0 for none), the `road` speed in m/s, and what a
+`Rider` does with each control (`ridden`). A rider has only what a hand has: the same controls and what can be read.
+While their switch is on, those controls are theirs.
+
+### Controls for a hand
+
+- `RigControl("Shift Up", press: 0.12)` is a button: 1 for that many seconds of the machine's time, then 0 again.
+  `instance.press(id, at:)` gives the samples of one press for `steer`.
+- `RigControl("Gear", 0, in: 0...5, whole: true)` counts: between two keys it has whole numbers only.
 
 ### Gears and solids
 
@@ -115,6 +142,10 @@ tick, so any earlier one is there at once, and an edit runs again only what foll
 - **The step** is at most 50 µs and half a degree of the fastest shaft, chosen at the start of a tick. It is a
   leapfrog step that works out masses and forces once, at its middle. A crank, rod and piston that turn
   freely keep their energy within 0.1% over 1,000 turns.
+- **Only what touches is solved.** Contacts that would stay open are left out of the system, and each row is worked out
+  only through the joints it reaches: a frame of the Renderer's Engine at 3,000 rpm takes 3 ms instead of 6.
+- **A speed at one tick** is that at the end of a step. On a light shaft held between two stiff springs it can be a few
+  rad/s off its mean; its place is right. `machineState(over:)` takes speeds from places: show and compare those.
 - It allocates nothing after `init`, and the target is compiled with `-O` in debug builds as well: a
   machine runs live in an app that is being worked on.
 
@@ -131,5 +162,6 @@ lie on the GPU. An object that bends, or another object, begins the picture agai
 ## Tests
 
 `MetalGraphicsMachinesTests` holds the solver to formulas (flywheels, a twisting shaft, piston motion, shaking
-forces, gear play and efficiency, compression, the energy of the burn). `MachineRecipeTests` does the same for gears,
+forces, gear play and efficiency, compression, the energy of the burn; for a gearbox a clutch's time and heat, dogs
+that catch or rattle, a coasting vehicle). `MachineRecipeTests` does the same for gears,
 solids and assemblies, `StudioGPUTests` for blended samples.

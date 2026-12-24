@@ -1,5 +1,4 @@
 import Foundation
-import MetalGraphicsMachines
 import simd
 
 /// What moves an assembly by forces: which of its joints are bodies, and what acts on and between them. Joints named
@@ -400,11 +399,15 @@ public struct Groove: Codable, Equatable, Sendable {
     self.stiffness = stiffness
   }
   /// The slide's place at an angle of the drum.
-  public func place(_ degrees: Float) -> Float { Float(solver.value(Double(degrees)).place) }
-  var solver: GroovePath { GroovePath(path) }
+  public func place(_ degrees: Float) -> Float { smooth(path, degrees) }
 }
-extension GroovePath {
-  init(_ path: [SIMD2<Float>]) { self.init(path.map { .init(Double($0.x), Double($0.y)) }) }
+/// What a path gives at a place: level at each of its points and smooth between, as the solver's `GroovePath` has it. It is
+/// written out because the live editor compiles this file without the solver.
+private func smooth(_ path: [SIMD2<Float>], _ x: Float) -> Float {
+  guard let i = path.lastIndex(where: { $0.x <= x }) else { return path.first?.y ?? 0 }
+  guard i + 1 < path.count else { return path[i].y }
+  let a = path[i], b = path[i + 1], s = (x - a.x) / (b.x - a.x)
+  return a.y + (b.y - a.y) * s * s * (3 - 2 * s)
 }
 /// A spring presses a roller into a star, so that its joint rests only at these angles, and ends at the first and the last.
 /// `torque` is what it takes to turn it out of one.
@@ -516,5 +519,5 @@ public struct Follow: Codable, Equatable, Sendable {
     ratio = 1
   }
   /// Its place at a place of its leader, both in their own degrees or metres.
-  public func place(_ leader: Float) -> Float { path.map { Float(GroovePath($0).value(Double(leader)).place) } ?? leader * ratio }
+  public func place(_ leader: Float) -> Float { path.map { smooth($0, leader) } ?? leader * ratio }
 }

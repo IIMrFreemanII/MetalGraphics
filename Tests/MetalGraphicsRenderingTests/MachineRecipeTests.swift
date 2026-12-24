@@ -369,10 +369,10 @@ final class MachineRecipeTests: XCTestCase {
       RigControl("Drum", 0, in: 0...60)
       RigControl("Speed", 0, in: 0...3000)
       RigControl("Clutch", 0, in: 0...1)
-      RigControl("Up", on: false)
-      RigControl("Down", on: false)
+      RigControl("Up", press: 0.12)
+      RigControl("Down", press: 0.12)
       RigControl("Rider", on: rider)
-      RigControl("Gear", 0, in: 0...1)
+      RigControl("Gear", 0, in: 0...1, whole: true)
       RigControl("Hill", 0, in: -20...20)
       Joint("base")
       Joint("motor", parent: "base", at: [0, 0, 0.1], axis: [0, 0, 1])
@@ -443,6 +443,29 @@ final class MachineRecipeTests: XCTestCase {
       most = max(most, Self.star.place(drum))
     }
     XCTAssertGreaterThan(most, 4)
+  }
+
+  func testAButtonIsPressedForItsTimeOfTheMachine() throws {
+    let instance = try AssemblyInstance(AssemblyDefinition(source: "", recipe: shifter()), overrides: ["Speed": 1500, "Clutch": 1])
+    XCTAssertNil(instance.press("Clutch", at: 60))
+    XCTAssertEqual(instance.press("Up", at: 60), [ControlSample(60, 1), ControlSample(75, nil)])
+    XCTAssertEqual(instance.press("Up", at: 60, timeScale: 0.1)?.last?.tick, 204)
+    // As keys it is the same press, once and no longer.
+    let press = try XCTUnwrap(instance.press("Up", at: 60)), keys = instance.keys(keeping: ["Up": press], until: 75)
+    XCTAssertEqual(keys["Up"]?.map(\.time), [0, 59, 60, 74, 75].map { Float($0) / 120 })
+    let root = SceneObject(shape: .cube), keyed = try AssemblyPose(AssemblyInstance(instance.definition, overrides: instance.overrides, keys: keys), root: root)
+    let pressed = try AssemblyPose(instance, root: root)
+    pressed.steer(["Up": press])
+    for pose in [keyed, pressed] { pose.evaluate(root.transform, tick: 200) }
+    XCTAssertEqual(pressed.machineState?.gear, 1)
+    XCTAssertEqual(try XCTUnwrap(keyed.machineState?.positions["drum"]), try XCTUnwrap(pressed.machineState?.positions["drum"]), accuracy: 1e-3)
+    XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: Assembly("Button") { RigControl("Up", press: 0); Joint("a"); Part("b", .box, on: "a") }))
+  }
+
+  func testWhatCountsIsWhole() throws {
+    let instance = try AssemblyInstance(AssemblyDefinition(source: "", recipe: shifter()), keys: ["Gear": [RigKey(0, 0), RigKey(1, 1)]])
+    let gear = try XCTUnwrap(instance.definition.controls.first { $0.id == "Gear" })
+    XCTAssertEqual([0, 50, 70, 120].map { instance.value(of: gear, at: $0) }, [0, 0, 1, 1])
   }
 
   func testARiderMovesWhatFollowsTheControls() throws {

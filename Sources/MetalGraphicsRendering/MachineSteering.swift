@@ -79,6 +79,8 @@ extension AssemblyDefinition {
   public var hasMachine: Bool { machine != nil }
   /// The controls that act on its machine while it runs, so that they can be steered.
   public var machineControls: [String] { machine.map { m in m.steers.sorted().map { controls[$0].id } } ?? [] }
+  /// The control that slows its machine down.
+  public var machineTimeScale: String? { machine?.model.timeScale.map { controls[$0].id } }
   /// The joints that its machine moves.
   public var machineJoints: [String] { machine?.names ?? [] }
   /// Masses in kg by joint, and the housing's, as the machine has them.
@@ -167,5 +169,11 @@ extension AssemblyInstance {
       out[control.id] = made
     }
     return out
+  }
+  /// A press of a button at a tick: on, and let go after its time. In slow motion that takes longer on the timeline, for
+  /// the machine sees the same press. Nil for a control that is no button.
+  public func press(_ id: String, at tick: Int, timeScale: Float = 1) -> [ControlSample]? {
+    guard let seconds = definition.controls.first(where: { $0.id == id })?.press else { return nil }
+    return [ControlSample(tick, 1), ControlSample(tick + max(1, Int((seconds * 120 / max(0.001, timeScale)).rounded(.up))), nil)]
   }
 }
