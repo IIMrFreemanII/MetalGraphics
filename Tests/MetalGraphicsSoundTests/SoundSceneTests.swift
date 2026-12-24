@@ -93,6 +93,16 @@ final class SoundSceneTests: XCTestCase {
     XCTAssertLessThan(worst, 1e-4)
   }
 
+  /// A place so little before a sample that its distance is rounded to a whole one: it takes one entry more of the table, which once lay behind its end.
+  func testAPlaceJustBeforeASampleIsThatSample() {
+    let sound = (0..<32).map { Float(sin(Double($0))) }
+    for i in 8..<20 {
+      XCTAssertEqual(Float(1 - 1e-12), 1)
+      XCTAssertEqual(SoundTaps.read(sound, Double(i) - 1e-12), sound[i], accuracy: 1e-6)
+    }
+    XCTAssertEqual(SoundTaps.table[SoundTaps.parts + 1], SoundTaps.table[SoundTaps.parts])
+  }
+
   func testGains() throws {
     let track = try toneTrack(to: 200), listener = SoundListener([3, 0, 0])
     let full = heard(SoundPlayer(track), from: 100, count: 24_000, listener)[0]

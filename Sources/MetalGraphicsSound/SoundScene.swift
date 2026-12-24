@@ -103,9 +103,10 @@ public enum SoundScene {
 
 /// Reads between two samples: a windowed sine wave over eight of them.
 enum SoundTaps {
-  private static let parts = 256
-  nonisolated(unsafe) private static let table: UnsafePointer<SIMD8<Float>> = {
-    let p = UnsafeMutablePointer<SIMD8<Float>>.allocate(capacity: parts + 1)
+  static let parts = 256
+  /// Eight weights for each part of the way from a sample to the next, both ends included, and one more.
+  nonisolated(unsafe) static let table: UnsafePointer<SIMD8<Float>> = {
+    let p = UnsafeMutablePointer<SIMD8<Float>>.allocate(capacity: parts + 2)
     for k in 0...parts {
       let u = Double(k) / Double(parts)
       var w = SIMD8<Double>.zero
@@ -116,6 +117,8 @@ enum SoundTaps {
       // A steady pressure stays as it is.
       p[k] = SIMD8<Float>(w / w.sum())
     }
+    // A place a hair before a whole sample is rounded up to it, and then the entry after the last is read as well.
+    p[parts + 1] = p[parts]
     return UnsafePointer(p)
   }()
   @inline(__always) static func read(_ x: UnsafePointer<Float>, _ at: Double) -> Float {
