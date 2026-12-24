@@ -25,7 +25,8 @@ extension UIElementWrapping where Self: UIElement {
 
   /// Calls `action` when `count` clicks in a row end — the button coming up — over this
   /// element. Unlike `onTap`, which fires as the button goes down, a press that is dragged off
-  /// the element before it comes up taps nothing.
+  /// the element before it comes up taps nothing. A click on something inside it that taps, a
+  /// button or a toggle, is that one's alone; a `ListRow`'s action runs as well as this.
   public func onTapGesture(count: Int = 1, perform action: @escaping () -> Void) -> HittableView {
     let view = self.hittable { $0.tapAction == nil }
     view.setTapGesture(count, .local, HittableView.tapAction(action))

@@ -432,6 +432,10 @@ public final class MarkdownText : SingleChildElement {
       case .ended: self.pointerLeft(view)
       }
     }
+    hit.pointer?.tapArea = { [weak view] point in
+      guard let view, let run = view.text?.runIndex(atLocal: point) else { return false }
+      return view.links[run] != nil
+    }
     hit.setTapGesture(1, .local) { [weak self, weak view] point in
       guard let self, let view, let run = view.text?.runIndex(atLocal: point), let url = view.links[run] else { return }
       self.onLinkTap?(url)
