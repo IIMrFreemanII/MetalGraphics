@@ -461,12 +461,27 @@ struct MachineBuild: Sendable {
           try body(d.gear), on: try body(d.shaft), slide: try body(d.slide), count: d.count, play: Double(d.play) * deg, radius: Double(d.radius),
           from: Double(d.faces), edge: Double(d.edge), undercut: Double(d.undercut) * deg, friction: Double(d.friction), number: d.number))
         forces.append("Dogs \(d.gear) \(d.shaft)")
+      case .synchro(let s):
+        guard s.angle > 0, s.angle < 45, s.lean > 0, s.lean < 80 else { throw fail("The Synchro of \(s.gear) needs a cone of 0 to 45°, and points that lean by 0 to 80°.") }
+        next = .synchro(MachineSynchro(
+          try body(s.gear), on: try body(s.shaft), slide: try body(s.slide), from: Double(s.faces), through: Double(s.through), cone: Double(s.cone), points: Double(s.aside)))
+        forces.append("Synchro \(s.gear) \(s.shaft)")
+      case .gate(let g):
+        let stick = try body(g.stick), across = try body(g.across)
+        next = .gate(MachineGate(
+          stick, across: across, rails: try g.rails.map(body), at: g.at.map { Double($0) * unit(across) }, arm: Double(g.arm), play: Double(g.play),
+          places: try g.places.map { p in
+            guard let rail = g.rails.firstIndex(of: p.rail) else { throw fail("The Gate of \(g.stick) has no rail \(p.rail).") }
+            return .init(p.gear, rail: rail, stick: Double(p.angle) * unit(stick))
+          }, push: Double(g.push), side: Double(g.side), gear: try slot(g.gear)!))
+        forces.append("Gate " + g.stick)
       case .groove(let g):
         next = .groove(try body(g.drum), slide: try body(g.slide), path: GroovePath(g.path.map { .init(Double($0.x) * deg, Double($0.y)) }),
           play: Double(g.play), stiffness: Double(g.stiffness), damping: 0.2)
         forces.append("Groove \(g.drum) \(g.slide)")
       case .notches(let n):
-        next = .notches(try body(n.joint), at: n.angles.map { Double($0) * deg }, torque: Double(n.torque))
+        let b = try body(n.joint)
+        next = .notches(b, at: n.angles.map { Double($0) * unit(b) }, torque: Double(n.torque))
         forces.append("Notches " + n.joint)
       case .ratchet(let r):
         next = .ratchet(try body(r.lever), drum: try body(r.drum), step: Double(r.step) * deg, ratio: Double(r.ratio), lead: Double(r.lead) * deg, start: Double(r.from) * deg)
@@ -599,6 +614,7 @@ struct MachineBuild: Sendable {
       case .pulledClutch(_, _, _, _, let control): used.insert(control)
       case .road(let r): used.formUnion([r.hill, r.brake].compactMap { $0 })
       case .differential(_, _, _, _, _, let control): if let control { used.insert(control) }
+      case .gate(let g): used.insert(g.gear)
       case .rider(let r):
         worked = [r.clutch, r.up, r.down, r.throttle].compactMap { $0 }
         used.formUnion(worked + [r.on, r.gear])

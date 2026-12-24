@@ -25,7 +25,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   case housing(Housing), weight(Weight), start(Start)
   case rod(Rod), gears(GearPair), bevels(Bevels), cam(Cam), push(Push), shaft(Shaft), spring(Spring), stop(EndStop), friction(Friction)
   case motor(Motor), governor(Governor), brake(Brake), clutch(Clutch), freewheel(Freewheel), cylinder(Cylinder)
-  case dogs(Dogs), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
+  case dogs(Dogs), synchro(Synchro), gate(Gate), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
   case chassis(Chassis), wishbones(Wishbones), antiRollBar(AntiRollBar), rack(SteeringRack), ground(Ground), differential(Differential)
   case manifold(Manifold), belt(Belt)
 
@@ -51,6 +51,8 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .clutch(let c): [c.first, c.second]
     case .freewheel(let f): [f.joint, f.drives]
     case .dogs(let d): [d.gear, d.shaft, d.slide]
+    case .synchro(let s): [s.gear, s.shaft, s.slide]
+    case .gate(let g): [g.stick, g.across] + g.rails
     case .groove(let g): [g.drum, g.slide]
     case .notches(let n): [n.joint]
     case .ratchet(let r): [r.lever, r.drum]
@@ -89,6 +91,8 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Freewheel) -> [MachinePart] { [.freewheel(value)] }
   public static func buildExpression(_ value: Cylinder) -> [MachinePart] { [.cylinder(value)] }
   public static func buildExpression(_ value: Dogs) -> [MachinePart] { [.dogs(value)] }
+  public static func buildExpression(_ value: Synchro) -> [MachinePart] { [.synchro(value)] }
+  public static func buildExpression(_ value: Gate) -> [MachinePart] { [.gate(value)] }
   public static func buildExpression(_ value: Groove) -> [MachinePart] { [.groove(value)] }
   public static func buildExpression(_ value: Notches) -> [MachinePart] { [.notches(value)] }
   public static func buildExpression(_ value: Ratchet) -> [MachinePart] { [.ratchet(value)] }
@@ -490,6 +494,80 @@ public struct Dogs: Codable, Equatable, Sendable {
     self.number = number
   }
 }
+/// A cone ring between a gear and the sleeve that will lock it to its shaft. The sleeve presses the ring onto the gear's cone;
+/// while that slips, the ring's points keep the sleeve out. Once the gear turns with the shaft, the sleeve pushes the ring aside
+/// and goes on to the gear's own teeth, which are `Dogs`. A shift that asks for too much waits here, and a worn ring lets it
+/// through to grind.
+public struct Synchro: Codable, Equatable, Sendable {
+  public let gear, shaft, slide: String
+  /// Where the slide is when its points meet the ring's, on the side it goes in, and how far it goes on through them.
+  public let faces, through: Float
+  /// The cone: its mean radius, the angle between it and the shaft in degrees, and its friction.
+  public let radius, angle, friction: Float
+  /// The points: where they meet, from the axis, and how far they lean from the way the sleeve goes, in degrees.
+  public let points, lean: Float
+  public init(
+    _ gear: String, on shaft: String, slide: String, faces: Float, through: Float = 0.001, radius: Float, angle: Float = 6.5, friction: Float = 0.1,
+    points: Float, lean: Float = 55
+  ) {
+    self.gear = gear
+    self.shaft = shaft
+    self.slide = slide
+    self.faces = faces
+    self.through = through
+    self.radius = radius
+    self.angle = angle
+    self.friction = friction
+    self.points = points
+    self.lean = lean
+  }
+  /// N·m on the gear for each newton on the sleeve: by the cone, and by the points that push the ring aside.
+  public var cone: Float { friction * radius / sin(angle * .pi / 180) }
+  public var aside: Float {
+    let a = lean * .pi / 180, rub: Float = 0.08
+    return points * (cos(a) - rub * sin(a)) / (sin(a) + rub * cos(a))
+  }
+}
+/// A gear stick in its gate, with the hand on it. `across` picks one of the rails and `stick` pushes it, by a finger `arm`
+/// metres from where the stick turns (below zero when a rail goes the other way). The other rails stay locked. The hand goes to
+/// the gear whose number the control has, through the middle, and pushes no harder than it can.
+public struct Gate: Codable, Equatable, Sendable {
+  public struct Place: Codable, Equatable, Sendable {
+    /// The gear's number, below zero for reverse, the slide it lies on, and the stick's angle with it in.
+    public let gear: Int
+    public let rail: String
+    public let angle: Float
+    public init(_ gear: Int, on rail: String, at angle: Float) {
+      self.gear = gear
+      self.rail = rail
+      self.angle = angle
+    }
+  }
+  public let stick, across: String
+  public let rails: [String]
+  /// The place of `across` for each rail, in its degrees or metres.
+  public let at: [Float]
+  public let arm, play: Float
+  public let places: [Place]
+  /// The control with the gear's number. 0 is neutral.
+  public let gear: String
+  /// The most the hand does to `stick` and to `across`, in N·m, or N where they slide.
+  public let push, side: Float
+  public init(
+    _ stick: String, across: String, rails: [String], at: [Float], arm: Float, play: Float = 0.0003, gear: String, push: Float = 20, side: Float = 5, places: [Place]
+  ) {
+    self.stick = stick
+    self.across = across
+    self.rails = rails
+    self.at = at
+    self.arm = arm
+    self.play = play
+    self.places = places
+    self.gear = gear
+    self.push = push
+    self.side = side
+  }
+}
 /// A drum's groove moves a slide both ways. `path` has the drum's angles in degrees, rising, and the slide's place at each in
 /// metres. It is level there and smooth between.
 public struct Groove: Codable, Equatable, Sendable {
@@ -514,8 +592,8 @@ private func smooth(_ path: [SIMD2<Float>], _ x: Float) -> Float {
   let a = path[i], b = path[i + 1], s = (x - a.x) / (b.x - a.x)
   return a.y + (b.y - a.y) * s * s * (3 - 2 * s)
 }
-/// A spring presses a roller into a star, so that its joint rests only at these angles, and ends at the first and the last.
-/// `torque` is what it takes to turn it out of one.
+/// A spring presses a roller into a star, or a ball into a rail, so that its joint rests only at these angles, or places in
+/// metres, and ends at the first and the last. `torque` is what it takes to turn it out of one, or newtons for a slide.
 public struct Notches: Codable, Equatable, Sendable {
   public let joint: String
   public let angles: [Float]

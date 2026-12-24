@@ -432,6 +432,8 @@ extension MachineCoupling {
     case .differential(let a, let b, let c, _, _, _): [a, b, c]
     case .cylinder(let c): [c.crank, c.piston] + [c.intake, c.exhaust].compactMap { $0 }
     case .dogs(let d): [d.gear, d.shaft, d.slide]
+    case .synchro(let s): [s.gear, s.shaft, s.slide]
+    case .gate(let g): [g.stick, g.across] + g.rails
     case .road(let r): [r.joint]
     case .rider(let r): [r.drum, r.lever, r.engine, r.output]
     }
@@ -464,6 +466,12 @@ extension MachineCoupling {
     case .dogs(var d):
       (d.gear, d.shaft, d.slide) = (to(d.gear), to(d.shaft), to(d.slide))
       return .dogs(d)
+    case .synchro(var s):
+      (s.gear, s.shaft, s.slide) = (to(s.gear), to(s.shaft), to(s.slide))
+      return .synchro(s)
+    case .gate(var g):
+      (g.stick, g.across, g.rails) = (to(g.stick), to(g.across), g.rails.map(to))
+      return .gate(g)
     case .groove(let a, let b, let path, let play, let k, let c): return .groove(to(a), slide: to(b), path: path, play: play, stiffness: k, damping: c)
     case .notches(let a, let at, let torque): return .notches(to(a), at: at, torque: torque)
     case .ratchet(let a, let b, let step, let ratio, let lead, let start): return .ratchet(to(a), drum: to(b), step: step, ratio: ratio, lead: lead, start: start)

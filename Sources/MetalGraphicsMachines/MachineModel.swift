@@ -233,6 +233,77 @@ public struct MachineDogs: Equatable, Sendable {
   }
 }
 
+/// A cone ring between a gear and the sleeve that locks it to its shaft. The sleeve pushes the ring onto the gear's cone, and
+/// its friction brings the gear to the shaft's speed. As long as that slips, the ring's points stand before the sleeve's and
+/// keep it out. Then it takes next to nothing to turn the ring aside, with the gear on it, and the sleeve goes through.
+public struct MachineSynchro: Equatable, Sendable {
+  public var gear, shaft, slide: Int
+  /// Where the slide is when its points meet the ring's. It goes in on the same side: down when this is negative.
+  public var from: Double
+  /// How far the slide goes on from there until it is past them.
+  public var through: Double
+  /// N·m between gear and shaft for each newton on the slide: by the friction of the cone, and by which the points turn
+  /// the ring aside. A worn ring, whose cone has less than its points, lets the sleeve through at any speed.
+  public var cone, points: Double
+  /// N/m, and its damping as a part of critical.
+  public var stiffness, damping: Double
+  public init(_ gear: Int, on shaft: Int, slide: Int, from: Double, through: Double, cone: Double, points: Double, stiffness: Double = 1e7, damping: Double = 0.4) {
+    self.gear = gear
+    self.shaft = shaft
+    self.slide = slide
+    self.from = from
+    self.through = through
+    self.cone = cone
+    self.points = points
+    self.stiffness = stiffness
+    self.damping = damping
+  }
+}
+
+/// A gear stick in its gate, and the hand on it. Across, the stick picks one of several rails; along, its finger pushes that
+/// one, while the others are locked in the middle. The hand goes to the gear that its control names, by way of the middle.
+public struct MachineGate: Equatable, Sendable {
+  /// The joint that the stick leans along the car with, and the one across it.
+  public var stick, across: Int
+  /// Each rail's slide, with the place of `across` that picks it.
+  public var rails: [Int]
+  public var at: [Double]
+  /// How far a rail goes for one unit of the stick, and the finger's free play in it.
+  public var arm, play: Double
+  public struct Place: Equatable, Sendable {
+    public var gear, rail: Int
+    /// Where the stick is with this gear in.
+    public var stick: Double
+    public init(_ gear: Int, rail: Int, stick: Double) {
+      self.gear = gear
+      self.rail = rail
+      self.stick = stick
+    }
+  }
+  public var places: [Place]
+  /// The most that the hand pushes along with, and across.
+  public var push, side: Double
+  /// The control with the number of the gear. One that is not among the places is neutral.
+  public var gear: Int
+  public var stiffness: Double
+  public init(
+    _ stick: Int, across: Int, rails: [Int], at: [Double], arm: Double, play: Double = 0.0003, places: [Place], push: Double, side: Double, gear: Int,
+    stiffness: Double = 3e6
+  ) {
+    self.stick = stick
+    self.across = across
+    self.rails = rails
+    self.at = at
+    self.arm = arm
+    self.play = play
+    self.places = places
+    self.push = push
+    self.side = side
+    self.gear = gear
+    self.stiffness = stiffness
+  }
+}
+
 /// Where a turning drum puts what runs in its groove: through these places at these angles, level at each of them.
 public struct GroovePath: Equatable, Sendable {
   public struct Point: Equatable, Sendable {
@@ -353,9 +424,11 @@ public enum MachineCoupling: Equatable, Sendable {
   case freewheel(Int, drives: Int)
   case cylinder(MachineCylinder)
   case dogs(MachineDogs)
+  case synchro(MachineSynchro)
+  case gate(MachineGate)
   /// A drum's groove holds a slide on both sides, with `play` between them.
   case groove(Int, slide: Int, path: GroovePath, play: Double, stiffness: Double, damping: Double)
-  /// A spring presses a roller into a star, so that its joint rests only at these angles. It cannot go past the first and
+  /// A spring presses a roller into a star, or a ball into a rail, so that its joint rests only at these places. It cannot go past the first and
   /// the last. `torque` is what it takes to turn it out of one.
   case notches(Int, at: [Double], torque: Double)
   /// A lever's hook takes a drum on by one `step` for each stroke, either way, and slips back over it. `ratio` is the drum's
@@ -386,6 +459,8 @@ public enum MachineCoupling: Equatable, Sendable {
     case .differential(let a, _, _, _, _, _): "differential " + n(a)
     case .cylinder(let c): "cylinder " + n(c.piston)
     case .dogs(let d): "dogs " + n(d.gear) + " " + n(d.shaft)
+    case .synchro(let s): "synchro " + n(s.gear) + " " + n(s.shaft)
+    case .gate(let g): "gate " + n(g.stick)
     case .groove(let a, let b, _, _, _, _): "groove " + n(a) + " " + n(b)
     case .notches(let a, _, _): "notches " + n(a)
     case .ratchet(let a, let b, _, _, _, _): "ratchet " + n(a) + " " + n(b)

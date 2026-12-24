@@ -82,7 +82,7 @@ public struct MachineState: Equatable, Sendable {
   public let shake: Double
   /// The joint whose speed says how fast the machine runs: a crank under a cylinder, or what a motor turns.
   public let lead: String
-  /// The number of the gear whose dogs are in, 0 between gears and nil without dogs.
+  /// The number of the gear whose dogs are in, 0 between gears, below zero for a reverse so numbered, and nil without dogs.
   public let gear: Int?
   /// How fast it goes along its road, in m/s.
   public let road: Double?

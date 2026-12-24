@@ -464,6 +464,23 @@ final class MachineSolverTests: XCTestCase {
     XCTAssertNoThrow(try MachineSolver(alone))
   }
 
+  /// A crankpin that points down is half a turn from the top either way. A hair to one side or the other changes nothing.
+  func testAPinThatPointsDownFiresHalfATurnOn() throws {
+    func burning(_ aside: Double) throws -> [Bool] {
+      let from = Self.engine(100) { _ in }, rod = from.couplings.lazy.compactMap { if case .rod(let r, _, _, _) = $0 { r } else { nil } }.first!
+      var model = from
+      let place = model.bodies[rod].place, up = simd_length(place)
+      model.bodies[rod].place = SIMD3(aside, -up, place.z)
+      for i in model.bodies.indices where model.bodies[i].slides && model.bodies[i].name.contains("piston") { model.bodies[i].place.y -= 2 * up }
+      let s = try MachineSolver(model)
+      s.reset(running: true)
+      return (0..<240).map { _ in s.advance(1e-3); return s.read().cylinders[0].burning }
+    }
+    let one = try burning(1e-12)
+    XCTAssertTrue(one.contains(true))
+    XCTAssertEqual(try burning(-1e-12), one)
+  }
+
   /// What the fuel gives goes into work, the walls and the exhaust, and all the work reaches the crankshaft's brake.
   func testFuelBecomesWorkHeatAndExhaust() throws {
     try balance(Self.engine(400) { $0.ignition = 1 })
