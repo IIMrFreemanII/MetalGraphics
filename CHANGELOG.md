@@ -65,7 +65,8 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - Tyres that warm up (docs/Machines.md ▸ A vehicle): `Tyre(…pressure:lean:heat:)` with `TyreHeat`, and `MachineState.Vehicle.Wheel.warmth`. A tyre without `heat` is as before
 - Brakes that warm up and fade (docs/Machines.md ▸ A vehicle): `Wishbones(…disc:)` with `BrakeDisc`, and `MachineState.Vehicle.Wheel.disc`. Brakes without a disc are as before
 - A wet road and the air from the side (docs/Machines.md ▸ A vehicle): `Chassis(…air:water:)` with `AirPush` and `RoadWater`, and `MachineState.Vehicle.water`. A `Driver` goes slower in the wet
-- What a machine's state shows on its parts (docs/Machines.md ▸ A vehicle): `Chassis(…heat: HeatColours(…))` colours tyres and discs by how warm they are, hot discs glow, and wet ground is dark and mirrors (`SceneObject.state`, `AssemblyPose.flood`)
+- What a machine's state shows on its parts (docs/Machines.md ▸ A vehicle): `Chassis(…heat: HeatColours(…))` colours tyres and discs by how warm they are, hot discs glow, and wet ground is dark and mirrors (`SceneObject.state`, `AssemblyPose.leaveTraces`)
+- Tyres leave marks on the road where they slide (docs/Machines.md ▸ A vehicle): `MachineRun.marks(at:)`, `SkidMarks`, `MachineState.Vehicle.marks`; an app calls `AssemblyPose.leaveTraces(in:)` on the scene it shows
 - `MachineModel.drawn` names controls that change only how a machine looks: switching one keeps everything its run knows
 - A scene far from the origin is as sharp as one at it. Rays through the picture lost several pixels a few hundred metres out, where a car is after a minute
 - A cylinder whose crankpin points straight down at rest fires half a turn on, as one that points up fires at rest. Before, which of its two turns it fired on hung on a rounding error

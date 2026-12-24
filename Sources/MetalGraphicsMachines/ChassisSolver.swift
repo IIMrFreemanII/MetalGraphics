@@ -848,6 +848,21 @@ final class ChassisSolver {
             })
         }, speed: v, turning: w, faster: vector(last + b0) + simd_cross(w, v), swinging: vector(last + b0 + 3), hands: hands, ground: (0..<ground.fixed).map { state[oGround + $0] }, water: depth))
   }
+  /// What each tyre does to the ground now.
+  func scuffs(_ out: inout [Scuff]) {
+    pose()
+    let q = facing, up = ground.up
+    for i in 0..<count {
+      let memory = state + oCorner + i * Self.cornerSize, g = memory + Self.shown
+      guard g[0] > 0 else { out[i] = .air; continue }
+      // As on level ground: marks and smoke are not so particular.
+      let ahead = simd_normalize(simd_cross(q.act(poses[i].turn * corners[i].axle), up)), side = simd_cross(ahead, up), slides = ahead * g[1] + side * g[2]
+      out[i] = Scuff(
+        at: SIMD3(Float(memory[Self.spot]), Float(memory[Self.spot + 1]), Float(memory[Self.spot + 2])),
+        burns: corners[i].tyre.heat == nil ? 0 : Float(max(0, memory[Self.warm + TyreHeat.burns])),
+        ahead: SIMD2(Float(ahead.x), Float(ahead.z)), slides: SIMD2(Float(slides.x), Float(slides.z)))
+    }
+  }
   /// A wheel's, an arm's or the rack's place and speed.
   enum Part: Equatable { case wheel(Int), lower(Int), upper(Int), rack }
   func read(_ part: Part) -> (place: Double, speed: Double) {

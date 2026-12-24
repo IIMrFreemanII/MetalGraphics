@@ -295,6 +295,8 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
 public struct RenderScene: Equatable, Sendable {
   public var timing = ShotTiming()
   var rigidPose: SceneRigidPose?
+  /// What its vehicles have left behind.
+  public internal(set) var traces = [RoadTraces]()
   public static let maxLights = 8
   public static let defaultLightDirection: SIMD3<Float> = [-0.8, 1.2, 0.7]
 

@@ -28,6 +28,8 @@ public struct SurfaceState: Equatable, Sendable {
   public var glow = SIMD3<Float>.zero
   /// Millimetres of water on it: it gets darker, and mirrors.
   public var water: Float = 0
+  /// Whether tyres leave marks on it.
+  var road = false
   public init() {}
 }
 
@@ -54,7 +56,8 @@ struct StatePaint: Sendable {
       if name == heat.tyre { tyres.append((i, corner)) } else { discs.append((i, corner)) }
     }
   }
-  func paint(_ v: MachineVehicle, _ values: [Float], _ objects: inout [SceneObject]) {
+  /// `marked` once its tyres have left marks.
+  func paint(_ v: MachineVehicle, _ values: [Float], marked: Bool, _ objects: inout [SceneObject]) {
     let on = slot.map { values[$0] > 0.5 } ?? false
     func put(_ i: Int, _ state: SurfaceState?) { if objects[i].state != state { objects[i].state = state } }
     for (i, corner) in tyres {
@@ -70,11 +73,11 @@ struct StatePaint: Sendable {
       state.glow = HeatColours.glow(t)
       put(i, state)
     }
-    var wet: SurfaceState?
-    if v.water > 0 {
-      wet = SurfaceState()
-      wet!.water = Float(v.water)
+    var under: SurfaceState?
+    if v.water > 0 || marked {
+      under = SurfaceState()
+      (under!.water, under!.road) = (Float(v.water), marked)
     }
-    for i in ground { put(i, wet) }
+    for i in ground { put(i, under) }
   }
 }

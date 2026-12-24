@@ -52,8 +52,16 @@ struct Frame { float4x4 vp; float4 camera; uint4 counts; Light lights[8]; };
 // w one more than the quarter of the picture whose mirrored points are next, or 0 without them.
 // world: the sky's picture like one of `Maps`, but its top bit says that it is a texture; w how many meshlets are drawn.
 // look: x tone curve, y how much a pixel widens per metre, z its width at the camera, w guide samples.
+// The marks of a vehicle's tyres, as SkidStore keeps them: where the two edges of each lie on its road and
+// how much rubber is there, and from the middle of each edge to its end.
+struct SkidMark { float4 from,to,edges; };
+struct SkidLink { uint mark,next,square; };
+struct Trail { float4x4 into; device const SkidMark* marks; device const SkidLink* links; device const uint* heads; uint count,mask; };
 // `inverseVP` is seen from the camera, without its place: see `sightline`.
-struct Config { float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; float4 screen; };
+struct Config {
+ float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; float4 screen;
+ uint4 traces; device const Trail* trails;  // x how many trails of marks
+};
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
 // Set besides for a scene with a surface whose rest is known: where each point was before relief moved it.
@@ -110,8 +118,8 @@ static bool survivesFrustum(uint id, uint2 job, constant Frame& f, device const 
   float4 b = batches[job.y].sphere;
   b.xyz += copy.xyz;
   float4x4 m = transpose(f.vp * objects[uint(copy.w)].model);
-  // `flags.w` marks an object the viewport hides.
-  bool visible = id < c.world.w && objects[uint(copy.w)].flags.w == 0;
+  // `flags.w` marks an object the viewport hides: bit 0. Bit 1 is a road, on which tyres leave marks.
+  bool visible = id < c.world.w && (objects[uint(copy.w)].flags.w & 1) == 0;
   if (c.sky.w > 0) {
     float4 planes[] = {m[3]+m[0], m[3]-m[0], m[3]+m[1], m[3]-m[1], m[2], m[3]-m[2]};
     for (uint i=0;i<6;i++)
@@ -1013,9 +1021,50 @@ static void glance(thread Mat& m,Hit h,float3 view,float width,uint blur,uint2 s
  }
  lay(m,h,o,maps,rows,turn);
 }
-// What a machine's state lays over a material: a colour, water, and light. It comes last, for it changes while the material stays.
-static void stain(thread Mat& m,device const Instance& o) {
+static float speck(int i) { uint h=uint(i)*2654435761u; h^=h>>15; h*=2246822519u; return float((h^(h>>13))&0xffff)/65535.f; }
+// The rubber that tyres have left at a point of the road, in J/m², up to where it is black: all marks that lie over it together. `width` is what a pixel covers.
+constant float BLACK=12000;
+static float rubber(float3 p,float width,constant Config& c) {
+ float sum=0;
+ for(uint k=0;k<c.traces.x;k++) {
+  device const Trail& t=c.trails[k];
+  float3 q=(t.into*float4(p,1)).xyz;
+  int2 at=int2(floor(q.xz*8));
+  uint square=(uint(at.x)&0xffff)|(uint(at.y)<<16), h=square*2654435761u;
+  h^=h>>15; h*=2246822519u;
+  float soft=clamp(width,0.012f,0.06f);
+  for(uint i=t.heads[h&t.mask];i!=~0u && sum<BLACK;) {
+   SkidLink l=t.links[i];
+   i=l.next;
+   if(l.square!=square || l.mark>=t.count) continue;
+   SkidMark m=t.marks[l.mark];
+   // How far the point is past the first edge and before the second: neighbours share an edge, so that no point is in both or in neither.
+   float2 a=q.xz-m.from.xz, b=q.xz-m.to.xz, ea=m.edges.xy, eb=m.edges.zw;
+   float past=ea.x*a.y-ea.y*a.x, before=eb.y*b.x-eb.x*b.y;
+   float2 way=m.to.xz-m.from.xz;
+   if(ea.x*way.y-ea.y*way.x<0) { past=-past; before=-before; }
+   if(past<0 || before<=0) continue;
+   past*=rsqrt(dot(ea,ea)); before*=rsqrt(dot(eb,eb));
+   float along=past/(past+before);
+   float2 e=mix(ea,eb,along), off=q.xz-mix(m.from.xz,m.to.xz,along);
+   float ends=length(e), side=dot(off,e)/ends, x=abs(side);
+   if(x>ends+soft) continue;
+   float over=saturate((min(x+soft*0.5f,ends)-max(x-soft*0.5f,-ends))/soft);
+   // Stones that stand out take more of it: streaks a centimetre wide, along the way it slid.
+   float row=side*110+37, streak=mix(speck(int(floor(row))),speck(int(floor(row))+1),smoothstep(0.f,1.f,fract(row)));
+   streak=mix(0.35f+1.3f*streak,1.f,saturate(width*60-0.2f));
+   if(abs(q.y-mix(m.from.y,m.to.y,along))<0.03f) sum+=over*streak*mix(m.from.w,m.to.w,along);
+  }
+ }
+ return min(sum,BLACK);
+}
+// What a machine's state lays over a material: the marks of tyres, a colour, water, and light. It comes last, for it changes while the material stays.
+static void stain(thread Mat& m,float3 p,float width,device const Instance& o,constant Config& c) {
  float4 tint=o.tint, state=o.state;
+ if((o.flags.w&2) && c.traces.x) {
+  float black=(1-exp(-rubber(p,width,c)/3000))/(1-exp(-BLACK/3000));
+  m.albedo=mix(m.albedo,float3(0.022f),0.94f*black); m.rough=mix(m.rough,0.62f,black);
+ }
  if(tint.w>0) {
   m.albedo=mix(m.albedo,linearRGB(tint.rgb),tint.w); m.metal*=1-tint.w; m.rough=mix(m.rough,0.6f,tint.w);
   if(LAYERED) { m.coat*=1-tint.w; m.aniso*=1-tint.w; }
@@ -1275,7 +1324,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
  float width=c.look.y*distance(f.camera.xyz,hit.p)+c.look.z;
  Mat m=material(objects[id],maps[id],hit,width/max(0.15f,abs(dot(hit.n,view))),pixels);
  if(LAYERED) glance(m,hit,view,width,0,0,c,objects,maps,steps,memory);
- stain(m,objects[id]);
+ stain(m,hit.p,width,objects[id],c);
  uint4 flags=objects[id].flags;
  if(f.counts.z==2) return float4((LAYERED ? m.n : n)*0.5f+0.5f,1);
  if(f.counts.z==4) { m={float3(0.6f),float3(0),0.6f,0,0,1.5f}; m.n=n; m.t=tangent(n); }
@@ -1306,7 +1355,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
     float away=distance(hit.p,h.p), wide=2*(width+c.look.y*away);
     if(LAYERED && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,away),MIRRORED,c,objects,maps,steps,memory);
     else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
-    stain(b,objects[h.id]);
+    stain(b,h.p,wide*0.5f,objects[h.id],c);
     float3 lit=b.emission+direct(scene,f,h,b,-d,seed,true)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
     if(LAYERED) lit+=env(reflect(d,b.n),c,pixels)*sheen(b,-dot(b.n,d));
     reflected=mix(lit,reflected,m.rough*m.rough);
@@ -1324,7 +1373,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
      Mat b=material(objects[far.id],maps[far.id],far,width+c.look.y*distance(hit.p,far.p),pixels);
      if(c.memory.w) glance(b,far,view,2*(width+c.look.y*distance(hit.p,far.p)),0,MIRRORED,c,objects,maps,steps,memory);
      else if(cover(b,far,maps,steps)) lay(b,far,objects[far.id],maps,steps+maps[far.id].span.y,axes(far,objects[far.id],maps));
-     stain(b,objects[far.id]);
+     stain(b,far.p,width,objects[far.id],c);
      seen=mix(b.emission+direct(scene,f,far,b,view,seed,true)+b.albedo*env(b.n,c,pixels)*(1-b.metal)+env(reflect(-view,b.n),c,pixels)*sheen(b,dot(b.n,view)),seen,m.frost*m.frost);
     }
     col+=seen*m.albedo*m.trans*(1-fresnel(F0(m),dot(m.n,view)));
@@ -1718,7 +1767,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
      // Later bounces take skin and wax for a plain colour, and so does the inside of an open mesh.
      if(SOFT && (bounce>2 || !h.front)) m.sub=0;
    }
-   stain(m,objects[h.id]);
+   stain(m,h.p,max(width,0.012f),objects[h.id],c);
    sum+=weight*(m.emission+direct(scene,f,h,m,view,seed,false,bounce+1==c.sampleInfo.y));
    if(LAYERED) {
      float a=m.rough*m.rough;
@@ -1829,7 +1878,7 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
    if(LAYERED) {
      dress(m,hit,-d,width,2,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests);
    }
-   stain(m,objects[hit.id]);
+   stain(m,hit.p,max(width,0.012f),objects[hit.id],c);
    if(!through) { float4 p=f.vp*float4(hit.p,1); z=saturate(p.z/p.w); }
    n=LAYERED ? m.n : hit.n; albedo=tint*m.albedo*(1-m.metal); gloss=tint*F0(m); rough=m.rough;
    if(SOFT && m.fuzz>0) {
