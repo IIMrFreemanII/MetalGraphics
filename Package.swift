@@ -22,6 +22,7 @@ let package = Package(
     .library(name: "MetalGraphicsPhysics", targets: ["MetalGraphicsPhysics"]),
     .library(name: "MetalGraphicsRendering", targets: ["MetalGraphicsRendering"]),
     .library(name: "MetalGraphicsMachines", targets: ["MetalGraphicsMachines"]),
+    .library(name: "MetalGraphicsHair", targets: ["MetalGraphicsHair"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
     // For apps built on the library: headless test support and the smoke runner.
     .library(name: "MetalGraphicsTesting", targets: ["MetalGraphicsTesting"]),
@@ -143,6 +144,10 @@ let package = Package(
     // Optimised in debug builds too, where it would otherwise be far slower than real time. docs/Machines.md.
     .target(name: "MetalGraphicsMachines", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
     .testTarget(name: "MetalGraphicsMachinesTests", dependencies: ["MetalGraphicsMachines"], swiftSettings: swiftSettings),
+    // Hair: the strands, the groom that grows them and what moves them, on the GPU. No drawing code: the scene
+    // renderer draws and traces the strands. Optimised in debug builds, as the machines are. docs/Hair.md.
+    .target(name: "MetalGraphicsHair", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+    .testTarget(name: "MetalGraphicsHairTests", dependencies: ["MetalGraphicsHair"], swiftSettings: swiftSettings),
     .macro(name: "GeometryKernelPlugin", dependencies: [
       .product(name: "SwiftSyntax", package: "swift-syntax"),
       .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
@@ -151,7 +156,7 @@ let package = Package(
     ], swiftSettings: swiftSettings),
     .target(
       name: "MetalGraphicsRendering",
-      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "MetalGraphicsMachines", "GeometryKernelPlugin"],
+      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "MetalGraphicsMachines", "MetalGraphicsHair", "GeometryKernelPlugin"],
       exclude: ["Shaders"],
       swiftSettings: swiftSettings,
       // Compresses the pictures of materials.
@@ -159,7 +164,7 @@ let package = Package(
       plugins: ["MetalShaders"]
     ),
     .testTarget(
-      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsMachines", "MetalGraphicsPhysics", "MetalGraphicsLib", "MetalGraphicsCore"],
+      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsPhysics", "MetalGraphicsLib", "MetalGraphicsCore"],
       exclude: ["Fixtures"],
       swiftSettings: swiftSettings
     ),

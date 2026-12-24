@@ -36,9 +36,10 @@ kernel void selectionClassify(
   float3 origin = near.xyz / near.w;
   ray r(u.camera.xyz + origin, normalize(far.xyz / far.w - origin), 0, INFINITY);
 
+  // The mask leaves out hair, whose curves these queries cannot meet.
   intersector<instancing> nearest;
   nearest.assume_geometry_type(geometry_type::triangle);
-  auto visible = nearest.intersect(r, scene, 0xFF);
+  auto visible = nearest.intersect(r, scene, 0x01);
   uint visibleObject = visible.type == intersection_type::none ? 0xFFFFFFFFu
     : parts[visible.user_instance_id + visible.geometry_id];
 
@@ -47,7 +48,7 @@ kernel void selectionClassify(
   intersection_params params;
   params.assume_geometry_type(geometry_type::triangle);
   params.force_opacity(forced_opacity::non_opaque);
-  intersection_query<instancing> query(r, scene, 0xFF, params);
+  intersection_query<instancing> query(r, scene, 0x01, params);
   uint count = u.counts.x;
   while (query.next()) {
     uint id = parts[query.get_candidate_user_instance_id() + query.get_candidate_geometry_id()];
