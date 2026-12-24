@@ -60,6 +60,16 @@ final class CoveredClickTests: XCTestCase {
     XCTAssertEqual(result["scrolled"], AutomationValue.null)
   }
 
+  /// By coordinates a click goes where a person's would: to what is on top there, and to that alone.
+  func testAClickAtAPointGoesOnlyToWhatIsOnTop() async throws {
+    let hits = Hits()
+    let (app, backend) = try open(scene(hits, above: 170, below: 0, bar: 60))
+    defer { app.close() }
+    _ = try await backend.execute(["op": "act", "action": "click", "point": [160, 195]])
+    XCTAssertEqual(hits.ruler, 1)
+    XCTAssertEqual(hits.record, 0)
+  }
+
   func testACoveredTargetIsScrolledIntoView() async throws {
     let hits = Hits()
     // At 190 to 230, all under the bar, with room to scroll.

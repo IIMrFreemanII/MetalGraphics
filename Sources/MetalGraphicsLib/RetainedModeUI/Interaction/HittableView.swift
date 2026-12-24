@@ -72,6 +72,9 @@ public class HittableView: SingleChildElement, Hittable, PointerHandling {
   /// links and buttons follows; it may take the press over with `UIContext.takePress(_:)`, which
   /// cancels the inner view's tap. A view with only this is hovered but takes no press itself.
   var onObservedPress: ((ObservedPress, Input) -> Void)?
+  /// It takes taps, and a press on it is for what lies under it: a control's popover closes with a click beside
+  /// it, which also puts the cursor in the field there.
+  var letsPressesThrough = false
   /// `.contentShape(_:)`: where in its rect it is hit. Anywhere in it when nil.
   public var hitShape: UIShape?
 

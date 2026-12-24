@@ -132,11 +132,11 @@ final class PopoverLayer : OverlayLayer {
     self.alignment = alignment
     self.prefersAbove = prefersAbove
     self.scrim = HittableView(onTap: nil, onPress: modal ? { _, _ in } : nil) {}
+    self.scrim.letsPressesThrough = !modal
     // Without chrome, the content is the card: a field brings its own.
     let card = chrome ? CardChrome.popover(content, material: material) : content
-    // A tap goes to the topmost view that takes taps, and a press to the topmost that takes
-    // presses. This takes both under the content, so a click anywhere on the card — on a
-    // slider, which only presses, or on nothing — never reaches the scrim and dismisses.
+    // Takes what the content does not, so a click on an empty part of the card reaches neither
+    // the scrim, which would dismiss, nor what lies under a scrim that lets presses through.
     let backstop = HittableView(onTap: { _ in }, onPress: { _, _ in }) { card }
     let transition = TransitionElement(.opacity.combined(with: .scale(0.96))) { backstop }
     self.transition = transition

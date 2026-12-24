@@ -780,6 +780,9 @@ do with the pointer, and the elements that one sits in, so a covered element is 
 popover blocks hover beneath it. A press belongs to the element it went down on until the button
 comes up: its drag, its pointer style and its tap. `onTap` still fires as the button goes down;
 `onTapGesture` fires as it comes up over the element, for the click count asked, and passes where.
+A click is for the topmost element that takes any of these, and the elements it sits in: a row's
+`onTap` and the drag of the list around it share one click, but nothing that lies under them, as in
+a `ZStack`, gets any of it. An element that only hovers lets clicks through.
 `UIContext.pointerStyle` is the cursor the view shows. When content moves under a pointer that
 does not — a layout change, a scroll — the hover catches up once the content is at rest.
 
