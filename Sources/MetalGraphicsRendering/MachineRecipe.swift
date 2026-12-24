@@ -27,7 +27,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   case motor(Motor), governor(Governor), brake(Brake), clutch(Clutch), freewheel(Freewheel), cylinder(Cylinder)
   case dogs(Dogs), synchro(Synchro), gate(Gate), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
   case chassis(Chassis), wishbones(Wishbones), antiRollBar(AntiRollBar), rack(SteeringRack), ground(Ground), differential(Differential)
-  case manifold(Manifold), belt(Belt)
+  case manifold(Manifold), belt(Belt), driver(Driver)
 
   /// The joints it acts on. Of two, the first is the one that drives.
   public var joints: [String] {
@@ -67,6 +67,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .differential(let d): [d.joint, d.left, d.right]
     case .manifold: []
     case .belt(let b): b.joints
+    case .driver(let d): [d.engine]
     }
   }
 }
@@ -102,6 +103,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Chassis) -> [MachinePart] { [.chassis(value)] }
   public static func buildExpression(_ value: Wishbones) -> [MachinePart] { [.wishbones(value)] }
   public static func buildExpression(_ value: Belt) -> [MachinePart] { [.belt(value)] }
+  public static func buildExpression(_ value: Driver) -> [MachinePart] { [.driver(value)] }
   public static func buildExpression(_ value: Manifold) -> [MachinePart] { [.manifold(value)] }
   public static func buildExpression(_ value: AntiRollBar) -> [MachinePart] { [.antiRollBar(value)] }
   public static func buildExpression(_ value: SteeringRack) -> [MachinePart] { [.rack(value)] }
@@ -679,6 +681,52 @@ public struct Rider: Codable, Equatable, Sendable {
     self.throttle = throttle
     self.low = low
     self.high = high
+  }
+}
+/// Somebody at the wheel of a `Chassis`, who drives with the same pedals, wheel and stick as you, while `on` is set. They hold
+/// `speed`, in km/h, and shift; they follow the path that the vehicle has in the scene, as fast as its bends allow and no faster,
+/// and stop at its end. Without a path the wheel is yours.
+public struct Driver: Codable, Equatable, Sendable {
+  public struct Gear: Codable, Equatable, Sendable {
+    /// What the gear's control is set to for it, and the engine's turns for one turn of the wheels.
+    public let number: Int
+    public let ratio: Float
+    public init(_ number: Int, ratio: Float) {
+      self.number = number
+      self.ratio = ratio
+    }
+  }
+  /// The joint that the clutch joins the gearbox to.
+  public let engine: String
+  /// From the lowest, all forwards.
+  public let gears: [Gear]
+  /// Controls.
+  public let on, speed, throttle, clutch, gear: String
+  public let brake, steering, starter: String?
+  /// The engine's speeds in rpm between which the clutch slips to pull away, and those at which they shift up: at little throttle
+  /// and at all of it.
+  public let low, high, easy, hard: Float
+  /// The part of the tyres' grip that they use in bends.
+  public let bends: Float
+  public init(
+    engine: String, gears: [Gear], on: String, speed: String, throttle: String, brake: String? = nil, clutch: String, gear: String, steering: String? = nil,
+    starter: String? = nil, low: Float, high: Float, easy: Float, hard: Float, bends: Float = 0.6
+  ) {
+    self.engine = engine
+    self.gears = gears
+    self.on = on
+    self.speed = speed
+    self.throttle = throttle
+    self.brake = brake
+    self.clutch = clutch
+    self.gear = gear
+    self.steering = steering
+    self.starter = starter
+    self.low = low
+    self.high = high
+    self.easy = easy
+    self.hard = hard
+    self.bends = bends
   }
 }
 /// A joint that goes where another goes, `ratio` times as far in its own degrees or metres: a gear that a fork moves along

@@ -32,6 +32,9 @@ public final class MachineGroup {
   private let hung: [Int: ChassisSolver.Part]
   private let links: [Link]
   private let rider: MachineRider?
+  private let driver: MachineDriver?, course: DriveCourse?
+  /// While it settles before the first tick, a driver waits.
+  private var settling = false
   /// By body, by coupling and by cylinder of the whole: its part and its number there.
   private let bodies, couplings, cylinders: [(part: Int, index: Int)]
   /// What the cut shafts carry, what the rider has in mind, how the housing accelerated last, and the momentum of what is
@@ -65,13 +68,14 @@ public final class MachineGroup {
 
   public init(_ model: MachineModel) throws {
     self.model = model
+    guard model.driver == nil || model.chassis != nil else { throw MachineError("A driver needs a chassis with one axle that steers.") }
     guard !model.cuts.isEmpty || model.chassis != nil else {
       let one = try MachineSolver(model)
       (lone, chassis, chassisFrom, hung) = (one, nil, 0, [:])
       parts = [Part(solver: one, from: 0, turning: [], inFrame: false)]
       load = nil
       stateSize = one.stateSize
-      (links, rider, owner, meeting, ownSize) = ([], nil, -1, .infinity, 0)
+      (links, rider, driver, course, owner, meeting, ownSize) = ([], nil, nil, nil, -1, .infinity, 0)
       (bodies, couplings, cylinders) = ([], [], [])
       own = .allocate(capacity: 1)
       own.initialize(to: 0)
@@ -226,6 +230,19 @@ public final class MachineGroup {
     chassisFrom = from
     from += frame?.stateSize ?? 0
     rider = riding
+    driver = model.driver
+    if let d = model.driver {
+      guard let c = frame, c.axles != nil else { throw MachineError("A driver needs a chassis with one axle that steers.") }
+      for i in [d.on, d.speed, d.throttle, d.clutch, d.gear] + [d.brake, d.steering, d.starter].compactMap({ $0 }) where !model.controls.indices.contains(i) {
+        throw MachineError("The driver works a control that does not exist.")
+      }
+      guard bodyAt.indices.contains(d.engine), bodyAt[d.engine].part >= 0 else { throw MachineError("The driver needs an engine.") }
+      guard !d.gears.isEmpty, d.gears.allSatisfy({ $0.ratio > 0 }), d.low > 0, d.high > d.low, d.easy > d.high, d.hard >= d.easy else {
+        throw MachineError("The driver needs gears that go forwards, and engine speeds that rise from pulling away to shifting up.")
+      }
+      let grip = c.handling.grip * 9.81
+      course = try model.world?.path.map { try DriveCourse($0, up: c.ground.up, side: d.bends * grip, stop: 0.45 * grip) }
+    } else { course = nil }
     var most = min(Self.interval, model.chassis?.longestStep ?? Self.interval)
     links = model.cuts.map { i in
       guard case .shaft(let a, let b, let k, let c) = model.couplings[i] else { fatalError() }
@@ -246,7 +263,7 @@ public final class MachineGroup {
     }
     meeting = most
     (bodies, couplings, cylinders) = (bodyAt, couplingAt, cylinderAt)
-    ownSize = links.count + (riding == nil ? 0 : Ride.size) + (both ? 24 : 12)
+    ownSize = links.count + (riding == nil ? 0 : Ride.size) + (model.driver == nil ? 0 : Drive.size) + (both ? 24 : 12)
     stateSize = from + ownSize
     own = .allocate(capacity: ownSize)
     own.initialize(repeating: 0, count: ownSize)
@@ -314,7 +331,7 @@ public final class MachineGroup {
   }
   public func setControl(_ i: Int, _ value: Double) {
     for p in parts { p.solver.setControl(i, value) }
-    chassis?.controls[i] = value
+    if let c = chassis { (c.controls[i], c.acting[i]) = (value, value) }
   }
   /// Changes a body's speed, as a knock does.
   public func setSpeed(_ body: Int, _ value: Double) {
@@ -338,6 +355,7 @@ public final class MachineGroup {
   public func advance(_ seconds: Double, part: Double = 1) {
     if let lone { return lone.advance(seconds, part: part) }
     guard seconds > 0, part > 0 else { return }
+    chassis?.begin(seconds)
     let count = max(1, Int((seconds / meeting - 1e-9).rounded(.up)))
     let h = seconds / Double(count), whole = part >= 1 ? Double(count) : part * Double(count)
     for _ in 0..<Int(whole) { meet(h, 1) }
@@ -347,6 +365,13 @@ public final class MachineGroup {
   func advance(settling seconds: Double) {
     if let lone { return lone.advance(settling: seconds) }
     let ticks = Int((seconds * MachineRun.rate).rounded(.up))
+    // What lies about waits for the first tick.
+    chassis?.loose.frozen = true
+    settling = true
+    defer {
+      chassis?.loose.frozen = false
+      settling = false
+    }
     for tick in 0..<ticks {
       advance(1 / MachineRun.rate)
       if tick < ticks / 3 {
@@ -369,6 +394,7 @@ public final class MachineGroup {
   /// One meeting, and the time until the next, or a `part` of it.
   private func meet(_ h: Double, _ part: Double) {
     if let r = rider { ride(r, h * part) }
+    if let d = driver { drive(d, h * part) }
     for p in parts { for f in 0..<p.solver.n { p.solver.outside[f] = 0 } }
     if let c = chassis {
       for i in 0..<c.count { c.outside[i] = 0 }
@@ -501,6 +527,31 @@ public final class MachineGroup {
     if let c = r.throttle { for p in parts { p.solver.acting[c] = box.acting[c] } }
   }
 
+  private var driving: UnsafeMutablePointer<Double> { own + links.count + (rider == nil ? 0 : Ride.size) }
+  private func drive(_ d: MachineDriver, _ h: Double) {
+    guard let c = chassis else { return }
+    let mind = driving, given = c.controls, on = given[d.on] > 0.5
+    if on, let a = c.axles, let seen = c.seenByDriver() {
+      let (p, k) = bodies[d.engine], s = parts[p].solver, box = parts.first { $0.solver.dogCount > 0 }?.solver
+      Drive.go(
+        d, .init(engine: abs(s.state[s.oU + s.bodies[k].freedom]), gear: box?.gearIn() ?? 0, speed: seen.speed, place: seen.place, way: seen.way, turning: seen.turning),
+        .init(base: a.base, steers: c.handling.steers, stops: c.handling.stops), course, up: c.ground.up, waiting: settling, mind: mind, given: given, h)
+    } else { mind[Drive.phase] = Drive.off }
+    for (i, v) in Self.worked(d, mind, steers: course != nil) {
+      let value = on ? v : given[i]
+      c.acting[i] = value
+      for p in parts { p.solver.acting[i] = value }
+    }
+  }
+  /// The controls that a driver works, as they have them.
+  private static func worked(_ d: MachineDriver, _ mind: UnsafePointer<Double>, steers: Bool) -> [(Int, Double)] {
+    var out = [(d.throttle, mind[Drive.throttle]), (d.clutch, mind[Drive.clutch]), (d.gear, mind[Drive.gear])]
+    if let b = d.brake { out.append((b, mind[Drive.brake])) }
+    if let s = d.steering, steers { out.append((s, mind[Drive.steering])) }
+    if let s = d.starter { out.append((s, mind[Drive.starter])) }
+    return out
+  }
+
   // MARK: Readings
 
   /// How far the housing is from its place at rest in the chassis, by its own axes.
@@ -519,13 +570,19 @@ public final class MachineGroup {
   public func read() -> MachineReading {
     if let lone { return lone.read() }
     let all = parts.map { $0.solver.read() }
-    let mind = own + links.count, vehicle = chassis?.read()
+    var hands = rider.map { Ride.worked($0, own + links.count) } ?? [:], getsOn: MachineDrive?
+    if let d = driver, driving[Drive.phase] != Drive.off {
+      for (i, v) in Self.worked(d, driving, steers: course != nil) { hands[i] = v }
+      getsOn = MachineDrive(along: course.map { _ in driving[Drive.along] }, aside: course.map { _ in driving[Drive.aside] }, wanted: driving[Drive.wanted])
+    }
+    let vehicle = chassis?.read()
     let moves = bodies.enumerated().map { i, b in b.part >= 0 ? (all[b.part].positions[b.index], all[b.part].speeds[b.index]) : chassis!.read(hung[i]!) }
     return MachineReading(
       time: time, positions: moves.map(\.0), speeds: moves.map(\.1),
       forces: couplings.map { $0.part >= 0 ? all[$0.part].forces[$0.index] : $0.index >= 0 ? own[$0.index] : 0 },
-      gear: all.lazy.compactMap(\.gear).first, road: all.lazy.compactMap(\.road).first, ridden: rider.map { Ride.worked($0, mind) } ?? [:],
-      base: vehicle?.frame ?? (owner >= 0 ? all[owner].base : nil), vehicle: vehicle?.vehicle, housing: load.flatMap { _ in leaned(all[owner].base!) }, cylinders: cylinders.map { all[$0.part].cylinders[$0.index] })
+      gear: all.lazy.compactMap(\.gear).first, road: all.lazy.compactMap(\.road).first, ridden: hands,
+      base: vehicle?.frame ?? (owner >= 0 ? all[owner].base : nil), vehicle: vehicle?.vehicle, housing: load.flatMap { _ in leaned(all[owner].base!) }, loose: chassis?.loose.read() ?? [], drive: getsOn,
+      cylinders: cylinders.map { all[$0.part].cylinders[$0.index] })
   }
 }
 

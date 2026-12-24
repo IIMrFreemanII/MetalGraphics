@@ -634,6 +634,13 @@ public final class AssemblyPose {
   /// The machine that moves it, with the past it has gone through.
   let run: MachineRun?
   private var part = 0.0
+  /// What a vehicle finds around it, and where it stood when its machine began.
+  public let surroundings: SceneSurroundings
+  private let stood: VehiclePlace?
+  /// Where the loose things around it are now, in the scene, by their object.
+  public private(set) var strewn = [UUID: (position: SIMD3<Float>, rotation: SIMD3<Float>)]()
+  /// Whether its machine began among these surroundings, in this place. Without any, the place does not matter.
+  public func fits(_ s: SceneSurroundings, at root: SceneTransform) -> Bool { surroundings == s && (s.isEmpty || run == nil || stood?.root == root) }
   /// What the machine did where it is shown, and which tick that was.
   private var seen: (reading: MachineReading, tick: Int)?
   /// What is steered by hand while it runs, by control.
@@ -647,19 +654,26 @@ public final class AssemblyPose {
   private(set) var last: SceneTransform?
   private var tick: Int?
   public private(set) var evaluations = 0
-  /// `still` leaves a machine at rest. `keeping` is an earlier pose of the same object, whose machine goes on.
+  /// `still` leaves a machine at rest. `among` is what a vehicle stands on, knocks over and follows. `keeping` is an earlier pose of the same object, whose machine goes on.
   public init(
-    _ instance: AssemblyInstance, root: SceneObject, interacting: Bool = false, still: Bool = false, keeping old: AssemblyPose? = nil
+    _ instance: AssemblyInstance, root: SceneObject, interacting: Bool = false, still: Bool = false, among surroundings: SceneSurroundings = SceneSurroundings(),
+    keeping old: AssemblyPose? = nil
   ) throws {
     try instance.validate()
     self.instance = instance
     rootID = root.id
+    self.surroundings = surroundings
     let definition = instance.definition
     values = definition.controls.map { instance.given($0, at: 0) }
     curves = instance.curves
+    stood = definition.machine?.drawn.map { VehiclePlace(root: root.transform, drawn: $0) }
     if let build = definition.machine, !still {
       guard !interacting, (root.anatomyLayer ?? .surface) == .surface else { throw StudioError.invalid("\(root.name) is a machine: it has no anatomy and cannot be held.") }
-      if let old, let past = old.run, old.instance.definition == definition { run = past } else { run = try MachineRun(build.model) }
+      if let old, let past = old.run, old.instance.definition == definition, old.fits(surroundings, at: root.transform) { run = past } else {
+        var model = build.model
+        model.world = try stood?.world(surroundings)
+        run = try MachineRun(model)
+      }
       steering = old?.steering ?? [:]
       run!.steer(Self.controls(instance, curves, steering))
     } else { run = nil }
@@ -769,6 +783,12 @@ public final class AssemblyPose {
       // It is still on its way: the next call asks again.
       if now.tick != tick { self.tick = nil }
       turned = machine.frames(now.reading, definition.links)
+      if let stood {
+        for (thing, place) in zip(surroundings.loose, now.reading.loose) {
+          let at = stood.outside(place)
+          strewn[thing.id] = (at.position, euler(at.turn))
+        }
+      }
     }
     if let animation {
       animation.seek(tick)

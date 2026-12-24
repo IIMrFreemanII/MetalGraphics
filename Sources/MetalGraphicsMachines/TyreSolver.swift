@@ -7,7 +7,8 @@ final class GroundPlan {
     let tree: MeshTree
     let grip: Double
     let control: Int
-    let place, axis: V3
+    var place: V3
+    let axis: V3
     let slides: Bool
     let gain, quick: Double
     /// Where it is now: a place of the mesh is at `turn * x + move`. How fast it turns or slides.
@@ -15,18 +16,23 @@ final class GroundPlan {
   }
   let up: V3, level: Double
   var pieces: [Piece]
+  /// So many of them stand where a control has them. The others are things that lie about, which `LooseSolver` moves.
+  let fixed: Int
   /// For each eye that looks at the ground and each piece the triangles near it, in a box somewhat larger than it needs.
   private var near: [(lower: V3, upper: V3, list: [Int32])]
   private let eyes: Int
-  private let found: UnsafeMutableBufferPointer<Int32>
+  private var found: UnsafeMutableBufferPointer<Int32>
+  /// What of the last overlap was with things that lie about: each with the part of `pull` and of `length` that it has, and where.
+  private(set) var touched = [(piece: Int, pull: V3, length: Double, at: V3)]()
 
   init(_ c: MachineChassis, up: V3, controls: Int) throws {
     self.up = up
     level = c.level
     eyes = c.corners.count
+    fixed = c.ground.count
     pieces = try c.ground.map { g in
       guard simd_length_squared(g.axis) > 1e-12, g.quick > 0, g.grip >= 0 else { throw MachineError("The ground \(g.name) needs an axis, a speed and a grip.") }
-      guard (g.control ?? 0) < controls else { throw MachineError("The ground \(g.name) names a control that does not exist.") }
+      guard g.control.map({ (0..<controls).contains($0) }) ?? true else { throw MachineError("The ground \(g.name) names a control that does not exist.") }
       let tree: MeshTree
       do { tree = try MeshTree(corners: g.corners, indices: g.indices) } catch { throw MachineError("The ground \(g.name): \(error.localizedDescription)") }
       return Piece(
@@ -36,6 +42,26 @@ final class GroundPlan {
     found = .allocate(capacity: max(1, pieces.map(\.tree.triangleCount).max() ?? 1))
   }
   deinit { found.deallocate() }
+
+  /// Adds what lies about, as solid meshes about their own centres of mass.
+  func hold(_ loose: [(mesh: (corners: [V3], indices: [UInt32]), grip: Double)]) throws {
+    for l in loose {
+      let tree = try MeshTree(corners: l.mesh.corners, indices: l.mesh.indices)
+      pieces.append(Piece(tree: tree, grip: l.grip, control: -1, place: .zero, axis: up, slides: false, gain: 0, quick: 1))
+    }
+    near = .init(repeating: (V3(repeating: 1), V3(repeating: -1), []), count: eyes * pieces.count)
+    found.deallocate()
+    found = .allocate(capacity: max(1, pieces.map(\.tree.triangleCount).max() ?? 1))
+  }
+  /// Moves one of those that lie about.
+  @inline(__always) func put(_ i: Int, _ f: LooseSolver.Frame) {
+    let k = fixed + i
+    (pieces[k].turn, pieces[k].move, pieces[k].flow, pieces[k].spin, pieces[k].place) = (f.turn, f.origin, f.flow, f.spin, f.pivot)
+  }
+  @inline(__always) func frame(_ i: Int) -> LooseSolver.Frame {
+    let p = pieces[i]
+    return .init(origin: p.move, turn: p.turn, flow: p.flow, spin: p.spin, pivot: p.place)
+  }
 
   /// Moves the pieces to where their controls have them, `state` being by piece, at `speed`.
   func place(_ i: Int, _ value: Double, _ speed: Double) {
@@ -79,6 +105,7 @@ final class GroundPlan {
   /// A disc's circle around `center`, across `axle`. `forth` and `rise` are its own directions, ahead and up.
   func overlap(_ eye: Int, center: V3, axle: V3, forth: V3, rise: V3, lean: Double, radius: Double) -> Overlap {
     var out = Overlap()
+    touched.removeAll(keepingCapacity: true)
     let height = max(0, (simd_dot(center, up) - level) / lean), r2 = radius * radius
     out.height = height
     let half = height < radius ? (r2 - height * height).squareRoot() : 0
@@ -103,7 +130,7 @@ final class GroundPlan {
         let more = V3(repeating: 0.15), count = piece.tree.near(low - more, high + more, into: found)
         near[slot] = (low - more, high + more, Array(found[0..<min(count, found.count)]))
       }
-      var pull = V3.zero, length = 0.0, inside = 0.0
+      var pull = V3.zero, length = 0.0, inside = 0.0, middle = SIMD2<Double>.zero
       near[slot].list.withUnsafeBufferPointer { list in
         for number in list {
           let t = piece.tree.triangle(Int(number))
@@ -146,6 +173,7 @@ final class GroundPlan {
           out.area += slice(s, e)
           pull += t.normal * (size / flat)
           length += size
+          middle += (s + e) * (size / 2)
         }
       }
       if inside != 0 {
@@ -158,6 +186,7 @@ final class GroundPlan {
         out.length += length
         out.grip += length * piece.grip
         out.flow += speed(i, at: center - rise * radius) * length
+        if i >= fixed { touched.append((i, piece.turn * pull, length, center + forth * (middle.x / length) + rise * (middle.y / length))) }
       }
     }
     if half > 0 {
@@ -172,12 +201,12 @@ final class GroundPlan {
     return out
   }
 
-  /// How far a line from inside the frame goes on in the ground: the depth, the ground's normal, its speed and its grip.
+  /// How far a line from inside the frame goes on in the ground, not counting what lies about: the depth, the ground's normal, its speed and its grip.
   func pierced(from inner: V3, to outer: V3) -> (depth: Double, normal: V3, flow: V3, grip: Double)? {
     var best: (depth: Double, normal: V3, flow: V3, grip: Double)?
     let low = level - simd_dot(outer, up)
     if low > 0 { best = (low, up, .zero, 1) }
-    for i in pieces.indices {
+    for i in 0..<fixed {
       let p = pieces[i], back = p.turn.transpose, a = back * (inner - p.move), b = back * (outer - p.move)
       guard all(simd_min(a, b) .<= p.tree.upper), all(simd_max(a, b) .>= p.tree.lower), let hit = p.tree.hit(from: a, to: b) else { continue }
       let n = p.tree.triangle(hit.triangle).normal, depth = -simd_dot(b - a, n) * (1 - hit.t)

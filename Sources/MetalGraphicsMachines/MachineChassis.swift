@@ -15,6 +15,8 @@ public struct MachineChassis: Equatable, Sendable {
   public var drag: Double
   /// Where the frame can touch the ground.
   public var feelers: [MachineFeeler]
+  /// Solids without dents, each by its corners, that things lying about bump into. None is the one around the ends of its feelers.
+  public var solids: [[SIMD3<Double>]]
   /// How high the level ground is, against the pull of the weight.
   public var level: Double
   /// What stands on the level ground. Two of them should not overlap: where they do, both push. A vehicle that is drawn over
@@ -27,7 +29,7 @@ public struct MachineChassis: Equatable, Sendable {
 
   public init(
     mass: Double, center: SIMD3<Double>, inertia: simd_double3x3, corners: [MachineCorner], bars: [MachineBar] = [], rack: MachineRack? = nil,
-    drag: Double = 0, feelers: [MachineFeeler] = [], level: Double = 0, ground: [MachineGround] = [], speed: SIMD3<Double> = .zero,
+    drag: Double = 0, feelers: [MachineFeeler] = [], solids: [[SIMD3<Double>]]? = nil, level: Double = 0, ground: [MachineGround] = [], speed: SIMD3<Double> = .zero,
     longestStep: Double = 2.5e-4
   ) {
     self.mass = mass
@@ -38,6 +40,7 @@ public struct MachineChassis: Equatable, Sendable {
     self.rack = rack
     self.drag = drag
     self.feelers = feelers
+    self.solids = solids ?? (feelers.count > 3 ? [feelers.map(\.outer)] : [])
     self.level = level
     self.ground = ground
     self.speed = speed

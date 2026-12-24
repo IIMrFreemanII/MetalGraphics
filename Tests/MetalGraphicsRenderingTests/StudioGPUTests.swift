@@ -374,8 +374,8 @@ final class StudioGPUTests: XCTestCase {
     XCTAssertEqual(right.1, 1, accuracy: 0.02)
   }
 
-  /// Relief that is cut for the camera depends on where its object stands. One that moves between the samples of
-  /// a picture keeps the cut of the first.
+  /// Relief that is cut for the camera depends on where its object stands and on where it is seen from. When either
+  /// moves between the samples of a picture, it keeps the cut of the first.
   func testReliefStaysCutWhileSamplesBlend() throws {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
     try XCTSkipUnless(device.supportsFamily(.metal4) && device.supportsRaytracingFromRender)
@@ -388,9 +388,9 @@ final class StudioGPUTests: XCTestCase {
     XCTAssertNotNil(cast.material.relief)
     var options = SceneDrawOptions(grid: false)
     options.studio.mode = .pathTraced
-    func shot(_ x: Float) throws {
+    func shot(_ x: Float, from: Float = 0) throws {
       scene.objects[0].transform.position.x = x
-      let f = try gpu.render(scene: scene, camera: OrbitCamera(target: .zero, distance: 0.4), selected: nil, options: options, pixelSize: SIMD2(96, 64))
+      let f = try gpu.render(scene: scene, camera: OrbitCamera(target: [from, 0, 0], distance: 0.4), selected: nil, options: options, pixelSize: SIMD2(96, 64))
       XCTAssertTrue(f.readyEvent!.wait(untilSignaledValue: f.readyValue, timeoutMS: 10_000))
     }
     try shot(0)
@@ -398,6 +398,10 @@ final class StudioGPUTests: XCTestCase {
     options.blends = true
     for i in 1...4 { try shot(Float(i) * 0.01) }
     XCTAssertEqual(gpu.sampleCount, 5)
+    XCTAssertEqual(gpu.geometryBuilds, built)
+    // A camera that goes along with it changes nothing about that.
+    for i in 1...4 { try shot(Float(4 + i) * 0.01, from: Float(i) * 0.01) }
+    XCTAssertEqual(gpu.sampleCount, 9)
     XCTAssertEqual(gpu.geometryBuilds, built)
     // The next picture is cut for where it stands.
     options.blends = false
