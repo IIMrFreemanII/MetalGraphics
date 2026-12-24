@@ -24,6 +24,8 @@ public struct MachineModel: Equatable, Sendable {
   /// The longest step in seconds, and the largest turn of a shaft whose load depends on its angle.
   public var longestStep: Double
   public var largestTurn: Double
+  /// What its cylinders breathe through together.
+  public var manifold: MachineManifold?
   /// The shafts, by their place in `couplings`, at which `MachineGroup` takes it apart: what is on either side of them
   /// goes at its own pace.
   public var cuts: [Int]
@@ -31,7 +33,8 @@ public struct MachineModel: Equatable, Sendable {
   public init(
     base: MachineBase? = nil, chassis: MachineChassis? = nil, bodies: [MachineBody], couplings: [MachineCoupling],
     controls: [MachineControl] = [], timeScale: Int? = nil, settle: Double = 0, running: Int? = nil,
-    gravity: SIMD3<Double> = [0, -9.81, 0], longestStep: Double = 5e-5, largestTurn: Double = .pi / 360, cuts: [Int] = []
+    gravity: SIMD3<Double> = [0, -9.81, 0], longestStep: Double = 5e-5, largestTurn: Double = .pi / 360,
+    manifold: MachineManifold? = nil, cuts: [Int] = []
   ) {
     self.base = base
     self.chassis = chassis
@@ -44,6 +47,7 @@ public struct MachineModel: Equatable, Sendable {
     self.gravity = gravity
     self.longestStep = longestStep
     self.largestTurn = largestTurn
+    self.manifold = manifold
     self.cuts = cuts
   }
 }
@@ -396,8 +400,15 @@ public struct MachineCylinder: Equatable, Sendable {
   public var throat: Double
   /// How far the throttle stays open at 0, as a part of its bore's area.
   public var idle: Double
-  /// The space between throttle and valve, m³.
+  /// The space between throttle and valve, m³. With a `runner` that between the pipe and the valve.
   public var plenum: Double
+  /// The pipes to its valves and away from them. Air in them has a mass: it goes on when a valve shuts, and packs what is
+  /// before it. The one to it comes from the machine's `manifold`, whose throttle takes the place of its own.
+  public var runner, header: MachinePipe?
+  /// How many valves each of the two slides stands for.
+  public var valves = 1
+  /// 0, or 360 when it fires at the other of the two tops of its cycle.
+  public var phase = 0.0
   public var tuning: CylinderTuning
   public init(
     crank: Int, piston: Int, bore: Double, compression: Double, intake: Int? = nil, exhaust: Int? = nil,
@@ -418,6 +429,36 @@ public struct MachineCylinder: Equatable, Sendable {
     self.idle = idle
     self.plenum = plenum
     self.tuning = tuning
+  }
+}
+
+/// A pipe with a length and a cross-section in m and m², and what of its pressure is lost on the way, in parts of the pressure
+/// that its speed is worth. `port` is the space between it and the valve, m³, for the one that leads away.
+public struct MachinePipe: Equatable, Sendable {
+  public var length, area, loss, port: Double
+  public init(length: Double, area: Double, loss: Double = 0.4, port: Double = 8e-5) {
+    self.length = length
+    self.area = area
+    self.loss = loss
+    self.port = port
+  }
+}
+
+/// What the cylinders of an engine share: one throttle, the chamber behind it that their pipes start from, and one silencer.
+public struct MachineManifold: Equatable, Sendable {
+  /// The throttle's bore and the chamber, m and m³.
+  public var throat, volume: Double
+  /// How far the throttle stays open at 0, as a part of its bore's area.
+  public var idle: Double
+  public var throttle: Int?
+  /// Back pressure in bar for each (g/s)² of all of them.
+  public var silencer: Double
+  public init(throat: Double, volume: Double, idle: Double = 0.004, throttle: Int? = nil, silencer: Double = 0) {
+    self.throat = throat
+    self.volume = volume
+    self.idle = idle
+    self.throttle = throttle
+    self.silencer = silencer
   }
 }
 

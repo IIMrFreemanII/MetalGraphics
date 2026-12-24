@@ -166,7 +166,8 @@ public final class MachineGroup {
           var b = model.bodies[i]
           b.parent = b.parent.map { bodyAt[$0].index }
           return b
-        }, couplings: acting[p], controls: model.controls, gravity: model.gravity, longestStep: model.longestStep, largestTurn: model.largestTurn)
+        }, couplings: acting[p], controls: model.controls, gravity: model.gravity, longestStep: model.longestStep, largestTurn: model.largestTurn,
+        manifold: gases[p] > 0 ? model.manifold : nil)
     }
     var owner = -1
     if model.base != nil {

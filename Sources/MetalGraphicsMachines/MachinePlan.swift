@@ -208,12 +208,14 @@ struct MeshTable {
 }
 
 struct CylinderPlan {
-  static let stateSize = 19
+  static let stateSize = 23
   let rod: Int
   let area, clearance, displaced: Double
   let spec: MachineCylinder
   let coupling: Int
   let intakeMost, exhaustMost, throatArea, heatSize: Double
+  /// The spaces at the valves' other sides, with half of the pipe's own.
+  let before, behind: Double
   init(_ c: MachineCylinder, rod index: Int, _ rod: RodPlan, coupling: Int) {
     self.rod = index
     spec = c
@@ -221,10 +223,13 @@ struct CylinderPlan {
     area = .pi * c.bore * c.bore / 4
     displaced = area * rod.stroke
     clearance = displaced / (c.compression - 1)
-    intakeMost = 0.8 * .pi * c.intakeSeat * c.intakeSeat / 4
-    exhaustMost = 0.8 * .pi * c.exhaustSeat * c.exhaustSeat / 4
+    // All its valves together.
+    intakeMost = 0.8 * .pi * c.intakeSeat * c.intakeSeat / 4 * Double(c.valves)
+    exhaustMost = 0.8 * .pi * c.exhaustSeat * c.exhaustSeat / 4 * Double(c.valves)
     throatArea = .pi * c.throat * c.throat / 4
     heatSize = 3.26 * pow(c.bore, -0.2) * c.tuning.heat
+    before = c.plenum + (c.runner.map { $0.length * $0.area / 2 } ?? 0)
+    behind = c.header.map { $0.port + $0.length * $0.area / 2 } ?? 0
   }
 }
 
@@ -242,6 +247,8 @@ struct MachinePlan {
   var cams = [CamLift]()
   var levers = [(arm: Double, angle: Double, lash: Double)]()
   var cylinders = [CylinderPlan]()
+  /// The chamber's space with half of each pipe's.
+  var chamber = 0.0
   var dogs = [DogPlan]()
   var grips = [Int]()
   var grooves = [GroovePath]()
@@ -451,9 +458,13 @@ struct MachinePlan {
         guard c.bore > 0, c.compression > 1.5, c.compression < 30, c.plenum > 0 else {
           throw MachineError("The \(name) needs a bore, and a compression between 1.5 and 30.")
         }
+        guard c.valves > 0, c.phase == 0 || c.phase == 360 else { throw MachineError("The \(name) needs valves, and a phase of 0 or 360°.") }
+        for p in [c.runner, c.header].compactMap({ $0 }) { try positive(p.length, p.area, p.port, for: "pipe of the " + name) }
+        guard (c.runner == nil && c.header == nil) || model.manifold != nil else { throw MachineError("The pipes of the \(name) need a manifold.") }
         fine(c.crank)
         row(.limited, index, c.crank, rule: .cylinder, source: cylinders.count)
         cylinders.append(CylinderPlan(c, rod: i, rods[i], coupling: index))
+        chamber += c.runner.map { $0.length * $0.area / 2 } ?? 0
       case .dogs(let d):
         let gear = try hinge(d.gear), shaft = try hinge(d.shaft)
         try check(d.slide)

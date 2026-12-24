@@ -27,6 +27,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   case motor(Motor), governor(Governor), brake(Brake), clutch(Clutch), freewheel(Freewheel), cylinder(Cylinder)
   case dogs(Dogs), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
   case chassis(Chassis), wishbones(Wishbones), antiRollBar(AntiRollBar), rack(SteeringRack), ground(Ground), differential(Differential)
+  case manifold(Manifold)
 
   /// The joints it acts on. Of two, the first is the one that drives.
   public var joints: [String] {
@@ -62,6 +63,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .rack(let r): [r.joint]
     case .ground(let g): [g.joint]
     case .differential(let d): [d.joint, d.left, d.right]
+    case .manifold: []
     }
   }
 }
@@ -94,6 +96,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Follow) -> [MachinePart] { [.follow(value)] }
   public static func buildExpression(_ value: Chassis) -> [MachinePart] { [.chassis(value)] }
   public static func buildExpression(_ value: Wishbones) -> [MachinePart] { [.wishbones(value)] }
+  public static func buildExpression(_ value: Manifold) -> [MachinePart] { [.manifold(value)] }
   public static func buildExpression(_ value: AntiRollBar) -> [MachinePart] { [.antiRollBar(value)] }
   public static func buildExpression(_ value: SteeringRack) -> [MachinePart] { [.rack(value)] }
   public static func buildExpression(_ value: Ground) -> [MachinePart] { [.ground(value)] }
@@ -378,12 +381,18 @@ public struct Cylinder: Codable, Equatable, Sendable {
   public let throttle, ignition: String?
   /// How far the throttle stays open at 0.
   public let idle: Float
+  /// How many valves each of the two joints stands for.
+  public let valves: Int?
+  /// Its pipes, from the machine's `Manifold` and to its silencer. The throttle is the manifold's then.
+  public let runner, header: Pipe?
+  /// Of two cylinders that are at the top together, 360 for the one that fires a turn later.
+  public let phase: Float?
   /// Numbers to tune it by, by the names in docs/Machines.md.
   public let tuning: [String: Float]
   public init(
     _ piston: String, bore: Float, compression: Float, intake: String? = nil, exhaust: String? = nil, intakeSeat: Float = 0.045,
     exhaustSeat: Float = 0.038, throat: Float = 0.034, throttle: String? = nil, ignition: String? = nil, idle: Float = 0.004,
-    tuning: [String: Float] = [:]
+    valves: Int = 1, runner: Pipe? = nil, header: Pipe? = nil, phase: Float = 0, tuning: [String: Float] = [:]
   ) {
     self.piston = piston
     self.bore = bore
@@ -396,7 +405,38 @@ public struct Cylinder: Codable, Equatable, Sendable {
     self.throttle = throttle
     self.ignition = ignition
     self.idle = idle
+    self.valves = valves == 1 ? nil : valves
+    self.runner = runner
+    self.header = header
+    self.phase = phase == 0 ? nil : phase
     self.tuning = tuning
+  }
+}
+/// A pipe with air in it that has a mass: it goes on when a valve shuts. In metres. `loss` is what its bends and walls take of the
+/// pressure its speed is worth, and `port` the space between it and the valve, m³.
+public struct Pipe: Codable, Equatable, Sendable {
+  public let length, bore, loss, port: Float
+  public init(length: Float, bore: Float, loss: Float = 0.4, port: Float) {
+    self.length = length
+    self.bore = bore
+    self.loss = loss
+    self.port = port
+  }
+}
+/// What cylinders with pipes breathe through together: a throttle, the chamber behind it, m³, and a silencer that holds the exhaust
+/// up by so many bar for each (g/s)².
+public struct Manifold: Codable, Equatable, Sendable {
+  public let volume, throat: Float
+  public let throttle: String?
+  /// How far the throttle stays open at 0.
+  public let idle: Float
+  public let silencer: Float
+  public init(volume: Float, throat: Float, throttle: String? = nil, idle: Float = 0.004, silencer: Float = 0) {
+    self.volume = volume
+    self.throat = throat
+    self.throttle = throttle
+    self.idle = idle
+    self.silencer = silencer
   }
 }
 /// Dogs that lock a gear to the shaft it turns on, once what carries them has gone in far enough along the shaft and one of

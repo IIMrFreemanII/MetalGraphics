@@ -129,7 +129,7 @@ struct MachineBuild: Sendable {
         housing = (try link(h.joint), h.mounts)
       }
       switch part {
-      case .housing, .weight, .start, .cylinder, .follow, .antiRollBar: break
+      case .housing, .weight, .start, .cylinder, .manifold, .follow, .antiRollBar: break
       case .chassis(let c):
         guard chassis == nil else { throw fail("The machine has two chassis, \(ids[chassis!.link]) and \(c.joint).") }
         chassis = (try link(c.joint), c)
@@ -360,10 +360,15 @@ struct MachineBuild: Sendable {
     func unit(_ b: Int) -> Double { list[b].slides ? 1 : deg }
     var couplings = [MachineCoupling](), cuts = [Int]()
     var forces = [String]()
-    var cylinders = [String]()
+    var cylinders = [String](), manifold: MachineManifold?
     for part in machine.parts {
       let next: MachineCoupling
       switch part {
+      case .manifold(let m):
+        guard manifold == nil else { throw fail("A machine has one Manifold.") }
+        manifold = MachineManifold(
+          throat: Double(m.throat), volume: Double(m.volume), idle: Double(m.idle), throttle: try slot(m.throttle), silencer: Double(m.silencer))
+        continue
       case .housing, .weight, .start, .follow, .chassis, .wishbones, .antiRollBar, .rack, .ground: continue
       case .differential(let d):
         next = .differential(try body(d.joint), try body(d.left), try body(d.right), stiffness: Double(d.stiffness), holds: Double(d.holds), control: try slot(d.control))
@@ -423,10 +428,19 @@ struct MachineBuild: Sendable {
         for valve in [c.intake, c.exhaust] {
           if let valve, let i = index[valve], !moving.contains(i) { throw fail("The valve \(valve) of the cylinder does not move.") }
         }
-        next = .cylinder(MachineCylinder(
+        var one = MachineCylinder(
           crank: try body(crank), piston: try body(c.piston), bore: Double(c.bore), compression: Double(c.compression),
           intake: try c.intake.map(body), exhaust: try c.exhaust.map(body), intakeSeat: Double(c.intakeSeat), exhaustSeat: Double(c.exhaustSeat),
-          throttle: try slot(c.throttle), ignition: try slot(c.ignition), throat: Double(c.throat), idle: Double(c.idle), tuning: try Self.tuning(c.tuning)))
+          throttle: try slot(c.throttle), ignition: try slot(c.ignition), throat: Double(c.throat), idle: Double(c.idle), tuning: try Self.tuning(c.tuning))
+        func pipe(_ p: Pipe) -> MachinePipe {
+          MachinePipe(length: Double(p.length), area: .pi * Double(p.bore * p.bore) / 4, loss: Double(p.loss), port: Double(p.port))
+        }
+        one.runner = c.runner.map(pipe)
+        one.header = c.header.map(pipe)
+        if let r = c.runner { one.plenum = Double(r.port) }
+        one.valves = c.valves ?? 1
+        one.phase = Double(c.phase ?? 0)
+        next = .cylinder(one)
         forces.append("Cylinder " + c.piston)
         cylinders.append(c.piston)
       case .dogs(let d):
@@ -537,7 +551,8 @@ struct MachineBuild: Sendable {
 
     model = MachineModel(
       base: base, chassis: vehicle, bodies: list, couplings: couplings, controls: controls.map { MachineControl($0.id, Double($0.value)) },
-      timeScale: try slot(machine.timeScale), settle: Double(machine.settle), running: try slot(machine.running), gravity: gravity, cuts: cuts)
+      timeScale: try slot(machine.timeScale), settle: Double(machine.settle), running: try slot(machine.running), gravity: gravity,
+      manifold: manifold, cuts: cuts)
     // Everything else that can be wrong is found by making it.
     _ = try MachineGroup(model)
     bodies = order
@@ -551,6 +566,7 @@ struct MachineBuild: Sendable {
     self.cylinders = cylinders
     var crank: Int?, motor: Int?, used = Set<Int>(), worked = [Int]()
     if let t = model.timeScale { used.insert(t) }
+    if let t = model.manifold?.throttle { used.insert(t) }
     if let v = vehicle {
       if let r = v.rack { used.insert(r.control) }
       used.formUnion(v.corners.flatMap { $0.brakes.map(\.control) })

@@ -365,9 +365,78 @@ final class MachineSolverTests: XCTestCase {
     return model
   }
 
+  /// The air in a pipe swings against the space before a shut valve as a mass on a spring does.
+  func testAirSwingsInItsPipeByTheFormula() throws {
+    var model = Self.engine(400) {
+      $0.runner = MachinePipe(length: 0.3, area: 1e-3, loss: 0)
+      $0.plenum = 6e-5
+      $0.tuning.limit = 0
+    }
+    model.manifold = MachineManifold(throat: 0.1, volume: 0.02)
+    let s = try MachineSolver(model)
+    s.reset(running: true)
+    s.advance(0.1)
+    while s.read().positions[4] > 1e-4 { s.advance(1e-5) }
+    while s.read().positions[4] < 1e-4 {
+      s.advance(1e-5)
+      if s.read().cylinders[0].intake > 1e5 { break }
+    }
+    var last = 1e5 + 1, crossings = [Double]()
+    while s.read().positions[4] < 1e-4 {
+      s.advance(1e-5)
+      let p = s.read().cylinders[0].intake
+      if last < 1e5, p >= 1e5 { crossings.append(s.read().time - 1e-5 * (p - 1e5) / (p - last)) }
+      last = p
+    }
+    // Half of the pipe's air counts to the space at either end. The air stays as warm as outside.
+    let before = 6e-5 + 0.15 * 1e-3, chamber = 0.02 + 0.15 * 1e-3
+    let period = 2 * Double.pi / (287 * 300 * 1e-3 / 0.3 * (1 / before + 1 / chamber)).squareRoot()
+    XCTAssertGreaterThan(crossings.count, 2)
+    XCTAssertEqual((crossings.last! - crossings[0]) / Double(crossings.count - 1), period, accuracy: period * 0.02)
+  }
+
+  /// Of two that are at the top together one fires a turn later: with its cams a half turn on it gives the same.
+  func testTheLaterOfTwoGivesTheSame() throws {
+    func torque(_ late: Bool) throws -> Double {
+      var model = Self.engine(400) {
+        $0.runner = MachinePipe(length: 0.3, area: 1e-3)
+        $0.header = MachinePipe(length: 0.8, area: 1.2e-3)
+        ($0.plenum, $0.valves, $0.phase) = (6e-5, 2, late ? 360 : 0)
+      }
+      model.manifold = MachineManifold(throat: 0.05, volume: 2e-3)
+      if late { for k in model.couplings.indices { if case .cam(let a, let b, var lift, let c, let d) = model.couplings[k] {
+        lift.center += .pi
+        model.couplings[k] = .cam(a, follower: b, lift: lift, stiffness: c, damping: d)
+      } } }
+      let s = try MachineSolver(model)
+      s.reset(running: true)
+      s.advance(0.4)
+      _ = s.takeEnergy(0)
+      s.advance(0.2)
+      return s.takeEnergy(0).work
+    }
+    let one = try torque(false), other = try torque(true)
+    XCTAssertGreaterThan(one, 1000)
+    XCTAssertEqual(other, one, accuracy: one * 0.01)
+    var alone = Self.engine(400) { $0.runner = MachinePipe(length: 0.3, area: 1e-3) }
+    XCTAssertThrowsError(try MachineSolver(alone), "a pipe that starts from nowhere")
+    alone.manifold = MachineManifold(throat: 0.05, volume: 2e-3)
+    XCTAssertNoThrow(try MachineSolver(alone))
+  }
+
   /// What the fuel gives goes into work, the walls and the exhaust, and all the work reaches the crankshaft's brake.
   func testFuelBecomesWorkHeatAndExhaust() throws {
-    let s = try MachineSolver(Self.engine(400) { $0.ignition = 1 })
+    try balance(Self.engine(400) { $0.ignition = 1 })
+    var piped = Self.engine(400) {
+      ($0.ignition, $0.plenum) = (1, 6e-5)
+      $0.runner = MachinePipe(length: 0.3, area: 1e-3)
+      $0.header = MachinePipe(length: 0.8, area: 1.2e-3)
+    }
+    piped.manifold = MachineManifold(throat: 0.05, volume: 2e-3)
+    try balance(piped)
+  }
+  private func balance(_ model: MachineModel) throws {
+    let s = try MachineSolver(model)
     s.reset(running: true)
     s.advance(0.4)
     _ = s.takeEnergy(0)
