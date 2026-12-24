@@ -207,6 +207,14 @@ public struct OrbitCamera: Equatable, Sendable {
     return projection * view
   }
 
+  /// From clip space to the world as seen from the camera, whose place the shaders add last. The whole
+  /// inverse divides that place by the near plane's distance: far from the origin nothing of the ray is left.
+  func sightlines(aspect: Float) -> simd_float4x4 {
+    var here = self
+    here.target = -distance * backward
+    return here.viewProjection(aspect: aspect).inverse
+  }
+
   /// Picks the nearest primitive under a point in the viewport's top-left coordinate system.
   /// Objects that a viewport hides (`SceneDrawOptions.hidden`) are picked through.
   public func pick(at point: SIMD2<Float>, viewportSize: SIMD2<Float>, scene: RenderScene, hiding hidden: Set<UUID> = []) -> UUID? {

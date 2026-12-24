@@ -14,16 +14,19 @@ public struct Chassis: Codable, Equatable, Sendable {
   public let air: AirPush?
   /// Water on all the ground it drives on.
   public let water: RoadWater?
+  /// Which parts show how warm they are.
+  public let heat: HeatColours?
   /// Metres a second it has when the machine already runs, along the frame's own axes.
   public let speed: SIMD3<Float>
   public let feelers: [Feeler]
   public init(
-    _ joint: String, drag: Float = 0, air: AirPush? = nil, water: RoadWater? = nil, speed: SIMD3<Float> = .zero, feelers: [Feeler] = []
+    _ joint: String, drag: Float = 0, air: AirPush? = nil, water: RoadWater? = nil, heat: HeatColours? = nil, speed: SIMD3<Float> = .zero, feelers: [Feeler] = []
   ) {
     self.joint = joint
     self.drag = drag
     self.air = air
     self.water = water
+    self.heat = heat
     self.speed = speed
     self.feelers = feelers
   }

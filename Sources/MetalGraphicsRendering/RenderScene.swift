@@ -157,6 +157,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   /// traces them as one shape, which is much quicker than one by one. It checks that they do stay together.
   /// Set by a pose, never saved.
   public internal(set) var body: SceneBody?
+  /// What a machine's state shows on it. Set by a pose, never saved.
+  public var state: SurfaceState?
   public var transform: SceneTransform
   public var material: SceneMaterial
 

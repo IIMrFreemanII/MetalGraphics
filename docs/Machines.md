@@ -147,6 +147,10 @@ Machine {
   0.7 of the speed at which the tyres float.
 - **`Chassis(…air: AirPush(at:side:front:rear:))`** says where the air pushes, how much it takes hold of from the side, and how much it
   lifts each axle. Without it, `drag` holds back at the centre of mass, whichever way the vehicle points.
+- **`Chassis(…heat: HeatColours("Heat", tyre: "Tyre", disc: "Disc"))`** colours the parts on the wheels' joints whose material has that name
+  while the control is on: tyres from blue at 20 °C over green to red at 120, discs to red at 600. Discs glow from 500 °C on, with it
+  or without. The colours, the glow and a wet road's shine are laid over the material and never saved (`SceneObject.state`). Parts of
+  `Ground` get wet by themselves; `AssemblyPose.flood` wets the scene's ground, for the app that shows it.
 - **`Ground`** is any closed parts of a joint that is no part of the vehicle; a control may turn or slide that joint. Spheres
   are refused. Two that overlap both push, so keep them apart. A vehicle drawn over a slope starts standing on it.
 - **`Differential(ring, left:, right:, holds:, control:)`**: the ring turns at the mean of both, which share its torque. `holds` is

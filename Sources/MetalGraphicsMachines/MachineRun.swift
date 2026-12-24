@@ -24,12 +24,15 @@ public final class MachineRun: @unchecked Sendable {
   private var goal = -1, working = false
   private var watchers = [(Int) -> Void]()
   private let width, size: Int
+  /// The controls that what it does depends on.
+  private let felt: [Int]
 
   public init(_ model: MachineModel, controls: Controls? = nil) throws {
     self.model = model
     solver = try MachineGroup(model)
     width = max(1, model.controls.count)
     size = solver.stateSize
+    felt = model.controls.indices.filter { !model.drawn.contains($0) }
     scratch = .allocate(capacity: width)
     scratch.initialize(repeating: 0)
     let own = model.controls.map(\.value)
@@ -48,7 +51,7 @@ public final class MachineRun: @unchecked Sendable {
       for tick in max(0, first)..<max(count, first, 0) {
         next(tick, scratch)
         let old = inputs[tick / block] + (tick % block) * width
-        guard (0..<width).allSatisfy({ scratch[$0] == old[$0] }) else {
+        guard felt.allSatisfy({ scratch[$0] == old[$0] }) else {
           // The state at this tick came from the controls before it; only the first tick's also comes from its own.
           count = tick == 0 ? 0 : tick + 1
           if count > 0 { for i in 0..<width { old[i] = scratch[i] } }

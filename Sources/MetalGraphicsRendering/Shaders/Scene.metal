@@ -15,6 +15,8 @@ struct SceneInstance {
   float4 params;    // x metallic, y emission strength
   float4 emission;  // rgb emission (display sRGB)
   uint4 flags;      // x selected, y plane, z hovered (the outline pass draws both), w hidden
+  float4 tint;      // a machine's state, which only Studio.metal draws
+  float4 state;
 };
 
 constant constexpr uint kMaxLights = 8;

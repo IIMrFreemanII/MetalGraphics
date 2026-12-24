@@ -18,6 +18,8 @@ public struct MachineModel: Equatable, Sendable {
   public var couplings: [MachineCoupling]
   /// The names and starting values of what steers it, in the order the solver is given them.
   public var controls: [MachineControl]
+  /// Those of `controls` that change how it is drawn and nothing it does. They may change without it starting again.
+  public var drawn: [Int]
   /// The control that says how fast its time runs, or nil for true speed.
   public var timeScale: Int?
   /// Seconds simulated before the first tick, with the controls as they are there.
@@ -38,7 +40,7 @@ public struct MachineModel: Equatable, Sendable {
     base: MachineBase? = nil, chassis: MachineChassis? = nil, bodies: [MachineBody], couplings: [MachineCoupling],
     controls: [MachineControl] = [], timeScale: Int? = nil, settle: Double = 0, running: Int? = nil,
     gravity: SIMD3<Double> = [0, -9.81, 0], longestStep: Double = 5e-5, largestTurn: Double = .pi / 360,
-    manifold: MachineManifold? = nil, cuts: [Int] = [], world: MachineWorld? = nil, driver: MachineDriver? = nil
+    manifold: MachineManifold? = nil, cuts: [Int] = [], world: MachineWorld? = nil, driver: MachineDriver? = nil, drawn: [Int] = []
   ) {
     self.base = base
     self.chassis = chassis
@@ -55,6 +57,7 @@ public struct MachineModel: Equatable, Sendable {
     self.cuts = cuts
     self.world = world
     self.driver = driver
+    self.drawn = drawn
   }
 }
 

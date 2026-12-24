@@ -65,6 +65,9 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - Tyres that warm up (docs/Machines.md ▸ A vehicle): `Tyre(…pressure:lean:heat:)` with `TyreHeat`, and `MachineState.Vehicle.Wheel.warmth`. A tyre without `heat` is as before
 - Brakes that warm up and fade (docs/Machines.md ▸ A vehicle): `Wishbones(…disc:)` with `BrakeDisc`, and `MachineState.Vehicle.Wheel.disc`. Brakes without a disc are as before
 - A wet road and the air from the side (docs/Machines.md ▸ A vehicle): `Chassis(…air:water:)` with `AirPush` and `RoadWater`, and `MachineState.Vehicle.water`. A `Driver` goes slower in the wet
+- What a machine's state shows on its parts (docs/Machines.md ▸ A vehicle): `Chassis(…heat: HeatColours(…))` colours tyres and discs by how warm they are, hot discs glow, and wet ground is dark and mirrors (`SceneObject.state`, `AssemblyPose.flood`)
+- `MachineModel.drawn` names controls that change only how a machine looks: switching one keeps everything its run knows
+- A scene far from the origin is as sharp as one at it. Rays through the picture lost several pixels a few hundred metres out, where a car is after a minute
 - A cylinder whose crankpin points straight down at rest fires half a turn on, as one that points up fires at rest. Before, which of its two turns it fired on hung on a rounding error
 - `AssemblyPose.journey` says how far a vehicle has gone, for a camera to go with it. `AssemblyInstance.bounds` leaves out parts that a control hides
 - Motion blur: `SceneDrawOptions.blends` adds a path-traced sample although objects or the camera have moved, `SceneTransform.mixed(with:_:)`, `RenderScene.unbindRigidPose()`.
