@@ -27,6 +27,7 @@ public enum MachinePart: Codable, Equatable, Sendable {
   case motor(Motor), governor(Governor), brake(Brake), clutch(Clutch), freewheel(Freewheel), cylinder(Cylinder)
   case dogs(Dogs), groove(Groove), notches(Notches), ratchet(Ratchet), road(Road), rider(Rider), follow(Follow)
   case chassis(Chassis), wishbones(Wishbones), antiRollBar(AntiRollBar), rack(SteeringRack), ground(Ground), differential(Differential)
+  case manifold(Manifold), belt(Belt)
 
   /// The joints it acts on. Of two, the first is the one that drives.
   public var joints: [String] {
@@ -62,6 +63,8 @@ public enum MachinePart: Codable, Equatable, Sendable {
     case .rack(let r): [r.joint]
     case .ground(let g): [g.joint]
     case .differential(let d): [d.joint, d.left, d.right]
+    case .manifold: []
+    case .belt(let b): b.joints
     }
   }
 }
@@ -94,6 +97,8 @@ public enum MachinePart: Codable, Equatable, Sendable {
   public static func buildExpression(_ value: Follow) -> [MachinePart] { [.follow(value)] }
   public static func buildExpression(_ value: Chassis) -> [MachinePart] { [.chassis(value)] }
   public static func buildExpression(_ value: Wishbones) -> [MachinePart] { [.wishbones(value)] }
+  public static func buildExpression(_ value: Belt) -> [MachinePart] { [.belt(value)] }
+  public static func buildExpression(_ value: Manifold) -> [MachinePart] { [.manifold(value)] }
   public static func buildExpression(_ value: AntiRollBar) -> [MachinePart] { [.antiRollBar(value)] }
   public static func buildExpression(_ value: SteeringRack) -> [MachinePart] { [.rack(value)] }
   public static func buildExpression(_ value: Ground) -> [MachinePart] { [.ground(value)] }
@@ -205,14 +210,17 @@ public struct Cam: Codable, Equatable, Sendable {
   public let joint, follower: String
   /// How far, in the follower's degrees or metres; and at which angles of the cam.
   public let height, center, duration: Float
+  /// 0 for a pointed cam. Up to 1.5 stays open longer near the top, with a rounder nose: what a flat follower needs.
+  public let fullness: Float?
   public let stiffness, damping: Float
   /// Stiffness is in N/m, or N·m a radian for a rocker.
-  public init(_ joint: String, lifts follower: String, height: Float, center: Float, duration: Float, stiffness: Float = 4e4, damping: Float = 3) {
+  public init(_ joint: String, lifts follower: String, height: Float, center: Float, duration: Float, fullness: Float = 0, stiffness: Float = 4e4, damping: Float = 3) {
     self.joint = joint
     self.follower = follower
     self.height = height
     self.center = center
     self.duration = duration
+    self.fullness = fullness == 0 ? nil : fullness
     self.stiffness = stiffness
     self.damping = damping
   }
@@ -221,7 +229,7 @@ public struct Cam: Codable, Equatable, Sendable {
     var x = degrees - center
     x -= 360 * (x / 360).rounded()
     let s = x / (duration / 2), u = 1 - s * s
-    return abs(s) < 1 ? height * u * u * u : 0
+    return abs(s) < 1 ? height * u * u * u * (1 + (fullness ?? 0) * s * s) : 0
   }
 }
 /// The end of a rocker presses on a slide and may leave it: `arm` metres from its axis, `angle` degrees from square
@@ -238,6 +246,21 @@ public struct Push: Codable, Equatable, Sendable {
     self.stiffness = stiffness
     self.damping = damping
   }
+}
+/// A toothed belt around wheels that turn the same way, in the order in which it runs around them. Tight enough that no length of it
+/// ever hangs: each gives a little both ways, N/m and N·s/m. `pitch` is from tooth to tooth, in metres.
+public struct Belt: Codable, Equatable, Sendable {
+  public let joints: [String], teeth: [Int]
+  public let pitch, stiffness, damping: Float
+  public init(_ joints: [String], teeth: [Int], pitch: Float = 0.008, stiffness: Float = 1.5e6, damping: Float = 200) {
+    self.joints = joints
+    self.teeth = teeth
+    self.pitch = pitch
+    self.stiffness = stiffness
+    self.damping = damping
+  }
+  /// The radius at which it runs around a wheel.
+  public func radius(_ i: Int) -> Float { Float(teeth[i]) * pitch / (2 * .pi) }
 }
 /// A shaft between two joints on one axis, which twists: N·m and N·m·s a radian.
 ///
@@ -378,12 +401,18 @@ public struct Cylinder: Codable, Equatable, Sendable {
   public let throttle, ignition: String?
   /// How far the throttle stays open at 0.
   public let idle: Float
+  /// How many valves each of the two joints stands for.
+  public let valves: Int?
+  /// Its pipes, from the machine's `Manifold` and to its silencer. The throttle is the manifold's then.
+  public let runner, header: Pipe?
+  /// Of two cylinders that are at the top together, 360 for the one that fires a turn later.
+  public let phase: Float?
   /// Numbers to tune it by, by the names in docs/Machines.md.
   public let tuning: [String: Float]
   public init(
     _ piston: String, bore: Float, compression: Float, intake: String? = nil, exhaust: String? = nil, intakeSeat: Float = 0.045,
     exhaustSeat: Float = 0.038, throat: Float = 0.034, throttle: String? = nil, ignition: String? = nil, idle: Float = 0.004,
-    tuning: [String: Float] = [:]
+    valves: Int = 1, runner: Pipe? = nil, header: Pipe? = nil, phase: Float = 0, tuning: [String: Float] = [:]
   ) {
     self.piston = piston
     self.bore = bore
@@ -396,7 +425,38 @@ public struct Cylinder: Codable, Equatable, Sendable {
     self.throttle = throttle
     self.ignition = ignition
     self.idle = idle
+    self.valves = valves == 1 ? nil : valves
+    self.runner = runner
+    self.header = header
+    self.phase = phase == 0 ? nil : phase
     self.tuning = tuning
+  }
+}
+/// A pipe with air in it that has a mass: it goes on when a valve shuts. In metres. `loss` is what its bends and walls take of the
+/// pressure its speed is worth, and `port` the space between it and the valve, m³.
+public struct Pipe: Codable, Equatable, Sendable {
+  public let length, bore, loss, port: Float
+  public init(length: Float, bore: Float, loss: Float = 0.4, port: Float) {
+    self.length = length
+    self.bore = bore
+    self.loss = loss
+    self.port = port
+  }
+}
+/// What cylinders with pipes breathe through together: a throttle, the chamber behind it, m³, and a silencer that holds the exhaust
+/// up by so many bar for each (g/s)².
+public struct Manifold: Codable, Equatable, Sendable {
+  public let volume, throat: Float
+  public let throttle: String?
+  /// How far the throttle stays open at 0.
+  public let idle: Float
+  public let silencer: Float
+  public init(volume: Float, throat: Float, throttle: String? = nil, idle: Float = 0.004, silencer: Float = 0) {
+    self.volume = volume
+    self.throat = throat
+    self.throttle = throttle
+    self.idle = idle
+    self.silencer = silencer
   }
 }
 /// Dogs that lock a gear to the shaft it turns on, once what carries them has gone in far enough along the shaft and one of
@@ -553,11 +613,15 @@ public struct Follow: Codable, Equatable, Sendable {
   public let path: [SIMD2<Float>]?
   /// It goes by how far the leader is ahead of this joint: the small gears in a differential, between a wheel and the ring.
   public let less: String?
-  public init(_ joint: String, _ leader: String, ratio: Float = 1, less: String? = nil) {
+  /// It starts over each time it has gone this far, and stays within half of it to either side: a row of equal teeth or
+  /// links that comes to look the same, as the teeth on a length of belt.
+  public let every: Float?
+  public init(_ joint: String, _ leader: String, ratio: Float = 1, less: String? = nil, every: Float? = nil) {
     self.joint = joint
     self.leader = leader
     self.ratio = ratio
     self.less = less
+    self.every = every
     path = nil
   }
   public init(_ joint: String, _ leader: String, path: [SIMD2<Float>]) {
@@ -566,7 +630,12 @@ public struct Follow: Codable, Equatable, Sendable {
     self.path = path
     ratio = 1
     less = nil
+    every = nil
   }
   /// Its place at a place of its leader, both in their own degrees or metres.
-  public func place(_ leader: Float) -> Float { path.map { smooth($0, leader) } ?? leader * ratio }
+  public func place(_ leader: Float) -> Float {
+    if let path { return smooth(path, leader) }
+    let far = leader * ratio
+    return every.map { far - $0 * (far / $0).rounded() } ?? far
+  }
 }

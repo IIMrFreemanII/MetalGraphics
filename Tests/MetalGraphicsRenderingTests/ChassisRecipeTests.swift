@@ -156,6 +156,16 @@ final class ChassisRecipeTests: XCTestCase {
     }
     let frame = try matrix(pose, "frame")
     XCTAssertLessThan(simd_distance(position(frame), SIMD3<Float>(end.place) + [0, 0.2, 0]), 1e-4)
+    XCTAssertLessThan(simd_distance(try XCTUnwrap(pose.journey), SIMD3<Float>(end.place)), 1e-6)
+    // On an object that is turned and moved it goes where that points.
+    var root = SceneObject(shape: .cube)
+    root.transform = SceneTransform(position: [3, 1, 2], rotation: [0, 90, 0])
+    let aside = try self.pose(Car(), ["drive": 0.5])
+    let from = point(root.transform.matrix, [0, 0.2, 0])
+    aside.evaluate(root.transform, tick: 240)
+    let gone = try XCTUnwrap(aside.journey)
+    XCTAssertLessThan(simd_distance(gone, position(try matrix(aside, "frame")) - from), 1e-4)
+    XCTAssertLessThan(gone.z, -0.5)
   }
 
   /// Its driveline starts at the speed that goes with its wheels.

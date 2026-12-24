@@ -349,6 +349,9 @@ final class MachineRecipeTests: XCTestCase {
     whole.evaluate(root.transform, tick: 60)
     XCTAssertEqual(whole.displayedObjects.map(\.name), [whole.objects[1].name])
     XCTAssertEqual(whole.matrix(for: "wheel"), turned)
+    // The view of it leaves out what is not shown.
+    XCTAssertEqual(try XCTUnwrap(AssemblyInstance(definition, overrides: ["Cutaway": 1]).bounds).max.y, 0.025, accuracy: 1e-5)
+    XCTAssertEqual(try XCTUnwrap(AssemblyInstance(definition).bounds).max.y, 0.05, accuracy: 1e-5)
     XCTAssertThrowsError(try AssemblyDefinition(source: "test", recipe: Assembly("Shown") {
       Joint("wheel")
       Part("rim", .box, on: "wheel", when: "Cut")
@@ -497,6 +500,39 @@ final class MachineRecipeTests: XCTestCase {
         XCTAssertTrue($0.localizedDescription.contains(text), $0.localizedDescription)
       }
     }
+  }
+
+  /// A row of teeth on a belt goes along with it and starts over at every tooth, so that it never leaves its place.
+  func testARowOfTeethStartsOver() throws {
+    let belt = Belt(["crank", "cam"], teeth: [20, 40])
+    func recipe(_ every: Float) -> Assembly {
+      Assembly("Belt") {
+        Joint("crank", axis: [0, 0, 1])
+        Joint("cam", at: [0, 0.3, 0], axis: [0, 0, 1])
+        Joint("teeth", at: [0.1, 0.1, 0], axis: [0, 1, 0], kind: .slide)
+        Part("small", .box, on: "crank", size: [0.05, 0.05, 0.05])
+        Part("large", .box, on: "cam", size: [0.05, 0.05, 0.05])
+        Part("tooth", .box, on: "teeth", size: [0.01, 0.01, 0.01])
+        Machine {
+          Motor("crank", torque: 1, rpm: 500)
+          belt
+          Follow("teeth", "crank", ratio: belt.radius(0) * .pi / 180, every: every)
+        }
+      }
+    }
+    let definition = try AssemblyDefinition(source: "", recipe: recipe(belt.pitch))
+    let root = SceneObject(shape: .cube), pose = try AssemblyPose(AssemblyInstance(definition), root: root)
+    var seen = Set<Int>()
+    for tick in stride(from: 0, to: 240, by: 7) {
+      pose.evaluate(root.transform, tick: tick)
+      let state = try XCTUnwrap(pose.machineState?.positions), y = try XCTUnwrap(pose.matrix(for: "teeth")).columns.3.y - 0.1
+      let run = try XCTUnwrap(state["crank"]) * .pi / 180 * Double(belt.radius(0))
+      XCTAssertEqual(Double(y), run.remainder(dividingBy: Double(belt.pitch)), accuracy: 2e-6)
+      XCTAssertEqual(try XCTUnwrap(state["cam"]) * 2, try XCTUnwrap(state["crank"]), accuracy: 0.05)
+      seen.insert(Int((y * 1000).rounded()))
+    }
+    XCTAssertGreaterThan(seen.count, 6)
+    XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: recipe(0))) { XCTAssertTrue($0.localizedDescription.contains("starts over"), $0.localizedDescription) }
   }
 
   /// Corners that are almost straight make no hairs that a mesh refuses.

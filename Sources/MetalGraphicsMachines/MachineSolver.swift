@@ -13,7 +13,7 @@ public final class MachineSolver {
   /// How many numbers a state has.
   public let stateSize: Int
   // Places in the state.
-  let oU, oA, oF, oS, oBase, oGas, oHook, oRide, oTime: Int
+  let oU, oA, oF, oS, oBase, oGas, oShared, oHook, oRide, oTime: Int
   let state: UnsafeMutablePointer<Double>
   let bodies: UnsafeMutablePointer<BodyPlan>
   let rows: UnsafeMutablePointer<RowPlan>
@@ -100,7 +100,8 @@ public final class MachineSolver {
     oS = oF + nr
     oBase = oS + nr
     oGas = oBase + (moving ? 7 : 0)
-    oHook = oGas + plan.cylinders.count * CylinderPlan.stateSize
+    oShared = oGas + plan.cylinders.count * CylinderPlan.stateSize
+    oHook = oShared + (model.manifold == nil ? 0 : 3)
     oRide = oHook + plan.ratchets.count
     oTime = oRide + (plan.rider == nil ? 0 : Ride.size)
     stateSize = oTime + 1
@@ -535,6 +536,7 @@ public final class MachineSolver {
     }
     for r in 0..<nr { state[oF + r] = push[r] / rows[r].theta / h }
     for g in grounds { fromGround += g.axis * push[g.row] }
+    if let m = model.manifold { breathe(m, h) }
     for i in 0..<plan.cylinders.count { burn(i, h) }
     state[oTime] += h
     steps += 1
@@ -1206,6 +1208,8 @@ public final class MachineSolver {
   // MARK: Gas
 
   static let airGas = 287.0, airTemperature = 300.0, airPressure = 1e5, airDensity = 1.2
+  /// What flows back into a cylinder from its exhaust.
+  static let exhaustTemperature = 700.0
   // The heat capacity of the gas at constant volume rises with its temperature.
   static let c0 = 700.0, c1 = 0.13, fuelHeat = 44e6
   @inline(__always) static func energy(_ t: Double) -> Double { c0 * t + c1 / 2 * t * t }
@@ -1219,12 +1223,23 @@ public final class MachineSolver {
     g[0] = mass
     g[1] = mass * Self.energy(Self.airTemperature)
     g[2] = mass
-    g[3] = Self.airPressure * plan.spec.plenum / (Self.airGas * Self.airTemperature)
+    g[3] = Self.airPressure * plan.before / (Self.airGas * Self.airTemperature)
     g[5] = -1
     g[6] = volume
     g[7] = Self.airPressure
     g[14] = Self.airTemperature
-    let angle = (state[bodies[rod.crank].freedom] - rod.topAngle) * 180 / .pi
+    for k in 19..<CylinderPlan.stateSize { g[k] = 0 }
+    g[23] = g[3]
+    if plan.behind > 0 {
+      g[20] = Self.airPressure * plan.behind / (Self.airGas * Self.exhaustTemperature)
+      g[21] = g[20] * Self.energy(Self.exhaustTemperature)
+    }
+    if model.manifold != nil {
+      state[oShared] = Self.airPressure * chamber / (Self.airGas * Self.airTemperature)
+      state[oShared + 1] = 0
+      state[oShared + 2] = state[oShared]
+    }
+    let angle = (state[bodies[rod.crank].freedom] - rod.topAngle) * 180 / .pi + plan.spec.phase
     g[17] = angle - (angle / 720).rounded() * 720
   }
   @inline(__always) private func volume(_ g: CylinderPlan, _ rod: RodPlan, _ q: Double) -> Double {
@@ -1253,6 +1268,54 @@ public final class MachineSolver {
     return area * high / (airGas * t).squareRoot() * a * (2 * k / (k - 1) * max(0, 1 - r / a)).squareRoot()
   }
 
+  private var chamber: Double { plan.chamber + (model.manifold?.volume ?? 0) }
+  /// Air through the shared throttle, and along each cylinder's pipes. What is in a pipe moves as one piece.
+  private func breathe(_ m: MachineManifold, _ h: Double) {
+    let inlet = Self.airGas * Self.airTemperature, space = chamber, s = state + oShared
+    let open = m.throttle.map { min(1, max(0, acting[$0])) } ?? 1
+    let throat = .pi * m.throat * m.throat / 4 * (m.idle + (1 - m.idle) * (1 - cos(open * .pi / 2)))
+    var pressure = s[0] * inlet / space
+    if pressure < Self.airPressure {
+      let f = min(Self.flow(Self.airPressure, Self.airTemperature, pressure, throat * 0.8) * h, (1 - pressure / Self.airPressure) * Self.airPressure * space / inlet)
+      s[0] += f
+      s[2] += f
+    } else {
+      let f = min(Self.flow(pressure, Self.airTemperature, Self.airPressure, throat * 0.8) * h, (1 - Self.airPressure / pressure) * s[0])
+      s[2] -= f * s[2] / s[0]
+      s[0] -= f
+    }
+    pressure = s[0] * inlet / space
+    let back = Self.airPressure + m.silencer * 1e5 * s[1] * s[1]
+    var out = 0.0
+    for i in 0..<plan.cylinders.count {
+      let g = state + oGas + i * CylinderPlan.stateSize, c = gases[i]
+      if let p = c.spec.runner {
+        let port = g[3] * inlet / c.before
+        g[19] = Self.push(g[19], from: pressure, to: port, density: max(pressure, port) / inlet, p, h)
+        let f = max(-g[3] * 0.2, min(s[0] * 0.2, g[19] * h)), clean = f * (f > 0 ? s[2] / s[0] : g[23] / g[3])
+        s[0] -= f
+        s[2] -= clean
+        g[3] += f
+        g[23] += clean
+      }
+      if let p = c.spec.header {
+        let t = Self.temperature(g[21] / g[20]), port = g[20] * Self.airGas * t / c.behind
+        g[22] = Self.push(g[22], from: port, to: back, density: g[20] / c.behind, p, h)
+        let f = max(-g[20] * 0.2, min(g[20] * 0.2, g[22] * h))
+        g[20] -= f
+        g[21] = max(g[20] * Self.energy(200), g[21] - f * Self.enthalpy(f > 0 ? t : Self.exhaustTemperature))
+        out += f
+      }
+    }
+    s[1] += (max(0, out) / h * 1000 - s[1]) * min(1, h / 0.004)
+  }
+  /// The flow in a pipe a step on, kg/s, by the pressure at its ends less what its walls and bends take.
+  @inline(__always) private static func push(_ f: Double, from a: Double, to b: Double, density: Double, _ p: MachinePipe, _ h: Double) -> Double {
+    // What it loses by its own speed is taken as it is after the step, so that it cannot turn the flow round.
+    let next = f + h * p.area / p.length * (a - b)
+    return next / (1 + h * p.loss * abs(f) / (2 * density * p.area * p.length))
+  }
+
   /// Moves one cylinder's gas on: flow through throttle and valves, the burn, and heat to the walls.
   private func burn(_ i: Int, _ h: Double) {
     let g = state + oGas + i * CylinderPlan.stateSize, c = gases[i], spec = c.spec, tune = spec.tuning, rod = rods[c.rod]
@@ -1260,54 +1323,69 @@ public final class MachineSolver {
     let v1 = volume(c, rod, q), p = g[7], t = g[14], inlet = Self.airGas * Self.airTemperature
     var filled = 0.0, heat = 0.0, fresh = 0.0
     let part = g[2] / g[0]
-    var plenum = g[3] * inlet / spec.plenum
+    let several = Double(spec.valves)
+    var plenum = g[3] * inlet / c.before
     if let valve = spec.intake {
-      let area = tune.discharge * min(.pi * spec.intakeSeat * max(0, position[valve]), c.intakeMost)
+      let area = tune.discharge * min(.pi * spec.intakeSeat * max(0, position[valve]) * several, c.intakeMost)
       if area > 0 {
         if plenum > p {
           let f = min(Self.flow(plenum, Self.airTemperature, p, area) * h, g[3] * 0.2)
+          let clean = f * g[23] / g[3]
           filled += f
-          fresh += f
+          fresh += clean
           heat += f * Self.enthalpy(Self.airTemperature)
           g[3] -= f
+          g[23] -= clean
         } else {
           let f = min(Self.flow(p, t, plenum, area) * h, g[0] * 0.2)
           filled -= f
           fresh -= f * part
           heat -= f * Self.enthalpy(t)
           g[3] += f
+          g[23] += f * part
         }
       }
     }
     if let valve = spec.exhaust {
-      let area = tune.discharge * min(.pi * spec.exhaustSeat * max(0, position[valve]), c.exhaustMost)
+      let area = tune.discharge * min(.pi * spec.exhaustSeat * max(0, position[valve]) * several, c.exhaustMost)
       if area > 0 {
-        let back = Self.airPressure + tune.silencer * 1e5 * g[16] * g[16]
+        let piped = c.behind > 0, hot = piped ? Self.temperature(g[21] / g[20]) : Self.exhaustTemperature
+        let back = piped ? g[20] * Self.airGas * hot / c.behind : Self.airPressure + tune.silencer * 1e5 * g[16] * g[16]
         var out = 0.0
         if p > back {
           out = min(Self.flow(p, t, back, area) * h, g[0] * 0.2)
           filled -= out
           fresh -= out * part
           heat -= out * Self.enthalpy(t)
+          if piped {
+            g[20] += out
+            g[21] += out * Self.enthalpy(t)
+          }
         } else {
-          let f = min(Self.flow(back, 700, p, area) * h, g[0] * 0.2)
+          let f = min(Self.flow(back, hot, p, area) * h, g[0] * 0.2, piped ? g[20] * 0.2 : .infinity)
           filled += f
-          heat += f * Self.enthalpy(700)
+          heat += f * Self.enthalpy(hot)
+          if piped {
+            g[20] -= f
+            g[21] -= f * Self.enthalpy(hot)
+          }
         }
         g[16] += (out / h * 1000 - g[16]) * min(1, h / 0.004)
       } else { g[16] -= g[16] * min(1, h / 0.004) }
     }
-    plenum = g[3] * inlet / spec.plenum
+    plenum = g[3] * inlet / c.before
     let open = spec.throttle.map { min(1, max(0, acting[$0])) } ?? 1
     let throat = c.throatArea * (spec.idle + (1 - spec.idle) * (1 - cos(open * .pi / 2))) * tune.discharge
-    if plenum < Self.airPressure {
-      g[3] += min(Self.flow(Self.airPressure, Self.airTemperature, plenum, throat) * h, (1 - plenum / Self.airPressure) * Self.airPressure * spec.plenum / inlet)
+    if spec.runner == nil, plenum < Self.airPressure {
+      let f = min(Self.flow(Self.airPressure, Self.airTemperature, plenum, throat) * h, (1 - plenum / Self.airPressure) * Self.airPressure * spec.plenum / inlet)
+      g[3] += f
+      g[23] += f
     }
 
     // The spark, once every two turns, and the burn that follows it.
     let rpm = abs(w) * 60 / (2 * .pi)
     var released = 0.0
-    var angle = (q - rod.topAngle) * 180 / .pi
+    var angle = (q - rod.topAngle) * 180 / .pi + spec.phase
     let advance = tune.sparkIdle + tune.sparkMore * min(1, max(0, (rpm - tune.sparkFrom) / (tune.sparkFull - tune.sparkFrom)))
     if g[5] >= 0 {
       let done = angle - g[8]
@@ -1383,7 +1461,7 @@ public final class MachineSolver {
       cylinders: (0..<plan.cylinders.count).map {
         let g = state + oGas + $0 * CylinderPlan.stateSize
         return .init(
-          pressure: g[7], temperature: g[14], burning: g[5] >= 0 && g[5] < 0.99, intake: g[3] * Self.airGas * Self.airTemperature / gases[$0].spec.plenum,
+          pressure: g[7], temperature: g[14], burning: g[5] >= 0 && g[5] < 0.99, intake: g[3] * Self.airGas * Self.airTemperature / gases[$0].before,
           mass: g[0])
       })
   }

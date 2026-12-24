@@ -24,6 +24,8 @@ public struct MachineModel: Equatable, Sendable {
   /// The longest step in seconds, and the largest turn of a shaft whose load depends on its angle.
   public var longestStep: Double
   public var largestTurn: Double
+  /// What its cylinders breathe through together.
+  public var manifold: MachineManifold?
   /// The shafts, by their place in `couplings`, at which `MachineGroup` takes it apart: what is on either side of them
   /// goes at its own pace.
   public var cuts: [Int]
@@ -31,7 +33,8 @@ public struct MachineModel: Equatable, Sendable {
   public init(
     base: MachineBase? = nil, chassis: MachineChassis? = nil, bodies: [MachineBody], couplings: [MachineCoupling],
     controls: [MachineControl] = [], timeScale: Int? = nil, settle: Double = 0, running: Int? = nil,
-    gravity: SIMD3<Double> = [0, -9.81, 0], longestStep: Double = 5e-5, largestTurn: Double = .pi / 360, cuts: [Int] = []
+    gravity: SIMD3<Double> = [0, -9.81, 0], longestStep: Double = 5e-5, largestTurn: Double = .pi / 360,
+    manifold: MachineManifold? = nil, cuts: [Int] = []
   ) {
     self.base = base
     self.chassis = chassis
@@ -44,6 +47,7 @@ public struct MachineModel: Equatable, Sendable {
     self.gravity = gravity
     self.longestStep = longestStep
     self.largestTurn = largestTurn
+    self.manifold = manifold
     self.cuts = cuts
   }
 }
@@ -170,10 +174,13 @@ public struct GearMesh: Equatable, Sendable {
 /// step in the speed or the acceleration. In radians of the cam and units of the follower's joint.
 public struct CamLift: Equatable, Sendable {
   public var height, center, duration: Double
-  public init(height: Double, center: Double, duration: Double) {
+  /// 0 for a pointed cam. Up to 1.5 stays open longer near the top, with a rounder nose.
+  public var fullness: Double
+  public init(height: Double, center: Double, duration: Double, fullness: Double = 0) {
     self.height = height
     self.center = center
     self.duration = duration
+    self.fullness = fullness
   }
   @inline(__always) public func value(_ angle: Double) -> (lift: Double, slope: Double) {
     var x = angle - center
@@ -181,7 +188,8 @@ public struct CamLift: Equatable, Sendable {
     let half = duration / 2, s = x / half
     guard s > -1, s < 1 else { return (0, 0) }
     let u = 1 - s * s
-    return (height * u * u * u, -6 * height * s * u * u / half)
+    let full = 1 + fullness * s * s
+    return (height * u * u * u * full, height * s * u * u * (2 * fullness * u - 6 * full) / half)
   }
 }
 
@@ -319,6 +327,8 @@ public enum MachineCoupling: Equatable, Sendable {
   case push(Int, slide: Int, arm: Double, angle: Double, lash: Double, stiffness: Double, damping: Double)
   /// A shaft that twists, or a slide's link that gives, between two joints.
   case shaft(Int, Int, stiffness: Double, damping: Double)
+  /// One free length of a toothed belt between two wheels of these radii, tight enough never to hang: N/m and N·s/m.
+  case belt(Int, Int, radii: SIMD2<Double>, stiffness: Double, damping: Double)
   /// Pulls its joint towards zero with preload + rate × position.
   case spring(Int, rate: Double, preload: Double, damping: Double)
   /// An end stop: the position is never below (`above` false) or above the limit.
@@ -363,6 +373,7 @@ public enum MachineCoupling: Equatable, Sendable {
     case .cam(let a, let b, _, _, _): "cam " + n(a) + " " + n(b)
     case .push(let a, let b, _, _, _, _, _): "push " + n(a) + " " + n(b)
     case .shaft(let a, let b, _, _): "shaft " + n(a) + " " + n(b)
+    case .belt(let a, let b, _, _, _): "belt " + n(a) + " " + n(b)
     case .spring(let a, _, _, _): "spring " + n(a)
     case .stop(let a, _, _, _, _): "stop " + n(a)
     case .friction(let a, _, _): "friction " + n(a)
@@ -396,8 +407,15 @@ public struct MachineCylinder: Equatable, Sendable {
   public var throat: Double
   /// How far the throttle stays open at 0, as a part of its bore's area.
   public var idle: Double
-  /// The space between throttle and valve, m³.
+  /// The space between throttle and valve, m³. With a `runner` that between the pipe and the valve.
   public var plenum: Double
+  /// The pipes to its valves and away from them. Air in them has a mass: it goes on when a valve shuts, and packs what is
+  /// before it. The one to it comes from the machine's `manifold`, whose throttle takes the place of its own.
+  public var runner, header: MachinePipe?
+  /// How many valves each of the two slides stands for.
+  public var valves = 1
+  /// 0, or 360 when it fires at the other of the two tops of its cycle.
+  public var phase = 0.0
   public var tuning: CylinderTuning
   public init(
     crank: Int, piston: Int, bore: Double, compression: Double, intake: Int? = nil, exhaust: Int? = nil,
@@ -418,6 +436,36 @@ public struct MachineCylinder: Equatable, Sendable {
     self.idle = idle
     self.plenum = plenum
     self.tuning = tuning
+  }
+}
+
+/// A pipe with a length and a cross-section in m and m², and what of its pressure is lost on the way, in parts of the pressure
+/// that its speed is worth. `port` is the space between it and the valve, m³, for the one that leads away.
+public struct MachinePipe: Equatable, Sendable {
+  public var length, area, loss, port: Double
+  public init(length: Double, area: Double, loss: Double = 0.4, port: Double = 8e-5) {
+    self.length = length
+    self.area = area
+    self.loss = loss
+    self.port = port
+  }
+}
+
+/// What the cylinders of an engine share: one throttle, the chamber behind it that their pipes start from, and one silencer.
+public struct MachineManifold: Equatable, Sendable {
+  /// The throttle's bore and the chamber, m and m³.
+  public var throat, volume: Double
+  /// How far the throttle stays open at 0, as a part of its bore's area.
+  public var idle: Double
+  public var throttle: Int?
+  /// Back pressure in bar for each (g/s)² of all of them.
+  public var silencer: Double
+  public init(throat: Double, volume: Double, idle: Double = 0.004, throttle: Int? = nil, silencer: Double = 0) {
+    self.throat = throat
+    self.volume = volume
+    self.idle = idle
+    self.throttle = throttle
+    self.silencer = silencer
   }
 }
 

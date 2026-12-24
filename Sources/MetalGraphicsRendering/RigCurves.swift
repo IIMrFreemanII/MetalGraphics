@@ -106,7 +106,7 @@ extension AssemblyInstance {
 }
 
 extension AssemblyInstance {
-  /// The box around every part at the start of the timeline, before the object's own transform.
+  /// The box around every part shown at the start of the timeline, before the object's own transform.
   public var bounds: (min: SIMD3<Float>, max: SIMD3<Float>)? {
     let root = SceneObject(shape: .cube)
     guard let pose = try? AssemblyPose(self, root: root, still: true) else { return nil }
@@ -114,7 +114,7 @@ extension AssemblyInstance {
     var meshes = [UUID: (min: SIMD3<Float>, max: SIMD3<Float>)]()
     var low = SIMD3<Float>(repeating: .infinity)
     var high = -low
-    for part in pose.objects {
+    for part in pose.displayedObjects {
       var box = (min: SIMD3<Float>(repeating: -0.5), max: SIMD3<Float>(repeating: 0.5))
       if let mesh = part.mesh {
         box = meshes[mesh.id] ?? mesh.bounds

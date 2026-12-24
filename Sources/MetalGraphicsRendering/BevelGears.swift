@@ -64,7 +64,7 @@ public struct BevelGear: Codable, Equatable, Sendable {
     let c = cone, step = 2 * .pi / Double(teeth), zero = c.half + Self.involute(c.pitch, c.base)
     func half(_ a: Double) -> Double { zero - Self.involute(a, c.base) }
     // The corner at the bottom is round: a quarter of a module, or what the space has.
-    let space = (step / 2 - zero) * sin(max(c.base, c.root)), round = min(0.28 * Double(module) / c.distance, max(0, space) * 0.9)
+    let low = max(c.base, c.root), space = (step / 2 - half(low)) * sin(low), round = min(0.28 * Double(module) / c.distance, max(0, space) * 0.9)
     let start = max(c.base, c.root + round)
     var side = [SIMD2<Double>]()
     let foot = half(start), corner = round / sin(c.root + round / 2)
