@@ -63,6 +63,7 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - `Driver` (docs/Machines.md ▸ Somebody at the wheel): holds a speed, shifts, and follows a `DrivePath`, saved as `SceneObject.path`
 - A `Driver` without a path holds the direction they have while nobody steers, and pulls away with no more revs than the speed needs. A vehicle whose wheels all begin over objects marked as ground falls off their edge (`MachineWorld.ends`); before, level ground lay under everything. `Cylinder(tuning: ["leak": …])` lets gas past the rings
 - Tyres that warm up (docs/Machines.md ▸ A vehicle): `Tyre(…pressure:lean:heat:)` with `TyreHeat`, and `MachineState.Vehicle.Wheel.warmth`. A tyre without `heat` is as before
+- Brakes that warm up and fade (docs/Machines.md ▸ A vehicle): `Wishbones(…disc:)` with `BrakeDisc`, and `MachineState.Vehicle.Wheel.disc`. Brakes without a disc are as before
 - A cylinder whose crankpin points straight down at rest fires half a turn on, as one that points up fires at rest. Before, which of its two turns it fired on hung on a rounding error
 - `AssemblyPose.journey` says how far a vehicle has gone, for a camera to go with it. `AssemblyInstance.bounds` leaves out parts that a control hides
 - Motion blur: `SceneDrawOptions.blends` adds a path-traced sample although objects or the camera have moved, `SceneTransform.mixed(with:_:)`, `RenderScene.unbindRigidPose()`.
