@@ -1,11 +1,15 @@
 import MetalGraphicsMachines
 import simd
 
-/// What a vehicle has left behind where it is shown: marks on the road. Never saved.
+/// What a vehicle has left behind where it is shown: marks on the road, and smoke over it. Never saved.
 public struct RoadTraces: Equatable, Sendable {
   let trail: SkidTrail
   /// How many of the trail's marks there are by now.
   public let marks: Int
+  /// What there is of smoke now, in the ground's space.
+  public let smoke: [SmokePuff]
+  /// The time in seconds while there is smoke, which moves on in itself; else 0.
+  let seconds: Float
   /// From the ground's space, in metres, into the scene.
   let place: simd_float4x4
 
@@ -16,5 +20,5 @@ public struct RoadTraces: Equatable, Sendable {
     return all
   }
 
-  public static func == (a: Self, b: Self) -> Bool { a.trail === b.trail && a.marks == b.marks && a.place == b.place }
+  public static func == (a: Self, b: Self) -> Bool { a.trail === b.trail && a.marks == b.marks && a.place == b.place && a.seconds == b.seconds && a.smoke == b.smoke }
 }

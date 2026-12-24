@@ -156,6 +156,11 @@ Machine {
   `AssemblyPose.leaveTraces` puts them into the scene (`RenderScene.traces`, never saved); they lie on what is marked as ground, on
   level planes where nothing is, and on parts of `Ground`. Live and traced shaders look them up by squares of 12.5 cm: 0.2 ms at
   1920 × 1080 for a stop or a doughnut, 1.2 ms where dozens of faint ones lie over each other, nothing without marks.
+- **They smoke, too** (`MachineRun.smoke(at:into:)`, `TyreSmoke`): a puff every 0.05 s from each tyre whose rubber crumbles, as thick as
+  its work. It is thrown after the wheel, stopped by the air, rises, grows and is gone in 3.4 s; it depends only on what the tyres did in
+  that time. `leaveTraces` puts it into the scene as at most 256 soft balls. The shaders add them up along each ray, in front of what is
+  drawn there: at 1920 × 1080 a burnout takes 0.7 ms live from 8 m and 1.0 from within, 2 to 4 ms more for each sample of a path traced
+  picture. It casts no shadow, and does not show in the mirrors of the live viewport.
 - **`Ground`** is any closed parts of a joint that is no part of the vehicle; a control may turn or slide that joint. Spheres
   are refused. Two that overlap both push, so keep them apart. A vehicle drawn over a slope starts standing on it.
 - **`Differential(ring, left:, right:, holds:, control:)`**: the ring turns at the mean of both, which share its torque. `holds` is

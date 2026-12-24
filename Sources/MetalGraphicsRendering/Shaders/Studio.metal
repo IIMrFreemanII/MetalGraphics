@@ -60,7 +60,9 @@ struct Trail { float4x4 into; device const SkidMark* marks; device const SkidLin
 // `inverseVP` is seen from the camera, without its place: see `sightline`.
 struct Config {
  float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; float4 screen;
- uint4 traces; device const Trail* trails;  // x how many trails of marks
+ // x how many trails of marks; y how many groups of smoke there are, z how many puffs, and w its time in seconds. `veil` is where
+ // the picture shows some: the first pixel and how many. See SmokeVeil.
+ uint4 traces; device const Trail* trails; device const float4* smoke; texture3d<float> wisps; uint4 veil;
 };
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
@@ -396,14 +398,15 @@ static uint3 scramble(uint3 v) {
  return v;
 }
 static float3 hash(int3 c) { return float3(scramble(uint3(c))>>8u)*(1.0f/16777216.0f); }
-static float wave(float3 p) {
+// `mask` makes it repeat, after a power of two of cells less one.
+static float wave(float3 p,int mask=-1) {
  float3 i=floor(p), f=p-i, u=f*f*f*(f*(f*6-15)+10);
  int3 c=int3(i);
  float x[4];
  for(int k=0;k<4;k++) {
   int3 a=int3(0,k&1,k>>1);
   float3 g=f-float3(a);
-  x[k]=mix(dot(hash(c+a)*2-1,g),dot(hash(c+a+int3(1,0,0))*2-1,g-float3(1,0,0)),u.x);
+  x[k]=mix(dot(hash((c+a)&mask)*2-1,g),dot(hash((c+a+int3(1,0,0))&mask)*2-1,g-float3(1,0,0)),u.x);
  }
  return mix(mix(x[0],x[1],u.y),mix(x[2],x[3],u.y),u.z);
 }
@@ -1082,6 +1085,71 @@ static float3 F0(Mat m) { float r=(m.ior-1)/(m.ior+1); return mix(float3(r*r),m.
 static float3 fresnel(float3 f,float cosA) { return f+(1-f)*pow(1-saturate(cosA),5.f); }
 // The same for light from all around: a rough surface gathers less of it at a flat angle.
 static float3 sheen(Mat m,float cosA) { float3 f=F0(m); return f+max(1-m.rough-f,0.f)*pow(1-saturate(cosA),5.f); }
+// How thick smoke is from place to place: a cube of 64 that repeats, for 0 to 2.5 times as much.
+kernel void studioWisps(texture3d<float,access::write> output [[texture(0)]],uint3 at [[thread_position_in_grid]]) {
+ float3 p=(float3(at)+0.5f)/64;
+ float sum=wave(p*8,7)+0.55f*wave(p*16+0.5f,15)+0.3f*wave(p*32+0.25f,31);
+ output.write(float4(mix(0.2f,2.4f,smoothstep(0.28f,0.72f,0.5f+0.46f*sum))/2.5f),at);
+}
+constexpr sampler WISPS(filter::linear,address::repeat);
+// What smoke lets through on the way from `o` along `d` to `far`, and the light that it sends back itself.
+struct Haze { float3 light; float left; };
+// The way through a ball that is (1-r²)² dense, from its middle: `k` is how much of 1 is left for the way at that distance from the middle.
+static float inside(float k,float t) { float s=t*t; return t*(k*k+s*(-2.f/3*k+0.2f*s)); }
+// How far a ray goes that hits nothing: no infinity, which fast maths may take for anything.
+constant float NOTHING=1e6;
+// What a ray has gone through: how much, that times how far away and which way out it was.
+struct Gone { float sum=0, at=0; float3 n=0; };
+static void through(thread Gone& g,float4 p,float3 o,float3 d,float far,constant Config& c) {
+ half2 more=as_type<half2>(p.w);
+ float3 way=p.xyz-o;
+ float s=dot(way,d), over=1/float(more.x);
+ float3 off=(s*d-way)*over;
+ float k=1-length_squared(off);
+ if(k<=0) return;
+ float most=sqrt(k), from=clamp(-s*over,-most,most), to=clamp((far-s)*over,-most,most);
+ if(to<=from) return;
+ // All puffs share one pattern, each where the ray is in it. It rises with them. A turn hides that it repeats after 2.3 m.
+ const float3x3 turned=float3x3(float3(0.36f,0.48f,-0.8f),float3(-0.8f,0.6f,0),float3(0.48f,0.64f,0.6f))*0.44f;
+ float3 here=o+d*(s+0.5f*(from+to)*more.x)-float3(0,0.45f*as_type<float>(c.traces.w),0);
+ float depth=2.5f*more.y*(inside(k,to)-inside(k,from))*c.wisps.sample(WISPS,turned*here,level(0)).x;
+ g.sum+=depth;
+ g.at+=depth*s;
+ g.n+=depth*(off+from*d);
+}
+static Haze lit(Gone g,float3 o,float3 d,constant Frame& f,constant Config& c,device const Images& pixels) {
+ if(g.sum<0.001f) return {float3(0),1};
+ float3 p=o+d*(g.at/g.sum), n=g.n/max(length(g.n),1e-5f);
+ // Light goes about in it so much that the far side is not dark.
+ float3 light=env(normalize(n+float3(0,0.5f,0)),c,pixels);
+ for(uint i=0;i<f.counts.x;i++) {
+  Light l=f.lights[i];
+  float3 wi=l.dir.xyz, power=linearRGB(l.power.xyz)*l.power.w;
+  if(l.pk.w!=0) {
+   float3 delta=l.pk.xyz-p;
+   float dist=max(length(delta),0.1f);
+   wi=delta/dist; power/=dist*dist;
+   if(l.pk.w==2) power*=smoothstep(l.dir.w,l.params.y,dot(-wi,l.dir.xyz));
+   if(l.pk.w==3) power*=saturate(dot(-wi,l.dir.xyz))/M_PI_F;
+  }
+  light+=power*(0.55f+0.45f*dot(n,wi))/M_PI_F;
+ }
+ return {0.85f*light,exp(-g.sum)};
+}
+static Haze haze(float3 o,float3 d,float far,constant Frame& f,constant Config& c,device const Images& pixels) {
+ Gone gone;
+ for(uint g=0;g<c.traces.y;g++) {
+  float4 b=c.smoke[g];
+  float3 to=b.xyz-o;
+  float s=dot(to,d);
+  if(s<-b.w || s>far+b.w || length_squared(to-s*d)>b.w*b.w) continue;
+  uint end=min(16*g+16,c.traces.z);
+  for(uint i=16*g;i<end;i++) through(gone,c.smoke[c.traces.y+i],o,d,far,c);
+ }
+ return lit(gone,o,d,f,c,pixels);
+}
+// The same over what the viewport shows already.
+static float3 veiled(float3 shown,Haze h,constant Config& c) { return h.left<0.999f ? mix(display(h.light,c.optical.x,c.look.x),shown,h.left) : shown; }
 // Whether a surface mirrors enough for the patterns in its reflection to be seen. How much of what is
 // `away` metres off runs together in it, as a power of two of FINEST.
 static bool mirrors(Mat m,float3 n,float3 view) {
@@ -1568,10 +1636,57 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
  float3 o,d;
  sightline((float2(xy)+0.5f)/float2(output.get_width(),output.get_height()),f,c,o,d);
  Hit h;
- if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests)) { output.write(float4(0.115f,0.14f,0.18f,1),xy); return; }
+ if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests)) {
+  float3 none=float3(0.115f,0.14f,0.18f);
+  output.write(float4(c.traces.y ? veiled(none,haze(o,d,NOTHING,f,c,pixels),c) : none,1),xy);
+  return;
+ }
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
- output.write(light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory),xy);
+ float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory);
+ if(c.traces.y) shown.xyz=veiled(shown.xyz,haze(o,d,distance(o,h.p),f,c,pixels),c);
+ output.write(shown,xy);
+}
+
+// Smoke over a viewport that is drawn, in front of what the depth says. A tile of pixels finds together which puffs any of its rays could
+// meet, as bits.
+kernel void studioSmoke(constant Frame& f [[buffer(1)]],constant Config& c [[buffer(9)]],device const Images& pixels [[buffer(11)]],
+ texture2d<float,access::read_write> shown [[texture(0)]],texture2d<float,access::read> depth [[texture(1)]],
+ threadgroup atomic_uint* near [[threadgroup(0)]],uint2 at [[thread_position_in_grid]],uint2 tile [[threadgroup_position_in_grid]],
+ uint mine [[thread_index_in_threadgroup]],uint2 size [[threads_per_threadgroup]]) {
+ uint many=size.x*size.y, words=(c.traces.z+31)/32;
+ for(uint i=mine;i<words;i+=many) atomic_store_explicit(&near[i],0,memory_order_relaxed);
+ threadgroup_barrier(mem_flags::mem_threadgroup);
+ float3 o,d;
+ float2 corner=float2(c.veil.xy+tile*8);
+ sightline((corner+4)/c.screen.xy,f,c,o,d);
+ // A ray of the tile leaves this one by no more than a start, and so much for each metre.
+ float start=0, spread=0;
+ for(uint k=0;k<4;k++) {
+  float3 a,b;
+  sightline((corner+8*float2(k&1,k>>1))/c.screen.xy,f,c,a,b);
+  start=max(start,distance(a,o)); spread=max(spread,distance(b,d));
+ }
+ for(uint i=mine;i<c.traces.z;i+=many) {
+  float4 p=c.smoke[c.traces.y+i];
+  float r=as_type<half2>(p.w).x;
+  float3 to=p.xyz-o;
+  float s=dot(to,d), reach=r+start+1.01f*spread*(max(s,0.f)+r);
+  if(s>-reach && length_squared(to-s*d)<reach*reach) atomic_fetch_or_explicit(&near[i/32],1u<<(i%32),memory_order_relaxed);
+ }
+ threadgroup_barrier(mem_flags::mem_threadgroup);
+ uint2 xy=at+c.veil.xy;
+ float2 uv=(float2(xy)+0.5f)/c.screen.xy;
+ sightline(uv,f,c,o,d);
+ float z=depth.read(xy).x, far=NOTHING;
+ if(z<1) {
+  float4 p=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,z,1);
+  far=dot(p.xyz/p.w-(o-f.camera.xyz),d);
+ }
+ Gone gone;
+ for(uint i=0;i<words;i++)
+  for(uint bits=atomic_load_explicit(&near[i],memory_order_relaxed);bits;bits&=bits-1) through(gone,c.smoke[c.traces.y+32*i+ctz(bits)],o,d,far,c);
+ if(gone.sum>=0.001f) shown.write(float4(veiled(shown.read(xy).xyz,lit(gone,o,d,f,c,pixels),c),1),xy);
 }
 
 // The key of a point as `glance` will ask for it. `blur` is 0, or from `blurred`.
@@ -1756,6 +1871,11 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
  for(uint bounce=0;bounce<c.sampleInfo.y;bounce++) {
    Hit h;
    bool found=trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? least : 0.00015f);
+   if(c.traces.y) {
+     Haze smoke=haze(o,d,found ? distance(o,h.p) : NOTHING,f,c,pixels);
+     sum+=weight*(1-smoke.left)*smoke.light;
+     weight*=smoke.left;
+   }
    if(bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF);
    if(!found) { sum+=weight*env(d,c,pixels); break; }
    if(LAYERED || PICTURED) width+=spread*distance(o,h.p);

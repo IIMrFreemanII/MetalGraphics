@@ -73,6 +73,8 @@ public struct MachineState: Equatable, Sendable {
     public let water: Double
     /// How many pieces of marks its tyres have left on the road by then.
     public let marks: Int
+    /// How many puffs of smoke are over its tyres.
+    public let smoke: Int
     /// While its driver drives: the m/s they mean to go here, and with a path the metres along it and to the left of it.
     public let wanted, along, aside: Double?
   }
@@ -151,6 +153,8 @@ extension AssemblyPose {
   private func state(_ now: MachineReading, at tick: Int) -> MachineState? {
     guard let build = instance.definition.machine else { return nil }
     let turn = 30 / Double.pi
+    var puffs = [SmokePuff]()
+    run?.smoke(at: tick, into: &puffs)
     return MachineState(
       tick: tick, time: now.time,
       speeds: build.names.indices.map { (build.names[$0], build.slides[$0], build.slides[$0] ? now.speeds[$0] : now.speeds[$0] * turn) },
@@ -167,7 +171,7 @@ extension AssemblyPose {
           wheels: zip(build.uprights, v.corners).map {
             .init(name: $0.wheel, load: $1.load, along: $1.slip.x, across: $1.slip.y, use: $1.use, lift: $1.lift, warmth: $1.warmth, disc: $1.disc)
           },
-          speed: v.speed, hands: v.hands, place: now.base?.position ?? .zero, water: v.water, marks: run?.marks(at: tick)?.count ?? 0, wanted: now.drive?.wanted, along: now.drive?.along, aside: now.drive?.aside)
+          speed: v.speed, hands: v.hands, place: now.base?.position ?? .zero, water: v.water, marks: run?.marks(at: tick)?.count ?? 0, smoke: puffs.count, wanted: now.drive?.wanted, along: now.drive?.along, aside: now.drive?.aside)
       })
   }
 
