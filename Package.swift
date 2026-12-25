@@ -25,6 +25,8 @@ let package = Package(
     .library(name: "MetalGraphicsSound", targets: ["MetalGraphicsSound"]),
     .library(name: "MetalGraphicsHair", targets: ["MetalGraphicsHair"]),
     .library(name: "MetalGraphicsEffects", targets: ["MetalGraphicsEffects"]),
+    .library(name: "MetalGraphicsNodes", targets: ["MetalGraphicsNodes"]),
+    .library(name: "MetalGraphicsGeometry", targets: ["MetalGraphicsGeometry"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
     // For apps built on the library: headless test support and the smoke runner.
     .library(name: "MetalGraphicsTesting", targets: ["MetalGraphicsTesting"]),
@@ -158,6 +160,13 @@ let package = Package(
     .target(name: "MetalGraphicsEffects", dependencies: ["ProfilerRuntime"], exclude: ["Shaders"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
             plugins: ["MetalShaders"]),
     .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects"], swiftSettings: swiftSettings),
+    // Nodes and wires as data: kinds with settings and sockets, the graph with its checks and its JSON. Knows neither
+    // what the nodes do nor how they are drawn. docs/Operations.md.
+    .target(name: "MetalGraphicsNodes", swiftSettings: swiftSettings),
+    // Operations on polygon meshes, one after another and worked out again when something changes. No Metal. Optimised in
+    // debug builds, as the machines are. docs/Operations.md.
+    .target(name: "MetalGraphicsGeometry", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+    .testTarget(name: "MetalGraphicsGeometryTests", dependencies: ["MetalGraphicsGeometry", "MetalGraphicsNodes"], swiftSettings: swiftSettings),
     // Lays quads over a surface along its form. Optimised in debug builds, as the machines are: it solves for hundreds of
     // thousands of numbers. docs/QuadLayout.md.
     .target(name: "MetalGraphicsQuads", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
@@ -170,7 +179,7 @@ let package = Package(
     ], swiftSettings: swiftSettings),
     .target(
       name: "MetalGraphicsRendering",
-      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "MetalGraphicsQuads", "GeometryKernelPlugin"],
+      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "MetalGraphicsQuads", "MetalGraphicsGeometry", "MetalGraphicsNodes", "GeometryKernelPlugin"],
       exclude: ["Shaders"],
       swiftSettings: swiftSettings,
       // Compresses the pictures of materials.
@@ -178,7 +187,7 @@ let package = Package(
       plugins: ["MetalShaders"]
     ),
     .testTarget(
-      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "MetalGraphicsPhysics", "MetalGraphicsLib", "MetalGraphicsCore"],
+      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "MetalGraphicsGeometry", "MetalGraphicsNodes", "MetalGraphicsPhysics", "MetalGraphicsLib", "MetalGraphicsCore"],
       exclude: ["Fixtures"],
       swiftSettings: swiftSettings
     ),
