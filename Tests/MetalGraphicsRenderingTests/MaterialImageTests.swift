@@ -191,21 +191,69 @@ final class MaterialImageTests: XCTestCase {
     return best.1 < 0.45 ? best.0 : nil
   }
 
+  /// One colour from a pattern: the viewport shades plain materials in a simpler way.
+  private static func even(_ color: SIMD3<Float>) throws -> SceneMaterial {
+    var g = SurfaceWriter()
+    var finish = SurfaceFinish(color: color, roughness: 1)
+    let speck = g.times(g.noise(scale: 10, detail: 1), g.number(0.00001))
+    finish.graph = g.graph(["baseColor": g.plus(g.color(color), speck), "roughness": g.number(1), "metallic": g.number(0)])
+    return try SceneMaterial(finish)
+  }
+
   func testAPictureOfOneColourIsThatColour() throws {
     let stage = try SurfaceStage()
     for color in [Self.red, Self.sand, [0.5, 0.5, 0.5]] {
       let image = try SceneImage(file: Self.file(32, 32) { Self.fill($0, color, .init(x: 0, y: 0, width: 32, height: 32)) }, as: .color)
-      // The same colour from a pattern: the viewport shades plain materials in a simpler way.
-      var g = SurfaceWriter()
-      var finish = SurfaceFinish(color: color, roughness: 1)
-      let speck = g.times(g.noise(scale: 10, detail: 1), g.number(0.00001))
-      finish.graph = g.graph(["baseColor": g.plus(g.color(color), speck), "roughness": g.number(1), "metallic": g.number(0)])
-      let pattern = try SceneMaterial(finish)
+      let pattern = try Self.even(color)
       for mode in [StudioMode.realtime, .pathTraced] {
         let shown = try stage.picture(front(Self.look(image) { $0.image(image) }), mode, samples: 8)
         let plain = try stage.picture(front(pattern), mode, samples: 8)
         XCTAssertLessThan(simd_distance(shown.mean(60..<140, 40..<120), plain.mean(60..<140, 40..<120)), 0.012, "\(color) \(mode)")
       }
+    }
+  }
+
+  /// The node before a picture is chosen: an even grey, also when it already says where the picture will lie.
+  private static func waiting(_ socket: String, once: Bool = false) -> MaterialGraph {
+    MaterialGraph(nodes: [
+      .init("at", .position),
+      .init("picture", .image, inputs: ["position": "at"], settings: ["once": once ? 1 : 0]),
+      .init("size", .value, value: SIMD3(repeating: socket == "height" ? 0.001 : 1)),
+      .init("scaled", .multiply, inputs: ["a": "picture", "b": "size"]),
+      .init("surface", .principled, inputs: [socket: "scaled"]),
+      .init("out", .output, inputs: ["surface": "surface"]),
+    ])
+  }
+
+  func testAPlaceWithoutAPictureIsEvenGrey() throws {
+    let stage = try SurfaceStage()
+    for once in [false, true] {
+      let material = try Self.waiting("baseColor", once: once).resolve(SceneMaterial(roughness: 1))
+      XCTAssertEqual(material.baseColor, SIMD3(repeating: 0.5))
+      let program = try XCTUnwrap(SurfaceKey(material)).program()
+      XCTAssertEqual(program.surface, 0, "nothing runs per pixel for it")
+      for mode in [StudioMode.realtime, .pathTraced] {
+        let shown = try stage.picture(front(material), mode, samples: 8)
+        let plain = try stage.picture(front(Self.even(SIMD3(repeating: 0.5))), mode, samples: 8)
+        XCTAssertLessThan(simd_distance(shown.mean(60..<140, 40..<120), plain.mean(60..<140, 40..<120)), 0.012, "\(mode)")
+      }
+    }
+  }
+
+  func testAPlaceWithoutAPictureLeavesTheSurfaceFlat() throws {
+    let graph = Self.waiting("height")
+    XCTAssertNil(graph.heightSpan)
+    var material = try graph.resolve(SceneMaterial(roughness: 1))
+    material.relief = MaterialRelief(depth: 0.001, detail: 0.0003)
+    let program = try XCTUnwrap(SurfaceKey(material)).program()
+    XCTAssertEqual(program.height, 0)
+    var round = SceneObject(shape: .mesh, transform: .init(scale: [0.045, 0.05, 0.045]), material: material)
+    round.mesh = try ReliefTests.cylinder(192)
+    let stage = try SurfaceStage()
+    _ = try stage.picture(RenderScene(objects: [round], lights: Self.lights))
+    if let cut = stage.gpu.cutSurface(round.id) {
+      let r = cut.points.filter { abs($0.y) < 0.4 }.map { simd_length(SIMD2($0.x, $0.z)) * 0.045 }
+      XCTAssertLessThan(r.max()! - r.min()!, 1e-5)
     }
   }
 
