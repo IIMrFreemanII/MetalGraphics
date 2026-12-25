@@ -345,6 +345,15 @@ final class ChassisRecipeTests: XCTestCase {
     pose.evaluate(vehicle.transform, tick: 150)
     XCTAssertEqual(pose.strewn[near.id]!.position, there.position)
     XCTAssertEqual(pose.strewn[near.id]!.rotation, there.rotation)
+    // At other ticks too, while it stays where it is. Nothing is known of those it has not got to.
+    let early = try XCTUnwrap(pose.strewn(at: 10)?[near.id])
+    XCTAssertEqual(pose.strewn(at: 150)?[near.id]?.position, there.position)
+    XCTAssertEqual(pose.strewn[near.id]!.position, there.position)
+    XCTAssertNil(pose.strewn(at: 100_000))
+    pose.evaluate(vehicle.transform, tick: 10)
+    XCTAssertEqual(pose.strewn[near.id]!.position, early.position)
+    XCTAssertEqual(pose.strewn[near.id]!.rotation, early.rotation)
+    XCTAssertEqual(alone.strewn(at: 10)?.isEmpty, true)
   }
 
   func testItStandsOnWhatIsMarkedAsGround() throws {
