@@ -98,8 +98,8 @@ extension SceneObject {
   public mutating func bakeOperations() { operations = nil }
 
   /// Works the operations out and shows the result. Takes its time: not on the main thread. On an error the object stays as it was.
-  /// Returns nil when there is nothing to do.
-  @discardableResult public mutating func workOut(_ cook: GeometryCook = .shared,
+  /// `objects` are those of the scene, for a step that uses another one. Returns nil when there is nothing to do.
+  @discardableResult public mutating func workOut(_ cook: GeometryCook = .shared, among objects: [SceneObject] = [],
                                                   goOn: @escaping () throws -> Void = { try Task.checkCancellation() },
                                                   onStep: (_ node: String, _ place: Int, _ count: Int) -> Void = { _, _, _ in }) throws -> GeometryResult? {
     guard let operations else { return nil }
@@ -107,18 +107,100 @@ extension SceneObject {
       show(operations.start)
       return nil
     }
-    let result = try self.result(cook, goOn: goOn, onStep: onStep)
+    let result = try self.result(cook, among: objects, goOn: goOn, onStep: onStep)
     guard !result.mesh.isEmpty else { throw GeometryFault("Nothing is left of the shape.") }
     show(.mesh(try SceneMesh(result.mesh)))
     return result
   }
 
   /// What the operations give, or one of them, without a change to the object.
-  public func result(_ cook: GeometryCook = .shared, at node: String? = nil,
+  public func result(_ cook: GeometryCook = .shared, among objects: [SceneObject] = [], at node: String? = nil,
                      goOn: @escaping () throws -> Void = { try Task.checkCancellation() },
                      onStep: (_ node: String, _ place: Int, _ count: Int) -> Void = { _, _, _ in }) throws -> GeometryResult {
+    try result(cook, objects, node, [id], goOn, onStep)
+  }
+
+  /// `path` are the objects that need this one, itself the last.
+  private func result(_ cook: GeometryCook, _ objects: [SceneObject], _ node: String?, _ path: [UUID], _ goOn: @escaping () throws -> Void,
+                      _ onStep: (String, Int, Int) -> Void = { _, _, _ in }) throws -> GeometryResult {
     guard let operations else { throw GeometryFault("\(name) has no operations.") }
-    return try cook.cook(operations.graph, startKey: startKey, at: node, goOn: goOn, onStep: onStep, start: startGeometry)
+    return try cook.cook(operations.graph, startKey: startKey, at: node, goOn: goOn, onStep: onStep, other: { name in
+      let other = try self.other(name, objects, path), place = try placement(of: other)
+      return OtherMesh(key: "\(other.standing(objects, path + [other.id])) \(place)") { try other.whole(cook, objects, path + [other.id], goOn).placed(by: place) }
+    }, start: startGeometry)
+  }
+
+  private func other(_ name: String, _ objects: [SceneObject], _ path: [UUID]) throws -> SceneObject {
+    guard let other = objects.first(where: { $0.id.uuidString == name }) else { throw GeometryFault("The other object is gone. Choose another one.") }
+    if other.id == id { throw GeometryFault("\(self.name) cannot use itself.") }
+    if path.contains(other.id) { throw GeometryFault("\(other.name) needs \(self.name) already, so \(self.name) cannot use it.") }
+    if let refusal = other.refusesOperations { throw GeometryFault(refusal) }
+    return other
+  }
+
+  /// Where the other object is, seen from this one.
+  private func placement(of other: SceneObject) throws -> simd_float4x4 {
+    let here = transform.matrix
+    guard abs(here.determinant) > 1e-30 else { throw GeometryFault("\(name) is flat: one of its scales is 0.") }
+    return here.inverse * other.transform.matrix
+  }
+
+  /// The object as it is after its operations; the mesh that is shown when they cannot be done.
+  private func whole(_ cook: GeometryCook, _ objects: [SceneObject], _ path: [UUID], _ goOn: @escaping () throws -> Void) throws -> PolyMesh {
+    guard let operations, !operations.isIdle else { return try shownGeometry() }
+    do {
+      let made = try result(cook, objects, nil, path, goOn).mesh
+      if !made.isEmpty { return made }
+    } catch let error where error is StepFault || error is GeometryFault || error is WiredError {}
+    return try shownGeometry()
+  }
+
+  /// The faces of what is shown of the object, whatever they were made of.
+  public func shownGeometry() throws -> PolyMesh {
+    var shown = self
+    if operations != nil || generator == nil {
+      shown.generator = nil
+      shown.operations = ObjectOperations(.list(), start: mesh.map { .mesh($0) } ?? .shape(shape))
+    }
+    return try shown.startGeometry()
+  }
+
+  /// Says which shape this is, with all that it is made of: another word for every other shape.
+  private func standing(_ objects: [SceneObject], _ path: [UUID]) -> String {
+    (mesh?.id.uuidString ?? shape.rawValue) + (links(objects, path).map { "(\($0))" } ?? "")
+  }
+
+  private func links(_ objects: [SceneObject], _ path: [UUID]) -> String? {
+    guard let operations, operations.graph.nodes.contains(where: { $0.kind.usesOther && !$0.isOff }) else { return nil }
+    return operations.graph.nodes.filter { $0.kind.usesOther && !$0.isOff }.map { node in
+      guard case .text(let name) = node.value("with") else { return "" }
+      do {
+        let other = try other(name, objects, path)
+        return "\(other.standing(objects, path + [other.id])) \(try placement(of: other))"
+      } catch { return error.localizedDescription }
+    }.joined(separator: ";")
+  }
+
+  /// Says what the other objects that its operations use are like and where they are, seen from this one: another word means that the
+  /// operations have to be worked out again. Nil when they use none.
+  public func links(among objects: [SceneObject]) -> String? { links(objects, [id]) }
+
+  /// The objects that the operations of this one use, one after another.
+  public var usedObjects: [UUID] {
+    operations?.graph.nodes.compactMap { node in
+      guard node.kind.usesOther, !node.isOff, case .text(let name)? = node.settings["with"] else { return nil }
+      return UUID(uuidString: name)
+    } ?? []
+  }
+
+  /// Whether the operations of this object, or of one that it uses, need `id`.
+  public func needs(_ id: UUID, among objects: [SceneObject]) -> Bool {
+    var seen: Set<UUID> = [], next = usedObjects
+    while let one = next.popLast() {
+      if one == id { return true }
+      if seen.insert(one).inserted, let object = objects.first(where: { $0.id == one }) { next += object.usedObjects }
+    }
+    return false
   }
 
   /// Says which start this is: a mesh keeps its id as long as it stays the same.
@@ -131,7 +213,7 @@ extension SceneObject {
   }
 
   private func startGeometry() throws -> PolyMesh {
-    switch operations?.start {
+    switch operations?.start ?? mesh.map({ .mesh($0) }) ?? .shape(shape) {
     case .shape(.cube): return try .made(.cube)
     case .shape(.sphere): return try .made(.sphere)
     case .shape(.plane): return try .made(.grid)
@@ -139,7 +221,7 @@ extension SceneObject {
       // A recipe's surface knows its points, groups and values; a mesh only its triangles.
       if let generator, let model = try? generator.definition.geometry.model(overrides: generator.overrides) { return PolyMesh(model) }
       return PolyMesh(DrawnMesh(positions: mesh.positions, normals: mesh.normals, uv: mesh.uv, indices: mesh.indices, inner: mesh.inner))
-    case .shape(.mesh), nil: throw GeometryFault("There is no mesh to start from.")
+    case .shape(.mesh): throw GeometryFault("There is no mesh to start from.")
     }
   }
 
@@ -148,6 +230,21 @@ extension SceneObject {
     case .shape(let shape): (self.shape, mesh) = (shape, nil)
     case .mesh(let mesh): (shape, self.mesh) = (.mesh, mesh)
     }
+  }
+}
+
+extension RenderScene {
+  /// The objects that a step of another one uses up: they are not drawn on their own.
+  public var hiddenByOperations: Set<UUID> {
+    var all: Set<UUID> = []
+    for object in objects {
+      guard let graph = object.operations?.graph else { continue }
+      for node in graph.nodes where node.kind.usesOther && !node.isOff {
+        let hides = if case .flag(let flag)? = node.settings["hide"] { flag } else { node.kind != .other }
+        if hides, case .text(let name)? = node.settings["with"], let id = UUID(uuidString: name), id != object.id { all.insert(id) }
+      }
+    }
+    return all
   }
 }
 

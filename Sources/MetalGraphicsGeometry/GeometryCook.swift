@@ -34,6 +34,20 @@ public struct StepReport: Equatable, Sendable {
   public let seconds: Double
   /// What the wires into its other sockets picked, by the socket's name: how many elements, and what was lost of a pick by hand.
   public let picks: [String: PickReport]
+  /// What the step has to say about it, such as that it stopped before edges crossed.
+  public let note: String?
+}
+
+/// The mesh of another object, for a step that uses one.
+public struct OtherMesh {
+  /// Says which mesh it is and where it lies: another key for every other mesh or place.
+  public let key: String
+  /// In the measure of the object that asks.
+  public let mesh: () throws -> PolyMesh
+  public init(key: String, mesh: @escaping () throws -> PolyMesh) {
+    self.key = key
+    self.mesh = mesh
+  }
 }
 
 public struct GeometryResult: Sendable {
@@ -79,18 +93,29 @@ public final class GeometryCook: Sendable {
 
   /// The mesh that reaches Output, or the one that `node` gives. `start` is the object's own mesh and `startKey` says which one
   /// it is: another key for every other mesh. `onStep` hears of each step before it is worked out: its node, its place, and how many
-  /// there are; not of what was kept. Throws a `StepFault`, a `WiredError`, or what `goOn` throws.
+  /// there are; not of what was kept. `other` finds the object that a step's setting `with` names, and throws when it cannot be used.
+  /// Throws a `StepFault`, a `WiredError`, or what `goOn` throws.
   public func cook(_ graph: GeometryGraph, startKey: String = "", at node: String? = nil,
                    goOn: @escaping () throws -> Void = { try Task.checkCancellation() },
                    onStep: (_ node: String, _ place: Int, _ count: Int) -> Void = { _, _, _ in },
+                   other: (String) throws -> OtherMesh = { _ in throw GeometryFault("No other object can be used here.") },
                    start: () throws -> PolyMesh) throws -> GeometryResult {
     let steps = try way(in: graph, to: node)
     // Numbers first, from the start on; then only what comes after the last result that is still there.
-    var numbers = [Int](), before = 0
+    var numbers = [Int](), before = 0, others = [String: Result<OtherMesh, any Error>]()
     for step in steps {
+      var start = step.node.kind == .object ? startKey : ""
+      if step.node.kind.usesOther, case .text(let name) = step.node.value("with") {
+        let found = Result {
+          guard !name.isEmpty else { throw GeometryFault("Choose the other object.") }
+          return try other(name)
+        }
+        others[step.node.id] = found
+        start = (try? found.get().key) ?? "?"
+      }
       let picks = Dictionary(uniqueKeysWithValues: step.picks.map { ($0.key, $0.value.settings) })
       let key = Key(id: step.node.id, kind: step.node.kind, settings: step.node.settings,
-                    start: step.node.kind == .object ? startKey : "", mesh: before, picks: picks)
+                    start: start, mesh: before, picks: picks)
       before = number(key)
       numbers.append(before)
     }
@@ -116,10 +141,11 @@ public final class GeometryCook: Sendable {
           found[socket] = report
         }
         at = step.node
-        let input = OperationInput(step.node, mesh, picks: picks, goOn: goOn)
+        var note: String?
+        let input = OperationInput(step.node, mesh, picks: picks, other: try others[step.node.id]?.get().mesh(), goOn: goOn, note: { note = $0 })
         mesh = try Profiler.zone("geometry step") { try step.node.kind == .object ? start() : step.node.kind.perform(input) }
         let time = (ContinuousClock.now - clock).components
-        let report = StepReport(points: mesh.pointCount, faces: mesh.faceCount, seconds: Double(time.seconds) + Double(time.attoseconds) * 1e-18, picks: found)
+        let report = StepReport(points: mesh.pointCount, faces: mesh.faceCount, seconds: Double(time.seconds) + Double(time.attoseconds) * 1e-18, picks: found, note: note)
         reports[step.node.id] = report
         // The last one is checked before anyone gets it.
         if i == steps.count - 1 { try mesh.check() }
@@ -212,6 +238,7 @@ extension OperationKind {
     case .extrude: try x.mesh.extruded(x)
     case .inset: try x.mesh.inset(x)
     case .bridge: try x.mesh.bridged(x)
+    case .bevel: try x.mesh.beveled(x)
     case .loopCut: try x.mesh.loopCut(x)
     case .slide: try x.mesh.slid(x)
     case .fill: try x.mesh.filled(x)
@@ -226,6 +253,13 @@ extension OperationKind {
     case .noise: try x.mesh.roughened(x)
     case .mirror: try x.mesh.mirrored(x)
     case .array: try x.mesh.arrayed(x)
+    case .other: x.other ?? x.mesh
+    case .union: try x.mesh.combined(x, .union)
+    case .subtract: try x.mesh.combined(x, .subtract)
+    case .intersect: try x.mesh.combined(x, .intersect)
+    case .blend: try x.mesh.blended(x)
+    case .merge: try x.mesh.merged(x)
+    case .clip: try x.mesh.clipped(x)
     case .unwrap: try x.mesh.unwrapped(x)
     case .project: try x.mesh.projected(x)
     case .object, .group, .output: x.mesh

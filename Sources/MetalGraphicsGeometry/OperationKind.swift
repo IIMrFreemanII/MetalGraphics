@@ -6,7 +6,7 @@ import simd
 public enum OperationCargo: String, Sendable { case mesh, pick }
 
 /// How the operations are sorted in the Add menu.
-public enum OperationGroup: String, CaseIterable, Sendable { case source, shape, faces, bend, `repeat`, uv, select, output
+public enum OperationGroup: String, CaseIterable, Sendable { case source, shape, faces, bend, `repeat`, combine, uv, select, output
   public var title: String { self == .uv ? "UV" : rawValue.capitalized }
 }
 
@@ -14,11 +14,13 @@ public enum OperationGroup: String, CaseIterable, Sendable { case source, shape,
 public enum OperationKind: String, Codable, WiredKind {
   public typealias Cargo = OperationCargo
   public typealias Group = OperationGroup
-  case object, cube, sphere, cylinder, torus, grid
+  case object, cube, sphere, cylinder, torus, grid, other
   case subdivide, smooth, normals, flip
   case extrude, inset, bridge, loopCut, slide, fill, weld, dissolve, delete
+  case bevel
   case transform, twist, bend, taper, lattice, noise
   case mirror, array
+  case union, subtract, intersect, blend, merge, clip
   case unwrap, project
   case group, output
 
@@ -32,6 +34,8 @@ public enum OperationKind: String, Codable, WiredKind {
   public var isStep: Bool { definition.inputs.first?.cargo == .mesh && self != .output }
   /// Starts the list.
   public var isSource: Bool { definition.group == .source }
+  /// Needs another object: the one that its setting `with` names.
+  public var usesOther: Bool { [.other, .union, .subtract, .intersect, .blend, .merge].contains(self) }
 }
 
 /// A list of operations, or a graph with more than one line: what is done to an object.
@@ -66,8 +70,15 @@ extension OperationKind {
     let axis = choice("axis", "Axis", ["x", "y", "z"], "y", "The way it runs through the object.")
     let soft = number("soft", "Soft Edge", 0...10_000, "m", 0, "How far around the pick the change fades out, along the surface.")
     let weld = number("weld", "Weld", 0...10, "m", 0.001, "Points closer than this become one; 0 joins nothing.")
+    func with(_ label: String, hides: Bool) -> [Setting] {
+      [Setting("with", label, .text, .text(""), "The other object, by its id. It is worked out again when that one changes or moves."),
+       flag("hide", "Hide It", hides, "The other object is not drawn on its own as long as this step uses it.")]
+    }
+    let edge = [number("bevel", "Edge", 0...10_000, "m", 0, "How wide the new edge is rounded; 0 leaves it sharp."),
+                whole("segments", "Segments", 1...64, 4, "Rows of faces across the rounded edge.")]
     switch self {
     case .object: return source("Object")
+    case .other: return source("Other Object", with("Object", hides: false))
     case .cube: return source("Cube", [
       vector("size", "Size", 0.0001...10_000, "m", [1, 1, 1], "How long it is along each axis."),
       Setting("segments", "Segments", .counts(1...512), .vector([1, 1, 1]), "Rows of faces along each axis; bending needs several."),
@@ -121,6 +132,12 @@ extension OperationKind {
       whole("segments", "Segments", 1...256, 1, "Rows of faces from one end to the other."),
       number("curve", "Curve", 0...10, "", 1, "How strongly it leaves the ends straight out; 0 is a straight line, 2 about half a circle over two faces side by side."),
       whole("turn", "Turn", -2048...2048, 0, "So many points further round, when the ends meet twisted."),
+    ])
+    case .bevel: return step("Bevel", .faces, picks: [only], [
+      number("width", "Width", 0...10_000, "m", 0.05, "How much of the faces on either side it takes. It stops by itself before edges cross."),
+      whole("segments", "Segments", 1...64, 4, "Rows of faces from one side to the other; 1 cuts the edge off."),
+      number("profile", "Profile", 0...1, "", 0.5, "0 is flat, 0.5 round, 1 goes out to where the edge was."),
+      choice("corners", "Corners", ["round", "sharp"], "round", "Where three edges meet: a piece of a ball, or the edges run into each other."),
     ])
     case .loopCut: return step("Loop Cut", .faces, picks: [only], [
       whole("cuts", "Cuts", 1...256, 1, "New loops across the picked edges, all along the strips of quads there."),
@@ -180,6 +197,20 @@ extension OperationKind {
       number("angle", "Angle", -360...360, "°", 360, "The part of the circle they fill; a full one leaves no double."),
       vector("center", "Centre", far, "m", .zero, "A point on the axis they go around."),
       number("weld", "Weld", 0...10, "m", 0, "Points of neighbours closer than this become one; 0 joins nothing."),
+    ])
+    case .union: return step("Union", .combine, with("With", hides: true) + edge)
+    case .subtract: return step("Subtract", .combine, with("With", hides: true) + edge)
+    case .intersect: return step("Intersect", .combine, with("With", hides: true) + edge)
+    case .blend: return step("Blend", .combine, with("With", hides: true) + [
+      number("radius", "Radius", 0...10_000, "m", 0.1, "How far around the place where they meet the two flow together."),
+      number("cell", "Cell", 0.0001...1000, "m", 0.03, "How large the faces of the new skin are; what is finer is lost."),
+    ])
+    case .merge: return step("Merge", .combine, with("With", hides: true))
+    case .clip: return step("Clip", .combine, [
+      choice("axis", "Axis", ["x", "y", "z"], "y", "The axis across the cut."),
+      number("at", "At", far, "m", 0, "Where on the axis it is cut."),
+      choice("keep", "Keep", ["positive", "negative"], "negative", "The side that stays."),
+      flag("fill", "Fill", true, "Closes the cut with a face."),
     ])
     case .unwrap: return step("Unwrap", .uv, [
       number("angle", "Seams Above", 1...90, "°", 66, "Faces that turn away more than this from their piece begin another."),

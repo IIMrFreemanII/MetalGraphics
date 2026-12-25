@@ -50,11 +50,12 @@ done and why; `StepReport` says how many points and faces each gave, how long it
 
 | Group | Steps |
 |---|---|
-| Source | **Object** (its own mesh), **Cube**, **Sphere**, **Cylinder**, **Torus**, **Grid** |
+| Source | **Object** (its own mesh), **Cube**, **Sphere**, **Cylinder**, **Torus**, **Grid**, **Other Object** |
 | Shape | **Subdivide** (Catmull and Clark, with sharp edges), **Smooth**, **Normals**, **Flip** |
-| Faces | **Extrude**, **Inset**, **Bridge**, **Loop Cut**, **Slide**, **Fill**, **Weld**, **Dissolve**, **Delete** |
+| Faces | **Extrude**, **Inset**, **Bridge**, **Loop Cut**, **Slide**, **Bevel**, **Fill**, **Weld**, **Dissolve**, **Delete** |
 | Bend | **Transform**, **Twist**, **Bend**, **Taper**, **Lattice**, **Noise** |
 | Repeat | **Mirror** (cuts at the mirror and joins there), **Array** (in a line or around an axis) |
+| Combine | **Union**, **Subtract**, **Intersect**, **Blend**, **Merge** with another object; **Clip** at a plane |
 | UV | **Unwrap**, **Project** |
 | Select | **Group**: by hand, or by a rule (facing, inside a box, sharper than, open edges, random, larger than, a named group) |
 
@@ -69,6 +70,8 @@ These take the pick of their **Only**; without a wire most take the whole mesh, 
 - **Extrude** and **Inset**: faces side by side move as one, and every plane by the whole distance, also round a corner. The faces keep
   their identity, so the next step can pick them again; the new sides get theirs from the edge they stand on. Inset stops just before an
   edge would turn round.
+- **Bevel**: a strip of faces along each edge, flat with one segment, else round, by **Profile** anything up to square. **Corners** are pieces
+  of a ball or run into each other. It stops by itself where two bevels would meet, and `StepReport.note` says so.
 - **Bridge**: two faces, two groups of faces, or two open rings of edges, with the same number of edges. It leaves both ends straight
   out, by **Curve**: between two faces of one wall it is a handle.
 - **Loop Cut**: across all quads in the strip that goes through a picked edge. A face that is no quad ends the strip and gets the new
@@ -76,6 +79,31 @@ These take the pick of their **Only**; without a wire most take the whole mesh, 
 - **Slide**: picked edges towards their neighbours, a loop all to one side.
 - **Weld** *one* puts the picked points in their middle. **Dissolve** takes edges away and joins the faces.
 - Points, edges and faces are moved with **Transform** and a pick.
+
+## One shape with another
+
+A step whose kind `usesOther` names another object of the scene in its setting `with`, by id. There is still one line of steps: the other
+object is a value, not a wire. Say which objects there are when working out:
+
+```swift
+try graph.set(step, "with", .text(cutter.id.uuidString))
+try object.workOut(among: scene.objects)
+let made = object.links(among: scene.objects)      // another word later: work it out again
+let hidden = scene.hiddenByOperations              // drawn neither in a viewport nor in a render; `hide` = false draws them
+let all = object.needs(id, among: scene.objects)   // through others too: refuse two that need each other
+```
+
+It is taken with its own operations done, where it stands seen from this object; moving both together changes nothing. Nothing works out
+again by itself: compare `links` after a change. `GeometryCook.cook` alone takes the other meshes from `other:`.
+
+- **Union**, **Subtract**, **Intersect** put every place on a grid of whole numbers up to 2²⁷ and decide every side in whole
+  numbers, so faces that touch or lie in one plane need no luck. Closed in, closed out. Faces that are not cut keep their identity and
+  corners; cut ones stay whole polygons. **Edge** bevels the line where the shapes meet.
+- **Blend** measures the distance to both, rounds between them and lays new quads over a grid of **Cell**; the most is 24,000,000 cells.
+- **Merge** only puts the meshes together. **Clip** cuts at a plane and closes the cut.
+- An open shape is refused: `GeometryFault.open` has the ends of the open edges, `isOther` says whose they are.
+
+`PolyOutline` gives the lines to draw for an object that is not rendered: its sharp edges and its rim from where one looks.
 
 ## By hand
 
@@ -110,8 +138,8 @@ hide nothing. In a dense mesh lines and points step back.
 
 ## Limits
 
-One line of steps from a source to Output: no step joins two meshes yet, and none cuts one shape out of another. A list has at most 256
-nodes, a mesh 4,000,000 points. Welding compares places, not surfaces: a distance larger than the smallest faces is refused.
+One line of steps from a source to Output; other objects come in by name. They are taken where the scene has them, not where an animation
+moves them. A list has at most 256 nodes, a mesh 4,000,000 points. Welding compares places, not surfaces: a distance larger than the smallest faces is refused.
 
 ## Measured
 
@@ -121,10 +149,12 @@ step is being worked out, so an app can show progress. `GeometryGraph.duplicate(
 
 The pointer over a mesh of 102,144 edges: 3 ms in a debug build. Without marks nothing is encoded.
 
+Subtract with two shapes of 49,728 triangles each: 34 ms. Bevel on 50,784 quads: 13 ms. Blend at its standard: 55 ms.
+
 Subdivide, 50,176 quads once: 4 ms, where `SurfaceModel.subdivide` takes 167 ms. Drawing the 200,704 quads that come out: 33 ms.
 
 ## Tests
 
 `python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests
 MetalGraphicsRenderingTests.EditedMeshTests MetalGraphicsRenderingTests.SceneMarksGPUTests`, and in the Renderer
-`RendererTests.OperationCommandTests`.
+`RendererTests.OperationCommandTests RendererTests.OperationLinkTests RendererTests.HousingTests`.

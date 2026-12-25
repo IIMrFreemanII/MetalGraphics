@@ -290,6 +290,61 @@ final class ReliefTests: XCTestCase {
     }
   }
 
+  /// A wall 40 mm tall and a lower one 3 mm in front of it, joined at the bottom like a neck and its collar.
+  /// The lower one ends `rows` cells up. Every point is a corner of all the faces around it.
+  static func neckAndCollar(_ rows: Int) throws -> SceneMesh {
+    let x: [Float] = [0, 4, 7, 9], y: [Float] = [0, 4, 12, 30, 40], z: [Float] = [0, 60]
+    let full = { (c: SIMD3<Int>) in c.x >= 0 && c.x < 3 && c.y >= 0 && c.y < 4 && c.z == 0 && (c.x == 0 || c.y == 0 || c.x == 2 && c.y < rows) }
+    var positions = [SIMD3<Float>](), normals = positions, indices = [UInt32]()
+    for i in 0..<3 {
+      for j in 0..<4 {
+        let cell = SIMD3(i, j, 0)
+        guard full(cell) else { continue }
+        for axis in 0..<3 {
+          for side in 0...1 {
+            var out = SIMD3<Int>.zero
+            out[axis] = 2 * side - 1
+            if full(cell &+ out) { continue }
+            let first = UInt32(positions.count)
+            for (u, v) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
+              var p = cell
+              p[axis] += side
+              p[(axis + 1) % 3] += u
+              p[(axis + 2) % 3] += v
+              positions.append([x[p.x], y[p.y], z[p.z]] * 0.001)
+              normals.append(SIMD3<Float>(out))
+            }
+            indices += (side == 1 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]).map { first + $0 }
+          }
+        }
+      }
+    }
+    return try SceneMesh(positions: positions, normals: normals, indices: indices)
+  }
+
+  /// A seam moves the surface around it, not what lies across a gap, whether the two are joined within
+  /// reach of the seam or not.
+  func testASeamLeavesTheSurfaceInFrontOfItAlone() throws {
+    let stage = try SurfaceStage()
+    stage.gpu.reliefPolicy = ReliefPolicy(limit: 800_000)
+    func cut(_ rows: Int, _ depth: Float, _ heights: ClosedRange<Float>) throws -> (neck: Set<SIMD3<Float>>, open: Int) {
+      var body = SceneObject(shape: .mesh, material: try SceneMaterial(Self.finish(depth) { $0.weave(scale: 320) }))
+      body.mesh = try Self.neckAndCollar(rows)
+      _ = try stage.picture(RenderScene(objects: [body], lights: Self.lights), .realtime)
+      let cut = try XCTUnwrap(stage.gpu.cutSurface(body.id))
+      // The face of the neck beside the collar, where none of its own edges is within the band but the one below.
+      let neck = cut.points.filter { $0.x > 0.0045 - depth - 0.001 && $0.x < 0.0045 && heights.contains($0.y) && $0.z > 0.018 && $0.z < 0.042 }
+      return (Set(neck), Self.openSides(cut.points, cut.indices).count)
+    }
+    // The band is 3.9 mm and the collar's upper edge 26 mm above the bottom of the gap, then 15.6 mm and 8 mm.
+    for (name, rows, depth, heights) in [("apart", 3, 0.002, 0.018...0.035), ("joined", 2, 0.006, 0.013...0.024)] as [(String, Int, Float, ClosedRange<Float>)] {
+      let alone = try cut(1, depth, heights), beside = try cut(rows, depth, heights)
+      XCTAssertGreaterThan(alone.neck.count, 1000, name)
+      XCTAssertEqual(beside.neck.symmetricDifference(alone.neck).count, 0, "\(name): points of the neck that the collar moved, of \(alone.neck.count)")
+      XCTAssertEqual([alone.open, beside.open], [0, 0], "\(name): gaps")
+    }
+  }
+
   func testSheet() throws {
     try XCTSkipUnless(SurfaceStage.folder != nil, "Set SURFACES_OUT to draw the sheet.")
     let stage = try SurfaceStage()

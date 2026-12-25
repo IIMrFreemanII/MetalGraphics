@@ -35,6 +35,10 @@ are as before. `docs/Operations.md`.
 When one object of a scene changes, only its mesh is sorted for the graphics card again: a slider on one step stays smooth beside a
 million other triangles. `workOut` and `result(at:)` take `onStep`, `GeometryGraph` has `duplicate(_:)`.
 
+New steps: `bevel`, and with another object of the scene `union`, `subtract`, `intersect`, `blend`, `merge`; `clip` cuts at a plane. `workOut`
+and `result` take `among:`, the scene's objects; `links(among:)` tells when to work out again. What a step uses up is in
+`RenderScene.hiddenByOperations` and is not drawn. `PolyOutline` gives lines for it. `ThemeIcon` has `bevel`.
+
 ### Dense rows and searchable menus
 
 - `Toggle(size: .small)`: a 30 × 18 switch; with an empty label, the switch alone.
