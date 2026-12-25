@@ -1,0 +1,707 @@
+import Foundation
+import Metal
+import os
+#if MG_PROFILER
+import ProfilerRuntime
+#endif
+import simd
+
+/// Air that flows and carries heat and smoke, worked out on the GPU step by step. docs/Effects.md says how.
+///
+/// The same box, with the same settings for every step, gives the same bits. Use it from one thread at a time.
+public final class AirSolver {
+  /// A step of 1/120 s is one tick of the timeline.
+  public static let tick: Float = 1 / 120
+  /// The most obstacles and the most sources there may be.
+  public static let most = 32
+  /// So many steps are on their way at once. What a step found out tells the one so many later which blocks it needs.
+  private static let ahead = 4
+  /// Heat that a cubic metre of air takes for each kelvin, in J.
+  private static let heatOfAir: Float = 1206
+
+  public let box: AirBox
+  public private(set) var steps = 0
+  /// Seconds since the start.
+  public private(set) var seconds: Double = 0
+  /// Above so many cells no more blocks are taken in: smoke goes out there as through an open side.
+  public var mostCells = 48 << 20
+  /// Rounds of the multigrid for each step. One is enough, for each step starts from what an earlier one found.
+  public var rounds = 1
+  /// Air slower than this part of the fastest counts as still, away from smoke and heat.
+  public var quiet: Float = 0.05
+  /// Whether to find out how long each pass takes. It costs a little.
+  public var measuresPasses = false
+
+  private let device: any MTLDevice
+  private let queue: any MTL4CommandQueue
+  private let event: any MTLSharedEvent
+  private let residency: any MTLResidencySet
+  private let pipelines: AirPipelines
+  private let all: Bool
+  private var tiles: CellTiles
+  private let store: CellStore
+  /// The speed, what the speed is worked out from in the next step, the smoke, and two for what comes in between.
+  private var speed, moving, smoke, one, two: any MTLTexture
+  private let noise: any MTLTexture
+  /// One for even steps and one for odd ones, for they are nothing alike: `letGo` says why. Each step starts from the one two steps ago.
+  private var pressures: [any MTLBuffer]
+  private var pressure: any MTLBuffer { pressures[steps % 2] }
+  private var wrong: any MTLBuffer
+  /// Blocks that there is pressure for.
+  private var room = 0
+  private var weights: any MTLBuffer
+  private var solidRoom = 0
+  private let frames: [AirFrame]
+  private let shows: [AirFrame]
+  private var shown = 0
+  private var value: UInt64 = 0
+  private let pool = VolumePool()
+  private let outcome = OSAllocatedUnfairLock(initialState: Outcome())
+  private var seeds: [Bool]?
+  /// Blocks that smoke is in or could get into.
+  private var smoky: [Bool]
+  /// The fastest air as of four steps ago, in m/s.
+  private var fastest: Float = 0
+  private var amounts = [(AirSource, Float)]()
+  /// The place of a block in the last step's lists.
+  private var noiseIsMade = false
+
+  private struct Outcome {
+    var error: String?
+    var milliseconds = 0.0
+    var passes = [String: Double]()
+  }
+
+  /// `all` works out every block, whether it needs it or not. `sparse` says whether memory comes only with the blocks that are used; without it that goes by
+  /// the size of the box.
+  public init(_ box: AirBox, on device: any MTLDevice, all: Bool = false, sparse: Bool? = nil) throws {
+    guard device.supportsFamily(.metal4), let queue = device.makeMTL4CommandQueue(), let event = device.makeSharedEvent() else {
+      throw EffectError("Effects need Metal 4.")
+    }
+    self.box = box
+    self.device = device
+    self.queue = queue
+    self.event = event
+    self.all = all
+    residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
+    pipelines = try AirPipelines.shared(device)
+    tiles = CellTiles(box)
+    smoky = Array(repeating: false, count: tiles.slots.count)
+    store = try CellStore(box, count: 5, sparse: sparse, device: device, queue: queue, residency: residency)
+    (speed, moving, smoke, one, two) = (store.textures[0], store.textures[1], store.textures[2], store.textures[3], store.textures[4])
+    let shape = MTLTextureDescriptor()
+    (shape.textureType, shape.pixelFormat, shape.storageMode, shape.usage) = (.type3D, .rgba16Float, .private, [.shaderRead, .shaderWrite])
+    (shape.width, shape.height, shape.depth) = (64, 64, 64)
+    guard let noise = device.makeTexture(descriptor: shape), let nothing = device.makeBuffer(length: 256, options: .storageModePrivate) else {
+      throw EffectError("There is no memory for the air.")
+    }
+    self.noise = noise
+    (pressures, wrong, weights) = ([nothing, nothing], nothing, nothing)
+    frames = try (0..<Self.ahead).map { _ in try AirFrame(device) }
+    shows = try (0..<3).map { _ in try AirFrame(device) }
+    residency.addAllocation(noise)
+    residency.addAllocation(nothing)
+    residency.commit()
+    queue.addResidencySet(residency)
+  }
+
+  deinit { try? wait() }
+
+  // The lists as the shaders take them.
+  private struct Step { var box: SIMD4<Float>, cells: SIMD4<Int32>, wind, push, keep: SIMD4<Float>, count: SIMD4<UInt32> }
+  private struct Block { var at, of: SIMD4<Int32> }
+  private struct Solid {
+    var place, turn, size, speed, spin: SIMD4<Float>
+    init(_ shape: AirShape, _ position: SIMD3<Float>, _ rotation: simd_quatf, speed: SIMD3<Float>, spin: SIMD3<Float> = .zero) {
+      let kind: Float
+      switch shape {
+      case .sphere(let r): (kind, size) = (0, [r, 0, 0, 0])
+      case .box(let half): (kind, size) = (1, SIMD4(half, 0))
+      case .capsule(let r, let half): (kind, size) = (2, [r, half, 0, 0])
+      case .cylinder(let r, let half): (kind, size) = (3, [r, half, 0, 0])
+      }
+      size.w = shape.reach
+      place = SIMD4(position, kind)
+      turn = rotation.vector
+      self.speed = SIMD4(speed, 0)
+      self.spin = SIMD4(spin, 0)
+    }
+  }
+  private struct Source { var shape: Solid, gives: SIMD4<Float> }
+  private struct Level { var m, turn, count: UInt32 }
+  private struct Holds { var air, smoke: UInt32, fast, dense: Float }
+  private struct Brick { var at: SIMD4<Int32>, to: SIMD4<UInt32> }
+
+  /// Works out the air `time` seconds on. It comes back at once, unless the GPU is four steps behind.
+  public func step(_ time: Float = AirSolver.tick, weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = []) throws {
+    guard sources.count <= Self.most, obstacles.count <= Self.most else { throw EffectError("Air meets at most \(Self.most) objects and \(Self.most) sources.") }
+    guard time > 0, time <= 0.1 else { throw EffectError("A step is at most a tenth of a second.") }
+    let frame = frames[steps % Self.ahead]
+    try wait(for: frame.value)
+    look(at: frame)
+    let sources = sources.map(fitted)
+
+    // Which blocks there are.
+    var needed = Array(repeating: all, count: tiles.slots.count)
+    if !all {
+      for i in needed.indices where reached[i] { needed[i] = true }
+      if let seeds, steps < Self.ahead { for i in needed.indices where seeds[i] { needed[i] = true } }
+    }
+    let margin = 12 * box.cell
+    for s in sources { mark(&needed, s.position, s.shape.reach + margin); mark(&smoky, s.position, s.shape.reach + margin) }
+    let changes = tiles.take(needed, most: all ? .max : mostCells / (32 * 32 * 32))
+    var empty = try store.follow(tiles, new: changes.new, gone: changes.gone, step: steps, done: steps - Self.ahead)
+    if steps == 0, seeds == nil, !store.isSparse { empty = tiles.slots.indices.map(tiles.place) }
+    frame.begin()
+    var submitted = false
+    defer { if !submitted { frame.command.endCommandBuffer() } }
+    guard let encoder = frame.command.makeComputeCommandEncoder() else { throw EffectError("The GPU takes no more work.") }
+    let run = AirPass(encoder, frame, pipelines)
+    var ended = false
+    defer { if !ended { encoder.endEncoding() } }
+    encoder.barrier(afterQueueStages: [.dispatch, .blit, .resourceState], beforeStages: [.dispatch, .blit])
+    try grow(tiles.room, encoder)
+
+    // The lists.
+    let used = tiles.used, count = used.count
+    let wind = wind(weather, at: seconds)
+    let solids = obstacles.map { Solid($0.shape, $0.position, $0.rotation, speed: $0.velocity, spin: $0.spin) }
+    let gives = sources.map { s -> Source in
+      let full = amount(s)
+      return Source(shape: Solid(s.shape, s.position, s.rotation, speed: s.speed),
+                    gives: full > 0 ? [s.smoke * time / full, s.heat * 1000 * time / (Self.heatOfAir * full), s.uneven, 0] : .zero)
+    }
+    let blocks = try frame.room("blocks", max(1, count), of: Block.self, device)
+    var solidCount = 0
+    for (i, index) in used.enumerated() {
+      let at = tiles.place(index)
+      var near: (UInt32, UInt32) = (0, 0)
+      for (k, o) in obstacles.enumerated() where touches(at, o.position, o.shape.reach + 2 * box.cell) { near.0 |= 1 << UInt32(k) }
+      for (k, s) in sources.enumerated() where touches(at, s.position, s.shape.reach + box.cell) { near.1 |= 1 << UInt32(k) }
+      var place: Int32 = -1
+      if near.0 != 0 { place = Int32(solidCount); solidCount += 1 }
+      blocks[i] = Block(at: SIMD4(SIMD3<Int32>(truncatingIfNeeded: at &* 32), tiles.slots[index]), of: [place, Int32(bitPattern: near.0), Int32(bitPattern: near.1), 0])
+    }
+    try grow(solids: solidCount)
+    let near = try frame.room("near", max(1, tiles.room) * 28, of: UInt32.self, device)
+    if frame.generation != tiles.generation {
+      for index in used {
+        let row = Int(tiles.slots[index]) * 28
+        tiles.neighbours(index) { near[row + $0] = $1 }
+      }
+      frame.generation = tiles.generation
+    }
+    for i in 0..<count { near[Int(blocks[i].at.w) * 28 + 27] = UInt32(bitPattern: blocks[i].of.x) }
+    let list = try frame.room("solids", Self.most, of: Solid.self, device)
+    for (i, s) in solids.enumerated() { list[i] = s }
+    let gifts = try frame.room("sources", Self.most, of: Source.self, device)
+    for (i, s) in gives.enumerated() { gifts[i] = s }
+    let holds = try frame.room("holds", max(1, count), of: Holds.self, device)
+    for i in 0..<count { holds[i] = Holds(air: 0, smoke: 0, fast: 0, dense: 0) }
+    _ = try frame.room("sums", max(1, count) * 64, of: SIMD4<Float>.self, device)
+    frame.used = used
+    let constants = try frame.room("step", 1, of: Step.self, device)
+    constants[0] = settings(time, wind, weather)
+    let levels = try frame.room("levels", 32, of: SIMD4<UInt32>.self, device)
+    for l in 0..<6 {
+      for t in 0..<2 { levels[2 * l + t] = [UInt32(32 >> l), UInt32(t), UInt32(count), 0] }
+    }
+    // Enough for what is wrong to get from one end of the box to the other.
+    levels[12] = [1, UInt32(8 + 2 * tiles.blocks.max()), UInt32(count), 0]
+
+    let ways = try frame.room("ways", 6, of: SIMD4<Int32>.self, device)
+    for i in 0..<6 { ways[i] = [Int32(i < 3 ? i : 5 - i), Int32(i % 3), i < 3 ? 0 : 1, 0] }
+
+    run.time(0, measuresPasses)
+    if !noiseIsMade {
+      run.textures(noise)
+      run("makeNoise", [64, 64, 64])
+      run.barrier()
+      noiseIsMade = true
+    }
+    if !empty.isEmpty {
+      let places = try frame.room("empty", empty.count, of: Block.self, device)
+      for (i, at) in empty.enumerated() { places[i] = Block(at: SIMD4(SIMD3<Int32>(truncatingIfNeeded: at &* 32), 0), of: .zero) }
+      run.buffer("empty", 1)
+      run.textures(speed, moving, smoke, one, two)
+      run("clear", [32, 32, 32 * empty.count])
+      run.barrier()
+    }
+    if count > 0 {
+      let cells = SIMD3(32, 32, 32 * count)
+      run.buffer("step", 0)
+      run.buffer("blocks", 1)
+      run.buffer("solids", 2)
+      run.table.setAddress(weights.gpuAddress, index: 4)
+      if solidCount > 0 {
+        run("weigh", cells)
+        for l in 1..<6 {
+          run.barrier()
+          run.table.setAddress(weightsAt(l - 1), index: 4)
+          run.table.setAddress(weightsAt(l), index: 5)
+          run.buffer("levels", 7, offset: 32 * l)
+          run("weighCoarse", [32 >> l, 32 >> l, (32 >> l) * solidCount])
+        }
+        run.table.setAddress(weights.gpuAddress, index: 4)
+        run.barrier()
+      }
+
+      run.textures(speed, moving, one)
+      run("carrySpeed", cells)
+      run.barrier()
+      run.textures(speed, moving, one, two)
+      run("settleSpeed", cells)
+      run.barrier()
+      run.time(1, measuresPasses)
+      // Forth in one step and back in the next, so that no direction always comes first.
+      for (turn, to) in [(0, one), (1, moving), (2, smoke)] {
+        run.textures(speed, [smoke, one, moving][turn], to)
+        run.buffer("ways", 7, offset: 16 * (turn + 3 * (steps % 2)))
+        run("carrySmoke", cells)
+        run.barrier()
+      }
+      run.time(2, measuresPasses)
+      swap(&speed, &two)
+
+      run.buffer("sources", 3)
+      if solidCount > 0 || !sources.isEmpty {
+        run.textures(smoke, noise)
+        run("feed", cells)
+        run.barrier()
+      }
+      if weather.swirl > 0 {
+        run.textures(speed, one)
+        run("turns", cells)
+        run.barrier()
+      }
+      run.textures(speed, smoke, one, noise, two)
+      run("push", cells)
+      run.barrier()
+      swap(&speed, &two)
+      run.time(3, measuresPasses)
+
+      run.buffer("near", 3)
+      run.textures(speed)
+      run.table.setAddress(wrong.gpuAddress, index: 6)
+      run("squeezed", cells)
+      run.barrier()
+      // Blocks that just came or went change what is wrong all along their sides, and the first steps have nothing to start from.
+      solve(run, count, rounds: changes.new.isEmpty && changes.gone.isEmpty && steps >= 8 ? rounds : rounds + 2)
+      run.table.setAddress(pressure.gpuAddress, index: 5)
+      run.table.setAddress(weights.gpuAddress, index: 4)
+      run.textures(speed, moving)
+      run("letGo", cells)
+      run.barrier()
+      run.time(4, measuresPasses)
+
+      run.textures(speed, smoke)
+      run.buffer("holds", 5)
+      run.buffer("sums", 6)
+      encoder.setThreadgroupMemoryLength(1024, index: 0)
+      run("measure", cells)
+      run.time(5, measuresPasses)
+    }
+    encoder.endEncoding()
+    ended = true
+    submitted = true
+    commit(frame, times: measuresPasses && count > 0)
+    steps += 1
+    seconds += Double(time)
+  }
+
+  private func settings(_ time: Float, _ wind: SIMD3<Float>, _ weather: AirWeather) -> Step {
+    Step(box: SIMD4(box.origin, box.cell), cells: SIMD4(SIMD3<Int32>(truncatingIfNeeded: box.cells), Int32(box.closed.rawValue)), wind: SIMD4(wind, time),
+         push: [weather.turbulence, 1 / max(weather.turbulenceSize, 0.01), weather.swirl, Float(seconds)],
+         keep: [exp(-weather.cooling * time), exp(-weather.fading * time), max(0.02, quiet * fastest), 0.0005], count: [UInt32(truncatingIfNeeded: steps), 0, 0, 0])
+  }
+
+  /// The pressure that lets no air be squeezed, by a multigrid: from the smallest cells down to whole blocks and up again.
+  private func solve(_ run: AirPass, _ count: Int, rounds: Int) {
+    func level(_ l: Int, _ m: Int) {
+      run.table.setAddress(pressure.gpuAddress + offset(l), index: 5)
+      run.table.setAddress(wrong.gpuAddress + offset(l), index: 6)
+      run.table.setAddress(weightsAt(l), index: 4)
+    }
+    func relax(_ l: Int, _ m: Int) {
+      for t in 0..<4 {
+        run.buffer("levels", 7, offset: 16 * (2 * l + t % 2))
+        run("relax", [m / 2, m, m * count])
+        run.barrier()
+      }
+    }
+    for _ in 0..<rounds {
+      for l in 0..<5 {
+        let m = 32 >> l
+        level(l, m)
+        relax(l, m)
+        run.table.setAddress(pressure.gpuAddress + offset(l + 1), index: 8)
+        run.table.setAddress(wrong.gpuAddress + offset(l + 1), index: 9)
+        run("coarsen", [m / 2, m / 2, m / 2 * count])
+        run.barrier()
+      }
+      level(5, 1)
+      run.buffer("levels", 7, offset: 16 * 12)
+      run.single("bottom", threads: min(256, max(8, (count + 7) / 8 * 8)))
+      run.barrier()
+      for l in (0..<5).reversed() {
+        let m = 32 >> l
+        level(l, m)
+        run.table.setAddress(pressure.gpuAddress + offset(l + 1), index: 8)
+        run.table.setAddress(weightsAt(l + 1), index: 9)
+        run.buffer("levels", 7, offset: 32 * l)
+        run("refine", [m, m, m * count])
+        run.barrier()
+        relax(l, m)
+      }
+    }
+  }
+  /// Cells of a block in all levels above `l`.
+  private static func above(_ l: Int) -> Int { (0..<l).reduce(0) { let m = 32 >> $1; return $0 + m * m * m } }
+  private func offset(_ l: Int) -> UInt64 { UInt64(4 * room * Self.above(l)) }
+  private func weightsAt(_ l: Int) -> UInt64 { weights.gpuAddress + UInt64(8 * solidRoom * Self.above(l)) }
+
+  /// Makes room for the pressure of so many blocks and keeps what there is, for the next step starts from it.
+  private func grow(_ places: Int, _ encoder: any MTL4ComputeCommandEncoder) throws {
+    guard places > room else { return }
+    let next = max(16, places + places / 2), bytes = 4 * next * Self.above(6)
+    let made = (0..<3).compactMap { _ in device.makeBuffer(length: bytes, options: .storageModePrivate) }
+    guard made.count == 3 else { throw EffectError("There is no memory for the air.") }
+    for m in made { residency.addAllocation(m) }
+    residency.commit()
+    for m in made[..<2] { encoder.fill(buffer: m, range: 0..<bytes, value: 0) }
+    if room > 0 {
+      encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .blit)
+      for i in 0..<2 { encoder.copy(sourceBuffer: pressures[i], sourceOffset: 0, destinationBuffer: made[i], destinationOffset: 0, size: 4 * room * Self.above(1)) }
+    }
+    encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch)
+    drop(pressures + [wrong])
+    (pressures, wrong, room) = (Array(made[..<2]), made[2], next)
+  }
+  private func grow(solids: Int) throws {
+    guard solids > solidRoom else { return }
+    let next = solids + solids / 2 + 2
+    guard let made = device.makeBuffer(length: 8 * next * Self.above(6), options: .storageModePrivate) else { throw EffectError("There is no memory for the air.") }
+    residency.addAllocation(made)
+    residency.commit()
+    drop([weights])
+    (weights, solidRoom) = (made, next)
+  }
+  private var old = [(buffer: any MTLBuffer, step: Int)]()
+  /// Lets go of memory once no step uses it any more.
+  private func drop(_ buffers: [any MTLBuffer]) {
+    old += buffers.map { ($0, steps) }
+    let done = old.filter { $0.step <= steps - 2 * Self.ahead }
+    old.removeAll { $0.step <= steps - 2 * Self.ahead }
+    for d in done { residency.removeAllocation(d.buffer) }
+  }
+
+  // MARK: which blocks
+
+  private lazy var reached = Array(repeating: false, count: tiles.slots.count)
+  /// Takes in what a step found out.
+  private func look(at frame: AirFrame) {
+    guard frame.value > 0, let used = frame.used, let holds = frame.contents("holds", of: Holds.self) else { return }
+    reached.withUnsafeMutableBufferPointer { $0.update(repeating: false) }
+    smoky.withUnsafeMutableBufferPointer { $0.update(repeating: false) }
+    fastest = 0
+    for (i, index) in used.enumerated() {
+      let h = holds[i], at = tiles.place(index)
+      fastest = max(fastest, h.fast)
+      for (bits, isSmoke) in [(h.air, false), (h.smoke, true)] {
+        var bits = bits
+        while bits != 0 {
+          let k = bits.trailingZeroBitCount
+          bits &= bits - 1
+          let other = at &+ SIMD3(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)
+          guard tiles.isInside(other) else { continue }
+          if isSmoke { smoky[tiles.index(other)] = true } else { reached[tiles.index(other)] = true }
+        }
+      }
+    }
+  }
+  private func touches(_ block: SIMD3<Int>, _ middle: SIMD3<Float>, _ reach: Float) -> Bool {
+    let side = 32 * box.cell, low = box.origin + side * SIMD3<Float>(block)
+    let nearest = simd_clamp(middle, low, low + side)
+    return simd_distance_squared(nearest, middle) < reach * reach
+  }
+  private func mark(_ list: inout [Bool], _ middle: SIMD3<Float>, _ reach: Float) {
+    let side = 32 * box.cell
+    let low = simd_max(((middle - reach - box.origin) / side).rounded(.down), .zero)
+    let high = simd_min(((middle + reach - box.origin) / side).rounded(.down), SIMD3<Float>(tiles.blocks &- 1))
+    guard low.x <= high.x, low.y <= high.y, low.z <= high.z else { return }
+    for z in Int(low.z)...Int(high.z) { for y in Int(low.y)...Int(high.y) { for x in Int(low.x)...Int(high.x) {
+      let at = SIMD3(x, y, z)
+      if touches(at, middle, reach) { list[tiles.index(at)] = true }
+    } } }
+  }
+
+  // MARK: sources
+
+  /// A source that is smaller than a cell could miss them all.
+  private func fitted(_ s: AirSource) -> AirSource {
+    let least = 0.75 * box.cell
+    var s = s
+    switch s.shape {
+    case .sphere(let r): s.shape = .sphere(radius: max(r, least))
+    case .box(let half): s.shape = .box(half: simd_max(half, SIMD3(repeating: least)))
+    case .capsule(let r, let half): s.shape = .capsule(radius: max(r, least), half: half)
+    case .cylinder(let r, let half): s.shape = .cylinder(radius: max(r, least), half: max(half, least))
+    }
+    return s
+  }
+  /// The cubic metres of a source as its cells have it, so that exactly as much comes out as asked for.
+  private func amount(_ s: AirSource) -> Float {
+    func same(_ a: AirSource) -> Bool { a.shape == s.shape && a.position == s.position && a.rotation == s.rotation }
+    if let known = amounts.first(where: { same($0.0) }) { return known.1 }
+    let reach = s.shape.reach + box.cell, h = box.cell
+    let low = simd_max(((s.position - reach - box.origin) / h).rounded(.down), .zero)
+    let high = simd_min(((s.position + reach - box.origin) / h).rounded(.up), SIMD3<Float>(box.cells))
+    var sum: Float = 0
+    if low.x < high.x, low.y < high.y, low.z < high.z {
+      let size = high - low
+      if size.x * size.y * size.z > 300_000 { sum = s.shape.volume / (h * h * h) } else {
+        for z in Int(low.z)..<Int(high.z) { for y in Int(low.y)..<Int(high.y) { for x in Int(low.x)..<Int(high.x) {
+          let p = box.origin + h * (SIMD3(Float(x), Float(y), Float(z)) + 0.5)
+          sum += simd_clamp(0.5 - s.shape.distance(s.rotation.inverse.act(p - s.position)) / h, 0, 1)
+        } } }
+      }
+    }
+    let volume = sum * h * h * h
+    amounts.append((s, volume))
+    if amounts.count > 2 * Self.most { amounts.removeFirst() }
+    return volume
+  }
+  /// The wind as it comes and goes, slowly and never quite the same.
+  private func wind(_ w: AirWeather, at t: Double) -> SIMD3<Float> {
+    let sway = 0.5 * sin(0.9 * t) + 0.3 * sin(2.3 * t + 1.3) + 0.2 * sin(5.1 * t + 4.1)
+    var wind = w.wind * (1 + w.gusts * Float(sway))
+    if box.closed.contains(.floor) || box.closed.contains(.ceiling) { wind.y = 0 }
+    if box.closed.contains(.left) || box.closed.contains(.right) { wind.x = 0 }
+    if box.closed.contains(.back) || box.closed.contains(.front) { wind.z = 0 }
+    return wind
+  }
+
+  // MARK: what comes out
+
+  /// The smoke as it stands after the last step. It is ready once its event says so.
+  public func volume() throws -> AirVolume {
+    let frame = shows[shown % shows.count]
+    try wait(for: frame.value)
+    shown += 1
+    let list = tiles.used.filter { smoky[$0] || all }
+    let memory = try pool.take(box.cells, room: max(1, list.count), device: device)
+    frame.begin()
+    var submitted = false
+    defer { if !submitted { frame.command.endCommandBuffer() } }
+    for t in [memory.bricks, memory.pages, memory.most] { frame.residency.addAllocation(t) }
+    frame.residency.commit()
+    guard let encoder = frame.command.makeComputeCommandEncoder() else { throw EffectError("The GPU takes no more work.") }
+    let run = AirPass(encoder, frame, pipelines)
+    encoder.barrier(afterQueueStages: .dispatch, beforeStages: .dispatch)
+    let constants = try frame.room("step", 1, of: Step.self, device)
+    constants[0] = settings(Self.tick, .zero, AirWeather())
+    let bricks = try frame.room("bricks", max(1, list.count), of: Brick.self, device)
+    for (i, index) in list.enumerated() {
+      bricks[i] = Brick(at: SIMD4(SIMD3<Int32>(truncatingIfNeeded: tiles.place(index) &* 32), 0),
+                        to: SIMD4(SIMD3<UInt32>(truncatingIfNeeded: AirVolume.Memory.place(i)), UInt32(i + 1)))
+    }
+    run.textures(memory.bricks, memory.most, memory.pages)
+    run("showNothing", box.cells / 8)
+    if !list.isEmpty {
+      run.buffer("step", 0)
+      run.buffer("bricks", 1)
+      run.textures(smoke, memory.bricks)
+      run("show", [34, 34, 34 * list.count])
+      run.barrier()
+      run.textures(memory.bricks, memory.most, memory.pages)
+      run("showMost", [4, 4, 4 * list.count])
+    }
+    encoder.endEncoding()
+    submitted = true
+    commit(frame, times: false)
+    return AirVolume(box, memory, count: list.count, ready: (event, value)) { [pool] in pool.put($0) }
+  }
+
+  /// Waits until the GPU has worked out every step.
+  public func wait() throws { try wait(for: value) }
+  private func wait(for value: UInt64) throws {
+    if value > 0, event.signaledValue < value, !event.wait(untilSignaledValue: value, timeoutMS: 20_000) { throw EffectError("The GPU does not answer.") }
+    if let error = outcome.withLock({ $0.error }) { throw EffectError(error) }
+  }
+  private func commit(_ frame: AirFrame, times: Bool) {
+    frame.residency.commit()
+    frame.command.endCommandBuffer()
+    let options = MTL4CommitOptions(), outcome = outcome, isStep = frames.contains { $0 === frame }
+    options.addFeedbackHandler { [pipelines, frame] feedback in
+      withExtendedLifetime(pipelines) {}
+      let time = (feedback.gpuEndTime - feedback.gpuStartTime) * 1000
+      let passes = times ? frame.times() : [:]
+      #if MG_PROFILER
+      if Profiler.isRecording {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        let ticks = { (seconds: Double) -> UInt64 in UInt64(max(seconds, 0) * 1e9 * Double(info.denom) / Double(info.numer)) }
+        Profiler.gpuPass(isStep ? "air" : "smoke to bricks", start: ticks(feedback.gpuStartTime), end: ticks(feedback.gpuEndTime), window: 0)
+      }
+      #endif
+      outcome.withLock {
+        if let error = feedback.error { $0.error = error.localizedDescription }
+        if isStep { $0.milliseconds = time }
+        if times { $0.passes = passes }
+      }
+    }
+    queue.commit([frame.command], options: options)
+    value += 1
+    queue.signalEvent(event, value: value)
+    frame.value = value
+  }
+
+  /// How the air is after the last step.
+  public struct State: Equatable, Sendable {
+    /// Cells that are worked out, and that the box has.
+    public var used = 0, cells = 0
+    public var bytes = 0
+    /// Time on the GPU of the last step.
+    public var milliseconds = 0.0
+    /// Of each part of it, when asked for with `measuresPasses`.
+    public var passes = [String: Double]()
+    /// Grams of soot in the air.
+    public var smoke = 0.0
+    /// Kilojoules that the air has more than its surroundings.
+    public var heat = 0.0
+    /// Joules of all that moves, seen from the wind.
+    public var motion = 0.0
+    /// m/s
+    public var fastest: Float = 0
+    /// Grams in a cubic metre.
+    public var densest: Float = 0
+    /// How much more air a cell takes in than it gives, as a part of what flows through it. On average, over the cells away from objects and open sides.
+    public var squeezed: Float = 0
+    /// Whether smoke was cut off since the box had no more cells to give.
+    public var isFull = false
+  }
+  /// Waits for the last step and looks at it.
+  public func state() throws -> State {
+    try wait()
+    var s = State()
+    s.cells = box.cells.x * box.cells.y * box.cells.z
+    s.bytes = store.bytes + 3 * wrong.length + weights.length
+    (s.milliseconds, s.passes) = outcome.withLock { ($0.milliseconds, $0.passes) }
+    guard steps > 0 else { return s }
+    let frame = frames[(steps - 1) % Self.ahead]
+    guard let used = frame.used, let holds = frame.contents("holds", of: Holds.self), let sums = frame.contents("sums", of: SIMD4<Float>.self) else { return s }
+    s.used = used.count * 32 * 32 * 32
+    s.isFull = !all && s.used + 32 * 32 * 32 > mostCells
+    var sum = SIMD4<Double>.zero
+    for i in 0..<used.count * 64 { sum += SIMD4<Double>(sums[i]) }
+    for i in 0..<used.count { (s.fastest, s.densest) = (max(s.fastest, holds[i].fast), max(s.densest, holds[i].dense)) }
+    let volume = pow(Double(box.cell), 3)
+    s.heat = sum.x * volume * Double(Self.heatOfAir) / 1000
+    s.smoke = sum.y * volume
+    s.motion = 0.5 * 1.2 * sum.z * volume
+    s.squeezed = sum.z > 0 ? Float((sum.w / sum.z).squareRoot()) : 0
+    return s
+  }
+
+  /// Every cell of the box, for tests and for looking at single places.
+  public struct Cells: Sendable {
+    public let cells: SIMD3<Int>
+    /// Through the low side of each cell along x, y and z, in m/s and without the wind.
+    public var speed: [SIMD3<Float>]
+    /// Kelvins above the air around.
+    public var warmth: [Float]
+    /// Grams in a cubic metre.
+    public var smoke: [Float]
+    /// Still, clean air.
+    public init(_ cells: SIMD3<Int>) {
+      self.cells = cells
+      let count = cells.x * cells.y * cells.z
+      speed = Array(repeating: .zero, count: count)
+      warmth = Array(repeating: 0, count: count)
+      smoke = warmth
+    }
+    public func index(_ x: Int, _ y: Int, _ z: Int) -> Int { x + cells.x * (y + cells.y * z) }
+  }
+  public func read() throws -> Cells {
+    try wait()
+    let n = box.cells, count = n.x * n.y * n.z
+    guard count <= 32 << 20, let buffer = device.makeBuffer(length: 2 * count * 8, options: .storageModeShared) else { throw EffectError("That is too much to read at once.") }
+    try transfer(buffer) { encoder in
+      for (i, texture) in [speed, smoke].enumerated() {
+        encoder.copy(sourceTexture: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: n.x, height: n.y, depth: n.z),
+                     destinationBuffer: buffer, destinationOffset: i * count * 8, destinationBytesPerRow: n.x * 8, destinationBytesPerImage: n.x * n.y * 8)
+      }
+    }
+    try wait()
+    let all = UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: SIMD4<Float16>.self), count: 2 * count)
+    var out = Cells(n)
+    out.speed = all[..<count].map { SIMD3(Float($0.x), Float($0.y), Float($0.z)) }
+    out.warmth = all[count...].map { Float($0.x) }
+    out.smoke = all[count...].map { Float($0.y) }
+    return out
+  }
+  /// Puts air into the box before the first step.
+  public func fill(_ value: Cells) throws {
+    let n = box.cells, count = n.x * n.y * n.z
+    guard steps == 0, value.cells == n, value.speed.count == count, value.warmth.count == count, value.smoke.count == count else {
+      throw EffectError("Air is filled in before the first step, for every cell.")
+    }
+    guard let buffer = device.makeBuffer(length: 2 * count * 8, options: .storageModeShared) else { throw EffectError("There is no memory for the air.") }
+    let to = buffer.contents().assumingMemoryBound(to: SIMD4<Float16>.self)
+    var seeds = Array(repeating: all, count: tiles.slots.count)
+    for i in 0..<count {
+      let v = value.speed[i]
+      to[i] = SIMD4(Float16(v.x), Float16(v.y), Float16(v.z), 0)
+      to[count + i] = SIMD4(Float16(value.warmth[i]), Float16(value.smoke[i]), 0, 0)
+      if v != .zero || value.warmth[i] != 0 || value.smoke[i] != 0 {
+        let at = SIMD3(i % n.x, i / n.x % n.y, i / (n.x * n.y))
+        for k in 0..<8 {
+          // As far as `measure` looks around.
+          let near = (at &+ SIMD3(k & 1 == 0 ? -12 : 12, k & 2 == 0 ? -12 : 12, k & 4 == 0 ? -12 : 12)).clamped(lowerBound: .zero, upperBound: n &- 1)
+          seeds[tiles.index(near / 32)] = true
+        }
+      }
+    }
+    self.seeds = seeds
+    for i in smoky.indices { smoky[i] = seeds[i] }
+    let new = tiles.take(seeds).new
+    _ = try store.follow(tiles, new: new, gone: [], step: 0, done: -1)
+    try transfer(buffer) { encoder in
+      for (i, texture) in [(0, speed), (0, moving), (1, smoke)] {
+        encoder.copy(sourceBuffer: buffer, sourceOffset: i * count * 8, sourceBytesPerRow: n.x * 8, sourceBytesPerImage: n.x * n.y * 8,
+                     sourceSize: MTLSize(width: n.x, height: n.y, depth: n.z), destinationTexture: texture, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
+      }
+    }
+  }
+  private func transfer(_ buffer: any MTLBuffer, _ body: (any MTL4ComputeCommandEncoder) throws -> Void) throws {
+    let frame = shows[shown % shows.count]
+    try wait(for: frame.value)
+    shown += 1
+    frame.begin()
+    frame.residency.addAllocation(buffer)
+    frame.residency.commit()
+    guard let encoder = frame.command.makeComputeCommandEncoder() else { frame.command.endCommandBuffer(); throw EffectError("The GPU takes no more work.") }
+    encoder.barrier(afterQueueStages: [.dispatch, .resourceState], beforeStages: [.blit, .dispatch])
+    defer {
+      encoder.endEncoding()
+      commit(frame, times: false)
+    }
+    try body(encoder)
+  }
+}
+
+extension AirShape {
+  /// How far a place is outside of it, in metres, seen from its middle. Below 0 inside. `outside` in Air.metal is the same.
+  public func distance(_ p: SIMD3<Float>) -> Float {
+    switch self {
+    case .sphere(let r): return simd_length(p) - r
+    case .box(let half):
+      let d = simd_abs(p) - half
+      return simd_length(simd_max(d, .zero)) + min(d.max(), 0)
+    case .capsule(let r, let half): return simd_length(p - [0, simd_clamp(p.y, -half, half), 0]) - r
+    case .cylinder(let r, let half):
+      let d = SIMD2(simd_length(SIMD2(p.x, p.z)) - r, abs(p.y) - half)
+      return simd_length(simd_max(d, .zero)) + min(d.max(), 0)
+    }
+  }
+}

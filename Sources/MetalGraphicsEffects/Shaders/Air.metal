@@ -1,0 +1,545 @@
+#include <metal_stdlib>
+using namespace metal;
+// Air that carries smoke: `AirSolver` runs these, and docs/Effects.md says how they go together.
+//
+// The air is worked out in blocks of 32 cells a side. Its speed lies on the faces of the cells: x of a cell is the speed through its
+// low side along x. It is kept without the wind, in m/s, so that a place that is not worked out reads as 0 and means air that goes with
+// the wind. Of the smoke of a cell, x is how many kelvins it is warmer than the air around, y grams of soot in a cubic metre.
+namespace air {
+constant int BLOCK=32;
+typedef texture3d<float,access::sample> In;
+typedef texture3d<half,access::write> Out;
+typedef texture3d<float,access::read_write> Both;
+
+struct Step {
+  float4 box;    // the lowest corner, and the side of a cell in w
+  int4 cells;    // of the box, and which of its sides are closed, as in AirSides
+  float4 wind;   // and the length of the step in w
+  float4 push;   // turbulence in m/s², 1 / its size, swirl, and the time
+  float4 keep;   // what is left of heat and of smoke after a step, the speed below which air counts as still, and the same for smoke
+  uint4 count;   // of the steps so far
+};
+// `at` is the lowest cell and the place in the pressure. `of` is the place among those with weights or -1, then a bit for each obstacle
+// and for each source that is near.
+struct Block { int4 at; int4 of; };
+struct Solid { float4 place,turn,size,speed,spin; };  // the kind in place.w: 0 ball, 1 box, 2 capsule, 3 cylinder; its reach in size.w
+struct Source { Solid shape; float4 gives; };         // soot and heat of a step where it is full, and how uneven
+// For each place in the pressure: its 27 neighbours, itself among them, then where its weights are.
+constant uint OPEN=0xffffffff, HELD=1u<<28, PLACE=HELD-1;
+struct Near { uint of[27]; int weights; };
+
+constexpr sampler LINEAR(filter::linear,address::clamp_to_zero,coord::normalized);
+constexpr sampler NOISE(filter::linear,address::repeat,coord::normalized);
+
+// Where a closed side keeps a place from going beyond the middle of the last cell.
+struct Room { float3 low,high,texel; };
+static uint3 sizeOf(In t) { return uint3(t.get_width(),t.get_height(),t.get_depth()); }
+static Room room(constant Step& u,In t) {
+  int s=u.cells.w;
+  return {select(float3(-1e6),float3(0.5f),bool3(s&1,s&4,s&16)),select(float3(1e6),float3(u.cells.xyz)-0.5f,bool3(s&2,s&8,s&32)),1/float3(sizeOf(t))};
+}
+// The speed along one axis at `p`, in cells from the corner of the box.
+static float along(In v,Room r,float3 p,int a) {
+  float3 q=clamp(p,r.low,r.high);
+  q[a]=p[a]+0.5f;
+  return v.sample(LINEAR,q*r.texel)[a];
+}
+static float3 speed(In v,Room r,float3 p) { return float3(along(v,r,p,0),along(v,r,p,1),along(v,r,p,2)); }
+// Where the air at `p` was, `time` steps earlier.
+static float3 back(In v,Room r,float3 p,float time,constant Step& u) {
+  float k=time*u.wind.w/u.box.w;
+  float3 there=p-0.5f*k*(speed(v,r,p)+u.wind.xyz);
+  return clamp(p-k*(speed(v,r,there)+u.wind.xyz),r.low-0.5f,r.high+0.5f);
+}
+
+// The textures keep 11 bits of a number, and a write to one cuts off the rest. That would wear down everything that moves, step by step, and a small
+// change would never get through. So a number goes up or down by chance, more often to the nearer side, and comes out right on average. Chance is the
+// same each time.
+static uint mixed(uint3 p) { uint h=p.x*0x9E3779B1u^p.y*0x85EBCA77u^p.z*0xC2B2AE3Du; h^=h>>15; h*=0x2C1B3C6Du; h^=h>>12; h*=0x297A2D39u; return h^(h>>15); }
+static half4 kept(float4 x,int3 at,uint pass,constant Step& u) {
+  uint h=mixed(uint3(at)+uint3(0,0,4096*(pass+8*(u.count.x&1023))));
+  float4 chance=(float4((uint4(h)>>uint4(0,8,16,24))&255)+0.5f)/256-0.5f;
+  // One step of the last of the bits.
+  float4 bit=as_type<float4>(as_type<uint4>(x)&0x7f800000u)*0x1p-10f;
+  return half4(x+chance*bit);
+}
+
+#define EVERY device const Block* blocks [[buffer(1)]],constant Step& u [[buffer(0)]],uint3 g [[thread_position_in_grid]]
+static int3 cellOf(device const Block* blocks,uint3 g) { return blocks[g.z/BLOCK].at.xyz+int3(g.x,g.y,g.z%BLOCK); }
+
+kernel void clear(Out a [[texture(0)]],Out b [[texture(1)]],Out c [[texture(2)]],Out d [[texture(3)]],Out e [[texture(4)]],
+  device const Block* blocks [[buffer(1)]],uint3 g [[thread_position_in_grid]]) {
+  uint3 at=uint3(cellOf(blocks,g));
+  half4 n=0;
+  a.write(n,at); b.write(n,at); c.write(n,at); d.write(n,at); e.write(n,at);
+}
+
+// The speed moves along with itself: each cell takes what was where its air comes from. Going forward again from there shows the error of
+// that, and half of it is taken off (MacCormack), as long as the result stays within what the cells around that place had. What moves is
+// `q`, which has the push of the pressure once more: `letGo` says why.
+kernel void carrySpeed(In v [[texture(0)]],In q [[texture(1)]],Out o [[texture(2)]],EVERY) {
+  int3 at=cellOf(blocks,g);
+  Room r=room(u,v);
+  float4 n=0;
+  for(int a=0;a<3;a++) {
+    float3 p=float3(at)+0.5f;
+    p[a]-=0.5f;
+    n[a]=along(q,r,back(v,r,p,1,u),a);
+  }
+  o.write(kept(n,at,0,u),uint3(at));
+}
+kernel void settleSpeed(In v [[texture(0)]],In q [[texture(1)]],In once [[texture(2)]],Out o [[texture(3)]],EVERY) {
+  int3 at=cellOf(blocks,g), most=int3(sizeOf(v))-1;
+  Room r=room(u,v);
+  float4 n=0;
+  float3 was=q.read(uint3(at)).xyz, now=once.read(uint3(at)).xyz;
+  for(int a=0;a<3;a++) {
+    float3 p=float3(at)+0.5f;
+    p[a]-=0.5f;
+    float better=now[a]+0.5f*(was[a]-along(once,r,back(v,r,p,-1,u),a));
+    float3 there=back(v,r,p,1,u), from=clamp(there,r.low,r.high);
+    from[a]=there[a]+0.5f;
+    int3 i=int3(floor(from-0.5f));
+    float low=INFINITY, high=-INFINITY;
+    for(int k=0;k<8;k++) { float x=q.read(uint3(clamp(i+int3(k&1,(k>>1)&1,k>>2),0,most)))[a]; low=min(low,x); high=max(high,x); }
+    n[a]=better<low || better>high ? now[a] : better;
+  }
+  o.write(kept(n,at,1,u),uint3(at));
+}
+
+// Smoke and heat go from cell to cell through the faces between them, one direction after the other. What leaves one comes into the next, so none
+// is made or lost. Along one direction alone air is squeezed, so each pass also follows how much room the air of a cell takes.
+struct Way { int axis, turn, last; };
+// The speed through the low and the high sides of a cell, in cells for each step.
+static void sides(In v,int3 at,constant Step& u,thread float3& low,thread float3& high) {
+  low=v.read(uint3(at)).xyz;
+  int c=u.cells.w, open=-1;
+  float left=0;
+  for(int a=0;a<3;a++) {
+    int3 on=at;
+    on[a]++;
+    high[a]=low[a];
+    if(on[a]<u.cells[a]) high[a]=v.read(uint3(on))[a];
+    else if((c>>(2*a+1))&1) high[a]=0;
+    else open=a;
+    left+=low[a]-high[a];
+  }
+  // Through an open side goes what is left over.
+  if(open>=0) high[open]+=left;
+  float k=u.wind.w/u.box.w;
+  low=(low+u.wind.xyz)*k;
+  high=(high+u.wind.xyz)*k;
+}
+static float4 smokeAt(In s,int3 at,int a,int k,constant Step& u) {
+  at[a]+=k;
+  return at[a]<0 || at[a]>=u.cells[a] ? 0 : s.read(uint3(at));
+}
+// What comes through the low side of the cell that lies `k` further along, when so much of a cell goes through it.
+static float4 through(In s,int3 at,int a,int k,float much,constant Step& u) {
+  much=clamp(much,-7.9f,7.9f);
+  float part=abs(much), sum=floor(part);
+  int whole=int(sum), way=much>0 ? -1 : 1, first=much>0 ? k-1 : k;
+  float4 x=0;
+  for(int i=0;i<whole;i++) x+=smokeAt(s,at,a,first+way*i,u);
+  part-=sum;
+  // Of the last cell a part, and more or less of it as its neighbours say, but never so that there would be a new peak.
+  int l=first+way*whole;
+  float4 mid=smokeAt(s,at,a,l,u), to=smokeAt(s,at,a,l-way,u)-mid, from=mid-smokeAt(s,at,a,l+way,u);
+  float4 steep=select(0.f,sign(to)*min(min(2*abs(to),2*abs(from)),0.5f*abs(to+from)),to*from>0);
+  return (much>0 ? 1 : -1)*(x+part*(mid+0.5f*(1-part)*steep));
+}
+kernel void carrySmoke(In v [[texture(0)]],In s [[texture(1)]],Out o [[texture(2)]],constant Way& w [[buffer(7)]],EVERY) {
+  int3 at=cellOf(blocks,g);
+  float3 low, high;
+  sides(v,at,u,low,high);
+  int a=w.axis;
+  float room=1;
+  for(int i=0;i<w.turn;i++) { int k=w.last==0 ? i : 2-i; room+=low[k]-high[k]; }
+  float after=room+low[a]-high[a];
+  float4 x=s.read(uint3(at))*room+through(s,at,a,0,low[a],u)-through(s,at,a,1,high[a],u);
+  if(w.turn<2) x/=max(after,0.1f);
+  else {
+    // At an open side as much air may come in as goes out only elsewhere.
+    int c=u.cells.w;
+    if(any((at==0 && !bool3(c&1,c&4,c&16)) || (at==u.cells.xyz-1 && !bool3(c&2,c&8,c&32)))) x/=max(after,1.f);
+    x.xy*=u.keep.xy;
+  }
+  o.write(kept(x,at,2+w.turn,u),uint3(at));
+}
+
+// How far `p` is outside of a shape, in metres. Below 0 inside.
+static float3 turned(float4 q,float3 v) { return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v); }
+static float outside(Solid s,float3 p) {
+  float3 q=turned(float4(-s.turn.xyz,s.turn.w),p-s.place.xyz);
+  if(s.place.w==0) return length(q)-s.size.x;
+  if(s.place.w==1) { float3 d=abs(q)-s.size.xyz; return length(max(d,0.f))+min(max3(d.x,d.y,d.z),0.f); }
+  if(s.place.w==2) { q.y-=clamp(q.y,-s.size.y,s.size.y); return length(q)-s.size.x; }
+  float2 d=float2(length(q.xz)-s.size.x,abs(q.y)-s.size.y);
+  return length(max(d,0.f))+min(max(d.x,d.y),0.f);
+}
+// How far the nearest obstacle is from a place, and how fast it goes there, seen from the wind.
+struct Met { float away; float3 speed; };
+static Met meet(device const Solid* solids,uint bits,float3 p,constant Step& u) {
+  Met m={INFINITY,0};
+  for(;bits;bits&=bits-1) {
+    Solid s=solids[ctz(bits)];
+    float d=outside(s,p);
+    if(d<m.away) m={d,s.speed.xyz+cross(s.spin.xyz,p-s.place.xyz)-u.wind.xyz};
+  }
+  return m;
+}
+static float3 placeOf(int3 at,float3 within,constant Step& u) { return u.box.xyz+u.box.w*(float3(at)+within); }
+static float3 onSide(int a,float k) { float3 in=0.5f; in[a]=k; return in; }
+
+// Smoke and heat come in, and what an object covers goes.
+kernel void feed(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],device const Solid* solids [[buffer(2)]],device const Source* sources [[buffer(3)]],EVERY) {
+  Block b=blocks[g.z/BLOCK];
+  if(b.of.y==0 && b.of.z==0) return;
+  int3 at=cellOf(blocks,g);
+  float3 p=placeOf(at,0.5f,u);
+  float4 x=s.read(uint3(at));
+  for(uint bits=b.of.z;bits;bits&=bits-1) {
+    Source f=sources[ctz(bits)];
+    float in=saturate(0.5f-outside(f.shape,p)/u.box.w);
+    if(in<=0) continue;
+    if(f.gives.z>0) {
+      // Puffs about a third as large as the source, that go by in about a second.
+      float3 q=(p-f.shape.place.xyz)/f.shape.size.w;
+      float n=noise.sample(NOISE,q*0.09f+u.push.w*float3(0.011f,0.031f,-0.017f)).x+0.5f*noise.sample(NOISE,q*0.2f-u.push.w*float3(0.05f,0.083f,0.031f)).y;
+      in*=max(0.f,1+f.gives.z*3*n);
+    }
+    x.xy+=in*f.gives.yx;
+  }
+  if(b.of.y && meet(solids,b.of.y,p,u).away<0) x=0;
+  s.write(float4(kept(x,at,5,u)),uint3(at));
+}
+
+// How much the air turns, at the low edges of a cell. How much in all in w.
+kernel void turns(In v [[texture(0)]],Out o [[texture(1)]],EVERY) {
+  int3 at=cellOf(blocks,g), low=max(at-1,0);
+  float3 a=v.read(uint3(at)).xyz, x=v.read(uint3(low.x,at.y,at.z)).xyz, y=v.read(uint3(at.x,low.y,at.z)).xyz, z=v.read(uint3(at.x,at.y,low.z)).xyz;
+  float3 w=float3(a.z-y.z-a.y+z.y,a.x-z.x-a.z+x.z,a.y-x.y-a.x+y.x)/u.box.w;
+  o.write(half4(float4(w,length(w))),uint3(at));
+}
+// Gravity, the pushes of the turbulence, the strengthened eddies, sources that blow, and objects that drag the air along.
+kernel void push(In was [[texture(0)]],In s [[texture(1)]],In w [[texture(2)]],texture3d<float> noise [[texture(3)]],Out o [[texture(4)]],
+  device const Solid* solids [[buffer(2)]],device const Source* sources [[buffer(3)]],EVERY) {
+  int3 at=cellOf(blocks,g);
+  Block b=blocks[g.z/BLOCK];
+  float dt=u.wind.w;
+  float3 v=was.read(uint3(at)).xyz;
+  float4 here=s.read(uint3(at)), under=s.read(uint3(at.x,max(at.y-1,0),at.z));
+  float warm=max(0.f,0.5f*(here.x+under.x));
+  v.y+=dt*9.81f*warm/(293+warm);
+  if(u.push.x>0) {
+    // Only where there is smoke or heat, for elsewhere nobody would see it.
+    float in=saturate(max(warm/20,(here.y+under.y)*10));
+    if(in>0) {
+      float3 p=placeOf(at,0.5f,u)*u.push.y, n=0;
+      float rate=u.push.w*0.35f*u.push.y, f=1, h=1;
+      for(int i=0;i<3;i++) { n+=h*noise.sample(NOISE,(p*f-rate*f*float3(0.3f,1.3f,-0.4f)+3*i)/8).xyz; f*=2; h*=0.7f; }
+      v+=dt*in*u.push.x*n*2.2f;
+    }
+  }
+  if(u.push.z>0) {
+    int3 low=max(at-1,0), high=min(at+1,int3(sizeOf(w))-1);
+    float3 to=float3(w.read(uint3(high.x,at.y,at.z)).w-w.read(uint3(low.x,at.y,at.z)).w,w.read(uint3(at.x,high.y,at.z)).w-w.read(uint3(at.x,low.y,at.z)).w,
+                     w.read(uint3(at.x,at.y,high.z)).w-w.read(uint3(at.x,at.y,low.z)).w);
+    float4 mine=w.read(uint3(at));
+    v+=dt*u.push.z*u.box.w*cross(to/(length(to)+1e-3f*mine.w+1e-4f),mine.xyz);
+  }
+  for(uint bits=b.of.z;bits;bits&=bits-1) {
+    Source f=sources[ctz(bits)];
+    float most=length(f.shape.speed.xyz);
+    if(most<=0) continue;
+    float3 way=f.shape.speed.xyz/most;
+    for(int a=0;a<3;a++) if(way[a]!=0) {
+      float m=saturate(0.5f-outside(f.shape,placeOf(at,onSide(a,0),u))/u.box.w);
+      // It gets at least so fast along its way, within about a thirtieth of a second.
+      v[a]+=(1-exp(-30*dt))*m*way[a]*max(0.f,most-dot(v+u.wind.xyz,way));
+    }
+  }
+  if(b.of.y) for(int a=0;a<3;a++) {
+    Met m=meet(solids,b.of.y,placeOf(at,onSide(a,0),u),u);
+    v[a]=mix(v[a],m.speed[a],smoothstep(1.5f,0.f,m.away/u.box.w));
+  }
+  // No air goes through a closed side.
+  int c=u.cells.w;
+  v=select(v,float3(0),at==0 && bool3(c&1,c&4,c&16));
+  o.write(kept(float4(v,0),at,6,u),uint3(at));
+}
+
+// How much of each face of a cell is free: its low sides, then its high ones.
+kernel void weigh(device const Solid* solids [[buffer(2)]],device uchar4* weights [[buffer(4)]],EVERY) {
+  Block b=blocks[g.z/BLOCK];
+  if(b.of.x<0) return;
+  int3 at=cellOf(blocks,g);
+  float3 low, high;
+  for(int a=0;a<3;a++) {
+    low[a]=0.5f+meet(solids,b.of.y,placeOf(at,onSide(a,0),u),u).away/u.box.w;
+    high[a]=0.5f+meet(solids,b.of.y,placeOf(at,onSide(a,1),u),u).away/u.box.w;
+  }
+  low=select(saturate(low),float3(0),low<0.05f);
+  high=select(saturate(high),float3(0),high<0.05f);
+  uint i=2*(uint(b.of.x)*BLOCK*BLOCK*BLOCK+g.x+BLOCK*(g.y+BLOCK*(g.z%BLOCK)));
+  weights[i]=uchar4(uchar3(round(low*255)),0);
+  weights[i+1]=uchar4(uchar3(round(high*255)),0);
+}
+kernel void weighCoarse(device const uchar4* fine [[buffer(4)]],device uchar4* weights [[buffer(5)]],constant uint& m [[buffer(7)]],uint3 g [[thread_position_in_grid]]) {
+  uint n=2*m, block=g.z/m, z=g.z%m;
+  uint3 low=0, high=0;
+  for(uint k=0;k<8;k++) {
+    uint3 c=2*uint3(g.xy,z)+uint3(k&1,(k>>1)&1,k>>2);
+    uint i=2*(block*n*n*n+c.x+n*(c.y+n*c.z));
+    bool3 up=bool3(k&1,k&2,k&4);
+    low+=select(uint3(fine[i].xyz),uint3(0),up);
+    high+=select(uint3(0),uint3(fine[i+1].xyz),up);
+  }
+  uint i=2*(block*m*m*m+g.x+m*(g.y+m*z));
+  weights[i]=uchar4(uchar3((low+2)/4),0);
+  weights[i+1]=uchar4(uchar3((high+2)/4),0);
+}
+
+// The pressure. It lies block by block, each with 32 cells a side, and for the coarser ones of the multigrid with 16, 8, 4, 2 and 1.
+// Beyond an open side it is what the last cell has, but the other way round, so that it is 0 on the side itself at every size of the cells.
+struct Free { float3 low, high; };
+static Free freeOf(int place,device const uchar4* weights,uint local,uint m) {
+  if(place<0) return {float3(1),float3(1)};
+  uint i=2*(uint(place)*m*m*m+local);
+  return {float3(weights[i].xyz)/255,float3(weights[i+1].xyz)/255};
+}
+constant int NEXT[3]={1,3,9};
+// The pressures around a cell added up, and by how much its own counts.
+static float around(device const float* p,device const Near& near,uint slot,int3 c,int m,Free f,thread float& own) {
+  int local=c.x+m*(c.y+m*c.z), first=int(slot)*m*m*m;
+  int3 to=int3(1,m,m*m);
+  float sum=0;
+  own=0;
+  for(int a=0;a<3;a++) {
+    if(c[a]>0) { sum+=f.low[a]*p[first+local-to[a]]; own+=f.low[a]; }
+    else {
+      uint e=near.of[13-NEXT[a]];
+      if(e==OPEN) own+=2*f.low[a];
+      else if(e<HELD) { sum+=f.low[a]*p[int(e)*m*m*m+local+(m-1)*to[a]]; own+=f.low[a]; }
+    }
+    if(c[a]+1<m) { sum+=f.high[a]*p[first+local+to[a]]; own+=f.high[a]; }
+    else {
+      uint e=near.of[13+NEXT[a]];
+      if(e==OPEN) own+=2*f.high[a];
+      else if(e<HELD) { sum+=f.high[a]*p[int(e)*m*m*m+local-(m-1)*to[a]]; own+=f.high[a]; }
+    }
+  }
+  return sum;
+}
+// How much more air comes into a cell than leaves it.
+kernel void squeezed(In v [[texture(0)]],device const Solid* solids [[buffer(2)]],device const Near* near [[buffer(3)]],device const uchar4* weights [[buffer(4)]],
+  device float* b [[buffer(6)]],EVERY) {
+  Block k=blocks[g.z/BLOCK];
+  int3 c=int3(g.x,g.y,g.z%BLOCK), at=k.at.xyz+c;
+  uint slot=k.at.w;
+  float3 low=v.read(uint3(at)).xyz, high;
+  uint local=c.x+BLOCK*(c.y+BLOCK*c.z);
+  for(int a=0;a<3;a++) {
+    uint e=c[a]+1<BLOCK ? 0 : near[slot].of[13+NEXT[a]];
+    // The speed through an open high side is kept nowhere, since the cell beyond is not worked out. Just what comes in goes out there.
+    if(e==OPEN) { b[slot*BLOCK*BLOCK*BLOCK+local]=0; return; }
+    int3 on=at;
+    on[a]++;
+    high[a]=e>=HELD ? 0 : v.read(uint3(on))[a];
+  }
+  if(k.of.x>=0) {
+    Free f=freeOf(k.of.x,weights,local,BLOCK);
+    for(int a=0;a<3;a++) {
+      if(f.low[a]<1) low[a]=mix(meet(solids,k.of.y,placeOf(at,onSide(a,0),u),u).speed[a],low[a],f.low[a]);
+      if(f.high[a]<1) high[a]=mix(meet(solids,k.of.y,placeOf(at,onSide(a,1),u),u).speed[a],high[a],f.high[a]);
+    }
+  }
+  float3 d=low-high;
+  b[slot*BLOCK*BLOCK*BLOCK+local]=d.x+d.y+d.z;
+}
+struct Level { uint m,turn,count; };
+#define LEVEL device const Near* near [[buffer(3)]],device const uchar4* weights [[buffer(4)]],device const Block* blocks [[buffer(1)]],constant Level& l [[buffer(7)]]
+// Every other cell, then the rest, a little further than their neighbours ask for.
+kernel void relax(device float* p [[buffer(5)]],device const float* b [[buffer(6)]],LEVEL,uint3 g [[thread_position_in_grid]]) {
+  uint m=l.m, slot=blocks[g.z/m].at.w, z=g.z%m;
+  int3 c=int3(2*g.x+((g.y+z+l.turn)&1),g.y,z);
+  uint local=c.x+m*(c.y+m*c.z), i=slot*m*m*m+local;
+  float own, sum=around(p,near[slot],slot,c,m,freeOf(near[slot].weights,weights,local,m),own);
+  if(own>0) p[i]+=1.1f*((b[i]+sum)/own-p[i]);
+}
+// What is still wrong, for the cells twice as large, which start from nothing.
+kernel void coarsen(device const float* p [[buffer(5)]],device const float* b [[buffer(6)]],device float* coarse [[buffer(8)]],device float* next [[buffer(9)]],
+  LEVEL,uint3 g [[thread_position_in_grid]]) {
+  uint m=l.m, n=m/2, slot=blocks[g.z/n].at.w, z=g.z%n;
+  float left=0;
+  for(uint k=0;k<8;k++) {
+    int3 c=2*int3(g.x,g.y,z)+int3(k&1,(k>>1)&1,k>>2);
+    uint local=c.x+m*(c.y+m*c.z), i=slot*m*m*m+local;
+    float own, sum=around(p,near[slot],slot,c,m,freeOf(near[slot].weights,weights,local,m),own);
+    if(own>0) left+=b[i]+sum-own*p[i];
+  }
+  uint i=slot*n*n*n+g.x+n*(g.y+n*z);
+  next[i]=0.5f*left;
+  coarse[i]=0;
+}
+// What the larger cells found out, smoothed over the smaller ones.
+kernel void refine(device float* p [[buffer(5)]],device const float* coarse [[buffer(8)]],device const uchar4* weightsCoarse [[buffer(9)]],LEVEL,uint3 g [[thread_position_in_grid]]) {
+  int m=l.m, n=m/2;
+  uint slot=blocks[g.z/m].at.w;
+  int3 at=int3(g.x,g.y,g.z%m), c=at/2, to=(at&1)*2-1;
+  device const Near& around=near[slot];
+  uint local=at.x+m*(at.y+m*at.z);
+  if(around.weights>=0) { Free f=freeOf(around.weights,weights,local,m); if(all(f.low==0) && all(f.high==0)) return; }
+  float mine=coarse[int(slot)*n*n*n+c.x+n*(c.y+n*c.z)], sum=0, whole=0;
+  for(int k=0;k<8;k++) {
+    int3 step=int3(k&1,(k>>1)&1,k>>2);
+    float w=(step.x ? 0.25f : 0.75f)*(step.y ? 0.25f : 0.75f)*(step.z ? 0.25f : 0.75f);
+    int3 q=c+step*to, over=select(int3(0),int3(-1),q<0)+select(int3(0),int3(1),q>=n);
+    uint e=around.of[13+over.x+3*over.y+9*over.z];
+    if(e==OPEN) { sum-=w*mine; whole+=w; continue; }
+    // At a closed side the last cell counts once more.
+    uint held=e>>28;
+    q=select(q-over*n,clamp(q,0,n-1),bool3(held&1,held&2,held&4));
+    uint other=e&PLACE, there=q.x+n*(q.y+n*q.z);
+    int solid=near[other].weights;
+    if(solid>=0) {
+      uint i=2*(uint(solid)*n*n*n+there);
+      if(all(weightsCoarse[i].xyz==0) && all(weightsCoarse[i+1].xyz==0)) continue;
+    }
+    sum+=w*coarse[other*n*n*n+there];
+    whole+=w;
+  }
+  if(whole>0) p[slot*m*m*m+local]+=sum/whole;
+}
+// One cell for each block, solved in one go by a single group.
+kernel void bottom(device float* p [[buffer(5)]],device const float* b [[buffer(6)]],LEVEL,uint i [[thread_index_in_threadgroup]],uint many [[threads_per_threadgroup]]) {
+  for(uint round=0;round<2*l.turn;round++) {
+    for(uint k=i;k<l.count;k+=many) {
+      int3 at=blocks[k].at.xyz/BLOCK;
+      if(((at.x+at.y+at.z)&1)!=int(round&1)) continue;
+      uint slot=blocks[k].at.w;
+      float own, sum=around(p,near[slot],slot,int3(0),1,freeOf(near[slot].weights,weights,0,1),own);
+      if(own>0) p[slot]+=1.4f*((b[slot]+sum)/own-p[slot]);
+    }
+    threadgroup_barrier(mem_flags::mem_device);
+  }
+}
+// The pressure pushes the air so that none is squeezed. Inside an object it goes with the object. Eddies would lose much of their force if the push
+// always came after the air has moved. So in every second step it is given once more, in advance, to what moves in the next one, which then hardly
+// needs any (Narain and others, "A Second-Order Advection-Reflection Solver", 2019).
+kernel void letGo(Both v [[texture(0)]],Out next [[texture(1)]],device const float* p [[buffer(5)]],device const Solid* solids [[buffer(2)]],device const Near* near [[buffer(3)]],
+  device const uchar4* weights [[buffer(4)]],EVERY) {
+  Block k=blocks[g.z/BLOCK];
+  int3 c=int3(g.x,g.y,g.z%BLOCK), at=k.at.xyz+c, to=int3(1,BLOCK,BLOCK*BLOCK);
+  int slot=k.at.w, all=BLOCK*BLOCK*BLOCK, local=c.x+BLOCK*(c.y+BLOCK*c.z);
+  float mine=p[slot*all+local];
+  float3 x=v.read(uint3(at)).xyz, given=0;
+  Free f=freeOf(k.of.x,weights,local,BLOCK);
+  for(int a=0;a<3;a++) {
+    float other;
+    if(c[a]>0) other=p[slot*all+local-to[a]];
+    else {
+      uint e=near[slot].of[13-NEXT[a]];
+      if(e!=OPEN && e>=HELD) { x[a]=0; continue; }
+      other=e==OPEN ? -mine : p[int(e)*all+local+(BLOCK-1)*to[a]];
+    }
+    if(f.low[a]>0) { given[a]=mine-other; x[a]-=given[a]; }
+    else x[a]=meet(solids,k.of.y,placeOf(at,onSide(a,0),u),u).speed[a];
+  }
+  v.write(float4(kept(float4(x,0),at,7,u)),uint3(at));
+  next.write(kept(float4(x-(u.count.x&1 ? 0.f : 1.f)*given,0),at,7,u),uint3(at));
+}
+
+// What a block holds: which neighbours something in it could reach soon, how fast it goes and how dense the smoke is.
+struct Holds { atomic_uint air, smoke, fast, dense; };
+kernel void measure(In v [[texture(0)]],In s [[texture(1)]],device const Near* near [[buffer(3)]],device const uchar4* weights [[buffer(4)]],
+  device Holds* holds [[buffer(5)]],device float4* sums [[buffer(6)]],threadgroup float4* parts [[threadgroup(0)]],EVERY,
+  uint3 group [[threadgroup_position_in_grid]],uint simd [[simdgroup_index_in_threadgroup]],
+  uint simds [[simdgroups_per_threadgroup]],uint first [[thread_index_in_threadgroup]]) {
+  uint index=g.z/BLOCK;
+  Block k=blocks[index];
+  int3 c=int3(g.x,g.y,g.z%BLOCK), at=k.at.xyz+c;
+  float3 low=v.read(uint3(at)).xyz, high;
+  float4 x=s.read(uint3(at));
+  bool edge=false;
+  for(int a=0;a<3;a++) {
+    uint e=c[a]+1<BLOCK ? 0 : near[k.at.w].of[13+NEXT[a]];
+    int3 on=at;
+    on[a]++;
+    edge=edge || e==OPEN;
+    high[a]=e!=OPEN && e>=HELD ? 0 : v.read(uint3(on))[a];
+  }
+  Free f=freeOf(k.of.x,weights,c.x+BLOCK*(c.y+BLOCK*c.z),BLOCK);
+  float3 d=high-low, mid=0.5f*(low+high);
+  float gone=!edge && all(f.low==1) && all(f.high==1) ? d.x+d.y+d.z : 0;
+  float fast=max3(abs(mid.x),abs(mid.y),abs(mid.z));
+  // Something in the outer 12 cells could leave the block before anybody has looked again.
+  int3 side=select(int3(0),int3(-1),c<12)+select(int3(0),int3(1),c>=BLOCK-12);
+  uint reach=0;
+  for(int n=0;n<8;n++) { int3 o=side*int3(n&1,(n>>1)&1,n>>2); reach|=1u<<(13+o.x+3*o.y+9*o.z); }
+  bool smoky=x.y>u.keep.w;
+  uint air=simd_or(smoky || abs(x.x)>0.5f || fast>u.keep.z ? reach : 0), smoke=simd_or(smoky ? reach : 0);
+  float quickest=simd_max(fast), densest=simd_max(max(x.y,0.f));
+  // Added up in the same order every time, so that the same step gives the same bits.
+  float4 part=simd_sum(float4(x.x,x.y,length_squared(mid),gone*gone));
+  if(simd_is_first()) {
+    atomic_fetch_or_explicit(&holds[index].air,air,memory_order_relaxed);
+    atomic_fetch_or_explicit(&holds[index].smoke,smoke,memory_order_relaxed);
+    atomic_fetch_max_explicit(&holds[index].fast,as_type<uint>(quickest),memory_order_relaxed);
+    atomic_fetch_max_explicit(&holds[index].dense,as_type<uint>(densest),memory_order_relaxed);
+    parts[simd]=part;
+  }
+  threadgroup_barrier(mem_flags::mem_threadgroup);
+  if(first==0) {
+    float4 sum=0;
+    for(uint i=0;i<simds;i++) sum+=parts[i];
+    sums[index*64+group.x+4*(group.y+4*(group.z%4))]=sum;
+  }
+}
+
+// What a renderer gets: bricks of 32 cells a side with one more all around, how dense the smoke is at most in each quarter of a block,
+// and for each block the number of its brick.
+struct Brick { int4 at; uint4 to; };
+kernel void show(In s [[texture(0)]],Out bricks [[texture(1)]],device const Brick* list [[buffer(1)]],constant Step& u [[buffer(0)]],uint3 g [[thread_position_in_grid]]) {
+  Brick b=list[g.z/34];
+  int3 at=b.at.xyz+int3(g.x,g.y,g.z%34)-1;
+  // Smoke lies against a closed side, and ends at an open one.
+  int c=u.cells.w;
+  at=select(at,int3(0),at<0 && bool3(c&1,c&4,c&16));
+  at=select(at,u.cells.xyz-1,at>=u.cells.xyz && bool3(c&2,c&8,c&32));
+  float x=any(at<0) || any(at>=u.cells.xyz) ? 0 : s.read(uint3(at)).y;
+  bricks.write(half4(max(x,0.f)),b.to.xyz+uint3(g.x,g.y,g.z%34));
+}
+kernel void showMost(texture3d<float> bricks [[texture(0)]],Out most [[texture(1)]],texture3d<ushort,access::write> pages [[texture(2)]],
+  device const Brick* list [[buffer(1)]],uint3 g [[thread_position_in_grid]]) {
+  Brick b=list[g.z/4];
+  uint3 c=uint3(g.xy,g.z%4), from=b.to.xyz+8*c;
+  float x=0;
+  for(uint k=0;k<10;k++) for(uint j=0;j<10;j++) for(uint i=0;i<10;i++) x=max(x,bricks.read(from+uint3(i,j,k)).x);
+  most.write(half4(x),uint3(b.at.xyz)/8+c);
+  if(all(c==0)) pages.write(ushort4(b.to.w),uint3(b.at.xyz)/BLOCK);
+}
+kernel void showNothing(Out most [[texture(1)]],texture3d<ushort,access::write> pages [[texture(2)]],uint3 g [[thread_position_in_grid]]) {
+  most.write(half4(0),g);
+  if(all(g%4==0)) pages.write(ushort4(0),g/4);
+}
+
+// Three patterns that repeat after 64 cells, each with waves of 8 cells and shorter, around 0.
+static float slope(uint3 p,float3 d) { uint h=mixed(p); return dot(d,float3(h&1023,(h>>10)&1023,(h>>20)&1023)/511.5f-1); }
+static float waves(float3 p,uint repeats,uint salt) {
+  uint3 i=uint3(floor(p));
+  float3 f=fract(p), t=f*f*f*(f*(f*6-15)+10);
+  float sum=0;
+  for(uint k=0;k<8;k++) {
+    uint3 o=uint3(k&1,(k>>1)&1,k>>2);
+    float3 w=select(1-t,t,bool3(o));
+    sum+=w.x*w.y*w.z*slope((i+o)%repeats+salt*uint3(64,128,192),f-float3(o));
+  }
+  return sum;
+}
+kernel void makeNoise(Out o [[texture(0)]],uint3 g [[thread_position_in_grid]]) {
+  float3 p=(float3(g)+0.5f)/64, x;
+  for(uint a=0;a<3;a++) x[a]=waves(p*8,8,a)+0.5f*waves(p*16,16,a+3);
+  o.write(half4(float4(x,0)),g);
+}
+}

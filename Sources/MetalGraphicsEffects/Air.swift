@@ -99,7 +99,16 @@ public struct AirWeather: Codable, Equatable, Sendable {
   /// The part of the smoke that is lost in a second.
   public var fading: Float = 0
 
-  public init() {}
+  public init(wind: SIMD3<Float> = .zero, gusts: Float = 0, turbulence: Float = 0, turbulenceSize: Float = 0.5, swirl: Float = 0, cooling: Float = 0,
+              fading: Float = 0) {
+    self.wind = wind
+    self.gusts = gusts
+    self.turbulence = turbulence
+    self.turbulenceSize = turbulenceSize
+    self.swirl = swirl
+    self.cooling = cooling
+    self.fading = fading
+  }
 }
 
 /// Sides of a box that no air goes through.
