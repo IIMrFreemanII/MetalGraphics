@@ -29,6 +29,8 @@ public final class AirSolver {
   public var quiet: Float = 0.05
   /// Whether to find out how long each pass takes. It costs a little.
   public var measuresPasses = false
+  /// Only once it is needed, for there are few in the system.
+  private var hasClock = false
 
   private let device: any MTLDevice
   private let queue: any MTL4CommandQueue
@@ -215,6 +217,10 @@ public final class AirSolver {
     #else
     let measures = measuresPasses
     #endif
+    if measures, !hasClock {
+      AirFrame.time(frames, device)
+      hasClock = true
+    }
     run.time(0, measures)
     if !noiseIsMade {
       run.textures(noise)

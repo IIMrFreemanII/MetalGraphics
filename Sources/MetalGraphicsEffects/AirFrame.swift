@@ -40,7 +40,8 @@ final class AirFrame: @unchecked Sendable {
   let command: any MTL4CommandBuffer
   let table: any MTL4ArgumentTable
   let residency: any MTLResidencySet
-  private let counters: any MTL4CounterHeap
+  /// Where the times of its passes go: a heap that the frames of a solver share, and the first place of this one.
+  var clock: (heap: any MTL4CounterHeap, first: Int)?
   private let frequency: UInt64
   private var buffers = [String: any MTLBuffer]()
   /// What the event says once the GPU is done with it.
@@ -50,6 +51,14 @@ final class AirFrame: @unchecked Sendable {
   /// The generation of blocks that its neighbours are written for.
   var generation = -1
 
+  /// Gives frames a place for the times of their passes. The system has few of them for everyone, so there may be none: then `times` are empty.
+  static func time(_ frames: [AirFrame], _ device: any MTLDevice) {
+    let descriptor = MTL4CounterHeapDescriptor()
+    (descriptor.type, descriptor.count) = (.timestamp, frames.count * (parts.count + 1))
+    guard let heap = try? device.makeCounterHeap(descriptor: descriptor) else { return }
+    for (i, frame) in frames.enumerated() { frame.clock = (heap, i * (parts.count + 1)) }
+  }
+
   init(_ device: any MTLDevice) throws {
     guard let allocator = device.makeCommandAllocator(), let command = device.makeCommandBuffer() else { throw EffectError("The GPU takes no more work.") }
     self.allocator = allocator
@@ -58,9 +67,6 @@ final class AirFrame: @unchecked Sendable {
     (layout.maxBufferBindCount, layout.maxTextureBindCount, layout.initializeBindings) = (12, 6, true)
     table = try device.makeArgumentTable(descriptor: layout)
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
-    let heap = MTL4CounterHeapDescriptor()
-    (heap.type, heap.count) = (.timestamp, Self.parts.count + 1)
-    counters = try device.makeCounterHeap(descriptor: heap)
     frequency = device.queryTimestampFrequency()
   }
 
@@ -86,10 +92,12 @@ final class AirFrame: @unchecked Sendable {
   func contents<T>(_ name: String, of type: T.Type) -> UnsafeMutablePointer<T>? { buffers[name]?.contents().assumingMemoryBound(to: type) }
   func address(_ name: String) -> UInt64 { buffers[name]!.gpuAddress }
 
-  func stamp(_ index: Int, _ encoder: any MTL4ComputeCommandEncoder) { encoder.writeTimestamp(granularity: .precise, counterHeap: counters, index: index) }
-  /// Milliseconds of each part, once the GPU is done.
+  func stamp(_ index: Int, _ encoder: any MTL4ComputeCommandEncoder) {
+    if let clock { encoder.writeTimestamp(granularity: .precise, counterHeap: clock.heap, index: clock.first + index) }
+  }
+  /// Milliseconds of each part, once the GPU is done. Empty without a clock.
   func times() -> [String: Double] {
-    guard let data = try? counters.resolveCounterRange(0..<Self.parts.count + 1) else { return [:] }
+    guard let clock, let data = try? clock.heap.resolveCounterRange(clock.first..<clock.first + Self.parts.count + 1) else { return [:] }
     let stamps = data.withUnsafeBytes { Array($0.bindMemory(to: MTL4TimestampHeapEntry.self)).map(\.timestamp) }
     guard stamps.count > Self.parts.count, frequency > 0 else { return [:] }
     return Dictionary(uniqueKeysWithValues: Self.parts.enumerated().map { ($1, stamps[$0 + 1] > stamps[$0] ? Double(stamps[$0 + 1] - stamps[$0]) * 1000 / Double(frequency) : 0) })

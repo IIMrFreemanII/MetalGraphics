@@ -218,6 +218,18 @@ final class AirSolverTests: XCTestCase {
     assertSameBits(try stirred(box, all: true, sparse: true), try stirred(box, all: true, sparse: false), "sparse against dense")
   }
 
+  /// The times of the passes go into something that the system has only a few of. Many effects at once must not need it.
+  func testManySolversWorkAtOnceAndEachCanBeTimed() throws {
+    let box = try AirBox(size: [1, 1, 1], cell: 1.0 / 32), source = AirSource(shape: .sphere(radius: 0.15), position: [0, 0.3, 0], smoke: 1, heat: 3)
+    let solvers = try (0..<100).map { _ in try AirSolver(box, on: device) }
+    for solver in solvers { try run(solver, 2, sources: [source]) }
+    XCTAssertTrue(try solvers.allSatisfy { try $0.state().smoke > 0 })
+    XCTAssertEqual(try solvers[0].state().passes, [:])
+    solvers[0].measuresPasses = true
+    try run(solvers[0], 2, sources: [source])
+    XCTAssertEqual(Set(try solvers[0].state().passes.keys), ["move speed", "move smoke", "push", "pressure", "measure"])
+  }
+
   func testCoolingAndFadingTakeAnExponentialPart() throws {
     let box = try AirBox(size: [1, 1, 1], cell: 1.0 / 32, closed: .all)
     var cells = AirSolver.Cells(box.cells)
