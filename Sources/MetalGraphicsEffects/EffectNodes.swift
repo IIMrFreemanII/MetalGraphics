@@ -1,9 +1,9 @@
 import Foundation
 import simd
 
-public enum EffectNodeKind: String, Codable, CaseIterable, Sendable { case point, shape, burner, wind, turbulence, objects, air, smokeLook, fireLook, output }
+public enum EffectNodeKind: String, Codable, CaseIterable, Sendable { case point, shape, burner, burning, wind, turbulence, objects, air, smokeLook, fireLook, embers, output }
 public enum EffectSocketType: String, Codable, Sendable { case source, force, gas, look }
-public enum EffectNodeGroup: String, CaseIterable, Sendable { case sources, forces, solvers, look }
+public enum EffectNodeGroup: String, CaseIterable, Sendable { case sources, forces, solvers, particles, look }
 
 /// A place on a node where a wire starts or ends.
 public struct EffectSocket: Equatable, Sendable {
@@ -106,7 +106,7 @@ extension EffectNodeKind {
                 _ help: String) -> EffectSetting {
       setting(name, label, .vector(range, unit: unit), .vector(standard), main: main, help)
     }
-    let out = socket("out", "Out", self == .point || self == .shape || self == .burner ? .source : .force)
+    let out = socket("out", "Out", [.point, .shape, .burner, .burning].contains(self) ? .source : .force)
     let emission = [
       number("smoke", "Smoke", 0...1000, "g/s", 0.15, main: true, "More of it makes thicker smoke."),
       number("heat", "Heat", 0...10000, "kW", 2, main: true, "More heat makes the smoke rise faster."),
@@ -134,6 +134,15 @@ extension EffectNodeKind {
         number("uneven", "Uneven", 0...1, "", 0.3, "More of it makes the flames come in puffs."),
         vector("speed", "Speed", -50...50, "m/s", .zero, "The way and the pace at which the gas comes out."),
         vector("offset", "Offset", -100...100, "m", .zero, "Moves the place where the fire stands."),
+        number("lasts", "Lasts", 0...3600, "s", 0, "The burner goes out after so long. 0 keeps it going."),
+      ])
+    case .burning:
+      return node("Burning", .sources, outputs: [out], settings: [
+        setting("object", "Object", .object, .text(""), "This object catches fire where flames heat it. With none, all that are marked to burn do."),
+        number("strength", "Flames", 0...20, "", 1, main: true, "More of it gives more gas to burn, and larger flames. 1 is smooth wood, and split logs have 2."),
+        number("pace", "Pace", 0.1...500, "", 10, main: true, "How many times faster than in truth it burns down."),
+        number("moisture", "Moisture", 0...2, "", 0.12, "Wetter wood catches fire later and burns weaker."),
+        number("crackle", "Crackle", 0...20, "", 1, "More of it makes more pops, which throw embers."),
       ])
     case .wind:
       return node("Wind", .forces, outputs: [out], settings: [
@@ -169,6 +178,12 @@ extension EffectNodeKind {
       return node("Fire Look", .look, inputs: [socket("gas", "Gas", .gas)], outputs: [socket("look", "Look", .look)], settings: [
         number("brightness", "Brightness", 0...20, "", 1, main: true, "Higher brightness makes the flames glow more."),
         number("blue", "Blue", 0...10, "", 1, "More of it makes the blue at the foot of the flames stronger."),
+        number("shimmer", "Shimmer", 0...10, "", 1, "How much the hot air bends what is seen through it. 1 is as in truth."),
+        number("sheets", "Sheets", 0...1, "", 0.8, "How much the glow gathers in thin sheets. 0 spreads it evenly."),
+      ])
+    case .embers:
+      return node("Embers", .particles, inputs: [socket("gas", "Gas", .gas)], outputs: [socket("look", "Look", .look)], settings: [
+        number("amount", "Embers", 0...20, "", 1, main: true, "More of it lets more embers fly from what glows."),
       ])
     case .output:
       return node("Output", .look, inputs: [socket("looks", "Looks", .look, many: true)])

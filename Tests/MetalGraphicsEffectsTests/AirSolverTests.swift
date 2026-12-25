@@ -245,7 +245,7 @@ final class AirSolverTests: XCTestCase {
     XCTAssertEqual(try solvers[0].state().passes, [:])
     solvers[0].measuresPasses = true
     try run(solvers[0], 2, sources: [source])
-    XCTAssertEqual(Set(try solvers[0].state().passes.keys), ["move speed", "move smoke", "push", "pressure", "measure"])
+    XCTAssertEqual(Set(try solvers[0].state().passes.keys), ["skin", "move speed", "move smoke", "push", "pressure", "measure"])
   }
 
   func testCoolingAndFadingTakeAnExponentialPart() throws {

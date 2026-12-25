@@ -20,11 +20,20 @@ constant uint CLOUD_BOUNCES = 256;
 //
 // `fire` holds flames, in bricks of its own whose numbers are the second ones in `pages`: how many grams of soot there are in a cubic metre times how
 // many thousand kelvins they have, those grams alone, and how many megawatts burn there. flame: how bright they are shown, how blue where they
-// have no soot, and in w whether there may be any. ember: 1 over the texels of `fire`. `flares` says how their brightness is shared out.
+// have no soot, in z whether embers fly, and in w whether there may be any flames. The fourth number of `fire` is how rich the gas is, and size.w how much
+// flames gather in sheets by it. ember: 1 over the texels of `fire`, and in w how much less hot air bends
+// light than cold air, as 1 of the refractive index. `flares` says how their brightness is shared out.
+//
+// `flying` has the embers, and `heads` for each group of 8 cells the first link of those that come through. `warm` says in w how much lighter hot air is than
+// the air around, on average over 4 cells.
+struct Ember { float4 at,speed; };  // thousands of kelvins in at.w
+// As in Skin.metal of MetalGraphicsEffects. coal: the middle of all skin that glows, and how far from it that is on average. shine: the light of all of it,
+// times its square metres, and the square of that light times them. many: how many embers there are. A link has the number of an ember, and in the upper half that of the next link, from 1.
+struct Flying { float4 coal,shine; uint4 many; Ember each[2048]; uint links[6144]; };
 struct Volume {
  float4 box,look; uint4 cells; float4 size;
  texture3d<float> bricks; texture3d<ushort> pages; texture3d<float> most,thin,lit;
- texture3d<float> fire; device float* flares; float4 flame,ember;
+ texture3d<float> fire; device float* flares; texture3d<ushort> heads; device const Flying* flying; texture3d<float> warm; float4 flame,ember;
 };
 constexpr sampler BRICKS(filter::linear,address::clamp_to_edge);
 constexpr sampler AROUND(filter::linear,mip_filter::linear,address::clamp_to_zero);
@@ -58,14 +67,21 @@ static float3 glowing(float kelvins) {
 }
 // Square metres of light that a gram of soot takes away.
 constant float SOOT=8.7f;
+// How much brighter a flame is at a place than on average around it. Flames are sheets, much thinner than a cell. They lie where the gas is equally rich: one where it burns
+// with nothing left, and one more for each time that it has four times as much fuel or a fourth. `rich` is 16 for the first, and 0 where nobody said.
+static float gathers(float rich,float much) {
+ if(!(rich>0)) return 1;
+ float x=0.5f+0.5f*cos(M_PI_F*rich);
+ return mix(1.f,3.2f*x*x*x,much);
+}
 // A flame at a place: the light that a metre of it gives off, and how much of what passes it takes away. Its blue is that of a gas flame.
 struct Flame { float3 light; float dark; };
 static Flame flame(device const Volume& v,float3 p) {
  float3 at;
  if(!within(v,p,1,at)) return {float3(0),0};
- float3 is=v.fire.sample(BRICKS,at*v.ember.xyz,level(0)).xyz;
- float dark=max(is.y,0.f)*SOOT;
- return {v.flame.x*(dark*glowing(1000*is.x/max(is.y,1e-6f))+v.flame.y*max(is.z,0.f)*float3(0.0015f,0.005f,0.02f)),dark};
+ float4 is=v.fire.sample(BRICKS,at*v.ember.xyz,level(0));
+ float sheet=gathers(is.w,v.size.w), dark=sheet*max(is.y,0.f)*SOOT;
+ return {v.flame.x*(dark*glowing(1000*is.x/max(is.y,1e-6f))+v.flame.y*sheet*max(is.z,0.f)*float3(0.0015f,0.005f,0.02f)),dark};
 }
 // How much of its light gets out of something at once, on average, if it takes away `depth` of it on the way through.
 static float escapes(float depth) { return depth<1e-3f ? 1-0.5f*depth : (1-exp(-depth))/depth; }
@@ -98,6 +114,33 @@ static bool onward(thread Wade& w) {
  w.at[axis]+=w.way[axis];
  w.next[axis]+=w.each[axis];
  return w.t<w.far && w.at[axis]>=0 && w.at[axis]<w.ends[axis];
+}
+
+// How long a camera sees the way of an ember, in seconds, and how large one is, in metres.
+constant float STREAK=0.01f, GRAIN=0.001f;
+// Something as hot as coals is not quite black.
+constant float COALS=0.9f;
+// The light of the embers that a ray meets in the group of 8 cells that it is in. Each is a streak at least as wide as the ray, which is `width` wide and so
+// much more for each metre, and so much darker as it is larger than it should be. It counts in the group where the ray comes nearest to it.
+static float3 embers(device const Volume& v,thread const Wade& w,float end,float3 o,float3 d,float width,float spread) {
+ float3 light=0;
+ uint link=v.heads.read(uint3(w.at)).x;
+ for(uint k=0;link && k<256;k++) {
+  uint word=v.flying->links[link-1];
+  link=word>>16;
+  Ember e=v.flying->each[word&0xffff];
+  // Where the ray and the way of the ember are nearest to each other.
+  float3 way=e.speed.xyz*STREAK, to=e.at.xyz-0.5f*way-o;
+  float a=dot(way,way), b=dot(way,d), far=dot(to,d), c=dot(to,way), flat=a-b*b;
+  float s=flat>1e-4f*a ? saturate((b*far-c)/flat) : 0.5f, t=far+s*b;
+  if(t<w.t || t>=end) continue;
+  float wide=max(GRAIN,0.7f*(width+spread*t)), off=length(to+s*way-t*d);
+  if(off>=wide) continue;
+  // Seen straight along its way it is a ball. All of it together shines as much however fast it goes.
+  float length=sqrt(max(flat,0.f)), edge=1-off*off/(wide*wide);
+  light+=glowing(1000*e.at.w)*(1.5f*edge*GRAIN*GRAIN/(wide*(8*length/(3*M_PI_F)+wide)));
+ }
+ return COALS*v.flame.x*light;
 }
 
 static float chance(thread uint& seed) { return -log(max(1-random(seed),1e-7f)); }
@@ -148,11 +191,12 @@ static float passes(device const Volume* volumes,uint count,float3 o,float3 d,fl
  return left;
 }
 
-// The light of all flames on a ray, and how much of what is behind them they let through. Steps are as long as `stride` cells. With `pdf`, light that
+// The light of all flames and embers on a ray, and how much of what is behind them they let through. Steps are as long as `stride` cells. Embers are seen only by
+// rays that are `wide` wide for each metre, or not at all with 0. With `pdf`, light that
 // is also found by picking a flame (see `flare`) counts only as much as this way is the better one to find it; -1 is for a way that is the only one.
 constant float FLARE=8;
 static float picked(device const Volume& v,float3 p);
-static float3 flames(device const Volume* volumes,uint count,float3 o,float3 d,float far,float stride,float pdf,thread uint& seed,thread float& left) {
+static float3 flames(device const Volume* volumes,uint count,float3 o,float3 d,float far,float stride,float wide,float pdf,thread uint& seed,thread float& left) {
  float3 light=0;
  left=1;
  for(uint i=0;i<count;i++) {
@@ -162,7 +206,9 @@ static float3 flames(device const Volume* volumes,uint count,float3 o,float3 d,f
   float cell=1/v.box.w;
   do {
    float room=leaves(w)-w.t;
-   if(room<=0 || v.most.read(uint3(w.at)).y<=0) continue;
+   if(room<=0) continue;
+   if(v.flame.z>0 && wide>0) light+=left*embers(v,w,w.t+room,o,d,0,wide);
+   if(v.most.read(uint3(w.at)).y<=0) continue;
    float n=ceil(room/(stride*cell)), step=room/n, by=random(seed);
    for(float k=0;k<n;k++) {
     float t=w.t+(k+by)*step;
@@ -256,6 +302,7 @@ static void crosses(device const Volume& v,float3 o,float3 d,float far,float wid
  do {
   float end=leaves(w), room=end-w.t;
   if(room<=0) continue;
+  if(BURNING && v.flame.z>0) c.light+=c.left*embers(v,w,end,o,d,width,spread);
   float2 most=v.most.read(uint3(w.at)).xy;
   bool burns=BURNING && v.flame.w>0 && most.y>0;
   if(most.x<=0 && !burns) continue;
@@ -301,8 +348,9 @@ static Cloud crosses(device const Volume* volumes,uint count,float3 o,float3 d,f
  return c;
 }
 // How much light gets through on a way, as the viewport works it out: in texels as large as its steps. These are even, or with `grows` (how
-// many texels the first is) ever longer, for a way that begins in the smoke.
-static float veil(device const Volume* volumes,uint count,float3 o,float3 d,float far,float grows=0) {
+// many texels the first is) ever longer, for a way that begins in the smoke. With `within` it is for the light of flames in smoke of their own: what
+// its grains only turn aside comes out all the same, so that just what they swallow is lost.
+static float veil(device const Volume* volumes,uint count,float3 o,float3 d,float far,float grows=0,bool within=false) {
  float sum=0;
  for(uint i=0;i<count;i++) {
   device const Volume& v=volumes[i];
@@ -310,6 +358,7 @@ static float veil(device const Volume* volumes,uint count,float3 o,float3 d,floa
   if(!wade(w,v,o,d,far)) continue;
   float texel=float(v.cells.w)/v.box.w, step=grows>0 ? grows*texel : max(1.5f*texel,(w.far-w.t)/20);
   float3 whole=1/float3(v.cells.xyz);
+  float before=sum;
   for(float t=w.t;t<w.far;) {
    // The last step is as much shorter as there is less way left, so that nothing jumps where the number of steps does.
    float part=min(step,w.far-t);
@@ -317,7 +366,35 @@ static float veil(device const Volume* volumes,uint count,float3 o,float3 d,floa
    t+=part;
    if(grows>0) step*=1.3f;
   }
+  if(within && v.flame.x>0) sum=before+(sum-before)*(1-(v.look.x+v.look.y+v.look.z)/3);
  }
  return exp(-sum);
+}
+// How far hot air turns a ray from its way, in radians, on average `where` metres from its start. Light goes a little faster where air is thinner, so it turns
+// towards the colder side.
+static float3 bends(device const Volume* volumes,uint count,float3 o,float3 d,float far,thread float& where) {
+ float3 turn=0;
+ float weight=0, sum=0;
+ for(uint i=0;i<count;i++) {
+  device const Volume& v=volumes[i];
+  Wade w;
+  if(v.ember.w<=0 || !wade(w,v,o,d,far)) continue;
+  float3 whole=1/float3(v.cells.xyz), texel=4*whole;
+  float n=ceil((w.far-w.t)*v.box.w/4), step=(w.far-w.t)/n;
+  for(float k=0.5f;k<n;k++) {
+   float t=w.t+k*step;
+   float3 p=(w.p+w.e*t)*whole;
+   if(v.warm.sample(AROUND,p,level(0)).w<=0) continue;
+   float3 rise;
+   for(uint a=0;a<3;a++) { float3 by=0; by[a]=texel[a]; rise[a]=v.warm.sample(AROUND,p+by,level(0)).w-v.warm.sample(AROUND,p-by,level(0)).w; }
+   float3 part=-(rise-d*dot(rise,d))*(v.ember.w*step*v.box.w/8);
+   float much=length(part);
+   turn+=part;
+   weight+=much;
+   sum+=much*t;
+  }
+ }
+ where=weight>0 ? sum/weight : 0;
+ return turn;
 }
 }

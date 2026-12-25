@@ -213,6 +213,24 @@ final class EffectTrackTests: XCTestCase {
     XCTAssertEqual(again.count, 31)
   }
 
+  /// The sound of a fire that comes from the disk crackles as it did.
+  func testPopsComeBackFromTheDisk() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("effect-track-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try EffectStore(folder, spare: 0), body = AirBurning(id: UUID(), skin: try BurningTests.pile(cell: 0.012), pace: 60, warmed: 80)
+    let input: EffectTrack.Input = { _ in AirInput(fuel: .wood, burning: [body]) }
+    let first = try EffectTrack(box, on: device, memory: EffectMemory(), store: store)
+    try first.go(to: 240, input: input)
+    try first.finish()
+    let pops = first.crackled(from: 1)
+    XCTAssertEqual(pops.count, 240)
+    XCTAssertGreaterThan(pops.filter { $0 > 0 }.count, 5)
+    let second = try EffectTrack(box, on: device, memory: EffectMemory(), store: store)
+    try second.go(to: 240, input: input)
+    XCTAssertEqual(second.steps, 0)
+    XCTAssertEqual(second.crackled(from: 1), pops)
+  }
+
   /// Keeping and going back must not make a picture late.
   func testKeepingAndGoingBackAreQuick() throws {
     let big = try AirBox(size: [2.5, 4, 2.5], cell: 0.02), air = try AirSolver(big, on: device)

@@ -1,7 +1,8 @@
 # Effects
 
 Smoke that flows as air does: it rises where it is warm, drifts with the wind, curls, and goes around things. Fire that burns a
-fuel, as tall, as hot and as restless as measured fires are, and that lights what is around it.
+fuel, as tall, as hot and as restless as measured fires are, and that lights what is around it. Wood that catches fire from it, chars, glows,
+throws embers and burns down to coals.
 `MetalGraphicsEffects` works out the air on the GPU and holds how an effect is made; it draws nothing.
 `MetalGraphicsRendering` shows smoke and flames, `MetalGraphicsSound` gives fire its roar (`docs/Sound.md`). The plan, with
 explosions and water to come, its reasons and first measurements: `docs/EffectsPlan.md` in the Renderer.
@@ -26,11 +27,12 @@ scene.smoke = [SceneSmoke(id: id, volume: try air.volume(), look: recipe.look)]
 - Smoke that reaches an open side of its box is gone. `volume(fading: 0.5)` shows it ever thinner over the last half metre, so that
   it does not end in an edge.
 - An obstacle says where it is **at the end** of a step, how fast it goes and turns. The air sticks to it. At most 32
-  obstacles and 32 sources.
+  obstacles and 32 sources. Besides balls, boxes, capsules and cylinders any closed mesh can be one, as a `SolidField`.
 - The same box and the same steps give the same bits, every time. `EffectTrack` uses that for a timeline, see below.
 - `save()` keeps the whole air as a `Moment`, and `restore(_:)` goes on from there as if nothing had been between, bit for bit.
 - `RenderScene.smoke` lives only while the app runs. A scene file holds the graph instead, in `SceneObject.effect`
-  (file version 6). Such an object is not drawn itself, and clicks go through it.
+  (file version 6). Such an object is not drawn itself, and clicks go through it. `SceneObject.air` (version 8) marks an object that burns, or that air
+  flows around or not; what an app makes of it is its own.
 - At most 8 volumes are drawn at once.
 
 ## Along a timeline
@@ -65,12 +67,13 @@ app can build its controls from it.
 
 | Group | Nodes |
 |---|---|
-| Sources | **Point**, **Shape** (a form of its own, or an object of the scene that it follows), **Burner** (fuel, kW, radius, lit or not) |
+| Sources | **Point**, **Shape** (a form of its own, or an object of the scene that it follows), **Burner** (fuel, kW, radius, lit or not, for how long), **Burning** (an object that can catch fire, or all that are marked to) |
 | Forces | **Wind**, **Turbulence**, **Objects** (what the smoke flows around) |
 | Solvers | **Air** (cell size, box, floor, cooling, fading) |
-| Look | **Smoke Look** (colour, density), **Fire Look** (brightness, blue), **Output** |
+| Particles | **Embers** (how many fly from what glows) |
+| Look | **Smoke Look** (colour, density), **Fire Look** (brightness, blue, shimmer, sheets), **Output** |
 
-`EffectGraph.smoke` and `EffectGraph.fire` are ready to use.
+`EffectGraph.smoke`, `EffectGraph.fire` and `EffectGraph.campfire(wood:lighting:)` are ready to use.
 
 ## The solver
 
@@ -102,9 +105,40 @@ so the flame's height, its necking and its puffs come of themselves; none of the
 - **Glow:** soot shines by its temperature, after Planck's law, within 2% from 1200 to 2200 K. Fuel that burns without soot is blue.
   A flame is much thinner than a cell, so its soot is taken to be up to 1620 K hot where it burns. A picture keeps kelvins times grams, for a mean of cells
   must not mix the flame with the cold air beside it: that would hardly shine.
+- **Sheets:** a flame is sheets of a few millimetres, and a cell is as thick as several. So a picture also keeps how rich the gas is: how much of it was fuel, burnt
+  or not. Gas takes that along, and burning does not change it, so places that are equally rich form surfaces that stretch and curl as the gas does. The glow is gathered in sheets
+  along them, one for each time that the gas has four times as much fuel. It is as much light in all. `FireLook.sheets` 0 spreads it evenly, 1 leaves nothing between them; it is 0.8.
 - **Light:** a fire lights the scene from up to eight places inside its flames, by how bright they are there. With several fires each has
   fewer. In the path tracer light comes from everywhere in them.
 - `state()` also has `burning` (kW), `fuel` (g), `heat` (kJ), the hottest gas (K) and how high the flames reach.
+
+## Things that burn
+
+```swift
+let field = try SolidField(positions: mesh.positions, indices: mesh.indices, cell: 0.006)
+let logs = AirBurning(id: object.id, skin: try BurningSkin(field), pace: 25, strength: 2)
+try air.step(sources: [lighter], fuel: .wood, burning: [logs])
+scene.smoke = [SceneSmoke(id: id, volume: try air.volume(), burning: [logs])]
+```
+
+`BurningSkin.swift`, `Shaders/Skin.metal`. The skin of an object is points about a cell of its `SolidField` apart, tens of thousands for a pile of logs. Under
+each lie eight layers of wood, thicker the deeper they are, down to six tenths of the way to the middle, at most 5 cm.
+
+- **It catches fire by itself** where it gets hot enough: flames heat the skin around them, the heat goes in, dries the wood and turns it to char, and the gas that
+  this gives off burns in the air like that of a burner. Nothing says where or how fast fire spreads.
+- **Char** burns too, without a flame, and glows. It lasts four times as long as a lump alone in the open would, as in a bed of coals.
+- **Embers** fly from skin that glows, many more where the air goes fast, and where wood pops. They go with the air as far as their weight lets them, and bounce off things. While they
+  fly the air keeps them burning at 1150 to 1400 K; when their char is used up they go dark at once, and sooner where they lie still. `AirBurning.embers` and `crackle`.
+- Things burn as wood does, so a burner in the same air has to burn wood too: `step` refuses others.
+- `pace` makes all of it go faster than in truth: a campfire takes an hour to burn down, and 25 makes that two or three minutes. `strength` is how much gas
+  a square metre gives. Bark and split wood give 2 to 3 times as much as smooth wood, for which it is 1.
+- The skin feels the 2 cm of air over it, so that fine air for a film burns the wood as fast as coarse air in the viewport.
+- **In the picture** (`SceneSmoke.burning`) wood turns brown, then black with cracks, then gets ash on it, and glows by its heat as a black body does, more so in its cracks.
+  Coals light what is around them: in the viewport as one ball of light for each fire, in the path tracer by themselves.
+- **Hot air bends light**, by how much thinner it is: what is behind it shimmers. `FireLook.shimmer` 1 is as in truth, and 0 costs nothing.
+- `state()` has `wood` (the part that is left), `gas` (g/s), `glowing` (m²), `hottestSkin` (K), `embers` and `crackle`, how loud a pop came with this step;
+  `EffectTrack.crackled(from:)` gives the pops of a take for `FireTrack` (docs/Sound.md).
+- A step tells the skin where its object is, how it is turned and how it moves (`position`, `rotation`, `velocity`, `spin`), so it may be thrown while it burns.
 
 ## The picture
 
@@ -144,9 +178,21 @@ Fires of the tests. **A** is natural gas on a square burner of 0.3 m, as McCaffr
 | Heat and soot in a closed box | within 1% | |
 | The same steps twice | the same bits | |
 
+| Wood | Result | Measured by others |
+|---|---|---|
+| Heat on it that lights it after a while | not at 9 kW/m²; at 14 after 196 s, at 20 after 89 s, at 30 after 52 s | from 12 ± 2 kW/m² on |
+| Its skin as it lights | 690 to 730 K | 570 to 640 K |
+| It chars at 25, 50 and 75 kW/m² | 1.05, 0.75 and 0.75 mm a minute | 0.6 to 0.8 mm a minute in fires |
+| Glowing char | 1180 to 1290 K | 1020 to 1220 K for embers |
+| A pile in cells of 2, 1.5 and 1 cm, burnt after 6 s | 13%, 13% and 14% | alike |
+| Motion of air around a ball, and around its `SolidField` | 0.7% apart | |
+
 Sources: [McCaffrey, NBSIR 79-1910](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nbsir79-1910.pdf);
 [Heskestad's height](https://files.thunderheadeng.com/femtc/2011_d1-03-mcgrattan-paper.pdf);
-[puffs](https://arxiv.org/pdf/1803.10400).
+[puffs](https://arxiv.org/pdf/1803.10400);
+wood: [charring](https://link.springer.com/article/10.1007/s10694-018-0787-y), [lighting](https://webharvest.gov/peth04/20041014213512/http:/www.fire.nist.gov/bfrlpubs/flamespread/Abstract/Babrauskas%20Abstract.pdf),
+[embers](https://publish.csiro.au/WF/WF23151). Chosen, not measured: how fast wood turns to gas at a heat (within what gives the numbers above), 35 W/m²K from flames to skin,
+how much longer char lasts among other coals, what bark adds, and how many embers fly. How hot these are follows from the heat that burning char gives and loses in moving air.
 
 | Picture | Result |
 |---|---|
@@ -154,9 +200,15 @@ Sources: [McCaffrey, NBSIR 79-1910](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/
 | Smoke in the viewport against the path tracer, up to 2 g/m³ | 2% off on average, at most 8% |
 | A flame on a wall against a lamp as bright | 1.6% apart |
 | Fire in the viewport against the path tracer | 4.6% off on average |
+| A thin flame with its glow gathered in sheets against one without | 3% darker, by what the sheets keep of their own light |
 | The light of the ready fire with cells of 5, 3, 2 and 1.25 cm | within 5% of their mean; it was 2.7 times as bright with the finest before |
 | The light of flames in a wind of 5 m/s with the shutter open for a whole picture | 2% more than with none |
 | A flame one cell thick, moved by any part of a cell | shines within 1% as much |
+| Char at 1000, 1200 and 1400 K against a black body | 4%, 3% and 2% brighter |
+| Coals on a floor, viewport against path tracer | 4 to 18% darker |
+| A campfire's light on the ground around it, viewport against path tracer, while it burns high | within 20% |
+| An ember against a glowing ball of its size, path tracer, near, far and in flight | within 3% |
+| How far hot air shifts an edge behind it, against Snell's law | viewport 2%, path tracer 0.3% off |
 
 | Time | |
 |---|---|
@@ -166,12 +218,12 @@ Sources: [McCaffrey, NBSIR 79-1910](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/
 | Path tracer, one sample | 4.3 ms |
 | A step with fire, for each million cells | 1.9 to 2.0 ms |
 | Viewport, 1600 × 1000 | 0.4 ms without a fire, 3.6 ms with one that stands still, 5.5 ms while it burns |
-| Packing a picture of a fire, 125 bricks of smoke and 85 of flames | 30 MB to 2.4 MB, at 1.6 GB/s; unpacked at 6.9 GB/s |
+| Packing a picture of a fire, 124 bricks of smoke and 89 of flames | 38 MB to 3.4 MB, at 1.5 GB/s; unpacked at 7.8 GB/s |
 | Keeping a whole air of 56 MB | 2 ms, and 4 ms of the GPU; going back to it 2 ms and 11 ms of the GPU |
 
 ## Limits
 
-- Obstacles are balls, boxes, capsules and cylinders. Other shapes and meshes are not in the way yet.
+- A mesh can only be in the way as a `SolidField`, for which it must be closed, though its pieces may lie in each other. What is thinner than two of its cells is lost.
 - The viewport's mirrors and glass do not show smoke; the path tracer's do.
 - In very dense smoke (8 g/m³) the viewport is up to about 22% off the path tracer.
 - A step takes more than the 2 ms for each million cells that the plan asked for when 256 cells a side are all in use.
@@ -188,11 +240,20 @@ Of fire:
 - In a closed box a fire goes out earlier than its oxygen would allow.
 - The viewport's light close to a tall dense flame is up to about 17% too bright.
 - Flames do not shade the scene's own lights.
-- Nothing catches fire yet, and nothing turns to coal. There are no embers.
+
+Of things that burn:
+
+- They keep their shape: logs neither get thinner nor fall in as they burn.
+- All of them burn as wood does: there is no plastic, cloth or paper yet.
+- Between tall flames and coals, when only small flames are left deep in the pile, the viewport's ground is up to 1.7 times as bright as the path tracer's; it has
+  a twentieth of its brightest light then.
+- An ember can be up to a third too bright or too dark in the viewport, which has one ray for each pixel.
+- At most 262,144 points of skin and 2048 embers for each effect.
 
 ## Tests
 
 `MetalGraphicsEffectsTests` (`AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter,
-`EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`),
+`EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`, `BurningTests` for what burns),
+`MetalGraphicsRenderingTests.BurningGPUTests` (char, glow, coals, embers and shimmer against what is right),
 `MetalGraphicsRenderingTests.AirSmokeGPUTests` (slabs, white smoke in even light that cannot be seen, shadows, hiding,
 clicks) and `MetalGraphicsRenderingTests.AirFireGPUTests` (glow, light on a wall, viewport against path tracer).

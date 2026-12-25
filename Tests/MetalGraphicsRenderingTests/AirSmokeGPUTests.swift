@@ -294,4 +294,16 @@ final class AirSmokeGPUTests: XCTestCase {
     try text.replacingOccurrences(of: "turbulence", with: "nonsense").write(to: file, atomically: true, encoding: .utf8)
     XCTAssertThrowsError(try RenderScene.load(from: file))
   }
+
+  func testWhatBurnsAndStirsIsSaved() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("marks-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    var objects = (0..<3).map { _ in SceneObject(shape: .cube, color: [0.5, 0.5, 0.5]) }
+    objects[0].air = SceneAirMark(burns: true)
+    objects[1].air = SceneAirMark(stirs: false)
+    try RenderScene(objects: objects).save(to: file)
+    let version = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])?["version"] as? Int)
+    XCTAssertEqual(version, 8, "older apps say that the file is too new, and do not drop the marks")
+    XCTAssertEqual(try RenderScene.load(from: file).objects.map(\.air), objects.map(\.air))
+  }
 }

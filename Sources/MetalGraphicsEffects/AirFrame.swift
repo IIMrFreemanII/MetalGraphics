@@ -38,9 +38,9 @@ final class AirPipelines: @unchecked Sendable {
 /// What one lot of work for the GPU needs. The CPU writes it, then the GPU has it until the event says that it is done.
 final class AirFrame: @unchecked Sendable {
   /// The parts of a step, between the times that are taken.
-  static let parts = ["move speed", "move smoke", "push", "pressure", "measure"]
+  static let parts = ["skin", "move speed", "move smoke", "push", "pressure", "measure"]
   /// The same as the profiler shows them.
-  static let titles: [StaticString] = ["air: move speed", "air: move smoke", "air: push", "air: pressure", "air: measure"]
+  static let titles: [StaticString] = ["air: skin", "air: move speed", "air: move smoke", "air: push", "air: pressure", "air: measure"]
 
   let allocator: any MTL4CommandAllocator
   let command: any MTL4CommandBuffer
@@ -56,6 +56,8 @@ final class AirFrame: @unchecked Sendable {
   var used: [Int]?
   /// For a step that burns, how much of the time that was asked for it takes, and whether it is the last of it.
   var share: Double?, ends = true
+  /// Square metres of skin that can burn.
+  var skin: Float = 0
   /// The generation of blocks that its neighbours are written for.
   var generation = -1
 

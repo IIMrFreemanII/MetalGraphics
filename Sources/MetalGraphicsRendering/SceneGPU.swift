@@ -209,6 +209,9 @@ private final class FrameSlot: @unchecked Sendable {
   /// The same for smoke that the air carries.
   var airs = [AirVolume]()
   var volumes: (any MTLBuffer)?
+  /// How the skin of what burns is, how far hot air turns what is seen through it, and what was drawn before that.
+  var charred: (any MTLBuffer)?
+  var turns, drawn: (any MTLTexture)?
 
   init(device: any MTLDevice) throws {
     guard let allocator = device.makeCommandAllocator(), let command = device.makeCommandBuffer() else {
@@ -1453,6 +1456,30 @@ public final class SceneGPU {
   }
 
   private static let mostAirs = 8
+  /// Puts how the skin of what burns is where the shaders find it, and says which number each of these objects has there, from 1.
+  private func showCharred(_ scene: RenderScene, _ slot: FrameSlot) throws -> (which: [UUID: UInt32], at: UInt64) {
+    var all = [CharredUniform](), which = [UUID: UInt32]()
+    for air in airs {
+      guard let skins = air.volume.skins, air.burning.reduce(0, { $0 + $1.skin.points.count }) == air.volume.points else { continue }
+      slot.use(skins)
+      var first = 0
+      for thing in air.burning {
+        defer { first += thing.skin.points.count }
+        guard let object = scene.objects.first(where: { $0.id == thing.id }) else { continue }
+        let cubes = try thing.skin.texture(on: device)
+        slot.use(cubes)
+        all.append(CharredUniform(thing.skin, scale: object.transform.scale, cubes: cubes, points: skins.gpuAddress + UInt64(8 * first), brightness: air.fire.brightness))
+        which[thing.id] = UInt32(all.count)
+      }
+    }
+    guard !all.isEmpty else { return ([:], 0) }
+    let bytes = all.count * MemoryLayout<CharredUniform>.stride
+    if (slot.charred?.length ?? 0) < bytes { slot.charred = device.makeBuffer(length: 2 * bytes, options: .storageModeShared) }
+    guard let charred = slot.charred else { throw RenderFailure("There is no memory for what burns.") }
+    all.withUnsafeBytes { charred.contents().copyMemory(from: $0.baseAddress!, byteCount: bytes) }
+    slot.use(charred)
+    return (which, charred.gpuAddress)
+  }
   /// Puts the smoke that the air carries where the shaders find it.
   private func showAir(_ camera: OrbitCamera, _ size: SIMD2<Int>, _ config: inout StudioConfig, lit: Bool, _ slot: FrameSlot) throws {
     if lit {
@@ -1477,11 +1504,11 @@ public final class SceneGPU {
       slot.use(flares[i]!.flares)
     }
     if !flares.isEmpty {
-      if torches == nil { torches = device.makeBuffer(length: (Self.mostAirs + FlareLight.most) * 32, options: .storageModePrivate) }
+      if torches == nil { torches = device.makeBuffer(length: (2 * Self.mostAirs + FlareLight.most) * 32, options: .storageModePrivate) }
       guard let torches else { throw RenderFailure("There is no memory for the light of the flames.") }
       slot.use(torches)
       config.torches = torches.gpuAddress
-      config.lit = [UInt32(flares.count), UInt32(flares.count * FlareLight.balls(flares.count)), 0, 0]
+      config.lit = [UInt32(flares.count), UInt32(flares.count * (FlareLight.balls(flares.count) + coals)), lit && airs.contains { $0.shimmers != nil } ? 1 : 0, 0]
     }
     let stride = MemoryLayout<VolumeUniform>.stride
     if slot.volumes == nil { slot.volumes = device.makeBuffer(length: Self.mostAirs * stride, options: .storageModeShared) }
@@ -1495,6 +1522,8 @@ public final class SceneGPU {
       slot.use(air.volume.pages)
       slot.use(air.volume.most)
       if let fire = air.volume.fire { slot.use(fire) }
+      if let embers = air.volume.embers, let heads = air.volume.heads { slot.use(embers); slot.use(heads) }
+      if let warm = air.shimmers { slot.use(warm) }
       if let light {
         for levels in [light.thin, light.first, light.all] {
           slot.use(levels.whole)
@@ -1513,6 +1542,8 @@ public final class SceneGPU {
     config.clouds.x = UInt32(airs.count)
     config.fog = [UInt32(low.x), UInt32(low.y), UInt32(max(0, high.x - low.x)), UInt32(max(0, high.y - low.y))]
   }
+  /// 1 if each fire gets one more ball, for its coals.
+  private var coals: Int { airs.contains { $0.volume.embers != nil } ? 1 : 0 }
   /// Works out where the light of the flames comes from, when they have changed.
   private func shareFlares(_ pipelines: StudioPipelines.Fire, _ slot: FrameSlot) throws {
     guard burning != airs else { return }
@@ -1522,7 +1553,7 @@ public final class SceneGPU {
       encoder.barrier(afterQueueStages: [.dispatch, .fragment], beforeStages: .dispatch)
       encoder.setThreadgroupMemoryLength(256, index: 0)
       let fires = flares.sorted { $0.key < $1.key }, balls = FlareLight.balls(fires.count)
-      let which = try sharedBuffer(fires.indices.map { SIMD4(UInt32($0), UInt32(fires.count + $0 * balls), UInt32(balls), 0) }, device: device)
+      let which = try sharedBuffer(fires.indices.map { SIMD4(UInt32($0), UInt32(fires.count + $0 * (balls + coals)), UInt32(balls), UInt32(coals)) }, device: device)
       slot.use(which)
       func run(_ pipeline: any MTLComputePipelineState, _ size: SIMD3<Int>, _ side: Int) {
         encoder.setComputePipelineState(pipeline)
@@ -1612,12 +1643,33 @@ public final class SceneGPU {
     smokeLightings += 1
   }
   /// Lays it over what is drawn there.
-  private func drawAir(_ pipeline: any MTLComputePipelineState, over color: any MTLTexture, _ window: SIMD4<UInt32>, _ slot: FrameSlot) throws {
+  private func drawAir(_ pipelines: StudioPipelines.Air, over color: any MTLTexture, _ window: SIMD4<UInt32>, _ slot: FrameSlot) throws {
     guard window.z > 0, window.w > 0 else { return }
     guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Smoke encoding failed.") }
     slot.table.setTexture(color.gpuResourceID, index: 0)
     slot.table.setTexture(slot.depth!.gpuResourceID, index: 1)
-    encoder.barrier(afterQueueStages: [.fragment, .dispatch], beforeStages: .dispatch)
+    encoder.barrier(afterQueueStages: [.fragment, .dispatch], beforeStages: [.dispatch, .blit])
+    if airs.contains(where: { $0.shimmers != nil }) {
+      // What lies behind hot air is taken from a copy.
+      let size = SIMD2(color.width, color.height), few = (size &+ 3) / 4
+      if slot.drawn?.width != size.x || slot.drawn?.height != size.y {
+        slot.drawn = try texture(.rgba8Unorm, size, device: device)
+        slot.turns = try texture(.rgba16Float, few, device: device)
+      }
+      let drawn = slot.drawn!, turns = slot.turns!
+      slot.use(drawn)
+      slot.use(turns)
+      encoder.copy(sourceTexture: color, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: size.x, height: size.y, depth: 1),
+                   destinationTexture: drawn, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
+      slot.table.setTexture(turns.gpuResourceID, index: 2)
+      slot.table.setTexture(drawn.gpuResourceID, index: 3)
+      encoder.setComputePipelineState(pipelines.bends)
+      encoder.setArgumentTable(slot.table)
+      encoder.dispatchThreads(threadsPerGrid: MTLSize(width: min(few.x, Int(window.z) / 4 + 2), height: min(few.y, Int(window.w) / 4 + 2), depth: 1),
+                              threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+      encoder.barrier(afterEncoderStages: [.dispatch, .blit], beforeEncoderStages: .dispatch)
+    }
+    let pipeline = pipelines.over
     encoder.setComputePipelineState(pipeline)
     encoder.setArgumentTable(slot.table)
     encoder.dispatchThreads(threadsPerGrid: MTLSize(width: Int(window.z), height: Int(window.w), depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
@@ -1647,6 +1699,7 @@ public final class SceneGPU {
       return
     }
     writeUniforms(scene: scene, camera: camera, aspect: Float(color.width) / Float(color.height), options: options, into: slot.uniforms)
+    let charred = try showCharred(scene, slot)
     let transforms = scene.objects.map { object in
       let model = object.transform.matrix
       let material = object.material
@@ -1655,7 +1708,7 @@ public final class SceneGPU {
                       params: [material.metallic, material.emissionStrength, material.transmission ?? 0, material.ior ?? 1.5],
                       emission: SIMD4(material.emission, 0),
                       flags: [object.id == selected || selectedIDs.contains(object.id) ? 1 : 0,
-                              object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, (options.hidden.contains(object.id) ? 1 : 0) | (object.state?.road == true ? 2 : 0)],
+                              object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, (options.hidden.contains(object.id) ? 1 : 0) | (object.state?.road == true ? 2 : 0) | (charred.which[object.id] ?? 0) << 2],
                       tint: object.state?.tint ?? .zero, state: object.state.map { SIMD4($0.glow, $0.water) } ?? .zero)
     }
     let instances = try slot.uploadInstances(transforms, device: device)
@@ -1682,7 +1735,7 @@ public final class SceneGPU {
         // Known only now that the materials are.
         variant = cache.variant
         variant.airy = !airs.isEmpty
-        variant.burning = airs.contains { $0.volume.fire != nil }
+        variant.burning = airs.contains { $0.volume.fire != nil } || !charred.which.isEmpty
         if variant != StudioVariant() && richStudio[variant] == nil {
           richStudio[variant] = try StudioPipelines(device, defaultLibrary, variant)
         }
@@ -1697,6 +1750,7 @@ public final class SceneGPU {
           optical: [s.exposure,s.aperture,camera.distance,0], world: cache.world,
           sky: [scene.world?.strength ?? 1,(scene.world?.rotation ?? 0)/360,s.reflections ? 1 : 0,s.culling ? 1 : 0], look: .zero, memory: .zero,
           screen: [Float(color.width), Float(color.height), 0, 0])
+      config.charred = charred.at
       let pixel = pixelFootprint(config.inverseVP, height: color.height)
       config.look = [s.tone == .classic ? 0 : 1, pixel.y, pixel.x, 0]
       config.world.w = UInt32(cache.jobCount)
@@ -1887,7 +1941,7 @@ public final class SceneGPU {
       }
       encoder.endEncoding()
       if let pipeline = studio.smoke { try drawSmoke(pipeline, over: color, veil, slot) }
-      if inspection == nil, let air = studio.air { try drawAir(air.over, over: color, fog, slot) }
+      if inspection == nil, let air = studio.air { try drawAir(air, over: color, fog, slot) }
       if let inspection, let target = slot.inspection {
         guard let resolve = slot.command.makeComputeCommandEncoder() else {
           throw RenderFailure("Could not resolve inspection shading.")
@@ -1977,8 +2031,11 @@ private struct StudioConfig {
   var volumes: UInt64 = 0, sides: UInt64 = 0
   var clouds = SIMD4<UInt32>.zero, fog = SIMD4<UInt32>.zero
   /// The balls that stand for flames: one for each fire, then the smaller ones, and how many there are of both.
+  /// In z whether hot air bends what is seen through it.
   var torches: UInt64 = 0
   var lit = SIMD4<UInt32>.zero
+  /// How the skin of each thing that burns is. See `CharredUniform`.
+  var charred: UInt64 = 0
 }
 
 /// How wide one pixel of the picture's middle is: at the camera, and more with every metre.
@@ -2120,7 +2177,7 @@ private final class StudioPipelines: @unchecked Sendable {
   /// Smoke over what `indexed` or `mesh` drew.
   let smoke: (any MTLComputePipelineState)?
   /// Smoke that the air carries: how thin it is, how bright, and it over what was drawn.
-  struct Air { let thin, thinner, sides, first, again, over: any MTLComputePipelineState }
+  struct Air { let thin, thinner, sides, first, again, over, bends: any MTLComputePipelineState }
   let air: Air?
   /// Where the light of flames comes from.
   struct Fire { let flares, reckon, escapes, torches: any MTLComputePipelineState }
@@ -2141,7 +2198,7 @@ private final class StudioPipelines: @unchecked Sendable {
       return try compiler.makeComputePipelineState(descriptor: compute)
     }
     air = variant.airy ? Air(thin: try kernel("studioThin"), thinner: try kernel("studioThinner"), sides: try kernel("studioSides"),
-                             first: try kernel("studioFirst"), again: try kernel("studioAgain"), over: try kernel("studioAir")) : nil
+                             first: try kernel("studioFirst"), again: try kernel("studioAgain"), over: try kernel("studioAir"), bends: try kernel("studioBends")) : nil
     fire = variant.burning ? Fire(flares: try kernel("studioFlares"), reckon: try kernel("studioReckon"), escapes: try kernel("studioEscapes"),
                                   torches: try kernel("studioTorches")) : nil
     if variant.kind == .deep {

@@ -15,6 +15,15 @@ public struct EffectRecipe: Equatable, Sendable {
     /// Grams of fuel gas a second, and whether it is kept alight. Only burners have them.
     public var fuel: Float = 0
     public var isLit = true
+    /// Seconds after which it goes out, 0 for never.
+    public var lasts: Float = 0
+  }
+  /// Objects that catch fire.
+  public struct Burning: Equatable, Sendable {
+    /// Nil for all that are marked to burn.
+    public var object: UUID?
+    /// As in `AirBurning`.
+    public var strength: Float = 1, pace: Float = 10, moisture: Float = 0.12, crackle: Float = 1
   }
   /// Which objects the air flows around.
   public enum Meets: Equatable, Sendable { case none, marked, all }
@@ -22,9 +31,12 @@ public struct EffectRecipe: Equatable, Sendable {
   public var size: SIMD3<Float>
   public var floor: Bool
   public var sources: [Source]
+  public var burning: [Burning] = []
+  /// How many embers fly from what burns, 1 as usual. None without an Embers node between Air and Output.
+  public var embers: Float = 0
   public var weather: AirWeather
   public var meets: Meets
-  /// What all the burners burn, nil without one.
+  /// What all the burners burn, or wood where only objects do. Nil without any. Objects burn as wood does: a burner beside them has to burn it too.
   public var fuel: Fuel?
   public var look: SmokeLook
   /// Nil without a Fire Look between Air and Output.
@@ -43,7 +55,7 @@ extension EffectGraph {
       throw EffectError("Nothing leads to \"Output\".")
     }
     let looks = leading(to: output, "looks").filter { !leading(to: $0, "gas").isEmpty }
-    let smoke = looks.first { $0.kind == .smokeLook }, fire = looks.first { $0.kind == .fireLook }
+    let smoke = looks.first { $0.kind == .smokeLook }, fire = looks.first { $0.kind == .fireLook }, embers = looks.first { $0.kind == .embers }
     guard smoke != nil || fire != nil else { throw EffectError("Nothing leads to \"Output\".") }
 
     var weather = AirWeather()
@@ -70,16 +82,17 @@ extension EffectGraph {
       }
     }
 
-    let sources = leading(to: air, "sources")
+    let sources = leading(to: air, "sources").filter { $0.kind != .burning }, burning = leading(to: air, "sources").filter { $0.kind == .burning }
     let fuels = Set(sources.filter { $0.kind == .burner }.map { $0.word("fuel") })
     guard fuels.count <= 1 else { throw EffectError("All burners of an effect burn the same fuel.") }
-    let fuel = fuels.first.map(Fuel.named)
+    let fuel = fuels.first.map(Fuel.named) ?? (burning.isEmpty ? nil : .wood)
 
     return EffectRecipe(
       cell: air.number("cell"), fineCell: air.number("fine"), size: air.vector("size"), floor: air.value("floor") == .flag(true),
-      sources: try sources.map { try $0.source() }, weather: weather, meets: meets, fuel: fuel,
+      sources: try sources.map { try $0.source() }, burning: try burning.map { try $0.burning() },
+      embers: embers?.number("amount") ?? 0, weather: weather, meets: meets, fuel: fuel,
       look: smoke.map { SmokeLook(color: $0.vector("color"), density: $0.number("density")) } ?? SmokeLook(density: 0),
-      fire: fire.map { FireLook(brightness: $0.number("brightness"), blue: $0.number("blue")) })
+      fire: fire.map { FireLook(brightness: $0.number("brightness"), blue: $0.number("blue"), shimmer: $0.number("shimmer"), sheets: $0.number("sheets")) })
   }
 }
 
@@ -120,22 +133,28 @@ private extension EffectNode {
       case "cylinder": shape = .cylinder(radius: size.x / 2, half: size.y / 2)
       default: shape = .box(half: size / 2)
       }
-      let id = word("object")
-      if !id.isEmpty {
-        guard let uuid = UUID(uuidString: id) else {
-          throw EffectError("\"Object\" of \"\(self.id)\" is not the id of an object.")
-        }
-        object = uuid
-      }
+      object = try named()
     }
     return EffectRecipe.Source(shape: shape, offset: vector("offset"), object: object, smoke: number("smoke"), heat: number("heat"),
                                speed: vector("speed"), uneven: number("uneven"))
+  }
+
+  /// The object of its "object" setting.
+  private func named() throws -> UUID? {
+    let id = word("object")
+    guard !id.isEmpty else { return nil }
+    guard let uuid = UUID(uuidString: id) else { throw EffectError("\"Object\" of \"\(self.id)\" is not the id of an object.") }
+    return uuid
+  }
+
+  func burning() throws -> EffectRecipe.Burning {
+    .init(object: try named(), strength: number("strength"), pace: number("pace"), moisture: number("moisture"), crackle: number("crackle"))
   }
 
   /// A flat disc that gives the fuel of so many kW and no heat or smoke of its own.
   private func burner() -> EffectRecipe.Source {
     EffectRecipe.Source(shape: .cylinder(radius: number("radius"), half: 0.02), offset: vector("offset"), object: nil, smoke: 0, heat: 0,
                         speed: vector("speed"), uneven: number("uneven"), fuel: number("power") / Fuel.named(word("fuel")).heat,
-                        isLit: value("isLit") == .flag(true))
+                        isLit: value("isLit") == .flag(true), lasts: number("lasts"))
   }
 }

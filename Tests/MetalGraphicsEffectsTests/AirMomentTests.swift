@@ -67,6 +67,11 @@ final class AirMomentTests: XCTestCase {
     try other.restore(XCTUnwrap(kept[150]))
     for tick in 151...200 { try step(other, tick, fuel: fuel) }
     same(try other.read(), try XCTUnwrap(cells[200]), "in another solver")
+    // In one that has done nothing yet.
+    let new = try AirSolver(box, on: device, sparse: sparse)
+    try new.restore(XCTUnwrap(kept[90]))
+    for tick in 91...96 { try step(new, tick, fuel: fuel) }
+    same(try new.read(), try XCTUnwrap(cells[96]), "in a new solver")
   }
   func testSmokeGoesOnFromWhereItWasKept() throws { try check(nil, sparse: false) }
   func testSmokeInALargeBoxGoesOnFromWhereItWasKept() throws { try check(nil, sparse: true) }

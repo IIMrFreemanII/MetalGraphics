@@ -2,11 +2,13 @@ import Accelerate
 import Foundation
 import simd
 
-/// The roar of a fire, from the heat it gives tick by tick. docs/Sound.md says what is worked out and what is chosen.
+/// The roar of a fire, from the heat it gives tick by tick, and the crackle of the wood in it. docs/Sound.md says what is worked out and what is chosen.
 ///
 /// Gas that burns swells, and pushes the air away as fast as the heat of the whole fire changes: p = (γ − 1) / (4π c² r) · dQ/dt (Strahle). A tick holds what is slower than
 /// some 20 Hz. What is faster is noise, as strong as the heat just below that flutters, and weaker with f^−5/2 (Clavin and Siggia), as in Chadwick and James,
 /// "Animating Fire with Sound", 2011. What is slower than any ear hears, above all the puffs of the flame, is left out: it is far stronger than the rest.
+///
+/// Where water boils in wood, it bursts now and then: a pop that rings for a few thousandths of a second, of which the solver says when and how loud.
 ///
 /// Nothing is remembered from sample to sample, so any stretch can be asked for at any time.
 public final class FireTrack: SoundTape, @unchecked Sendable {
@@ -18,6 +20,8 @@ public final class FireTrack: SoundTape, @unchecked Sendable {
   private let lock = NSLock()
   /// By tick, the kilowatts it gave, and how strongly they fluttered up to there: the density of dQ/dt at `middle`, in kW/s for a root of Hz.
   private var heats = [Float](), flutters = [Float]()
+  /// By tick, how loud it popped. 0 where it did not.
+  private var pops = [Float]()
   /// By tick, how fast the heat changed up to there, in kW/s, without what is too slow to be heard.
   private var changes = [Float]()
   private var power = 0.0, past = SIMD2<Double>.zero
@@ -40,14 +44,15 @@ public final class FireTrack: SoundTape, @unchecked Sendable {
   public override var known: Int { lock.withLock { heats.count } }
   public override var goesOn: Bool { true }
 
-  /// What it gave from a tick on, in kilowatts. Ticks that are known already stay as they are.
-  public func add(_ kilowatts: [Float], from tick: Int) {
+  /// What it gave from a tick on, in kilowatts, and how loud it popped, as `AirSolver.State.crackle` says. Ticks that are known already stay as they are.
+  public func add(_ kilowatts: [Float], pops: [Float] = [], from tick: Int) {
     lock.withLock {
       for (i, q) in kilowatts.enumerated() where tick + i == heats.count {
         let change = Double(q - (heats.last ?? 0)) * 120, heard = Self.cut.b * change + past.x
         past = [past.y - 2 * Self.cut.b * change - Self.cut.a1 * heard, Self.cut.b * change - Self.cut.a2 * heard]
         changes.append(Float(heard))
         heats.append(q)
+        self.pops.append(i < pops.count ? pops[i] : 0)
         // The noise follows within a tenth of a second.
         let v = Double(band(heats.count - 1)), share = 1 - exp(-1 / (120 * Self.follows))
         power += (v * v - power) * share
@@ -121,6 +126,34 @@ public final class FireTrack: SoundTape, @unchecked Sendable {
     return vDSP.multiply(Float((whole / Double(vDSP.meanSquare(out))).squareRoot()), out)
   }
 
+  // MARK: Pops
+
+  /// Pa at 1 m of a pop that is 1 loud, at its first and highest wave.
+  static let pop: Float = 0.25
+  /// Ticks for which the longest one is heard.
+  private static let rings = 10
+  /// One pop, the same whenever it is asked for: a note that wood gives, between 0.9 and 8 kHz, rough with noise. The louder, the longer.
+  private func pop(_ tick: Int, _ loud: Float, from: Int, into out: inout [Float], count: Int) -> Bool {
+    var state = (UInt64(tick) &+ 1) &* 0x9E37_79B9_7F4A_7C15 ^ UInt64(begin)
+    func next() -> Float {
+      state ^= state << 13
+      state ^= state >> 7
+      state ^= state << 17
+      return Float(state >> 40) / Float(1 << 24)
+    }
+    _ = next()
+    let start = tick * Self.samples + Int(next() * Float(Self.samples)), hertz = 900 * pow(9, next()), rough = 0.3 + 0.4 * next()
+    let fades = (0.0006 + 0.0024 * next()) * (1 + min(loud, 2)) * Float(Air.rate), last = start + Int(8 * fades)
+    let first = max(start, from), end = min(last, from + count)
+    guard first < end else { return false }
+    for i in first..<end {
+      let t = Float(i - start), noise = Float(UInt32(truncatingIfNeeded: i &+ begin) &* 0x9E37_79B1 ^ 0x5BD1_E995) / Float(UInt32.max) * 2 - 1
+      let wave = (1 - rough) * sin(2 * .pi * hertz / Float(Air.rate) * t) + rough * noise
+      out[i - from] += Self.pop * loud * exp(-t / fades) * min(1, t / 3) * wave
+    }
+    return true
+  }
+
   // MARK: What a listener needs
 
   override func read(_ body: (any SoundReading) -> Void) { lock.withLock { body(Reader(track: self)) } }
@@ -165,6 +198,9 @@ public final class FireTrack: SoundTape, @unchecked Sendable {
         out[i + k] = push * (slope + (old + (new - old) * u) * hiss)
       }
       i += some
+    }
+    for tick in max(0, from / n - Self.rings)..<max(0, from / n - Self.rings, min(pops.count, (from + count) / n + 1)) where pops[tick] > 0 {
+      if pop(tick, pops[tick], from: from, into: &out, count: count) { any = true }
     }
     return any
   }

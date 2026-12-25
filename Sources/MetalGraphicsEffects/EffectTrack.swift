@@ -35,7 +35,11 @@ public final class EffectTrack {
   private var untold = [AirName](), unsaved = [(tick: Int, name: AirName, volume: AirVolume)]()
 
   /// What goes to the disk with a picture.
-  private struct Info: Codable { let state: AirSolver.State, heat: [Float] }
+  private struct Info: Codable {
+    let state: AirSolver.State, heat: [Float]
+    /// How loud it popped, by tick, where it did.
+    let pops: [Int: Float]
+  }
 
   /// `fading` is the room before open sides over which smoke is shown ever thinner, in metres. Without a store nothing goes to the disk.
   public init(_ box: AirBox, fading: Float = 0, on device: any MTLDevice, memory: EffectMemory, store: EffectStore? = nil) throws {
@@ -82,7 +86,7 @@ public final class EffectTrack {
     try begin(tick)
     while at < tick {
       let next = try input(at + 1)
-      try solver.step(weather: next.weather, sources: next.sources, obstacles: next.obstacles, fuel: next.fuel)
+      try solver.step(weather: next.weather, sources: next.sources, obstacles: next.obstacles, fuel: next.fuel, burning: next.burning)
       at += 1
       steps += 1
       name = names[at]
@@ -116,6 +120,7 @@ public final class EffectTrack {
     for (t, q) in info.heat.enumerated() where memory.state(names[t + 1]) == nil {
       var state = AirSolver.State()
       state.burning = Double(q)
+      state.crackle = info.pops[t + 1] ?? 0
       memory.put(state, names[t + 1])
     }
     memory.put(info.state, names[tick])
@@ -168,7 +173,11 @@ public final class EffectTrack {
       if next.tick < names.count, names[next.tick] == next.name {
         guard let state = memory.state(next.name) else { break }
         let heat = burnt(from: 1)
-        if heat.count >= next.tick, let data = try? PropertyListEncoder().encode(Info(state: state, heat: Array(heat[..<next.tick]))) { store.save(next.name.text, next.volume, info: data) }
+        if heat.count >= next.tick {
+          let pops = crackled(from: 1)[..<next.tick].enumerated().filter { $0.element > 0 }.map { ($0.offset + 1, $0.element) }
+          let info = Info(state: state, heat: Array(heat[..<next.tick]), pops: Dictionary(uniqueKeysWithValues: pops))
+          if let data = try? PropertyListEncoder().encode(info) { store.save(next.name.text, next.volume, info: data) }
+        }
       }
       unsaved.removeFirst()
     }
@@ -180,11 +189,14 @@ public final class EffectTrack {
     store?.wait()
   }
   /// The kilowatts that burnt in the steps from one tick on, as far as all before them are known.
-  public func burnt(from tick: Int) -> [Float] {
+  public func burnt(from tick: Int) -> [Float] { told(from: tick) { Float($0.burning) } }
+  /// How loud it popped in each step from one tick on, 0 where it did not, as far as all before them are known.
+  public func crackled(from tick: Int) -> [Float] { told(from: tick) { $0.crackle } }
+  private func told(from tick: Int, _ what: (AirSolver.State) -> Float) -> [Float] {
     var out = [Float]()
     for t in max(1, tick)..<max(1, tick, names.count) {
       guard let state = memory.state(names[t]) else { break }
-      out.append(Float(state.burning))
+      out.append(what(state))
     }
     return out
   }

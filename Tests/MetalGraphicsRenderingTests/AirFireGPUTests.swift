@@ -135,6 +135,33 @@ final class AirFireGPUTests: XCTestCase {
     }
   }
 
+  /// Where the gas is ever richer towards one side, the glow gathers in sheets across it: three times as bright where they are, dark between them, and as much light in all as without
+  /// them, as long as they are thin enough not to shade themselves. Along the view they cannot be told apart, and nothing changes.
+  func testSheetsGatherTheGlowAndKeepItsLight() throws {
+    stage.camera.projection = .orthographic
+    // A metre is 48.3 pixels wide, and a sheet comes each half a metre, or 16 cells: these columns show two whole times.
+    let x = 56..<104, y = 30..<90, box = try AirBox(bottom: -1, size: [2, 2, 2], cell: 1.0 / 32)
+    func slab(_ sheets: Float, _ rich: @escaping (SIMD3<Float>) -> Float) throws -> SceneSmoke {
+      let volume = try AirVolume(box, on: stage.device, density: { _ in 0 }, fire: { [1800, abs($0.z) < 0.25 ? 0.02 / 0.5 / 8.7 : 0, 0] }, rich: rich)
+      return SceneSmoke(id: UUID(), volume: volume, fire: FireLook(brightness: 0.05, blue: 0, sheets: sheets))
+    }
+    for (name, rich) in [("across", { 16 + 4 * $0.x }), ("along", { 16 + 4 * $0.z })] as [(String, (SIMD3<Float>) -> Float)] {
+      for mode in [StudioMode.realtime, .pathTraced] {
+        func light(_ sheets: Float, _ columns: Range<Int>) throws -> Float {
+          let picture = try stage.picture(scene([slab(sheets, rich)]), mode, samples: 100)
+          return mode == .pathTraced ? try traced(columns, y).x : shown(picture, columns, y).x
+        }
+        let all = try (light(0, x), light(1, x))
+        print("MEASURED sheets \(name) the view, \(mode): even \(all.0), gathered \(all.1)")
+        XCTAssertEqual(all.1 / all.0, 1, accuracy: 0.05, "\(name), \(mode): all of the light")
+        guard name == "across" else { continue }
+        let middle = try light(1, 79..<81) / light(0, 79..<81)
+        print("MEASURED the middle of a sheet, \(mode): \(middle) times as bright")
+        XCTAssertEqual(middle, 3.2, accuracy: 0.35, "\(mode): the middle of a sheet")
+      }
+    }
+  }
+
   func testItsLightIsWorkedOutOnlyWhenTheFlamesChange() throws {
     let flame = try fire { simd_length($0) < 0.3 ? [1700, 0.1, 0] : [300, 0, 0] }
     let box = SceneObject(shape: .cube, transform: .init(position: [0, -0.9, 0]), color: [0.5, 0.5, 0.5])

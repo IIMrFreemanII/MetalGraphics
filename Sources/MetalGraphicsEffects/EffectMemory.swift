@@ -46,6 +46,16 @@ public struct AirName: Hashable, Sendable {
       b.add(o.spin)
     }
     if let f = input.fuel { for x in [f.heat, f.radiated, f.soot, f.glow, f.ignition] { b.add(x) } }
+    if !input.burning.isEmpty {
+      b.add(input.burning.count)
+      for t in input.burning {
+        withUnsafeBytes(of: t.id.uuid) { b.all.append(contentsOf: $0) }
+        b.add(.field(t.skin.field), t.position, t.rotation)
+        b.add(t.velocity)
+        b.add(t.spin)
+        for x in [t.moisture, t.pace, t.strength, t.embers, t.crackle, t.warmed] { b.add(x) }
+      }
+    }
     return AirName(b.all)
   }
   /// For a file.
@@ -57,6 +67,7 @@ public struct AirName: Hashable, Sendable {
     /// Both zeros are the same.
     mutating func add(_ x: Float) { withUnsafeBytes(of: (x + 0).bitPattern) { all.append(contentsOf: $0) } }
     mutating func add(_ v: SIMD3<Float>) { for i in 0..<3 { add(v[i]) } }
+    mutating func add(_ mark: SIMD2<UInt64>) { withUnsafeBytes(of: mark) { all.append(contentsOf: $0) } }
     mutating func add(_ shape: AirShape, _ position: SIMD3<Float>, _ turn: simd_quatf) {
       switch shape {
       case .sphere(let r): add([0, r, 0])
@@ -65,6 +76,9 @@ public struct AirName: Hashable, Sendable {
         add(half)
       case .capsule(let r, let half): add([2, r, half])
       case .cylinder(let r, let half): add([3, r, half])
+      case .field(let field):
+        add(4)
+        add(field.mark)
       }
       add(position)
       for i in 0..<4 { add(turn.vector[i]) }
