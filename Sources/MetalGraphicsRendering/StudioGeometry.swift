@@ -80,14 +80,19 @@ struct ReliefAsset {
   let key: AssetKey
   /// The object whose material moves the points.
   let object: Int
-  /// Its patches among those of all relief.
+  /// Its patches, points and seeds among those of all relief.
   var patches: Range<Int>
+  var points = 0..<0, seeds = 0..<0
+  /// Whether it bends; then where its matrices start, and its points among those that bend.
+  var bends = false, joint = 0, still = 0
 }
 
 struct StudioGeometry {
   /// The triangles of every surface with relief, after all the meshes that stay as they are.
   var relief = [ReliefAsset]()
   var cuts = ReliefPlan.Streams()
+  /// How many of the points of relief are on surfaces that bend.
+  private(set) var stills = 0
   /// How much larger than asked the triangles of relief had to become to stay below the limit.
   private(set) var reliefGrowth: Float = 1
   var bindings=[SkinInput]()
@@ -137,11 +142,15 @@ struct StudioGeometry {
       if cancelled?() == true { throw CancellationError() }
       let key = keys[i]
       if let cut = key.relief {
-        relief.append(ReliefAsset(key: key, object: i, patches: 0..<0))
+        relief.append(ReliefAsset(key: key, object: i, patches: 0..<0, bends: object.deformation != nil, joint: paletteCount))
+        paletteCount += object.deformation?.matrices.count ?? 0
         if let mesh = object.mesh {
           try mesh.validate()
+          let skin = object.deformation?.weights
+          guard skin == nil || skin!.count == mesh.positions.count else { throw StudioError.invalid("Invalid deformation size") }
           plans.append(try timed("relief plan") {
-            try ReliefPlan(positions: mesh.positions, normals: mesh.normals, uv: mesh.uv, indices: mesh.indices[...], cut: cut, cancelled: cancelled)
+            try ReliefPlan(
+              positions: mesh.positions, normals: mesh.normals, uv: mesh.uv, indices: mesh.indices[...], cut: cut, skin: skin, cancelled: cancelled)
           })
         } else if let span = primitives.spans[object.shape] {
           let corners = primitives.vertices[span]
@@ -285,7 +294,13 @@ struct StudioGeometry {
       relief[i].patches = cuts.patches.count..<(cuts.patches.count + plan.patches.count)
       spans[relief[i].key] = 3 * faces..<3 * (faces + plan.faces)
       groups[relief[i].key] = group..<(group + plan.patches.count)
-      cuts.append(plan)
+      relief[i].points = cuts.points..<(cuts.points + plan.points)
+      relief[i].seeds = cuts.seeds.count..<(cuts.seeds.count + plan.seeds.count)
+      if relief[i].bends {
+        relief[i].still = stills
+        stills += plan.points
+      }
+      cuts.append(plan, joint: UInt32(relief[i].joint))
     }
   }
 

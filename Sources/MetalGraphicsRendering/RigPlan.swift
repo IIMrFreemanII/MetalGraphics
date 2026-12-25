@@ -107,6 +107,8 @@ struct RigPlan: Sendable {
   var skins = [Int: Skin](), sheets = [ClothPattern]()
   /// Applied to the finished pose, so they need no simulation.
   var aims = [Aim](), stretches = [Int: Stretch]()
+  /// What controls do to the points of some parts. It needs no simulation either.
+  var shapes = [Int: [ShapeDrive]]()
   var empty: Bool {
     !authoredAnatomy && reaches.isEmpty && motors.isEmpty && body == nil && skins.isEmpty
       && sheets.isEmpty
@@ -198,6 +200,23 @@ struct RigPlan: Sendable {
       case .aim(let name, let target, let axis, let stretch):
         // A skin it stretches may be written after it.
         pointing.append((name, target, axis, stretch))
+      case .shape(let shape, let part, let by, let times, let within, let about, let side):
+        let i = try lookup(part, partMap)
+        guard case .mesh(let key) = parts[i].shape, !key.hasPrefix("@surface/") else {
+          throw StudioError.invalid("\(part) needs a mesh to take the shape \(shape).")
+        }
+        let limits = [within?.lowerBound ?? 0, within?.upperBound ?? 0]
+        guard !by.isEmpty, by.count <= 8, times.count <= 8, limits.allSatisfy({ abs($0) <= 10000 }),
+          (by + times).allSatisfy({ d in
+            [d.gain, d.offset, d.amplitude, d.cycles, d.phase, d.rate ?? 0].allSatisfy { abs($0) <= 10000 }
+          }),
+          about.map({ $0.center.isFiniteVector && $0.axis.isFiniteVector && length_squared($0.axis) > 1e-12 }) ?? true,
+          side.map({ $0.way.isFiniteVector && length_squared($0.way) > 1e-12 && (0...1000).contains($0.blend) }) ?? true
+        else { throw StudioError.invalid("Invalid drive, limits or line of the shape \(shape) of \(part)") }
+        shapes[i, default: []].append(
+          try ShapeDrive(
+            name: shape, by: by.map { (try control($0.control), $0) }, times: times.map { (try control($0.control), $0) },
+            within: within, about: about, side: side))
       case .drape(
         let id, let key, let offset, let width, let height, let cols, let rows, let wind, _,
         let groom):
@@ -213,6 +232,9 @@ struct RigPlan: Sendable {
             id, lookup(id, partMap), joint(key), offset, width, height, cols, rows, control(wind),
             groom))
       }
+    }
+    if let i = shapes.keys.first(where: { skins[$0] != nil }) {
+      throw StudioError.invalid("\(parts[i].id) is a skin over joints, which cannot take shapes as well.")
     }
     for (name, target, axis, stretch) in pointing {
       try addAim(

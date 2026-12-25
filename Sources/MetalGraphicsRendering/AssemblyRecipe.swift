@@ -152,6 +152,30 @@ public struct Drive: Codable, Equatable, Sendable {
     return rate.map { wave + $0 * seconds } ?? wave
   }
 }
+/// The line in a mesh's own space that a shape's points turn about.
+public struct ShapeTurn: Codable, Equatable, Sendable {
+  public let center, axis: SIMD3<Float>
+  public init(_ center: SIMD3<Float>, axis: SIMD3<Float>) {
+    self.center = center
+    self.axis = axis
+  }
+}
+/// One half of a mesh, on the side that `way` points to from the plane through its origin. Across `blend` metres to
+/// either side of the plane it passes into the other half, and the two halves always come to a whole.
+public struct ShapeSide: Codable, Equatable, Sendable {
+  public let way: SIMD3<Float>
+  public let blend: Float
+  public init(_ way: SIMD3<Float>, blend: Float = 0) {
+    self.way = way
+    self.blend = blend
+  }
+  public func share(_ p: SIMD3<Float>) -> Float {
+    let d = simd_dot(p, simd_normalize(way))
+    guard blend > 0 else { return d > 0 ? 1 : d < 0 ? 0 : 0.5 }
+    let t = min(1, max(0, 0.5 + 0.5 * d / blend))
+    return t * t * (3 - 2 * t)
+  }
+}
 /// A joint turns about its axis in degrees, or slides along it in metres.
 public struct Joint: Codable, Equatable, Sendable {
   public enum Kind: String, Codable, Sendable { case hinge, slide }
@@ -281,6 +305,13 @@ public enum RigOperator: Codable, Equatable, Sendable {
   /// with the distance, as a spring between the two does. A skin named there, whose chain starts at
   /// this joint, is turned and stretched until the end of its chain lies on the target.
   case aim(joint: String, at: String, axis: SIMD3<Float>, stretch: [String] = [])
+  /// Moves the points of one part as far as controls say. `shape` names data of its surface's points
+  /// (`SurfaceModel.set`): vectors, how far each point goes at 1, or, with `about`, numbers, how much of a turn of so many
+  /// degrees each one takes. The amount is the sum of the drives in `by`, times every drive in `times`, kept `within` its
+  /// limits. A part's shapes work in the recipe's order, each from where the ones before it left the points.
+  case shape(
+    _ shape: String, of: String, by: [Drive], times: [Drive] = [], within: ClosedRange<Float>? = nil,
+    about: ShapeTurn? = nil, side: ShapeSide? = nil)
   /// A cloth grid or a group of independent guide strands with interpolated ribbons.
   case drape(
     id: String, on: String, offset: SIMD3<Float>, width: Float, length: Float,

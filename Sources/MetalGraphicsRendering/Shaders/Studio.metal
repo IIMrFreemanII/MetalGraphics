@@ -93,7 +93,8 @@ static uint owner(uint which,device const float4* copies) { return which&TURN ? 
 static float3 spun(float4 q,float3 v) { return (q.w*q.w-dot(q.xyz,q.xyz))*v+2*dot(q.xyz,v)*q.xyz+2*q.w*cross(q.xyz,v); }
 struct Step { uint4 code; float4 data; };
 // rest: x bit 0 the rest is known, bit 1 the triangles were cut for relief, bit 2 they bend; y from a
-// point to its rest; z whether anything follows the texture coordinates of a picture.
+// point to its rest; z whether anything follows the texture coordinates of a picture; w, with bits 1 and 2,
+// the same as y for where relief had put the point before the surface bent.
 // A map is its first pixel and size in the old atlas or, with w set, the number of its texture.
 struct Maps { uint4 color,mr,normal,emission,span,rest; };
 struct Picture { texture2d<float> t; };
@@ -385,7 +386,7 @@ static void unfold(thread Hit& h,uint3 at,device const Vertex* v,device const In
  if(DEEP && rest.x) {
   float3 p=rests[at.x+rest.y].p;
   e=float3(rests[at.y+rest.y].p)-p; f=float3(rests[at.z+rest.y].p)-p;
-  if(rest.x&4) { float3 scale=sizes(h,objects[h.id]); e*=scale; f*=scale; }
+  if((rest.x&6)==4) { float3 scale=sizes(h,objects[h.id]); e*=scale; f*=scale; }
  } else {
   float3 scale=sizes(h,objects[h.id]);
   e=(b.p.xyz-a.p.xyz)*scale; f=(c.p.xyz-a.p.xyz)*scale;
@@ -406,7 +407,7 @@ static void settle(thread Hit& hit,uint3 at,float3 w,float3 d,device const Verte
  hit.q=float3(a.p)*w.x+float3(b.p)*w.y+float3(c.p)*w.z;
  hit.m=normalize(unpackNormal(a.n)*w.x+unpackNormal(b.n)*w.y+unpackNormal(c.n)*w.z);
  device const Instance& o=objects[hit.id];
- if(rest.x&4) {
+ if((rest.x&6)==4) {
   // A bent triangle has turned with its normal and with one of its edges.
   float3 scale=sizes(hit,o), n=hit.front ? hit.n : -hit.n;
   hit.q*=scale; hit.m=normalize(hit.m/scale);
@@ -418,6 +419,13 @@ static void settle(thread Hit& hit,uint3 at,float3 w,float3 d,device const Verte
  Vertex A=v[at.x], B=v[at.y], C=v[at.z];
  float3 e=turn*(B.p.xyz-A.p.xyz), f=turn*(C.p.xyz-A.p.xyz), flat=cross(e,f);
  float3 smooth=normalize(way*(A.n.xyz*w.x+B.n.xyz*w.y+C.n.xyz*w.z));
+ if(rest.x&4) {
+  // The same for relief, whose triangles are compared as they were after it moved them.
+  Rest i=rests[at.x+rest.w], j=rests[at.y+rest.w], k=rests[at.z+rest.w];
+  float3 m=normalize(unpackNormal(i.n)*w.x+unpackNormal(j.n)*w.y+unpackNormal(k.n)*w.z);
+  float3 before=along(float3(j.p)-float3(i.p),m), after=along(e,smooth);
+  hit.turn=float3x3(after,cross(smooth,after),smooth)*transpose(float3x3(before,cross(m,before),m));
+ }
  // The triangle says which side is seen: small steep faces have normals that point past the viewer.
  // A sliver without area has no side of its own.
  float longest=max(length_squared(e),length_squared(f));
@@ -1015,7 +1023,7 @@ kernel void studioFades(device const Vertex* v [[buffer(0)]],device const Instan
    Rest ra=rests[at.x+rest.y], rb=rests[at.y+rest.y], rc=rests[at.z+rest.y];
    p=float3(ra.p)*w.x+float3(rb.p)*w.y+float3(rc.p)*w.z;
    n=normalize(unpackNormal(ra.n)*w.x+unpackNormal(rb.n)*w.y+unpackNormal(rc.n)*w.z);
-   if(rest.x&4) { p*=scale; n=normalize(n/scale); }
+   if((rest.x&6)==4) { p*=scale; n=normalize(n/scale); }
   } else {
    p=(a.p.xyz*w.x+b.p.xyz*w.y+c.p.xyz*w.z)*scale;
    n=normalize((a.n.xyz*w.x+b.n.xyz*w.y+c.n.xyz*w.z)/scale);
@@ -1716,7 +1724,8 @@ struct Piece { uint4 at,span; };
 struct Patch { uint4 at,faces; };
 struct Crease { float4 a,b,ma,mb,ua,ub,ca,cb; };
 struct Near { uint crease; packed_float3 more; };
-struct Relief { uint4 base,more; float4 scale,height,band; uint4 program; };
+struct Relief { uint4 base,more; float4 scale,height,band; uint4 program,bend; };
+struct Bend { uint4 joints[2]; float4 shares[2]; float4 way; };
 struct Spread { float3 p,n,d; float size; float2 uv; float dense; };
 #define RELIEF_ARGS constant Relief& c [[buffer(1)]], device const Cut* cuts [[buffer(3)]], device const Piece* pieces [[buffer(9)]], device const Patch* patches [[buffer(10)]]
 
@@ -1785,21 +1794,28 @@ static float seam(device const Step* rows,uint counts,Crease e,float along,float
  return level;
 }
 
+// Which piece of its patch a point belongs to, and its row and column there.
+static Piece locate(device const Piece* pieces,device const Cut* cuts,Patch patch,uint id,thread uint& row,thread uint& column) {
+ uint at=patch.at.x;
+ while(at+1<patch.at.x+patch.at.y && pieces[at+1].at.y<=id) at++;
+ Piece piece=pieces[at];
+ uint4 counts=cuts[piece.at.x].counts;
+ row=piece.span.x; column=id-piece.at.y;
+ for(;;row++) {
+  uint width=rowWidth(row,counts), first=min(piece.span.z,width), count=min(piece.span.w,width)-first+1;
+  if(column<count) { column+=first; break; }
+  column-=count;
+ }
+ return piece;
+}
+
 kernel void reliefPoints(RELIEF_ARGS, device const Images& pixels [[buffer(13)]], device Vertex* v [[buffer(0)]], device Rest* rests [[buffer(16)]], device const Seed* seeds [[buffer(2)]],
  device const Crease* creases [[buffer(11)]], device const Near* nearby [[buffer(12)]], device const Step* steps [[buffer(14)]],
  uint group [[threadgroup_position_in_grid]], uint id [[thread_index_in_threadgroup]]) {
  Patch patch=patches[c.more.z+group];
  if(id>=patch.at.w) return;
- uint at=patch.at.x;
- while(at+1<patch.at.x+patch.at.y && pieces[at+1].at.y<=id) at++;
- Piece piece=pieces[at];
- Cut cut=cuts[piece.at.x];
- uint row=piece.span.x, column=id-piece.at.y;
- for(;;row++) {
-  uint width=rowWidth(row,cut.counts), first=min(piece.span.z,width), count=min(piece.span.w,width)-first+1;
-  if(column<count) { column+=first; break; }
-  column-=count;
- }
+ uint row, column;
+ Cut cut=cuts[locate(pieces,cuts,patch,id,row,column).at.x];
  Spread s=spread(cut,seeds,row,column);
  // Beside a sharp edge the two sides close up, so that neither sticks out past the other.
  // Sideways it goes with the edge itself: by its own height it would fold over its neighbours.
@@ -1862,6 +1878,43 @@ kernel void reliefPoints(RELIEF_ARGS, device const Images& pixels [[buffer(13)]]
  uint slot=patch.at.z+id;
  v[c.base.x+slot]={float4(to/c.scale.xyz,s.uv.x),float4(normalize(n*c.scale.xyz),s.uv.y)};
  rests[c.base.y+slot]={packed_float3(p),packNormal(s.n)};
+ if(c.bend.y) rests[c.bend.x+slot]={packed_float3(to),packNormal(n)};
+}
+
+// MARK: Relief on a surface that bends. First what takes each seed along, then the points between them.
+kernel void reliefBends(constant Relief& c [[buffer(1)]], device float4x4* frames [[buffer(11)]], device const Bend* bends [[buffer(12)]],
+ device const float4x4* palette [[buffer(14)]], uint id [[thread_position_in_grid]]) {
+ Bend b=bends[c.bend.z+id];
+ float4x4 all=float4x4(0);
+ for(uint k=0;k<8;k++) {
+  float share=b.shares[k/4][k%4];
+  if(share<=0) continue;
+  float4x4 m=palette[b.joints[k/4][k%4]];
+  // What `poseVertex` does along the normal belongs to the shift.
+  float3 shift=m[3].xyz+float3x3(m[0].xyz,m[1].xyz,m[2].xyz)*(b.way.xyz*(b.way.w*m[3].w))+b.way.w*float3(m[0].w,m[1].w,m[2].w);
+  all+=share*float4x4(float4(m[0].xyz,0),float4(m[1].xyz,0),float4(m[2].xyz,0),float4(shift,1));
+ }
+ frames[c.bend.z+id]=all;
+}
+static void carry(float4x4 m,float3 p,float3 n,thread float3& to,thread float3& way) {
+ to=m[0].xyz*p.x+m[1].xyz*p.y+m[2].xyz*p.z+m[3].xyz;
+ way=m[0].xyz*n.x+m[1].xyz*n.y+m[2].xyz*n.z;
+}
+kernel void reliefPose(RELIEF_ARGS, device Vertex* v [[buffer(0)]], device const Rest* rests [[buffer(16)]], device const Seed* seeds [[buffer(2)]],
+ device const float4x4* frames [[buffer(11)]], uint group [[threadgroup_position_in_grid]], uint id [[thread_index_in_threadgroup]]) {
+ Patch patch=patches[c.more.z+group];
+ if(id>=patch.at.w) return;
+ uint row, column, slot=patch.at.z+id;
+ Cut cut=cuts[locate(pieces,cuts,patch,id,row,column).at.x];
+ Rest still=rests[c.bend.x+slot];
+ float3 p=float3(still.p)/c.scale.xyz, n=unpackNormal(still.n)*c.scale.xyz, to[3], way[3], at, facing;
+ for(uint k=0;k<3;k++) carry(frames[cut.corners[k]],p,n,to[k],way[k]);
+ // Triangles that share a side take it from the same two seeds, in the same order.
+ Share here=share(cut,seeds,row,column);
+ if(here.side) { at=mix(to[here.from],to[here.to],here.t); facing=mix(way[here.from],way[here.to],here.t); }
+ else { at=to[0]*here.parts.x+to[1]*here.parts.y+to[2]*here.parts.z; facing=way[0]*here.parts.x+way[1]*here.parts.y+way[2]*here.parts.z; }
+ Vertex old=v[c.base.x+slot];
+ v[c.base.x+slot]={float4(at,old.p.w),float4(length_squared(facing)>1e-10f ? normalize(facing) : normalize(n),old.n.w)};
 }
 
 kernel void reliefFaces(RELIEF_ARGS, device const Vertex* v [[buffer(0)]], device uint* indices [[buffer(4)]], device uint* remap [[buffer(5)]],
