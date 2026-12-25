@@ -85,6 +85,8 @@ public struct WiredSetting: Equatable, Sendable {
     case flag
     /// A name, "" for none.
     case text
+    /// A line that is worked out, not a name: longer, and shown as code.
+    case formula
     /// So many numbers, never three.
     case numbers(Int, ClosedRange<Double>, unit: String)
     /// Any number of words.
@@ -131,6 +133,9 @@ public struct WiredSetting: Equatable, Sendable {
     case .text:
       if case .text(let text) = value { fits = text.utf8.count <= 80 } else { fits = false }
       takes = "a name of up to 80 letters"
+    case .formula:
+      if case .text(let text) = value { fits = text.utf8.count <= 2000 } else { fits = false }
+      takes = "a text of up to 2000 letters"
     case .numbers(let count, let range, let unit):
       if case .numbers(let numbers) = value { fits = numbers.count == count && numbers.allSatisfy(range.contains) } else { fits = false }
       takes = "\(count) numbers, " + Self.words(range, unit)

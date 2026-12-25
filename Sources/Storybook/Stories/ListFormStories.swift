@@ -356,16 +356,21 @@ enum ListStories {
   static let table = ComponentStories(
     .lists, "Table", summary: "Rows of columns with a header.",
     source: "Sources/MetalGraphicsLib/RetainedModeUI/Table/Table.swift",
-    args: [ArgType("rows", .number(1 ... 12, step: 1), .number(5), "How many rows.")],
-    stories: [Story("People", layout: .padded)],
+    args: [
+      ArgType("rows", .number(1 ... 12, step: 1), .number(5), "How many rows."),
+      ArgType("marked", .bool, .bool(false), "Titles in colours of their own, every other row washed."),
+    ],
+    stories: [Story("People", layout: .padded), Story("Marked", layout: .padded, ["marked": .bool(true)])],
     render: { args, _ in
+      let marked = args.bool("marked")
       let names = ["Ada", "Grace", "Alan", "Edsger", "Barbara", "Donald", "Margaret", "Ken", "Dennis", "Niklaus", "John", "Frances"]
       let roles = ["Engineer", "Admiral", "Mathematician", "Professor", "Scientist", "Author"]
       let people = (0 ..< Int(args.number("rows"))).map { Person(id: $0, name: names[$0 % names.count], role: roles[$0 % roles.count]) }
       return Table(items: people) {
-        TableColumn("Name", value: \Person.name)
-        TableColumn("Role", value: \Person.role)
+        TableColumn("Name", value: \Person.name).headerColor(marked ? .hue(.red) : .secondaryLabel)
+        TableColumn("Role", value: \Person.role).headerColor(marked ? .accent : .secondaryLabel)
       }
+      .shaded { marked && $0.id % 2 == 1 }
       .frame(width: 420, height: 60 + Float(people.count) * 26)
     },
     snippet: { _ in "Table(items: people) {\n  TableColumn(\"Name\", value: \\.name)\n  TableColumn(\"Role\", value: \\.role)\n}" }

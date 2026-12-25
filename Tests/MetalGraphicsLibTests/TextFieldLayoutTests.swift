@@ -149,4 +149,19 @@ final class TextFieldLayoutTests: XCTestCase {
     XCTAssertEqual(h.targetPixels(), local)
     XCTAssertEqual(box.caretRect(field.caret), end)
   }
+
+  func testTypingTheSelectedLetterAgainEndsTheSelection() {
+    var text = "1"
+    let field = TextField("Size", text: text)
+    let h = UIHarness(size: SIMD2(300, 60)) { field }
+    field.onTextChange = { [unowned field] in
+      text = $0
+      field.setText($0, h.context)
+    }
+    field.setFocused(true, h.context)
+    h.settle()
+    XCTAssertEqual(field.selection, 0..<1)
+    h.type("1.6")
+    XCTAssertEqual(text, "1.6")
+  }
 }

@@ -34,9 +34,9 @@ extension PolyMesh {
     return sum.map { let l = simd_length($0); return l > 0 ? $0 / l : .zero }
   }
 
-  /// The box round the points that take part fully; nil if there are none.
+  /// The box round the points that are picked fully, whatever a mask says; nil if there are none.
   private func fullBounds(_ x: OperationInput) -> (min: SIMD3<Float>, max: SIMD3<Float>)? {
-    let weights = x.weights()
+    let weights = x.pickWeights()
     var lo = SIMD3<Float>(repeating: .infinity), hi = -lo
     for i in positions.indices where (weights?[i] ?? 1) >= 1 {
       lo = simd_min(lo, positions[i])
@@ -56,7 +56,7 @@ extension PolyMesh {
     var out = x.turning { _, p, w in
       turned((p - pivot) * (SIMD3<Float>(repeating: 1) + (scale - 1) * w), w) + pivot + move * w
     }
-    guard x.picks["only"] == nil else { return out }
+    guard x.picks["only"] == nil, x.masks["mask"] == nil else { return out }
     let sign = SIMD3<Float>(scale.x < 0 ? -1 : 1, scale.y < 0 ? -1 : 1, scale.z < 0 ? -1 : 1)
     out.changeDirections { _, _, v in turned(v * sign, 1) }
     // A mirrored shape would have its inside out.
@@ -151,7 +151,7 @@ extension PolyMesh {
   }
 
   /// Perlin's noise, within ±1.
-  private static func gradientNoise(_ p: SIMD3<Double>, _ seed: UInt64) -> Double {
+  static func gradientNoise(_ p: SIMD3<Double>, _ seed: UInt64) -> Double {
     let floor = p.rounded(.down), f = p - floor
     let cell = SIMD3<Int64>(Int64(floor.x), Int64(floor.y), Int64(floor.z))
     func corner(_ x: Int64, _ y: Int64, _ z: Int64) -> Double {

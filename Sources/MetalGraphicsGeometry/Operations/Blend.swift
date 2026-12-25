@@ -2,9 +2,11 @@ import Dispatch
 import Foundation
 import simd
 
-/// How far a place is from a closed shape: below 0 inside.
-private struct Distance {
+/// How far a place is from a surface, and what is nearest.
+struct Distance {
   private let points: [SIMD3<Double>], triangles: [SIMD3<Int32>], tree: BoxTree
+  /// The three corners of each triangle, by their numbers in the mesh.
+  let corners: [SIMD3<Int32>]
   private let low: SIMD3<Double>, unit: Double
 
   init(_ mesh: PolyMesh) {
@@ -13,9 +15,8 @@ private struct Distance {
     self.low = low
     self.unit = unit
     points = mesh.positions.map { SIMD3<Double>($0) }
-    triangles = (0..<mesh.faceCount).flatMap { f in
-      mesh.triangles(of: f).map { [mesh.corners[$0.x], mesh.corners[$0.y], mesh.corners[$0.z]] }
-    }
+    corners = (0..<mesh.faceCount).flatMap { f in mesh.triangles(of: f).map { SIMD3<Int32>(Int32($0.x), Int32($0.y), Int32($0.z)) } }
+    triangles = corners.map { [mesh.corners[Int($0.x)], mesh.corners[Int($0.y)], mesh.corners[Int($0.z)]] }
     let whole = points.map { SIMD3<Int32>((($0 - low) * unit).rounded(.toNearestOrEven)) }
     tree = BoxTree(triangles.map { t in
       var box = WholeBox()
@@ -30,6 +31,32 @@ private struct Distance {
       return Self.squared(p, points[Int(t.x)], points[Int(t.y)], points[Int(t.z)]) * unit * unit
     }
     return found.map { $0.distance.squareRoot() / unit } ?? most
+  }
+
+  /// The nearest triangle, how much of each of its corners there is in the nearest place on it, and that place.
+  func nearest(_ p: SIMD3<Double>) -> (triangle: Int, share: SIMD3<Double>, place: SIMD3<Double>)? {
+    let found = tree.nearest((p - low) * unit, within: 1e100) { t in
+      let t = triangles[t]
+      return Self.squared(p, points[Int(t.x)], points[Int(t.y)], points[Int(t.z)]) * unit * unit
+    }
+    guard let found else { return nil }
+    let t = triangles[found.item], a = points[Int(t.x)], b = points[Int(t.y)], c = points[Int(t.z)]
+    /// The nearest of a side: how far along it, and how far away.
+    func side(_ a: SIMD3<Double>, _ b: SIMD3<Double>) -> (Double, Double) {
+      let way = b - a, long = length_squared(way), part = long > 0 ? min(1, max(0, dot(p - a, way) / long)) : 0
+      return (part, distance_squared(p, a + way * part))
+    }
+    let n = cross(b - a, c - a), size = length_squared(n)
+    var share = SIMD3<Double>(-1, 0, 0)
+    if size > 0 {
+      let v = dot(cross(p - a, c - a), n) / size, w = dot(cross(b - a, p - a), n) / size
+      share = [1 - v - w, v, w]
+    }
+    if share.min() < 0 {
+      let ab = side(a, b), bc = side(b, c), ca = side(c, a)
+      share = ab.1 <= bc.1 && ab.1 <= ca.1 ? [1 - ab.0, ab.0, 0] : bc.1 <= ca.1 ? [0, 1 - bc.0, bc.0] : [ca.0, 0, 1 - ca.0]
+    }
+    return (found.item, share, a * share.x + b * share.y + c * share.z)
   }
 
   /// Where the line along x through y and z goes in (1) and out (−1).

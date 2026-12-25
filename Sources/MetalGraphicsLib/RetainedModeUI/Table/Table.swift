@@ -29,6 +29,8 @@ public final class Table<T: Identifiable> : SingleChildElement {
   public var onSortOrderChange: (([KeyPathComparator<T>]) -> Void)?
   /// Drawn behind selected rows.
   public var selectionColor: float4 = .selection
+  /// The rows with a faint wash behind them, every other one say, so that the eye keeps to a line in a wide table.
+  public private(set) var isShaded: ((T) -> Bool)? = nil
 
   public var items: [T] { self.rows.items }
 
@@ -77,6 +79,12 @@ public final class Table<T: Identifiable> : SingleChildElement {
     self.context = context
   }
 
+  /// Washes the rows `isShaded` says. Asked once for a row, when it is built: set it before the table is shown.
+  @discardableResult public func shaded(_ isShaded: @escaping (T) -> Bool) -> Self {
+    self.isShaded = isShaded
+    return self
+  }
+
   // MARK: - Building
 
   private func makeRow(_ item: T) -> UIElement {
@@ -84,7 +92,7 @@ public final class Table<T: Identifiable> : SingleChildElement {
       TableCell(alignment: column.alignment, content: column.content(item))
     }
     let id = item.id
-    let highlight = TableRowHighlight(table: self, id: id, content: TableCells(self.layout, cells: cells))
+    let highlight = TableRowHighlight(table: self, id: id, shaded: self.isShaded?(item) ?? false, content: TableCells(self.layout, cells: cells))
     let row = HittableView(onTap: { [unowned self] input in self.rowTapped(id, input) }) { highlight }
     row.sharesTaps = true
     return row
@@ -94,7 +102,7 @@ public final class Table<T: Identifiable> : SingleChildElement {
     self.titles = self.columns.indices.map { index in
       Text(self.title(index))
         .font(TableMetrics.headerFont)
-        .foregroundColor(.secondaryLabel)
+        .foregroundColor(self.columns[index].headerColor)
     }
     let titleCells = self.columns.indices.map { index in
       TableCell(alignment: self.columns[index].alignment, content: self.titles[index])
@@ -218,7 +226,11 @@ public final class Table<T: Identifiable> : SingleChildElement {
   }
 
   private func headerTapped(_ index: Int) {
-    guard let comparator = self.columns[index].comparator, let context = self.context else { return }
+    guard let comparator = self.columns[index].comparator else {
+      self.columns[index].onHeaderTap?()
+      return
+    }
+    guard let context = self.context else { return }
     var order = self.sortOrder
     if var first = order.first, Self.sameKey(first, comparator) {
       first.order = first.order == .forward ? .reverse : .forward
