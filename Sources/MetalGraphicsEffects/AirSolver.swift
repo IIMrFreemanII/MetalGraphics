@@ -579,20 +579,22 @@ public final class AirSolver {
     public var squeezed: Float = 0
     /// Whether smoke was cut off since the box had no more cells to give.
     public var isFull = false
+    public init() {}
   }
   /// Waits for the last step and looks at it.
-  /// Before the first step it is empty, whatever `fill` put there.
-  public func state() throws -> State {
-    try wait()
+  /// Before the first step it is empty, whatever `fill` put there. `waiting` false asks only for what is known without the GPU: the cells, the memory
+  /// and the time.
+  public func state(waiting: Bool = true) throws -> State {
+    if waiting { try wait() }
     var s = State()
     s.cells = box.cells.x * box.cells.y * box.cells.z
+    s.used = steps > 0 ? tiles.used.count * 32 * 32 * 32 : 0
+    s.isFull = !all && s.used + 32 * 32 * 32 > mostCells
     s.bytes = store.bytes + 3 * wrong.length + weights.length
     (s.milliseconds, s.passes) = outcome.withLock { ($0.milliseconds, $0.passes) }
-    guard steps > 0 else { return s }
+    guard steps > 0, waiting else { return s }
     let frame = frames[(steps - 1) % Self.ahead]
     guard let used = frame.used, let holds = frame.contents("holds", of: Holds.self), let sums = frame.contents("sums", of: SIMD4<Float>.self) else { return s }
-    s.used = used.count * 32 * 32 * 32
-    s.isFull = !all && s.used + 32 * 32 * 32 > mostCells
     var sum = SIMD4<Double>.zero
     for i in 0..<used.count * 64 { sum += SIMD4<Double>(sums[i]) }
     for i in 0..<used.count { (s.fastest, s.densest) = (max(s.fastest, holds[i].fast), max(s.densest, holds[i].dense)) }
