@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsMeshlets
 import simd
 
 public enum StudioError: LocalizedError {
@@ -106,12 +107,8 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   func validate() throws {
     try copies?.validate()
     guard !positions.isEmpty, !indices.isEmpty, indices.count % 3 == 0,
-      uv.count == positions.count, normals.count == positions.count,
       inner.isEmpty || inner.count == indices.count / 3,
-      indices.allSatisfy({ Int($0) < positions.count }),
-      positions.allSatisfy(\.isFiniteVector),
-      normals.allSatisfy({ $0.isFiniteVector && length_squared($0) > 0 }),
-      uv.allSatisfy({ $0.x.isFinite && $0.y.isFinite })
+      Streams.areValid(positions, normals, uv, indices)
     else { throw StudioError.invalid("Malformed indexed mesh.") }
   }
 

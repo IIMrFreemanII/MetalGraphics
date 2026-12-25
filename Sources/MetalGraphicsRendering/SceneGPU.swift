@@ -3,6 +3,7 @@ import Metal
 import MetalFX
 import MetalGraphicsEffects
 import MetalGraphicsHair
+import MetalGraphicsMeshlets
 import MetalGraphicsPhysics
 import os
 #if MG_PROFILER
@@ -361,7 +362,7 @@ public final class SceneGPU {
     let depths = try sharedBuffer(Array(repeating: UInt32.max, count: scene.objects.count), device: device)
     guard preparation == nil else { throw RenderFailure("Preparing meshlets…") }
     let resources = try (matchesGeometry(scene) && !scene.objects.contains(where: { $0.deformation != nil }) ? cache : nil)
-      ?? StudioResources(scene, device, builder: meshletBuilder, policy: reliefPolicy, view: lastView)
+      ?? StudioResources(scene, device, builder: meshletBuilder, store: store, refined: automaticRefinement, policy: reliefPolicy, view: lastView)
     if selectionPipeline == nil {
       let function = MTL4LibraryFunctionDescriptor()
       function.library = defaultLibrary
@@ -669,22 +670,25 @@ public final class SceneGPU {
       // An undo may restore this cache before the replacement finishes.
       cache?.attemptedRefinement = false
     }
-    guard let ready = onGeometryReady,
-          scene.objects.contains(where: { $0.material.relief != nil || ($0.mesh?.indices.count ?? 0) >= 300_000 || ($0.mesh?.copies?.count ?? 0) >= 10_000 || ($0.deformation?.walkers ?? 1)>300 }),
-          cache == nil || !matchesGeometry(scene) else {
+    guard let ready = onGeometryReady, cache == nil || !matchesGeometry(scene) else {
       preparation = nil
       return true
     }
     if let preparation, preparation.matches(scene) {
       return preparation.result.withLock { $0 != nil }
     }
+    guard scene.objects.contains(where: { $0.material.relief != nil || ($0.mesh?.copies?.count ?? 0) >= 10_000 || ($0.deformation?.walkers ?? 1) > 300 })
+            || unsorted(scene) >= 900_000 else {
+      preparation = nil
+      return true
+    }
     let job = GeometryPreparation(scene, reliefPolicy, lastView)
     preparation = job
-    geometryQueue.async { [weak job, builder = meshletBuilder, objects = scene.objects, policy = reliefPolicy, view = lastView] in
+    geometryQueue.async { [weak job, builder = meshletBuilder, store, refined = automaticRefinement, objects = scene.objects, policy = reliefPolicy, view = lastView] in
       guard job != nil else { return }
       let start = DispatchTime.now().uptimeNanoseconds
       let built = Result {
-        try StudioGeometry(objects, builder: builder, policy: policy, view: view, cancelled: { job == nil })
+        try StudioGeometry(objects, builder: builder, store: store, refined: refined, policy: policy, view: view, cancelled: { job == nil })
       }
       guard let job else { return } // A newer topology superseded this work.
       let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
@@ -694,20 +698,32 @@ public final class SceneGPU {
     return false
   }
 
+  /// How many corners of the scene's meshes are still to be sorted, about 10 ms for 900,000. The ones that were sorted before only
+  /// have to be joined: then a drag on one object shows at every step, whatever else is there.
+  private func unsorted(_ scene: RenderScene) -> Int {
+    var seen = Set<UUID>()
+    return scene.objects.reduce(0) { sum, object in
+      guard let mesh = object.mesh, seen.insert(mesh.id).inserted else { return sum }
+      let name = mesh.id.uuidString
+      let isKept = store.parts.find(.init(name, .shape)) != nil || store.parts.find(.init(name, meshletBuilder)) != nil
+      return isKept ? sum : sum + mesh.indices.count
+    }
+  }
+
   // Debounce topology edits. Only a live ticket holds the geometry snapshot. An old
   // worker can finish, but cannot publish into a new topology or stall its Morton build.
   private func refine(_ scene: RenderScene, _ resources: StudioResources) {
     resources.attemptedRefinement = true
     // Cut surfaces bring their own meshlets, whose places a second partition would move.
-    guard automaticRefinement, resources.cut == nil, let ready = onGeometryReady,
+    guard automaticRefinement, resources.cut == nil, resources.streams.builder != .shape, let ready = onGeometryReady,
           scene.objects.contains(where: { ($0.mesh?.indices.count ?? 0) > 3 }) else { return }
     let job = MeshletRefinement(objects: scene.objects)
     refinement = job
-    refinementQueue.asyncAfter(deadline: .now() + .milliseconds(350)) { [weak job, device] in
+    refinementQueue.asyncAfter(deadline: .now() + .milliseconds(350)) { [weak job, device, store] in
       guard let objects = job?.objects else { return }
       let start = DispatchTime.now().uptimeNanoseconds
       let built = Result {
-        let data = try StudioGeometry(objects, builder: .shape, cancelled: { job == nil })
+        let data = try StudioGeometry(objects, builder: .shape, store: store, cancelled: { job == nil })
         guard job != nil else { throw CancellationError() }
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
         return try MeshletStreams(data, device, elapsed: elapsed)
@@ -745,10 +761,12 @@ public final class SceneGPU {
       return try StudioResources(result.get(), device, elapsed: elapsed)
     }
     preparation = nil
-    return try StudioResources(scene, device, builder: meshletBuilder, policy: reliefPolicy, view: lastView)
+    return try StudioResources(scene, device, builder: meshletBuilder, store: store, refined: automaticRefinement, policy: reliefPolicy, view: lastView)
   }
 
   private let meshletBuilder: MeshletBuilder
+  /// The sorted meshes of the last scene. Internal for tests.
+  let store = GeometryStore()
 
   public convenience init(device: any MTLDevice) throws {
     try self.init(device: device, meshletBuilder: .production)
@@ -787,7 +805,7 @@ public final class SceneGPU {
       throw RenderFailure("Metal could not configure depth testing.")
     }
     self.depthState = depthState
-    let meshes = PrimitiveMeshes()
+    let meshes = PrimitiveMeshes.shared
     vertices = try sharedBuffer(meshes.vertices, device: device)
     spans = meshes.spans
     slots = try (0..<3).map { _ in try FrameSlot(device: device) }
@@ -2409,9 +2427,9 @@ private final class StudioResources {
   private(set) var programmed = false
   /// Rises whenever a material's program changes.
   private(set) var generation: UInt32 = 0
-  convenience init(_ scene: RenderScene, _ device: any MTLDevice, builder: MeshletBuilder, policy: ReliefPolicy, view: ReliefView?) throws {
+  convenience init(_ scene: RenderScene, _ device: any MTLDevice, builder: MeshletBuilder, store: GeometryStore, refined: Bool, policy: ReliefPolicy, view: ReliefView?) throws {
     let start = DispatchTime.now().uptimeNanoseconds
-    let data = try StudioGeometry(scene.objects, builder: builder, policy: policy, view: view)
+    let data = try StudioGeometry(scene.objects, builder: builder, store: store, refined: refined, policy: policy, view: view)
     try self.init(data, device, elapsed: Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
   }
   init(_ data: StudioGeometry, _ device: any MTLDevice, elapsed: Double) throws {

@@ -14,7 +14,7 @@ final class StudioGPUTests: XCTestCase {
       try SceneMesh(
         positions: [[x - 1, -1, 0], [x + 1, -1, 0], [x, 1, 0]],
         normals: Array(repeating: [0, 0, 1], count: 3),
-        indices: (0..<300000).map { UInt32($0 % 3) })
+        indices: (0..<900000).map { UInt32($0 % 3) })
     }
     object.mesh = try mesh(0)
     var scene = RenderScene(objects: [object], lights: [])
@@ -37,7 +37,7 @@ final class StudioGPUTests: XCTestCase {
     XCTAssertTrue(gpu.prepareGeometry(scene: scene))
     let visible = try gpu.profileVisibility(
       scene: scene, camera: camera, culling: true, size: [64, 64])
-    XCTAssertEqual(visible.triangles, 100000)
+    XCTAssertEqual(visible.triangles, 300000)
   }
 
   func testMeshletPermutationAndBounds() throws {

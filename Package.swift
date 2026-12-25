@@ -170,6 +170,9 @@ let package = Package(
     // Lays quads over a surface along its form. Optimised in debug builds, as the machines are: it solves for hundreds of
     // thousands of numbers. docs/QuadLayout.md.
     .target(name: "MetalGraphicsQuads", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+    // Sorts the triangles of a mesh into meshlets for the scene renderer, and joins the meshes of a scene. Optimised in debug
+    // builds, as the machines are: every change of a mesh waits for it.
+    .target(name: "MetalGraphicsMeshlets", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
     .testTarget(name: "MetalGraphicsQuadsTests", dependencies: ["MetalGraphicsQuads"], swiftSettings: swiftSettings),
     .macro(name: "GeometryKernelPlugin", dependencies: [
       .product(name: "SwiftSyntax", package: "swift-syntax"),
@@ -179,7 +182,7 @@ let package = Package(
     ], swiftSettings: swiftSettings),
     .target(
       name: "MetalGraphicsRendering",
-      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "MetalGraphicsQuads", "MetalGraphicsGeometry", "MetalGraphicsNodes", "GeometryKernelPlugin"],
+      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "MetalGraphicsQuads", "MetalGraphicsMeshlets", "MetalGraphicsGeometry", "MetalGraphicsNodes", "GeometryKernelPlugin"],
       exclude: ["Shaders"],
       swiftSettings: swiftSettings,
       // Compresses the pictures of materials.
@@ -187,7 +190,7 @@ let package = Package(
       plugins: ["MetalShaders"]
     ),
     .testTarget(
-      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "MetalGraphicsGeometry", "MetalGraphicsNodes", "MetalGraphicsPhysics", "MetalGraphicsLib", "MetalGraphicsCore"],
+      name: "MetalGraphicsRenderingTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsMeshlets", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "MetalGraphicsGeometry", "MetalGraphicsNodes", "MetalGraphicsPhysics", "MetalGraphicsLib", "MetalGraphicsCore"],
       exclude: ["Fixtures"],
       swiftSettings: swiftSettings
     ),
