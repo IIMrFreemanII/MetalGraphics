@@ -471,6 +471,21 @@ def check(consumer, scratch, logs, fresh=False):
     return consumer, results, log_path, time.time() - started
 
 
+def remove_old_scratch(temp, now=None):
+    """Removes this script's scratch folders in `temp` that nothing changed for a day: a failed
+    run leaves its folder for reading, and they add up."""
+    now = now or time.time()
+    for path in Path(temp).glob("consumers-*"):
+        if not re.fullmatch(r"consumers-[a-z0-9_]{8}", path.name) or path.is_symlink() or not path.is_dir():
+            continue
+        try:
+            newest = max(item.lstat().st_mtime for item in [path, *path.iterdir()])
+        except OSError:
+            continue
+        if now - newest > 24 * 60 * 60:
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--plan", action="store_true", help="list the consumers and their steps, run nothing")
@@ -526,6 +541,7 @@ def main():
                     print(f"{'':<20} tests: swift test (no Tools/test.py)")
         return
 
+    remove_old_scratch(tempfile.gettempdir())
     scratch = Path(tempfile.mkdtemp(prefix="consumers-"))
     logs = scratch / "logs"
     logs.mkdir()
