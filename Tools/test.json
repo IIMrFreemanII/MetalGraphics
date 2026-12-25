@@ -2,6 +2,7 @@
  "//": "Targets whose classes may run in different processes at once: every test keeps its state in its own process (a fresh `HeadlessApp` per test, with a private `UserDefaults` suite; temporary folders, which are per shard). Other targets run whole in one process, as under `swift test`: some write the process's `UserDefaults.standard` (`com.apple.dt.xctest.tool`, shared by every xctest process), e.g. RendererTests' dock layout and recent scenes. Check a target before adding it.",
  "split": [
   "ImmediateStorybookTests",
+  "MetalGraphicsEffectsTests",
   "StorybookTests"
  ],
  "defaultsSuiteEnv": "METALGRAPHICS_DEFAULTS_SUITE"

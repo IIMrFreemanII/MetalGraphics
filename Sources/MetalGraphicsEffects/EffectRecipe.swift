@@ -12,6 +12,9 @@ public struct EffectRecipe: Equatable, Sendable {
     public var smoke, heat: Float
     public var speed: SIMD3<Float>
     public var uneven: Float
+    /// Grams of fuel gas a second, and whether it is kept alight. Only burners have them.
+    public var fuel: Float = 0
+    public var isLit = true
   }
   /// Which objects the air flows around.
   public enum Meets: Equatable, Sendable { case none, marked, all }
@@ -21,21 +24,27 @@ public struct EffectRecipe: Equatable, Sendable {
   public var sources: [Source]
   public var weather: AirWeather
   public var meets: Meets
+  /// What all the burners burn, nil without one.
+  public var fuel: Fuel?
   public var look: SmokeLook
+  /// Nil without a Fire Look between Air and Output.
+  public var fire: FireLook?
 }
 
 extension EffectGraph {
-  /// Only what is wired up counts: what leads into the Air node, and the look between Air and Output.
+  /// Only what is wired up counts: what leads into the Air node, and the looks between Air and Output.
   public func recipe() throws -> EffectRecipe {
     try validate()
     func leading(to node: EffectNode, _ socket: String) -> [EffectNode] {
       let ids = Set(wires.filter { $0.to == EffectPort(node.id, socket) }.map(\.from.node))
       return nodes.filter { ids.contains($0.id) }
     }
-    guard let output = nodes.first(where: { $0.kind == .output }), let air = nodes.first(where: { $0.kind == .air }),
-          let look = leading(to: output, "looks").first(where: { !leading(to: $0, "gas").isEmpty }) else {
+    guard let output = nodes.first(where: { $0.kind == .output }), let air = nodes.first(where: { $0.kind == .air }) else {
       throw EffectError("Nothing leads to \"Output\".")
     }
+    let looks = leading(to: output, "looks").filter { !leading(to: $0, "gas").isEmpty }
+    let smoke = looks.first { $0.kind == .smokeLook }, fire = looks.first { $0.kind == .fireLook }
+    guard smoke != nil || fire != nil else { throw EffectError("Nothing leads to \"Output\".") }
 
     var weather = AirWeather()
     weather.cooling = air.number("cooling")
@@ -61,10 +70,27 @@ extension EffectGraph {
       }
     }
 
+    let sources = leading(to: air, "sources")
+    let fuels = Set(sources.filter { $0.kind == .burner }.map { $0.word("fuel") })
+    guard fuels.count <= 1 else { throw EffectError("All burners of an effect burn the same fuel.") }
+    let fuel = fuels.first.map(Fuel.named)
+
     return EffectRecipe(
       cell: air.number("cell"), fineCell: air.number("fine"), size: air.vector("size"), floor: air.value("floor") == .flag(true),
-      sources: try leading(to: air, "sources").map { try $0.source() }, weather: weather, meets: meets,
-      look: SmokeLook(color: look.vector("color"), density: look.number("density")))
+      sources: try sources.map { try $0.source() }, weather: weather, meets: meets, fuel: fuel,
+      look: smoke.map { SmokeLook(color: $0.vector("color"), density: $0.number("density")) } ?? SmokeLook(density: 0),
+      fire: fire.map { FireLook(brightness: $0.number("brightness"), blue: $0.number("blue")) })
+  }
+}
+
+private extension Fuel {
+  /// The fuel of a validated "fuel" setting.
+  static func named(_ word: String) -> Fuel {
+    switch word {
+    case "petrol": .petrol
+    case "propane": .propane
+    default: .wood
+    }
   }
 }
 
@@ -82,6 +108,7 @@ private extension EffectNode {
   }
 
   func source() throws -> EffectRecipe.Source {
+    if kind == .burner { return burner() }
     var shape = AirShape.sphere(radius: 0)
     var object: UUID?
     if kind == .point {
@@ -103,5 +130,12 @@ private extension EffectNode {
     }
     return EffectRecipe.Source(shape: shape, offset: vector("offset"), object: object, smoke: number("smoke"), heat: number("heat"),
                                speed: vector("speed"), uneven: number("uneven"))
+  }
+
+  /// A flat disc that gives the fuel of so many kW and no heat or smoke of its own.
+  private func burner() -> EffectRecipe.Source {
+    EffectRecipe.Source(shape: .cylinder(radius: number("radius"), half: 0.02), offset: vector("offset"), object: nil, smoke: 0, heat: 0,
+                        speed: vector("speed"), uneven: number("uneven"), fuel: number("power") / Fuel.named(word("fuel")).heat,
+                        isLit: value("isLit") == .flag(true))
   }
 }

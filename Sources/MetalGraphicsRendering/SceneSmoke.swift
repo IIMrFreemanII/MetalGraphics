@@ -3,17 +3,20 @@ import Metal
 import MetalGraphicsEffects
 import simd
 
-/// The smoke of an effect as it stands now: what a scene shows of it. An effect that plays gives a scene a new one for every picture.
+/// The smoke and the flames of an effect as they stand now: what a scene shows of it. An effect that plays gives a scene a new one for every picture.
 public struct SceneSmoke: Equatable, Sendable {
   /// The object it stands for, which is hidden with it.
   public var id: UUID
   public var volume: AirVolume
   public var look: SmokeLook
+  /// How the flames look, where the volume has any. They light the scene.
+  public var fire: FireLook
 
-  public init(id: UUID, volume: AirVolume, look: SmokeLook = SmokeLook()) {
+  public init(id: UUID, volume: AirVolume, look: SmokeLook = SmokeLook(), fire: FireLook = FireLook()) {
     self.id = id
     self.volume = volume
     self.look = look
+    self.fire = fire
   }
 }
 
@@ -25,9 +28,11 @@ struct VolumeUniform {
   var cells: SIMD4<UInt32>
   var size: SIMD4<Float>
   var bricks, pages, most: MTLResourceID
-  var thin = MTLResourceID(), lit = MTLResourceID()
+  var thin = MTLResourceID(), lit = MTLResourceID(), fire = MTLResourceID()
+  var flares: UInt64 = 0
+  var flame = SIMD4<Float>.zero, ember = SIMD4<Float>.zero
 
-  init(_ smoke: SceneSmoke, _ light: SmokeLight?) {
+  init(_ smoke: SceneSmoke, _ light: SmokeLight?, flares: (any MTLBuffer)?) {
     let v = smoke.volume
     box = SIMD4(v.origin, 1 / v.cell)
     look = SIMD4(simd_clamp(smoke.look.color, .zero, .one), max(0, smoke.look.density) * Self.soot)
@@ -35,7 +40,31 @@ struct VolumeUniform {
     size = [1 / Float(v.bricks.width), 1 / Float(v.bricks.height), 1 / Float(v.bricks.depth), 0]
     (bricks, pages, most) = (v.bricks.gpuResourceID, v.pages.gpuResourceID, v.most.gpuResourceID)
     if let light { (thin, lit) = (light.thin.whole.gpuResourceID, light.lit.gpuResourceID) }
+    if let bricks = v.fire, let flares {
+      fire = bricks.gpuResourceID
+      self.flares = flares.gpuAddress
+      flame = [max(0, smoke.fire.brightness) * Self.dusk, max(0, smoke.fire.blue), 0, 1]
+      ember = [1 / Float(bricks.width), 1 / Float(bricks.height), 1 / Float(bricks.depth), 0]
+    }
   }
+  /// 10,000 candelas from a square metre are so much light in a scene, for a camera that is set for dusk.
+  static let dusk: Float = 18
+}
+
+/// How the brightness of flames is shared out over their volumes, and what stands for them as lamps in the viewport: `torches`.
+struct FlareLight {
+  /// The most balls that stand for flames, besides one for each fire.
+  static let most = 16
+  let cells: SIMD3<Int>
+  let flares: any MTLBuffer
+
+  init?(_ cells: SIMD3<Int>, device: any MTLDevice) {
+    let blocks = cells / 32, count = blocks.x * blocks.y * blocks.z
+    guard let flares = device.makeBuffer(length: (2 + 65 * count + 512 * count) * 4, options: .storageModePrivate) else { return nil }
+    (self.cells, self.flares) = (cells, flares)
+  }
+  /// How many balls each of so many fires gets.
+  static func balls(_ fires: Int) -> Int { fires <= 2 ? 8 : fires <= 4 ? 4 : 2 }
 }
 
 /// How bright the light is in the parts of one volume, for the viewport: `lit`. The others are what it is worked out with, in ever larger

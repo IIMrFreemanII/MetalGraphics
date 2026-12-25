@@ -48,6 +48,8 @@ final class AirFrame: @unchecked Sendable {
   var value: UInt64 = 0
   /// The blocks it worked out.
   var used: [Int]?
+  /// For a step that burns, how much of the time that was asked for it takes, and whether it is the last of it.
+  var share: Double?, ends = true
   /// The generation of blocks that its neighbours are written for.
   var generation = -1
 

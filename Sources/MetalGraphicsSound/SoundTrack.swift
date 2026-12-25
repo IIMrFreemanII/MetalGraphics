@@ -19,12 +19,11 @@ public struct SoundNote: Equatable, Sendable {
 ///
 /// It follows a `MachineRun` from its first tick on. The same tick always has the same samples, however one gets there. What is long ago is given
 /// up when it gets too much, and made once more when it is asked for.
-public final class SoundTrack: @unchecked Sendable {
+public final class SoundTrack: SoundTape, @unchecked Sendable {
   public let run: MachineRun
-  public let sources: [SoundSource]
   /// Where each source is on the machine at rest, in the space of `MachineVoice`. The end of an exhaust has two places, with its silencer and without. What only lies in the
   /// machine's way has none.
-  public var rests: [[SIMD3<Double>]] { voice.rests }
+  public override var rests: [[SIMD3<Double>]] { voice.rests }
   /// Bytes of samples that are kept.
   private let room: Int
   private let lock = NSLock()
@@ -60,13 +59,13 @@ public final class SoundTrack: @unchecked Sendable {
     self.room = room
     voice = MachineSounds(run.model, tone: tone)
     spare = MachineSounds(run.model, tone: tone)
-    sources = voice.sources
+    super.init(voice.sources)
     guard !sources.isEmpty else { return nil }
     run.listen(for: voice.signs)
   }
 
   /// How many ticks have their sound.
-  public var known: Int { lock.withLock { begins.count - 1 } }
+  public override var known: Int { lock.withLock { begins.count - 1 } }
 
   /// Goes on until the sound of this tick is there, as far as the machine knows what it did. With `until`, a time of the system's clock in ns, only so long.
   @discardableResult public func work(to tick: Int, until limit: UInt64? = nil) -> Bool {
@@ -78,6 +77,20 @@ public final class SoundTrack: @unchecked Sendable {
         if let limit, DispatchTime.now().uptimeNanoseconds > limit { return begins.count - 1 > tick }
       }
       return true
+    }
+  }
+  public override func reach(_ tick: Int, patience: Double? = nil, until limit: UInt64? = nil) {
+    guard patience == nil, limit == nil else {
+      if run.known <= tick { _ = run.reading(at: tick + 1, patience: patience) }
+      work(to: tick, until: limit)
+      return
+    }
+    // What a machine told a while ago would have to be gone through once more.
+    let first = known
+    guard first <= tick else { return }
+    for t in first...tick {
+      _ = run.reading(at: t + 1)
+      work(to: t)
     }
   }
   /// Gives up what the machine meanwhile did in another way.
@@ -160,7 +173,7 @@ public final class SoundTrack: @unchecked Sendable {
   }
 
   /// How far a vehicle has gone from where it began at a place on the time line, in ticks, in the space of its machine. Zero for what stands.
-  public func journey(at tick: Double) -> SIMD3<Double> {
+  public override func journey(at tick: Double) -> SIMD3<Double> {
     lock.withLock {
       guard frames.count > 1 else { return .zero }
       let i = max(0, min(frames.count - 2, Int(tick)))
@@ -170,7 +183,7 @@ public final class SoundTrack: @unchecked Sendable {
 
   /// The notes that its speeds give it at a tick, as they are heard: slow motion makes them deeper. The turns of its crank and the strokes that fire, and in each of its
   /// housings the teeth that do the most. Empty where the machine is not known yet, and for what stands.
-  public func notes(at tick: Int) -> [SoundNote] {
+  public override func notes(at tick: Int) -> [SoundNote] {
     guard tick >= 0, tick < known else { return [] }
     let pace = lock.withLock { (begins[tick + 1] - begins[tick]) * MachineRun.rate }, now = run.reading(at: tick).reading, model = run.model
     var out = [SoundNote]()
@@ -196,19 +209,16 @@ public final class SoundTrack: @unchecked Sendable {
 
   // MARK: What a listener needs
 
-  /// Runs with nothing else changing it.
-  func reading<T>(_ body: (borrowing Reader) -> T) -> T { lock.withLock { body(Reader(track: self)) } }
-  struct Reader: ~Copyable {
+  func reading<T>(_ body: (Reader) -> T) -> T { lock.withLock { body(Reader(track: self)) } }
+  override func read(_ body: (any SoundReading) -> Void) { reading(body) }
+  struct Reader: SoundReading {
     fileprivate let track: SoundTrack
-    /// Whether anything is known of it.
     var any: Bool { track.begins.count > 1 }
-    /// The machine's own time at a place on the time line, in ticks.
     func time(at tick: Double) -> Double {
       let b = track.begins, last = b.count - 1, i = max(0, min(last - 1, Int(tick)))
       guard last > 0 else { return 0 }
       return b[i] + (b[i + 1] - b[i]) * (tick - Double(i))
     }
-    /// The tick in which a time of the machine lies, `near` one that is known.
     func tick(of time: Double, near: Int) -> Int {
       let b = track.begins
       var i = max(0, min(b.count - 2, near))
@@ -216,7 +226,7 @@ public final class SoundTrack: @unchecked Sendable {
       while i < b.count - 2, b[i + 1] <= time { i += 1 }
       return max(0, i)
     }
-    /// Where a source is at a time of the machine, smoothly from tick to tick.
+    /// Smoothly from tick to tick.
     func place(_ source: Int, at time: Double, tick i: Int) -> SIMD3<Double> {
       let n = track.sources.count, last = track.places.count / n - 1
       func p(_ k: Int) -> SIMD3<Double> { track.places[max(0, min(last, k)) * n + source] }
@@ -226,7 +236,6 @@ public final class SoundTrack: @unchecked Sendable {
       let first = (c - p(i - 1)) / 2, second = (p(i + 2) - a) / 2
       return v * v * (1 + 2 * u) * a + u * u * (1 + 2 * v) * c + u * v * (v * first - u * second)
     }
-    /// The samples of a source from a number on, silence where there are none. Says whether any of them is heard.
     @discardableResult func samples(_ source: Int, from: Int, into out: inout [Float], count: Int) -> Bool {
       if out.count < count { out = [Float](repeating: 0, count: count) }
       var at = from, end = from + count
