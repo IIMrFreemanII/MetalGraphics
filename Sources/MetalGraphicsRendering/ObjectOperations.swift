@@ -88,6 +88,11 @@ extension SceneObject {
     if operations != nil { operations?.start = .mesh(mesh) } else { show(.mesh(mesh)) }
   }
 
+  /// Takes over what another state of this object is made of: its shape, mesh, generator and operations.
+  public mutating func takeGeometry(of other: SceneObject) {
+    (shape, mesh, generator, operations) = (other.shape, other.mesh, other.generator, other.operations)
+  }
+
   /// Keeps the mesh that came out and forgets how.
   public mutating func bakeOperations() { operations = nil }
 

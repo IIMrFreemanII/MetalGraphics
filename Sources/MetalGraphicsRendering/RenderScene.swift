@@ -539,10 +539,7 @@ public struct RenderScene: Equatable, Sendable {
         }
         generators[definition.id] = definition
       }
-      if let operations = object.operations {
-        try operations.validate()
-        if let refusal = object.refusesOperations { throw FileError(message: refusal) }
-      }
+      try object.operations?.validate()
       for mesh in [object.mesh, object.operations == nil ? nil : object.startMesh].compactMap({ $0 }) {
         try mesh.validate()
         if let cached = meshes.updateValue(mesh, forKey: mesh.id), cached != mesh {
