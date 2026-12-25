@@ -157,3 +157,133 @@ final class MenuSectionsAndSubmenuTests: XCTestCase {
     XCTAssertTrue(h.overlayAll(Text.self).isEmpty)
   }
 }
+
+/// A menu's search field: what it finds, and the keys it leaves to the menu.
+@MainActor
+final class MenuSearchTests: XCTestCase {
+  private var chosen: [String] = []
+
+  private func harness() -> UIHarness {
+    let menu = Menu("Add") {
+      MenuSearch()
+      MenuItem("Resubdivide") { self.chosen.append("resubdivide") }
+      Submenu("Shape") {
+        MenuItem("Subdivide") { self.chosen.append("subdivide") }
+        MenuItem("Extrude") { self.chosen.append("extrude") }
+      }
+      Submenu("Bend") {
+        MenuItem("Twist") { self.chosen.append("twist") }
+        MenuItem("Bend Détour") { self.chosen.append("detour") }
+      }
+    }
+    let h = UIHarness(size: float2(560, 340)) {
+      menu.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    h.settle()
+    h.click(at: float2(40, 32))
+    h.settle()
+    return h
+  }
+
+  private func texts(_ h: UIHarness) -> [String] {
+    h.overlayAll(Text.self).map(\.text).filter { !$0.isEmpty && $0 != "Search" }
+  }
+
+  func testTypingFindsItemsOfTheSubmenusWordBeginningsFirst() {
+    let h = self.harness()
+    let width = h.overlayAll(MenuList.self)[0].getSize().x
+    h.type("sub")
+    h.settle()
+    XCTAssertEqual(self.texts(h).filter { $0 != "sub" }, ["Subdivide", "Shape", "Resubdivide"])
+    XCTAssertEqual(h.overlayAll(MenuList.self)[0].getSize().x, width, accuracy: 0.5, "the menu keeps its width")
+    h.press(.return)
+    h.settle()
+    XCTAssertEqual(self.chosen, ["subdivide"], "the first one found is highlighted")
+    XCTAssertTrue(h.overlayAll(Text.self).isEmpty, "the menu closed")
+  }
+
+  func testArrowsMoveThroughWhatWasFoundAndAccentsDoNotMatter() {
+    let h = self.harness()
+    h.type("e")
+    h.settle()
+    h.press(.downArrow)
+    h.press(.upArrow)
+    h.press(.return)
+    h.settle()
+    XCTAssertEqual(self.chosen, ["extrude"])
+
+    let other = self.harness()
+    other.type("DETOUR")
+    other.settle()
+    other.press(.return)
+    other.settle()
+    XCTAssertEqual(self.chosen, ["extrude", "detour"])
+  }
+
+  func testEscapeClearsTheTextThenClosesTheMenu() {
+    let h = self.harness()
+    h.type("twist")
+    h.settle()
+    h.press(.escape)
+    h.settle()
+    XCTAssertEqual(self.texts(h), ["Resubdivide", "Shape", "Bend"], "the items are back")
+    h.press(.escape)
+    h.settle()
+    XCTAssertTrue(h.overlayAll(Text.self).isEmpty)
+    XCTAssertEqual(self.chosen, [])
+  }
+
+  func testNothingFoundSaysSoAndReturnChoosesNothing() {
+    let h = self.harness()
+    h.type("zzz")
+    h.settle()
+    XCTAssertEqual(self.texts(h).filter { $0 != "zzz" }, ["No results"])
+    h.press(.return)
+    h.settle()
+    XCTAssertEqual(self.chosen, [])
+    XCTAssertFalse(h.overlayAll(Text.self).isEmpty, "the menu stays")
+  }
+
+  func testArrowsStillOpenASubmenuWhileNothingIsTyped() {
+    let h = self.harness()
+    h.press(.downArrow)
+    h.press(.downArrow)
+    h.press(.rightArrow)
+    h.settle()
+    XCTAssertTrue(self.texts(h).contains("Extrude"))
+    h.press(.escape)
+    h.settle()
+    XCTAssertFalse(self.texts(h).contains("Extrude"), "Escape closes the submenu first")
+    XCTAssertTrue(self.texts(h).contains("Shape"))
+    h.press(.rightArrow)
+    h.settle()
+    h.press(.downArrow)
+    h.press(.return)
+    h.settle()
+    XCTAssertEqual(self.chosen, ["extrude"])
+  }
+
+  func testALaterSearchStillRunsTheItems() {
+    let h = self.harness()
+    h.type("tw")
+    h.settle()
+    h.type("i")
+    h.settle()
+    h.press(.return)
+    h.settle()
+    XCTAssertEqual(self.chosen, ["twist"])
+  }
+
+  func testASmallToggleWithNoLabelIsTheSwitchAlone() {
+    var isOn = false
+    let toggle = Toggle("", isOn: Binding(get: { isOn }, set: { isOn = $0 }), size: .small)
+    let h = UIHarness(size: float2(200, 60)) {
+      toggle.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    h.settle()
+    XCTAssertEqual(toggle.getSize(), float2(30, 18))
+    h.click(at: float2(15, 9))
+    h.settle()
+    XCTAssertTrue(isOn)
+  }
+}

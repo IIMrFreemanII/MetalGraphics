@@ -30,6 +30,23 @@ final class GeometryCookTests: XCTestCase {
     XCTAssertEqual(graph.nodes.map(\.id).sorted(), [mirror, "object", "output"].sorted())
   }
 
+  func testADoubleHasItsOwnPick() throws {
+    var graph = GeometryGraph.list()
+    let smooth = try graph.insert(.smooth), mirror = try graph.insert(.mirror), group = try graph.add(.group)
+    try graph.set(smooth, "times", .number(9))
+    try graph.rename(smooth, "Softer")
+    try graph.set(group, "rule", .text("facing"))
+    try graph.connect(WiredPort(group, "pick"), WiredPort(smooth, "only"))
+    let double = try graph.duplicate(smooth)
+    XCTAssertEqual(graph.rows.map(\.id), ["object", smooth, double, mirror])
+    let made = try XCTUnwrap(graph.node(double)), pick = try XCTUnwrap(graph.source(of: double, "only")).node
+    XCTAssertEqual([made.value("times"), .text(made.name ?? "")], [.number(9), .text("Softer")])
+    XCTAssertNotEqual(pick, group)
+    XCTAssertEqual(graph.node(pick)?.value("rule"), .text("facing"))
+    try graph.validate()
+    XCTAssertEqual(fault { try graph.duplicate("object") }, "\"Object\" starts the list; there is only one.")
+  }
+
   func testJSONComesBackTheSame() throws {
     var graph = GeometryGraph.list()
     let step = try graph.insert(.subdivide)
@@ -80,6 +97,19 @@ final class GeometryCookTests: XCTestCase {
     XCTAssertNil(without.steps[b])
     XCTAssertEqual(try GeometryCook().cook(graph, startKey: "x") { box() }.mesh, without.mesh, "from nothing the same, bit for bit")
     XCTAssertEqual(try cook.cook(graph, startKey: "one", at: a) { box() }.mesh.faceCount, 24)
+  }
+
+  func testItSaysWhichStepIsNext() throws {
+    let cook = GeometryCook()
+    var graph = GeometryGraph.list(), heard = [String]()
+    let a = try graph.insert(.subdivide), b = try graph.insert(.smooth)
+    func work() throws { _ = try cook.cook(graph, onStep: { heard.append("\($0) \($1) of \($2)") }) { box() } }
+    try work()
+    XCTAssertEqual(heard, ["object 0 of 3", "\(a) 1 of 3", "\(b) 2 of 3"])
+    try graph.set(b, "times", .number(2))
+    heard = []
+    try work()
+    XCTAssertEqual(heard, ["\(b) 2 of 3"], "only what is worked out again")
   }
 
   func testAFaultSaysWhere() throws {

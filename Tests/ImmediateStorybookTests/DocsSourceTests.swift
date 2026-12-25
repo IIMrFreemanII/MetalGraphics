@@ -65,16 +65,16 @@ final class DocsSourceTests: StorybookTestCase {
                   "Its label.", "On or off: a binding.", "String", "Bool", "Show line numbers"] {
       await self.expectShows(label)
     }
-    // Three stories, each drawn light and dark, plus none from the canvas.
+    // Four stories, each drawn light and dark, plus none from the canvas.
     let toggles = await self.items("Show line numbers").filter { $0["type"].string == "Toggle" }
-    XCTAssertEqual(toggles.count, 6, "two specimens per story")
+    XCTAssertEqual(toggles.count, 8, "two specimens per story")
     let cache = Store.read { $0.docs }
     XCTAssertEqual(cache.snippets.map(\.text), [
       "ui.toggle(\"Show line numbers\", isOn: &isOn)", "ui.toggle(\"Show line numbers\", isOn: &isOn)",
-      "ui.toggle(\"Show line numbers\", isOn: &isOn)",
+      "ui.toggle(\"Show line numbers\", isOn: &isOn)", "ui.toggle(\"Show line numbers\", isOn: &isOn)",
     ])
     let docsSnippets = await self.items("\"Show line numbers\"")
-    XCTAssertEqual(docsSnippets.count, 4, "three snippets and the label arg's default in the props table")
+    XCTAssertEqual(docsSnippets.count, 5, "four snippets and the label arg's default in the props table")
   }
 
   func testASpecimenIsItsOwnCopy() async throws {

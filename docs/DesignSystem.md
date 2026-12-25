@@ -162,7 +162,8 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   magnifier, cross, up-down arrows, check, `compare` and `save`, the transport glyphs `play`, `pause`,
   `stepForward`, `stepBack`, `rewind` and `record`, `nodes`, `timeline`, `study`, `orbit`, `braces`, `zoomIn`,
   `zoomOut`, `minus`, and a rig's `mirror`, `reset`, `key`, `keyFilled`, `expand`, `loop`, `playBack`, `figure`,
-  `columns`, `speaker` and `speakerOff` among them), SVGs baked once into the atlas and tinted like text.
+  `columns`, `speaker` and `speakerOff`, and a list of steps' `grip`, `eye`, `clock`, `warning`, `pickFaces`, `pickEdges` and
+  `pickPoints` among them), SVGs baked once into the atlas and tinted like text.
 - **`AnimatedIcon(.folder)`**: the 63 animated glyphs (`AnimatedGlyph`) of the Claude Design
   template "Animated icons": its 56 (chevrons, folder, document, trash, bell, lock, eye,
   play/pause, sort, splits, sidebars, the Swift and file-type documents, language badges…) and
@@ -209,6 +210,8 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   skipped by the arrow keys), `Submenu(title) { items }` (an item with a chevron: a rest of
   `MenuMetrics.submenuDelay`, a click or → opens a second panel at its right, or its left at the
   window's edge; choosing in it closes the whole menu, Escape and ← close the panel alone),
+  `MenuSearch` (a field first in a menu: it finds the items of the menu and its submenus as you type, and has the keyboard while the
+  menu is open, the arrows and Return still the menu's),
   `MenuPanel` and `.contextMenu { }` (a right click); `Popover`, `Sheet`, `SheetLayout`, `Alert`
   (`AlertLayout`) and `ConfirmationDialog` shown in place, on the cards the presentations use
   (`CardChrome`); `Scrim`.

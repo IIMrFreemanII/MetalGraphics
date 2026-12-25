@@ -78,9 +78,11 @@ public final class GeometryCook: Sendable {
   public func forget() { store.withLock { $0 = Store() } }
 
   /// The mesh that reaches Output, or the one that `node` gives. `start` is the object's own mesh and `startKey` says which one
-  /// it is: another key for every other mesh. Throws a `StepFault`, a `WiredError`, or what `goOn` throws.
+  /// it is: another key for every other mesh. `onStep` hears of each step before it is worked out: its node, its place, and how many
+  /// there are; not of what was kept. Throws a `StepFault`, a `WiredError`, or what `goOn` throws.
   public func cook(_ graph: GeometryGraph, startKey: String = "", at node: String? = nil,
                    goOn: @escaping () throws -> Void = { try Task.checkCancellation() },
+                   onStep: (_ node: String, _ place: Int, _ count: Int) -> Void = { _, _, _ in },
                    start: () throws -> PolyMesh) throws -> GeometryResult {
     let steps = try way(in: graph, to: node)
     // Numbers first, from the start on; then only what comes after the last result that is still there.
@@ -102,6 +104,7 @@ public final class GeometryCook: Sendable {
     for i in first..<steps.count {
       try goOn()
       let step = steps[i], clock = ContinuousClock.now
+      onStep(step.node.id, i, steps.count)
       // Who is to blame: the step, or a group that picks for it.
       var at = step.node
       do {

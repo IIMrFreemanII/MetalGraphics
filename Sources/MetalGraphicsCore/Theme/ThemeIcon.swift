@@ -88,6 +88,16 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
   case columns
   /// 16 × 14, stroked: a loudspeaker with two arcs, and with a cross in their place: sound on and off.
   case speaker, speakerOff
+  /// 8 × 12, filled: two columns of three dots, a row's drag handle.
+  case grip
+  /// 16 × 12, stroked: an eye, what is shown.
+  case eye
+  /// 12 × 12, stroked: a clock's face, what waits.
+  case clock
+  /// 14 × 13, stroked: a triangle with an exclamation mark.
+  case warning
+  /// 12 × 12: a square filled, with one thick side, and with dots at its corners: picked faces, edges and points of a mesh.
+  case pickFaces, pickEdges, pickPoints
 
   /// The icon's markup.
   public var svg: String {
@@ -257,6 +267,37 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
       Self.speaker("M10.3 4.9 C11.5 6.1 11.5 7.9 10.3 9.1 M12.4 2.9 C14.7 5.2 14.7 8.8 12.4 11.1")
     case .speakerOff:
       Self.speaker("M10.3 5.2 L13.9 8.8 M13.9 5.2 L10.3 8.8")
+    case .grip:
+      """
+      <svg xmlns="http://www.w3.org/2000/svg" width="8" height="12" viewBox="0 0 8 12">\
+      <circle cx="2" cy="2" r="0.9" fill="currentColor"/><circle cx="6" cy="2" r="0.9" fill="currentColor"/>\
+      <circle cx="2" cy="6" r="0.9" fill="currentColor"/><circle cx="6" cy="6" r="0.9" fill="currentColor"/>\
+      <circle cx="2" cy="10" r="0.9" fill="currentColor"/><circle cx="6" cy="10" r="0.9" fill="currentColor"/></svg>
+      """
+    case .eye:
+      Self.stroked(
+        16, 12, "M1.2 6 C3 3 5.3 1.5 8 1.5 C10.7 1.5 13 3 14.8 6 C13 9 10.7 10.5 8 10.5 C5.3 10.5 3 9 1.2 6 Z M8 4 A2 2 0 1 1 7.99 4 Z",
+        width: 1.3, rounded: true
+      )
+    case .clock:
+      Self.stroked(12, 12, "M6 1.2 A4.8 4.8 0 1 1 5.99 1.2 Z M6 3.4 V6 L7.9 7.2", width: 1.2, rounded: true)
+    case .warning:
+      Self.stroked(14, 13, "M7 1.2 L13 11.8 H1 Z M7 5 V8 M7 9.9 V10", width: 1.3, rounded: true)
+    case .pickFaces:
+      Self.filled("M1.5 1.5 H10.5 V10.5 H1.5 Z")
+    case .pickEdges:
+      """
+      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">\
+      <path d="M1.5 1.5 H10.5 V10.5 H1.5 Z" fill="none" stroke="currentColor" stroke-width="0.8"/>\
+      <path d="M0.8 1.1 H3.2 V10.9 H0.8 Z" fill="currentColor"/></svg>
+      """
+    case .pickPoints:
+      """
+      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">\
+      <path d="M2 2 H10 V10 H2 Z" fill="none" stroke="currentColor" stroke-width="0.8"/>\
+      <circle cx="2" cy="2" r="1.6" fill="currentColor"/><circle cx="10" cy="2" r="1.6" fill="currentColor"/>\
+      <circle cx="2" cy="10" r="1.6" fill="currentColor"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/></svg>
+      """
     case .figure:
       """
       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">\
@@ -306,7 +347,7 @@ extension AnimatedGlyph {
   /// `refresh` do; `layers`, `inspector`, `sun`, `photo`, `ellipsis`, `sparkle`, `shading`, `compare`, `save`,
   /// `play`, `pause`, `stepForward`, `stepBack`, `rewind`, `record`, `nodes`, `timeline`, `study`, `orbit`, `zoomIn`,
   /// `zoomOut`, `minus`, `braces`, `mirror`, `reset`, `key`, `keyFilled`, `expand`, `loop`, `playBack`,
-  /// `figure`, `columns`, `speaker` and `speakerOff` do not yet.
+  /// `figure`, `columns`, `speaker`, `speakerOff`, `grip`, `eye`, `clock`, `warning`, `pickFaces`, `pickEdges` and `pickPoints` do not yet.
   public init?(matching icon: ThemeIcon) {
     self.init(rawValue: "\(icon)")
   }

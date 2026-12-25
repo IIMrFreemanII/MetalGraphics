@@ -451,7 +451,8 @@ enum ElementCatalog {
     "Toggle": TypeSpec(
       name: "Toggle",
       args: [ArgSpec(nil, "setLabel", animatable: true),
-             ArgSpec("isOn", "setIsOn", animatable: true, binding: HandlerSpec(property: "onIsOnChange", placeholder: ""))],
+             ArgSpec("isOn", "setIsOn", animatable: true, binding: HandlerSpec(property: "onIsOnChange", placeholder: "")),
+             ArgSpec("size", nil)],
       arity: .leaf
     ),
     // As in SwiftUI, the trailing closure is the action unless `action:` was passed, and then it
@@ -666,6 +667,7 @@ enum ElementCatalog {
     ),
     "MenuSeparator": TypeSpec(name: "MenuSeparator", args: [], arity: .leaf),
     "MenuSectionHeader": TypeSpec(name: "MenuSectionHeader", args: [ArgSpec(nil, nil)], arity: .leaf),
+    "MenuSearch": TypeSpec(name: "MenuSearch", args: [ArgSpec(nil, nil)], arity: .leaf),
     // The items closure is made afresh each time the panel opens, so it stays opaque in the constructor.
     "Submenu": TypeSpec(name: "Submenu", args: [ArgSpec(nil, nil)], arity: .leaf, takesContent: false),
     // `Menu("Sort") { … }`: the title is reactive; the items closure, made afresh each time the menu

@@ -8,6 +8,8 @@ public enum MenuMetrics {
   public static let listInset = Inset(vertical: 4, horizontal: 4)
   public static let separatorInset = Inset(vertical: 5, horizontal: 6)
   public static let minWidth: Float = 160
+  /// Around the search field, inside the list's own inset.
+  public static let searchInset = Inset(left: 4, top: 4, right: 4, bottom: 6)
   /// A menu shown in place, when not given a width.
   public static let panelWidth: Float = 220
   /// A section header's height, with its top padding: a little under an item's.
@@ -46,6 +48,7 @@ public final class MenuItem : SingleChildElement, MenuEntry {
   let mark: PickerMark
   private let title: Text
   weak var menu: MenuList?
+  var name: String { self.title.text }
 
   public init(
     _ title: String, checked: Bool = false, shortcut: String? = nil, role: ButtonRole? = nil, disabled: Bool = false,
@@ -142,7 +145,9 @@ public final class Submenu : SingleChildElement, MenuEntry, WakeTarget {
   let isEnabled = true
   let mark: PickerMark
   weak var menu: MenuList?
-  private let makeItems: () -> [UIElement]
+  let makeItems: () -> [UIElement]
+  /// What its open panel holds.
+  private(set) weak var list: MenuList?
   private let hit: HittableView
   private var hovered = false
   private weak var layer: PopoverLayer?
@@ -217,6 +222,7 @@ public final class Submenu : SingleChildElement, MenuEntry, WakeTarget {
   private func openPanel(highlightingFirst: Bool) {
     guard let context = self.context, !self.isOpen else { return }
     let list = MenuList(self.makeItems())
+    self.list = list
     list.onChoose = { [weak self] in
       guard let self else { return }
       self.layer?.dismiss(animated: true)
@@ -235,10 +241,37 @@ public final class Submenu : SingleChildElement, MenuEntry, WakeTarget {
   }
 }
 
+/// A search field for the top of a menu, written before its items. Typing puts what it finds in the place of the items: every
+/// `MenuItem` of the menu and of its submenus whose title has the text in it, those with a word that begins with it first, each with
+/// its submenu's title at the right. It has the keyboard while the menu is open: ↑ ↓ and Return still choose, → opens a submenu,
+/// Escape clears the text, then closes the menu.
+///
+///     Menu("Add") {
+///       MenuSearch()
+///       Submenu("Mesh") { MenuItem("Cube") { add(.cube) } }
+///     }
+public final class MenuSearch : SingleChildElement {
+  let field: TextField
+
+  public init(_ prompt: String = "Search") {
+    self.field = TextField("", text: "", prompt: prompt).leadingIcon(.magnifier)
+    super.init()
+    self.applyContent([self.field.frame(maxWidth: .infinity).padding(MenuMetrics.searchInset)])
+  }
+}
+
 /// A menu's items in a column, with ↑ ↓ to move the highlight and Return or Space to choose:
 /// what an open `Menu` and a `MenuPanel` hold.
 final class MenuList : SingleChildElement {
-  private let items: [any MenuEntry]
+  private var items: [any MenuEntry]
+  private let search: MenuSearch?
+  /// What the search looks through, made when it is first used: before the items leave the screen, which may disarm them.
+  private lazy var all = Self.everything(self.elements, in: nil)
+  private let elements: [UIElement]
+  /// Where the items are, or what was found.
+  private let holder = SingleChildElement()
+  private let column = VStack(alignment: .leading, spacing: 0)
+  private var width: Float?
   private weak var highlighted: (any MenuEntry)?
   private weak var context: UIContext?
   /// Told after an item is chosen: closes the menu.
@@ -247,10 +280,21 @@ final class MenuList : SingleChildElement {
   var onBack: (() -> Void)?
 
   init(_ elements: [UIElement]) {
+    let search = elements.first as? MenuSearch
+    let elements = search == nil ? elements : Array(elements.dropFirst())
+    self.search = search
+    self.elements = elements
     self.items = elements.compactMap { $0 as? (any MenuEntry) }
     super.init()
-    let column = VStack(alignment: .leading, spacing: 0)
+    var column = self.column
     column.applyContent(elements)
+    if let search {
+      self.holder.applyContent([self.column])
+      column = VStack(alignment: .leading, spacing: 0)
+      column.applyContent([search, self.holder])
+      search.field.onTextChange = { [unowned self] in self.find($0) }
+      search.field.keyFilter = { [unowned self] in self.searchKey($0) }
+    }
     let keys = KeyPressElement(keys: [.upArrow, .downArrow, .return, .space, .rightArrow, .leftArrow], phases: [.down, .repeat], action: nil) {
       column.padding(MenuMetrics.listInset).frame(minWidth: MenuMetrics.minWidth, alignment: .leading)
     }
@@ -265,6 +309,81 @@ final class MenuList : SingleChildElement {
 
   override func unmount(_ context: UIContext) {
     self.context = nil
+  }
+
+  /// Gives its search field, if it has one, the keyboard once it is shown.
+  func startSearch() {
+    _ = self.search?.field.focused(true)
+  }
+
+  /// An item the search can find: with its action, and the submenu it is in.
+  private struct Entry {
+    let item: MenuItem
+    let action: (() -> Void)?
+    let submenu: String?
+  }
+
+  private static func everything(_ elements: [UIElement], in submenu: String?) -> [Entry] {
+    elements.flatMap { element -> [Entry] in
+      if let item = element as? MenuItem { return [Entry(item: item, action: item.action, submenu: submenu)] }
+      if let menu = element as? Submenu { return self.everything(menu.makeItems(), in: menu.title) }
+      return []
+    }
+  }
+
+  private func find(_ text: String) {
+    guard let context = self.context, let field = self.search?.field else { return }
+    field.setText(text, context)
+    self.highlight(nil)
+    let query = text.trimmingCharacters(in: .whitespaces)
+    guard !query.isEmpty else {
+      self.items = self.elements.compactMap { $0 as? (any MenuEntry) }
+      self.holder.setChild(self.column, context)
+      return
+    }
+    // The menu keeps the width it opened with.
+    let width = self.width ?? self.holder.getSize().x
+    self.width = width
+    let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+    let matches = self.all.filter { $0.item.name.range(of: query, options: options) != nil }
+    func begins(_ name: String) -> Bool {
+      name.split(separator: " ").contains { $0.range(of: query, options: options.union(.anchored)) != nil }
+        || name.range(of: query, options: options.union(.anchored)) != nil
+    }
+    let sorted = matches.filter { begins($0.item.name) } + matches.filter { !begins($0.item.name) }
+    var found = sorted.map {
+      MenuItem($0.item.name, checked: $0.item.isChecked, shortcut: $0.submenu, disabled: !$0.item.isEnabled, action: $0.action)
+    }
+    if found.isEmpty { found = [MenuItem("No results", disabled: true)] }
+    for item in found { item.menu = self }
+    self.items = found
+    let rows = VStack(alignment: .leading, spacing: 0)
+    rows.applyContent(found)
+    self.holder.setChild(rows.frame(width: width, alignment: .leading), context)
+    self.highlightFirst()
+  }
+
+  /// The keys the menu takes from its search field.
+  private func searchKey(_ press: KeyPress) -> KeyPress.Result {
+    guard press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+    let isSearching = self.search?.field.text.isEmpty == false
+    switch press.key {
+    case .upArrow, .downArrow, .return: return self.innermost.key(press.key)
+    case .leftArrow, .rightArrow: return isSearching ? .ignored : self.innermost.key(press.key)
+    case .escape where isSearching:
+      self.find("")
+      return .handled
+    case .escape where self.innermost !== self:
+      self.innermost.onBack?()
+      return .handled
+    default: return .ignored
+    }
+  }
+
+  /// The list of the last open submenu, or this one.
+  private var innermost: MenuList {
+    guard let submenu = self.highlighted as? Submenu, submenu.isOpen, let list = submenu.list else { return self }
+    return list.innermost
   }
 
   func highlight(_ item: (any MenuEntry)?) {
@@ -379,6 +498,7 @@ public final class Menu : SingleChildElement {
   public func open() {
     guard let context = self.context, self.menu?.isPresented != true else { return }
     let list = MenuList(self.items?() ?? [])
+    list.startSearch()
     list.onChoose = { [weak self] in
       guard let self, let menu = self.menu, let context = self.context else { return }
       context.dismissPopover(menu, animated: true)
@@ -427,6 +547,7 @@ public final class ContextMenuElement : SingleChildElement {
   public func open() {
     guard let context = self.context, self.menu?.isPresented != true else { return }
     let list = MenuList(self.items?() ?? [])
+    list.startSearch()
     list.onChoose = { [weak self] in
       guard let self, let menu = self.menu, let context = self.context else { return }
       context.dismissPopover(menu, animated: true)

@@ -178,7 +178,7 @@ extension SceneObject {
   /// Stable rest geometry for exchanging primitives with external DCCs.
   public func triangleMesh() throws -> SceneMesh {
     if let mesh { return mesh }
-    let source = PrimitiveMeshes()
+    let source = PrimitiveMeshes.shared
     guard let span = source.spans[shape] else { throw StudioError.invalid("Missing mesh.") }
     let v = source.vertices[span]
     return try SceneMesh(

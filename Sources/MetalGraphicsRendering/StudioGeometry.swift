@@ -1,6 +1,13 @@
 import Foundation
 import Metal
+import MetalGraphicsMeshlets
+import os
 import simd
+
+typealias StudioVertex = MetalGraphicsMeshlets.StudioVertex
+typealias StudioBatch = MetalGraphicsMeshlets.StudioBatch
+typealias SkinInput = MetalGraphicsMeshlets.SkinInput
+@_spi(MeshletTesting) public typealias MeshletBuilder = MetalGraphicsMeshlets.MeshletBuilder
 
 public enum StudioMode: String, CaseIterable, Sendable { case classic, realtime, pathTraced, auto }
 /// How linear light becomes display colour. `classic` compresses each channel on its own; `filmic`
@@ -46,35 +53,26 @@ struct AssetKey: Hashable {
   }
 }
 
-struct StudioVertex: Hashable {
-  var p, n: SIMD4<Float>
-  /// Its place and its normal, packed as `studio::packNormal` does.
-  var rest: SIMD4<Float> {
-    let v = SIMD3(n.x, n.y, n.z), o = v / max(abs(v.x) + abs(v.y) + abs(v.z), 1e-9)
-    var e = SIMD2(o.x, o.y)
-    if o.z < 0 { e = (1 - simd_abs(SIMD2(o.y, o.x))) * SIMD2(o.x >= 0 ? 1 : -1, o.y >= 0 ? 1 : -1) }
-    func short(_ x: Float) -> UInt32 { UInt32(UInt16(bitPattern: Int16((min(1, max(-1, x)) * 32767).rounded()))) }
-    return SIMD4(p.x, p.y, p.z, Float(bitPattern: short(e.x) | short(e.y) << 16))
-  }
-  init(_ position: SIMD3<Float>, _ normal: SIMD3<Float>, _ uv: SIMD2<Float>) {
-    p = SIMD4(position, uv.x)
-    n = SIMD4(normal, uv.y)
-  }
-}
+/// What was worked out for the meshes that the scene showed last, so that a change repeats it only for the mesh that changed.
+/// Several threads may ask at once.
+final class GeometryStore: Sendable {
+  let parts = MeshParts()
+  private let skins = OSAllocatedUnfairLock<[AssetKey: (weights: [SkinWeight], inputs: [SkinInput])]>(initialState: [:])
 
-struct StudioBatch {
-  var bounds: SIMD4<Float>
-  var range: SIMD4<UInt32>
-}
+  /// What bends the points of a surface, counted from its own beginning.
+  func skin(_ key: AssetKey, _ weights: [SkinWeight], _ vertices: [StudioVertex]) -> [SkinInput] {
+    if let kept = skins.withLock({ $0[key] }), kept.weights == weights { return kept.inputs }
+    let made = weights.enumerated().map { j, w in
+      SkinInput(rest: vertices[j], refs: w.joints, weight: w.factors, vertex: UInt32(j), bulge: w.bulge)
+    }
+    skins.withLock { $0[key] = (weights, made) }
+    return made
+  }
 
-/// The AS index stream remains in source triangle order. Raster meshlets use local 8-bit indices, whose
-/// bit 6 marks a side that `SceneMesh.inner` names.
-struct SkinInput {
-  let rest:StudioVertex
-  let refs:SIMD4<UInt32>
-  let weight:SIMD4<Float>
-  let vertex:UInt32
-  let bulge:Float
+  func keep(only keys: Set<AssetKey>, _ parts: Set<MeshParts.Key>) {
+    self.parts.keep(only: parts)
+    skins.withLock { $0 = $0.filter { keys.contains($0.key) } }
+  }
 }
 
 /// A surface with relief: what it is cut from, and where the GPU writes its share of each stream.
@@ -115,14 +113,18 @@ struct StudioGeometry {
   private(set) var scratchBytes = 0
   private(set) var sourceTriangles = [UInt32]()
 
-  let builder: MeshletBuilder
+  /// `shape` when every mesh has been sorted that way.
+  private(set) var builder: MeshletBuilder
 
+  /// With a `store`, meshes that were sorted before are not sorted again. `refined` takes the better sorting where it is there.
   init(
     _ objects: [SceneObject], builder: MeshletBuilder = .production, trackIDs: Bool = false,
-    policy: ReliefPolicy = ReliefPolicy(), view: ReliefView? = nil, cancelled: (() -> Bool)? = nil
+    store: GeometryStore = GeometryStore(), refined: Bool = false, policy: ReliefPolicy = ReliefPolicy(), view: ReliefView? = nil, cancelled: (() -> Bool)? = nil
   ) throws {
     self.builder = objects.contains(where: { $0.mesh != nil }) ? builder : .source
-    let primitives = PrimitiveMeshes()
+    var used = Set<MeshParts.Key>(), allShaped = true
+    let goOn = { if cancelled?() == true { throw CancellationError() } }
+    let primitives = PrimitiveMeshes.shared
     let keys = objects.map { AssetKey($0, policy, view) }
     var plans = [ReliefPlan]()
     for (i, object) in objects.enumerated() {
@@ -144,63 +146,45 @@ struct StudioGeometry {
             cancelled: cancelled))
         } else { throw StudioError.invalid("Mesh data unavailable.") }
       } else if groups[key] == nil {
-        let start = indices.count
-        let vertexBase = vertices.count
+        let start = indices.count, vertexBase = vertices.count, firstRemap = remap.count, begin = batches.count, firstLocal = local.count
+        let own: [StudioVertex], corners: [UInt32], inner: [UInt8], name: String
         if let mesh = object.mesh {
-          try mesh.validate()
-          let offset = UInt32(vertices.count)
-          for j in mesh.positions.indices {
-            vertices.append(StudioVertex(mesh.positions[j], mesh.normals[j], mesh.uv[j]))
-          }
-          for index in mesh.indices { indices.append(index + offset) }
-        } else if let span = primitives.spans[object.shape] {
-          var seen = [StudioVertex: UInt32]()
-          for v in primitives.vertices[span] {
-            let p = SIMD3(v.position.x, v.position.y, v.position.z)
-            let n = SIMD3(v.normal.x, v.normal.y, v.normal.z)
-            let vertex = StudioVertex(p, n, [p.x + 0.5, p.z + 0.5])
-            if seen[vertex] == nil {
-              seen[vertex] = UInt32(vertices.count)
-              vertices.append(vertex)
-            }
-            indices.append(seen[vertex]!)
-          }
+          (corners, inner, name) = (mesh.indices, mesh.inner, mesh.id.uuidString)
+          own = StudioVertex.made(mesh.positions, mesh.normals, mesh.uv)
+        } else if let shape = primitives.shapes[object.shape] {
+          (own, corners, inner, name) = (shape.vertices, shape.indices, primitives.innerSides(object.shape), object.shape.rawValue)
         } else {
           throw StudioError.invalid("Mesh data unavailable.")
         }
-        spans[key] = start..<indices.count
-        let begin = batches.count
-        let firstRemap=remap.count
-        let strategy: MeshletBuilder = object.mesh == nil ? .source : builder
-        var partition = MeshletPartition(
-          vertices: vertices, indices: indices, start: start,
-          vertexBase: vertexBase, builder: strategy, inner: object.mesh?.inner ?? primitives.innerSides(object.shape))
-        scratchBytes = max(scratchBytes, partition.scratchBytes)
-        local.reserveCapacity(indices.count)
-        while partition.hasNext {
-          if batches.count & 255 == 0 && cancelled?() == true { throw CancellationError() }
-          let offset = remap.count
-          let first = local.count
-          let bounds = partition.emit(
-            remap: &remap, local: &local, ids: &sourceTriangles, trackIDs: trackIDs)
-          batches.append(
-            StudioBatch(
-              bounds: bounds,
-              range: [
-                UInt32(offset), UInt32(remap.count - offset), UInt32(first),
-                UInt32((local.count - first) / 3),
-              ]))
-        }
-        if let d=object.deformation {
-          guard d.weights.count == vertices.count-vertexBase else {throw StudioError.invalid("Invalid deformation size")}
-          for (j,w) in d.weights.enumerated() {
-            let base=UInt32(paletteCount)
-            bindings.append(SkinInput(rest:vertices[vertexBase+j],refs:w.joints &+ SIMD4(repeating:base),weight:w.factors,vertex:UInt32(vertexBase+j),bulge:w.bulge))
+        let part = try { () throws -> MeshPart in
+          let better = MeshParts.Key(name, .shape), usual = MeshParts.Key(name, object.mesh == nil ? .source : builder)
+          if refined, object.mesh != nil, let part = store.parts.find(better) {
+            used.insert(better)
+            return part
           }
+          if object.mesh != nil { allShaped = allShaped && builder == .shape }
+          used.insert(usual)
+          if !trackIDs, let part = store.parts.find(usual) { return part }
+          try object.mesh?.validate()
+          let part = try MeshPart(own, corners, inner: inner, builder: usual.builder, trackIDs: trackIDs, goOn: goOn)
+          store.parts.add(part, usual)
+          return part
+        }()
+        scratchBytes = max(scratchBytes, part.scratchBytes)
+        vertices.append(contentsOf: own)
+        Streams.append(corners, plus: UInt32(vertexBase), to: &indices)
+        Streams.append(part.remap, plus: UInt32(vertexBase), to: &remap)
+        local.append(contentsOf: part.local)
+        Streams.append(part.batches, remap: firstRemap, local: firstLocal, to: &batches)
+        if trackIDs { Streams.append(part.source, plus: UInt32(start / 3), to: &sourceTriangles) }
+        spans[key] = start..<indices.count
+        if let d=object.deformation {
+          guard d.weights.count == own.count else {throw StudioError.invalid("Invalid deformation size")}
+          Streams.append(store.skin(key, d.weights, own), joint: UInt32(paletteCount), vertex: UInt32(vertexBase), to: &bindings)
           // A crowd's figures share one rest, and have no patterns that stick.
           if d.walkers == 1 {
             restOffsets[key] = UInt32(rests.count) &- UInt32(vertexBase)
-            for v in vertices[vertexBase...] { rests.append(v.rest) }
+            Streams.appendRests(own, to: &rests)
           }
           if d.walkers>1 {
             // Repeat only the writable vertex destinations and index spans.
@@ -236,6 +220,8 @@ struct StudioGeometry {
         groups[key] = begin..<batches.count
       }
     }
+    if refined, allShaped, objects.contains(where: { $0.mesh != nil }) { self.builder = .shape }
+    store.keep(only: Set(keys), used)
     try place(plans, policy.limit, cancelled)
     for (i, object) in objects.enumerated() {
       let key = keys[i]
@@ -256,10 +242,7 @@ struct StudioGeometry {
       } else {
         placements.append(contentsOf: repeatElement(SIMD4(0,0,0,Float(i)), count: count))
       }
-      for replica in start..<(start + count) {
-        if replica & 4095 == 0 && cancelled?() == true { throw CancellationError() }
-        for group in range { jobs.append([UInt32(replica), UInt32(group)]) }
-      }
+      try Streams.appendJobs(start..<(start + count), range, to: &jobs, goOn: goOn)
     }
   }
 

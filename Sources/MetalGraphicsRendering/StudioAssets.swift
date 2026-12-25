@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsMeshlets
 import simd
 
 public enum StudioError: LocalizedError {
@@ -31,8 +32,7 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     self.indices = indices
     self.copies = copies
     self.uv = uv.isEmpty ? Array(repeating: .zero, count: positions.count) : uv
-    guard !positions.isEmpty, !indices.isEmpty, indices.count % 3 == 0,
-      indices.allSatisfy({ Int($0) < positions.count })
+    guard !positions.isEmpty, !indices.isEmpty, indices.count % 3 == 0, Streams.areInside(indices, count: positions.count)
     else { throw StudioError.invalid("Invalid triangle indices.") }
     if normals.isEmpty {
       var ns = [SIMD3<Float>](repeating: .zero, count: positions.count)
@@ -106,12 +106,8 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   func validate() throws {
     try copies?.validate()
     guard !positions.isEmpty, !indices.isEmpty, indices.count % 3 == 0,
-      uv.count == positions.count, normals.count == positions.count,
       inner.isEmpty || inner.count == indices.count / 3,
-      indices.allSatisfy({ Int($0) < positions.count }),
-      positions.allSatisfy(\.isFiniteVector),
-      normals.allSatisfy({ $0.isFiniteVector && length_squared($0) > 0 }),
-      uv.allSatisfy({ $0.x.isFinite && $0.y.isFinite })
+      Streams.areValid(positions, normals, uv, indices)
     else { throw StudioError.invalid("Malformed indexed mesh.") }
   }
 

@@ -6,8 +6,10 @@ import simd
 enum ControlMetrics {
   /// retained `FormMetrics.labelSpacing`: between a control's label and the control.
   static let labelSpacing: Float = 12
-  /// `ToggleSwitch.trackSize` and `.knobInset`.
+  /// `ToggleSize.regular`'s track and `ToggleSwitch.knobInset`.
   static let switchSize = float2(38, 22)
+  /// `ToggleSize.small`'s track.
+  static let smallSwitchSize = float2(30, 18)
   static let switchInset: Float = 2
   /// `ToggleChipMetrics.inset` and `.shape`'s radius.
   static let chipPadding = float2(8, 3)
@@ -42,6 +44,8 @@ enum ControlMetrics {
 public enum ToggleStyle: Sendable {
   /// A capsule track and a sliding knob: the retained `Toggle`.
   case `switch`
+  /// The same at 30 × 18, for a dense row: the retained `Toggle(size: .small)`.
+  case smallSwitch
   /// A box with a check mark, the label after it.
   case checkbox
 }
@@ -84,12 +88,12 @@ extension ImmediateContext {
     let meta = self.nodes.metas.append(NodeMeta(label: self.automationLabel(label, style), role: .toggle, value: isOn ? 1 : 0))
     self.open(.hstack, Self.fillWidth(style), id: id, spacing: ControlMetrics.labelSpacing, flags: .interactive, interact: state.slot, meta: meta)
     switch toggleStyle {
-    case .switch:
+    case .switch, .smallSwitch:
       if !label.isEmpty {
         self.appendText(label, role: .body, color: .label, lineLimit: 1, style: Style())
         self.spacer()
       }
-      self.drawSwitch(t, focused: focused)
+      self.drawSwitch(t, size: toggleStyle == .smallSwitch ? ControlMetrics.smallSwitchSize : ControlMetrics.switchSize, focused: focused)
     case .checkbox:
       self.drawCheckbox(isOn, hovered: state.hovered, focused: focused)
       if !label.isEmpty {
@@ -102,8 +106,7 @@ extension ImmediateContext {
   }
 
   /// A capsule track that fills with the accent as `t` goes 0 → 1, and a round knob that slides.
-  private func drawSwitch(_ t: Float, focused: Bool) {
-    let size = ControlMetrics.switchSize
+  private func drawSwitch(_ t: Float, size: float2, focused: Bool) {
     let inset = ControlMetrics.switchInset
     let diameter = size.y - inset * 2
     self.open(.zstack, Style().frame(width: size.x, height: size.y), align: float2(0, 0.5))

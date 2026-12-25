@@ -38,16 +38,17 @@ export function Button({
   );
 }
 
-/** An on/off switch: a 38 × 22 capsule, the accent when on. Mirrors `Toggle`. */
+/** An on/off switch: a 38 × 22 capsule (30 × 18 when `small`), the accent when on. Mirrors `Toggle`. */
 export function Toggle({
   isOn: controlled,
   defaultOn = false,
   onChange,
   label,
+  size = "regular",
   state,
   className,
   style,
-}: Common & { isOn?: boolean; defaultOn?: boolean; onChange?: (on: boolean) => void; label?: string }) {
+}: Common & { isOn?: boolean; defaultOn?: boolean; size?: "regular" | "small"; onChange?: (on: boolean) => void; label?: string }) {
   const [own, setOwn] = React.useState(defaultOn);
   const on = controlled ?? own;
   return (
@@ -56,7 +57,7 @@ export function Toggle({
       role="switch"
       aria-checked={on}
       aria-label={label}
-      className={cx("mg-toggle", className)}
+      className={cx("mg-toggle", size === "small" && "mg-toggle-small", className)}
       data-state={state}
       disabled={state === "disabled"}
       onClick={() => {

@@ -11,11 +11,14 @@ struct MeshVertex {
 }
 
 /// Rasterization and ray traversal use the same triangles, including the sphere's silhouette.
-struct PrimitiveMeshes {
+struct PrimitiveMeshes: Sendable {
+  static let shared = PrimitiveMeshes()
   var vertices: [MeshVertex] = []
   var spans: [SceneShape: Range<Int>] = [:]
   /// See `SceneMesh.inner`.
   private var inner: [UInt8] = []
+  /// Each shape as a mesh with every point once.
+  private(set) var shapes: [SceneShape: (vertices: [StudioVertex], indices: [UInt32])] = [:]
   func innerSides(_ shape: SceneShape) -> [UInt8] { spans[shape].map { Array(inner[$0.lowerBound / 3..<$0.upperBound / 3]) } ?? [] }
 
   init() {
@@ -59,5 +62,18 @@ struct PrimitiveMeshes {
       }
     }
     self.spans[.sphere] = sphereStart..<self.vertices.count
+    for (shape, span) in self.spans {
+      var seen = [StudioVertex: UInt32](), points = [StudioVertex](), corners = [UInt32]()
+      for v in self.vertices[span] {
+        let p = SIMD3(v.position.x, v.position.y, v.position.z)
+        let vertex = StudioVertex(p, SIMD3(v.normal.x, v.normal.y, v.normal.z), [p.x + 0.5, p.z + 0.5])
+        if seen[vertex] == nil {
+          seen[vertex] = UInt32(points.count)
+          points.append(vertex)
+        }
+        corners.append(seen[vertex]!)
+      }
+      self.shapes[shape] = (points, corners)
+    }
   }
 }

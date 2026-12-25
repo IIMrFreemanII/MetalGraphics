@@ -1,19 +1,17 @@
 import simd
 
-/// Test builds can compare strategies without changing the scene or renderer settings.
-@_spi(MeshletTesting) public enum MeshletBuilder: String, CaseIterable, Sendable {
+/// How the triangles of a mesh are sorted into meshlets: `morton` at once, `shape` later and tighter. The others are for comparison.
+public enum MeshletBuilder: String, CaseIterable, Sendable {
   case source, morton, connected, shape
-  static let production = Self.morton
+  public static let production = Self.morton
 }
 
-/// The sorted IDs refer to triangles in one immutable source span. Only the local
+/// The sorted IDs refer to triangles of one mesh. Only the local
 /// index stream changes order. The acceleration structures retain their primitive IDs.
 struct MeshletPartition {
   private let vertices: [StudioVertex]
   private let indices: [UInt32]
   private let inner: [UInt8]
-  private let start: Int
-  private let vertexBase: Int
   private let count: Int
   private var cursor = 0
   private let order: [UInt32]
@@ -21,18 +19,15 @@ struct MeshletPartition {
   private(set) var scratchBytes: Int
 
   init(
-    vertices: [StudioVertex], indices: [UInt32], start: Int, vertexBase: Int,
-    builder: MeshletBuilder, inner: [UInt8] = []
+    vertices: [StudioVertex], indices: [UInt32], builder: MeshletBuilder, inner: [UInt8] = []
   ) {
     self.vertices = vertices
     self.indices = indices
     self.inner = inner
-    self.start = start
-    self.vertexBase = vertexBase
-    count = (indices.count - start) / 3
-    let n = vertices.count - vertexBase
+    count = indices.count / 3
+    let n = vertices.count
     lookup = Array(repeating: .max, count: n)
-    order = builder == .source ? [] : Self.spatialOrder(vertices, indices, start, vertexBase)
+    order = builder == .source ? [] : Self.spatialOrder(vertices, indices)
     // Peak payload of the temporary arrays, excluding Swift allocator overhead.
     scratchBytes = n + (order.isEmpty ? 0 : count * 16 + 1024 * MemoryLayout<Int>.stride)
     shapeAware = builder == .shape
@@ -42,7 +37,7 @@ struct MeshletPartition {
       state = Array(repeating: 0, count: count)
       frontier.reserveCapacity(frontierLimit)
       for corner in next.indices.reversed() {
-        let slot = Int(indices[start + corner]) - vertexBase
+        let slot = Int(indices[corner])
         next[corner] = head[slot]
         head[slot] = Int32(corner)
       }
@@ -58,24 +53,21 @@ struct MeshletPartition {
     return (v | v << 2) & 0x0924_9249
   }
 
-  private static func spatialOrder(
-    _ vertices: [StudioVertex], _ indices: [UInt32],
-    _ start: Int, _ base: Int
-  ) -> [UInt32] {
+  private static func spatialOrder(_ vertices: [StudioVertex], _ indices: [UInt32]) -> [UInt32] {
     var lo = SIMD4<Float>(repeating: .infinity)
     var hi = -lo
-    for i in base..<vertices.count {
+    for i in vertices.indices {
       lo = simd_min(lo, vertices[i].p)
       hi = simd_max(hi, vertices[i].p)
     }
     // Compute the normalization in Double, including for flat or very small axes.
     let origin = SIMD4<Double>(lo)
     let scale = 1023 / simd_max(SIMD4<Double>(hi) - origin, SIMD4<Double>(repeating: 1e-100))
-    let count = (indices.count - start) / 3
+    let count = indices.count / 3
     var pairs = [SIMD2<UInt32>]()
     pairs.reserveCapacity(count)
     for face in 0..<count {
-      let j = start + face * 3
+      let j = face * 3
       let sum =
         SIMD4<Double>(vertices[Int(indices[j])].p) + SIMD4<Double>(vertices[Int(indices[j + 1])].p)
         + SIMD4<Double>(vertices[Int(indices[j + 2])].p)
@@ -130,7 +122,7 @@ struct MeshletPartition {
   // Use geometric normals derived from winding. Only the bounded frontier
   // caches normals, avoiding an extra SIMD3 per triangle on large imports.
   private func normal(_ face: Int) -> SIMD3<Float> {
-    let i = start + 3 * face
+    let i = 3 * face
     let a = position(Int(indices[i]))
     let b = position(Int(indices[i + 1]))
     let c = position(Int(indices[i + 2]))
@@ -143,12 +135,12 @@ struct MeshletPartition {
   }
 
   private mutating func discover(_ face: Int, from direction: SIMD3<Float>) {
-    let base = start + 3 * face
+    let base = 3 * face
     for edge in 0..<3 {
       let a = indices[base + edge]
       let b = indices[base + (edge + 1) % 3]
       if a == b { continue }
-      var link = head[Int(a) - vertexBase]
+      var link = head[Int(a)]
       // Bound the work even for high-valence vertices and non-manifold input.
       for _ in 0..<32 {
         if link < 0 || frontier.count == frontierLimit { break }
@@ -156,7 +148,7 @@ struct MeshletPartition {
         link = next[corner]
         let other = corner / 3
         if state[other] != 0 { continue }
-        let j = start + other * 3
+        let j = other * 3
         let u = indices[j + (corner + 1) % 3]
         let v = indices[j + (corner + 2) % 3]
         if u == b || v == b {
@@ -177,7 +169,7 @@ struct MeshletPartition {
     var score = Float.infinity
     for i in frontier.indices {
       let entry = frontier[i]
-      let reused = lookup[entry.opposite - vertexBase] != .max
+      let reused = lookup[entry.opposite] != .max
       if full && !reused { continue }
       let v = entry.position
       let extent = simd_max(hi, v) - simd_min(lo, v)
@@ -203,7 +195,7 @@ struct MeshletPartition {
     var score = Float.infinity
     for i in frontier.indices {
       let entry = frontier[i]
-      let reused = lookup[entry.opposite - vertexBase] != .max
+      let reused = lookup[entry.opposite] != .max
       if used == 64 && !reused { continue }
       // Allow small patches to fill across a crease. After 18 vertices,
       // stop growth across bends steeper than 45 degrees.
@@ -230,10 +222,10 @@ struct MeshletPartition {
     var best = Float.infinity
     let scale = max(1e-24, length_squared(extent))
     for entry in frontier {
-      let j = start + 3 * entry.face
+      let j = 3 * entry.face
       var available = 0
       for corner in j..<(j + 3) {
-        var link = head[Int(indices[corner]) - vertexBase]
+        var link = head[Int(indices[corner])]
         for _ in 0..<64 {
           if link < 0 { break }
           let i = Int(link)
@@ -255,13 +247,13 @@ struct MeshletPartition {
   private func seed() -> Int { order.isEmpty ? cursor : Int(order[cursor]) }
 
   private func missing(_ face: Int) -> Int {
-    let i = start + face * 3
+    let i = face * 3
     let a = indices[i]
     let b = indices[i + 1]
     let c = indices[i + 2]
-    var result = lookup[Int(a) - vertexBase] == .max ? 1 : 0
-    if b != a && lookup[Int(b) - vertexBase] == .max { result += 1 }
-    if c != a && c != b && lookup[Int(c) - vertexBase] == .max { result += 1 }
+    var result = lookup[Int(a)] == .max ? 1 : 0
+    if b != a && lookup[Int(b)] == .max { result += 1 }
+    if c != a && c != b && lookup[Int(c)] == .max { result += 1 }
     return result
   }
 
@@ -279,12 +271,12 @@ struct MeshletPartition {
     var sum = SIMD3<Float>.zero
     for step in 0..<126 {
       if remap.count - offset + missing(face) > 64 { break }
-      let i = start + face * 3
+      let i = face * 3
       if trackIDs { ids.append(UInt32(i / 3)) }
       let sides = inner.isEmpty ? 0 : inner[face]
       for j in i..<(i + 3) {
         let index = indices[j]
-        let slot = Int(index) - vertexBase
+        let slot = Int(index)
         if lookup[slot] == .max {
           lookup[slot] = UInt8(remap.count - offset)
           remap.append(index)
@@ -325,7 +317,7 @@ struct MeshletPartition {
       frontier.removeAll(keepingCapacity: true)
       while hasNext && state[seed()] == 2 { cursor += 1 }
     }
-    for i in offset..<remap.count { lookup[Int(remap[i]) - vertexBase] = .max }
+    for i in offset..<remap.count { lookup[Int(remap[i])] = .max }
     if shapeAware {
       // Measure from the rounded center. Far from the origin, half the diagonal
       // can underestimate the reach by a full Float step. Double also avoids

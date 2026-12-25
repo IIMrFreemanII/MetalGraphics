@@ -126,23 +126,26 @@ enum ButtonStory {
 // MARK: - Toggle
 
 enum ToggleStory {
-  static let label = 0, isOn = 1, disabled = 2
+  static let label = 0, isOn = 1, size = 2, disabled = 3
 
   static let args: [ArgSpec] = [
     .text("label", "Show line numbers", "Its label."),
     .bool("isOn", true, "On or off: a binding."),
+    .options("size", ["regular", "small"], "regular", "Small, for a dense row: with an empty label, the switch alone."),
     .bool("disabled", false, "Greyed, and it takes no clicks."),
   ]
 
   static let stories: [StorySpec] = [
     StorySpec("On", play: [.click("Show line numbers"), .expectArg("isOn", .bool(false)), .expectAction("isOn changed")]),
     StorySpec("Off", [("isOn", .bool(false))]),
+    StorySpec("Small", [("size", .option("small"))]),
     StorySpec("Disabled", [("disabled", .bool(true))], play: [.click("Show line numbers"), .expectArg("isOn", .bool(true))]),
   ]
 
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     var on = args[bool: isOn]
-    if ui.toggle(ImText(args[text: label]), isOn: &on, .frame(width: 300).disabled(args[bool: disabled])) {
+    let style: ToggleStyle = args[option: size] == 1 ? .smallSwitch : .switch
+    if ui.toggle(ImText(args[text: label]), isOn: &on, style: style, .frame(width: 300).disabled(args[bool: disabled])) {
       args[bool: isOn] = on
     }
   }
