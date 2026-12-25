@@ -17,7 +17,7 @@ struct Step {
   float4 wind;   // and the length of the step in w
   float4 push;   // turbulence in m/s², 1 / its size, swirl, and the time
   float4 keep;   // what is left of heat and of smoke after a step, the speed below which air counts as still, and the same for smoke
-  uint4 count;   // of the steps so far
+  uint4 count;   // of the steps so far, and over how many cells smoke is shown thinner before an open side
 };
 // `at` is the lowest cell and the place in the pressure. `of` is the place among those with weights or -1, then a bit for each obstacle
 // and for each source that is near.
@@ -508,6 +508,11 @@ kernel void show(In s [[texture(0)]],Out bricks [[texture(1)]],device const Bric
   at=select(at,int3(0),at<0 && bool3(c&1,c&4,c&16));
   at=select(at,u.cells.xyz-1,at>=u.cells.xyz && bool3(c&2,c&8,c&32));
   float x=any(at<0) || any(at>=u.cells.xyz) ? 0 : s.read(uint3(at)).y;
+  if(u.count.y>0) {
+    float3 low=select((float3(at)+0.5f)/u.count.y,float3(1),bool3(c&1,c&4,c&16)), high=select((float3(u.cells.xyz-at)-0.5f)/u.count.y,float3(1),bool3(c&2,c&8,c&32));
+    float3 near=smoothstep(float3(0),float3(1),min(low,high));
+    x*=near.x*near.y*near.z;
+  }
   bricks.write(half4(max(x,0.f)),b.to.xyz+uint3(g.x,g.y,g.z%34));
 }
 kernel void showMost(texture3d<float> bricks [[texture(0)]],Out most [[texture(1)]],texture3d<ushort,access::write> pages [[texture(2)]],

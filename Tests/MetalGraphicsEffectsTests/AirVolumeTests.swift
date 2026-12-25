@@ -135,6 +135,21 @@ final class AirVolumeTests: XCTestCase {
     check(volume) { cells.smoke[cells.index($0.x, $0.y, $0.z)] }
   }
 
+  /// Before an open side smoke thins out over so many metres; on a floor it stays as it is.
+  func testSmokeCanFadeBeforeOpenSides() throws {
+    let (box, solver) = try smoking()
+    let volume = contents(try solver.volume(fading: 40 * box.cell)), cells = try solver.read()
+    var thinner = 0
+    check(volume) { at in
+      let p = SIMD3<Float>(at) + 0.5, size = SIMD3<Float>(box.cells)
+      let near = simd_clamp(simd_min(SIMD3(p.x, .infinity, p.z), size - p) / 40, .zero, .one)
+      let part = near * near * (3 - 2 * near), smoke = cells.smoke[cells.index(at.x, at.y, at.z)]
+      if smoke > 0.01, part.x * part.y * part.z < 0.8 { thinner += 1 }
+      return smoke * part.x * part.y * part.z
+    }
+    XCTAssertGreaterThan(thinner, 100, "no smoke was near a side, so nothing was checked")
+  }
+
   func testMostIsAtLeastTheDensestOfItsCellsAndTheRingAroundThem() throws {
     let (_, solver) = try smoking()
     let volume = contents(try solver.volume()), cells = try solver.read()

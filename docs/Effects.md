@@ -21,6 +21,8 @@ scene.smoke = [SceneSmoke(id: id, volume: try air.volume(), look: recipe.look)]
 - `step` returns at once unless the GPU is four steps behind. `volume()` is what the smoke looks like after the last
   step; it stays as it is while the air goes on. `state()` waits for the GPU and says how much smoke and heat there is,
   how fast the air is and how many cells are in use; `state(waiting: false)` gives only what is known without waiting.
+- Smoke that reaches an open side of its box is gone. `volume(fading: 0.5)` shows it ever thinner over the last half metre, so that
+  it does not end in an edge.
 - An obstacle says where it is **at the end** of a step, how fast it goes and turns. The air sticks to it. At most 32
   obstacles and 32 sources.
 - The same box and the same steps give the same bits, every time. An app gets the same smoke by playing, by jumping

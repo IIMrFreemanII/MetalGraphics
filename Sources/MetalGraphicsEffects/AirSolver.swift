@@ -487,7 +487,8 @@ public final class AirSolver {
   // MARK: what comes out
 
   /// The smoke as it stands after the last step. It is ready once its event says so.
-  public func volume() throws -> AirVolume {
+  /// Over the last `fading` metres before an open side it is shown ever thinner, so that it does not end in an edge there.
+  public func volume(fading: Float = 0) throws -> AirVolume {
     let frame = shows[shown % shows.count]
     try wait(for: frame.value)
     shown += 1
@@ -503,6 +504,7 @@ public final class AirSolver {
     encoder.barrier(afterQueueStages: .dispatch, beforeStages: .dispatch)
     let constants = try frame.room("step", 1, of: Step.self, device)
     constants[0] = settings(Self.tick, .zero, AirWeather())
+    constants[0].count.y = UInt32(max(0, min(fading / box.cell, 4096)))
     let bricks = try frame.room("bricks", max(1, list.count), of: Brick.self, device)
     for (i, index) in list.enumerated() {
       bricks[i] = Brick(at: SIMD4(SIMD3<Int32>(truncatingIfNeeded: tiles.place(index) &* 32), 0),
