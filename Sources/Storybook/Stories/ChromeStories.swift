@@ -74,14 +74,21 @@ enum SurfaceStories {
   static let menuSections = ComponentStories(
     .surfaces, "MenuSections", summary: "Section headers over a menu's groups, and submenus: an item with a chevron that opens a second panel beside it after a short rest, or on a click.",
     source: "Sources/MetalGraphicsLib/RetainedModeUI/Presentation/Menu.swift",
-    args: [ArgType("host", .options(["panel", "pop-up button", "context menu"]), .option("panel"), "Where the menu is shown.")],
+    args: [
+      ArgType("host", .options(["panel", "pop-up button", "context menu"]), .option("panel"), "Where the menu is shown."),
+      ArgType("search", .bool, .bool(false), "A search field at the top, which looks through the submenus too."),
+    ],
     stories: [
       Story("Panel"),
       Story("Pop-up button", ["host": .option("pop-up button")]),
       Story("Context menu", ["host": .option("context menu")]),
+      Story("Search", ["search": .bool(true)]),
     ],
     render: { args, context in
       @UIElementBuilder func items() -> [UIElement] {
+        if args.bool("search") {
+          MenuSearch()
+        }
         MenuSectionHeader("Add")
         Submenu("Mesh") {
           MenuItem("Cube", action: context.action("cube"))

@@ -1,5 +1,13 @@
 import simd
 
+/// How large a `Toggle`'s switch is: `small` for a dense row, where a toggle with an empty label is the switch alone.
+public enum ToggleSize : Sendable {
+  case regular
+  case small
+
+  var track: float2 { self == .small ? float2(30, 18) : float2(38, 22) }
+}
+
 /// A switch with a label: `Toggle("Wi-Fi", isOn: $wifi)`. A click anywhere on the row flips it,
 /// and the knob slides.
 public final class Toggle : FormControl {
@@ -8,11 +16,13 @@ public final class Toggle : FormControl {
   public var onIsOnChange: ((Bool) -> Void)?
 
   private let label: Text
-  private let knob = ToggleSwitch()
+  private let knob: ToggleSwitch
 
   /// What `@Component` builds: the value, and the change reported apart.
-  public init(_ label: String, isOn: Bool, onIsOnChange: ((Bool) -> Void)? = nil) {
+  public init(_ label: String, isOn: Bool, size: ToggleSize = .regular, onIsOnChange: ((Bool) -> Void)? = nil) {
+    let isAlone = size == .small && label.isEmpty
     self.isOn = isOn
+    self.knob = ToggleSwitch(size)
     self.onIsOnChange = onIsOnChange
     let label = Text(label).font(FormMetrics.font).foregroundColor(FormMetrics.labelColor)
     self.label = label
@@ -20,8 +30,10 @@ public final class Toggle : FormControl {
     let knob = self.knob
     let row = HittableView(onTap: nil) {
       HStack(spacing: FormMetrics.labelSpacing) {
-        label
-        Spacer()
+        if !isAlone {
+          label
+          Spacer()
+        }
         knob
       }
     }
@@ -31,8 +43,8 @@ public final class Toggle : FormControl {
 
   /// A hand-built toggle over a binding. In a `@Component` body `$state` is lowered instead, and
   /// this is never called.
-  public convenience init(_ label: String, isOn: Binding<Bool>) {
-    self.init(label, isOn: isOn.wrappedValue)
+  public convenience init(_ label: String, isOn: Binding<Bool>, size: ToggleSize = .regular) {
+    self.init(label, isOn: isOn.wrappedValue, size: size)
     self.onIsOnChange = { [unowned self] value in
       isOn.wrappedValue = value
       if let context = self.context { self.setIsOn(isOn.wrappedValue, context) }
@@ -59,11 +71,16 @@ public final class Toggle : FormControl {
 
 /// A capsule track and a round knob; `progress` 0 is off, 1 on.
 final class ToggleSwitch : FormGraphic {
-  static let trackSize = float2(38, 22)
   static let knobInset: Float = 2
+  private let track: float2
+
+  init(_ size: ToggleSize = .regular) {
+    self.track = size.track
+    super.init()
+  }
 
   override func sizeThatFits(_ proposal: ProposedSize) -> float2 {
-    Self.trackSize
+    self.track
   }
 
   override func draw(_ renderer: Graphics2D, origin: float2, size: float2, scale: Float, opacity: Float) {

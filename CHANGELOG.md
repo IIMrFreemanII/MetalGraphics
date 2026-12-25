@@ -32,6 +32,18 @@ each with settings that can be changed later. New products `MetalGraphicsGeometr
 `MetalGraphicsNodes` (nodes and wires as data). Call `workOut()` off the main thread. A scene file with operations has version 7; others
 are as before. `docs/Operations.md`.
 
+When one object of a scene changes, only its mesh is sorted for the graphics card again: a slider on one step stays smooth beside a
+million other triangles. `workOut` and `result(at:)` take `onStep`, `GeometryGraph` has `duplicate(_:)`.
+
+### Dense rows and searchable menus
+
+- `Toggle(size: .small)`: a 30 × 18 switch; with an empty label, the switch alone.
+- `Stepper` with an empty label is its two keys alone. A text field can be 48 pt narrow (it was 60).
+- `ListRow.setAccessibilityLabel(_:)` names a row to automation when its text is not enough.
+- `MenuSearch()` first in a `Menu` or a context menu: finds the items of the menu and its submenus.
+- The icons `grip`, `eye`, `clock`, `warning`, `pickFaces`, `pickEdges` and `pickPoints`. **Breaking:** a `switch` over `ThemeIcon`
+  needs the new cases or a `default`.
+
 ### Quads along the form
 
 `Geometry.inQuads(edge:along:around:)` asks for a closed surface in quads whose rows follow its outlines, creases and limbs. An app

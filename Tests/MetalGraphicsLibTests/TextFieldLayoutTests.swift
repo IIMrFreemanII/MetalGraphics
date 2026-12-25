@@ -19,6 +19,24 @@ final class TextFieldLayoutTests: XCTestCase {
     XCTAssertEqual(box.size.x, 288, "and the box takes the width")
   }
 
+  func testThreeNarrowFieldsFitAPanel() throws {
+    let h = UIHarness(size: float2(160, 80)) {
+      HStack(spacing: 8) { TextField("", text: "0"); TextField("", text: "0"); TextField("", text: "0") }
+    }
+    h.settle()
+    let boxes = h.all(FieldBox.self)
+    XCTAssertEqual(boxes.map { $0.size.x }, [48, 48, 48])
+  }
+
+  func testAStepperWithNoLabelIsItsKeys() throws {
+    var value = 1.0
+    let stepper = Stepper("", value: Binding(get: { value }, set: { value = $0 }), in: 0 ... 3)
+    let h = UIHarness(size: float2(300, 80)) { HStack(spacing: 0) { stepper; Text("1") } }
+    h.settle()
+    XCTAssertTrue(h.all(Text.self).allSatisfy { !$0.text.isEmpty }, "no empty label")
+    XCTAssertLessThan(stepper.getSize().x, 60, "and no room for one")
+  }
+
   func testNumericUpdatesKeepLayoutLocalAndMatchAFullLayout() throws {
     let field = TextField("", text: "0")
     let h = UIHarness(size: float2(300, 80)) { field.tracking(2).frame(width: 180) }

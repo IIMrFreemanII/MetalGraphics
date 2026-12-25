@@ -65,15 +65,18 @@ enum ControlStories {
     args: [
       ArgType("label", .text, .text("Show line numbers"), "Its label."),
       ArgType("isOn", .bool, .bool(true), "On or off: a binding."),
+      ArgType("size", .options(["regular", "small"]), .option("regular"), "Small, for a dense row: with an empty label, the switch alone."),
       ArgType("disabled", .bool, .bool(false), "Greyed, and it takes no clicks."),
     ],
     stories: [
       Story("On", play: [.click("Show line numbers"), .expectArg("isOn", .bool(false)), .expectAction("isOn changed")]),
       Story("Off", ["isOn": .bool(false)]),
+      Story("Small", ["size": .option("small")]),
       Story("Disabled", ["disabled": .bool(true)], play: [.click("Show line numbers"), .expectArg("isOn", .bool(true))]),
     ],
     render: { args, context in
-      Toggle(args.string("label"), isOn: context.bool("isOn")).disabled(args.bool("disabled")).frame(width: 300)
+      Toggle(args.string("label"), isOn: context.bool("isOn"), size: args.option("size") == "small" ? .small : .regular)
+        .disabled(args.bool("disabled")).frame(width: 300)
     },
     snippet: { args in "Toggle(\(swiftString(args.string("label"))), isOn: $isOn)" }
   )

@@ -100,24 +100,25 @@ extension SceneObject {
   /// Works the operations out and shows the result. Takes its time: not on the main thread. On an error the object stays as it was.
   /// Returns nil when there is nothing to do.
   @discardableResult public mutating func workOut(_ cook: GeometryCook = .shared,
-                                                  goOn: @escaping () throws -> Void = { try Task.checkCancellation() }) throws -> GeometryResult? {
+                                                  goOn: @escaping () throws -> Void = { try Task.checkCancellation() },
+                                                  onStep: (_ node: String, _ place: Int, _ count: Int) -> Void = { _, _, _ in }) throws -> GeometryResult? {
     guard let operations else { return nil }
     guard !operations.isIdle else {
       show(operations.start)
       return nil
     }
-    let result = try self.result(cook, goOn: goOn)
+    let result = try self.result(cook, goOn: goOn, onStep: onStep)
     guard !result.mesh.isEmpty else { throw GeometryFault("Nothing is left of the shape.") }
-    let drawn = result.mesh.drawn()
-    show(.mesh(try SceneMesh(positions: drawn.positions, normals: drawn.normals, uv: drawn.uv, indices: drawn.indices, inner: drawn.inner)))
+    show(.mesh(try SceneMesh(result.mesh)))
     return result
   }
 
   /// What the operations give, or one of them, without a change to the object.
   public func result(_ cook: GeometryCook = .shared, at node: String? = nil,
-                     goOn: @escaping () throws -> Void = { try Task.checkCancellation() }) throws -> GeometryResult {
+                     goOn: @escaping () throws -> Void = { try Task.checkCancellation() },
+                     onStep: (_ node: String, _ place: Int, _ count: Int) -> Void = { _, _, _ in }) throws -> GeometryResult {
     guard let operations else { throw GeometryFault("\(name) has no operations.") }
-    return try cook.cook(operations.graph, startKey: startKey, at: node, goOn: goOn, start: startGeometry)
+    return try cook.cook(operations.graph, startKey: startKey, at: node, goOn: goOn, onStep: onStep, start: startGeometry)
   }
 
   /// Says which start this is: a mesh keeps its id as long as it stays the same.
@@ -155,6 +156,14 @@ extension Geometry {
   fileprivate func model(overrides: [String: Double]) throws -> SurfaceModel? {
     guard deformation == nil, copies == nil, recipe != nil || surface?.primitives.isEmpty == false else { return nil }
     return try buildModel(overrides: overrides)
+  }
+}
+
+extension SceneMesh {
+  /// The triangles that draw the faces of `mesh`.
+  public init(_ mesh: PolyMesh) throws {
+    let drawn = mesh.drawn()
+    try self.init(positions: drawn.positions, normals: drawn.normals, uv: drawn.uv, indices: drawn.indices, inner: drawn.inner)
   }
 }
 

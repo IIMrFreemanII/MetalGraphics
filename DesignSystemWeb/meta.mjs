@@ -102,6 +102,7 @@ export const components = [
     props: [
       ["defaultOn / isOn", "boolean", "Uncontrolled / controlled."],
       ["label", "string", "Accessible name."],
+      ["size", `"regular" | "small"`, "Small is 30 × 18, for a dense row."],
       ["state", `"disabled"`, ""],
     ],
     jsx: "<Toggle defaultOn label=\"Show line numbers\" />",
