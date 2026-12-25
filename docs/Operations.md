@@ -16,7 +16,7 @@ let drawn = result.mesh.drawn()          // triangles, normals, UV
 An object of a scene keeps its list in `SceneObject.operations`, with the mesh or shape it starts from:
 
 ```swift
-try object.setOperations(graph)          // refuses what moves by joints, is made of parts or shown many times
+try object.setOperations(graph)          // refuses what moves, is made of parts or shown many times
 try object.workOut()                     // takes its time: not on the main thread
 object.setStart(mesh)                    // another mesh under the same steps; then `workOut` again
 object.bakeOperations()                  // keeps the result, forgets the steps
