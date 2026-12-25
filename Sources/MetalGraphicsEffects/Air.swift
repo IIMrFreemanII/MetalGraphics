@@ -93,6 +93,19 @@ public struct AirSource: Equatable, Sendable {
     self.fuel = fuel
     self.isLit = isLit
   }
+
+  /// What a burner stands on: a plate of the same form right under it, at least a cell thick. Air then gets to its gas only from above and from the sides.
+  /// Without it a flame draws air in from below and burns up where it begins, a tenth as tall as real ones.
+  public func plate(cell: Float) -> AirObstacle {
+    let half = max(0.05, cell), under: AirShape, up: Float
+    switch shape {
+    case .sphere(let r): (under, up) = (.cylinder(radius: r, half: half), r)
+    case .box(let size): (under, up) = (.box(half: [size.x, half, size.z]), size.y)
+    case .capsule(let r, let long): (under, up) = (.cylinder(radius: r, half: half), long + r)
+    case .cylinder(let r, let high): (under, up) = (.cylinder(radius: r, half: half), high)
+    }
+    return AirObstacle(shape: under, position: position - rotation.act([0, up + half, 0]), rotation: rotation)
+  }
 }
 
 /// A solid thing in the air, where it is at the end of a step.

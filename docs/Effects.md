@@ -20,7 +20,8 @@ scene.smoke = [SceneSmoke(id: id, volume: try air.volume(), look: recipe.look)]
 - Everything is in metres, seconds, grams of soot and kilowatts. One step is 1/120 s, a tick of the timeline.
 - `step` returns at once unless the GPU is four steps behind. `volume()` is what the smoke looks like after the last
   step; it stays as it is while the air goes on. `state()` waits for the GPU and says how much smoke and heat there is,
-  how fast the air is and how many cells are in use; `state(waiting: false)` gives only what is known without waiting.
+  how fast the air is and how many cells are in use; `state(waiting: false)` gives what the last finished step
+  found, a few steps ago at most. `takeBurnt()` gives the kilowatts of every step since it was asked last.
 - Smoke that reaches an open side of its box is gone. `volume(fading: 0.5)` shows it ever thinner over the last half metre, so that
   it does not end in an edge.
 - An obstacle says where it is **at the end** of a step, how fast it goes and turns. The air sticks to it. At most 32

@@ -352,6 +352,30 @@ final class FireTests: XCTestCase {
     try meanHeight(round(0.2, kilowatts: 20, fuel: gas), diameter: 0.2, kilowatts: 20, box: [1.2, 1.5, 1.2], cell: 0.015)
   }
 
+  /// The effect that the menu adds, with its wind and its turbulence and cells as a viewport can have them. Nobody else gives its burner a plate.
+  func testTheReadyFireIsAsTallAsMeasured() throws {
+    let recipe = try EffectGraph.fire.recipe(), wood = try XCTUnwrap(recipe.fuel), given = try XCTUnwrap(recipe.sources.first), cell: Float = 0.02
+    guard case .cylinder(let radius, let half) = given.shape else { return XCTFail("The burner is not a disc.") }
+    let solver = try AirSolver(AirBox(size: recipe.size, cell: cell, closed: .floor), on: device), place: Float = 0.03
+    let source = AirSource(shape: given.shape, position: [0, place, 0], uneven: given.uneven, fuel: given.fuel)
+    func run(_ ticks: Int) throws {
+      for _ in 0..<ticks { try solver.step(weather: recipe.weather, sources: [source], obstacles: [source.plate(cell: cell)], fuel: wood) }
+    }
+    try run(360)
+    XCTAssertEqual(Double(solver.takeBurnt().count), 360, accuracy: 4)
+    var heights = [Double]()
+    for _ in 0..<240 {
+      try run(4)
+      heights.append(Double(try solver.state().flame - place - half))
+    }
+    let kilowatts = Double(given.fuel * wood.heat), median = FireFigures.median(heights), formula = FireFigures.heskestad(kilowatts: kilowatts, diameter: 2 * Double(radius))
+    let burnt = solver.takeBurnt().map(Double.init), mean = FireFigures.mean(burnt), swing = FireFigures.mean(burnt.map { ($0 - mean) * ($0 - mean) }).squareRoot()
+    note("the ready fire, \(kilowatts) kW: median height \(median) m, Heskestad \(formula) m, gives \(mean) ± \(swing) kW")
+    XCTAssertEqual(median, formula, accuracy: 0.2 * formula, "median flame height")
+    XCTAssertEqual(mean, kilowatts, accuracy: 0.05 * kilowatts, "the heat of all steps")
+    XCTAssertGreaterThan(swing, 0.05 * kilowatts, "It flickers.")
+  }
+
   /// The median over time of the highest place that burns is the height the flame is above half of the time.
   private func meanHeight(_ source: Burner, diameter: Double, kilowatts: Double, box size: SIMD3<Float>, cell: Float) throws {
     let box = try AirBox(size: size, cell: cell)

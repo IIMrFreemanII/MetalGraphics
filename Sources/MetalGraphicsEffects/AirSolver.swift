@@ -147,11 +147,12 @@ public final class AirSolver {
     guard sources.count <= Self.most, obstacles.count <= Self.most else { throw EffectError("Air meets at most \(Self.most) objects and \(Self.most) sources.") }
     guard time > 0, time <= 0.1 else { throw EffectError("A step is at most a tenth of a second.") }
     let parts = min(max(Int((fastest * time / (6 * box.cell)).rounded(.up)), 1), 8)
-    for _ in 0..<parts { try advance(time / Float(parts), weather, sources, obstacles, fuel) }
+    for part in 1...parts { try advance(time / Float(parts), weather, sources, obstacles, fuel, share: 1 / Double(parts), ends: part == parts) }
   }
-  private func advance(_ time: Float, _ weather: AirWeather, _ sources: [AirSource], _ obstacles: [AirObstacle], _ fuel: Fuel?) throws {
+  private func advance(_ time: Float, _ weather: AirWeather, _ sources: [AirSource], _ obstacles: [AirObstacle], _ fuel: Fuel?, share: Double, ends: Bool) throws {
     let frame = frames[steps % Self.ahead]
     try wait(for: frame.value)
+    note()
     look(at: frame)
     let sources = sources.map(fitted)
 
@@ -215,7 +216,7 @@ public final class AirSolver {
     let holds = try frame.room("holds", max(1, count), of: Holds.self, device)
     for i in 0..<count { holds[i] = Holds(air: 0, smoke: 0, fast: 0, dense: 0, hot: 0, flame: 0, fire: 0) }
     _ = try frame.room("sums", max(1, count) * 128, of: SIMD4<Float>.self, device)
-    frame.used = used
+    (frame.used, frame.share, frame.ends) = (used, fuel == nil ? nil : share, ends)
     let constants = try frame.room("step", 1, of: Step.self, device)
     constants[0] = settings(time, wind, weather, fuel)
     (burns, gust) = (fuel, wind)
@@ -684,37 +685,56 @@ public final class AirSolver {
     public var isFull = false
     public init() {}
   }
-  /// Waits for the last step and looks at it.
-  /// Before the first step it is empty, whatever `fill` put there. `waiting` false asks only for what is known without the GPU: the cells, the memory
-  /// and the time.
+  /// Waits for the last step and looks at it. With `waiting` false it is what the last step that is done found out, a few steps ago at most.
+  /// Before the first step it is empty, whatever `fill` put there.
   public func state(waiting: Bool = true) throws -> State {
     if waiting { try wait() }
-    var s = State()
+    note()
+    var s = found
     s.cells = box.cells.x * box.cells.y * box.cells.z
     s.used = steps > 0 ? tiles.used.count * 32 * 32 * 32 : 0
     s.isFull = !all && s.used + 32 * 32 * 32 > mostCells
     s.bytes = store.bytes + 3 * wrong.length + weights.length
     (s.milliseconds, s.passes) = outcome.withLock { ($0.milliseconds, $0.passes) }
-    guard steps > 0, waiting else { return s }
-    let frame = frames[(steps - 1) % Self.ahead]
-    guard let used = frame.used, let holds = frame.contents("holds", of: Holds.self), let sums = frame.contents("sums", of: SIMD4<Float>.self) else { return s }
-    var sum = SIMD4<Double>.zero, more = SIMD4<Double>.zero
-    for i in 0..<used.count * 64 {
-      sum += SIMD4<Double>(sums[2 * i])
-      more += SIMD4<Double>(sums[2 * i + 1])
-    }
-    for i in 0..<used.count {
-      let h = holds[i]
-      (s.fastest, s.densest, s.hottest, s.flame) = (max(s.fastest, h.fast), max(s.densest, h.dense), max(s.hottest, h.hot), max(s.flame, h.flame))
-    }
-    let volume = pow(Double(box.cell), 3)
-    s.heat = sum.x * volume * Double(Self.heatOfAir) / 1000
-    s.smoke = sum.y * volume
-    s.fuel = more.x * volume
-    s.burning = more.y * volume * 1000
-    s.motion = 0.5 * 1.2 * sum.z * volume
-    s.squeezed = sum.z > 0 ? Float((sum.w / sum.z).squareRoot()) : 0
     return s
+  }
+  /// What was burnt in each call of `step` that nobody was told of yet, in kilowatts, as far as it is known by now: the last few steps are still on their way.
+  /// Whoever makes a sound of it asks for it after every step. Steps without a fuel are not in it.
+  public func takeBurnt() -> [Float] {
+    note()
+    defer { burnt.removeAll(keepingCapacity: true) }
+    return burnt
+  }
+  /// What the last step that is done found out, how many are, and what each burnt.
+  private var found = State(), noted = 0, burnt = [Float](), part = 0.0
+  private func note() {
+    while noted < steps, case let frame = frames[noted % Self.ahead], event.signaledValue >= frame.value {
+      noted += 1
+      guard let used = frame.used, let holds = frame.contents("holds", of: Holds.self), let sums = frame.contents("sums", of: SIMD4<Float>.self) else { continue }
+      var sum = SIMD4<Double>.zero, more = SIMD4<Double>.zero, s = State()
+      for i in 0..<used.count * 64 {
+        sum += SIMD4<Double>(sums[2 * i])
+        more += SIMD4<Double>(sums[2 * i + 1])
+      }
+      for i in 0..<used.count {
+        let h = holds[i]
+        (s.fastest, s.densest, s.hottest, s.flame) = (max(s.fastest, h.fast), max(s.densest, h.dense), max(s.hottest, h.hot), max(s.flame, h.flame))
+      }
+      let volume = pow(Double(box.cell), 3)
+      s.heat = sum.x * volume * Double(Self.heatOfAir) / 1000
+      s.smoke = sum.y * volume
+      s.fuel = more.x * volume
+      s.burning = more.y * volume * 1000
+      s.motion = 0.5 * 1.2 * sum.z * volume
+      s.squeezed = sum.z > 0 ? Float((sum.w / sum.z).squareRoot()) : 0
+      found = s
+      guard let share = frame.share else { continue }
+      part += share * s.burning
+      if frame.ends {
+        burnt.append(Float(part))
+        part = 0
+      }
+    }
   }
 
   /// Every cell of the box, for tests and for looking at single places.
