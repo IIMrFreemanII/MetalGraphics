@@ -19,6 +19,15 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### Shapes that move a mesh
+
+`RigOperator.shape` moves the points of a part as far as controls say, along vectors or round a line (`ShapeTurn`), on one side of it
+(`ShapeSide`) if asked: the shapes are data of the surface that the recipe makes. `ShapeBlend` in `MetalGraphicsGeometry` does the work
+and can be used alone. `docs/Shapes.md`.
+
+Relief on a part that bends is a shape there too, and stretches and turns with it. Until now it showed as bumps. A crowd's figures still
+show bumps.
+
 ### Session folders are removed
 
 `relaunch` deletes the state folder it saved once the new session restored it, and no longer returns `state` then; a state that was not
@@ -38,6 +47,30 @@ million other triangles. `workOut` and `result(at:)` take `onStep`, `GeometryGra
 New steps: `bevel`, and with another object of the scene `union`, `subtract`, `intersect`, `blend`, `merge`; `clip` cuts at a plane. `workOut`
 and `result` take `among:`, the scene's objects; `links(among:)` tells when to work out again. What a step uses up is in
 `RenderScene.hiddenByOperations` and is not drawn. `PolyOutline` gives lines for it. `ThemeIcon` has `bevel`.
+
+New steps `scatter` and `copy` set copies of other objects on a surface, each with a turn and a size of its own: `SceneObject.copies`,
+`CopyPlaces`, `RenderScene.bakeOperations(of:)`. `GeometryNode.others` names all objects that a step uses.
+
+**Breaking**: `PointCloud` has a new case `placed(CopyPlaces)`; a `switch` over it needs one more branch, and `matrix(_:)` gives the place of
+any copy with its turn and size. A step can use more than the object in its setting `with`: ask `GeometryNode.others`.
+
+Values: the steps `expression`, `measure` and `transfer`, and a **Mask** on steps that move or cut. A line of steps can lead into `with`, `second`
+and `third`. A setting can be turned from outside by a name (`ObjectOperations.expose`, `outside`), objects can share the steps of one file
+(`asset`), and a graph may be empty (`isEmpty`). `SceneObject.changeOperations(_:)` changes all of it at once. **Breaking:** a `switch` over
+`OperationKind`, `OperationGroup` or `OperationCargo` needs the new cases.
+
+Curves and remaking: a list can start from a `curve`; `sweep`, `revolve` and `loft` make surfaces of curves (`PolyMesh.lines`), and `reduce`,
+`remesh`, `quads` and `shell` make the same shape in other faces. An object may be only a curve: `ObjectOperations.curve`, and it is not drawn.
+`OperationKind.isSlow` marks a step that an app should not work out while a slider moves. `QuadLayer.lay` takes `goOn`, to end it early.
+**Breaking:** `OperationGroup` has `curves` and `remake`, `OperationKind` the steps above, and `WiredSetting.Kind` has `places`: any number of
+points. A `switch` over them needs the new cases.
+
+### Tables, menus and fields
+
+- `TableColumn.headerColor(_:)` and `.onHeaderTap(_:)`: a coloured title, and a click on it where the column does not sort.
+- A `NodeGraph` menu that starts with `MenuSearch()` finds what is typed at once.
+- The icon `outside`. **Breaking:** a `switch` over `ThemeIcon` needs it or a `default`.
+- Fixed: "1.6" typed over a selected "1" gave ".6": the caret now goes behind a letter that changes nothing.
 
 ### Dense rows and searchable menus
 
@@ -387,6 +420,7 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 
 ### Breaking
 
+- `RigOperator` has a new case, `.shape`: a `switch` over every case needs it.
 - `SoundPlayer.track` is a `SoundTape`: cast it to `SoundTrack` for what only a machine has, such as its `run`.
 - `SoundGroup` has a new case, `.fire`: a `switch` over it needs it or a `default`.
 - `SoundLevel` makes sounds below 80 dB louder than before.

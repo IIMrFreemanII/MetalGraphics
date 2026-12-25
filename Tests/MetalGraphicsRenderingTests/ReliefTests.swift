@@ -371,3 +371,100 @@ final class ReliefTests: XCTestCase {
     }
   }
 }
+
+/// Relief on a surface that bends: it is cut at rest and goes along.
+extension ReliefTests {
+  /// Three matrices for the points of a closed cylinder: its foot stays, its head goes by `turn` and `shift`.
+  private static func bend(_ mesh: SceneMesh, _ matrix: simd_float4x4) -> VertexMotion {
+    VertexMotion(
+      weights: mesh.positions.map { p in SkinWeight(0, 1, min(1, max(0, p.y + 0.5))) },
+      matrices: [SkinMatrix(matrix_identity_float4x4), SkinMatrix(matrix)])
+  }
+  private static func turned(_ degrees: Float, _ axis: SIMD3<Float>, _ shift: SIMD3<Float> = .zero) -> simd_float4x4 {
+    var m = simd_float4x4(simd_quatf(angle: degrees * .pi / 180, axis: simd_normalize(axis)))
+    m.columns.3 = SIMD4(shift, 1)
+    return m
+  }
+  private static func bar(_ look: SurfaceFinish, _ matrix: simd_float4x4?, _ mesh: SceneMesh? = nil) throws -> SceneObject {
+    var round = SceneObject(shape: .mesh, transform: .init(position: [0.002, 0, 0], rotation: [10, 0, 0], scale: [0.045, 0.05, 0.045]), material: try SceneMaterial(look))
+    let mesh = try mesh ?? cylinder(64)
+    round.mesh = mesh
+    round.deformation = matrix.map { bend(mesh, $0) }
+    return round
+  }
+
+  func testReliefFollowsASurfaceThatBends() throws {
+    let stage = try SurfaceStage()
+    stage.gpu.reliefPolicy = ReliefPolicy(limit: 400_000)
+    let look = Self.finish(0.0012) { $0.weave(scale: 320) }
+    let id = UUID(), mesh = try Self.cylinder(64)
+    func cut(_ matrix: simd_float4x4?) throws -> (points: [SIMD3<Float>], normals: [SIMD3<Float>], uv: [SIMD2<Float>], indices: [UInt32]) {
+      var bar = try Self.bar(look, matrix, mesh)
+      bar.id = id
+      _ = try stage.picture(RenderScene(objects: [bar], lights: Self.lights), .realtime)
+      return try XCTUnwrap(stage.gpu.cutSurface(id))
+    }
+    let still = try cut(nil)
+    XCTAssertGreaterThan(still.points.count, 20_000)
+    // At rest nothing changes.
+    let rest = try cut(matrix_identity_float4x4), builds = stage.gpu.geometryBuilds
+    XCTAssertEqual(rest.indices, still.indices)
+    XCTAssertEqual(rest.uv, still.uv)
+    XCTAssertLessThan(zip(rest.points, still.points).map { simd_distance($0, $1) }.max()!, 1e-6)
+    XCTAssertLessThan(zip(rest.normals, still.normals).map { simd_distance($0, $1) }.max()!, 1e-3)
+    for matrix in [Self.turned(50, [1, 0, 0.3], [0, 0.1, 0.2]), Self.turned(70, [0, 1, 0]), Self.turned(0, [1, 0, 0], [0.4, 0.3, 0])] {
+      let bent = try cut(matrix)
+      XCTAssertEqual(Self.openSides(bent.points, bent.indices).count, 0)
+      // Each point goes where the skin takes it from the place that relief gave it: by its own height along the bar,
+      // which relief changes by less than a hundredth of it.
+      var far: Float = 0
+      for (p, q) in zip(still.points, bent.points) {
+        let t = min(1, max(0, p.y + 0.5)), moved = matrix * SIMD4(p, 1)
+        far = max(far, simd_distance(q, p * (1 - t) + SIMD3(moved.x, moved.y, moved.z) * t))
+      }
+      XCTAssertLessThan(far, 0.03)
+      XCTAssertTrue(bent.normals.allSatisfy { abs(simd_length($0) - 1) < 1e-3 })
+    }
+    XCTAssertEqual(stage.gpu.geometryBuilds, builds, "a new pose keeps the cut")
+  }
+
+  /// A surface that its matrices turn as a whole looks as one that its object turns, relief, patterns and all.
+  func testReliefLooksTheSameWhateverTurnsIt() throws {
+    let stage = try SurfaceStage()
+    stage.gpu.reliefPolicy = ReliefPolicy(limit: 400_000)
+    stage.camera = OrbitCamera(target: .zero, distance: 0.1, yaw: 0.4, pitch: 0.5)
+    let looks = [Self.pebbles(160, depth: 0.0012), Self.finish(0.001) { $0.weave(scale: 320) }, Self.pebbles(160, depth: 0.0012, relief: false)]
+    let mesh = try Self.cylinder(64), turn = SIMD3<Float>(0, 70, 0)
+    for (i, look) in looks.enumerated() {
+      var whole = SceneObject(shape: .mesh, transform: .init(rotation: turn, scale: SIMD3(repeating: 0.05)), material: try SceneMaterial(look))
+      whole.mesh = mesh
+      var bent = SceneObject(shape: .mesh, transform: .init(scale: SIMD3(repeating: 0.05)), material: whole.material)
+      bent.mesh = mesh
+      bent.deformation = VertexMotion(
+        weights: mesh.positions.map { _ in SkinWeight(0, 0, 0) }, matrices: [SkinMatrix(SceneTransform(rotation: turn).matrix)])
+      for mode in [StudioMode.realtime, .pathTraced] {
+        let a = try stage.picture(RenderScene(objects: [whole], lights: Self.lights), mode, samples: 16, name: "turn-\(i)-\(mode)-object")
+        let b = try stage.picture(RenderScene(objects: [bent], lights: Self.lights), mode, samples: 16, name: "turn-\(i)-\(mode)-skin")
+        XCTAssertLessThan(a.difference(b), 0.004, "look \(i), \(mode)")
+      }
+    }
+  }
+
+  /// A still picture costs nothing after its first frame, and one that moves leaves the rest alone.
+  func testAStillBendIsNotWorkedOutAgain() throws {
+    let stage = try SurfaceStage()
+    let look = Self.finish(0.001) { $0.weave(scale: 320) }
+    let bar = try Self.bar(look, Self.turned(30, [1, 0, 0]))
+    let scene = RenderScene(objects: [bar], lights: Self.lights)
+    _ = try stage.picture(scene, .pathTraced)
+    XCTAssertGreaterThan(stage.gpu.reliefDispatches, 0)
+    _ = try stage.picture(scene, .pathTraced)
+    XCTAssertEqual(stage.gpu.reliefDispatches, 0)
+    XCTAssertEqual(stage.gpu.sampleCount, 2)
+    var next = scene
+    next.objects[0].deformation = Self.bend(try XCTUnwrap(bar.mesh), Self.turned(31, [1, 0, 0]))
+    _ = try stage.picture(next, .pathTraced)
+    XCTAssertEqual(stage.gpu.reliefDispatches, 3, "bends, points and faces, and not the relief itself")
+    XCTAssertEqual(stage.gpu.sampleCount, 1)
+  }
+}

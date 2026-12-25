@@ -51,6 +51,16 @@ public struct PolyPick: Equatable, Sendable {
   public var count: Int { members.reduce(0) { $0 + ($1 ? 1 : 0) } }
 }
 
+/// A line through points of a mesh. A closed one goes on from its last point to the first, which is not repeated.
+public struct PolyLine: Equatable, Sendable {
+  public var points: [Int32]
+  public var isClosed: Bool
+  public init(_ points: [Int32], isClosed: Bool = false) {
+    self.points = points
+    self.isClosed = isClosed
+  }
+}
+
 /// A polygon mesh in flat arrays. Every point and face has an identity that stays its own while operations change the
 /// mesh around it. Values and groups go along under their names.
 public struct PolyMesh: Equatable, Sendable {
@@ -68,12 +78,17 @@ public struct PolyMesh: Equatable, Sendable {
   public var faceIDs: [UInt64]
   public var columns: [String: PolyColumn] = [:]
   public var groups: [String: PolyPick] = [:]
+  /// Curves that no face has been made of yet. Steps that move points take them along; those that make faces of a mesh leave them out.
+  public var lines: [PolyLine] = []
   /// Faces that meet at more than so many degrees show an edge between them. At 180 none do.
   public var sharpAngle: Float = 30
 
   public var pointCount: Int { positions.count }
   public var faceCount: Int { starts.count - 1 }
+  /// Without faces.
   public var isEmpty: Bool { faceCount == 0 }
+  /// Only curves, nothing that shows as a surface.
+  public var isCurve: Bool { isEmpty && !lines.isEmpty }
   public func face(_ f: Int) -> Range<Int> { Int(starts[f])..<Int(starts[f + 1]) }
 
   /// Without identities, points and faces get their numbers.
@@ -98,6 +113,7 @@ public struct PolyMesh: Equatable, Sendable {
   public var bytes: Int {
     positions.count * 24 + corners.count * 4 + starts.count * 12
       + columns.values.reduce(0) { $0 + $1.values.count * 4 } + groups.values.reduce(0) { $0 + $1.members.count }
+      + lines.reduce(0) { $0 + $1.points.count * 4 + 40 }
   }
 
   public var bounds: (min: SIMD3<Float>, max: SIMD3<Float>) {
@@ -155,6 +171,11 @@ public struct PolyMesh: Equatable, Sendable {
         for other in c + 1..<max(c + 1, range.upperBound) where corners[other] == corners[c] {
           throw GeometryFault("A face touches one of its own points twice.", at: positions[point])
         }
+      }
+    }
+    for line in lines {
+      guard line.points.count >= (line.isClosed ? 3 : 2), line.points.allSatisfy({ positions.indices.contains(Int($0)) }) else {
+        throw GeometryFault("A curve has fewer points than it needs.")
       }
     }
     var edges: Int?

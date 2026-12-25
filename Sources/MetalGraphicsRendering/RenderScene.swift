@@ -21,12 +21,17 @@ public struct SceneTransform: Codable, Equatable, Sendable {
     self.scale = scale
   }
 
-  public var matrix: simd_float4x4 {
+  /// How it is turned.
+  var turn: simd_quatf {
     let radians = rotation * (.pi / 180)
     let x = simd_quatf(angle: radians.x, axis: [1, 0, 0])
     let y = simd_quatf(angle: radians.y, axis: [0, 1, 0])
     let z = simd_quatf(angle: radians.z, axis: [0, 0, 1])
-    var result = simd_float4x4(z * y * x)
+    return z * y * x
+  }
+
+  public var matrix: simd_float4x4 {
+    var result = simd_float4x4(turn)
     result.columns.0 *= scale.x
     result.columns.1 *= scale.y
     result.columns.2 *= scale.z
@@ -172,6 +177,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public var air: SceneAirMark?
   /// What is done to its mesh, step by step. `setOperations` and `workOut` change it.
   public internal(set) var operations: ObjectOperations?
+  /// What the operations have put on it: other objects, many times.
+  public var copies: [ObjectCopies] = []
   public internal(set) var deformation: VertexMotion?
   /// Objects with an equal body move together, as the parts on one joint of an assembly do. The renderer
   /// traces them as one shape, which is much quicker than one by one. It checks that they do stay together.
@@ -206,7 +213,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     self.material = material
   }
 
-  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path, effect, air, operations }
+  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path, effect, air, operations, copies }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -228,6 +235,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     try effect?.validate()
     air = try c.decodeIfPresent(SceneAirMark.self, forKey: .air)
     operations = try c.decodeIfPresent(ObjectOperations.self, forKey: .operations)
+    copies = try c.decodeIfPresent([ObjectCopies].self, forKey: .copies) ?? []
     physics = try c.decodeIfPresent(RigidSettings.self, forKey: .physics)
     clip = try c.decodeIfPresent(AnimationClip.self, forKey: .clip)
     rig = try c.decodeIfPresent(MotionRig.self, forKey: .rig)
@@ -254,6 +262,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     try c.encodeIfPresent(effect, forKey: .effect)
     try c.encodeIfPresent(air, forKey: .air)
     try c.encodeIfPresent(operations, forKey: .operations)
+    if !copies.isEmpty { try c.encode(copies, forKey: .copies) }
     try c.encodeIfPresent(physics, forKey: .physics)
     try c.encodeIfPresent(clip, forKey: .clip)
     try c.encodeIfPresent(rig, forKey: .rig)
@@ -489,7 +498,7 @@ public struct RenderScene: Equatable, Sendable {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: objects.contains { $0.air != nil } ? 8 : objects.contains { $0.operations != nil } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: objects.contains { $0.air != nil } ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }

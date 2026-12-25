@@ -173,7 +173,7 @@ enum InsertionLineStory {
 // MARK: - Table
 
 enum TableStory {
-  static let rows = 0
+  static let rows = 0, marked = 1
 
   static let names = ["Ada", "Grace", "Alan", "Edsger", "Barbara", "Donald", "Margaret", "Ken", "Dennis", "Niklaus", "John", "Frances"]
   static let roles = ["Engineer", "Admiral", "Mathematician", "Professor", "Scientist", "Author"]
@@ -194,9 +194,10 @@ enum TableStory {
 
   static let args: [ArgSpec] = [
     .number("rows", 1 ... 12, step: 1, 5, "How many rows."),
+    .bool("marked", false, "Titles in colours of their own, every other row washed."),
   ]
 
-  static let stories: [StorySpec] = [StorySpec("People", layout: .padded)]
+  static let stories: [StorySpec] = [StorySpec("People", layout: .padded), StorySpec("Marked", layout: .padded, [("marked", .bool(true))])]
 
   static func render(_ args: inout StoryArgs, _ env: StoryEnv, _ ui: ImmediateContext) {
     let count = Int(args[number: rows])
@@ -217,11 +218,13 @@ enum TableStory {
       if let selected = s.selection, selected >= count { s.selection = nil }
     }
     var selection = s.selection
+    let on = args[bool: marked]
     var sort = s.sort
     let changed = ui.table(
       "people", rows: count, columns: 2, selection: &selection, sort: &sort,
       .frame(width: 420, height: 60 + Float(count) * 26),
-      header: { $0 == 0 ? "Name" : "Role" }, width: { $0 == 0 ? 160 : 260 }
+      header: { $0 == 0 ? "Name" : "Role" }, width: { $0 == 0 ? 160 : 260 },
+      headerColor: { !on ? .secondaryLabel : $0 == 0 ? .hue(.red) : .accent }, shaded: { on && s.order[$0] % 2 == 1 }
     ) { row, column in
       let person = s.order[row]
       ui.text(ImText(column == 0 ? names[person] : role(person)), lineLimit: 1)

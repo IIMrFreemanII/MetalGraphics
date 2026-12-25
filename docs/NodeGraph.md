@@ -98,7 +98,8 @@ words; a double click on its body opens an editor over it (`.setValue` with
 `Submenu`, as `.contextMenu` takes) from what is under the pointer, a `NodeGraphMenuTarget`
 (`.node`, `.link`, `.group` or `.canvas`) and the graph point. A card that was not selected is
 selected first, a wire or a group is selected. `openMenu(for:at:)` opens it from code. While a
-menu or an editor is open it takes the keys: Escape closes it.
+menu or an editor is open it takes the keys: Escape closes it. A menu that starts with
+`MenuSearch()` finds its items by what is typed.
 
 `hiddenWireTypes:` hides the wires leaving outputs of those types (AIStudio's Model Wires off):
 they are drawn, and hit, only while a card they join (or the wire) is selected; their inputs still

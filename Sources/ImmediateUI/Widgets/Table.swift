@@ -63,12 +63,14 @@ extension ImmediateContext {
   ///     if changed { sortPeople(by: sort) }
   ///
   /// A row's automation label is "Row N"; wrap its first cell in `.help("…")` for a label of
-  /// your own. Header cells are found by their titles.
+  /// your own. Header cells are found by their titles. `headerColor` gives a title a colour of its own, and `shaded` washes rows,
+  /// every other one say, so that the eye keeps to a line.
   @discardableResult
   public func table(
     _ id: ImText, rows: Int, columns: Int, selection: inout Int?, sort: inout TableSort?,
     rowHeight: Float = ListMetrics.rowHeight, _ style: Style = .none,
-    header: (Int) -> ImText, width: (Int) -> Float, cell: (_ row: Int, _ column: Int) -> Void
+    header: (Int) -> ImText, width: (Int) -> Float, headerColor: (Int) -> float4 = { _ in .secondaryLabel },
+    shaded: (_ row: Int) -> Bool = { _ in false }, cell: (_ row: Int, _ column: Int) -> Void
   ) -> Bool {
     let key = self.id(id)
     let theme = self.theme
@@ -111,7 +113,7 @@ extension ImmediateContext {
       if let current = sort, current.column == c { sortValue = current.ascending ? 1 : -1 }
       let meta = self.nodes.metas.append(NodeMeta(label: title, role: .button, value: sortValue))
       self.open(.hstack, cellStyle.spacing(theme.spacing.xxs), id: titleID, align: float2(0, 0.5), flags: .interactive, interact: tap.slot, meta: meta)
-      self.appendText(title, role: .callout, color: .secondaryLabel, lineLimit: 1, style: Style())
+      self.appendText(title, role: .callout, color: headerColor(c), lineLimit: 1, style: Style())
       if let current = sort, current.column == c {
         self.animatedIcon(.sort, active: current.ascending, color: .secondaryLabel)
       }
@@ -154,6 +156,8 @@ extension ImmediateContext {
       if selected {
         rowStyle = rowStyle.background(.selection)
         rowStyle.flags.insert(.selected)
+      } else if shaded(row) {
+        rowStyle = rowStyle.background(.hover.withAlpha(0.5))
       }
       let meta = self.nodes.metas.append(NodeMeta(label: "Row \(row)", role: .row))
       self.open(.hstack, rowStyle, id: rowID, align: float2(0, 0.5), flags: .interactive, interact: state.slot, meta: meta)

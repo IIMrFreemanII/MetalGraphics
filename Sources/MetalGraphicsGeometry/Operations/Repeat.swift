@@ -3,7 +3,7 @@ import simd
 extension PolyMesh {
   func arrayed(_ x: OperationInput) throws -> PolyMesh {
     let count = x.int("count")
-    guard count > 1, !isEmpty else { return self }
+    guard count > 1, !isEmpty || isCurve else { return self }
     try Self.checkSize(pointCount * count)
     let round = x.text("way") == "round", step = x.vector("step"), axis = x.axis(), center = x.vector("center")
     let angle = x.double("angle"), weld = x.float("weld")
@@ -25,6 +25,7 @@ extension PolyMesh {
       for i in positions.indices {
         builder.point(i, at: place(positions[i], k), id: k == 0 ? pointIDs[i] : PolyID.made(by: x.operation, from: pointIDs[i], k))
       }
+      builder.lines += lines.map { PolyLine($0.points.map { $0 + first }, isClosed: $0.isClosed) }
       for f in 0..<faceCount {
         for c in face(f) { builder.corner(first + corners[c], c, edge: topology.edgeOf[c]) }
         builder.endFace(f, id: k == 0 ? faceIDs[f] : PolyID.made(by: x.operation, from: faceIDs[f], k))

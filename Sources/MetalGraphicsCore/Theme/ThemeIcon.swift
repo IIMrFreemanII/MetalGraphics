@@ -103,6 +103,8 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
   case extrude, inset, loopCut, bridge, fill
   /// 14 × 14, stroked: a square with one corner cut off.
   case bevel
+  /// 14 × 12, stroked: an arrow to a wall, a setting that goes to the outside of what it belongs to.
+  case outside
 
   /// The icon's markup.
   public var svg: String {
@@ -308,6 +310,8 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
       Self.stroked(14, 14, "M7 1.6 L12.4 5.5 L10.3 11.9 H3.7 L1.6 5.5 Z", width: 1.2, rounded: true)
     case .bevel:
       Self.stroked(14, 14, "M1.7 12.3 V7 L7 1.7 H12.3 V12.3 Z", width: 1.2, rounded: true)
+    case .outside:
+      Self.stroked(14, 12, "M1.5 6 H9 M6 3 L9 6 L6 9 M12.3 1.8 V10.2", width: 1.3, rounded: true)
     case .pickPoints:
       """
       <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">\

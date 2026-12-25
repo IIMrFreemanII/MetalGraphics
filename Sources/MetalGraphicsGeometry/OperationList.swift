@@ -32,20 +32,28 @@ extension GeometryGraph {
     return id
   }
 
-  /// Takes a row out and joins what was around it. Groups that only it used go with it.
+  /// Takes a row out and joins what was around it. What only worked for it goes with it: Groups, masks, whole lines beside this one.
+  /// A node that is in no line is taken the same way.
   public mutating func take(_ row: String) throws {
     var next = self
     guard let node = next.node(row) else { throw WiredError("There is no operation \"\(row)\".") }
     guard node.kind != .output else { throw WiredError("The list needs its Output.") }
     if node.kind.isSource, wires.contains(where: { $0.from.node == row }) { throw WiredError("The list needs what it starts from; take something else in its place.") }
     if node.kind.isStep { try next.unsplice(row) }
-    let picks = node.kind.definition.inputs.filter { $0.cargo == .pick }.compactMap { source(of: row, $0.name)?.node }
+    var beside = next.beside(row)
     try next.remove(row)
-    for pick in Set(picks).sorted() where !next.wires.contains(where: { $0.from.node == pick }) { try next.remove(pick) }
+    while let id = beside.popLast() {
+      guard next.node(id) != nil, !next.wires.contains(where: { $0.from.node == id }) else { continue }
+      beside += next.wires.filter { $0.to.node == id }.map(\.from.node)
+      try next.remove(id)
+    }
     self = next
   }
 
-  /// Puts a step like `row` after it, with its settings, its name and a pick of its own. Returns its id.
+  /// What is wired to a node beside the line it stands in.
+  private func beside(_ id: String) -> [String] { wires.filter { $0.to.node == id && $0.to.socket != "mesh" }.map(\.from.node) }
+
+  /// Puts a step like `row` after it, with its settings, its name and picks, masks and lines beside it of its own. Returns its id.
   @discardableResult public mutating func duplicate(_ row: String) throws -> String {
     guard let old = rows.first(where: { $0.id == row }) else { throw WiredError("There is no operation \"\(row)\" in the list.") }
     guard old.kind.isStep else { throw WiredError("\"\(old.kind.definition.title)\" starts the list; there is only one.") }
@@ -57,12 +65,21 @@ extension GeometryGraph {
     }
     let id = try next.insert(old.kind, after: row)
     try fill(id, from: old)
-    for socket in old.kind.definition.inputs where socket.cargo == .pick {
-      guard let from = source(of: row, socket.name), let group = node(from.node) else { continue }
-      let made = try next.add(group.kind)
-      try fill(made, from: group)
-      try next.connect(WiredPort(made, from.socket), WiredPort(id, socket.name))
+    // What stands in the line itself is not made again: a double picks what the first one picks there.
+    let line = Set(rows.map(\.id))
+    var made = [row: id]
+    func copy(_ old: String, isRow: Bool) throws {
+      for wire in wires where wire.to.node == old && !(isRow && wire.to.socket == "mesh") {
+        guard let node = node(wire.from.node) else { continue }
+        if made[node.id] == nil, !line.contains(node.id) {
+          made[node.id] = try next.add(node.kind, at: node.position)
+          try fill(made[node.id]!, from: node)
+          try copy(node.id, isRow: false)
+        }
+        try next.connect(WiredPort(made[node.id] ?? node.id, wire.from.socket), WiredPort(made[old]!, wire.to.socket))
+      }
     }
+    try copy(row, isRow: true)
     self = next
     return id
   }

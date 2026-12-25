@@ -286,6 +286,8 @@ public final class SceneGPU {
   private var lastHidden = Set<UUID>()
   /// How often the geometry of a scene was prepared.
   private(set) var geometryBuilds = 0
+  /// How many times the last frame worked on relief.
+  private(set) var reliefDispatches = 0
   private var rigidPipeline: (any MTLComputePipelineState)?
   public private(set) var rigidDispatches = 0
   private var sceneAS: (any MTLAccelerationStructure)?
@@ -356,7 +358,9 @@ public final class SceneGPU {
   public func selectThrough(scene: RenderScene, camera: OrbitCamera, viewportSize size: SIMD2<Float>,
                             from: SIMD2<Float>, to: SIMD2<Float>, hiding hidden: Set<UUID> = []) throws -> [UUID] {
     guard !scene.objects.isEmpty, size.min() > 0 else { return [] }
-    let hidden = hidden.union(scene.hiddenByOperations)
+    var hidden = hidden.union(scene.hiddenByOperations)
+    let (scene, owners) = scene.withCopies()
+    for (id, owner) in owners where hidden.contains(owner) { hidden.insert(id) }
     let low = simd_max(.zero, simd_min(from, to))
     let high = simd_min(size, simd_max(from, to))
     guard (high - low).min() >= 0 else { return [] }
@@ -368,7 +372,7 @@ public final class SceneGPU {
     let transforms = try sharedBuffer(scene.objects.map { vp * $0.transform.matrix }, device: device)
     let depths = try sharedBuffer(Array(repeating: UInt32.max, count: scene.objects.count), device: device)
     guard preparation == nil else { throw RenderFailure("Preparing meshlets…") }
-    let resources = try (matchesGeometry(scene) && !scene.objects.contains(where: { $0.deformation != nil }) ? cache : nil)
+    let resources = try (matchesGeometry(scene) && posed(scene) ? cache : nil)
       ?? StudioResources(scene, device, builder: meshletBuilder, store: store, refined: automaticRefinement, policy: reliefPolicy, view: lastView)
     if selectionPipeline == nil {
       let function = MTL4LibraryFunctionDescriptor()
@@ -419,10 +423,36 @@ public final class SceneGPU {
     return withExtendedLifetime(depths) {
       let values = depths.contents().assumingMemoryBound(to: UInt32.self)
       return scene.objects.indices.filter { values[$0] != .max && scene.objects[$0].effect == nil && !hidden.contains(scene.objects[$0].id) }
-        .sorted { values[$0] < values[$1] }.map { scene.objects[$0].id }
+        .sorted { values[$0] < values[$1] }.map { owners[scene.objects[$0].id] ?? scene.objects[$0].id }
+        // An object and what stands on it are one.
+        .reduce(into: []) { if owners.isEmpty || !$0.contains($1) { $0.append($1) } }
     }
   }
 
+
+  /// Whether everything that bends is bent as the last frame showed it.
+  private func posed(_ scene: RenderScene) -> Bool {
+    scene.objects.allSatisfy { $0.deformation == nil } || lastScene?.objects.map(\.deformation) == scene.objects.map(\.deformation)
+  }
+
+  /// The matrices of everything that bends, one object after another.
+  private func fillPalette(_ scene: RenderScene, _ cache: StudioResources, _ slot: FrameSlot) throws -> any MTLBuffer {
+    let bytes = cache.paletteCount * MemoryLayout<SkinMatrix>.stride
+    guard bytes > 0 else { throw RenderFailure("Invalid motion palette") }
+    if (slot.palette?.length ?? 0) < bytes { slot.palette = device.makeBuffer(length: bytes, options: .storageModeShared) }
+    guard let palette = slot.palette else { throw RenderFailure("Could not allocate skin matrices") }
+    var offset = 0
+    for object in scene.objects {
+      guard let motion = object.deformation else { continue }
+      try motion.matrices.withUnsafeBytes { data in
+        guard data.count > 0, offset + data.count <= bytes else { throw RenderFailure("Invalid skin matrix range") }
+        palette.contents().advanced(by: offset).copyMemory(from: data.baseAddress!, byteCount: data.count)
+        offset += data.count
+      }
+    }
+    guard offset == bytes else { throw RenderFailure("Incomplete skin matrix range") }
+    return palette
+  }
 
   private var skinPipelines = [any MTLComputePipelineState]()
   public private(set) var deformedVertices = 0
@@ -441,20 +471,7 @@ public final class SceneGPU {
       }
     }
     slot.skinPipelines=skinPipelines
-    let bytes=cache.paletteCount*MemoryLayout<SkinMatrix>.stride
-    guard bytes>0 else {throw RenderFailure("Invalid motion palette")}
-    if (slot.palette?.length ?? 0)<bytes {slot.palette=device.makeBuffer(length:bytes,options:.storageModeShared)}
-    guard let palette=slot.palette else {throw RenderFailure("Could not allocate skin matrices")}
-    var offset=0
-    for obj in scene.objects {
-      guard let motion=obj.deformation else {continue}
-      try motion.matrices.withUnsafeBytes {data in
-        guard data.count>0,offset+data.count<=bytes else {throw RenderFailure("Invalid skin matrix range")}
-        palette.contents().advanced(by:offset).copyMemory(from:data.baseAddress!,byteCount:data.count)
-        offset+=data.count
-      }
-    }
-    guard offset==bytes else {throw RenderFailure("Incomplete skin matrix range")}
+    let palette=try fillPalette(scene,cache,slot)
     cache.bindGeometry(slot)
     for (i,b) in [inputs,palette,groups].enumerated() {
       slot.use(b);slot.table.setAddress(b.gpuAddress,index:i+1)
@@ -481,15 +498,23 @@ public final class SceneGPU {
     e.endEncoding()
     skinDispatches=2+cache.walkerRanges.count
   }
-  /// Moves the points of every surface with relief that is new or whose height has changed, and
+  /// Moves the points of every surface with relief that is new, whose height has changed or that bends another way, and
   /// returns those surfaces. What stays the same costs a comparison.
+  ///
+  /// Relief is cut on the surface at rest. One that bends keeps those points and takes them along after that, so a
+  /// face that moves only pays for the second half.
   private func cutRelief(_ scene: RenderScene, _ cache: StudioResources, _ slot: FrameSlot) throws -> Set<AssetKey> {
+    reliefDispatches = 0
     guard let cut = cache.cut else { return [] }
     let stale = cache.relief.indices.filter { cache.reliefLooks[$0] != ReliefLook(scene.objects[cache.relief[$0].object]) }
-    guard !stale.isEmpty else { return [] }
+    let bent = cache.relief.indices.filter { i in
+      cache.relief[i].bends && (stale.contains(i) || cache.reliefPoses[i] != scene.objects[cache.relief[i].object].deformation)
+    }
+    let changed = stale + bent.filter { !stale.contains($0) }
+    guard !changed.isEmpty else { return [] }
     if reliefPipelines.isEmpty {
       let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
-      reliefPipelines = try ["reliefPoints", "reliefFaces"].map { name in
+      reliefPipelines = try ["reliefPoints", "reliefBends", "reliefPose", "reliefFaces"].map { name in
         let descriptor = MTL4ComputePipelineDescriptor()
         descriptor.computeFunctionDescriptor = studioFunction(name, defaultLibrary, StudioVariant(.deep, pictured: true))
         return try compiler.makeComputePipelineState(descriptor: descriptor)
@@ -497,7 +522,7 @@ public final class SceneGPU {
     }
     let pictures = try cache.loadPictures(scene, device)
     var jobs = [ReliefJob](), steps = [MaterialStep(code: .zero, data: .zero)]
-    for i in stale {
+    for i in changed {
       let asset = cache.relief[i], object = scene.objects[asset.object]
       let relief = object.material.relief!, scale = simd_abs(object.transform.scale), kept = asset.key.relief!.scale
       let program = try relief.program(object.material.graph, pictures)
@@ -506,9 +531,11 @@ public final class SceneGPU {
         more: [UInt32(cut.local), UInt32(cut.batches), UInt32(asset.patches.lowerBound), UInt32(steps.count)],
         scale: SIMD4(scale, scale.x / kept.x),
         height: [program.gain, program.top, relief.depth, relief.level * relief.depth],
-        band: [asset.key.relief!.band, 0, 0, 0], program: [program.counts, asset.key.relief!.mapped ? 1 : 0, 0, 0]))
+        band: [asset.key.relief!.band, 0, 0, 0], program: [program.counts, asset.key.relief!.mapped ? 1 : 0, 0, 0],
+        bend: asset.bends ? [cut.still(asset), 1, UInt32(asset.seeds.lowerBound), 0] : .zero))
       steps += program.steps
       cache.reliefLooks[i] = ReliefLook(object)
+      cache.reliefPoses[i] = object.deformation
     }
     let uniforms = try sharedBuffer(jobs, device: device), programs = try sharedBuffer(steps, device: device)
     cache.bindGeometry(slot)
@@ -528,21 +555,38 @@ public final class SceneGPU {
     defer { encoder.endEncoding() }
     // An earlier frame may still trace or draw the points that are about to move.
     encoder.barrier(afterQueueStages: [.dispatch, .vertex, .object, .mesh, .fragment, .accelerationStructure], beforeStages: .dispatch)
-    for (pass, pipeline) in reliefPipelines.enumerated() {
-      if pass > 0 { encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch) }
-      encoder.setComputePipelineState(pipeline)
-      for (k, i) in stale.enumerated() {
-        slot.table.setAddress(uniforms.gpuAddress + UInt64(k * MemoryLayout<ReliefJob>.stride), index: 1)
+    let threads = MTLSize(width: 64, height: 1, depth: 1)
+    var first = true
+    func run(_ pass: Int, _ which: [Int], _ size: (ReliefAsset) -> Int) {
+      guard !which.isEmpty else { return }
+      if !first { encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch) }
+      first = false
+      encoder.setComputePipelineState(reliefPipelines[pass])
+      for i in which {
+        slot.table.setAddress(uniforms.gpuAddress + UInt64(changed.firstIndex(of: i)! * MemoryLayout<ReliefJob>.stride), index: 1)
         encoder.setArgumentTable(slot.table)
-        let patches = cache.relief[i].patches.count
-        if pass == 0 {
-          encoder.dispatchThreadgroups(threadgroupsPerGrid: MTLSize(width: patches, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+        reliefDispatches += 1
+        let grid = MTLSize(width: size(cache.relief[i]), height: 1, depth: 1)
+        // Points come in groups, one for each patch.
+        if pass == 0 || pass == 2 {
+          encoder.dispatchThreadgroups(threadgroupsPerGrid: grid, threadsPerThreadgroup: threads)
         } else {
-          encoder.dispatchThreads(threadsPerGrid: MTLSize(width: patches, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
+          encoder.dispatchThreads(threadsPerGrid: grid, threadsPerThreadgroup: threads)
         }
       }
     }
-    return Set(stale.map { cache.relief[$0].key })
+    run(0, stale) { $0.patches.count }
+    if !bent.isEmpty, let bends = cut.bends, let frames = cut.frames {
+      let palette = try fillPalette(scene, cache, slot)
+      for (buffer, index) in [(frames, 11), (bends, 12), (palette, 14)] {
+        slot.use(buffer)
+        slot.table.setAddress(buffer.gpuAddress, index: index)
+      }
+      run(1, bent) { $0.seeds.count }
+      run(2, bent) { $0.patches.count }
+    }
+    run(3, changed) { $0.patches.count }
+    return Set(changed.map { cache.relief[$0].key })
   }
 
   /// The points and triangles of a surface with relief as the last frame placed them, in the object's
@@ -584,7 +628,7 @@ public final class SceneGPU {
     guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Grid encoding failed.") }
     encoder.setComputePipelineState(gridPipeline!)
     encoder.setArgumentTable(slot.table)
-    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: resources.placements.length / 16, height: 1, depth: 1),
+    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: resources.turnedStart, height: 1, depth: 1),
                             threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
     encoder.endEncoding()
   }
@@ -618,6 +662,10 @@ public final class SceneGPU {
     get { timing.withLock { $0.handler } }
     set { timing.withLock { $0.handler = newValue } }
   }
+
+  /// From so many groups of triangles on that are copies with a turn of their own, rays find what shows of a scene: that is faster than
+  /// to draw triangles as small as a pixel.
+  @_spi(MeshletTesting) public var crowd = 20_000
 
   // Test-only readback. Consume after the frame's ready event, before reusing its slot.
   @_spi(MeshletTesting) public var storeDepthForComparison = false
@@ -672,6 +720,7 @@ public final class SceneGPU {
   /// Call on the render thread before drawing a changed scene. While this returns
   /// false the existing frame remains valid. Synchronous consumers can skip it.
   public func prepareGeometry(scene: RenderScene) -> Bool {
+    let scene = scene.withCopies().scene
     if refinement != nil && !matchesGeometry(scene) {
       refinement = nil
       // An undo may restore this cache before the replacement finishes.
@@ -850,6 +899,16 @@ public final class SceneGPU {
     // An effect shows what it makes, not the shape that stands for it.
     for object in scene.objects where object.effect != nil { options.hidden.insert(object.id) }
     options.hidden.formUnion(scene.hiddenByOperations)
+    // Copies are hidden, selected and pointed at with the object they stand on.
+    let owners: [UUID: UUID]
+    (scene, owners) = scene.withCopies()
+    var (selectedIDs, primaryIDs, hoveredIDs) = (selectedIDs, primaryIDs, hovered.map { [$0] as Set } ?? [])
+    for (id, owner) in owners {
+      if options.hidden.contains(owner) { options.hidden.insert(id) }
+      if selectedIDs.contains(owner) || owner == selected { selectedIDs.insert(id) }
+      if primaryIDs.contains(owner) || owner == selected { primaryIDs.insert(id) }
+      if owner == hovered { hoveredIDs.insert(id) }
+    }
     let slot = slots[Int(sequence % UInt64(slots.count))]
     slot.available.wait()
     slot.begin()
@@ -908,7 +967,7 @@ public final class SceneGPU {
     rigidDispatches=0
     skinDispatches=0
     deformedVertices=(cache?.bindings?.length ?? 0)/MemoryLayout<SkinInput>.stride+(cache?.walkerVertices ?? 0)
-    let posed=deformedVertices>0 && (topologyChanged || lastScene?.objects.map(\.deformation) != scene.objects.map(\.deformation))
+    let posed=(cache?.paletteCount ?? 0)>0 && (topologyChanged || lastScene?.objects.map(\.deformation) != scene.objects.map(\.deformation))
     // New batches need current skin bounds, even when the pose itself is unchanged.
     if posed || (refined && deformedVertices > 0), let cache { try deform(scene, cache, slot) }
     let recut = active ? try cache.map { cache in try timed("relief") { try cutRelief(scene, cache, slot) } } ?? [] : []
@@ -997,10 +1056,10 @@ public final class SceneGPU {
     }
     backend = "classic"
     fallbackReason = nil
-    try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hovered, options: options, top: top, color: color, slot: slot)
+    try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hoveredIDs, options: options, top: top, color: color, slot: slot)
     if let style = options.selection, let top, !options.shading.inspection {
       try drawOutline(scene: scene, camera: camera, selected: selected, primaryIDs: primaryIDs, selectedIDs: selectedIDs,
-                      hovered: hovered, style: style, top: top, color: color, slot: slot)
+                      hovered: hoveredIDs, style: style, top: top, color: color, slot: slot)
     }
     if let marks = options.marks, let depth = slot.depth {
       if markPass == nil { markPass = try MarkPass(device, defaultLibrary) }
@@ -1215,6 +1274,8 @@ public final class SceneGPU {
     rigidDispatches += 1
   }
 
+  private static let rayStride = MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride
+
   private func buildInstances(
     _ keys: [GeometryKey], objects: [SceneObject], rigid: SceneRigidPose?, meshes: [AssetKey: any MTLAccelerationStructure],
     batches: [RigidBatch], batched: Set<Int>, hair: [SceneHair], hidden: Set<UUID>, present: Bool, source: (any MTLAccelerationStructure)?, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
@@ -1238,12 +1299,29 @@ public final class SceneGPU {
       add(keys[batch.members[0]].transform.matrix.columns, parts.count, batch.structure)
       parts += batch.members.map(UInt32.init)
     }
+    // Then the copies with a turn of their own, each named by its place.
+    var turned = [Int: Int]()
+    for (index, object) in objects.enumerated() {
+      guard case .placed(let places) = object.mesh?.copies, let cache else { continue }
+      turned[index] = parts.count
+      Streams.appendNames(turned: cache.turnedStart + 2 * (cache.firstCopies[index] - cache.turnedStart), count: places.count, to: &parts)
+    }
     for (index,key) in keys.enumerated() where !batched.contains(index) {
       let out = hidden.contains(key.id)
       if out && !present { continue }
       let model = key.transform.matrix
       let c = model.columns
       let copies = objects[index].mesh?.copies
+      if case .placed(let places) = copies {
+        let first = instances.count
+        add(c, 0, meshes[key.shape]!, mask: out ? 0 : 0xFF)
+        instances += Array(repeating: instances[first], count: places.count - 1)
+        instances.withUnsafeMutableBufferPointer {
+          places.write(model, to: UnsafeMutableRawBufferPointer(rebasing: UnsafeMutableRawBufferPointer($0)[(first * Self.rayStride)...]), stride: Self.rayStride,
+                       name: MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.offset(of: \.userID)!, first: UInt32(turned[index]!))
+        }
+        continue
+      }
       for i in 0..<(copies?.count ?? 1) {
         let origin = copies.map { model * SIMD4($0[i],1) } ?? c.3
         add((c.0, c.1, c.2, origin), index, meshes[key.shape]!, mask: out ? 0 : 0xFF)
@@ -1298,7 +1376,7 @@ public final class SceneGPU {
   /// its ray meets, through anything in front of it, and a pass that draws the line outside each
   /// class's silhouette. Nothing is encoded when no object is selected or hovered.
   private func drawOutline(
-    scene: RenderScene, camera: OrbitCamera, selected: UUID?, primaryIDs: Set<UUID>, selectedIDs: Set<UUID>, hovered: UUID?,
+    scene: RenderScene, camera: OrbitCamera, selected: UUID?, primaryIDs: Set<UUID>, selectedIDs: Set<UUID>, hovered: Set<UUID>,
     style: SceneSelectionStyle, top: any MTLAccelerationStructure, color: any MTLTexture, slot: FrameSlot
   ) throws {
     let count = scene.objects.count
@@ -1311,7 +1389,7 @@ public final class SceneGPU {
     var outlined = false
     for (index, object) in scene.objects.enumerated() {
       let id = object.id
-      let value: UInt32 = id == selected || primaryIDs.contains(id) ? 1 : selectedIDs.contains(id) ? 2 : id == hovered ? 3 : 0
+      let value: UInt32 = id == selected || primaryIDs.contains(id) ? 1 : selectedIDs.contains(id) ? 2 : hovered.contains(id) ? 3 : 0
       values[index] = value
       if value != 0 { outlined = true }
     }
@@ -1347,6 +1425,7 @@ public final class SceneGPU {
     slot.use(top)
     slot.table.setAddress(uniforms.gpuAddress, index: 13)
     slot.table.setAddress(classes.gpuAddress, index: 14)
+    slot.table.setAddress((cache?.placements ?? classes).gpuAddress, index: 12)
     slot.table.setResource(top.gpuResourceID, bufferIndex: 3)
     slot.table.setTexture(color.gpuResourceID, index: 0)
     slot.table.setTexture(mask.gpuResourceID, index: 8)
@@ -1685,7 +1764,7 @@ public final class SceneGPU {
   }
 
   private func draw(
-    scene: RenderScene, camera: OrbitCamera, selected: UUID?, selectedIDs: Set<UUID>, hovered: UUID?, options: SceneDrawOptions, top: (any MTLAccelerationStructure)?,
+    scene: RenderScene, camera: OrbitCamera, selected: UUID?, selectedIDs: Set<UUID>, hovered: Set<UUID>, options: SceneDrawOptions, top: (any MTLAccelerationStructure)?,
     color: any MTLTexture, slot: FrameSlot
   ) throws {
     let pass = MTL4RenderPassDescriptor()
@@ -1716,7 +1795,7 @@ public final class SceneGPU {
                       params: [material.metallic, material.emissionStrength, material.transmission ?? 0, material.ior ?? 1.5],
                       emission: SIMD4(material.emission, 0),
                       flags: [object.id == selected || selectedIDs.contains(object.id) ? 1 : 0,
-                              object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, (options.hidden.contains(object.id) ? 1 : 0) | (object.state?.road == true ? 2 : 0) | (charred.which[object.id] ?? 0) << 2],
+                              object.shape == .plane ? 1 : 0, hovered.contains(object.id) ? 1 : 0, (options.hidden.contains(object.id) ? 1 : 0) | (object.state?.road == true ? 2 : 0) | (charred.which[object.id] ?? 0) << 2],
                       tint: object.state?.tint ?? .zero, state: object.state.map { SIMD4($0.glow, $0.water) } ?? .zero)
     }
     let instances = try slot.uploadInstances(transforms, device: device)
@@ -1742,6 +1821,7 @@ public final class SceneGPU {
         try cache.encodeFades(slot, defaultLibrary, device)
         // Known only now that the materials are.
         variant = cache.variant
+        variant.turned = cache.hasTurned
         variant.airy = !airs.isEmpty
         variant.burning = airs.contains { $0.volume.fire != nil } || !charred.which.isEmpty
         if variant != StudioVariant() && richStudio[variant] == nil {
@@ -1762,6 +1842,7 @@ public final class SceneGPU {
       let pixel = pixelFootprint(config.inverseVP, height: color.height)
       config.look = [s.tone == .classic ? 0 : 1, pixel.y, pixel.x, 0]
       config.world.w = UInt32(cache.jobCount)
+      config.turned.x = cache.hasTurned ? UInt32(cache.turnedStart) : .max
       let remembers = layered && !tracing && cache.programmed
       if !remembers { mirrorTurns = 4 }
       if remembers {
@@ -1788,8 +1869,8 @@ public final class SceneGPU {
         slot.use(points)
         slot.table.setAddress(points.gpuAddress, index: 12)
         slot.table.setTexture(color.gpuResourceID, index: 0)
-        // A group of 32 threads lists fewer than 12 points of 32 bytes (`MANY` in Studio.metal).
-        let room = (color.width + 7) / 8 * ((color.height + 7) / 8) * 2 * 11 * 32
+        // A group of 32 threads lists fewer than 12 points of 40 bytes (`MANY` in Studio.metal).
+        let room = (color.width + 7) / 8 * ((color.height + 7) / 8) * 2 * 11 * 40
         if (newPoints?.length ?? 0) < room {
           guard let fresh = device.makeBuffer(length: room, options: .storageModePrivate) else { throw RenderFailure("Could not allocate surface points.") }
           newPoints = fresh
@@ -1921,8 +2002,13 @@ public final class SceneGPU {
         encoder.endEncoding()
         throw RenderFailure(inspection?.failure ?? "Mesh shaders unavailable.")
       }
+      if inspection == nil, cache.hasTurned, cache.turnedJobs >= crowd, let sight = studio.sight {
+        backend = "traced"
+        encoder.setRenderPipelineState(sight)
+        encoder.setArgumentTable(slot.table, stages: [.vertex, .fragment])
+        encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
       // Only meshlets know which sides of their triangles are sides of faces.
-      if let mesh = selectedMesh, options.studio.mode != .classic || options.shading == .meshlets || options.shading == .wireframe {
+      } else if let mesh = selectedMesh, options.studio.mode != .classic || options.shading == .meshlets || options.shading == .wireframe {
         backend = "mesh"
         encoder.setRenderPipelineState(mesh)
         encoder.setArgumentTable(slot.table, stages:[.object,.mesh,.fragment])
@@ -1936,15 +2022,13 @@ public final class SceneGPU {
         fallbackReason = inspection == nil ? studio.failure : inspection?.failure
         encoder.setRenderPipelineState(inspection?.indexed ?? studio.indexed!)
         encoder.setArgumentTable(slot.table, stages:[.vertex,.fragment])
-        var base = 0
         for (index, o) in scene.objects.enumerated() {
           let count = o.mesh?.copies?.count ?? 1
           let span = cache.spans[assetKeys[index]]!
-          defer { base += count }
           if options.hidden.contains(o.id) { continue }
           encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: span.count, indexType: .uint32,
             indexBuffer: cache.indices.gpuAddress + UInt64(span.lowerBound * 4), indexBufferLength: span.count * 4,
-            instanceCount: count, baseVertex: 0, baseInstance: base)
+            instanceCount: count, baseVertex: 0, baseInstance: cache.firstCopies[index])
         }
       }
       encoder.endEncoding()
@@ -2044,6 +2128,8 @@ private struct StudioConfig {
   var lit = SIMD4<UInt32>.zero
   /// How the skin of each thing that burns is. See `CharredUniform`.
   var charred: UInt64 = 0
+  /// x where the places of the copies with a turn of their own begin.
+  var turned = SIMD4<UInt32>.zero
 }
 
 /// How wide one pixel of the picture's middle is: at the camera, and more with every metre.
@@ -2130,6 +2216,8 @@ struct StudioVariant: Hashable, Sendable {
   var airy = false
   /// Flames in it.
   var burning = false
+  /// Copies that each have a turn and a size of their own.
+  var turned = false
   var withHair: Self {
     var copy = self
     copy.hairy = true
@@ -2147,7 +2235,7 @@ private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant
   base.library = library
   base.name = "studio::" + name
   let values = MTLFunctionConstantValues()
-  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning
+  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning, turned = variant.turned
   values.setConstantValue(&layered, type: .bool, index: 0)
   values.setConstantValue(&deep, type: .bool, index: 1)
   values.setConstantValue(&pictured, type: .bool, index: 2)
@@ -2155,6 +2243,7 @@ private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant
   values.setConstantValue(&hairy, type: .bool, index: 4)
   values.setConstantValue(&airy, type: .bool, index: 5)
   values.setConstantValue(&burning, type: .bool, index: 6)
+  values.setConstantValue(&turned, type: .bool, index: 7)
   let result = MTL4SpecializedFunctionDescriptor()
   result.functionDescriptor = base
   result.constantValues = values
@@ -2180,6 +2269,8 @@ private final class StudioPipelines: @unchecked Sendable {
   /// These draw the viewport, or `view` traces it.
   let indexed, mesh: (any MTLRenderPipelineState)?
   let view: (any MTLComputePipelineState)?
+  /// The same as a part of a render pass, for a scene with very many copies.
+  private(set) var sight: (any MTLRenderPipelineState)?
   let path: any MTLComputePipelineState
   let remember, mirror, learn: (any MTLComputePipelineState)?
   /// Smoke over what `indexed` or `mesh` drew.
@@ -2224,6 +2315,11 @@ private final class StudioPipelines: @unchecked Sendable {
       classic.fragmentFunctionDescriptor = fn("studioShade")
       classic.colorAttachments[0].pixelFormat = .rgba8Unorm
       indexed = try compiler.makeRenderPipelineState(descriptor: classic)
+      if variant.turned {
+        classic.vertexFunctionDescriptor = fn("studioWhole")
+        classic.fragmentFunctionDescriptor = fn("studioSight")
+        sight = try compiler.makeRenderPipelineState(descriptor: classic)
+      }
       let descriptor = MTL4MeshRenderPipelineDescriptor()
       descriptor.objectFunctionDescriptor = fn("studioCull")
       descriptor.meshFunctionDescriptor = fn("studioMesh")
@@ -2363,8 +2459,13 @@ extension SceneObject {
 private struct ReliefBuffers {
   let seeds, triangles, pieces, patches, creases, nearby: any MTLBuffer
   let vertices, indices, remap, local, batches: Int
-  /// Rest points of bending surfaces come first.
-  let rests: Int
+  /// Rest points of bending surfaces come first. After those of all relief, the points of relief on surfaces that bend
+  /// follow once more: where relief put them before the surface bent.
+  let rests, points: Int
+  let bends, frames: (any MTLBuffer)?
+
+  /// What turns the number of a point among those of all relief into that of its place before the surface bent.
+  func still(_ asset: ReliefAsset) -> UInt32 { UInt32(rests + points + asset.still) &- UInt32(asset.points.lowerBound) }
 
   init?(_ data: StudioGeometry, _ device: any MTLDevice) throws {
     guard !data.relief.isEmpty else { return nil }
@@ -2376,6 +2477,9 @@ private struct ReliefBuffers {
     creases = try sharedBuffer(cuts.creases, room: 1, device: device)
     nearby = try sharedBuffer(cuts.nearby, room: 1, device: device)
     rests = data.rests.count
+    points = cuts.points
+    bends = cuts.bends.isEmpty ? nil : try sharedBuffer(cuts.bends, device: device)
+    frames = cuts.bends.isEmpty ? nil : device.makeBuffer(length: cuts.bends.count * MemoryLayout<simd_float4x4>.stride, options: .storageModePrivate)
     vertices = data.vertices.count
     indices = data.indices.count
     remap = data.remap.count
@@ -2394,6 +2498,8 @@ private final class StudioResources {
   let reliefGrowth: Float
   /// How each surface with relief looked when its points last moved.
   var reliefLooks: [ReliefLook?]
+  /// How each that bends was bent then.
+  var reliefPoses: [VertexMotion?]
   var streams: MeshletStreams
   var attemptedRefinement = false
   var movingBatches: (any MTLBuffer)? { streams.movingBatches }
@@ -2457,6 +2563,11 @@ private final class StudioResources {
   let placements: any MTLBuffer
   var gridSpecs: (any MTLBuffer)?
   let hasGrids: Bool
+  /// See `StudioGeometry`.
+  let turnedStart: Int, firstCopies: [Int]
+  /// How many groups of triangles the copies with turns of their own have together.
+  let turnedJobs: Int
+  var hasTurned: Bool { placements.length > 16 * turnedStart }
   var jobCount: Int { streams.jobCount }
   let spans: [AssetKey:Range<Int>]
   var maps, atlas: (any MTLBuffer)?
@@ -2515,12 +2626,15 @@ private final class StudioResources {
     reliefFaces = data.cuts.faces
     reliefGrowth = data.reliefGrowth
     reliefLooks = Array(repeating: nil, count: data.relief.count)
+    reliefPoses = Array(repeating: nil, count: data.relief.count)
     cut = try ReliefBuffers(data, device)
-    rests = data.rests.isEmpty && cut == nil ? nil : try sharedBuffer(data.rests, room: data.cuts.points, device: device)
+    rests = data.rests.isEmpty && cut == nil ? nil : try sharedBuffer(data.rests, room: data.cuts.points + data.stills, device: device)
     restOffsets = data.restOffsets
     vertices = try sharedBuffer(data.vertices, room: data.cuts.points, device: device)
     indices = try sharedBuffer(data.indices, room: 3 * data.cuts.faces, device: device)
     placements = try sharedBuffer(data.placements,device:device)
+    (turnedStart, firstCopies) = (data.turnedStart, data.firstCopies)
+    turnedJobs = data.turnedJobs
     hasGrids = data.gridSpecs.contains { $0.y != 0 }
     if hasGrids { gridSpecs = try sharedBuffer(data.gridSpecs,device:device) }
     spans = data.spans
@@ -2648,9 +2762,13 @@ private final class StudioResources {
         records.append([UInt32(spans[keys[index]]!.lowerBound), program.x, program.y, program.z])
         // Bit 0: the surface before it moved is known. Bit 1: its triangles were cut for relief.
         // Bit 2: it bends. Then what turns the number of a point into that of its rest, and whether the
-        // shader has to know how texture coordinates run across it.
-        if keys[index].relief != nil, let cut, cuts[keys[index]] != nil {
-          records.append([3, UInt32(cut.rests) &- UInt32(cut.vertices), textured ? 1 : 0, 0])
+        // shader has to know how texture coordinates run across it. Last, for one with relief that bends, the same for
+        // where the relief had put the point before that.
+        if keys[index].relief != nil, let cut, let asset = cuts[keys[index]] {
+          records.append([
+            asset.bends ? 7 : 3, UInt32(cut.rests) &- UInt32(cut.vertices), textured ? 1 : 0,
+            asset.bends ? cut.still(asset) &- UInt32(cut.vertices) : 0,
+          ])
         } else if program.y >> 16 != 0 || program.z >> 16 != 0, let offset = restOffsets[keys[index]] {
           records.append([5, offset, textured ? 1 : 0, 0])
           sticks = true

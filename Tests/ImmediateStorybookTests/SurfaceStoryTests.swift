@@ -46,7 +46,7 @@ final class SurfaceStoryTests: StorybookTestCase {
       "ListRow": ["File", "Selected", "Problem", "Completion", "Outline"],
       "KindBadge": ["Struct", "Every kind"],
       "InsertionLine": ["Between rows"],
-      "Table": ["People"],
+      "Table": ["People", "Marked"],
       "Form": ["Settings"],
       "Help": ["On a button"],
       "Popover": ["Card"],

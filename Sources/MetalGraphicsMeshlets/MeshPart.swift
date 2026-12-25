@@ -147,6 +147,24 @@ public enum Streams {
     }
   }
 
+  /// The bit in a job that says that its copy has a turn of its own: `TURN` in Studio.metal.
+  public static let turned: UInt32 = 0x4000_0000
+
+  /// The same for copies with a turn of their own, which have two entries each from `first` on.
+  public static func appendJobs(turned first: Int, count: Int, _ groups: Range<Int>, to out: inout [SIMD2<UInt32>], goOn: () throws -> Void) rethrows {
+    out.reserveCapacity(out.count + count * groups.count)
+    for copy in 0..<count {
+      if copy & 4095 == 0 { try goOn() }
+      for group in groups { out.append([turned | UInt32(first + 2 * copy), UInt32(group)]) }
+    }
+  }
+
+  /// What `count` instances of a ray's scene are called: each by its entry, from `first` on.
+  public static func appendNames(turned first: Int, count: Int, to out: inout [UInt32]) {
+    out.reserveCapacity(out.count + count)
+    for copy in 0..<count { out.append(turned | UInt32(first + 2 * copy)) }
+  }
+
   public static func areInside(_ indices: [UInt32], count: Int) -> Bool {
     for i in indices where i >= count { return false }
     return true

@@ -50,18 +50,60 @@ done and why; `StepReport` says how many points and faces each gave, how long it
 
 | Group | Steps |
 |---|---|
-| Source | **Object** (its own mesh), **Cube**, **Sphere**, **Cylinder**, **Torus**, **Grid**, **Other Object** |
+| Source | **Object** (its own mesh), **Cube**, **Sphere**, **Cylinder**, **Torus**, **Grid**, **Curve**, **Other Object** |
 | Shape | **Subdivide** (Catmull and Clark, with sharp edges), **Smooth**, **Normals**, **Flip** |
 | Faces | **Extrude**, **Inset**, **Bridge**, **Loop Cut**, **Slide**, **Bevel**, **Fill**, **Weld**, **Dissolve**, **Delete** |
 | Bend | **Transform**, **Twist**, **Bend**, **Taper**, **Lattice**, **Noise** |
-| Repeat | **Mirror** (cuts at the mirror and joins there), **Array** (in a line or around an axis) |
+| Repeat | **Mirror** (cuts at the mirror and joins there), **Array** (in a line or around an axis), **Scatter** and **Copy** (other objects, on the surface) |
 | Combine | **Union**, **Subtract**, **Intersect**, **Blend**, **Merge** with another object; **Clip** at a plane |
+| Curves | **Sweep**, **Revolve**, **Loft**: surfaces made of curves; **Fill** makes a face of a closed one |
+| Remake | **Reduce**, **Remesh**, **Quads**, **Shell** |
 | UV | **Unwrap**, **Project** |
+| Values | **Expression**, **Measure**, **Transfer** |
 | Select | **Group**: by hand, or by a rule (facing, inside a box, sharper than, open edges, random, larger than, a named group) |
 
 A **Group** has no input: wired to a step's **Only**, it picks from the mesh that comes into that step. **Soft Edge** lets the change
 fade out around the pick, measured along the surface. A pick by hand that has lost some of its faces goes on with the rest, and the
 report says how many it found.
+
+## Values and masks
+
+Every element of a mesh can carry numbers under a name. Three steps make them, and any **Mask** takes them: 0 leaves an element alone, 1
+does the whole step, 0.5 half of it. Such a step stands in the line, or beside it with only its **Values** wired to a Mask; then it works on the
+mesh that comes into that step.
+
+- **Expression** gives each point, edge, face or corner the result of a line of text, `position + normal * wave(position.x * 8) * 0.02`, and
+  puts it **Into** `position` or a name of your own.
+- **Measure**: how sharply the surface turns, areas, heights, or the distance to another object.
+- **Transfer** takes another object's values where its surface is nearest.
+
+```swift
+let mask = try graph.add(.expression)
+try graph.set(mask, "formula", .text("smoothstep(0, 1, position.y)"))
+try graph.connect(WiredPort(mask, "values"), WiredPort(noise, "mask"))
+```
+
+An expression reads `position`, `normal`, `number` (which one it is), `count`, `pi`, a group (0 or 1) and every column by its name; `.x`, `.y`, `.z`
+are parts. It has `+ - * / %`, comparisons, `&&`, `||`, `!`, `a ? b : c`, and `sin cos tan asin acos atan2 wave exp log pow sqrt abs sign floor ceil
+round fract min max clamp mix smoothstep fit length distance dot cross normalize vector random noise`. `wave(x)` goes round once from 0 to 1;
+`random(seed)` stays with its element. An `ExpressionFault` says at which letter it is wrong. It runs on the processor, on all cores, with
+the same bits every time.
+
+`mesh.numbers("position.y")` is one row of numbers with its range, to list or to colour by; `GeometryCook` works a node beside the line out
+as well as one in it.
+
+## Beside the line
+
+Steps go in one line to Output, and into the inputs **With**, **Second** and **Third** another line may lead: the hole of a housing is made in the
+same graph as the housing. Such a wire takes the place of the object that the setting names. A node that is wired to nothing is kept and not
+worked out. A graph may be empty: its object shows nothing until something is wired to Output (`ObjectOperations.isEmpty`).
+
+## Settings outside, and files
+
+A setting can be given a name of its own and be turned from outside (`ObjectOperations.expose`): a number, or one part of a vector, in one place or
+several, each with `times` and `plus`, so the hollow follows the wall. `set(outside:_:)`, `rename(outside:_:)`, `takeBack(_:)`.
+`asset` names the file the steps came from; `take(stepsOf:)` gives an object the steps of another that has the same file and keeps its own values.
+Change all of this with `object.changeOperations { steps in … }`; when the closure throws, nothing has changed.
 
 ## Faces, edges and points
 
@@ -105,6 +147,64 @@ again by itself: compare `links` after a change. `GeometryCook.cook` alone takes
 
 `PolyOutline` gives the lines to draw for an object that is not rendered: its sharp edges and its rim from where one looks.
 
+## Curves
+
+A mesh may hold curves (`PolyMesh.lines`): lines through some of its points that no face has been made of. **Curve** starts a list with one, round
+or straight through the places of its setting `points` (`.numbers`, x, y and z of one after the other, 2 to 1000 of them); every place keeps its
+identity when others come after it.
+
+```swift
+var graph = GeometryGraph.list(from: .curve)
+try graph.set("curve", "points", .numbers([0, 0, 0,  0.5, 0.3, 0,  1, 0, 0.2]))
+try graph.insert(.sweep)                      // a cable
+```
+
+- Steps that move, repeat or merge things take curves along, those that need faces refuse with "This is still a curve": then Sweep, Revolve, Loft
+  or Fill comes before them.
+- **Sweep** draws a circle, a box or another object's curve along each of them, or along the edges that its **Only** picks. It turns no more than the
+  curve does, meets in the middle at corners, and a closed one meets itself: a **Twist** is rounded to what fits. The Mask makes it thinner.
+- **Revolve** goes around an axis; a point on it becomes one point. With **Caps** the ends go straight to the axis, so the result is closed.
+- **Loft** goes from curve to curve, in the order they come in: from the object it names, from Array or from Merge. They may have different numbers of
+  points and begin anywhere: corners stay, and it starts where they are nearest to each other.
+- An object of a scene whose list ends in a curve has nothing to draw: `ObjectOperations.curve` says so, `hiddenByOperations` holds it, and
+  others use it by name. `PolyOutline` draws it.
+
+## Remaking
+
+- **Reduce** keeps a part of the triangles. Points only go: those that stay keep place, identity and values, so textures stay where they were. Where
+  the surface ends, shows an edge, or UV or a group changes, points go only along that line. It stops, and says so, before the shape would tear.
+  The Mask says how freely a place may lose points: 0 leaves it as it is.
+- **Remesh** lays even faces of **Cell** over a closed shape, on its surface and along its edges. Values and groups of points and faces come along, UV does not.
+- **Quads** lays quads whose rows follow the form, the edges that show, and the curves of an object it names (`docs/QuadLayout.md`). It takes from
+  a few hundredths of a second to ten: `OperationKind.isSlow` says that an app should not work it out while a slider moves.
+- **Shell** gives a surface a wall; every plane moves by the whole thickness. An open one gets sides, a closed one is hollow then.
+
+## Copies on a surface
+
+**Scatter** throws up to three objects over the surface, by its area, and **Copy** sets one at every point, edge or face. Neither changes
+the mesh: `GeometryResult.copies` has the places, a `CopyPlaces` for each kind, and the object keeps them in `SceneObject.copies`.
+
+```swift
+try graph.set(step, "with", .text(stone.id.uuidString))      // "second" and "third" may stay empty
+try graph.set(step, "number", .number(100_000))
+try hill.workOut(among: scene.objects)
+hill.copies.map(\.places.count)
+let made = scene.bakeOperations(of: hill.id)                 // each kind an object of its own, after the hill
+```
+
+- A copy has a place, a turn and one size. The renderer keeps one mesh for each kind (`PointCloud.placed`): 32 bytes for a copy, and what
+  the graphics card needs to find it. Shape and material are the copied object's as it is now, so a new colour works nothing out again.
+- Copies belong to the object they stand on: a click on one selects it, and it is hidden, moved and outlined with them.
+- Every copy takes its chances from its own number and the Seed. A larger **Number** only adds some; the first stay where they are.
+- **Distance**, the least there may be, is measured from place to place, straight. When there is no room for all, `StepReport.note` says how many there are.
+- They stand upright as the object itself does, with its lowest point on the surface: **Align** leans them with the ground, **Sink** puts part of
+  their height in it. The scale of the object they stand on moves them apart but does not stretch them.
+- Steps after them do not take them along, and the note says so; only UV steps may follow.
+- Something that has copies on it cannot be copied. The most is 1,000,000 copies, and 8,000,000 groups of 64 triangles in all.
+
+From 20,000 such groups on, `SceneRenderer` finds what shows of the scene with rays, in place of drawing triangles as small as a pixel
+(`backend` says `traced`). The picture and its depth are the same but for single pixels on edges, which `TurnedCopyTests` compares.
+
 ## By hand
 
 `EditedMesh` finds what the pointer is at, and `SceneDrawOptions.marks` draws it:
@@ -138,7 +238,7 @@ hide nothing. In a dense mesh lines and points step back.
 
 ## Limits
 
-One line of steps from a source to Output; other objects come in by name. They are taken where the scene has them, not where an animation
+One line of steps from a source to Output, with other lines into it; other objects come in by name. They are taken where the scene has them, not where an animation
 moves them. A list has at most 256 nodes, a mesh 4,000,000 points. Welding compares places, not surfaces: a distance larger than the smallest faces is refused.
 
 ## Measured
@@ -153,8 +253,24 @@ Subtract with two shapes of 49,728 triangles each: 34 ms. Bevel on 50,784 quads:
 
 Subdivide, 50,176 quads once: 4 ms, where `SurfaceModel.subdivide` takes 167 ms. Drawing the 200,704 quads that come out: 33 ms.
 
+100,000 stones of three kinds with 224 triangles each on a hill, 1920 × 1080, Apple M4 Max, release build:
+
+| | Graphics card | Processor |
+|---|---|---|
+| A frame while the view turns, in Classic or Real-time, from 8 to 70 m: median | 4.7 to 6.5 ms | 0.3 ms |
+| The slowest of these frames | 12 ms | |
+| A frame while the hill moves with all its stones, selected | 7.9 ms | 2.5 ms |
+| The view turning, drawn as triangles in place of rays (debug build) | 6 to 30 ms | |
+
+Setting them takes 10 ms, 70 to 280 ms with a least distance: more where they are packed closely.
+`COPY_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter TurnedCopyTests/testBench` measures the frames again and fails when
+their median is above 16.6 ms. It draws without a pause; in an app stepped by hand the graphics card slows down between frames, and the
+same frame takes up to four times as long.
+
+Reduce, a bumpy ball of 86,400 quads to a tenth: 0.4 s, at most 0.12% of its size away. Quads, a cube at 15,000: 1 s.
+
 ## Tests
 
 `python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests
-MetalGraphicsRenderingTests.EditedMeshTests MetalGraphicsRenderingTests.SceneMarksGPUTests`, and in the Renderer
-`RendererTests.OperationCommandTests RendererTests.OperationLinkTests RendererTests.HousingTests`.
+MetalGraphicsRenderingTests.EditedMeshTests MetalGraphicsRenderingTests.SceneMarksGPUTests MetalGraphicsRenderingTests.TurnedCopyTests`, and in the Renderer
+`RendererTests.OperationCommandTests RendererTests.OperationLinkTests RendererTests.OperationScatterTests RendererTests.HousingTests`.

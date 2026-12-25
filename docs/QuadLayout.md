@@ -69,6 +69,7 @@ at 0.78 mm; at 1.55 mm by 0.02 and 1.3 mm.
 
 - It plans the whole surface at once. An edit in one place can shift rows in another.
 - A weak curve is followed in part. *Hip bone:* four fifths of its curves' length has an edge within 10° of it.
+- `Quads` in a list of operations names all edges that show, a quad's length short of their corners, and puts the points onto them afterwards.
 - A crisp edge that no curve names is cut across by the quads, so it gets a little rounder.
 - Paper-thin places and quads longer than a feature is wide make it fail or lose the feature.
 

@@ -17,7 +17,8 @@ extension PolyMesh {
                        starts: starts + other.starts.dropFirst().map { $0 + start },
                        pointIDs: pointIDs + other.pointIDs,
                        faceIDs: faceIDs + other.faceIDs)
-    out.sharpAngle = sharpAngle
+    out.sharpAngle = isEmpty ? other.sharpAngle : sharpAngle
+    out.lines = lines + other.lines.map { PolyLine($0.points.map { $0 + first }, isClosed: $0.isClosed) }
     var mine = columns, theirs = other.columns
     // Where the edges show has to be said by both or by neither.
     if mine[Self.hard] != nil || theirs[Self.hard] != nil || (sharpAngle != other.sharpAngle && !isEmpty && !other.isEmpty) {

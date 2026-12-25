@@ -9,10 +9,18 @@ public struct ObjectOperations: Codable, Equatable, Sendable {
     case shape(SceneShape)
     case mesh(SceneMesh)
   }
-  public var graph: GeometryGraph
+  public var graph: GeometryGraph { didSet { if !outside.isEmpty { forgetLost() } } }
   public internal(set) var start: Start
+  /// The settings that are shown on the object itself, as sliders of its own.
+  public internal(set) var outside: [OutsideSetting] = []
+  /// The file these steps came from: objects with the same one share the steps.
+  public var asset: OperationsAsset?
+  /// What comes out is only a curve, without a surface to draw: another id for every other one. The object then keeps the mesh that it
+  /// starts from, and nothing draws it. `workOut` sets it; an app sets it in a scene that it only shows, for an object that it shows
+  /// up to such a step.
+  public var curve: UUID?
 
-  private enum Key: String, CodingKey { case graph, shape, mesh }
+  private enum Key: String, CodingKey { case graph, shape, mesh, outside, asset, curve }
 
   public init(_ graph: GeometryGraph, start: Start) {
     self.graph = graph
@@ -22,6 +30,9 @@ public struct ObjectOperations: Codable, Equatable, Sendable {
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
     graph = try values.decode(GeometryGraph.self, forKey: .graph)
+    outside = try values.decodeIfPresent([OutsideSetting].self, forKey: .outside) ?? []
+    asset = try values.decodeIfPresent(OperationsAsset.self, forKey: .asset)
+    curve = try values.decodeIfPresent(UUID.self, forKey: .curve)
     if let mesh = try values.decodeIfPresent(SceneMesh.self, forKey: .mesh) {
       start = .mesh(mesh)
     } else {
@@ -33,6 +44,9 @@ public struct ObjectOperations: Codable, Equatable, Sendable {
   public func encode(to encoder: any Encoder) throws {
     var values = encoder.container(keyedBy: Key.self)
     try values.encode(graph, forKey: .graph)
+    if !outside.isEmpty { try values.encode(outside, forKey: .outside) }
+    try values.encodeIfPresent(asset, forKey: .asset)
+    try values.encodeIfPresent(curve, forKey: .curve)
     switch start {
     case .shape(let shape): try values.encode(shape, forKey: .shape)
     case .mesh(let mesh): try values.encode(mesh, forKey: .mesh)
@@ -41,6 +55,7 @@ public struct ObjectOperations: Codable, Equatable, Sendable {
 
   func validate() throws {
     try graph.validate()
+    try checkOutside()
     switch start {
     case .shape(let shape): if shape == .mesh { throw StudioError.invalid("Operations have nothing to start from.") }
     case .mesh(let mesh): try mesh.validate()
@@ -52,6 +67,8 @@ public struct ObjectOperations: Codable, Equatable, Sendable {
     let rows = graph.rows
     return rows.first?.kind == .object && rows.dropFirst().allSatisfy(\.isOff)
   }
+  /// Nothing leads to Output yet: there is nothing to show.
+  public var isEmpty: Bool { graph.rows.isEmpty && graph.nodes.contains { $0.kind == .output } }
 }
 
 extension SceneObject {
@@ -78,10 +95,19 @@ extension SceneObject {
     guard let graph else {
       if let operations { show(operations.start) }
       operations = nil
+      copies = []
       return
     }
     if let refusal = refusesOperations { throw StudioError.invalid(refusal) }
     if operations != nil { operations?.graph = graph } else { operations = ObjectOperations(graph, start: mesh.map { .mesh($0) } ?? .shape(shape)) }
+  }
+
+  /// Changes the steps, what is outside of them and which file they are from; an object without operations stays without. `workOut` shows
+  /// what comes of it.
+  public mutating func changeOperations(_ body: (inout ObjectOperations) throws -> Void) rethrows {
+    guard var steps = operations else { return }
+    try body(&steps)
+    operations = steps
   }
 
   /// Puts another mesh under the operations, or in place of the only one. `workOut` shows what comes of it.
@@ -91,26 +117,47 @@ extension SceneObject {
 
   /// Takes over what another state of this object is made of: its shape, mesh, generator and operations.
   public mutating func takeGeometry(of other: SceneObject) {
-    (shape, mesh, generator, operations) = (other.shape, other.mesh, other.generator, other.operations)
+    (shape, mesh, generator, operations, copies) = (other.shape, other.mesh, other.generator, other.operations, other.copies)
   }
 
-  /// Keeps the mesh that came out and forgets how.
-  public mutating func bakeOperations() { operations = nil }
+  /// Keeps the mesh that came out and forgets how; a curve has none, so its steps stay. Copies that stand on it are lost:
+  /// `RenderScene.bakeOperations` makes them objects.
+  public mutating func bakeOperations() { if operations?.curve == nil { (operations, copies) = (nil, []) } }
 
   /// Works the operations out and shows the result. Takes its time: not on the main thread. On an error the object stays as it was.
   /// `objects` are those of the scene, for a step that uses another one. Returns nil when there is nothing to do.
-  @discardableResult public mutating func workOut(_ cook: GeometryCook = .shared, among objects: [SceneObject] = [],
+  /// With `node` the object shows what it is after that one: an app that waits with a slow step does so meanwhile.
+  @discardableResult public mutating func workOut(_ cook: GeometryCook = .shared, among objects: [SceneObject] = [], at node: String? = nil,
                                                   goOn: @escaping () throws -> Void = { try Task.checkCancellation() },
                                                   onStep: (_ node: String, _ place: Int, _ count: Int) -> Void = { _, _, _ in }) throws -> GeometryResult? {
     guard let operations else { return nil }
-    guard !operations.isIdle else {
+    guard !operations.isIdle, !operations.isEmpty else {
       show(operations.start)
+      self.operations?.curve = nil
+      copies = []
       return nil
     }
-    let result = try self.result(cook, among: objects, goOn: goOn, onStep: onStep)
+    let result = try self.result(cook, among: objects, at: node, goOn: goOn, onStep: onStep)
+    if result.mesh.isCurve {
+      show(operations.start)
+      self.operations?.curve = UUID()
+      copies = []
+      return result
+    }
     guard !result.mesh.isEmpty else { throw GeometryFault("Nothing is left of the shape.") }
     show(.mesh(try SceneMesh(result.mesh)))
+    self.operations?.curve = nil
+    copies = copies(in: result)
     return result
+  }
+
+  /// The copies that a result has, as this object would hold them. The same as before stay what they were, and with them what the
+  /// renderer has made of them.
+  public func copies(in result: GeometryResult) -> [ObjectCopies] {
+    result.copies.compactMap { made in
+      guard let of = UUID(uuidString: made.of) else { return nil }
+      return copies.first { $0.of == of && $0.places == made.places } ?? ObjectCopies(of: of, places: made.places)
+    }
   }
 
   /// What the operations give, or one of them, without a change to the object.
@@ -127,7 +174,14 @@ extension SceneObject {
     return try cook.cook(operations.graph, startKey: startKey, at: node, goOn: goOn, onStep: onStep, other: { name in
       let other = try self.other(name, objects, path), place = try placement(of: other)
       return OtherMesh(key: "\(other.standing(objects, path + [other.id])) \(place)") { try other.whole(cook, objects, path + [other.id], goOn).placed(by: place) }
-    }, start: startGeometry)
+    }, model: { name in
+      let other = try self.model(name, objects, path), turn = other.transform.turn
+      var stand = other.transform
+      stand.position = .zero
+      return CopyModel(key: "\(other.standing(objects, path + [other.id])) \(stand)", turn: turn) {
+        try other.whole(cook, objects, path + [other.id], goOn).placed(by: stand.matrix)
+      }
+    }, frame: GeometryFrame(scale: transform.scale, turn: transform.turn), start: startGeometry)
   }
 
   private func other(_ name: String, _ objects: [SceneObject], _ path: [UUID]) throws -> SceneObject {
@@ -135,6 +189,15 @@ extension SceneObject {
     if other.id == id { throw GeometryFault("\(self.name) cannot use itself.") }
     if path.contains(other.id) { throw GeometryFault("\(other.name) needs \(self.name) already, so \(self.name) cannot use it.") }
     if let refusal = other.refusesOperations { throw GeometryFault(refusal) }
+    return other
+  }
+
+  /// The same for one that is copied.
+  private func model(_ name: String, _ objects: [SceneObject], _ path: [UUID]) throws -> SceneObject {
+    let other = try other(name, objects, path)
+    if other.operations?.graph.nodes.contains(where: { $0.kind.copies && !$0.isOff }) == true {
+      throw GeometryFault("\(other.name) has copies on it already. Bake it first.")
+    }
     return other
   }
 
@@ -150,8 +213,9 @@ extension SceneObject {
     guard let operations, !operations.isIdle else { return try shownGeometry() }
     do {
       let made = try result(cook, objects, nil, path, goOn).mesh
-      if !made.isEmpty { return made }
+      if !made.isEmpty || made.isCurve { return made }
     } catch let error where error is StepFault || error is GeometryFault || error is WiredError {}
+    if operations.curve != nil { throw GeometryFault("The curve cannot be worked out: see its own operations.", isOther: true) }
     return try shownGeometry()
   }
 
@@ -167,14 +231,17 @@ extension SceneObject {
 
   /// Says which shape this is, with all that it is made of: another word for every other shape.
   private func standing(_ objects: [SceneObject], _ path: [UUID]) -> String {
-    (mesh?.id.uuidString ?? shape.rawValue) + (links(objects, path).map { "(\($0))" } ?? "")
+    ((operations?.curve ?? mesh?.id)?.uuidString ?? shape.rawValue) + (links(objects, path).map { "(\($0))" } ?? "")
   }
 
   private func links(_ objects: [SceneObject], _ path: [UUID]) -> String? {
-    guard let operations, operations.graph.nodes.contains(where: { $0.kind.usesOther && !$0.isOff }) else { return nil }
-    return operations.graph.nodes.filter { $0.kind.usesOther && !$0.isOff }.map { node in
-      guard case .text(let name) = node.value("with") else { return "" }
+    guard let used = operations?.graph.usedObjects, !used.isEmpty else { return nil }
+    return used.map { ($0.node.kind, $0.name) }.map { kind, name in
       do {
+        if kind.copies {
+          let other = try model(name, objects, path)
+          return "\(other.standing(objects, path + [other.id])) \(other.transform.scale) \(other.transform.rotation) on \(transform.scale) \(transform.rotation)"
+        }
         let other = try other(name, objects, path)
         return "\(other.standing(objects, path + [other.id])) \(try placement(of: other))"
       } catch { return error.localizedDescription }
@@ -187,10 +254,7 @@ extension SceneObject {
 
   /// The objects that the operations of this one use, one after another.
   public var usedObjects: [UUID] {
-    operations?.graph.nodes.compactMap { node in
-      guard node.kind.usesOther, !node.isOff, case .text(let name)? = node.settings["with"] else { return nil }
-      return UUID(uuidString: name)
-    } ?? []
+    operations?.graph.usedObjects.compactMap { UUID(uuidString: $0.name) } ?? []
   }
 
   /// Whether the operations of this object, or of one that it uses, need `id`.
@@ -234,14 +298,15 @@ extension SceneObject {
 }
 
 extension RenderScene {
-  /// The objects that a step of another one uses up: they are not drawn on their own.
+  /// The objects that a step of another one uses up, those that are only a curve, and those that nothing has been made of yet: they are not
+  /// drawn on their own.
   public var hiddenByOperations: Set<UUID> {
     var all: Set<UUID> = []
     for object in objects {
-      guard let graph = object.operations?.graph else { continue }
-      for node in graph.nodes where node.kind.usesOther && !node.isOff {
-        let hides = if case .flag(let flag)? = node.settings["hide"] { flag } else { node.kind != .other }
-        if hides, case .text(let name)? = node.settings["with"], let id = UUID(uuidString: name), id != object.id { all.insert(id) }
+      guard let operations = object.operations else { continue }
+      if operations.isEmpty || operations.curve != nil { all.insert(object.id) }
+      for (node, name) in operations.graph.usedObjects where node.value("hide") == .flag(true) {
+        if let id = UUID(uuidString: name), id != object.id { all.insert(id) }
       }
     }
     return all
