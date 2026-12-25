@@ -19,6 +19,15 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### Shapes that move a mesh
+
+`RigOperator.shape` moves the points of a part as far as controls say, along vectors or round a line (`ShapeTurn`), on one side of it
+(`ShapeSide`) if asked: the shapes are data of the surface that the recipe makes. `ShapeBlend` in `MetalGraphicsGeometry` does the work
+and can be used alone. `docs/Shapes.md`.
+
+Relief on a part that bends is a shape there too, and stretches and turns with it. Until now it showed as bumps. A crowd's figures still
+show bumps.
+
 ### Session folders are removed
 
 `relaunch` deletes the state folder it saved once the new session restored it, and no longer returns `state` then; a state that was not
@@ -401,6 +410,7 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 
 ### Breaking
 
+- `RigOperator` has a new case, `.shape`: a `switch` over every case needs it.
 - `SoundPlayer.track` is a `SoundTape`: cast it to `SoundTrack` for what only a machine has, such as its `run`.
 - `SoundGroup` has a new case, `.fire`: a `switch` over it needs it or a `default`.
 - `SoundLevel` makes sounds below 80 dB louder than before.

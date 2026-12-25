@@ -107,6 +107,8 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
   let machine: MachineBuild?
   /// The parts that a control shows, when it is on or when it is off.
   let shownBy: [(part: Int, slot: Int, on: Bool)]
+  /// The parts whose points follow controls.
+  let shaped: [Int: ShapedPart]
   fileprivate let placements: [Placement]
   func skinMesh(_ i: Int) -> SceneMesh? { placements[i].mesh }
   let frameIndex: [String: Int]
@@ -387,6 +389,12 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
     }
     shownBy = switched
     actions = try plan.binding(placements.map { $0.mesh }, rest)
+    var shaped = [Int: ShapedPart]()
+    for (i, drives) in plan.shapes {
+      guard case .mesh(let key) = parts[i].shape, let geometry = prototypes[key], let mesh = assets[key] else { continue }
+      shaped[i] = try ShapedPart(drives, geometry, mesh, part: parts[i].name)
+    }
+    self.shaped = shaped
     if let machine {
       let weightless = Set(parts.lazy.filter { $0.when != nil }.map(\.id))
       guard actions.empty else { throw StudioError.invalid("A machine cannot have limbs, skins, cloth or balance. Springs may use an aim.") }
@@ -675,6 +683,7 @@ public final class AssemblyPose {
   public var patience: Double?
   public var caught: (@Sendable (Int) -> Void)?
   private var links: [Frame]
+  private var shaped: [Int: ShapeMotion]
   private let placements: [Placement]
   private var paint: StatePaint?
   private(set) var last: SceneTransform?
@@ -732,6 +741,7 @@ public final class AssemblyPose {
       layerObjects.append(obj)
     }
     links = definition.links.map(\.local)
+    shaped = definition.shaped.mapValues(ShapeMotion.init)
     var placements = definition.placements
     for id in definition.socketIDs {
       guard let a = instance.attachments[id], let index = definition.frameIndex[id] else {
@@ -859,6 +869,7 @@ public final class AssemblyPose {
         objects[i].transform = root
         continue
       }
+      if shaped[i] != nil { objects[i].deformation = shaped[i]!.at(animation?.values ?? values, tick) }
       let (local, size) =
         definition.actions.stretched(i, part.local, part.size, links) ?? (part.local, part.size)
       let relative = links[part.parent].child(local)
