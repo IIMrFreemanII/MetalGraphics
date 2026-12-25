@@ -27,6 +27,8 @@ public final class AutomationLauncher: @unchecked Sendable {
   private var persisted: Set<String> = []
   /// How far `logs` has read each session's log.
   private var logOffsets: [String: UInt64] = [:]
+  /// Old session folders are removed once, at the first launch.
+  private var swept = false
 
   public init() {}
 
@@ -85,7 +87,11 @@ public final class AutomationLauncher: @unchecked Sendable {
       guard preferences == "isolated" else { throw AutomationError("state", "A saved state restores into isolated preferences only") }
       savedState = path
     }
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MetalGraphicsMCP-" + UUID().uuidString, isDirectory: true)
+    if !swept {
+      swept = true
+      Self.sweepSessionFolders(state: savedState)
+    }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(Self.sessionFolderPrefix + UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     let logURL = directory.appendingPathComponent("app.log")
     FileManager.default.createFile(atPath: logURL.path, contents: nil)
@@ -307,7 +313,8 @@ public final class AutomationLauncher: @unchecked Sendable {
   /// Rebuilds (unless `build: false`), saves the session's state (unless `state: false`), quits it
   /// and launches the new build as it was launched, restoring that state: the same windows,
   /// dock layout and preferences, and the app's own `state.restore`. A failed build leaves the
-  /// session running. Returns the new session's value, with `previous` the old session's ID.
+  /// session running. Returns the new session's value, with `previous` the old session's ID. The
+  /// saved state's folder is deleted once restored; when it was not, `state` names it.
   public func relaunch(_ session: String, app: AutomationValue, _ arguments: AutomationValue) throws -> AutomationValue {
     guard var launch = launches[session]?.object else {
       throw AutomationError("ownership", "Relaunch a session this server launched")
@@ -330,14 +337,23 @@ public final class AutomationLauncher: @unchecked Sendable {
     var result = try self.launch(.object(launch), suite: suite).object ?? [:]
     result["previous"] = .string(session)
     if built != .null { result["build"] = built }
-    if let statePath { result["state"] = .string(statePath) }
+    // A saved state is up to hundreds of MB, and this one has served once `restored` lists what
+    // came back (an error otherwise).
+    if let statePath {
+      if result["restored"]?.array != nil, (try? FileManager.default.removeItem(atPath: statePath)) != nil {
+        // Nothing left to name.
+      } else {
+        result["state"] = .string(statePath)
+      }
+    }
     if stateError != .null { result["stateError"] = stateError }
     result["seconds"] = .number((Date().timeIntervalSince(start) * 10).rounded() / 10)
     return .object(result)
   }
 
   private func cleanup(_ session: String) {
-    // Temporary documents are retained for inspection. Only the discovery entries are removed.
+    // Temporary documents are retained for inspection (`sweep` removes them later). Only the
+    // discovery entries are removed.
     let directory = AutomationDiscovery.directory
     try? FileManager.default.removeItem(at: directory.appendingPathComponent(session + ".json"))
     try? FileManager.default.removeItem(at: directory.appendingPathComponent(session + ".sock"))
