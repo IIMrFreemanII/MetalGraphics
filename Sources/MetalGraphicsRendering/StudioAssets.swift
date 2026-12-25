@@ -146,7 +146,7 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   }
 
   private func hitPrototype(_ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
-    indices.count < MeshRays.least ? Self.hit(positions, indices, indices.indices, o, d) : MeshRays.of(self).hit(self, o, d)
+    indices.count < MeshRays.least ? Self.hit(positions, indices, indices.indices, o, d) : MeshRays.of(self).hit(positions, indices, o, d)?.distance
   }
 
   /// Where the ray meets the mesh as `motion` moves it: cloth and skin are not where they were made.
@@ -157,7 +157,13 @@ public struct SceneMesh: Codable, Equatable, Sendable {
 
   /// Against the triangles whose corners are `range` of the indices.
   static func hit(_ positions: [SIMD3<Float>], _ indices: [UInt32], _ range: Range<Int>, _ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
-    var closest = Float.infinity
+    nearest(positions, indices, range, o, d)?.distance
+  }
+
+  /// The same, with the number of the triangle.
+  static func nearest(_ positions: [SIMD3<Float>], _ indices: [UInt32], _ range: Range<Int>, _ o: SIMD3<Float>,
+                      _ d: SIMD3<Float>) -> (distance: Float, triangle: Int)? {
+    var closest = Float.infinity, triangle = -1
     for i in stride(from: range.lowerBound, to: range.upperBound, by: 3) {
       let a = positions[Int(indices[i])]
       let e = positions[Int(indices[i + 1])] - a
@@ -171,9 +177,9 @@ public struct SceneMesh: Codable, Equatable, Sendable {
       let q = cross(t, e)
       let v = dot(d, q) / det
       let distance = dot(f, q) / det
-      if v >= 0 && u + v <= 1 && distance >= 0 { closest = min(distance, closest) }
+      if v >= 0 && u + v <= 1 && distance >= 0 && distance < closest { (closest, triangle) = (distance, i / 3) }
     }
-    return closest.isFinite ? closest : nil
+    return triangle >= 0 ? (closest, triangle) : nil
   }
 }
 

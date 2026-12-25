@@ -52,6 +52,7 @@ done and why; `StepReport` says how many points and faces each gave, how long it
 |---|---|
 | Source | **Object** (its own mesh), **Cube**, **Sphere**, **Cylinder**, **Torus**, **Grid** |
 | Shape | **Subdivide** (Catmull and Clark, with sharp edges), **Smooth**, **Normals**, **Flip** |
+| Faces | **Extrude**, **Inset**, **Bridge**, **Loop Cut**, **Slide**, **Fill**, **Weld**, **Dissolve**, **Delete** |
 | Bend | **Transform**, **Twist**, **Bend**, **Taper**, **Lattice**, **Noise** |
 | Repeat | **Mirror** (cuts at the mirror and joins there), **Array** (in a line or around an axis) |
 | UV | **Unwrap**, **Project** |
@@ -60,6 +61,41 @@ done and why; `StepReport` says how many points and faces each gave, how long it
 A **Group** has no input: wired to a step's **Only**, it picks from the mesh that comes into that step. **Soft Edge** lets the change
 fade out around the pick, measured along the surface. A pick by hand that has lost some of its faces goes on with the rest, and the
 report says how many it found.
+
+## Faces, edges and points
+
+These take the pick of their **Only**; without a wire most take the whole mesh, Bridge, Loop Cut, Slide and Dissolve leave it as it is.
+
+- **Extrude** and **Inset**: faces side by side move as one, and every plane by the whole distance, also round a corner. The faces keep
+  their identity, so the next step can pick them again; the new sides get theirs from the edge they stand on. Inset stops just before an
+  edge would turn round.
+- **Bridge**: two faces, two groups of faces, or two open rings of edges, with the same number of edges. It leaves both ends straight
+  out, by **Curve**: between two faces of one wall it is a handle.
+- **Loop Cut**: across all quads in the strip that goes through a picked edge. A face that is no quad ends the strip and gets the new
+  point on its edge.
+- **Slide**: picked edges towards their neighbours, a loop all to one side.
+- **Weld** *one* puts the picked points in their middle. **Dissolve** takes edges away and joins the faces.
+- Points, edges and faces are moved with **Transform** and a pick.
+
+## By hand
+
+`EditedMesh` finds what the pointer is at, and `SceneDrawOptions.marks` draws it:
+
+```swift
+let edited = EditedMesh(result.mesh)                                       // once for each mesh
+let view = EditedMesh.View(edited, camera, size: size, transform: object.transform)!
+let face = view.element(at: point, .face)                                  // or .edge, .point: up to 10 pt away
+let box = view.elements(in: a, b, .edge)                                   // whose middle shows inside the box
+let loop = edited.topology.loop(from: edge, in: edited.mesh)
+let words = edited.mesh.names(of: box, edited.topology)                    // for a Group's "picked"
+
+var marks = SceneMarks(edited, transform: object.transform.matrix)
+(marks.pick, marks.hovered, marks.showsPoints) = (box, .init(.edge, 3), false)
+options.marks = marks
+```
+
+The marks are drawn over the finished frame in every shading. The mesh hides what lies behind it, unless `seesThrough`; other objects
+hide nothing. In a dense mesh lines and points step back.
 
 ## Adding a step
 
@@ -81,9 +117,12 @@ The renderer keeps each mesh sorted for the graphics card (`GeometryStore`) and 
 of 100,352 triangles changing beside a million others, a frame takes about 10 ms, where it took 43–45 ms. `workOut(onStep:)` tells which
 step is being worked out, so an app can show progress. `GeometryGraph.duplicate(_:)` copies a step with its pick.
 
+The pointer over a mesh of 102,144 edges: 3 ms in a debug build. Without marks nothing is encoded.
+
 Subdivide, 50,176 quads once: 4 ms, where `SurfaceModel.subdivide` takes 167 ms. Drawing the 200,704 quads that come out: 33 ms.
 
 ## Tests
 
-`python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests`, and in the Renderer
+`python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests
+MetalGraphicsRenderingTests.EditedMeshTests MetalGraphicsRenderingTests.SceneMarksGPUTests`, and in the Renderer
 `RendererTests.OperationCommandTests`.

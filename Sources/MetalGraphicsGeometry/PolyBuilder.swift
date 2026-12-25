@@ -6,7 +6,7 @@ public struct PolyBuilder {
   public private(set) var positions: [SIMD3<Float>] = []
   private var pointIDs: [UInt64] = [], pointFrom: [SIMD2<Int32>] = [], pointPart: [Float] = []
   private var corners: [Int32] = [], cornerFrom: [SIMD2<Int32>] = [], cornerPart: [Float] = [], edgeFrom: [Int32] = []
-  private var starts: [Int32] = [0], faceIDs: [UInt64] = [], faceFrom: [Int32] = []
+  private var starts: [Int32] = [0], faceIDs: [UInt64] = [], faceFrom: [Int32] = [], isMade: [Bool] = []
 
   public init(_ mesh: PolyMesh) { self.mesh = mesh }
 
@@ -41,12 +41,25 @@ public struct PolyBuilder {
     starts.append(Int32(corners.count))
     faceIDs.append(id ?? mesh.faceIDs[from])
     faceFrom.append(Int32(from))
+    isMade.append(id != nil)
+  }
+
+  /// All points and faces of the old mesh as they are.
+  mutating func addAll(_ topology: PolyTopology) {
+    let first = Int32(pointCount)
+    for p in mesh.positions.indices { point(p) }
+    for f in 0..<mesh.faceCount {
+      for c in mesh.face(f) { corner(first + mesh.corners[c], c, edge: topology.edgeOf[c]) }
+      endFace(f)
+    }
   }
 
   public var pointCount: Int { positions.count }
   public var faceCount: Int { faceIDs.count }
 
-  public func finished() -> PolyMesh {
+  /// With `sharpening`, an edge at a face that got an identity of its own shows as sharp when the faces there meet at more than the
+  /// mesh's angle, in a mesh that keeps its sharp edges as values.
+  public func finished(sharpening: Bool = false) -> PolyMesh {
     var out = PolyMesh(positions: positions, corners: corners, starts: starts, pointIDs: pointIDs, faceIDs: faceIDs)
     out.sharpAngle = mesh.sharpAngle
     func mixed(_ column: PolyColumn, _ from: [SIMD2<Int32>], _ part: [Float]) -> PolyColumn {
@@ -88,6 +101,18 @@ public struct PolyBuilder {
       case .corner: out.groups[name] = PolyPick(.corner, cornerFrom.map { group.members[Int($0.x)] })
       }
     }
+    if sharpening, var hard = out.columns[PolyMesh.hard] {
+      let topology = PolyTopology(out), limit = cos(mesh.sharpAngle * .pi / 180)
+      for c in out.corners.indices {
+        let t = Int(topology.twin[c])
+        guard t > c else { continue }
+        let f = Int(topology.faceOf[c]), g = Int(topology.faceOf[t])
+        guard isMade[f] || isMade[g] else { continue }
+        let a = out.areaVector(f), b = out.areaVector(g)
+        if dot(a, b) < limit * sqrt(length_squared(a) * length_squared(b)) { hard.values[Int(topology.edgeOf[c])] = 1 }
+      }
+      out.columns[PolyMesh.hard] = hard
+    }
     return out
   }
 }
@@ -97,7 +122,6 @@ extension PolyMesh {
   /// then lie back to back. `points` says who may be joined; by default all.
   public func welded(within distance: Float, _ points: [Bool]? = nil) throws -> PolyMesh {
     guard distance > 0, pointCount > 1 else { return self }
-    let topology = PolyTopology(self)
     var keep = positions.indices.map { Int32($0) }
     // Boxes of twice the distance, so that a point only has to look into the eight nearest.
     let size = distance * 2
@@ -114,7 +138,13 @@ extension PolyMesh {
       } } }
       if let best { keep[i] = best } else { boxes[box(p), default: []].append(Int32(i)) }
     }
+    return try merged(keep, "The weld distance is larger than parts of the shape: a face would touch itself.")
+  }
+
+  /// Each point becomes the one that `keep` names, which names itself. `refusal` is said when a face would touch itself by it.
+  func merged(_ keep: [Int32], _ refusal: String) throws -> PolyMesh {
     guard keep.indices.contains(where: { keep[$0] != $0 }) else { return self }
+    let topology = PolyTopology(self)
     // What is left of each face, and its points in order to find its back.
     var left = [[Int]](), seen = [[Int32]: Int](), gone = [Bool](repeating: false, count: faceCount)
     left.reserveCapacity(faceCount)
@@ -125,7 +155,7 @@ extension PolyMesh {
       guard rest.count >= 3 else { gone[f] = true; continue }
       let ids = rest.map { keep[Int(corners[$0])] }
       guard Set(ids).count == ids.count else {
-        throw GeometryFault("The weld distance is larger than parts of the shape: a face would touch itself.", at: positions[Int(corners[range.lowerBound])])
+        throw GeometryFault(refusal, at: positions[Int(corners[range.lowerBound])])
       }
       let sorted = ids.sorted()
       if let other = seen[sorted], !gone[other] {
