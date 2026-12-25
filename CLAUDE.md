@@ -104,6 +104,10 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 `MetalGraphicsHair` holds hair as data and draws nothing; `MetalGraphicsRendering` traces it (`Shaders/HairFibre.h`, `Shaders/Hair.h`, `SceneHair`). A scene without hair must keep its pictures bit for bit. Guide, measurements: `docs/Hair.md`. A change to it runs `python3 Tools/test.py MetalGraphicsHairTests MetalGraphicsRenderingTests.HairTracingTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
 
+## Effects
+
+`MetalGraphicsEffects` works out air that carries smoke and heat on the GPU (`AirSolver`, `Shaders/Air.metal`) and holds how an effect is made (`EffectGraph`). It draws nothing; `MetalGraphicsRendering` shows it (`Shaders/Volume.h`, `SceneSmoke`). The same box and steps must give the same bits, and a scene without effects must keep its pictures bit for bit. Guide, measurements, limits: `docs/Effects.md`. A change to it runs `python3 Tools/test.py MetalGraphicsEffectsTests MetalGraphicsRenderingTests.AirSmokeGPUTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
+
 ## Quads along the form
 
 `Geometry.inQuads(edge:along:around:)` asks for a closed surface in quads whose rows follow a recipe's curves and axes; `Geometry.laid()` and `Assembly.laid()` do the work where the recipe's result is read, never in a frame. The solver is `MetalGraphicsQuads` (CPU, doubles, `-O` in debug builds too, the same bits every run). Guide, limits, measurements: `docs/QuadLayout.md`. A change to it runs `python3 Tools/test.py MetalGraphicsQuadsTests MetalGraphicsRenderingTests.QuadLayoutTests`, and in the Renderer `RendererTests.HipBoneTests`.

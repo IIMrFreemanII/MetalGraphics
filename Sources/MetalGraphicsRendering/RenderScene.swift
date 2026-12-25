@@ -1,5 +1,6 @@
 import Foundation
 import simd
+import MetalGraphicsEffects
 import MetalGraphicsMachines
 import MetalGraphicsPhysics
 
@@ -153,6 +154,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public var grasps: [Grasp]?
   /// For a vehicle: the way its driver follows.
   public var path: DrivePath?
+  /// Smoke that comes from here. The object says where; its shape is not drawn.
+  public var effect: EffectGraph?
   public internal(set) var deformation: VertexMotion?
   /// Objects with an equal body move together, as the parts on one joint of an assembly do. The renderer
   /// traces them as one shape, which is much quicker than one by one. It checks that they do stay together.
@@ -187,7 +190,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     self.material = material
   }
 
-  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path }
+  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path, effect }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -205,6 +208,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     grasps = try c.decodeIfPresent([Grasp].self, forKey: .grasps)
     path = try c.decodeIfPresent(DrivePath.self, forKey: .path)
     try path?.validate()
+    effect = try c.decodeIfPresent(EffectGraph.self, forKey: .effect)
+    try effect?.validate()
     physics = try c.decodeIfPresent(RigidSettings.self, forKey: .physics)
     clip = try c.decodeIfPresent(AnimationClip.self, forKey: .clip)
     rig = try c.decodeIfPresent(MotionRig.self, forKey: .rig)
@@ -228,6 +233,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     try c.encodeIfPresent(anatomyLayer, forKey: .anatomyLayer)
     try c.encodeIfPresent(grasps, forKey: .grasps)
     try c.encodeIfPresent(path, forKey: .path)
+    try c.encodeIfPresent(effect, forKey: .effect)
     try c.encodeIfPresent(physics, forKey: .physics)
     try c.encodeIfPresent(clip, forKey: .clip)
     try c.encodeIfPresent(rig, forKey: .rig)
@@ -302,6 +308,8 @@ public struct RenderScene: Equatable, Sendable {
   public internal(set) var traces = [RoadTraces]()
   /// The hair as it stands now. Never saved: a groom makes it.
   public var hair = [SceneHair]()
+  /// The smoke that the air carries, as it stands now. Never saved: its effects make it.
+  public var smoke = [SceneSmoke]()
   public static let maxLights = 8
   public static let defaultLightDirection: SIMD3<Float> = [-0.8, 1.2, 0.7]
 
@@ -414,7 +422,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...5).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...6).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -461,7 +469,7 @@ public struct RenderScene: Equatable, Sendable {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }
@@ -493,6 +501,7 @@ public struct RenderScene: Equatable, Sendable {
       try object.clip?.validate(object)
       try object.rig?.validate()
       try object.path?.validate()
+      try object.effect?.validate()
       if let settings = object.physics {
         try settings.validate()
         guard object.rig == nil, object.assembly == nil, object.mesh?.copies == nil,

@@ -154,11 +154,9 @@ final class AutomationInspector: @unchecked Sendable {
     var current: UIElement? = element
     while let e = current {
       if e.isHidden || e.isLeaving { return false }
-      if e !== element, let scroll = e as? ScrollView,
-         !(all(frame.origin .< (scroll.position + scroll.size)) && all(frame.max .> scroll.position)) { return false }
       current = e.nearestAncestor(UIElement.self)
     }
-    return true
+    return element.clippingScrollViews.allSatisfy { all(frame.origin .< ($0.position + $0.size)) && all(frame.max .> $0.position) }
   }
 
   /// A native view's `value`: where the UI last placed it (window points: `frame`, the shown part

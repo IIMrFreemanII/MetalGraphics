@@ -55,7 +55,7 @@ extension AutomationInspector {
     // A split view's divider is thin on purpose, and reaches into the panes beside it.
     controls.removeAll { Self.isHandle($0.1, minTarget: minTarget) }
     for (element, rect) in controls {
-      if !Self.insideScrollView(element), any(rect.origin .< -0.5) || any(rect.max .> size + 0.5) {
+      if element.clippingScrollViews.isEmpty, any(rect.origin .< -0.5) || any(rect.max .> size + 0.5) {
         report("clipped", element, "extends past the window's \(Int(size.x))×\(Int(size.y))", rect: rect)
       }
       if min(rect.size.x, rect.size.y) < minTarget, max(rect.size.x, rect.size.y) >= 4 {
@@ -100,15 +100,6 @@ extension AutomationInspector {
       return HeadlessRect(origin: hit.hitPosition, size: hit.hitSize)
     }
     return ElementGeometry.ownRect(of: element) ?? hitGeometry(of: element)
-  }
-
-  private static func insideScrollView(_ element: UIElement) -> Bool {
-    var current = element.nearestAncestor(UIElement.self)
-    while let e = current {
-      if e is ScrollView { return true }
-      current = e.nearestAncestor(UIElement.self)
-    }
-    return false
   }
 
   private static func encloses(_ outer: UIElement, _ inner: UIElement) -> Bool {
