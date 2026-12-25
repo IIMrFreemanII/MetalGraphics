@@ -77,8 +77,8 @@ final class AirVolumeTests: XCTestCase {
 
   private func inside(_ p: SIMD3<Int>, _ size: SIMD3<Int>) -> Bool { p.x >= 0 && p.y >= 0 && p.z >= 0 && p.x < size.x && p.y < size.y && p.z < size.z }
 
-  /// What a half float may be off by.
-  private func close(_ a: Float, _ b: Float) -> Bool { abs(a - b) <= 0.001 * abs(b) + 1e-6 }
+  /// What a picture's numbers may be off by: they keep 6 bits after the first, and next to nothing is nothing.
+  private func close(_ a: Float, _ b: Float) -> Bool { abs(a - b) <= 0.0085 * abs(b) + 2.1e-5 }
 
   private func smoking() throws -> (AirBox, AirSolver) {
     let box = try AirBox(size: [4, 2, 2], cell: 2.0 / 64)
@@ -166,7 +166,7 @@ final class AirVolumeTests: XCTestCase {
       forEach([10, 10, 10]) { densest = max(densest, volume.texel(block, low &+ $0 &- 1)) }
       forEach([8, 8, 8]) {
         let p = coarse &* 8 &+ $0
-        densest = max(densest, cells.smoke[cells.index(p.x, p.y, p.z)] * 0.999)
+        densest = max(densest, cells.smoke[cells.index(p.x, p.y, p.z)] * 0.9915 - 2.1e-5)
       }
       if densest > 0 { seen += 1 }
       if most < densest {
@@ -178,6 +178,14 @@ final class AirVolumeTests: XCTestCase {
     XCTAssertGreaterThan(seen, 0)
     XCTAssertEqual(below, 0, "most is below the densest cell by up to \(worst) g/m³")
     XCTAssertEqual(empty, 0, "most is not 0 where there is no brick")
+  }
+
+  /// The last bits are gone, so that it packs well.
+  func testAPictureKeepsSixBits() throws {
+    let volume = contents(try smoking().1.volume())
+    let dense = volume.bricks.values.filter { $0 > 0.001 }
+    XCTAssertGreaterThan(dense.count, 1000)
+    XCTAssertTrue(dense.allSatisfy { $0.bitPattern & 0xF == 0 })
   }
 
   func testAVolumeFromAFunctionIsTheFunctionAtEachMiddle() throws {

@@ -655,6 +655,15 @@ public final class AssemblyPose {
   private let stood: VehiclePlace?
   /// Where the loose things around it are now, in the scene, by their object.
   public private(set) var strewn = [UUID: (position: SIMD3<Float>, rotation: SIMD3<Float>)]()
+  /// Where they are at any tick that its machine has got to, without posing it there. Nil for a later one.
+  public func strewn(at tick: Int) -> [UUID: (position: SIMD3<Float>, rotation: SIMD3<Float>)]? {
+    guard let run, let stood else { return [:] }
+    guard tick <= run.known else { return nil }
+    return Dictionary(uniqueKeysWithValues: zip(surroundings.loose, run.reading(at: tick).reading.loose).map { thing, place in
+      let at = stood.outside(place)
+      return (thing.id, (at.position, euler(at.turn)))
+    })
+  }
   /// Whether its machine began among these surroundings, in this place. Without any, the place does not matter.
   public func fits(_ s: SceneSurroundings, at root: SceneTransform) -> Bool { surroundings == s && (s.isEmpty || run == nil || stood?.root == root) }
   /// What the machine did where it is shown, and which tick that was.

@@ -128,6 +128,21 @@ public struct AirObstacle: Equatable, Sendable {
   }
 }
 
+/// All that a step of the air is told.
+public struct AirInput: Equatable, Sendable {
+  public var weather: AirWeather
+  public var sources: [AirSource]
+  public var obstacles: [AirObstacle]
+  public var fuel: Fuel?
+
+  public init(weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [], fuel: Fuel? = nil) {
+    self.weather = weather
+    self.sources = sources
+    self.obstacles = obstacles
+    self.fuel = fuel
+  }
+}
+
 /// What moves the air and wears the smoke down.
 public struct AirWeather: Codable, Equatable, Sendable {
   /// Metres a second. A box with a floor takes only what goes along the floor.
