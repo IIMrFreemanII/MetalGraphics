@@ -62,11 +62,13 @@ public final class AirSolver {
   private var smoky: [Bool]
   /// The fastest air as of four steps ago, in m/s.
   private var fastest: Float = 0
-  private var amounts = [(AirSource, Float)]()
+  private var amounts = [(source: AirSource, covers: [AirObstacle], volume: Float)]()
   /// The wind of the last step.
   private var gust = SIMD3<Float>.zero
   /// What burnt in the last step.
   private var burns: Fuel?
+  /// The warmth that gas of 1000 kelvins would have to give off in a second for all of it together to give off as much as burns.
+  private var radiates: Float = 0
   private var noiseIsMade = false
 
   private struct Outcome {
@@ -111,7 +113,7 @@ public final class AirSolver {
   deinit { try? wait() }
 
   // The lists as the shaders take them.
-  private struct Step { var box: SIMD4<Float>, cells: SIMD4<Int32>, wind, push, keep: SIMD4<Float>, count: SIMD4<UInt32>, fuel, fire: SIMD4<Float> }
+  private struct Step { var box: SIMD4<Float>, cells: SIMD4<Int32>, wind, push, keep: SIMD4<Float>, count: SIMD4<UInt32>, fuel, fire, glow: SIMD4<Float> }
   private struct Block { var at, of: SIMD4<Int32> }
   private struct Solid {
     var place, turn, size, speed, spin: SIMD4<Float>
@@ -136,11 +138,15 @@ public final class AirSolver {
   private struct Brick { var at: SIMD4<Int32>, to: SIMD4<UInt32> }
 
   /// Works out the air `time` seconds on. It comes back at once, unless the GPU is four steps behind. `fuel` says what the fuel of the sources is; without
-  /// it nothing burns.
+  /// it nothing burns. Where the air goes farther than six cells it takes two or more shorter steps.
   public func step(_ time: Float = AirSolver.tick, weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [],
                    fuel: Fuel? = nil) throws {
     guard sources.count <= Self.most, obstacles.count <= Self.most else { throw EffectError("Air meets at most \(Self.most) objects and \(Self.most) sources.") }
     guard time > 0, time <= 0.1 else { throw EffectError("A step is at most a tenth of a second.") }
+    let parts = min(max(Int((fastest * time / (6 * box.cell)).rounded(.up)), 1), 8)
+    for _ in 0..<parts { try advance(time / Float(parts), weather, sources, obstacles, fuel) }
+  }
+  private func advance(_ time: Float, _ weather: AirWeather, _ sources: [AirSource], _ obstacles: [AirObstacle], _ fuel: Fuel?) throws {
     let frame = frames[steps % Self.ahead]
     try wait(for: frame.value)
     look(at: frame)
@@ -172,7 +178,7 @@ public final class AirSolver {
     let wind = wind(weather, at: seconds)
     let solids = obstacles.map { Solid($0.shape, $0.position, $0.rotation, speed: $0.velocity, spin: $0.spin) }
     let gives = sources.map { s -> Source in
-      let full = amount(s)
+      let full = amount(s, obstacles.filter { simd_distance($0.position, s.position) < $0.shape.reach + s.shape.reach + box.cell })
       return Source(shape: Solid(s.shape, s.position, s.rotation, speed: s.speed),
                     gives: full > 0 ? [s.smoke * time / full, s.heat * 1000 * time / (Self.heatOfAir * full), s.uneven, 0] : .zero,
                     burns: full > 0 && fuel != nil ? [s.fuel * time / full, s.isLit && s.fuel > 0 ? 1 : 0, 0, 0] : .zero)
@@ -258,7 +264,7 @@ public final class AirSolver {
       run.time(1, measures)
       // Forth in one step and back in the next, so that no direction always comes first.
       for (turn, to) in [(0, one), (1, moving), (2, smoke)] {
-        run.textures(speed, [smoke, one, moving][turn], to)
+        run.textures(speed, [smoke, one, moving][turn], to, two)
         run.buffer("ways", 7, offset: 16 * (turn + 3 * (steps % 2)))
         run("carrySmoke", cells)
         run.barrier()
@@ -268,7 +274,7 @@ public final class AirSolver {
 
       run.buffer("sources", 3)
       if fuel != nil {
-        run.textures(smoke, noise, moving)
+        run.textures(smoke, noise, moving, speed)
         run("burn", cells)
         run.barrier()
       } else if solidCount > 0 || !sources.isEmpty {
@@ -331,22 +337,29 @@ public final class AirSolver {
     seconds += Double(time)
   }
 
-  /// The part of the fuel that burns in a second where it could: small eddies need about a thirtieth of one to mix it with the air.
-  private static let quick: Float = 30
+  /// The kelvins of a flame that uses up its fuel and its air and gives none of its heat to anything else.
+  static func hottest(_ fuel: Fuel) -> Float {
+    let heat = max(fuel.heat, 0.01), oxygen: Float = 0.232 * 13.1
+    // Kilojoules for each gram of what is burnt, as kelvins.
+    let full = oxygen / (1 + oxygen / heat) * 1204 * 1000 / heatOfAir
+    return 293 + 2 * full / (1 + (1 + 4 * 1.3e-4 * full).squareRoot())
+  }
 
   private func settings(_ time: Float, _ wind: SIMD3<Float>, _ weather: AirWeather, _ fuel: Fuel?) -> Step {
-    var gives = SIMD4<Float>.zero, fire = SIMD4<Float>.zero
+    var gives = SIMD4<Float>.zero, fire = gives, glow = gives
     if let fuel {
       let heat = max(fuel.heat, 0.01)
-      gives = [heat * (1 - simd_clamp(fuel.radiated, 0, 0.95)) * 1000 / Self.heatOfAir, heat / 13.1, max(fuel.soot, 0), heat / (1000 * time)]
-      // A cell with a flame in it is as hot as the mean of the flame and the air beside it.
-      fire = [1 - exp(-Self.quick * time), 0.5 * (293 + max(fuel.ignition, 293)), exp(-weather.cooling * time), 1]
+      gives = [heat * 1000 / Self.heatOfAir, heat / 13.1, max(fuel.soot, 0), heat / (1000 * time)]
+      // Between hot gas and the cold air beside it fuel catches fire long before the cell that holds both is as hot. In still air the pull of the earth
+      // mixes them.
+      fire = [0.6 * (9.81 / (2 * box.cell)).squareRoot() * time, 293 + 0.25 * max(fuel.ignition - 293, 0), exp(-weather.cooling * time), Self.hottest(fuel)]
+      glow.x = min(radiates * max(fuel.radiated, 0), 4000) * time
     }
     let cooling = fuel == nil ? exp(-weather.cooling * time) : 1
     return Step(box: SIMD4(box.origin, box.cell), cells: SIMD4(SIMD3<Int32>(truncatingIfNeeded: box.cells), Int32(box.closed.rawValue)), wind: SIMD4(wind, time),
          push: [weather.turbulence, 1 / max(weather.turbulenceSize, 0.01), weather.swirl, Float(seconds)],
          keep: [cooling, exp(-weather.fading * time), max(0.02, quiet * fastest), 0.0005], count: [UInt32(truncatingIfNeeded: steps), 0, 0, 0],
-         fuel: gives, fire: fire)
+         fuel: gives, fire: fire, glow: glow)
   }
 
   /// The pressure that lets no air be squeezed, by a multigrid: from the smallest cells down to whole blocks and up again.
@@ -438,6 +451,12 @@ public final class AirSolver {
     reached.withUnsafeMutableBufferPointer { $0.update(repeating: false) }
     smoky.withUnsafeMutableBufferPointer { $0.update(repeating: false) }
     fastest = 0
+    if burns != nil, let sums = frame.contents("sums", of: SIMD4<Float>.self) {
+      var sum = SIMD4<Float>.zero
+      for i in 0..<used.count * 64 { sum += sums[2 * i + 1] }
+      // Megawatts as warmth: all that burns, shared out among the hot cells.
+      radiates = sum.z > 0 ? sum.y * 1e6 / Self.heatOfAir / sum.z : 0
+    }
     for (i, index) in used.enumerated() {
       let h = holds[i], at = tiles.place(index)
       fastest = max(fastest, h.fast)
@@ -483,10 +502,14 @@ public final class AirSolver {
     }
     return s
   }
-  /// The cubic metres of a source as its cells have it, so that exactly as much comes out as asked for.
-  private func amount(_ s: AirSource) -> Float {
-    func same(_ a: AirSource) -> Bool { a.shape == s.shape && a.position == s.position && a.rotation == s.rotation }
-    if let known = amounts.first(where: { same($0.0) }) { return known.1 }
+  /// The cubic metres of a source as its cells have it, without those that an object covers, so that exactly as much comes out as asked for.
+  private func amount(_ s: AirSource, _ covers: [AirObstacle]) -> Float {
+    func same(_ a: AirObstacle, _ b: AirObstacle) -> Bool { a.shape == b.shape && a.position == b.position && a.rotation == b.rotation }
+    let known = amounts.first {
+      $0.source.shape == s.shape && $0.source.position == s.position && $0.source.rotation == s.rotation && $0.covers.count == covers.count
+        && zip($0.covers, covers).allSatisfy(same)
+    }
+    if let known { return known.volume }
     let reach = s.shape.reach + box.cell, h = box.cell
     let low = simd_max(((s.position - reach - box.origin) / h).rounded(.down), .zero)
     let high = simd_min(((s.position + reach - box.origin) / h).rounded(.up), SIMD3<Float>(box.cells))
@@ -496,12 +519,13 @@ public final class AirSolver {
       if size.x * size.y * size.z > 300_000 { sum = s.shape.volume / (h * h * h) } else {
         for z in Int(low.z)..<Int(high.z) { for y in Int(low.y)..<Int(high.y) { for x in Int(low.x)..<Int(high.x) {
           let p = box.origin + h * (SIMD3(Float(x), Float(y), Float(z)) + 0.5)
-          sum += simd_clamp(0.5 - s.shape.distance(s.rotation.inverse.act(p - s.position)) / h, 0, 1)
+          let part = simd_clamp(0.5 - s.shape.distance(s.rotation.inverse.act(p - s.position)) / h, 0, 1)
+          if part > 0, !covers.contains(where: { $0.shape.distance($0.rotation.inverse.act(p - $0.position)) < 0 }) { sum += part }
         } } }
       }
     }
     let volume = sum * h * h * h
-    amounts.append((s, volume))
+    amounts.append((s, covers, volume))
     if amounts.count > 2 * Self.most { amounts.removeFirst() }
     return volume
   }
@@ -676,13 +700,15 @@ public final class AirSolver {
     public var smoke: [Float]
     /// Grams of fuel gas in a cubic metre, and of fuel that has burnt.
     public var fuel, burnt: [Float]
+    /// Megawatts in a cubic metre that the last step burnt. `fill` leaves it out.
+    public var burning: [Float]
     /// Still, clean air.
     public init(_ cells: SIMD3<Int>) {
       self.cells = cells
       let count = cells.x * cells.y * cells.z
       speed = Array(repeating: .zero, count: count)
       warmth = Array(repeating: 0, count: count)
-      (smoke, fuel, burnt) = (warmth, warmth, warmth)
+      (smoke, fuel, burnt, burning) = (warmth, warmth, warmth, warmth)
     }
     public func index(_ x: Int, _ y: Int, _ z: Int) -> Int { x + cells.x * (y + cells.y * z) }
     /// The warmth of gas of so many kelvins. `hotter` in Air.metal goes the other way.
@@ -694,21 +720,22 @@ public final class AirSolver {
   public func read() throws -> Cells {
     try wait()
     let n = box.cells, count = n.x * n.y * n.z
-    guard count <= 32 << 20, let buffer = device.makeBuffer(length: 2 * count * 8, options: .storageModeShared) else { throw EffectError("That is too much to read at once.") }
+    guard count <= 32 << 20, let buffer = device.makeBuffer(length: 3 * count * 8, options: .storageModeShared) else { throw EffectError("That is too much to read at once.") }
     try transfer(buffer) { encoder in
-      for (i, texture) in [speed, smoke].enumerated() {
+      for (i, texture) in [speed, smoke, one].enumerated() {
         encoder.copy(sourceTexture: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: n.x, height: n.y, depth: n.z),
                      destinationBuffer: buffer, destinationOffset: i * count * 8, destinationBytesPerRow: n.x * 8, destinationBytesPerImage: n.x * n.y * 8)
       }
     }
     try wait()
-    let all = UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: SIMD4<Float16>.self), count: 2 * count)
+    let all = UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: SIMD4<Float16>.self), count: 3 * count)
     var out = Cells(n)
     out.speed = all[..<count].map { SIMD3(Float($0.x), Float($0.y), Float($0.z)) }
-    out.warmth = all[count...].map { Float($0.x) }
-    out.smoke = all[count...].map { Float($0.y) }
-    out.fuel = all[count...].map { Float($0.z) }
-    out.burnt = all[count...].map { Float($0.w) }
+    out.warmth = all[count..<2 * count].map { Float($0.x) }
+    out.smoke = all[count..<2 * count].map { Float($0.y) }
+    out.fuel = all[count..<2 * count].map { Float($0.z) }
+    out.burnt = all[count..<2 * count].map { Float($0.w) }
+    if burns != nil { out.burning = all[(2 * count)...].map { Float($0.y) } }
     return out
   }
   /// How the air is in one place.

@@ -22,7 +22,9 @@ struct Step {
   float4 keep;   // what is left of heat and of smoke after a step, the speed below which air counts as still, and the same for smoke
   uint4 count;   // of the steps so far, and over how many cells smoke is shown thinner before an open side
   float4 fuel;   // what a gram of it gives: warmth to a cubic metre, grams of oxygen it takes, grams of soot, and megawatts when it burns in a step
-  float4 fire;   // the part of the fuel that burns in a step where it could, above how many kelvins, what is left of the warmth, and 1 with fire
+  float4 fire;   // how much of the fuel burns in a step in still air, above how many kelvins, what is left of the warmth, and how hot its flame gets at
+                 // most, 0 without fire
+  float4 glow;   // the warmth that gas of 1000 kelvins radiates in a step
 };
 // `at` is the lowest cell and the place in the pressure. `of` is the place among those with weights or -1, then a bit for each obstacle
 // and for each source that is near.
@@ -98,6 +100,31 @@ kernel void clear(Out a [[texture(0)]],Out b [[texture(1)]],Out c [[texture(2)]]
   a.write(n,at); b.write(n,at); c.write(n,at); d.write(n,at); e.write(n,at);
 }
 
+// How far `p` is outside of a shape, in metres. Below 0 inside.
+static float3 turned(float4 q,float3 v) { return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v); }
+static float outside(Solid s,float3 p) {
+  float3 q=turned(float4(-s.turn.xyz,s.turn.w),p-s.place.xyz);
+  if(s.place.w==0) return length(q)-s.size.x;
+  if(s.place.w==1) { float3 d=abs(q)-s.size.xyz; return length(max(d,0.f))+min(max3(d.x,d.y,d.z),0.f); }
+  if(s.place.w==2) { q.y-=clamp(q.y,-s.size.y,s.size.y); return length(q)-s.size.x; }
+  float2 d=float2(length(q.xz)-s.size.x,abs(q.y)-s.size.y);
+  return length(max(d,0.f))+min(max(d.x,d.y),0.f);
+}
+// How far the nearest obstacle is from a place, and how fast it goes there, seen from the wind.
+struct Met { float away; float3 speed; };
+static Met meet(device const Solid* solids,uint bits,float3 p,constant Step& u) {
+  Met m={INFINITY,0};
+  for(;bits;bits&=bits-1) {
+    Solid s=solids[ctz(bits)];
+    float d=outside(s,p);
+    if(d<m.away) m={d,s.speed.xyz+cross(s.spin.xyz,p-s.place.xyz)-u.wind.xyz};
+  }
+  return m;
+}
+static float3 placeOf(int3 at,float3 within,constant Step& u) { return u.box.xyz+u.box.w*(float3(at)+within); }
+static float3 onSide(int a,float k) { float3 in=0.5f; in[a]=k; return in; }
+
+constant float MIXES=0.1f, BURNS=1.6f, STIRS=43;
 // The speed moves along with itself: each cell takes what was where its air comes from. Going forward again from there shows the error of
 // that, and half of it is taken off (MacCormack), as long as the result stays within what the cells around that place had. What moves is
 // `q`, which has the push of the pressure once more: `letGo` says why.
@@ -112,7 +139,25 @@ kernel void carrySpeed(In v [[texture(0)]],In q [[texture(1)]],Out o [[texture(2
   }
   o.write(kept(n,at,0,u),uint3(at));
 }
-kernel void settleSpeed(In v [[texture(0)]],In q [[texture(1)]],In once [[texture(2)]],Out o [[texture(3)]],EVERY) {
+// How much of a cell the eddies that are smaller than it mix with each of its neighbours in a step. How strong they are shows in how much the speed
+// changes from cell to cell (Deardorff's model, as fire researchers use it in the Fire Dynamics Simulator). BURNS says how fast they mix fuel with air,
+// and STIRS how much they push larger ones.
+static float3 inside(In v,int3 at,constant Step& u) {
+  at=clamp(at,0,u.cells.xyz-1);
+  float3 low=v.read(uint3(at)).xyz, high=low;
+  for(int a=0;a<3;a++) { int3 on=at; on[a]++; if(on[a]<u.cells[a]) high[a]=v.read(uint3(on))[a]; else if((u.cells.w>>(2*a+1))&1) high[a]=0; }
+  return 0.5f*(low+high);
+}
+static float mixes(In v,int3 at,constant Step& u) {
+  float3 mid=inside(v,at,u), off=0;
+  for(int a=0;a<3;a++) {
+    int3 d=0;
+    d[a]=1;
+    off[a]=0.5f*mid[a]-0.25f*(inside(v,at-d,u)[a]+inside(v,at+d,u)[a]);
+  }
+  return min(MIXES*length(off)*0.7071f*u.wind.w/u.box.w,0.08f);
+}
+kernel void settleSpeed(In v [[texture(0)]],In q [[texture(1)]],In once [[texture(2)]],Out o [[texture(3)]],device const Solid* solids [[buffer(2)]],EVERY) {
   int3 at=cellOf(blocks,g), most=int3(sizeOf(v))-1;
   Room r=room(u,v);
   float4 n=0;
@@ -126,8 +171,11 @@ kernel void settleSpeed(In v [[texture(0)]],In q [[texture(1)]],In once [[textur
     int3 i=int3(floor(from-0.5f));
     float low=INFINITY, high=-INFINITY;
     for(int k=0;k<8;k++) { float x=q.read(uint3(clamp(i+int3(k&1,(k>>1)&1,k>>2),0,most)))[a]; low=min(low,x); high=max(high,x); }
-    n[a]=better<low || better>high ? now[a] : better;
+    n[a]=better<low || better>high ? (u.fire.w>0 ? clamp(better,low,high) : now[a]) : better;
   }
+  // Nothing mixes into an object.
+  uint near=blocks[g.z/BLOCK].of.y;
+  if(u.fire.w>0 && !(near && meet(solids,near,placeOf(at,0.5f,u),u).away<0)) n.w=mixes(v,at,u);
   o.write(kept(n,at,1,u),uint3(at));
 }
 
@@ -158,29 +206,54 @@ static float4 smokeAt(In s,int3 at,int a,int k,constant Step& u) {
   at[a]+=k;
   return at[a]<0 || at[a]>=u.cells[a] ? 0 : s.read(uint3(at));
 }
-// What comes through the low side of the cell that lies `k` further along, when so much of a cell goes through it.
-static float4 through(In s,int3 at,int a,int k,float much,constant Step& u) {
-  much=clamp(much,-7.9f,7.9f);
-  float part=abs(much), sum=floor(part);
-  int whole=int(sum), way=much>0 ? -1 : 1, first=much>0 ? k-1 : k;
-  float4 x=0;
-  for(int i=0;i<whole;i++) x+=smokeAt(s,at,a,first+way*i,u);
-  part-=sum;
-  // Of the last cell a part, and more or less of it as its neighbours say, but never so that there would be a new peak.
-  int l=first+way*whole;
-  float4 mid=smokeAt(s,at,a,l,u), to=smokeAt(s,at,a,l-way,u)-mid, from=mid-smokeAt(s,at,a,l+way,u);
-  float4 steep=select(0.f,sign(to)*min(min(2*abs(to),2*abs(from)),0.5f*abs(to+from)),to*from>0);
-  return (much>0 ? 1 : -1)*(x+part*(mid+0.5f*(1-part)*steep));
+// How much room the air of a cell takes before a pass, squeezed or stretched by those before it, in cells.
+static float roomOf(float3 low,float3 high,constant Way& w) {
+  float room=1;
+  for(int i=0;i<w.turn;i++) { int k=w.last==0 ? i : 2-i; room=max(room+low[k]-high[k],0.1f); }
+  return room;
 }
-kernel void carrySmoke(In v [[texture(0)]],In s [[texture(1)]],Out o [[texture(2)]],constant Way& w [[buffer(7)]],EVERY) {
+// What comes through the low side of the cell that lies `k` further along, when so much goes through it. `room` is that of the cell itself.
+static float4 through(In v,In s,int3 at,int k,float much,float room,constant Way& w,constant Step& u) {
+  int a=w.axis, way=much>0 ? -1 : 1, l=much>0 ? k-1 : k;
+  float left=min(abs(much),7.9f), sign=much>0 ? 1 : -1;
+  float4 x=0;
+  for(int i=0;i<10 && left>0;i++,l+=way) {
+    int3 there=at;
+    there[a]+=l;
+    if(there[a]<0 || there[a]>=u.cells[a]) break;
+    if(l!=0 && w.turn>0) {
+      float3 low, high;
+      sides(v,there,u,low,high);
+      room=roomOf(low,high,w);
+    }
+    float4 mid=s.read(uint3(there));
+    if(left>=room) { x+=room*mid; left-=room; continue; }
+    // Of the last cell a part, and more or less of it as its neighbours say, but never so that there would be a new peak.
+    float part=left/room;
+    float4 to=smokeAt(s,at,a,l-way,u)-mid, from=mid-smokeAt(s,at,a,l+way,u);
+    float4 steep=select(0.f,metal::sign(to)*min(min(2*abs(to),2*abs(from)),0.5f*abs(to+from)),to*from>0);
+    x+=left*(mid+0.5f*(1-part)*steep);
+    break;
+  }
+  return sign*x;
+}
+kernel void carrySmoke(In v [[texture(0)]],In s [[texture(1)]],Out o [[texture(2)]],In eddies [[texture(3)]],constant Way& w [[buffer(7)]],EVERY) {
   int3 at=cellOf(blocks,g);
   float3 low, high;
   sides(v,at,u,low,high);
   int a=w.axis;
-  float room=1;
-  for(int i=0;i<w.turn;i++) { int k=w.last==0 ? i : 2-i; room+=low[k]-high[k]; }
-  float after=room+low[a]-high[a];
-  float4 x=s.read(uint3(at))*room+through(s,at,a,0,low[a],u)-through(s,at,a,1,high[a],u);
+  float room=roomOf(low,high,w), after=room+low[a]-high[a];
+  float4 x=s.read(uint3(at))*room+through(v,s,at,0,low[a],room,w,u)-through(v,s,at,1,high[a],room,w,u);
+  if(u.fire.w>0) {
+    // Heat and gas mix twice as fast as speed does.
+    float4 mid=s.read(uint3(at));
+    float mine=eddies.read(uint3(at)).w;
+    for(int k=-1;k<2;k+=2) {
+      int3 to=at;
+      to[a]+=k;
+      if(to[a]>=0 && to[a]<u.cells[a]) x+=2*min(mine,eddies.read(uint3(to)).w)*(s.read(uint3(to))-mid);
+    }
+  }
   if(w.turn<2) x/=max(after,0.1f);
   else {
     // At an open side as much air may come in as goes out only elsewhere.
@@ -190,30 +263,6 @@ kernel void carrySmoke(In v [[texture(0)]],In s [[texture(1)]],Out o [[texture(2
   }
   o.write(kept(x,at,2+w.turn,u),uint3(at));
 }
-
-// How far `p` is outside of a shape, in metres. Below 0 inside.
-static float3 turned(float4 q,float3 v) { return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v); }
-static float outside(Solid s,float3 p) {
-  float3 q=turned(float4(-s.turn.xyz,s.turn.w),p-s.place.xyz);
-  if(s.place.w==0) return length(q)-s.size.x;
-  if(s.place.w==1) { float3 d=abs(q)-s.size.xyz; return length(max(d,0.f))+min(max3(d.x,d.y,d.z),0.f); }
-  if(s.place.w==2) { q.y-=clamp(q.y,-s.size.y,s.size.y); return length(q)-s.size.x; }
-  float2 d=float2(length(q.xz)-s.size.x,abs(q.y)-s.size.y);
-  return length(max(d,0.f))+min(max(d.x,d.y),0.f);
-}
-// How far the nearest obstacle is from a place, and how fast it goes there, seen from the wind.
-struct Met { float away; float3 speed; };
-static Met meet(device const Solid* solids,uint bits,float3 p,constant Step& u) {
-  Met m={INFINITY,0};
-  for(;bits;bits&=bits-1) {
-    Solid s=solids[ctz(bits)];
-    float d=outside(s,p);
-    if(d<m.away) m={d,s.speed.xyz+cross(s.spin.xyz,p-s.place.xyz)-u.wind.xyz};
-  }
-  return m;
-}
-static float3 placeOf(int3 at,float3 within,constant Step& u) { return u.box.xyz+u.box.w*(float3(at)+within); }
-static float3 onSide(int a,float k) { float3 in=0.5f; in[a]=k; return in; }
 
 // How much of a source is in the cell at `p`.
 static float part(Source f,float3 p,texture3d<float> noise,constant Step& u) {
@@ -242,9 +291,14 @@ kernel void feed(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],dev
   if(b.of.y && meet(solids,b.of.y,p,u).away<0) x=0;
   s.write(float4(kept(x,at,5,u)),uint3(at));
 }
+// How much more light gas of so many kelvins gives off than the air around takes back, over what it would give off at 1000 kelvins.
+static float glows(float kelvins) {
+  float k=kelvins/1000;
+  return max(k*k*k*k-0.0074f,0.f);
+}
 // The same with fire: fuel comes in too, and burns where it is hot enough and there is oxygen left. It burns as fast as eddies smaller than a cell mix
-// it with the air, which takes them a few steps. What burns gives heat, and what gets hotter swells.
-kernel void burn(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],Out props [[texture(2)]],device const Solid* solids [[buffer(2)]],
+// it with the air. What burns gives heat, and what gets hotter swells. Gas gives heat off as light too, the more by far the hotter it is.
+kernel void burn(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],Out props [[texture(2)]],In eddies [[texture(3)]],device const Solid* solids [[buffer(2)]],
   device const Source* sources [[buffer(3)]],EVERY) {
   Block b=blocks[g.z/BLOCK];
   int3 at=cellOf(blocks,g);
@@ -259,12 +313,12 @@ kernel void burn(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],Out
     lit=lit || (f.burns.y>0 && outside(f.shape,p)<2*u.box.w);
   }
   if(b.of.y && meet(solids,b.of.y,p,u).away<0) { s.write(float4(0),uint3(at)); props.write(half4(0,0,0,AROUND),uint3(at)); return; }
-  float was=AROUND+hotter(x.x), thin=was/AROUND, left=x.x*u.fire.z;
+  float was=AROUND+hotter(x.x), thin=was/AROUND, left=x.x*u.fire.z-min(u.glow.x*glows(was),0.3f*x.x);
   float burnt=0;
   if(x.z>0 && (lit || was>u.fire.y)) {
     // The oxygen of the air that is in the cell, less what has burnt with it.
     float oxygen=0.232f*max(AIR/thin-x.z-x.w,0.f)-u.fuel.y*x.w;
-    burnt=u.fire.x*clamp(oxygen/u.fuel.y,0.f,x.z);
+    burnt=(1-exp(-max(u.fire.x,BURNS/MIXES*eddies.read(uint3(at)).w)))*clamp(oxygen/u.fuel.y,0.f,x.z);
     // Gas that swelled by more than two fifths in a step would leave its cell with more than there is.
     float most=1.4f*was-AROUND, much=most*(1+MORE*most)/thin-left;
     burnt=min(burnt,max(much,0.f)/u.fuel.x);
@@ -274,8 +328,14 @@ kernel void burn(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],Out
   x.z+=in.z-burnt;
   x.w+=burnt;
   // As hot as the same gas gets when nothing holds it in.
-  float full=x.x*thin, now=AROUND+2*full/(1+sqrt(1+4*MORE*full));
-  props.write(half4(float4(now/was-1+in.z/AIR,burnt*u.fuel.w,1-AROUND/now,now)),uint3(at));
+  float full=x.x*thin, now=AROUND+2*full/(1+sqrt(1+4*MORE*full)), swells=now/was-1;
+  // Nothing is hotter than the flame. What a cell has beyond that is gas too much, and goes out.
+  if(now>u.fire.w) {
+    float top=u.fire.w-AROUND;
+    swells=max(swells,0.f)+min(x.x*u.fire.w/(AROUND*top*(1+MORE*top))-1,0.4f);
+    now=u.fire.w;
+  }
+  props.write(half4(float4(swells+in.z/AIR,burnt*u.fuel.w,1-AROUND/now,now)),uint3(at));
   s.write(float4(kept(x,at,5,u)),uint3(at));
 }
 
@@ -292,7 +352,15 @@ kernel void push(In was [[texture(0)]],In s [[texture(1)]],In w [[texture(2)]],t
   int3 at=cellOf(blocks,g);
   Block b=blocks[g.z/BLOCK];
   float dt=u.wind.w;
-  float3 v=was.read(uint3(at)).xyz;
+  float4 old=was.read(uint3(at));
+  float3 v=old.xyz;
+  if(u.fire.w>0) for(int a=0;a<3;a++) for(int k=-1;k<2;k+=2) {
+    int3 to=at;
+    to[a]+=k;
+    if(to[a]<0 || to[a]>=u.cells[a]) continue;
+    float4 x=was.read(uint3(to));
+    v+=0.5f*(old.w+x.w)*(x.xyz-old.xyz);
+  }
   float4 here=s.read(uint3(at)), under=s.read(uint3(at.x,max(at.y-1,0),at.z));
   float warm=max(0.f,0.5f*(here.x+under.x));
   if(u.fire.w>0) { float d=lighterOn(props,at,1,u); v.y+=dt*9.81f*d/(1-d); }
@@ -306,6 +374,12 @@ kernel void push(In was [[texture(0)]],In s [[texture(1)]],In w [[texture(2)]],t
       for(int i=0;i<3;i++) { n+=h*noise.sample(NOISE,(p*f-rate*f*float3(0.3f,1.3f,-0.4f)+3*i)/8).xyz; f*=2; h*=0.7f; }
       v+=dt*in*u.push.x*n*2.2f;
     }
+  }
+  if(u.fire.w>0 && old.w>0) {
+    // Eddies that are too small for the cells also stir those that are not, ten cells wide. Most in the thin gas of the flame, which they rise with.
+    float eddy=old.w*u.box.w/(MIXES*dt), thin=props.read(uint3(at)).z;
+    float3 p=(placeOf(at,0.5f,u)-float3(0,2*u.push.w,0))/(10*u.box.w);
+    v+=dt*min(STIRS*eddy*eddy/u.box.w,60.f)*thin*thin*2.2f*(noise.sample(NOISE,p/8).xyz+0.7f*noise.sample(NOISE,(2*p+3)/8).xyz);
   }
   if(u.push.z>0) {
     int3 low=max(at-1,0), high=min(at+1,int3(sizeOf(w))-1);
@@ -495,7 +569,19 @@ kernel void refine(device float* p [[buffer(5)]],device const float* coarse [[bu
   if(whole>0) p[slot*m*m*m+local]+=sum/whole;
 }
 // One cell for each block, solved in one go by a single group.
-kernel void bottom(device float* p [[buffer(5)]],device const float* b [[buffer(6)]],LEVEL,uint i [[thread_index_in_threadgroup]],uint many [[threads_per_threadgroup]]) {
+kernel void bottom(device float* p [[buffer(5)]],device float* b [[buffer(6)]],constant Step& u [[buffer(0)]],LEVEL,uint i [[thread_index_in_threadgroup]],uint many [[threads_per_threadgroup]]) {
+  if(i==0 && u.fire.w>0 && (u.cells.w&63)==63) {
+    // In a box that is closed all around, gas can only swell where the rest gets squeezed: everywhere alike.
+    bool shut=true;
+    float sum=0;
+    for(uint k=0;k<l.count && shut;k++) {
+      uint slot=blocks[k].at.w;
+      for(int a=0;a<3;a++) shut=shut && near[slot].of[13-NEXT[a]]!=OPEN && near[slot].of[13+NEXT[a]]!=OPEN;
+      sum+=b[slot];
+    }
+    if(shut) for(uint k=0;k<l.count;k++) b[blocks[k].at.w]-=sum/l.count;
+  }
+  threadgroup_barrier(mem_flags::mem_device);
   for(uint round=0;round<2*l.turn;round++) {
     for(uint k=i;k<l.count;k+=many) {
       int3 at=blocks[k].at.xyz/BLOCK;
@@ -536,8 +622,9 @@ kernel void letGo(Both v [[texture(0)]],Out next [[texture(1)]],In props [[textu
 // What a block holds: which neighbours something in it could reach soon, how fast it goes, how dense the smoke is, how hot it is and how high
 // something in it burns.
 struct Holds { atomic_uint air, smoke, fast, dense, hot, flame; };
-// Gas that burns less than this, in megawatts for each cubic metre, or is cooler than this, is not seen as a flame.
-constant float BURNS=0.05f, GLOWS=800;
+// Where a flame is seen: the megawatts for each square metre of it that has fuel on one side and air on the other, and how many kelvins it has. How
+// thin it is does not show in cells, so in each of them it is spread over the whole of it.
+constant float SHEET=0.05f, GLOWS=800;
 kernel void measure(In v [[texture(0)]],In s [[texture(1)]],In props [[texture(2)]],device const Near* near [[buffer(3)]],device const half4* weights [[buffer(4)]],
   device Holds* holds [[buffer(5)]],device float4* sums [[buffer(6)]],threadgroup float4* parts [[threadgroup(0)]],EVERY,
   uint3 group [[threadgroup_position_in_grid]],uint simd [[simdgroup_index_in_threadgroup]],
@@ -561,16 +648,18 @@ kernel void measure(In v [[texture(0)]],In s [[texture(1)]],In props [[texture(2
   float4 is=fire ? props.read(uint3(at)) : 0;
   float gone=edge ? 0 : fire ? (k.of.y ? 0 : d.x+d.y+d.z-is.x*u.box.w/u.wind.w) : all(f.low==1) && all(f.high==1) ? d.x+d.y+d.z : 0;
   float fast=max3(abs(mid.x),abs(mid.y),abs(mid.z));
-  // Something in the outer 12 cells could leave the block before anybody has looked again.
+  // Something in the outer 12 cells could leave the block before anybody has looked again, which is four steps on. What is faster goes farther.
+  float3 far=float3(c)+4*u.wind.w/u.box.w*(mid+u.wind.xyz);
   int3 side=select(int3(0),int3(-1),c<12)+select(int3(0),int3(1),c>=BLOCK-12);
+  side=select(select(side,int3(1),far>BLOCK),int3(-1),far<0);
   uint reach=0;
   for(int n=0;n<8;n++) { int3 o=side*int3(n&1,(n>>1)&1,n>>2); reach|=1u<<(13+o.x+3*o.y+9*o.z); }
   bool smoky=x.y>u.keep.w;
   uint air=simd_or(smoky || abs(x.x)>0.5f || x.z>0.05f || fast>u.keep.z ? reach : 0), smoke=simd_or(smoky ? reach : 0);
   float quickest=simd_max(fast), densest=simd_max(max(x.y,0.f));
   // Added up in the same order every time, so that the same step gives the same bits.
-  float4 part=simd_sum(float4(x.x,x.y,length_squared(mid),gone*gone)), more=fire ? simd_sum(float4(x.z,is.y,0,0)) : 0;
-  float hottest=fire ? simd_max(is.w) : 0, flame=fire ? simd_max(is.y>BURNS && is.w>GLOWS ? (float(at.y)+1)*u.box.w : 0) : 0;
+  float4 part=simd_sum(float4(x.x,x.y,length_squared(mid),gone*gone)), more=fire ? simd_sum(float4(x.z,is.y,glows(is.w),0)) : 0;
+  float hottest=fire ? simd_max(is.w) : 0, flame=fire ? simd_max(is.y*u.box.w>SHEET && is.w>GLOWS ? (float(at.y)+1)*u.box.w : 0) : 0;
   if(simd_is_first()) {
     atomic_fetch_or_explicit(&holds[index].air,air,memory_order_relaxed);
     atomic_fetch_or_explicit(&holds[index].smoke,smoke,memory_order_relaxed);
