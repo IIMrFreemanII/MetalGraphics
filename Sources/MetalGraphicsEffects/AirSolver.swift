@@ -581,6 +581,7 @@ public final class AirSolver {
     public var isFull = false
   }
   /// Waits for the last step and looks at it.
+  /// Before the first step it is empty, whatever `fill` put there.
   public func state() throws -> State {
     try wait()
     var s = State()

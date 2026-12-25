@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 #include <metal_raytracing>
 #include "Hair.h"
+#include "Volume.h"
 using namespace metal;
 using namespace metal::raytracing;
 namespace studio {
@@ -65,6 +66,9 @@ struct Config {
  // the picture shows some: the first pixel and how many. See SmokeVeil.
  uint4 traces; device const Trail* trails; device const float4* smoke; texture3d<float> wisps; uint4 veil;
  device const HairSet* hair;
+ // Smoke that the air carries: `clouds.x` boxes of it, and the first pixel and how many of the picture that could show some. `sides` is
+ // the light of the sky from each of the eight corners of a cube, and `x`, `y` and `z` of a corner are up for bits 0, 1 and 2.
+ device const Volume* volumes; device float4* sides; uint4 clouds,fog;
 };
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
@@ -1202,6 +1206,21 @@ static float3 veiled(float3 shown,Haze h,constant Config& c) {
  if(h.left<0.999f) shown=mix(display(h.light,c.optical.x,c.look.x),shown,h.left);
  return h.fire.x>0 ? 1-(1-saturate(shown))*(1-display(h.fire,c.optical.x,c.look.x)) : shown;
 }
+// What was shown, as `display` got it, as far as that can be told.
+static float3 undisplay(float3 v,float exposure,float tone) {
+ v=linearRGB(v);
+ if(tone>0) {
+  float peak=max3(v.x,v.y,v.z), start=0.76f, room=1-start;
+  if(peak>start) v*=(room*room/(1-min(peak,0.99f))+start-room)/peak;
+  float low=min3(v.x,v.y,v.z);
+  v+=low<0.04f ? 0.4f*sqrt(max(low,0.f))-low : 0.04f;
+ } else v=v/max(1-v,0.01f);
+ return v*exp2(-exposure);
+}
+// Smoke over what the viewport shows already.
+static float3 behind(Cloud a,float3 shown,constant Config& c) {
+ return a.left>0.9995f ? shown : display(a.light+a.left*undisplay(shown,c.optical.x,c.look.x),c.optical.x,c.look.x);
+}
 // Whether a surface mirrors enough for the patterns in its reflection to be seen. How much of what is
 // `away` metres off runs together in it, as a power of two of FINEST.
 static bool mirrors(Mat m,float3 n,float3 view) {
@@ -1301,7 +1320,8 @@ static float powerWeight(float a, float b) {
  a/=scale; b/=scale;
  return a*a/max(a*a+b*b,1e-15f);
 }
-static float3 intersectLights(constant Frame& f,float3 o,float3 d,float limit,float pdf) {
+// `fog` is where smoke ends the way, which hides also the lights that cast no shadow.
+static float3 intersectLights(constant Frame& f,float3 o,float3 d,float limit,float pdf,float fog=0) {
  float3 radiance=0;
  for (uint i=0;i<f.counts.x;++i) {
   Light l=f.lights[i];
@@ -1311,6 +1331,7 @@ static float3 intersectLights(constant Frame& f,float3 o,float3 d,float limit,fl
   if(cosine<=0.00001f) continue;
   float t=dot(o-l.pk.xyz,n)/cosine;
   if(t<=0.0001f || (f.counts.y && l.params.z>0 && t>=limit)) continue;
+  if(AIRY && t>=fog) continue;
   float3 local=o+t*d-l.pk.xyz, x=tangent(n);
   if(abs(dot(local,x))*2>l.params.x || abs(dot(local,cross(n,x)))*2>l.params.y) continue;
   float area=l.params.x*l.params.y;
@@ -1340,11 +1361,12 @@ static float3 through(instance_acceleration_structure scene,constant Frame& f,Hi
  }
  return left*power*(m.sub*(1-m.metal)*saturate(-dot(hit.n,wi))/M_PI_F);
 }
-static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,thread uint& seed,bool preview,bool last=false) {
+static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false) {
  float3 total=0;
  for(uint i=0;i<f.counts.x;i++) {
   Light l=f.lights[i];
   uint samples=preview && l.pk.w==3 ? 9 : 1;
+  float fog=-1;
   for(uint sample=0;sample<samples;sample++) {
   float3 wi=l.dir.xyz, power=linearRGB(l.power.xyz)*l.power.w;
   float dist=INFINITY;
@@ -1367,6 +1389,11 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
     float3 from=DEEP ? hit.p+hit.up+hit.n*hit.lift : hit.p+hit.n*0.0002f;
     float near=DEEP ? hit.lift*0.5f : 0.0001f;
     if(shadowed(scene,from,wi,near,dist-0.0003f)) continue;
+  }
+  if(AIRY) {
+   // For the viewport, the way to the middle of a large light stands for all of its samples.
+   if(!preview) power*=passes(c.volumes,c.clouds.x,hit.p,wi,min(dist,NOTHING),seed);
+   else { if(fog<0) fog=veil(c.volumes,c.clouds.x,hit.p,wi,min(dist,NOTHING)); power*=fog; }
   }
   float pdf;
   Mat eval=m;
@@ -1391,7 +1418,7 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
 }
 
 // Light straight from the lamps onto a hair, as much of it as goes on to where the ray came from.
-static float3 directHair(instance_acceleration_structure scene,constant Frame& f,Strand s,fibre::Fibre b,fibre::Way w,float3 wo,thread uint& seed,bool last) {
+static float3 directHair(instance_acceleration_structure scene,constant Frame& f,Strand s,fibre::Fibre b,fibre::Way w,float3 wo,constant Config& c,thread uint& seed,bool last) {
  float3 total=0;
  for(uint i=0;i<f.counts.x;i++) {
   Light l=f.lights[i];
@@ -1415,7 +1442,33 @@ static float3 directHair(instance_acceleration_structure scene,constant Frame& f
   flow*=power;
   if(max3(flow.x,flow.y,flow.z)<1e-7f) continue;
   if(f.counts.y && l.params.z>0 && shadowed(scene,leaving(s,wi),wi,0,dist-0.0003f)) continue;
+  if(AIRY) flow*=passes(c.volumes,c.clouds.x,s.p,wi,min(dist,NOTHING),seed);
   total+=flow;
+ }
+ return total;
+}
+// Light straight from the lamps onto a grain of smoke, which throws it to all sides alike.
+static float3 directCloud(instance_acceleration_structure scene,constant Frame& f,float3 p,constant Config& c,thread uint& seed,bool last) {
+ float3 total=0;
+ for(uint i=0;i<f.counts.x;i++) {
+  Light l=f.lights[i];
+  float3 wi=l.dir.xyz, power=linearRGB(l.power.xyz)*l.power.w;
+  float dist=NOTHING;
+  if(l.pk.w!=0) {
+   float3 delta=l.pk.xyz-p;
+   if(l.pk.w==3) {
+    float3 t=tangent(wi);
+    float2 at=float2(random(seed)-0.5f,random(seed)-0.5f);
+    delta+=t*at.x*l.params.x+cross(wi,t)*at.y*l.params.y;
+   }
+   dist=max(length(delta),0.001f); wi=delta/dist; power/=dist*dist;
+   if(l.pk.w==2) power*=smoothstep(l.dir.w,l.params.y,dot(-wi,l.dir.xyz));
+   if(l.pk.w==3) power*=saturate(dot(-wi,l.dir.xyz))/M_PI_F;
+  }
+  if(all(power<=0)) continue;
+  if(l.pk.w==3 && !last) power*=powerWeight(dist*dist/(l.params.x*l.params.y*max(1e-6f,dot(-wi,l.dir.xyz))),0.25f/M_PI_F);
+  if(f.counts.y && l.params.z>0 && shadowed(scene,p,wi,0,dist-0.0003f)) continue;
+  total+=power*(0.25f/M_PI_F)*passes(c.volumes,c.clouds.x,p,wi,dist,seed);
  }
  return total;
 }
@@ -1483,7 +1536,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
  float3 col=m.emission+m.albedo;
  if(f.counts.z!=1 && f.counts.z!=3) {
   float3 bumped=LAYERED ? m.n : n;
-  col=m.emission+direct(scene,f,hit,m,view,seed,true);
+  col=m.emission+direct(scene,f,hit,m,view,c,seed,true);
   float3 around=env(SOFT ? normalize(mix(bumped,n,m.sub)) : bumped,c,pixels), diffuse=m.albedo*(1-m.metal)*(1-m.trans);
   // The fibres of cloth in the light from all around, and what they leave for the rest.
   float under=1;
@@ -1504,7 +1557,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
     if(LAYERED && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,away),MIRRORED,c,objects,maps,steps,memory);
     else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
     stain(b,h.p,wide*0.5f,objects[h.id],c);
-    float3 lit=b.emission+direct(scene,f,h,b,-d,seed,true)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
+    float3 lit=b.emission+direct(scene,f,h,b,-d,c,seed,true)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
     if(LAYERED) lit+=env(reflect(d,b.n),c,pixels)*sheen(b,-dot(b.n,d));
     reflected=mix(lit,reflected,m.rough*m.rough);
     if(LAYERED) sharp=mix(lit,sharp,m.coatRough*m.coatRough);
@@ -1522,7 +1575,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
      if(c.memory.w) glance(b,far,view,2*(width+c.look.y*distance(hit.p,far.p)),0,MIRRORED,c,objects,maps,steps,memory);
      else if(cover(b,far,maps,steps)) lay(b,far,objects[far.id],maps,steps+maps[far.id].span.y,axes(far,objects[far.id],maps));
      stain(b,far.p,width,objects[far.id],c);
-     seen=mix(b.emission+direct(scene,f,far,b,view,seed,true)+b.albedo*env(b.n,c,pixels)*(1-b.metal)+env(reflect(-view,b.n),c,pixels)*sheen(b,dot(b.n,view)),seen,m.frost*m.frost);
+     seen=mix(b.emission+direct(scene,f,far,b,view,c,seed,true)+b.albedo*env(b.n,c,pixels)*(1-b.metal)+env(reflect(-view,b.n),c,pixels)*sheen(b,dot(b.n,view)),seen,m.frost*m.frost);
     }
     col+=seen*m.albedo*m.trans*(1-fresnel(F0(m),dot(m.n,view)));
    }
@@ -1718,13 +1771,16 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
  Hit h;
  if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests)) {
   float3 none=float3(0.115f,0.14f,0.18f);
-  output.write(float4(c.traces.y ? veiled(none,haze(o,d,NOTHING,f,c,pixels),c) : none,1),xy);
+  if(c.traces.y) none=veiled(none,haze(o,d,NOTHING,f,c,pixels),c);
+  if(AIRY) none=behind(crosses(c.volumes,c.clouds.x,o,d,NOTHING,c.look.z,c.look.y),none,c);
+  output.write(float4(none,1),xy);
   return;
  }
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
  float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory);
  if(c.traces.y) shown.xyz=veiled(shown.xyz,haze(o,d,distance(o,h.p),f,c,pixels),c);
+ if(AIRY) shown.xyz=behind(crosses(c.volumes,c.clouds.x,o,d,distance(o,h.p),c.look.z,c.look.y),shown.xyz,c);
  output.write(shown,xy);
 }
 
@@ -1767,6 +1823,146 @@ kernel void studioSmoke(constant Frame& f [[buffer(1)]],constant Config& c [[buf
  for(uint i=0;i<words;i++)
   for(uint bits=atomic_load_explicit(&near[i],memory_order_relaxed);bits;bits&=bits-1) through(gone,c.smoke[c.traces.y+32*i+ctz(bits)],o,d,far,c);
  if(gone.sum>=0.001f || gone.fire.x>0) shown.write(float4(veiled(shown.read(xy).xyz,lit(gone,o,d,f,c,pixels),c),1),xy);
+}
+
+// MARK: Smoke that the air carries, in the viewport. Before a picture shows it, these work out how bright the light is in each part of it, on
+// average from all sides: once for all pixels, and again only when the smoke, the lights or the things around it have changed.
+//
+// J = S + w (what J sends from elsewhere). S is the light that comes straight from the lamps, the sky and the things around, and w how much of it
+// a grain throws on. Light comes from the eight corners of a cube, which also a flat side of the smoke gets right, in
+// steps and texels that grow with the way as a cone does. The largest texels are solved first.
+// Every smaller size takes what is further away from those, and what stays in its own texel is solved exactly, so that one pass is enough however
+// dense the smoke is. In even light all of it is exact: white smoke does not show at all.
+
+// How much light smoke takes away on a metre, on average over `cells.w` cells a side.
+kernel void studioThin(device const Volume& air [[buffer(19)]],texture3d<float,access::write> out [[texture(0)]],uint3 g [[thread_position_in_grid]]) {
+ int side=int(air.cells.w/2);
+ float sum=0;
+ // The middle of 8 cells is their average.
+ for(int k=0;k<side;k++) for(int j=0;j<side;j++) for(int i=0;i<side;i++) sum+=dense(air,float3(g*air.cells.w)+2*float3(i,j,k)+1);
+ out.write(float4(sum/float(side*side*side)*air.look.w),g);
+}
+// The next size of texels.
+kernel void studioThinner(texture3d<float,access::read> from [[texture(0)]],texture3d<float,access::write> out [[texture(1)]],uint3 g [[thread_position_in_grid]]) {
+ uint3 last=uint3(from.get_width(),from.get_height(),from.get_depth())-1;
+ float4 sum=0;
+ for(uint k=0;k<8;k++) sum+=from.read(min(2*g+uint3(k&1,(k>>1)&1,k>>2),last));
+ out.write(sum/8,g);
+}
+constant uint CORNERS=8;
+static float3 corner(uint i) { return (float3(i&1,(i>>1)&1,i>>2)*2-1)*0.57735027f; }
+// The light of the sky from the eighth of all directions around each corner.
+kernel void studioSides(constant Config& c [[buffer(9)]],device const Images& pixels [[buffer(11)]],uint i [[thread_position_in_grid]]) {
+ float3 sum=0;
+ for(uint k=0;k<256;k++) {
+  // Even over a sphere, folded into the eighth.
+  float z=(k+0.5f)/256, r=sqrt(1-z*z), a=2.3999632f*k;
+  sum+=env(abs(float3(r*cos(a),r*sin(a),z))*sign(corner(i)),c,pixels);
+ }
+ c.sides[i]=float4(sum/256,1);
+}
+// Larger texels weigh the light by the smoke in it. This much more keeps it known where there is none.
+constant float WISP=1e-4f;
+// How much of the light in a texel gets out of it at once, on average, if smoke takes away `depth` of it on the way through.
+static float escapes(float depth) { return depth<1e-3f ? 1-0.5f*depth : (1-exp(-depth))/depth; }
+// How far a cone goes in one step, and in which texels it does.
+constant float WIDTH=0.35f, GROWS=1.6f;
+struct Cone { float s,part,far; };
+static bool widen(thread Cone& c,float texel,thread float& mid,thread float& part,thread float& size) {
+ if(c.s>=c.far) return false;
+ part=min(c.part,c.far-c.s); mid=c.s+0.5f*part;
+ size=log2(max(WIDTH*mid/texel,1.f));
+ c.s+=part; c.part*=GROWS;
+ return true;
+}
+static float edge(device const Volume& air,float3 at,float3 d) {
+ return max(length(max(float3(air.cells.xyz)/air.box.w-at,at)*abs(d)),1e-3f);
+}
+kernel void studioFirst(STUDIO_ARGS,device const Volume& air [[buffer(19)]],texture3d<float,access::write> out [[texture(0)]],uint3 g [[thread_position_in_grid]]) {
+ float texel=float(air.cells.w)/air.box.w;
+ float3 whole=1/(float3(air.cells.xyz)/air.box.w), at=(float3(g)+0.5f)*texel, p=air.box.xyz+at;
+ // Also around the smoke, for what lies between two texels.
+ if(air.thin.sample(AROUND,at*whole,level(1.5f)).x<=0) { out.write(float4(0),g); return; }
+ float own=air.thin.read(g).x, gone=escapes(own*texel);
+ float3 sum=0;
+ float open=0;
+ uint seed=1;
+ for(uint i=0;i<CORNERS;i++) {
+  float3 d=corner(i), light=c.sides[i].xyz;
+  Cone cone={0.5f*texel,texel,edge(air,at,d)};
+  Hit h;
+  if(trace(scene,p,d,h,v,objects,indices,maps,pixels,parts,rests)) {
+   Mat m=material(objects[h.id],maps[h.id],h,texel,pixels);
+   light=m.emission+direct(scene,f,h,m,-d,c,seed,true)+m.albedo*env(h.n,c,pixels)*(1-m.metal);
+   cone.far=min(cone.far,distance(p,h.p));
+  }
+  float depth=0,mid,part,size;
+  while(widen(cone,texel,mid,part,size)) depth+=part*air.thin.sample(AROUND,(at+d*mid)*whole,level(size)).x;
+  open+=exp(-depth)/CORNERS;
+  sum+=light*exp(-depth)/CORNERS;
+ }
+ for(uint i=0;i<f.counts.x;i++) {
+  Light l=f.lights[i];
+  float3 wi=l.dir.xyz, power=linearRGB(l.power.xyz)*l.power.w;
+  float dist=NOTHING;
+  if(l.pk.w!=0) {
+   float3 delta=l.pk.xyz-p;
+   dist=max(length(delta),0.5f*texel); wi=delta/dist; power/=dist*dist;
+   if(l.pk.w==2) power*=smoothstep(l.dir.w,l.params.y,dot(-wi,l.dir.xyz));
+   if(l.pk.w==3) power*=saturate(dot(-wi,l.dir.xyz))/M_PI_F;
+  }
+  if(all(power<=0) || (f.counts.y && l.params.z>0 && shadowed(scene,p,wi,0,dist-0.0003f))) continue;
+  sum+=power*(0.25f/M_PI_F)*veil(c.volumes,c.clouds.x,p+0.5f*texel*wi,wi,max(dist-0.5f*texel,0.f),0.5f);
+ }
+ out.write(gone*float4(sum,open)*(own+WISP),g);
+}
+// J of one size of texels, from S of that size and J of the larger ones, or with `last` J itself, from all of them. What comes from the sky
+// and the things around leaves the rest of a texel's surroundings to the smoke. Each size sees a different rest, larger ones too little of what
+// is thin beside what is dense, so it is set right by the share that the smallest texels found: else light would be lost with each size.
+kernel void studioAgain(device const Volume& air [[buffer(19)]],constant uint2& which [[buffer(17)]],texture3d<float> first [[texture(0)]],
+ texture3d<float> larger [[texture(1)]],texture3d<float,access::write> out [[texture(2)]],uint3 g [[thread_position_in_grid]]) {
+ uint size=which.x;
+ bool last=which.y&1, alone=which.y&2;
+ float texel=float(air.cells.w<<size)/air.box.w;
+ float3 whole=1/(float3(air.cells.xyz)/air.box.w), at=(float3(g)+0.5f)*texel;
+ float own=air.thin.read(g,size).x;
+ if(last ? air.thin.sample(AROUND,at*whole,level(1.5f)).x<=0 : own<=0) { out.write(float4(0),g); return; }
+ float gone=escapes(own*texel);
+ float3 sum=0;
+ float open=alone ? 1 : 0;
+ if(!alone) for(uint i=0;i<CORNERS;i++) {
+  float3 d=corner(i);
+  Cone cone={0.5f*texel,texel,edge(air,at,d)};
+  float left=1,mid,part,wide;
+  while(left>0.001f && widen(cone,texel,mid,part,wide)) {
+   float3 there=(at+d*mid)*whole;
+   float on=exp(-part*air.thin.sample(AROUND,there,level(size+wide)).x);
+   // `larger` begins at its first size, or at the next.
+   if(!last) wide=max(wide-1,0.f);
+   sum+=left*(1-on)*larger.sample(AROUND,there,level(wide)).xyz/(air.thin.sample(AROUND,there,level(size+wide+(last ? 0 : 1))).x+WISP);
+   left*=on;
+  }
+  open+=left/CORNERS;
+ }
+ float4 straight=first.read(g,size)/(own+WISP);
+ float3 w=air.look.xyz*(saturate(1-straight.w)/max(1-gone*open,1e-4f));
+ float3 light=(straight.xyz+w*gone*sum/CORNERS)/max(1-w*(1-gone),1e-4f);
+ out.write(float4(last ? light : light*(own+WISP),1),g);
+}
+// Smoke over a viewport that is drawn, in front of what the depth says.
+kernel void studioAir(constant Frame& f [[buffer(1)]],constant Config& c [[buffer(9)]],texture2d<float,access::read_write> shown [[texture(0)]],
+ texture2d<float,access::read> depth [[texture(1)]],uint2 at [[thread_position_in_grid]]) {
+ uint2 xy=at+c.fog.xy;
+ float2 uv=(float2(xy)+0.5f)/c.screen.xy;
+ float3 o,d;
+ sightline(uv,f,c,o,d);
+ float z=depth.read(xy).x, far=NOTHING;
+ if(z<1) {
+  float4 p=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,z,1);
+  far=dot(p.xyz/p.w-(o-f.camera.xyz),d);
+ }
+ Cloud a=crosses(c.volumes,c.clouds.x,o,d,far,c.look.z,c.look.y);
+ if(a.left<0.9995f) shown.write(float4(behind(a,shown.read(xy).xyz,c),1),xy);
 }
 
 // The key of a point as `glance` will ask for it. `blur` is 0, or from `blurred`.
@@ -1948,19 +2144,43 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
  }
  float3 sum=0, weight=1; float previousPDF=-1;
  float width=c.look.z, spread=c.look.y, least=0.00015f;
- uint tufts=0;
+ uint tufts=0, clouds=0;
  for(uint bounce=0;bounce<c.sampleInfo.y;bounce++) {
    Hit h;
    Strand s;
    bool tuft=false;
    bool found=HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,c.hair,least)
                     : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? least : 0.00015f);
+   // Where a grain of smoke stops the light before it gets there.
+   float stop=NOTHING;
+   int cloud=AIRY ? meets(c.volumes,c.clouds.x,o,d,found ? distance(o,h.p) : NOTHING,seed,stop) : -1;
    if(c.traces.y) {
-     Haze smoke=haze(o,d,found ? distance(o,h.p) : NOTHING,f,c,pixels);
+     Haze smoke=haze(o,d,AIRY ? stop : found ? distance(o,h.p) : NOTHING,f,c,pixels);
      sum+=weight*((1-smoke.left)*smoke.light+smoke.fire);
      weight*=smoke.left;
    }
-   if(HAIRY ? bounce+tufts>0 : bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF);
+   if(HAIRY || AIRY ? bounce+tufts+clouds>0 : bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF,cloud<0 ? 2*NOTHING : stop);
+   if(AIRY && cloud>=0) {
+     // Light is thrown about many times in white smoke, so these are not counted with the other bounces either.
+     clouds++;
+     o+=d*stop;
+     weight*=c.volumes[cloud].look.xyz;
+     bool enough=clouds>=CLOUD_BOUNCES;
+     sum+=weight*directCloud(scene,f,o,c,seed,enough);
+     float turn=1-2*random(seed);
+     d=sampleDir(d,turn,2*M_PI_F*random(seed));
+     if(enough) { sum+=weight*env(d,c,pixels); break; }
+     previousPDF=0.25f/M_PI_F;
+     least=0;
+     if(LAYERED || PICTURED) { width+=c.look.y*stop; spread=max(spread,0.4f); }
+     if(clouds>4) {
+       float p=min(max3(weight.x,weight.y,weight.z),1.f);
+       if(random(seed)>=p) break;
+       weight/=p;
+     }
+     bounce--;
+     continue;
+   }
    if(!found) { sum+=weight*env(d,c,pixels); break; }
    if(HAIRY && tuft) {
      // Light goes through many hairs before it is lost, so they are not counted with the other bounces.
@@ -1968,7 +2188,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
      fibre::Fibre b=fibreOf(c.hair,s);
      float3 wo=inward(s,-d);
      fibre::Way w=fibre::enter(b,wo);
-     sum+=weight*directHair(scene,f,s,b,w,wo,seed,tufts==HAIR_BOUNCES);
+     sum+=weight*directHair(scene,f,s,b,w,wo,c,seed,tufts==HAIR_BOUNCES);
      if(tufts>=HAIR_BOUNCES) break;
      float pick=random(seed), u=random(seed);
      float3 wi=fibre::scatter(b,w,wo,pick,float2(u,random(seed)));
@@ -1999,7 +2219,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
      if(SOFT && (bounce>2 || !h.front)) m.sub=0;
    }
    stain(m,h.p,max(width,0.012f),objects[h.id],c);
-   sum+=weight*(m.emission+direct(scene,f,h,m,view,seed,false,bounce+1==c.sampleInfo.y));
+   sum+=weight*(m.emission+direct(scene,f,h,m,view,c,seed,false,bounce+1==c.sampleInfo.y));
    if(LAYERED) {
      float a=m.rough*m.rough;
      if(random(seed)<m.trans) {
@@ -2021,7 +2241,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
            weight*=(1-fresnel(F0(m),nv))*((1-m.coat*fresnel(float3(0.04f),nv).x)*(1-above)*m.sub*(1-m.metal)/dive);
            if(!wander(h,m,weight,seed,WORLD)) break;
            n=h.n; m.n=n; m.sub=-1; m.trans=0; m.emission=0;
-           sum+=weight*direct(scene,f,h,m,n,seed,false,bounce+1==c.sampleInfo.y);
+           sum+=weight*direct(scene,f,h,m,n,c,seed,false,bounce+1==c.sampleInfo.y);
            float u=random(seed);
            d=sampleDir(n,sqrt(u),2*M_PI_F*random(seed));
            previousPDF=max(dot(n,d),1e-5f)/M_PI_F;
@@ -2075,7 +2295,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
      o=dot(n,d)>0 ? h.p+h.up+n*h.lift : h.p-n*h.lift;
    } else {
      o=h.p+n*(dot(n,d)>0 ? 0.0002f : -0.0002f);
-     if(HAIRY) least=0.00015f;
+     if(HAIRY || AIRY) least=0.00015f;
    }
    if(bounce>=3) {
      float p=clamp(max3(weight.x,weight.y,weight.z),0.05f,0.95f);
@@ -2108,8 +2328,18 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
    Hit hit;
    Strand s;
    bool tuft=false;
-   if(!(HAIRY ? traceHair(scene,o,d,hit,s,tuft,v,objects,indices,maps,pixels,parts,rests,c.hair,0.00015f)
-              : trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests))) { albedo=tint*env(d,c,pixels); break; }
+   bool found=HAIRY ? traceHair(scene,o,d,hit,s,tuft,v,objects,indices,maps,pixels,parts,rests,c.hair,0.00015f)
+                    : trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests);
+   if(AIRY) {
+     float stop;
+     int cloud=meets(c.volumes,c.clouds.x,o,d,found ? distance(o,hit.p) : NOTHING,seed,stop);
+     if(cloud>=0) {
+       if(!through) { float4 p=f.vp*float4(o+d*stop,1); z=saturate(p.z/p.w); }
+       n=-d; albedo=tint*c.volumes[cloud].look.xyz; gloss=0; rough=1;
+       break;
+     }
+   }
+   if(!found) { albedo=tint*env(d,c,pixels); break; }
    if(HAIRY && tuft) {
      if(!through) { float4 p=f.vp*float4(hit.p,1); z=saturate(p.z/p.w); }
      n=s.side; albedo=tint*exp(-2.5f*sqrt(absorbs(c.hair[s.set],s.hair))); gloss=tint*0.05f; rough=0.45f;
