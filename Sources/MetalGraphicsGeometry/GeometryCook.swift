@@ -8,6 +8,13 @@ public struct StepFault: LocalizedError, Equatable, Sendable {
   public let node: String
   public let title: String
   public let fault: GeometryFault
+
+  init(_ node: GeometryNode, _ fault: GeometryFault) {
+    self.node = node.id
+    title = node.name ?? node.kind.definition.title
+    self.fault = fault
+  }
+
   public var errorDescription: String? { "\(title): \(fault.message)" }
 }
 
@@ -95,13 +102,17 @@ public final class GeometryCook: Sendable {
     for i in first..<steps.count {
       try goOn()
       let step = steps[i], clock = ContinuousClock.now
+      // Who is to blame: the step, or a group that picks for it.
+      var at = step.node
       do {
         var picks = [String: PolyPick](), found = [String: PickReport]()
         for (socket, group) in step.picks.sorted(by: { $0.key < $1.key }) {
+          at = group
           let (pick, report) = try mesh.picked(by: OperationInput(group, mesh, goOn: goOn))
           picks[socket] = pick
           found[socket] = report
         }
+        at = step.node
         let input = OperationInput(step.node, mesh, picks: picks, goOn: goOn)
         mesh = try Profiler.zone("geometry step") { try step.node.kind == .object ? start() : step.node.kind.perform(input) }
         let time = (ContinuousClock.now - clock).components
@@ -111,7 +122,7 @@ public final class GeometryCook: Sendable {
         if i == steps.count - 1 { try mesh.check() }
         keep(numbers[i], mesh, report)
       } catch let fault as GeometryFault {
-        throw StepFault(node: step.node.id, title: step.node.name ?? step.node.kind.definition.title, fault: fault)
+        throw StepFault(at, fault)
       }
     }
     return GeometryResult(mesh: mesh, steps: reports, worked: worked)
@@ -140,7 +151,7 @@ public final class GeometryCook: Sendable {
       }
       guard !current.kind.isSource else { break }
       guard let from = graph.source(of: current.id, "mesh").flatMap({ graph.node($0.node) }) else {
-        throw StepFault(node: current.id, title: current.name ?? current.kind.definition.title, fault: GeometryFault("Nothing leads into it."))
+        throw StepFault(current, GeometryFault("Nothing leads into it."))
       }
       current = from
     }
