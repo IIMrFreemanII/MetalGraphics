@@ -475,6 +475,12 @@ private final class RowsFixture: @unchecked Sendable {
     return editor
   }
 
+  private nonisolated static func named(_ name: String) -> UIElement {
+    let row = ListRow("Twist", selected: false, height: 24, spacing: 8, content: { EmptyElement() })
+    row.setAccessibilityLabel(name)
+    return row
+  }
+
   func testWrappersResolveToTheInnermostAndATypeNarrowsFirst() async throws {
     let fixture = Fixture()
     let scene = RetainedScene("Wrapped", id: "wrapped", defaultSize: CGSize(width: 320, height: 240)) { _ in
@@ -483,6 +489,7 @@ private final class RowsFixture: @unchecked Sendable {
         Text("Row").onTapGesture { fixture.clicks += 1 }.contextMenu { MenuItem("Delete") {} }
         // A list row inside a tappable wrapper: the wrapper is preferred, unless the type is named.
         ListRow("Item", selected: false, height: 24, spacing: 8, content: { EmptyElement() }).onTapGesture {}
+        Self.named("Twist 2")
         Self.notes().frame(width: 200, height: 60)
       }
     }
@@ -494,6 +501,9 @@ private final class RowsFixture: @unchecked Sendable {
     XCTAssertEqual(fixture.clicks, 1)
     // Resolves (no element_not_found): the type is applied before the wrapper is preferred.
     _ = try await backend.execute(["op": "act", "action": "click", "label": "Item", "type": "ListRow"])
+    // A row is called what it says it is.
+    let row = try await backend.execute(["op": "inspect", "label": "Twist 2", "type": "ListRow"])
+    XCTAssertEqual(row["elements"].array?.count, 1)
     // A text editor is named by its label.
     let editor = try await backend.execute(["op": "inspect", "label": "Notes"])
     XCTAssertEqual(editor["elements"].array?.first?["type"], "TextEditor")

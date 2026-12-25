@@ -31,6 +31,9 @@ public class TextField : FormControl, TextInputClient {
   /// filtered as a query is typed. Set by `.onEdit { text in }`.
   public var onEdit: ((String) -> Void)?
 
+  /// Asked for each key before the field takes it: a menu's search leaves the arrows and Return to the menu.
+  var keyFilter: ((KeyPress) -> KeyPress.Result)?
+
   let isSecure: Bool
   /// Characters before the caret.
   public private(set) var caret: Int
@@ -146,6 +149,8 @@ public class TextField : FormControl, TextInputClient {
 
   private func handle(_ press: KeyPress) -> KeyPress.Result {
     guard !self.isDisabled else { return .ignored }
+    // Not while an input method composes: the arrows and Return are its own then.
+    if self.marked == nil, let filter = self.keyFilter, filter(press) == .handled { return .handled }
     if let actions = press.textInput {
       // Tab moves focus, whatever the input method calls it.
       if actions.count == 1, case let .command(name) = actions[0], name == "insertTab:" || name == "insertBacktab:" {
@@ -613,7 +618,7 @@ public final class SecureField : TextField {
 final class FieldBox : UIRenderableElement {
   static let inset = float2(7, 4)
   static let idealWidth: Float = 180
-  static let minWidth: Float = 60
+  static let minWidth: Float = 48
 
   private(set) var position: float2 = .zero
   private(set) var size: float2 = .zero

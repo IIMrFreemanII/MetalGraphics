@@ -77,6 +77,10 @@ nodes, a mesh 4,000,000 points. Welding compares places, not surfaces: a distanc
 
 ## Measured
 
+The renderer keeps each mesh sorted for the graphics card (`GeometryStore`) and sorts again only the one that changed: with one object
+of 100,352 triangles changing beside a million others, a frame takes about 10 ms, where it took 43–45 ms. `workOut(onStep:)` tells which
+step is being worked out, so an app can show progress. `GeometryGraph.duplicate(_:)` copies a step with its pick.
+
 Subdivide, 50,176 quads once: 4 ms, where `SurfaceModel.subdivide` takes 167 ms. Drawing the 200,704 quads that come out: 33 ms.
 
 ## Tests

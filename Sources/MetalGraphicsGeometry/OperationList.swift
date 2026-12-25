@@ -45,6 +45,28 @@ extension GeometryGraph {
     self = next
   }
 
+  /// Puts a step like `row` after it, with its settings, its name and a pick of its own. Returns its id.
+  @discardableResult public mutating func duplicate(_ row: String) throws -> String {
+    guard let old = rows.first(where: { $0.id == row }) else { throw WiredError("There is no operation \"\(row)\" in the list.") }
+    guard old.kind.isStep else { throw WiredError("\"\(old.kind.definition.title)\" starts the list; there is only one.") }
+    var next = self
+    func fill(_ id: String, from node: GeometryNode) throws {
+      for (setting, value) in node.settings { try next.set(id, setting, value) }
+      try next.rename(id, node.name)
+      try next.turn(id, on: !node.isOff)
+    }
+    let id = try next.insert(old.kind, after: row)
+    try fill(id, from: old)
+    for socket in old.kind.definition.inputs where socket.cargo == .pick {
+      guard let from = source(of: row, socket.name), let group = node(from.node) else { continue }
+      let made = try next.add(group.kind)
+      try fill(made, from: group)
+      try next.connect(WiredPort(made, from.socket), WiredPort(id, socket.name))
+    }
+    self = next
+    return id
+  }
+
   /// Puts a row somewhere else in the list, with its settings and its pick.
   public mutating func shift(_ row: String, after other: String) throws {
     guard let node = node(row) else { throw WiredError("There is no operation \"\(row)\".") }

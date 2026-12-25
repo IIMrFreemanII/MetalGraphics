@@ -147,11 +147,14 @@ public enum Streams {
     }
   }
 
+  public static func areInside(_ indices: [UInt32], count: Int) -> Bool {
+    for i in indices where i >= count { return false }
+    return true
+  }
+
   /// Whether the arrays describe triangles: every corner a point, every number finite, no normal without length.
   public static func areValid(_ positions: [SIMD3<Float>], _ normals: [SIMD3<Float>], _ uv: [SIMD2<Float>], _ indices: [UInt32]) -> Bool {
-    let count = UInt32(clamping: positions.count)
-    guard normals.count == positions.count, uv.count == positions.count else { return false }
-    for i in indices where i >= count { return false }
+    guard normals.count == positions.count, uv.count == positions.count, areInside(indices, count: positions.count) else { return false }
     for i in positions.indices {
       let sum = positions[i] * 0 + normals[i] * 0, flat = uv[i] * 0
       guard sum == .zero, flat == .zero, length_squared(normals[i]) > 0 else { return false }

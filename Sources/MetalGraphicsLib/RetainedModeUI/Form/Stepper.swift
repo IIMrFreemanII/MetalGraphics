@@ -1,7 +1,8 @@
 import simd
 
 /// A value stepped down and up with a − and a + button: `Stepper("Lives: \(self.lives)",
-/// value: $lives, in: 1 ... 9)`. Each button dims at its end of the range.
+/// value: $lives, in: 1 ... 9)`. Each button dims at its end of the range. With an empty label it
+/// is the two keys alone, for a row that has its own.
 ///
 /// Works in `Double`; the state keeps its own integer or floating-point type.
 public final class Stepper : FormControl {
@@ -25,6 +26,7 @@ public final class Stepper : FormControl {
     self.range = range
     self.step = step
     self.onValueChange = onValueChange
+    let isAlone = label.isEmpty
     let label = Text(label).font(FormMetrics.font).foregroundColor(FormMetrics.labelColor)
     self.label = label
     let (decrement, increment) = (self.decrement, self.increment)
@@ -32,8 +34,10 @@ public final class Stepper : FormControl {
     let down = HittableView(onTap: nil) { decrement.overlay { minus } }
     let up = HittableView(onTap: nil) { increment.overlay { plus } }
     super.init(content: HStack(spacing: FormMetrics.labelSpacing) {
-      label
-      Spacer()
+      if !isAlone {
+        label
+        Spacer()
+      }
       Background(FormMetrics.fillColor, in: .rect(cornerRadius: 6)) {
         // The fill shows round and between the keys, outlining them.
         HStack(spacing: 1) { down; up }.padding(1)

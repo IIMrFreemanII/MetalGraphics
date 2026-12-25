@@ -32,8 +32,7 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     self.indices = indices
     self.copies = copies
     self.uv = uv.isEmpty ? Array(repeating: .zero, count: positions.count) : uv
-    guard !positions.isEmpty, !indices.isEmpty, indices.count % 3 == 0,
-      indices.allSatisfy({ Int($0) < positions.count })
+    guard !positions.isEmpty, !indices.isEmpty, indices.count % 3 == 0, Streams.areInside(indices, count: positions.count)
     else { throw StudioError.invalid("Invalid triangle indices.") }
     if normals.isEmpty {
       var ns = [SIMD3<Float>](repeating: .zero, count: positions.count)

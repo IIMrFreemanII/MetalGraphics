@@ -75,6 +75,7 @@ public final class ListRow : SingleChildElement {
   public private(set) var detail: String?
   public private(set) var status: ListRowStatus?
 
+  private var accessibilityLabel: String?
   private let face: ListRowFace
   private let labelStyle: TextStyleElement
   private let stack: HStack
@@ -187,6 +188,11 @@ public final class ListRow : SingleChildElement {
   func addTrailing(_ element: UIElement) {
     self.trailing = element
     self.stack.applyContent(self.labelledContent())
+  }
+
+  /// Names it to automation, where what the row shows says too much or too little; nothing is drawn.
+  public func setAccessibilityLabel(_ value: String) {
+    self.accessibilityLabel = value.isEmpty ? nil : value
   }
 
   /// The label in the tertiary colour, for an item that is hidden; its detail keeps its own.
@@ -499,6 +505,7 @@ public final class KindBadge : UIRenderableElement {
   }
 }
 
-extension ListRow: AutomationSelectable {
+extension ListRow: AutomationLabelled, AutomationSelectable {
+  package var automationLabel: String? { self.accessibilityLabel }
   package var automationSelected: Bool { self.isSelected }
 }

@@ -260,6 +260,9 @@
   transition: transform var(--mg-motion-interaction-duration) var(--mg-motion-interaction-easing);
 }
 .mg-toggle[aria-checked="true"]::after { transform: translateX(16px); }
+.mg-toggle-small { width: 30px; height: 18px; border-radius: 9px; }
+.mg-toggle-small::after { width: 14px; height: 14px; border-radius: 7px; }
+.mg-toggle-small[aria-checked="true"]::after { transform: translateX(12px); }
 .mg-toggle:focus-visible { outline: none; box-shadow: 0 0 0 3.5px var(--mg-color-focus-ring); }
 .mg-toggle:disabled,
 .mg-toggle[data-state="disabled"] { opacity: 0.4; }
