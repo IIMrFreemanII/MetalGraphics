@@ -285,6 +285,8 @@ public final class SceneGPU {
   private(set) var geometryBuilds = 0
   /// How many times the last frame worked on relief.
   private(set) var reliefDispatches = 0
+  /// How often the materials' programs have been made, and how often controls have only written numbers in one.
+  var materialWrites: (made: Int, driven: Int) { (Int(cache?.generation ?? 0), cache?.driven ?? 0) }
   private var rigidPipeline: (any MTLComputePipelineState)?
   public private(set) var rigidDispatches = 0
   private var sceneAS: (any MTLAccelerationStructure)?
@@ -522,7 +524,7 @@ public final class SceneGPU {
     for i in changed {
       let asset = cache.relief[i], object = scene.objects[asset.object]
       let relief = object.material.relief!, scale = simd_abs(object.transform.scale), kept = asset.key.relief!.scale
-      let program = try relief.program(object.material.graph, pictures)
+      let program = try relief.program(object.material.graph?.driven(by: object.driven), pictures)
       jobs.append(ReliefJob(
         base: [UInt32(cut.vertices), UInt32(cut.rests), UInt32(cut.indices), UInt32(cut.remap)],
         more: [UInt32(cut.local), UInt32(cut.batches), UInt32(asset.patches.lowerBound), UInt32(steps.count)],
@@ -2521,7 +2523,11 @@ private final class StudioResources {
     var relief: MaterialRelief?
     var numbers: SIMD8<Float>
     var soft: SIMD16<Float>
-    init(_ m: SceneMaterial) {
+    /// What controls had set of it. Not part of `matches`: it only changes numbers.
+    var driven: [String: Float]?
+    init(_ o: SceneObject) {
+      let m = o.material
+      driven = o.driven
       graph = m.graph
       relief = m.relief
       numbers = Self.numbers(m)
@@ -2539,6 +2545,11 @@ private final class StudioResources {
   }
   private var looks = [Look]()
   private var programs: (any MTLBuffer)?
+  /// The programs that controls set numbers of. Each belongs to one object. The steps are those of every program, kept only for these.
+  private var driving = [(object: Int, rows: Range<Int>)]()
+  private var steps = [MaterialStep]()
+  /// How often a program has been written over because controls moved.
+  private(set) var driven = 0
   private let fades = BumpFades()
   /// Whether any object needs the shaders with patterns and layers.
   var layered: Bool { variant.kind != .plain }
@@ -2670,10 +2681,12 @@ private final class StudioResources {
       if world.w != 0 { world.x |= 1 << 31 }
       // Row 0 is never a program, so an offset of 0 says there is none.
       var steps = [MaterialStep(code: .zero, data: .zero)]
-      var known = [SurfaceKey: SIMD3<UInt32>]()
-      var bumped = [(row: UInt32, key: BumpFades.Key, object: Int)]()
+      var known = [SurfaceKey: SIMD3<UInt32>](), alone = [SIMD3<UInt32>]()
+      driving.removeAll()
+      // `from` is the program that its table is measured with.
+      var bumped = [(row: UInt32, from: UInt32, key: BumpFades.Key, object: Int)]()
       var soft = false, sticks = false
-      looks = scene.objects.map { Look($0.material) }
+      looks = scene.objects.map(Look.init)
       let cuts = Dictionary(relief.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
       for (index, o) in scene.objects.enumerated() {
         var textured = o.material.graph?.isMapped == true
@@ -2683,15 +2696,27 @@ private final class StudioResources {
           if record.w != 0 { textured = true }
         }
         var program = SIMD3<UInt32>.zero
-        if let key = SurfaceKey(o.material) {
-          if let old = known[key] { program = old } else {
+        if let key = SurfaceKey(o.material, o.driven) {
+          let drives = key.graph?.isDriven == true
+          if !drives, let old = known[key] { program = old } else {
             let made = try key.program(pictures ?? [:])
             if made.height != 0 || made.steps[0].code.w != 0 {
-              bumped.append((UInt32(steps.count), BumpFades.Key(made, key.graph!), index))
+              var measured = made, from = UInt32(steps.count)
+              if drives {
+                // The table is that of the look at rest, whatever controls have set by now: a pose looks the same however it came about.
+                let rest = SurfaceKey(o.material)!
+                measured = try rest.program(pictures ?? [:])
+                if let old = known[rest] { from = old.x } else {
+                  known[rest] = [from, measured.surface, measured.height]
+                  steps += measured.steps
+                }
+              }
+              bumped.append((UInt32(steps.count), from, BumpFades.Key(measured, key.graph!), index))
             }
             program = [UInt32(steps.count), made.surface, made.height]
+            if drives { driving.append((index, steps.count..<(steps.count + made.steps.count))) }
             steps += made.steps
-            known[key] = program
+            if drives { alone.append(program) } else { known[key] = program }
             soft = soft || made.steps[0].code.y & 2 != 0
           }
         }
@@ -2710,20 +2735,43 @@ private final class StudioResources {
           sticks = true
         } else { records.append([0, 0, textured ? 1 : 0, 0]) }
       }
-      let numbers = try fades.numbers(bumped.map { ($0.key, $0.object, spans[keys[$0.object]]!.count / 3) }, device)
+      let numbers = try fades.numbers(bumped.map { ($0.key, $0.object, spans[keys[$0.object]]!.count / 3, $0.from) }, device)
       for (one, number) in zip(bumped, numbers) { steps[Int(one.row)].code.z = number }
       images = nil
       maps = try sharedBuffer(records,device:device)
       programs = try sharedBuffer(steps,device:device)
+      self.steps = driving.isEmpty ? [] : steps
       variant = StudioVariant(
-        sticks || scene.objects.contains { $0.material.relief != nil } ? .deep : known.isEmpty ? .plain : .layered,
+        sticks || scene.objects.contains { $0.material.relief != nil } ? .deep : known.isEmpty && alone.isEmpty ? .plain : .layered,
         pictured: pictures?.isEmpty == false, soft: soft)
-      programmed = known.values.contains { $0.y >> 16 != 0 || $0.z >> 16 != 0 }
+      programmed = (Array(known.values) + alone).contains { $0.y >> 16 != 0 || $0.z >> 16 != 0 }
       generation &+= 1
       versions = ids
+    } else {
+      try drive(scene, device)
     }
     func bind(_ b: any MTLBuffer,_ index:Int) { slot.use(b); slot.table.setAddress(b.gpuAddress,index:index) }
     bind(maps!,10); bindPictures(slot,11); bind(programs!,14)
+  }
+  /// Writes what controls have set anew over the constants of the programs it belongs to. A program keeps its length, so nothing
+  /// else changes, and the points that the viewport remembers of other surfaces stay good.
+  private func drive(_ scene: RenderScene, _ device: any MTLDevice) throws {
+    var written = false
+    for (object, rows) in driving {
+      let o = scene.objects[object]
+      guard o.driven != looks[object].driven, let key = SurfaceKey(o.material, o.driven) else { continue }
+      var made = try key.program(pictures ?? [:]).steps
+      guard made.count == rows.count else { throw StudioError.invalid("The material of \(o.name) changed its shape while controls moved it.") }
+      let old = steps[rows.lowerBound].code
+      made[0].code.x |= (old.x >> 1 &+ 1) << 1
+      made[0].code.z = old.z
+      steps.replaceSubrange(rows, with: made)
+      looks[object].driven = o.driven
+      written = true
+      driven += 1
+    }
+    // A frame in flight keeps the old ones.
+    if written { programs = try sharedBuffer(steps, device: device) }
   }
   /// Fills the tables of bumps that are new. After `bindMaterials`, before anything is shaded.
   func encodeFades(_ slot: FrameSlot, _ library: any MTLLibrary, _ device: any MTLDevice) throws {
@@ -2748,6 +2796,8 @@ private final class BumpFades {
   private struct Job {
     var out: UInt64
     var object, triangles: UInt32
+    /// Where the program starts.
+    var row, spare: UInt32
   }
   static let widths = 16
   private var known = [Key: UInt32]()
@@ -2757,7 +2807,7 @@ private final class BumpFades {
   private var pipeline: (any MTLComputePipelineState)?
 
   /// The number of each one's table. Number 0 is none.
-  func numbers(_ list: [(key: Key, object: Int, triangles: Int)], _ device: any MTLDevice) throws -> [UInt32] {
+  func numbers(_ list: [(key: Key, object: Int, triangles: Int, row: UInt32)], _ device: any MTLDevice) throws -> [UInt32] {
     if known.count + list.count >= room {
       // An edit by hand leaves a table behind for every step of it. A frame in flight keeps the old ones.
       known.removeAll()
@@ -2770,7 +2820,7 @@ private final class BumpFades {
       if let number = known[one.key] { return number }
       let number = UInt32(known.count + 1)
       known[one.key] = number
-      waiting.append(Job(out: tables.gpuAddress + UInt64(Int(number) * Self.widths * 8), object: UInt32(one.object), triangles: UInt32(one.triangles)))
+      waiting.append(Job(out: tables.gpuAddress + UInt64(Int(number) * Self.widths * 8), object: UInt32(one.object), triangles: UInt32(one.triangles), row: one.row, spare: 0))
       return number
     }
   }

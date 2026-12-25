@@ -105,11 +105,11 @@ final class AssemblyShapeTests: XCTestCase {
   func testAmountsAddMultiplyAndStop() throws {
     let slots = ["a": 0, "b": 1]
     func drive(_ c: String, _ gain: Float, _ offset: Float = 0) -> (slot: Int, drive: Drive) { (slots[c]!, Drive(c, gain: gain, offset: offset)) }
-    let one = ShapeDrive(name: "", by: [drive("a", 30), drive("b", -10)], times: [], within: 0...35, about: nil, side: nil)
+    let one = DriveSum(by: [drive("a", 30), drive("b", -10)], times: [], within: 0...35)
     XCTAssertEqual(one.amount([1, 1], at: 0), 20)
     XCTAssertEqual(one.amount([1, -1], at: 0), 35)
     XCTAssertEqual(one.amount([0, 1], at: 0), 0)
-    let two = ShapeDrive(name: "", by: [drive("a", 1)], times: [drive("b", -1, 1)], within: nil, about: nil, side: nil)
+    let two = DriveSum(by: [drive("a", 1)], times: [drive("b", -1, 1)], within: nil)
     XCTAssertEqual(two.amount([0.5, 0.25], at: 0), 0.375)
   }
 

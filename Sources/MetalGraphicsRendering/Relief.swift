@@ -802,11 +802,18 @@ struct ReliefLook: Equatable {
   let graph: MaterialGraph?
   let relief: MaterialRelief
   let scale: SIMD3<Float>
+  /// What controls have set of the material. Only what reaches the height moves points.
+  let driven: [String: Float]?
 
   init?(_ o: SceneObject) {
     guard let relief = o.material.relief else { return nil }
     graph = o.material.graph
+    driven = o.driven
     self.relief = relief
     scale = simd_abs(o.transform.scale)
+  }
+  static func == (a: Self, b: Self) -> Bool {
+    guard a.relief == b.relief, a.scale == b.scale, a.graph == b.graph else { return false }
+    return a.driven == b.driven || a.graph?.raised.allSatisfy { a.driven?[$0] == b.driven?[$0] } != false
   }
 }

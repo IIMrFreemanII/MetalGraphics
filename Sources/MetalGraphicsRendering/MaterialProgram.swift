@@ -19,11 +19,12 @@ struct SurfaceKey: Hashable {
   let sheenColor, reach: SIMD3<Float>
   let relief: MaterialRelief?
 
-  init?(_ m: SceneMaterial) {
+  /// `driven` holds what controls have set of the graph's `driven` nodes.
+  init?(_ m: SceneMaterial, _ driven: [String: Float]? = nil) {
     let patterned = m.graph?.isPatterned == true
     guard patterned || m.relief != nil || (m.coat ?? 0) > 0 || (m.anisotropy ?? 0) > 0 || (m.transmissionRoughness ?? 0) > 0
       || (m.sheen ?? 0) > 0 || (m.subsurface ?? 0) > 0 else { return nil }
-    graph = patterned ? m.graph : nil
+    graph = patterned ? m.graph?.driven(by: driven) : nil
     coat = m.coat ?? 0
     coatRoughness = m.coatRoughness ?? 0.03
     anisotropy = m.anisotropy ?? 0
@@ -57,10 +58,12 @@ struct SurfaceKey: Hashable {
   /// the shader runs at two more points to find the slope of small bumps. A part's rows are its
   /// constants and then its steps; `surface` and `height` hold both counts, the steps shifted by 16.
   ///
-  /// `pictures` numbers the pictures the shader has at hand.
+  /// `pictures` numbers the pictures the shader has at hand. Whatever sets a `driven` node, the program keeps its length and
+  /// its order: only constants change.
   func program(_ pictures: [UUID: UInt32] = [:]) throws -> (steps: [MaterialStep], surface: UInt32, height: UInt32) {
     let length = simd_length(grain)
     var steps = [
+      // The bits of x above the first count how often controls have set it anew, for the points the viewport remembers.
       MaterialStep(code: [turned ? 1 : 0, 0, 0, 0], data: [coat, coatRoughness, anisotropy, transmissionRoughness]),
       MaterialStep(code: soft, data: SIMD4(length > 0 ? grain / length : [1, 0, 0], 0)),
     ]
@@ -123,13 +126,43 @@ extension MaterialGraph.Node.Kind {
 extension MaterialGraph.Node {
   /// An `image` without a picture is as even as a plain colour.
   var isPattern: Bool { kind == .image ? image != nil : kind.isPattern }
+  /// Between which numbers a `driven` one stays.
+  var limits: ClosedRange<Float> {
+    let from = settings?["from"] ?? 0, to = settings?["to"] ?? 1
+    return min(from, to)...max(from, to)
+  }
+  /// The name under which controls set it.
+  var driver: String? { kind == .driven ? label ?? id : nil }
   /// A picture that follows the mesh's texture coordinates.
   var isMapped: Bool { kind == .image && image != nil && (settings?["lay"] ?? 0).rounded() == Float(PatternLay.mapped.rawValue) }
 }
 
 extension MaterialGraph {
-  /// Whether any node varies across the surface.
-  public var isPatterned: Bool { nodes.contains { $0.isPattern } }
+  /// Whether the shader has to work it out: a node varies across the surface, or with the controls of an assembly.
+  public var isPatterned: Bool { nodes.contains { $0.isPattern || $0.kind == .driven } }
+  /// What controls can set of it: the names of its `driven` nodes.
+  public var drivers: [String] { nodes.compactMap(\.driver) }
+  var isDriven: Bool { nodes.contains { $0.kind == .driven } }
+  /// The same graph with the numbers that controls have set in it.
+  func driven(by values: [String: Float]?) -> MaterialGraph {
+    guard let values, isDriven else { return self }
+    var next = self
+    for i in next.nodes.indices {
+      if let name = next.nodes[i].driver, let v = values[name] { next.nodes[i].value = SIMD3(repeating: v) }
+    }
+    return next
+  }
+  /// The names of what is driven and reaches the height.
+  var raised: Set<String> {
+    let table = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    var found = Set<String>(), seen = Set<String>(), waiting = nodes.filter(\.kind.isSurface).compactMap { $0.inputs["height"] }
+    while let id = waiting.popLast() {
+      guard seen.insert(id).inserted, let n = table[id] else { continue }
+      if let name = n.driver { found.insert(name) }
+      waiting += n.inputs.values
+    }
+    return found
+  }
   /// Whether the texture coordinates of the mesh matter to it.
   var isMapped: Bool { nodes.contains { $0.isMapped } }
 
@@ -146,6 +179,8 @@ private struct MaterialCompiler {
   private let surfaceNode: MaterialGraph.Node
   private let typical: [String: SIMD3<Float>]
   private let depth: [String: Int]
+  /// The nodes that depend on one that is driven.
+  private let moved: Set<String>
   private let pictures: [UUID: UInt32]
 
   init(_ graph: MaterialGraph, _ pictures: [UUID: UInt32] = [:]) throws {
@@ -157,11 +192,12 @@ private struct MaterialCompiler {
     table = nodes
     surfaceNode = node
     // Also finds missing nodes and cycles, so that the walks below end.
-    var values = [String: SIMD3<Float>](), depths = [String: Int]()
+    var values = [String: SIMD3<Float>](), depths = [String: Int](), moved = Set<String>()
     func measure(_ id: String) -> Int {
       if let d = depths[id] { return d }
-      let d = 1 + (nodes[id]!.inputs.values.map(measure).max() ?? 0)
+      let n = nodes[id]!, d = 1 + (n.inputs.values.map(measure).max() ?? 0)
       depths[id] = d
+      if n.kind == .driven || n.inputs.values.contains(where: moved.contains) { moved.insert(id) }
       return d
     }
     for id in node.inputs.values {
@@ -170,6 +206,7 @@ private struct MaterialCompiler {
     }
     typical = values
     depth = depths
+    self.moved = moved
   }
 
   /// The order of `Socket` in the shader.
@@ -178,15 +215,15 @@ private struct MaterialCompiler {
     "anisotropy", "transmissionRoughness", "normal", "sheen", "sheenRoughness", "subsurface",
   ]
 
-  /// Whether any of these sockets varies.
+  /// Whether any of these sockets varies, or is driven.
   func drives(_ sockets: [String]) -> Bool {
     var varied = [String: Bool]()
-    return sockets.contains { surfaceNode.inputs[$0].map { varies($0, &varied) } == true }
+    return sockets.contains { surfaceNode.inputs[$0].map { moved.contains($0) || varies($0, &varied) } == true }
   }
   func surface() throws -> Part {
     var varied = [String: Bool]()
     let links = Self.order.enumerated().compactMap { i, name in
-      surfaceNode.inputs[name].flatMap { varies($0, &varied) ? (i, $0) : nil }
+      surfaceNode.inputs[name].flatMap { moved.contains($0) || varies($0, &varied) ? (i, $0) : nil }
     }
     return try steps(links, masks: true)
   }
@@ -196,7 +233,8 @@ private struct MaterialCompiler {
     return try steps([(Self.order.count, id)], masks: false)
   }
 
-  /// The least and the most the height can be, from what each node can give.
+  /// The least and the most the height can be, from what each node can give. What is driven counts with all it can become,
+  /// so that relief keeps its depth while controls move it.
   func heightRange() throws -> ClosedRange<Float>? {
     var varied = [String: Bool]()
     guard let id = surfaceNode.inputs["height"], varies(id, &varied) else { return nil }
@@ -208,7 +246,7 @@ private struct MaterialCompiler {
       func read(_ key: String) -> Reach { n.inputs[key].map(reach) ?? (.zero, .zero) }
       func hull(_ v: [SIMD3<Float>]) -> Reach { (v.dropFirst().reduce(v[0], simd_min), v.dropFirst().reduce(v[0], simd_max)) }
       let r: Reach
-      if varied[id] != true && !varies(id, &varied) { r = (typical[id] ?? .zero, typical[id] ?? .zero) } else {
+      if !moved.contains(id) && varied[id] != true && !varies(id, &varied) { r = (typical[id] ?? .zero, typical[id] ?? .zero) } else {
         switch n.kind {
         case .position: r = (SIMD3(repeating: -.infinity), SIMD3(repeating: .infinity))
         case .corners, .edges, .facing: r = (typical[id] ?? .zero, typical[id] ?? .zero)
@@ -222,6 +260,13 @@ private struct MaterialCompiler {
           let a = read("a"), b = read("b"), f = read("factor")
           let low = min(max(f.low.x, 0), 1), high = min(max(f.high.x, 0), 1)
           r = hull([a.low + (b.low - a.low) * low, a.low + (b.low - a.low) * high, a.high + (b.high - a.high) * low, a.high + (b.high - a.high) * high])
+        case .dot:
+          let a = read("a"), b = read("b")
+          let ends = [a.low * b.low, a.low * b.high, a.high * b.low, a.high * b.high], each = hull(ends)
+          r = (SIMD3(repeating: each.low.sum()), SIMD3(repeating: each.high.sum()))
+        case .driven:
+          let ends = n.limits
+          r = (SIMD3(repeating: ends.lowerBound), SIMD3(repeating: ends.upperBound))
         case .minimum: r = (simd_min(read("a").low, read("b").low), simd_min(read("a").high, read("b").high))
         case .maximum: r = (simd_max(read("a").low, read("b").low), simd_max(read("a").high, read("b").high))
         case .power:
@@ -290,12 +335,13 @@ private struct MaterialCompiler {
       if let r = places[id] { return r }
       guard let n = table[id] else { throw StudioError.invalid("Missing node \(id).") }
       if constant(id) {
-        let v = typical[id]!
-        if let row = rows[v] { return row }
+        let v = typical[id]!, own = moved.contains(id)
+        // What is driven has a row of its own: it may be equal to another number now and not a moment later.
+        if !own, let row = rows[v] { return row }
         guard constants.count < 127 else { throw StudioError.invalid("This material has too many constants.") }
         let row = 0x80 | UInt32(constants.count)
         constants.append(.init(code: .zero, data: SIMD4(v, 0)))
-        rows[v] = row
+        if own { places[id] = row } else { rows[v] = row }
         return row
       }
       func setting(_ i: Int) -> Float {
@@ -334,6 +380,7 @@ private struct MaterialCompiler {
         result.append(.init(
           code: [pictures[picture.id] ?? 0, UInt32(role), 0, 0],
           data: [setting(2).rounded(), setting(3) * .pi / 180, setting(5), Float(picture.height) / Float(picture.width)]))
+      case .dot: result.append(.init(code: [23, r, sources, 0], data: .zero))
       case .add: result.append(.init(code: [6, r, sources, 0], data: .zero))
       case .subtract: result.append(.init(code: [7, r, sources, 0], data: .zero))
       case .multiply: result.append(.init(code: [8, r, sources, 0], data: .zero))
@@ -399,6 +446,10 @@ extension MaterialGraph {
     case .bands: v = SIMD3(repeating: n.settings?["fill"] ?? 0.5)
     case .knurl: v = SIMD3(repeating: 0.4)
     case .weave: v = SIMD3(repeating: 0.6)
+    case .driven:
+      let limits = n.limits
+      v = SIMD3(repeating: min(limits.upperBound, max(limits.lowerBound, n.value.x)))
+    case .dot: v = SIMD3(repeating: simd_dot(read("a"), read("b")))
     case .add: v = read("a") + read("b")
     case .subtract: v = read("a") - read("b")
     case .multiply: v = read("a") * read("b")

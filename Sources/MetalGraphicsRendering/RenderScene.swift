@@ -166,6 +166,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   /// What the operations have put on it: other objects, many times.
   public var copies: [ObjectCopies] = []
   public internal(set) var deformation: VertexMotion?
+  /// What the controls of an assembly set of its material: the `driven` nodes of the graph, by name. Set by a pose, never saved.
+  public internal(set) var driven: [String: Float]?
   /// Objects with an equal body move together, as the parts on one joint of an assembly do. The renderer
   /// traces them as one shape, which is much quicker than one by one. It checks that they do stay together.
   /// Set by a pose, never saved.
@@ -435,7 +437,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...7).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...8).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -478,11 +480,21 @@ public struct RenderScene: Equatable, Sendable {
     }
   }
 
+  /// Whether a material has nodes that an app from before version 8 does not know.
+  private var isDriven: Bool {
+    func driven(_ material: SceneMaterial) -> Bool { material.graph?.nodes.contains { $0.kind == .driven || $0.kind == .dot } == true }
+    return objects.contains { object in
+      driven(object.material) || object.assembly.map { assembly in
+        (assembly.materials ?? [:]).values.contains(where: driven) || assembly.definition.materials.values.contains(where: driven)
+      } == true
+    }
+  }
+
   public func save(to url: URL) throws {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }
