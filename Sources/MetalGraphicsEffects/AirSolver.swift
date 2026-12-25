@@ -1,9 +1,7 @@
 import Foundation
 import Metal
 import os
-#if MG_PROFILER
 import ProfilerRuntime
-#endif
 import simd
 
 /// Air that flows and carries heat and smoke, worked out on the GPU step by step. docs/Effects.md says how.
@@ -212,7 +210,12 @@ public final class AirSolver {
     let ways = try frame.room("ways", 6, of: SIMD4<Int32>.self, device)
     for i in 0..<6 { ways[i] = [Int32(i < 3 ? i : 5 - i), Int32(i % 3), i < 3 ? 0 : 1, 0] }
 
-    run.time(0, measuresPasses)
+    #if MG_PROFILER
+    let measures = measuresPasses || Profiler.isRecording
+    #else
+    let measures = measuresPasses
+    #endif
+    run.time(0, measures)
     if !noiseIsMade {
       run.textures(noise)
       run("makeNoise", [64, 64, 64])
@@ -252,7 +255,7 @@ public final class AirSolver {
       run.textures(speed, moving, one, two)
       run("settleSpeed", cells)
       run.barrier()
-      run.time(1, measuresPasses)
+      run.time(1, measures)
       // Forth in one step and back in the next, so that no direction always comes first.
       for (turn, to) in [(0, one), (1, moving), (2, smoke)] {
         run.textures(speed, [smoke, one, moving][turn], to)
@@ -260,7 +263,7 @@ public final class AirSolver {
         run("carrySmoke", cells)
         run.barrier()
       }
-      run.time(2, measuresPasses)
+      run.time(2, measures)
       swap(&speed, &two)
 
       run.buffer("sources", 3)
@@ -278,7 +281,7 @@ public final class AirSolver {
       run("push", cells)
       run.barrier()
       swap(&speed, &two)
-      run.time(3, measuresPasses)
+      run.time(3, measures)
 
       run.buffer("near", 3)
       run.textures(speed)
@@ -292,19 +295,19 @@ public final class AirSolver {
       run.textures(speed, moving)
       run("letGo", cells)
       run.barrier()
-      run.time(4, measuresPasses)
+      run.time(4, measures)
 
       run.textures(speed, smoke)
       run.buffer("holds", 5)
       run.buffer("sums", 6)
       encoder.setThreadgroupMemoryLength(1024, index: 0)
       run("measure", cells)
-      run.time(5, measuresPasses)
+      run.time(5, measures)
     }
     encoder.endEncoding()
     ended = true
     submitted = true
-    commit(frame, times: measuresPasses && count > 0)
+    commit(frame, times: measures && count > 0)
     steps += 1
     seconds += Double(time)
   }
@@ -542,6 +545,12 @@ public final class AirSolver {
         mach_timebase_info(&info)
         let ticks = { (seconds: Double) -> UInt64 in UInt64(max(seconds, 0) * 1e9 * Double(info.denom) / Double(info.numer)) }
         Profiler.gpuPass(isStep ? "air" : "smoke to bricks", start: ticks(feedback.gpuStartTime), end: ticks(feedback.gpuEndTime), window: 0)
+        var from = feedback.gpuStartTime
+        for (name, title) in zip(AirFrame.parts, AirFrame.titles) {
+          guard let part = passes[name] else { continue }
+          Profiler.gpuPass(title, start: ticks(from), end: ticks(from + part / 1000), window: 0)
+          from += part / 1000
+        }
       }
       #endif
       outcome.withLock {

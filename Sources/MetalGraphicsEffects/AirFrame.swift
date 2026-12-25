@@ -33,6 +33,8 @@ final class AirPipelines: @unchecked Sendable {
 final class AirFrame: @unchecked Sendable {
   /// The parts of a step, between the times that are taken.
   static let parts = ["move speed", "move smoke", "push", "pressure", "measure"]
+  /// The same as the profiler shows them.
+  static let titles: [StaticString] = ["air: move speed", "air: move smoke", "air: push", "air: pressure", "air: measure"]
 
   let allocator: any MTL4CommandAllocator
   let command: any MTL4CommandBuffer

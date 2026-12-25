@@ -104,6 +104,10 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 `MetalGraphicsHair` holds hair as data and draws nothing; `MetalGraphicsRendering` traces it (`Shaders/HairFibre.h`, `Shaders/Hair.h`, `SceneHair`). A scene without hair must keep its pictures bit for bit. Guide, measurements: `docs/Hair.md`. A change to it runs `python3 Tools/test.py MetalGraphicsHairTests MetalGraphicsRenderingTests.HairTracingTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
 
+## Effects
+
+`MetalGraphicsEffects` works out air that carries smoke and heat on the GPU (`AirSolver`, `Shaders/Air.metal`) and holds how an effect is made (`EffectGraph`). It draws nothing; `MetalGraphicsRendering` shows it (`Shaders/Volume.h`, `SceneSmoke`). The same box and steps must give the same bits, and a scene without effects must keep its pictures bit for bit. Guide, measurements, limits: `docs/Effects.md`. A change to it runs `python3 Tools/test.py MetalGraphicsEffectsTests MetalGraphicsRenderingTests.AirSmokeGPUTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
+
 ## Agent module
 
 The Renderer's and the Storybook's Claude agents run on `MetalGraphicsAgent` (Foundation only) and `MetalGraphicsAgentUI` (the chat panel). An app adopts it with an `AgentSessionHost` and an `AgentPanelHost`. Guide: `docs/AgentModule.md`; tools plan: `docs/AgentToolsPlan.md`.
