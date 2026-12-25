@@ -54,6 +54,7 @@ extension Geometry {
   }
 
   public func parameters(_ overrides: [String: Double] = [:]) throws -> [Dimension] {
+    guard quads == nil else { throw GeometryInputError.unlaid }
     try copies?.validate()
     if let modelData {
       guard let surface else { throw GeometryInputError.topology }
