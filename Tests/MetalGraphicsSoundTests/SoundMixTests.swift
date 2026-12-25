@@ -9,7 +9,7 @@ import simd
 final class SoundMixTests: XCTestCase {
   func testAMixIsAsItReallyIsUntilItIsSet() throws {
     var mix = SoundMix()
-    XCTAssertEqual(SoundGroup.allCases.map(mix.gain), [Float](repeating: 1, count: 8))
+    XCTAssertEqual(SoundGroup.allCases.map(mix.gain), [Float](repeating: 1, count: SoundGroup.allCases.count))
     mix[.exhaust].level = -6
     mix[.wind].muted = true
     mix[.gears].level = 40

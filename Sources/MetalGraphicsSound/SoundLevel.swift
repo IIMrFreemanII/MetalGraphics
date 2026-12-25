@@ -1,7 +1,7 @@
 import Foundation
 
-/// Brings real pressures to what loudspeakers can give, as a camera's exposure does with light: by how loud it is, slowly, and by at most 30 dB. What is still too
-/// loud is held back just before it comes.
+/// Brings real pressures to what loudspeakers can give, as a camera's exposure does with light: by how loud it is, and slowly. A fire at night is heard as well as an
+/// engine. What is still too loud is held back just before it comes.
 public struct SoundLevel: Sendable {
   /// Whether it follows the loudness. Else 100 dB always come out the same.
   public var automatic = true
@@ -9,7 +9,9 @@ public struct SoundLevel: Sendable {
   public var volume: Float = 1
 
   /// The loudness lies at 20 dB below full. Between these, in dB, all is brought there.
-  private static let loud = 110.0, quiet = 80.0, still = 100.0
+  private static let loud = 110.0, quiet = 25.0, still = 100.0
+  /// Below this in dB it follows much more slowly, so that what an engine leaves behind as it stops is not lifted up.
+  private static let calm = 80.0
   /// What 1 Pa becomes, in dB, so that a sound of this level lies 20 dB below full.
   private static func gain(_ level: Double) -> Double { -20 - (level + 20 * log10(Air.quiet)) }
   private static let ahead = 48, ceiling: Float = 0.89
@@ -55,13 +57,13 @@ public struct SoundLevel: Sendable {
     }
     let time = Double(count) / Air.rate, fresh = sum / Double(count * sound.count)
     // In the first moments a short while must do for the mean.
-    let audible = fresh > 1e-8
+    let audible = fresh > 1e-13
     if audible { heard += count }
     let known = Double(heard) / Air.rate
     meanSquare += (fresh - meanSquare) * (1 - exp(-time / min(0.4, max(0.02, known / 3))))
     if audible || now == nil {
       let wanted = Self.gain(automatic ? min(Self.loud, max(Self.quiet, loudness)) : Self.still), was = now ?? wanted
-      let pace = known < 0.4 || !automatic ? 0.05 : wanted < was ? 0.2 : 2.5
+      let pace = known < 0.4 || !automatic ? 0.05 : wanted < was ? 0.2 : was < Self.gain(Self.calm) ? 2.5 : 10
       now = was + (wanted - was) * (1 - exp(-time / pace))
     }
     let to = Float(gain), from = applied == 0 ? to : applied, step = (to - from) / Float(count)

@@ -216,7 +216,7 @@ public final class AirSolver {
     let holds = try frame.room("holds", max(1, count), of: Holds.self, device)
     for i in 0..<count { holds[i] = Holds(air: 0, smoke: 0, fast: 0, dense: 0, hot: 0, flame: 0, fire: 0) }
     _ = try frame.room("sums", max(1, count) * 128, of: SIMD4<Float>.self, device)
-    (frame.used, frame.share, frame.ends) = (used, fuel == nil ? nil : share, ends)
+    (frame.used, frame.share, frame.ends) = (used, fuel == nil ? 0 : share, ends)
     let constants = try frame.room("step", 1, of: Step.self, device)
     constants[0] = settings(time, wind, weather, fuel)
     (burns, gust) = (fuel, wind)
@@ -699,7 +699,7 @@ public final class AirSolver {
     return s
   }
   /// What was burnt in each call of `step` that nobody was told of yet, in kilowatts, as far as it is known by now: the last few steps are still on their way.
-  /// Whoever makes a sound of it asks for it after every step. Steps without a fuel are not in it.
+  /// Whoever makes a sound of it asks for it after every step. A step without a fuel gives 0.
   public func takeBurnt() -> [Float] {
     note()
     defer { burnt.removeAll(keepingCapacity: true) }
@@ -729,7 +729,7 @@ public final class AirSolver {
       s.squeezed = sum.z > 0 ? Float((sum.w / sum.z).squareRoot()) : 0
       found = s
       guard let share = frame.share else { continue }
-      part += share * s.burning
+      if share > 0 { part += share * s.burning }
       if frame.ends {
         burnt.append(Float(part))
         part = 0
