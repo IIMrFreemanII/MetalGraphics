@@ -25,6 +25,13 @@ The first version for apps in repositories of their own.
 restored stays and is still named. A launcher's first `launch` removes `MetalGraphicsMCP-<UUID>` folders that no running session uses and
 nothing changed for 6 hours, unless they hold a chat, with any state saved in them: give `state save` a `path` to keep one. `docs/Automation.md`.
 
+### Operations on a mesh
+
+A scene object can keep a list of operations (`SceneObject.operations`): subdivide, smooth, twist, bend, mirror, array, unwrap and more,
+each with settings that can be changed later. New products `MetalGraphicsGeometry` (the mesh, the steps, `GeometryCook`) and
+`MetalGraphicsNodes` (nodes and wires as data). Call `workOut()` off the main thread. A scene file with operations has version 7; others
+are as before. `docs/Operations.md`.
+
 ### Quads along the form
 
 `Geometry.inQuads(edge:along:around:)` asks for a closed surface in quads whose rows follow its outlines, creases and limbs. An app

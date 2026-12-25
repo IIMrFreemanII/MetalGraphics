@@ -1,0 +1,222 @@
+import Foundation
+import MetalGraphicsNodes
+import ProfilerRuntime
+import Synchronization
+
+/// Which step could not be done, and why.
+public struct StepFault: LocalizedError, Equatable, Sendable {
+  public let node: String
+  public let title: String
+  public let fault: GeometryFault
+
+  init(_ node: GeometryNode, _ fault: GeometryFault) {
+    self.node = node.id
+    title = node.name ?? node.kind.definition.title
+    self.fault = fault
+  }
+
+  public var errorDescription: String? { "\(title): \(fault.message)" }
+}
+
+/// How much of what was picked by hand is still there.
+public struct PickReport: Equatable, Sendable {
+  public let found, wanted: Int
+  public init(found: Int, wanted: Int) {
+    self.found = found
+    self.wanted = wanted
+  }
+}
+
+/// What a step gave.
+public struct StepReport: Equatable, Sendable {
+  public let points, faces: Int
+  /// How long it took when it was worked out; a kept result keeps its time.
+  public let seconds: Double
+  /// What the wires into its other sockets picked, by the socket's name: how many elements, and what was lost of a pick by hand.
+  public let picks: [String: PickReport]
+}
+
+public struct GeometryResult: Sendable {
+  public let mesh: PolyMesh
+  /// Of every step on the way, by its node.
+  public let steps: [String: StepReport]
+  /// How many steps had to be worked out; the others were kept from before.
+  public let worked: Int
+}
+
+/// Works graphs out and keeps what every step gave, so that a change repeats only what comes after it. Works on the thread that
+/// calls it; several may call at once. The same graph and start give the same mesh, bit for bit.
+public final class GeometryCook: Sendable {
+  public static let shared = GeometryCook()
+
+  /// What a result depends on. Two equal keys have the same result.
+  private struct Key: Hashable {
+    let id: String, kind: OperationKind
+    let settings: [String: WiredValue]
+    let start: String
+    let mesh: Int
+    let picks: [String: [String: WiredValue]]
+  }
+  private struct Kept {
+    let mesh: PolyMesh
+    let report: StepReport
+    let bytes: Int
+    var used: Int
+  }
+  private struct Store {
+    var numbers: [Key: Int] = [:]
+    var kept: [Int: Kept] = [:]
+    var bytes = 0, clock = 0, next = 1
+  }
+  private let store = Mutex(Store())
+  private let mostBytes: Int
+
+  /// The oldest results go when all together take more than `mostBytes`.
+  public init(mostBytes: Int = 1 << 30) { self.mostBytes = mostBytes }
+
+  public var bytes: Int { store.withLock { $0.bytes } }
+  public func forget() { store.withLock { $0 = Store() } }
+
+  /// The mesh that reaches Output, or the one that `node` gives. `start` is the object's own mesh and `startKey` says which one
+  /// it is: another key for every other mesh. Throws a `StepFault`, a `WiredError`, or what `goOn` throws.
+  public func cook(_ graph: GeometryGraph, startKey: String = "", at node: String? = nil,
+                   goOn: @escaping () throws -> Void = { try Task.checkCancellation() },
+                   start: () throws -> PolyMesh) throws -> GeometryResult {
+    let steps = try way(in: graph, to: node)
+    // Numbers first, from the start on; then only what comes after the last result that is still there.
+    var numbers = [Int](), before = 0
+    for step in steps {
+      let picks = Dictionary(uniqueKeysWithValues: step.picks.map { ($0.key, $0.value.settings) })
+      let key = Key(id: step.node.id, kind: step.node.kind, settings: step.node.settings,
+                    start: step.node.kind == .object ? startKey : "", mesh: before, picks: picks)
+      before = number(key)
+      numbers.append(before)
+    }
+    var reports = [String: StepReport](), first = 0, mesh = PolyMesh(points: [], faces: [])
+    for i in steps.indices {
+      guard let kept = recall(numbers[i]) else { continue }
+      reports[steps[i].node.id] = kept.report
+      (mesh, first) = (kept.mesh, i + 1)
+    }
+    let worked = steps.count - first
+    for i in first..<steps.count {
+      try goOn()
+      let step = steps[i], clock = ContinuousClock.now
+      // Who is to blame: the step, or a group that picks for it.
+      var at = step.node
+      do {
+        var picks = [String: PolyPick](), found = [String: PickReport]()
+        for (socket, group) in step.picks.sorted(by: { $0.key < $1.key }) {
+          at = group
+          let (pick, report) = try mesh.picked(by: OperationInput(group, mesh, goOn: goOn))
+          picks[socket] = pick
+          found[socket] = report
+        }
+        at = step.node
+        let input = OperationInput(step.node, mesh, picks: picks, goOn: goOn)
+        mesh = try Profiler.zone("geometry step") { try step.node.kind == .object ? start() : step.node.kind.perform(input) }
+        let time = (ContinuousClock.now - clock).components
+        let report = StepReport(points: mesh.pointCount, faces: mesh.faceCount, seconds: Double(time.seconds) + Double(time.attoseconds) * 1e-18, picks: found)
+        reports[step.node.id] = report
+        // The last one is checked before anyone gets it.
+        if i == steps.count - 1 { try mesh.check() }
+        keep(numbers[i], mesh, report)
+      } catch let fault as GeometryFault {
+        throw StepFault(at, fault)
+      }
+    }
+    return GeometryResult(mesh: mesh, steps: reports, worked: worked)
+  }
+
+  private struct Step {
+    let node: GeometryNode
+    let picks: [String: GeometryNode]
+  }
+
+  /// The steps from the source to a node, or to Output, without those that are switched off.
+  private func way(in graph: GeometryGraph, to node: String?) throws -> [Step] {
+    guard let end = node.map({ graph.node($0) }) ?? graph.nodes.first(where: { $0.kind == .output }) else {
+      throw WiredError(node.map { "There is no node \"\($0)\"." } ?? "The operations have no Output.")
+    }
+    guard end.kind != .group else { throw WiredError("A Group gives a pick, not a mesh.") }
+    var steps = [Step](), current = end, seen: Set<String> = []
+    while true {
+      guard seen.insert(current.id).inserted else { throw WiredError("The wires go in a circle.") }
+      if current.kind != .output, !current.isOff || current.kind.isSource {
+        var picks = [String: GeometryNode]()
+        for socket in current.kind.definition.inputs where socket.cargo == .pick {
+          if let from = graph.source(of: current.id, socket.name).flatMap({ graph.node($0.node) }), !from.isOff { picks[socket.name] = from }
+        }
+        steps.append(Step(node: current, picks: picks))
+      }
+      guard !current.kind.isSource else { break }
+      guard let from = graph.source(of: current.id, "mesh").flatMap({ graph.node($0.node) }) else {
+        throw StepFault(current, GeometryFault("Nothing leads into it."))
+      }
+      current = from
+    }
+    return steps.reversed()
+  }
+
+  private func number(_ key: Key) -> Int {
+    store.withLock { store in
+      if let number = store.numbers[key] { return number }
+      // A long drag makes many keys; without their results they are worth nothing.
+      if store.numbers.count > 20_000 { store.numbers = store.numbers.filter { store.kept[$0.value] != nil } }
+      defer { store.next += 1 }
+      store.numbers[key] = store.next
+      return store.next
+    }
+  }
+
+  private func recall(_ number: Int) -> Kept? {
+    store.withLock { store in
+      store.clock += 1
+      store.kept[number]?.used = store.clock
+      return store.kept[number]
+    }
+  }
+
+  private func keep(_ number: Int, _ mesh: PolyMesh, _ report: StepReport) {
+    let bytes = mesh.bytes
+    guard bytes <= mostBytes else { return }
+    store.withLock { store in
+      store.clock += 1
+      if let old = store.kept[number] { store.bytes -= old.bytes }
+      store.kept[number] = Kept(mesh: mesh, report: report, bytes: bytes, used: store.clock)
+      store.bytes += bytes
+      while store.bytes > mostBytes, let oldest = store.kept.min(by: { $0.value.used < $1.value.used }) {
+        store.bytes -= oldest.value.bytes
+        store.kept[oldest.key] = nil
+      }
+    }
+  }
+}
+
+extension OperationKind {
+  /// The work of one step. `object` is the caller's: it has the mesh.
+  func perform(_ x: OperationInput) throws -> PolyMesh {
+    switch self {
+    case .cube: try PolyMesh.cube(x)
+    case .sphere: try PolyMesh.sphere(x)
+    case .cylinder: try PolyMesh.cylinder(x)
+    case .torus: try PolyMesh.torus(x)
+    case .grid: try PolyMesh.grid(x)
+    case .subdivide: try x.mesh.subdivided(x, creases: x.picks["creases"])
+    case .smooth: try x.mesh.smoothed(x)
+    case .normals: x.mesh.sharpened(x)
+    case .flip: x.mesh.flipped()
+    case .transform: try x.mesh.transformed(x)
+    case .twist: try x.mesh.twisted(x)
+    case .bend: try x.mesh.bent(x)
+    case .taper: try x.mesh.tapered(x)
+    case .lattice: try x.mesh.inLattice(x)
+    case .noise: try x.mesh.roughened(x)
+    case .mirror: try x.mesh.mirrored(x)
+    case .array: try x.mesh.arrayed(x)
+    case .unwrap: try x.mesh.unwrapped(x)
+    case .project: try x.mesh.projected(x)
+    case .object, .group, .output: x.mesh
+    }
+  }
+}
