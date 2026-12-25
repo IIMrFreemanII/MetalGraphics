@@ -8,6 +8,8 @@ public struct OperationInput {
   public let mesh: PolyMesh
   /// What the wires into its other sockets pick, by the socket's name. A socket without a wire is not here.
   public let picks: [String: PolyPick]
+  /// The values that wires into its other sockets bring, by the socket's name: one number for each element.
+  public let masks: [String: PolyColumn]
   /// The other object's mesh, in this one's own measure, for a step that uses one.
   public let other: PolyMesh?
   /// The objects that are copied, by the setting that names each, for a step that sets copies.
@@ -21,11 +23,12 @@ public struct OperationInput {
   /// Its part of the identities it makes.
   public let operation: UInt64
 
-  public init(_ node: GeometryNode, _ mesh: PolyMesh, picks: [String: PolyPick] = [:], other: PolyMesh? = nil, models: [String: CopyModel] = [:], frame: GeometryFrame = GeometryFrame(),
+  public init(_ node: GeometryNode, _ mesh: PolyMesh, picks: [String: PolyPick] = [:], masks: [String: PolyColumn] = [:], other: PolyMesh? = nil, models: [String: CopyModel] = [:], frame: GeometryFrame = GeometryFrame(),
               goOn: @escaping () throws -> Void = {}, note: @escaping (String) -> Void = { _ in }) {
     self.node = node
     self.mesh = mesh
     self.picks = picks
+    self.masks = masks
     self.other = other
     self.models = models
     self.frame = frame
@@ -46,8 +49,21 @@ public struct OperationInput {
   /// 0, 1 or 2 for x, y or z.
   public func axis(_ setting: String = "axis") -> Int { ["x": 0, "y": 1, "z": 2][text(setting)] ?? 1 }
 
-  /// How much each point takes part: 1 in the pick, fading to 0 over the Soft Edge around it, along the surface. Nil: all of them fully.
-  public func weights() -> [Float]? { picks["only"].map { mesh.weights($0, soft: float("soft")) } }
+  /// How much each point is picked: 1 in the pick, fading to 0 over the Soft Edge around it, along the surface. Nil: all of them fully.
+  func pickWeights() -> [Float]? { picks["only"].map { mesh.weights($0, soft: float("soft")) } }
+
+  /// The mask on some elements, never below 0 or above 1. Nil without a wire.
+  public func mask(on domain: PolyDomain, _ topology: @autoclosure () -> PolyTopology) -> [Float]? {
+    masks["mask"].map { mesh.values(of: $0, on: domain, topology()).map { min(1, max(0, $0)) } }
+  }
+  func mask(on domain: PolyDomain) -> [Float]? { mask(on: domain, PolyTopology(mesh)) }
+
+  /// How much each point takes part: as it is picked, times the mask. Nil: all of them fully.
+  public func weights() -> [Float]? {
+    let picked = pickWeights()
+    guard let mask = mask(on: .point) else { return picked }
+    return picked.map { zip($0, mask).map(*) } ?? mask
+  }
 
   /// The points moved, each some way there: as much as it takes part. The shading follows the new shape.
   public func moving(_ place: (Int, SIMD3<Float>) -> SIMD3<Float>) -> PolyMesh {

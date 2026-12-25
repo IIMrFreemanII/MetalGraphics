@@ -42,9 +42,13 @@ extension PolyMesh {
 
   func extruded(_ x: OperationInput) throws -> PolyMesh {
     let distance = x.double("distance"), rows = x.int("segments"), each = x.flag("each")
-    let topology = PolyTopology(self), chosen = faces(x, topology)
+    let topology = PolyTopology(self), mask = x.mask(on: .face, topology)
+    var chosen = faces(x, topology)
+    // Where the mask is 0 nothing goes out, so nothing gets sides without height.
+    if let mask { for f in chosen.indices where mask[f] <= 0 { chosen[f] = false } }
     guard distance != 0, chosen.contains(true) else { return self }
     let bundle = bundles(chosen, each: each, topology)
+    var parts = [(sum: Double, many: Double)](repeating: (0, 0), count: mask == nil ? 0 : corners.count)
     var rim = [Bool](repeating: false, count: corners.count), onRim = rim
     var normals = [[SIMD3<Double>]](repeating: [], count: corners.count)
     // Points that something still holds where they are.
@@ -58,6 +62,7 @@ extension PolyMesh {
       let area = SIMD3<Double>(areaVector(f)), length = simd_length(area)
       for c in face(f) {
         if length > 0 { normals[Int(bundle[c])].append(area / length) }
+        if let mask { parts[Int(bundle[c])].sum += Double(mask[f]); parts[Int(bundle[c])].many += 1 }
         guard Self.isRim(c, chosen, each: each, topology) else { continue }
         rim[c] = true
         let n = Int(topology.next[c])
@@ -77,7 +82,8 @@ extension PolyMesh {
     var start = [Int32](repeating: -1, count: corners.count), made = [Int: Int]()
     for c in corners.indices where bundle[c] == Int32(c) {
       let p = Int(corners[c])
-      let way = SIMD3<Float>(Self.offset(normals[c].map { ($0, 1) }) * distance)
+      let part = mask == nil ? 1 : parts[c].sum / max(parts[c].many, 1)
+      let way = SIMD3<Float>(Self.offset(normals[c].map { ($0, 1) }) * (distance * part))
       if onRim[c] || held[p] {
         // Several bundles at one point are told apart by their count.
         let count = made[p, default: 0]

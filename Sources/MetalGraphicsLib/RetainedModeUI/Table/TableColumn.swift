@@ -35,6 +35,10 @@ public struct TableColumn<T> {
   /// What sorting by this column sorts by; nil when the column does not sort.
   public let comparator: KeyPathComparator<T>?
   let content: (T) -> UIElement
+  /// The title's colour.
+  public var headerColor: float4 = .secondaryLabel
+  /// What a click on the title does in a column that does not sort.
+  public var onHeaderTap: (() -> Void)? = nil
 
   /// A column of text read from each row, sorting by it.
   public init(_ title: String, value: KeyPath<T, String> & Sendable) {
@@ -71,6 +75,20 @@ public struct TableColumn<T> {
     var column = self
     let base = TableColumnWidth.flexible
     column.width = TableColumnWidth(min: min ?? 10, ideal: ideal ?? base.ideal, max: max ?? base.max)
+    return column
+  }
+
+  /// The title in `color`, as an axis or the column in question has it.
+  public func headerColor(_ color: float4) -> TableColumn<T> {
+    var column = self
+    column.headerColor = color
+    return column
+  }
+
+  /// Does `action` on a click on the title, where the column does not sort.
+  public func onHeaderTap(_ action: @escaping () -> Void) -> TableColumn<T> {
+    var column = self
+    column.onHeaderTap = action
     return column
   }
 

@@ -54,6 +54,18 @@ New steps `scatter` and `copy` set copies of other objects on a surface, each wi
 **Breaking**: `PointCloud` has a new case `placed(CopyPlaces)`; a `switch` over it needs one more branch, and `matrix(_:)` gives the place of
 any copy with its turn and size. A step can use more than the object in its setting `with`: ask `GeometryNode.others`.
 
+Values: the steps `expression`, `measure` and `transfer`, and a **Mask** on steps that move or cut. A line of steps can lead into `with`, `second`
+and `third`. A setting can be turned from outside by a name (`ObjectOperations.expose`, `outside`), objects can share the steps of one file
+(`asset`), and a graph may be empty (`isEmpty`). `SceneObject.changeOperations(_:)` changes all of it at once. **Breaking:** a `switch` over
+`OperationKind`, `OperationGroup` or `OperationCargo` needs the new cases.
+
+### Tables, menus and fields
+
+- `TableColumn.headerColor(_:)` and `.onHeaderTap(_:)`: a coloured title, and a click on it where the column does not sort.
+- A `NodeGraph` menu that starts with `MenuSearch()` finds what is typed at once.
+- The icon `outside`. **Breaking:** a `switch` over `ThemeIcon` needs it or a `default`.
+- Fixed: "1.6" typed over a selected "1" gave ".6": the caret now goes behind a letter that changes nothing.
+
 ### Dense rows and searchable menus
 
 - `Toggle(size: .small)`: a 30 × 18 switch; with an empty label, the switch alone.

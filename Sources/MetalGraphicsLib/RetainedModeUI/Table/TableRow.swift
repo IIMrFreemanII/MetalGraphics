@@ -11,6 +11,7 @@ enum TableMetrics {
   static let handleWidth: Float = 12
   static let headerColor: float4 = .barOverContent
   static let dividerColor: float4 = .separator
+  static let shadeColor: float4 = .hover.withAlpha(0.5)
   static var headerFont: TextFont { Theme.current.typography.callout }
   /// For the cells of a column made from a key path to text.
   static var cellFont: TextFont { Theme.current.typography.body }
@@ -111,21 +112,24 @@ final class TableCells : MultiChildElement {
   }
 }
 
-/// Behind a row: the selection highlight, drawn only while the row is selected. It reads the
+/// Behind a row: the selection highlight, drawn only while the row is selected, or the wash of a shaded one. It reads the
 /// selection as it draws, so selecting a row costs a render and nothing else.
 final class TableRowHighlight<T: Identifiable> : Background {
   unowned let table: Table<T>
   let id: T.ID
+  let shaded: Bool
 
-  init(table: Table<T>, id: T.ID, content: UIElement) {
+  init(table: Table<T>, id: T.ID, shaded: Bool, content: UIElement) {
     self.table = table
     self.id = id
+    self.shaded = shaded
     super.init(table.selectionColor) { content }
   }
 
   override func render(_ renderer: Graphics2D, _ effect: EffectState) {
-    guard self.table.selection.contains(self.id) else { return }
-    self.color = self.table.selectionColor
+    let selected = self.table.selection.contains(self.id)
+    guard selected || self.shaded else { return }
+    self.color = selected ? self.table.selectionColor : TableMetrics.shadeColor
     super.render(renderer, effect)
   }
 }
