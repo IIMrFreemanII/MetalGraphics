@@ -1431,8 +1431,25 @@ static float3 through(instance_acceleration_structure scene,constant Frame& f,Hi
  }
  return left*power*(m.sub*(1-m.metal)*saturate(-dot(hit.n,wi))/M_PI_F);
 }
-// The light of flames on a surface. The path tracer picks one place in them, and the viewport takes what stands for them, all of it or `roughly`.
-static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last,bool roughly) {
+// Which of the balls that stand for flames are seen from a drawn point, a bit for each, and ASKED. The four pixels of a triangle that lie together work side by side
+// and share their rays: each asks for every fourth ball, and tells the others. Goes before all other work on the pixel, which those beside the triangle need not do.
+constant uint ASKED=1u<<31;
+static uint openTo(instance_acceleration_structure scene,Hit hit,constant Config& c,uint2 pixel) {
+ float3 from=hit.p+hit.n*0.0002f;
+ uint open=0;
+ for(uint i=pixel.x%2+2*(pixel.y%2);i<c.lit.y;i+=4) {
+  Torch t=c.torches[c.lit.x+i];
+  float3 way=t.at.xyz-hit.p;
+  float dist=max(length(way),0.001f);
+  if(all(t.power.xyz<=0) || dot(hit.n,way)<=0) continue;
+  if(dist<=t.power.w || !shadowed(scene,from,way/dist,0.0001f,dist-0.0003f-t.power.w)) open|=1u<<i;
+ }
+ return quad_or(open)|ASKED;
+}
+// The light of flames on a surface. The path tracer picks one place in them, and the viewport takes what stands for them, all of it or `roughly`. `open` is
+// from `openTo`, or 0.
+static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last,bool roughly,
+ uint open) {
  float3 total=0, from=DEEP ? hit.p+hit.up+hit.n*hit.lift : hit.p+hit.n*0.0002f;
  float near=DEEP ? hit.lift*0.5f : 0.0001f, pdf;
  if(!preview) {
@@ -1453,7 +1470,7 @@ static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit
   if(SOFT && m.sub>0 && nl<0) total+=through(scene,f,hit,m,wi,power,dist,true);
   // Under a two-thousandth of white is not seen, and need not be asked for either.
   if(nl<=0 || max3(power.x,power.y,power.z)*nl<unseen) continue;
-  if(dist-t.power.w>0 && shadowed(scene,from,wi,near,dist-0.0003f-t.power.w)) continue;
+  if(open&ASKED ? !(open>>(i-c.lit.x)&1) : dist>t.power.w && shadowed(scene,from,wi,near,dist-0.0003f-t.power.w)) continue;
   // The smoke on the way to the middle of a fire stands for that on the way to all of it.
   uint fire=roughly ? i : (i-c.lit.x)/each;
   if(fire!=asked) {
@@ -1471,8 +1488,9 @@ static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit
  }
  return total;
 }
-static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false,bool roughly=false) {
- float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly) : 0;
+static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false,bool roughly=false,
+ uint open=0) {
+ float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly,open) : 0;
  for(uint i=0;i<f.counts.x;i++) {
   Light l=f.lights[i];
   uint samples=preview && l.pk.w==3 ? 9 : 1;
@@ -1598,7 +1616,7 @@ static float3 directCloud(instance_acceleration_structure scene,constant Frame& 
  device const Instance* objects, instance_acceleration_structure scene, device const uint* indices,\
  constant Config& c, device const Maps* maps, device const Images& pixels, device const Step* steps, device const uint* parts, device const Rest* rests, device const uint4* memory
 #define SHADE v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory
-static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS);
+static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS);
 // The ray through a point of the picture, (0,0) to (1,1) from its top left. The camera's place is
 // added last: in the matrix it is divided by the near plane's distance, a millimetre or so, and a
 // few hundred metres from the origin that costs the ray several pixels.
@@ -1636,10 +1654,11 @@ static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
   if(abs(down)>1e-6f*length(g)) hit.p=o+d*(dot(s.p-o,g)/down);
   view=normalize(f.camera.xyz-hit.p);
  }
- return light(hit,view,objects[id].flags.y && f.counts.w ? max(fwidth(s.p.xz),0.0001f) : 1,SHADE);
+ float2 fine=objects[id].flags.y && f.counts.w ? max(fwidth(s.p.xz),0.0001f) : 1;
+ return light(hit,view,fine,BURNING ? openTo(scene,hit,c,uint2(s.position.xy)) : 0,SHADE);
 }
 // What the viewport shows of a point: `fine` is how much of the floor's grid a pixel covers.
-static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
+static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
  uint id=hit.id,seed=1;
  float3 n=hit.n;
  float width=c.look.y*distance(f.camera.xyz,hit.p)+c.look.z;
@@ -1656,7 +1675,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
  float3 col=m.emission+m.albedo;
  if(f.counts.z!=1 && f.counts.z!=3) {
   float3 bumped=LAYERED ? m.n : n;
-  col=m.emission+direct(scene,f,hit,m,view,c,seed,true);
+  col=m.emission+direct(scene,f,hit,m,view,c,seed,true,false,false,open);
   float3 around=env(SOFT ? normalize(mix(bumped,n,m.sub)) : bumped,c,pixels), diffuse=m.albedo*(1-m.metal)*(1-m.trans);
   // The fibres of cloth in the light from all around, and what they leave for the rest.
   float under=1;
@@ -1669,16 +1688,24 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
   // One reflection is traced. A coat gets it sharp and the surface below reuses it, blurred.
   float3 d=reflect(-view,LAYERED && m.coat<=0 ? m.n : n);
   float3 reflected=env(d,c,pixels), sharp=reflected;
+  // Beside a fire a reflection asks for its light once more. Rough soil, bark and stone show next to nothing of it, at a slant too: theirs is left out, and one ball
+  // stands for a whole fire in one that shows a little.
+  float shows=1;
+  if(BURNING && m.coat<=0) {
+   float3 kept=(1-m.rough*m.rough)*mix(F0(m),max(F0(m),1-m.rough),pow(1-saturate(dot(n,view)),5.f));
+   shows=max3(kept.x,kept.y,kept.z);
+  }
   Hit h;
-  if(c.sky.z>0 && trace(scene,DEEP ? hit.p+hit.up+n*hit.lift : hit.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? hit.lift*0.75f : 0.00015f)) {
+  if(c.sky.z>0 && shows>0.03f && trace(scene,DEEP ? hit.p+hit.up+n*hit.lift : hit.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? hit.lift*0.75f : 0.00015f)) {
     Mat b=material(objects[h.id],maps[h.id],h,width+c.look.y*distance(hit.p,h.p),pixels);
     // In a dull reflection a part shows its average without its patterns.
     float away=distance(hit.p,h.p), wide=2*(width+c.look.y*away);
     if(LAYERED && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,away),MIRRORED,c,objects,maps,steps,memory);
     else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
     stain(b,h.p,wide*0.5f,wide*0.5f,objects[h.id],c);
-    float3 lit=b.emission+direct(scene,f,h,b,-d,c,seed,true)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
+    float3 lit=b.emission+direct(scene,f,h,b,-d,c,seed,true,false,shows<0.1f)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
     if(LAYERED) lit+=env(reflect(d,b.n),c,pixels)*sheen(b,-dot(b.n,d));
+    if(BURNING) lit=mix(reflected,lit,saturate(shows/0.03f-1));
     reflected=mix(lit,reflected,m.rough*m.rough);
     if(LAYERED) sharp=mix(lit,sharp,m.coatRough*m.coatRough);
   }
@@ -1932,7 +1959,7 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
  if(c.sampleInfo.w) pinpoint(h,d,scene);
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
- float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory);
+ float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),0,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory);
  if(c.traces.y) shown.xyz=veiled(shown.xyz,haze(o,d,distance(o,h.p),f,c,pixels),c);
  if(AIRY) shown.xyz=behind(crosses(c.volumes,c.clouds.x,o,d,distance(o,h.p),c.look.z,c.look.y),shown.xyz,c);
  output.write(shown,xy);

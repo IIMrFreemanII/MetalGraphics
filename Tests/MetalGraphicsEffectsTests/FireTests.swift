@@ -427,6 +427,34 @@ final class FireTests: XCTestCase {
                    [0, 0, 0, 0, 0], "\(what): cells that differ in smoke, warmth, fuel, burnt, speed", file: file, line: line)
   }
 
+  /// Air that falls into the box through its open top was still outside, so nothing drives it: it only gets slower. Were it as fast outside as it is in the last
+  /// cells, it would drive itself, faster and faster until no number holds it.
+  func testAirThatFallsInFromOutsideOnlyGetsSlower() throws {
+    let box = try AirBox(size: [0.64, 0.64, 0.64], cell: 0.01)
+    var cells = AirSolver.Cells(box.cells)
+    let n = box.cells, h = box.cell
+    for z in 0..<n.z { for y in n.y / 2..<n.y { for x in 0..<n.x {
+      let p = SIMD2(Float(x) + 0.5, Float(z) + 0.5) * h - 0.32
+      // Down in the middle and up around it, as much one way as the other.
+      let r = simd_length_squared(p) / (0.1 * 0.1)
+      cells.speed[cells.index(x, y, z)].y = -4 * (1 - r) * exp(-r)
+    } } }
+    for fuel in [nil, Fuel.wood] {
+      let solver = try AirSolver(box, on: device, all: true)
+      try solver.fill(cells)
+      var motion = [Double](), fastest = [Float]()
+      for _ in 0..<8 {
+        for _ in 0..<15 { try solver.step(fuel: fuel) }
+        let state = try solver.state()
+        motion.append(state.motion)
+        fastest.append(state.fastest)
+      }
+      note("\(fuel == nil ? "smoke" : "fire"): joules each eighth of a second \(motion.map { String(format: "%.4f", $0) }), fastest \(fastest)")
+      for (i, joules) in motion.enumerated().dropFirst() { XCTAssertLessThan(joules, motion[i - 1], "eighth \(i) of a second") }
+      XCTAssertLessThan(motion.last!, 0.25 * motion[0], "the motion after a second")
+    }
+  }
+
   /// A large box gives memory only to the blocks that are used and takes it back later. What is read where it was taken from is nothing, from the first step
   /// on, or a fire comes out differently each time that the program runs.
   func testMemoryThatIsTakenBackReadsAsNothing() throws {

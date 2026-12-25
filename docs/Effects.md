@@ -88,6 +88,9 @@ air are worked out. Large boxes take memory only for those.
 | pressure | A multigrid that lets no air be squeezed, one round a step |
 | measure | What each block holds, and which ones the next steps need |
 
+Air that comes in through an open side counts as still until it is inside. If it were as fast as the first cell inside, air that falls in would make itself
+faster and faster.
+
 In every second step the push of the pressure is given once more to what moves in the next one (after Narain, Zehnder and
 Thomaszewski, 2019). Eddies keep their force that way.
 
@@ -109,7 +112,8 @@ so the flame's height, its necking and its puffs come of themselves; none of the
   or not. Gas takes that along, and burning does not change it, so places that are equally rich form surfaces that stretch and curl as the gas does. The glow is gathered in sheets
   along them, one for each time that the gas has four times as much fuel. It is as much light in all. `FireLook.sheets` 0 spreads it evenly, 1 leaves nothing between them; it is 0.8.
 - **Light:** a fire lights the scene from up to eight places inside its flames, by how bright they are there. With several fires each has
-  fewer. In the path tracer light comes from everywhere in them.
+  fewer. In the path tracer light comes from everywhere in them. In the viewport four pixels that lie together on a triangle share the rays that ask for this light
+  (`openTo`), and soil, bark and other rough things beside a fire get no traced reflection: next to nothing of it would show, and it took as long as all of the light.
 - `state()` also has `burning` (kW), `fuel` (g), `heat` (kJ), the hottest gas (K) and how high the flames reach.
 
 ## Things that burn
@@ -159,19 +163,20 @@ One M4 Max. Single runs, while other work ran on the GPU, so the times are upper
 |---|---|---|
 | Still air above a floor | 0 J of motion | still |
 | Taylor–Green eddies after 1 s | 0.2998 of 0.3 J | within 5% |
-| Smoke in a closed box, 10 s | within 0.01% | 1% |
+| Smoke in a closed box, 10 s | within 0.04% | 1% |
 | What an uneven source gives in 1 s | 0.3% more than it says | 1% |
 | Air squeezed | 0.03% | 0.2% |
 | Smoke inside a moving ball | none | none |
-| Used blocks against the full box | 0.68% apart | 1% |
+| Used blocks against the full box | 0.56% apart | 1% |
+| Air that falls in through an open top, after 1 s | 9% of its motion left | under 25% |
 
 Fires of the tests. **A** is natural gas on a square burner of 0.3 m, as McCaffrey's; **B** are round burners.
 
 | Fire | Result | Target |
 |---|---|---|
-| A: speed on the axis, 14, 33 and 57 kW | 12%, 10% and 14% off the measured line | 15% |
-| A: how much hotter than the air, same fires | 6%, 12% and 11% off | 15% |
-| Mean height of the flame, B, A and B: 20, 33 and 100 kW | 0.62, 0.60 and 0.86 m; by Heskestad's formula 0.58, 0.61 and 0.97 m | 15% |
+| A: speed on the axis, 14, 33 and 57 kW | 13%, 11% and 13% off the measured line | 15% |
+| A: how much hotter than the air, same fires | 6%, 12% and 12% off | 15% |
+| Mean height of the flame, B, A and B: 20, 33 and 100 kW | 0.65, 0.67 and 0.87 m; by Heskestad's formula 0.57, 0.61 and 0.97 m | 15% |
 | The ready fire, 50 kW of wood on 0.5 m | 0.53 m high, by the formula 0.61 m; burns 49 kW | 20%; 5% |
 | B: puffs a second, 0.2, 0.5 and 1 m wide | 3.1, 2.1 and 1.5; by 1.5/√width 3.4, 2.1 and 1.5 | 20% |
 | Heat given off against fuel burnt | 1% apart | 2% |
@@ -198,15 +203,15 @@ how much longer char lasts among other coals, what bark adds, and how many ember
 |---|---|
 | A slab of smoke against Beer's law | path tracer within 0.4%, viewport within 1% |
 | Smoke in the viewport against the path tracer, up to 2 g/m³ | 2% off on average, at most 8% |
-| A flame on a wall against a lamp as bright | 1.6% apart |
-| Fire in the viewport against the path tracer | 4.6% off on average |
+| A flame on a wall against a lamp as bright | within 1% |
+| Fire in the viewport against the path tracer | 3.0% off on average |
 | A thin flame with its glow gathered in sheets against one without | 3% darker, by what the sheets keep of their own light |
 | The light of the ready fire with cells of 5, 3, 2 and 1.25 cm | within 5% of their mean; it was 2.7 times as bright with the finest before |
 | The light of flames in a wind of 5 m/s with the shutter open for a whole picture | 2% more than with none |
 | A flame one cell thick, moved by any part of a cell | shines within 1% as much |
 | Char at 1000, 1200 and 1400 K against a black body | 4%, 3% and 2% brighter |
 | Coals on a floor, viewport against path tracer | 4 to 18% darker |
-| A campfire's light on the ground around it, viewport against path tracer, while it burns high | within 20% |
+| The ready campfire after 8, 16, 30 and 60 s, viewport against path tracer | flames 6 to 7% darker; all but the sky 3 to 9% off; the ground around it 1.04 to 1.6 times as bright, see Limits |
 | An ember against a glowing ball of its size, path tracer, near, far and in flight | within 3% |
 | How far hot air shifts an edge behind it, against Snell's law | viewport 2%, path tracer 0.3% off |
 
@@ -218,13 +223,14 @@ how much longer char lasts among other coals, what bark adds, and how many ember
 | Path tracer, one sample | 4.3 ms |
 | A step with fire, for each million cells | 1.9 to 2.0 ms |
 | Viewport, 1600 × 1000 | 0.4 ms without a fire, 3.6 ms with one that stands still, 5.5 ms while it burns |
-| Packing a picture of a fire, 124 bricks of smoke and 89 of flames | 38 MB to 3.4 MB, at 1.5 GB/s; unpacked at 7.8 GB/s |
+| The ready campfire in an app's viewport of 1920 × 1080, a release build | 2.6 ms a step, and 7.2 ms for a picture: 3.6 ms of it are all surfaces with the light on them. At 60 pictures a second that is 12.3 of 16.7 ms |
+| Packing a picture of a fire, 124 bricks of smoke and 75 of flames | 33 MB to 3.2 MB, at 1.5 GB/s; unpacked at 7.6 GB/s |
 | Keeping a whole air of 56 MB | 2 ms, and 4 ms of the GPU; going back to it 2 ms and 11 ms of the GPU |
 
 ## Limits
 
 - A mesh can only be in the way as a `SolidField`, for which it must be closed, though its pieces may lie in each other. What is thinner than two of its cells is lost.
-- The viewport's mirrors and glass do not show smoke; the path tracer's do.
+- The viewport's mirrors and glass do not show smoke and flames: a fire in them is a soft bright spot. The path tracer's show both.
 - In very dense smoke (8 g/m³) the viewport is up to about 22% off the path tracer.
 - A step takes more than the 2 ms for each million cells that the plan asked for when 256 cells a side are all in use.
 - It needs Metal 4.
@@ -238,6 +244,8 @@ Of fire:
 - Gas that leaves the box does not burn any more.
 - With cells larger than half a burner's thickness more gas gathers over it. The fire then takes 5 to 10 s to its full heat, and gives about two thirds of it before.
 - In a closed box a fire goes out earlier than its oxygen would allow.
+- How long a step is makes a difference: with steps half as long the campfire burns 15 to 20% weaker. A tick is worked out in two steps where air goes beyond six
+  cells in it, 5.4 m/s with cells of 7.5 mm, and the fire then drifts there within a fifth of a second. It does not jump.
 - The viewport's light close to a tall dense flame is up to about 17% too bright.
 - Flames do not shade the scene's own lights.
 
@@ -245,8 +253,9 @@ Of things that burn:
 
 - They keep their shape: logs neither get thinner nor fall in as they burn.
 - All of them burn as wood does: there is no plastic, cloth or paper yet.
-- Between tall flames and coals, when only small flames are left deep in the pile, the viewport's ground is up to 1.7 times as bright as the path tracer's; it has
-  a twentieth of its brightest light then.
+- The ground around a campfire is brighter in the viewport than in the path tracer: 1.3 to 1.4 times while it burns high, up to 1.6 times when only small flames are left
+  deep in the pile. The balls of light that stand for the flames are as large as the gaps between the logs, so that logs close to them throw no shadow, and the viewport
+  gives rough things as much shine of the sky as smooth ones.
 - An ember can be up to a third too bright or too dark in the viewport, which has one ray for each pixel.
 - At most 262,144 points of skin and 2048 embers for each effect.
 

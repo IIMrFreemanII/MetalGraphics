@@ -259,7 +259,7 @@ public struct EffectGraph: Codable, Equatable, Sendable {
       EffectNode(id: "wind", kind: .wind, settings: ["wind": .vector([0.05, 0, 0]), "gusts": .number(0.4)], position: [0, 240]),
       EffectNode(id: "turbulence", kind: .turbulence, settings: ["strength": .number(0.6), "size": .number(0.3), "swirl": .number(2)], position: [0, 360]),
       EffectNode(id: "objects", kind: .objects, position: [0, 480]),
-      EffectNode(id: "air", kind: .air, settings: ["cell": .number(0.015), "fine": .number(0.0075), "size": .vector([1.5, 1.95, 1.5]), "cooling": .number(0.1)],
+      EffectNode(id: "air", kind: .air, settings: ["cell": .number(0.015), "fine": .number(0.0075), "size": .vector([1.44, 1.92, 1.44]), "cooling": .number(0.1)],
                  position: [220, 0]),
       EffectNode(id: "fireLook", kind: .fireLook, settings: ["blue": .number(0.06)], position: [440, 0]),
       EffectNode(id: "embers", kind: .embers, position: [440, 120]),

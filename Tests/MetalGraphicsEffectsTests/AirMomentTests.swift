@@ -78,6 +78,33 @@ final class AirMomentTests: XCTestCase {
   func testFireGoesOnFromWhereItWasKept() throws { try check(.propane, sparse: false) }
   func testFireInALargeBoxGoesOnFromWhereItWasKept() throws { try check(.propane, sparse: true) }
 
+  /// A picture that is taken as soon as the air is back shows that air: it waits until all of it is there.
+  func testAPictureRightAfterGoingBackIsTheSame() throws {
+    let air = try AirSolver(AirBox(size: [4, 3, 3], cell: 1.0 / 32), on: device, sparse: true)
+    func picture() throws -> [[UInt16]] {
+      let volume = try air.volume(moves: true)
+      if let ready = volume.ready { XCTAssertTrue(ready.event.wait(untilSignaledValue: ready.value, timeoutMS: 10_000)) }
+      // What each block has, wherever its brick lies.
+      let pages = texels(volume.pages, SIMD2<UInt16>()), smoke = texels(volume.bricks, UInt16()), fire = texels(try XCTUnwrap(volume.fire), SIMD4<UInt16>())
+      func brick(_ page: UInt16, _ texture: any MTLTexture, _ value: (Int) -> UInt16) -> [UInt16] {
+        guard page > 0 else { return [] }
+        let to = AirVolume.Memory.place(Int(page) - 1)
+        return (0..<34 * 34 * 34).map { i in value(to.x + i % 34 + texture.width * (to.y + i / 34 % 34 + texture.height * (to.z + i / (34 * 34)))) }
+      }
+      return try pages.flatMap { [brick($0.x, volume.bricks) { smoke[$0] }, brick($0.y, try XCTUnwrap(volume.fire)) { fire[$0].x }] }
+    }
+    for tick in 1...90 { try step(air, tick, fuel: .propane) }
+    let kept = try air.save(), was = try picture()
+    XCTAssertGreaterThan(was.filter { !$0.isEmpty }.count, 20)
+    for round in 0..<6 {
+      for tick in 91...100 { try step(air, tick, fuel: .propane) }
+      try air.restore(kept)
+      let now = try picture()
+      let other = zip(was, now).filter { $0 != $1 }.count
+      XCTAssertEqual(other, 0, "bricks that are not the same, round \(round)")
+    }
+  }
+
   func testAirOfAnotherBoxIsRefused() throws {
     let kept = try AirSolver(AirBox(size: [1, 1, 1], cell: 1.0 / 32), on: device).save()
     XCTAssertThrowsError(try AirSolver(AirBox(size: [2, 1, 1], cell: 1.0 / 32), on: device).restore(kept)) {

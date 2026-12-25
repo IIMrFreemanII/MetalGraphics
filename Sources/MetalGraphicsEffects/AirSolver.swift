@@ -210,7 +210,7 @@ public final class AirSolver {
     let run = AirPass(encoder, frame, pipelines)
     var ended = false
     defer { if !ended { encoder.endEncoding() } }
-    encoder.barrier(afterQueueStages: [.dispatch, .blit, .resourceState], beforeStages: [.dispatch, .blit], visibilityOptions: store.isSparse ? [.device, .resourceAlias] : .device)
+    begin(encoder)
     try grow(tiles.room, encoder)
 
     // The lists.
@@ -423,9 +423,7 @@ public final class AirSolver {
       run("measure", cells)
       run.time(6, measures)
     }
-    // The next step may give memory to blocks that this one still reads as nothing.
-    if store.isSparse { encoder.barrier(afterStages: .dispatch, beforeQueueStages: .resourceState, visibilityOptions: [.device, .resourceAlias]) }
-    encoder.endEncoding()
+    end(encoder)
     ended = true
     submitted = true
     commit(frame, times: measures && count > 0)
@@ -745,7 +743,7 @@ public final class AirSolver {
     frame.residency.commit()
     guard let encoder = frame.command.makeComputeCommandEncoder() else { throw EffectError("The GPU takes no more work.") }
     let run = AirPass(encoder, frame, pipelines)
-    encoder.barrier(afterQueueStages: .dispatch, beforeStages: .dispatch)
+    begin(encoder)
     let constants = try frame.room("step", 1, of: Step.self, device)
     constants[0] = settings(Self.tick, .zero, AirWeather(), self.burns)
     constants[0].count.y = UInt32(max(0, min(fading / box.cell, 4096)))
@@ -799,7 +797,7 @@ public final class AirSolver {
       encoder.setThreadgroupMemoryLength(1024, index: 0)
       run.single("showEmbers", threads: 256)
     }
-    encoder.endEncoding()
+    end(encoder)
     submitted = true
     commit(frame, times: false)
     return AirVolume(origin: box.origin, cell: box.cell, cells: box.cells, memory, count: smokes, fires: fires, points: (memory.skins?.length ?? 0) / 8, wind: gust, ready: (event, value)) { [pool] in pool.put($0) }
@@ -810,6 +808,15 @@ public final class AirSolver {
   private func wait(for value: UInt64) throws {
     if value > 0, event.signaledValue < value, !event.wait(untilSignaledValue: value, timeoutMS: 20_000) { throw EffectError("The GPU does not answer.") }
     if let error = outcome.withLock({ $0.error }) { throw EffectError(error) }
+  }
+  /// What comes in here waits for all that came before: steps, air that is copied, memory that was given to blocks.
+  private func begin(_ encoder: any MTL4ComputeCommandEncoder) {
+    encoder.barrier(afterQueueStages: [.dispatch, .blit, .resourceState], beforeStages: [.dispatch, .blit], visibilityOptions: store.isSparse ? [.device, .resourceAlias] : .device)
+  }
+  /// The next step may give memory to blocks that this work still reads as nothing, or take it from some: that waits for it.
+  private func end(_ encoder: any MTL4ComputeCommandEncoder) {
+    if store.isSparse { encoder.barrier(afterStages: [.dispatch, .blit], beforeQueueStages: .resourceState, visibilityOptions: [.device, .resourceAlias]) }
+    encoder.endEncoding()
   }
   private func commit(_ frame: AirFrame, times: Bool) {
     frame.residency.commit()
@@ -1029,7 +1036,7 @@ public final class AirSolver {
     defer { if !submitted { frame.command.endCommandBuffer() } }
     guard let encoder = frame.command.makeComputeCommandEncoder() else { throw EffectError("The GPU takes no more work.") }
     let run = AirPass(encoder, frame, pipelines)
-    encoder.barrier(afterQueueStages: .dispatch, beforeStages: .dispatch)
+    begin(encoder)
     try frame.room("step", 1, of: Step.self, device)[0] = settings(Self.tick, gust, AirWeather(), burns)
     let list = try frame.room("places", places.count, of: SIMD4<Float>.self, device)
     for (i, p) in places.enumerated() { list[i] = SIMD4(p, 0) }
@@ -1039,7 +1046,7 @@ public final class AirSolver {
     run.buffer("found", 2)
     run.textures(speed, smoke, one)
     run("look", [places.count, 1, 1])
-    encoder.endEncoding()
+    end(encoder)
     submitted = true
     commit(frame, times: false)
     try wait()
@@ -1095,10 +1102,9 @@ public final class AirSolver {
     frame.residency.addAllocation(buffer)
     frame.residency.commit()
     guard let encoder = frame.command.makeComputeCommandEncoder() else { frame.command.endCommandBuffer(); throw EffectError("The GPU takes no more work.") }
-    encoder.barrier(afterQueueStages: [.dispatch, .blit, .resourceState], beforeStages: [.blit, .dispatch],
-                    visibilityOptions: store.isSparse ? [.device, .resourceAlias] : .device)
+    begin(encoder)
     defer {
-      encoder.endEncoding()
+      end(encoder)
       commit(frame, times: false)
     }
     try body(encoder, frame)

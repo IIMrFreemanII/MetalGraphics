@@ -842,7 +842,11 @@ public final class SceneGPU {
     if let error = timing.withLock({ $0.error }) { throw RenderFailure(error) }
     refreshPipeline()
     airs = options.shading == .lit && !scene.smoke.isEmpty ? Array(scene.smoke.lazy.filter { !options.hidden.contains($0.id) }.prefix(Self.mostAirs)) : []
-    var options = options
+    var options = options, scene = scene
+    if scene.objects.isEmpty, !airs.isEmpty {
+      scene.objects = [Self.nothing]
+      options.hidden.insert(Self.nothing.id)
+    }
     // An effect shows what it makes, not the shape that stands for it.
     for object in scene.objects where object.effect != nil { options.hidden.insert(object.id) }
     options.hidden.formUnion(scene.hiddenByOperations)
@@ -1458,6 +1462,8 @@ public final class SceneGPU {
   }
 
   private static let mostAirs = 8
+  /// Stands hidden in a scene of smoke alone, so that rays have something to miss.
+  private static let nothing = SceneObject(shape: .plane)
   /// Puts how the skin of what burns is where the shaders find it, and says which number each of these objects has there, from 1.
   private func showCharred(_ scene: RenderScene, _ slot: FrameSlot) throws -> (which: [UUID: UInt32], at: UInt64) {
     var all = [CharredUniform](), which = [UUID: UInt32]()

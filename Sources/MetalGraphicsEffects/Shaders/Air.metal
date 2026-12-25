@@ -48,6 +48,12 @@ static float mixes(In v,int3 at,constant Step& u) {
   }
   return min(MIXES*length(off)*0.7071f*u.wind.w/u.box.w,0.08f);
 }
+// The speed in a cell. Beyond an open side the air is still, as it is for `speed`: were it as fast as the last cell, what comes in would make itself faster and faster.
+static float3 stillBeyond(In q,int3 at,int3 most,constant Step& u) {
+  int c=u.cells.w;
+  if(any((at<0 && !bool3(c&1,c&4,c&16)) || (at>most && !bool3(c&2,c&8,c&32)))) return 0;
+  return q.read(uint3(clamp(at,0,most))).xyz;
+}
 kernel void settleSpeed(In v [[texture(0)]],In q [[texture(1)]],In once [[texture(2)]],Out o [[texture(3)]],device const Solid* solids [[buffer(2)]],EVERY) {
   int3 at=cellOf(blocks,g), most=int3(sizeOf(v))-1;
   Room r=room(u,v);
@@ -61,7 +67,7 @@ kernel void settleSpeed(In v [[texture(0)]],In q [[texture(1)]],In once [[textur
     from[a]=there[a]+0.5f;
     int3 i=int3(floor(from-0.5f));
     float low=INFINITY, high=-INFINITY;
-    for(int k=0;k<8;k++) { float x=q.read(uint3(clamp(i+int3(k&1,(k>>1)&1,k>>2),0,most)))[a]; low=min(low,x); high=max(high,x); }
+    for(int k=0;k<8;k++) { float x=stillBeyond(q,i+int3(k&1,(k>>1)&1,k>>2),most,u)[a]; low=min(low,x); high=max(high,x); }
     n[a]=better<low || better>high ? (u.fire.w>0 ? clamp(better,low,high) : now[a]) : better;
   }
   // Nothing mixes into an object.

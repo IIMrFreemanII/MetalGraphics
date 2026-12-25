@@ -53,6 +53,19 @@ final class AirSmokeGPUTests: XCTestCase {
     return l / max(1 - l, 1e-3)
   }
 
+  /// Smoke is drawn in a scene with nothing else in it, too, as beside something too small to see.
+  func testSmokeNeedsNoObjects() throws {
+    let puff = try ball(1.5)
+    for mode in [StudioMode.realtime, .pathTraced] {
+      let beside = scene([puff], lights: [sun])
+      var alone = beside
+      alone.objects = []
+      let right = try stage.picture(beside, mode, samples: 16), shown = try stage.picture(alone, mode, samples: 16)
+      XCTAssertGreaterThan(right.mean(60..<100, 40..<80).y, 0.05, "\(mode)")
+      XCTAssertEqual(shown, right, "\(mode)")
+    }
+  }
+
   // MARK: Light on its way through smoke
 
   /// Half a metre of soot lets as much light through as Beer's law says: 8.7 m² of it are taken away by each gram.

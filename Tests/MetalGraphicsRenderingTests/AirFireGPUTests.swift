@@ -105,23 +105,27 @@ final class AirFireGPUTests: XCTestCase {
     }
   }
 
-  /// A flame the size of a campfire's on a floor, with a box and a ball beside it: the viewport gives the picture of the path tracer.
-  func testTheViewportMatchesThePathTracer() throws {
-    stage.camera = OrbitCamera(target: [0, -0.3, 0], distance: 3.4, yaw: 0.3, pitch: 0.3)
-    func thing(_ shape: SceneShape, _ at: SIMD3<Float>, _ size: SIMD3<Float>, _ color: SIMD3<Float>) -> SceneObject {
-      var o = SceneObject(shape: shape, transform: .init(position: at, scale: size), color: color)
-      o.material.roughness = 0.8
-      return o
-    }
-    let things = [thing(.plane, [0, -1, 0], [12, 1, 12], [0.6, 0.55, 0.5]), thing(.cube, [0.8, -0.75, 0], [0.4, 0.5, 0.5], [0.5, 0.5, 0.5]),
-                  thing(.sphere, [-0.8, -0.75, 0.3], [0.5, 0.5, 0.5], [0.7, 0.7, 0.7])]
-    // Tongues around a hollow middle, thinner and cooler towards their tips.
-    let look = FireLook(brightness: 0.5), flame = try fire(look, smoke: { p in p.y > 0 ? 0.05 * max(0, 1 - simd_length(SIMD2(p.x, p.z)) / 0.4) : 0 }) { p in
+  /// A flame the size of a campfire's: tongues around a hollow middle, thinner and cooler towards their tips.
+  private func tongues(_ look: FireLook) throws -> SceneSmoke {
+    try fire(look, smoke: { p in p.y > 0 ? 0.05 * max(0, 1 - simd_length(SIMD2(p.x, p.z)) / 0.4) : 0 }) { p in
       let up = p.y + 1, r = simd_length(SIMD2(p.x, p.z)), wide = 0.28 * (1 - up / 1.1), turn = atan2(p.z, p.x)
       guard up > 0.05, up < 1.1 else { return [300, 0, 0] }
       let sheet = max(0, 1 - abs(r - wide * (0.8 + 0.2 * sin(5 * turn + 9 * up))) / 0.06)
       return [1200 + 600 * sheet, 0.25 * sheet * min(1, up / 0.3), 1.2 * sheet]
     }
+  }
+  private func thing(_ shape: SceneShape, _ at: SIMD3<Float>, _ size: SIMD3<Float>, _ color: SIMD3<Float>) -> SceneObject {
+    var o = SceneObject(shape: shape, transform: .init(position: at, scale: size), color: color)
+    o.material.roughness = 0.8
+    return o
+  }
+
+  /// Such a flame on a floor, with a box and a ball beside it: the viewport gives the picture of the path tracer.
+  func testTheViewportMatchesThePathTracer() throws {
+    stage.camera = OrbitCamera(target: [0, -0.3, 0], distance: 3.4, yaw: 0.3, pitch: 0.3)
+    let things = [thing(.plane, [0, -1, 0], [12, 1, 12], [0.6, 0.55, 0.5]), thing(.cube, [0.8, -0.75, 0], [0.4, 0.5, 0.5], [0.5, 0.5, 0.5]),
+                  thing(.sphere, [-0.8, -0.75, 0.3], [0.5, 0.5, 0.5], [0.7, 0.7, 0.7])]
+    let flame = try tongues(FireLook(brightness: 0.5))
     let view = try stage.picture(scene([flame], things), name: "fire-view")
     _ = try stage.picture(scene([flame], things), .pathTraced, samples: 500, name: "fire-path")
     let all = (0..<160, 0..<120), path = try traced(all.0, all.1), seen = shown(view, all.0, all.1)
@@ -133,6 +137,54 @@ final class AirFireGPUTests: XCTestCase {
       XCTAssertEqual(v.x / p.x, 1, accuracy: 0.15, name)
       XCTAssertEqual(v.y / p.y, 1, accuracy: 0.15, name)
     }
+  }
+
+  /// Pixels that lie together share the rays that ask for the light of a fire. On a floor of triangles smaller than a pixel they give the light and the shadows of one of two.
+  func testFineTrianglesAreLitAsLargeOnesAre() throws {
+    stage.camera = OrbitCamera(target: [0, -0.6, 0], distance: 3, yaw: 0.3, pitch: 0.6)
+    let flame = try tongues(FireLook(brightness: 0.5)), box = thing(.cube, [0.7, -0.7, 0.2], [0.3, 0.6, 0.3], [0.5, 0.5, 0.5])
+    func floor(_ cells: Int) throws -> SceneObject {
+      var points: [SIMD3<Float>] = [], corners: [UInt32] = []
+      for j in 0...cells { for i in 0...cells { points.append([Float(i) / Float(cells) - 0.5, 0, Float(j) / Float(cells) - 0.5]) } }
+      for j in 0..<cells {
+        for i in 0..<cells {
+          let a = UInt32(j * (cells + 1) + i), b = a + UInt32(cells + 1)
+          corners += [a, b, a + 1, a + 1, b, b + 1]
+        }
+      }
+      var o = thing(.mesh, [0, -1, 0], [4, 1, 4], [0.6, 0.55, 0.5])
+      o.mesh = try SceneMesh(positions: points, indices: corners)
+      return o
+    }
+    let large = try stage.picture(scene([flame], [floor(1), box]), name: "floor-large"), fine = try stage.picture(scene([flame], [floor(300), box]), name: "floor-fine")
+    var sum: (large: Float, off: Float) = (0, 0), astray = 0, all = 0
+    for y in 70..<118 {
+      for x in 4..<156 {
+        let a = shown(large, x..<(x + 1), y..<(y + 1)).x, b = shown(fine, x..<(x + 1), y..<(y + 1)).x
+        sum.large += a; sum.off += b - a; all += 1
+        if abs(b - a) > 0.1 * a + 0.004 { astray += 1 }
+      }
+    }
+    print("MEASURED fine triangles: \(100 * sum.off / sum.large)% more light, \(astray) of \(all) pixels off by more than a tenth")
+    XCTAssertGreaterThan(sum.large / Float(all), 0.02)
+    XCTAssertEqual(sum.off / sum.large, 0, accuracy: 0.01)
+    XCTAssertLessThan(astray, all / 50, "but for the edges of the shadows")
+  }
+
+  /// A polished floor beside a fire shows a box as the fire lights it.
+  func testAMirrorShowsWhatTheFireLights() throws {
+    stage.camera = OrbitCamera(target: [0.5, -0.9, 0], distance: 2, yaw: -0.8, pitch: 0.25)
+    var floor = thing(.plane, [0, -1, 0], [6, 1, 6], [0.9, 0.9, 0.9])
+    (floor.material.metallic, floor.material.roughness) = (1, 0.05)
+    let flame = try tongues(FireLook(brightness: 0.5)), box = thing(.cube, [0.8, -0.8, 0], [0.4, 0.4, 0.6], [0.7, 0.7, 0.7])
+    let view = try stage.picture(scene([flame], [floor, box]), name: "mirror-view")
+    _ = try stage.picture(scene([flame], [floor, box]), .pathTraced, samples: 400, name: "mirror-path")
+    // The lit side of the box in the floor against the floor beside it, on which the viewport also shows a soft highlight of the fire.
+    let on = (90..<98, 74..<86), beside = (104..<110, 74..<86)
+    let seen = shown(view, on.0, on.1).x - shown(view, beside.0, beside.1).x, path = try traced(on.0, on.1).x - traced(beside.0, beside.1).x
+    print("MEASURED a lit box in a polished floor: viewport \(seen), path tracer \(path)")
+    XCTAssertGreaterThan(path, 0.5)
+    XCTAssertEqual(seen / path, 1, accuracy: 0.25)
   }
 
   /// Where the gas is ever richer towards one side, the glow gathers in sheets across it: three times as bright where they are, dark between them, and as much light in all as without
