@@ -100,6 +100,10 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 `MetalGraphicsSound` makes their sound from what the solver writes down, and that of fire from its heat (`SoundTrack`, `FireTrack`, `SoundScene`, `SoundStream`), measures it and writes WAV and MP4 files; beside the frame, on the app's own threads: `docs/Sound.md`.
 
+## Shapes
+
+`RigOperator.shape` moves the points of an assembly's part by data of its surface: faces, lids, soft parts without bones. `ShapeBlend` (`MetalGraphicsGeometry`) works the points out on the CPU, only when an amount changes; relief on what bends is cut once at rest and taken along on the GPU (`reliefBends`, `reliefPose` in `Studio.metal`). A scene where nothing bends must keep its pictures bit for bit. Guide, costs: `docs/Shapes.md`. A change to it runs `python3 Tools/test.py MetalGraphicsGeometryTests.ShapeBlendTests MetalGraphicsRenderingTests.AssemblyShapeTests MetalGraphicsRenderingTests.ReliefTests`, and in the Renderer `RendererTests.FaceRigTests`.
+
 ## Hair
 
 `MetalGraphicsHair` holds hair as data and draws nothing; `MetalGraphicsRendering` traces it (`Shaders/HairFibre.h`, `Shaders/Hair.h`, `SceneHair`). A scene without hair must keep its pictures bit for bit. Guide, measurements: `docs/Hair.md`. A change to it runs `python3 Tools/test.py MetalGraphicsHairTests MetalGraphicsRenderingTests.HairTracingTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.

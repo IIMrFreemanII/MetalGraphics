@@ -60,7 +60,8 @@ struct ReliefCut: Hashable {
   let place: SceneTransform?
 
   init?(_ object: SceneObject, _ policy: ReliefPolicy, _ view: ReliefView?) {
-    guard let relief = object.material.relief, object.deformation == nil else { return nil }
+    // The figures of a crowd share one rest, and have no relief of their own.
+    guard let relief = object.material.relief, (object.deformation?.walkers ?? 1) == 1 else { return nil }
     self.object = object.id
     scale = Self.kept(simd_abs(object.transform.scale))
     band = exp2(ceil(log2(1.5 * relief.depth)))
@@ -92,6 +93,40 @@ struct ReliefSeed {
   /// The way it moves where it lies on a sharp edge: all sides of the edge move their full depth.
   /// Then how many of the squares of texture coordinates there are to a metre here.
   var m: SIMD4<Float>
+}
+/// What takes a seed of a surface that bends along: at most eight matrices of the object's palette, with their shares.
+/// `studio::Bend`.
+struct ReliefBend {
+  var joints: (SIMD4<UInt32>, SIMD4<UInt32>) = (.zero, .zero)
+  var shares: (SIMD4<Float>, SIMD4<Float>) = (.zero, .zero)
+  /// The normal in the mesh's own space, and how much of the inflation the seed takes.
+  var way: SIMD4<Float>
+
+  init(_ w: SkinWeight, _ normal: SIMD3<Float>) {
+    joints.0 = w.joints
+    shares.0 = w.factors
+    way = SIMD4(normal, w.bulge)
+  }
+  /// Halfway between two. The same two give the same bits in either order, so that both sides of a seam stay together.
+  init(between a: Self, _ b: Self) {
+    var all = [(joint: UInt32, share: Float)]()
+    all.reserveCapacity(16)
+    for one in [a, b] {
+      for k in 0..<8 {
+        let share = (k < 4 ? one.shares.0[k] : one.shares.1[k - 4]) * 0.5, joint = k < 4 ? one.joints.0[k] : one.joints.1[k - 4]
+        guard share > 0 else { continue }
+        if let i = all.firstIndex(where: { $0.joint == joint }) { all[i].share += share } else { all.append((joint, share)) }
+      }
+    }
+    all.sort { ($1.share, $0.joint) < ($0.share, $1.joint) }
+    all.removeLast(max(0, all.count - 8))
+    let whole = all.reduce(0) { $0 + $1.share }
+    for (k, one) in all.enumerated() {
+      if k < 4 { joints.0[k] = one.joint; shares.0[k] = one.share / whole } else { joints.1[k - 4] = one.joint; shares.1[k - 4] = one.share / whole }
+    }
+    let n = SIMD3(a.way.x, a.way.y, a.way.z) + SIMD3(b.way.x, b.way.y, b.way.z), length = simd_length(n)
+    way = SIMD4(length > 1e-6 ? n / length : SIMD3(a.way.x, a.way.y, a.way.z), (a.way.w + b.way.w) * 0.5)
+  }
 }
 /// A triangle of the part: its corners, then how many pieces the sides AB, AC and BC are cut into. BC
 /// has the fewest. `studio::Cut`.
@@ -149,6 +184,8 @@ struct ReliefPlan {
   private(set) var patches = [ReliefPatch]()
   private(set) var creases = [ReliefCrease]()
   private(set) var nearby = [ReliefNear]()
+  /// One for each seed of a surface that bends; none for one that does not.
+  private(set) var bends = [ReliefBend]()
   private(set) var points = 0
   private(set) var faces = 0
 
@@ -164,7 +201,7 @@ struct ReliefPlan {
 
   /// `positions` and the rest are as the mesh has them; `cut.scale` turns them into metres.
   init(positions: [SIMD3<Float>], normals: [SIMD3<Float>], uv: [SIMD2<Float>], indices: ArraySlice<UInt32>, cut: ReliefCut,
-       cancelled: (() -> Bool)? = nil) throws {
+       skin: [SkinWeight]? = nil, cancelled: (() -> Bool)? = nil) throws {
     view = cut.view
     model = cut.place?.matrix ?? matrix_identity_float4x4
     scale = cut.scale
@@ -221,6 +258,7 @@ struct ReliefPlan {
     for j in stride(from: 0, to: indices.count, by: 3) {
       corners.append([indices[base + j], indices[base + j + 1], indices[base + j + 2]])
     }
+    if let skin { bends = zip(skin, normals).map { ReliefBend($0, $1) } }
     if mapped { spreadCoordinates(place, first.count) }
     try findCreases(place, side, first.count, cancelled)
     places = first.count
@@ -396,6 +434,7 @@ struct ReliefPlan {
             mid[k] = UInt32(seeds.count)
             halves[key] = mid[k]
             seeds.append(new)
+            if !bends.isEmpty { bends.append(ReliefBend(between: bends[Int(a)], bends[Int(b)])) }
             place.append(middle[Int(ids[k])])
           }
           cuts += 1
@@ -694,12 +733,26 @@ extension ReliefPlan {
     private(set) var patches = [ReliefPatch]()
     private(set) var creases = [ReliefCrease]()
     private(set) var nearby = [ReliefNear]()
+    /// One for each seed as soon as any surface bends.
+    private(set) var bends = [ReliefBend]()
     private(set) var points = 0, faces = 0
 
-    mutating func append(_ plan: ReliefPlan) {
+    /// `joint` is where the palette of the plan's object starts.
+    mutating func append(_ plan: ReliefPlan, joint: UInt32) {
       let seed = UInt32(seeds.count), triangle = UInt32(triangles.count), piece = UInt32(pieces.count)
       let crease = UInt32(creases.count), near = UInt32(nearby.count)
       let first = seeds.isEmpty
+      if !plan.bends.isEmpty || !bends.isEmpty {
+        let still = ReliefBend(SkinWeight(0, 0, 0), .zero)
+        bends += repeatElement(still, count: seeds.count - bends.count)
+        bends += plan.bends.map { b in
+          var b = b
+          b.joints.0 &+= SIMD4(repeating: joint)
+          b.joints.1 &+= SIMD4(repeating: joint)
+          return b
+        }
+        bends += repeatElement(still, count: seeds.count + plan.seeds.count - bends.count)
+      }
       seeds += plan.seeds
       creases += plan.creases
       if first {
@@ -739,6 +792,9 @@ struct ReliefJob {
   var band: SIMD4<Float>
   /// x the program's counts.
   var program: SIMD4<UInt32>
+  /// For a surface that bends: what turns the number of a point into that of its place after the relief moved it and
+  /// before the surface bent, 1, the first of its seeds.
+  var bend = SIMD4<UInt32>.zero
 }
 
 /// What of a material moves its points. The same look needs no new cut.
