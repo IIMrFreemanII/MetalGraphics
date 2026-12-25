@@ -21,6 +21,17 @@ package enum ElementGeometry {
 extension UIElement {
   /// Traverses mounted children for the optional package automation adapter.
   package func automationForEachChild(_ body: (UIElement) -> Void) { self.forEachChild(body) }
+
+  /// The scroll views that cut what it shows, from the nearest out. An overlay — a submenu's panel, a popover — draws
+  /// outside every clip, so the scroll views around where it was presented from are not among them.
+  package var clippingScrollViews: [ScrollView] {
+    var found: [ScrollView] = [], current: UIElement? = self
+    while let element = current, !(element is OverlayLayer) {
+      current = element.parent
+      if let scroll = current as? ScrollView { found.append(scroll) }
+    }
+    return found
+  }
 }
 
 /// One element of a tree, as an inspector lists it.

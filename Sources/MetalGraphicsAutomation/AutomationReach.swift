@@ -126,14 +126,10 @@ private struct Reach {
     visit(target)
     self.takers = takers
     var scrolls: [ScrollView] = [], low = float2.zero, high = size
-    var current = target.nearestAncestor(UIElement.self)
-    while let element = current {
-      if let scroll = element as? ScrollView {
-        low = simd_max(low, scroll.position)
-        high = simd_min(high, scroll.position + scroll.size)
-        if !scroll.isScrollDisabled { scrolls.append(scroll) }
-      }
-      current = element.nearestAncestor(UIElement.self)
+    for scroll in target.clippingScrollViews {
+      low = simd_max(low, scroll.position)
+      high = simd_min(high, scroll.position + scroll.size)
+      if !scroll.isScrollDisabled { scrolls.append(scroll) }
     }
     self.scrolls = scrolls
     self.shown = HeadlessRect(origin: low, size: simd_max(high - low, .zero))

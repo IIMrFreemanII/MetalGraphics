@@ -312,13 +312,9 @@ public extension HeadlessWindow {
     var current: UIElement? = element
     while let e = current {
       if e.isHidden { return false }
-      if e !== element, let scroll = e as? ScrollView,
-         !self.overlaps(frame, HeadlessRect(origin: scroll.position, size: scroll.size)) {
-        return false
-      }
       current = e.parent
     }
-    return true
+    return element.clippingScrollViews.allSatisfy { self.overlaps(frame, HeadlessRect(origin: $0.position, size: $0.size)) }
   }
 
   private static func overlaps(_ a: HeadlessRect, _ b: HeadlessRect) -> Bool {

@@ -60,6 +60,28 @@ final class CoveredClickTests: XCTestCase {
     XCTAssertEqual(result["scrolled"], AutomationValue.null)
   }
 
+  /// A submenu's panel lies beside the menu, whose scroll view does not cut it.
+  func testAnItemOfASubmenuIsClickedByItsLabel() async throws {
+    let hits = Hits()
+    let (app, backend) = try open(RetainedScene("Menu", id: "menu", defaultSize: CGSize(width: 640, height: 320)) { _ in
+      VStack(alignment: .leading) {
+        Menu("Add") {
+          MenuItem("Cube") {}
+          Submenu("Effect") { MenuItem("Smoke") { hits.record += 1 } }
+        }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    })
+    defer { app.close() }
+    for label in ["Add", "Effect"] {
+      _ = try await backend.execute(["op": "act", "action": "click", "label": .string(label)])
+      app.settle()
+    }
+    let window = try XCTUnwrap(app.windows.first)
+    XCTAssertTrue(try window.element(text: "Smoke").isShown)
+    _ = try await backend.execute(["op": "act", "action": "click", "label": "Smoke"])
+    XCTAssertEqual(hits.record, 1)
+  }
+
   /// By coordinates a click goes where a person's would: to what is on top there, and to that alone.
   func testAClickAtAPointGoesOnlyToWhatIsOnTop() async throws {
     let hits = Hits()

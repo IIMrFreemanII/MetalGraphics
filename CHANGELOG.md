@@ -271,6 +271,8 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
   success when something else covers the target and takes it. It goes to a part that shows, scrolls the target
   clear, or fails with `element_covered` and the name of what is on top. A script that clicked a control under an
   open popover to close it presses Escape or a `point` instead.
+- Automation and headless queries took an item of a submenu for hidden, since the menu's scroll view seemed to cut
+  the panel beside it: `click` by its label did nothing. It is found and clicked by its label now.
 - `OrbitCamera.pick` and `hit` found cloth and skinned meshes where they were made rather than where their
   motion had them: a click went through a cape, or missed a moving figure's arm.
 - Once an app's own agent tools had used `AutomationHost.inProcess` (`AgentUITools`, an app's `ui_*` tools), every
