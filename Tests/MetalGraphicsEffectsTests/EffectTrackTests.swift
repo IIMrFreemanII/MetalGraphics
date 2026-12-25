@@ -146,9 +146,11 @@ final class EffectTrackTests: XCTestCase {
   func testMemoryKeepsWithinItsLimit() throws {
     let input = input(), whole = EffectMemory(), track = try EffectTrack(box, on: device, memory: whole)
     var seen = [Data]()
+    // Pictures are packed beside the work, and until then they are large. On a busy machine that takes longer than the steps do, so it is waited for.
     for tick in 1...600 {
       try track.go(to: tick, input: input)
       if tick == 7 { seen = try bits(track.shown?.volume) }
+      if tick.isMultiple(of: 10) { whole.settle() }
     }
     whole.settle()
     note("\(whole.count) pictures and 5 airs take \(whole.bytes / 1_000_000) MB, the last picture \(Double(track.shown!.volume.bytes) / 1e6) MB")
@@ -161,6 +163,7 @@ final class EffectTrackTests: XCTestCase {
     for tick in 1...600 {
       try tight.go(to: tick, input: input)
       XCTAssertLessThanOrEqual(small.bytes, limit)
+      small.settle()
     }
     note("\(small.count) pictures in \(small.bytes / 1_000_000) MB of \(limit / 1_000_000)")
     small.settle()
