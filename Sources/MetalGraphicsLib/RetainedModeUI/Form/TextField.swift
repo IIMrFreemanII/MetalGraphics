@@ -261,7 +261,8 @@ public class TextField : FormControl, TextInputClient {
     let lower = text.index(text.startIndex, offsetBy: range.lowerBound)
     let upper = text.index(lower, offsetBy: range.count)
     text.replaceSubrange(lower ..< upper, with: string)
-    guard text != self.text else { return }
+    // "1" typed over a selected "1" is no edit, but the caret goes behind it, or the next letter would replace it.
+    guard text != self.text else { return self.moveCaret(to: range.lowerBound + string.count, extending: false) }
 
     // A run of typing, or of deleting backwards, is one step to undo.
     let continues: Bool

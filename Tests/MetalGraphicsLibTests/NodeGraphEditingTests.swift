@@ -192,6 +192,18 @@ final class NodeGraphEditingTests: XCTestCase {
     XCTAssertNil(h.overlayAll(Text.self).first { $0.text == "Rename" }, "choosing closes it")
   }
 
+  func testAMenuWithASearchTakesWhatIsTyped() {
+    let (h, graph) = self.harness()
+    var chosen: [String] = []
+    graph.menu = { _, _ in [MenuSearch(), MenuItem("Blur") { chosen.append("Blur") }, Submenu("More") { [MenuItem("Sharpen") { chosen.append("Sharpen") }] }] }
+    h.rightClick(at: SIMD2(300, 450))
+    h.settle()
+    h.type("shar")
+    h.press(.return)
+    h.settle()
+    XCTAssertEqual(chosen, ["Sharpen"])
+  }
+
   // MARK: Wires
 
   func testAHiddenWireIsDrawnAndHitOnlyWhileItsCardsAreSelected() {

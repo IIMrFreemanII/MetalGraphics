@@ -57,11 +57,51 @@ done and why; `StepReport` says how many points and faces each gave, how long it
 | Repeat | **Mirror** (cuts at the mirror and joins there), **Array** (in a line or around an axis), **Scatter** and **Copy** (other objects, on the surface) |
 | Combine | **Union**, **Subtract**, **Intersect**, **Blend**, **Merge** with another object; **Clip** at a plane |
 | UV | **Unwrap**, **Project** |
+| Values | **Expression**, **Measure**, **Transfer** |
 | Select | **Group**: by hand, or by a rule (facing, inside a box, sharper than, open edges, random, larger than, a named group) |
 
 A **Group** has no input: wired to a step's **Only**, it picks from the mesh that comes into that step. **Soft Edge** lets the change
 fade out around the pick, measured along the surface. A pick by hand that has lost some of its faces goes on with the rest, and the
 report says how many it found.
+
+## Values and masks
+
+Every element of a mesh can carry numbers under a name. Three steps make them, and any **Mask** takes them: 0 leaves an element alone, 1
+does the whole step, 0.5 half of it. Such a step stands in the line, or beside it with only its **Values** wired to a Mask; then it works on the
+mesh that comes into that step.
+
+- **Expression** gives each point, edge, face or corner the result of a line of text, `position + normal * wave(position.x * 8) * 0.02`, and
+  puts it **Into** `position` or a name of your own.
+- **Measure**: how sharply the surface turns, areas, heights, or the distance to another object.
+- **Transfer** takes another object's values where its surface is nearest.
+
+```swift
+let mask = try graph.add(.expression)
+try graph.set(mask, "formula", .text("smoothstep(0, 1, position.y)"))
+try graph.connect(WiredPort(mask, "values"), WiredPort(noise, "mask"))
+```
+
+An expression reads `position`, `normal`, `number` (which one it is), `count`, `pi`, a group (0 or 1) and every column by its name; `.x`, `.y`, `.z`
+are parts. It has `+ - * / %`, comparisons, `&&`, `||`, `!`, `a ? b : c`, and `sin cos tan asin acos atan2 wave exp log pow sqrt abs sign floor ceil
+round fract min max clamp mix smoothstep fit length distance dot cross normalize vector random noise`. `wave(x)` goes round once from 0 to 1;
+`random(seed)` stays with its element. An `ExpressionFault` says at which letter it is wrong. It runs on the processor, on all cores, with
+the same bits every time.
+
+`mesh.numbers("position.y")` is one row of numbers with its range, to list or to colour by; `GeometryCook` works a node beside the line out
+as well as one in it.
+
+## Beside the line
+
+Steps go in one line to Output, and into the inputs **With**, **Second** and **Third** another line may lead: the hole of a housing is made in the
+same graph as the housing. Such a wire takes the place of the object that the setting names. A node that is wired to nothing is kept and not
+worked out. A graph may be empty: its object shows nothing until something is wired to Output (`ObjectOperations.isEmpty`).
+
+## Settings outside, and files
+
+A setting can be given a name of its own and be turned from outside (`ObjectOperations.expose`): a number, or one part of a vector, in one place or
+several, each with `times` and `plus`, so the hollow follows the wall. `set(outside:_:)`, `rename(outside:_:)`, `takeBack(_:)`.
+`asset` names the file the steps came from; `take(stepsOf:)` gives an object the steps of another that has the same file and keeps its own values.
+Change all of this with `object.changeOperations { steps in … }`; when the closure throws, nothing has changed.
 
 ## Faces, edges and points
 
@@ -164,7 +204,7 @@ hide nothing. In a dense mesh lines and points step back.
 
 ## Limits
 
-One line of steps from a source to Output; other objects come in by name. They are taken where the scene has them, not where an animation
+One line of steps from a source to Output, with other lines into it; other objects come in by name. They are taken where the scene has them, not where an animation
 moves them. A list has at most 256 nodes, a mesh 4,000,000 points. Welding compares places, not surfaces: a distance larger than the smallest faces is refused.
 
 ## Measured

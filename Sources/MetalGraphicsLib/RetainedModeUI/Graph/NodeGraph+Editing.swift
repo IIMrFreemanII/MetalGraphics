@@ -194,6 +194,7 @@ extension NodeGraph {
       guard let self, let open = self.openMenuHandle, let context = self.context else { return }
       context.dismissPopover(open, animated: true)
     }
+    list.startSearch()
     self.openMenuHandle = context.presentPopover(list, anchor: anchor, parent: self, alignment: alignment) { [weak self, anchor] in
       _ = anchor
       self?.openMenuHandle = nil

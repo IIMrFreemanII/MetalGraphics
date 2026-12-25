@@ -6,13 +6,19 @@ extension PolyMesh {
     return other
   }
 
-  func combined(_ x: OperationInput, _ way: BooleanWay) throws -> PolyMesh {
+  /// With "cut" among `marks`, the group for that output holds the edges where the two met, or those of the rounded strip there.
+  func combined(_ x: OperationInput, _ way: BooleanWay, marks: [String] = []) throws -> PolyMesh {
     let out = try boolean(way, with: try partner(x), by: x.operation, goOn: x.goOn), width = x.float("bevel")
-    guard width > 0, out.seam.members.contains(true) else { return out.mesh }
-    let (round, stopped) = try out.mesh.beveled(out.seam.members, PolyTopology(out.mesh), width: width, segments: x.int("segments"), profile: 0.5, isRound: true,
-                                                by: PolyID.made(by: x.operation, from: 1), goOn: x.goOn)
-    if let stopped { x.note(Self.stops(at: stopped)) }
-    return round
+    var mesh = out.mesh, seam = out.seam
+    if width > 0, seam.members.contains(true) {
+      let (round, stopped) = try mesh.beveled(seam.members, PolyTopology(mesh), width: width, segments: x.int("segments"), profile: 0.5, isRound: true,
+                                              by: PolyID.made(by: x.operation, from: 1), goOn: x.goOn)
+      if let stopped { x.note(Self.stops(at: stopped)) }
+      if marks.contains("cut") { seam = round.newFaces(since: mesh).to(.edge, in: round, PolyTopology(round)) }
+      mesh = round
+    }
+    if marks.contains("cut") { mesh.groups[x.node.mark("cut")] = seam }
+    return mesh
   }
 
   /// Both side by side, each as it is.

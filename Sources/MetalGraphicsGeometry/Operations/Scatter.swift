@@ -126,8 +126,8 @@ extension OperationInput {
   /// Copies all over the surface, by its area. A larger number only adds some; a least distance takes the first that have room.
   func scattered() throws -> [PlacedCopies] {
     let kinds = try kinds(), stand = CopyStand(self), seed = stand.seed
-    let ground = try Ground(mesh, picks["only"], frame.scale)
-    guard ground.area > 0 else { throw GeometryFault("There is no surface to scatter over.") }
+    let ground = try Ground(mesh, picks["only"], frame.scale, mask(on: .point))
+    guard ground.area > 0 else { throw GeometryFault(masks.isEmpty ? "There is no surface to scatter over." : "The mask is 0 everywhere.") }
     let wanted = text("by") == "density" ? double("density") * ground.area : double("number")
     guard wanted <= Double(Self.mostCopies) else { throw GeometryFault("That would be \(Int(min(wanted, 1e15).rounded()).grouped) copies; the most is \(Self.mostCopies.grouped).") }
     let count = Int(wanted.rounded()), apart = float("distance")
@@ -136,12 +136,13 @@ extension OperationInput {
     var room = apart > 0 ? Room(apart) : nil
     // On flat ground no more than this fit, however they lie; what is thrown at random fills about half of it.
     let fits = apart > 0 ? ground.area / (Double(apart) * Double(apart) * 0.866) + Double(ground.triangles) : .infinity
-    let most = apart > 0 ? 10_000 + 40 * Int(min(Double(count), fits)) : count
+    let most = apart > 0 ? 10_000 + 40 * Int(min(Double(count), fits)) : ground.isMasked ? 10_000 + 40 * count : count
     var set = 0, k = 0
     while set < count, k < most {
       if k & 4095 == 0 { try goOn() }
       defer { k += 1 }
-      let (point, normal) = ground.place(random(seed, k, 1), random(seed, k, 2), random(seed, k, 3))
+      let (point, normal, chance) = ground.place(random(seed, k, 1), random(seed, k, 2), random(seed, k, 3))
+      if chance < 1, random(seed, k, 9) >= Double(chance) { continue }
       if room?.take(point) == false { continue }
       var share = random(seed, k, 8) * all, which = 0
       while which < kinds.count - 1, share >= kinds[which].share {
@@ -164,9 +165,11 @@ extension OperationInput {
     let domain: PolyDomain = ["points": .point, "edges": .edge, "faces": .face][text("at")]!
     let topology = PolyTopology(mesh), at = mesh.positions.map { $0 * scale }
     let count = domain == .point ? mesh.pointCount : domain == .edge ? topology.edges.count : mesh.faceCount
-    let chosen = picks["only"]?.to(domain, in: mesh, topology).members
+    var chosen = picks["only"]?.to(domain, in: mesh, topology).members
+    // The mask is the chance of each.
+    if let mask = mask(on: domain, topology) { chosen = mask.indices.map { chosen?[$0] ?? true && random(stand.seed, $0, 9) < Double(mask[$0]) } }
     let amount = chosen?.reduce(0) { $0 + ($1 ? 1 : 0) } ?? count
-    guard amount > 0 else { throw GeometryFault("The pick has no \(text("at")).") }
+    guard amount > 0 else { throw GeometryFault(masks.isEmpty ? "The pick has no \(text("at"))." : "The mask leaves none of the \(text("at")).") }
     guard amount <= Self.mostCopies else { throw GeometryFault("That would be \(amount.grouped) copies; the most is \(Self.mostCopies.grouped).") }
     // Which way the surface looks there: all the faces around count by their area.
     var normals = Array(repeating: SIMD3<Float>.zero, count: count)
@@ -206,30 +209,44 @@ extension OperationInput {
 private struct Ground {
   private var corners: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>)] = []
   private var normals: [SIMD3<Float>] = []
+  /// How likely a place is at each corner of a triangle, beside the likeliest there.
+  private var chances: [SIMD3<Float>] = []
   /// The area up to the end of each triangle.
   private var ends: [Double] = []
   /// Where to begin the search for each part of the area.
   private var first: [Int32] = []
 
-  var area: Double { ends.last ?? 0 }
+  /// With a mask, as much of it as the mask leaves.
+  let area: Double
   var triangles: Int { corners.count }
+  var isMasked: Bool { !chances.isEmpty }
 
-  init(_ mesh: PolyMesh, _ pick: PolyPick?, _ scale: SIMD3<Float>) throws {
+  init(_ mesh: PolyMesh, _ pick: PolyPick?, _ scale: SIMD3<Float>, _ mask: [Float]?) throws {
     let chosen = pick?.to(.face, in: mesh, PolyTopology(mesh)).members
     if let chosen, !chosen.contains(true) { throw GeometryFault("The pick has no faces.") }
     let at = mesh.positions.map { $0 * scale }, out: Float = scale.x * scale.y * scale.z < 0 ? -1 : 1
-    var sum = 0.0
+    var sum = 0.0, left = 0.0
     for f in 0..<mesh.faceCount where chosen?[f] ?? true {
       for t in mesh.triangles(of: f) {
         let a = at[Int(mesh.corners[t.x])], b = at[Int(mesh.corners[t.y])], c = at[Int(mesh.corners[t.z])]
         let n = cross(b - a, c - a), size = length(n)
         guard size > 0 else { continue }
-        sum += Double(size) / 2
+        if let mask {
+          let chance = SIMD3<Float>(mask[Int(mesh.corners[t.x])], mask[Int(mesh.corners[t.y])], mask[Int(mesh.corners[t.z])]), most = chance.max()
+          guard most > 0 else { continue }
+          sum += Double(size * most) / 2
+          left += Double(size * chance.sum()) / 6
+          chances.append(chance / most)
+        } else {
+          sum += Double(size) / 2
+          left = sum
+        }
         corners.append((a, b, c))
         normals.append(n / size * out)
         ends.append(sum)
       }
     }
+    area = left
     guard !ends.isEmpty else { return }
     first.reserveCapacity(ends.count + 1)
     var t = 0
@@ -239,13 +256,14 @@ private struct Ground {
     }
   }
 
-  /// A place for three numbers between 0 and 1.
-  func place(_ u: Double, _ v: Double, _ w: Double) -> (SIMD3<Float>, SIMD3<Float>) {
-    let wanted = u * area
+  /// A place for three numbers between 0 and 1, the way out of the surface there, and how likely it stays.
+  func place(_ u: Double, _ v: Double, _ w: Double) -> (SIMD3<Float>, SIMD3<Float>, Float) {
+    let wanted = u * ends.last!
     var t = Int(first[min(Int(u * Double(ends.count)), ends.count - 1)])
     while t < ends.count - 1, ends[t] <= wanted { t += 1 }
     let root = v.squareRoot(), (a, b, c) = corners[t]
-    return (a * Float(1 - root) + b * Float(root * (1 - w)) + c * Float(root * w), normals[t])
+    let chance = chances.isEmpty ? 1 : dot(chances[t], [Float(1 - root), Float(root * (1 - w)), Float(root * w)])
+    return (a * Float(1 - root) + b * Float(root * (1 - w)) + c * Float(root * w), normals[t], chance)
   }
 }
 
