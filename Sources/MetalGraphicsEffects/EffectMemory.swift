@@ -1,0 +1,249 @@
+import CryptoKit
+import Foundation
+import Metal
+import os
+import simd
+
+/// Names the air after a step by all that went into it: the box, and what every step so far was told. The same name is the same air, bit for bit. Another version of the solver,
+/// another GPU and another system give other names, for they round in other ways.
+public struct AirName: Hashable, Sendable {
+  private let high, low: UInt64
+  private init(_ bytes: [UInt8]) {
+    let hash = Array(SHA256.hash(data: bytes)).prefix(16).map(UInt64.init)
+    high = hash[..<8].reduce(0) { $0 << 8 | $1 }
+    low = hash[8...].reduce(0) { $0 << 8 | $1 }
+  }
+
+  /// Still air, before the first step. `fading` is how its pictures are made.
+  init(_ box: AirBox, fading: Float, cells: Int, on device: any MTLDevice) {
+    var b = Bytes()
+    b.add(AirSolver.version)
+    b.all += AirPipelines.mark
+    b.all += Array("\(device.name) \(ProcessInfo.processInfo.operatingSystemVersionString)".utf8)
+    b.add(box.origin)
+    b.add(box.cell)
+    for n in [box.cells.x, box.cells.y, box.cells.z, Int(box.closed.rawValue), cells] { b.add(n) }
+    b.add(fading)
+    self.init(b.all)
+  }
+  /// The air after one more step.
+  func after(_ input: AirInput) -> AirName {
+    var b = Bytes()
+    b.add(Int(bitPattern: UInt(high)))
+    b.add(Int(bitPattern: UInt(low)))
+    let w = input.weather
+    b.add(w.wind)
+    for x in [w.gusts, w.turbulence, w.turbulenceSize, w.swirl, w.cooling, w.fading] { b.add(x) }
+    b.add(input.sources.count)
+    for s in input.sources {
+      b.add(s.shape, s.position, s.rotation)
+      for x in [s.smoke, s.heat, s.uneven, s.fuel, s.isLit ? 1 : 0] { b.add(x) }
+      b.add(s.speed)
+    }
+    for o in input.obstacles {
+      b.add(o.shape, o.position, o.rotation)
+      b.add(o.velocity)
+      b.add(o.spin)
+    }
+    if let f = input.fuel { for x in [f.heat, f.radiated, f.soot, f.glow, f.ignition] { b.add(x) } }
+    return AirName(b.all)
+  }
+  /// For a file.
+  public var text: String { String(format: "%016llx%016llx", high, low) }
+
+  private struct Bytes {
+    var all = [UInt8]()
+    mutating func add(_ n: Int) { withUnsafeBytes(of: Int64(n)) { all.append(contentsOf: $0) } }
+    /// Both zeros are the same.
+    mutating func add(_ x: Float) { withUnsafeBytes(of: (x + 0).bitPattern) { all.append(contentsOf: $0) } }
+    mutating func add(_ v: SIMD3<Float>) { for i in 0..<3 { add(v[i]) } }
+    mutating func add(_ shape: AirShape, _ position: SIMD3<Float>, _ turn: simd_quatf) {
+      switch shape {
+      case .sphere(let r): add([0, r, 0])
+      case .box(let half):
+        add(1)
+        add(half)
+      case .capsule(let r, let half): add([2, r, half])
+      case .cylinder(let r, let half): add([3, r, half])
+      }
+      add(position)
+      for i in 0..<4 { add(turn.vector[i]) }
+    }
+  }
+}
+
+/// Pictures of effects, and now and then their whole air, for going back along the timeline. All effects of a scene share one.
+///
+/// The last pictures are ready to be shown. Those before them are packed in the background, without loss, to about a seventh: a second of a campfire takes some 60 MB then.
+/// When all is full, the pictures that were not shown for the longest time go first. Whole airs take at most half of it. Those that no timeline leads to any more go first, then
+/// every second one, so that a long timeline has them further apart.
+///
+/// Use it from one thread at a time.
+public final class EffectMemory {
+  private struct Picture {
+    var volume: AirVolume?
+    var packed: Data?
+    /// What the volume takes.
+    let size: Int
+    var used: Int
+    var isPacking = false
+    var bytes: Int { (volume == nil ? 0 : size) + (packed?.count ?? 0) }
+  }
+
+  /// Bytes that all of it may take.
+  public let limit: Int
+  public var bytes: Int { pictureBytes + airBytes }
+  /// How many pictures it has.
+  public var count: Int { pictures.count }
+
+  private let packs: Bool
+  private var pictures = [AirName: Picture]()
+  private var airs = [AirName: (moment: AirSolver.Moment, tick: Int, used: Int)]()
+  /// `loose` is what the pictures take that are neither packed nor about to be.
+  private var pictureBytes = 0, airBytes = 0, loose = 0, uses = 0
+  /// What the steps found out. It stays when all else goes, for a fire is heard by all that burnt before.
+  private var found = [AirName: AirSolver.State]()
+  private struct Weak { weak var track: EffectTrack? }
+  private var tracks = [Weak]()
+  private let pool = VolumePool()
+  private let queue = DispatchQueue(label: "EffectMemory", qos: .utility)
+  /// Pictures that were packed since the last look. Nil for one that could not be.
+  private let done = OSAllocatedUnfairLock(initialState: [(name: AirName, data: Data?)]())
+
+  /// Without `packs`, pictures stay as they are: where few are needed again.
+  public init(limit: Int = 2_000_000_000, packs: Bool = true) {
+    self.limit = limit
+    self.packs = packs
+  }
+
+  public func clear() {
+    pictures = [:]
+    airs = [:]
+    (pictureBytes, airBytes, loose) = (0, 0, 0)
+  }
+
+  func add(_ track: EffectTrack) {
+    tracks.removeAll { $0.track == nil }
+    tracks.append(Weak(track: track))
+  }
+  func state(_ name: AirName) -> AirSolver.State? { found[name] }
+  func put(_ state: AirSolver.State, _ name: AirName) {
+    found[name] = state
+    // Hours of trying things out.
+    guard found.count > 200_000 else { return }
+    let needed = tracks.reduce(into: Set<AirName>()) { $0.formUnion($1.track?.names ?? []) }
+    found = found.filter { needed.contains($0.key) }
+  }
+
+  // MARK: Pictures
+
+  func has(_ name: AirName) -> Bool { pictures[name] != nil }
+  func picture(_ name: AirName, on device: any MTLDevice) -> AirVolume? {
+    takeIn()
+    guard let kept = pictures[name] else { return nil }
+    uses += 1
+    pictures[name]!.used = uses
+    if let volume = kept.volume { return volume }
+    guard let packed = kept.packed, let volume = try? AirPacking.unpack(packed, from: pool, on: device) else {
+      drop(name)
+      return nil
+    }
+    pictures[name]!.volume = volume
+    pictureBytes += kept.size
+    loose += kept.size
+    makeRoom()
+    return volume
+  }
+  func put(_ volume: AirVolume, _ name: AirName) {
+    takeIn()
+    guard pictures[name] == nil else { return }
+    uses += 1
+    let size = volume.bytes
+    pictures[name] = Picture(volume: volume, size: size, used: uses)
+    pictureBytes += size
+    loose += size
+    makeRoom()
+  }
+  private func drop(_ name: AirName) {
+    guard let gone = pictures.removeValue(forKey: name) else { return }
+    pictureBytes -= gone.bytes
+    if gone.volume != nil, !gone.isPacking { loose -= gone.size }
+  }
+  private func takeIn() {
+    let new = done.withLock { all in
+      defer { all.removeAll(keepingCapacity: true) }
+      return all
+    }
+    for (name, data) in new {
+      // It may be gone meanwhile, or gone and there again.
+      guard pictures[name]?.isPacking == true else { continue }
+      guard let data else {
+        drop(name)
+        continue
+      }
+      pictureBytes += data.count - pictures[name]!.size
+      (pictures[name]!.packed, pictures[name]!.volume, pictures[name]!.isPacking) = (data, nil, false)
+    }
+  }
+  /// Waits until all that is being packed is.
+  func settle() {
+    queue.sync {}
+    takeIn()
+  }
+  private func makeRoom() {
+    let ready = limit / 4
+    if packs, loose > ready {
+      for (name, picture) in oldest(where: { $0.volume != nil && !$0.isPacking }) {
+        guard loose > ready, picture.used < uses else { break }
+        loose -= picture.size
+        if picture.packed != nil {
+          pictures[name]!.volume = nil
+          pictureBytes -= picture.size
+        } else if let volume = picture.volume {
+          pictures[name]!.isPacking = true
+          queue.async { [done] in
+            let data = autoreleasepool { try? AirPacking.pack(volume, quick: true) }
+            done.withLock { $0.append((name, data)) }
+          }
+        }
+      }
+    }
+    guard bytes > limit else { return }
+    // Some at once, for each time all are looked at.
+    let low = limit - limit / 50
+    for (name, picture) in oldest(where: { _ in true }) {
+      // The newest stays, whatever it takes.
+      guard bytes > low, picture.used < uses else { break }
+      drop(name)
+    }
+  }
+  private func oldest(where fits: (Picture) -> Bool) -> [(AirName, Picture)] { pictures.filter { fits($0.value) }.sorted { $0.value.used < $1.value.used }.map { ($0.key, $0.value) } }
+
+  // MARK: Whole airs
+
+  func air(_ name: AirName) -> AirSolver.Moment? { airs[name]?.moment }
+  /// Whether an air of so many bytes would be kept at all.
+  func takes(_ bytes: Int) -> Bool { bytes <= limit / 2 }
+  func put(_ moment: AirSolver.Moment, _ name: AirName, at tick: Int) {
+    guard airs[name] == nil, takes(moment.bytes) else { return }
+    uses += 1
+    airs[name] = (moment, tick, uses)
+    airBytes += moment.bytes
+    while airBytes > limit / 2, let last = spare(but: name) { airBytes -= airs.removeValue(forKey: last)!.moment.bytes }
+    makeRoom()
+  }
+  /// The air that is needed least.
+  private func spare(but new: AirName) -> AirName? {
+    let lines = tracks.compactMap { t in t.track.map { track in airs.filter { track.name(at: $1.tick) == $0 }.map { (name: $0, tick: $1.tick) }.sorted { $0.tick < $1.tick } } }
+    let needed = Set(lines.joined().map(\.name))
+    if let old = airs.lazy.filter({ !needed.contains($0.key) && $0.key != new }).min(by: { $0.value.used < $1.value.used }) { return old.key }
+    var best: (name: AirName, gap: Int, tick: Int)?
+    for line in lines {
+      for i in line.indices where line[i].name != new {
+        let next = i + 1 < line.count ? line[i + 1].tick : line[i].tick + 1_000_000, gap = next - (i > 0 ? line[i - 1].tick : 0)
+        if best.map({ (gap, line[i].tick) < ($0.gap, $0.tick) }) ?? true { best = (line[i].name, gap, line[i].tick) }
+      }
+    }
+    return best?.name
+  }
+}

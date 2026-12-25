@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Metal
 import os
@@ -14,6 +15,11 @@ final class AirPipelines: @unchecked Sendable {
     made.withLock { $0[device.registryID] = new }
     return new
   }
+  /// Tells the shaders of one build from those of another.
+  static let mark: [UInt8] = {
+    guard let url = Bundle.module.url(forResource: "default", withExtension: "metallib"), let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return [] }
+    return Array(SHA256.hash(data: data))
+  }()
   private init(_ device: any MTLDevice) throws {
     let library = try device.makeDefaultLibrary(bundle: .module)
     let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())

@@ -1,0 +1,242 @@
+import Metal
+import XCTest
+import simd
+@testable import MetalGraphicsEffects
+
+/// An effect along the timeline: the same tick is the same air, however one gets there, and nothing is worked out that is known.
+final class EffectTrackTests: XCTestCase {
+  private var device: (any MTLDevice)!
+  private var box: AirBox!
+
+  override func setUpWithError() throws {
+    guard let found = MTLCreateSystemDefaultDevice(), found.supportsFamily(.metal4) else { throw XCTSkip("Needs a GPU with Metal 4.") }
+    device = found
+    box = try AirBox(size: [2, 2, 2], cell: 1.0 / 32)
+  }
+  private func note(_ line: String) { print("MEASURED \(name): \(line)") }
+
+  /// A fire in a wind that is stronger from a tick on, and a ball that comes by.
+  private func input(windier tick: Int = .max) -> EffectTrack.Input {
+    { [box] t in
+      let burner = AirSource(shape: .cylinder(radius: 0.15, half: 0.02), position: [0, 0.15, 0], uneven: 0.5, fuel: 1)
+      let ball = AirObstacle(shape: .sphere(radius: 0.15), position: [1 - Float(t) / 100, 0.8, 0], velocity: [-1.2, 0, 0])
+      return AirInput(weather: AirWeather(wind: [t < tick ? 0.3 : 0.6, 0, 0], turbulence: 1), sources: [burner], obstacles: [burner.plate(cell: box!.cell), ball], fuel: .propane)
+    }
+  }
+  private func bits(_ volume: AirVolume?) throws -> [Data] {
+    let volume = try XCTUnwrap(volume)
+    if let ready = volume.ready { XCTAssertTrue(ready.event.wait(untilSignaledValue: ready.value, timeoutMS: 10_000)) }
+    func data(_ texture: any MTLTexture, _ size: Int, _ from: SIMD3<Int> = .zero, _ side: SIMD3<Int>? = nil) -> Data {
+      let n = side ?? SIMD3(texture.width, texture.height, texture.depth)
+      var out = Data(count: n.x * n.y * n.z * size)
+      out.withUnsafeMutableBytes {
+        texture.getBytes($0.baseAddress!, bytesPerRow: n.x * size, bytesPerImage: n.x * n.y * size, from: MTLRegionMake3D(from.x, from.y, from.z, n.x, n.y, n.z), mipmapLevel: 0, slice: 0)
+      }
+      return out
+    }
+    let side = SIMD3(repeating: AirVolume.brick)
+    return [data(volume.pages, 4), data(volume.most, 4), data(volume.speeds!, 8)] + (0..<volume.count).map { data(volume.bricks, 2, AirVolume.Memory.place($0), side) }
+      + (0..<volume.fires).map { data(volume.fire!, 8, AirVolume.Memory.place($0), side) }
+  }
+
+  func testATickIsTheSameHoweverOneGetsThere() throws {
+    let memory = EffectMemory(), played = try EffectTrack(box, fading: 0.2, on: device, memory: memory), input = input()
+    var pictures = [Int: [Data]]()
+    for tick in stride(from: 2, through: 300, by: 2) {
+      XCTAssertTrue(try played.go(to: tick, near: 4, input: input))
+      XCTAssertEqual(played.shown?.tick, tick)
+      if [50, 51, 199, 200, 300].contains(tick) { pictures[tick] = try bits(played.shown?.volume) }
+    }
+    XCTAssertEqual(played.steps, 300)
+    XCTAssertEqual(try played.state().burning, Double(try XCTUnwrap(played.burnt(from: 300).first)), accuracy: 1e-3)
+    let heat = played.burnt(from: 1)
+    XCTAssertEqual(heat.count, 300)
+    XCTAssertGreaterThan(heat[299], 10)
+
+    // Back to what is kept: nothing is worked out.
+    XCTAssertTrue(try played.go(to: 200, input: input))
+    XCTAssertEqual(try bits(played.shown?.volume), pictures[200])
+    XCTAssertEqual(played.steps, 300)
+    XCTAssertEqual(played.at, 300)
+    // Between two pictures: from the full second before it.
+    XCTAssertTrue(try played.go(to: 199, input: input))
+    XCTAssertEqual(played.at, 199)
+    let steps = played.steps - 300
+    XCTAssertTrue((78...79).contains(steps), "\(steps)")
+    pictures[199] = try bits(played.shown?.volume)
+    // Played on from there the kept ones do, and at their end the air is there soon.
+    for tick in stride(from: 202, through: 300, by: 2) { XCTAssertTrue(try played.go(to: tick, near: 4, input: input)) }
+    XCTAssertEqual(played.steps, 300 + steps)
+    XCTAssertTrue(try played.go(to: 302, near: 4, input: input))
+    XCTAssertEqual(played.steps, 300 + steps + 2, "it was kept where it had got to")
+
+    // In one go, in another one, which has nothing.
+    let other = try EffectTrack(box, fading: 0.2, on: device, memory: EffectMemory())
+    for tick in [51, 199, 200, 300, 50] {
+      XCTAssertTrue(try other.go(to: tick, input: input))
+      if let kept = pictures[tick] { XCTAssertEqual(try bits(other.shown?.volume), kept, "tick \(tick)") }
+    }
+    XCTAssertEqual(other.burnt(from: 1), heat)
+    // To the beginning and into the air itself.
+    XCTAssertTrue(try other.go(to: 0, input: input))
+    XCTAssertNil(other.shown)
+    let before = other.steps
+    XCTAssertTrue(try other.go(to: 200, whole: true, input: input))
+    XCTAssertEqual(other.at, 200)
+    XCTAssertTrue((79...80).contains(other.steps - before))
+    XCTAssertEqual(try bits(other.shown?.volume), pictures[200])
+  }
+
+  func testAChangeCountsFromWhereItIs() throws {
+    let memory = EffectMemory(), track = try EffectTrack(box, on: device, memory: memory), calm = input(), windy = input(windier: 151)
+    for tick in stride(from: 10, through: 200, by: 10) { try track.go(to: tick, input: calm) }
+    try track.finish()
+    let before = try bits(track.shown?.volume), heat = track.burnt(from: 1), name = track.name(at: 200)
+    XCTAssertEqual(track.steps, 200)
+
+    track.change()
+    XCTAssertTrue(try track.go(to: 150, input: windy))
+    XCTAssertEqual(track.steps, 200, "until then all is as it was")
+    XCTAssertTrue(try track.go(to: 200, input: windy))
+    XCTAssertTrue((279...280).contains(track.steps), "from the last full second before the change: \(track.steps)")
+    let steps = track.steps
+    XCTAssertNotEqual(try bits(track.shown?.volume), before)
+    XCTAssertNotEqual(track.name(at: 200), name)
+    try track.finish()
+    XCTAssertEqual(Array(track.burnt(from: 1)[..<150]), Array(heat[..<150]))
+    XCTAssertNotEqual(track.burnt(from: 151), Array(heat[150...]))
+    // Undone, everything is still there.
+    track.change()
+    XCTAssertTrue(try track.go(to: 200, input: calm))
+    XCTAssertEqual(try bits(track.shown?.volume), before)
+    XCTAssertEqual([track.steps, track.name(at: 200) == name ? 1 : 0], [steps, 1])
+    XCTAssertEqual(track.burnt(from: 1), heat)
+    // While it plays, a change acts on the air that is there.
+    track.change(after: 200)
+    XCTAssertTrue(try track.go(to: 202, near: 4, input: input(windier: 0)))
+    XCTAssertTrue((81...82).contains(track.steps - steps), "its own air was that of the change before: \(track.steps - steps)")
+    XCTAssertEqual(track.name(at: 200), name)
+
+    // Another one of the same box, as after its place was changed and changed back, finds it all.
+    let again = try EffectTrack(box, on: device, memory: memory)
+    XCTAssertTrue(try again.go(to: 200, input: calm))
+    XCTAssertEqual(again.steps, 0)
+    XCTAssertEqual(again.burnt(from: 1), heat)
+    XCTAssertTrue(try again.go(to: 201, input: calm))
+    XCTAssertTrue((80...81).contains(again.steps))
+  }
+
+  func testItStopsOnItsWayAndSaysSo() throws {
+    let track = try EffectTrack(box, on: device, memory: EffectMemory()), input = input()
+    var asked = 0
+    XCTAssertFalse(try track.go(to: 100, input: input) {
+      asked += 1
+      return asked < 7
+    })
+    XCTAssertEqual([track.at, track.shown?.tick], [7, 7])
+    while try !track.go(to: 100, input: input, going: { false }) {}
+    XCTAssertEqual([track.at, track.shown?.tick, track.steps], [100, 100, 100])
+    // Shortly after a kept picture that one is shown meanwhile.
+    let other = try EffectTrack(box, on: device, memory: EffectMemory())
+    for tick in [20, 5] { XCTAssertTrue(try other.go(to: tick, input: input)) }
+    XCTAssertFalse(try other.go(to: 22, input: input, going: { false }))
+    XCTAssertEqual([other.at, other.shown?.tick], [6, 20])
+  }
+
+  func testMemoryKeepsWithinItsLimit() throws {
+    let input = input(), whole = EffectMemory(), track = try EffectTrack(box, on: device, memory: whole)
+    var seen = [Data]()
+    for tick in 1...600 {
+      try track.go(to: tick, input: input)
+      if tick == 7 { seen = try bits(track.shown?.volume) }
+    }
+    whole.settle()
+    note("\(whole.count) pictures and 5 airs take \(whole.bytes / 1_000_000) MB, the last picture \(Double(track.shown!.volume.bytes) / 1e6) MB")
+    XCTAssertEqual(whole.count, 600)
+    XCTAssertTrue(try track.go(to: 7, input: input))
+    XCTAssertEqual(track.steps, 600)
+    XCTAssertEqual(try bits(track.shown?.volume), seen, "a packed picture is the same")
+
+    let limit = 150_000_000, small = EffectMemory(limit: limit), tight = try EffectTrack(box, on: device, memory: small)
+    for tick in 1...600 {
+      try tight.go(to: tick, input: input)
+      XCTAssertLessThanOrEqual(small.bytes, limit)
+    }
+    note("\(small.count) pictures in \(small.bytes / 1_000_000) MB of \(limit / 1_000_000)")
+    small.settle()
+    XCTAssertGreaterThan(small.count, 60)
+    // The newest are there, the oldest are not, and an air is left further back.
+    let steps = tight.steps
+    try tight.go(to: 595, input: input)
+    XCTAssertEqual(tight.steps, steps)
+    try tight.go(to: 150, input: input)
+    XCTAssertGreaterThan(tight.steps, steps)
+    XCTAssertEqual(try bits(tight.shown?.volume), try { try track.go(to: 150, input: input); return try bits(track.shown?.volume) }())
+
+    small.clear()
+    XCTAssertEqual([small.bytes, small.count], [0, 0])
+    try tight.go(to: 152, input: input)
+    XCTAssertEqual(tight.burnt(from: 1).count, 600, "what is heard of it stays")
+  }
+
+  func testWhatIsOnDiskIsNotWorkedOutAgain() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("effect-track-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try EffectStore(folder, spare: 0), first = try EffectTrack(box, fading: 0.2, on: device, memory: EffectMemory(limit: 100_000_000, packs: false), store: store)
+    var pictures = [Int: [Data]]()
+    for tick in stride(from: 4, through: 120, by: 4) {
+      try first.go(to: tick, input: input(windier: 61))
+      if tick % 60 == 0 { pictures[tick] = try bits(first.shown?.volume) }
+    }
+    try first.finish()
+    XCTAssertEqual(store.count, 30)
+    XCTAssertEqual(first.kept(to: 120).disk, 30)
+    let state = try first.state(), heat = first.burnt(from: 1)
+    XCTAssertEqual(heat.count, 120)
+
+    // Another run of the app, say.
+    let again = try EffectStore(folder, spare: 0), second = try EffectTrack(box, fading: 0.2, on: device, memory: EffectMemory(limit: 100_000_000), store: again)
+    for tick in [120, 60] {
+      XCTAssertTrue(try second.go(to: tick, input: input(windier: 61)))
+      XCTAssertEqual(try bits(second.shown?.volume), pictures[tick])
+      if tick == 120 { XCTAssertEqual([try second.state().burning, try second.state().smoke], [state.burning, state.smoke]) }
+    }
+    XCTAssertEqual(second.steps, 0)
+    XCTAssertEqual(second.burnt(from: 1), heat)
+    // Another wind from tick 31 on leaves the pictures before that.
+    second.change()
+    XCTAssertTrue(try second.go(to: 28, input: input(windier: 31)))
+    XCTAssertEqual(second.steps, 0)
+    XCTAssertTrue(try second.go(to: 32, input: input(windier: 31)))
+    XCTAssertEqual(second.steps, 32)
+    try second.finish()
+    XCTAssertEqual(again.count, 31)
+  }
+
+  /// Keeping and going back must not make a picture late.
+  func testKeepingAndGoingBackAreQuick() throws {
+    let big = try AirBox(size: [2.5, 4, 2.5], cell: 0.02), air = try AirSolver(big, on: device)
+    let burner = AirSource(shape: .cylinder(radius: 0.15, half: 0.02), position: [0, 0.15, 0], uneven: 0.5, fuel: 2)
+    func step() throws { try air.step(weather: AirWeather(turbulence: 1), sources: [burner], obstacles: [burner.plate(cell: big.cell)], fuel: .wood) }
+    for _ in 0..<240 { try step() }
+    try air.wait()
+    func milliseconds(_ body: () throws -> Void) rethrows -> Double {
+      let begun = DispatchTime.now().uptimeNanoseconds
+      try body()
+      return Double(DispatchTime.now().uptimeNanoseconds - begun) / 1e6
+    }
+    var moments = [AirSolver.Moment](), save = 0.0, whole = 0.0
+    for _ in 0..<4 {
+      save += try milliseconds { moments.append(try air.save()) } / 4
+      whole += try milliseconds { try air.wait() } / 4
+      try step()
+      try air.wait()
+    }
+    let back = try milliseconds { try air.restore(moments[0]) }, done = try milliseconds { try air.wait() }
+    let one = try milliseconds { for _ in 0..<20 { try step() }; try air.wait() } / 20
+    note("a moment of \(moments[0].bytes / 1_000_000) MB is kept in \(save) ms and \(whole) ms of the GPU; going back takes \(back) ms and \(done) ms; a step \(one) ms")
+    let volume = try air.volume(moves: true)
+    note("its picture takes \(Double(volume.bytes) / 1e6) MB: \(volume.count) bricks of smoke and \(volume.fires) of fire")
+    XCTAssertLessThan(save, 100)
+  }
+}

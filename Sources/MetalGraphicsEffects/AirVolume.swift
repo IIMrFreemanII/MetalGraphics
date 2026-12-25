@@ -45,10 +45,17 @@ public final class AirVolume: Equatable, @unchecked Sendable {
     let bricks, pages, most: any MTLTexture
     let fire, speeds: (any MTLTexture)?
     var all: [any MTLTexture] { [bricks, pages, most] + [fire, speeds].compactMap { $0 } }
-    private static func room(_ texture: any MTLTexture) -> Int { texture.width * texture.height * texture.depth / (AirVolume.brick * AirVolume.brick * AirVolume.brick) }
-    /// Whether it is large enough for so much of a box, and not much too large.
+    /// The texture for so many bricks. Few take little room, for many pictures are kept.
+    private static func size(_ room: Int) -> SIMD3<Int> {
+      let row = AirVolume.row, layers = max(1, (room + row * row - 1) / (row * row))
+      return AirVolume.brick &* SIMD3(row, layers > 1 ? row : max(1, (room + row - 1) / row), layers)
+    }
+    /// Whether it is large enough for so much of a box, and hardly larger.
     func fits(_ cells: SIMD3<Int>, _ room: Int, _ fires: Int?, moves: Bool) -> Bool {
-      func fits(_ texture: any MTLTexture, _ room: Int) -> Bool { Self.room(texture) >= room && Self.room(texture) <= 2 * room + 16 }
+      func fits(_ texture: any MTLTexture, _ room: Int) -> Bool {
+        let has = SIMD3(texture.width, texture.height, texture.depth)
+        return has == Self.size(room) || has == Self.size(room + AirVolume.row)
+      }
       guard pages.width == cells.x / 32, pages.height == cells.y / 32, pages.depth == cells.z / 32, fits(bricks, room), (fire == nil) == (fires == nil),
             (speeds != nil) == moves else { return false }
       return fire.map { fits($0, fires!) } ?? true
@@ -64,10 +71,9 @@ public final class AirVolume: Equatable, @unchecked Sendable {
         return texture
       }
       func bricks(_ format: MTLPixelFormat, _ room: Int) throws -> any MTLTexture {
-        let side = AirVolume.brick, row = AirVolume.row, layers = max(1, (room + row * row - 1) / (row * row))
-        guard layers * side <= 2048 else { throw EffectError("There is too much smoke to show.") }
-        // Little smoke takes little room, for many pictures of it are kept.
-        return try texture(format, [side * row, side * (layers > 1 ? row : max(1, (room + row - 1) / row)), side * layers])
+        let size = Self.size(room)
+        guard size.z <= 2048 else { throw EffectError("There is too much smoke to show.") }
+        return try texture(format, size)
       }
       self.bricks = try bricks(.r16Float, room)
       fire = try fires.map { try bricks(.rgba16Float, $0) }
@@ -167,14 +173,15 @@ final class VolumePool: @unchecked Sendable {
 
   func take(_ cells: SIMD3<Int>, room: Int, fires: Int?, moves: Bool = false, device: any MTLDevice) throws -> AirVolume.Memory {
     lock.lock()
-    let last = rest.popLast()
+    let last = rest.lastIndex { $0.fits(cells, room, fires, moves: moves) }.map { rest.remove(at: $0) }
     lock.unlock()
-    if let last, last.fits(cells, room, fires, moves: moves) { return last }
+    if let last { return last }
     return try AirVolume.Memory(cells, room: room, fires: fires, moves: moves, device: device)
   }
   func put(_ memory: AirVolume.Memory) {
     lock.lock()
-    if rest.count < 4 { rest.append(memory) }
+    if rest.count == 4 { rest.removeFirst() }
+    rest.append(memory)
     lock.unlock()
   }
 }

@@ -8,6 +8,8 @@ import simd
 ///
 /// The same box, with the same settings for every step, gives the same bits. Use it from one thread at a time.
 public final class AirSolver {
+  /// To be raised with every change of this file after which a step comes to something else. Pictures on disk then count no more. A change of the shaders is noticed by itself.
+  static let version = 1
   /// A step of 1/120 s is one tick of the timeline.
   public static let tick: Float = 1 / 120
   /// The most obstacles and the most sources there may be.
@@ -922,9 +924,13 @@ public final class AirSolver {
     fileprivate let smoky, flaming, reached: [Bool], seeds: [Bool]?
     /// By how many steps earlier, from the first of them on.
     fileprivate var found: [Found?]
-    /// Four textures of all used blocks, one after the other, then the pressures of all places.
+    /// Textures of all used blocks, one after the other, then the pressures of all places.
     fileprivate let buffer: any MTLBuffer
+    /// Which of them each texture is. After every second step what the speed is worked out from is the speed itself (`letGo`).
+    fileprivate var parts: [Int] { AirSolver.parts(steps) }
     public var bytes: Int { buffer.length }
+    /// Whether the last steps before it are done. Only its own solver goes on from one that is not whole: it waits for them.
+    var isWhole: Bool { found.allSatisfy { $0 != nil } }
 
     fileprivate init(_ s: AirSolver, _ buffer: any MTLBuffer) {
       (box, tiles, steps, seconds, fastest, radiates) = (s.box, s.tiles, s.steps, s.seconds, s.fastest, s.radiates)
@@ -933,19 +939,20 @@ public final class AirSolver {
       self.buffer = buffer
     }
   }
+  private static func parts(_ steps: Int) -> [Int] { steps % 2 == 0 ? [0, 0, 1, 2] : [0, 1, 2, 3] }
   /// Bytes of a block in one texture, and of its pressure.
   private static let blockBytes = 32 * 32 * 32 * 8, pressureBytes = 32 * 32 * 32 * 4
   /// Those that wait for what the last steps before them find out.
   private var unfinished = [Moment]()
   /// How much `save` would take now.
-  public var momentBytes: Int { 4 * Self.blockBytes * tiles.used.count + 2 * Self.pressureBytes * tiles.room }
+  public var momentBytes: Int { (Self.parts(steps)[3] + 1) * Self.blockBytes * tiles.used.count + 2 * Self.pressureBytes * tiles.room }
 
   /// Keeps the air as it is after the last step. It does not wait for the GPU.
   public func save() throws -> Moment {
     guard let buffer = device.makeBuffer(length: max(16, momentBytes), options: .storageModePrivate) else { throw EffectError("There is no memory to keep the air.") }
     let moment = Moment(self, buffer)
     try transfer(buffer) { encoder, frame in
-      for (n, texture) in [speed, moving, smoke, one].enumerated() {
+      for (n, texture) in Dictionary(zip(moment.parts, [speed, moving, smoke, one]), uniquingKeysWith: { a, _ in a }) {
         for (i, index) in tiles.used.enumerated() {
           let at = tiles.place(index) &* 32
           encoder.copy(sourceTexture: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: at.x, y: at.y, z: at.z),
@@ -954,7 +961,7 @@ public final class AirSolver {
         }
       }
       guard tiles.room > 0 else { return }
-      let first = 4 * tiles.used.count * Self.blockBytes, size = tiles.room * Self.pressureBytes
+      let first = (moment.parts[3] + 1) * tiles.used.count * Self.blockBytes, size = tiles.room * Self.pressureBytes
       for i in 0..<2 { encoder.copy(sourceBuffer: pressures[i], sourceOffset: 0, destinationBuffer: buffer, destinationOffset: first + i * size, size: size) }
     }
     if !moment.found.isEmpty { unfinished.append(moment) }
@@ -970,12 +977,16 @@ public final class AirSolver {
     }
     unfinished.removeAll { m in m.found.allSatisfy { $0 != nil } }
   }
-  /// The air is again as it was when that was saved, and the next step goes on from there. It waits for the steps on their way: `takeStates` still tells of them.
-  public func restore(_ moment: Moment) throws {
-    guard moment.box == box else { throw EffectError("That air is of another box.") }
+  /// Waits for the steps on their way. Every moment is whole then.
+  func finish() throws {
     try wait()
     note()
     for step in max(0, steps - Self.ahead)..<steps { keep(frames[step % Self.ahead], of: step) }
+  }
+  /// The air is again as it was when that was saved, and the next step goes on from there. It waits for the steps on their way: `takeStates` still tells of them.
+  public func restore(_ moment: Moment) throws {
+    guard moment.box == box else { throw EffectError("That air is of another box.") }
+    try finish()
     guard moment.found.allSatisfy({ $0 != nil }) else { throw EffectError("That air was not kept to the end.") }
     let next = moment.tiles, had = tiles, before = Set(had.used), after = Set(next.used)
     turn += 1
@@ -996,7 +1007,7 @@ public final class AirSolver {
       encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .blit)
       frame.residency.commit()
       let count = next.used.count
-      for (n, texture) in [speed, moving, smoke, one].enumerated() {
+      for (n, texture) in zip(moment.parts, [speed, moving, smoke, one]) {
         for (i, index) in next.used.enumerated() {
           let at = next.place(index) &* 32
           encoder.copy(sourceBuffer: moment.buffer, sourceOffset: (n * count + i) * Self.blockBytes, sourceBytesPerRow: 32 * 8, sourceBytesPerImage: 32 * 32 * 8,
@@ -1004,7 +1015,7 @@ public final class AirSolver {
                        destinationOrigin: MTLOrigin(x: at.x, y: at.y, z: at.z))
         }
       }
-      let first = 4 * count * Self.blockBytes, size = next.room * Self.pressureBytes
+      let first = (moment.parts[3] + 1) * count * Self.blockBytes, size = next.room * Self.pressureBytes
       for i in 0..<2 where room > 0 {
         if size > 0 { encoder.copy(sourceBuffer: moment.buffer, sourceOffset: first + i * size, destinationBuffer: pressures[i], destinationOffset: 0, size: size) }
         // A place that nobody had by then starts from nothing.

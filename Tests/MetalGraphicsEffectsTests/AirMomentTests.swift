@@ -42,8 +42,8 @@ final class AirMomentTests: XCTestCase {
     try air.wait()
     states = air.takeStates()
     XCTAssertEqual(states.count, 200)
-    let blocks = Set([90, 150].map { kept[$0]!.bytes }), used = try air.state().used / 32768
-    note("\(fuel == nil ? "smoke" : "fire")\(sparse ? ", sparse" : ""): \(used) blocks used, a moment takes \(blocks.map { $0 >> 20 }) MB")
+    let blocks = [90, 91].map { kept[$0]!.bytes }, used = try air.state().used / 32768
+    note("\(fuel == nil ? "smoke" : "fire")\(sparse ? ", sparse" : ""): \(used) blocks used, a moment takes \(blocks[0] >> 20) MB after an even step, \(blocks[1] >> 20) after an odd one")
 
     // Back in the same solver, to and fro, with blocks that came and went meanwhile.
     for (from, to) in [(90, 96), (150, 200), (2, 2), (91, 200)] {
