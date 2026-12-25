@@ -132,8 +132,10 @@ public final class AirSolver {
   private struct Holds { var air, smoke: UInt32, fast, dense: Float }
   private struct Brick { var at: SIMD4<Int32>, to: SIMD4<UInt32> }
 
-  /// Works out the air `time` seconds on. It comes back at once, unless the GPU is four steps behind.
-  public func step(_ time: Float = AirSolver.tick, weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = []) throws {
+  /// Works out the air `time` seconds on. It comes back at once, unless the GPU is four steps behind. `fuel` says what the fuel of the sources is; without
+  /// it nothing burns.
+  public func step(_ time: Float = AirSolver.tick, weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [],
+                   fuel: Fuel? = nil) throws {
     guard sources.count <= Self.most, obstacles.count <= Self.most else { throw EffectError("Air meets at most \(Self.most) objects and \(Self.most) sources.") }
     guard time > 0, time <= 0.1 else { throw EffectError("A step is at most a tenth of a second.") }
     let frame = frames[steps % Self.ahead]
@@ -594,6 +596,14 @@ public final class AirSolver {
     public var densest: Float = 0
     /// How much more air a cell takes in than it gives, as a part of what flows through it. On average, over the cells away from objects and open sides.
     public var squeezed: Float = 0
+    /// Grams of fuel gas that have not burnt yet.
+    public var fuel = 0.0
+    /// Kilowatts that the fire gives, with what it radiates.
+    public var burning = 0.0
+    /// The hottest place, in kelvins.
+    public var hottest: Float = 293
+    /// How high the flame reaches above the bottom of the box, in metres. 0 without one.
+    public var flame: Float = 0
     /// Whether smoke was cut off since the box had no more cells to give.
     public var isFull = false
     public init() {}
@@ -632,13 +642,15 @@ public final class AirSolver {
     public var warmth: [Float]
     /// Grams in a cubic metre.
     public var smoke: [Float]
+    /// Grams of fuel gas in a cubic metre, and of fuel that has burnt.
+    public var fuel, burnt: [Float]
     /// Still, clean air.
     public init(_ cells: SIMD3<Int>) {
       self.cells = cells
       let count = cells.x * cells.y * cells.z
       speed = Array(repeating: .zero, count: count)
       warmth = Array(repeating: 0, count: count)
-      smoke = warmth
+      (smoke, fuel, burnt) = (warmth, warmth, warmth)
     }
     public func index(_ x: Int, _ y: Int, _ z: Int) -> Int { x + cells.x * (y + cells.y * z) }
   }
@@ -660,6 +672,27 @@ public final class AirSolver {
     out.smoke = all[count...].map { Float($0.y) }
     return out
   }
+  /// How the air is in one place.
+  public struct Sample: Equatable, Sendable {
+    /// Kelvins.
+    public var temperature: Float
+    /// m/s, with the wind.
+    public var speed: SIMD3<Float>
+    /// Grams in a cubic metre.
+    public var smoke, fuel: Float
+    public init(temperature: Float = 293, speed: SIMD3<Float> = .zero, smoke: Float = 0, fuel: Float = 0) {
+      self.temperature = temperature
+      self.speed = speed
+      self.smoke = smoke
+      self.fuel = fuel
+    }
+  }
+  /// The air after the last step in up to 4096 places of the world, read between the cells around them. It waits for the GPU. Outside of the box, and where
+  /// nothing is worked out, the air is clean, 293 K and goes with the wind.
+  public func sample(_ places: [SIMD3<Float>]) throws -> [Sample] {
+    fatalError("not there yet")
+  }
+
   /// Puts air into the box before the first step.
   public func fill(_ value: Cells) throws {
     let n = box.cells, count = n.x * n.y * n.z
