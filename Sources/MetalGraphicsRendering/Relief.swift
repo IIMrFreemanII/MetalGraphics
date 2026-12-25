@@ -122,6 +122,13 @@ struct ReliefCrease {
   var ua = SIMD4<Float>.zero, ub = SIMD4<Float>.zero, ca = SIMD4<Float>.zero, cb = SIMD4<Float>.zero
 }
 
+/// A sharp edge near a triangle, and how much farther than through the air it is from each of the three
+/// corners when it is reached over the surface. `studio::Near`.
+struct ReliefNear {
+  var crease: UInt32
+  var a: Float = 0, b: Float = 0, c: Float = 0
+}
+
 /// The rows of a cut triangle. Row 0 is corner A alone and the last row is side BC.
 enum ReliefRows {
   /// How many pieces row `r` has.
@@ -141,12 +148,14 @@ struct ReliefPlan {
   private(set) var pieces = [ReliefPiece]()
   private(set) var patches = [ReliefPatch]()
   private(set) var creases = [ReliefCrease]()
-  private(set) var nearby = [UInt32]()
+  private(set) var nearby = [ReliefNear]()
   private(set) var points = 0
   private(set) var faces = 0
 
   /// The part's triangles as three seeds each, before their sides are cut.
   private var corners = [SIMD3<UInt32>]()
+  /// Which place each seed lies at, and the places of each sharp edge's ends.
+  private var place = [Int32](), places = 0, ends = [SIMD2<Int32>]()
   private let view: ReliefView?
   private let model: simd_float4x4
   private let scale: SIMD3<Float>
@@ -214,7 +223,9 @@ struct ReliefPlan {
     }
     if mapped { spreadCoordinates(place, first.count) }
     try findCreases(place, side, first.count, cancelled)
-    try split(cut.detail, &place, first.count, cancelled)
+    places = first.count
+    try split(cut.detail, &place, cancelled)
+    if !creases.isEmpty { self.place = place }
   }
 
   /// A way to move that takes every side of an edge or corner along its own normal by the same amount.
@@ -295,6 +306,7 @@ struct ReliefPlan {
               new.cb = pairs[Int(place[b])]
             }
             creases.append(new)
+            ends.append([place[a], place[b]])
           }
         }
       }
@@ -306,10 +318,11 @@ struct ReliefPlan {
   ///
   /// Rows of small triangles only come out well when they run across a triangle. So the long sides of
   /// one are halved together, and one whose corner lies close to its longest side is halved there.
-  private mutating func split(_ detail: Float, _ place: inout [Int32], _ places: Int, _ cancelled: (() -> Bool)?) throws {
+  private mutating func split(_ detail: Float, _ place: inout [Int32], _ cancelled: (() -> Bool)?) throws {
     // Shorter sides are never halved, which leaves most triangles of a fine mesh out of all this.
     let least: Float = 12
     var places = Int32(places), done = [SIMD3<UInt32>](), open = [SIMD3<UInt32>]()
+    defer { self.places = Int(places) }
     done.reserveCapacity(corners.count)
     for c in corners {
       if max(wants(c.x, c.y), wants(c.y, c.z), wants(c.z, c.x)) < least { done.append(c) } else { open.append(c) }
@@ -424,7 +437,7 @@ struct ReliefPlan {
   /// Cuts the sides and deals the triangles out to meshlets of at most 64 points and 126 faces.
   mutating func finish(growth: Float, cancelled: (() -> Bool)? = nil) throws {
     for i in seeds.indices { seeds[i].d.w *= growth }
-    let near = CreaseGrid(creases, band)
+    let from = try findNearby(cancelled)
     var room = ReliefPatch(at: .zero, faces: .zero)
     triangles.reserveCapacity(corners.count)
     func close(_ me: inout Self) {
@@ -441,13 +454,14 @@ struct ReliefPlan {
       let turn = n.y <= n.x && n.y <= n.z ? 0 : n.z <= n.x ? 1 : 2
       let a = c[turn], b = c[(turn + 1) % 3], d = c[(turn + 2) % 3]
       let ab = n[turn], bc = n[(turn + 1) % 3], ca = n[(turn + 2) % 3]
-      let start = nearby.count
-      if !creases.isEmpty {
-        let p = [a, b, d].map { SIMD3(seeds[Int($0)].p.x, seeds[Int($0)].p.y, seeds[Int($0)].p.z) }
-        near.append(low: simd_min(p[0], simd_min(p[1], p[2])), high: simd_max(p[0], simd_max(p[1], p[2])), to: &nearby)
+      let start = from.isEmpty ? 0 : from[t], near = from.isEmpty ? 0 : from[t + 1] - start
+      if turn > 0 {
+        for i in Int(start)..<Int(start + near) {
+          let n = nearby[i]
+          (nearby[i].a, nearby[i].b, nearby[i].c) = turn == 1 ? (n.b, n.c, n.a) : (n.c, n.a, n.b)
+        }
       }
-      triangles.append(ReliefTriangle(
-        corners: [a, b, d, UInt32(start)], counts: [UInt32(ab), UInt32(ca), UInt32(bc), UInt32(nearby.count - start)]))
+      triangles.append(ReliefTriangle(corners: [a, b, d, start], counts: [UInt32(ab), UInt32(ca), UInt32(bc), near]))
       let rows = max(ab, ca)
       func put(_ r0: Int, _ r1: Int, _ c0: Int, _ c1: Int, _ points: Int, _ faces: Int) {
         if Int(room.at.w) + points > 64 || Int(room.faces.y) + faces > 126 { close(&self) }
@@ -487,6 +501,185 @@ struct ReliefPlan {
     }
     close(&self)
     corners = []
+    place = []
+    ends = []
+  }
+
+  /// Fills `nearby` with the sharp edges near each triangle and tells where each one's start.
+  ///
+  /// How near an edge is counts over the surface, not through the air: a collar must not move the neck
+  /// inside it, whether the two are joined below or not. So the search goes from each edge over the
+  /// surface, as far as that stays within the band. Where the way is more than half as long again as
+  /// the straight line, the rest is added to the distance.
+  ///
+  /// Two triangles with a point in common agree about every edge within the band of that point: whoever
+  /// is near the edge passes it on through the point, and what is added belongs to the place, not to
+  /// the triangle. So they put the point in one place, and the cut has no gaps.
+  private mutating func findNearby(_ cancelled: (() -> Bool)?) throws -> [UInt32] {
+    guard !creases.isEmpty else { return [] }
+    // The triangles at each place.
+    var first = [Int32](repeating: 0, count: places + 1), around = [Int32](repeating: 0, count: corners.count * 3)
+    var ids = [SIMD3<Int32>](), spots = [SIMD3<Float>](repeating: .zero, count: places)
+    ids.reserveCapacity(corners.count)
+    for c in corners {
+      ids.append([place[Int(c.x)], place[Int(c.y)], place[Int(c.z)]])
+      for k in 0..<3 {
+        let p = seeds[Int(c[k])].p
+        spots[Int(place[Int(c[k])])] = [p.x, p.y, p.z]
+        first[Int(place[Int(c[k])]) + 1] += 1
+      }
+    }
+    for p in 0..<places { first[p + 1] += first[p] }
+    var free = first
+    for (t, c) in ids.enumerated() {
+      for k in 0..<3 {
+        around[Int(free[Int(c[k])])] = Int32(t)
+        free[Int(c[k])] += 1
+      }
+    }
+    struct Found { var triangle: UInt32; var near: ReliefNear }
+    // The last edge that came to each triangle, was measured from each place, and went through it.
+    var seen = [Int32](repeating: -1, count: corners.count), known = [Int32](repeating: -1, count: places), through = known
+    // From each place to that edge: straight, and over the surface.
+    var straight = [Float](repeating: 0, count: places), way = straight
+    var found = [Found](), open = [Int32](), mine = [Int32](), from = [UInt32](repeating: 0, count: corners.count + 1)
+    let reach = band * 1.01
+    for (i, crease) in creases.enumerated() {
+      if i & 63 == 0 && cancelled?() == true { throw CancellationError() }
+      let n = Int32(i), a = SIMD3(crease.a.x, crease.a.y, crease.a.z), b = SIMD3(crease.b.x, crease.b.y, crease.b.z)
+      func measure(_ p: Int32) -> Float {
+        let p = Int(p)
+        if known[p] != n {
+          known[p] = n
+          straight[p] = Self.distance(spots[p], a, b)
+          way[p] = straight[p] < 2e-6 ? 0 : .infinity
+        }
+        return straight[p]
+      }
+      func meet(_ t: Int32) {
+        if seen[Int(t)] != n { seen[Int(t)] = n; mine.append(t) }
+      }
+      func pass(_ p: Int32) {
+        if through[Int(p)] == n { return }
+        through[Int(p)] = n
+        for j in first[Int(p)]..<first[Int(p) + 1] { meet(around[Int(j)]) }
+      }
+      mine.removeAll(keepingCapacity: true)
+      pass(ends[i].x)
+      pass(ends[i].y)
+      // Nowhere steeper than 45 degrees against the edge, no way is long enough to add anything.
+      var up = crease.ma + crease.mb
+      up.w = 0
+      up = simd_normalize(up)
+      var next = 0, level = true
+      while next < mine.count {
+        let own = corners[Int(mine[next])]
+        if level {
+          level = simd_dot(seeds[Int(own.x)].d, up) > 0.72 && simd_dot(seeds[Int(own.y)].d, up) > 0.72 && simd_dot(seeds[Int(own.z)].d, up) > 0.72
+        }
+        let c = ids[Int(mine[next])], away = SIMD3(measure(c.x), measure(c.y), measure(c.z))
+        next += 1
+        for k in 0..<3 where away[k] < reach { pass(c[k]) }
+        // A long side may come near with both of its ends far away.
+        if away.max() < reach { continue }
+        for k in 0..<3 {
+          let m = (k + 1) % 3
+          if away[k] < reach || away[m] < reach { continue }
+          let q = spots[Int(c[k])], r = spots[Int(c[m])]
+          if away[k] + away[m] - simd_distance(q, r) >= 2 * reach || Self.distance(q, r, a, b) >= reach { continue }
+          for j in first[Int(c[k])]..<first[Int(c[k]) + 1] {
+            let other = ids[Int(around[Int(j)])]
+            if other.x == c[m] || other.y == c[m] || other.z == c[m] { meet(around[Int(j)]) }
+          }
+        }
+      }
+      // Over the surface: each place takes the shortest way across a triangle from its other two corners.
+      func shorten(_ to: Int32, _ p: Int32, _ side: Int32) {
+        guard known[Int(to)] == n else { return }
+        let new = Self.across(spots[Int(to)], spots[Int(p)], way[Int(p)], spots[Int(side)], known[Int(side)] == n ? way[Int(side)] : .infinity)
+        if new < way[Int(to)] - 0.004 * band {
+          way[Int(to)] = new
+          open.append(to)
+        }
+      }
+      open.removeAll(keepingCapacity: true)
+      if !level {
+        for t in mine {
+          let c = ids[Int(t)]
+          for k in 0..<3 where way[Int(c[k])] == 0 && through[Int(c[k])] == n {
+            through[Int(c[k])] = -1
+            open.append(c[k])
+          }
+        }
+      }
+      next = 0
+      while next < open.count {
+        let p = open[next]
+        next += 1
+        if way[Int(p)] >= 1.5 * band || straight[Int(p)] >= reach { continue }
+        for j in first[Int(p)]..<first[Int(p) + 1] {
+          let c = ids[Int(around[Int(j)])]
+          let q = c.x == p ? c.y : c.y == p ? c.z : c.x, r = c.x == p ? c.z : c.y == p ? c.x : c.y
+          shorten(q, p, r)
+          shorten(r, p, q)
+        }
+      }
+      func more(_ p: Int32) -> Float {
+        if level { return 0 }
+        let p = Int(p)
+        if way[p] == .infinity { return straight[p] < band ? band : 0 }
+        return min(max(way[p] - 1.5 * straight[p], 0), band)
+      }
+      for t in mine {
+        let c = ids[Int(t)], near = ReliefNear(crease: UInt32(i), a: more(c.x), b: more(c.y), c: more(c.z))
+        if near.a >= band && near.b >= band && near.c >= band { continue }
+        found.append(Found(triangle: UInt32(t), near: near))
+        from[Int(t) + 1] += 1
+      }
+    }
+    // By triangle, and each one's in their order.
+    for t in corners.indices { from[t + 1] += from[t] }
+    var next = from
+    nearby = [ReliefNear](repeating: ReliefNear(crease: 0), count: found.count)
+    for f in found {
+      nearby[Int(next[Int(f.triangle)])] = f.near
+      next[Int(f.triangle)] += 1
+    }
+    return from
+  }
+
+  /// The way to `p` through the side from `a` to `b`, whose ends are `wa` and `wb` from the start.
+  private static func across(_ p: SIMD3<Float>, _ a: SIMD3<Float>, _ wa: Float, _ b: SIMD3<Float>, _ wb: Float) -> Float {
+    let least = wa + simd_distance(p, a)
+    guard wb < .infinity else { return least }
+    let side = b - a, long = simd_length(side)
+    guard long > 0 else { return least }
+    let foot = simd_dot(p - a, side) / long, rise = (wb - wa) / long
+    guard abs(rise) < 1 else { return least }
+    let high = simd_distance(p, a + side * (foot / long))
+    let at = min(max(foot - rise * high / (1 - rise * rise).squareRoot(), 0), long)
+    return min(least, wa + rise * at + simd_length(SIMD2(high, foot - at)))
+  }
+
+  /// From a point to the line from `a` to `b`.
+  private static func distance(_ p: SIMD3<Float>, _ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {
+    let side = b - a, long = simd_length_squared(side)
+    let t = long > 0 ? min(max(simd_dot(p - a, side) / long, 0), 1) : 0
+    return simd_distance(p, a + side * t)
+  }
+
+  /// From the line from `p` to `q` to the one from `a` to `b`.
+  private static func distance(_ p: SIMD3<Float>, _ q: SIMD3<Float>, _ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {
+    let u = q - p, v = b - a, w = p - a
+    let uu = simd_dot(u, u), uv = simd_dot(u, v), vv = simd_dot(v, v), uw = simd_dot(u, w), vw = simd_dot(v, w)
+    // Where the two whole lines are closest; an end of one is closest otherwise.
+    let area = uu * vv - uv * uv
+    var least = min(distance(p, a, b), distance(q, a, b), distance(a, p, q), distance(b, p, q))
+    if area > 1e-6 * uu * vv {
+      let s = (uv * vw - vv * uw) / area, t = (uu * vw - uv * uw) / area
+      if s > 0, s < 1, t > 0, t < 1 { least = min(least, simd_distance(p + u * s, a + v * t)) }
+    }
+    return least
   }
 
   private func sides(_ a: UInt32, _ b: UInt32) -> Int { min(4096, max(1, Int(wants(a, b).rounded(.up)))) }
@@ -500,7 +693,7 @@ extension ReliefPlan {
     private(set) var pieces = [ReliefPiece]()
     private(set) var patches = [ReliefPatch]()
     private(set) var creases = [ReliefCrease]()
-    private(set) var nearby = [UInt32]()
+    private(set) var nearby = [ReliefNear]()
     private(set) var points = 0, faces = 0
 
     mutating func append(_ plan: ReliefPlan) {
@@ -524,58 +717,10 @@ extension ReliefPlan {
           p.faces.x += UInt32(faces)
           return p
         }
-        nearby += plan.nearby.map { $0 + crease }
+        nearby += plan.nearby.map { n in var n = n; n.crease += crease; return n }
       }
       points += plan.points
       faces += plan.faces
-    }
-  }
-}
-
-/// Finds the sharp edges near a triangle: all that come within the band of any point of it.
-private struct CreaseGrid {
-  private var cells = [SIMD3<Int32>: [UInt32]]()
-  private var boxes = [(low: SIMD3<Float>, high: SIMD3<Float>)]()
-  private let size: Float
-
-  init(_ creases: [ReliefCrease], _ band: Float) {
-    func xyz(_ v: SIMD4<Float>) -> SIMD3<Float> { SIMD3(v.x, v.y, v.z) }
-    size = max(4 * band, 0.004)
-    let reach = SIMD3<Float>(repeating: band * 1.01)
-    boxes.reserveCapacity(creases.count)
-    for (i, c) in creases.enumerated() {
-      let a = xyz(c.a), b = xyz(c.b)
-      boxes.append((simd_min(a, b) - reach, simd_max(a, b) + reach))
-      // A long edge goes in by its lengths, not by the box around all of it.
-      let steps = max(1, Int((simd_distance(a, b) / size).rounded(.up)))
-      for k in 0..<steps {
-        let p = a + (b - a) * (Float(k) / Float(steps)), q = a + (b - a) * (Float(k + 1) / Float(steps))
-        visit(simd_min(p, q) - reach, simd_max(p, q) + reach) { cell in
-          if cells[cell]?.last != UInt32(i) { cells[cell, default: []].append(UInt32(i)) }
-        }
-      }
-    }
-  }
-
-  private func visit(_ low: SIMD3<Float>, _ high: SIMD3<Float>, _ body: (SIMD3<Int32>) -> Void) {
-    let a = SIMD3<Int32>((low / size).rounded(.down)), b = SIMD3<Int32>((high / size).rounded(.down))
-    for x in a.x...b.x { for y in a.y...b.y { for z in a.z...b.z { body([x, y, z]) } } }
-  }
-
-  func append(low: SIMD3<Float>, high: SIMD3<Float>, to list: inout [UInt32]) {
-    let span = (high / size).rounded(.down) - (low / size).rounded(.down) + 1
-    var found = [UInt32]()
-    if span.x * span.y * span.z > 64 {
-      for i in boxes.indices { found.append(UInt32(i)) }
-    } else {
-      visit(low, high) { if let here = cells[$0] { found += here } }
-      found.sort()
-    }
-    var last = UInt32.max
-    for i in found where i != last {
-      last = i
-      let box = boxes[Int(i)]
-      if all(box.low .<= high) && all(box.high .>= low) { list.append(i) }
     }
   }
 }

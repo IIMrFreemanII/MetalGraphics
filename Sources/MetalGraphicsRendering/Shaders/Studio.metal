@@ -1665,6 +1665,7 @@ struct Cut { uint4 corners,counts; };
 struct Piece { uint4 at,span; };
 struct Patch { uint4 at,faces; };
 struct Crease { float4 a,b,ma,mb,ua,ub,ca,cb; };
+struct Near { uint crease; packed_float3 more; };
 struct Relief { uint4 base,more; float4 scale,height,band; uint4 program; };
 struct Spread { float3 p,n,d; float size; float2 uv; float dense; };
 #define RELIEF_ARGS constant Relief& c [[buffer(1)]], device const Cut* cuts [[buffer(3)]], device const Piece* pieces [[buffer(9)]], device const Patch* patches [[buffer(10)]]
@@ -1699,6 +1700,24 @@ static Spread spread(Cut cut,device const Seed* seeds,uint row,uint column) {
  return between(onSide(a,b,kb,n.x),onSide(a,c,kc,n.y),float(column)/float(width));
 }
 
+// Where `spread` puts a point between the corners of its triangle, for numbers that belong to them.
+struct Share { float3 parts; uint from,to; float t; bool side; };
+static Share share(Cut cut,device const Seed* seeds,uint row,uint column) {
+ uint4 n=cut.counts;
+ uint rows=max(n.x,n.y), width=rowWidth(row,n), kb=(2*row*n.x+rows)/(2*rows), kc=(2*row*n.y+rows)/(2*rows);
+ bool last=row==rows, left=column==0;
+ if(last || left || column==width) {
+  // The same to the last bit for every triangle that has the side, as in `onSide`.
+  uint a=last ? 1 : 0, b=last || !left ? 2 : 1, k=last ? column : left ? kb : kc, count=last ? n.z : left ? n.x : n.y;
+  if(before(seeds[cut.corners[b]].p.xyz,seeds[cut.corners[a]].p.xyz)) { uint c=a; a=b; b=c; k=count-k; }
+  if(k==count) { a=b; k=0; }
+  return {0,a,b,float(k)/float(count),true};
+ }
+ float b=float(kb)/float(n.x), c=float(kc)/float(n.y), t=float(column)/float(width);
+ return {float3((1-t)*(1-b)+t*(1-c),(1-t)*b,t*c),0,0,0,false};
+}
+static float among(Share s,float3 corners) { return s.side ? mix(corners[s.from],corners[s.to],s.t) : dot(s.parts,corners); }
+
 // The height of a place on a seam: half of what each of its two sides has there.
 static float both(device const Step* rows,uint counts,float3 p,float3 n,float width,float4 uv,float dense,device const Images& pixels) {
  return 0.5f*(height(rows,counts,p,n,width,Sheet{p,uv.xy,0,0,dense},pixels)+height(rows,counts,p,n,width,Sheet{p,uv.zw,0,0,dense},pixels));
@@ -1717,7 +1736,7 @@ static float seam(device const Step* rows,uint counts,Crease e,float along,float
 }
 
 kernel void reliefPoints(RELIEF_ARGS, device const Images& pixels [[buffer(13)]], device Vertex* v [[buffer(0)]], device Rest* rests [[buffer(16)]], device const Seed* seeds [[buffer(2)]],
- device const Crease* creases [[buffer(11)]], device const uint* nearby [[buffer(12)]], device const Step* steps [[buffer(14)]],
+ device const Crease* creases [[buffer(11)]], device const Near* nearby [[buffer(12)]], device const Step* steps [[buffer(14)]],
  uint group [[threadgroup_position_in_grid]], uint id [[thread_index_in_threadgroup]]) {
  Patch patch=patches[c.more.z+group];
  if(id>=patch.at.w) return;
@@ -1736,11 +1755,15 @@ kernel void reliefPoints(RELIEF_ARGS, device const Images& pixels [[buffer(13)]]
  // Sideways it goes with the edge itself: by its own height it would fold over its neighbours.
  float3 way=s.d, aside=0, border=0;
  float nearest=c.band.x, along=0; uint which=~0u;
+ Share here=share(cut,seeds,row,column);
  for(uint i=0;i<cut.counts.w;i++) {
-  Crease e=creases[nearby[cut.corners.w+i]];
+  Near near=nearby[cut.corners.w+i];
+  Crease e=creases[near.crease];
   float3 side=e.b.xyz-e.a.xyz;
   float t=saturate(dot(s.p-e.a.xyz,side)/dot(side,side)), away=distance(s.p,e.a.xyz+side*t);
-  if(away<nearest) { nearest=away; along=t; which=nearby[cut.corners.w+i]; }
+  // Farther over the surface than through the air: across a gap or a fold.
+  if(away<nearest && any(float3(near.more)!=0)) away+=among(here,near.more);
+  if(away<nearest) { nearest=away; along=t; which=near.crease; }
  }
  if(which!=~0u) {
   Crease e=creases[which];
