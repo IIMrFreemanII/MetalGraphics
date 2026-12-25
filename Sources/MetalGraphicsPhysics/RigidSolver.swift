@@ -6,7 +6,16 @@ extension RigidWorld {
       uint n;
       device const uint4* tags;
       device const float4* geometry;
+      // Who moves when this is pushed: what is held together moves as one.
+      uint owner(uint i) const {return s[i].w<0 ? uint(dims[2*n+i].w):i;}
+      // Puts what is held where its owner has it, or only gives it its speed.
+      void follow(uint i,bool place) const {
+        uint c=owner(i);float3 r=rot(s[n+c],dims[2*n+i].xyz);
+        if(place){s[i].xyz=s[c].xyz+r;s[n+i]=normalize(mul(s[n+c],dims[3*n+i]));}
+        s[2*n+i].xyz=s[2*n+c].xyz+cross(s[3*n+c].xyz,r);s[3*n+i].xyz=s[3*n+c].xyz;
+      }
       float3 inertia(uint i,float3 x) const {
+        if(s[i].w==0)return 0;
         float4 q=s[n+i];
         return rot(q,dims[n+i].xyz*rot(inv(q),x));
       }
@@ -52,6 +61,7 @@ extension RigidWorld {
       uint a=row.code.x,b=row.code.y;
       float3 n=row.normal.xyz;
       float friction=sqrt(s[a+sys.n*2].w*s[b+sys.n*2].w);
+      a=sys.owner(a);b=sys.owner(b);
       for(uint k=0;k<row.code.z;k++){
         float4 f=row.impulse[k],p=row.site[k];
         Constraint c={sys,a,b,p.xyz-s[a].xyz,p.xyz-s[b].xyz,false};
