@@ -49,7 +49,7 @@ final class EffectGraphTests: XCTestCase {
     let recipe = try graph.recipe()
     XCTAssertEqual(recipe.cell, 0.02)
     XCTAssertEqual(recipe.fineCell, 0.005)
-    XCTAssertEqual(recipe.size, [2, 3, 2])
+    XCTAssertEqual(recipe.size, [2.5, 2.5, 2.5])
     XCTAssertTrue(recipe.floor)
     XCTAssertEqual(recipe.sources, [.init(shape: .cylinder(radius: 0.25, half: 0.02), offset: .zero, object: nil, smoke: 0, heat: 0,
                                           speed: .zero, uneven: 0.3, fuel: 50 / 14, isLit: true)])

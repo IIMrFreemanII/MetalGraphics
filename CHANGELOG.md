@@ -75,6 +75,9 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - What lies around a vehicle (docs/Machines.md ▸ What lies around a vehicle): objects of the scene with physics are its ground or lie loose, and push back (`SceneSurroundings`, `AssemblyPose(…among:)`, `strewn`, `MachineWorld`)
 - Hair (docs/Hair.md): a new product `MetalGraphicsHair` (`HairStrands`, `HairLook`) and `RenderScene.hair` (`SceneHair`). The path tracer draws every hair as a round curve and lights it as a fibre. Scenes without hair look the same bit for bit
 - Effects (docs/Effects.md): a new product `MetalGraphicsEffects`. `AirSolver` works out air that carries smoke and heat around moving objects on the GPU, `EffectGraph` holds how an effect is made. `RenderScene.smoke` (`SceneSmoke`) shows the smoke in the viewport and the path tracer; it shades itself and what is near. `SceneObject.effect` is saved with the scene (file version 6), and such an object is neither drawn nor clicked. Without smoke a scene renders as before
+- Fire (docs/Effects.md ▸ Fire): an `AirSource` with a `fuel` (`Fuel.wood`, `.petrol`, `.propane`) burns where it meets oxygen. `EffectGraph.fire`, the nodes **Burner** and **Fire Look**, `EffectRecipe.fuel` and `fire`, `AirSource.plate(cell:)`, `AirSolver.takeBurnt()` and more in `state()`; `SceneSmoke` shows the flames, which light the scene in the viewport and the path tracer
+- The roar of a fire (docs/Sound.md): `FireTrack` makes it from the heat given off tick by tick. `SoundTape` is what it has in common with a `SoundTrack`, and `SoundGroup.fire` is its place in the mixer
+- `SoundLevel` lifts quiet scenes too, down to 25 dB (it was 80), so that a fire is heard at night
 - `Driver` (docs/Machines.md ▸ Somebody at the wheel): holds a speed, shifts, and follows a `DrivePath`, saved as `SceneObject.path`
 - A `Driver` without a path holds the direction they have while nobody steers, and pulls away with no more revs than the speed needs. A vehicle whose wheels all begin over objects marked as ground falls off their edge (`MachineWorld.ends`); before, level ground lay under everything. `Cylinder(tuning: ["leak": …])` lets gas past the rings
 - Tyres that warm up (docs/Machines.md ▸ A vehicle): `Tyre(…pressure:lean:heat:)` with `TyreHeat`, and `MachineState.Vehicle.Wheel.warmth`. A tyre without `heat` is as before
@@ -355,6 +358,9 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 
 ### Breaking
 
+- `SoundPlayer.track` is a `SoundTape`: cast it to `SoundTrack` for what only a machine has, such as its `run`.
+- `SoundGroup` has a new case, `.fire`: a `switch` over it needs it or a `default`.
+- `SoundLevel` makes sounds below 80 dB louder than before.
 - The Vehicle rig is gone: `VehicleFrame`, `MachineFrame.car` and `MachineKind.vehicle`. `RigKind.vehicle` and its
   `MachineSettings` are still read, and draw nothing. Build a vehicle from a `Machine` with a `Chassis`
   (docs/Machines.md ▸ A vehicle).

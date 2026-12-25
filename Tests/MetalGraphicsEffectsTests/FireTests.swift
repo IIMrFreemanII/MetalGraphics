@@ -352,9 +352,9 @@ final class FireTests: XCTestCase {
     try meanHeight(round(0.2, kilowatts: 20, fuel: gas), diameter: 0.2, kilowatts: 20, box: [1.2, 1.5, 1.2], cell: 0.015)
   }
 
-  /// The effect that the menu adds, with its wind and its turbulence and cells as a viewport can have them. Nobody else gives its burner a plate.
+  /// The effect that the menu adds, with its wind, its turbulence, its box and its cells. Nobody else gives its burner a plate.
   func testTheReadyFireIsAsTallAsMeasured() throws {
-    let recipe = try EffectGraph.fire.recipe(), wood = try XCTUnwrap(recipe.fuel), given = try XCTUnwrap(recipe.sources.first), cell: Float = 0.02
+    let recipe = try EffectGraph.fire.recipe(), wood = try XCTUnwrap(recipe.fuel), given = try XCTUnwrap(recipe.sources.first), cell = recipe.cell
     guard case .cylinder(let radius, let half) = given.shape else { return XCTFail("The burner is not a disc.") }
     let solver = try AirSolver(AirBox(size: recipe.size, cell: cell, closed: .floor), on: device), place: Float = 0.03
     let source = AirSource(shape: given.shape, position: [0, place, 0], uneven: given.uneven, fuel: given.fuel)

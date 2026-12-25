@@ -98,7 +98,7 @@ Build with `MG_PROFILER=1 swift build --scratch-path .build/profiler --product <
 
 An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and cylinders that move by the forces in them. The solver is `MetalGraphicsMachines` (CPU, doubles, `-O` in debug builds too, nothing allocated per step); the recipe, `Gear` and `Solids` are in `MetalGraphicsRendering`. Guide and tests: `docs/Machines.md`.
 
-`MetalGraphicsSound` makes their sound from what the solver writes down (`SoundTrack`, `SoundScene`, `SoundStream`), measures it and writes WAV and MP4 files; beside the frame, on the app's own threads: `docs/Sound.md`.
+`MetalGraphicsSound` makes their sound from what the solver writes down, and that of fire from its heat (`SoundTrack`, `FireTrack`, `SoundScene`, `SoundStream`), measures it and writes WAV and MP4 files; beside the frame, on the app's own threads: `docs/Sound.md`.
 
 ## Hair
 
@@ -106,7 +106,7 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 ## Effects
 
-`MetalGraphicsEffects` works out air that carries smoke and heat on the GPU (`AirSolver`, `Shaders/Air.metal`) and holds how an effect is made (`EffectGraph`). It draws nothing; `MetalGraphicsRendering` shows it (`Shaders/Volume.h`, `SceneSmoke`). The same box and steps must give the same bits, and a scene without effects must keep its pictures bit for bit. Guide, measurements, limits: `docs/Effects.md`. A change to it runs `python3 Tools/test.py MetalGraphicsEffectsTests MetalGraphicsRenderingTests.AirSmokeGPUTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
+`MetalGraphicsEffects` works out air that carries smoke and heat, and burns fuel, on the GPU (`AirSolver`, `Shaders/Air.metal`) and holds how an effect is made (`EffectGraph`). It draws nothing; `MetalGraphicsRendering` shows it (`Shaders/Volume.h`, `SceneSmoke`). The same box and steps must give the same bits, and a scene without effects must keep its pictures bit for bit. Guide, measurements, limits: `docs/Effects.md`. A change to it runs `python3 Tools/test.py MetalGraphicsEffectsTests MetalGraphicsRenderingTests.AirSmokeGPUTests MetalGraphicsRenderingTests.AirFireGPUTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
 
 ## Quads along the form
 

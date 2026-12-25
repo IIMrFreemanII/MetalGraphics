@@ -1,9 +1,10 @@
 # Effects
 
-Smoke that flows as air does: it rises where it is warm, drifts with the wind, curls, and goes around things.
+Smoke that flows as air does: it rises where it is warm, drifts with the wind, curls, and goes around things. Fire that burns a
+fuel, as tall, as hot and as restless as measured fires are, and that lights what is around it.
 `MetalGraphicsEffects` works out the air on the GPU and holds how an effect is made; it draws nothing.
-`MetalGraphicsRendering` shows the smoke. The plan, with fire, explosions and water to come, its reasons and first
-measurements: `docs/EffectsPlan.md` in the Renderer.
+`MetalGraphicsRendering` shows smoke and flames, `MetalGraphicsSound` gives fire its roar (`docs/Sound.md`). The plan, with
+explosions and water to come, its reasons and first measurements: `docs/EffectsPlan.md` in the Renderer.
 
 ## In a scene
 
@@ -40,10 +41,12 @@ app can build its controls from it.
 
 | Group | Nodes |
 |---|---|
-| Sources | **Point**, **Shape** (a form of its own, or an object of the scene that it follows) |
+| Sources | **Point**, **Shape** (a form of its own, or an object of the scene that it follows), **Burner** (fuel, kW, radius, lit or not) |
 | Forces | **Wind**, **Turbulence**, **Objects** (what the smoke flows around) |
 | Solvers | **Air** (cell size, box, floor, cooling, fading) |
-| Look | **Smoke Look** (colour, density), **Output** |
+| Look | **Smoke Look** (colour, density), **Fire Look** (brightness, blue), **Output** |
+
+`EffectGraph.smoke` and `EffectGraph.fire` are ready to use.
 
 ## The solver
 
@@ -63,6 +66,19 @@ Thomaszewski, 2019). Eddies keep their force that way.
 
 `steps`, `rounds`, `quiet` and `mostCells` are explained where they are declared. Under `MG_PROFILER` every pass is a GPU
 pass in the Profiler (**air: pressure**); without it `measuresPasses` gives the times in `state().passes`.
+
+## Fire
+
+A `Burner` lets gas of a fuel into the air: wood's, petrol's or propane's. It burns where it meets oxygen, as fast as air mixes in,
+and is out where it is too cold to catch or has no oxygen left. What burns gives heat, and soot by the fuel. Hot gas swells, rises and draws in fresh air, and
+so the flame's height, its necking and its puffs come of themselves; none of them is a setting.
+
+- **Heat** leaves as light: a part at once, by the fuel, as measured for its flames, the rest as the gas cools.
+- **`AirSource.plate`** shuts a burner from below. Without it a flame draws its air through its own floor and is a tenth as tall.
+- **Glow:** soot shines by its temperature, after Planck's law, within 2% from 1200 to 2200 K. Fuel that burns without soot is blue.
+- **Light:** a fire lights the scene from up to eight places inside its flames, by how bright they are there. With several fires each has
+  fewer. In the path tracer light comes from everywhere in them.
+- `state()` also has `burning` (kW), `fuel` (g), `heat` (kJ), the hottest gas (K) and how high the flames reach.
 
 ## The picture
 
@@ -89,10 +105,29 @@ One M4 Max. Single runs, while other work ran on the GPU, so the times are upper
 | Smoke inside a moving ball | none | none |
 | Used blocks against the full box | 0.68% apart | 1% |
 
+Fires of the tests. **A** is natural gas on a square burner of 0.3 m, as McCaffrey's; **B** are round burners.
+
+| Fire | Result | Target |
+|---|---|---|
+| A: speed on the axis, 14, 33 and 57 kW | 12%, 10% and 14% off the measured line | 15% |
+| A: how much hotter than the air, same fires | 6%, 12% and 11% off | 15% |
+| Mean height of the flame, B, A and B: 20, 33 and 100 kW | 0.62, 0.60 and 0.86 m; by Heskestad's formula 0.58, 0.61 and 0.97 m | 15% |
+| The ready fire, 50 kW of wood on 0.5 m | 0.53 m high, by the formula 0.61 m; burns 49 kW | 20%; 5% |
+| B: puffs a second, 0.2, 0.5 and 1 m wide | 3.1, 2.1 and 1.5; by 1.5/√width 3.4, 2.1 and 1.5 | 20% |
+| Heat given off against fuel burnt | 1% apart | 2% |
+| Heat and soot in a closed box | within 1% | |
+| The same steps twice | the same bits | |
+
+Sources: [McCaffrey, NBSIR 79-1910](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nbsir79-1910.pdf);
+[Heskestad's height](https://files.thunderheadeng.com/femtc/2011_d1-03-mcgrattan-paper.pdf);
+[puffs](https://arxiv.org/pdf/1803.10400).
+
 | Picture | Result |
 |---|---|
 | A slab of smoke against Beer's law | path tracer within 0.4%, viewport within 1% |
-| Viewport against the path tracer, up to 2 g/m³ | 2% off on average, at most 8% |
+| Smoke in the viewport against the path tracer, up to 2 g/m³ | 2% off on average, at most 8% |
+| A flame on a wall against a lamp as bright | 1.6% apart |
+| Fire in the viewport against the path tracer | 4.6% off on average |
 
 | Time | |
 |---|---|
@@ -100,6 +135,8 @@ One M4 Max. Single runs, while other work ran on the GPU, so the times are upper
 | The standard smoke after 8 s: 1.3 of 2.6 million cells, 137 MB | 2.8 ms a step |
 | Viewport, 800 × 900 | 0.16 ms without smoke, 1.0 ms with it, 1.6 ms with its light worked out anew |
 | Path tracer, one sample | 4.3 ms |
+| A step with fire, for each million cells | 1.9 to 2.0 ms |
+| Viewport, 1600 × 1000 | 0.4 ms without a fire, 3.6 ms with one that stands still, 5.5 ms while it burns |
 
 ## Limits
 
@@ -109,8 +146,19 @@ One M4 Max. Single runs, while other work ran on the GPU, so the times are upper
 - A step takes more than the 2 ms for each million cells that the plan asked for when 256 cells a side are all in use.
 - It needs Metal 4.
 
+Of fire:
+
+- A flame that is weak for its width, 14 kW on 0.3 m, is about half as tall as Heskestad's formula says.
+- A flame a metre wide or more with over 25 cells across puffs up to a fifth too fast, or now and then at half the rate.
+- Gas that leaves the box does not burn any more.
+- With cells larger than half a burner's thickness more gas gathers over it. The fire then takes 5 to 10 s to its full heat, and gives about two thirds of it before.
+- In a closed box a fire goes out earlier than its oxygen would allow.
+- The viewport's light close to a tall dense flame is up to about 17% too bright.
+- Flames do not shade the scene's own lights.
+- Nothing catches fire yet, and nothing turns to coal. There are no embers.
+
 ## Tests
 
-`MetalGraphicsEffectsTests` (`AirSolverTests` for the table above, `AirVolumeTests`, `EffectGraphTests`) and
+`MetalGraphicsEffectsTests` (`AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `EffectGraphTests`),
 `MetalGraphicsRenderingTests.AirSmokeGPUTests` (slabs, white smoke in even light that cannot be seen, shadows, hiding,
-clicks).
+clicks) and `MetalGraphicsRenderingTests.AirFireGPUTests` (glow, light on a wall, viewport against path tracer).
