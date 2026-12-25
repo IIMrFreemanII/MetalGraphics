@@ -41,6 +41,98 @@ final class EffectGraphTests: XCTestCase {
     XCTAssertEqual(recipe.look, SmokeLook())
   }
 
+  func testReadyFireValidatesRoundTripsAndGivesItsNumbers() throws {
+    let graph = EffectGraph.fire
+    try graph.validate()
+    XCTAssertEqual(try read(json(graph)), graph)
+    XCTAssertEqual(Set(graph.nodes.map { "\($0.position)" }).count, graph.nodes.count)
+    let recipe = try graph.recipe()
+    XCTAssertEqual(recipe.cell, 0.015)
+    XCTAssertEqual(recipe.fineCell, 0.005)
+    XCTAssertEqual(recipe.size, [2, 3, 2])
+    XCTAssertTrue(recipe.floor)
+    XCTAssertEqual(recipe.sources, [.init(shape: .cylinder(radius: 0.25, half: 0.02), offset: .zero, object: nil, smoke: 0, heat: 0,
+                                          speed: .zero, uneven: 0.3, fuel: 50 / 14, isLit: true)])
+    XCTAssertEqual(recipe.weather, AirWeather(wind: [0.15, 0, 0], gusts: 0.4, turbulence: 1, turbulenceSize: 0.3, swirl: 2, cooling: 0.1))
+    XCTAssertEqual(recipe.meets, .all)
+    XCTAssertEqual(recipe.fuel, .wood)
+    XCTAssertEqual(recipe.look, SmokeLook(color: [0.35, 0.34, 0.33]))
+    XCTAssertEqual(recipe.fire, FireLook())
+  }
+
+  func testSmokeHasNeitherFuelNorFire() throws {
+    let recipe = try EffectGraph.smoke.recipe()
+    XCTAssertNil(recipe.fuel)
+    XCTAssertNil(recipe.fire)
+    XCTAssertEqual(recipe.sources.map(\.fuel), [0])
+  }
+
+  func testBurnersGiveTheFuelOfTheirPower() throws {
+    var graph = EffectGraph.fire
+    try graph.set("burner", "power", .number(100))
+    try graph.set("burner", "radius", .number(0.5))
+    try graph.set("burner", "offset", .vector([1, 2, 3]))
+    try graph.set("burner", "speed", .vector([0, 1, 0]))
+    for (word, fuel) in [("wood", Fuel.wood), ("petrol", .petrol), ("propane", .propane)] {
+      try graph.set("burner", "fuel", .text(word))
+      let recipe = try graph.recipe()
+      XCTAssertEqual(recipe.fuel, fuel, word)
+      XCTAssertEqual(recipe.sources.first?.fuel, 100 / fuel.heat, word)
+      XCTAssertEqual(recipe.sources.first?.shape, .cylinder(radius: 0.5, half: 0.02))
+      XCTAssertEqual(recipe.sources.first?.offset, [1, 2, 3])
+      XCTAssertEqual(recipe.sources.first?.speed, [0, 1, 0])
+    }
+    assertThrows("\"Fuel\" takes \"wood\", \"petrol\" or \"propane\".") { try graph.set("burner", "fuel", .text("coal")) }
+    assertThrows("\"Power\" takes 0 to 10000 kW.") { try graph.set("burner", "power", .number(-1)) }
+  }
+
+  func testAnUnlitBurnerStillGivesItsGas() throws {
+    var graph = EffectGraph.fire
+    try graph.set("burner", "isLit", .flag(false))
+    let source = try XCTUnwrap(graph.recipe().sources.first)
+    XCTAssertFalse(source.isLit)
+    XCTAssertEqual(source.fuel, 50 / Fuel.wood.heat)
+  }
+
+  func testBurnersOfOneAirBurnTheSameFuel() throws {
+    var graph = EffectGraph.fire
+    try graph.add(.burner)
+    try graph.set("burner2", "fuel", .text("petrol"))
+    XCTAssertEqual(try graph.recipe().fuel, .wood, "a burner that is not wired does not count")
+    try graph.connect(.init("burner2", "out"), .init("air", "sources"))
+    assertThrows("All burners of an effect burn the same fuel.") { _ = try graph.recipe() }
+    try graph.set("burner2", "fuel", .text("wood"))
+    XCTAssertEqual(try graph.recipe().sources.count, 2)
+    try graph.add(.point)
+    try graph.connect(.init("point", "out"), .init("air", "sources"))
+    XCTAssertEqual(try graph.recipe().fuel, .wood)
+  }
+
+  func testFireNeedsNoSmokeLook() throws {
+    var graph = EffectGraph.fire
+    try graph.set("fireLook", "brightness", .number(3))
+    try graph.set("fireLook", "blue", .number(2))
+    try graph.remove("smokeLook")
+    let recipe = try graph.recipe()
+    XCTAssertEqual(recipe.fire, FireLook(brightness: 3, blue: 2))
+    XCTAssertEqual(recipe.look, SmokeLook(density: 0))
+    try graph.disconnect(.init("air", "gas"), .init("fireLook", "gas"))
+    assertThrows("Nothing leads to \"Output\".") { _ = try graph.recipe() }
+    try graph.remove("fireLook")
+    assertThrows("Nothing leads to \"Output\".") { _ = try graph.recipe() }
+  }
+
+  func testAddingFireDoesNotChangeTheSmokeThatIsWritten() throws {
+    let written = try json(.smoke)
+    XCTAssertEqual(written, #"{"nodes":[{"id":"point","kind":"point"},{"id":"wind","kind":"wind","position":[0,120]},"#
+      + #"{"id":"turbulence","kind":"turbulence","position":[0,240]},{"id":"objects","kind":"objects","position":[0,360]},"#
+      + #"{"id":"air","kind":"air","position":[220,0]},{"id":"smokeLook","kind":"smokeLook","position":[440,0]},"#
+      + #"{"id":"output","kind":"output","position":[660,0]}],"version":1,"wires":[{"from":["point","out"],"to":["air","sources"]},"#
+      + #"{"from":["wind","out"],"to":["air","forces"]},{"from":["turbulence","out"],"to":["air","forces"]},"#
+      + #"{"from":["objects","out"],"to":["air","forces"]},{"from":["air","gas"],"to":["smokeLook","gas"]},"#
+      + #"{"from":["smokeLook","look"],"to":["output","looks"]}]}"#)
+  }
+
   func testEveryDefaultPassesItsOwnCheck() throws {
     for kind in EffectNodeKind.allCases {
       XCTAssertEqual(kind.definition.kind, kind)
