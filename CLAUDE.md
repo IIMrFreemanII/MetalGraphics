@@ -106,7 +106,7 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 ## Effects
 
-`MetalGraphicsEffects` works out air that carries smoke and heat, and burns fuel, on the GPU (`AirSolver`, `Shaders/Air.metal`) and holds how an effect is made (`EffectGraph`). It draws nothing; `MetalGraphicsRendering` shows it (`Shaders/Volume.h`, `SceneSmoke`). The same box and steps must give the same bits, and a scene without effects must keep its pictures bit for bit. Guide, measurements, limits: `docs/Effects.md`. A change to it runs `python3 Tools/test.py MetalGraphicsEffectsTests MetalGraphicsRenderingTests.AirSmokeGPUTests MetalGraphicsRenderingTests.AirFireGPUTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
+`MetalGraphicsEffects` works out air that carries smoke and heat, and burns fuel, on the GPU (`AirSolver`, `Shaders/Air.metal`) and holds how an effect is made (`EffectGraph`) and what is kept of it along a timeline, in memory and on disk (`EffectTrack`, `EffectMemory`, `EffectStore`). It draws nothing; `MetalGraphicsRendering` shows it (`Shaders/Volume.h`, `SceneSmoke`). The same box and steps must give the same bits, and a scene without effects must keep its pictures bit for bit. Guide, measurements, limits: `docs/Effects.md`. A change to it runs `python3 Tools/test.py MetalGraphicsEffectsTests MetalGraphicsRenderingTests.AirSmokeGPUTests MetalGraphicsRenderingTests.AirFireGPUTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
 
 ## Quads along the form
 

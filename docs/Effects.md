@@ -27,11 +27,35 @@ scene.smoke = [SceneSmoke(id: id, volume: try air.volume(), look: recipe.look)]
   it does not end in an edge.
 - An obstacle says where it is **at the end** of a step, how fast it goes and turns. The air sticks to it. At most 32
   obstacles and 32 sources.
-- The same box and the same steps give the same bits, every time. An app gets the same smoke by playing, by jumping
-  and in a film when it steps from the start each time.
+- The same box and the same steps give the same bits, every time. `EffectTrack` uses that for a timeline, see below.
+- `save()` keeps the whole air as a `Moment`, and `restore(_:)` goes on from there as if nothing had been between, bit for bit.
 - `RenderScene.smoke` lives only while the app runs. A scene file holds the graph instead, in `SceneObject.effect`
   (file version 6). Such an object is not drawn itself, and clicks go through it.
 - At most 8 volumes are drawn at once.
+
+## Along a timeline
+
+```swift
+let memory = EffectMemory()                               // one for all effects of a scene, 2 GB
+let store = try EffectStore(folder)                       // 10 GB on disk, for renders
+let track = try EffectTrack(box, fading: 0.5, on: device, memory: memory, store: store)
+_ = try track.go(to: tick) { tick in AirInput(…) }        // what the step to a tick is told
+scene.smoke = [SceneSmoke(id: id, volume: track.shown!.volume, look: recipe.look)]
+```
+
+- **The same tick is the same picture**, by playing, by jumping, in a still or in a film. `Input` may depend on nothing but the tick.
+- Each tick has a name (`AirName`) made of the box, all that its steps were told, the shaders, the GPU and the system. What is kept is found by that name.
+  So a change costs new steps only from the tick on where it tells them something else, and undoing it costs none. Call `change(after:)` when a step may be
+  told something else.
+- **`EffectMemory`** keeps the pictures that were shown, packed without loss to about a seventh, and the whole air once a second. What is not kept is
+  worked out from the nearest whole air before it. When it is full, the pictures that were not shown for longest go first.
+- **`EffectStore`** keeps pictures on disk under the same names, for the next render, also after a restart. Files are written in the background. Over its limit
+  those used longest ago go first, and it takes no more when less than 10 GB would stay free (`isFull`). It holds pictures, not whole airs: a film that goes
+  on beyond what is there works its air out from the start.
+- `go(to:going:)` stops when `going` says so, and `near` accepts a picture of shortly before while playing.
+
+**An open shutter:** a picture made with `volume(moves: true)` knows how fast its air goes, and `AirMover.moved(_:by:)` shows it a little earlier or later
+without another step. Smoke and light stay as much as they were.
 
 ## How an effect is made
 
@@ -76,6 +100,8 @@ so the flame's height, its necking and its puffs come of themselves; none of the
 - **Heat** leaves as light: a part at once, by the fuel, as measured for its flames, the rest as the gas cools.
 - **`AirSource.plate`** shuts a burner from below. Without it a flame draws its air through its own floor and is a tenth as tall.
 - **Glow:** soot shines by its temperature, after Planck's law, within 2% from 1200 to 2200 K. Fuel that burns without soot is blue.
+  A flame is much thinner than a cell, so its soot is taken to be up to 1620 K hot where it burns. A picture keeps kelvins times grams, for a mean of cells
+  must not mix the flame with the cold air beside it: that would hardly shine.
 - **Light:** a fire lights the scene from up to eight places inside its flames, by how bright they are there. With several fires each has
   fewer. In the path tracer light comes from everywhere in them.
 - `state()` also has `burning` (kW), `fuel` (g), `heat` (kJ), the hottest gas (K) and how high the flames reach.
@@ -128,6 +154,9 @@ Sources: [McCaffrey, NBSIR 79-1910](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/
 | Smoke in the viewport against the path tracer, up to 2 g/m³ | 2% off on average, at most 8% |
 | A flame on a wall against a lamp as bright | 1.6% apart |
 | Fire in the viewport against the path tracer | 4.6% off on average |
+| The light of the ready fire with cells of 5, 3, 2 and 1.25 cm | within 5% of their mean; it was 2.7 times as bright with the finest before |
+| The light of flames in a wind of 5 m/s with the shutter open for a whole picture | 2% more than with none |
+| A flame one cell thick, moved by any part of a cell | shines within 1% as much |
 
 | Time | |
 |---|---|
@@ -137,6 +166,8 @@ Sources: [McCaffrey, NBSIR 79-1910](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/
 | Path tracer, one sample | 4.3 ms |
 | A step with fire, for each million cells | 1.9 to 2.0 ms |
 | Viewport, 1600 × 1000 | 0.4 ms without a fire, 3.6 ms with one that stands still, 5.5 ms while it burns |
+| Packing a picture of a fire, 125 bricks of smoke and 85 of flames | 30 MB to 2.4 MB, at 1.6 GB/s; unpacked at 6.9 GB/s |
+| Keeping a whole air of 56 MB | 2 ms, and 4 ms of the GPU; going back to it 2 ms and 11 ms of the GPU |
 
 ## Limits
 
@@ -145,6 +176,8 @@ Sources: [McCaffrey, NBSIR 79-1910](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/
 - In very dense smoke (8 g/m³) the viewport is up to about 22% off the path tracer.
 - A step takes more than the 2 ms for each million cells that the plan asked for when 256 cells a side are all in use.
 - It needs Metal 4.
+- Smoke that is moved for an open shutter stays in the bricks it had: what would leave them is cut off, which shows only if it goes more than a few cells.
+- A file of `EffectStore` has no checksum. One that is cut off or of another version is thrown away; one with wrong bits inside is not noticed.
 
 Of fire:
 
@@ -159,6 +192,7 @@ Of fire:
 
 ## Tests
 
-`MetalGraphicsEffectsTests` (`AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `EffectGraphTests`),
+`MetalGraphicsEffectsTests` (`AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter,
+`EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`),
 `MetalGraphicsRenderingTests.AirSmokeGPUTests` (slabs, white smoke in even light that cannot be seen, shadows, hiding,
 clicks) and `MetalGraphicsRenderingTests.AirFireGPUTests` (glow, light on a wall, viewport against path tracer).

@@ -7,7 +7,7 @@ import simd
 /// Packs a picture of smoke and flames, and unpacks it bit for bit.
 ///
 /// Every channel of every brick is packed on its own: its bits that are 0 everywhere are dropped, then each number is told as what it differs from what its
-/// neighbours before it say, and LZFSE does the rest. On an M4 Max, a fire with 125 bricks of smoke and 85 of flames takes 3.0 MB of 30, and is packed at
+/// neighbours before it say, and LZFSE does the rest. On an M4 Max, a fire with 125 bricks of smoke and 85 of flames takes 2.4 MB of 30, and is packed at
 /// 1.8 GB/s and unpacked at 8.8 GB/s. LZ4, for `quick`, makes it 4.4 MB, packed three times as fast.
 enum AirPacking {
   /// What comes before the packed picture: numbers, what was saved with it and how long each packed part is.
