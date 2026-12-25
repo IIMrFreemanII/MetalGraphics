@@ -76,6 +76,10 @@ final class ObjectOperationsTests: XCTestCase {
     instance.driven = true
     arm.generator = instance
     XCTAssertEqual(arm.refusesOperations, "Arm moves by joints. Bake it first.")
+    var played = try lump()
+    played.clip = try AnimationClip(played, fps: 30, first: 0)
+    XCTAssertEqual(played.refusesOperations, "\(played.name) is played from a track. Freeze the track first.")
+    XCTAssertThrowsError(try played.setOperations(list(.subdivide)))
   }
 
   func testFilesKeepThem() throws {

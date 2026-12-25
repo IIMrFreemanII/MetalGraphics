@@ -67,6 +67,7 @@ extension SceneObject {
     if effect != nil { return "An effect has no mesh to work on." }
     if assembly != nil { return "\(name) is made of parts. Bake it first." }
     if rig != nil || generator?.animated == true || generator?.secondary != nil || generator?.props != nil { return "\(name) moves by joints. Bake it first." }
+    if clip != nil { return "\(name) is played from a track. Freeze the track first." }
     if generator?.study != nil { return "\(name) shows a study. Set it back to Surface first." }
     if startMesh?.copies != nil { return "\(name) is one mesh shown many times. Bake it first." }
     return nil
