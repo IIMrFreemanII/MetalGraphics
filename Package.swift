@@ -158,6 +158,10 @@ let package = Package(
     .target(name: "MetalGraphicsEffects", dependencies: ["ProfilerRuntime"], exclude: ["Shaders"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
             plugins: ["MetalShaders"]),
     .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects"], swiftSettings: swiftSettings),
+    // Lays quads over a surface along its form. Optimised in debug builds, as the machines are: it solves for hundreds of
+    // thousands of numbers. docs/QuadLayout.md.
+    .target(name: "MetalGraphicsQuads", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+    .testTarget(name: "MetalGraphicsQuadsTests", dependencies: ["MetalGraphicsQuads"], swiftSettings: swiftSettings),
     .macro(name: "GeometryKernelPlugin", dependencies: [
       .product(name: "SwiftSyntax", package: "swift-syntax"),
       .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
@@ -166,7 +170,7 @@ let package = Package(
     ], swiftSettings: swiftSettings),
     .target(
       name: "MetalGraphicsRendering",
-      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "GeometryKernelPlugin"],
+      dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "MetalGraphicsQuads", "GeometryKernelPlugin"],
       exclude: ["Shaders"],
       swiftSettings: swiftSettings,
       // Compresses the pictures of materials.

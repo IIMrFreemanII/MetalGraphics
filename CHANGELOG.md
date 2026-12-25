@@ -19,6 +19,13 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### Quads along the form
+
+`Geometry.inQuads(edge:along:around:)` asks for a closed surface in quads whose rows follow its outlines, creases and limbs. An app
+that runs recipes calls `laid()` on the `Geometry` or `Assembly` it reads, off the main thread, and adds `SurfaceQuads.swift` to the
+sources it compiles a recipe with, after `SurfaceMesher.swift`. A geometry that is not laid yet cannot be drawn
+(`GeometryInputError.unlaid`). `docs/QuadLayout.md`.
+
 ### Hot reload in an app's own repository
 
 An app beside this checkout reloads its own Swift files as it runs, live or headless, with the

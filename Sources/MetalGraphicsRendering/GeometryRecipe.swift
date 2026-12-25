@@ -83,6 +83,8 @@ public struct Geometry: Codable, Equatable, Sendable {
   public var recipe: ModelRecipe?
   public var deformation: Deformation?
   public var modelData: SurfaceData?
+  /// How the surface is still to be laid in quads (`inQuads`); nil once `laid()` has.
+  public var quads: QuadLayout?
   public let steps: [Extrude]
   public let surface: PolygonSurface?
   public let copies: PointCloud?
@@ -103,6 +105,7 @@ public enum GeometryInputError: String, LocalizedError {
   case points = "Expected 1–4,000,000 finite points or a positive grid."
   case topology = "Check polygon indices, winding and non-manifold edges."
   case curve = "Expected a finite, nonzero polyline and at least two samples."
+  case unlaid = "This geometry's quads are not laid yet: call laid() on it first."
   public var errorDescription: String? { rawValue }
 }
 
