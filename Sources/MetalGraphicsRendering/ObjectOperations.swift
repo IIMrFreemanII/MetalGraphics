@@ -78,6 +78,7 @@ extension SceneObject {
     guard let graph else {
       if let operations { show(operations.start) }
       operations = nil
+      copies = []
       return
     }
     if let refusal = refusesOperations { throw StudioError.invalid(refusal) }
@@ -91,11 +92,11 @@ extension SceneObject {
 
   /// Takes over what another state of this object is made of: its shape, mesh, generator and operations.
   public mutating func takeGeometry(of other: SceneObject) {
-    (shape, mesh, generator, operations) = (other.shape, other.mesh, other.generator, other.operations)
+    (shape, mesh, generator, operations, copies) = (other.shape, other.mesh, other.generator, other.operations, other.copies)
   }
 
-  /// Keeps the mesh that came out and forgets how.
-  public mutating func bakeOperations() { operations = nil }
+  /// Keeps the mesh that came out and forgets how. Copies that stand on it are lost: `RenderScene.bakeOperations` makes them objects.
+  public mutating func bakeOperations() { (operations, copies) = (nil, []) }
 
   /// Works the operations out and shows the result. Takes its time: not on the main thread. On an error the object stays as it was.
   /// `objects` are those of the scene, for a step that uses another one. Returns nil when there is nothing to do.
@@ -105,12 +106,23 @@ extension SceneObject {
     guard let operations else { return nil }
     guard !operations.isIdle else {
       show(operations.start)
+      copies = []
       return nil
     }
     let result = try self.result(cook, among: objects, goOn: goOn, onStep: onStep)
     guard !result.mesh.isEmpty else { throw GeometryFault("Nothing is left of the shape.") }
     show(.mesh(try SceneMesh(result.mesh)))
+    copies = copies(in: result)
     return result
+  }
+
+  /// The copies that a result has, as this object would hold them. The same as before stay what they were, and with them what the
+  /// renderer has made of them.
+  public func copies(in result: GeometryResult) -> [ObjectCopies] {
+    result.copies.compactMap { made in
+      guard let of = UUID(uuidString: made.of) else { return nil }
+      return copies.first { $0.of == of && $0.places == made.places } ?? ObjectCopies(of: of, places: made.places)
+    }
   }
 
   /// What the operations give, or one of them, without a change to the object.
@@ -127,7 +139,14 @@ extension SceneObject {
     return try cook.cook(operations.graph, startKey: startKey, at: node, goOn: goOn, onStep: onStep, other: { name in
       let other = try self.other(name, objects, path), place = try placement(of: other)
       return OtherMesh(key: "\(other.standing(objects, path + [other.id])) \(place)") { try other.whole(cook, objects, path + [other.id], goOn).placed(by: place) }
-    }, start: startGeometry)
+    }, model: { name in
+      let other = try self.model(name, objects, path), turn = other.transform.turn
+      var stand = other.transform
+      stand.position = .zero
+      return CopyModel(key: "\(other.standing(objects, path + [other.id])) \(stand)", turn: turn) {
+        try other.whole(cook, objects, path + [other.id], goOn).placed(by: stand.matrix)
+      }
+    }, frame: GeometryFrame(scale: transform.scale, turn: transform.turn), start: startGeometry)
   }
 
   private func other(_ name: String, _ objects: [SceneObject], _ path: [UUID]) throws -> SceneObject {
@@ -135,6 +154,15 @@ extension SceneObject {
     if other.id == id { throw GeometryFault("\(self.name) cannot use itself.") }
     if path.contains(other.id) { throw GeometryFault("\(other.name) needs \(self.name) already, so \(self.name) cannot use it.") }
     if let refusal = other.refusesOperations { throw GeometryFault(refusal) }
+    return other
+  }
+
+  /// The same for one that is copied.
+  private func model(_ name: String, _ objects: [SceneObject], _ path: [UUID]) throws -> SceneObject {
+    let other = try other(name, objects, path)
+    if other.operations?.graph.nodes.contains(where: { $0.kind.copies && !$0.isOff }) == true {
+      throw GeometryFault("\(other.name) has copies on it already. Bake it first.")
+    }
     return other
   }
 
@@ -172,9 +200,12 @@ extension SceneObject {
 
   private func links(_ objects: [SceneObject], _ path: [UUID]) -> String? {
     guard let operations, operations.graph.nodes.contains(where: { $0.kind.usesOther && !$0.isOff }) else { return nil }
-    return operations.graph.nodes.filter { $0.kind.usesOther && !$0.isOff }.map { node in
-      guard case .text(let name) = node.value("with") else { return "" }
+    return operations.graph.nodes.filter { $0.kind.usesOther && !$0.isOff }.flatMap { node in node.others.map { (node.kind, $0) } }.map { kind, name in
       do {
+        if kind.copies {
+          let other = try model(name, objects, path)
+          return "\(other.standing(objects, path + [other.id])) \(other.transform.scale) \(other.transform.rotation) on \(transform.scale) \(transform.rotation)"
+        }
         let other = try other(name, objects, path)
         return "\(other.standing(objects, path + [other.id])) \(try placement(of: other))"
       } catch { return error.localizedDescription }
@@ -187,10 +218,7 @@ extension SceneObject {
 
   /// The objects that the operations of this one use, one after another.
   public var usedObjects: [UUID] {
-    operations?.graph.nodes.compactMap { node in
-      guard node.kind.usesOther, !node.isOff, case .text(let name)? = node.settings["with"] else { return nil }
-      return UUID(uuidString: name)
-    } ?? []
+    operations?.graph.nodes.filter { !$0.isOff }.flatMap(\.others).compactMap { UUID(uuidString: $0) } ?? []
   }
 
   /// Whether the operations of this object, or of one that it uses, need `id`.
@@ -240,8 +268,8 @@ extension RenderScene {
     for object in objects {
       guard let graph = object.operations?.graph else { continue }
       for node in graph.nodes where node.kind.usesOther && !node.isOff {
-        let hides = if case .flag(let flag)? = node.settings["hide"] { flag } else { node.kind != .other }
-        if hides, case .text(let name)? = node.settings["with"], let id = UUID(uuidString: name), id != object.id { all.insert(id) }
+        guard node.value("hide") == .flag(true) else { continue }
+        for name in node.others { if let id = UUID(uuidString: name), id != object.id { all.insert(id) } }
       }
     }
     return all

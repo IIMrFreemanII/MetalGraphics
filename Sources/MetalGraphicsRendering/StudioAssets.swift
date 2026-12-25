@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsGeometry
 import MetalGraphicsMeshlets
 import simd
 
@@ -18,6 +19,10 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   public let uv: [SIMD2<Float>]
   public let indices: [UInt32]
   public let copies: PointCloud?
+  /// The id of the mesh that has the same points and triangles, when this one only shows it elsewhere.
+  private(set) var form: UUID?
+  /// Says which points and triangles it has, however often they are shown.
+  var formID: UUID { form ?? id }
   /// For each triangle, which of its sides only cut a face with more corners into triangles: bit 0 the side
   /// from its first corner to its second, bit 1 the next, bit 2 the last. The wireframe leaves them out.
   /// Empty when every triangle is a face.
@@ -50,6 +55,14 @@ public struct SceneMesh: Codable, Equatable, Sendable {
       self.normals = normals
     }
     try validate()
+  }
+
+  /// The same points and triangles, shown at other places.
+  init(_ mesh: SceneMesh, copies: PointCloud?) {
+    id = UUID()
+    form = mesh.formID
+    self.copies = copies
+    (positions, normals, uv, indices, inner) = (mesh.positions, mesh.normals, mesh.uv, mesh.indices, mesh.inner)
   }
 
   /// A mesh of this many points is saved as bytes: numbers written out take five times the room.
@@ -101,6 +114,8 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     for i in indices { words.append(i.littleEndian) }
     try c.encode(Packed(points: positions.count, corners: indices.count, data: words.withUnsafeBytes { Data($0) }), forKey: .packed)
   }
+  /// Its copies have turns and sizes of their own.
+  var isPlaced: Bool { if case .placed = copies { true } else { false } }
   var isPacked: Bool { positions.count >= Self.packs }
 
   func validate() throws {
@@ -120,6 +135,7 @@ public struct SceneMesh: Codable, Equatable, Sendable {
       let lo = points.reduce(SIMD3<Float>(repeating: .infinity), simd_min)
       let hi = points.reduce(SIMD3<Float>(repeating: -.infinity), simd_max)
       return (base.min + lo, base.max + hi)
+    case .placed(let places): return places.bounds(of: base.min, base.max)
     }
   }
 
@@ -131,6 +147,15 @@ public struct SceneMesh: Codable, Equatable, Sendable {
 
   func hit(_ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
     guard let copies else { return hitPrototype(o, d) }
+    if case .placed(let places) = copies {
+      let key = id as NSUUID
+      let rays = Self.copyRays.object(forKey: key) ?? {
+        let box = localBounds, made = CopyRays(places, box.min, box.max)
+        Self.copyRays.setObject(made, forKey: key)
+        return made
+      }()
+      return rays.hit(o, d, hitPrototype)
+    }
     let box = localBounds
     var nearest = Float.infinity
     for i in 0..<copies.count {
@@ -144,6 +169,8 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     }
     return nearest.isFinite ? nearest : nil
   }
+
+  private nonisolated(unsafe) static let copyRays = NSCache<NSUUID, CopyRays>()
 
   private func hitPrototype(_ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
     indices.count < MeshRays.least ? Self.hit(positions, indices, indices.indices, o, d) : MeshRays.of(self).hit(positions, indices, o, d)?.distance

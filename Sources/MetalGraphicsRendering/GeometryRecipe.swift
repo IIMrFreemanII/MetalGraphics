@@ -1,4 +1,8 @@
 import Foundation
+// This file is also compiled by itself, for recipes written as text. They have no copies with turns of their own.
+#if canImport(MetalGraphicsGeometry)
+import MetalGraphicsGeometry
+#endif
 import simd
 
 /// Data produced by a Swift generator. It contains no executable closures.
@@ -113,10 +117,17 @@ public enum GeometryInputError: String, LocalizedError {
 public enum PointCloud: Codable, Equatable, Sendable {
   case grid(columns: Int, rows: Int, spacing: Float)
   case points([SIMD3<Float>])
+  #if canImport(MetalGraphicsGeometry)
+  /// Each with a turn and a size of its own.
+  case placed(CopyPlaces)
+  #endif
 
   public var count: Int {
     switch self {
     case .points(let points): return points.count
+    #if canImport(MetalGraphicsGeometry)
+    case .placed(let places): return places.count
+    #endif
     case .grid(let columns, let rows, _):
       guard columns > 0, rows > 0, columns <= 4_000_000 / rows else { return 0 }
       return columns * rows
@@ -131,16 +142,32 @@ public enum PointCloud: Codable, Equatable, Sendable {
       guard points.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else {
         throw GeometryInputError.points
       }
+    #if canImport(MetalGraphicsGeometry)
+    case .placed(let places):
+      guard places.isFinite else { throw GeometryInputError.points }
+    #endif
     }
   }
   public subscript(index: Int) -> SIMD3<Float> {
     switch self {
     case .points(let points): return points[index]
+    #if canImport(MetalGraphicsGeometry)
+    case .placed(let places): return places.positions[index]
+    #endif
     case .grid(let columns, let rows, let spacing):
       let x = Float(index % columns) - Float(columns - 1) * 0.5
       let z = Float(index / columns) - Float(rows - 1) * 0.5
       return [x * spacing, 0, z * spacing]
     }
+  }
+  /// Where a copy stands: its turn and size too, when it has its own.
+  public func matrix(_ index: Int) -> simd_float4x4 {
+    #if canImport(MetalGraphicsGeometry)
+    if case .placed(let places) = self { return places.matrix(index) }
+    #endif
+    var matrix = matrix_identity_float4x4
+    matrix.columns.3 = SIMD4(self[index], 1)
+    return matrix
   }
   public func mapPoints(_ body: (Int, SIMD3<Float>) throws -> SIMD3<Float>) throws -> Self {
     try validate()

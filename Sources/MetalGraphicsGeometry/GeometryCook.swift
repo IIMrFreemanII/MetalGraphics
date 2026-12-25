@@ -52,6 +52,8 @@ public struct OtherMesh {
 
 public struct GeometryResult: Sendable {
   public let mesh: PolyMesh
+  /// What has been set on the mesh, step after step.
+  public let copies: [PlacedCopies]
   /// Of every step on the way, by its node.
   public let steps: [String: StepReport]
   /// How many steps had to be worked out; the others were kept from before.
@@ -73,6 +75,7 @@ public final class GeometryCook: Sendable {
   }
   private struct Kept {
     let mesh: PolyMesh
+    let copies: [PlacedCopies]
     let report: StepReport
     let bytes: Int
     var used: Int
@@ -93,19 +96,34 @@ public final class GeometryCook: Sendable {
 
   /// The mesh that reaches Output, or the one that `node` gives. `start` is the object's own mesh and `startKey` says which one
   /// it is: another key for every other mesh. `onStep` hears of each step before it is worked out: its node, its place, and how many
-  /// there are; not of what was kept. `other` finds the object that a step's setting `with` names, and throws when it cannot be used.
+  /// there are; not of what was kept. `other` finds the object that a step's setting `with` names, and throws when it cannot be used; `model` does the
+  /// same for one that is copied, and `frame` says how the object itself stands.
   /// Throws a `StepFault`, a `WiredError`, or what `goOn` throws.
   public func cook(_ graph: GeometryGraph, startKey: String = "", at node: String? = nil,
                    goOn: @escaping () throws -> Void = { try Task.checkCancellation() },
                    onStep: (_ node: String, _ place: Int, _ count: Int) -> Void = { _, _, _ in },
                    other: (String) throws -> OtherMesh = { _ in throw GeometryFault("No other object can be used here.") },
+                   model: (String) throws -> CopyModel = { _ in throw GeometryFault("No other object can be used here.") },
+                   frame: GeometryFrame = GeometryFrame(),
                    start: () throws -> PolyMesh) throws -> GeometryResult {
     let steps = try way(in: graph, to: node)
     // Numbers first, from the start on; then only what comes after the last result that is still there.
     var numbers = [Int](), before = 0, others = [String: Result<OtherMesh, any Error>]()
+    var models = [String: Result<[String: CopyModel], any Error>]()
     for step in steps {
       var start = step.node.kind == .object ? startKey : ""
-      if step.node.kind.usesOther, case .text(let name) = step.node.value("with") {
+      if step.node.kind.copies {
+        let found = Result {
+          var all = [String: CopyModel]()
+          for setting in step.node.kind.others {
+            guard case .text(let name) = step.node.value(setting), !name.isEmpty else { continue }
+            all[setting] = try model(name)
+          }
+          return all
+        }
+        models[step.node.id] = found
+        start = (try? found.get()).map { all in "\(frame.key) " + step.node.kind.others.map { all[$0]?.key ?? "" }.joined(separator: ";") } ?? "?"
+      } else if step.node.kind.usesOther, case .text(let name) = step.node.value("with") {
         let found = Result {
           guard !name.isEmpty else { throw GeometryFault("Choose the other object.") }
           return try other(name)
@@ -119,11 +137,11 @@ public final class GeometryCook: Sendable {
       before = number(key)
       numbers.append(before)
     }
-    var reports = [String: StepReport](), first = 0, mesh = PolyMesh(points: [], faces: [])
+    var reports = [String: StepReport](), first = 0, mesh = PolyMesh(points: [], faces: []), copies = [PlacedCopies]()
     for i in steps.indices {
       guard let kept = recall(numbers[i]) else { continue }
       reports[steps[i].node.id] = kept.report
-      (mesh, first) = (kept.mesh, i + 1)
+      (mesh, copies, first) = (kept.mesh, kept.copies, i + 1)
     }
     let worked = steps.count - first
     for i in first..<steps.count {
@@ -142,19 +160,27 @@ public final class GeometryCook: Sendable {
         }
         at = step.node
         var note: String?
-        let input = OperationInput(step.node, mesh, picks: picks, other: try others[step.node.id]?.get().mesh(), goOn: goOn, note: { note = $0 })
+        let input = OperationInput(step.node, mesh, picks: picks, other: try others[step.node.id]?.get().mesh(),
+                                   models: try models[step.node.id]?.get() ?? [:], frame: frame, goOn: goOn, note: { note = $0 })
         mesh = try Profiler.zone("geometry step") { try step.node.kind == .object ? start() : step.node.kind.perform(input) }
+        switch step.node.kind {
+        case .scatter: copies += try Profiler.zone("scatter") { try input.scattered() }
+        case .copy: copies += try Profiler.zone("scatter") { try input.copied() }
+        default:
+          if step.node.kind.isSource { copies = [] }
+          if !copies.isEmpty, note == nil, step.node.kind.definition.group != .uv { note = "Copies stay where they were. Put this before what sets them." }
+        }
         let time = (ContinuousClock.now - clock).components
         let report = StepReport(points: mesh.pointCount, faces: mesh.faceCount, seconds: Double(time.seconds) + Double(time.attoseconds) * 1e-18, picks: found, note: note)
         reports[step.node.id] = report
         // The last one is checked before anyone gets it.
         if i == steps.count - 1 { try mesh.check() }
-        keep(numbers[i], mesh, report)
+        keep(numbers[i], mesh, copies, report)
       } catch let fault as GeometryFault {
         throw StepFault(at, fault)
       }
     }
-    return GeometryResult(mesh: mesh, steps: reports, worked: worked)
+    return GeometryResult(mesh: mesh, copies: copies, steps: reports, worked: worked)
   }
 
   private struct Step {
@@ -206,13 +232,13 @@ public final class GeometryCook: Sendable {
     }
   }
 
-  private func keep(_ number: Int, _ mesh: PolyMesh, _ report: StepReport) {
-    let bytes = mesh.bytes
+  private func keep(_ number: Int, _ mesh: PolyMesh, _ copies: [PlacedCopies], _ report: StepReport) {
+    let bytes = mesh.bytes + copies.reduce(0) { $0 + 32 * $1.places.count }
     guard bytes <= mostBytes else { return }
     store.withLock { store in
       store.clock += 1
       if let old = store.kept[number] { store.bytes -= old.bytes }
-      store.kept[number] = Kept(mesh: mesh, report: report, bytes: bytes, used: store.clock)
+      store.kept[number] = Kept(mesh: mesh, copies: copies, report: report, bytes: bytes, used: store.clock)
       store.bytes += bytes
       while store.bytes > mostBytes, let oldest = store.kept.min(by: { $0.value.used < $1.value.used }) {
         store.bytes -= oldest.value.bytes
@@ -262,7 +288,7 @@ extension OperationKind {
     case .clip: try x.mesh.clipped(x)
     case .unwrap: try x.mesh.unwrapped(x)
     case .project: try x.mesh.projected(x)
-    case .object, .group, .output: x.mesh
+    case .object, .group, .output, .scatter, .copy: x.mesh
     }
   }
 }

@@ -19,7 +19,7 @@ public enum OperationKind: String, Codable, WiredKind {
   case extrude, inset, bridge, loopCut, slide, fill, weld, dissolve, delete
   case bevel
   case transform, twist, bend, taper, lattice, noise
-  case mirror, array
+  case mirror, array, scatter, copy
   case union, subtract, intersect, blend, merge, clip
   case unwrap, project
   case group, output
@@ -34,13 +34,32 @@ public enum OperationKind: String, Codable, WiredKind {
   public var isStep: Bool { definition.inputs.first?.cargo == .mesh && self != .output }
   /// Starts the list.
   public var isSource: Bool { definition.group == .source }
-  /// Needs another object: the one that its setting `with` names.
-  public var usesOther: Bool { [.other, .union, .subtract, .intersect, .blend, .merge].contains(self) }
+  /// The settings that name other objects. The first has to; the others may be empty.
+  public var others: [String] {
+    switch self {
+    case .other, .union, .subtract, .intersect, .blend, .merge, .copy: ["with"]
+    case .scatter: ["with", "second", "third"]
+    default: []
+    }
+  }
+  /// Needs another object.
+  public var usesOther: Bool { !others.isEmpty }
+  /// Leaves the mesh as it is and sets copies of other objects on it.
+  public var copies: Bool { self == .scatter || self == .copy }
 }
 
 /// A list of operations, or a graph with more than one line: what is done to an object.
 public typealias GeometryGraph = WiredGraph<OperationKind>
 public typealias GeometryNode = WiredNode<OperationKind>
+
+extension GeometryNode {
+  /// The other objects that it names.
+  public var others: [String] {
+    kind.others.compactMap { setting in
+      if case .text(let name) = value(setting), !name.isEmpty { name } else { nil }
+    }
+  }
+}
 
 extension OperationKind {
   private func made() -> WiredDefinition<Self> {
@@ -74,6 +93,12 @@ extension OperationKind {
       [Setting("with", label, .text, .text(""), "The other object, by its id. It is worked out again when that one changes or moves."),
        flag("hide", "Hide It", hides, "The other object is not drawn on its own as long as this step uses it.")]
     }
+    let copied = Setting("with", "Object", .text, .text(""), "The object that is copied, by its id. Its colour and shape show in every copy at once.")
+    let hides = flag("hide", "Hide Them", true, "What is copied is not drawn on its own.")
+    let stands = [number("align", "Align", 0...1, "", 1, "1 stands straight out of the surface, 0 upright."),
+                  number("sink", "Sink", -10...10, "", 0, "How much of its height is in the ground; below 0 it floats.")]
+    let tilt = number("tilt", "Random Tilt", 0...180, "°", 0, "Each leans some way by chance, by up to this much.")
+    let chance = whole("seed", "Seed", 0...999_999, 0, "Others of the same kind.")
     let edge = [number("bevel", "Edge", 0...10_000, "m", 0, "How wide the new edge is rounded; 0 leaves it sharp."),
                 whole("segments", "Segments", 1...64, 4, "Rows of faces across the rounded edge.")]
     switch self {
@@ -197,6 +222,30 @@ extension OperationKind {
       number("angle", "Angle", -360...360, "°", 360, "The part of the circle they fill; a full one leaves no double."),
       vector("center", "Centre", far, "m", .zero, "A point on the axis they go around."),
       number("weld", "Weld", 0...10, "m", 0, "Points of neighbours closer than this become one; 0 joins nothing."),
+    ])
+    case .scatter: return step("Scatter", .repeat, picks: [only], [
+      copied, number("share", "Share", 0...1000, "", 1, "How many of the first there are, next to the others."),
+      Setting("second", "Second", .text, .text(""), "Another object among the first, by its id; empty for none."),
+      number("secondShare", "Share 2", 0...1000, "", 1, "How many of the second there are, next to the others."),
+      Setting("third", "Third", .text, .text(""), "And a third."),
+      number("thirdShare", "Share 3", 0...1000, "", 1, "How many of the third there are, next to the others."), hides,
+      choice("by", "By", ["number", "density"], "number", "So many in all, or so many for each square metre."),
+      whole("number", "Number", 0...1_000_000, 200, "How many in all. More only adds some; the others stay."),
+      number("density", "Density", 0...1_000_000, "/m²", 10, "How many for each square metre."),
+      number("distance", "Distance", 0...10_000, "m", 0, "No two are closer than this, from place to place; 0 lets them fall anywhere."),
+    ] + stands + [
+      number("turn", "Random Turn", 0...360, "°", 360, "Each is turned by chance, by up to this much."), tilt,
+      number("smallest", "Smallest", 0.0001...1000, "", 0.7, "Sizes lie between this and the largest; 1 is the object as it is."),
+      number("largest", "Largest", 0.0001...1000, "", 1.3, "Sizes lie between the smallest and this."), chance,
+    ])
+    case .copy: return step("Copy", .repeat, picks: [only], [
+      copied, hides,
+      choice("at", "At", ["points", "edges", "faces"], "points", "One at each point, at the middle of each edge, along it, or at the middle of each face."),
+    ] + stands + [
+      number("angle", "Turn", -360...360, "°", 0, "How far each is turned about its own height."),
+      number("turn", "Random Turn", 0...360, "°", 0, "Each is turned by chance, by up to this much."), tilt,
+      number("smallest", "Smallest", 0.0001...1000, "", 1, "Sizes lie between this and the largest; 1 is the object as it is."),
+      number("largest", "Largest", 0.0001...1000, "", 1, "Sizes lie between the smallest and this."), chance,
     ])
     case .union: return step("Union", .combine, with("With", hides: true) + edge)
     case .subtract: return step("Subtract", .combine, with("With", hides: true) + edge)

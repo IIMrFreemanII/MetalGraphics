@@ -39,6 +39,12 @@ New steps: `bevel`, and with another object of the scene `union`, `subtract`, `i
 and `result` take `among:`, the scene's objects; `links(among:)` tells when to work out again. What a step uses up is in
 `RenderScene.hiddenByOperations` and is not drawn. `PolyOutline` gives lines for it. `ThemeIcon` has `bevel`.
 
+New steps `scatter` and `copy` set copies of other objects on a surface, each with a turn and a size of its own: `SceneObject.copies`,
+`CopyPlaces`, `RenderScene.bakeOperations(of:)`. `GeometryNode.others` names all objects that a step uses.
+
+**Breaking**: `PointCloud` has a new case `placed(CopyPlaces)`; a `switch` over it needs one more branch, and `matrix(_:)` gives the place of
+any copy with its turn and size. A step can use more than the object in its setting `with`: ask `GeometryNode.others`.
+
 ### Dense rows and searchable menus
 
 - `Toggle(size: .small)`: a 30 × 18 switch; with an empty label, the switch alone.

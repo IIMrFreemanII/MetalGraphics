@@ -353,7 +353,9 @@ public final class SceneGPU {
   public func selectThrough(scene: RenderScene, camera: OrbitCamera, viewportSize size: SIMD2<Float>,
                             from: SIMD2<Float>, to: SIMD2<Float>, hiding hidden: Set<UUID> = []) throws -> [UUID] {
     guard !scene.objects.isEmpty, size.min() > 0 else { return [] }
-    let hidden = hidden.union(scene.hiddenByOperations)
+    var hidden = hidden.union(scene.hiddenByOperations)
+    let (scene, owners) = scene.withCopies()
+    for (id, owner) in owners where hidden.contains(owner) { hidden.insert(id) }
     let low = simd_max(.zero, simd_min(from, to))
     let high = simd_min(size, simd_max(from, to))
     guard (high - low).min() >= 0 else { return [] }
@@ -416,7 +418,9 @@ public final class SceneGPU {
     return withExtendedLifetime(depths) {
       let values = depths.contents().assumingMemoryBound(to: UInt32.self)
       return scene.objects.indices.filter { values[$0] != .max && scene.objects[$0].effect == nil && !hidden.contains(scene.objects[$0].id) }
-        .sorted { values[$0] < values[$1] }.map { scene.objects[$0].id }
+        .sorted { values[$0] < values[$1] }.map { owners[scene.objects[$0].id] ?? scene.objects[$0].id }
+        // An object and what stands on it are one.
+        .reduce(into: []) { if owners.isEmpty || !$0.contains($1) { $0.append($1) } }
     }
   }
 
@@ -581,7 +585,7 @@ public final class SceneGPU {
     guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Grid encoding failed.") }
     encoder.setComputePipelineState(gridPipeline!)
     encoder.setArgumentTable(slot.table)
-    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: resources.placements.length / 16, height: 1, depth: 1),
+    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: resources.turnedStart, height: 1, depth: 1),
                             threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
     encoder.endEncoding()
   }
@@ -615,6 +619,10 @@ public final class SceneGPU {
     get { timing.withLock { $0.handler } }
     set { timing.withLock { $0.handler = newValue } }
   }
+
+  /// From so many groups of triangles on that are copies with a turn of their own, rays find what shows of a scene: that is faster than
+  /// to draw triangles as small as a pixel.
+  @_spi(MeshletTesting) public var crowd = 20_000
 
   // Test-only readback. Consume after the frame's ready event, before reusing its slot.
   @_spi(MeshletTesting) public var storeDepthForComparison = false
@@ -669,6 +677,7 @@ public final class SceneGPU {
   /// Call on the render thread before drawing a changed scene. While this returns
   /// false the existing frame remains valid. Synchronous consumers can skip it.
   public func prepareGeometry(scene: RenderScene) -> Bool {
+    let scene = scene.withCopies().scene
     if refinement != nil && !matchesGeometry(scene) {
       refinement = nil
       // An undo may restore this cache before the replacement finishes.
@@ -843,6 +852,15 @@ public final class SceneGPU {
     // An effect shows what it makes, not the shape that stands for it.
     for object in scene.objects where object.effect != nil { options.hidden.insert(object.id) }
     options.hidden.formUnion(scene.hiddenByOperations)
+    // Copies are hidden, selected and pointed at with the object they stand on.
+    let (scene, owners) = scene.withCopies()
+    var (selectedIDs, primaryIDs, hoveredIDs) = (selectedIDs, primaryIDs, hovered.map { [$0] as Set } ?? [])
+    for (id, owner) in owners {
+      if options.hidden.contains(owner) { options.hidden.insert(id) }
+      if selectedIDs.contains(owner) || owner == selected { selectedIDs.insert(id) }
+      if primaryIDs.contains(owner) || owner == selected { primaryIDs.insert(id) }
+      if owner == hovered { hoveredIDs.insert(id) }
+    }
     let slot = slots[Int(sequence % UInt64(slots.count))]
     slot.available.wait()
     slot.begin()
@@ -990,10 +1008,10 @@ public final class SceneGPU {
     }
     backend = "classic"
     fallbackReason = nil
-    try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hovered, options: options, top: top, color: color, slot: slot)
+    try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hoveredIDs, options: options, top: top, color: color, slot: slot)
     if let style = options.selection, let top, !options.shading.inspection {
       try drawOutline(scene: scene, camera: camera, selected: selected, primaryIDs: primaryIDs, selectedIDs: selectedIDs,
-                      hovered: hovered, style: style, top: top, color: color, slot: slot)
+                      hovered: hoveredIDs, style: style, top: top, color: color, slot: slot)
     }
     if let marks = options.marks, let depth = slot.depth {
       if markPass == nil { markPass = try MarkPass(device, defaultLibrary) }
@@ -1208,6 +1226,8 @@ public final class SceneGPU {
     rigidDispatches += 1
   }
 
+  private static let rayStride = MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride
+
   private func buildInstances(
     _ keys: [GeometryKey], objects: [SceneObject], rigid: SceneRigidPose?, meshes: [AssetKey: any MTLAccelerationStructure],
     batches: [RigidBatch], batched: Set<Int>, hair: [SceneHair], hidden: Set<UUID>, present: Bool, source: (any MTLAccelerationStructure)?, encoder: any MTL4ComputeCommandEncoder, slot: FrameSlot
@@ -1231,12 +1251,29 @@ public final class SceneGPU {
       add(keys[batch.members[0]].transform.matrix.columns, parts.count, batch.structure)
       parts += batch.members.map(UInt32.init)
     }
+    // Then the copies with a turn of their own, each named by its place.
+    var turned = [Int: Int]()
+    for (index, object) in objects.enumerated() {
+      guard case .placed(let places) = object.mesh?.copies, let cache else { continue }
+      turned[index] = parts.count
+      Streams.appendNames(turned: cache.turnedStart + 2 * (cache.firstCopies[index] - cache.turnedStart), count: places.count, to: &parts)
+    }
     for (index,key) in keys.enumerated() where !batched.contains(index) {
       let out = hidden.contains(key.id)
       if out && !present { continue }
       let model = key.transform.matrix
       let c = model.columns
       let copies = objects[index].mesh?.copies
+      if case .placed(let places) = copies {
+        let first = instances.count
+        add(c, 0, meshes[key.shape]!, mask: out ? 0 : 0xFF)
+        instances += Array(repeating: instances[first], count: places.count - 1)
+        instances.withUnsafeMutableBufferPointer {
+          places.write(model, to: UnsafeMutableRawBufferPointer(rebasing: UnsafeMutableRawBufferPointer($0)[(first * Self.rayStride)...]), stride: Self.rayStride,
+                       name: MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.offset(of: \.userID)!, first: UInt32(turned[index]!))
+        }
+        continue
+      }
       for i in 0..<(copies?.count ?? 1) {
         let origin = copies.map { model * SIMD4($0[i],1) } ?? c.3
         add((c.0, c.1, c.2, origin), index, meshes[key.shape]!, mask: out ? 0 : 0xFF)
@@ -1291,7 +1328,7 @@ public final class SceneGPU {
   /// its ray meets, through anything in front of it, and a pass that draws the line outside each
   /// class's silhouette. Nothing is encoded when no object is selected or hovered.
   private func drawOutline(
-    scene: RenderScene, camera: OrbitCamera, selected: UUID?, primaryIDs: Set<UUID>, selectedIDs: Set<UUID>, hovered: UUID?,
+    scene: RenderScene, camera: OrbitCamera, selected: UUID?, primaryIDs: Set<UUID>, selectedIDs: Set<UUID>, hovered: Set<UUID>,
     style: SceneSelectionStyle, top: any MTLAccelerationStructure, color: any MTLTexture, slot: FrameSlot
   ) throws {
     let count = scene.objects.count
@@ -1304,7 +1341,7 @@ public final class SceneGPU {
     var outlined = false
     for (index, object) in scene.objects.enumerated() {
       let id = object.id
-      let value: UInt32 = id == selected || primaryIDs.contains(id) ? 1 : selectedIDs.contains(id) ? 2 : id == hovered ? 3 : 0
+      let value: UInt32 = id == selected || primaryIDs.contains(id) ? 1 : selectedIDs.contains(id) ? 2 : hovered.contains(id) ? 3 : 0
       values[index] = value
       if value != 0 { outlined = true }
     }
@@ -1340,6 +1377,7 @@ public final class SceneGPU {
     slot.use(top)
     slot.table.setAddress(uniforms.gpuAddress, index: 13)
     slot.table.setAddress(classes.gpuAddress, index: 14)
+    slot.table.setAddress((cache?.placements ?? classes).gpuAddress, index: 12)
     slot.table.setResource(top.gpuResourceID, bufferIndex: 3)
     slot.table.setTexture(color.gpuResourceID, index: 0)
     slot.table.setTexture(mask.gpuResourceID, index: 8)
@@ -1627,7 +1665,7 @@ public final class SceneGPU {
   }
 
   private func draw(
-    scene: RenderScene, camera: OrbitCamera, selected: UUID?, selectedIDs: Set<UUID>, hovered: UUID?, options: SceneDrawOptions, top: (any MTLAccelerationStructure)?,
+    scene: RenderScene, camera: OrbitCamera, selected: UUID?, selectedIDs: Set<UUID>, hovered: Set<UUID>, options: SceneDrawOptions, top: (any MTLAccelerationStructure)?,
     color: any MTLTexture, slot: FrameSlot
   ) throws {
     let pass = MTL4RenderPassDescriptor()
@@ -1657,7 +1695,7 @@ public final class SceneGPU {
                       params: [material.metallic, material.emissionStrength, material.transmission ?? 0, material.ior ?? 1.5],
                       emission: SIMD4(material.emission, 0),
                       flags: [object.id == selected || selectedIDs.contains(object.id) ? 1 : 0,
-                              object.shape == .plane ? 1 : 0, object.id == hovered ? 1 : 0, (options.hidden.contains(object.id) ? 1 : 0) | (object.state?.road == true ? 2 : 0)],
+                              object.shape == .plane ? 1 : 0, hovered.contains(object.id) ? 1 : 0, (options.hidden.contains(object.id) ? 1 : 0) | (object.state?.road == true ? 2 : 0)],
                       tint: object.state?.tint ?? .zero, state: object.state.map { SIMD4($0.glow, $0.water) } ?? .zero)
     }
     let instances = try slot.uploadInstances(transforms, device: device)
@@ -1683,6 +1721,7 @@ public final class SceneGPU {
         try cache.encodeFades(slot, defaultLibrary, device)
         // Known only now that the materials are.
         variant = cache.variant
+        variant.turned = cache.hasTurned
         variant.airy = !airs.isEmpty
         variant.burning = airs.contains { $0.volume.fire != nil }
         if variant != StudioVariant() && richStudio[variant] == nil {
@@ -1702,6 +1741,7 @@ public final class SceneGPU {
       let pixel = pixelFootprint(config.inverseVP, height: color.height)
       config.look = [s.tone == .classic ? 0 : 1, pixel.y, pixel.x, 0]
       config.world.w = UInt32(cache.jobCount)
+      config.turned.x = cache.hasTurned ? UInt32(cache.turnedStart) : .max
       let remembers = layered && !tracing && cache.programmed
       if !remembers { mirrorTurns = 4 }
       if remembers {
@@ -1728,8 +1768,8 @@ public final class SceneGPU {
         slot.use(points)
         slot.table.setAddress(points.gpuAddress, index: 12)
         slot.table.setTexture(color.gpuResourceID, index: 0)
-        // A group of 32 threads lists fewer than 12 points of 32 bytes (`MANY` in Studio.metal).
-        let room = (color.width + 7) / 8 * ((color.height + 7) / 8) * 2 * 11 * 32
+        // A group of 32 threads lists fewer than 12 points of 40 bytes (`MANY` in Studio.metal).
+        let room = (color.width + 7) / 8 * ((color.height + 7) / 8) * 2 * 11 * 40
         if (newPoints?.length ?? 0) < room {
           guard let fresh = device.makeBuffer(length: room, options: .storageModePrivate) else { throw RenderFailure("Could not allocate surface points.") }
           newPoints = fresh
@@ -1861,8 +1901,13 @@ public final class SceneGPU {
         encoder.endEncoding()
         throw RenderFailure(inspection?.failure ?? "Mesh shaders unavailable.")
       }
+      if inspection == nil, cache.hasTurned, cache.turnedJobs >= crowd, let sight = studio.sight {
+        backend = "traced"
+        encoder.setRenderPipelineState(sight)
+        encoder.setArgumentTable(slot.table, stages: [.vertex, .fragment])
+        encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
       // Only meshlets know which sides of their triangles are sides of faces.
-      if let mesh = selectedMesh, options.studio.mode != .classic || options.shading == .meshlets || options.shading == .wireframe {
+      } else if let mesh = selectedMesh, options.studio.mode != .classic || options.shading == .meshlets || options.shading == .wireframe {
         backend = "mesh"
         encoder.setRenderPipelineState(mesh)
         encoder.setArgumentTable(slot.table, stages:[.object,.mesh,.fragment])
@@ -1876,15 +1921,13 @@ public final class SceneGPU {
         fallbackReason = inspection == nil ? studio.failure : inspection?.failure
         encoder.setRenderPipelineState(inspection?.indexed ?? studio.indexed!)
         encoder.setArgumentTable(slot.table, stages:[.vertex,.fragment])
-        var base = 0
         for (index, o) in scene.objects.enumerated() {
           let count = o.mesh?.copies?.count ?? 1
           let span = cache.spans[assetKeys[index]]!
-          defer { base += count }
           if options.hidden.contains(o.id) { continue }
           encoder.drawIndexedPrimitives(primitiveType: .triangle, indexCount: span.count, indexType: .uint32,
             indexBuffer: cache.indices.gpuAddress + UInt64(span.lowerBound * 4), indexBufferLength: span.count * 4,
-            instanceCount: count, baseVertex: 0, baseInstance: base)
+            instanceCount: count, baseVertex: 0, baseInstance: cache.firstCopies[index])
         }
       }
       encoder.endEncoding()
@@ -1981,6 +2024,8 @@ private struct StudioConfig {
   /// The balls that stand for flames: one for each fire, then the smaller ones, and how many there are of both.
   var torches: UInt64 = 0
   var lit = SIMD4<UInt32>.zero
+  /// x where the places of the copies with a turn of their own begin.
+  var turned = SIMD4<UInt32>.zero
 }
 
 /// How wide one pixel of the picture's middle is: at the camera, and more with every metre.
@@ -2067,6 +2112,8 @@ struct StudioVariant: Hashable, Sendable {
   var airy = false
   /// Flames in it.
   var burning = false
+  /// Copies that each have a turn and a size of their own.
+  var turned = false
   var withHair: Self {
     var copy = self
     copy.hairy = true
@@ -2084,7 +2131,7 @@ private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant
   base.library = library
   base.name = "studio::" + name
   let values = MTLFunctionConstantValues()
-  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning
+  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning, turned = variant.turned
   values.setConstantValue(&layered, type: .bool, index: 0)
   values.setConstantValue(&deep, type: .bool, index: 1)
   values.setConstantValue(&pictured, type: .bool, index: 2)
@@ -2092,6 +2139,7 @@ private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant
   values.setConstantValue(&hairy, type: .bool, index: 4)
   values.setConstantValue(&airy, type: .bool, index: 5)
   values.setConstantValue(&burning, type: .bool, index: 6)
+  values.setConstantValue(&turned, type: .bool, index: 7)
   let result = MTL4SpecializedFunctionDescriptor()
   result.functionDescriptor = base
   result.constantValues = values
@@ -2117,6 +2165,8 @@ private final class StudioPipelines: @unchecked Sendable {
   /// These draw the viewport, or `view` traces it.
   let indexed, mesh: (any MTLRenderPipelineState)?
   let view: (any MTLComputePipelineState)?
+  /// The same as a part of a render pass, for a scene with very many copies.
+  private(set) var sight: (any MTLRenderPipelineState)?
   let path: any MTLComputePipelineState
   let remember, mirror, learn: (any MTLComputePipelineState)?
   /// Smoke over what `indexed` or `mesh` drew.
@@ -2161,6 +2211,11 @@ private final class StudioPipelines: @unchecked Sendable {
       classic.fragmentFunctionDescriptor = fn("studioShade")
       classic.colorAttachments[0].pixelFormat = .rgba8Unorm
       indexed = try compiler.makeRenderPipelineState(descriptor: classic)
+      if variant.turned {
+        classic.vertexFunctionDescriptor = fn("studioWhole")
+        classic.fragmentFunctionDescriptor = fn("studioSight")
+        sight = try compiler.makeRenderPipelineState(descriptor: classic)
+      }
       let descriptor = MTL4MeshRenderPipelineDescriptor()
       descriptor.objectFunctionDescriptor = fn("studioCull")
       descriptor.meshFunctionDescriptor = fn("studioMesh")
@@ -2394,6 +2449,11 @@ private final class StudioResources {
   let placements: any MTLBuffer
   var gridSpecs: (any MTLBuffer)?
   let hasGrids: Bool
+  /// See `StudioGeometry`.
+  let turnedStart: Int, firstCopies: [Int]
+  /// How many groups of triangles the copies with turns of their own have together.
+  let turnedJobs: Int
+  var hasTurned: Bool { placements.length > 16 * turnedStart }
   var jobCount: Int { streams.jobCount }
   let spans: [AssetKey:Range<Int>]
   var maps, atlas: (any MTLBuffer)?
@@ -2458,6 +2518,8 @@ private final class StudioResources {
     vertices = try sharedBuffer(data.vertices, room: data.cuts.points, device: device)
     indices = try sharedBuffer(data.indices, room: 3 * data.cuts.faces, device: device)
     placements = try sharedBuffer(data.placements,device:device)
+    (turnedStart, firstCopies) = (data.turnedStart, data.firstCopies)
+    turnedJobs = data.turnedJobs
     hasGrids = data.gridSpecs.contains { $0.y != 0 }
     if hasGrids { gridSpecs = try sharedBuffer(data.gridSpecs,device:device) }
     spans = data.spans
