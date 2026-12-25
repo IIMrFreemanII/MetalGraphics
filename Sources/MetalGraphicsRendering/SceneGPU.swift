@@ -404,7 +404,7 @@ public final class SceneGPU {
     if let error = failure.withLock({ $0 }) { throw RenderFailure(error) }
     return withExtendedLifetime(depths) {
       let values = depths.contents().assumingMemoryBound(to: UInt32.self)
-      return scene.objects.indices.filter { values[$0] != .max && !hidden.contains(scene.objects[$0].id) }
+      return scene.objects.indices.filter { values[$0] != .max && scene.objects[$0].effect == nil && !hidden.contains(scene.objects[$0].id) }
         .sorted { values[$0] < values[$1] }.map { scene.objects[$0].id }
     }
   }

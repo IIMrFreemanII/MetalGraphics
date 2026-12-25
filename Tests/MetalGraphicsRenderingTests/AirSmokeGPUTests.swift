@@ -212,6 +212,25 @@ final class AirSmokeGPUTests: XCTestCase {
     }
   }
 
+  /// Nor is it in the way of a click: what stands behind it is taken.
+  func testAClickGoesThroughAnEffectsObject() throws {
+    var near = SceneObject(shape: .sphere), wall = SceneObject(shape: .cube)
+    wall.transform.position.z = -2
+    let size = SIMD2<Float>(160, 120)
+    func hits() throws -> (picked: UUID?, through: [UUID]) {
+      let scene = RenderScene(objects: [near, wall])
+      return (stage.camera.pick(at: size / 2, viewportSize: size, scene: scene),
+              try stage.gpu.selectThrough(scene: scene, camera: stage.camera, viewportSize: size, from: size / 2, to: size / 2))
+    }
+    var found = try hits()
+    XCTAssertEqual(found.picked, near.id)
+    XCTAssertEqual(found.through, [near.id, wall.id])
+    near.effect = .smoke
+    found = try hits()
+    XCTAssertEqual(found.picked, wall.id)
+    XCTAssertEqual(found.through, [wall.id])
+  }
+
   /// Beside the things that bring shaders of their own: relief, hair, the denoiser, a layered finish and the smoke of tyres' shader.
   func testItIsDrawnBesideEverythingElse() throws {
     var cloud = try ball(3, at: [0.4, 0, 0.5], radius: 0.4)
