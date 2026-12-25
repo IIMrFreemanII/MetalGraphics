@@ -10,6 +10,10 @@ public struct OperationInput {
   public let picks: [String: PolyPick]
   /// The other object's mesh, in this one's own measure, for a step that uses one.
   public let other: PolyMesh?
+  /// The objects that are copied, by the setting that names each, for a step that sets copies.
+  public let models: [String: CopyModel]
+  /// How the object that has these steps stands.
+  public let frame: GeometryFrame
   /// Call it now and then in long work: throws when nobody waits for the result any more.
   public let goOn: () throws -> Void
   /// Says something about the result that is no fault, such as that it stopped before it went too far.
@@ -17,11 +21,14 @@ public struct OperationInput {
   /// Its part of the identities it makes.
   public let operation: UInt64
 
-  public init(_ node: GeometryNode, _ mesh: PolyMesh, picks: [String: PolyPick] = [:], other: PolyMesh? = nil, goOn: @escaping () throws -> Void = {}, note: @escaping (String) -> Void = { _ in }) {
+  public init(_ node: GeometryNode, _ mesh: PolyMesh, picks: [String: PolyPick] = [:], other: PolyMesh? = nil, models: [String: CopyModel] = [:], frame: GeometryFrame = GeometryFrame(),
+              goOn: @escaping () throws -> Void = {}, note: @escaping (String) -> Void = { _ in }) {
     self.node = node
     self.mesh = mesh
     self.picks = picks
     self.other = other
+    self.models = models
+    self.frame = frame
     self.goOn = goOn
     self.note = note
     operation = PolyID.operation(node.id)

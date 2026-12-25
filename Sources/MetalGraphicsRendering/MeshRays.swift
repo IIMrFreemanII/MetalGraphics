@@ -13,7 +13,7 @@ final class MeshRays: Sendable {
   private nonisolated(unsafe) static let made = NSCache<NSUUID, MeshRays>()
   /// A mesh never changes under its id.
   static func of(_ mesh: SceneMesh) -> MeshRays {
-    let key = mesh.id as NSUUID
+    let key = mesh.formID as NSUUID
     if let rays = made.object(forKey: key) { return rays }
     let rays = MeshRays(mesh.positions, mesh.indices)
     made.setObject(rays, forKey: key)

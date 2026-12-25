@@ -1,0 +1,185 @@
+import Foundation
+import simd
+
+/// Where each of many copies of one thing stands, how it is turned and how large it is. The loops are here, where they are fast in
+/// debug builds too.
+public struct CopyPlaces: Codable, Equatable, Sendable {
+  public private(set) var positions: [SIMD3<Float>]
+  /// A quaternion as long as the root of the size: x, y, z, then the real part.
+  public private(set) var turns: [SIMD4<Float>]
+
+  public init(positions: [SIMD3<Float>] = [], turns: [SIMD4<Float>] = []) {
+    precondition(positions.count == turns.count)
+    self.positions = positions
+    self.turns = turns
+  }
+
+  public var count: Int { positions.count }
+  public var isEmpty: Bool { positions.isEmpty }
+  public var isFinite: Bool { zip(positions, turns).allSatisfy { ($0 * 0 == .zero) && ($1 * 0 == .zero) && length_squared($1) > 0 } }
+
+  public mutating func add(_ position: SIMD3<Float>, _ turn: simd_quatf, size: Float) {
+    positions.append(position)
+    turns.append(turn.vector * size.squareRoot())
+  }
+
+  public func size(_ i: Int) -> Float { length_squared(turns[i]) }
+  public func turn(_ i: Int) -> simd_quatf { simd_quatf(vector: normalize(turns[i])) }
+  public func matrix(_ i: Int) -> simd_float4x4 { Self.matrix(positions[i], turns[i]) }
+
+  static func matrix(_ p: SIMD3<Float>, _ q: SIMD4<Float>) -> simd_float4x4 {
+    simd_float4x4(SIMD4(spun(q, [1, 0, 0]), 0), SIMD4(spun(q, [0, 1, 0]), 0), SIMD4(spun(q, [0, 0, 1]), 0), SIMD4(p, 1))
+  }
+  /// `v` turned and made as large as the quaternion says.
+  static func spun(_ q: SIMD4<Float>, _ v: SIMD3<Float>) -> SIMD3<Float> {
+    let u = SIMD3(q.x, q.y, q.z)
+    return (q.w * q.w - dot(u, u)) * v + 2 * dot(u, v) * u + 2 * q.w * cross(u, v)
+  }
+
+  /// The box around all the copies of something in a box.
+  public func bounds(of low: SIMD3<Float>, _ high: SIMD3<Float>) -> (min: SIMD3<Float>, max: SIMD3<Float>) {
+    var from = SIMD3<Float>(repeating: .infinity), to = -from
+    for i in positions.indices {
+      let (a, b) = box(i, low, high)
+      from = simd_min(from, a)
+      to = simd_max(to, b)
+    }
+    return (from, to)
+  }
+
+  func box(_ i: Int, _ low: SIMD3<Float>, _ high: SIMD3<Float>) -> (SIMD3<Float>, SIMD3<Float>) {
+    let q = turns[i], middle = positions[i] + Self.spun(q, (low + high) / 2), half = (high - low) / 2
+    let reach = simd_abs(Self.spun(q, [half.x, 0, 0])) + simd_abs(Self.spun(q, [0, half.y, 0])) + simd_abs(Self.spun(q, [0, 0, half.z]))
+    return (middle - reach, middle + reach)
+  }
+
+  /// For the renderer: the place with `owner` behind it, then the turn, one after the other for each copy.
+  public func append(owner: Float, to out: inout [SIMD4<Float>]) {
+    out.reserveCapacity(out.count + 2 * count)
+    for i in positions.indices {
+      out.append(SIMD4(positions[i], owner))
+      out.append(turns[i])
+    }
+  }
+
+  /// For rays: the transform of each copy, moved by `model`, as twelve numbers at the start of a record of `stride` bytes, and at `name`
+  /// a number that grows by one from `first` on.
+  public func write(_ model: simd_float4x4, to records: UnsafeMutableRawBufferPointer, stride: Int, name: Int, first: UInt32) {
+    precondition(records.count >= count * stride && name + 4 <= stride && stride >= 48)
+    for i in positions.indices {
+      let m = model * matrix(i), at = i * stride
+      for k in 0..<4 {
+        let c = m[k]
+        for j in 0..<3 { records.storeBytes(of: c[j], toByteOffset: at + 4 * (3 * k + j), as: Float.self) }
+      }
+      records.storeBytes(of: first + UInt32(i), toByteOffset: at + name, as: UInt32.self)
+    }
+  }
+
+  // MARK: Files
+
+  private enum Key: String, CodingKey { case count, data }
+
+  /// Seven numbers for each copy, little-endian: written out they would take five times the room.
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: Key.self)
+    let count = try c.decode(Int.self, forKey: .count), data = try c.decode(Data.self, forKey: .data)
+    guard count >= 0, count <= data.count, data.count == 28 * count else {
+      throw DecodingError.dataCorruptedError(forKey: .data, in: c, debugDescription: "The places of the copies are damaged.")
+    }
+    (positions, turns) = ([], [])
+    positions.reserveCapacity(count)
+    turns.reserveCapacity(count)
+    data.withUnsafeBytes { raw in
+      func value(_ i: Int) -> Float { Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4 * i, as: UInt32.self))) }
+      for i in stride(from: 0, to: 7 * count, by: 7) {
+        positions.append([value(i), value(i + 1), value(i + 2)])
+        turns.append([value(i + 3), value(i + 4), value(i + 5), value(i + 6)])
+      }
+    }
+    guard isFinite else { throw DecodingError.dataCorruptedError(forKey: .data, in: c, debugDescription: "The places of the copies are damaged.") }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var words = [UInt32]()
+    words.reserveCapacity(7 * count)
+    for i in positions.indices {
+      for k in 0..<3 { words.append(positions[i][k].bitPattern.littleEndian) }
+      for k in 0..<4 { words.append(turns[i][k].bitPattern.littleEndian) }
+    }
+    var c = encoder.container(keyedBy: Key.self)
+    try c.encode(count, forKey: .count)
+    try c.encode(words.withUnsafeBytes { Data($0) }, forKey: .data)
+  }
+}
+
+/// Finds which copies a ray can meet, without a look at each.
+public final class CopyRays: Sendable {
+  private let places: CopyPlaces
+  private let order: [Int32]
+  /// Node 1 has all of `order`; the children of node i, 2i and 2i + 1, have half of its part each.
+  private let nodes: [(low: SIMD3<Float>, high: SIMD3<Float>)]
+  private static let leaf = 4
+
+  /// `low` and `high` are the corners of the box around the thing that is copied.
+  public init(_ places: CopyPlaces, _ low: SIMD3<Float>, _ high: SIMD3<Float>) {
+    self.places = places
+    let boxes = places.positions.indices.map { places.box($0, low, high) }
+    var order = boxes.indices.map(Int32.init), levels = 1
+    while boxes.count >> (levels - 1) > Self.leaf { levels += 1 }
+    var nodes = Array(repeating: (low: SIMD3<Float>(repeating: .infinity), high: SIMD3<Float>(repeating: -.infinity)), count: 1 << levels)
+    func fill(_ node: Int, _ from: Int, _ to: Int) {
+      var low = SIMD3<Float>(repeating: .infinity), high = -low
+      for i in from..<to {
+        low = simd_min(low, boxes[Int(order[i])].0)
+        high = simd_max(high, boxes[Int(order[i])].1)
+      }
+      // Rounding must not let a ray slip past.
+      let room = simd_max(simd_abs(low), simd_abs(high)) * 1e-5
+      nodes[node] = (low - room, high + room)
+      guard 2 * node < nodes.count, from < to else { return }
+      let size = high - low, axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2
+      order[from..<to].sort {
+        let a = places.positions[Int($0)][axis], b = places.positions[Int($1)][axis]
+        return a != b ? a < b : $0 < $1
+      }
+      let middle = (from + to) / 2
+      fill(2 * node, from, middle)
+      fill(2 * node + 1, middle, to)
+    }
+    fill(1, 0, order.count)
+    (self.order, self.nodes) = (order, nodes)
+  }
+
+  /// How far along `d` from `o` the ray first meets a copy. `meets` answers for the thing itself, with the ray in its own measure.
+  public func hit(_ o: SIMD3<Float>, _ d: SIMD3<Float>, _ meets: (SIMD3<Float>, SIMD3<Float>) -> Float?) -> Float? {
+    var nearest = Float.infinity
+    func enters(_ node: Int) -> Float {
+      let box = nodes[node]
+      guard box.low.x <= box.high.x else { return .infinity }
+      let a = (box.low - o) / d, b = (box.high - o) / d
+      let into = simd_min(a, b).max(), out = simd_max(a, b).min()
+      return into <= out && out >= 0 ? max(into, 0) : .infinity
+    }
+    func visit(_ node: Int, _ from: Int, _ to: Int) {
+      if 2 * node >= nodes.count {
+        for i in from..<to {
+          let k = Int(order[i]), q = places.turns[k], size = length_squared(q)
+          let back = SIMD4(-q.x, -q.y, -q.z, q.w) / size
+          if let t = meets(CopyPlaces.spun(back, o - places.positions[k]), CopyPlaces.spun(back, d)) { nearest = min(nearest, t) }
+        }
+        return
+      }
+      let middle = (from + to) / 2, a = enters(2 * node), b = enters(2 * node + 1)
+      if a <= b {
+        if a < nearest { visit(2 * node, from, middle) }
+        if b < nearest { visit(2 * node + 1, middle, to) }
+      } else {
+        if b < nearest { visit(2 * node + 1, middle, to) }
+        if a < nearest { visit(2 * node, from, middle) }
+      }
+    }
+    if enters(1) < .infinity { visit(1, 0, order.count) }
+    return nearest.isFinite ? nearest : nil
+  }
+}

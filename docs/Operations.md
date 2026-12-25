@@ -54,7 +54,7 @@ done and why; `StepReport` says how many points and faces each gave, how long it
 | Shape | **Subdivide** (Catmull and Clark, with sharp edges), **Smooth**, **Normals**, **Flip** |
 | Faces | **Extrude**, **Inset**, **Bridge**, **Loop Cut**, **Slide**, **Bevel**, **Fill**, **Weld**, **Dissolve**, **Delete** |
 | Bend | **Transform**, **Twist**, **Bend**, **Taper**, **Lattice**, **Noise** |
-| Repeat | **Mirror** (cuts at the mirror and joins there), **Array** (in a line or around an axis) |
+| Repeat | **Mirror** (cuts at the mirror and joins there), **Array** (in a line or around an axis), **Scatter** and **Copy** (other objects, on the surface) |
 | Combine | **Union**, **Subtract**, **Intersect**, **Blend**, **Merge** with another object; **Clip** at a plane |
 | UV | **Unwrap**, **Project** |
 | Select | **Group**: by hand, or by a rule (facing, inside a box, sharper than, open edges, random, larger than, a named group) |
@@ -105,6 +105,32 @@ again by itself: compare `links` after a change. `GeometryCook.cook` alone takes
 
 `PolyOutline` gives the lines to draw for an object that is not rendered: its sharp edges and its rim from where one looks.
 
+## Copies on a surface
+
+**Scatter** throws up to three objects over the surface, by its area, and **Copy** sets one at every point, edge or face. Neither changes
+the mesh: `GeometryResult.copies` has the places, a `CopyPlaces` for each kind, and the object keeps them in `SceneObject.copies`.
+
+```swift
+try graph.set(step, "with", .text(stone.id.uuidString))      // "second" and "third" may stay empty
+try graph.set(step, "number", .number(100_000))
+try hill.workOut(among: scene.objects)
+hill.copies.map(\.places.count)
+let made = scene.bakeOperations(of: hill.id)                 // each kind an object of its own, after the hill
+```
+
+- A copy has a place, a turn and one size. The renderer keeps one mesh for each kind (`PointCloud.placed`): 32 bytes for a copy, and what
+  the graphics card needs to find it. Shape and material are the copied object's as it is now, so a new colour works nothing out again.
+- Copies belong to the object they stand on: a click on one selects it, and it is hidden, moved and outlined with them.
+- Every copy takes its chances from its own number and the Seed. A larger **Number** only adds some; the first stay where they are.
+- **Distance**, the least there may be, is measured from place to place, straight. When there is no room for all, `StepReport.note` says how many there are.
+- They stand upright as the object itself does, with its lowest point on the surface: **Align** leans them with the ground, **Sink** puts part of
+  their height in it. The scale of the object they stand on moves them apart but does not stretch them.
+- Steps after them do not take them along, and the note says so; only UV steps may follow.
+- Something that has copies on it cannot be copied. The most is 1,000,000 copies, and 8,000,000 groups of 64 triangles in all.
+
+From 20,000 such groups on, `SceneRenderer` finds what shows of the scene with rays, in place of drawing triangles as small as a pixel
+(`backend` says `traced`). The picture and its depth are the same but for single pixels on edges, which `TurnedCopyTests` compares.
+
 ## By hand
 
 `EditedMesh` finds what the pointer is at, and `SceneDrawOptions.marks` draws it:
@@ -153,8 +179,22 @@ Subtract with two shapes of 49,728 triangles each: 34 ms. Bevel on 50,784 quads:
 
 Subdivide, 50,176 quads once: 4 ms, where `SurfaceModel.subdivide` takes 167 ms. Drawing the 200,704 quads that come out: 33 ms.
 
+100,000 stones of three kinds with 224 triangles each on a hill, 1920 × 1080, Apple M4 Max, release build:
+
+| | Graphics card | Processor |
+|---|---|---|
+| A frame while the view turns, in Classic or Real-time, from 8 to 70 m: median | 4.7 to 6.5 ms | 0.3 ms |
+| The slowest of these frames | 12 ms | |
+| A frame while the hill moves with all its stones, selected | 7.9 ms | 2.5 ms |
+| The view turning, drawn as triangles in place of rays (debug build) | 6 to 30 ms | |
+
+Setting them takes 10 ms, 70 to 280 ms with a least distance: more where they are packed closely.
+`COPY_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter TurnedCopyTests/testBench` measures the frames again and fails when
+their median is above 16.6 ms. It draws without a pause; in an app stepped by hand the graphics card slows down between frames, and the
+same frame takes up to four times as long.
+
 ## Tests
 
 `python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests
-MetalGraphicsRenderingTests.EditedMeshTests MetalGraphicsRenderingTests.SceneMarksGPUTests`, and in the Renderer
-`RendererTests.OperationCommandTests RendererTests.OperationLinkTests RendererTests.HousingTests`.
+MetalGraphicsRenderingTests.EditedMeshTests MetalGraphicsRenderingTests.SceneMarksGPUTests MetalGraphicsRenderingTests.TurnedCopyTests`, and in the Renderer
+`RendererTests.OperationCommandTests RendererTests.OperationLinkTests RendererTests.OperationScatterTests RendererTests.HousingTests`.

@@ -17,6 +17,11 @@ struct OutlineUniforms {
   uint4 counts;     // x object count
 };
 
+// A copy with a turn of its own is named by where its place is, which names its object: `TURN` in Studio.metal.
+static uint owner(uint part, device const float4 *copies) {
+  return part >> 30 == 1 ? uint(copies[part & 0x3FFFFFFF].w) : part;
+}
+
 // Per pixel: bits 0-1 the outlined class whose silhouette covers it (0 none, 1 primary, 2 the
 // rest of the selection, 3 hover), seen through anything in front of it; bit 2 set where that
 // object is also the visible surface.
@@ -24,6 +29,7 @@ kernel void selectionClassify(
   constant OutlineUniforms &u [[buffer(13)]],
   device const uint *classes [[buffer(14)]],
   device const uint *parts [[buffer(15)]],
+  device const float4 *copies [[buffer(12)]],
   instance_acceleration_structure scene [[buffer(3)]],
   texture2d<ushort, access::write> mask [[texture(8)]],
   uint2 xy [[thread_position_in_grid]]
@@ -41,7 +47,7 @@ kernel void selectionClassify(
   nearest.assume_geometry_type(geometry_type::triangle);
   auto visible = nearest.intersect(r, scene, 0x01);
   uint visibleObject = visible.type == intersection_type::none ? 0xFFFFFFFFu
-    : parts[visible.user_instance_id + visible.geometry_id];
+    : owner(parts[visible.user_instance_id + visible.geometry_id], copies);
 
   // The nearest outlined object, through whatever stands in front of it: every triangle is a
   // candidate, and only an outlined object's is committed.
@@ -51,12 +57,12 @@ kernel void selectionClassify(
   intersection_query<instancing> query(r, scene, 0x01, params);
   uint count = u.counts.x;
   while (query.next()) {
-    uint id = parts[query.get_candidate_user_instance_id() + query.get_candidate_geometry_id()];
+    uint id = owner(parts[query.get_candidate_user_instance_id() + query.get_candidate_geometry_id()], copies);
     if (id < count && classes[id] != 0) query.commit_triangle_intersection();
   }
   ushort value = 0;
   if (query.get_committed_intersection_type() == intersection_type::triangle) {
-    uint id = parts[query.get_committed_user_instance_id() + query.get_committed_geometry_id()];
+    uint id = owner(parts[query.get_committed_user_instance_id() + query.get_committed_geometry_id()], copies);
     value = ushort(classes[id] & 3) | (id == visibleObject ? 4 : 0);
   }
   mask.write(ushort4(value, 0, 0, 0), xy);

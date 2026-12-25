@@ -106,8 +106,14 @@ struct StudioGeometry {
   var spans = [AssetKey: Range<Int>]()
   private var groups = [AssetKey: Range<Int>]()
   var jobs = [SIMD2<UInt32>]()
-  // One packed local translation + object index per copy. Vertex/index data stays shared.
+  /// How many of the jobs are for copies with a turn of their own.
+  private(set) var turnedJobs = 0
+  // One packed local translation + object index per copy. Vertex/index data stays shared. The copies with a turn and a size of their
+  // own come after all others, from `turnedStart` on, and have a second entry for it.
   var placements = [SIMD4<Float>]()
+  private(set) var turnedStart = 0
+  /// The first copy of each object, counted as if every copy had one entry.
+  private(set) var firstCopies = [Int]()
   var gridSpecs = [SIMD4<UInt32>]()
 
   private(set) var scratchBytes = 0
@@ -149,7 +155,7 @@ struct StudioGeometry {
         let start = indices.count, vertexBase = vertices.count, firstRemap = remap.count, begin = batches.count, firstLocal = local.count
         let own: [StudioVertex], corners: [UInt32], inner: [UInt8], name: String
         if let mesh = object.mesh {
-          (corners, inner, name) = (mesh.indices, mesh.inner, mesh.id.uuidString)
+          (corners, inner, name) = (mesh.indices, mesh.inner, mesh.formID.uuidString)
           own = StudioVertex.made(mesh.positions, mesh.normals, mesh.uv)
         } else if let shape = primitives.shapes[object.shape] {
           (own, corners, inner, name) = (shape.vertices, shape.indices, primitives.innerSides(object.shape), object.shape.rawValue)
@@ -223,26 +229,39 @@ struct StudioGeometry {
     if refined, allShaped, objects.contains(where: { $0.mesh != nil }) { self.builder = .shape }
     store.keep(only: Set(keys), used)
     try place(plans, policy.limit, cancelled)
+    gridSpecs = Array(repeating: .zero, count: objects.count)
+    firstCopies = Array(repeating: 0, count: objects.count)
     for (i, object) in objects.enumerated() {
-      let key = keys[i]
-      let copies = object.mesh?.copies
-      let count = copies?.count ?? 1
-      let start = placements.count
-      let range = groups[key]!
-      guard count <= 4_100_000 - start, range.count <= (16_000_000 - jobs.count) / count else {
-        throw StudioError.invalid("Too many copies or meshlet jobs. Simplify the prototype.")
-      }
-      var spec = SIMD4<UInt32>.zero
+      let copies = object.mesh?.copies, count = copies?.count ?? 1, start = placements.count
+      if case .placed = copies { continue }
+      let range = groups[keys[i]]!
+      try check(count, range.count, entries: count)
       if case .grid(let columns, let rows, let spacing) = copies {
-        spec = [UInt32(start), UInt32(columns), UInt32(rows), spacing.bitPattern]
+        gridSpecs[i] = [UInt32(start), UInt32(columns), UInt32(rows), spacing.bitPattern]
       }
-      gridSpecs.append(spec)
+      firstCopies[i] = start
       if case .points(let p) = copies {
         for position in p { placements.append(SIMD4(position, Float(i))) }
       } else {
         placements.append(contentsOf: repeatElement(SIMD4(0,0,0,Float(i)), count: count))
       }
       try Streams.appendJobs(start..<(start + count), range, to: &jobs, goOn: goOn)
+    }
+    turnedStart = placements.count
+    for (i, object) in objects.enumerated() {
+      guard case .placed(let places) = object.mesh?.copies else { continue }
+      let range = groups[keys[i]]!, start = placements.count
+      try check(places.count, range.count, entries: 2 * places.count)
+      firstCopies[i] = turnedStart + (start - turnedStart) / 2
+      places.append(owner: Float(i), to: &placements)
+      try Streams.appendJobs(turned: start, count: places.count, range, to: &jobs, goOn: goOn)
+      turnedJobs += places.count * range.count
+    }
+  }
+
+  private func check(_ copies: Int, _ groups: Int, entries: Int) throws {
+    guard entries <= 4_100_000 - placements.count, groups <= (16_000_000 - jobs.count) / copies else {
+      throw StudioError.invalid("Too many copies or meshlet jobs. Simplify the prototype.")
     }
   }
 

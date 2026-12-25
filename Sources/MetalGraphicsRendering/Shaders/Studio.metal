@@ -73,6 +73,8 @@ struct Config {
  device const Volume* volumes; device float4* sides; uint4 clouds,fog;
  // For the viewport, what stands for the light of its flames: `lit.x` balls, one for each fire, for what need not be exact, then `lit.y` smaller ones.
  device Torch* torches; uint4 lit;
+ // x where the places of the copies with a turn of their own begin.
+ uint4 turned;
 };
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
@@ -82,6 +84,13 @@ constant bool DEEP [[function_constant(1)]];
 constant bool PICTURED [[function_constant(2)]];
 // Set for a scene with cloth, skin or wax.
 constant bool SOFT [[function_constant(3)]];
+// Set for a scene with copies that each have a turn and a size of their own.
+constant bool TURNED [[function_constant(7)]];
+// Such a copy has two entries among the places: its place and its object, then its turn, a quaternion as long as
+// the root of its size. Its number has this bit; any other thing that a ray meets is named by its object.
+constant uint TURN=0x40000000u;
+static uint owner(uint which,device const float4* copies) { return which&TURN ? uint(copies[which&~TURN].w) : which; }
+static float3 spun(float4 q,float3 v) { return (q.w*q.w-dot(q.xyz,q.xyz))*v+2*dot(q.xyz,v)*q.xyz+2*q.w*cross(q.xyz,v); }
 struct Step { uint4 code; float4 data; };
 // rest: x bit 0 the rest is known, bit 1 the triangles were cut for relief, bit 2 they bend; y from a
 // point to its rest; z whether anything follows the texture coordinates of a picture.
@@ -135,8 +144,13 @@ kernel void generateGrid(uint i [[thread_position_in_grid]], device float4* copi
 }
 
 static bool survivesFrustum(uint id, uint2 job, constant Frame& f, device const Instance* objects,
- device const Batch* batches, constant Config& c, float4 copy) {
+ device const Batch* batches, constant Config& c, device const float4* copies) {
+  float4 copy = copies[job.x&~TURN];
   float4 b = batches[job.y].sphere;
+  if (job.x&TURN) {
+    float4 q = copies[(job.x&~TURN)+1];
+    b = float4(spun(q,b.xyz),b.w*dot(q,q));
+  }
   b.xyz += copy.xyz;
   float4x4 m = transpose(f.vp * objects[uint(copy.w)].model);
   // `flags.w` marks an object the viewport hides: bit 0. Bit 1 is a road, on which tyres leave marks.
@@ -154,7 +168,7 @@ static bool survivesFrustum(uint id, uint2 job, constant Frame& f, device const 
  device const Instance* objects [[buffer(2)]], device const Batch* batches [[buffer(7)]],
  device const float4* copies [[buffer(13)]], device const uint2* jobs [[buffer(8)]], constant Config& c [[buffer(9)]]) {
   uint2 job = jobs[min(id,c.world.w-1u)];
-  bool visible = survivesFrustum(id,job,f,objects,batches,c,copies[job.x]);
+  bool visible = survivesFrustum(id,job,f,objects,batches,c,copies);
   uint offset = simd_prefix_exclusive_sum(uint(visible));
   uint count = simd_sum(uint(visible));
   // Preserve the original job index across compaction for stable debug colors.
@@ -168,7 +182,7 @@ static bool survivesFrustum(uint id, uint2 job, constant Frame& f, device const 
  device const Instance* objects [[buffer(2)]], device const Batch* batches [[buffer(7)]],
  device const float4* copies [[buffer(13)]], device const uint2* jobs [[buffer(8)]], constant Config& c [[buffer(9)]], device uint* emitted [[buffer(12)]]) {
   uint2 job = jobs[min(id,c.world.w-1u)];
-  bool visible = survivesFrustum(id,job,f,objects,batches,c,copies[job.x]);
+  bool visible = survivesFrustum(id,job,f,objects,batches,c,copies);
   if (id < c.world.w) emitted[id] = visible ? batches[job.y].span.w : 0u;
   uint offset = simd_prefix_exclusive_sum(uint(visible));
   uint count = simd_sum(uint(visible));
@@ -188,14 +202,19 @@ template<typename P> static void emitMeshlet(Mesh<P> out, const object_data Payl
  device const Vertex* v, constant Frame& f, device const Instance* objects, device const uint* remap,
  device const uchar* local, device const Batch* batches, device const float4* copies, device const uint2* jobs) {
   uint2 job = payload.jobs[group];
-  float4 copy = copies[f.counts.z == 7 ? jobs[job.x].x : job.x];
+  uint which = f.counts.z == 7 ? jobs[job.x].x : job.x;
+  float4 copy = copies[which&~TURN], turn = which&TURN ? copies[(which&~TURN)+1] : 0;
   uint object = uint(copy.w);
   uint4 r = batches[job.y].span;
   if (tid==0) out.set_primitive_count(r.w);
   if (tid<r.y) {
     Vertex point = v[remap[r.x+tid]];
+    if (which&TURN) {
+      point.p.xyz = spun(turn,point.p.xyz);
+      point.n.xyz = spun(turn,point.n.xyz);
+    }
     point.p.xyz += copy.xyz;
-    out.set_vertex(tid,transform(point,objects[object],f,f.counts.z == 7 ? job.x : object));
+    out.set_vertex(tid,transform(point,objects[object],f,f.counts.z == 7 ? job.x : which&TURN ? which : object));
   }
   for (uint tri=tid; tri<r.w; tri+=64) {
     uint j=3*tri;
@@ -221,11 +240,19 @@ template<typename P> static void emitMeshlet(Mesh<P> out, const object_data Payl
 }
 vertex Surface studioVertex(uint id [[vertex_id]], uint obj [[instance_id]],
  device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]],
- device const Instance* objects [[buffer(2)]], device const float4* copies [[buffer(13)]]) {
- float4 copy = copies[obj];
+ device const Instance* objects [[buffer(2)]], device const float4* copies [[buffer(13)]], constant Config& c [[buffer(9)]]) {
+ // The copies with a turn come last, two entries each.
+ bool turned = obj >= c.turned.x;
+ uint at = turned ? c.turned.x+2*(obj-c.turned.x) : obj;
+ float4 copy = copies[at];
  Vertex point = v[id];
+ if (turned) {
+  float4 q = copies[at+1];
+  point.p.xyz = spun(q,point.p.xyz);
+  point.n.xyz = spun(q,point.n.xyz);
+ }
  point.p.xyz += copy.xyz;
- return transform(point,objects[uint(copy.w)],f,uint(copy.w));
+ return transform(point,objects[uint(copy.w)],f,turned ? at|TURN : uint(copy.w));
 }
 
 static float random(thread uint& seed) {
@@ -305,7 +332,9 @@ struct Mat { float3 albedo, emission; float rough,metal,trans,ior; float3 n,t; f
 // `turn` takes the rest of a surface that bends to where it is now.
 // `gu` and `gv`: how the texture coordinates grow for every metre along the part's axes. `unfold` sets
 // them, for a scene with pictures.
-struct Hit { float3 p,n; float2 uv; uint id; bool front; float3 q,m,up; float lift,size; float3 gu,gv; float3x3 turn; };
+struct Hit { float3 p,n; float2 uv; uint id; bool front; float3 q,m,up; float lift,size; float3 gu,gv; float3x3 turn;
+ // Which copy it is, and for one with a turn of its own that turn and where it stands. `stand` sets them.
+ uint which; float4 spin; float3 home; };
 static float2 across(Hit h,float width) { return PICTURED ? float2(length(h.gu),length(h.gv))*width : float2(0); }
 // `width` is how much of the surface is averaged, in metres.
 static Mat material(device const Instance &o,device const Maps &m,Hit h,float width,device const Images& pixels) {
@@ -334,6 +363,19 @@ static void slopes(float3 e,float3 f,float2 du,float2 dv,thread float3& gu,threa
  gu=du.x*b+dv.x*c; gv=du.y*b+dv.y*c;
 }
 static float3 sizes(device const Instance& o) { return float3(length(o.model[0].xyz),length(o.model[1].xyz),length(o.model[2].xyz)); }
+static void stand(thread Hit& h,uint which,device const Instance* objects,device const float4* copies) {
+ h.which=which;
+ if(!TURNED) return;
+ float3 at=0;
+ h.spin=float4(0,0,0,1);
+ if(which&TURN) { uint i=which&~TURN; at=copies[i].xyz; h.spin=copies[i+1]; }
+ h.home=(objects[h.id].model*float4(at,1)).xyz;
+}
+static float3 spun(Hit h,float3 v) { return TURNED ? spun(h.spin,v) : v; }
+static float3x3 spun(Hit h,float3x3 m) { return TURNED ? m*float3x3(spun(h.spin,float3(1,0,0)),spun(h.spin,float3(0,1,0)),spun(h.spin,float3(0,0,1))) : m; }
+static float3 home(Hit h,device const Instance& o) { return TURNED ? h.home : o.model[3].xyz; }
+static float3 sizes(Hit h,device const Instance& o) { return TURNED ? sizes(o)*dot(h.spin,h.spin) : sizes(o); }
+static bool same(Hit a,Hit b) { return TURNED ? a.which==b.which : a.id==b.id; }
 static void unfold(thread Hit& h,uint3 at,device const Vertex* v,device const Instance* objects,device const Maps* maps,device const Rest* rests) {
  h.gu=0; h.gv=0;
  uint4 rest=maps[h.id].rest;
@@ -343,9 +385,9 @@ static void unfold(thread Hit& h,uint3 at,device const Vertex* v,device const In
  if(DEEP && rest.x) {
   float3 p=rests[at.x+rest.y].p;
   e=float3(rests[at.y+rest.y].p)-p; f=float3(rests[at.z+rest.y].p)-p;
-  if(rest.x&4) { float3 scale=sizes(objects[h.id]); e*=scale; f*=scale; }
+  if(rest.x&4) { float3 scale=sizes(h,objects[h.id]); e*=scale; f*=scale; }
  } else {
-  float3 scale=sizes(objects[h.id]);
+  float3 scale=sizes(h,objects[h.id]);
   e=(b.p.xyz-a.p.xyz)*scale; f=(c.p.xyz-a.p.xyz)*scale;
  }
  float2 uv=float2(a.p.w,a.n.w);
@@ -366,13 +408,13 @@ static void settle(thread Hit& hit,uint3 at,float3 w,float3 d,device const Verte
  device const Instance& o=objects[hit.id];
  if(rest.x&4) {
   // A bent triangle has turned with its normal and with one of its edges.
-  float3 scale=sizes(o), n=hit.front ? hit.n : -hit.n;
+  float3 scale=sizes(hit,o), n=hit.front ? hit.n : -hit.n;
   hit.q*=scale; hit.m=normalize(hit.m/scale);
-  float3 e=along((float3(b.p)-float3(a.p))*scale,hit.m), g=along((o.model*float4(v[at.y].p.xyz-v[at.x].p.xyz,0)).xyz,n);
+  float3 e=along((float3(b.p)-float3(a.p))*scale,hit.m), g=along((o.model*float4(spun(hit,v[at.y].p.xyz-v[at.x].p.xyz),0)).xyz,n);
   hit.turn=float3x3(g,cross(n,g),n)*transpose(float3x3(e,cross(hit.m,e),hit.m));
  }
  if(!(rest.x&2)) return;
- float3x3 turn=float3x3(o.model[0].xyz,o.model[1].xyz,o.model[2].xyz), way=float3x3(o.normal[0].xyz,o.normal[1].xyz,o.normal[2].xyz);
+ float3x3 turn=spun(hit,float3x3(o.model[0].xyz,o.model[1].xyz,o.model[2].xyz)), way=spun(hit,float3x3(o.normal[0].xyz,o.normal[1].xyz,o.normal[2].xyz));
  Vertex A=v[at.x], B=v[at.y], C=v[at.z];
  float3 e=turn*(B.p.xyz-A.p.xyz), f=turn*(C.p.xyz-A.p.xyz), flat=cross(e,f);
  float3 smooth=normalize(way*(A.n.xyz*w.x+B.n.xyz*w.y+C.n.xyz*w.z));
@@ -394,22 +436,23 @@ static void settle(thread Hit& hit,uint3 at,float3 w,float3 d,device const Verte
  hit.up=-(w.x*min(0.f,dot(x-turn*A.p.xyz,na))*na+w.y*min(0.f,dot(x-turn*B.p.xyz,nb))*nb+w.z*min(0.f,dot(x-turn*C.p.xyz,nc))*nc);
 }
 // Where on which triangle a ray ends.
-struct Landing { uint id,triangle; float2 bc; float away; };
+struct Landing { uint id,triangle; float2 bc; float away; uint which; };
 // All of a hit but its place. `wide` is how much of a normal map is averaged.
 static void meet(thread Hit& hit,Landing at,float3 d,float wide,
- device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const Rest* rests) {
+ device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const Rest* rests,device const float4* copies) {
  uint id=at.id, j=maps[id].span.x+3*at.triangle;
  Vertex a=v[indices[j]], b=v[indices[j+1]], c=v[indices[j+2]];
  float2 bc=at.bc;
  float3 w=float3(1-bc.x-bc.y,bc);
- float3 n=normalize((objects[id].normal*float4(a.n.xyz*w.x+b.n.xyz*w.y+c.n.xyz*w.z,0)).xyz);
+ hit.id=id;
+ stand(hit,at.which,objects,copies);
+ float3 n=normalize((objects[id].normal*float4(spun(hit,a.n.xyz*w.x+b.n.xyz*w.y+c.n.xyz*w.z),0)).xyz);
  float2 u0=float2(a.p.w,a.n.w), du=float2(b.p.w,b.n.w)-u0, dv=float2(c.p.w,c.n.w)-u0;
  float2 uv=u0+bc.x*du+bc.y*dv;
- hit.id=id;
  if(PICTURED) unfold(hit,uint3(indices[j],indices[j+1],indices[j+2]),v,objects,maps,rests);
  if(maps[id].normal.y) {
   float4x4 m=objects[id].model;
-  n=mappedNormal(n,(m*float4(b.p.xyz-a.p.xyz,0)).xyz,(m*float4(c.p.xyz-a.p.xyz,0)).xyz,du,dv,mapRGB(pixels,maps[id].normal,uv,across(hit,wide)));
+  n=mappedNormal(n,(m*float4(spun(hit,b.p.xyz-a.p.xyz),0)).xyz,(m*float4(spun(hit,c.p.xyz-a.p.xyz),0)).xyz,du,dv,mapRGB(pixels,maps[id].normal,uv,across(hit,wide)));
  }
  bool front=dot(n,d)<0;
  hit.n=front?n:-n; hit.uv=uv; hit.front=front;
@@ -417,22 +460,23 @@ static void meet(thread Hit& hit,Landing at,float3 d,float wide,
 }
 static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,thread Landing& at,
  device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
- device const Rest* rests,float near=0.00015f,float cone=0.001f) {
+ device const Rest* rests,device const float4* copies,float near=0.00015f,float cone=0.001f) {
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle);
  auto h=q.intersect(ray(o,d,near,INFINITY),scene,SOLID);
  if(h.type==intersection_type::none) return false;
  // Parts that move together are one instance with a geometry each.
- at={parts[h.user_instance_id+h.geometry_id],h.primitive_id,h.triangle_barycentric_coord,h.distance};
+ uint part=parts[h.user_instance_id+h.geometry_id];
+ at={TURNED ? owner(part,copies) : part,h.primitive_id,h.triangle_barycentric_coord,h.distance,part};
  hit.p=o+h.distance*d;
- meet(hit,at,d,cone*h.distance,v,objects,indices,maps,pixels,rests);
+ meet(hit,at,d,cone*h.distance,v,objects,indices,maps,pixels,rests,copies);
  return true;
 }
 static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,
  device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
- device const Rest* rests,float near=0.00015f,float cone=0.001f) {
+ device const Rest* rests,device const float4* copies,float near=0.00015f,float cone=0.001f) {
  Landing at;
- return trace(scene,o,d,hit,at,v,objects,indices,maps,pixels,parts,rests,near,cone);
+ return trace(scene,o,d,hit,at,v,objects,indices,maps,pixels,parts,rests,copies,near,cone);
 }
 // Rays of an orthographic camera start a kilometre off, where a distance is only good to 0.06 mm: what
 // starts from the surface would start on either side of it. A ray from a metre away finds the place itself.
@@ -446,7 +490,7 @@ static void pinpoint(thread Hit& h,float3 d,instance_acceleration_structure scen
 // The same for a scene with hair: what the ray meets first is `s` where `tuft` is set, or else `hit`.
 static bool traceHair(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,thread Strand& s,thread bool& tuft,
  device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
- device const Rest* rests,device const HairSet* sets,float near) {
+ device const Rest* rests,device const float4* copies,device const HairSet* sets,float near) {
  auto h=hairRay().intersect(ray(o,d,near,INFINITY),scene,0xFF);
  tuft=false;
  if(h.type==intersection_type::none) return false;
@@ -458,7 +502,7 @@ static bool traceHair(instance_acceleration_structure scene,float3 o,float3 d,th
   return true;
  }
  hit.p=o+h.distance*d;
- meet(hit,{part,h.primitive_id,h.triangle_barycentric_coord,h.distance},d,0.001f*h.distance,v,objects,indices,maps,pixels,rests);
+ meet(hit,{TURNED ? owner(part,copies) : part,h.primitive_id,h.triangle_barycentric_coord,h.distance,part},d,0.001f*h.distance,v,objects,indices,maps,pixels,rests,copies);
  return true;
 }
 // MARK: Patterns. Each is 0...1, in metres on the part, and fades to its average where a pixel is
@@ -665,8 +709,8 @@ static float3 picture(Step x,Step more,float3 p,float3 n,float width,Sheet s,dev
  return (once ? seen : 1)*peek(t,role,float2(turn*around,y),per,side,axis,width);
 }
 
-#define WORLD_PARAMS device const Vertex* v,device const Instance* objects,instance_acceleration_structure scene,device const uint* indices,device const Maps* maps,device const Images& pixels,device const Step* steps,device const uint* parts,device const Rest* rests
-#define WORLD v,objects,scene,indices,maps,pixels,steps,parts,rests
+#define WORLD_PARAMS device const Vertex* v,device const Instance* objects,instance_acceleration_structure scene,device const uint* indices,device const Maps* maps,device const Images& pixels,device const Step* steps,device const uint* parts,device const Rest* rests,device const float4* copies
+#define WORLD v,objects,scene,indices,maps,pixels,steps,parts,rests,copies
 struct Spot { float3 p,n; Hit hit; float width; uint rays; bool still; Sheet sheet; };
 // How closed in a point is: short rays out of it. How near an edge: short rays along the surface
 // just below it, which leave a part only where it ends or turns sharply. A viewport frame looks the
@@ -689,7 +733,7 @@ static float edges(Spot s,float reach,thread uint& seed,WORLD_PARAMS) {
   float a=2*M_PI_F*(float(i)+turn)/float(s.rays);
   Hit h;
   float3 o=s.hit.p-s.hit.n*reach*0.25f, d=cos(a)*t+sin(a)*b;
-  if(trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests) && !h.front) sum+=saturate(1-distance(o,h.p)/reach);
+  if(trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies) && !h.front) sum+=saturate(1-distance(o,h.p)/reach);
  }
  return saturate(2.2f*sum/float(s.rays));
 }
@@ -795,9 +839,14 @@ static float3x3 axes(device const Instance& o) {
  return float3x3(normalize(o.model[0].xyz),normalize(o.model[1].xyz),normalize(o.model[2].xyz));
 }
 // From the axes in which a part's patterns lie to the world.
-static float3x3 axes(Hit h,device const Instance& o,device const Maps* maps) { return DEEP && maps[h.id].rest.x&4 ? h.turn : axes(o); }
+static float3x3 axes(Hit h,device const Instance& o,device const Maps* maps) {
+ if(DEEP && maps[h.id].rest.x&4) return h.turn;
+ if(!TURNED) return axes(o);
+ float3x3 m=spun(h,float3x3(o.model[0].xyz,o.model[1].xyz,o.model[2].xyz));
+ return float3x3(normalize(m[0]),normalize(m[1]),normalize(m[2]));
+}
 static void lay(thread Mat& m,Hit h,device const Instance& o,device const Maps* maps,device const Step* rows,float3x3 turn) {
- float3 g=turn*rows[1].data.xyz, t=!rows[0].code.x ? g : cross(g,DEEP && maps[h.id].rest.x&4 ? turn*h.q : h.p-o.model[3].xyz);
+ float3 g=turn*rows[1].data.xyz, t=!rows[0].code.x ? g : cross(g,DEEP && maps[h.id].rest.x&4 ? turn*h.q : h.p-home(h,o));
  t-=m.n*dot(m.n,t);
  m.t=length_squared(t)>1e-10f ? normalize(t) : tangent(m.n);
 }
@@ -867,7 +916,7 @@ static void dress(thread Mat& m,Hit h,float3 view,float width,uint rays,bool sti
  device const Step* rows=steps+span.y;
  device const Instance& o=objects[h.id];
  float3x3 turn=axes(h,o,maps);
- float3 off=h.p-o.model[3].xyz;
+ float3 off=h.p-home(h,o);
  uint rest=DEEP ? maps[h.id].rest.x : 0;
  if(span.z>>16 || span.w>>16) {
   Spot s={off*turn,h.n*turn,h,width/sqrt(max(0.15f,dot(h.n,view))),rays,still};
@@ -1064,10 +1113,10 @@ static void glance(thread Mat& m,Hit h,float3 view,float width,uint blur,uint2 s
  device const Instance& o=objects[h.id];
  float3x3 turn=axes(h,o,maps);
  if(span.z>>16 || span.w>>16) {
-  float3 at=(h.p-o.model[3].xyz)*turn, side=h.n*turn;
+  float3 at=(h.p-home(h,o))*turn, side=h.n*turn;
   if(DEEP && maps[h.id].rest.x) { at=h.q; side=h.m; }
   uint era=c.memory.y+blur;
-  uint2 key=cell(h.id,at,side,width,era)^salt;
+  uint2 key=cell(TURNED ? h.which : h.id,at,side,width,era)^salt;
   uint3 e;
   bool known=recall(memory,c.memory,key,e);
   if(!known) {
@@ -1079,7 +1128,7 @@ static void glance(thread Mat& m,Hit h,float3 view,float width,uint blur,uint2 s
    float3 w=cross(side,u)*width*0.02f;
    u*=width*0.02f/max(0.05f,lean);
    for(uint i=0;!known && i<4;i++) {
-    key=cell(h.id,at+(i&1 ? u : -u)+(i&2 ? w : -w),side,width,era)^salt;
+    key=cell(TURNED ? h.which : h.id,at+(i&1 ? u : -u)+(i&2 ? w : -w),side,width,era)^salt;
     known=recall(memory,c.memory,key,e);
    }
   }
@@ -1547,11 +1596,11 @@ static float3 directCloud(instance_acceleration_structure scene,constant Frame& 
  return total;
 }
 
-#define STUDIO_ARGS device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], instance_acceleration_structure scene [[buffer(3)]], device const uint* indices [[buffer(4)]], constant Config& c [[buffer(9)]], device const Maps* maps [[buffer(10)]], device const Images& pixels [[buffer(11)]], device const Step* steps [[buffer(14)]], device const uint* parts [[buffer(15)]], device const Rest* rests [[buffer(16)]]
+#define STUDIO_ARGS device const Vertex* v [[buffer(0)]], constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], instance_acceleration_structure scene [[buffer(3)]], device const uint* indices [[buffer(4)]], constant Config& c [[buffer(9)]], device const Maps* maps [[buffer(10)]], device const Images& pixels [[buffer(11)]], device const Step* steps [[buffer(14)]], device const uint* parts [[buffer(15)]], device const Rest* rests [[buffer(16)]], device const float4* copies [[buffer(13)]]
 #define SHADE_PARAMS device const Vertex* v, constant Frame& f,\
  device const Instance* objects, instance_acceleration_structure scene, device const uint* indices,\
- constant Config& c, device const Maps* maps, device const Images& pixels, device const Step* steps, device const uint* parts, device const Rest* rests, device const uint4* memory
-#define SHADE v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory
+ constant Config& c, device const Maps* maps, device const Images& pixels, device const Step* steps, device const uint* parts, device const Rest* rests,device const float4* copies, device const uint4* memory
+#define SHADE v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory
 static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS);
 // The ray through a point of the picture, (0,0) to (1,1) from its top left. The camera's place is
 // added last: in the matrix it is divided by the near plane's distance, a millimetre or so, and a
@@ -1563,9 +1612,10 @@ static void sightline(float2 uv,constant Frame& f,constant Config& c,thread floa
  o+=f.camera.xyz;
 }
 static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
- uint id=s.object;
+ uint id=TURNED ? owner(s.object,copies) : s.object;
  float3 view=normalize(f.camera.xyz-s.p),n=normalize(s.n);
  Hit hit={s.p,n,s.uv,id,true};
+ stand(hit,s.object,objects,copies);
  if(PICTURED) unfold(hit,corners,v,objects,maps,rests);
  // Derivatives across raster quads vary with primitive ordering. Reconstruct the
  // tangent frame from the same triangle edges and UV deltas as a traced hit.
@@ -1573,7 +1623,7 @@ static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
    Vertex a=v[corners.x], b=v[corners.y], d=v[corners.z];
    float4x4 m=objects[id].model;
    float2 uv=float2(a.p.w,a.n.w);
-   n=mappedNormal(n,(m*float4(b.p.xyz-a.p.xyz,0)).xyz,(m*float4(d.p.xyz-a.p.xyz,0)).xyz,
+   n=mappedNormal(n,(m*float4(spun(hit,b.p.xyz-a.p.xyz),0)).xyz,(m*float4(spun(hit,d.p.xyz-a.p.xyz),0)).xyz,
      float2(b.p.w,b.n.w)-uv,float2(d.p.w,d.n.w)-uv,mapRGB(pixels,maps[id].normal,s.uv,across(hit,c.look.y*distance(f.camera.xyz,s.p)+c.look.z)));
  }
  if(dot(n,view)<0) n=-n;
@@ -1585,7 +1635,7 @@ static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
   float3 o,d,a=v[corners.x].p.xyz;
   sightline(at,f,c,o,d);
   float4x4 m=objects[id].model;
-  float3 g=cross((m*float4(v[corners.y].p.xyz-a,0)).xyz,(m*float4(v[corners.z].p.xyz-a,0)).xyz);
+  float3 g=cross((m*float4(spun(hit,v[corners.y].p.xyz-a),0)).xyz,(m*float4(spun(hit,v[corners.z].p.xyz-a),0)).xyz);
   float down=dot(d,g);
   if(abs(down)>1e-6f*length(g)) hit.p=o+d*(dot(s.p-o,g)/down);
   view=normalize(f.camera.xyz-hit.p);
@@ -1624,7 +1674,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
   float3 d=reflect(-view,LAYERED && m.coat<=0 ? m.n : n);
   float3 reflected=env(d,c,pixels), sharp=reflected;
   Hit h;
-  if(c.sky.z>0 && trace(scene,DEEP ? hit.p+hit.up+n*hit.lift : hit.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? hit.lift*0.75f : 0.00015f)) {
+  if(c.sky.z>0 && trace(scene,DEEP ? hit.p+hit.up+n*hit.lift : hit.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts,rests,copies,DEEP ? hit.lift*0.75f : 0.00015f)) {
     Mat b=material(objects[h.id],maps[h.id],h,width+c.look.y*distance(hit.p,h.p),pixels);
     // In a dull reflection a part shows its average without its patterns.
     float away=distance(hit.p,h.p), wide=2*(width+c.look.y*away);
@@ -1643,8 +1693,8 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
     // What stands behind the glass, straight through. Frost blurs it into the light around it.
     float3 seen=env(-view,c,pixels);
     Hit far;
-    if(trace(scene,hit.p-n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests)
-       && (far.id!=id || trace(scene,far.p-far.n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests))) {
+    if(trace(scene,hit.p-n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests,copies)
+       && (!same(far,hit) || trace(scene,far.p-far.n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests,copies))) {
      Mat b=material(objects[far.id],maps[far.id],far,width+c.look.y*distance(hit.p,far.p),pixels);
      if(c.memory.w) glance(b,far,view,2*(width+c.look.y*distance(hit.p,far.p)),0,MIRRORED,c,objects,maps,steps,memory);
      else if(cover(b,far,maps,steps)) lay(b,far,objects[far.id],maps,steps+maps[far.id].span.y,axes(far,objects[far.id],maps));
@@ -1851,13 +1901,29 @@ kernel void reliefFaces(RELIEF_ARGS, device const Vertex* v [[buffer(0)]], devic
 }
 
 fragment float4 studioShade(Surface s [[stage_in]], uint tri [[primitive_id]], STUDIO_ARGS, device const uint4* memory [[buffer(12)]]) {
- uint j=maps[s.object].span.x+3*tri;
+ uint j=maps[TURNED ? owner(s.object,copies) : s.object].span.x+3*tri;
  uint3 corners=uint3(indices[j],indices[j+1],indices[j+2]);
- return shade(s,corners,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory);
+ return shade(s,corners,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory);
 }
 
 fragment float4 studioMeshShade(ShadedSurface s [[stage_in]], STUDIO_ARGS, device const uint4* memory [[buffer(12)]]) {
- return shade(Surface{s.position,s.p,s.n,s.uv,s.object},s.corners,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory);
+ return shade(Surface{s.position,s.p,s.n,s.uv,s.object},s.corners,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory);
+}
+
+// The viewport of a scene with very many copies. Their triangles are about as small as a pixel too, and here a ray finds the one that shows. What
+// is drawn over the scene needs its depth.
+struct Sight { float4 color [[color(0)]]; float depth [[depth(any)]]; };
+struct Whole { float4 position [[position]]; };
+vertex Whole studioWhole(uint id [[vertex_id]]) { return {float4(id==1 ? 3 : -1,id==2 ? 3 : -1,0,1)}; }
+fragment Sight studioSight(Whole at [[stage_in]],STUDIO_ARGS,device const uint4* memory [[buffer(12)]]) {
+ float3 o,d;
+ sightline(at.position.xy/c.screen.xy,f,c,o,d);
+ Hit h;
+ if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies)) { discard_fragment(); return {float4(0),1}; }
+ float3 view=normalize(f.camera.xyz-h.p);
+ float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
+ float4 clip=f.vp*float4(h.p,1);
+ return {light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory),saturate(clip.z/clip.w)};
 }
 
 // The viewport of a scene with relief. Its triangles are about as small as a pixel, and drawing them
@@ -1866,7 +1932,7 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
  float3 o,d;
  sightline((float2(xy)+0.5f)/float2(output.get_width(),output.get_height()),f,c,o,d);
  Hit h;
- if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests)) {
+ if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies)) {
   float3 none=float3(0.115f,0.14f,0.18f);
   if(c.traces.y) none=veiled(none,haze(o,d,NOTHING,f,c,pixels),c);
   if(AIRY) none=behind(crosses(c.volumes,c.clouds.x,o,d,NOTHING,c.look.z,c.look.y),none,c);
@@ -1876,7 +1942,7 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
  if(c.sampleInfo.w) pinpoint(h,d,scene);
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
- float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory);
+ float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory);
  if(c.traces.y) shown.xyz=veiled(shown.xyz,haze(o,d,distance(o,h.p),f,c,pixels),c);
  if(AIRY) shown.xyz=behind(crosses(c.volumes,c.clouds.x,o,d,distance(o,h.p),c.look.z,c.look.y),shown.xyz,c);
  output.write(shown,xy);
@@ -1987,7 +2053,7 @@ kernel void studioFirst(STUDIO_ARGS,device const Volume& air [[buffer(19)]],text
   float3 d=corner(i), light=c.sides[i].xyz;
   Cone cone={0.5f*texel,texel,edge(air,at,d)};
   Hit h;
-  if(trace(scene,p,d,h,v,objects,indices,maps,pixels,parts,rests)) {
+  if(trace(scene,p,d,h,v,objects,indices,maps,pixels,parts,rests,copies)) {
    Mat m=material(objects[h.id],maps[h.id],h,texel,pixels);
    light=m.emission+direct(scene,f,h,m,-d,c,seed,true,false,true)+m.albedo*env(h.n,c,pixels)*(1-m.metal);
    cone.far=min(cone.far,distance(p,h.p));
@@ -2182,9 +2248,9 @@ kernel void studioAir(constant Frame& f [[buffer(1)]],constant Config& c [[buffe
 // The key of a point as `glance` will ask for it. `blur` is 0, or from `blurred`.
 static uint2 name(Hit h,float width,uint blur,uint2 salt,constant Config& c,device const Instance* objects,device const Maps* maps) {
  float3x3 turn=axes(h,objects[h.id],maps);
- float3 place=(h.p-objects[h.id].model[3].xyz)*turn, side=h.n*turn;
+ float3 place=(h.p-home(h,objects[h.id]))*turn, side=h.n*turn;
  if(DEEP && maps[h.id].rest.x) { place=h.q; side=h.m; }
- return cell(h.id,place,side,width,c.memory.y+blur)^salt;
+ return cell(TURNED ? h.which : h.id,place,side,width,c.memory.y+blur)^salt;
 }
 // A lamp or a stretched surface has a second entry beside the first.
 static bool doubled(Hit h,device const Maps* maps,device const Step* steps) { return steps[maps[h.id].span.y].code.y&1; }
@@ -2220,7 +2286,7 @@ static void learn(Hit h,float3 view,float width,uint blur,uint rays,uint slots,c
 static bool sight(uint2 xy,thread float3& d,thread Hit& h,thread Landing& at,constant Frame& f,constant Config& c,WORLD_PARAMS) {
  float3 o;
  sightline((float2(xy)+0.5f)/c.screen.xy,f,c,o,d);
- return trace(scene,o,d,h,at,v,objects,indices,maps,pixels,parts,rests);
+ return trace(scene,o,d,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
 }
 // A frame first finds the points it will show that are not known. Where they are many, the threads that
 // found them work them out at once. Where they are few and scattered, each would keep a whole group
@@ -2228,7 +2294,7 @@ static bool sight(uint2 xy,thread float3& d,thread Hit& h,thread Landing& at,con
 // `count` and `rest` are the arguments of the second dispatch.
 constant uint MANY=12;
 struct News { atomic_uint count; uint rest[5], turn, none; };
-struct New { uint slots,id,triangle,way; float2 bc; float width,away; };
+struct New { uint slots,id,triangle,way; float2 bc; float width,away; uint which,none; };
 static void note(uint slots,Hit h,Landing at,float3 d,float width,uint blur,bool mirrored,constant Config& c,device atomic_uint* memory,
  device News& news,device New* list,WORLD_PARAMS) {
  uint before=simd_prefix_exclusive_sum(uint(slots!=0)), all=simd_sum(uint(slots!=0)), from=0;
@@ -2239,17 +2305,18 @@ static void note(uint slots,Hit h,Landing at,float3 d,float width,uint blur,bool
  }
  if(simd_is_first()) from=atomic_fetch_add_explicit(&news.count,all,memory_order_relaxed);
  from=simd_broadcast_first(from);
- if(slots) list[from+before]={slots,at.id|blur<<24|uint(mirrored)<<31,at.triangle,packNormal(d),at.bc,width,at.away};
+ if(slots) list[from+before]={slots,at.id|blur<<24|uint(mirrored)<<31,at.triangle,packNormal(d),at.bc,width,at.away,at.which,0};
 }
 kernel void studioLearn(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],device const New* list [[buffer(18)]],uint i [[thread_position_in_grid]]) {
  New n=list[i];
- Landing at={n.id&0xffffff,n.triangle,n.bc,n.away};
+ Landing at={n.id&0xffffff,n.triangle,n.bc,n.away,n.which};
  float3 d=unpackNormal(n.way);
  Hit h;
- meet(h,at,d,0.001f*n.away,v,objects,indices,maps,pixels,rests);
+ meet(h,at,d,0.001f*n.away,v,objects,indices,maps,pixels,rests,copies);
  uint j=maps[at.id].span.x+3*at.triangle;
  float3 a=v[indices[j]].p.xyz;
- h.p=(objects[at.id].model*float4(a+at.bc.x*(v[indices[j+1]].p.xyz-a)+at.bc.y*(v[indices[j+2]].p.xyz-a),1)).xyz;
+ a+=at.bc.x*(v[indices[j+1]].p.xyz-a)+at.bc.y*(v[indices[j+2]].p.xyz-a);
+ h.p=TURNED && at.which&TURN ? h.home+(objects[at.id].model*float4(spun(h,a),0)).xyz : (objects[at.id].model*float4(a,1)).xyz;
  learn(h,-d,n.width,(n.id>>24)&0x7f,n.id>>31 ? 4 : 12,n.slots,c,memory,WORLD);
 }
 kernel void studioRemember(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],device News& news [[buffer(17)]],device New* list [[buffer(18)]],uint2 xy [[thread_position_in_grid]]) {
@@ -2288,7 +2355,7 @@ kernel void studioMirror(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],d
  float3 r=d;
  if(any && c.sky.z>0 && mirrors(m,h.n,-d)) {
   r=reflect(d,m.coat<=0 ? m.n : h.n);
-  if(trace(scene,DEEP ? h.p+h.up+h.n*h.lift : h.p+h.n*0.0002f,r,b,at,v,objects,indices,maps,pixels,parts,rests,DEEP ? h.lift*0.75f : 0.00015f) && patterned(b,maps)) {
+  if(trace(scene,DEEP ? h.p+h.up+h.n*h.lift : h.p+h.n*0.0002f,r,b,at,v,objects,indices,maps,pixels,parts,rests,copies,DEEP ? h.lift*0.75f : 0.00015f) && patterned(b,maps)) {
    float away=distance(h.p,b.p);
    wide=2*(width+c.look.y*away);
    blur=blurred(m,wide,away);
@@ -2297,8 +2364,8 @@ kernel void studioMirror(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],d
  }
  note(slots,b,at,r,wide,blur,true,c,memory,news,list,WORLD);
  slots=0;
- if(any && m.trans>0.01f && trace(scene,h.p-h.n*0.0002f,d,b,at,v,objects,indices,maps,pixels,parts,rests)
-    && (b.id!=h.id || trace(scene,b.p-b.n*0.0002f,d,b,at,v,objects,indices,maps,pixels,parts,rests)) && patterned(b,maps)) {
+ if(any && m.trans>0.01f && trace(scene,h.p-h.n*0.0002f,d,b,at,v,objects,indices,maps,pixels,parts,rests,copies)
+    && (!same(b,h) || trace(scene,b.p-b.n*0.0002f,d,b,at,v,objects,indices,maps,pixels,parts,rests,copies)) && patterned(b,maps)) {
   wide=2*(width+c.look.y*distance(h.p,b.p));
   slots=wanted(name(b,wide,0,MIRRORED,c,objects,maps),doubled(b,maps,steps),c,memory);
  }
@@ -2312,7 +2379,7 @@ static bool wander(thread Hit& h,Mat m,thread float3& weight,thread uint& seed,W
  float gap=max(0.00001f,0.000002f*max3(abs(h.p.x),abs(h.p.y),abs(h.p.z)));
  float u=random(seed);
  float3 o=h.p-h.n*gap, d=sampleDir(-h.n,sqrt(u),2*M_PI_F*random(seed)), w=1;
- uint id=h.id;
+ uint id=TURNED ? h.which : h.id;
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle);
  for(uint i=0;i<128;i++) {
@@ -2326,7 +2393,7 @@ static bool wander(thread Hit& h,Mat m,thread float3& weight,thread uint& seed,W
    float3 left=exp(-dense*b.distance);
    weight*=w*left/dot(pick,left);
    // Seen from outside, as any other hit is.
-   return trace(scene,o+d*(b.distance+2*gap),-d,h,v,objects,indices,maps,pixels,parts,rests,0) && h.id==id && h.front;
+   return trace(scene,o+d*(b.distance+2*gap),-d,h,v,objects,indices,maps,pixels,parts,rests,copies,0) && (TURNED ? h.which : h.id)==id && h.front;
   }
   float3 left=dense*exp(-dense*far);
   w*=on*left/dot(pick,left);
@@ -2363,8 +2430,8 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
    Hit h;
    Strand s;
    bool tuft=false;
-   bool found=HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,c.hair,least)
-                    : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? least : 0.00015f);
+   bool found=HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,least)
+                    : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies,DEEP ? least : 0.00015f);
    if(c.sampleInfo.w && bounce==0 && found && !tuft) pinpoint(h,d,scene);
    // Where a grain of smoke stops the light before it gets there.
    float stop=NOTHING;
@@ -2434,7 +2501,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
    float3 n=h.n, view=-d;
    bool dived=false;
    if(LAYERED) {
-     dress(m,h,view,width,bounce ? 1 : 3,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests);
+     dress(m,h,view,width,bounce ? 1 : 3,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests,copies);
      // Later bounces take skin and wax for a plain colour, and so does the inside of an open mesh.
      if(SOFT && (bounce>2 || !h.front)) m.sub=0;
    }
@@ -2548,8 +2615,8 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
    Hit hit;
    Strand s;
    bool tuft=false;
-   bool found=HAIRY ? traceHair(scene,o,d,hit,s,tuft,v,objects,indices,maps,pixels,parts,rests,c.hair,0.00015f)
-                    : trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests);
+   bool found=HAIRY ? traceHair(scene,o,d,hit,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,0.00015f)
+                    : trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests,copies);
    if(BURNING && !through) hot=flames(c.volumes,c.clouds.x,o,d,found ? distance(o,hit.p) : NOTHING,2,-1,seed,dim);
    if(AIRY) {
      float stop;
@@ -2569,7 +2636,7 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
    if(LAYERED || PICTURED) width+=c.look.y*distance(o,hit.p);
    Mat m=material(objects[hit.id],maps[hit.id],hit,width,pixels);
    if(LAYERED) {
-     dress(m,hit,-d,width,2,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests);
+     dress(m,hit,-d,width,2,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests,copies);
    }
    stain(m,hit.p,max(width,0.012f),objects[hit.id],c);
    if(!through) { float4 p=f.vp*float4(hit.p,1); z=saturate(p.z/p.w); }
@@ -2635,7 +2702,7 @@ static float wireCoverage(float3 b, uint inner) {
   return mix(0.23f,edge,smoothstep(0.22f,1.9f,radius));
 }
 
-static float4 inspect(Surface s, float3 bary, uint inner, constant Frame& f, device const Instance* objects, constant Config& c) {
+static float4 inspect(Surface s, float3 bary, uint inner, constant Frame& f, device const Instance* objects, constant Config& c, device const float4* copies) {
   float depth;
   float3 n = inspectionNormal(s,f,c,depth);
   // The flat varying carries the unculled job ID in Meshlets mode. Split it
@@ -2661,7 +2728,7 @@ static float4 inspect(Surface s, float3 bary, uint inner, constant Frame& f, dev
     return float4(mix(float3(.95f,.93f,.86f),extreme,abs(a))*(.76f+.24f*n.z),1);
   }
   if (f.counts.z==7) return float4(n.xy,float(s.object & 2047u),float((s.object >> 11)+1));
-  uint4 flags = objects[s.object].flags;
+  uint4 flags = objects[owner(s.object,copies)].flags;
   float mark = flags.x ? 2 : flags.z ? 3 : 1;
   float ink = f.counts.z==3 ? wireCoverage(bary,inner) : 0;
   if (flags.y) {
@@ -2676,12 +2743,12 @@ static float4 inspect(Surface s, float3 bary, uint inner, constant Frame& f, dev
   return float4(n.xy,z,mark + (round(ink*31)+detail)/32);
 }
 fragment float4 studioInspect(Surface s [[stage_in]], float3 bary [[barycentric_coord]],
- constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], constant Config& c [[buffer(9)]]) {
-  return inspect(s,bary,0,f,objects,c);
+ constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], constant Config& c [[buffer(9)]], device const float4* copies [[buffer(13)]]) {
+  return inspect(s,bary,0,f,objects,c,copies);
 }
 fragment float4 studioMeshInspect(InspectedSurface s [[stage_in]], float3 bary [[barycentric_coord]],
- constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], constant Config& c [[buffer(9)]]) {
-  return inspect({s.position,s.p,s.n,s.uv,s.object},bary,s.inner,f,objects,c);
+ constant Frame& f [[buffer(1)]], device const Instance* objects [[buffer(2)]], constant Config& c [[buffer(9)]], device const float4* copies [[buffer(13)]]) {
+  return inspect({s.position,s.p,s.n,s.uv,s.object},bary,s.inner,f,objects,c,copies);
 }
 static float inspectionDepth(float4 g) {
   return g.z + (fract(g.w*32)-0.5f) * max(abs(g.z),0.0001f)/1024.0f;
@@ -2690,10 +2757,10 @@ static float inspectionDepth(float4 g) {
 // Additive optical density includes both sides of every intersecting surface.
 // The nonlinear resolve keeps layered objects visible without draw-order sorting.
 fragment float4 studioRadiograph(Surface s [[stage_in]], constant Frame& f [[buffer(1)]],
- device const Instance* objects [[buffer(2)]], constant Config& c [[buffer(9)]]) {
+ device const Instance* objects [[buffer(2)]], constant Config& c [[buffer(9)]], device const float4* copies [[buffer(13)]]) {
   float depth;
   float3 n = inspectionNormal(s,f,c,depth);
-  uint4 flags = objects[s.object].flags;
+  uint4 flags = objects[owner(s.object,copies)].flags;
   float rim = powr(1-n.z, 3.0f);
   float density = (0.068f + 0.86f*rim) * exp2(-0.65f*max(0.0f,depth));
   if (flags.y) density *= f.counts.w ? 0.14f + inspectionGrid(s.p.xz) : 0.14f;
@@ -2854,9 +2921,14 @@ kernel void selectThrough(uint group [[threadgroup_position_in_grid]], uint lane
  device const Batch* batches [[buffer(7)]],
  device const float4* copies [[buffer(13)]], device const uint2* jobs [[buffer(8)]]) {
   uint2 job = jobs[group];
-  float4 copy = copies[job.x];
-  float4x4 m = matrices[uint(copy.w)];
-  m[3] = m * float4(copy.xyz,1);
+  float4 copy = copies[job.x&~TURN];
+  float4x4 m = matrices[uint(copy.w)], own = m;
+  if (job.x&TURN) {
+    float4 q = copies[(job.x&~TURN)+1];
+    for (uint i=0; i<3; ++i) { float3 e = 0; e[i] = 1; own[i] = m * float4(spun(q,e),0); }
+  }
+  own[3] = m * float4(copy.xyz,1);
+  m = own;
   Batch batch = batches[job.y];
   float4x4 t = transpose(m);
   float4 planes[] = {t[0]-box.x*t[3], box.z*t[3]-t[0], t[1]-box.y*t[3], box.w*t[3]-t[1], t[2], t[3]-t[2]};
