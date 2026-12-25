@@ -353,6 +353,7 @@ public final class SceneGPU {
   public func selectThrough(scene: RenderScene, camera: OrbitCamera, viewportSize size: SIMD2<Float>,
                             from: SIMD2<Float>, to: SIMD2<Float>, hiding hidden: Set<UUID> = []) throws -> [UUID] {
     guard !scene.objects.isEmpty, size.min() > 0 else { return [] }
+    let hidden = hidden.union(scene.hiddenByOperations)
     let low = simd_max(.zero, simd_min(from, to))
     let high = simd_min(size, simd_max(from, to))
     guard (high - low).min() >= 0 else { return [] }
@@ -841,6 +842,7 @@ public final class SceneGPU {
     var options = options
     // An effect shows what it makes, not the shape that stands for it.
     for object in scene.objects where object.effect != nil { options.hidden.insert(object.id) }
+    options.hidden.formUnion(scene.hiddenByOperations)
     let slot = slots[Int(sequence % UInt64(slots.count))]
     slot.available.wait()
     slot.begin()

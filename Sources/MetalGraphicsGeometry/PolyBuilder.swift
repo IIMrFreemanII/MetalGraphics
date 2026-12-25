@@ -6,6 +6,8 @@ public struct PolyBuilder {
   public private(set) var positions: [SIMD3<Float>] = []
   private var pointIDs: [UInt64] = [], pointFrom: [SIMD2<Int32>] = [], pointPart: [Float] = []
   private var corners: [Int32] = [], cornerFrom: [SIMD2<Int32>] = [], cornerPart: [Float] = [], edgeFrom: [Int32] = []
+  /// Corners inside a face have a third one they come from, and a part of it.
+  private var cornerThird: [Int: (from: Int32, part: Float)] = [:]
   private var starts: [Int32] = [0], faceIDs: [UInt64] = [], faceFrom: [Int32] = [], isMade: [Bool] = []
 
   public init(_ mesh: PolyMesh) { self.mesh = mesh }
@@ -28,10 +30,19 @@ public struct PolyBuilder {
     edgeFrom.append(edge)
   }
 
-  /// Ends the face: one with fewer than three corners is dropped.
-  public mutating func endFace(_ from: Int, id: UInt64? = nil) {
+  /// The next corner, inside the triangle of three old ones: `share` says how much it has of each.
+  mutating func corner(_ point: Int32, in triangle: SIMD3<Int>, share: SIMD3<Float>, edge: Int32 = -1) {
+    let rest = 1 - share.z
+    if share.z != 0 { cornerThird[corners.count] = (Int32(triangle.z), share.z) }
+    corner(point, triangle.x, triangle.y, part: rest != 0 ? share.y / rest : 0, edge: edge)
+  }
+
+  /// Ends the face: one with fewer than three corners is dropped. `isMade` says that its edges are new; as a rule those of a face
+  /// with an identity of its own.
+  public mutating func endFace(_ from: Int, id: UInt64? = nil, isMade made: Bool? = nil) {
     guard corners.count - Int(starts.last!) >= 3 else {
       let keep = Int(starts.last!)
+      for c in keep..<corners.count { cornerThird[c] = nil }
       corners.removeLast(corners.count - keep)
       cornerFrom.removeLast(cornerFrom.count - keep)
       cornerPart.removeLast(cornerPart.count - keep)
@@ -41,7 +52,7 @@ public struct PolyBuilder {
     starts.append(Int32(corners.count))
     faceIDs.append(id ?? mesh.faceIDs[from])
     faceFrom.append(Int32(from))
-    isMade.append(id != nil)
+    isMade.append(made ?? (id != nil))
   }
 
   /// All points and faces of the old mesh as they are.
@@ -86,7 +97,12 @@ public struct PolyBuilder {
       let w = column.kind.width
       switch column.domain {
       case .point: out.columns[name] = mixed(column, pointFrom, pointPart)
-      case .corner: out.columns[name] = mixed(column, cornerFrom, cornerPart)
+      case .corner:
+        var values = mixed(column, cornerFrom, cornerPart)
+        for (c, third) in cornerThird {
+          for k in c * w..<(c + 1) * w { values.values[k] += (column.values[Int(third.from) * w + k - c * w] - values.values[k]) * third.part }
+        }
+        out.columns[name] = values
       case .face: out.columns[name] = PolyColumn(.face, column.kind, faceFrom.flatMap { column.values[Int($0) * w..<(Int($0) + 1) * w] })
       case .edge:
         out.columns[name] = PolyColumn(.edge, column.kind, edges().flatMap { e in (0..<w).map { e < 0 ? 0 : column.values[Int(e) * w + $0] } })
