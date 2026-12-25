@@ -6,7 +6,7 @@ import simd
 public enum OperationCargo: String, Sendable { case mesh, pick, values }
 
 /// How the operations are sorted in the Add menu.
-public enum OperationGroup: String, CaseIterable, Sendable { case source, shape, faces, bend, `repeat`, combine, uv, values, select, output
+public enum OperationGroup: String, CaseIterable, Sendable { case source, shape, faces, bend, `repeat`, combine, curves, remake, uv, values, select, output
   public var title: String { self == .uv ? "UV" : rawValue.capitalized }
 }
 
@@ -14,19 +14,22 @@ public enum OperationGroup: String, CaseIterable, Sendable { case source, shape,
 public enum OperationKind: String, Codable, WiredKind {
   public typealias Cargo = OperationCargo
   public typealias Group = OperationGroup
-  case object, cube, sphere, cylinder, torus, grid, other
+  case object, cube, sphere, cylinder, torus, grid, curve, other
   case subdivide, smooth, normals, flip
   case extrude, inset, bridge, loopCut, slide, fill, weld, dissolve, delete
   case bevel
   case transform, twist, bend, taper, lattice, noise
   case mirror, array, scatter, copy
   case union, subtract, intersect, blend, merge, clip
+  case sweep, revolve, loft
+  case reduce, remesh, shell, quads
   case unwrap, project
   case expression, measure, transfer
   case group, output
 
   public static let whole = "A list of operations"
   public static let mostNodes = 256
+  public static let mostCurvePoints = 1000
   public static let single: Set<Self> = [.output]
   public var definition: WiredDefinition<Self> { Self.table[self]! }
   private static let table = Dictionary(uniqueKeysWithValues: allCases.map { ($0, $0.made()) })
@@ -38,7 +41,7 @@ public enum OperationKind: String, Codable, WiredKind {
   /// The settings that name other objects. The first has to; the others may be empty.
   public var others: [String] {
     switch self {
-    case .other, .union, .subtract, .intersect, .blend, .merge, .copy, .measure, .transfer: ["with"]
+    case .other, .union, .subtract, .intersect, .blend, .merge, .copy, .measure, .transfer, .sweep, .loft, .quads: ["with"]
     case .scatter: ["with", "second", "third"]
     default: []
     }
@@ -47,6 +50,17 @@ public enum OperationKind: String, Codable, WiredKind {
   public var isBeside: Bool { self == .group || definition.group == .values }
   /// Needs another object.
   public var usesOther: Bool { !others.isEmpty }
+  /// Makes something of curves.
+  public var takesCurves: Bool { definition.group == .curves || self == .fill }
+  /// Leaves the curves that come in as curves.
+  var keepsCurves: Bool {
+    switch self {
+    case .array, .merge, .expression, .measure, .transfer, .output, .flip, .normals: true
+    default: definition.group == .bend || definition.group == .source
+    }
+  }
+  /// Takes seconds on an ordinary mesh: not to be worked out again while a slider is moving.
+  public var isSlow: Bool { self == .quads }
   /// Leaves the mesh as it is and sets copies of other objects on it.
   public var copies: Bool { self == .scatter || self == .copy }
 }
@@ -56,8 +70,17 @@ public typealias GeometryGraph = WiredGraph<OperationKind>
 public typealias GeometryNode = WiredNode<OperationKind>
 
 extension GeometryNode {
-  /// The settings that name another object and are looked at: Measure needs one only for a distance.
-  public var asks: [String] { kind == .measure && value("what") != .text("distance") ? [] : kind.others }
+  /// The settings that name another object and are looked at: Measure needs one only for a distance, Sweep for a profile of one's own, and
+  /// Loft and Quads do without.
+  public var asks: [String] {
+    let does = switch kind {
+    case .measure: value("what") == .text("distance")
+    case .sweep: value("profile") == .text("own")
+    case .loft, .quads: value("with") != .text("")
+    default: true
+    }
+    return does ? kind.others : []
+  }
   /// The other objects that it names.
   public var others: [String] {
     asks.compactMap { setting in
@@ -178,6 +201,13 @@ extension OperationKind {
       number("depth", "Depth", 0.0001...10_000, "m", 1, "Along z."),
       whole("columns", "Columns", 1...1999, 1, "Faces along x."),
       whole("rows", "Rows", 1...1999, 1, "Faces along z."),
+    ])
+    case .curve: return source("Curve", [
+      Setting("points", "Points", .places(2...Self.mostCurvePoints, far, unit: "m"), .numbers([-1, 0, 0, -0.35, 0.5, 0, 0.35, 0, 0, 1, 0.5, 0]),
+              "The places that the curve goes through, one after the other."),
+      choice("way", "Way", ["smooth", "straight"], "smooth", "Round through the points, or straight from one to the next."),
+      flag("closed", "Closed", false, "Goes on from the last point to the first."),
+      whole("segments", "Segments", 1...128, 12, "Smooth: straight pieces from one point to the next."),
     ])
     case .subdivide: return step("Subdivide", .shape, picks: [Socket("creases", "Creases", .pick)], [
       whole("levels", "Levels", 0...5, 1, "Each level cuts every face into one for each of its corners and rounds the shape."),
@@ -307,6 +337,50 @@ extension OperationKind {
       number("at", "At", far, "m", 0, "Where on the axis it is cut."),
       choice("keep", "Keep", ["positive", "negative"], "negative", "The side that stays."),
       flag("fill", "Fill", true, "Closes the cut with a face."),
+    ])
+    case .sweep: return step("Sweep", .curves, picks: [only, mask, with], gives: [faces], [
+      choice("profile", "Profile", ["round", "box", "own"], "round", "What is drawn along the curve; own is another curve."),
+      Setting("with", "Curve", .text, .text(""), "The object whose curve is the profile, by its id."),
+      flag("hide", "Hide It", true, "The profile's object is not drawn on its own."),
+      number("radius", "Radius", 0.0001...10_000, "m", 0.03, "Round: from the middle to the surface."),
+      whole("sides", "Sides", 3...512, 16, "Round: faces around it."),
+      number("width", "Width", 0.0001...10_000, "m", 0.1, "Box: from side to side."),
+      number("height", "Height", 0.0001...10_000, "m", 0.05, "Box: from bottom to top."),
+      number("scale", "Scale", 0.0001...1000, "", 1, "Own: how large the profile is drawn."),
+      number("end", "At the End", 0...100, "", 1, "How wide it is at the far end, beside the near one."),
+      number("twist", "Twist", -36_000...36_000, "°", 0, "How far it turns about the curve from end to end."),
+      flag("caps", "Caps", true, "Closes both ends."),
+    ])
+    case .revolve: return step("Revolve", .curves, gives: [faces], [
+      axis, vector("center", "Centre", far, "m", .zero, "A point on the axis it goes around."),
+      number("angle", "Angle", -360...360, "°", 360, "How far round it goes."),
+      whole("segments", "Segments", 3...2048, 48, "Faces on the way round."),
+      flag("caps", "Caps", true, "Closes what is open: the ends of the curve go straight to the axis."),
+    ])
+    case .loft: return step("Loft", .curves, picks: [with], gives: [faces], [
+      Setting("with", "Curve", .text, .text(""), "The object whose curve comes next, by its id; empty when all of them come in here."),
+      flag("hide", "Hide It", true, "The other curve's object is not drawn on its own."),
+      whole("segments", "Segments", 1...256, 8, "Rows of faces from one curve to the next."),
+      choice("way", "Way", ["smooth", "straight"], "smooth", "Round through all of the curves, or straight from one to the next."),
+      flag("loop", "Back to the First", false, "Goes on from the last curve to the first; it needs three."),
+      flag("caps", "Caps", true, "Closes the first and the last curve, when they are closed ones."),
+    ])
+    case .reduce: return step("Reduce", .remake, picks: [only, mask], [
+      number("share", "Keep", 0.0001...1, "", 0.5, "The part of the faces that stays, counted in triangles. Those that show least go first."),
+    ])
+    case .remesh: return step("Remesh", .remake, [
+      number("cell", "Cell", 0.0001...1000, "m", 0.03, "How large the new faces are. What is finer is lost, and what is closer together grows into one."),
+      flag("sharp", "Keep Edges", true, "Sharp edges stay sharp; without it they are rounded off."),
+    ])
+    case .shell: return step("Shell", .remake, picks: [mask], gives: [faces], [
+      number("thickness", "Thickness", 0.0001...10_000, "m", 0.03, "How thick the wall is."),
+      choice("side", "Side", ["inside", "outside", "both"], "inside", "Where the wall grows from the surface."),
+    ])
+    case .quads: return step("Quads", .remake, picks: [with], [
+      number("edge", "Edge", 0.0001...1000, "m", 0.05, "How long the sides of the new faces are."),
+      flag("edges", "Follow Edges", true, "The rows run along the edges that show as sharp."),
+      Setting("with", "Along", .text, .text(""), "An object whose curves the rows follow too, by its id; empty for none."),
+      flag("hide", "Hide It", true, "The object with the curves is not drawn on its own."),
     ])
     case .unwrap: return step("Unwrap", .uv, [
       number("angle", "Seams Above", 1...90, "°", 66, "Faces that turn away more than this from their piece begin another."),

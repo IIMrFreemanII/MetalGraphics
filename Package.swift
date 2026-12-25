@@ -165,7 +165,7 @@ let package = Package(
     .target(name: "MetalGraphicsNodes", swiftSettings: swiftSettings),
     // Operations on polygon meshes, one after another and worked out again when something changes. No Metal. Optimised in
     // debug builds, as the machines are. docs/Operations.md.
-    .target(name: "MetalGraphicsGeometry", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+    .target(name: "MetalGraphicsGeometry", dependencies: ["MetalGraphicsNodes", "MetalGraphicsQuads", "ProfilerRuntime"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
     .testTarget(name: "MetalGraphicsGeometryTests", dependencies: ["MetalGraphicsGeometry", "MetalGraphicsNodes"], swiftSettings: swiftSettings),
     // Lays quads over a surface along its form. Optimised in debug builds, as the machines are: it solves for hundreds of
     // thousands of numbers. docs/QuadLayout.md.

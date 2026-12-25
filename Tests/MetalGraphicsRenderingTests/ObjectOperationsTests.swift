@@ -43,6 +43,66 @@ final class ObjectOperationsTests: XCTestCase {
     XCTAssertEqual(object.mesh?.indices.count, 24 * 6)
   }
 
+  func testAnObjectShowsItselfUpToAStep() throws {
+    var object = SceneObject(shape: .cube), graph = GeometryGraph.list()
+    try graph.insert(.subdivide)
+    let first = try graph.insert(.quads)
+    try object.setOperations(graph)
+    let result = try XCTUnwrap(object.workOut(GeometryCook(), at: "subdivide"))
+    XCTAssertNil(result.steps[first])
+    XCTAssertEqual(result.mesh.faceCount, 24)
+    XCTAssertEqual(object.mesh?.indices.count, 24 * 6)
+    XCTAssertEqual(object.operations?.graph, graph, "the list is what it was")
+  }
+
+  func testAnObjectThatIsOnlyACurve() throws {
+    let cook = GeometryCook()
+    var line = SceneObject(shape: .cube, name: "Line")
+    var graph = GeometryGraph.list(from: .curve)
+    try line.setOperations(graph)
+    XCTAssertTrue(try XCTUnwrap(line.workOut(cook)).mesh.isCurve)
+    XCTAssertEqual(line.shape, .cube)
+    let first = try XCTUnwrap(line.operations?.curve)
+    XCTAssertTrue(RenderScene(objects: [line]).hiddenByOperations.contains(line.id), "nothing to draw")
+    XCTAssertEqual(try JSONDecoder().decode(SceneObject.self, from: JSONEncoder().encode(line)), line)
+    var kept = line
+    kept.bakeOperations()
+    XCTAssertEqual(kept, line, "there is no mesh to keep")
+
+    // Another object goes along it, or draws it along its own.
+    var star = SceneObject(shape: .cube, name: "Star")
+    try star.setOperations(.list(from: .curve))
+    var sweep = GeometryGraph.list(from: .other)
+    try sweep.set("other", "with", .text(line.id.uuidString))
+    try sweep.insert(.sweep)
+    try star.setOperations(sweep)
+    try star.workOut(cook, among: [line, star])
+    XCTAssertNil(star.operations?.curve)
+    XCTAssertNotNil(star.mesh)
+    let links = star.links(among: [line, star])
+    try graph.set("curve", "closed", .flag(true))
+    try line.setOperations(graph)
+    try line.workOut(cook)
+    XCTAssertNotEqual(line.operations?.curve, first)
+    XCTAssertNotEqual(star.links(among: [line, star]), links, "who uses it has to be worked out again")
+
+    let steps = graph
+    graph = steps
+    try graph.insert(.sweep)
+    try line.setOperations(graph)
+    try line.workOut(cook)
+    XCTAssertNil(line.operations?.curve)
+    XCTAssertFalse(RenderScene(objects: [line]).hiddenByOperations.contains(line.id))
+    // One with a mesh of its own cannot use a curve as if it were a shape.
+    try line.setOperations(steps)
+    try line.workOut(cook)
+    var block = SceneObject(shape: .cube, name: "Block"), cut = GeometryGraph.list()
+    try cut.insert(.subtract)
+    try cut.set("subtract", "with", .text(line.id.uuidString))
+    try block.setOperations(cut)
+    XCTAssertThrowsError(try block.workOut(cook, among: [line, block])) { XCTAssertTrue($0.localizedDescription.contains("only a curve"), $0.localizedDescription) }
+  }
+
   func testAnotherStart() throws {
     var object = try lump()
     try object.setOperations(list(.subdivide))

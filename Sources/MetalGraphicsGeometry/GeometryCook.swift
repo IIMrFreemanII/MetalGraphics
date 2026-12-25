@@ -247,6 +247,7 @@ public final class GeometryCook: Sendable {
         let sides = step.meshes.mapValues(take)
         var note: String?
         let (x, found, brought) = try input(step.node.kind.copies ? wires.named(step.node) : step.node, before.mesh, step.picks, step.masks, other: sides["with"]?.mesh, note: { note = $0 })
+        try step.node.kind.checkCurves(x)
         var mesh = try Profiler.zone("geometry step") { try step.node.kind == .object ? start() : step.node.kind.perform(x, marks: step.marks) }
         switch step.node.kind {
         case .scatter: copies += try Profiler.zone("scatter") { try x.scattered() }
@@ -462,6 +463,16 @@ extension OperationKind {
   /// Changes where the mesh is, or what it is made of; not only what is written on it.
   var movesMesh: Bool { definition.group != .uv && definition.group != .values }
 
+  /// Throws when it has to do with a curve and needs a surface.
+  func checkCurves(_ x: OperationInput) throws {
+    if isStep, x.mesh.isCurve, !takesCurves, !keepsCurves {
+      throw GeometryFault("This is still a curve. Put Sweep, Revolve, Loft or Fill before it.")
+    }
+    if x.other?.isCurve == true, ![.merge, .sweep, .loft, .quads, .other].contains(self) {
+      throw GeometryFault("The other object is only a curve, without a surface.", isOther: true)
+    }
+  }
+
   /// The work of one step. `object` is the caller's: it has the mesh.
   func perform(_ x: OperationInput, marks: [String] = []) throws -> PolyMesh {
     switch self {
@@ -470,6 +481,7 @@ extension OperationKind {
     case .cylinder: try PolyMesh.cylinder(x)
     case .torus: try PolyMesh.torus(x)
     case .grid: try PolyMesh.grid(x)
+    case .curve: try PolyMesh.curve(x)
     case .subdivide: try x.mesh.subdivided(x, creases: x.picks["creases"])
     case .smooth: try x.mesh.smoothed(x)
     case .normals: x.mesh.sharpened(x)
@@ -499,6 +511,13 @@ extension OperationKind {
     case .blend: try x.mesh.blended(x)
     case .merge: try x.mesh.merged(x)
     case .clip: try x.mesh.clipped(x)
+    case .sweep: try x.mesh.swept(x)
+    case .revolve: try x.mesh.revolved(x)
+    case .loft: try x.mesh.lofted(x)
+    case .reduce: try x.mesh.reduced(x)
+    case .remesh: try x.mesh.remeshed(x)
+    case .shell: try x.mesh.shelled(x)
+    case .quads: try x.mesh.inQuads(x)
     case .unwrap: try x.mesh.unwrapped(x)
     case .project: try x.mesh.projected(x)
     case .expression, .measure, .transfer: try x.mesh.withValues(x)

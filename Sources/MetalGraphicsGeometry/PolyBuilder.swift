@@ -10,6 +10,9 @@ public struct PolyBuilder {
   private var cornerThird: [Int: (from: Int32, part: Float)] = [:]
   private var starts: [Int32] = [0], faceIDs: [UInt64] = [], faceFrom: [Int32] = [], isMade: [Bool] = []
 
+  /// The curves of the new mesh, by its own points. Those of the old one are not taken along by themselves.
+  public var lines: [PolyLine] = []
+
   public init(_ mesh: PolyMesh) { self.mesh = mesh }
 
   /// A point of the old mesh, or a new one `part` of the way from it to another. Returns its number.
@@ -73,6 +76,7 @@ public struct PolyBuilder {
   public func finished(sharpening: Bool = false) -> PolyMesh {
     var out = PolyMesh(positions: positions, corners: corners, starts: starts, pointIDs: pointIDs, faceIDs: faceIDs)
     out.sharpAngle = mesh.sharpAngle
+    out.lines = lines
     func mixed(_ column: PolyColumn, _ from: [SIMD2<Int32>], _ part: [Float]) -> PolyColumn {
       let w = column.kind.width
       var values = [Float](repeating: 0, count: from.count * w)

@@ -23,7 +23,7 @@ public struct PolyOutline: Sendable {
       soft.append(Soft(ends: topology.edges[e], place: mesh.positions[Int(topology.edges[e].x)], one: one, two: two))
     }
     self.soft = soft
-    sharp = Self.chained(hard)
+    sharp = Self.chained(hard) + mesh.lines.map { $0.isClosed ? $0.points + [$0.points[0]] : $0.points }
   }
 
   /// Lines through several places each, a closed one with its first place again at the end. `eye` is a place, or without
@@ -38,7 +38,7 @@ public struct PolyOutline: Sendable {
   }
 
   /// Edges one after another where just two of them meet.
-  private static func chained(_ edges: [SIMD2<Int32>]) -> [[Int32]] {
+  static func chained(_ edges: [SIMD2<Int32>]) -> [[Int32]] {
     var at = [Int32: [Int]]()
     for (e, ends) in edges.enumerated() {
       at[ends.x, default: []].append(e)

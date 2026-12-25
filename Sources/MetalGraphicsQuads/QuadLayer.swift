@@ -77,8 +77,10 @@ public enum QuadLayer {
   /// - Parameters:
   ///   - edge: the length of a quad's edge.
   ///   - log: says what each step did, for a test or a tool.
+  ///   - goOn: called between the steps; what it throws ends the work.
   public static func lay(
-    points: [SIMD3<Double>], faces: [[Int]], edge: Double, guides: QuadGuides, log: ((String) -> Void)? = nil
+    points: [SIMD3<Double>], faces: [[Int]], edge: Double, guides: QuadGuides, log: ((String) -> Void)? = nil,
+    goOn: () throws -> Void = {}
   ) throws -> QuadSurface {
     let whole = try TriangleMesh(points: points, faces: faces)
     let size = whole.area.reduce(0, +).squareRoot()
@@ -93,7 +95,7 @@ public enum QuadLayer {
       var number = [Int32](repeating: -1, count: whole.triangles.count)
       for (i, f) in piece.faces.enumerated() { number[Int(f)] = Int32(i) }
       let own = lines.flatMap { $0.parts(in: number) }
-      let laid = try lay(piece.mesh, lines: own, rings: guides.rings, edge: edge, log: log)
+      let laid = try lay(piece.mesh, lines: own, rings: guides.rings, edge: edge, log: log, goOn: goOn)
       let first = Int32(result.points.count)
       result.breaks += laid.breaks.map { $0 + result.points.count }
       result.points += laid.points
@@ -102,13 +104,15 @@ public enum QuadLayer {
     return result
   }
 
-  static func lay(_ mesh: TriangleMesh, lines: [GuideLine], rings: [QuadGuides.Rings], edge: Double, log: ((String) -> Void)?) throws -> QuadSurface {
+  static func lay(_ mesh: TriangleMesh, lines: [GuideLine], rings: [QuadGuides.Rings], edge: Double, log: ((String) -> Void)?,
+                  goOn: () throws -> Void = {}) throws -> QuadSurface {
     // The rows are planned on a softened copy, so that the small jags a mesher leaves along crisp edges do not turn them; the
     // points settle on the surface itself. Guides that pull hard against each other make more breaks than the quads have
     // room for: then they give way a little, and the copy is softened further.
     for (ease, rounds) in [(1, 8), (0.7, 8), (0.45, 20), (0.25, 40)] {
       var clock = ContinuousClock.now
-      func lap(_ what: String) {
+      func lap(_ what: String) throws {
+        try goOn()
         guard let log else { return }
         let now = ContinuousClock.now
         log("\(what), \(now - clock)")
@@ -116,16 +120,16 @@ public enum QuadLayer {
       }
       let soft = mesh.softened(rounds)
       guard let directions = Directions(soft, lines: lines, rings: rings, edge: edge, ease: ease) else { log?("no directions"); continue }
-      lap("directions: \(directions.breaks.count) breaks")
+      try lap("directions: \(directions.breaks.count) breaks")
       guard var grid = WholeGrid(soft, directions, lines: lines, edge: edge) else { log?("no grid"); continue }
-      lap("grid: \(grid.folded) triangles folded")
+      try lap("grid: \(grid.folded) triangles folded")
       grid.unfold()
-      lap("unfolded: \(grid.folded) left")
+      try lap("unfolded: \(grid.folded) left")
       guard grid.folded == 0, let read = grid.read(), read.closed(like: mesh) else { log?("eased"); continue }
-      lap("read: \(read.quads.count) quads")
+      try lap("read: \(read.quads.count) quads")
       var settled = Settling(mesh, read, lines: lines, edge: edge)
       settled.run()
-      lap("settled: \(settled.turned) corners turned")
+      try lap("settled: \(settled.turned) corners turned")
       return QuadSurface(points: settled.points, quads: read.quads, breaks: read.breaks)
     }
     throw QuadLayingError.unlaid
