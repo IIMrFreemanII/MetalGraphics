@@ -88,6 +88,8 @@ let face = view.element(at: point, .face)                                  // or
 let box = view.elements(in: a, b, .edge)                                   // whose middle shows inside the box
 let loop = edited.topology.loop(from: edge, in: edited.mesh)
 let words = edited.mesh.names(of: box, edited.topology)                    // for a Group's "picked"
+let ways = edited.mesh.slideWays(box, edited.topology, forward: true)      // where Slide takes each point: an arrow's direction
+let found = try edited.mesh.picked(by: group)                              // what a Group's rule picks of this mesh
 
 var marks = SceneMarks(edited, transform: object.transform.matrix)
 (marks.pick, marks.hovered, marks.showsPoints) = (box, .init(.edge, 3), false)

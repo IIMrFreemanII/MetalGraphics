@@ -35,6 +35,33 @@ final class LoopTests: XCTestCase {
     XCTAssertEqual(sides.loop(from: inside, in: flat).count, 3)
   }
 
+  func testSlideWaysAreWhereSlideGoes() throws {
+    let cube = box(half, 4), topology = PolyTopology(cube)
+    let start = try edge(cube) { $0.y == 0 && $1.y == 0 }
+    var pick = PolyPick(.edge, Array(repeating: false, count: topology.edges.count))
+    for e in topology.loop(from: start, in: cube) { pick.members[e] = true }
+    let ways = [true, false].map { cube.slideWays(pick, topology, forward: $0) }
+    for way in ways {
+      XCTAssertEqual(way.count, 16)
+      for (_, v) in way { XCTAssertEqual(abs(v.y), 0.25, accuracy: 1e-6) }
+      XCTAssertEqual(Set(way.values.map { $0.y > 0 }).count, 1, "all to one side")
+    }
+    XCTAssertNotEqual(ways[0].first!.value.y > 0, ways[1].first!.value.y > 0)
+    for (amount, side) in [(0.5, 0), (-0.5, 1)] {
+      let slid = try done(.slide, cube, ["amount": .number(amount)], only: pick)
+      for p in cube.positions.indices {
+        XCTAssertLessThan(simd_distance(slid.positions[p], cube.positions[p] + (ways[side][p] ?? .zero) / 2), 1e-6)
+      }
+    }
+  }
+
+  func testAGroupSaysWhatItPicks() throws {
+    let cube = box(half), topology = PolyTopology(cube)
+    let names = cube.names(of: PolyPick(.face, (0..<6).map { $0 == 2 }), topology)
+    let group = GeometryNode(id: "g", kind: .group, settings: ["of": .text("faces"), "rule": .text("picked"), "picked": .words(names)])
+    XCTAssertEqual(try cube.picked(by: group).members, (0..<6).map { $0 == 2 })
+  }
+
   func testLoopCut() throws {
     let cube = box(half), upright = cube.edges { $0.y != $1.y && $0.x < 0 && $0.z < 0 && $1.x < 0 && $1.z < 0 }
     XCTAssertEqual(upright.count, 1)

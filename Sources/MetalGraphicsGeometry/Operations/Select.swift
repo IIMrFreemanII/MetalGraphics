@@ -79,6 +79,9 @@ extension PolyMesh {
     return (pick, report)
   }
 
+  /// What a Group with these settings picks of this mesh.
+  public func picked(by group: GeometryNode) throws -> PolyPick { try picked(by: OperationInput(group, self) { try Task.checkCancellation() }).0 }
+
   private func faceNormals() -> [SIMD3<Float>] {
     (0..<faceCount).map { f in
       let area = areaVector(f), length = simd_length(area)

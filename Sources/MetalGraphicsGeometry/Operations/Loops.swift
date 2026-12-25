@@ -160,12 +160,21 @@ extension PolyMesh {
   func slid(_ x: OperationInput) throws -> PolyMesh {
     let amount = min(0.999, max(-0.999, x.float("amount")))
     guard amount != 0, let pick = x.picks["only"], pick.members.contains(true) else { return self }
-    let topology = PolyTopology(self), edges = pick.to(.edge, in: self, topology).members
-    var at = [Int32: [Int]]()
+    let topology = PolyTopology(self), edges = pick.to(.edge, in: self, topology)
+    guard edges.members.contains(true) else { throw GeometryFault("Pick the edges that slide.") }
+    var out = self
+    for (p, way) in slideWays(edges, topology, forward: amount > 0) { out.positions[p] += way * abs(amount) }
+    return out
+  }
+
+  /// How far the points of picked edges go until they reach their neighbours, all to the same side: the one that Slide goes to above 0
+  /// when `forward`, else the other one.
+  public func slideWays(_ pick: PolyPick, _ topology: PolyTopology, forward: Bool) -> [Int: SIMD3<Float>] {
+    let edges = pick.members
+    var at = [Int32: [Int]](), ways = [Int: SIMD3<Float>]()
     for (e, ends) in topology.edges.enumerated() where edges[e] { at[ends.x, default: []].append(e); at[ends.y, default: []].append(e) }
-    guard !at.isEmpty else { throw GeometryFault("Pick the edges that slide.") }
     // Every edge gets a direction, the same all along a chain, so that they all go to the same side.
-    var corner = [Int: Int](), out = self
+    var corner = [Int: Int]()
     for e in topology.edges.indices where edges[e] && corner[e] == nil {
       var chain = [e]
       let first = Int(topology.cornerOf[e]), t = Int(topology.twin[first])
@@ -185,7 +194,7 @@ extension PolyMesh {
     for (p, both) in at where both.count <= 2 {
       var rails: Set<Int32> = []
       for e in both {
-        let c = corner[e]!, side = amount > 0 ? c : Int(topology.twin[c])
+        let c = corner[e]!, side = forward ? c : Int(topology.twin[c])
         guard side >= 0 else { continue }
         if corners[side] == p {
           let before = face(Int(topology.faceOf[side])).first { Int(topology.next[$0]) == side }!
@@ -197,9 +206,9 @@ extension PolyMesh {
       }
       guard !rails.isEmpty else { continue }
       let goal = rails.sorted().reduce(SIMD3<Float>.zero) { $0 + positions[Int($1)] } / Float(rails.count)
-      out.positions[Int(p)] += (goal - positions[Int(p)]) * abs(amount)
+      ways[Int(p)] = goal - positions[Int(p)]
     }
-    return out
+    return ways
   }
 
   func bridged(_ x: OperationInput) throws -> PolyMesh {
