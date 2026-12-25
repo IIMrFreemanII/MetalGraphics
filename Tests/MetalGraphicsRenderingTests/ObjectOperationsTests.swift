@@ -122,4 +122,75 @@ final class ObjectOperationsTests: XCTestCase {
     XCTAssertTrue(PolyTopology(whole).isClosed)
     XCTAssertEqual(whole.columns[PolyMesh.hard]?.values, Array(repeating: 1, count: 12))
   }
+
+  /// A cube, a pin through its side, and a step of the cube that names the pin.
+  private func pair(_ kind: OperationKind = .subtract) throws -> [SceneObject] {
+    var cube = SceneObject(shape: .cube, name: "Cube"), pin = SceneObject(shape: .cube, name: "Pin")
+    pin.transform = SceneTransform(position: [0.5, 0, 0], scale: [0.5, 0.5, 0.5])
+    var graph = GeometryGraph.list()
+    let step = try graph.insert(kind)
+    try graph.set(step, "with", .text(pin.id.uuidString))
+    try cube.setOperations(graph)
+    return [cube, pin]
+  }
+
+  func testAStepUsesAnotherObjectWhereItIs() throws {
+    var scene = try pair()
+    let cook = GeometryCook()
+    XCTAssertEqual(try XCTUnwrap(scene[0].workOut(cook, among: scene)).mesh.volume, 1 - 0.5 * 0.5 * 0.25, accuracy: 1e-6)
+    let links = scene[0].links(among: scene)
+    XCTAssertNotNil(links)
+    // Both moved together: nothing to work out.
+    for i in 0..<2 { scene[i].transform.position += [0, 2, 0] }
+    XCTAssertEqual(scene[0].links(among: scene), links)
+    scene[1].transform.position.x = 0.25
+    XCTAssertNotEqual(scene[0].links(among: scene), links)
+    XCTAssertEqual(try scene[0].result(cook, among: scene).mesh.volume, 1 - 0.125, accuracy: 1e-6)
+    // Mirrored, turned and larger is still a solid.
+    scene[1].transform = SceneTransform(position: [0.3, 2.1, 0], rotation: [10, 20, 30], scale: [-0.4, 0.5, 0.6])
+    scene[0].transform.scale = [2, 1, 1]
+    let result = try scene[0].result(cook, among: scene).mesh
+    XCTAssertTrue(PolyTopology(result).isClosed)
+    XCTAssertLessThan(result.volume, 1)
+    XCTAssertGreaterThan(result.volume, 0.8)
+    // Its own steps count.
+    let before = scene[0].links(among: scene)
+    try scene[1].setOperations(list(.subdivide))
+    try scene[1].workOut(cook, among: scene)
+    XCTAssertNotEqual(scene[0].links(among: scene), before)
+  }
+
+  func testWhatIsUsedUpIsHidden() throws {
+    var scene = RenderScene.starter
+    scene.objects = try pair()
+    XCTAssertEqual(scene.hiddenByOperations, [scene.objects[1].id])
+    XCTAssertEqual(scene.objects[0].usedObjects, [scene.objects[1].id])
+    var graph = scene.objects[0].operations!.graph
+    try graph.set("subtract", "hide", .flag(false))
+    try scene.objects[0].setOperations(graph)
+    XCTAssertEqual(scene.hiddenByOperations, [])
+    try graph.set("subtract", "hide", .flag(true))
+    try graph.turn("subtract", on: false)
+    try scene.objects[0].setOperations(graph)
+    XCTAssertEqual(scene.hiddenByOperations, [])
+  }
+
+  func testWhatCannotBeUsed() throws {
+    var scene = try pair()
+    func message(_ body: () throws -> Void) -> String {
+      do { try body() } catch { return (error as? StepFault)?.fault.message ?? "\(error)" }
+      return "no error"
+    }
+    XCTAssertEqual(message { _ = try scene[0].result(GeometryCook(), among: [scene[0]]) }, "The other object is gone. Choose another one.")
+    var graph = GeometryGraph.list()
+    let step = try graph.insert(.union)
+    try graph.set(step, "with", .text(scene[0].id.uuidString))
+    try scene[1].setOperations(graph)
+    XCTAssertTrue(scene[0].needs(scene[0].id, among: scene))
+    // The pin cannot be made: what is shown of it is used.
+    XCTAssertEqual(try scene[0].result(GeometryCook(), among: scene).mesh.volume, 1 - 0.5 * 0.5 * 0.25, accuracy: 1e-6)
+    try graph.set(step, "with", .text(scene[1].id.uuidString))
+    try scene[1].setOperations(graph)
+    XCTAssertEqual(message { _ = try scene[1].result(GeometryCook(), among: scene) }, "Pin cannot use itself.")
+  }
 }

@@ -6,9 +6,15 @@ public struct GeometryFault: LocalizedError, Equatable, Sendable {
   public let message: String
   /// Where on the mesh, when it can be said.
   public let place: SIMD3<Float>?
-  public init(_ message: String, at place: SIMD3<Float>? = nil) {
+  /// The edges without a face on one side, where that is the fault: two ends each.
+  public let open: [SIMD3<Float>]
+  /// It is the other object's fault, not that of the shape itself.
+  public let isOther: Bool
+  public init(_ message: String, at place: SIMD3<Float>? = nil, open: [SIMD3<Float>] = [], isOther: Bool = false) {
     self.message = message
     self.place = place
+    self.open = open
+    self.isOther = isOther
   }
   public var errorDescription: String? { message }
 }

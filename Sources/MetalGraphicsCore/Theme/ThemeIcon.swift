@@ -101,6 +101,8 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
   /// 14 × 14, stroked: an arrow up out of a slab, a square in a square, a square cut in two, two bars joined, and a pentagon: what is
   /// done to the faces of a mesh.
   case extrude, inset, loopCut, bridge, fill
+  /// 14 × 14, stroked: a square with one corner cut off.
+  case bevel
 
   /// The icon's markup.
   public var svg: String {
@@ -304,6 +306,8 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
       Self.stroked(14, 14, "M2.2 1.7 V12.3 M11.8 1.7 V12.3 M2.2 5 H11.8 M2.2 9 H11.8", width: 1.2, rounded: true)
     case .fill:
       Self.stroked(14, 14, "M7 1.6 L12.4 5.5 L10.3 11.9 H3.7 L1.6 5.5 Z", width: 1.2, rounded: true)
+    case .bevel:
+      Self.stroked(14, 14, "M1.7 12.3 V7 L7 1.7 H12.3 V12.3 Z", width: 1.2, rounded: true)
     case .pickPoints:
       """
       <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">\
@@ -361,7 +365,7 @@ extension AnimatedGlyph {
   /// `play`, `pause`, `stepForward`, `stepBack`, `rewind`, `record`, `nodes`, `timeline`, `study`, `orbit`, `zoomIn`,
   /// `zoomOut`, `minus`, `braces`, `mirror`, `reset`, `key`, `keyFilled`, `expand`, `loop`, `playBack`,
   /// `figure`, `columns`, `speaker`, `speakerOff`, `grip`, `eye`, `clock`, `warning`, `pickFaces`, `pickEdges`, `pickPoints`, `extrude`, `inset`,
-  /// `loopCut`, `bridge` and `fill` do not yet.
+  /// `loopCut`, `bridge`, `fill` and `bevel` do not yet.
   public init?(matching icon: ThemeIcon) {
     self.init(rawValue: "\(icon)")
   }

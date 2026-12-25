@@ -52,7 +52,7 @@ extension PolyMesh {
   }
 
   /// What lies on the positive side, cut along the plane. Returns the sides of its points too.
-  private func cut(_ given: [Float], _ axis: Int, _ at: Float, _ x: OperationInput) throws -> (PolyMesh, [Float]) {
+  func cut(_ given: [Float], _ axis: Int, _ at: Float, _ x: OperationInput) throws -> (PolyMesh, [Float]) {
     guard given.contains(where: { $0 < 0 }) else { return (self, given) }
     let topology = PolyTopology(self)
     var builder = PolyBuilder(self), sides = [Float]()

@@ -249,6 +249,7 @@ public struct OrbitCamera: Equatable, Sendable {
     let (origin, ray) = self.ray(at: point, viewportSize: viewportSize)
     var nearest: Float = .infinity
     var picked: UUID?
+    let hidden = hidden.union(scene.hiddenByOperations)
     for object in scene.objects where object.effect == nil && !hidden.contains(object.id) {
       let inverse = object.transform.matrix.inverse
       let o = inverse * SIMD4(origin, 1)
