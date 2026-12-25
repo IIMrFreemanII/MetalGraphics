@@ -15,14 +15,14 @@ final class MeshRays: Sendable {
   static func of(_ mesh: SceneMesh) -> MeshRays {
     let key = mesh.id as NSUUID
     if let rays = made.object(forKey: key) { return rays }
-    let rays = MeshRays(mesh)
+    let rays = MeshRays(mesh.positions, mesh.indices)
     made.setObject(rays, forKey: key)
     return rays
   }
 
-  private init(_ mesh: SceneMesh) {
-    boxes = mesh.positions.withUnsafeBufferPointer { positions in
-      mesh.indices.withUnsafeBufferPointer { indices in
+  init(_ positions: [SIMD3<Float>], _ indices: [UInt32]) {
+    boxes = positions.withUnsafeBufferPointer { positions in
+      indices.withUnsafeBufferPointer { indices in
         stride(from: 0, to: indices.count, by: Self.run).map { first in
           var low = SIMD3<Float>(repeating: .infinity), high = -low, i = first
           let end = min(first + Self.run, indices.count)
@@ -40,18 +40,20 @@ final class MeshRays: Sendable {
     }
   }
 
-  /// How far along `d` from `o` the ray first meets the mesh these were made for.
-  func hit(_ mesh: SceneMesh, _ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
-    var closest = Float.infinity
+  /// How far along `d` from `o` the ray first meets the mesh these were made for, and in which triangle. What lies further than
+  /// `limit` does not count.
+  func hit(_ positions: [SIMD3<Float>], _ indices: [UInt32], _ o: SIMD3<Float>, _ d: SIMD3<Float>,
+           limit: Float = .infinity) -> (distance: Float, triangle: Int)? {
+    var closest = limit, triangle = -1
     for (i, box) in boxes.enumerated() {
       let a = (box.low - o) / d, b = (box.high - o) / d
       let enters = simd_min(a, b).max(), leaves = simd_max(a, b).min()
       if enters > min(leaves, closest) || leaves < 0 { continue }
       let first = i * Self.run
-      if let t = SceneMesh.hit(mesh.positions, mesh.indices, first..<min(first + Self.run, mesh.indices.count), o, d) {
-        closest = min(closest, t)
+      if let hit = SceneMesh.nearest(positions, indices, first..<min(first + Self.run, indices.count), o, d), hit.distance < closest {
+        (closest, triangle) = hit
       }
     }
-    return closest.isFinite ? closest : nil
+    return triangle >= 0 ? (closest, triangle) : nil
   }
 }

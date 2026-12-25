@@ -98,6 +98,9 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
   case warning
   /// 12 × 12: a square filled, with one thick side, and with dots at its corners: picked faces, edges and points of a mesh.
   case pickFaces, pickEdges, pickPoints
+  /// 14 × 14, stroked: an arrow up out of a slab, a square in a square, a square cut in two, two bars joined, and a pentagon: what is
+  /// done to the faces of a mesh.
+  case extrude, inset, loopCut, bridge, fill
 
   /// The icon's markup.
   public var svg: String {
@@ -291,6 +294,16 @@ public enum ThemeIcon: String, CaseIterable, Sendable {
       <path d="M1.5 1.5 H10.5 V10.5 H1.5 Z" fill="none" stroke="currentColor" stroke-width="0.8"/>\
       <path d="M0.8 1.1 H3.2 V10.9 H0.8 Z" fill="currentColor"/></svg>
       """
+    case .extrude:
+      Self.stroked(14, 14, "M7 7.5 V1.8 M4.6 4.2 L7 1.8 L9.4 4.2 M2 9.5 H12 V12.3 H2 Z", width: 1.2, rounded: true)
+    case .inset:
+      Self.stroked(14, 14, "M1.7 1.7 H12.3 V12.3 H1.7 Z M4.8 4.8 H9.2 V9.2 H4.8 Z", width: 1.2, rounded: true)
+    case .loopCut:
+      Self.stroked(14, 14, "M1.7 1.7 H12.3 V12.3 H1.7 Z M7 1.7 V12.3", width: 1.2, rounded: true)
+    case .bridge:
+      Self.stroked(14, 14, "M2.2 1.7 V12.3 M11.8 1.7 V12.3 M2.2 5 H11.8 M2.2 9 H11.8", width: 1.2, rounded: true)
+    case .fill:
+      Self.stroked(14, 14, "M7 1.6 L12.4 5.5 L10.3 11.9 H3.7 L1.6 5.5 Z", width: 1.2, rounded: true)
     case .pickPoints:
       """
       <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12">\
@@ -347,7 +360,8 @@ extension AnimatedGlyph {
   /// `refresh` do; `layers`, `inspector`, `sun`, `photo`, `ellipsis`, `sparkle`, `shading`, `compare`, `save`,
   /// `play`, `pause`, `stepForward`, `stepBack`, `rewind`, `record`, `nodes`, `timeline`, `study`, `orbit`, `zoomIn`,
   /// `zoomOut`, `minus`, `braces`, `mirror`, `reset`, `key`, `keyFilled`, `expand`, `loop`, `playBack`,
-  /// `figure`, `columns`, `speaker`, `speakerOff`, `grip`, `eye`, `clock`, `warning`, `pickFaces`, `pickEdges` and `pickPoints` do not yet.
+  /// `figure`, `columns`, `speaker`, `speakerOff`, `grip`, `eye`, `clock`, `warning`, `pickFaces`, `pickEdges`, `pickPoints`, `extrude`, `inset`,
+  /// `loopCut`, `bridge` and `fill` do not yet.
   public init?(matching icon: ThemeIcon) {
     self.init(rawValue: "\(icon)")
   }

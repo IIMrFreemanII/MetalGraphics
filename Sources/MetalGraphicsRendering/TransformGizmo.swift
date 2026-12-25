@@ -159,7 +159,8 @@ public struct TransformGizmo: Sendable {
     return tangentSign * simd_dot(point - start, screenDirection) / Self.radius
   }
 
-  private static func eulerDegrees(_ quaternion: simd_quatf, near original: SIMD3<Float>) -> SIMD3<Float> {
+  /// The angles of a rotation as `SceneTransform` holds them: of all that say the same, those nearest to `original`.
+  public static func eulerDegrees(_ quaternion: simd_quatf, near original: SIMD3<Float>) -> SIMD3<Float> {
     let m = simd_float3x3(quaternion.normalized)
     let toDegrees: Float = 180 / .pi
     let cosY = hypot(m.columns.0.x, m.columns.0.y)

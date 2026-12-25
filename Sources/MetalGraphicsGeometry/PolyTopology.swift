@@ -10,6 +10,8 @@ public struct PolyTopology: Sendable {
   public private(set) var twin: [Int32]
   /// How many faces meet at each edge.
   public private(set) var faces: [Int32] = []
+  /// The first corner whose way to the next one runs along each edge.
+  public private(set) var cornerOf: [Int32] = []
   /// The face of each corner.
   public private(set) var faceOf: [Int32]
   /// The next corner of the same face.
@@ -58,6 +60,7 @@ public struct PolyTopology: Sendable {
     self.edgeOf = edgeOf
     self.twin = twin
     self.faces = faces
+    cornerOf = firstCorner
     self.faceOf = faceOf
     self.next = next
   }

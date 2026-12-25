@@ -79,6 +79,9 @@ extension PolyMesh {
     return (pick, report)
   }
 
+  /// What a Group with these settings picks of this mesh.
+  public func picked(by group: GeometryNode) throws -> PolyPick { try picked(by: OperationInput(group, self) { try Task.checkCancellation() }).0 }
+
   private func faceNormals() -> [SIMD3<Float>] {
     (0..<faceCount).map { f in
       let area = areaVector(f), length = simd_length(area)
@@ -87,7 +90,7 @@ extension PolyMesh {
   }
 
   /// A point or face by its identity, an edge by those of its two points.
-  private func named(by words: [String], _ domain: PolyDomain, _ topology: PolyTopology) -> PolyPick {
+  public func named(by words: [String], _ domain: PolyDomain, _ topology: PolyTopology) -> PolyPick {
     if domain == .edge {
       var wanted = Set<SIMD2<UInt64>>()
       for word in words {
@@ -101,6 +104,19 @@ extension PolyMesh {
     }
     let wanted = Set(words.compactMap(PolyID.read))
     return PolyPick(domain, (domain == .point ? pointIDs : faceIDs).map(wanted.contains))
+  }
+
+  /// What `named` finds again: the identities of what a pick holds, in the order of the mesh.
+  public func names(of pick: PolyPick, _ topology: PolyTopology) -> [String] {
+    pick.members.indices.lazy.filter { pick.members[$0] }.map { i in
+      switch pick.domain {
+      case .point: return PolyID.text(self.pointIDs[i])
+      case .edge:
+        let a = self.pointIDs[Int(topology.edges[i].x)], b = self.pointIDs[Int(topology.edges[i].y)]
+        return PolyID.text(min(a, b)) + "-" + PolyID.text(max(a, b))
+      default: return PolyID.text(self.faceIDs[i])
+      }
+    }
   }
 
   private func facing(_ x: OperationInput, _ domain: PolyDomain, _ topology: PolyTopology) throws -> PolyPick {
@@ -120,8 +136,8 @@ extension PolyMesh {
     return PolyPick(domain, normals.map { $0 != .zero && simd_dot($0, way) >= limit })
   }
 
-  /// One row more: points across edges, edges and faces that share a point.
-  private func grown(_ pick: PolyPick, _ topology: PolyTopology) -> PolyPick {
+  /// A pick and one row more: points across edges, edges and faces that share a point.
+  public func grown(_ pick: PolyPick, _ topology: PolyTopology) -> PolyPick {
     var out = pick
     if pick.domain == .point {
       for edge in topology.edges where pick.members[Int(edge.x)] || pick.members[Int(edge.y)] {

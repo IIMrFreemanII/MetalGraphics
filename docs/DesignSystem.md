@@ -163,7 +163,7 @@ The shapes the design canvas draws, in the library. Each has a story in the Stor
   `stepForward`, `stepBack`, `rewind` and `record`, `nodes`, `timeline`, `study`, `orbit`, `braces`, `zoomIn`,
   `zoomOut`, `minus`, and a rig's `mirror`, `reset`, `key`, `keyFilled`, `expand`, `loop`, `playBack`, `figure`,
   `columns`, `speaker` and `speakerOff`, and a list of steps' `grip`, `eye`, `clock`, `warning`, `pickFaces`, `pickEdges` and
-  `pickPoints` among them), SVGs baked once into the atlas and tinted like text.
+  `pickPoints`, and a modelling bar's `extrude`, `inset`, `loopCut`, `bridge` and `fill` among them), SVGs baked once into the atlas and tinted like text.
 - **`AnimatedIcon(.folder)`**: the 63 animated glyphs (`AnimatedGlyph`) of the Claude Design
   template "Animated icons": its 56 (chevrons, folder, document, trash, bell, lock, eye,
   play/pause, sort, splits, sidebars, the Swift and file-type documents, language badges…) and

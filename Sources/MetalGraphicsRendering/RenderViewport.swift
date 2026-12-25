@@ -134,6 +134,8 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   private var manipulating = false
   private var flying = false
   public private(set) var isNavigating = false
+  /// How many presses in a row the last one was: 2 for a double click. Read it in `onSelection`, `onPick` or `onBeginManipulation`.
+  public private(set) var clickCount = 1
 
   private func setNavigating(_ value: Bool) {
     guard value != self.isNavigating else { return }
@@ -242,6 +244,7 @@ public final class RenderViewport: UIRenderableElement, Hittable, CanvasInputTar
   private func press(_ down: Bool, input: Input) {
     let point = input.mousePosition
     if down {
+      self.clickCount = max(1, input.clickCount)
       self.pressOrigin = point
       self.lastPoint = point
       self.dragged = false

@@ -21,7 +21,7 @@ func timed<R>(_ name: StaticString, _ body: () throws -> R) rethrows -> R {
   #endif
 }
 
-private struct RenderFailure: LocalizedError {
+struct RenderFailure: LocalizedError {
   let message: String
   init(_ message: String) { self.message = message }
   var errorDescription: String? { message }
@@ -110,6 +110,8 @@ public struct SceneDrawOptions: Equatable, Sendable {
   public var grid: Bool
   /// nil draws no outline.
   public var selection: SceneSelectionStyle? = SceneSelectionStyle()
+  /// The mesh that is worked on by hand: its edges and what is picked of it.
+  public var marks: SceneMarks?
   /// Objects that are not drawn and cast no shadow or reflection. They stay in the scene, so hiding and
   /// showing them prepares no geometry again.
   public var hidden: Set<UUID> = []
@@ -342,6 +344,7 @@ public final class SceneGPU {
   private var denoiser: StudioDenoiser?
   private var failedFXSize: SIMD2<Int>?
   private var selectionPipeline: (any MTLComputePipelineState)?
+  private var markPass: MarkPass?
   private var outlinePipelines: (classify: any MTLComputePipelineState, outline: any MTLComputePipelineState)?
   private var cache: StudioResources?
 
@@ -990,14 +993,18 @@ public final class SceneGPU {
       try drawOutline(scene: scene, camera: camera, selected: selected, primaryIDs: primaryIDs, selectedIDs: selectedIDs,
                       hovered: hovered, style: style, top: top, color: color, slot: slot)
     }
+    if let marks = options.marks, let depth = slot.depth {
+      if markPass == nil { markPass = try MarkPass(device, defaultLibrary) }
+      try markPass!.draw(marks, camera: camera, color: color, depth: depth, command: slot.command, table: slot.table) { slot.use($0) }
+    }
 
     slot.residency.commit()
     slot.command.endCommandBuffer()
     let commit = MTL4CommitOptions()
     let timing = self.timing
-    commit.addFeedbackHandler { [slot, pipeline, depthState, studio, richStudio, reliefPipelines, denoiser] feedback in
+    commit.addFeedbackHandler { [slot, pipeline, depthState, studio, richStudio, reliefPipelines, denoiser, markPass] feedback in
       // Metal 4 command buffers do not retain referenced objects.
-      withExtendedLifetime((pipeline, depthState, studio, richStudio, reliefPipelines, denoiser)) {}
+      withExtendedLifetime((pipeline, depthState, studio, richStudio, reliefPipelines, denoiser, markPass)) {}
       let elapsed = (feedback.gpuEndTime - feedback.gpuStartTime) * 1000
       #if MG_PROFILER
       if Profiler.isRecording {

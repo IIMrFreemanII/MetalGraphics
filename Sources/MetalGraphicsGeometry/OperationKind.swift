@@ -6,7 +6,7 @@ import simd
 public enum OperationCargo: String, Sendable { case mesh, pick }
 
 /// How the operations are sorted in the Add menu.
-public enum OperationGroup: String, CaseIterable, Sendable { case source, shape, bend, `repeat`, uv, select, output
+public enum OperationGroup: String, CaseIterable, Sendable { case source, shape, faces, bend, `repeat`, uv, select, output
   public var title: String { self == .uv ? "UV" : rawValue.capitalized }
 }
 
@@ -16,6 +16,7 @@ public enum OperationKind: String, Codable, WiredKind {
   public typealias Group = OperationGroup
   case object, cube, sphere, cylinder, torus, grid
   case subdivide, smooth, normals, flip
+  case extrude, inset, bridge, loopCut, slide, fill, weld, dissolve, delete
   case transform, twist, bend, taper, lattice, noise
   case mirror, array
   case unwrap, project
@@ -107,6 +108,34 @@ extension OperationKind {
       number("angle", "Sharp Above", 0...180, "°", 30, "Faces that meet at more than this show an edge between them."),
     ])
     case .flip: return step("Flip", .shape, [])
+    case .extrude: return step("Extrude", .faces, picks: [only], [
+      number("distance", "Distance", far, "m", 0.1, "How far the faces go out; below 0 they go in."),
+      whole("segments", "Segments", 1...256, 1, "Rows of faces along the way."),
+      flag("each", "Each by Itself", false, "Every face goes its own way, with sides all round."),
+    ])
+    case .inset: return step("Inset", .faces, picks: [only], [
+      number("distance", "Distance", 0...10_000, "m", 0.05, "How wide the new rim is. It stops by itself before edges cross."),
+      flag("each", "Each by Itself", false, "Every face gets a rim of its own."),
+    ])
+    case .bridge: return step("Bridge", .faces, picks: [only], [
+      whole("segments", "Segments", 1...256, 1, "Rows of faces from one end to the other."),
+      number("curve", "Curve", 0...10, "", 1, "How strongly it leaves the ends straight out; 0 is a straight line, 2 about half a circle over two faces side by side."),
+      whole("turn", "Turn", -2048...2048, 0, "So many points further round, when the ends meet twisted."),
+    ])
+    case .loopCut: return step("Loop Cut", .faces, picks: [only], [
+      whole("cuts", "Cuts", 1...256, 1, "New loops across the picked edges, all along the strips of quads there."),
+      number("slide", "Slide", 0...1, "", 0.5, "Where they lie between their neighbours; 0.5 is the middle."),
+    ])
+    case .slide: return step("Slide", .faces, picks: [only], [
+      number("amount", "Amount", -1...1, "", 0, "How far the picked edges go towards their neighbours, to one side or the other."),
+    ])
+    case .fill: return step("Fill", .faces, picks: [only], [])
+    case .weld: return step("Weld", .faces, picks: [only], [
+      choice("way", "Way", ["near", "one"], "near", "Points that lie close together, or all of the pick in its middle."),
+      number("distance", "Distance", 0...10, "m", 0.001, "Near: points closer than this become one."),
+    ])
+    case .dissolve: return step("Dissolve", .faces, picks: [only], [])
+    case .delete: return step("Delete", .faces, picks: [only], [])
     case .transform: return step("Transform", .bend, picks: [only], [
       vector("move", "Move", far, "m", .zero, "How far along each axis."),
       vector("turn", "Turn", -36_000...36_000, "°", .zero, "Around x, then y, then z."),

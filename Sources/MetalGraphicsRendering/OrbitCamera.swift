@@ -230,24 +230,23 @@ public struct OrbitCamera: Equatable, Sendable {
     return target + right * (ndc.x * half * viewportSize.x / viewportSize.y) - up * (ndc.y * half)
   }
 
+  /// From where, and which way, one looks at a point of the viewport, counted from its top left.
+  public func ray(at point: SIMD2<Float>, viewportSize: SIMD2<Float>) -> (origin: SIMD3<Float>, direction: SIMD3<Float>) {
+    let ndc = 2 * point / viewportSize - 1, slope = tan(fov * 0.5), aspect = viewportSize.x / viewportSize.y
+    if projection == .orthographic {
+      let halfHeight = distance * slope
+      return (position + right * (ndc.x * halfHeight * aspect) - up * (ndc.y * halfHeight), -backward)
+    }
+    return (position, simd_normalize(-backward + right * (ndc.x * slope * aspect) - up * ndc.y * slope))
+  }
+
   /// The nearest primitive under a point in the viewport's top-left coordinate system, and the
   /// world point of its surface there. Objects that stand for an effect have no surface.
   public func hit(at point: SIMD2<Float>, viewportSize: SIMD2<Float>,
                   scene: RenderScene, hiding hidden: Set<UUID> = []) -> (id: UUID, point: SIMD3<Float>)? {
     guard viewportSize.min() > 0, point.min() >= 0,
           point.x < viewportSize.x, point.y < viewportSize.y else { return nil }
-    let ndc = 2 * point / viewportSize - 1
-    let slope = tan(fov * 0.5)
-    let aspect = viewportSize.x / viewportSize.y
-    let ray: SIMD3<Float>, origin: SIMD3<Float>
-    if projection == .orthographic {
-      let halfHeight = distance * slope
-      ray = -backward
-      origin = position + right * (ndc.x * halfHeight * aspect) - up * (ndc.y * halfHeight)
-    } else {
-      ray = simd_normalize(-backward + right * (ndc.x * slope * aspect) - up * ndc.y * slope)
-      origin = position
-    }
+    let (origin, ray) = self.ray(at: point, viewportSize: viewportSize)
     var nearest: Float = .infinity
     var picked: UUID?
     for object in scene.objects where object.effect == nil && !hidden.contains(object.id) {
