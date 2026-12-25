@@ -723,11 +723,17 @@ static float fades(int3 at,constant Step& u) {
   float3 near=smoothstep(float3(0),float3(1),min(low,high));
   return near.x*near.y*near.z;
 }
+// So many bits after the first of a number are kept. What a picture leaves out nobody sees, and without it the picture packs well.
+static float rounded(float x,uint bits) {
+  uint last=1u<<(23-bits);
+  return as_type<float>((as_type<uint>(x)+last/2)&~(last-1));
+}
 kernel void show(In s [[texture(0)]],Out bricks [[texture(1)]],device const Brick* list [[buffer(1)]],constant Step& u [[buffer(0)]],uint3 g [[thread_position_in_grid]]) {
   Brick b=list[g.z/34];
   int3 at=b.at.xyz+int3(g.x,g.y,g.z%34)-1;
   float x=shows(at,u) ? s.read(uint3(at)).y : 0;
-  bricks.write(half4(max(x*fades(at,u),0.f)),b.to.xyz+uint3(g.x,g.y,g.z%34));
+  x=max(x*fades(at,u),0.f);
+  bricks.write(half4(x<2e-5f ? 0 : rounded(x,6)),b.to.xyz+uint3(g.x,g.y,g.z%34));
 }
 // What of a flame can be seen: how many kelvins its soot has, how many grams of that there are in a cubic metre, and how many megawatts burn there.
 //
@@ -748,6 +754,8 @@ kernel void showFire(In s [[texture(0)]],In props [[texture(1)]],Out fire [[text
     burns*=smoothstep(0.2f,1.f,sheet)*smoothstep(GLOWS-100,GLOWS+200,p.w)*fades(at,u);
     is.yz=burns*float2(u.glow.y*smoothstep(0.1f,0.5f,old)*smoothstep(900.f,1250.f,p.w),1);
   }
+  // How hot it is counts where it burns, and only roughly right beside it.
+  is=float3(rounded(is.x,is.z>0 ? 8 : 6),rounded(max(is.y,0.f),6),rounded(max(is.z,0.f),6));
   fire.write(half4(half3(is),0),b.fire.xyz+uint3(g.x,g.y,g.z%34));
 }
 kernel void showMost(texture3d<float> bricks [[texture(0)]],Out most [[texture(1)]],texture3d<ushort,access::write> pages [[texture(2)]],
@@ -763,6 +771,46 @@ kernel void showMost(texture3d<float> bricks [[texture(0)]],Out most [[texture(1
 kernel void showNothing(Out most [[texture(1)]],texture3d<ushort,access::write> pages [[texture(2)]],uint3 g [[thread_position_in_grid]]) {
   most.write(half4(0),g);
   if(all(g%4==0)) pages.write(ushort4(0),g/4);
+}
+
+// How fast the air goes, on average over 4 cells a side.
+kernel void showSpeed(In v [[texture(0)]],Out speeds [[texture(1)]],device const Brick* list [[buffer(1)]],uint3 g [[thread_position_in_grid]]) {
+  uint3 to=uint3(list[g.z/8].at.xyz)/4+uint3(g.x,g.y,g.z%8);
+  float3 sum=0;
+  for(uint k=0;k<64;k++) sum+=v.read(4*to+uint3(k&3,(k>>2)&3,k>>4)).xyz;
+  sum/=64;
+  speeds.write(half4(half3(sign(sum)*float3(rounded(abs(sum.x),6),rounded(abs(sum.y),6),rounded(abs(sum.z),6))),0),to);
+}
+kernel void showStill(Out speeds [[texture(0)]],uint3 g [[thread_position_in_grid]]) { speeds.write(half4(0),g); }
+
+// A picture as it is a moment later: everything goes on along the speed that it has.
+struct Later {
+  float4 cells;  // of the box, and how many cells something goes at 1 m/s
+  float4 wind;
+};
+// What a picture holds at `p`, in cells from the corner of the box. `which` is 0 for smoke and 1 for flames.
+static float4 held(In bricks,texture3d<ushort> pages,float3 p,uint which,float4 nothing) {
+  int3 blocks=int3(pages.get_width(),pages.get_height(),pages.get_depth());
+  // The cell more that bricks have all around says how it is just outside of the box.
+  if(any(p<-1) || any(p>float3(BLOCK*blocks)+1)) return nothing;
+  int3 at=clamp(int3(floor(p/BLOCK)),int3(0),blocks-1);
+  uint page=pages.read(uint3(at))[which];
+  if(page==0) return nothing;
+  uint i=page-1;
+  float3 q=34*float3(i%8,i/8%8,i/64)+1+p-float3(BLOCK*at);
+  return bricks.sample(LINEAR,q/float3(sizeOf(bricks)));
+}
+static float3 whence(uint3 g,device const Brick* list,In speeds,constant Later& u) {
+  float3 p=float3(list[g.z/34].at.xyz+int3(g.x,g.y,g.z%34))-0.5f;
+  return p-u.cells.w*(speeds.sample(LINEAR,p/u.cells.xyz).xyz+u.wind.xyz);
+}
+kernel void moveSmoke(In bricks [[texture(0)]],texture3d<ushort> pages [[texture(1)]],In speeds [[texture(2)]],Out out [[texture(3)]],
+  constant Later& u [[buffer(0)]],device const Brick* list [[buffer(1)]],uint3 g [[thread_position_in_grid]]) {
+  out.write(half4(held(bricks,pages,whence(g,list,speeds,u),0,0).x),list[g.z/34].to.xyz+uint3(g.x,g.y,g.z%34));
+}
+kernel void moveFire(In bricks [[texture(0)]],texture3d<ushort> pages [[texture(1)]],In speeds [[texture(2)]],Out out [[texture(3)]],
+  constant Later& u [[buffer(0)]],device const Brick* list [[buffer(1)]],uint3 g [[thread_position_in_grid]]) {
+  out.write(half4(held(bricks,pages,whence(g,list,speeds,u),1,float4(AROUND,0,0,0))),list[g.z/34].fire.xyz+uint3(g.x,g.y,g.z%34));
 }
 
 // Three patterns that repeat after 64 cells, each with waves of 8 cells and shorter, around 0.

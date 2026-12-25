@@ -7,6 +7,9 @@ import simd
 /// It lies in bricks of 32 cells a side with one more cell all around, so that a picture can be read between them. `pages` says for each
 /// block of the box which brick it has, counted from 1, or 0 for none. `most` says how dense the smoke is at most, for each 8 cells. Flames lie in bricks
 /// of their own, and where there may be some, `pages` and `most` have a second number for them.
+///
+/// Its numbers are rounded, always in the same way: smoke to 1.6%, the kelvins of flames to 0.4%. So a picture that was kept on disk is the same bit for bit
+/// as one that was just made, and takes little room there.
 public final class AirVolume: Equatable, @unchecked Sendable {
   /// Cells along a side of a brick, with those around it.
   public static let brick = 34
@@ -24,6 +27,10 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   /// How many kelvins the soot in the flames has, how many grams of it there are in a cubic metre, and how many megawatts burn in it. Nil for smoke without
   /// fire.
   public var fire: (any MTLTexture)? { memory.fire }
+  /// How fast the air goes on average in each 4 cells, in m/s and without the wind. Only where it was asked for: `AirMover` needs it.
+  public var speeds: (any MTLTexture)? { memory.speeds }
+  /// The wind that goes with `speeds`, in m/s.
+  public let wind: SIMD3<Float>
   /// How many bricks there are.
   public let count: Int
   /// How many of flames.
@@ -36,18 +43,19 @@ public final class AirVolume: Equatable, @unchecked Sendable {
 
   struct Memory: @unchecked Sendable {
     let bricks, pages, most: any MTLTexture
-    let fire: (any MTLTexture)?
-    var all: [any MTLTexture] { [bricks, pages, most] + (fire.map { [$0] } ?? []) }
-    private static func room(_ texture: any MTLTexture) -> Int { texture.depth / AirVolume.brick * AirVolume.row * AirVolume.row }
-    /// Whether it is large enough for so much, and not much too large.
-    func fits(_ room: Int, _ fires: Int?) -> Bool {
-      func fits(_ texture: any MTLTexture, _ room: Int) -> Bool { Self.room(texture) >= room && Self.room(texture) <= 4 * room + 128 }
-      guard fits(bricks, room), (fire == nil) == (fires == nil) else { return false }
+    let fire, speeds: (any MTLTexture)?
+    var all: [any MTLTexture] { [bricks, pages, most] + [fire, speeds].compactMap { $0 } }
+    private static func room(_ texture: any MTLTexture) -> Int { texture.width * texture.height * texture.depth / (AirVolume.brick * AirVolume.brick * AirVolume.brick) }
+    /// Whether it is large enough for so much of a box, and not much too large.
+    func fits(_ cells: SIMD3<Int>, _ room: Int, _ fires: Int?, moves: Bool) -> Bool {
+      func fits(_ texture: any MTLTexture, _ room: Int) -> Bool { Self.room(texture) >= room && Self.room(texture) <= 2 * room + 16 }
+      guard pages.width == cells.x / 32, pages.height == cells.y / 32, pages.depth == cells.z / 32, fits(bricks, room), (fire == nil) == (fires == nil),
+            (speeds != nil) == moves else { return false }
       return fire.map { fits($0, fires!) } ?? true
     }
 
-    /// `fires` is nil for smoke without fire.
-    init(_ cells: SIMD3<Int>, room: Int, fires: Int?, device: any MTLDevice) throws {
+    /// `fires` is nil for smoke without fire. `moves` makes room for the speeds.
+    init(_ cells: SIMD3<Int>, room: Int, fires: Int?, moves: Bool = false, device: any MTLDevice) throws {
       func texture(_ format: MTLPixelFormat, _ size: SIMD3<Int>) throws -> any MTLTexture {
         let shape = MTLTextureDescriptor()
         (shape.textureType, shape.pixelFormat, shape.storageMode, shape.usage) = (.type3D, format, .shared, [.shaderRead, .shaderWrite])
@@ -58,12 +66,14 @@ public final class AirVolume: Equatable, @unchecked Sendable {
       func bricks(_ format: MTLPixelFormat, _ room: Int) throws -> any MTLTexture {
         let side = AirVolume.brick, row = AirVolume.row, layers = max(1, (room + row * row - 1) / (row * row))
         guard layers * side <= 2048 else { throw EffectError("There is too much smoke to show.") }
-        return try texture(format, [side * row, side * row, side * layers])
+        // Little smoke takes little room, for many pictures of it are kept.
+        return try texture(format, [side * row, side * (layers > 1 ? row : max(1, (room + row - 1) / row)), side * layers])
       }
       self.bricks = try bricks(.r16Float, room)
       fire = try fires.map { try bricks(.rgba16Float, $0) }
       pages = try texture(fires == nil ? .r16Uint : .rg16Uint, cells / 32)
       most = try texture(fires == nil ? .r16Float : .rg16Float, cells / 8)
+      speeds = moves ? try texture(.rgba16Float, cells / 4) : nil
     }
     /// Where a brick lies, counted from 0.
     static func place(_ index: Int) -> SIMD3<Int> {
@@ -72,8 +82,9 @@ public final class AirVolume: Equatable, @unchecked Sendable {
     }
   }
 
-  init(_ box: AirBox, _ memory: Memory, count: Int, fires: Int, ready: (event: any MTLSharedEvent, value: UInt64)?, release: @escaping @Sendable (Memory) -> Void) {
-    (origin, cell, cells) = (box.origin, box.cell, box.cells)
+  init(origin: SIMD3<Float>, cell: Float, cells: SIMD3<Int>, _ memory: Memory, count: Int, fires: Int, wind: SIMD3<Float> = .zero,
+       ready: (event: any MTLSharedEvent, value: UInt64)? = nil, release: (@Sendable (Memory) -> Void)? = nil) {
+    (self.origin, self.cell, self.cells, self.wind) = (origin, cell, cells, wind)
     self.memory = memory
     (self.count, self.fires) = (count, fires)
     self.ready = ready
@@ -81,9 +92,10 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   }
 
   /// Smoke that a function gives, in grams for each cubic metre: `density` is asked for the middle of every cell of the box. `fire` gives flames: the kelvins
-  /// of their soot, the grams of it and the megawatts that burn, both for each cubic metre.
-  public init(_ box: AirBox, on device: any MTLDevice, density: (SIMD3<Float>) -> Float, fire: ((SIMD3<Float>) -> SIMD3<Float>)? = nil) throws {
-    (origin, cell, cells) = (box.origin, box.cell, box.cells)
+  /// of their soot, the grams of it and the megawatts that burn, both for each cubic metre. `speed` says how fast the air goes, in m/s.
+  public init(_ box: AirBox, on device: any MTLDevice, density: (SIMD3<Float>) -> Float, fire: ((SIMD3<Float>) -> SIMD3<Float>)? = nil,
+              speed: ((SIMD3<Float>) -> SIMD3<Float>)? = nil) throws {
+    (origin, cell, cells, wind) = (box.origin, box.cell, box.cells, .zero)
     (ready, release) = (nil, nil)
     let n = box.cells, blocks = n / 32, count = blocks.x * blocks.y * blocks.z
     func values<T>(_ value: (SIMD3<Float>) -> T) -> [T] {
@@ -115,7 +127,7 @@ public final class AirVolume: Equatable, @unchecked Sendable {
     let smoke = packed(values { Float16(max(0, density($0))) }, 0) { $0 }
     let flames = fire.map { fire in packed(values { p -> SIMD4<Float16> in SIMD4(SIMD4(fire(p), 0)) }, SIMD4(293, 0, 0, 0)) { max($0.y, $0.z) } }
     (self.count, fires) = (smoke.bricks.count, flames?.bricks.count ?? 0)
-    memory = try Memory(n, room: max(1, smoke.bricks.count), fires: flames.map { max(1, $0.bricks.count) }, device: device)
+    memory = try Memory(n, room: max(1, smoke.bricks.count), fires: flames.map { max(1, $0.bricks.count) }, moves: speed != nil, device: device)
     func put<T>(_ values: [T], _ texture: any MTLTexture, _ at: SIMD3<Int>, _ size: SIMD3<Int>) {
       let row = size.x * MemoryLayout<T>.stride
       values.withUnsafeBytes {
@@ -132,6 +144,13 @@ public final class AirVolume: Equatable, @unchecked Sendable {
       put(smoke.most, memory.most, .zero, blocks &* 4)
     }
     for (i, brick) in smoke.bricks.enumerated() { put(brick, memory.bricks, Memory.place(i), SIMD3(repeating: Self.brick)) }
+    if let speed, let texture = memory.speeds {
+      let m = n / 4
+      let values = (0..<m.x * m.y * m.z).map { i -> SIMD4<Float16> in
+        SIMD4(SIMD4(speed(box.origin + 4 * box.cell * (SIMD3(Float(i % m.x), Float(i / m.x % m.y), Float(i / (m.x * m.y))) + 0.5)), 0))
+      }
+      put(values, texture, .zero, m)
+    }
   }
 
   deinit { release?(memory) }
@@ -146,13 +165,12 @@ final class VolumePool: @unchecked Sendable {
   private let lock = NSLock()
   private var rest = [AirVolume.Memory]()
 
-  func take(_ cells: SIMD3<Int>, room: Int, fires: Int?, device: any MTLDevice) throws -> AirVolume.Memory {
+  func take(_ cells: SIMD3<Int>, room: Int, fires: Int?, moves: Bool = false, device: any MTLDevice) throws -> AirVolume.Memory {
     lock.lock()
     let last = rest.popLast()
     lock.unlock()
-    if let last, last.fits(room, fires) { return last }
-    // Smoke that grows would need more each time.
-    return try AirVolume.Memory(cells, room: room + room / 4, fires: fires.map { $0 + $0 / 4 }, device: device)
+    if let last, last.fits(cells, room, fires, moves: moves) { return last }
+    return try AirVolume.Memory(cells, room: room, fires: fires, moves: moves, device: device)
   }
   func put(_ memory: AirVolume.Memory) {
     lock.lock()
