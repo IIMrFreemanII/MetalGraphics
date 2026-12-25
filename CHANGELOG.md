@@ -50,6 +50,12 @@ and `third`. A setting can be turned from outside by a name (`ObjectOperations.e
 (`asset`), and a graph may be empty (`isEmpty`). `SceneObject.changeOperations(_:)` changes all of it at once. **Breaking:** a `switch` over
 `OperationKind`, `OperationGroup` or `OperationCargo` needs the new cases.
 
+Curves and remaking: a list can start from a `curve`; `sweep`, `revolve` and `loft` make surfaces of curves (`PolyMesh.lines`), and `reduce`,
+`remesh`, `quads` and `shell` make the same shape in other faces. An object may be only a curve: `ObjectOperations.curve`, and it is not drawn.
+`OperationKind.isSlow` marks a step that an app should not work out while a slider moves. `QuadLayer.lay` takes `goOn`, to end it early.
+**Breaking:** `OperationGroup` has `curves` and `remake`, `OperationKind` the steps above, and `WiredSetting.Kind` has `places`: any number of
+points. A `switch` over them needs the new cases.
+
 ### Tables, menus and fields
 
 - `TableColumn.headerColor(_:)` and `.onHeaderTap(_:)`: a coloured title, and a click on it where the column does not sort.

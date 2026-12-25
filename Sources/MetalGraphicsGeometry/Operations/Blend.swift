@@ -116,9 +116,7 @@ extension PolyMesh {
     try other.checkClosed(isOther: true)
     let radius = x.double("radius"), cell = x.double("cell"), a = bounds, b = other.bounds
     let low = SIMD3<Double>(simd_min(a.min, b.min)) - cell * 2.37 - radius / 4, high = SIMD3<Double>(simd_max(a.max, b.max)) + cell * 2 + radius / 4
-    let wanted = ((high - low) / cell).rounded(.up) + 1
-    guard wanted.x * wanted.y * wanted.z <= Double(Self.mostCells) else { throw GeometryFault("The cells are too small for a shape of this size. Make them larger.") }
-    let n = SIMD3<Int>(Int(wanted.x), Int(wanted.y), Int(wanted.z))
+    let grid = try CellGrid(from: low, to: high, cell: cell), n = grid.count
     let one = Distance(self), two = Distance(other)
     try x.goOn()
 
@@ -150,28 +148,61 @@ extension PolyMesh {
       }
     }
     try x.goOn()
+    var out = try grid.skin(depth, x).mesh
+    out.sharpAngle = 180
+    return out
+  }
+}
 
-    // A point in every cell that the skin goes through, in the middle of where it cuts the cell's sides; a face across every side cut.
-    var number = [Int: Int32](), positions = [SIMD3<Float>](), ids = [UInt64](), corners = [Int32](), starts: [Int32] = [0]
+/// Cells of one size side by side, with a depth at each of their corners: below 0 is inside.
+struct CellGrid {
+  let low: SIMD3<Double>, cell: Double
+  /// Corners along each axis.
+  let count: SIMD3<Int>
+  var row: Int { count.x }
+  var slice: Int { count.x * count.y }
+
+  init(from low: SIMD3<Double>, to high: SIMD3<Double>, cell: Double) throws {
+    let wanted = ((high - low) / cell).rounded(.up) + 1
+    guard wanted.x * wanted.y * wanted.z <= Double(PolyMesh.mostCells) else { throw GeometryFault("The cells are too small for a shape of this size. Make them larger.") }
+    (self.low, self.cell) = (low, cell)
+    count = SIMD3<Int>(Int(wanted.x), Int(wanted.y), Int(wanted.z))
+  }
+
+  func place(_ i: Int, _ j: Int, _ k: Int) -> SIMD3<Double> { low + SIMD3(Double(i), Double(j), Double(k)) * cell }
+
+  /// Where the skin cuts the sides of a cell.
+  func cuts(_ depth: [Float], _ at: Int) -> [SIMD3<Double>] {
+    let i = at % row, j = at % slice / row, k = at / slice
+    var out = [SIMD3<Double>]()
+    func side(_ from: SIMD3<Int>, _ axis: Int) {
+      var to = from
+      to[axis] += 1
+      let p = depth[(k + from.z) * slice + (j + from.y) * row + i + from.x], q = depth[(k + to.z) * slice + (j + to.y) * row + i + to.x]
+      guard (p < 0) != (q < 0) else { return }
+      var place = SIMD3<Double>(from)
+      place[axis] += Double(p / (p - q))
+      out.append(place)
+    }
+    for u in 0...1 { for v in 0...1 { side([0, u, v], 0); side([u, 0, v], 1); side([u, v, 0], 2) } }
+    return out
+  }
+
+  /// A point in every cell that the skin goes through, in the middle of where it cuts the cell's sides; a face across every side cut.
+  /// `cells` has the cell of each point. A point where two skins touch is there twice, and only then more often than `cells` says.
+  func skin(_ depth: [Float], _ x: OperationInput) throws -> (mesh: PolyMesh, cells: [Int]) {
+    let n = count, slice = slice, row = row
+    var number = [Int: Int32](), positions = [SIMD3<Float>](), ids = [UInt64](), cells = [Int](), corners = [Int32](), starts: [Int32] = [0]
     func point(_ i: Int, _ j: Int, _ k: Int) -> Int32 {
       let at = k * slice + j * row + i
       if let old = number[at] { return old }
-      var sum = SIMD3<Double>.zero, count = 0.0
-      func side(_ from: SIMD3<Int>, _ axis: Int) {
-        var to = from
-        to[axis] += 1
-        let p = depth[(k + from.z) * slice + (j + from.y) * row + i + from.x], q = depth[(k + to.z) * slice + (j + to.y) * row + i + to.x]
-        guard (p < 0) != (q < 0) else { return }
-        var place = SIMD3<Double>(from)
-        place[axis] += Double(p / (p - q))
-        sum += place
-        count += 1
-      }
-      for u in 0...1 { for v in 0...1 { side([0, u, v], 0); side([u, 0, v], 1); side([u, v, 0], 2) } }
+      var sum = SIMD3<Double>.zero, many = 0.0
+      for place in cuts(depth, at) { sum += place; many += 1 }
       let new = Int32(positions.count)
       number[at] = new
-      positions.append(SIMD3<Float>(low + (SIMD3(Double(i), Double(j), Double(k)) + sum / count) * cell))
+      positions.append(SIMD3<Float>(low + (SIMD3(Double(i), Double(j), Double(k)) + sum / many) * cell))
       ids.append(PolyID.made(by: x.operation, from: PolyID.number(at)))
+      cells.append(at)
       return new
     }
     for k in 1..<n.z - 1 {
@@ -190,12 +221,11 @@ extension PolyMesh {
         }
       }
     }
-    try Self.checkSize(positions.count)
+    try PolyMesh.checkSize(positions.count)
     guard starts.count > 1 else { throw GeometryFault("The cells are larger than the shape. Make them smaller.") }
     var out = PolyMesh(positions: positions, corners: corners, starts: starts, pointIDs: ids)
     out.faceIDs = (0..<out.faceCount).map { PolyID.made(by: x.operation, from: ids[Int(corners[4 * $0])], $0) }
-    out.sharpAngle = 180
     let topology = PolyTopology(out)
-    return topology.isClosed ? out : out.parted(topology, by: x.operation)
+    return (topology.isClosed ? out : out.parted(topology, by: x.operation), cells)
   }
 }

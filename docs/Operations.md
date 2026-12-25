@@ -50,12 +50,14 @@ done and why; `StepReport` says how many points and faces each gave, how long it
 
 | Group | Steps |
 |---|---|
-| Source | **Object** (its own mesh), **Cube**, **Sphere**, **Cylinder**, **Torus**, **Grid**, **Other Object** |
+| Source | **Object** (its own mesh), **Cube**, **Sphere**, **Cylinder**, **Torus**, **Grid**, **Curve**, **Other Object** |
 | Shape | **Subdivide** (Catmull and Clark, with sharp edges), **Smooth**, **Normals**, **Flip** |
 | Faces | **Extrude**, **Inset**, **Bridge**, **Loop Cut**, **Slide**, **Bevel**, **Fill**, **Weld**, **Dissolve**, **Delete** |
 | Bend | **Transform**, **Twist**, **Bend**, **Taper**, **Lattice**, **Noise** |
 | Repeat | **Mirror** (cuts at the mirror and joins there), **Array** (in a line or around an axis), **Scatter** and **Copy** (other objects, on the surface) |
 | Combine | **Union**, **Subtract**, **Intersect**, **Blend**, **Merge** with another object; **Clip** at a plane |
+| Curves | **Sweep**, **Revolve**, **Loft**: surfaces made of curves; **Fill** makes a face of a closed one |
+| Remake | **Reduce**, **Remesh**, **Quads**, **Shell** |
 | UV | **Unwrap**, **Project** |
 | Values | **Expression**, **Measure**, **Transfer** |
 | Select | **Group**: by hand, or by a rule (facing, inside a box, sharper than, open edges, random, larger than, a named group) |
@@ -145,6 +147,38 @@ again by itself: compare `links` after a change. `GeometryCook.cook` alone takes
 
 `PolyOutline` gives the lines to draw for an object that is not rendered: its sharp edges and its rim from where one looks.
 
+## Curves
+
+A mesh may hold curves (`PolyMesh.lines`): lines through some of its points that no face has been made of. **Curve** starts a list with one, round
+or straight through the places of its setting `points` (`.numbers`, x, y and z of one after the other, 2 to 1000 of them); every place keeps its
+identity when others come after it.
+
+```swift
+var graph = GeometryGraph.list(from: .curve)
+try graph.set("curve", "points", .numbers([0, 0, 0,  0.5, 0.3, 0,  1, 0, 0.2]))
+try graph.insert(.sweep)                      // a cable
+```
+
+- Steps that move, repeat or merge things take curves along, those that need faces refuse with "This is still a curve": then Sweep, Revolve, Loft
+  or Fill comes before them.
+- **Sweep** draws a circle, a box or another object's curve along each of them, or along the edges that its **Only** picks. It turns no more than the
+  curve does, meets in the middle at corners, and a closed one meets itself: a **Twist** is rounded to what fits. The Mask makes it thinner.
+- **Revolve** goes around an axis; a point on it becomes one point. With **Caps** the ends go straight to the axis, so the result is closed.
+- **Loft** goes from curve to curve, in the order they come in: from the object it names, from Array or from Merge. They may have different numbers of
+  points and begin anywhere: corners stay, and it starts where they are nearest to each other.
+- An object of a scene whose list ends in a curve has nothing to draw: `ObjectOperations.curve` says so, `hiddenByOperations` holds it, and
+  others use it by name. `PolyOutline` draws it.
+
+## Remaking
+
+- **Reduce** keeps a part of the triangles. Points only go: those that stay keep place, identity and values, so textures stay where they were. Where
+  the surface ends, shows an edge, or UV or a group changes, points go only along that line. It stops, and says so, before the shape would tear.
+  The Mask says how freely a place may lose points: 0 leaves it as it is.
+- **Remesh** lays even faces of **Cell** over a closed shape, on its surface and along its edges. Values and groups of points and faces come along, UV does not.
+- **Quads** lays quads whose rows follow the form, the edges that show, and the curves of an object it names (`docs/QuadLayout.md`). It takes from
+  a few hundredths of a second to ten: `OperationKind.isSlow` says that an app should not work it out while a slider moves.
+- **Shell** gives a surface a wall; every plane moves by the whole thickness. An open one gets sides, a closed one is hollow then.
+
 ## Copies on a surface
 
 **Scatter** throws up to three objects over the surface, by its area, and **Copy** sets one at every point, edge or face. Neither changes
@@ -232,6 +266,8 @@ Setting them takes 10 ms, 70 to 280 ms with a least distance: more where they ar
 `COPY_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter TurnedCopyTests/testBench` measures the frames again and fails when
 their median is above 16.6 ms. It draws without a pause; in an app stepped by hand the graphics card slows down between frames, and the
 same frame takes up to four times as long.
+
+Reduce, a bumpy ball of 86,400 quads to a tenth: 0.4 s, at most 0.12% of its size away. Quads, a cube at 15,000: 1 s.
 
 ## Tests
 

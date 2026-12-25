@@ -13,6 +13,7 @@ extension PolyMesh {
   func flipped() -> PolyMesh {
     let topology = PolyTopology(self)
     var builder = PolyBuilder(self)
+    builder.lines = lines
     for i in positions.indices { builder.point(i) }
     for f in 0..<faceCount {
       let range = face(f)

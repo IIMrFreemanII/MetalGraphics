@@ -283,6 +283,7 @@ extension PolyMesh {
   }
 
   func filled(_ x: OperationInput) throws -> PolyMesh {
+    if isCurve { return try filledCurves(x) }
     let topology = PolyTopology(self)
     let pick = x.picks["only"], edges = pick?.to(.edge, in: self, topology).members
     var holes = rings(corners.indices.filter { topology.faces[Int(topology.edgeOf[$0])] == 1 }, backward: true, topology).filter { $0.count >= 3 }
