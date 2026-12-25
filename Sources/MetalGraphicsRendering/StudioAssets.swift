@@ -150,18 +150,19 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   }
 
   private func hitPrototype(_ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
-    Self.hit(positions, indices, o, d)
+    indices.count < MeshRays.least ? Self.hit(positions, indices, indices.indices, o, d) : MeshRays.of(self).hit(self, o, d)
   }
 
   /// Where the ray meets the mesh as `motion` moves it: cloth and skin are not where they were made.
   func hit(_ o: SIMD3<Float>, _ d: SIMD3<Float>, moved motion: VertexMotion) -> Float? {
     guard motion.weights.count == positions.count else { return nil }
-    return Self.hit(positions.indices.map { motion.vertex($0, of: self).position }, indices, o, d)
+    return Self.hit(positions.indices.map { motion.vertex($0, of: self).position }, indices, indices.indices, o, d)
   }
 
-  private static func hit(_ positions: [SIMD3<Float>], _ indices: [UInt32], _ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
+  /// Against the triangles whose corners are `range` of the indices.
+  static func hit(_ positions: [SIMD3<Float>], _ indices: [UInt32], _ range: Range<Int>, _ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
     var closest = Float.infinity
-    for i in stride(from: 0, to: indices.count, by: 3) {
+    for i in stride(from: range.lowerBound, to: range.upperBound, by: 3) {
       let a = positions[Int(indices[i])]
       let e = positions[Int(indices[i + 1])] - a
       let f = positions[Int(indices[i + 2])] - a
