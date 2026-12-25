@@ -129,6 +129,26 @@ final class AirMomentTests: XCTestCase {
     XCTAssertThrowsError(try mover.moved(same, by: 0.01))
   }
 
+  /// A flame is a cell or two thick with cold air beside it, and its light goes with a high power of how hot it is. It shines as much between cells as in one.
+  func testAThinFlameShinesAsMuchWhereverItGoes() throws {
+    let box = try AirBox(size: [1, 1, 1], cell: 1.0 / 32), mover = try AirMover(on: device)
+    // A sheet one cell thick, hotter to one side.
+    func burns(_ p: SIMD3<Float>) -> Bool { p.x > -0.2 && p.x < -0.2 + 1.0 / 32 && simd_length(SIMD2(p.y - 0.5, p.z)) < 0.3 }
+    let volume = try AirVolume(box, on: device, density: { _ in 0 }, fire: { burns($0) ? [1700 + 300 * $0.z, 200, 60] : [293, 0, 0] }, speed: { _ in [1, 0.3, 0] })
+    func light(_ volume: AirVolume) throws -> Float {
+      if let ready = volume.ready { XCTAssertTrue(ready.event.wait(untilSignaledValue: ready.value, timeoutMS: 10_000)) }
+      let texture = try XCTUnwrap(volume.fire), values = texels(texture, SIMD4<Float16>()), side = AirVolume.brick
+      return values.indices.reduce(0) { sum, i in
+        let at = SIMD3(i % texture.width, i / texture.width % texture.height, i / (texture.width * texture.height))
+        guard at.min() > 0, at.max() < side - 1 else { return sum }
+        // Red light, of 600 nm.
+        return sum + Float(values[i].y) * exp(-23.98 * Float(values[i].y) / max(Float(values[i].x), 1e-5))
+      }
+    }
+    let was = try light(volume)
+    for cells: Float in [0, 0.1, 0.5, 0.9, 1, 2.5] { XCTAssertEqual(try light(mover.moved(volume, by: cells / 32)) / was, 1, accuracy: 0.01, "\(cells) cells") }
+  }
+
   /// Every cell of a picture, by the bricks without the cell more around them.
   private func cells(_ volume: AirVolume) throws -> [Float] {
     if let ready = volume.ready { XCTAssertTrue(ready.event.wait(untilSignaledValue: ready.value, timeoutMS: 10_000)) }

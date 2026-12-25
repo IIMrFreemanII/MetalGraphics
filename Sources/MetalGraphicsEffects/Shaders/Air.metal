@@ -735,28 +735,30 @@ kernel void show(In s [[texture(0)]],Out bricks [[texture(1)]],device const Bric
   x=max(x*fades(at,u),0.f);
   bricks.write(half4(x<2e-5f ? 0 : rounded(x,6)),b.to.xyz+uint3(g.x,g.y,g.z%34));
 }
-// What of a flame can be seen: how many kelvins its soot has, how many grams of that there are in a cubic metre, and how many megawatts burn there.
+// What of a flame can be seen: how many grams of soot there are in a cubic metre, times how many thousand kelvins they have, then the grams alone, and
+// how many megawatts burn there. Between a flame and the cold air beside it nothing is lukewarm, and that would hardly shine: what is a mean of both, over a mean
+// of the grams, is still as hot as the flame.
 //
 // Soot glows where the flame burns and is gone behind it, so there is as much of it as burns: then it does not matter how many cells a flame is thick.
 // Gas needs a while to turn to soot. Where little of it has burnt, at its foot, a flame is blue.
 // It burns in a sheet that is much thinner than a cell, and its soot is hotter than the cell, which has cold air in it too.
-constant float SOOTY=1750;
+constant float SOOTY=1620;
 kernel void showFire(In s [[texture(0)]],In props [[texture(1)]],Out fire [[texture(2)]],device const Brick* list [[buffer(1)]],constant Step& u [[buffer(0)]],
   uint3 g [[thread_position_in_grid]]) {
   Brick b=list[g.z/34];
   int3 at=b.at.xyz+int3(g.x,g.y,g.z%34)-1;
-  float3 is=float3(AROUND,0,0);
+  float hot=0;
+  float2 is=0;
   if(shows(at,u)) {
     float4 x=s.read(uint3(at)), p=props.read(uint3(at));
     float burns=max(p.y,0.f), sheet=burns*u.box.w/SHEET, old=x.w/max(x.w+x.z,1e-6f);
-    is.x=p.w+0.8f*sheet/(0.5f+sheet)*max(SOOTY-p.w,0.f);
+    hot=p.w+0.8f*sheet/(0.5f+sheet)*max(SOOTY-p.w,0.f);
     // What is left of the fuel goes on burning in the smoke, too cool and too little of it to be seen.
     burns*=smoothstep(0.2f,1.f,sheet)*smoothstep(GLOWS-100,GLOWS+200,p.w)*fades(at,u);
-    is.yz=burns*float2(u.glow.y*smoothstep(0.1f,0.5f,old)*smoothstep(900.f,1250.f,p.w),1);
+    is=burns*float2(u.glow.y*smoothstep(0.1f,0.5f,old)*smoothstep(900.f,1250.f,p.w),1);
   }
-  // How hot it is counts where it burns, and only roughly right beside it.
-  is=float3(rounded(is.x,is.z>0 ? 8 : 6),rounded(max(is.y,0.f),6),rounded(max(is.z,0.f),6));
-  fire.write(half4(half3(is),0),b.fire.xyz+uint3(g.x,g.y,g.z%34));
+  is=float2(rounded(max(is.x,0.f),6),rounded(max(is.y,0.f),6));
+  fire.write(half4(half(rounded(hot/1000*is.x,9)),half2(is),0),b.fire.xyz+uint3(g.x,g.y,g.z%34));
 }
 kernel void showMost(texture3d<float> bricks [[texture(0)]],Out most [[texture(1)]],texture3d<ushort,access::write> pages [[texture(2)]],
   texture3d<float> fire [[texture(3)]],device const Brick* list [[buffer(1)]],uint3 g [[thread_position_in_grid]]) {
@@ -810,7 +812,7 @@ kernel void moveSmoke(In bricks [[texture(0)]],texture3d<ushort> pages [[texture
 }
 kernel void moveFire(In bricks [[texture(0)]],texture3d<ushort> pages [[texture(1)]],In speeds [[texture(2)]],Out out [[texture(3)]],
   constant Later& u [[buffer(0)]],device const Brick* list [[buffer(1)]],uint3 g [[thread_position_in_grid]]) {
-  out.write(half4(held(bricks,pages,whence(g,list,speeds,u),1,float4(AROUND,0,0,0))),list[g.z/34].fire.xyz+uint3(g.x,g.y,g.z%34));
+  out.write(half4(held(bricks,pages,whence(g,list,speeds,u),1,0)),list[g.z/34].fire.xyz+uint3(g.x,g.y,g.z%34));
 }
 
 // Three patterns that repeat after 64 cells, each with waves of 8 cells and shorter, around 0.

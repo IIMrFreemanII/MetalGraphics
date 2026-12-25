@@ -8,7 +8,7 @@ import simd
 /// block of the box which brick it has, counted from 1, or 0 for none. `most` says how dense the smoke is at most, for each 8 cells. Flames lie in bricks
 /// of their own, and where there may be some, `pages` and `most` have a second number for them.
 ///
-/// Its numbers are rounded, always in the same way: smoke to 1.6%, the kelvins of flames to 0.4%. So a picture that was kept on disk is the same bit for bit
+/// Its numbers are rounded, always in the same way: smoke to 1.6%, the kelvins of flames to 0.2%. So a picture that was kept on disk is the same bit for bit
 /// as one that was just made, and takes little room there.
 public final class AirVolume: Equatable, @unchecked Sendable {
   /// Cells along a side of a brick, with those around it.
@@ -24,8 +24,8 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   public var bricks: any MTLTexture { memory.bricks }
   public var pages: any MTLTexture { memory.pages }
   public var most: any MTLTexture { memory.most }
-  /// How many kelvins the soot in the flames has, how many grams of it there are in a cubic metre, and how many megawatts burn in it. Nil for smoke without
-  /// fire.
+  /// How many grams of soot there are in a cubic metre of the flames times how many thousand kelvins it has, those grams alone, and how many megawatts burn there.
+  /// So a mean of cells is as hot as the flames among them, whatever cold air is beside them. Nil for smoke without fire.
   public var fire: (any MTLTexture)? { memory.fire }
   /// How fast the air goes on average in each 4 cells, in m/s and without the wind. Only where it was asked for: `AirMover` needs it.
   public var speeds: (any MTLTexture)? { memory.speeds }
@@ -131,7 +131,11 @@ public final class AirVolume: Equatable, @unchecked Sendable {
       return (bricks, pages, most)
     }
     let smoke = packed(values { Float16(max(0, density($0))) }, 0) { $0 }
-    let flames = fire.map { fire in packed(values { p -> SIMD4<Float16> in SIMD4(SIMD4(fire(p), 0)) }, SIMD4(293, 0, 0, 0)) { max($0.y, $0.z) } }
+    let flames = fire.map { fire in packed(values { p -> SIMD4<Float16> in
+      // As the shaders keep it: thousands of kelvins times grams, so that a place between a flame and cold air is as hot as the flame.
+      let f = fire(p)
+      return SIMD4(SIMD4(f.x / 1000 * f.y, f.y, f.z, 0))
+    }, .zero) { max($0.y, $0.z) } }
     (self.count, fires) = (smoke.bricks.count, flames?.bricks.count ?? 0)
     memory = try Memory(n, room: max(1, smoke.bricks.count), fires: flames.map { max(1, $0.bricks.count) }, moves: speed != nil, device: device)
     func put<T>(_ values: [T], _ texture: any MTLTexture, _ at: SIMD3<Int>, _ size: SIMD3<Int>) {

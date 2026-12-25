@@ -18,9 +18,9 @@ constant uint CLOUD_BOUNCES = 256;
 // `thin` is how much light smoke takes away on a metre, in ever larger texels, and `lit` how bright the light is there on average from all
 // sides. Only the viewport has those two.
 //
-// `fire` holds flames, in bricks of its own whose numbers are the second ones in `pages`: how many kelvins their soot has, how many grams of it there
-// are in a cubic metre, and how many megawatts burn there. flame: how bright they are shown, how blue where they have no soot, and in w whether there
-// may be any. ember: 1 over the texels of `fire`. `flares` says how their brightness is shared out.
+// `fire` holds flames, in bricks of its own whose numbers are the second ones in `pages`: how many grams of soot there are in a cubic metre times how
+// many thousand kelvins they have, those grams alone, and how many megawatts burn there. flame: how bright they are shown, how blue where they
+// have no soot, and in w whether there may be any. ember: 1 over the texels of `fire`. `flares` says how their brightness is shared out.
 struct Volume {
  float4 box,look; uint4 cells; float4 size;
  texture3d<float> bricks; texture3d<ushort> pages; texture3d<float> most,thin,lit;
@@ -65,7 +65,7 @@ static Flame flame(device const Volume& v,float3 p) {
  if(!within(v,p,1,at)) return {float3(0),0};
  float3 is=v.fire.sample(BRICKS,at*v.ember.xyz,level(0)).xyz;
  float dark=max(is.y,0.f)*SOOT;
- return {v.flame.x*(dark*glowing(is.x)+v.flame.y*max(is.z,0.f)*float3(0.0015f,0.005f,0.02f)),dark};
+ return {v.flame.x*(dark*glowing(1000*is.x/max(is.y,1e-6f))+v.flame.y*max(is.z,0.f)*float3(0.0015f,0.005f,0.02f)),dark};
 }
 // How much of its light gets out of something at once, on average, if it takes away `depth` of it on the way through.
 static float escapes(float depth) { return depth<1e-3f ? 1-0.5f*depth : (1-exp(-depth))/depth; }
