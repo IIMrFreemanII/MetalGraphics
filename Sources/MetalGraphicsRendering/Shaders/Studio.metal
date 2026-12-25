@@ -434,6 +434,15 @@ static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread
  Landing at;
  return trace(scene,o,d,hit,at,v,objects,indices,maps,pixels,parts,rests,near,cone);
 }
+// Rays of an orthographic camera start a kilometre off, where a distance is only good to 0.06 mm: what
+// starts from the surface would start on either side of it. A ray from a metre away finds the place itself.
+static void pinpoint(thread Hit& h,float3 d,instance_acceleration_structure scene) {
+ float3 o=h.p-d;
+ intersector<triangle_data,instancing> q;
+ q.assume_geometry_type(geometry_type::triangle);
+ auto b=q.intersect(ray(o,d,0.5f,1.5f),scene,SOLID);
+ if(b.type!=intersection_type::none) h.p=o+b.distance*d;
+}
 // The same for a scene with hair: what the ray meets first is `s` where `tuft` is set, or else `hit`.
 static bool traceHair(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,thread Strand& s,thread bool& tuft,
  device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
@@ -1841,6 +1850,7 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
   output.write(float4(none,1),xy);
   return;
  }
+ if(c.sampleInfo.w) pinpoint(h,d,scene);
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
  float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,memory);
@@ -2332,6 +2342,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
    bool tuft=false;
    bool found=HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,c.hair,least)
                     : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,DEEP ? least : 0.00015f);
+   if(c.sampleInfo.w && bounce==0 && found && !tuft) pinpoint(h,d,scene);
    // Where a grain of smoke stops the light before it gets there.
    float stop=NOTHING;
    int cloud=AIRY ? meets(c.volumes,c.clouds.x,o,d,found ? distance(o,h.p) : NOTHING,seed,stop) : -1;

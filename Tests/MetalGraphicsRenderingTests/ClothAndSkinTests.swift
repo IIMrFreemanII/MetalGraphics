@@ -148,6 +148,29 @@ final class ClothAndSkinTests: XCTestCase {
     }
   }
 
+  /// An orthographic camera's rays come from a kilometre away. Light must still go in where they end, not
+  /// beside it, or it is lost.
+  func testSkinIsAsBrightFromAnOrthographicCamera() throws {
+    let stage = try SurfaceStage()
+    stage.size = [120, 120]
+    for relief in [nil, MaterialRelief(depth: 0.0002, level: 1, detail: 0.0002)] {
+      var g = SurfaceWriter()
+      let look = Self.finish([0.85, 0.65, 0.55]) {
+        $0.subsurface = 1
+        $0.relief = relief
+        if relief != nil { $0.graph = g.graph(["height": g.times(g.noise(scale: 400, detail: 2), g.number(0.0002))]) }
+      }
+      let scene = RenderScene(objects: [try Self.object(look, scale: SIMD3(repeating: 0.1))], lights: [])
+      func seen(_ projection: CameraProjection) throws -> SIMD3<Float> {
+        stage.camera = OrbitCamera(target: .zero, distance: 0.2, yaw: 0.3, pitch: 0.2, projection: projection)
+        return Self.linear(try stage.picture(scene, .pathTraced, samples: 128, name: "skin-\(projection)-\(relief != nil)").mean(45..<75, 45..<75))
+      }
+      let ratio = try seen(.orthographic) / seen(.perspective)
+      XCTAssertGreaterThan(ratio.min(), 0.96, "\(ratio)")
+      XCTAssertLessThan(ratio.max(), 1.04, "\(ratio)")
+    }
+  }
+
   func testThinWaxGlowsWithALightBehindIt() throws {
     let stage = try SurfaceStage()
     stage.size = [120, 120]

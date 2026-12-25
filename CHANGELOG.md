@@ -19,6 +19,12 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### Session folders are removed
+
+`relaunch` deletes the state folder it saved once the new session restored it, and no longer returns `state` then; a state that was not
+restored stays and is still named. A launcher's first `launch` removes `MetalGraphicsMCP-<UUID>` folders that no running session uses and
+nothing changed for 6 hours, unless they hold a chat, with any state saved in them: give `state save` a `path` to keep one. `docs/Automation.md`.
+
 ### Quads along the form
 
 `Geometry.inQuads(edge:along:around:)` asks for a closed surface in quads whose rows follow its outlines, creases and limbs. An app

@@ -248,7 +248,10 @@ private struct MaterialCompiler {
     if let known = memo[id] { return known }
     guard let n = table[id] else { return false }
     var result = n.isPattern
-    for input in n.inputs.values where varies(input, &memo) { result = true }
+    // An `image` without a picture is its even grey wherever it lies: its position changes nothing.
+    if n.kind != .image || n.image != nil {
+      for input in n.inputs.values where varies(input, &memo) { result = true }
+    }
     memo[id] = result
     return result
   }
