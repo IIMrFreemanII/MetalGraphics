@@ -203,10 +203,11 @@ kernel void feed(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],dev
     float in=saturate(0.5f-outside(f.shape,p)/u.box.w);
     if(in<=0) continue;
     if(f.gives.z>0) {
-      // Puffs about a third as large as the source, that go by in about a second.
-      float3 q=(p-f.shape.place.xyz)/f.shape.size.w;
-      float n=noise.sample(NOISE,q*0.09f+u.push.w*float3(0.011f,0.031f,-0.017f)).x+0.5f*noise.sample(NOISE,q*0.2f-u.push.w*float3(0.05f,0.083f,0.031f)).y;
-      in*=max(0.f,1+f.gives.z*3*n);
+      // Puffs about a third as large as the source, that go by in about a second. What one side gives more, the other gives less, for every
+      // shape is the same on both sides of its middle: all of it gives what it should at any time.
+      float3 q=(p-f.shape.place.xyz)/f.shape.size.w, slow=u.push.w*float3(0.011f,0.031f,-0.017f), quick=u.push.w*float3(0.05f,0.083f,0.031f);
+      float n=noise.sample(NOISE,slow+q*0.09f).x-noise.sample(NOISE,slow-q*0.09f).x+0.5f*(noise.sample(NOISE,q*0.2f-quick).y-noise.sample(NOISE,-q*0.2f-quick).y);
+      in*=1+f.gives.z*clamp(2.1f*n,-1.f,1.f);
     }
     x.xy+=in*f.gives.yx;
   }

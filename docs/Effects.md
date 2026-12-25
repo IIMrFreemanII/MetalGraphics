@@ -83,6 +83,7 @@ One M4 Max. Single runs, while other work ran on the GPU, so the times are upper
 | Still air above a floor | 0 J of motion | still |
 | Taylor–Green eddies after 1 s | 0.2998 of 0.3 J | within 5% |
 | Smoke in a closed box, 10 s | within 0.01% | 1% |
+| What an uneven source gives in 1 s | 0.3% more than it says | 1% |
 | Air squeezed | 0.03% | 0.2% |
 | Smoke inside a moving ball | none | none |
 | Used blocks against the full box | 0.68% apart | 1% |

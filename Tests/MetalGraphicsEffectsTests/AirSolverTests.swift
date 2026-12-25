@@ -218,6 +218,24 @@ final class AirSolverTests: XCTestCase {
     assertSameBits(try stirred(box, all: true, sparse: true), try stirred(box, all: true, sparse: false), "sparse against dense")
   }
 
+  /// However uneven it is, a source gives as much as it says: over a while, and in every tenth of a second.
+  func testAnUnevenSourceGivesWhatItSays() throws {
+    let box = try AirBox(size: [2, 2, 2], cell: 2.0 / 64, closed: .all)
+    for shape in [AirShape.sphere(radius: 0.15), .box(half: [0.3, 0.1, 0.2])] {
+      let solver = try AirSolver(box, on: device), source = AirSource(shape: shape, position: [0.13, 0.51, -0.07], smoke: 0.4, heat: 1, uneven: 1)
+      var before = 0.0, worst = 0.0
+      for _ in 0..<10 {
+        try run(solver, 12, sources: [source])
+        let now = try solver.state().smoke
+        worst = max(worst, abs(now - before - 0.04) / 0.04)
+        before = now
+      }
+      note("\(shape): \(before) g of 0.4 g after a second, at worst \(100 * worst)% off in a tenth of it")
+      XCTAssertEqual(before, 0.4, accuracy: 0.004)
+      XCTAssertLessThan(worst, 0.03)
+    }
+  }
+
   /// The times of the passes go into something that the system has only a few of. Many effects at once must not need it.
   func testManySolversWorkAtOnceAndEachCanBeTimed() throws {
     let box = try AirBox(size: [1, 1, 1], cell: 1.0 / 32), source = AirSource(shape: .sphere(radius: 0.15), position: [0, 0.3, 0], smoke: 1, heat: 3)
