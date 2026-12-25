@@ -161,10 +161,10 @@ let package = Package(
             plugins: ["MetalShaders"]),
     .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects"], swiftSettings: swiftSettings),
     // Nodes and wires as data: kinds with settings and sockets, the graph with its checks and its JSON. Knows neither
-    // what the nodes do nor how they are drawn. docs/Geometry.md.
+    // what the nodes do nor how they are drawn. docs/Operations.md.
     .target(name: "MetalGraphicsNodes", swiftSettings: swiftSettings),
     // Operations on polygon meshes, one after another and worked out again when something changes. No Metal. Optimised in
-    // debug builds, as the machines are. docs/Geometry.md.
+    // debug builds, as the machines are. docs/Operations.md.
     .target(name: "MetalGraphicsGeometry", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
     .testTarget(name: "MetalGraphicsGeometryTests", dependencies: ["MetalGraphicsGeometry", "MetalGraphicsNodes"], swiftSettings: swiftSettings),
     // Lays quads over a surface along its form. Optimised in debug builds, as the machines are: it solves for hundreds of

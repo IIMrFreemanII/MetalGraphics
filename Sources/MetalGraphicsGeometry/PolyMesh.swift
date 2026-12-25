@@ -62,7 +62,7 @@ public struct PolyMesh: Equatable, Sendable {
   public var faceIDs: [UInt64]
   public var columns: [String: PolyColumn] = [:]
   public var groups: [String: PolyPick] = [:]
-  /// Faces that meet at more than so many degrees show an edge between them.
+  /// Faces that meet at more than so many degrees show an edge between them. At 180 none do.
   public var sharpAngle: Float = 30
 
   public var pointCount: Int { positions.count }

@@ -72,7 +72,9 @@ final class SubdivideTests: XCTestCase {
 
   func testWhatIsRoundedShowsNoEdges() throws {
     let cube = box(), t = PolyTopology(cube)
-    XCTAssertEqual(try divided(cube, 2).columns[PolyMesh.hard]!.values.max(), 0)
+    let round = try divided(cube, 1)
+    XCTAssertNil(round.columns[PolyMesh.hard])
+    XCTAssertEqual(round.drawn().positions.count, round.pointCount, "smooth all over")
     let sharp = try divided(cube, 2, creases: PolyPick(.edge, t.edges.indices.map { $0 == 0 }))
     XCTAssertEqual(sharp.columns[PolyMesh.hard]!.values.filter { $0 == 1 }.count, 4)
   }

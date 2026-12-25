@@ -17,10 +17,13 @@ extension PolyMesh {
     var sharp = topology.edges.indices.map { topology.faces[$0] != 2 }
     if let creases { for (e, isIn) in creases.to(.edge, in: self, topology).members.enumerated() where isIn { sharp[e] = true } }
     var mesh = self
+    // What is rounded shows no edges; what stays sharp between two faces does.
+    let shows = sharp.indices.contains { sharp[$0] && topology.faces[$0] == 2 }
+    mesh.columns[Self.hard] = nil
+    mesh.sharpAngle = 180
     for level in 0..<levels {
       try x.goOn()
-      // What is rounded shows no edges; what stays sharp does.
-      mesh.columns[Self.hard] = PolyColumn(.edge, .number, sharp.map { $0 ? 1 : 0 })
+      if shows { mesh.columns[Self.hard] = PolyColumn(.edge, .number, sharp.map { $0 ? 1 : 0 }) }
       mesh = mesh.refined(topology, sharp, PolyID.made(by: x.operation, from: UInt64(level)))
       guard level + 1 < levels else { break }
       let finer = PolyTopology(mesh)
@@ -41,10 +44,9 @@ extension PolyMesh {
     let points = pointCount, faces = faceCount, edges = t.edges.count, count = corners.count
     var valence = [Int32](repeating: 0, count: points), sharps = valence
     for (e, edge) in t.edges.enumerated() {
-      for p in [Int(edge.x), Int(edge.y)] {
-        valence[p] += 1
-        if sharp[e] { sharps[p] += 1 }
-      }
+      valence[Int(edge.x)] += 1
+      valence[Int(edge.y)] += 1
+      if sharp[e] { sharps[Int(edge.x)] += 1; sharps[Int(edge.y)] += 1 }
     }
     // The same rule for places and for every value that points carry.
     func blend(_ p: [SIMD3<Float>]) -> [SIMD3<Float>] {
@@ -79,7 +81,9 @@ extension PolyMesh {
     for c in 0..<count { previous[Int(t.next[c])] = Int32(c) }
     var faceIDs = [UInt64](repeating: 0, count: count)
     for f in 0..<faces {
-      for (k, c) in face(f).enumerated() {
+      let range = face(f)
+      for c in range {
+        let k = c - range.lowerBound
         fineCorners[4 * c] = corners[c]
         fineCorners[4 * c + 1] = firstEdge + t.edgeOf[c]
         fineCorners[4 * c + 2] = Int32(points + f)

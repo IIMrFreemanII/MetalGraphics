@@ -28,33 +28,36 @@ extension PolyMesh {
     let sharp = cos(sharpAngle * .pi / 180)
     // Corners of a point that shade as one are linked; each finds the first of them.
     var first = corners.indices.map { Int32($0) }
-    func root(_ c: Int32) -> Int32 {
-      var c = c
-      while first[Int(c)] != c {
-        first[Int(c)] = first[Int(first[Int(c)])]
-        c = first[Int(c)]
+    first.withUnsafeMutableBufferPointer { first in
+      func root(_ c: Int32) -> Int32 {
+        var c = c
+        while first[Int(c)] != c {
+          first[Int(c)] = first[Int(first[Int(c)])]
+          c = first[Int(c)]
+        }
+        return c
       }
-      return c
-    }
-    func link(_ a: Int32, _ b: Int32) {
-      let x = root(a), y = root(b)
-      if x < y { first[Int(y)] = x } else { first[Int(x)] = y }
-    }
-    for c in corners.indices {
-      let t = topology.twin[c]
-      guard t > Int32(c) else { continue }
-      if let hard {
-        if hard[Int(topology.edgeOf[c])] > 0.5 { continue }
-      } else {
-        let a = area[Int(topology.faceOf[c])], b = area[Int(topology.faceOf[Int(t)])]
-        // Flat enough, or one of them has no side to speak of.
-        if dot(a, b) < sharp * sqrt(length_squared(a) * length_squared(b)) { continue }
+      func link(_ a: Int32, _ b: Int32) {
+        let x = root(a), y = root(b)
+        if x < y { first[Int(y)] = x } else { first[Int(x)] = y }
       }
-      link(Int32(c), topology.next[Int(t)])
-      link(topology.next[c], t)
+      for c in first.indices {
+        let t = topology.twin[c]
+        guard t > Int32(c) else { continue }
+        if let hard {
+          if hard[Int(topology.edgeOf[c])] > 0.5 { continue }
+        } else if sharpAngle < 180 {
+          let a = area[Int(topology.faceOf[c])], b = area[Int(topology.faceOf[Int(t)])]
+          // Flat enough, or one of them has no side to speak of.
+          if dot(a, b) < sharp * sqrt(length_squared(a) * length_squared(b)) { continue }
+        }
+        link(Int32(c), topology.next[Int(t)])
+        link(topology.next[c], t)
+      }
+      for c in first.indices { first[c] = root(Int32(c)) }
     }
     var normal = [SIMD3<Float>](repeating: .zero, count: corners.count)
-    for c in corners.indices { normal[Int(root(Int32(c)))] += area[Int(topology.faceOf[c])] }
+    for c in corners.indices { normal[Int(first[c])] += area[Int(topology.faceOf[c])] }
 
     var out = DrawnMesh()
     out.positions.reserveCapacity(pointCount)
@@ -63,7 +66,7 @@ extension PolyMesh {
     var chain = [Int32](repeating: -1, count: corners.count), after = [Int32]()
     var vertex = [UInt32](repeating: 0, count: corners.count)
     for c in corners.indices {
-      let r = Int(root(Int32(c))), uv = picture.map { SIMD2($0[2 * c], $0[2 * c + 1]) } ?? .zero
+      let r = Int(first[c]), uv = picture.map { SIMD2($0[2 * c], $0[2 * c + 1]) } ?? .zero
       var v = chain[r]
       while v >= 0, out.uv[Int(v)] != uv { v = after[Int(v)] }
       if v < 0 {
@@ -79,14 +82,21 @@ extension PolyMesh {
     }
     out.indices.reserveCapacity((corners.count - 2 * faceCount) * 3)
     var cut = false
+    out.inner.reserveCapacity(corners.count - 2 * faceCount)
     for f in 0..<faceCount {
+      let range = face(f)
+      if range.count == 3 {
+        for c in range { out.indices.append(vertex[c]) }
+        out.inner.append(0)
+        continue
+      }
+      cut = true
       for t in triangles(of: f) {
         var sides: UInt8 = 0
         for k in 0..<3 {
           out.indices.append(vertex[t[k]])
-          if Int(topology.next[t[k]]) != t[(k + 1) % 3] { sides |= 1 << k }
+          if Int(topology.next[t[k]]) != t[k == 2 ? 0 : k + 1] { sides |= 1 << k }
         }
-        cut = cut || sides != 0
         out.inner.append(sides)
       }
     }
