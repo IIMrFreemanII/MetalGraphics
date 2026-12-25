@@ -32,7 +32,7 @@ final class SoundLevelTests: XCTestCase {
   private func peak(_ x: [Float]) -> Float { x.map { abs($0) }.max()! }
 
   func testLoudnessIsBroughtToTheMiddle() {
-    for (input, want, allowed) in [(85.0, -20.0, 1.0), (95, -20, 1), (105, -20, 1), (60, -40, 1.5), (120, -10, 1.5)] {
+    for (input, want, allowed) in [(85.0, -20.0, 1.0), (95, -20, 1), (105, -20, 1), (60, -20, 1), (30, -20, 1), (120, -10, 1.5)] {
       var level = SoundLevel()
       let got = full(play(&level, input, seconds: 12).suffix(24_000))
       measured("level \(input) dB: out \(got) dBFS, want \(want)")
@@ -57,6 +57,16 @@ final class SoundLevelTests: XCTestCase {
     measured("80 to 110 dB: peak \(peak(after)), \(settled) dBFS from 1.4 to 1.5 s, before \(full(before.suffix(24_000)))")
     XCTAssertLessThanOrEqual(peak(after), 0.9)
     XCTAssertEqual(settled, -20, accuracy: 2)
+  }
+
+  /// An engine that stops does not leave its last whisper behind as loud as it was. A fire that goes on alone comes up in the end.
+  func testWhatIsLeftBehindComesUpSlowly() {
+    var level = SoundLevel()
+    _ = play(&level, 95, seconds: 3)
+    let soon = full(play(&level, 45, seconds: 4).suffix(24_000)), late = full(play(&level, 45, seconds: 50).suffix(24_000))
+    measured("95 to 45 dB: \(soon) dBFS after 4 s, \(late) after 54 s")
+    XCTAssertLessThan(soon, -42)
+    XCTAssertEqual(late, -20, accuracy: 1)
   }
 
   func testSingleClicksAreHeld() {

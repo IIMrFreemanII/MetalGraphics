@@ -51,7 +51,7 @@ public struct SoundStream {
       // A microphone has no sides.
       let sided = listener.right != nil
       let first = SoundListener(a.0 + (drift?(from) ?? .zero), right: sided ? a.1 : nil), last = SoundListener(b.0 + (drift?(to) ?? .zero), right: sided ? b.1 : nil)
-      let ready = players.filter { $0.track.known > max(0, Int(to)) }
+      let ready = players.filter { $0.track.goesOn || $0.track.known > max(0, Int(to - $0.late)) }
       missing = players.count - ready.count
       if measures {
         for g in SoundGroup.allCases { add(g, of: ready, from: from, to: to, (first, last)) }

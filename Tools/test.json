@@ -3,6 +3,7 @@
  "split": [
   "ImmediateStorybookTests",
   "MetalGraphicsGeometryTests",
+  "MetalGraphicsEffectsTests",
   "StorybookTests"
  ],
  "defaultsSuiteEnv": "METALGRAPHICS_DEFAULTS_SUITE"

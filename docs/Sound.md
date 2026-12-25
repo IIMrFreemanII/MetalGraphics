@@ -1,9 +1,10 @@
-# The sound of machines
+# The sound of machines and fire
 
 `MetalGraphicsSound` works out what a machine sounds like from what its solver does: no recordings, no loops. An engine sounds
 as its gas goes through its valves and pipes, gears as their teeth pass a load on, a tyre as it rolls and slides. It depends only on
 `MetalGraphicsMachines`, runs on the CPU, and is compiled with `-O` in debug builds too. The Renderer hears its scenes with it
 (`docs/Renderer.md` ▸ Machines there); why it is as it is: `docs/CarSoundPlan.md` there.
+A fire roars by the heat it gives, tick by tick (`FireTrack`).
 
 ```swift
 let run = try MachineRun(model) { tick, controls in … }
@@ -28,15 +29,17 @@ try SoundFile.write(heard, to: url)
 |---|---|
 | `MachineRun.listen(for:)`, `told(from:)`, `MachineTold`, `MachineSign` | In `MetalGraphicsMachines`: the solver writes down what sound needs in rows between two ticks, about 4,000 a second. What it works out stays the same to the last bit, listened to or not |
 | `MachineVoice` | In a `MachineModel`: pipes, housings, places. A recipe says it with `Exhaust`, `Inlet`, `GearCase` and `FrameTubes` (`docs/Machines.md` ▸ What it sounds like); the rest is taken from the machine |
+| `SoundTape` | What the two below have in common, and what a `SoundPlayer` plays: samples by time, and up to where they are known |
 | `SoundTrack` | A machine's sound along the time line: 48,000 samples for each second of the machine's own time, source by source, in Pa at 1 m |
+| `FireTrack` | A fire's, from the kilowatts of its ticks: `add(_:from:)`, with what `AirSolver.takeBurnt()` gives. Any moment can be made on its own, so nothing is kept but the heats |
 | `SoundScene`, `SoundPlayer`, `SoundListener` | What reaches a listener of it: later, quieter and with the pitch that motion gives, straight and by way of the ground, at one microphone or two ears |
 | `SoundStream` | The same piece by piece for loudspeakers. It follows a clock, and blends where the sound goes on in another way |
-| `SoundLevel` | Pa become samples: slowly to an even loudness, then a limiter |
+| `SoundLevel` | Pa become samples: slowly to an even loudness, from 25 to 110 dB, then a limiter. What falls below 80 dB is followed much more slowly, so that what an engine leaves behind is not lifted up |
 | `SoundOutput` | Gives samples to the loudspeakers through a ring in which neither thread waits; `silent` for tests |
 | `SoundFile`, `MovieFile` | WAV files, and MP4 films of pictures with sound |
 | `SoundMeasure` | dB, dB(A), octaves, notes, level over time |
 | `SoundSpectrum` | Forty columns a second for `SpectrumView` (`docs/MediaViews.md`) |
-| `SoundGroup`, `SoundMix` | In `MetalGraphicsMachines`: the eight kinds of sound, and a mixer over them. `RenderScene.mix` saves one with a scene |
+| `SoundGroup`, `SoundMix` | In `MetalGraphicsMachines`: the nine kinds of sound, and a mixer over them. `RenderScene.mix` saves one with a scene |
 
 - **A tick always has the same samples**, played to, jumped to or rendered. A change of a control makes again only what follows it.
 - **Slow motion** is a tape that runs slower: at a tenth of the speed all is ten times deeper, and the way through the air takes ten times as long.
@@ -61,6 +64,12 @@ try SoundFile.write(heard, to: url)
 | Brakes | A part of the power they take | That part |
 | Wind | The sixth power of the speed; the note of `FrameTubes` | dB for a square metre of drag |
 | Frame and what it hits | The forces of the solver | What a N gives, and that loose things ring like wood |
+| Fire | The gas that swells as heat is given off, (γ−1)/(4πc²r)·dQ/dt, up to about 25 Hz; how strong the noise above that is, from how the heat flutters at 15 Hz | The noise itself, whose power falls with f^−5/2 up to 11 kHz |
+
+The roar follows [Chadwick and James](https://research.cs.cornell.edu/Sound/fire/): the simulation gives the low notes, and noise that fits on to
+them the rest. The slope is theirs, for turbulent flames; [many measured flames fall steeper](https://eprints.soton.ac.uk/509852/). Puffs slower than
+16 Hz, which no ear hears, are left out. A wood fire of 50 kW gives 44 dB or 22 dB(A) at 1 m, petrol with 300 kW 57 dB or 36 dB(A). A real campfire is
+louder because it crackles, and crackling is not made yet. Cells twice as large make a fire about 3 dB(A) quieter.
 
 **Left out:** other rooms than an open field, what stands between a source and a listener, echoes of walls, how a housing shapes sound by direction,
 the ear's own shape (ears differ by time and level only), and air that swallows high notes on a long way.
@@ -69,11 +78,11 @@ the ear's own shape (ears differ by time and level only), and air that swallows 
 
 For a frame of 1/60 s of the Renderer's Car, with 15 sources, about 0.6 ms to make the sound in a release build. In a debug build 1.2 ms, 0.24 ms to listen to it with two
 ears, and 0.5% more for the solver to write down what is needed. All of it runs beside the frame, on threads of its own. Nothing of it runs for a machine that no one listens to.
-With `SoundStream.measures` it also measures each group, for a mixer that is open.
+With `SoundStream.measures` it also measures each group, for a mixer that is open. A fire is cheap: 28 s of it take 10 to 25 ms.
 
 ## Tests
 
 `MetalGraphicsSoundTests`, in a debug build about half a minute: pipes against the formulas for their notes and for what an open end sends back, a pipe that
 loses nothing, gas in against gas out; firing and teeth to 0.1%; 6 dB for twice the distance; the pitch of what drives by; slow motion against a tape; a jump against
 playing to it, bit for bit; four times as many steps of the solver, within 2 dB in every octave from 125 Hz to 8 kHz; rolling against the EU's table; files
-read back. `AfterBurnTests` (`MetalGraphicsMachinesTests`) has what the solver writes down and what burns late, `SpectrumViewTests` the picture.
+read back. `FireTrackTests`: the pressure of heat that swings, noise that fits on to it, the same samples from any moment on. `AfterBurnTests` (`MetalGraphicsMachinesTests`) has what the solver writes down and what burns late, `SpectrumViewTests` the picture.

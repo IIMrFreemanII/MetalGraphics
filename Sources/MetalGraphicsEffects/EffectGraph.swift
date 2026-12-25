@@ -220,6 +220,30 @@ public struct EffectGraph: Codable, Equatable, Sendable {
     ])
   }
 
+  /// The ready effect of + Add ▸ Effect ▸ Fire.
+  public static var fire: EffectGraph {
+    EffectGraph(nodes: [
+      EffectNode(id: "burner", kind: .burner),
+      EffectNode(id: "wind", kind: .wind, settings: ["wind": .vector([0.1, 0, 0]), "gusts": .number(0.4)], position: [0, 120]),
+      EffectNode(id: "turbulence", kind: .turbulence, settings: ["strength": .number(0.5), "size": .number(0.3), "swirl": .number(2)], position: [0, 240]),
+      EffectNode(id: "objects", kind: .objects, position: [0, 360]),
+      EffectNode(id: "air", kind: .air, settings: ["cell": .number(0.02), "fine": .number(0.005), "size": .vector([2.5, 2.5, 2.5]), "cooling": .number(0.1)],
+                 position: [220, 0]),
+      EffectNode(id: "fireLook", kind: .fireLook, position: [440, 0]),
+      EffectNode(id: "smokeLook", kind: .smokeLook, settings: ["color": .vector([0.35, 0.34, 0.33])], position: [440, 120]),
+      EffectNode(id: "output", kind: .output, position: [660, 0]),
+    ], wires: [
+      EffectWire(.init("burner", "out"), .init("air", "sources")),
+      EffectWire(.init("wind", "out"), .init("air", "forces")),
+      EffectWire(.init("turbulence", "out"), .init("air", "forces")),
+      EffectWire(.init("objects", "out"), .init("air", "forces")),
+      EffectWire(.init("air", "gas"), .init("fireLook", "gas")),
+      EffectWire(.init("air", "gas"), .init("smokeLook", "gas")),
+      EffectWire(.init("fireLook", "look"), .init("output", "looks")),
+      EffectWire(.init("smokeLook", "look"), .init("output", "looks")),
+    ])
+  }
+
   private enum Key: String, CodingKey { case version, nodes, wires }
 
   public init(from decoder: Decoder) throws {

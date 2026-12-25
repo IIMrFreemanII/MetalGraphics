@@ -36,7 +36,34 @@ public enum AirShape: Codable, Equatable, Sendable {
   }
 }
 
-/// Where smoke and heat come into the air.
+/// What burns in the air. A gram of it takes as much oxygen as it gives heat: 13.1 kJ for each gram, as nearly every fuel does.
+public struct Fuel: Codable, Equatable, Sendable {
+  /// Kilojoules that a gram gives.
+  public var heat: Float
+  /// The part of that heat which leaves at once as light and warmth that is felt from afar, and does not go into the air.
+  public var radiated: Float
+  /// Grams of soot that a burnt gram leaves in the smoke.
+  public var soot: Float
+  /// Grams of soot in a cubic metre of flame. It is what glows, and it burns away with the flame.
+  public var glow: Float
+  /// The temperature at which it catches fire, in kelvins.
+  public var ignition: Float
+
+  public init(heat: Float, radiated: Float = 0.3, soot: Float = 0.02, glow: Float = 1, ignition: Float = 700) {
+    self.heat = heat
+    self.radiated = radiated
+    self.soot = soot
+    self.glow = glow
+    self.ignition = ignition
+  }
+
+  /// The gas that hot wood gives off.
+  public static let wood = Fuel(heat: 14, radiated: 0.3, soot: 0.015, glow: 0.25, ignition: 620)
+  public static let petrol = Fuel(heat: 43.7, radiated: 0.35, soot: 0.038, glow: 3, ignition: 550)
+  public static let propane = Fuel(heat: 46.4, radiated: 0.29, soot: 0.024, glow: 1, ignition: 740)
+}
+
+/// Where smoke, heat and fuel come into the air.
 public struct AirSource: Equatable, Sendable {
   public var shape: AirShape
   public var position: SIMD3<Float>
@@ -49,9 +76,13 @@ public struct AirSource: Equatable, Sendable {
   public var speed: SIMD3<Float>
   /// 0 for the same everywhere and all the time, 1 for puffs.
   public var uneven: Float
+  /// Grams of fuel gas a second. It burns once it is mixed with air and hot enough.
+  public var fuel: Float
+  /// Whether something keeps its fuel alight, as a pilot flame does.
+  public var isLit: Bool
 
   public init(shape: AirShape, position: SIMD3<Float> = .zero, rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1),
-              smoke: Float = 0, heat: Float = 0, speed: SIMD3<Float> = .zero, uneven: Float = 0) {
+              smoke: Float = 0, heat: Float = 0, speed: SIMD3<Float> = .zero, uneven: Float = 0, fuel: Float = 0, isLit: Bool = true) {
     self.shape = shape
     self.position = position
     self.rotation = rotation
@@ -59,6 +90,21 @@ public struct AirSource: Equatable, Sendable {
     self.heat = heat
     self.speed = speed
     self.uneven = uneven
+    self.fuel = fuel
+    self.isLit = isLit
+  }
+
+  /// What a burner stands on: a plate of the same form right under it, at least a cell thick. Air then gets to its gas only from above and from the sides.
+  /// Without it a flame draws air in from below and burns up where it begins, a tenth as tall as real ones.
+  public func plate(cell: Float) -> AirObstacle {
+    let half = max(0.05, cell), under: AirShape, up: Float
+    switch shape {
+    case .sphere(let r): (under, up) = (.cylinder(radius: r, half: half), r)
+    case .box(let size): (under, up) = (.box(half: [size.x, half, size.z]), size.y)
+    case .capsule(let r, let long): (under, up) = (.cylinder(radius: r, half: half), long + r)
+    case .cylinder(let r, let high): (under, up) = (.cylinder(radius: r, half: half), high)
+    }
+    return AirObstacle(shape: under, position: position - rotation.act([0, up + half, 0]), rotation: rotation)
   }
 }
 
@@ -162,5 +208,18 @@ public struct SmokeLook: Codable, Equatable, Sendable {
   public init(color: SIMD3<Float> = .init(repeating: 0.8), density: Float = 1) {
     self.color = color
     self.density = density
+  }
+}
+
+/// How fire looks. Its colour comes from how hot it is.
+public struct FireLook: Codable, Equatable, Sendable {
+  /// 1 for fire as a camera sees it that is set for dusk.
+  public var brightness: Float
+  /// How strong the blue at the foot of the flame is: 1 as in clean gas flames.
+  public var blue: Float
+
+  public init(brightness: Float = 1, blue: Float = 1) {
+    self.brightness = brightness
+    self.blue = blue
   }
 }

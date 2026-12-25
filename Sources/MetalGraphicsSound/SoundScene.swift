@@ -11,16 +11,18 @@ public struct SoundListener: Equatable, Sendable {
   }
 }
 
-/// A machine that sounds in a scene.
+/// A machine or a fire that sounds in a scene.
 public struct SoundPlayer {
-  public var track: SoundTrack
-  /// From the space of the machine to the scene.
+  public var track: SoundTape
+  /// From the space of the machine to the scene, or to where a fire is.
   public var place: simd_double4x4
   /// How high the ground under it lies in the scene, which gives its sound back. Nil: there is none.
   public var ground: Double?
   /// By source, how much of it is heard, 1 for all.
   public var gains: [Float]
-  public init(_ track: SoundTrack, place: simd_double4x4 = matrix_identity_double4x4, ground: Double? = nil, gains: [Float]? = nil) {
+  /// By how many ticks it is heard late. While the timeline plays, the last ticks of a fire are not known yet.
+  public var late = 0.0
+  public init(_ track: SoundTape, place: simd_double4x4 = matrix_identity_double4x4, ground: Double? = nil, gains: [Float]? = nil) {
     self.track = track
     self.place = place
     self.ground = ground
@@ -49,11 +51,11 @@ public enum SoundScene {
     let count = out.first?.count ?? 0
     guard count > 0 else { return }
     let steps = (count + hop - 1) / hop
-    player.track.reading { tape in
+    player.track.read { tape in
       guard tape.any else { return }
       var reads = [Double](repeating: 0, count: steps + 1), louds = reads, times = reads, ticks = [Int](repeating: 0, count: steps + 1), sound = [Float]()
       for k in 0...steps {
-        let at = from + (to - from) * Double(min(count, k * hop)) / Double(count)
+        let at = from + (to - from) * Double(min(count, k * hop)) / Double(count) - player.late
         times[k] = tape.time(at: at)
         ticks[k] = tape.tick(of: times[k], near: Int(at))
       }
