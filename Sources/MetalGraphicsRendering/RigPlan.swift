@@ -109,6 +109,8 @@ struct RigPlan: Sendable {
   var aims = [Aim](), stretches = [Int: Stretch]()
   /// What controls do to the points of some parts. It needs no simulation either.
   var shapes = [Int: [ShapeDrive]]()
+  /// What controls set of the materials of some parts, by the names of the nodes.
+  var looks = [Int: [String: DriveSum]]()
   var empty: Bool {
     !authoredAnatomy && reaches.isEmpty && motors.isEmpty && body == nil && skins.isEmpty
       && sheets.isEmpty
@@ -124,6 +126,15 @@ struct RigPlan: Sendable {
     }
     func joint(_ s: String) throws -> Int { try lookup(s, names) }
     func control(_ s: String) throws -> Int { try lookup(s, controls) }
+    /// The drives of a shape or a look, checked.
+    func sum(_ by: [Drive], _ times: [Drive], _ within: ClosedRange<Float>?, _ what: String) throws -> DriveSum {
+      guard !by.isEmpty, by.count <= 8, times.count <= 8, abs(within?.lowerBound ?? 0) <= 10000, abs(within?.upperBound ?? 0) <= 10000,
+        (by + times).allSatisfy({ d in
+          [d.gain, d.offset, d.amplitude, d.cycles, d.phase, d.rate ?? 0].allSatisfy { abs($0) <= 10000 }
+        })
+      else { throw StudioError.invalid("Invalid drive or limits of \(what)") }
+      return DriveSum(by: try by.map { (try control($0.control), $0) }, times: try times.map { (try control($0.control), $0) }, within: within)
+    }
     func needsHinge(_ what: String, _ i: Int) -> StudioError {
       .invalid("\(what) needs hinges; \(names.first { $0.value == i }?.key ?? "a joint") slides")
     }
@@ -205,18 +216,16 @@ struct RigPlan: Sendable {
         guard case .mesh(let key) = parts[i].shape, !key.hasPrefix("@surface/") else {
           throw StudioError.invalid("\(part) needs a mesh to take the shape \(shape).")
         }
-        let limits = [within?.lowerBound ?? 0, within?.upperBound ?? 0]
-        guard !by.isEmpty, by.count <= 8, times.count <= 8, limits.allSatisfy({ abs($0) <= 10000 }),
-          (by + times).allSatisfy({ d in
-            [d.gain, d.offset, d.amplitude, d.cycles, d.phase, d.rate ?? 0].allSatisfy { abs($0) <= 10000 }
-          }),
-          about.map({ $0.center.isFiniteVector && $0.axis.isFiniteVector && length_squared($0.axis) > 1e-12 }) ?? true,
+        let amount = try sum(by, times, within, "the shape \(shape) of \(part)")
+        guard about.map({ $0.center.isFiniteVector && $0.axis.isFiniteVector && length_squared($0.axis) > 1e-12 }) ?? true,
           side.map({ $0.way.isFiniteVector && length_squared($0.way) > 1e-12 && (0...1000).contains($0.blend) }) ?? true
-        else { throw StudioError.invalid("Invalid drive, limits or line of the shape \(shape) of \(part)") }
-        shapes[i, default: []].append(
-          try ShapeDrive(
-            name: shape, by: by.map { (try control($0.control), $0) }, times: times.map { (try control($0.control), $0) },
-            within: within, about: about, side: side))
+        else { throw StudioError.invalid("Invalid line or side of the shape \(shape) of \(part)") }
+        shapes[i, default: []].append(ShapeDrive(name: shape, sum: amount, about: about, side: side))
+      case .look(let name, let part, let by, let times, let within):
+        let i = try lookup(part, partMap)
+        guard !name.isEmpty, name.utf8.count <= 48 else { throw StudioError.invalid("Invalid name of a look of \(part)") }
+        guard looks[i]?[name] == nil else { throw StudioError.invalid("The look \(name) of \(part) is set twice.") }
+        looks[i, default: [:]][name] = try sum(by, times, within, "the look \(name) of \(part)")
       case .drape(
         let id, let key, let offset, let width, let height, let cols, let rows, let wind, _,
         let groom):

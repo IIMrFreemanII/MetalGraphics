@@ -30,7 +30,10 @@ public struct AnimationClip: Codable, Sendable, Equatable {
   private struct Look: Codable, Sendable, Equatable {
     let color, emission: SIMD3<Float>
     let roughness, metallic, strength: Float
-    init(_ m: SceneMaterial) {
+    /// What controls had set of the material.
+    let driven: [String: Float]?
+    init(_ m: SceneMaterial, _ driven: [String: Float]? = nil) {
+      self.driven = driven
       color = m.baseColor
       emission = m.emission
       strength = m.emissionStrength
@@ -84,7 +87,7 @@ public struct AnimationClip: Codable, Sendable, Equatable {
       let compressed = try (raw as NSData).compressed(using: .lzfse) as Data
       blocks.append(compressed)
     }
-    let look = Look(part.material)
+    let look = Look(part.material, part.driven)
     if let first = looks?.first, looks?.count == 1, look != first && count > 1 {
       looks = Array(repeating: first, count: count)
     }
@@ -156,6 +159,7 @@ public struct AnimationClip: Codable, Sendable, Equatable {
     part.transform.rotation += edit.rotation - base.rotation
     part.transform.scale *= edit.scale / base.scale
     if let looks, looks.count > 1 { looks[index].apply(&part.material) }
+    part.driven = looks.flatMap { $0.count > 1 ? $0[index].driven : $0.first?.driven }
     part.deformation = motion
     part.clip = nil
   }

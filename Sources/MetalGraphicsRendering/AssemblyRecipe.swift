@@ -312,6 +312,10 @@ public enum RigOperator: Codable, Equatable, Sendable {
   case shape(
     _ shape: String, of: String, by: [Drive], times: [Drive] = [], within: ClosedRange<Float>? = nil,
     about: ShapeTurn? = nil, side: ShapeSide? = nil)
+  /// Sets a number of a part's material as far as controls say: a wrinkle that comes with a frown, a blush, a lamp that warms
+  /// up. `name` is that of a `driven` node of the material's graph; a material without one stays as it is. The amount is the
+  /// sum of the drives in `by`, times every drive in `times`, kept `within` its limits.
+  case look(_ name: String, of: String, by: [Drive], times: [Drive] = [], within: ClosedRange<Float>? = nil)
   /// A cloth grid or a group of independent guide strands with interpolated ribbons.
   case drape(
     id: String, on: String, offset: SIMD3<Float>, width: Float, length: Float,

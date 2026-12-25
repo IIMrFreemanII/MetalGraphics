@@ -102,7 +102,7 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 ## Shapes
 
-`RigOperator.shape` moves the points of an assembly's part by data of its surface: faces, lids, soft parts without bones. `ShapeBlend` (`MetalGraphicsGeometry`) works the points out on the CPU, only when an amount changes; relief on what bends is cut once at rest and taken along on the GPU (`reliefBends`, `reliefPose` in `Studio.metal`). A scene where nothing bends must keep its pictures bit for bit. Guide, costs: `docs/Shapes.md`. A change to it runs `python3 Tools/test.py MetalGraphicsGeometryTests.ShapeBlendTests MetalGraphicsRenderingTests.AssemblyShapeTests MetalGraphicsRenderingTests.ReliefTests`, and in the Renderer `RendererTests.FaceRigTests`.
+`RigOperator.shape` moves the points of an assembly's part by data of its surface: faces, lids, soft parts without bones. `ShapeBlend` (`MetalGraphicsGeometry`) works the points out on the CPU, only when an amount changes; relief on what bends is cut once at rest and taken along on the GPU (`reliefBends`, `reliefPose` in `Studio.metal`). `RigOperator.look` sets the `driven` numbers of a part's material the same way: the program keeps its length and only that material is written. A scene where nothing bends must keep its pictures bit for bit. Guide, costs: `docs/Shapes.md`. A change to it runs `python3 Tools/test.py MetalGraphicsGeometryTests.ShapeBlendTests MetalGraphicsRenderingTests.AssemblyShapeTests MetalGraphicsRenderingTests.DrivenMaterialTests MetalGraphicsRenderingTests.ReliefTests`, and in the Renderer `RendererTests.FaceRigTests`.
 
 ## Hair
 

@@ -756,7 +756,7 @@ static bool work(Step x,device const Step* code,thread uint& i,device const Step
  Sheet s,device const Images& pixels,thread float3& y) {
  float4 k=x.data;
  float3 a=0;
- if(x.code.x>=6 && x.code.x<=14) a=input(x,0,rows,r);
+ if((x.code.x>=6 && x.code.x<=14) || x.code.x==23) a=input(x,0,rows,r);
  else if(x.code.w&1) a=input(x,0,rows,r);
  else a=p;
  switch(x.code.x) {
@@ -775,6 +775,7 @@ static bool work(Step x,device const Step* code,thread uint& i,device const Step
  case 13: { float t=saturate((a.x-k.x)/(k.y-k.x)); y=t*t*(3-2*t); break; }
  case 19: case 20: case 21: y=laid(x.code.x,x.code.w>>4,a,n,k.xyz,k.w,code[++i].data,width); break;
  case 22: { uint more=++i; if(PICTURED) y=picture(x,code[more],a,n,width,s,pixels); break; }
+ case 23: y=dot(a,input(x,8,rows,r)); break;
  case 14: {
   y=code[i+1].data.xyz;
   for(uint j=1;j<x.code.w;j++) {
@@ -854,7 +855,7 @@ static float3x3 axes(Hit h,device const Instance& o,device const Maps* maps) {
  return float3x3(normalize(m[0]),normalize(m[1]),normalize(m[2]));
 }
 static void lay(thread Mat& m,Hit h,device const Instance& o,device const Maps* maps,device const Step* rows,float3x3 turn) {
- float3 g=turn*rows[1].data.xyz, t=!rows[0].code.x ? g : cross(g,DEEP && maps[h.id].rest.x&4 ? turn*h.q : h.p-home(h,o));
+ float3 g=turn*rows[1].data.xyz, t=!(rows[0].code.x&1) ? g : cross(g,DEEP && maps[h.id].rest.x&4 ? turn*h.q : h.p-home(h,o));
  t-=m.n*dot(m.n,t);
  m.t=length_squared(t)>1e-10f ? normalize(t) : tangent(m.n);
 }
@@ -964,7 +965,7 @@ static void dress(thread Mat& m,Hit h,float3 view,float width,uint rays,bool sti
 
 // MARK: What bumps lose. For every material with bumps, their slopes are taken at the same points of
 // one of its surfaces, at 16 widths that double from FINEST on.
-struct FadeJob { device float2* out; uint object,count; };
+struct FadeJob { device float2* out; uint object,count,row,spare; };
 // The tilt that a normal map gives, without the rest of its part of the program.
 static float3 slant(device const Step* rows,uint counts,float3 p,float3 n,float width,Sheet s,device const Images& pixels) {
  uint numbers=counts&0xffff, count=counts>>16;
@@ -998,7 +999,7 @@ kernel void studioFades(device const Vertex* v [[buffer(0)]],device const Instan
  threadgroup float4 sums[128];
  FadeJob job=jobs[group.y];
  uint4 span=maps[job.object].span, rest=maps[job.object].rest;
- device const Step* rows=steps+span.y;
+ device const Step* rows=steps+job.row;
  device const Instance& o=objects[job.object];
  float3 scale=sizes(o);
  float width=FINEST*exp2(float(group.x));
@@ -1123,7 +1124,7 @@ static void glance(thread Mat& m,Hit h,float3 view,float width,uint blur,uint2 s
  if(span.z>>16 || span.w>>16) {
   float3 at=(h.p-home(h,o))*turn, side=h.n*turn;
   if(DEEP && maps[h.id].rest.x) { at=h.q; side=h.m; }
-  uint era=c.memory.y+blur;
+  uint era=c.memory.y+blur+(rows[0].code.x>>1);
   uint2 key=cell(TURNED ? h.which : h.id,at,side,width,era)^salt;
   uint3 e;
   bool known=recall(memory,c.memory,key,e);
@@ -2299,11 +2300,11 @@ kernel void studioAir(constant Frame& f [[buffer(1)]],constant Config& c [[buffe
 }
 
 // The key of a point as `glance` will ask for it. `blur` is 0, or from `blurred`.
-static uint2 name(Hit h,float width,uint blur,uint2 salt,constant Config& c,device const Instance* objects,device const Maps* maps) {
+static uint2 name(Hit h,float width,uint blur,uint2 salt,constant Config& c,device const Instance* objects,device const Maps* maps,device const Step* steps) {
  float3x3 turn=axes(h,objects[h.id],maps);
  float3 place=(h.p-home(h,objects[h.id]))*turn, side=h.n*turn;
  if(DEEP && maps[h.id].rest.x) { place=h.q; side=h.m; }
- return cell(TURNED ? h.which : h.id,place,side,width,c.memory.y+blur)^salt;
+ return cell(TURNED ? h.which : h.id,place,side,width,c.memory.y+blur+(steps[maps[h.id].span.y].code.x>>1))^salt;
 }
 // A lamp or a stretched surface has a second entry beside the first.
 static bool doubled(Hit h,device const Maps* maps,device const Step* steps) { return steps[maps[h.id].span.y].code.y&1; }
@@ -2380,7 +2381,7 @@ kernel void studioRemember(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]]
  float width=0;
  if(sight(xy,d,h,at,f,c,WORLD) && patterned(h,maps)) {
   width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
-  slots=wanted(name(h,width,0,0,c,objects,maps),doubled(h,maps,steps),c,memory);
+  slots=wanted(name(h,width,0,0,c,objects,maps,steps),doubled(h,maps,steps),c,memory);
  }
  note(slots,h,at,d,width,0,false,c,memory,news,list,WORLD);
 }
@@ -2400,7 +2401,7 @@ kernel void studioMirror(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],d
   if(cover(m,h,maps,steps)) {
    uint3 e;
    if(!patterned(h,maps)) lay(m,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
-   else if(recall(memory,c.memory,name(h,width,0,0,c,objects,maps),e)) unpack(m,h,axes(h,objects[h.id],maps),e);
+   else if(recall(memory,c.memory,name(h,width,0,0,c,objects,maps,steps),e)) unpack(m,h,axes(h,objects[h.id],maps),e);
   }
  }
  uint slots=0, blur=0;
@@ -2412,7 +2413,7 @@ kernel void studioMirror(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],d
    float away=distance(h.p,b.p);
    wide=2*(width+c.look.y*away);
    blur=blurred(m,wide,away);
-   slots=wanted(name(b,wide,blur,MIRRORED,c,objects,maps),doubled(b,maps,steps),c,memory);
+   slots=wanted(name(b,wide,blur,MIRRORED,c,objects,maps,steps),doubled(b,maps,steps),c,memory);
   }
  }
  note(slots,b,at,r,wide,blur,true,c,memory,news,list,WORLD);
@@ -2420,7 +2421,7 @@ kernel void studioMirror(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],d
  if(any && m.trans>0.01f && trace(scene,h.p-h.n*0.0002f,d,b,at,v,objects,indices,maps,pixels,parts,rests,copies)
     && (!same(b,h) || trace(scene,b.p-b.n*0.0002f,d,b,at,v,objects,indices,maps,pixels,parts,rests,copies)) && patterned(b,maps)) {
   wide=2*(width+c.look.y*distance(h.p,b.p));
-  slots=wanted(name(b,wide,0,MIRRORED,c,objects,maps),doubled(b,maps,steps),c,memory);
+  slots=wanted(name(b,wide,0,MIRRORED,c,objects,maps,steps),doubled(b,maps,steps),c,memory);
  }
  note(slots,b,at,d,wide,0,true,c,memory,news,list,WORLD);
 }

@@ -28,6 +28,12 @@ and can be used alone. `docs/Shapes.md`.
 Relief on a part that bends is a shape there too, and stretches and turns with it. Until now it showed as bumps. A crowd's figures still
 show bumps.
 
+### Materials that follow controls
+
+`RigOperator.look` sets a number of a part's material as far as controls say, relief included: wrinkles that come with a frown. The number is a
+node of the new kind `driven` (`SurfaceWriter.driven`), and `dot` (`SurfaceWriter.along`) takes one channel of a picture or a mix of all three.
+Older apps do not open a scene that has them. An app with a `switch` over all kinds of nodes gets two more cases. `docs/Shapes.md`.
+
 ### Session folders are removed
 
 `relaunch` deletes the state folder it saved once the new session restored it, and no longer returns `state` then; a state that was not
