@@ -24,7 +24,7 @@ struct Step {
   float4 fuel;   // what a gram of it gives: warmth to a cubic metre, grams of oxygen it takes, grams of soot, and megawatts when it burns in a step
   float4 fire;   // how much of the fuel burns in a step in still air, above how many kelvins, what is left of the warmth, and how hot its flame gets at
                  // most, 0 without fire
-  float4 glow;   // the warmth that gas of 1000 kelvins radiates in a step
+  float4 glow;   // the warmth that gas of 1000 kelvins radiates in a step, and the grams of glowing soot for each megawatt that burns
 };
 // `at` is the lowest cell and the place in the pressure. `of` is the place among those with weights or -1, then a bit for each obstacle
 // and for each source that is near.
@@ -619,9 +619,9 @@ kernel void letGo(Both v [[texture(0)]],Out next [[texture(1)]],In props [[textu
   next.write(kept(float4(x-(u.count.x&1 ? 0.f : 1.f)*given,0),at,7,u),uint3(at));
 }
 
-// What a block holds: which neighbours something in it could reach soon, how fast it goes, how dense the smoke is, how hot it is and how high
-// something in it burns.
-struct Holds { atomic_uint air, smoke, fast, dense, hot, flame; };
+// What a block holds: which neighbours something in it could reach soon, how fast it goes, how dense the smoke is, how hot it is, how high
+// something in it burns, and which neighbours that could reach.
+struct Holds { atomic_uint air, smoke, fast, dense, hot, flame, fire; };
 // Where a flame is seen: the megawatts for each square metre of it that has fuel on one side and air on the other, and how many kelvins it has. How
 // thin it is does not show in cells, so in each of them it is spread over the whole of it.
 constant float SHEET=0.05f, GLOWS=800;
@@ -655,7 +655,7 @@ kernel void measure(In v [[texture(0)]],In s [[texture(1)]],In props [[texture(2
   uint reach=0;
   for(int n=0;n<8;n++) { int3 o=side*int3(n&1,(n>>1)&1,n>>2); reach|=1u<<(13+o.x+3*o.y+9*o.z); }
   bool smoky=x.y>u.keep.w;
-  uint air=simd_or(smoky || abs(x.x)>0.5f || x.z>0.05f || fast>u.keep.z ? reach : 0), smoke=simd_or(smoky ? reach : 0);
+  uint air=simd_or(smoky || abs(x.x)>0.5f || x.z>0.05f || fast>u.keep.z ? reach : 0), smoke=simd_or(smoky ? reach : 0), burns=simd_or(is.y*u.box.w>0.02f*SHEET ? reach : 0);
   float quickest=simd_max(fast), densest=simd_max(max(x.y,0.f));
   // Added up in the same order every time, so that the same step gives the same bits.
   float4 part=simd_sum(float4(x.x,x.y,length_squared(mid),gone*gone)), more=fire ? simd_sum(float4(x.z,is.y,glows(is.w),0)) : 0;
@@ -663,6 +663,7 @@ kernel void measure(In v [[texture(0)]],In s [[texture(1)]],In props [[texture(2
   if(simd_is_first()) {
     atomic_fetch_or_explicit(&holds[index].air,air,memory_order_relaxed);
     atomic_fetch_or_explicit(&holds[index].smoke,smoke,memory_order_relaxed);
+    atomic_fetch_or_explicit(&holds[index].fire,burns,memory_order_relaxed);
     atomic_fetch_max_explicit(&holds[index].fast,as_type<uint>(quickest),memory_order_relaxed);
     atomic_fetch_max_explicit(&holds[index].dense,as_type<uint>(densest),memory_order_relaxed);
     atomic_fetch_max_explicit(&holds[index].hot,as_type<uint>(hottest),memory_order_relaxed);
@@ -706,30 +707,58 @@ kernel void look(In v [[texture(0)]],In s [[texture(1)]],In props [[texture(2)]]
 
 // What a renderer gets: bricks of 32 cells a side with one more all around, how dense the smoke is at most in each quarter of a block,
 // and for each block the number of its brick.
-struct Brick { int4 at; uint4 to; };
-kernel void show(In s [[texture(0)]],Out bricks [[texture(1)]],device const Brick* list [[buffer(1)]],constant Step& u [[buffer(0)]],uint3 g [[thread_position_in_grid]]) {
-  Brick b=list[g.z/34];
-  int3 at=b.at.xyz+int3(g.x,g.y,g.z%34)-1;
-  // Smoke lies against a closed side, and ends at an open one.
+// `to` is where a brick of smoke goes and `fire` where one of fire does, each with its number in w, or 0 without one.
+struct Brick { int4 at; uint4 to,fire; };
+// The cell that a place in a brick shows, or false beyond an open end. Smoke lies against a closed side.
+static bool shows(thread int3& at,constant Step& u) {
   int c=u.cells.w;
   at=select(at,int3(0),at<0 && bool3(c&1,c&4,c&16));
   at=select(at,u.cells.xyz-1,at>=u.cells.xyz && bool3(c&2,c&8,c&32));
-  float x=any(at<0) || any(at>=u.cells.xyz) ? 0 : s.read(uint3(at)).y;
-  if(u.count.y>0) {
-    float3 low=select((float3(at)+0.5f)/u.count.y,float3(1),bool3(c&1,c&4,c&16)), high=select((float3(u.cells.xyz-at)-0.5f)/u.count.y,float3(1),bool3(c&2,c&8,c&32));
-    float3 near=smoothstep(float3(0),float3(1),min(low,high));
-    x*=near.x*near.y*near.z;
+  return all(at>=0) && all(at<u.cells.xyz);
+}
+static float fades(int3 at,constant Step& u) {
+  if(u.count.y==0) return 1;
+  int c=u.cells.w;
+  float3 low=select((float3(at)+0.5f)/u.count.y,float3(1),bool3(c&1,c&4,c&16)), high=select((float3(u.cells.xyz-at)-0.5f)/u.count.y,float3(1),bool3(c&2,c&8,c&32));
+  float3 near=smoothstep(float3(0),float3(1),min(low,high));
+  return near.x*near.y*near.z;
+}
+kernel void show(In s [[texture(0)]],Out bricks [[texture(1)]],device const Brick* list [[buffer(1)]],constant Step& u [[buffer(0)]],uint3 g [[thread_position_in_grid]]) {
+  Brick b=list[g.z/34];
+  int3 at=b.at.xyz+int3(g.x,g.y,g.z%34)-1;
+  float x=shows(at,u) ? s.read(uint3(at)).y : 0;
+  bricks.write(half4(max(x*fades(at,u),0.f)),b.to.xyz+uint3(g.x,g.y,g.z%34));
+}
+// What of a flame can be seen: how many kelvins its soot has, how many grams of that there are in a cubic metre, and how many megawatts burn there.
+//
+// Soot glows where the flame burns and is gone behind it, so there is as much of it as burns: then it does not matter how many cells a flame is thick.
+// Gas needs a while to turn to soot. Where little of it has burnt, at its foot, a flame is blue.
+// It burns in a sheet that is much thinner than a cell, and its soot is hotter than the cell, which has cold air in it too.
+constant float SOOTY=1750;
+kernel void showFire(In s [[texture(0)]],In props [[texture(1)]],Out fire [[texture(2)]],device const Brick* list [[buffer(1)]],constant Step& u [[buffer(0)]],
+  uint3 g [[thread_position_in_grid]]) {
+  Brick b=list[g.z/34];
+  int3 at=b.at.xyz+int3(g.x,g.y,g.z%34)-1;
+  float3 is=float3(AROUND,0,0);
+  if(shows(at,u)) {
+    float4 x=s.read(uint3(at)), p=props.read(uint3(at));
+    float burns=max(p.y,0.f), sheet=burns*u.box.w/SHEET, old=x.w/max(x.w+x.z,1e-6f);
+    is.x=p.w+0.8f*sheet/(0.5f+sheet)*max(SOOTY-p.w,0.f);
+    // What is left of the fuel goes on burning in the smoke, too cool and too little of it to be seen.
+    burns*=smoothstep(0.2f,1.f,sheet)*smoothstep(GLOWS-100,GLOWS+200,p.w)*fades(at,u);
+    is.yz=burns*float2(u.glow.y*smoothstep(0.1f,0.5f,old)*smoothstep(900.f,1250.f,p.w),1);
   }
-  bricks.write(half4(max(x,0.f)),b.to.xyz+uint3(g.x,g.y,g.z%34));
+  fire.write(half4(half3(is),0),b.fire.xyz+uint3(g.x,g.y,g.z%34));
 }
 kernel void showMost(texture3d<float> bricks [[texture(0)]],Out most [[texture(1)]],texture3d<ushort,access::write> pages [[texture(2)]],
-  device const Brick* list [[buffer(1)]],uint3 g [[thread_position_in_grid]]) {
+  texture3d<float> fire [[texture(3)]],device const Brick* list [[buffer(1)]],uint3 g [[thread_position_in_grid]]) {
   Brick b=list[g.z/4];
-  uint3 c=uint3(g.xy,g.z%4), from=b.to.xyz+8*c;
-  float x=0;
-  for(uint k=0;k<10;k++) for(uint j=0;j<10;j++) for(uint i=0;i<10;i++) x=max(x,bricks.read(from+uint3(i,j,k)).x);
-  most.write(half4(x),uint3(b.at.xyz)/8+c);
-  if(all(c==0)) pages.write(ushort4(b.to.w),uint3(b.at.xyz)/BLOCK);
+  uint3 c=uint3(g.xy,g.z%4);
+  float2 x=0;
+  if(b.to.w) for(uint k=0;k<10;k++) for(uint j=0;j<10;j++) for(uint i=0;i<10;i++) x.x=max(x.x,bricks.read(b.to.xyz+8*c+uint3(i,j,k)).x);
+  if(b.fire.w) for(uint k=0;k<10;k++) for(uint j=0;j<10;j++) for(uint i=0;i<10;i++) x.y=max(x.y,fire.read(b.fire.xyz+8*c+uint3(i,j,k)).z);
+  most.write(half4(half2(x),0,0),uint3(b.at.xyz)/8+c);
+  if(all(c==0)) pages.write(ushort4(b.to.w,b.fire.w,0,0),uint3(b.at.xyz)/BLOCK);
 }
 kernel void showNothing(Out most [[texture(1)]],texture3d<ushort,access::write> pages [[texture(2)]],uint3 g [[thread_position_in_grid]]) {
   most.write(half4(0),g);

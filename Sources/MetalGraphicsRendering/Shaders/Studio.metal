@@ -59,6 +59,8 @@ struct Frame { float4x4 vp; float4 camera; uint4 counts; Light lights[8]; };
 struct SkidMark { float4 from,to,edges; };
 struct SkidLink { uint mark,next,square; };
 struct Trail { float4x4 into; device const SkidMark* marks; device const SkidLink* links; device const uint* heads; uint count,mask; };
+// at: how large it is in w. power: what a lamp has too.
+struct Torch { float4 at,power; };
 // `inverseVP` is seen from the camera, without its place: see `sightline`.
 struct Config {
  float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; float4 screen;
@@ -69,6 +71,8 @@ struct Config {
  // Smoke that the air carries: `clouds.x` boxes of it, and the first pixel and how many of the picture that could show some. `sides` is
  // the light of the sky from each of the eight corners of a cube, and `x`, `y` and `z` of a corner are up for bits 0, 1 and 2.
  device const Volume* volumes; device float4* sides; uint4 clouds,fog;
+ // For the viewport, what stands for the light of its flames: `lit.x` balls, one for each fire, for what need not be exact, then `lit.y` smaller ones.
+ device Torch* torches; uint4 lit;
 };
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
@@ -234,7 +238,18 @@ static float3 linearRGB(float3 v) {
 }
 static float3 display(float3 v, float exposure, float tone) {
  v = max(v*exp2(exposure),0.0f);
- if(tone>0) {
+ if(BURNING && tone>0) {
+  // A flame is so bright that a camera sees its colours one by one as full: red first, then green. That is why it looks yellow. Up to there it is the
+  // same as without one.
+  float low=min3(v.x,v.y,v.z), start=0.76f, room=1-start;
+  v-=low<0.08f ? low-6.25f*low*low : 0.04f;
+  float peak=max3(v.x,v.y,v.z);
+  if(peak>start) {
+   v=select(v,1-room*room/(v+room-start),v>start);
+   v=mix(v,float3(max3(v.x,v.y,v.z)),1-1/(0.03f*(peak-start)+1));
+  }
+  v=saturate(v);
+ } else if(tone>0) {
   // Khronos PBR Neutral: colours stay as they are up to a bright white; above it the peak is
   // compressed with its hue, and only a very strong light turns white.
   float low=min3(v.x,v.y,v.z);
@@ -1211,7 +1226,8 @@ static float3 undisplay(float3 v,float exposure,float tone) {
  v=linearRGB(v);
  if(tone>0) {
   float peak=max3(v.x,v.y,v.z), start=0.76f, room=1-start;
-  if(peak>start) v*=(room*room/(1-min(peak,0.99f))+start-room)/peak;
+  if(BURNING) v=select(v,room*room/(1-min(v,0.99f))+start-room,v>start);
+  else if(peak>start) v*=(room*room/(1-min(peak,0.99f))+start-room)/peak;
   float low=min3(v.x,v.y,v.z);
   v+=low<0.04f ? 0.4f*sqrt(max(low,0.f))-low : 0.04f;
  } else v=v/max(1-v,0.01f);
@@ -1219,7 +1235,7 @@ static float3 undisplay(float3 v,float exposure,float tone) {
 }
 // Smoke over what the viewport shows already.
 static float3 behind(Cloud a,float3 shown,constant Config& c) {
- return a.left>0.9995f ? shown : display(a.light+a.left*undisplay(shown,c.optical.x,c.look.x),c.optical.x,c.look.x);
+ return a.left>0.9995f && !(BURNING && any(a.light>0)) ? shown : display(a.light+a.left*undisplay(shown,c.optical.x,c.look.x),c.optical.x,c.look.x);
 }
 // Whether a surface mirrors enough for the patterns in its reflection to be seen. How much of what is
 // `away` metres off runs together in it, as a power of two of FINEST.
@@ -1361,8 +1377,47 @@ static float3 through(instance_acceleration_structure scene,constant Frame& f,Hi
  }
  return left*power*(m.sub*(1-m.metal)*saturate(-dot(hit.n,wi))/M_PI_F);
 }
-static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false) {
- float3 total=0;
+// The light of flames on a surface. The path tracer picks one place in them, and the viewport takes what stands for them, all of it or `roughly`.
+static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last,bool roughly) {
+ float3 total=0, from=DEEP ? hit.p+hit.up+hit.n*hit.lift : hit.p+hit.n*0.0002f;
+ float near=DEEP ? hit.lift*0.5f : 0.0001f, pdf;
+ if(!preview) {
+  Flare e;
+  if(!flare(c.volumes,c.clouds.x,hit.p,seed,e) || dot(hit.n,e.to)<=0 || shadowed(scene,from,e.to,near,e.far-0.0003f)) return 0;
+  float3 flow=LAYERED ? layered(m,hit.n,v,e.to,true,pdf) : bsdf(m,hit.n,v,e.to,pdf)*dot(hit.n,e.to);
+  return flow*e.light*passes(c.volumes,c.clouds.x,hit.p,e.to,e.far,seed)*(last ? 1 : counts(e,pdf*(1-m.trans)));
+ }
+ float unseen=0.0005f*exp2(-c.optical.x);
+ uint asked=~0u, each=max(1u,c.lit.y/max(1u,c.lit.x));
+ float fog=1;
+ for(uint i=roughly ? 0 : c.lit.x, end=roughly ? c.lit.x : c.lit.x+c.lit.y;i<end;i++) {
+  Torch t=c.torches[i];
+  if(all(t.power.xyz<=0)) continue;
+  float3 way=t.at.xyz-hit.p;
+  float square=dot(way,way), size=t.at.w*t.at.w, dist=max(sqrt(square),0.001f), nl=dot(hit.n,way/dist);
+  float3 wi=way/dist, power=t.power.xyz/sqrt(square*square+size*size);
+  if(SOFT && m.sub>0 && nl<0) total+=through(scene,f,hit,m,wi,power,dist,true);
+  // Under a two-thousandth of white is not seen, and need not be asked for either.
+  if(nl<=0 || max3(power.x,power.y,power.z)*nl<unseen || shadowed(scene,from,wi,near,dist-0.0003f)) continue;
+  // The smoke on the way to the middle of a fire stands for that on the way to all of it.
+  uint fire=roughly ? i : (i-c.lit.x)/each;
+  if(fire!=asked) {
+   float3 to=c.torches[fire].at.xyz-hit.p;
+   float far=max(length(to),0.001f);
+   fog=veil(c.volumes,c.clouds.x,hit.p,to/far,far);
+   asked=fire;
+  }
+  power*=fog;
+  Mat eval=m;
+  float a=m.rough*m.rough, patch=M_PI_F*size/max(square,size);
+  eval.rough=min(1.f,sqrt(sqrt(a*a+patch*0.36f)));
+  if(LAYERED) { float k=m.coatRough*m.coatRough; eval.coatRough=min(1.f,sqrt(sqrt(k*k+patch*0.36f))); }
+  total+=power*(LAYERED ? layered(eval,hit.n,v,wi,false,pdf) : bsdf(eval,hit.n,v,wi,pdf)*nl);
+ }
+ return total;
+}
+static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false,bool roughly=false) {
+ float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly) : 0;
  for(uint i=0;i<f.counts.x;i++) {
   Light l=f.lights[i];
   uint samples=preview && l.pk.w==3 ? 9 : 1;
@@ -1445,6 +1500,13 @@ static float3 directHair(instance_acceleration_structure scene,constant Frame& f
   if(AIRY) flow*=passes(c.volumes,c.clouds.x,s.p,wi,min(dist,NOTHING),seed);
   total+=flow;
  }
+ Flare e;
+ if(BURNING && flare(c.volumes,c.clouds.x,s.p,seed,e)) {
+  float pdf;
+  float3 flow=e.light*fibre::evaluate(b,w,wo,inward(s,e.to),pdf);
+  if(max3(flow.x,flow.y,flow.z)>1e-7f && !shadowed(scene,leaving(s,e.to),e.to,0,e.far-0.0003f))
+   total+=flow*passes(c.volumes,c.clouds.x,s.p,e.to,e.far,seed)*(last ? 1 : counts(e,pdf));
+ }
  return total;
 }
 // Light straight from the lamps onto a grain of smoke, which throws it to all sides alike.
@@ -1470,6 +1532,9 @@ static float3 directCloud(instance_acceleration_structure scene,constant Frame& 
   if(f.counts.y && l.params.z>0 && shadowed(scene,p,wi,0,dist-0.0003f)) continue;
   total+=power*(0.25f/M_PI_F)*passes(c.volumes,c.clouds.x,p,wi,dist,seed);
  }
+ Flare e;
+ if(BURNING && flare(c.volumes,c.clouds.x,p,seed,e) && !shadowed(scene,p,e.to,0,e.far-0.0003f))
+  total+=e.light*(0.25f/M_PI_F)*passes(c.volumes,c.clouds.x,p,e.to,e.far,seed)*(last ? 1 : counts(e,0.25f/M_PI_F));
  return total;
 }
 
@@ -1863,8 +1928,6 @@ kernel void studioSides(constant Config& c [[buffer(9)]],device const Images& pi
 }
 // Larger texels weigh the light by the smoke in it. This much more keeps it known where there is none.
 constant float WISP=1e-4f;
-// How much of the light in a texel gets out of it at once, on average, if smoke takes away `depth` of it on the way through.
-static float escapes(float depth) { return depth<1e-3f ? 1-0.5f*depth : (1-exp(-depth))/depth; }
 // How far a cone goes in one step, and in which texels it does.
 constant float WIDTH=0.35f, GROWS=1.6f;
 struct Cone { float s,part,far; };
@@ -1893,7 +1956,7 @@ kernel void studioFirst(STUDIO_ARGS,device const Volume& air [[buffer(19)]],text
   Hit h;
   if(trace(scene,p,d,h,v,objects,indices,maps,pixels,parts,rests)) {
    Mat m=material(objects[h.id],maps[h.id],h,texel,pixels);
-   light=m.emission+direct(scene,f,h,m,-d,c,seed,true)+m.albedo*env(h.n,c,pixels)*(1-m.metal);
+   light=m.emission+direct(scene,f,h,m,-d,c,seed,true,false,true)+m.albedo*env(h.n,c,pixels)*(1-m.metal);
    cone.far=min(cone.far,distance(p,h.p));
   }
   float depth=0,mid,part,size;
@@ -1913,6 +1976,13 @@ kernel void studioFirst(STUDIO_ARGS,device const Volume& air [[buffer(19)]],text
   }
   if(all(power<=0) || (f.counts.y && l.params.z>0 && shadowed(scene,p,wi,0,dist-0.0003f))) continue;
   sum+=power*(0.25f/M_PI_F)*veil(c.volumes,c.clouds.x,p+0.5f*texel*wi,wi,max(dist-0.5f*texel,0.f),0.5f);
+ }
+ if(BURNING) for(uint i=0;i<c.lit.x;i++) {
+  Torch t=c.torches[i];
+  float3 way=t.at.xyz-p;
+  float square=max(dot(way,way),1e-6f), size=t.at.w*t.at.w, dist=sqrt(square);
+  if(all(t.power.xyz<=0) || shadowed(scene,p,way/dist,0,dist-0.0003f)) continue;
+  sum+=t.power.xyz/sqrt(square*square+size*size)*(0.25f/M_PI_F)*veil(c.volumes,c.clouds.x,p+0.5f*texel*way/dist,way/dist,max(dist-0.5f*texel,0.f),0.5f);
  }
  out.write(gone*float4(sum,open)*(own+WISP),g);
 }
@@ -1949,6 +2019,117 @@ kernel void studioAgain(device const Volume& air [[buffer(19)]],constant uint2& 
  float3 light=(straight.xyz+w*gone*sum/CORNERS)/max(1-w*(1-gone),1e-4f);
  out.write(float4(last ? light : light*(own+WISP),1),g);
 }
+// MARK: The light of flames. `Volume.h` says what `flares` holds.
+kernel void studioFlares(device const Volume& air [[buffer(19)]],threadgroup float* parts [[threadgroup(0)]],uint3 g [[thread_position_in_grid]],
+ uint i [[thread_index_in_threadgroup]]) {
+ float4 sum=0;
+ // Somewhere in each cell, always the same place: what is hotter shines so much more that the average of their heat would be too dark.
+ uint seed=((g.x*73856093)^(g.y*19349663)^(g.z*83492791))|1;
+ if(air.most.read(g).y>0) for(uint k=0;k<512;k++) {
+  float3 to=float3(random(seed),random(seed),random(seed));
+  Flame f=flame(air,float3(8*g+uint3(k&7,(k>>3)&7,k>>6))+to);
+  sum+=float4(f.light,f.dark)/512;
+ }
+ Shares s=sharesOf(air,g);
+ float side=8/air.box.w;
+ sum.xyz*=side*side*side;
+ device float* mine=air.flares+2+65*s.many+4*(64*s.block+i);
+ for(uint k=0;k<4;k++) mine[k]=sum[k];
+ parts[i]=(sum.x+sum.y+sum.z)/3;
+ threadgroup_barrier(mem_flags::mem_threadgroup);
+ if(i) return;
+ float all=0;
+ for(uint k=0;k<64;k++) { all+=parts[k]; air.flares[2+s.many+64*s.block+k]=all; }
+ air.flares[2+s.block]=all;
+}
+// Only once every block has its own.
+kernel void studioReckon(constant Config& c [[buffer(9)]],uint i [[thread_position_in_grid]]) {
+ float whole=0;
+ for(uint k=0;k<c.clouds.x;k++) {
+  device const Volume& v=c.volumes[k];
+  if(v.flame.w<=0) continue;
+  uint many=sharesOf(v,uint3(0)).many;
+  float sum=0;
+  for(uint b=0;b<many;b++) { sum+=v.flares[2+b]; v.flares[2+b]=sum; }
+  v.flares[0]=sum;
+  whole+=sum;
+ }
+ for(uint k=0;k<c.clouds.x;k++) if(c.volumes[k].flame.w>0) c.volumes[k].flares[1]=whole;
+}
+// What gets out of the flames of each group, on average over six ways out.
+kernel void studioEscapes(device const Volume& air [[buffer(19)]],uint3 g [[thread_position_in_grid]]) {
+ Shares s=sharesOf(air,g);
+ uint whole=2+65*s.many;
+ device float* mine=air.flares+whole+4*(64*s.block+s.group);
+ device float* out=mine+256*s.many;
+ if(air.flares[2+s.block]<=(s.block ? air.flares[1+s.block] : 0.f)) { for(uint k=0;k<4;k++) out[k]=0; return; }
+ float side=8/air.box.w, sum=0;
+ int3 ends=int3(air.cells.xyz/8);
+ for(uint k=0;k<6;k++) {
+  int3 at=int3(g), way=0;
+  way[k/2]=k&1 ? 1 : -1;
+  float depth=0;
+  for(uint n=0;n<24;n++) {
+   at+=way;
+   if(any(at<0) || any(at>=ends)) break;
+   Shares there=sharesOf(air,uint3(at));
+   depth+=air.flares[whole+4*(64*there.block+there.group)+3]*side;
+  }
+  sum+=exp(-depth)/6;
+ }
+ for(uint k=0;k<3;k++) out[k]=mine[k]*sum*escapes(mine[3]*side);
+}
+// A few balls that stand for the flames: a grid of nodes over where most of the light comes from. Each group gives to the nodes around it, by how near
+// they are, so that the balls move and flicker without jumps. which: the ball for all of it, the first of the others, how many they are.
+kernel void studioTorches(constant Config& c [[buffer(9)]],constant uint4& which [[buffer(17)]],device const Volume& air [[buffer(19)]],
+ uint i [[thread_position_in_grid]]) {
+ uint many=which.z;
+ int3 n=many>=16 ? int3(2,4,2) : many>=8 ? int3(2) : many>=4 ? int3(1,4,1) : int3(1,2,1);
+ Shares s=sharesOf(air,uint3(0));
+ device const float* out=air.flares+2+65*s.many+256*s.many;
+ float side=8/air.box.w, weight=0;
+ float3 middle=0, wide=0, light=0, power[16], at[16];
+ float share[16], spread[16];
+ for(uint k=0;k<16;k++) { power[k]=0; at[k]=0; share[k]=0; spread[k]=0; }
+ for(uint pass=0;pass<2;pass++) {
+  float before=0;
+  for(uint b=0;b<s.many;b++) {
+   float sum=air.flares[2+b];
+   bool dark=sum<=before;
+   before=sum;
+   if(dark) continue;
+   uint3 block=uint3(b%s.blocks.x,b/s.blocks.x%s.blocks.y,b/(s.blocks.x*s.blocks.y));
+   for(uint k=0;k<64;k++) {
+    float3 l=float3(out[4*(64*b+k)],out[4*(64*b+k)+1],out[4*(64*b+k)+2]);
+    float much=(l.x+l.y+l.z)/3;
+    if(much<=0) continue;
+    float3 p=(float3(4*block+uint3(k%4,k/4%4,k/16))+0.5f)*side;
+    if(!pass) { weight+=much; middle+=much*p; wide+=much*p*p; light+=l; continue; }
+    float3 u=select(clamp((p-middle)/wide+0.5f*float3(n-1),float3(0),float3(n-1)),float3(0),n==1);
+    int3 low=min(int3(u),n-1);
+    for(uint e=0;e<8;e++) {
+     int3 o=int3(e&1,(e>>1)&1,e>>2), node=low+o;
+     float3 near=select(1-(u-float3(low)),u-float3(low),bool3(o));
+     float part=near.x*near.y*near.z;
+     if(part<=0 || any(node>=n)) continue;
+     int j=node.x+n.x*(node.y+n.y*node.z);
+     power[j]+=part*l; at[j]+=part*much*p; share[j]+=part*much; spread[j]+=part*much*dot(p,p);
+    }
+   }
+  }
+  if(!pass) {
+   if(weight<=0) break;
+   middle/=weight;
+   wide=sqrt(max(wide/weight-middle*middle,side*side/12));
+  }
+ }
+ // A ball that is as bright everywhere is 1.29 times as large as its light is far from its middle on average.
+ c.torches[which.x]={float4(air.box.xyz+middle,1.29f*length(wide)),float4(light,0)};
+ for(uint k=0;k<many;k++) {
+  float3 p=at[k]/max(share[k],1e-20f);
+  c.torches[which.y+k]={float4(air.box.xyz+p,1.29f*sqrt(max(spread[k]/max(share[k],1e-20f)-dot(p,p),side*side/12))),float4(power[k],0)};
+ }
+}
 // Smoke over a viewport that is drawn, in front of what the depth says.
 kernel void studioAir(constant Frame& f [[buffer(1)]],constant Config& c [[buffer(9)]],texture2d<float,access::read_write> shown [[texture(0)]],
  texture2d<float,access::read> depth [[texture(1)]],uint2 at [[thread_position_in_grid]]) {
@@ -1962,7 +2143,7 @@ kernel void studioAir(constant Frame& f [[buffer(1)]],constant Config& c [[buffe
   far=dot(p.xyz/p.w-(o-f.camera.xyz),d);
  }
  Cloud a=crosses(c.volumes,c.clouds.x,o,d,far,c.look.z,c.look.y);
- if(a.left<0.9995f) shown.write(float4(behind(a,shown.read(xy).xyz,c),1),xy);
+ if(a.left<0.9995f || (BURNING && any(a.light>0))) shown.write(float4(behind(a,shown.read(xy).xyz,c),1),xy);
 }
 
 // The key of a point as `glance` will ask for it. `blur` is 0, or from `blurred`.
@@ -2159,6 +2340,11 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
      sum+=weight*((1-smoke.left)*smoke.light+smoke.fire);
      weight*=smoke.left;
    }
+   if(BURNING) {
+     float left;
+     sum+=weight*flames(c.volumes,c.clouds.x,o,d,min(stop,found ? distance(o,h.p) : NOTHING),bounce+tufts+clouds>0 ? 2 : 1,previousPDF,seed,left);
+     weight*=left;
+   }
    if(HAIRY || AIRY ? bounce+tufts+clouds>0 : bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF,cloud<0 ? 2*NOTHING : stop);
    if(AIRY && cloud>=0) {
      // Light is thrown about many times in white smoke, so these are not counted with the other bounces either.
@@ -2322,14 +2508,15 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
  float2 uv=(float2(xy)+float2(random(seed),random(seed)))/float2(size);
  float3 o,d;
  sightline(uv,f,c,o,d);
- float3 albedo=0, gloss=0, n=-d, tint=1;
- float z=1,rough=1,width=c.look.z;
+ float3 albedo=0, gloss=0, n=-d, tint=1, hot=0;
+ float z=1,rough=1,width=c.look.z,dim=1;
  for(uint through=0;through<6;through++) {
    Hit hit;
    Strand s;
    bool tuft=false;
    bool found=HAIRY ? traceHair(scene,o,d,hit,s,tuft,v,objects,indices,maps,pixels,parts,rests,c.hair,0.00015f)
                     : trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests);
+   if(BURNING && !through) hot=flames(c.volumes,c.clouds.x,o,d,found ? distance(o,hit.p) : NOTHING,2,-1,seed,dim);
    if(AIRY) {
      float stop;
      int cloud=meets(c.volumes,c.clouds.x,o,d,found ? distance(o,hit.p) : NOTHING,seed,stop);
@@ -2362,6 +2549,8 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
    if(length_squared(r)<0.001f) break;
    d=r; tint*=m.albedo; o=hit.p-hit.n*0.0002f;
  }
+ // A flame has no surface. What it looks like stands for its colour, so that it stays as sharp as it is.
+ if(BURNING) { albedo=albedo*dim+hot/(1+hot); gloss*=dim; }
  float share=1/(c.look.w+1);
  bool more=c.look.w>0;
  radiance.write(mean[idx],xy); motion.write(float4(0),xy);

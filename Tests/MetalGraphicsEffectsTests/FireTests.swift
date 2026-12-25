@@ -403,6 +403,24 @@ final class FireTests: XCTestCase {
                    [0, 0, 0, 0, 0], "\(what): cells that differ in smoke, warmth, fuel, burnt, speed", file: file, line: line)
   }
 
+  /// A large box gives memory only to the blocks that are used and takes it back later. What is read where it was taken from is nothing, from the first step
+  /// on, or a fire comes out differently each time that the program runs.
+  func testMemoryThatIsTakenBackReadsAsNothing() throws {
+    let box = try AirBox(size: [2, 2.6, 2], cell: 0.02)
+    let source = AirSource(shape: .cylinder(radius: 0.25, half: 0.015), position: [0, 0.05, 0], uneven: 0.5, fuel: 50 / 14)
+    let plate = AirObstacle(shape: .cylinder(radius: 0.27, half: 0.05), position: [0, -0.01, 0])
+    let solvers = try [true, false].map { try AirSolver(box, on: device, sparse: $0) }
+    var most = 0, least = Int.max
+    for step in 1...100 {
+      for s in solvers { try s.step(sources: [source], obstacles: [plate], fuel: .wood) }
+      guard step % 30 == 10, step > 10 else { continue }
+      let used = try solvers[0].state().used
+      if used >= most { (most, least) = (used, used) } else { least = min(least, used) }
+      assertSameBits(try solvers[0].read(), try solvers[1].read(), "memory in parts against all of it, step \(step)")
+    }
+    XCTAssertLessThan(least, most, "no block was let go of, so nothing was tested")
+  }
+
   private func stirred(_ box: AirBox, all: Bool) throws -> AirSolver.Cells {
     let solver = try AirSolver(box, on: device, all: all)
     let weather = AirWeather(wind: [0.4, 0, 0.1], gusts: 0.7, turbulence: 2, swirl: 4, cooling: 0.1, fading: 0.1)

@@ -103,6 +103,9 @@ final class CellStore {
   private var free = [Int]()
   /// Where the memory of a pair is, and how many of its blocks are used.
   private var held = [Int: (place: Int, blocks: Int)]()
+  /// Pairs that nothing uses any more. They are emptied first and lose their memory once that is done: what was just taken away can still be read for a
+  /// moment, and has to read as nothing.
+  private var leaving = [(pair: Int, place: Int, step: Int)]()
   /// Memory that frames still under way may use.
   private var resting = [(place: Int, step: Int)]()
 
@@ -136,15 +139,23 @@ final class CellStore {
     guard isSparse else { return left }
     free += resting.filter { $0.step <= done }.map(\.place)
     resting.removeAll { $0.step <= done }
+    var away = leaving.filter { $0.step <= done }
+    leaving.removeAll { $0.step <= done }
     func pair(_ at: SIMD3<Int>) -> Int { at.x / 2 + pairs.x * (at.y + pairs.y * at.z) }
-    var empty = left, fresh = [Int: [Int]](), away = [Int]()
+    var empty = left, fresh = [Int: [Int]]()
     for at in new.map(tiles.place) {
       let p = pair(at)
       if held[p] != nil { held[p]!.blocks += 1; continue }
-      if free.isEmpty { try grow() }
-      let place = free.removeLast()
-      held[p] = (place, 1)
-      fresh[place / Self.chunk, default: []].append(p)
+      if let i = (leaving.firstIndex { $0.pair == p }) {
+        held[p] = (leaving.remove(at: i).place, 1)
+      } else if let i = (away.firstIndex { $0.pair == p }) {
+        held[p] = (away.remove(at: i).place, 1)
+      } else {
+        if free.isEmpty { try grow() }
+        let place = free.removeLast()
+        held[p] = (place, 1)
+        fresh[place / Self.chunk, default: []].append(p)
+      }
       let first = SIMD3(at.x / 2 * 2, at.y, at.z)
       empty += [first, first &+ [1, 0, 0]]
     }
@@ -153,12 +164,9 @@ final class CellStore {
       guard let was = held[p] else { continue }
       if was.blocks > 1 { held[p]!.blocks -= 1; continue }
       held[p] = nil
-      away.append(p)
-      resting.append((was.place, step))
-      // Nothing is left there to empty.
-      let first = SIMD3(at.x / 2 * 2, at.y, at.z)
-      empty.removeAll { $0 == first || $0 == first &+ [1, 0, 0] }
+      leaving.append((p, was.place, step))
     }
+    resting += away.map { ($0.place, step) }
     func operation(_ p: Int, _ mode: MTLSparseTextureMappingMode, _ offset: Int) -> MTL4UpdateSparseTextureMappingOperation {
       var o = MTL4UpdateSparseTextureMappingOperation()
       o.mode = mode
@@ -167,7 +175,7 @@ final class CellStore {
       return o
     }
     for (n, texture) in textures.enumerated() {
-      if !away.isEmpty { queue.updateMappings(texture: texture, heap: nil, operations: away.map { operation($0, .unmap, 0) }) }
+      if !away.isEmpty { queue.updateMappings(texture: texture, heap: nil, operations: away.map { operation($0.pair, .unmap, 0) }) }
       for (chunk, list) in fresh.sorted(by: { $0.key < $1.key }) {
         queue.updateMappings(texture: texture, heap: heaps[chunk], operations: list.map {
           operation($0, .map, (held[$0]!.place % Self.chunk * textures.count + n) * Self.tiles)

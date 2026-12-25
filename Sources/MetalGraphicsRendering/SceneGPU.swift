@@ -308,6 +308,12 @@ public final class SceneGPU {
   }
   /// How often the light in the smoke was worked out.
   private(set) var smokeLightings = 0
+  /// How many times it was worked out where the light of flames comes from.
+  private(set) var flameLightings = 0
+  /// How the brightness of their flames is shared out, for those that have any, and the balls that stand for it. Worked out again for other flames.
+  private var flares = [Int: FlareLight]()
+  private var torches: (any MTLBuffer)?
+  private var burning = [SceneSmoke]()
   /// How many instances the scene's acceleration structure holds.
   public private(set) var tracedInstances = 0
 
@@ -1436,6 +1442,22 @@ public final class SceneGPU {
       slot.use(sides)
       config.sides = sides.gpuAddress
     }
+    flares = flares.filter { $0.key < airs.count && airs[$0.key].volume.fire != nil }
+    for (i, air) in airs.enumerated() where air.volume.fire != nil {
+      if flares[i]?.cells != air.volume.cells {
+        guard let made = FlareLight(air.volume.cells, device: device) else { throw RenderFailure("There is no memory for the light of the flames.") }
+        flares[i] = made
+        burning = []
+      }
+      slot.use(flares[i]!.flares)
+    }
+    if !flares.isEmpty {
+      if torches == nil { torches = device.makeBuffer(length: (Self.mostAirs + FlareLight.most) * 32, options: .storageModePrivate) }
+      guard let torches else { throw RenderFailure("There is no memory for the light of the flames.") }
+      slot.use(torches)
+      config.torches = torches.gpuAddress
+      config.lit = [UInt32(flares.count), UInt32(flares.count * FlareLight.balls(flares.count)), 0, 0]
+    }
     let stride = MemoryLayout<VolumeUniform>.stride
     if slot.volumes == nil { slot.volumes = device.makeBuffer(length: Self.mostAirs * stride, options: .storageModeShared) }
     guard let volumes = slot.volumes else { throw RenderFailure("Could not allocate smoke.") }
@@ -1443,10 +1465,11 @@ public final class SceneGPU {
     let seen = camera.viewProjection(aspect: Float(size.x) / Float(size.y))
     for (i, air) in airs.enumerated() {
       let light = lit ? smokeLights[i] : nil
-      volumes.contents().storeBytes(of: VolumeUniform(air, light), toByteOffset: i * stride, as: VolumeUniform.self)
+      volumes.contents().storeBytes(of: VolumeUniform(air, light, flares: flares[i]?.flares), toByteOffset: i * stride, as: VolumeUniform.self)
       slot.use(air.volume.bricks)
       slot.use(air.volume.pages)
       slot.use(air.volume.most)
+      if let fire = air.volume.fire { slot.use(fire) }
       if let light {
         for levels in [light.thin, light.first, light.all] {
           slot.use(levels.whole)
@@ -1464,6 +1487,41 @@ public final class SceneGPU {
     config.volumes = volumes.gpuAddress
     config.clouds.x = UInt32(airs.count)
     config.fog = [UInt32(low.x), UInt32(low.y), UInt32(max(0, high.x - low.x)), UInt32(max(0, high.y - low.y))]
+  }
+  /// Works out where the light of the flames comes from, when they have changed.
+  private func shareFlares(_ pipelines: StudioPipelines.Fire, _ slot: FrameSlot) throws {
+    guard burning != airs else { return }
+    try timed("light of flames") {
+      guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Flame encoding failed.") }
+      defer { encoder.endEncoding() }
+      encoder.barrier(afterQueueStages: [.dispatch, .fragment], beforeStages: .dispatch)
+      encoder.setThreadgroupMemoryLength(256, index: 0)
+      let fires = flares.sorted { $0.key < $1.key }, balls = FlareLight.balls(fires.count)
+      let which = try sharedBuffer(fires.indices.map { SIMD4(UInt32($0), UInt32(fires.count + $0 * balls), UInt32(balls), 0) }, device: device)
+      slot.use(which)
+      func run(_ pipeline: any MTLComputePipelineState, _ size: SIMD3<Int>, _ side: Int) {
+        encoder.setComputePipelineState(pipeline)
+        encoder.setArgumentTable(slot.table)
+        encoder.dispatchThreads(threadsPerGrid: MTLSize(width: size.x, height: size.y, depth: size.z), threadsPerThreadgroup: MTLSize(width: side, height: side, depth: side))
+      }
+      func each(_ work: (Int, SIMD3<Int>) -> Void) {
+        for (n, (i, flare)) in fires.enumerated() {
+          slot.table.setAddress(slot.volumes!.gpuAddress + UInt64(i * MemoryLayout<VolumeUniform>.stride), index: 19)
+          work(n, flare.cells / 8)
+        }
+        encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+      }
+      each { run(pipelines.flares, $1, 4) }
+      run(pipelines.reckon, .one, 1)
+      encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+      each { run(pipelines.escapes, $1, 4) }
+      each { n, _ in
+        slot.table.setAddress(which.gpuAddress + UInt64(n * 16), index: 17)
+        run(pipelines.torches, .one, 1)
+      }
+    }
+    burning = airs
+    flameLightings += 1
   }
   /// Works out how bright the light is in the smoke, when something has changed there.
   private func lightAir(_ scene: RenderScene, _ pipelines: StudioPipelines.Air, _ slot: FrameSlot) throws {
@@ -1599,6 +1657,7 @@ public final class SceneGPU {
         // Known only now that the materials are.
         variant = cache.variant
         variant.airy = !airs.isEmpty
+        variant.burning = airs.contains { $0.volume.fire != nil }
         if variant != StudioVariant() && richStudio[variant] == nil {
           richStudio[variant] = try StudioPipelines(device, defaultLibrary, variant)
         }
@@ -1636,6 +1695,7 @@ public final class SceneGPU {
       slot.config!.contents().storeBytes(of: config, as: StudioConfig.self)
       slot.use(slot.config!)
       slot.table.setAddress(slot.config!.gpuAddress,index:9)
+      if let fire = richStudio[variant]?.fire { try shareFlares(fire, slot) }
       if !tracing, let air = richStudio[variant]?.air { try lightAir(scene, air, slot) }
       if remembers, let points = surfacePoints {
         slot.use(points)
@@ -1891,6 +1951,9 @@ private struct StudioConfig {
   /// Smoke that the air carries, how many boxes of it, and where the picture shows some. See `Volume.h`.
   var volumes: UInt64 = 0, sides: UInt64 = 0
   var clouds = SIMD4<UInt32>.zero, fog = SIMD4<UInt32>.zero
+  /// The balls that stand for flames: one for each fire, then the smaller ones, and how many there are of both.
+  var torches: UInt64 = 0
+  var lit = SIMD4<UInt32>.zero
 }
 
 /// How wide one pixel of the picture's middle is: at the camera, and more with every metre.
@@ -1975,6 +2038,8 @@ struct StudioVariant: Hashable, Sendable {
   var hairy = false
   /// Smoke that the air carries.
   var airy = false
+  /// Flames in it.
+  var burning = false
   var withHair: Self {
     var copy = self
     copy.hairy = true
@@ -1992,13 +2057,14 @@ private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant
   base.library = library
   base.name = "studio::" + name
   let values = MTLFunctionConstantValues()
-  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy
+  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning
   values.setConstantValue(&layered, type: .bool, index: 0)
   values.setConstantValue(&deep, type: .bool, index: 1)
   values.setConstantValue(&pictured, type: .bool, index: 2)
   values.setConstantValue(&soft, type: .bool, index: 3)
   values.setConstantValue(&hairy, type: .bool, index: 4)
   values.setConstantValue(&airy, type: .bool, index: 5)
+  values.setConstantValue(&burning, type: .bool, index: 6)
   let result = MTL4SpecializedFunctionDescriptor()
   result.functionDescriptor = base
   result.constantValues = values
@@ -2031,6 +2097,9 @@ private final class StudioPipelines: @unchecked Sendable {
   /// Smoke that the air carries: how thin it is, how bright, and it over what was drawn.
   struct Air { let thin, thinner, sides, first, again, over: any MTLComputePipelineState }
   let air: Air?
+  /// Where the light of flames comes from.
+  struct Fire { let flares, reckon, escapes, torches: any MTLComputePipelineState }
+  let fire: Fire?
   var failure: String?
   init(_ device: any MTLDevice, _ library: any MTLLibrary, _ variant: StudioVariant = StudioVariant()) throws {
     let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
@@ -2039,7 +2108,7 @@ private final class StudioPipelines: @unchecked Sendable {
     if variant.hairy {
       compute.computeFunctionDescriptor = fn("studioPath")
       path = try compiler.makeComputePipelineState(descriptor: compute)
-      (view, smoke, indexed, mesh, remember, mirror, learn, air) = (nil, nil, nil, nil, nil, nil, nil, nil)
+      (view, smoke, indexed, mesh, remember, mirror, learn, air, fire) = (nil, nil, nil, nil, nil, nil, nil, nil, nil)
       return
     }
     func kernel(_ name: String) throws -> any MTLComputePipelineState {
@@ -2048,6 +2117,8 @@ private final class StudioPipelines: @unchecked Sendable {
     }
     air = variant.airy ? Air(thin: try kernel("studioThin"), thinner: try kernel("studioThinner"), sides: try kernel("studioSides"),
                              first: try kernel("studioFirst"), again: try kernel("studioAgain"), over: try kernel("studioAir")) : nil
+    fire = variant.burning ? Fire(flares: try kernel("studioFlares"), reckon: try kernel("studioReckon"), escapes: try kernel("studioEscapes"),
+                                  torches: try kernel("studioTorches")) : nil
     if variant.kind == .deep {
       compute.computeFunctionDescriptor = fn("studioView")
       view = try compiler.makeComputePipelineState(descriptor: compute)

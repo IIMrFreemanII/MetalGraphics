@@ -58,7 +58,7 @@ public struct Fuel: Codable, Equatable, Sendable {
   }
 
   /// The gas that hot wood gives off.
-  public static let wood = Fuel(heat: 14, radiated: 0.3, soot: 0.015, glow: 0.5, ignition: 620)
+  public static let wood = Fuel(heat: 14, radiated: 0.3, soot: 0.015, glow: 0.25, ignition: 620)
   public static let petrol = Fuel(heat: 43.7, radiated: 0.35, soot: 0.038, glow: 3, ignition: 550)
   public static let propane = Fuel(heat: 46.4, radiated: 0.29, soot: 0.024, glow: 1, ignition: 740)
 }
