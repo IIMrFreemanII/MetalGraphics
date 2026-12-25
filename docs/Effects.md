@@ -9,7 +9,7 @@ measurements: `docs/EffectsPlan.md` in the Renderer.
 
 ```swift
 let recipe = try EffectGraph.smoke.recipe()
-let box = try AirBox(size: recipe.size, cell: recipe.cell, closed: recipe.closed)
+let box = try AirBox(size: recipe.size, cell: recipe.cell, closed: recipe.floor ? .floor : [])
 let air = try AirSolver(box, on: device)
 for _ in 0..<240 {                                        // two seconds
   try air.step(weather: recipe.weather, sources: sources, obstacles: obstacles)
