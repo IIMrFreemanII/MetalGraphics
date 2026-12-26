@@ -27,7 +27,8 @@ was lifted off and is let go over its own card goes back to where it was. `NodeG
 ### Effects ahead of the timeline
 
 `EffectTrack.prepare(_:input:going:)` works out the picture of a later tick and keeps it, while what is shown stays as it is; `isKept(_:)` says whether a tick
-is in memory. `EffectMemory.isFull(since:)` says when another picture would push out one of those just made, and `wait()` waits until all is packed.
+is in memory. `EffectMemory.isFull(since:)` says when another picture would push out one of those just made, and `wait()` waits until all is packed. A full
+memory lets go of unpacked copies before pictures, and whole airs take a quarter of it instead of half, so that it holds more of the timeline.
 `AirSolver.isBusy` says that the next step would wait for the GPU. For effects that are made node by node, `EffectGraph.showsNothing` says that a graph has no
 recipe yet because nothing leads to Output.
 

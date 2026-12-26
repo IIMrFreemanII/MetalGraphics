@@ -235,9 +235,16 @@ final class EffectTrackTests: XCTestCase {
     }
     note("\(tick - 20) pictures in \(memory.bytes / 1_000_000) MB of 60")
     XCTAssertTrue((40..<2000).contains(tick - 20))
-    XCTAssertEqual((21...tick).first { !track.isKept($0) }, nil, "none of them had to go")
-    XCTAssertLessThanOrEqual(memory.bytes, memory.limit)
+    XCTAssertEqual((20...tick).first { !track.isKept($0) }, nil, "none of them had to go")
+    XCTAssertGreaterThan(memory.bytes, memory.limit * 2 / 3)
     XCTAssertTrue(memory.isFull(since: 0))
+    // Nor has any while they are shown one after another, which unpacks them.
+    let steps = track.steps
+    for t in 20...tick {
+      try track.go(to: t, input: windy)
+      XCTAssertLessThanOrEqual(memory.bytes, memory.limit)
+    }
+    XCTAssertEqual(track.steps, steps)
     memory.clear()
     XCTAssertFalse(memory.isFull(since: 0))
   }
