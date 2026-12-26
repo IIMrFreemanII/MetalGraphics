@@ -102,6 +102,7 @@ final class GroomCookTests: XCTestCase {
       try $0.set("strays", "share", .number(0.3))
       try $0.set("trim", "longest", .number(30))
       try $0.set("trim", "uneven", .number(0.4))
+      try $0.set("trim", "level", .number(25))
       try $0.add(.noise)
       try $0.add(.along)
       try $0.connect(.init("noise", "mask"), .init("along", "mask"))
@@ -121,6 +122,29 @@ final class GroomCookTests: XCTestCase {
     }
     XCTAssertLessThan(worst, 0.00001)
     XCTAssertLessThan(thick, 1e-9)
+  }
+
+  func testALevelCutEndsAllHairAtOneHeight() throws {
+    func made(_ level: Double) throws -> Groomed {
+      try cook(GroomOrder(Self.graph {
+        try $0.add(.trim)
+        try $0.disconnect(.init("frizz", "hairs"), .init("thickness", "hairs"))
+        try $0.connect(.init("frizz", "hairs"), .init("trim", "hairs"))
+        try $0.connect(.init("trim", "hairs"), .init("thickness", "hairs"))
+        try $0.set("trim", "longest", .number(300))
+        try $0.set("trim", "uneven", .number(0))
+        try $0.set("trim", "level", .number(level))
+      }, skin: Self.ball(), body: Self.body()))
+    }
+    func lowest(_ hair: Groomed) -> Float { (0..<hair.hairs).reduce(.infinity) { min($0, hair.strands.hair($1).map(\.y).min()!) } }
+    let long = try made(0), cut = try made(25), top = (0..<cut.hairs).reduce(-Float.infinity) { max($0, cut.strands.hair($1)[0].y) }
+    XCTAssertLessThan(lowest(long), top - 0.27)
+    // A cut hair has its points anew, and its waves a little flatter for it.
+    XCTAssertEqual(lowest(cut), top - 0.25, accuracy: 0.006)
+    XCTAssertEqual(cut.hairs, long.hairs)
+    XCTAssertEqual(long.lengths.z, 0.38, accuracy: 0.001)
+    XCTAssertEqual(try made(5).lengths.x, 0.01, accuracy: 0.0005, "what grows under the cut is stubble")
+    XCTAssertLessThan(cut.lengths.y, long.lengths.y - 0.05)
   }
 
   func testTheSameGroomIsTheSameBitForBit() throws {

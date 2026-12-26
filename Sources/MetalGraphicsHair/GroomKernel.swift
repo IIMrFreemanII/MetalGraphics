@@ -157,9 +157,18 @@ enum GroomKernel {
     return settle(q, l)
   }
 
-  /// a: longest, uneven.
+  /// a: longest, uneven; b: the height that it is cut off at, and whether it is.
   static func trim(_ p: [SIMD4<Float>], _ step: GroomStep, _ h: UInt32, _ much: Float) -> [SIMD4<Float>] {
-    let l = pieces(p), whole = l.reduce(0, +), left = min(whole, step.a.x) * (1 - step.a.y * share(scramble(h, step.seed)))
+    let l = pieces(p), whole = l.reduce(0, +)
+    var most = min(whole, step.a.x)
+    if step.b.y > 0 {
+      for k in p.indices where p[k].y < step.b.x {
+        // What grows lower than the cut stays as stubble.
+        most = min(most, k == 0 ? 0.01 : max(0.01, l[..<k].reduce(0, +) - l[k - 1] * (step.b.x - p[k].y) / max(p[k - 1].y - p[k].y, 1e-6)))
+        break
+      }
+    }
+    let left = most * (1 - step.a.y * share(scramble(h, step.seed)))
     let scale = whole > 0 ? 1 + much * (left / whole - 1) : 1
     return settle(p, l.map { $0 * scale })
   }

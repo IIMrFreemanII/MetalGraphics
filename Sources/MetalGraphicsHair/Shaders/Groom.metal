@@ -125,7 +125,18 @@ kernel void strays(constant Numbers& s [[buffer(0)]], device const float4* from 
 kernel void trim(constant Numbers& s [[buffer(0)]], device const float4* from [[buffer(1)]], device float4* to [[buffer(2)]],
                  device const float* masks [[buffer(4)]], uint h [[thread_position_in_grid]]) {
   uint n=s.points; float4 p[MOST]; float l[MOST];
-  float whole=take(from+h*n,n,p,l), left=min(whole,s.a.x)*(1-s.a.y*share(scramble(h,s.seed)));
+  float whole=take(from+h*n,n,p,l), most=min(whole,s.a.x);
+  if(s.b.y>0) {
+    float x=0;
+    for(uint k=0;k<n;k++) {
+      if(k>0) x+=l[k-1];
+      if(p[k].y>=s.b.x) continue;
+      // What grows lower than the cut stays as stubble.
+      most=min(most,k==0 ? 0.01f : max(0.01f,x-l[k-1]*(s.b.x-p[k].y)/max(p[k-1].y-p[k].y,1e-6f)));
+      break;
+    }
+  }
+  float left=most*(1-s.a.y*share(scramble(h,s.seed)));
   float scale=whole>0 ? 1+masks[h]*(left/whole-1) : 1;
   for(uint k=0;k+1<n;k++) l[k]*=scale;
   settle(p,l,n,to+h*n);

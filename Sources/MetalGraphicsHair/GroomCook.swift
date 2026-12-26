@@ -95,12 +95,25 @@ public final class GroomCook: @unchecked Sendable {
         return (hold(root), Self.frame(form.positions[i], form.positions[j], form.positions[k], root.b, root.c).inverse)
       }
       let holds = plan.roots.roots.map { hold($0) }
-      var low = Float.infinity, high: Float = 0, sum = 0.0
-      for seat in plan.job.seats { (low, high, sum) = (min(low, seat.place.w), max(high, seat.place.w), sum + Double(seat.place.w)) }
-      return Groomed(strands: strands, guides: guides.count, area: plan.roots.area, lengths: [low, Float(sum / Double(holds.count)), high],
+      return Groomed(strands: strands, guides: guides.count, area: plan.roots.area, lengths: Self.lengths(plan.job, strands),
                      milliseconds: Date().timeIntervalSince(start) * 1000, gpuMilliseconds: time, isKeptOut: plan.job.body != nil,
                      watched: watched, follow: .init(guides: leads, holds: holds, seats: plan.job.seats))
     }
+  }
+
+  /// Every hair is as long as it was planted, unless it was cut: then up to 2000 of them are measured.
+  private static func lengths(_ job: GroomJob, _ strands: HairStrands) -> SIMD3<Float> {
+    var low = Float.infinity, high: Float = 0, sum = 0.0, count = 0
+    func add(_ length: Float) { (low, high, sum, count) = (min(low, length), max(high, length), sum + Double(length), count + 1) }
+    if job.steps.contains(where: { $0.kind == .trim }) {
+      strands.read { all in
+        for i in Swift.stride(from: 0, to: strands.count, by: max(1, strands.count / 2000)) {
+          let first = i * strands.stride + 1
+          add((first + 1..<first + job.points).reduce(0) { $0 + simd_distance(all[$1], all[$1 - 1]) })
+        }
+      }
+    } else { for seat in job.seats { add(seat.place.w) } }
+    return [low, Float(sum / Double(max(count, 1))), high]
   }
 
   /// The hair where the skin has gone: `posed` has the points that `watched` asks for. Hair keeps the form it has at rest and turns with its roots.
@@ -331,7 +344,10 @@ public final class GroomCook: @unchecked Sendable {
       step.groups = groups(roots, sides, size: node.number("lock") * 0.01, seed: node.seed)
     case .frizz: (step.kind, step.a) = (.frizz, [node.number("height") * 0.001, node.number("length") * 0.01, node.number("start") * 0.01, 0])
     case .strays: (step.kind, step.a) = (.strays, [node.number("share"), node.number("height") * 0.01, node.number("length") * 0.01, 0])
-    case .trim: (step.kind, step.a) = (.trim, [node.number("longest") * 0.01, node.number("uneven"), 0, 0])
+    case .trim:
+      (step.kind, step.a) = (.trim, [node.number("longest") * 0.01, node.number("uneven"), 0, 0])
+      let level = node.number("level") * 0.01
+      if level > 0 { step.b = [roots.places.reduce(-.infinity) { max($0, $1.y) } - level, 1, 0, 0] }
     case .thickness: return [GroomStep(kind: .thickness, a: [node.number("root") * 0.5e-6, node.number("tip") * 0.5e-6, node.number("taper"), 0])]
     default: throw HairError("\"\(node.kind.definition.title)\" gives no hairs.")
     }

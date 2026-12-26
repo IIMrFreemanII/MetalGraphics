@@ -172,6 +172,7 @@ public enum GroomNodeKind: String, Codable, WiredKind {
     case .trim:
       return finishing("Trim", [
         number("longest", "Longest", 0.1...300, "cm", 38, main: true, "A larger number cuts less off the long hair."),
+        number("level", "Level", 0...300, "cm", 0, main: true, "A larger number lets hair hang lower under the top of the head before it is cut off; 0 cuts by length alone."),
         number("uneven", "Uneven", 0...1, "", 0.05, main: true, "More of it cuts some of the hair shorter for a ragged end."),
         seed,
       ])

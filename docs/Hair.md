@@ -55,7 +55,7 @@ scene.hair = [SceneHair(id: hair.id, strands: try room.strands(made!, order, on:
 | Scalp, Curves, Guides | The skin inside a closed line, its soft edge, and the guides planted on it, evenly |
 | Length, Part, Direction, Lift, Bend, Smooth | Style the guides. Direction lays them on the body and lets them fall |
 | Hair | The hairs between the guides |
-| Clump, Wave, Frizz, Strays, Trim, Thickness | Finish the hairs |
+| Clump, Wave, Frizz, Strays, Trim, Thickness | Finish the hairs. Trim cuts by length, and with Level at one height under the top of the head, as scissors do |
 | Noise, Random, Along Hair, Picture | Masks: a node with one works only where it is not black |
 
 - The CPU plants, styles the guides and finds each hair's guides and clumps; the GPU makes the hairs
