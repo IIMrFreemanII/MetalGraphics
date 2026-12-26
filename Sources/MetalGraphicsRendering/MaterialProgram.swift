@@ -2,10 +2,28 @@ import Foundation
 import simd
 
 /// One step of a material's program, as `studio::Step` reads it.
-struct MaterialStep: Hashable, Sendable {
+public struct MaterialStep: Hashable, Sendable {
   /// x operation, y result register, z sources (a byte each), w a count or option.
-  var code: SIMD4<UInt32>
-  var data: SIMD4<Float>
+  public internal(set) var code: SIMD4<UInt32>
+  public internal(set) var data: SIMD4<Float>
+}
+
+extension SceneMaterial {
+  /// The look as the shader runs it, for a path tracer elsewhere: two rows for the whole surface, then what works out its look, then what works out
+  /// its height. Each of these two begins with its constants, and `surface` and `height` hold how many there are, and how many rows of steps shifted by 16.
+  /// Nil for a plain one, whose numbers say it all.
+  ///
+  /// `driven` holds what controls have set, as `SceneObject.driven` does. Pictures are not part of it: each is as even as its average.
+  public func program(driven: [String: Float]? = nil) throws -> (steps: [MaterialStep], surface: UInt32, height: UInt32)? {
+    var even = self
+    if let graph {
+      even.graph = MaterialGraph(nodes: graph.nodes.map { node in
+        guard node.kind == .image, let image = node.image else { return node }
+        return .init(node.id, .vector, value: image.role == .normal ? .zero : image.average)
+      })
+    }
+    return try SurfaceKey(even, driven)?.program()
+  }
 }
 
 /// What the shader needs of a surface besides the numbers every object has. Nil for a plain one,

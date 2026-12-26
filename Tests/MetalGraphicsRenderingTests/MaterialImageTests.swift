@@ -596,4 +596,29 @@ final class MaterialImageTests: XCTestCase {
     XCTAssertFalse(String(decoding: named, as: UTF8.self).contains("\"file\""))
     XCTAssertEqual(try decoder.decode(SceneMaterial.self, from: named).graph?.nodes.compactMap(\.image).first?.file, image.file)
   }
+
+  /// A path tracer elsewhere runs a material by its program, which knows no pictures.
+  func testAProgramForElsewhereHasTheAverageOfAPicture() throws {
+    XCTAssertNil(try SceneMaterial().program())
+    var coated = SceneMaterial()
+    coated.coat = 0.5
+    let bare = try XCTUnwrap(coated.program())
+    XCTAssertEqual([bare.steps.count, Int(bare.surface), Int(bare.height)], [2, 0, 0])
+    XCTAssertEqual(bare.steps[0].data, [0.5, 0.03, 0, 0])
+
+    let red = try SceneImage(file: Self.file(8, 8) { Self.fill($0, [1, 0, 0], .init(x: 0, y: 0, width: 8, height: 8)) }, as: .color)
+    var material = SceneMaterial()
+    func graph(_ picture: MaterialGraph.Node) -> MaterialGraph {
+      MaterialGraph(nodes: [
+        picture, .init("noise", .noise), .init("both", .multiply, inputs: ["a": "picture", "b": "noise"]),
+        .init("surface", .principled, inputs: ["baseColor": "both", "height": "noise"]), .init("output", .output, inputs: ["surface": "surface"]),
+      ])
+    }
+    material.graph = graph(.init("picture", .image, image: red))
+    let made = try XCTUnwrap(material.program())
+    XCTAssertEqual(made.steps.count, 2 + [made.surface, made.height].reduce(0) { $0 + Int($1 & 0xffff) + Int($1 >> 16) })
+    material.graph = graph(.init("picture", .vector, value: red.average))
+    XCTAssertEqual(made.steps, try XCTUnwrap(material.program()).steps)
+    XCTAssertGreaterThan(made.height, 0)
+  }
 }
