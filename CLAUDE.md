@@ -110,7 +110,7 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 ## Effects
 
-`MetalGraphicsEffects` works out air that carries smoke and heat, and burns fuel, on the GPU (`AirSolver`, `Shaders/Air.metal`) and holds how an effect is made (`EffectGraph`) and what is kept of it along a timeline, in memory and on disk (`EffectTrack`, `EffectMemory`, `EffectStore`). It draws nothing; `MetalGraphicsRendering` shows it (`Shaders/Volume.h`, `SceneSmoke`). The same box and steps must give the same bits, and a scene without effects must keep its pictures bit for bit. Guide, measurements, limits: `docs/Effects.md`. A change to it runs `python3 Tools/test.py MetalGraphicsEffectsTests MetalGraphicsRenderingTests.AirSmokeGPUTests MetalGraphicsRenderingTests.AirFireGPUTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
+`MetalGraphicsEffects` works out air that carries smoke and heat, and burns fuel, on the GPU (`AirSolver`, `Shaders/Air.metal`) and holds how an effect is made (`EffectGraph`, a graph of `MetalGraphicsNodes`) and what is kept of it along a timeline, in memory and on disk (`EffectTrack`, `EffectMemory`, `EffectStore`). It draws nothing; `MetalGraphicsRendering` shows it (`Shaders/Volume.h`, `SceneSmoke`). The same box and steps must give the same bits, and a scene without effects must keep its pictures bit for bit. Guide, measurements, limits: `docs/Effects.md`. A change to it runs `python3 Tools/test.py MetalGraphicsEffectsTests MetalGraphicsRenderingTests.AirSmokeGPUTests MetalGraphicsRenderingTests.AirFireGPUTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
 
 ## Quads along the form
 
@@ -118,7 +118,7 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 ## Operations on a mesh
 
-`MetalGraphicsGeometry` holds a polygon mesh in flat arrays (`PolyMesh`) and works out lists of operations on it (`GeometryGraph`, `GeometryCook`); the graph itself is `MetalGraphicsNodes`; `SceneObject.operations` keeps a list in a scene, `Geometry.operations { MeshStep(…) }` calls the same steps in a recipe. No Metal, never in a frame, never on the main thread; the same list must give the same bits, and scenes without operations are saved and drawn as before. Guide, how to add a step, limits: `docs/Operations.md`. A change to it runs `python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests MetalGraphicsRenderingTests.OperationRecipeTests`, and in the Renderer `RendererTests.OperationCommandTests`.
+`MetalGraphicsGeometry` holds a polygon mesh in flat arrays (`PolyMesh`) and works out lists of operations on it (`GeometryGraph`, `GeometryCook`); the graph itself is `MetalGraphicsNodes`, which effects use too, so a change to it runs their tests as well; `SceneObject.operations` keeps a list in a scene, `Geometry.operations { MeshStep(…) }` calls the same steps in a recipe. No Metal, never in a frame, never on the main thread; the same list must give the same bits, and scenes without operations are saved and drawn as before. Guide, how to add a step, limits: `docs/Operations.md`. A change to it runs `python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests MetalGraphicsRenderingTests.OperationRecipeTests`, and in the Renderer `RendererTests.OperationCommandTests`.
 
 ## Agent module
 

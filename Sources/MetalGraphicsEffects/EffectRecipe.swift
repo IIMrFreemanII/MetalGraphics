@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsNodes
 import simd
 
 /// What a graph comes to: the plain settings of the air, its sources and its look.
@@ -48,7 +49,7 @@ extension EffectGraph {
   public func recipe() throws -> EffectRecipe {
     try validate()
     func leading(to node: EffectNode, _ socket: String) -> [EffectNode] {
-      let ids = Set(wires.filter { $0.to == EffectPort(node.id, socket) }.map(\.from.node))
+      let ids = Set(wires.filter { $0.to == WiredPort(node.id, socket) }.map(\.from.node))
       return nodes.filter { ids.contains($0.id) }
     }
     guard let output = nodes.first(where: { $0.kind == .output }), let air = nodes.first(where: { $0.kind == .air }) else {
@@ -109,7 +110,6 @@ private extension Fuel {
 
 /// Reading a node that has been validated, so that every setting is of its kind.
 private extension EffectNode {
-  func value(_ name: String) -> EffectValue { settings[name] ?? kind.definition.settings.first { $0.name == name }!.standard }
   func number(_ name: String) -> Float {
     if case .number(let number) = value(name) { Float(number) } else { 0 }
   }

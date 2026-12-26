@@ -61,9 +61,10 @@ without another step. Smoke and light stay as much as they were.
 
 ## How an effect is made
 
-An `EffectGraph` holds nodes and the wires between them, and is saved as JSON. `recipe()` turns it into what the solver
+An `EffectGraph` holds nodes and the wires between them, and is saved as JSON. It is a `WiredGraph` (`MetalGraphicsNodes`), the graph that
+[operations on a mesh](Operations.md) use too; `EffectNodeKind` says which nodes there are. `recipe()` turns it into what the solver
 takes, or says what is missing. `EffectNodeKind.definition` has the names, ranges, units and help of every setting, so an
-app can build its controls from it.
+app can build its controls from it. A node takes part when wires lead from it to **Output**; it has no switch and no name of its own.
 
 | Group | Nodes |
 |---|---|
