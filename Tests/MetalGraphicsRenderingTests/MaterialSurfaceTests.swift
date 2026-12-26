@@ -249,6 +249,62 @@ final class MaterialSurfaceTests: XCTestCase {
     }
   }
 
+  /// The mean light in the middle of a picture, without its exposure and tone.
+  private func light(_ picture: Picture, exposure: Float) -> Float {
+    var sum: Float = 0
+    for y in 76..<84 {
+      for x in 60..<140 {
+        let c = picture[x, y].y, linear = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        sum += linear / (1 - linear)
+      }
+    }
+    return sum / 640 / exp2(exposure)
+  }
+
+  /// What a floor under nothing but a sky sends to the viewer from above, aslant and at a flat angle: the light in the viewport over that in a still.
+  private func skyFloor(_ stage: SurfaceStage, _ floor: SceneObject, _ world: StudioWorld) throws -> [(String, Float)] {
+    var scene = RenderScene(objects: [floor], lights: [])
+    scene.world = world
+    return try [("from above", Float(1.4)), ("aslant", 0.5), ("flat", 0.15)].map { angle, pitch in
+      stage.camera = OrbitCamera(target: .zero, distance: 3, yaw: 0, pitch: pitch)
+      let view = try stage.picture(scene), still = try stage.picture(scene, .pathTraced, samples: 128), exposure = stage.options.studio.exposure
+      return (angle, light(view, exposure: exposure) / light(still, exposure: exposure))
+    }
+  }
+
+  /// The rougher a floor, the less of the sky it mirrors, above all at a flat angle, where a matt black one was up to 12 times as bright as in a still.
+  func testARoughFloorMirrorsAsMuchSkyAsInAStill() throws {
+    let stage = try SurfaceStage()
+    stage.options.studio.exposure = 2
+    let looks = [("black", SIMD3<Float>(repeating: 0.001), Float(0)), ("grey", SIMD3<Float>(repeating: 0.5), 0), ("metal", SIMD3<Float>(repeating: 0.9), 1)]
+    for (sky, world) in [("even", try HairTracingTests.evenWorld(0.5)), ("brighter above", StudioWorld(strength: 0.5))] {
+      for (what, color, metallic) in looks {
+        for roughness in [Float(0.2), 0.5, 0.93] {
+          var floor = SceneObject(shape: .plane, transform: .init(scale: [60, 1, 60]), color: color)
+          floor.material.roughness = roughness
+          floor.material.metallic = metallic
+          for (angle, ratio) in try skyFloor(stage, floor, world) {
+            XCTAssertEqual(ratio, 1, accuracy: 0.1, "\(what), roughness \(roughness), \(angle), sky \(sky)")
+          }
+        }
+      }
+    }
+  }
+
+  /// Glass lets through what it does not mirror, however rough the rest of its material is.
+  func testClearGlassLosesNoLight() throws {
+    let stage = try SurfaceStage()
+    for roughness in [Float(0.05), 0.5] {
+      var pane = SceneObject(shape: .cube, transform: .init(scale: [60, 0.02, 60]), color: .one)
+      pane.material.roughness = roughness
+      pane.material.transmission = 1
+      pane.material.coat = 0.0001
+      for (angle, ratio) in try skyFloor(stage, pane, HairTracingTests.evenWorld(0.5)) {
+        XCTAssertEqual(ratio, 1, accuracy: 0.02, "roughness \(roughness), \(angle)")
+      }
+    }
+  }
+
   func testAPatternMovesWithItsPart() throws {
     let stage = try SurfaceStage()
     var graph = SurfaceWriter()

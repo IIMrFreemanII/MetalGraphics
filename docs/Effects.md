@@ -212,7 +212,8 @@ how much longer char lasts among other coals, what bark adds, and how many ember
 | A flame one cell thick, moved by any part of a cell | shines within 1% as much |
 | Char at 1000, 1200 and 1400 K against a black body | 4%, 3% and 2% brighter |
 | Coals on a floor, viewport against path tracer | 4 to 18% darker |
-| The ready campfire after 8, 16, 30 and 60 s, viewport against path tracer | flames 6 to 7% darker; all but the sky 3 to 9% off; the ground around it 1.04 to 1.6 times as bright, see Limits |
+| The ready campfire after 8, 16, 30 and 60 s at night, viewport against path tracer | flames 6 to 8% darker; all but the sky 3 to 10% off; the ground around it 1.04 to 1.4 times as bright, see Limits |
+| Its ground under the usual sky before it burns, viewport against path tracer | 1 to 7% brighter |
 | An ember against a glowing ball of its size, path tracer, near, far and in flight | within 3% |
 | How far hot air shifts an edge behind it, against Snell's law | viewport 2%, path tracer 0.3% off |
 
@@ -257,9 +258,8 @@ Of things that burn:
 
 - They keep their shape: logs neither get thinner nor fall in as they burn.
 - All of them burn as wood does: there is no plastic, cloth or paper yet.
-- The ground around a campfire is brighter in the viewport than in the path tracer: 1.3 to 1.4 times while it burns high, up to 1.6 times when only small flames are left
-  deep in the pile. The balls of light that stand for the flames are as large as the gaps between the logs, so that logs close to them throw no shadow, and the viewport
-  gives rough things as much shine of the sky as smooth ones.
+- The ground around a campfire at night is brighter in the viewport than in the path tracer: 1.3 to 1.4 times while it burns high, 1.1 to 1.2 times when only small flames
+  are left deep in the pile. The balls of light that stand for the flames are as large as the gaps between the logs, so that logs close to them throw no shadow.
 - An ember can be up to a third too bright or too dark in the viewport, which has one ray for each pixel.
 - At most 262,144 points of skin and 2048 embers for each effect.
 

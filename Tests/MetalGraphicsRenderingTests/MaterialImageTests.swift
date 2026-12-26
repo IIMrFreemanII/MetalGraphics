@@ -393,6 +393,17 @@ final class MaterialImageTests: XCTestCase {
     }
     XCTAssertGreaterThan(skies[1].mean(0..<20, 0..<20).x, 0.3)
     XCTAssertLessThan(skies[0].difference(skies[1]), 0.004)
+    // In the viewport too, where a floor that faces straight up was black.
+    let floors = try [try SceneImage(file: file, as: .light), try SceneImage(width: 16, height: 8, pixels: half)].map { image in
+      var scene = front(SceneMaterial(baseColor: [0.8, 0.8, 0.8], roughness: 0.9), .plane)
+      scene.objects[0].transform.scale = [20, 1, 20]
+      scene.lights = []
+      scene.world = StudioWorld(image: image)
+      stage.camera = OrbitCamera(target: .zero, distance: 3, yaw: 0.5, pitch: 0.7)
+      return try stage.picture(scene)
+    }
+    for floor in floors { XCTAssertGreaterThan(floor.mean(80..<120, 60..<100).x, 0.3) }
+    XCTAssertLessThan(floors[0].difference(floors[1]), 0.004)
     // A raw sky stays itself beside a part with a picture from a file.
     let white = try SceneImage(file: Self.file(8, 8) { Self.fill($0, [1, 1, 1], .init(x: 0, y: 0, width: 8, height: 8)) }, as: .color)
     var scene = front(SceneMaterial(baseColor: [0.8, 0.8, 0.8], roughness: 0.4), .sphere)

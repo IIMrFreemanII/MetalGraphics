@@ -32,6 +32,7 @@ final class MaterialDistanceTests: XCTestCase {
     for (name, look) in looks {
       let ball = SceneObject(shape: .sphere, transform: .init(scale: SIMD3(repeating: 0.1)), material: look)
       let scene = RenderScene(objects: [ball], lights: ReliefTests.lights)
+      var still: SIMD2<Float>?
       for mode in [StudioMode.pathTraced, .realtime] {
         stage.size = [fine, fine]
         let near = try stage.picture(scene, mode, samples: 6)
@@ -55,6 +56,8 @@ final class MaterialDistanceTests: XCTestCase {
           XCTAssertEqual(sums.y / sums.x, 1, accuracy: 0.25, "\(name) \(mode)")
           XCTAssertLessThan(peaks.y / peaks.x, 1.5, "\(name) \(mode)")
         }
+        // The viewport is as bright as the still, seen from near and far. It was up to twice as bright.
+        if let still { XCTAssertLessThan(simd_abs(sums / still - 1).max(), 0.12, "\(name): \(sums) \(still)") } else { still = sums }
       }
     }
   }
