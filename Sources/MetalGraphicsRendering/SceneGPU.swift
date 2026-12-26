@@ -658,6 +658,10 @@ public final class SceneGPU {
   private var smoke = SmokeVeil()
   /// How thick smoke is from place to place. Made for the first that is seen.
   private var wisps: (any MTLTexture)?
+  /// The picture of the sky, ready for what is no mirror, and how often one was made so.
+  private var skylight: Skylight?
+  private var skylightPipelines: Skylight.Pipelines?
+  private(set) var skylights = 0
   private var lastCamera: OrbitCamera?
   private var lastSettings: StudioSettings?
   private var lastSize = SIMD2<Int>.zero
@@ -956,6 +960,8 @@ public final class SceneGPU {
       if !submitted {
         slot.command.endCommandBuffer()
         slot.available.signal()
+        // It may have been made in this frame, which nobody will see.
+        skylight = nil
       }
     }
     let color = try texture(.rgba8Unorm, pixelSize, device: device)
@@ -1108,9 +1114,9 @@ public final class SceneGPU {
     slot.command.endCommandBuffer()
     let commit = MTL4CommitOptions()
     let timing = self.timing
-    commit.addFeedbackHandler { [slot, pipeline, depthState, studio, richStudio, reliefPipelines, denoiser, markPass] feedback in
+    commit.addFeedbackHandler { [slot, pipeline, depthState, studio, richStudio, reliefPipelines, denoiser, markPass, skylightPipelines] feedback in
       // Metal 4 command buffers do not retain referenced objects.
-      withExtendedLifetime((pipeline, depthState, studio, richStudio, reliefPipelines, denoiser, markPass)) {}
+      withExtendedLifetime((pipeline, depthState, studio, richStudio, reliefPipelines, denoiser, markPass, skylightPipelines)) {}
       let elapsed = (feedback.gpuEndTime - feedback.gpuStartTime) * 1000
       #if MG_PROFILER
       if Profiler.isRecording {
@@ -1506,6 +1512,29 @@ public final class SceneGPU {
     }
   }
 
+  /// Puts what the picture of the sky gives where the shaders find it.
+  private func showSkylight(_ scene: RenderScene, _ config: inout StudioConfig, _ slot: FrameSlot) throws {
+    guard let image = scene.world?.image else { skylight = nil; return }
+    let sky = try skylight?.image == image.id ? skylight! : Skylight(image.id, device)
+    skylight = sky
+    slot.use(sky.dome)
+    slot.use(sky.sun)
+    config.dome = sky.dome.gpuResourceID
+    config.sun = sky.sun.gpuAddress
+    let turn = config.sky.y * 2 * .pi
+    config.heading = [cos(turn), sin(turn), 0, 0]
+  }
+  /// Works that out, for a picture that is new. After `showSkylight`, before anything is shaded.
+  private func makeSkylight(_ slot: FrameSlot) throws {
+    guard let skylight, !skylight.isReady else { return }
+    try timed("sky picture") {
+      let pipelines = try skylightPipelines ?? Skylight.Pipelines(device, defaultLibrary)
+      skylightPipelines = pipelines
+      try skylight.encode(pipelines, slot.command, slot.table) { slot.use($0) }
+      skylights += 1
+    }
+  }
+
   /// Puts the hair where the shaders find it.
   private func showHair(_ config: inout StudioConfig, _ slot: FrameSlot) throws {
     guard !tracedHair.isEmpty else { return }
@@ -1874,6 +1903,7 @@ public final class SceneGPU {
         // Known only now that the materials are.
         variant = cache.variant
         variant.turned = cache.hasTurned
+        variant.skylit = cache.world.y != 0
         variant.airy = !airs.isEmpty
         variant.burning = airs.contains { $0.volume.fire != nil } || !charred.which.isEmpty
         if variant != StudioVariant() && richStudio[variant] == nil {
@@ -1907,7 +1937,10 @@ public final class SceneGPU {
         surfaceStamp = surfaceStamp % 15 + 1
         config.memory = [UInt32(surfacePoints!.length / 16 - 1), surfaceGeneration &+ cache.generation &* 65_537, surfaceStamp, s.reflectedPatterns ? 1 + UInt32(mirrorTurns & 3) : 0]
       } else if !layered { surfacePoints = nil; newPoints = nil }
-      if !options.shading.inspection { try showTraces(scene, &config, slot) }
+      if !options.shading.inspection {
+        try showTraces(scene, &config, slot)
+        try showSkylight(scene, &config, slot)
+      }
       if tracing { try showHair(&config, slot) }
       if !airs.isEmpty { try showAir(camera, SIMD2(color.width, color.height), &config, lit: !tracing, slot); fog = config.fog }
       if smoky { try showSmoke(scene, camera, SIMD2(color.width, color.height), &config, slot); veil = config.veil }
@@ -1915,6 +1948,7 @@ public final class SceneGPU {
       slot.config!.contents().storeBytes(of: config, as: StudioConfig.self)
       slot.use(slot.config!)
       slot.table.setAddress(slot.config!.gpuAddress,index:9)
+      if !options.shading.inspection { try makeSkylight(slot) }
       if let fire = richStudio[variant]?.fire { try shareFlares(fire, slot) }
       if !tracing, let air = richStudio[variant]?.air { try lightAir(scene, air, slot) }
       if remembers, let points = surfacePoints {
@@ -2187,6 +2221,9 @@ private struct StudioConfig {
   var charred: UInt64 = 0
   /// x where the places of the copies with a turn of their own begin.
   var turned = SIMD4<UInt32>.zero
+  /// What `Skylight` made of the sky's picture, and the cosine and sine of how far the sky is turned.
+  var dome = MTLResourceID(), sun: UInt64 = 0
+  var heading = SIMD4<Float>.zero
 }
 
 /// How wide one pixel of the picture's middle is: at the camera, and more with every metre.
@@ -2275,24 +2312,27 @@ struct StudioVariant: Hashable, Sendable {
   var burning = false
   /// Copies that each have a turn and a size of their own.
   var turned = false
+  /// A picture of the sky.
+  var skylit = false
   var withHair: Self {
     var copy = self
     copy.hairy = true
     return copy
   }
-  init(_ kind: Kind = .plain, pictured: Bool = false, soft: Bool = false) {
+  init(_ kind: Kind = .plain, pictured: Bool = false, soft: Bool = false, skylit: Bool = false) {
     self.kind = kind
     self.pictured = pictured
     self.soft = soft
+    self.skylit = skylit
   }
 }
 
-private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant: StudioVariant) -> MTL4FunctionDescriptor {
+func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant: StudioVariant) -> MTL4FunctionDescriptor {
   let base = MTL4LibraryFunctionDescriptor()
   base.library = library
   base.name = "studio::" + name
   let values = MTLFunctionConstantValues()
-  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning, turned = variant.turned
+  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning, turned = variant.turned, skylit = variant.skylit
   values.setConstantValue(&layered, type: .bool, index: 0)
   values.setConstantValue(&deep, type: .bool, index: 1)
   values.setConstantValue(&pictured, type: .bool, index: 2)
@@ -2301,6 +2341,7 @@ private func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant
   values.setConstantValue(&airy, type: .bool, index: 5)
   values.setConstantValue(&burning, type: .bool, index: 6)
   values.setConstantValue(&turned, type: .bool, index: 7)
+  values.setConstantValue(&skylit, type: .bool, index: 8)
   let result = MTL4SpecializedFunctionDescriptor()
   result.functionDescriptor = base
   result.constantValues = values

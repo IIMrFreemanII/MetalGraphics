@@ -115,8 +115,10 @@ extension SceneImage {
       }
       return try heights(&values, w, h)
     case .light:
-      guard let image = CIImage(data: file), image.extent.width >= 1 else { throw unreadable }
-      let (w, h) = try size(Int(image.extent.width), Int(image.extent.height))
+      guard let read = CIImage(data: file), read.extent.width >= 1 else { throw unreadable }
+      let (w, h) = try size(Int(read.extent.width), Int(read.extent.height))
+      // A sun can be brighter than half floats hold. It would be infinite, and with it all that it lights.
+      let most: CGFloat = 65504, image = read.applyingFilter("CIColorClamp", parameters: ["inputMaxComponents": CIVector(x: most, y: most, z: most, w: 1)])
       var bytes = [UInt8](repeating: 0, count: w * h * 8)
       bytes.withUnsafeMutableBytes { lit.render(image, toBitmap: $0.baseAddress!, rowBytes: w * 8, bounds: image.extent, format: .RGBAh, colorSpace: linear) }
       return PicturePixels(width: w, height: h, layout: .light, bytes: bytes)
