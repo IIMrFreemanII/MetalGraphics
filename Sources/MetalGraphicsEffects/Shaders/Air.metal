@@ -297,11 +297,11 @@ kernel void push(In was [[texture(0)]],In s [[texture(1)]],In w [[texture(2)]],t
   }
   for(uint bits=b.of.z;bits;bits&=bits-1) {
     Source f=sources[ctz(bits)];
-    // An explosion throws lumps a third as large as itself apart, each its own way, within some 5 thousandths of a second.
+    // An explosion throws lumps a third as large as itself apart, and smaller ones in these, each its own way, within some 5 thousandths of a second.
     if(f.burns.z>0) for(int a=0;a<3;a++) {
       float3 p=placeOf(at,onSide(a,0),u), q=(p-f.shape.place.xyz)/f.shape.size.w;
       float m=saturate(0.5f-outside(f.shape,p)/u.box.w);
-      if(m>0) v[a]+=(1-exp(-200*dt))*m*(f.burns.z*(q[a]+2.2f*noise.sample(NOISE,0.09f*q+f.burns.w)[a])-v[a]-u.wind[a]);
+      if(m>0) v[a]+=(1-exp(-200*dt))*m*(f.burns.z*(q[a]+1.9f*(noise.sample(NOISE,0.09f*q+f.burns.w)[a]+0.6f*noise.sample(NOISE,0.25f*q+f.burns.w)[a]))-v[a]-u.wind[a]);
     }
     float most=length(f.shape.speed.xyz);
     if(most<=0) continue;

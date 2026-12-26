@@ -228,12 +228,12 @@ how much longer char lasts among other coals, what bark adds, and how many ember
 
 | Fireball | Width, by 5.8·m^⅓ m | 95% burnt after, by 1.07·m^0.181 s |
 |---|---|---|
-| 0.31 kg of petrol | 3.1 m, 3.9 m | 0.78 s, 0.87 s |
-| 1 kg of petrol | 4.7 m, 5.8 m | 1.00 s, 1.07 s |
-| The same in cells of 10 cm, not 18 | 4.6 m | 0.88 s |
-| 1 kg of propane | 4.9 m, 5.8 m | 1.13 s, 1.07 s |
-| 6.2 kg of petrol | 8.6 m, 10.7 m | 1.53 s, 1.49 s |
-| 279 kg of propane, against a trial with as much | 38.6 m, measured 35.0 and 40.7 m | 3.6 s, seen for 3.0 and 3.8 s |
+| 0.31 kg of petrol | 3.2 m, 3.9 m | 0.77 s, 0.87 s |
+| 1 kg of petrol | 4.8 m, 5.8 m | 0.96 s, 1.07 s |
+| The same in cells of 10 cm, not 18 | 4.8 m | 0.83 s |
+| 1 kg of propane | 4.9 m, 5.8 m | 1.04 s, 1.07 s |
+| 6.2 kg of petrol | 8.8 m, 10.7 m | 1.58 s, 1.49 s |
+| 279 kg of propane, against a trial with as much | 38.6 m, measured 35.0 and 40.7 m | 3.5 s, seen for 3.0 and 3.8 s |
 
 The width is that of a circle as large as the area seen from the side inside of the line where some 40 kW come off a square metre, as the trials measured it. The tests allow 25%.
 Sources: the review [RR1185](https://www.hse.gov.uk/research/assets/docs/rr1185.pdf) for both formulas, of which that for the time comes from fireballs of 0.31 to 6.2 kg, and
