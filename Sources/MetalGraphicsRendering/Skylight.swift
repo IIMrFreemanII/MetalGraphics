@@ -7,11 +7,12 @@ import simd
 ///
 /// `dome` has copies of the picture, each as blurred as a surface of one roughness shows it. The last one is also what a surface scatters. `sun` is the
 /// lamp that stands for something small and bright in the picture, which the copies leave out: as light that is only blurred it would cast no shadow.
-/// The viewport needs it. The rays of a still find the sun by themselves.
+/// The viewport needs both. The rays of a still meet the picture itself, and `aim` says how often to send one to which place in the sun: they would hardly
+/// ever meet it by chance.
 final class Skylight {
   /// Compiled when the first picture is shown.
   struct Pipelines {
-    let paint, brightest, sun, cover, gather: any MTLComputePipelineState
+    let paint, brightest, sun, ring, rings, cover, gather: any MTLComputePipelineState
 
     init(_ device: any MTLDevice, _ library: any MTLLibrary) throws {
       let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
@@ -23,6 +24,8 @@ final class Skylight {
       paint = try kernel("studioPaint")
       brightest = try kernel("studioBrightest")
       sun = try kernel("studioSun")
+      ring = try kernel("studioRing")
+      rings = try kernel("studioRings")
       cover = try kernel("studioCover")
       gather = try kernel("studioGather")
     }
@@ -32,18 +35,21 @@ final class Skylight {
   static let side = 256
   /// How many places each copy asks for each of its texels. The wider it gathers, the more it takes, and the fewer texels it has.
   static let places: [UInt32] = [48, 96, 160, 256, 512, 1024]
+  /// Into how many rings the picture is cut around its sun, and each of them into how many parts: `RINGS` and `PARTS` in Studio.metal.
+  static let rings = 256, parts = 32
 
   let image: UUID
   let dome: any MTLTexture
-  let sun: any MTLBuffer
+  let sun, aim: any MTLBuffer
   /// Whether some frame has it made ready.
   private(set) var isReady = false
 
   init(_ image: UUID, _ device: any MTLDevice) throws {
     self.image = image
     dome = try Self.cube(device, levels: Self.places.count)
-    guard let sun = device.makeBuffer(length: 64, options: .storageModePrivate) else { throw RenderFailure("Could not allocate the light of the sky.") }
-    self.sun = sun
+    guard let sun = device.makeBuffer(length: 64, options: .storageModePrivate),
+          let aim = device.makeBuffer(length: 16 + Self.rings * (1 + Self.parts) * 4, options: .storageModePrivate) else { throw RenderFailure("Could not allocate the light of the sky.") }
+    (self.sun, self.aim) = (sun, aim)
   }
 
   private static func cube(_ device: any MTLDevice, levels: Int) throws -> any MTLTexture {
@@ -90,6 +96,10 @@ final class Skylight {
     table.setTexture(whole.gpuResourceID, index: 0)
     run(pipelines.sun, one, one)
     next()
+    table.setAddress(aim.gpuAddress, index: 17)
+    run(pipelines.ring, MTLSize(width: Self.rings, height: 1, depth: 1), MTLSize(width: 32, height: 1, depth: 1))
+    next()
+    run(pipelines.rings, one, one)
     table.setTexture(flat.gpuResourceID, index: 0)
     run(pipelines.cover, each(Self.side), tile)
     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit)

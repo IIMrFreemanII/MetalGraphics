@@ -377,6 +377,12 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
   frosted glass. Grey and metal floors of any roughness are within 10% of a still, from above and at a flat angle, and pure black ones within 12%. **Scenes under a picture get brighter in the viewport.**
   A picture is made ready once, when it is first shown: 7 ms of the GPU and 4 MB for one of 4096 × 2048 (M4 Max).
 - A sky in a file with a sun brighter than 65,504, as photographs of a clear sky have it, was read as infinitely bright there, and a render of a scene under it was black. It is cut off at that number now.
+- A render met the sun in a picture of the sky only by chance. Under one as small as the real one, half a degree wide, it had white dots instead of sunlight and shadows, however many samples it
+  took: a matt floor had grain of 19 times its own light after 64. Rays aim at that sun now, as they do at the lamps of a scene, and the floor has as little grain as under a lamp, 0.04 of its light.
+  Hair, skin, smoke and what is behind it aim at it too, and so does a render under a sun too faint to be a lamp in the viewport, as in the many pictures that cut it off. On average the light is the
+  same as before. **A sample takes longer under such a sun:** at 1920 × 1080 1.35 instead of 1.03 ms for a floor, 3.55 instead of 2.27 ms with 24 plain things on it and 15.0 instead
+  of 13.0 ms with 24 patterned ones (M4 Max). Under a picture without a sun it takes up to 3% longer, since the shader has grown, and without a picture as long as before; what they show is the same.
+  Sunlight that polished things or clear glass throw onto others, and the sun behind frosted glass, are still met by chance and leave single bright pixels.
 - A matt surface in the viewport showed the glint of a lamp on polished things beside it as a sharp bright spot, such as those of a car's rims on the road.
 - Air that falls into an effect's box through an open side no longer makes itself faster and faster. A fire that was nearly out could break that way after half a
   minute, with fine cells above all, and its picture failed.
