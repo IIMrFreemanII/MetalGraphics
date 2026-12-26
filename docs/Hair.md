@@ -75,8 +75,12 @@ scene.hair = [SceneHair(id: hair.id, strands: try room.strands(made!, order, on:
 
 - Render stills without the denoiser, 128 samples and more: MetalFX takes strands for noise and smears them.
 - 48 points a hair suit wavy hair: the curves are shorter, their boxes overlap less, and a picture takes less time than with 32.
-- Melanin alone tends to yellow and olive. For auburn take little of it and a dye: melanin 0.25, dye 0.4, 0.25, 0.21,
-  roughness 0.2, vary 0.25.
+- Melanin alone tends to yellow and olive. For auburn take little of it and a dye: melanin 0.06, dye 0.33, 0.24, 0.23,
+  roughness 0.2, vary 0.25. More green in the dye turns it yellow, less turns it red.
+- Give guides a point about every 1.5 cm. Further apart, long hair dips into the skin between two points and shows it in bands.
+- A few degrees of Comb to the back let the hair on both sides of a parting close behind its end.
+- Smooth, wide waves: Wave's Lock as large as Clump's Size, Tightness over 0.9, little Curl, and Vary about 0.5. Vary at 1 lets locks
+  cross each other, and at 0 all of them swing as one.
 - How dense hair looks is its number times its thickness by the area: 100,000 hairs of 80 µm cover a scalp of 550 cm²; one of 800 cm²
   shows skin along a parting and wants 150,000 of 90 µm.
 
