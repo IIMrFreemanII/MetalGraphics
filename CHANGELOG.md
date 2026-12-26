@@ -380,7 +380,16 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
   of the light that they have in a still, and a sun in the picture lit nothing. Things get the light of the whole picture now, and its sun is a lamp that casts shadows, lights smoke and glows through
   frosted glass. Grey and metal floors of any roughness are within 10% of a still, from above and at a flat angle, and pure black ones within 12%. **Scenes under a picture get brighter in the viewport.**
   A picture is made ready once, when it is first shown: 7 ms of the GPU and 4 MB for one of 4096 × 2048 (M4 Max).
+- Varnished, wet and glass things have the light in the viewport that they have in a still, within 10% from above and at a flat angle (a light floor under frosted glass within 15%). A dull coat was up
+  to 2.4 times as bright. **Clear glass in a scene without varnish or patterns showed nothing of what is behind it**, with a twentieth of the light of a still. Now glass bends what is seen through it,
+  frost blurs it the more the farther away it is, lamps with a size and the sun of a sky picture shine through, and mirrors and varnish show what is behind glass too. **Looking through glass takes
+  time:** at 1920 × 1080 five things of clear glass 1.9 instead of 0.6 ms, four frosted panes 4.5 instead of 1.0 and one that fills the picture 13 instead of 2.4 (M4 Max). Scenes without glass take as
+  long as before. `docs/CoatsAndGlass.md`.
+- A still lost more than half of the light in glass with much frost, and three quarters at a flat angle. All of it comes through now: **frosted glass gets brighter in renders.** Glass that stands on
+  something no longer lets light in from below it, and its sides are no longer counted with the bounces, so a tumbler is not dark any more where one side lies behind many others. A sample of a picture
+  with much glass takes 1.6 to 2.5 times as long for it.
 - A sky in a file with a sun brighter than 65,504, as photographs of a clear sky have it, was read as infinitely bright there, and a render of a scene under it was black. It is cut off at that number now.
+- The light of a sky picture could come out black in the viewport and stay so, when any other texture was made just as the picture was made ready.
 - A matt surface in the viewport showed the glint of a lamp on polished things beside it as a sharp bright spot, such as those of a car's rims on the road.
 - Air that falls into an effect's box through an open side no longer makes itself faster and faster. A fire that was nearly out could break that way after half a
   minute, with fine cells above all, and its picture failed.

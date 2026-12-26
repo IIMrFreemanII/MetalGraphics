@@ -71,7 +71,8 @@ final class Skylight {
           let which = device.makeBuffer(bytes: copies, length: count * MemoryLayout<SIMD2<UInt32>>.stride, options: .storageModeShared),
           let encoder = command.makeComputeCommandEncoder() else { throw RenderFailure("Could not allocate the light of the sky.") }
     defer { encoder.endEncoding() }
-    for one in [whole, rows, which] as [any MTLAllocation] { use(one) }
+    // The views as well: the place of one that is let go is given to the next texture that is made, and the GPU would write there.
+    for one in [whole, flat, rows, which] as [any MTLAllocation] { use(one) }
     func run(_ pipeline: any MTLComputePipelineState, _ size: MTLSize, _ group: MTLSize) {
       encoder.setComputePipelineState(pipeline)
       encoder.setArgumentTable(table)
@@ -97,7 +98,9 @@ final class Skylight {
     encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch)
     table.setTexture(whole.gpuResourceID, index: 0)
     for level in 0..<count {
-      table.setTexture(try Self.sides(dome, level).gpuResourceID, index: 1)
+      let copy = try Self.sides(dome, level)
+      use(copy)
+      table.setTexture(copy.gpuResourceID, index: 1)
       table.setAddress(which.gpuAddress + UInt64(level * MemoryLayout<SIMD2<UInt32>>.stride), index: 17)
       run(pipelines.gather, each(Self.side >> level), tile)
     }

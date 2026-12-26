@@ -53,6 +53,21 @@ final class SurfaceStage {
     if let folder = Self.folder, let name { try result.save(URL(fileURLWithPath: folder).appendingPathComponent(name + ".png")) }
     return result
   }
+
+  /// The mean light around the middle of a picture, or in the columns and rows named, without its exposure and tone.
+  func light(_ scene: RenderScene, _ mode: StudioMode = .realtime, samples: Int = 1, columns: Range<Int> = 0..<200, rows: Range<Int> = 68..<92) throws -> Float {
+    let shown = try picture(scene, mode, samples: samples)
+    let still = mode == .pathTraced ? try XCTUnwrap(gpu.linearBuffer).contents().assumingMemoryBound(to: SIMD4<Float>.self) : nil
+    var sum: Float = 0
+    for y in rows {
+      for x in columns {
+        if let still { sum += still[y * size.x + x].y; continue }
+        let c = shown[x, y].y, linear = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        sum += linear / (1 - linear) / exp2(options.studio.exposure)
+      }
+    }
+    return sum / Float(rows.count * columns.count)
+  }
 }
 
 struct Picture: Equatable {
