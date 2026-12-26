@@ -1698,7 +1698,9 @@ static void shed(thread float3& total,Light l,bool sun,instance_acceleration_str
   }
   float3 shine=float3(1,1,0);
   if(sun) {
-   if(LAYERED) { eval.rough=mix(m.rough,m.frost,m.trans); eval.albedo*=1-m.trans; }
+   // Glass does not scatter it, and mirrors it as its frost lets it. What has no roughness at all has no formula either.
+   eval.albedo*=1-m.trans;
+   if(LAYERED) eval.rough=max(mix(m.rough,m.frost,m.trans),0.035f);
    // What is smooth mirrors it with the rest of the picture.
    shine=float3(softness(eval.rough),LAYERED ? softness(m.coatRough) : 1,l.params.x);
   }
@@ -1910,7 +1912,7 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
     float3 seen=env(-view,c,pixels);
     if(SKYLIT && m.frost>0) {
      // Going in and out by a rough side turns light about a third as far as such a side does that mirrors it.
-     Mat pane={float3(1),float3(0),0.6f*m.frost,1,0,1.5f};
+     Mat pane={float3(1),float3(0),max(0.6f*m.frost,0.035f),1,0,1.5f};
      Light l=sunlight(c);
      float3 to=reflect(l.dir.xyz,m.n);
      float soft=softness(pane.rough), nl=dot(m.n,to), pdf;

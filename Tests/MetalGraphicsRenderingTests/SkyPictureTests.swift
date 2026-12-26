@@ -159,6 +159,29 @@ final class SkyPictureTests: XCTestCase {
     }
   }
 
+  /// Clear glass mirrors the sun or lets it through, but never scatters it, in a scene of plain materials as beside varnish.
+  func testClearGlassDoesNotScatterTheSun() throws {
+    let stage = try SurfaceStage()
+    stage.options.studio.exposure = 1
+    // The sun is behind the viewer, so that its image is out of sight.
+    stage.camera = OrbitCamera(target: .zero, distance: 3, yaw: 0.87, pitch: 0.9)
+    var pane = SceneObject(shape: .cube, transform: .init(scale: [60, 0.02, 60]), color: .one)
+    pane.material.roughness = 0.05
+    pane.material.transmission = 1
+    var under = floor(0.001, roughness: 0.9)
+    under.transform.position.y = -1
+    for coat: Float in [0, 1] {
+      under.material.coat = coat
+      var scene = RenderScene(objects: [pane, under], lights: [])
+      scene.world = StudioWorld(image: try Self.picture(Self.clear))
+      let (view, still) = try light(stage, scene, samples: 128)
+      print("MEASURED clear glass, coat \(coat): view \(view), still \(still)")
+      XCTAssertLessThan(view, still * 1.1, "coat \(coat)")
+      // The far side of the pane mirrors as well, but only in a still.
+      XCTAssertGreaterThan(view, still * 0.4, "coat \(coat)")
+    }
+  }
+
   /// Glass with frost on it glows around the sun behind it.
   func testFrostedGlassGlowsAroundTheSun() throws {
     let stage = try SurfaceStage(), side = Self.side(up: 12, round: 180)
