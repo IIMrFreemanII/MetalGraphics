@@ -56,19 +56,7 @@ final class SkyPictureTests: XCTestCase {
 
   /// The mean light around the middle of the viewport, and of a still. Neither has its exposure and tone.
   private func light(_ stage: SurfaceStage, _ scene: RenderScene, samples: Int, _ columns: Range<Int> = 0..<200, _ rows: Range<Int> = 68..<92) throws -> (view: Float, still: Float) {
-    let shown = try stage.picture(scene)
-    _ = try stage.picture(scene, .pathTraced, samples: samples)
-    let mean = try XCTUnwrap(stage.gpu.linearBuffer).contents().assumingMemoryBound(to: SIMD4<Float>.self)
-    var (view, still) = (Float(0), Float(0))
-    for y in rows {
-      for x in columns {
-        let c = shown[x, y].y, linear = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-        view += linear / (1 - linear) / exp2(stage.options.studio.exposure)
-        still += mean[y * stage.size.x + x].y
-      }
-    }
-    let all = Float(rows.count * columns.count)
-    return (view / all, still / all)
+    (try stage.light(scene, columns: columns, rows: rows), try stage.light(scene, .pathTraced, samples: samples, columns: columns, rows: rows))
   }
 
   /// It was lit by the one point of the picture that it faces or mirrors: to between a sixth and nine tenths of the light in a still.
@@ -168,7 +156,9 @@ final class SkyPictureTests: XCTestCase {
     var pane = SceneObject(shape: .cube, transform: .init(scale: [60, 0.02, 60]), color: .one)
     pane.material.roughness = 0.05
     pane.material.transmission = 1
-    var under = floor(0.001, roughness: 0.9)
+    // Of metal, so that nothing at all shines on it: a still shows the sun on what lies behind glass, and the viewport does not.
+    var under = floor(0, roughness: 0.9)
+    under.material.metallic = 1
     under.transform.position.y = -1
     for coat: Float in [0, 1] {
       under.material.coat = coat
@@ -176,9 +166,7 @@ final class SkyPictureTests: XCTestCase {
       scene.world = StudioWorld(image: try Self.picture(Self.clear))
       let (view, still) = try light(stage, scene, samples: 128)
       print("MEASURED clear glass, coat \(coat): view \(view), still \(still)")
-      XCTAssertLessThan(view, still * 1.1, "coat \(coat)")
-      // The far side of the pane mirrors as well, but only in a still.
-      XCTAssertGreaterThan(view, still * 0.4, "coat \(coat)")
+      XCTAssertEqual(view / still, 1, accuracy: 0.1, "coat \(coat)")
     }
   }
 
@@ -196,6 +184,7 @@ final class SkyPictureTests: XCTestCase {
       var scene = RenderScene(objects: [pane], lights: [])
       scene.world = StudioWorld(image: sky)
       let (view, still) = try light(stage, scene, samples: 256)
+      print("MEASURED a sun behind frost of \(frost): view \(view), still \(still)")
       XCTAssertEqual(view / still, 1, accuracy: 0.15, "frost \(frost)")
     }
   }

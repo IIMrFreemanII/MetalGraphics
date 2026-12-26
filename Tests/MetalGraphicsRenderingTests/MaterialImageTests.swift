@@ -166,6 +166,63 @@ final class MaterialImageTests: XCTestCase {
     }
   }
 
+  /// Now and then macOS stops the GPU, and what it was doing is lost (docs/GPUStops.md). What that leaves behind is never taken for the picture.
+  func testAPictureLostOnTheGPUIsReadAgain() throws {
+    var sky = Data("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 16\n".utf8)
+    for i in 0..<128 { sky.append(contentsOf: [UInt8(i), 255 - UInt8(i), 90, 130]) }
+    for (file, role) in [(try XCTUnwrap(Self.bumps(64).file), SceneImage.Role.height), (sky, .light)] {
+      let picture = try SceneImage.decode(file, role).bytes
+      for lost in 1...3 {
+        var tries = [(at: ContinuousClock.Instant, with: CIContext)]()
+        let read = Result {
+          try SceneImage.decode(file, role) { image, context, target in
+            tries.append((.now, context))
+            guard tries.count <= lost else { return try SceneImage.draw(image, context, target) }
+            try SceneImage.draw(CIImage(color: .red).cropped(to: image.extent), context, target)
+            throw CocoaError(.featureUnsupported)
+          }
+        }
+        XCTAssertEqual(tries.count, min(lost + 1, 3))
+        for (one, next) in zip(tries, tries.dropFirst()) {
+          XCTAssertGreaterThan(next.at - one.at, .milliseconds(10), "Two tries could fall into one stop.")
+          XCTAssertFalse(next.with === one.with)
+        }
+        if lost < 3 {
+          XCTAssertTrue(try read.get().bytes == picture, "\(role), lost \(lost) times")
+        } else {
+          XCTAssertThrowsError(try read.get()) { XCTAssertEqual($0.localizedDescription, "The GPU could not read this picture in 3 tries.") }
+        }
+      }
+    }
+  }
+
+  /// The smaller sizes of a picture are made on the GPU, too.
+  func testSmallerSizesLostOnTheGPUAreMadeAgain() throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice()), image = try Self.bumps(64)
+    func middle(_ store: PictureStore) throws -> [UInt16] {
+      var sizes = [UInt16](repeating: 0, count: 64)
+      try store.textures([image], device)[0].getBytes(&sizes, bytesPerRow: 16, from: MTLRegionMake2D(0, 0, 8, 8), mipmapLevel: 3)
+      return sizes
+    }
+    let whole = try middle(PictureStore())
+    XCTAssertGreaterThan(Set(whole).count, 1)
+    for lost in 1...3 {
+      let store = PictureStore()
+      var tries = 0
+      store.isDone = { work in
+        tries += 1
+        return work.status == .completed && tries > lost
+      }
+      let sizes = Result { try middle(store) }
+      XCTAssertEqual(tries, min(lost + 1, 3))
+      if lost < 3 {
+        XCTAssertEqual(try sizes.get(), whole)
+      } else {
+        XCTAssertThrowsError(try sizes.get()) { XCTAssertEqual($0.localizedDescription, "The GPU could not read this picture in 3 tries.") }
+      }
+    }
+  }
+
   func testAPictureIsOnTheGPUOnce() throws {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice()), image = try Self.quarters(256, 128)
     let first = try PictureStore.shared.textures([image], device)[0], second = try PictureStore.shared.textures([image], device)[0]
@@ -538,5 +595,30 @@ final class MaterialImageTests: XCTestCase {
     let named = try encoder.encode(look)
     XCTAssertFalse(String(decoding: named, as: UTF8.self).contains("\"file\""))
     XCTAssertEqual(try decoder.decode(SceneMaterial.self, from: named).graph?.nodes.compactMap(\.image).first?.file, image.file)
+  }
+
+  /// A path tracer elsewhere runs a material by its program, which knows no pictures.
+  func testAProgramForElsewhereHasTheAverageOfAPicture() throws {
+    XCTAssertNil(try SceneMaterial().program())
+    var coated = SceneMaterial()
+    coated.coat = 0.5
+    let bare = try XCTUnwrap(coated.program())
+    XCTAssertEqual([bare.steps.count, Int(bare.surface), Int(bare.height)], [2, 0, 0])
+    XCTAssertEqual(bare.steps[0].data, [0.5, 0.03, 0, 0])
+
+    let red = try SceneImage(file: Self.file(8, 8) { Self.fill($0, [1, 0, 0], .init(x: 0, y: 0, width: 8, height: 8)) }, as: .color)
+    var material = SceneMaterial()
+    func graph(_ picture: MaterialGraph.Node) -> MaterialGraph {
+      MaterialGraph(nodes: [
+        picture, .init("noise", .noise), .init("both", .multiply, inputs: ["a": "picture", "b": "noise"]),
+        .init("surface", .principled, inputs: ["baseColor": "both", "height": "noise"]), .init("output", .output, inputs: ["surface": "surface"]),
+      ])
+    }
+    material.graph = graph(.init("picture", .image, image: red))
+    let made = try XCTUnwrap(material.program())
+    XCTAssertEqual(made.steps.count, 2 + [made.surface, made.height].reduce(0) { $0 + Int($1 & 0xffff) + Int($1 >> 16) })
+    material.graph = graph(.init("picture", .vector, value: red.average))
+    XCTAssertEqual(made.steps, try XCTUnwrap(material.program()).steps)
+    XCTAssertGreaterThan(made.height, 0)
   }
 }

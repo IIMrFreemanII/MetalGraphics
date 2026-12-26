@@ -54,6 +54,8 @@ struct Frame { float4x4 vp; float4 camera; uint4 counts; Light lights[8]; };
 // w one more than the quarter of the picture whose mirrored points are next, or 0 without them.
 // world: the sky's picture like one of `Maps`, but its top bit says that it is a texture; w how many meshlets are drawn.
 // look: x tone curve, y how much a pixel widens per metre, z its width at the camera, w guide samples.
+// optical: x exposure, y radius of the aperture, z distance of what is sharp, w for stills how rough polished things are at least for a ray that has left
+// something rough, as the square that GGX takes: see `dull`.
 // The marks of a vehicle's tyres, as SkidStore keeps them: where the two edges of each lie on its road and
 // how much rubber is there, and from the middle of each edge to its end.
 struct SkidMark { float4 from,to,edges; };
@@ -65,6 +67,12 @@ struct Torch { float4 at,power; };
 // the number of a point for each cell near the skin, from 1. A point has thousands of kelvins, how far the wood there has turned to char, kilograms of char that
 // have burnt off a square metre, and the part of the wood that is gone. from.w: how bright it is shown.
 struct Charred { float4 scale,from; uint4 count; texture3d<uint> cubes; device const half4* points; };
+// How the rays of a still aim at the sun in a picture of the sky: a round patch around it, cut into rings and each ring into parts. `to` is its middle in the
+// picture, and in w the square of how far it reaches, on a ball of size 1: an angle this small has no digits left as a cosine. That is 0 with nothing to aim at.
+// `rings` has how much of the sun's light is in each ring and those inside of it, and `parts` how much of a ring's in each part and those before it. `most` has how
+// often a ray goes to the brightest part of each ring and those inside of it, for each piece of the sky of size 1. That is more, the smaller a sun is.
+constant uint RINGS=256, PARTS=32;
+struct Aim { float4 to; float rings[RINGS]; float parts[RINGS][PARTS]; float most[RINGS]; };
 // `inverseVP` is seen from the camera, without its place: see `sightline`.
 struct Config {
  float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; float4 screen;
@@ -82,8 +90,8 @@ struct Config {
  // x where the places of the copies with a turn of their own begin.
  uint4 turned;
  // For a sky with a picture, what `studioGather` and `studioSun` made of it: copies of it without its sun, each more blurred than the one before, and
- // the sun. `heading` is how far the sky is turned, as a cosine and a sine.
- texturecube<float> dome; device Light* sun; float4 heading;
+ // the sun. `heading` is how far the sky is turned, as a cosine and a sine. `aim` is for stills, whose rays only meet the sun by chance without it.
+ texturecube<float> dome; device Light* sun; float4 heading; device const Aim* aim;
 };
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
@@ -97,6 +105,8 @@ constant bool SOFT [[function_constant(3)]];
 constant bool TURNED [[function_constant(7)]];
 // Set for a scene with a picture of the sky.
 constant bool SKYLIT [[function_constant(8)]];
+// Set for a scene with something that lets light through.
+constant bool GLASSY [[function_constant(9)]];
 // Such a copy has two entries among the places: its place and its object, then its turn, a quaternion as long as
 // the root of its size. Its number has this bit; any other thing that a ray meets is named by its object.
 constant uint TURN=0x40000000u;
@@ -337,11 +347,13 @@ static float3 env(float3 d, constant Config& c,device const Images& pixels) {
  return c.sky.x*mix(float3(0.09f,0.1f,0.13f),float3(0.68f,0.79f,1.0f),saturate(d.y*0.5f+0.5f));
 }
 constexpr sampler DOME(filter::linear,mip_filter::linear);
+// A side of the world in the sky's picture, which may be turned, and the other way round.
+static float3 inPicture(float3 d,constant Config& c) { return float3(d.x*c.heading.x-d.z*c.heading.y,d.y,d.x*c.heading.y+d.z*c.heading.x); }
+static float3 inWorld(float3 d,constant Config& c) { return float3(d.x*c.heading.x+d.z*c.heading.y,d.y,d.z*c.heading.x-d.x*c.heading.y); }
 // What a surface of this roughness gathers of the sky's picture, without its sun, when it is seen and faces along `d`. `studioGather` knows which copy
 // is for which roughness.
 static float3 softened(float3 d,float rough,constant Config& c) {
- float3 at=float3(d.x*c.heading.x-d.z*c.heading.y,d.y,d.x*c.heading.y+d.z*c.heading.x);
- return c.sky.x*c.dome.sample(DOME,at,level(sqrt(40*max(rough,0.1f)-2.79f)-1.1f)).rgb;
+ return c.sky.x*c.dome.sample(DOME,inPicture(d,c),level(sqrt(40*max(rough,0.1f)-2.79f)-1.1f)).rgb;
 }
 // How much of its shine a surface takes from those copies, and from the sun as a lamp. The smoothest mirror the picture itself, with the sun in it.
 static float softness(float rough) { return saturate((rough-0.035f)/0.065f); }
@@ -350,15 +362,50 @@ static float softness(float rough) { return saturate((rough-0.035f)/0.065f); }
 static float3 skylight(float3 n,constant Config& c,device const Images& pixels) { return SKYLIT ? softened(n,1,c) : env(n*(2/3.f),c,pixels); }
 // The sun in a picture of the sky, a lamp without power if there is none: for what does not meet it with rays.
 static Light sunlight(constant Config& c) {
- float3 d=c.sun->dir.xyz;
  float4 power=c.sun->power;
- return {float4(0),float4(d.x*c.heading.x+d.z*c.heading.y,d.y,d.z*c.heading.x-d.x*c.heading.y,0),float4(power.xyz,power.w*c.sky.x),float4(c.sun->params.x,0,1,0)};
+ return {float4(0),float4(inWorld(c.sun->dir.xyz,c),0),float4(power.xyz,power.w*c.sky.x),float4(c.sun->params.x,0,1,0)};
 }
 // The lamps, and that sun after them if there is one.
 static uint lamps(constant Frame& f,constant Config& c) { return f.counts.x+(SKYLIT && c.sun->power.w>0 ? 1 : 0); }
 static Light lamp(uint i,constant Frame& f,constant Config& c) {
  if(SKYLIT && i>=f.counts.x) return sunlight(c);
  return f.lights[i];
+}
+// What of the light that is `seen` in the sky's picture belongs to its sun: all that is brighter than the sky around it.
+static float3 glare(float3 seen,constant Config& c) { return max(seen-c.sky.x*c.sun->pk.xyz,0.f); }
+// Where a ring of `Aim` begins, as a part of the square of how far all of them reach. The smaller a ring, the finer: the sun may be as small as a pixel.
+static float begins(uint ring) { float x=float(ring)/RINGS; x*=x; return x*x; }
+// How likely a ray that aims at the sun goes to such a part, for each piece of the sky of size 1, of which all of it has 4π.
+static float likely(device const Aim& a,uint ring,uint part) {
+ float mine=a.rings[ring]-(ring ? a.rings[ring-1] : 0.f);
+ mine*=a.parts[ring][part]-(part ? a.parts[ring][part-1] : 0.f);
+ return mine*float(PARTS)/(M_PI_F*a.to.w*(begins(ring+1)-begins(ring)));
+}
+// The same for one side of the world.
+static float aims(float3 d,constant Config& c) {
+ device const Aim& a=*c.aim;
+ float3 n=a.to.xyz, off=inPicture(d,c)-n, t=tangent(n);
+ float q=dot(off,off)/a.to.w;
+ if(q>=1) return 0;
+ float turn=atan2(dot(off,cross(n,t)),dot(off,t))/(2*M_PI_F);
+ return likely(a,min(uint(sqrt(sqrt(q))*RINGS),RINGS-1),min(uint((turn<0 ? turn+1 : turn)*PARTS),PARTS-1));
+}
+// A way to that sun, more often to where it is brighter: how likely it was picked, and the light from there in place of that from all of the sun.
+struct Beam { float3 to,light; float chance; };
+static bool beam(constant Config& c,device const Images& pixels,thread uint& seed,thread Beam& b) {
+ device const Aim& a=*c.aim;
+ uint ring=0, part=0;
+ float u=random(seed);
+ for(uint last=RINGS-1;ring<last;) { uint mid=(ring+last)/2; if(a.rings[mid]>u) last=mid; else ring=mid+1; }
+ u=random(seed);
+ for(uint last=PARTS-1;part<last;) { uint mid=(part+last)/2; if(a.parts[ring][mid]>u) last=mid; else part=mid+1; }
+ b.chance=likely(a,ring,part);
+ if(b.chance<=0) return false;
+ float q=a.to.w*mix(begins(ring),begins(ring+1),random(seed)), turn=2*M_PI_F*(float(part)+random(seed))/PARTS;
+ float3 n=a.to.xyz, t=tangent(n);
+ b.to=inWorld((1-0.5f*q)*n+sqrt(q*(1-0.25f*q))*(cos(turn)*t+sin(turn)*cross(n,t)),c);
+ b.light=glare(env(b.to,c,pixels),c)/b.chance;
+ return any(b.light>0);
 }
 // The last six are set by `dress`: the bumped normal under the coat, the way of the grain, then
 // coat, coat roughness, stretch and frost.
@@ -523,6 +570,42 @@ static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread
  device const Rest* rests,device const float4* copies,float near=0.00015f,float cone=0.001f) {
  Landing at;
  return trace(scene,o,d,hit,at,v,objects,indices,maps,pixels,parts,rests,copies,near,cone);
+}
+// Glass touches what it stands on, or what lies on it: both have a side in the same place, and it is chance which one a ray meets first, or whether one that starts
+// beyond the first starts beyond the other too. So a ray that has been there looks once more, `far` enough from `o` for both sides: one that left the glass `own`
+// for anything else, and one that comes back from there for that glass, as if there were a little air between them.
+enum Place: uint { ELSEWHERE, WITHIN, LEAVING, UNDER };
+struct Edge { float3 o; float far; uint own; Place place; };
+static uint number(Hit h) { return TURNED ? h.which : h.id; }
+static Edge edge(Hit h,float3 d,uint own,Place place) {
+ float lift=DEEP ? h.lift : 0.0002f;
+ return {dot(h.n,d)<0 ? h.p+(DEEP ? h.up : 0)+h.n*lift : h.p-h.n*lift,2*lift/max(0.05f,abs(dot(h.n,d))),own,place};
+}
+// Finds a side of that glass on a short way, or with `own` not set of anything else. From `within`, glass faces the other way than what touches it.
+static bool touches(instance_acceleration_structure scene,Edge e,bool own,bool within,float3 d,thread Hit& hit,thread Landing& at,
+ device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
+ device const Rest* rests,device const float4* copies) {
+ intersector<triangle_data,instancing> q;
+ q.assume_geometry_type(geometry_type::triangle);
+ q.set_triangle_cull_mode(within ? triangle_cull_mode::front : triangle_cull_mode::back);
+ auto h=q.intersect(ray(e.o,d,0,e.far),scene,SOLID);
+ if(h.type==intersection_type::none) return false;
+ uint part=parts[h.user_instance_id+h.geometry_id];
+ if((part==e.own)!=own) return false;
+ at={TURNED ? owner(part,copies) : part,h.primitive_id,h.triangle_barycentric_coord,h.distance,part};
+ hit.p=e.o+at.away*d;
+ meet(hit,at,d,0.001f*at.away,v,objects,indices,maps,pixels,rests,copies);
+ return true;
+}
+// In glass its own side counts before what lies on it there: `hit` was found first. In a corner of the two it is `hit`.
+static void inside(instance_acceleration_structure scene,Edge e,float3 d,thread Hit& hit,thread Landing& at,
+ device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
+ device const Rest* rests,device const float4* copies) {
+ if(e.place!=WITHIN || number(hit)==e.own) return;
+ e.o=hit.p-0.0002f*d; e.far=0.0004f;
+ Hit side;
+ Landing there;
+ if(touches(scene,e,true,true,d,side,there,v,objects,indices,maps,pixels,parts,rests,copies) && abs(dot(side.n,hit.n))>0.7f) { hit=side; at=there; }
 }
 // Rays of an orthographic camera start a kilometre off, where a distance is only good to 0.06 mm: what
 // starts from the surface would start on either side of it. A ray from a metre away finds the place itself.
@@ -1300,12 +1383,65 @@ constant float2 SHINE[30]={
  {0.787,0.040},{0.442,0.045},{-0.148,0.071},{-0.404,0.161},{-0.453,1.730},
  {0.661,0.019},{0.309,0.020},{-0.308,0.030},{-0.605,0.053},{-0.699,0.791}};
 // `fresnel` for light from all around: the rougher a surface, the less of it comes back, above all at a flat angle.
-static float3 sheen(Mat m,float cosA) {
- float x=min(sqrt(saturate(cosA))*4,3.999f), y=min(m.rough*5,4.999f), q=pow(1-saturate(cosA),5.f);
+static float3 sheen(float3 f0,float rough,float cosA) {
+ float x=min(sqrt(saturate(cosA))*4,3.999f), y=min(rough*5,4.999f), q=pow(1-saturate(cosA),5.f);
  uint i=uint(x)+5*uint(y);
  x=fract(x); y=fract(y);
  float2 s=mix(mix(SHINE[i],SHINE[i+1],x),mix(SHINE[i+5],SHINE[i+6],x),y);
- return F0(m)*(1-q+s.x)+q*s.y;
+ return f0*(1-q+s.x)+q*s.y;
+}
+static float3 sheen(Mat m,float cosA) { return sheen(F0(m),m.rough,cosA); }
+// What frost adds to the light that a pane sends back, as the rays of a still find it. Much of what it turns aside cannot leave by the far side, and comes
+// out by either. A row for each frost from 0 to 1, closer together where there is little of it, along it the cosine at the viewer raised to 0.7.
+constant float FROST[49]={
+ 0.000,0.000,0.000,0.000,0.000,0.000,0.000,
+ -0.066,0.132,0.038,0.000,0.001,-0.000,-0.000,
+ -0.148,0.121,0.211,0.081,0.021,0.003,0.002,
+ -0.323,-0.006,0.214,0.216,0.088,0.013,0.004,
+ -0.477,-0.124,0.159,0.256,0.197,0.083,0.026,
+ -0.630,-0.245,0.103,0.263,0.265,0.196,0.103,
+ -0.672,-0.327,0.031,0.225,0.258,0.233,0.196};
+// How much of the light from all around a pane sends back, by both of its sides and however often it goes to and fro between them. The rest comes through.
+static float returned(Mat m,float cosA) {
+ float x=saturate(cosA), f0=F0(m).x, near=fresnel(float3(f0),x).x, far=fresnel(float3(f0),sqrt(1-(1-x*x)/(m.ior*m.ior))).x;
+ float all=near+(1-near)*far/(1+far);
+ if(LAYERED && m.frost>0) {
+  float y=min(12*m.frost/(1+m.frost),5.999f);
+  x=min(6*pow(x,0.7f),5.999f);
+  uint i=uint(x)+7*uint(y);
+  x=fract(x);
+  all+=mix(mix(FROST[i],FROST[i+1],x),mix(FROST[i+7],FROST[i+8],x),fract(y));
+ }
+ return saturate(all);
+}
+// Glass mirrors as its frost lets it, however rough the rest of the surface is.
+static float polish(Mat m) { return LAYERED ? mix(m.rough,m.frost,m.trans) : GLASSY ? m.rough*(1-m.trans) : m.rough; }
+// Where light from all around goes that a surface sends to a viewer at `v`: how much of it is its shine and that of its coat, what is left of what it
+// scatters, and of what comes through it. `n` is the smooth normal, which the coat has. Glass that is `filled` has no far side there: something stands in it.
+struct Portions { float3 shine,through; float coat,dull; };
+static Portions portions(Mat m,float3 n,float3 v,bool filled=false) {
+ float cosA=dot(LAYERED ? m.n : n,v);
+ Portions s={sheen(F0(m),polish(m),cosA),0,0,1};
+ if(LAYERED && m.coat>0) {
+  // What lies under a coat gets what the coat leaves of the light on the way in, and shows what it leaves on the way out. What a smooth surface mirrors
+  // goes in as flat as it comes out, and what a rough one does from all around.
+  float out=fresnel(float3(0.04f),dot(n,v)).x;
+  s.coat=m.coat*sheen(float3(0.04f),m.coatRough,dot(n,v)).x;
+  s.dull=(1-m.coat*out)*(1-0.086f*m.coat);
+  s.shine*=(1-m.coat*out)*(1-m.coat*mix(out,0.1f,smoothstep(0.1f,0.6f,m.rough)));
+ }
+ if(GLASSY && m.trans>0) {
+  // Its colour is in what went through one side at least, and so out by another.
+  float3 tint=m.albedo*m.albedo;
+  float near=sheen(F0(m),polish(m),cosA).x;
+  // Light that goes from facet to facet comes back as well.
+  if(LAYERED) near*=1+m.frost*m.frost*(0.13f+0.35f*(1-cosA));
+  float all=filled ? near : max(returned(m,cosA),near);
+  s.shine=mix(s.shine,near+(all-near)*tint,m.trans);
+  s.through=(1-all)*m.trans*tint;
+  s.coat*=1-m.trans; s.dull*=1-m.trans;
+ }
+ return s;
 }
 // Where the light that it sends back comes from on average: `d` is where a mirror would show, and a rough surface gathers from all around `n`.
 static float3 lean(float3 d,float3 n,float rough) {
@@ -1345,10 +1481,6 @@ static float3 gathered(float3 d,float3 v,float3 n,float rough,float3 f0,constant
 // What a surface scatters of the sky's light around `n`: all that its shine leaves.
 static float3 scattered(Mat m,float3 n,constant Config& c,device const Images& pixels) {
  return m.albedo*(1-m.metal)*(1-F0(m))*skylight(n,c,pixels);
-}
-// The sky's light that it sends to a viewer at `v`.
-static float3 gleam(Mat m,float3 n,float3 v,constant Config& c,device const Images& pixels) {
- return gathered(reflect(-v,n),v,n,m.rough,F0(m),c,pixels)*sheen(m,dot(n,v));
 }
 // How thick smoke is from place to place: a cube of 64 that repeats, for 0 to 2.5 times as much.
 kernel void studioWisps(texture3d<float,access::write> output [[texture(0)]],uint3 at [[thread_position_in_grid]]) {
@@ -1407,7 +1539,7 @@ static Haze lit(Gone g,float3 o,float3 d,constant Frame& f,constant Config& c,de
  }
  return {0.85f*light,exp(-g.sum),g.fire};
 }
-static Haze haze(float3 o,float3 d,float far,constant Frame& f,constant Config& c,device const Images& pixels) {
+static Gone puffs(float3 o,float3 d,float far,constant Config& c) {
  Gone gone;
  for(uint g=0;g<c.traces.y;g++) {
   float4 b=c.smoke[g];
@@ -1417,8 +1549,9 @@ static Haze haze(float3 o,float3 d,float far,constant Frame& f,constant Config& 
   uint end=min(16*g+16,c.traces.z);
   for(uint i=16*g;i<end;i++) through(gone,c.smoke[c.traces.y+i],o,d,far,c);
  }
- return lit(gone,o,d,f,c,pixels);
+ return gone;
 }
+static Haze haze(float3 o,float3 d,float far,constant Frame& f,constant Config& c,device const Images& pixels) { return lit(puffs(o,d,far,c),o,d,f,c,pixels); }
 // The same over what the viewport shows already.
 static float3 veiled(float3 shown,Haze h,constant Config& c) {
  if(h.left<0.999f) shown=mix(display(h.light,c.optical.x,c.look.x),shown,h.left);
@@ -1477,6 +1610,28 @@ static float3 bsdf(Mat m,float3 n,float3 v,float3 l,thread float& pdf,float3 sun
  float spec=0.5f+0.5f*m.metal;
  pdf=mix(nl/M_PI_F,D*nh/(4*vh),spec);
  return (1-F)*m.albedo*(1-m.metal)/M_PI_F + sun.x*F*D*smith(nv,a2)*smith(nl,a2)/(4*nv*nl);
+}
+// The sky's light behind frosted glass, where a clear one would show it along `d`. `n` faces the viewer.
+static float3 frostedSky(float3 d,float3 n,float frost,constant Config& c,device const Images& pixels) {
+ if(!SKYLIT) return env(lean(d,-n,frost),c,pixels);
+ // Going in and out by a rough side turns light about a third as far as such a side does that mirrors it.
+ float rough=max(0.6f*frost,0.035f), soft=softness(rough);
+ float3 sky=mix(env(d,c,pixels),softened(d,rough,c),soft);
+ Mat pane={float3(1),float3(0),rough,1,0,1.5f};
+ Light l=sunlight(c);
+ float3 to=reflect(l.dir.xyz,n);
+ float nl=dot(n,to), pdf;
+ if(nl>0) sky+=linearRGB(l.power.xyz)*l.power.w*nl*bsdf(pane,n,-d,to,pdf,float3(soft,1,l.params.x));
+ return sky;
+}
+// All of the sky's light that a surface sends to a viewer at `v`, for one that is seen in a mirror or through glass.
+static float3 skylit(Mat m,float3 n,float3 v,constant Config& c,device const Images& pixels) {
+ float3 on=LAYERED ? m.n : n;
+ Portions s=portions(m,n,v);
+ float3 sum=scattered(m,on,c,pixels)*s.dull+gathered(reflect(-v,on),v,on,polish(m),F0(m),c,pixels)*s.shine;
+ if(LAYERED && m.coat>0) sum+=gathered(reflect(-v,n),v,n,m.coatRough,float3(0.04f),c,pixels)*s.coat;
+ if(GLASSY && m.trans>0) sum+=(LAYERED && m.frost>0 ? frostedSky(-v,on,m.frost,c,pixels) : env(-v,c,pixels))*s.through;
+ return sum;
 }
 // Roughness along the grain and across it.
 static float2 stretch(Mat m) {
@@ -1543,12 +1698,35 @@ static float3 layered(Mat m,float3 n,float3 v,float3 l,bool still,thread float& 
  }
  return flow;
 }
-// A facet of frosted glass as seen from `v`.
+// A facet of frosted glass as seen from `v`, which lies below the surface for light on its way up from another one.
 static float3 visibleNormal(float3 n,float3 v,float a,float u,float phi) {
- float3 t=tangent(n), b=cross(n,t), w=normalize(float3(a*dot(v,t),a*dot(v,b),max(dot(v,n),1e-4f)));
+ float3 t=tangent(n), b=cross(n,t), w=normalize(float3(a*dot(v,t),a*dot(v,b),dot(v,n)));
  float z=(1-u)*(1+w.z)-w.z, s=sqrt(saturate(1-z*z));
  float3 c=float3(s*cos(phi),s*sin(phi),z)+w;
  return normalize(t*(a*c.x)+b*(a*c.y)+n*max(c.z,1e-5f));
+}
+// Frosted glass turns light at one facet after another, until it gets away from them: none is lost between them (Heitz and others 2016). `d` is the way
+// it goes, `n` faces where it comes from and `eta` is for going in there. Says whether it ends up on the other side.
+static bool frosted(thread float3& d,float3 n,Mat m,float a,float eta,thread uint& seed) {
+ bool through=false;
+ // How much of the facets lies below the light.
+ float level=1;
+ for(uint i=0;i<24;i++) {
+  float3 up=through ? -n : n;
+  float z=dot(d,up), slope=sqrt(1+a*a*(1-z*z)/max(z*z,1e-9f)), u=max(random(seed),1e-7f);
+  if(z>0) {
+   float hidden=0.5f*(slope-1);
+   if(u<=pow(level,hidden)) return through;
+   level=min(level/pow(u,1/hidden),1.f);
+  } else level*=pow(u,2/(slope+1));
+  u=random(seed);
+  float3 facet=visibleNormal(up,-d,a,u,2*M_PI_F*random(seed)), r=refract(d,facet,through ? 1/eta : eta);
+  if(length_squared(r)<0.001f || random(seed)<fresnel(F0(m),-dot(facet,d)).x) d=reflect(d,facet);
+  else { d=r; through=!through; level=1-level; }
+ }
+ float3 up=through ? -n : n;
+ if(dot(d,up)<0) d=reflect(d,up);
+ return through;
 }
 // Power heuristic for one explicit area sample and one continuation per bounce.
 static float powerWeight(float a, float b) {
@@ -1556,8 +1734,8 @@ static float powerWeight(float a, float b) {
  a/=scale; b/=scale;
  return a*a/max(a*a+b*b,1e-15f);
 }
-// `fog` is where smoke ends the way, which hides also the lights that cast no shadow.
-static float3 intersectLights(constant Frame& f,float3 o,float3 d,float limit,float pdf,float fog=0) {
+// `fog` is where smoke ends the way, which hides also the lights that cast no shadow. What is aimed at more often than `most` is left to that alone.
+static float3 intersectLights(constant Frame& f,float3 o,float3 d,float limit,float pdf,float most,float fog=0) {
  float3 radiance=0;
  for (uint i=0;i<f.counts.x;++i) {
   Light l=f.lights[i];
@@ -1572,10 +1750,100 @@ static float3 intersectLights(constant Frame& f,float3 o,float3 d,float limit,fl
   if(abs(dot(local,x))*2>l.params.x || abs(dot(local,cross(n,x)))*2>l.params.y) continue;
   float area=l.params.x*l.params.y;
   float lightPDF=t*t/(area*cosine);
-  float mis=pdf<0 ? 1 : powerWeight(pdf,lightPDF);
+  float mis=pdf<0 ? 1 : lightPDF>most ? 0 : powerWeight(pdf,lightPDF);
   radiance+=mis*linearRGB(l.power.xyz)*l.power.w/(M_PI_F*area);
  }
  return radiance;
+}
+// The sky with a sun in it, for a ray of a still that went there as likely as `pdf`, or -1 for one that alone stands for what it finds. The others share the
+// sun with those that aim at it: each finds it where that is the better way, or it is left to them `alone`.
+static float3 beyond(float3 d,float pdf,bool alone,constant Config& c,device const Images& pixels) {
+ float3 seen=env(d,c,pixels);
+ float chance=pdf<0 ? 0 : aims(d,c);
+ return chance>0 ? seen-(alone ? 1 : 1-powerWeight(pdf,chance))*glare(seen,c) : seen;
+}
+// The same for a ray that alone stands for the light from all sides alike. Each has its share of the sun, or one in a hundred thousand would have all of it.
+static float3 allround(float3 d,constant Config& c,device const Images& pixels,thread uint& seed) {
+ float3 seen=env(d,c,pixels);
+ if(aims(d,c)>0) seen-=glare(seen,c);
+ Beam b;
+ return beam(c,pixels,seed,b) ? seen+b.light*(0.25f/M_PI_F) : seen;
+}
+// MARK: Glints, the light that polished things and clear glass throw onto others. A ray that left something rough meets a small lamp or the sun in them once in
+// 100,000 tries, and then it brings all of that light to one pixel. So it only aims at such a lamp there, for which the polished thing is a little rough too: the light
+// that it throws is as much as it was, and soft instead of made of dots. The camera sees it as it is, itself and in mirrors. How rough it is shrinks with the samples of
+// a picture, by the sixth root, so that noise and softness go down together, and more and more lamps count as wide: many samples come close to how it is without this.
+
+// How often a point of a lamp may be aimed at, for each piece of all sides of size 1, for the lamp to count as wide: then a ray that meets it by chance brings no more
+// than an eighth of what it gives to a matt surface itself. Of wide lamps polished things throw the light as they are.
+static float often(constant Config& c) { return float(c.sampleInfo.x+1)*0.04f; }
+// Which lamps to take for a surface.
+constant uint ALL=0, WIDE=1, SMALL=2;
+// Whether a surface is smoother than `blur`, and what makes it that rough.
+static bool finer(thread const Mat& m,float blur) { float least=sqrt(blur); return m.rough<least || (LAYERED && m.coat>0 && m.coatRough<least); }
+static void dull(thread Mat& m,float blur) {
+ float least=sqrt(blur);
+ m.rough=max(m.rough,least);
+ if(LAYERED) m.coatRough=max(m.coatRough,least);
+}
+// How rough polished things are at least for a way that goes on from something as rough as `a`. It blurs what is seen in it, so there they can be softer, and a mirror
+// shows them as they are.
+static float blurred(float blur,float a,constant Config& c) { return max(blur,min(c.optical.w,2*a-0.005f)); }
+// A way through clear glass, since it left something else: where it went from there and how likely, how wide the sun is for it, on a ball of size 1, and whether it
+// is bent for sure. `chance` is -1 for a way from the camera, which meets the sun as it is.
+struct Pass { float3 to; float chance,wide; bool bent; };
+// How much of a way that glass has turned by this much counts as straight: all of it for a pane, which bends light back as it leaves.
+static float straight(float3 turn,constant Config& c) { return saturate(1-dot(turn,turn)/(4*c.optical.w*c.optical.w)); }
+// Whether glass scatters light or has a pattern, which `clears` does not look at.
+static bool cloudy(float frost,uint id,device const Maps* maps) { return LAYERED && (frost*frost>0.0005f || maps[id].span.z>>16); }
+// How much light comes straight to `o` from the side `d`, through nothing but clear glass. `side` as in `studioPath`.
+static float3 clears(float3 o,float3 d,float near,Edge side,constant Config& c,WORLD_PARAMS) {
+ uint one=between(scene,o,d,near,INFINITY);
+ if(one==~0u && side.place==ELSEWHERE) return 1;
+ // Whatever is not of glass blocks it, no matter what comes first.
+ if(one!=~0u) {
+  one=parts[one];
+  if(one>>31 || objects[TURNED ? owner(one,copies) : one].params.z<=0) return 0;
+ }
+ float3 left=1, way=d;
+ for(uint i=0;i<16;i++) {
+  Hit h;
+  Strand s;
+  Landing at;
+  bool tuft=false;
+  bool touching=side.place>WITHIN && touches(scene,side,side.place==UNDER,false,way,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
+  bool found=touching || (HAIRY ? traceHair(scene,o,way,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,near)
+                                : trace(scene,o,way,h,v,objects,indices,maps,pixels,parts,rests,copies,near));
+  if(!found) return left*straight(way-d,c);
+  if(tuft) return 0;
+  inside(scene,side,way,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
+  Mat m=material(objects[h.id],maps[h.id],h,0,pixels);
+  if(m.trans<=0) return 0;
+  if(LAYERED) cover(m,h,maps,steps);
+  float eta=h.front ? 1/m.ior : m.ior;
+  float3 r=refract(way,h.n,eta);
+  if(cloudy(m.frost,h.id,maps) || length_squared(r)<0.001f) return 0;
+  left*=m.trans*(1-fresnel(F0(m),-dot(h.n,way)).x)*m.albedo*eta*eta;
+  way=r;
+  o=h.p-h.n*(DEEP ? h.lift : 0.0002f);
+  side=edge(h,way,number(h),h.front ? WITHIN : LEAVING);
+  near=h.front ? 0 : DEEP ? h.lift*0.75f : 0.00015f;
+ }
+ return 0;
+}
+// The sky for a ray that comes out of clear glass. What went straight through is also found by aiming. What glass has bent or mirrored is only found by this ray, and
+// for one that left something rough the sun is a soft disc that gives as much light. `alone` as in `beyond`.
+static float3 behind(float3 d,Pass g,bool alone,constant Config& c,device const Images& pixels) {
+ float3 seen=env(d,c,pixels), sun=0;
+ float chance=aims(d,c), part=g.bent ? 0 : straight(d-g.to,c);
+ if(chance>0) { sun=glare(seen,c); seen+=(alone ? 0 : part*powerWeight(g.chance,chance))*sun-sun; }
+ float size=g.wide*g.wide;
+ if(size>c.aim->to.w) {
+  Light l=sunlight(c);
+  float3 off=d-l.dir.xyz;
+  sun=linearRGB(l.power.xyz)*(l.power.w*2*max(1-dot(off,off)/size,0.f)/(M_PI_F*size));
+ }
+ return seen+(1-part)*sun;
 }
 // How often light goes on when it meets a grain under the surface, for a surface that looks `albedo` from
 // outside (Chiang, Kutz and Burley 2016).
@@ -1613,16 +1881,16 @@ static uint openTo(instance_acceleration_structure scene,Hit hit,constant Config
  return quad_or(open)|ASKED;
 }
 // The light of flames on a surface. The path tracer picks one place in them, and the viewport takes what stands for them, all of it or `roughly`. `open` is
-// from `openTo`, or 0.
+// from `openTo`, or 0, and `take` as for `shed`.
 static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last,bool roughly,
- uint open) {
+ uint open,uint take) {
  float3 total=0, from=DEEP ? hit.p+hit.up+hit.n*hit.lift : hit.p+hit.n*0.0002f;
  float near=DEEP ? hit.lift*0.5f : 0.0001f, pdf;
  if(!preview) {
   Flare e;
-  if(!flare(c.volumes,c.clouds.x,hit.p,seed,e) || dot(hit.n,e.to)<=0 || shadowed(scene,from,e.to,near,e.far-0.0003f)) return 0;
+  if(!flare(c.volumes,c.clouds.x,hit.p,seed,e) || dot(hit.n,e.to)<=0 || (take && (take==SMALL)!=(last || often(e)>often(c))) || shadowed(scene,from,e.to,near,e.far-0.0003f)) return 0;
   float3 flow=LAYERED ? layered(m,hit.n,v,e.to,true,pdf) : bsdf(m,hit.n,v,e.to,pdf)*dot(hit.n,e.to);
-  return flow*e.light*passes(c.volumes,c.clouds.x,hit.p,e.to,e.far,seed)*(last ? 1 : counts(e,pdf*(1-m.trans)));
+  return flow*e.light*passes(c.volumes,c.clouds.x,hit.p,e.to,e.far,seed)*(last || take==SMALL ? 1 : counts(e,pdf*(1-m.trans)));
  }
  float unseen=0.0005f*exp2(-c.optical.x);
  uint asked=~0u, each=max(1u,c.lit.y/max(1u,c.lit.x));
@@ -1654,11 +1922,79 @@ static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit
  }
  return total;
 }
-// Adds the light of one lamp. `sun` is set for the one in a picture of the sky.
+// As much of the light on a way to the sun in the sky's picture as something at `p` sends on: `flow` of what comes from there, and it sends its own rays there
+// as likely as `pdf`. One that meets nothing of the thing itself starts at `from`, and its first hit is no nearer than `near`.
+static float3 comes(Beam b,float3 flow,float pdf,float3 p,float3 from,float near,Edge under,constant Config& c,thread uint& seed,WORLD_PARAMS) {
+ flow*=powerWeight(b.chance,pdf)*b.light;
+ if(max3(flow.x,flow.y,flow.z)<1e-7f) return 0;
+ if(GLASSY && c.optical.w>0) flow*=clears(from,b.to,near,under,c,WORLD);
+ else if(shadowed(scene,from,b.to,near,INFINITY)) return 0;
+ if(AIRY) flow*=passes(c.volumes,c.clouds.x,p,b.to,NOTHING,seed);
+ if(BURNING) flow*=soots(c.volumes,c.clouds.x,p,b.to,NOTHING,seed);
+ if(c.traces.y) flow*=exp(-puffs(p,b.to,NOTHING,c).sum);
+ return flow;
+}
+// The light of that sun on a surface, on a hair and on a grain of smoke, for stills with a sky that has one. Not for the last hit of a path, from which no ray
+// goes on to the sky either. `alone` when only this finds it.
+static float3 bySun(Hit hit,Mat m,float3 view,bool alone,Edge under,constant Config& c,thread uint& seed,WORLD_PARAMS) {
+ Beam b;
+ if(m.trans>=1 || !beam(c,pixels,seed,b) || dot(hit.n,b.to)<=0) return 0;
+ float pdf;
+ float3 flow=LAYERED ? layered(m,hit.n,view,b.to,true,pdf) : bsdf(m,hit.n,view,b.to,pdf)*dot(hit.n,b.to);
+ return comes(b,flow*(1-m.trans),alone ? 0 : pdf*(1-m.trans),hit.p,DEEP ? hit.p+hit.up+hit.n*hit.lift : hit.p+hit.n*0.0002f,DEEP ? hit.lift*0.5f : 0.0001f,under.place==UNDER ? edge(hit,b.to,under.own,UNDER) : under,c,seed,WORLD);
+}
+static float3 bySun(Strand s,fibre::Fibre f,fibre::Way w,float3 wo,constant Config& c,thread uint& seed,WORLD_PARAMS) {
+ Beam b;
+ if(!beam(c,pixels,seed,b)) return 0;
+ float pdf;
+ float3 flow=fibre::evaluate(f,w,wo,inward(s,b.to),pdf);
+ return comes(b,flow,pdf,s.p,leaving(s,b.to),0,{0,0,0,ELSEWHERE},c,seed,WORLD);
+}
+static float3 bySun(float3 p,constant Config& c,thread uint& seed,WORLD_PARAMS) {
+ Beam b;
+ return beam(c,pixels,seed,b) ? comes(b,0.25f/M_PI_F,0.25f/M_PI_F,p,p,0,{0,0,0,ELSEWHERE},c,seed,WORLD) : 0;
+}
+// How many sides of glass the viewport looks through: two for a pane or a ball, four for a tumbler.
+constant uint GLASS_SIDES=8;
+// What tells glass from other things in the way of a lamp.
+// `looks` is how many places of a lamp with a size are asked for, from the one of number `first` on.
+struct Things { device const Vertex* v; device const Instance* objects; device const uint* indices; device const Maps* maps; device const uint* parts; device const float4* copies; uint looks,first; };
+// How much of a lamp's light comes through all that is in its way: none if one of them is no glass. It goes straight on, which is right for panes and tumblers. What a ball
+// or a prism bends goes elsewhere, and leaves a shadow: the more, the less the ways that its sides face make up for each other.
+// `known` is what the last way through glass has let through, or -1. With `look` not set it stands for this one too. Only the viewport asks, which traces no hair.
+static float3 admitted(instance_acceleration_structure scene,float3 o,float3 d,float near,float far,Things w,bool look,thread float3& known) {
+ intersector<triangle_data,instancing> q;
+ q.assume_geometry_type(geometry_type::triangle);
+ float3 left=1, bent=0;
+ uint sides=0;
+ for(;sides<GLASS_SIDES;sides++) {
+  auto h=q.intersect(ray(o,d,near,far),scene,SOLID);
+  if(h.type==intersection_type::none) break;
+  uint part=w.parts[h.user_instance_id+h.geometry_id], id=TURNED ? owner(part,w.copies) : part;
+  device const Instance& thing=w.objects[id];
+  if(thing.params.z<=0.01f) { if(sides) known=0; return 0; }
+  if(!look && known.x>=0) return known;
+  uint j=w.maps[id].span.x+3*h.primitive_id;
+  float2 at=h.triangle_barycentric_coord;
+  float3 n=w.v[w.indices[j]].n.xyz*(1-at.x-at.y)+w.v[w.indices[j+1]].n.xyz*at.x+w.v[w.indices[j+2]].n.xyz*at.y;
+  if(TURNED && part&TURN) n=spun(w.copies[(part&~TURN)+1],n);
+  n=normalize((thing.normal*float4(n,0)).xyz);
+  Mat pane={linearRGB(thing.color.rgb),float3(0),0.035f,0,thing.params.z,thing.params.w};
+  left*=pane.trans*pane.albedo*sqrt(1-returned(pane,abs(dot(n,d))));
+  bent+=n;
+  near=h.distance+0.0002f;
+ }
+ if(!sides) return 1;
+ // In the glass itself there is only one side in the way, and light from everywhere behind it.
+ return known=sides&1 ? left : left*saturate(1-0.5f*length_squared(bent));
+}
+// Adds the light of one lamp. `sun` is set for the one in a picture of the sky. With `take`, of a still only those lamps that are
+// small or wide from here (see `often`): only this finds the small ones then, and all of them at the last hit.
 static void shed(thread float3& total,Light l,bool sun,instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,
- bool last) {
-  uint samples=preview && l.pk.w==3 ? 9 : 1;
+ bool last,uint take,Things w) {
+  uint samples=!preview || l.pk.w!=3 ? 1 : GLASSY && w.v ? w.looks : 9;
   float fog=-1;
+  float3 known=-1;
   for(uint sample=0;sample<samples;sample++) {
   float3 wi=l.dir.xyz, power=linearRGB(l.power.xyz)*l.power.w;
   float dist=INFINITY;
@@ -1667,7 +2003,7 @@ static void shed(thread float3& total,Light l,bool sun,instance_acceleration_str
    if(l.pk.w==3) {
     float3 t=tangent(wi);
     // A low-discrepancy disk-free rectangle pattern avoids rows of identical highlights.
-    float2 p=preview ? fract(float2(0.754877666f,0.569840296f)*float(sample)+0.5f)-0.5f : float2(random(seed)-0.5f,random(seed)-0.5f);
+    float2 p=preview ? fract(float2(0.754877666f,0.569840296f)*float(GLASSY && w.v ? w.first+sample : sample)+0.5f)-0.5f : float2(random(seed)-0.5f,random(seed)-0.5f);
     delta+=t*p.x*l.params.x+cross(wi,t)*p.y*l.params.y;
    }
    dist=max(length(delta),0.001f); wi=delta/dist; power/=dist*dist;
@@ -1677,10 +2013,16 @@ static void shed(thread float3& total,Light l,bool sun,instance_acceleration_str
   float nl=dot(hit.n,wi);
   if(SOFT && preview && m.sub>0 && nl<0 && !sample) total+=through(scene,f,hit,m,wi,power,dist,f.counts.y && l.params.z>0);
   if(nl<=0 || all(power<=0)) continue;
+  if(take && (take==SMALL)!=(last || l.pk.w!=3 || dist*dist>often(c)*l.params.x*l.params.y*dot(-wi,l.dir.xyz))) continue;
   if(f.counts.y && l.params.z>0) {
     float3 from=DEEP ? hit.p+hit.up+hit.n*hit.lift : hit.p+hit.n*0.0002f;
     float near=DEEP ? hit.lift*0.5f : 0.0001f;
-    if(shadowed(scene,from,wi,near,dist-0.0003f)) continue;
+    // The rays of a still find the sun in a picture of the sky, and a lamp with a size, behind glass as well.
+    if(GLASSY && w.v && (sun || l.pk.w==3)) {
+     // Every third way to a lamp goes on through the glass, for the next two as well.
+     power*=admitted(scene,from,wi,near,dist-0.0003f,w,sample%3==0,known);
+     if(all(power<=0)) continue;
+    } else if(shadowed(scene,from,wi,near,dist-0.0003f)) continue;
   }
   if(AIRY) {
    // For the viewport, the way to the middle of a large light stands for all of its samples.
@@ -1691,22 +2033,27 @@ static void shed(thread float3& total,Light l,bool sun,instance_acceleration_str
   Mat eval=m;
   if(preview && l.pk.w==3) {
     // Convolve a wider GGX lobe with the angular size of each area sample.
-    float a=m.rough*m.rough;
+    float a=polish(m);
+    a*=a;
     float patch=l.params.x*l.params.y/(dist*dist*float(samples));
     eval.rough=min(1.f,sqrt(sqrt(a*a+patch*0.36f)));
     if(LAYERED) { float k=m.coatRough*m.coatRough; eval.coatRough=min(1.f,sqrt(sqrt(k*k+patch*0.36f))); }
   }
   float3 shine=float3(1,1,0);
+  if(GLASSY && preview && l.pk.w==3) {
+   eval.albedo*=1-m.trans;
+   shine.x=1-m.trans*(1-softness(polish(m)));
+  }
   if(sun) {
    // Glass does not scatter it, and mirrors it as its frost lets it. What has no roughness at all has no formula either.
    eval.albedo*=1-m.trans;
-   if(LAYERED) eval.rough=max(mix(m.rough,m.frost,m.trans),0.035f);
+   eval.rough=max(polish(m),0.035f);
    // What is smooth mirrors it with the rest of the picture.
    shine=float3(softness(eval.rough),LAYERED ? softness(m.coatRough) : 1,l.params.x);
   }
   float3 brdf=LAYERED ? layered(eval,hit.n,v,wi,!preview,pdf,shine) : bsdf(eval,hit.n,v,wi,pdf,shine);
   float mis=1;
-  if(!preview && !last && l.pk.w==3) {
+  if(!preview && !last && take!=SMALL && l.pk.w==3) {
     float lightPDF=dist*dist/(l.params.x*l.params.y*max(1e-6f,dot(-wi,l.dir.xyz)));
     mis=powerWeight(lightPDF,pdf*(1-m.trans));
   }
@@ -1715,12 +2062,18 @@ static void shed(thread float3& total,Light l,bool sun,instance_acceleration_str
   }
 }
 static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false,bool roughly=false,
- uint open=0) {
- float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly,open) : 0;
- for(uint i=0;i<f.counts.x;i++) shed(total,f.lights[i],false,scene,f,hit,m,v,c,seed,preview,last);
- total*=1-m.trans;
- // The rays of a still find the sun in a picture of the sky by themselves. Glass shows no lamps, but this one belongs to the sky that it mirrors.
- if(SKYLIT && preview && c.sun->power.w>0) shed(total,sunlight(c),true,scene,f,hit,m,v,c,seed,true,last);
+ uint open=0,Things w={},uint take=ALL) {
+ float3 total=BURNING && (!GLASSY || m.trans<1) ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly,open,take) : 0;
+ // The rays of a still find a lamp with a size in glass. In the viewport clear glass mirrors it with the rest of the picture, and frost blurs it.
+ float3 blurred=0;
+ bool dull=softness(polish(m))>0;
+ for(uint i=0;i<f.counts.x;i++) {
+  bool sized=GLASSY && preview && f.lights[i].pk.w==3;
+  if(!GLASSY || m.trans<1 || (sized && dull)) shed(sized ? blurred : total,f.lights[i],false,scene,f,hit,m,v,c,seed,preview,last,take,w);
+ }
+ total=total*(1-m.trans)+blurred;
+ // For a still that is `bySun`. Glass shows no lamps, but this one belongs to the sky that it mirrors.
+ if(SKYLIT && preview && c.sun->power.w>0 && (!GLASSY || m.trans<1 || dull)) shed(total,sunlight(c),true,scene,f,hit,m,v,c,seed,true,last,ALL,w);
  return total;
 }
 
@@ -1795,7 +2148,45 @@ static float3 directCloud(instance_acceleration_structure scene,constant Frame& 
  device const Instance* objects, instance_acceleration_structure scene, device const uint* indices,\
  constant Config& c, device const Maps* maps, device const Images& pixels, device const Step* steps, device const uint* parts, device const Rest* rests,device const float4* copies, device const uint4* memory
 #define SHADE v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory
-static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS);
+static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE_PARAMS);
+// A ray on its way through glass.
+struct Refracted { float3 o,d; float near; Edge edge; };
+// Takes it through a side, or back in where all of it is mirrored.
+static void pass(thread Refracted& r,Hit h,float ior) {
+ float3 on=refract(r.d,h.n,h.front ? 1/ior : ior);
+ bool back=length_squared(on)<0.001f;
+ r.d=back ? reflect(r.d,h.n) : on;
+ r.o=DEEP ? (back ? h.p+h.up+h.n*h.lift : h.p-h.n*h.lift) : h.p+h.n*(back ? 0.0002f : -0.0002f);
+ r.edge=edge(h,r.d,number(h),back || h.front ? WITHIN : LEAVING);
+ // What stands in the glass may be as near to the side as that.
+ r.near=r.edge.place==WITHIN ? 0 : DEEP ? h.lift*0.75f : 0.00015f;
+}
+// Finds what it meets next, or if it is `close` only what touches the glass where it leaves. Else `hit` stays as it is.
+static bool next(Refracted r,bool close,thread Hit& hit,thread Landing& at,WORLD_PARAMS) {
+ if(r.edge.place==LEAVING && touches(scene,r.edge,false,false,r.d,hit,at,v,objects,indices,maps,pixels,parts,rests,copies)) return true;
+ if(close || !trace(scene,r.o,r.d,hit,at,v,objects,indices,maps,pixels,parts,rests,copies,r.near)) return false;
+ inside(scene,r.edge,r.d,hit,at,v,objects,indices,maps,pixels,parts,rests,copies);
+ return true;
+}
+// Frost spreads light, for the viewport where it leaves the glass. Each pixel follows so many ways, others than the 15 pixels around it that make a block of four
+// by four. `studioBlend` takes the mean of them. They are the same in every frame, so nothing flickers.
+constant uint FROST_WAYS=4;
+// Which pixel of two by two it is, and which two by two of the block.
+static uint2 square(uint2 p) { return uint2(p.x%2+2*(p.y%2),p.x/2%2+2*(p.y/2%2)); }
+// How far to the side it goes for each step ahead: half of it less than twice as far. In and out by a rough side turns light about a third as far as such a side
+// does that mirrors it.
+static float spread(float frost) { return LAYERED && frost>0.04f ? 0.36f*frost*frost : 0; }
+// The same for what frosted glass sends back. Most of that was in the glass, and comes out of it less in order than light that its near side mirrors.
+// Strong frost sends it more to where the glass faces than to where a mirror would, by so much of the way.
+static float strewn(float frost) { float turned=frost*frost*frost*frost; return frost*sqrt(frost)*(1-0.66f*turned); }
+// One of `ways` for each pixel that go that `far` to the side of `mid`, and stay on the side of `n`.
+static float3 aside(float3 mid,float3 n,float far,uint way,uint ways,uint2 square) {
+ // The golden angle spreads those of a square evenly around the middle.
+ float i=4*way+square.x, u=(i+(float(square.y)+0.5f)/4)/float(4*ways), turn=2.39996f*i+1.59f*float(square.y);
+ float tilt=2*atan(far*sqrt(u/(1-u)));
+ float3 t=tangent(mid), l=mid*cos(tilt)+(t*cos(turn)+cross(mid,t)*sin(turn))*sin(tilt);
+ return normalize(l+n*max(0.f,max(-2*dot(l,n),0.02f-dot(l,n))));
+}
 // The ray through a point of the picture, (0,0) to (1,1) from its top left. The camera's place is
 // added last: in the matrix it is divided by the near plane's distance, a millimetre or so, and a
 // few hundred metres from the origin that costs the ray several pixels.
@@ -1820,7 +2211,7 @@ static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
    n=mappedNormal(n,(m*float4(spun(hit,b.p.xyz-a.p.xyz),0)).xyz,(m*float4(spun(hit,d.p.xyz-a.p.xyz),0)).xyz,
      float2(b.p.w,b.n.w)-uv,float2(d.p.w,d.n.w)-uv,mapRGB(pixels,maps[id].normal,s.uv,across(hit,c.look.y*distance(f.camera.xyz,s.p)+c.look.z)));
  }
- if(dot(n,view)<0) n=-n;
+ if(dot(n,view)<0) { n=-n; if(GLASSY) hit.front=false; }
  hit.n=n;
  if(LAYERED && c.memory.x) {
   // Drawn corners lie on a grid, which moves a point by up to 1/256 of a pixel: as much as a whole
@@ -1835,10 +2226,88 @@ static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
   view=normalize(f.camera.xyz-hit.p);
  }
  float2 fine=objects[id].flags.y && f.counts.w ? max(fwidth(s.p.xz),0.0001f) : 1;
- return light(hit,view,fine,BURNING ? openTo(scene,hit,c,uint2(s.position.xy)) : 0,SHADE);
+ return light(hit,view,fine,square(uint2(s.position.xy)),BURNING ? openTo(scene,hit,c,uint2(s.position.xy)) : 0,SHADE);
 }
-// What the viewport shows of a point: `fine` is how much of the floor's grid a pixel covers.
-static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
+// Goes on through a side of glass. `shown` gets what the glass shows itself, and `left` is what it leaves of the rest.
+static void onward(thread Refracted& r,Hit b,Mat k,thread float3& shown,thread float3& left,constant Config& c,device const Images& pixels) {
+ // What is only partly glass is seen itself, though not in the light of lamps, and through it the rest.
+ float through=k.trans;
+ if(through<0.99f) {
+  k.trans=0;
+  shown+=left*(1-through)*(k.emission+skylit(k,b.n,-r.d,c,pixels));
+ }
+ left*=through;
+ k.trans=1;
+ if(b.front) {
+  Portions s=portions(k,b.n,-r.d);
+  shown+=left*s.shine*gathered(reflect(r.d,b.n),-r.d,b.n,polish(k),F0(k),c,pixels);
+  left*=s.through;
+ }
+ pass(r,b,k.ior);
+}
+// What a surface mirrors for the viewport. A coat gets it sharp, and the surface below reuses it, blurred. `far` is how far the first thing along `d` is, and
+// `spreads` how far frost spreads what is behind that.
+struct Mirrored { float3 blurred,sharp,d; float far,spreads; };
+// Puts in the light that a ray found, as sharp as the surface `m` shows it.
+static void shows(thread Mirrored& s,float3 lit,Mat m,bool frosty) {
+ float mirror=polish(m);
+ s.blurred=LAYERED && frosty ? lit : mix(lit,s.blurred,mirror*mirror);
+ if(LAYERED) s.sharp=mix(lit,s.sharp,m.coatRough*m.coatRough);
+}
+// One reflection is traced, if it is `worth` that. `first` is not set for what stands behind glass, and `frosty` for glass whose frost spreads it.
+static Mirrored mirrored(Hit hit,Mat m,float3 view,float width,float worth,bool first,bool frosty,uint2 square,Things things,SHADE_PARAMS) {
+ uint seed=1;
+ float3 n=hit.n, d=reflect(-view,LAYERED && m.coat<=0 ? m.n : n);
+ float mirror=polish(m);
+ Mirrored s={gathered(d,view,LAYERED ? m.n : n,mirror,F0(m),c,pixels),0,d,NOTHING,0};
+ if(LAYERED && m.coat>0) s.sharp=gathered(d,view,n,m.coatRough,float3(0.04f),c,pixels);
+ // The four pixels find the light of other ways, and of other places of a lamp.
+ if(LAYERED && frosty) {
+  d=aside(normalize(mix(d,n,m.frost*m.frost*m.frost*m.frost)),n,strewn(m.frost),0,1,square);
+  things.looks=2; things.first=2*square.x;
+ }
+ if(c.sky.z<=0 || worth<=0.03f) return s;
+ Hit h;
+ Mat b;
+ // Through glass it shows what stands behind that, by one way: `shown` is what the glass shows itself, and `left` what it leaves of the rest.
+ float3 shown=0, left=1;
+ Refracted r;
+ r.o=DEEP ? hit.p+hit.up+n*hit.lift : hit.p+n*0.0002f; r.d=d; r.near=DEEP ? hit.lift*0.75f : 0.00015f;
+ for(uint side=0;;side++) {
+  if(!trace(scene,r.o,r.d,h,v,objects,indices,maps,pixels,parts,rests,copies,r.near)) {
+   if(GLASSY && side) shows(s,shown+left*env(r.d,c,pixels),m,frosty);
+   return s;
+  }
+  if(!side) s.far=distance(hit.p,h.p);
+  b=material(objects[h.id],maps[h.id],h,width+c.look.y*s.far,pixels);
+  if(!GLASSY || !first || b.trans<0.5f || side==GLASS_SIDES) break;
+  if(LAYERED) cover(b,h,maps,steps);
+  onward(r,h,b,shown,left,c,pixels);
+  if(LAYERED && b.frost>0.04f && r.edge.place==LEAVING) {
+   r.d=aside(normalize(lean(r.d,-h.n,b.frost)),-h.n,spread(b.frost),0,1,square);
+   s.spreads=spread(b.frost)*NOTHING;
+  }
+ }
+ d=r.d;
+ // In a dull reflection a part shows its average without its patterns.
+ float wide=2*(width+c.look.y*s.far);
+ if(LAYERED && first && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,s.far),MIRRORED,c,objects,maps,steps,memory);
+ else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
+ stain(b,h.p,wide*0.5f,wide*0.5f,objects[h.id],c);
+ // And its shine is as wide as that reflection is dull: a matt road shows no glints of the rims above it.
+ float dull=LAYERED && m.coat>0 ? m.coatRough : mirror;
+ dull*=dull*dull*dull;
+ b.rough=min(1.f,sqrt(sqrt(b.rough*b.rough*b.rough*b.rough+dull)));
+ if(LAYERED) b.coatRough=min(1.f,sqrt(sqrt(b.coatRough*b.coatRough*b.coatRough*b.coatRough+dull)));
+ float3 lit=b.emission+direct(scene,f,h,b,-d,c,seed,true,false,worth<0.1f,0,things)+(LAYERED || (GLASSY && b.trans>0) ? skylit(b,h.n,-d,c,pixels) : scattered(b,h.n,c,pixels));
+ if(GLASSY && first) lit=shown+left*lit;
+ if(BURNING || !first) lit=mix(s.blurred,lit,saturate(worth/0.03f-1));
+ shows(s,lit,m,frosty);
+ return s;
+}
+// What the viewport shows of a point: `fine` is how much of the floor's grid a pixel covers. The last number is less than 1 where the pixel shows only some of the
+// ways that light takes through frost: 0.5 where it needs the mean of those around it in full.
+static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE_PARAMS) {
  uint id=hit.id,seed=1;
  float3 n=hit.n;
  float width=c.look.y*distance(f.camera.xyz,hit.p)+c.look.z;
@@ -1853,10 +2322,13 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
   m.albedo*=mix(0.75f,1.f,saturate(min(g.x,g.y)));
  }
  float3 col=m.emission+m.albedo;
+ // How far frost spreads what the glass shows.
+ float spreads=0;
  if(f.counts.z!=1 && f.counts.z!=3) {
   float3 bumped=LAYERED ? m.n : n;
-  col=m.emission+direct(scene,f,hit,m,view,c,seed,true,false,false,open);
-  float3 around=skylight(SOFT ? normalize(mix(bumped,n,m.sub)) : bumped,c,pixels), diffuse=m.albedo*(1-m.metal)*(1-m.trans)*(1-F0(m));
+  Things things={v,objects,indices,maps,parts,copies,9,0};
+  col=m.emission+direct(scene,f,hit,m,view,c,seed,true,false,false,open,things);
+  float3 around=skylight(SOFT ? normalize(mix(bumped,n,m.sub)) : bumped,c,pixels), diffuse=m.albedo*(1-m.metal)*(1-F0(m));
   // The fibres of cloth in the light from all around, and what they leave for the rest.
   float under=1;
   if(SOFT && m.fuzz>0) {
@@ -1864,75 +2336,139 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
    under=1-glow*max3(m.dye.x,m.dye.y,m.dye.z);
    diffuse=diffuse*under+m.dye*glow;
   }
-  col+=around*diffuse;
-  // One reflection is traced. A coat gets it sharp and the surface below reuses it, blurred.
-  float3 d=reflect(-view,LAYERED && m.coat<=0 ? m.n : n);
-  // Glass mirrors as its frost lets it.
-  Mat mirror=m;
-  if(LAYERED) mirror.rough=mix(m.rough,m.frost,m.trans);
-  float3 reflected=gathered(d,view,bumped,mirror.rough,F0(mirror),c,pixels), sharp=0;
-  if(LAYERED && m.coat>0) sharp=SKYLIT ? gathered(d,view,n,m.coatRough,float3(0.04f),c,pixels) : env(d,c,pixels);
+  Portions shows=portions(m,n,view);
+  col+=around*diffuse*shows.dull;
+  // Beside a fire a reflection asks for its light once more. Rough soil, bark and stone show next to nothing of it, at a slant too: theirs is left out, and one ball
+  // stands for a whole fire in one that shows a little.
+  float mirror=polish(m), worth=1;
+  if(BURNING && m.coat<=0) {
+   float3 kept=(1-mirror*mirror)*sheen(F0(m),mirror,dot(n,view));
+   worth=max3(kept.x,kept.y,kept.z);
+  }
+  // Glass mirrors little where it is not seen flat, and soft shadows in that need no more looks at a lamp than three, which lie well around its middle.
+  if(GLASSY && m.trans>0.5f && max3(shows.shine.x,shows.shine.y,shows.shine.z)<0.15f) { things.looks=3; things.first=3; }
+  bool frosty=GLASSY && LAYERED && m.trans>0.5f && m.frost>0.04f;
+  Mirrored there=mirrored(hit,m,view,width,worth,true,frosty,square,things,SHADE);
   // The surface hides what the side of a bump would mirror from below it.
   float clear=1;
   if(LAYERED && m.coat<=0) {
-   float w=2*mirror.rough*mirror.rough+0.02f;
-   clear=min(1.f,smoothstep(-w,w,dot(n,d))/max(smoothstep(-w,w,dot(m.n,d)),0.001f));
+   float w=2*mirror*mirror+0.02f;
+   clear=min(1.f,smoothstep(-w,w,dot(n,there.d))/max(smoothstep(-w,w,dot(m.n,there.d)),0.001f));
   }
-  // Beside a fire a reflection asks for its light once more. Rough soil, bark and stone show next to nothing of it, at a slant too: theirs is left out, and one ball
-  // stands for a whole fire in one that shows a little.
-  float shows=1;
-  if(BURNING && m.coat<=0) {
-   float3 kept=(1-m.rough*m.rough)*sheen(m,dot(n,view));
-   shows=max3(kept.x,kept.y,kept.z);
-  }
-  Hit h;
-  if(c.sky.z>0 && shows>0.03f && trace(scene,DEEP ? hit.p+hit.up+n*hit.lift : hit.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts,rests,copies,DEEP ? hit.lift*0.75f : 0.00015f)) {
-    Mat b=material(objects[h.id],maps[h.id],h,width+c.look.y*distance(hit.p,h.p),pixels);
-    // In a dull reflection a part shows its average without its patterns.
-    float away=distance(hit.p,h.p), wide=2*(width+c.look.y*away);
-    if(LAYERED && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,away),MIRRORED,c,objects,maps,steps,memory);
-    else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
-    stain(b,h.p,wide*0.5f,wide*0.5f,objects[h.id],c);
-    // And its shine is as wide as that reflection is dull: a matt road shows no glints of the rims above it.
-    float dull=LAYERED && m.coat>0 ? m.coatRough : mirror.rough;
-    dull*=dull*dull*dull;
-    b.rough=min(1.f,sqrt(sqrt(b.rough*b.rough*b.rough*b.rough+dull)));
-    if(LAYERED) b.coatRough=min(1.f,sqrt(sqrt(b.coatRough*b.coatRough*b.coatRough*b.coatRough+dull)));
-    float3 lit=b.emission+direct(scene,f,h,b,-d,c,seed,true,false,shows<0.1f)+scattered(b,LAYERED ? b.n : h.n,c,pixels);
-    if(LAYERED) lit+=gleam(b,b.n,-d,c,pixels);
-    if(BURNING) lit=mix(reflected,lit,saturate(shows/0.03f-1));
-    reflected=mix(lit,reflected,mirror.rough*mirror.rough);
-    if(LAYERED) sharp=mix(lit,sharp,m.coatRough*m.coatRough);
-  }
-  if(LAYERED) {
-   float coat=m.coat*fresnel(float3(0.04f),dot(n,view)).x;
-   col+=reflected*sheen(mirror,dot(m.n,view))*(clear*under*(1-coat))+sharp*coat;
-   if(m.trans>0.01f) {
-    // What stands behind the glass, straight through. Frost blurs it into the light around it.
-    float3 seen=env(-view,c,pixels);
-    if(SKYLIT && m.frost>0) {
-     // Going in and out by a rough side turns light about a third as far as such a side does that mirrors it.
+  // The rays of a still find a lamp with a size in glass, though glass has no light of it.
+  if(GLASSY && m.trans>0.01f) there.blurred+=intersectLights(f,hit.p,there.d,there.far,-1,2*NOTHING)*(1-softness(mirror))*m.trans;
+  spreads=max(frosty ? strewn(m.frost)*there.far : 0,there.spreads);
+  col+=there.blurred*shows.shine*(clear*under)+there.sharp*shows.coat;
+  if(GLASSY && m.trans>0.01f) {
+   // What stands behind the glass, by the way that light takes through it: from side to side, bent at each, to the first thing that is no glass. A side that
+   // it goes in by also stands for the one that it leaves by. With frost, one way goes as far as that and several go on from there.
+   float blur=spread(m.frost), past=0, wide=0;
+   bool leaving=false, split=false, filled=true;
+   frosty=blur>0;
+   float3 seen=0, sky=0, dim=1, leaves=0;
+   Refracted r, out;
+   r.d=-view;
+   pass(r,hit,m.ior);
+   for(uint way=0;way<=FROST_WAYS;way++) {
+    float3 shown=0, left=1;
+    float away=0;
+    if(LAYERED && way) {
+     r=out;
+     r.d=aside(normalize(lean(out.d,leaves,m.frost)),leaves,blur,way-1,FROST_WAYS,square);
+     r.edge.place=ELSEWHERE;
+     left=dim; away=past;
+    }
+    Hit b;
+    Mat k;
+    bool ends=false;
+    for(uint side=0;side<GLASS_SIDES;side++) {
+     Landing at;
+     bool found=next(r,LAYERED && leaving,b,at,WORLD);
+     if(LAYERED && leaving) {
+      if(!found) { split=true; break; }
+      // What the glass stands on is as sharp behind it as it is, by one way.
+      frosty=leaving=false;
+     }
+     if(!split) shown+=left*intersectLights(f,r.o,r.d,found ? distance(r.o,b.p) : NOTHING,-1,2*NOTHING);
+     // A single sheet has no far side either.
+     if(!found) { filled=filled && !side; break; }
+     away+=distance(r.o,b.p);
+     k=m;
+     if(same(b,hit)) { if(LAYERED) { k.n=b.n; k.t=tangent(b.n); } }
+     else {
+      float broad=width+c.look.y*away+(split ? blur*(away-past) : 0);
+      k=material(objects[b.id],maps[b.id],b,broad,pixels);
+      ends=k.trans<=0.01f;
+      if(LAYERED && ends && c.memory.w) glance(k,b,-r.d,2*broad,0,MIRRORED,c,objects,maps,steps,memory);
+      else if(LAYERED && cover(k,b,maps,steps)) lay(k,b,objects[b.id],maps,steps+maps[b.id].span.y,axes(b,objects[b.id],maps));
+      stain(k,b.p,width,width,objects[b.id],c);
+     }
+     if(ends) break;
+     onward(r,b,k,shown,left,c,pixels);
+     filled=filled && r.edge.place!=LEAVING && side+1<GLASS_SIDES;
+     leaving=frosty && !split && r.edge.place==LEAVING;
+    }
+    if(!way) sky=(LAYERED && m.frost>0 ? frostedSky(r.d,m.n,m.frost,c,pixels) : env(r.d,c,pixels))/(filled ? m.ior*m.ior : 1);
+    if(LAYERED && split && !way) {
+     leaving=false;
+     out=r; leaves=-b.n; dim=left; past=away;
+     // A lamp with a size glows in it, as wide as the frost spreads its light: as if this side mirrored it. The four pixels ask for other places of it.
+     b.n=leaves;
+     things.looks=2; things.first=2*square.x;
      Mat pane={float3(1),float3(0),max(0.6f*m.frost,0.035f),1,0,1.5f};
-     Light l=sunlight(c);
-     float3 to=reflect(l.dir.xyz,m.n);
-     float soft=softness(pane.rough), nl=dot(m.n,to), pdf;
-     seen=mix(seen,softened(-view,pane.rough,c),soft);
-     if(nl>0) seen+=linearRGB(l.power.xyz)*l.power.w*nl*bsdf(pane,m.n,view,to,pdf,float3(soft,1,l.params.x));
+     pane.n=leaves; pane.t=tangent(leaves);
+     for(uint i=0;i<f.counts.x;i++) if(f.lights[i].pk.w==3) shed(shown,f.lights[i],false,scene,f,b,pane,reflect(-r.d,leaves),c,seed,true,false,ALL,things);
+     seen+=shown*left;
+     continue;
     }
-    Hit far;
-    if(trace(scene,hit.p-n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests,copies)
-       && (!same(far,hit) || trace(scene,far.p-far.n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests,copies))) {
-     Mat b=material(objects[far.id],maps[far.id],far,width+c.look.y*distance(hit.p,far.p),pixels);
-     if(c.memory.w) glance(b,far,view,2*(width+c.look.y*distance(hit.p,far.p)),0,MIRRORED,c,objects,maps,steps,memory);
-     else if(cover(b,far,maps,steps)) lay(b,far,objects[far.id],maps,steps+maps[far.id].span.y,axes(far,objects[far.id],maps));
-     stain(b,far.p,width,width,objects[far.id],c);
-     seen=mix(b.emission+direct(scene,f,far,b,view,c,seed,true)+scattered(b,b.n,c,pixels)+gleam(b,b.n,view,c,pixels),seen,m.frost*m.frost);
+    // Lit here and not on the way: pixels are worked out many at a time, and theirs end after different sides.
+    if(ends) {
+     k.trans=0;
+     // Much of what a rough thing sends out within the glass is mirrored by the near side, and scattered again.
+     float out=0.91f/(m.ior*m.ior);
+     if(filled) k.albedo*=mix(out/(1-(1-out)*k.albedo),float3(1),k.metal);
+     Portions s=portions(k,b.n,-r.d);
+     if(filled) s.shine*=mix(1.f,out,softness(k.rough)*(1-k.metal));
+     // Chrome in there mirrors what stands around it too. A floor shows so little of that that it goes without.
+     float3 kept=s.shine*(1-k.rough*k.rough)+s.coat;
+     Mirrored within=mirrored(b,k,-r.d,width+c.look.y*away,split ? 0 : 0.5f*max3(kept.x,kept.y,kept.z),false,false,square,things,SHADE);
+     things.looks=split ? 1 : 9; things.first=split ? 4*(way-1)+square.x : 0;
+     shown+=left*(k.emission+direct(scene,f,b,k,-r.d,c,seed,true,false,false,0,things)+scattered(k,LAYERED ? k.n : b.n,c,pixels)*s.dull+within.blurred*s.shine+within.sharp*s.coat);
+     left=0;
     }
-    col+=seen*m.albedo*m.trans*(1-fresnel(F0(m),dot(m.n,view)));
+    float across=blur*(ends ? away-past : NOTHING);
+    // What is so near that no pixel shows its blur needs only one way.
+    if(!split || across<0.5f*width) { seen+=(shown+left*sky)*(split ? float(FROST_WAYS+1-way)/float(FROST_WAYS) : 1); break; }
+    seen+=(shown+left*sky)/float(FROST_WAYS);
+    wide+=across/float(FROST_WAYS);
    }
-  } else col+=reflected*sheen(m,dot(n,view));
+   spreads=max(spreads,wide);
+   if(filled) {
+    Portions less=portions(m,n,view,true);
+    col+=there.blurred*(less.shine-shows.shine)*(clear*under);
+    shows.through=less.through;
+   }
+   col+=seen*shows.through;
+  }
  }
- return float4(display(col,c.optical.x,c.look.x),1);
+ // Blurs that no pixel shows need no mean.
+ return float4(display(col,c.optical.x,c.look.x),LAYERED && GLASSY ? 1-0.5f*saturate(0.5f*spreads/width-0.5f) : 1);
+}
+// Leaves no trace of which pixel of frosted glass followed which ways. Each takes the mean of a window in which every pixel of the block of four by four counts
+// as much, whichever pixel the window lies around. `shown` is a copy of what `picture` holds.
+kernel void studioBlend(constant Config& c [[buffer(9)]],texture2d<float,access::write> picture [[texture(0)]],texture2d<float,access::read> shown [[texture(1)]],
+ uint2 at [[thread_position_in_grid]]) {
+ float4 own=shown.read(at), sum=0;
+ if(own.w>0.998f) return;
+ int2 size=int2(shown.get_width(),shown.get_height());
+ for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++) {
+  int2 p=int2(at)+int2(x,y);
+  if(any(p<0) || any(p>=size)) continue;
+  float4 one=shown.read(uint2(p));
+  if(one.w<=0.998f) sum+=(abs(x)==2 ? 0.5f : 1)*(abs(y)==2 ? 0.5f : 1)*float4(undisplay(one.xyz,c.optical.x,c.look.x),1);
+ }
+ float3 mean=mix(undisplay(own.xyz,c.optical.x,c.look.x),sum.xyz/sum.w,2*(1-own.w));
+ picture.write(float4(display(mean,c.optical.x,c.look.x),1),at);
 }
 
 // MARK: Relief. A surface with relief is cut into triangles of an even size and each point moves by
@@ -2195,7 +2731,7 @@ fragment Sight studioSight(Whole at [[stage_in]],STUDIO_ARGS,device const uint4*
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
  float4 clip=f.vp*float4(h.p,1);
- return {light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),0,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory),saturate(clip.z/clip.w)};
+ return {light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),square(uint2(at.position.xy)),0,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory),saturate(clip.z/clip.w)};
 }
 
 // The viewport of a scene with relief. Its triangles are about as small as a pixel, and drawing them
@@ -2224,7 +2760,7 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
  if(c.sampleInfo.w) pinpoint(h,d,scene);
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
- float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),0,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory);
+ float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),square(xy),0,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory);
  if(c.traces.y) shown.xyz=veiled(shown.xyz,haze(o,d,distance(o,h.p),f,c,pixels),c);
  if(AIRY) shown.xyz=behind(crosses(c.volumes,c.clouds.x,o,d,distance(o,h.p),c.look.z,c.look.y),shown.xyz,c);
  output.write(shown,xy);
@@ -2315,11 +2851,14 @@ kernel void studioBrightest(texture2d_array<float,access::read> dome [[texture(0
  }
  rows[i]=row;
 }
+// How far what belongs to a sun may be from its middle, as an angle, and the square of that on a ball of size 1.
+constant float REACH=0.1f;
+static float around() { float far=2*sin(0.5f*REACH); return far*far; }
 // What is so small and bright that it lights like a lamp and casts shadows: all that stands out from the sky around it, six degrees from the brightest
 // place. `pk.xyz` has how bright the sky is there, which is left in the copies, `dir.w` the cosine of how far it reaches, and `params.x` the square of
-// half its radius.
+// half its radius. `pk.w` is 1 where stills aim at it, which may be too faint for a lamp.
 kernel void studioSun(constant Config& c [[buffer(9)]],texturecube<float> dome [[texture(0)]],device const float4* rows [[buffer(17)]]) {
- const float reach=0.1f;
+ const float reach=REACH;
  float4 best=0;
  float all=0;
  for(uint i=0;i<6*DOMED;i++) {
@@ -2352,13 +2891,42 @@ kernel void studioSun(constant Config& c [[buffer(9)]],texturecube<float> dome [
   // The last time around where it really is.
   if(turn<2) way=normalize(mean);
  }
+ // The smaller it is, the fewer rays meet it by chance, and the more each of them brings. A matt surface would have more grain from that than from the rest of
+ // the sky.
+ float grainy=brightness(light)>0.5f*0.25f*all*sqrt(2*wide) ? 1 : 0;
  // Below a thirtieth of the light on a surface that turns to it, it is no lamp.
  float power=max3(light.x,light.y,light.z);
- if(brightness(light)<0.03f*0.25f*all || power<=0) { *c.sun={float4(0),float4(way,2),float4(0),float4(0)}; return; }
+ if(brightness(light)<0.03f*0.25f*all || power<=0) { *c.sun={float4(edge,grainy),float4(way,2),float4(0),float4(0)}; return; }
  float3 colour=light/power;
  colour=select(1.055f*pow(colour,1/2.4f)-0.055f,12.92f*colour,colour<=0.0031308f);
  // The light of a disc is half the square of its radius away from its middle, squared, on average.
- *c.sun={float4(edge,0),float4(way,cos(reach)),float4(colour,power),float4(0.5f*wide,0,1,0)};
+ *c.sun={float4(edge,grainy),float4(way,cos(reach)),float4(colour,power),float4(0.5f*wide,0,1,0)};
+}
+// For stills: how bright that is in each part of a ring around the sun, in the picture itself and not in the cube, where a small sun is wider. Then the shares
+// of the rings, which needs all of them.
+kernel void studioRing(constant Config& c [[buffer(9)]],device const Images& pixels [[buffer(11)]],device Aim& aim [[buffer(17)]],uint ring [[thread_position_in_grid]]) {
+ Light sun=*c.sun;
+ float3 n=sun.dir.xyz, t=tangent(n), b=cross(n,t);
+ float all=0, most=0, low=begins(ring), size=begins(ring+1)-low;
+ for(uint i=0;i<PARTS;i++) {
+  float bright=0;
+  for(uint k=0;k<8 && sun.pk.w>0;k++) {
+   float q=around()*(low+size*(float(k/4)+0.5f)/2), a=2*M_PI_F*(float(i)+(float(k%4)+0.5f)/4)/PARTS;
+   float3 d=(1-0.5f*q)*n+sqrt(q*(1-0.25f*q))*(cos(a)*t+sin(a)*b);
+   bright+=brightness(max(clamp(painted(d,0,c,pixels),0.f,65504.f)-sun.pk.xyz,0.f));
+  }
+  all+=bright; most=max(most,bright);
+  aim.parts[ring][i]=all;
+ }
+ for(uint i=0;i<PARTS;i++) aim.parts[ring][i]/=max(all,1e-20f);
+ aim.rings[ring]=all*size;
+ aim.most[ring]=most*PARTS/(M_PI_F*around());
+}
+kernel void studioRings(constant Config& c [[buffer(9)]],device Aim& aim [[buffer(17)]]) {
+ float all=0, most=0;
+ for(uint i=0;i<RINGS;i++) { all+=aim.rings[i]; aim.rings[i]=all; most=max(most,aim.most[i]); aim.most[i]=most; }
+ for(uint i=0;i<RINGS;i++) { aim.rings[i]/=max(all,1e-20f); aim.most[i]/=max(all,1e-20f); }
+ aim.to=float4(c.sun->dir.xyz,all>0 ? around() : 0);
 }
 // Takes the sun out.
 kernel void studioCover(constant Config& c [[buffer(9)]],texture2d_array<float,access::read_write> dome [[texture(0)]],uint3 at [[thread_position_in_grid]]) {
@@ -2818,10 +3386,23 @@ kernel void studioMirror(STUDIO_ARGS,device atomic_uint* memory [[buffer(12)]],d
  }
  note(slots,b,at,r,wide,blur,true,c,memory,news,list,WORLD);
  slots=0;
- if(any && m.trans>0.01f && trace(scene,h.p-h.n*0.0002f,d,b,at,v,objects,indices,maps,pixels,parts,rests,copies)
-    && (!same(b,h) || trace(scene,b.p-b.n*0.0002f,d,b,at,v,objects,indices,maps,pixels,parts,rests,copies)) && patterned(b,maps)) {
-  wide=2*(width+c.look.y*distance(h.p,b.p));
-  slots=wanted(name(b,wide,0,MIRRORED,c,objects,maps,steps),doubled(b,maps,steps),c,memory);
+ if(GLASSY && any && m.trans>0.01f) {
+  // By the way that `light` takes through it. What frost blurs is wanted as wide as that.
+  float away=0, past=0, blur=0;
+  Refracted r;
+  r.d=d;
+  pass(r,h,m.ior);
+  for(uint side=0;side<GLASS_SIDES && next(r,false,b,at,WORLD);side++) {
+   away+=distance(r.o,b.p);
+   if(!same(b,h) && objects[b.id].params.z<=0.01f) {
+    wide=2*(width+c.look.y*away+blur*(away-past));
+    if(patterned(b,maps)) slots=wanted(name(b,wide,0,MIRRORED,c,objects,maps,steps),doubled(b,maps,steps),c,memory);
+    break;
+   }
+   pass(r,b,same(b,h) ? m.ior : objects[b.id].params.w);
+   if(blur<=0 && r.edge.place==LEAVING) { past=away; blur=spread(m.frost); }
+  }
+  d=r.d;
  }
  note(slots,b,at,d,wide,0,true,c,memory,news,list,WORLD);
 }
@@ -2863,6 +3444,9 @@ static bool wander(thread Hit& h,Mat m,thread float3& weight,thread uint& seed,W
  return false;
 }
 
+// How many sides of glass light goes through, or comes back from, in a still. Little of it is in there for longer, in the walls of a tumbler; that goes straight on
+// from there, through whatever glass is left, and none is lost.
+constant uint GLASS_BOUNCES=16;
 kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant uint2& from [[buffer(17)]],texture2d<float,access::write> output [[texture(0)]],uint2 at [[thread_position_in_grid]]) {
  uint2 xy=from+at, sz=uint2(output.get_width(),output.get_height());
  uint idx=xy.y*sz.x+xy.x;
@@ -2879,15 +3463,28 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
  }
  float3 sum=0, weight=1; float previousPDF=-1;
  float width=c.look.z, spread=c.look.y, least=0.00015f;
- uint tufts=0, clouds=0;
+ uint tufts=0, clouds=0, panes=0;
+ Edge side={0,0,0,ELSEWHERE};
+ const bool sunny=SKYLIT && c.aim && c.aim->to.w>0, panels=GLASSY && sunny && c.optical.w>0, tiny=sunny && c.aim->most[RINGS-1]>often(c);
+ // How rough the way was so far, 0 while it only met what mirrors or lets through as glass does, and whether it left something smoother than that last.
+ float blur=0;
+ bool glint=false;
+ Pass pass={0,-1,0,true};
  for(uint bounce=0;bounce<c.sampleInfo.y;bounce++) {
    Hit h;
    Strand s;
+   Landing at;
    bool tuft=false;
-   bool found=HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,least)
-                    : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies,DEEP ? least : 0.00015f);
-   if(c.sampleInfo.w && bounce==0 && found && !tuft) pinpoint(h,d,scene);
-   if(BURNING && bounce+tufts+clouds==0) {
+   bool touching=GLASSY && side.place>WITHIN && touches(scene,side,side.place==UNDER,false,d,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
+   float near=GLASSY && side.place==WITHIN ? 0 : DEEP || HAIRY ? least : 0.00015f;
+   bool found=touching || (HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,near)
+                                 : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies,near));
+   if(GLASSY && found && !tuft) inside(scene,side,d,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
+   // What the light meets here lies on the glass that it has left, or is that glass again.
+   Place before=touching ? side.place : ELSEWHERE;
+   side.place=ELSEWHERE;
+   if(c.sampleInfo.w && bounce+panes==0 && found && !tuft) pinpoint(h,d,scene);
+   if(BURNING && bounce+tufts+clouds+panes==0) {
      // Hot air bends what is seen through it. The rays are as good as straight, so one turn stands for all.
      float where;
      float3 turn=bends(c.volumes,c.clouds.x,o,d,found ? distance(o,h.p) : NOTHING,where);
@@ -2909,10 +3506,10 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
    }
    if(BURNING) {
      float left;
-     sum+=weight*flames(c.volumes,c.clouds.x,o,d,min(stop,found ? distance(o,h.p) : NOTHING),bounce+tufts+clouds>0 ? 2 : 1,previousPDF<0 || previousPDF>2 ? c.look.y : 0,previousPDF,seed,left);
+     sum+=weight*flames(c.volumes,c.clouds.x,o,d,min(stop,found ? distance(o,h.p) : NOTHING),bounce+tufts+clouds+panes>0 ? 2 : 1,previousPDF<0 || (previousPDF>2 && !glint) ? c.look.y : 0,previousPDF,glint ? often(c) : 1e20f,seed,left);
      weight*=left;
    }
-   if(HAIRY || AIRY ? bounce+tufts+clouds>0 : bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF,cloud<0 ? 2*NOTHING : stop);
+   if(HAIRY || AIRY ? bounce+tufts+clouds+panes>0 : bounce+panes>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF,glint ? often(c) : 1e20f,cloud<0 ? 2*NOTHING : stop);
    if(AIRY && cloud>=0) {
      // Light is thrown about many times in white smoke, so these are not counted with the other bounces either.
      clouds++;
@@ -2920,10 +3517,12 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
      weight*=c.volumes[cloud].look.xyz;
      bool enough=clouds>=CLOUD_BOUNCES;
      sum+=weight*directCloud(scene,f,o,c,seed,enough);
+     if(sunny && !enough) sum+=weight*bySun(o,c,seed,WORLD);
      float turn=1-2*random(seed);
      d=sampleDir(d,turn,2*M_PI_F*random(seed));
-     if(enough) { sum+=weight*env(d,c,pixels); break; }
+     if(enough) { sum+=weight*(sunny ? allround(d,c,pixels,seed) : env(d,c,pixels)); break; }
      previousPDF=0.25f/M_PI_F;
+     blur=c.optical.w; glint=false;
      least=0;
      if(LAYERED || PICTURED) { width+=c.look.y*stop; spread=max(spread,0.4f); }
      if(clouds>4) {
@@ -2934,7 +3533,10 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
      bounce--;
      continue;
    }
-   if(!found) { sum+=weight*env(d,c,pixels); break; }
+   if(!found) {
+     sum+=weight*(!sunny ? env(d,c,pixels) : panels && previousPDF<0 && pass.chance>=0 ? behind(d,pass,glint && tiny,c,pixels) : beyond(d,previousPDF,glint && tiny,c,pixels));
+     break;
+   }
    if(HAIRY && tuft) {
      // Light goes through many hairs before it is lost, so they are not counted with the other bounces.
      tufts++;
@@ -2943,6 +3545,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
      fibre::Way w=fibre::enter(b,wo);
      sum+=weight*directHair(scene,f,s,b,w,wo,c,seed,tufts==HAIR_BOUNCES);
      if(tufts>=HAIR_BOUNCES) break;
+     if(sunny) sum+=weight*bySun(s,b,w,wo,c,seed,WORLD);
      float pick=random(seed), u=random(seed);
      float3 wi=fibre::scatter(b,w,wo,pick,float2(u,random(seed)));
      float pdf;
@@ -2950,6 +3553,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
      if(!(pdf>1e-9f)) break;
      weight*=flow/pdf;
      previousPDF=pdf;
+     blur=c.optical.w; glint=false;
      d=outward(s,wi);
      o=leaving(s,d);
      least=0;
@@ -2965,27 +3569,49 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
    if(LAYERED || PICTURED || BURNING) width+=spread*distance(o,h.p);
    Mat m=material(objects[h.id],maps[h.id],h,width,pixels);
    float3 n=h.n, view=-d;
-   bool dived=false;
+   bool dived=false, glass=false, through=false;
    if(LAYERED) {
      dress(m,h,view,width,bounce ? 1 : 3,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests,copies);
      // Later bounces take skin and wax for a plain colour, and so does the inside of an open mesh.
      if(SOFT && (bounce>2 || !h.front)) m.sub=0;
    }
    stain(m,h.p,max(width,0.012f),width,objects[h.id],c);
-   sum+=weight*(m.emission+direct(scene,f,h,m,view,c,seed,false,bounce+1==c.sampleInfo.y));
+   // Something that touches the glass above it starts below that.
+   Edge under=side;
+   if(before==LEAVING) under.place=UNDER;
+   const bool polished=m.trans<1 && finer(m,blur);
+   Mat lit=m;
+   float3 shines=m.emission;
+   for(uint take=polished ? WIDE : ALL;;take=SMALL) {
+     shines+=direct(scene,f,h,lit,view,c,seed,false,bounce+1==c.sampleInfo.y,false,0,{},take);
+     if(take!=WIDE) break;
+     dull(lit,blur);
+   }
+   sum+=weight*shines;
+   if(sunny && bounce+1<c.sampleInfo.y) {
+     if(!tiny) lit=m;
+     sum+=weight*bySun(h,lit,view,polished && tiny,under,c,seed,WORLD);
+   }
    if(LAYERED) {
      float a=m.rough*m.rough;
-     if(random(seed)<m.trans) {
+     if(random(seed)<m.trans && GLASSY) {
+       if(panels && previousPDF>=0) pass={d,previousPDF,tiny ? 2*blur : 0,false};
        previousPDF=-1;
        float eta=h.front ? 1/m.ior : m.ior, frost=m.frost*m.frost;
-       float3 facet=n;
-       if(frost>0.0005f) { float u=random(seed); facet=visibleNormal(m.n,view,frost,u,2*M_PI_F*random(seed)); }
-       float3 r=refract(d,facet,eta);
-       bool mirrored=length_squared(r)<0.001f || random(seed)<fresnel(F0(m),dot(facet,view)).x;
-       d=mirrored ? reflect(d,facet) : r;
-       if((dot(d,n)>0)!=mirrored) break;
-       if(!mirrored) weight*=m.albedo*eta*eta;
-       if(frost>0.0005f) { weight*=smith(abs(dot(m.n,d)),frost*frost); spread=max(spread,frost*0.5f); }
+       glass=true;
+       if(panes>=GLASS_BOUNCES) { through=true; eta=1; }
+       else if(frost>0.0005f) {
+         through=frosted(d,m.n,m,frost,eta,seed);
+         // What leaves the side of a bump may still go into the surface.
+         if((dot(d,n)>0)==through) d=reflect(d,n);
+         spread=max(spread,frost*0.5f); blur=blurred(blur,frost*0.25f,c);
+       } else {
+         float3 r=refract(d,n,eta);
+         through=length_squared(r)>=0.001f && random(seed)>=fresnel(F0(m),dot(n,view)).x;
+         d=through ? r : reflect(d,n);
+       }
+       if(!through || cloudy(m.frost,h.id,maps)) pass.bent=true;
+       if(through) weight*=m.albedo*eta*eta;
      } else {
        if(SOFT && m.sub>0) {
          float dive=0.6f*m.sub*(1-m.metal);
@@ -2995,10 +3621,11 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
            if(!wander(h,m,weight,seed,WORLD)) break;
            n=h.n; m.n=n; m.sub=-1; m.trans=0; m.emission=0;
            sum+=weight*direct(scene,f,h,m,n,c,seed,false,bounce+1==c.sampleInfo.y);
+           if(sunny && bounce+1<c.sampleInfo.y) sum+=weight*bySun(h,m,n,false,{0,0,0,ELSEWHERE},c,seed,WORLD);
            float u=random(seed);
            d=sampleDir(n,sqrt(u),2*M_PI_F*random(seed));
            previousPDF=max(dot(n,d),1e-5f)/M_PI_F;
-           spread=max(spread,0.4f);
+           spread=max(spread,0.4f); blur=c.optical.w; glint=false;
            dived=true;
          } else weight/=1-dive;
        }
@@ -3007,28 +3634,31 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
        if(random(seed)<coatChance(m,n,view)) {
          float k=m.coatRough*m.coatRough;
          d=reflect(-view,sampleDir(n,sqrt((1-u)/(1+(k*k-1)*u)),phi));
-         spread=max(spread,k*0.5f);
+         spread=max(spread,k*0.5f); blur=blurred(blur,k,c);
        } else if(SOFT && m.fuzz>0 && random(seed)<0.5f*m.fuzz) {
-         d=sampleDir(m.n,u,phi); spread=max(spread,0.4f);
+         d=sampleDir(m.n,u,phi); spread=max(spread,0.4f); blur=c.optical.w;
        } else if(random(seed)<0.5f+0.5f*m.metal) {
          float2 s=stretch(m)*sqrt(u/max(1e-7f,1-u));
          d=reflect(-view,normalize(m.n+s.x*cos(phi)*m.t+s.y*sin(phi)*cross(m.n,m.t)));
-         spread=max(spread,a*0.5f);
-       } else { d=sampleDir(m.n,sqrt(u),phi); spread=max(spread,0.4f); }
+         spread=max(spread,a*0.5f); blur=blurred(blur,a,c);
+       } else { d=sampleDir(m.n,sqrt(u),phi); spread=max(spread,0.4f); blur=c.optical.w; }
        if(dot(n,d)<=0) break;
        float pdf;
        float3 flow=layered(m,n,view,d,true,pdf);
        if(pdf<=1e-10f) break;
        previousPDF=pdf*(1-m.trans);
        weight*=flow/pdf;
+       glint=polished;
        }
      }
-   } else if(random(seed)<m.trans) {
+   } else if(random(seed)<m.trans && GLASSY) {
+     if(panels && previousPDF>=0) pass={d,previousPDF,tiny ? 2*blur : 0,false};
      previousPDF=-1;
-     float eta=h.front ? 1/m.ior : m.ior;
+     float eta=h.front && panes<GLASS_BOUNCES ? 1/m.ior : panes<GLASS_BOUNCES ? m.ior : 1;
      float3 r=refract(d,n,eta);
-     if(length_squared(r)<0.001f || random(seed)<fresnel(F0(m),dot(n,view)).x) d=reflect(d,n);
-     else { d=r; weight*=m.albedo*eta*eta; }
+     glass=true;
+     through=panes>=GLASS_BOUNCES || (length_squared(r)>=0.001f && random(seed)>=fresnel(F0(m),dot(n,view)).x);
+     if(through) { d=r; weight*=m.albedo*eta*eta; } else { d=reflect(d,n); pass.bent=true; }
    } else {
      float u=random(seed),phi=2*M_PI_F*random(seed);
      if(random(seed)<0.5f+0.5f*m.metal) {
@@ -3036,12 +3666,14 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
        float3 hdir=sampleDir(n,sqrt((1-u)/(1+(a*a-1)*u)),phi);
        if(dot(hdir,view)<=0) break;
        d=reflect(-view,hdir);
-     } else d=sampleDir(n,sqrt(u),phi);
+       blur=blurred(blur,a,c);
+     } else { d=sampleDir(n,sqrt(u),phi); blur=c.optical.w; }
      if(dot(n,d)<=0) break;
      float pdf;
      float3 brdf=bsdf(m,n,view,d,pdf);
      previousPDF=pdf*(1-m.trans);
      weight*=brdf*dot(n,d)/max(pdf,1e-10f);
+     glint=polished;
    }
    if(DEEP) {
      least=h.lift*0.75f;
@@ -3049,6 +3681,26 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
    } else {
      o=h.p+n*(dot(n,d)>0 ? 0.0002f : -0.0002f);
      if(HAIRY || AIRY) least=0.00015f;
+   }
+   // On its way back from there it meets that glass again.
+   if(GLASSY && before==LEAVING && !dived && dot(n,d)>0) side=edge(h,d,side.own,UNDER);
+   if(glass) {
+     // Light goes to and fro in glass many times before it is out, so its sides are not counted with the other bounces either.
+     panes++;
+     // In the glass light is squeezed together, and weighs less by as much.
+     float dense=h.front==through && panes<=GLASS_BOUNCES ? m.ior*m.ior : 1;
+     if(panes==GLASS_BOUNCES) { weight*=dense; dense=1; }
+     if(panes>=2*GLASS_BOUNCES) break;
+     // Only what goes in or stays in has a side of its own ahead. What goes out may touch something else, and so does what comes from there and is sent back.
+     if(h.front==through) side=edge(h,d,number(h),WITHIN);
+     else if(through || before==UNDER) side=edge(h,d,number(h),LEAVING);
+     if(panes>6) {
+       float p=min(max3(weight.x,weight.y,weight.z)*dense,1.f);
+       if(random(seed)>=p) break;
+       weight/=p;
+     }
+     bounce--;
+     continue;
    }
    if(bounce>=3) {
      float p=clamp(max3(weight.x,weight.y,weight.z),0.05f,0.95f);
@@ -3092,7 +3744,7 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
        found=HAIRY ? traceHair(scene,o,d,hit,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,0.00015f)
                     : trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests,copies);
      }
-     hot=flames(c.volumes,c.clouds.x,o,d,found ? distance(o,hit.p) : NOTHING,2,c.look.y,-1,seed,dim);
+     hot=flames(c.volumes,c.clouds.x,o,d,found ? distance(o,hit.p) : NOTHING,2,c.look.y,-1,0,seed,dim);
    }
    if(AIRY) {
      float stop;

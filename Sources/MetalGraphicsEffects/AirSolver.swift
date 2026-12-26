@@ -37,8 +37,7 @@ public final class AirSolver {
   private var hasClock = false
 
   private let device: any MTLDevice
-  private let queue: any MTL4CommandQueue
-  private let event: any MTLSharedEvent
+  private let work: AirWork
   private let residency: any MTLResidencySet
   private let pipelines: AirPipelines
   private let all: Bool
@@ -58,7 +57,6 @@ public final class AirSolver {
   private let frames: [AirFrame]
   private let shows: [AirFrame]
   private var shown = 0
-  private var value: UInt64 = 0
   private let pool = VolumePool()
   private let outcome = OSAllocatedUnfairLock(initialState: Outcome())
   private var seeds: [Bool]?
@@ -91,7 +89,6 @@ public final class AirSolver {
   private static let mostEmbers = 8192, emberBytes = 32, burntBytes = 112
 
   private struct Outcome {
-    var error: String?
     var milliseconds = 0.0
     var passes = [String: Double]()
   }
@@ -99,20 +96,16 @@ public final class AirSolver {
   /// `all` works out every block, whether it needs it or not. `sparse` says whether memory comes only with the blocks that are used; without it that goes by
   /// the size of the box.
   public init(_ box: AirBox, on device: any MTLDevice, all: Bool = false, sparse: Bool? = nil) throws {
-    guard device.supportsFamily(.metal4), let queue = device.makeMTL4CommandQueue(), let event = device.makeSharedEvent() else {
-      throw EffectError("Effects need Metal 4.")
-    }
+    work = try AirWork(on: device)
     self.box = box
     self.device = device
-    self.queue = queue
-    self.event = event
     self.all = all
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
     pipelines = try AirPipelines.shared(device)
     tiles = CellTiles(box)
     smoky = Array(repeating: false, count: tiles.slots.count)
     flaming = smoky
-    store = try CellStore(box, count: 5, sparse: sparse, device: device, queue: queue, residency: residency)
+    store = try CellStore(box, count: 5, sparse: sparse, device: device, queue: work.queue, residency: residency)
     (speed, moving, smoke, one, two) = (store.textures[0], store.textures[1], store.textures[2], store.textures[3], store.textures[4])
     let shape = MTLTextureDescriptor()
     (shape.textureType, shape.pixelFormat, shape.storageMode, shape.usage) = (.type3D, .rgba16Float, .private, [.shaderRead, .shaderWrite])
@@ -127,10 +120,10 @@ public final class AirSolver {
     residency.addAllocation(noise)
     residency.addAllocation(nothing)
     residency.commit()
-    queue.addResidencySet(residency)
+    work.queue.addResidencySet(residency)
   }
 
-  deinit { try? wait() }
+  deinit { work.settle() }
 
   // The lists as the shaders take them.
   private struct Step { var box: SIMD4<Float>, cells: SIMD4<Int32>, wind, push, keep: SIMD4<Float>, count: SIMD4<UInt32>, fuel, fire, glow: SIMD4<Float> }
@@ -732,7 +725,7 @@ public final class AirSolver {
 
   // MARK: what comes out
 
-  /// The smoke as it stands after the last step. It is ready once its event says so.
+  /// The smoke as it stands after the last step. It is ready once its event says so, unless macOS stopped the GPU at it: `AirVolume.finish` tells.
   /// Over the last `fading` metres before an open side it is shown ever thinner, so that it does not end in an edge there. With `moves` it also says how
   /// fast the air goes, for `AirMover`.
   public func volume(fading: Float = 0, moves: Bool = false) throws -> AirVolume {
@@ -815,14 +808,25 @@ public final class AirSolver {
     end(encoder)
     submitted = true
     commit(frame, times: false)
-    return AirVolume(origin: box.origin, cell: box.cell, cells: box.cells, memory, count: smokes, fires: fires, points: (memory.skins?.length ?? 0) / 8, wind: gust, ready: (event, value)) { [pool] in pool.put($0) }
+    return AirVolume(origin: box.origin, cell: box.cell, cells: box.cells, memory, count: smokes, fires: fires, points: (memory.skins?.length ?? 0) / 8, wind: gust, made: (work, work.count)) { [pool] in pool.put($0) }
   }
 
-  /// Waits until the GPU has worked out every step.
-  public func wait() throws { try wait(for: value) }
+  /// Waits until the GPU has worked out every step. Throws when macOS stopped it at one.
+  public func wait() throws { try wait(for: work.count) }
+  /// Why macOS stopped the GPU at something that this solver gave it (docs/GPUStops.md); nil while all is well. All else throws from then on: go on with another solver, from the last
+  /// air that was kept, as `EffectTrack` does.
+  public var stopReason: String? { work.stopReason }
+  /// How many pieces of work it gave to the GPU, and up to which of them all are done, as far as is known.
+  var pieces: (sent: UInt64, done: UInt64) { (work.count, work.done) }
+  /// Whether a picture is one of its own that the GPU did not get to before it was stopped.
+  func hasLost(_ volume: AirVolume) -> Bool { stopReason != nil && volume.ready.map { $0.event === work.event && $0.value > work.done } ?? false }
+  /// Whether the GPU is so far behind that the next step, its picture or keeping its air would wait for it.
+  public var isBusy: Bool {
+    work.isWaiting(for: max(frames[(steps + min(parts, Self.ahead) - 1) % Self.ahead].value, shows[(shown + 1) % shows.count].value))
+  }
   private func wait(for value: UInt64) throws {
-    if value > 0, event.signaledValue < value, !event.wait(untilSignaledValue: value, timeoutMS: 20_000) { throw EffectError("The GPU does not answer.") }
-    if let error = outcome.withLock({ $0.error }) { throw EffectError(error) }
+    try work.wait(for: value)
+    if let stopReason { throw EffectError(stopReason) }
   }
   /// What comes in here waits for all that came before: steps, air that is copied, memory that was given to blocks.
   private func begin(_ encoder: any MTL4ComputeCommandEncoder) {
@@ -836,8 +840,8 @@ public final class AirSolver {
   private func commit(_ frame: AirFrame, times: Bool) {
     frame.residency.commit()
     frame.command.endCommandBuffer()
-    let options = MTL4CommitOptions(), outcome = outcome, isStep = frames.contains { $0 === frame }
-    options.addFeedbackHandler { [pipelines, frame] feedback in
+    let isStep = frames.contains { $0 === frame }
+    frame.value = work.commit(frame.command) { [pipelines, frame, outcome] feedback in
       withExtendedLifetime(pipelines) {}
       let time = (feedback.gpuEndTime - feedback.gpuStartTime) * 1000
       let passes = times ? frame.times() : [:]
@@ -856,15 +860,10 @@ public final class AirSolver {
       }
       #endif
       outcome.withLock {
-        if let error = feedback.error { $0.error = error.localizedDescription }
         if isStep { $0.milliseconds = time }
         if times { $0.passes = passes }
       }
     }
-    queue.commit([frame.command], options: options)
-    value += 1
-    queue.signalEvent(event, value: value)
-    frame.value = value
   }
 
   /// How the air is after the last step.
@@ -935,7 +934,8 @@ public final class AirSolver {
   /// What the last step that is done found out, how many are, and what each found.
   private var found = State(), noted = 0, told = [State](), part = 0.0, popped: Float = 0
   private func note() {
-    while noted < steps, case let frame = frames[noted % Self.ahead], event.signaledValue >= frame.value {
+    let done = work.done
+    while noted < steps, case let frame = frames[noted % Self.ahead], frame.value <= done {
       noted += 1
       guard let used = frame.used, let holds = frame.contents("holds", of: Holds.self), let sums = frame.contents("sums", of: SIMD4<Float>.self) else { continue }
       var sum = SIMD4<Double>.zero, more = SIMD4<Double>.zero, s = State()
@@ -1213,7 +1213,7 @@ public final class AirSolver {
     let next = moment.tiles, had = tiles, before = Set(had.used), after = Set(next.used)
     turn += 1
     // A solver that has done nothing yet waits for what is copied here instead: 0 would say that nobody found anything out.
-    let done = max(value, 1)
+    let done = max(work.count, 1)
     let empty = try store.follow(next, new: next.used.filter { !before.contains($0) }, gone: had.used.filter { !after.contains($0) }, step: turn, done: turn - 1)
     try transfer(moment.buffer) { encoder, frame in
       if !empty.isEmpty {

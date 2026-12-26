@@ -177,8 +177,8 @@ final class EffectGraphTests: XCTestCase {
     let written = try json(.smoke)
     XCTAssertEqual(written, #"{"nodes":[{"id":"point","kind":"point"},{"id":"wind","kind":"wind","position":[0,120]},"#
       + #"{"id":"turbulence","kind":"turbulence","position":[0,240]},{"id":"objects","kind":"objects","position":[0,360]},"#
-      + #"{"id":"air","kind":"air","position":[220,0]},{"id":"smokeLook","kind":"smokeLook","position":[440,0]},"#
-      + #"{"id":"output","kind":"output","position":[660,0]}],"version":1,"wires":[{"from":["point","out"],"to":["air","sources"]},"#
+      + #"{"id":"air","kind":"air","position":[220,120]},{"id":"smokeLook","kind":"smokeLook","position":[440,180]},"#
+      + #"{"id":"output","kind":"output","position":[660,160]}],"version":1,"wires":[{"from":["point","out"],"to":["air","sources"]},"#
       + #"{"from":["wind","out"],"to":["air","forces"]},{"from":["turbulence","out"],"to":["air","forces"]},"#
       + #"{"from":["objects","out"],"to":["air","forces"]},{"from":["air","gas"],"to":["smokeLook","gas"]},"#
       + #"{"from":["smokeLook","look"],"to":["output","looks"]}]}"#)
@@ -300,11 +300,19 @@ final class EffectGraphTests: XCTestCase {
     try graph.remove("objects")
     XCTAssertEqual(try graph.recipe().sources, [])
     XCTAssertEqual(try graph.recipe().meets, .none)
+    XCTAssertFalse(graph.showsNothing)
     try graph.disconnect(.init("air", "gas"), .init("smokeLook", "gas"))
+    XCTAssertTrue(graph.showsNothing)
     assertThrows("Nothing leads to \"Output\".") { _ = try graph.recipe() }
     try graph.remove("smokeLook")
     assertThrows("Nothing leads to \"Output\".") { _ = try graph.recipe() }
     assertThrows("Nothing leads to \"Output\".") { _ = try EffectGraph().recipe() }
+    XCTAssertTrue(EffectGraph().showsNothing)
+    var embers = EffectGraph.fire
+    try embers.remove("fireLook")
+    XCTAssertFalse(embers.showsNothing, "its smoke")
+    try embers.remove("smokeLook")
+    XCTAssertTrue(embers.showsNothing, "embers alone do not make an effect")
   }
 
   func testForcesAndLooksAddUp() throws {

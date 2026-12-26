@@ -108,6 +108,10 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 `MetalGraphicsHair` holds hair as data and makes it from a graph of nodes (`GroomGraph`, `GroomCook`, `Shaders/Groom.metal`; the graph itself is `MetalGraphicsNodes`), and draws nothing; `MetalGraphicsRendering` traces it (`Shaders/HairFibre.h`, `Shaders/Hair.h`, `SceneHair`) and grows it on objects (`SceneGroom`, `GroomRoom`). A scene without hair must keep its pictures bit for bit, and the same groom must give the same bits. Guide, measurements: `docs/Hair.md`. A change to it runs `python3 Tools/test.py MetalGraphicsHairTests MetalGraphicsRenderingTests.HairTracingTests MetalGraphicsRenderingTests.SceneGroomTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
 
+## Varnish, water and glass
+
+The viewport (`light()` in `Studio.metal`) shows coats and glass within about 10% of a still (`studioPath`), judged by the light of large surfaces from above and at a flat angle. A scene without coats, glass and patterns must keep its pictures bit for bit. How, measurements, costs, limits: `docs/CoatsAndGlass.md`. A change to either runs `python3 Tools/test.py MetalGraphicsRenderingTests`.
+
 ## Effects
 
 `MetalGraphicsEffects` works out air that carries smoke and heat, and burns fuel, on the GPU (`AirSolver`, `Shaders/Air.metal`) and holds how an effect is made (`EffectGraph`, a graph of `MetalGraphicsNodes`) and what is kept of it along a timeline, in memory and on disk (`EffectTrack`, `EffectMemory`, `EffectStore`). It draws nothing; `MetalGraphicsRendering` shows it (`Shaders/Volume.h`, `SceneSmoke`). The same box and steps must give the same bits, and a scene without effects must keep its pictures bit for bit. Guide, measurements, limits: `docs/Effects.md`. A change to it runs `python3 Tools/test.py MetalGraphicsEffectsTests MetalGraphicsRenderingTests.AirSmokeGPUTests MetalGraphicsRenderingTests.AirFireGPUTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.

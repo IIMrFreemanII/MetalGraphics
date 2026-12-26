@@ -41,6 +41,10 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public private(set) var wireStyle: NodeWireStyle = .curved
   /// Below this zoom a card shows its title alone, big enough to read, in place of its rows.
   public var summaryZoom: Float = 0.6
+  /// Space left round what `frame(_:)` and F show, in view points.
+  public var frameMargin: Float = NodeGraphViewport.fitMargin
+  /// `frame(_:)` and F zoom in no further than this.
+  public var frameMaxZoom: Float = NodeGraphViewport.fitMaxZoom
   /// Whether the minimap shows in the bottom-right corner (when the graph is big enough to hold it).
   public private(set) var showsMinimap = false
 
@@ -578,8 +582,20 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     }
   }
 
+  /// Where the dragged wire would join at `g`. Over a card that has several sockets for it, that is
+  /// the first input without a wire; a wire put back on the card it was lifted off goes where it was.
+  private func target(for from: NodeGraphPort, pickedUp: NodeGraphLink?, at g: float2) -> NodeGraphPort? {
+    func find(_ isFree: (NodeGraphPort) -> Bool) -> NodeGraphPort? {
+      NodeGraphGeometry.target(for: from, at: g, nodes: self.nodes, index: self.index, snap: self.socketSnap, isFree: isFree)
+    }
+    if let pickedUp, let own = find({ $0 == pickedUp.target }) { return own }
+    return find { port in
+      port.side == .input && port.index < 64 && (self.linkedInputs[port.node] ?? 0) & (1 << UInt64(port.index)) == 0
+    }
+  }
+
   private func finishWire(from: NodeGraphPort, pickedUp: NodeGraphLink?, at g: float2) {
-    let target = NodeGraphGeometry.target(for: from, at: g, nodes: self.nodes, index: self.index, snap: self.socketSnap)
+    let target = self.target(for: from, pickedUp: pickedUp, at: g)
     if let pickedUp {
       if let target, target.side == .input {
         if target != pickedUp.target {
@@ -643,7 +659,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     switch press.characters {
     case "f", "F":
       if let id = self.selection.group, let group = self.groups.first(where: { $0.id == id }) {
-        self.look(NodeGraphViewport.fitting((group.position, group.position + group.size), in: self.hitSize))
+        self.frame((group.position, group.position + group.size))
       } else {
         self.frame(self.selection.nodes.isEmpty ? nil : self.selection.nodes)
       }
@@ -778,7 +794,10 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     let box = nodes == nil
       ? NodeGraphGeometry.bounds(of: self.nodes, groups: self.groups) : NodeGraphGeometry.bounds(of: self.nodes, only: nodes)
     guard self.hitSize.min() > 0, let bounds = box else { return }
-    self.look(NodeGraphViewport.fitting(bounds, in: self.hitSize))
+    self.frame(bounds)
+  }
+  private func frame(_ bounds: (min: SIMD2<Float>, max: SIMD2<Float>)) {
+    self.look(NodeGraphViewport.fitting(bounds, in: self.hitSize, margin: self.frameMargin, maxZoom: self.frameMaxZoom))
   }
 
   /// Sets the viewport as panning and zooming do.
@@ -904,14 +923,13 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     }
 
     switch self.gesture {
-    case .wire(let from, _, let end):
+    case .wire(let from, let pickedUp, let end):
       guard self.dragged, let socket = NodeGraphGeometry.socket(from, in: self.nodes, index: self.index),
             let i = self.index[from.node] else { break }
       let fixed = from.side == .output ? self.nodes[i].outputPoint(from.index) : self.nodes[i].inputPoint(from.index)
       var loose = end
       var looseFrame: NodeWireFrame?
-      if let target = NodeGraphGeometry.target(for: from, at: end, nodes: self.nodes, index: self.index, snap: self.socketSnap),
-         let t = self.index[target.node] {
+      if let target = self.target(for: from, pickedUp: pickedUp, at: end), let t = self.index[target.node] {
         loose = target.side == .output ? self.nodes[t].outputPoint(target.index) : self.nodes[t].inputPoint(target.index)
         looseFrame = NodeWireFrame(origin: self.nodes[t].position, size: self.nodes[t].size)
       }

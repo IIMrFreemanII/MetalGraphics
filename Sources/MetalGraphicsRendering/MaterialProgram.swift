@@ -2,10 +2,28 @@ import Foundation
 import simd
 
 /// One step of a material's program, as `studio::Step` reads it.
-struct MaterialStep: Hashable, Sendable {
+public struct MaterialStep: Hashable, Sendable {
   /// x operation, y result register, z sources (a byte each), w a count or option.
-  var code: SIMD4<UInt32>
-  var data: SIMD4<Float>
+  public internal(set) var code: SIMD4<UInt32>
+  public internal(set) var data: SIMD4<Float>
+}
+
+extension SceneMaterial {
+  /// The look as the shader runs it, for a path tracer elsewhere: two rows for the whole surface, then what works out its look, then what works out
+  /// its height. Each of these two begins with its constants, and `surface` and `height` hold how many there are, and how many rows of steps shifted by 16.
+  /// Nil for a plain one, whose numbers say it all.
+  ///
+  /// `driven` holds what controls have set, as `SceneObject.driven` does. Pictures are not part of it: each is as even as its average.
+  public func program(driven: [String: Float]? = nil) throws -> (steps: [MaterialStep], surface: UInt32, height: UInt32)? {
+    var even = self
+    if let graph {
+      even.graph = MaterialGraph(nodes: graph.nodes.map { node in
+        guard node.kind == .image, let image = node.image else { return node }
+        return .init(node.id, .vector, value: image.role == .normal ? .zero : image.average)
+      })
+    }
+    return try SurfaceKey(even, driven)?.program()
+  }
 }
 
 /// What the shader needs of a surface besides the numbers every object has. Nil for a plain one,
@@ -68,14 +86,18 @@ struct SurfaceKey: Hashable {
       MaterialStep(code: soft, data: SIMD4(length > 0 ? grain / length : [1, 0, 0], 0)),
     ]
     if sheen > 0 || subsurface > 0 { steps[0].code.y = 2 }
+    if transmissionRoughness > 0 { steps[0].code.y |= 8 }
     if let relief { steps[1].data.w = try relief.reach(graph).gain }
     guard let graph else { return (steps, 0, 0) }
     let compiler = try MaterialCompiler(graph, pictures)
     let surface = try compiler.surface(), height = try compiler.height()
-    // Bit 0: what varies does not fit one remembered point. Bit 1: it is cloth or skin.
+    // Bit 0: what varies does not fit one remembered point. Bit 1: it is cloth or skin. Bit 2: how much light it lets through varies.
+    // Bit 3: it may be frosted.
     let fuzzy = compiler.drives(["sheen", "sheenRoughness", "subsurface"])
     if fuzzy || compiler.drives(["emission", "strength", "ior", "anisotropy"]) { steps[0].code.y |= 1 }
     if fuzzy { steps[0].code.y |= 2 }
+    if compiler.drives(["transmission"]) { steps[0].code.y |= 4 }
+    if compiler.drives(["transmissionRoughness"]) { steps[0].code.y |= 8 }
     // Its z is the number of the table that says what its bumps lose with distance (`BumpFades`).
     steps[0].code.w = compiler.drives(["normal"]) ? 1 : 0
     steps += surface.constants + surface.steps + height.constants + height.steps

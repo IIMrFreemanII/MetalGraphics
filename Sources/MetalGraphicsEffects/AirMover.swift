@@ -6,38 +6,42 @@ import simd
 /// Shows smoke and flames a moment later than they were worked out: everything goes on along the speed that it has. A picture whose shutter stays open for a while is made
 /// of such moments, and needs no further steps of the air.
 ///
+/// Now and then macOS stops the GPU (docs/GPUStops.md). `AirVolume.finish` says so of a picture that was lost by it, and the next one is made as if nothing had happened.
+///
 /// Use it from one thread at a time.
 public final class AirMover {
   private let device: any MTLDevice
-  private let queue: any MTL4CommandQueue
-  private let event: any MTLSharedEvent
+  private var work: AirWork
   private let pipelines: AirPipelines
   private let frames: [AirFrame]
   private var made = 0
-  private var value: UInt64 = 0
   private let pool = VolumePool()
-  private let failure = OSAllocatedUnfairLock<String?>(initialState: nil)
 
   private struct Later { var cells, wind: SIMD4<Float> }
   private struct Then { var box, later: SIMD4<Float> }
   private struct Brick { var at: SIMD4<Int32>, to, fire: SIMD4<UInt32> }
 
   public init(on device: any MTLDevice) throws {
-    guard device.supportsFamily(.metal4), let queue = device.makeMTL4CommandQueue(), let event = device.makeSharedEvent() else { throw EffectError("Effects need Metal 4.") }
-    (self.device, self.queue, self.event) = (device, queue, event)
+    self.device = device
+    work = try AirWork(on: device)
     pipelines = try AirPipelines.shared(device)
     frames = try (0..<3).map { _ in try AirFrame(device) }
   }
-  deinit { if value > 0 { event.wait(untilSignaledValue: value, timeoutMS: 20_000) } }
+  deinit { work.settle() }
 
   /// The picture `seconds` later, or earlier when that is below 0. It has to be one that knows how fast the air goes (`AirSolver.volume(moves:)`), and what comes back does
   /// not know it.
   public func moved(_ volume: AirVolume, by seconds: Float) throws -> AirVolume {
     guard let speeds = volume.speeds else { throw EffectError("That picture does not say how fast its air goes.") }
-    if let ready = volume.ready, !ready.event.wait(untilSignaledValue: ready.value, timeoutMS: 20_000) { throw EffectError("The GPU does not answer.") }
+    try volume.finish()
     let frame = frames[made % frames.count]
-    if frame.value > 0, !event.wait(untilSignaledValue: frame.value, timeoutMS: 20_000) { throw EffectError("The GPU does not answer.") }
-    if let failure = failure.withLock({ $0 }) { throw EffectError(failure) }
+    do { try work.wait(for: frame.value) } catch where work.stopReason != nil {}
+    if work.stopReason != nil {
+      // Whoever has something of that queue is told that it is lost.
+      work.settle()
+      work = try AirWork(on: device)
+      for frame in frames { frame.value = 0 }
+    }
     made += 1
     // Where its bricks are: they stay where they are, and only what is in them moves.
     let blocks = volume.cells / 32, burns = volume.fire != nil
@@ -101,15 +105,7 @@ public final class AirMover {
     frame.residency.commit()
     frame.command.endCommandBuffer()
     submitted = true
-    let options = MTL4CommitOptions()
-    options.addFeedbackHandler { [failure, pipelines, frame, volume] feedback in
-      withExtendedLifetime((pipelines, frame, volume)) {}
-      if let error = feedback.error { failure.withLock { $0 = error.localizedDescription } }
-    }
-    queue.commit([frame.command], options: options)
-    value += 1
-    queue.signalEvent(event, value: value)
-    frame.value = value
-    return AirVolume(origin: volume.origin, cell: volume.cell, cells: volume.cells, memory, count: volume.count, fires: volume.fires, points: volume.points, source: volume, ready: (event, value)) { [pool] in pool.put($0) }
+    frame.value = work.commit(frame.command) { [pipelines, frame, volume] _ in withExtendedLifetime((pipelines, frame, volume)) {} }
+    return AirVolume(origin: volume.origin, cell: volume.cell, cells: volume.cells, memory, count: volume.count, fires: volume.fires, points: volume.points, source: volume, made: (work, frame.value)) { [pool] in pool.put($0) }
   }
 }
