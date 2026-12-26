@@ -48,7 +48,7 @@ final class Skylight {
     self.image = image
     dome = try Self.cube(device, levels: Self.places.count)
     guard let sun = device.makeBuffer(length: 64, options: .storageModePrivate),
-          let aim = device.makeBuffer(length: 16 + Self.rings * (1 + Self.parts) * 4, options: .storageModePrivate) else { throw RenderFailure("Could not allocate the light of the sky.") }
+          let aim = device.makeBuffer(length: 16 + Self.rings * (2 + Self.parts) * 4, options: .storageModePrivate) else { throw RenderFailure("Could not allocate the light of the sky.") }
     (self.sun, self.aim) = (sun, aim)
   }
 

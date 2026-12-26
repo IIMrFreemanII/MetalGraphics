@@ -209,6 +209,25 @@ final class CoatAndGlassTests: XCTestCase {
     }
   }
 
+  /// The sun in a picture of the sky, as small as the real one, shines through a pane as brightly in a still, which aims at it, as in the viewport.
+  func testTheSunOfASkyPictureShinesThroughGlass() throws {
+    let stage = try SurfaceStage(), side = SkyPictureTests.sunSide
+    let sky = StudioWorld(image: try SunAimTests.sky([50_000, 45_000, 37_500]) { simd_distance($0, side) < .pi / 720 })
+    let floor = object(scale: [12, 1, 12], color: 0.5) { $0.roughness = 0.9 }, pane = glass(at: side / side.y, scale: [3, 0.02, 3])
+    // From below the pane.
+    stage.camera = OrbitCamera(target: .zero, distance: 1.2, yaw: 0, pitch: 0.6)
+    func lit(_ things: [SceneObject]) throws -> (view: Float, still: Float) { try light(stage, scene(things, sky), samples: 64, columns: 90..<110, rows: 70..<90) }
+    let open = try lit([floor])
+    XCTAssertEqual(open.view / open.still, 1, accuracy: 0.05)
+    for beside in [[], [varnished]] {
+      let glazed = try lit([floor, pane] + beside)
+      print("MEASURED sun under a pane, \(beside.count) varnished: \(glazed), without it \(open)")
+      XCTAssertEqual(glazed.view / glazed.still, 1, accuracy: 0.05, "\(beside.count) varnished")
+      // The pane mirrors a twelfth of the sun away, which is a little less than half of the light here, and some of the sky.
+      XCTAssertEqual(glazed.still / open.still, 0.95, accuracy: 0.02, "\(beside.count) varnished")
+    }
+  }
+
   /// The light of a lamp with a size comes through glass, and not through other things in its way. In the viewport glass was as dark as those.
   func testALampShinesThroughGlass() throws {
     let stage = try SurfaceStage()

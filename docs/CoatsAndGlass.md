@@ -99,8 +99,8 @@ In the viewport:
 In both:
 
 - Lamps without a size, the sun of the lights among them, cast a full shadow through glass.
-- A still finds the light of a lamp with a size, or of the sun in a sky picture, behind glass by chance: that shows
-  as bright dots until it has very many samples.
+- A still finds the light of a lamp with a size behind glass by chance, and that of the sun in a sky picture behind
+  frosted glass: that shows as bright dots until it has very many samples. Through clear glass it aims at that sun.
 
 ## Tests
 

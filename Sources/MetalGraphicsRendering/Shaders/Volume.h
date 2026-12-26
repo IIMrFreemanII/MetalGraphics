@@ -193,10 +193,11 @@ static float passes(device const Volume* volumes,uint count,float3 o,float3 d,fl
 
 // The light of all flames and embers on a ray, and how much of what is behind them they let through. Steps are as long as `stride` cells. Embers are seen only by
 // rays that are `wide` wide for each metre, or not at all with 0. With `pdf`, light that
-// is also found by picking a flame (see `flare`) counts only as much as this way is the better one to find it; -1 is for a way that is the only one.
+// is also found by picking a flame (see `flare`) counts only as much as this way is the better one to find it; -1 is for a way that is the only one. Not at all
+// where a flame is picked more often than `most`.
 constant float FLARE=8;
 static float picked(device const Volume& v,float3 p);
-static float3 flames(device const Volume* volumes,uint count,float3 o,float3 d,float far,float stride,float wide,float pdf,thread uint& seed,thread float& left) {
+static float3 flames(device const Volume* volumes,uint count,float3 o,float3 d,float far,float stride,float wide,float pdf,float most,thread uint& seed,thread float& left) {
  float3 light=0;
  left=1;
  for(uint i=0;i<count;i++) {
@@ -215,7 +216,7 @@ static float3 flames(device const Volume* volumes,uint count,float3 o,float3 d,f
     float3 p=w.p+w.e*t;
     Flame f=flame(v,p);
     float much=left*step*escapes(f.dark*step);
-    if(pdf>=0) { float a=pdf/max(t*t*FLARE*cell,1e-9f), b=picked(v,p); much*=a/max(a+b,1e-12f); }
+    if(pdf>=0) { float side=max(t*t*FLARE*cell,1e-9f), a=pdf/side, b=picked(v,p); much*=b*side>most ? 0 : a/max(a+b,1e-12f); }
     light+=much*f.light;
     left*=exp(-f.dark*step);
    }
@@ -290,6 +291,8 @@ static bool flare(device const Volume* volumes,uint count,float3 from,thread uin
  f.light=here.light*soots(volumes,count,from,f.to,f.far,seed)/(f.chance*f.far*f.far);
  return true;
 }
+// How likely a picked place is for each piece of all sides of size 1.
+static float often(thread const Flare& f) { return f.chance*max(f.far*f.far*f.room,1e-9f); }
 // How much light from a picked place counts where it could be found by going that way too, with the chance `pdf`: what `flames` leaves out.
 static float counts(thread const Flare& f,float pdf) { return f.chance/max(pdf/max(f.far*f.far*f.room,1e-9f)+f.chance,1e-12f); }
 

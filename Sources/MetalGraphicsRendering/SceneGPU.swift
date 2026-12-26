@@ -292,6 +292,9 @@ public final class SceneGPU {
   var inPieces: Int?
   /// For tests: whether the rays of a still aim at the sun in a picture of the sky, and do not only meet it by chance.
   var aimsAtTheSun = true
+  /// How rough polished things are at least for a ray that has left something rough, for the first sample of a still: see `dull` in Studio.metal. With 0, for
+  /// tests, such a ray only meets a small lamp in them by chance.
+  var softestGlint: Float = 0.25
   private var sequence: UInt64 = 0
   private var primitiveAS: [AssetKey: any MTLAccelerationStructure] = [:]
   private var geometry: [GeometryKey] = []
@@ -1908,7 +1911,7 @@ public final class SceneGPU {
     if let top { slot.table.setResource(top.gpuResourceID, bufferIndex: 3) }
     let active = options.shading.inspection || options.studio.mode != .classic || scene.needsStudio
     let tracing = active && options.studio.mode == .pathTraced && options.shading == .lit
-    var variant = StudioVariant()
+    var variant = StudioVariant(), traced = variant
     if active, let cache, let studio {
       cache.bindGeometry(slot)
       try generateGrid(cache, slot)
@@ -1925,8 +1928,11 @@ public final class SceneGPU {
         if variant != StudioVariant() && richStudio[variant] == nil {
           richStudio[variant] = try StudioPipelines(device, defaultLibrary, variant)
         }
-        if tracing, !tracedHair.isEmpty, richStudio[variant.withHair] == nil {
-          richStudio[variant.withHair] = try StudioPipelines(device, defaultLibrary, variant.withHair)
+        // Hair is only for the path tracer.
+        traced = variant
+        traced.hairy = !tracedHair.isEmpty
+        if tracing, traced != variant, richStudio[traced] == nil {
+          richStudio[traced] = try StudioPipelines(device, defaultLibrary, traced)
         }
       }
       let layered = cache.layered && !options.shading.inspection
@@ -1941,6 +1947,7 @@ public final class SceneGPU {
       config.look = [s.tone == .classic ? 0 : 1, pixel.y, pixel.x, 0]
       config.world.w = UInt32(cache.jobCount)
       config.turned.x = cache.hasTurned ? UInt32(cache.turnedStart) : .max
+      if tracing { config.optical.w = softestGlint * pow(max(1, Float(sampleCount + 1) / 16), -1 / 6) }
       let remembers = layered && !tracing && cache.programmed
       if !remembers { mirrorTurns = 4 }
       if remembers {
@@ -2026,7 +2033,7 @@ public final class SceneGPU {
         slot.use(mean)
         slot.table.setAddress(mean.gpuAddress,index:12)
         slot.table.setTexture(color.gpuResourceID,index:0)
-        if !tracedHair.isEmpty { variant.hairy = true }
+        variant = traced
         let rows = try rows(), high = 8 * max(color.height / 8 / pieces(of: color), 1)
         slot.use(rows)
         for from in stride(from: 0, to: color.height, by: high) {
@@ -2333,13 +2340,8 @@ struct StudioVariant: Hashable, Sendable {
   var turned = false
   /// A picture of the sky.
   var skylit = false
-  /// Something that lets light through, which the viewport looks behind.
+  /// Something that lets light through: the viewport looks behind it, and the path tracer aims at the sun through it.
   var glassy = false
-  var withHair: Self {
-    var copy = self
-    copy.hairy = true
-    return copy
-  }
   init(_ kind: Kind = .plain, pictured: Bool = false, soft: Bool = false, skylit: Bool = false) {
     self.kind = kind
     self.pictured = pictured
