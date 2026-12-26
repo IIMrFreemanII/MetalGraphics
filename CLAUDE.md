@@ -106,7 +106,7 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 ## Hair
 
-`MetalGraphicsHair` holds hair as data and draws nothing; `MetalGraphicsRendering` traces it (`Shaders/HairFibre.h`, `Shaders/Hair.h`, `SceneHair`). A scene without hair must keep its pictures bit for bit. Guide, measurements: `docs/Hair.md`. A change to it runs `python3 Tools/test.py MetalGraphicsHairTests MetalGraphicsRenderingTests.HairTracingTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
+`MetalGraphicsHair` holds hair as data and makes it from a graph of nodes (`GroomGraph`, `GroomCook`, `Shaders/Groom.metal`; the graph itself is `MetalGraphicsNodes`), and draws nothing; `MetalGraphicsRendering` traces it (`Shaders/HairFibre.h`, `Shaders/Hair.h`, `SceneHair`) and grows it on objects (`SceneGroom`, `GroomRoom`). A scene without hair must keep its pictures bit for bit, and the same groom must give the same bits. Guide, measurements: `docs/Hair.md`. A change to it runs `python3 Tools/test.py MetalGraphicsHairTests MetalGraphicsRenderingTests.HairTracingTests MetalGraphicsRenderingTests.SceneGroomTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
 
 ## Effects
 

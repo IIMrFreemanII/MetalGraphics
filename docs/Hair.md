@@ -16,7 +16,8 @@ scene.hair = [SceneHair(id: id, strands: strands, look: .brown, place: transform
 - `HairStrands(buffer:count:points:low:high:release:)` takes points a GPU pass wrote. Each hair takes
   `points + 2` places there: the first and the last point are repeated beyond the ends, mirrored, because the
   curves are Catmull-Rom. `release` is called once nobody shows the hair any more.
-- `RenderScene.hair` lives only while the app runs; a scene file does not hold it. At most 16 at once.
+- `RenderScene.hair` lives only while the app runs; a scene file does not hold it, only the groom it is made from
+  (below). At most 16 at once.
 - Only the path tracer shows it (`StudioSettings.mode = .pathTraced`, lit).
 
 ## The look
@@ -33,6 +34,52 @@ The model is that of Chiang and others (2016) in the form of pbrt-v4: light mirr
 through, mirrored once inside, and all the rest. `Shaders/HairFibre.h` has the formulas and nothing else, so the
 tests compile the header by itself; `Shaders/Hair.h` joins them to the ray tracer.
 
+## A groom
+
+A groom is hair as a recipe: a graph of nodes (`GroomGraph`, a `WiredGraph` as for effects and operations) that plants
+guides on a skin, styles them, and fills in the hairs between them.
+
+```swift
+var hair = SceneObject(shape: .cube, name: "Hair")   // its own shape is not drawn
+hair.groom = SceneGroom(on: head.id, graph: graph, look: .brown)
+scene.objects.append(hair)
+
+let room = try GroomRoom(on: device)                 // one for a whole app: it keeps the skins and what was worked out
+let order = GroomRoom.Order(hair.groom!, on: head, planted: try head.plantedMesh())!
+let made = try room.cook(order)                      // waits for the GPU: never on the main thread or in a frame
+scene.hair = [SceneHair(id: hair.id, strands: try room.strands(made!, order, on: posedHead), look: hair.groom!.look, place: head.transform.matrix)]
+```
+
+| Nodes | Do |
+|---|---|
+| Scalp, Curves, Guides | The skin inside a closed line, its soft edge, and the guides planted on it, evenly |
+| Length, Part, Direction, Lift, Bend, Smooth | Style the guides. Direction lays them on the body and lets them fall |
+| Hair | The hairs between the guides |
+| Clump, Wave, Frizz, Strays, Trim, Thickness | Finish the hairs |
+| Noise, Random, Along Hair, Picture | Masks: a node with one works only where it is not black |
+
+- The CPU plants, styles the guides and finds each hair's guides and clumps; the GPU makes the hairs
+  (`Shaders/Groom.metal`; `GroomKernel.swift` is the same in Swift, for the tests). Each stage is kept (`GroomTrace`), so
+  a change works out only what comes after it. Equal orders give the same bits.
+- Every step that moves hairs puts their length back afterwards. Hair is kept out of the body by a grid of distances
+  around it (`HairSolid`), which an open mesh does not have.
+- Hair is planted on the form of the recipe with nothing set (`plantedMesh()`) and styled on the form the object has:
+  the same triangles, so each hair keeps its place while the body changes. **Curves are in the coordinates of the
+  planted form.** `strands(_:_:on:)` takes finished hair along with a pose: a part of a millisecond, nothing at rest.
+- An object with a groom or an effect is a stand-in (`SceneObject.isStandIn`): not drawn, not picked, no operations.
+  Hair is hidden with itself or with what it grows on. A scene with a groom is a file of version 10.
+- Clumps and waves of the same size and seed gather the same hairs: give Wave the Lock of Clump's Size and whole locks
+  wave.
+
+## Making it look like hair
+
+- Render stills without the denoiser, 128 samples and more: MetalFX takes strands for noise and smears them.
+- 48 points a hair suit wavy hair: the curves are shorter, their boxes overlap less, and a picture takes less time than with 32.
+- Melanin alone tends to yellow and olive. For auburn take little of it and a dye: melanin 0.25, dye 0.4, 0.25, 0.21,
+  roughness 0.2, vary 0.25.
+- How dense hair looks is its number times its thickness by the area: 100,000 hairs of 80 µm cover a scalp of 550 cm²; one of 800 cm²
+  shows skin along a parting and wants 150,000 of 90 µm.
+
 ## In the ray tracer
 
 - Curves lie in instances with the mask `0x02`, and everything else in `0x01`. A ray that must not meet hair
@@ -41,6 +88,9 @@ tests compile the header by itself; `Shaders/Hair.h` joins them to the ray trace
   variant with hair is compiled when the first hair is shown.
 - A ray that leaves a hair starts where the hair ends, by its thickness there, not at the 0.2 mm of a surface.
 - Hairs have a limit of bounces of their own, 32. Light hair is made of the light that passes from hair to hair.
+- A picture is traced in strips, each a piece of work of its own, and every strip waits for its last ray. With hair in the
+  scene that is about 12 ms, so there strips have 50,000 pixels at least: samples take 7–12 times less than in the small
+  strips that surfaces get.
 
 ## Measured
 
@@ -57,8 +107,21 @@ One M4 Max, debug build, a ball of blond hair 20 cm long that fills most of the 
   a moment.
 - Without hair the same picture takes 6.8 ms a sample.
 
+A groom, 100,000 hairs × 48 points, the same Mac:
+
+| | Person of 10,000 triangles | Scanned bust of 1,950,000 |
+|---|---|---|
+| First time | 311 ms | 667 ms |
+| A step of a slider | 10–13 ms (32 points) | 17–25 ms |
+| Along with a pose | 2 ms | 2 ms |
+| One sample at 1080p, waves to the chest | about 1.3 s | about 0.8 s |
+
+Roots are within 0.0003 mm of the skin, and no point of a hair lies under it.
+
 ## Tests
 
-`MetalGraphicsHairTests` (`HairFibreTests` against a port of pbrt's code, `HairStrandsTests`) and
+`MetalGraphicsHairTests` (`HairFibreTests` against a port of pbrt's code, `HairStrandsTests`, `GroomGraphTests`,
+`GroomCookTests`: the GPU against Swift, lengths, the hairline, the same bits twice),
 `MetalGraphicsRenderingTests.HairTracingTests` (where rays meet a hair, that white hair in even light
-vanishes, two balls of hair).
+vanishes, two balls of hair) and `SceneGroomTests` (files, a body that changes and one that moves, hiding, the time of a
+slider's step).
