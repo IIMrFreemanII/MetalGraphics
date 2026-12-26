@@ -140,6 +140,25 @@ final class SkyPictureTests: XCTestCase {
     }
   }
 
+  /// The sun in a photograph of a sky can be brighter than the numbers that a picture is kept in: infinite, as those have it.
+  func testASunBrighterThanAPictureHoldsStillLights() throws {
+    // A Radiance file with a grey sky and a sun of 4 pixels.
+    let width = 256, sun = (x: 156..<158, y: 36..<38)
+    var file = Data("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y \(width / 2) +X \(width)\n".utf8)
+    for y in 0..<width / 2 { for x in 0..<width { file.append(contentsOf: sun.x.contains(x) && sun.y.contains(y) ? [146, 146, 146, 147] : [128, 128, 128, 128]) } }
+    let sky = try SceneImage(file: file, as: .light)
+    let stage = try SurfaceStage()
+    stage.camera = OrbitCamera(target: .zero, distance: 3, yaw: 0, pitch: 0.5)
+    stage.options.studio.exposure = -5
+    for roughness: Float in [0.02, 0.5, 0.9] {
+      var scene = RenderScene(objects: [floor(0.5, roughness: roughness)], lights: [])
+      scene.world = StudioWorld(image: sky)
+      let (view, still) = try light(stage, scene, samples: 256)
+      print("MEASURED too bright, \(roughness): view \(view), still \(still)")
+      XCTAssertEqual(view / still, 1, accuracy: 0.12, "roughness \(roughness)")
+    }
+  }
+
   /// Glass with frost on it glows around the sun behind it.
   func testFrostedGlassGlowsAroundTheSun() throws {
     let stage = try SurfaceStage(), side = Self.side(up: 12, round: 180)
