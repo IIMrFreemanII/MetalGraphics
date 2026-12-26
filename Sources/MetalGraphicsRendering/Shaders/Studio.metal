@@ -1891,6 +1891,11 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
     if(LAYERED && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,away),MIRRORED,c,objects,maps,steps,memory);
     else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
     stain(b,h.p,wide*0.5f,wide*0.5f,objects[h.id],c);
+    // And its shine is as wide as that reflection is dull: a matt road shows no glints of the rims above it.
+    float dull=LAYERED && m.coat>0 ? m.coatRough : mirror.rough;
+    dull*=dull*dull*dull;
+    b.rough=min(1.f,sqrt(sqrt(b.rough*b.rough*b.rough*b.rough+dull)));
+    if(LAYERED) b.coatRough=min(1.f,sqrt(sqrt(b.coatRough*b.coatRough*b.coatRough*b.coatRough+dull)));
     float3 lit=b.emission+direct(scene,f,h,b,-d,c,seed,true,false,shows<0.1f)+scattered(b,LAYERED ? b.n : h.n,c,pixels);
     if(LAYERED) lit+=gleam(b,b.n,-d,c,pixels);
     if(BURNING) lit=mix(reflected,lit,saturate(shows/0.03f-1));

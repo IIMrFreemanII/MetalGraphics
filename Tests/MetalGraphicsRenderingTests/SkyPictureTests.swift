@@ -117,6 +117,29 @@ final class SkyPictureTests: XCTestCase {
     }
   }
 
+  /// The sun glints on a polished ball, but a matt floor beside it does not mirror that as a sharp spot.
+  func testAMattFloorMirrorsNoGlints() throws {
+    let stage = try SurfaceStage()
+    var ball = SceneObject(shape: .sphere, transform: .init(position: [0, 0.6, 0]), color: SIMD3(repeating: 0.9))
+    ball.material.metallic = 1
+    // With varnish in a scene, a reflection shows the sky that things in it mirror.
+    var varnished = SceneObject(shape: .cube, transform: .init(position: [0, 0, -40], scale: .init(repeating: 0.01)), color: .one)
+    varnished.material.coat = 1
+    stage.camera = OrbitCamera(target: [0, 0.1, 0], distance: 3, yaw: 0.6, pitch: 0.35)
+    for polish: Float in [0.02, 0.15] {
+      ball.material.roughness = polish
+      var scene = RenderScene(objects: [floor(0.36, roughness: 0.92), ball, varnished], lights: [])
+      scene.world = StudioWorld(image: try Self.picture(Self.clear))
+      stage.options.studio.exposure = -1.5
+      let shown = try stage.picture(scene, name: "glint \(polish)")
+      // In front of the ball, where the floor mirrors its lit side.
+      let rows = 125..<158, columns = 60..<140, usual = shown.mean(columns, rows).y
+      let most = rows.flatMap { y in columns.map { shown[$0, y].y } }.max()!
+      print("MEASURED glint \(polish): usual \(usual), most \(most)")
+      XCTAssertLessThan(most, usual * 1.04, "polish \(polish)")
+    }
+  }
+
   /// Glass with frost on it glows around the sun behind it.
   func testFrostedGlassGlowsAroundTheSun() throws {
     let stage = try SurfaceStage(), side = Self.side(up: 12, round: 180)
