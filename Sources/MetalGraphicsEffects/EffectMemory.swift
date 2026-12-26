@@ -115,6 +115,8 @@ public final class EffectMemory {
   private var airs = [AirName: (moment: AirSolver.Moment, tick: Int, used: Int)]()
   /// `loose` is what the pictures take that are neither packed nor about to be.
   private var pictureBytes = 0, airBytes = 0, loose = 0, uses = 0
+  /// What the last picture took that was put in.
+  private var last = 0
   /// What the steps found out. It stays when all else goes, for a fire is heard by all that burnt before.
   private var found = [AirName: AirSolver.State]()
   private struct Weak { weak var track: EffectTrack? }
@@ -151,7 +153,22 @@ public final class EffectMemory {
 
   // MARK: Pictures
 
+  /// Counts what is put in and shown: the moment for `isFull(since:)`.
+  public var now: Int { uses }
+  /// Whether another picture like the last one would push out some that were put in or shown after a moment. For whoever fills the memory on purpose: what is being packed takes
+  /// its whole size until then, so `wait` and ask again.
+  public func isFull(since moment: Int) -> Bool {
+    takeIn()
+    return pictures.values.reduce(airBytes + last) { $1.used > moment ? $0 + $1.bytes : $0 } > limit - Self.some(of: limit)
+  }
   func has(_ name: AirName) -> Bool { pictures[name] != nil }
+  /// Says whether a picture is there, and counts it as shown.
+  func touch(_ name: AirName) -> Bool {
+    guard pictures[name] != nil else { return false }
+    uses += 1
+    pictures[name]!.used = uses
+    return true
+  }
   func picture(_ name: AirName, on device: any MTLDevice) -> AirVolume? {
     takeIn()
     guard let kept = pictures[name] else { return nil }
@@ -173,6 +190,7 @@ public final class EffectMemory {
     guard pictures[name] == nil else { return }
     uses += 1
     let size = volume.bytes
+    last = size
     pictures[name] = Picture(volume: volume, size: size, used: uses)
     pictureBytes += size
     loose += size
@@ -226,14 +244,15 @@ public final class EffectMemory {
       }
     }
     guard bytes > limit else { return }
-    // Some at once, for each time all are looked at.
-    let low = limit - limit / 50
+    let low = limit - Self.some(of: limit)
     for (name, picture) in oldest(where: { _ in true }) {
       // The newest stays, whatever it takes.
       guard bytes > low, picture.used < uses else { break }
       drop(name)
     }
   }
+  /// So much goes at once, for each time all are looked at.
+  private static func some(of limit: Int) -> Int { limit / 50 }
   private func oldest(where fits: (Picture) -> Bool) -> [(AirName, Picture)] { pictures.filter { fits($0.value) }.sorted { $0.value.used < $1.value.used }.map { ($0.key, $0.value) } }
 
   // MARK: Whole airs

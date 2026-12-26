@@ -24,8 +24,12 @@ The first version for apps in repositories of their own.
 A wire let go over a card of a `NodeGraph` that has several sockets for it joins the first input without a wire; it did nothing there before. A wire that
 was lifted off and is let go over its own card goes back to where it was. `NodeGraphGeometry.target` takes `isFree`.
 
-For effects that are made node by node, `EffectGraph.showsNothing` says that a graph has no recipe yet because nothing leads to Output. For working ahead,
-`EffectTrack.isKept(_:)` says whether a tick is in memory, and `EffectMemory.wait()` waits until all is packed.
+### Effects ahead of the timeline
+
+`EffectTrack.prepare(_:input:going:)` works out the picture of a later tick and keeps it, while what is shown stays as it is; `isKept(_:)` says whether a tick
+is in memory. `EffectMemory.isFull(since:)` says when another picture would push out one of those just made, and `wait()` waits until all is packed.
+`AirSolver.isBusy` says that the next step would wait for the GPU. For effects that are made node by node, `EffectGraph.showsNothing` says that a graph has no
+recipe yet because nothing leads to Output.
 
 ### One graph for effects and operations
 

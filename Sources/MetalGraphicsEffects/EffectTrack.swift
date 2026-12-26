@@ -72,7 +72,7 @@ public final class EffectTrack {
       shown = nil
       return true
     }
-    for t in names.count..<max(names.count, tick + 1) { names.append(names[t - 1].after(try input(t))) }
+    try learn(tick, input)
     if !whole {
       if let volume = try kept(tick) {
         shown = (tick, volume)
@@ -83,6 +83,40 @@ public final class EffectTrack {
         return true
       }
     }
+    let there = try work(to: tick, input, going)
+    if !there, let last = lately(tick, 12) {
+      shown = last
+      return false
+    }
+    if there, let volume = memory.picture(name, on: device) {
+      shown = (tick, volume)
+      return true
+    }
+    let volume = try solver.volume(fading: fading, moves: true)
+    shown = (at, volume)
+    if there { put(volume) }
+    return there
+  }
+
+  /// Works out the picture of a tick and keeps it, while what is shown stays as it is, and says whether it is there. Without `going` it stops on its way. For working ahead of
+  /// the timeline.
+  public func prepare(_ tick: Int, input: Input, going: () -> Bool = { true }) throws -> Bool {
+    hear()
+    guard tick > 0 else { return true }
+    try learn(tick, input)
+    if memory.touch(names[tick]) { return true }
+    if try kept(tick) != nil { return true }
+    guard try work(to: tick, input, going) else { return false }
+    put(try solver.volume(fading: fading, moves: true))
+    return true
+  }
+
+  /// Names the ticks up to this one.
+  private func learn(_ tick: Int, _ input: Input) throws {
+    for t in names.count..<max(names.count, tick + 1) { names.append(names[t - 1].after(try input(t))) }
+  }
+  /// Brings the air to a tick, or on its way there.
+  private func work(to tick: Int, _ input: Input, _ going: () -> Bool) throws -> Bool {
     try begin(tick)
     while at < tick {
       let next = try input(at + 1)
@@ -95,20 +129,12 @@ public final class EffectTrack {
       if at % Self.apart == 0 && solver.steps % 2 == 0 || at % Self.apart == 1 && at > 1 { try keep() }
       if at < tick, !going() { break }
     }
-    if at < tick, let last = lately(tick, 12) {
-      shown = last
-      return false
-    }
-    if at == tick, let volume = memory.picture(name, on: device) {
-      shown = (tick, volume)
-      return true
-    }
-    let volume = try solver.volume(fading: fading, moves: true)
-    shown = (at, volume)
-    guard at == tick else { return false }
+    return at == tick
+  }
+  /// Keeps the picture of the tick that the air has got to.
+  private func put(_ volume: AirVolume) {
     memory.put(volume, name)
-    if store?.contains(name.text) == false { unsaved.append((tick, name, volume)) }
-    return true
+    if store?.contains(name.text) == false { unsaved.append((at, name, volume)) }
   }
 
   /// The picture of a tick from memory or from the disk.

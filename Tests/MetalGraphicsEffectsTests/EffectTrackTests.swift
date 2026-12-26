@@ -186,6 +186,62 @@ final class EffectTrackTests: XCTestCase {
     XCTAssertEqual(tight.burnt(from: 1).count, 600, "what is heard of it stays")
   }
 
+  func testPicturesAreMadeReadyBesideTheOneThatIsShown() throws {
+    let input = input(), memory = EffectMemory(), track = try EffectTrack(box, on: device, memory: memory), other = try EffectTrack(box, on: device, memory: EffectMemory())
+    try track.go(to: 10, input: input)
+    let shown = track.shown?.volume
+    for tick in stride(from: 12, through: 60, by: 2) { XCTAssertTrue(try track.prepare(tick, input: input)) }
+    XCTAssertEqual(track.shown?.tick, 10)
+    XCTAssertTrue(track.shown?.volume === shown)
+    XCTAssertEqual([10, 11, 12, 60, 62].map(track.isKept), [true, false, true, true, false])
+    XCTAssertEqual([track.at, track.steps], [60, 60])
+    // They are those of a film, and going along them works nothing out.
+    for tick in [12, 40, 60, 10] {
+      try track.go(to: tick, input: input)
+      try other.go(to: tick, input: input)
+      XCTAssertEqual(try bits(track.shown?.volume), try bits(other.shown?.volume), "at \(tick)")
+    }
+    XCTAssertEqual(track.steps, 60)
+    XCTAssertTrue(try track.prepare(30, input: input), "what is there is there")
+    XCTAssertEqual(track.steps, 60)
+    // It stops on its way when it is told to, and goes on from there.
+    XCTAssertFalse(try track.prepare(80, input: input, going: { false }))
+    XCTAssertEqual([track.steps, track.shown?.tick], [61, 10])
+    XCTAssertFalse(track.isKept(80))
+    XCTAssertTrue(try track.prepare(80, input: input))
+    XCTAssertEqual(track.steps, 80)
+  }
+
+  func testAFullMemorySaysSoBeforeWhatWasJustMadeHasToGo() throws {
+    let input = input(), memory = EffectMemory(limit: 60_000_000), track = try EffectTrack(box, on: device, memory: memory)
+    // What was there before may go.
+    for tick in 1...200 { try track.go(to: tick, input: input) }
+    memory.wait()
+    XCTAssertFalse(track.isKept(1))
+    XCTAssertTrue(track.isKept(200))
+    track.change()
+    let windy = self.input(windier: 0)
+    try track.go(to: 20, input: windy)
+    let begun = memory.now
+    XCTAssertFalse(memory.isFull(since: begun))
+    var tick = 20
+    while tick < 2000 {
+      if memory.isFull(since: begun) {
+        memory.wait()
+        if memory.isFull(since: begun) { break }
+      }
+      tick += 1
+      XCTAssertTrue(try track.prepare(tick, input: windy))
+    }
+    note("\(tick - 20) pictures in \(memory.bytes / 1_000_000) MB of 60")
+    XCTAssertTrue((40..<2000).contains(tick - 20))
+    XCTAssertEqual((21...tick).first { !track.isKept($0) }, nil, "none of them had to go")
+    XCTAssertLessThanOrEqual(memory.bytes, memory.limit)
+    XCTAssertTrue(memory.isFull(since: 0))
+    memory.clear()
+    XCTAssertFalse(memory.isFull(since: 0))
+  }
+
   func testWhatIsOnDiskIsNotWorkedOutAgain() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("effect-track-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: folder) }

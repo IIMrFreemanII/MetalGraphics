@@ -55,6 +55,10 @@ scene.smoke = [SceneSmoke(id: id, volume: track.shown!.volume, look: recipe.look
   those used longest ago go first, and it takes no more when less than 10 GB would stay free (`isFull`). It holds pictures, not whole airs: a film that goes
   on beyond what is there works its air out from the start.
 - `go(to:going:)` stops when `going` says so, and `near` accepts a picture of shortly before while playing.
+- **Ahead of the timeline:** `prepare(_:)` works out the picture of a later tick and keeps it, while `shown` stays as it is, so that playing over it works
+  nothing out. Note `memory.now` when it begins: once `memory.isFull(since:)` that moment, the next picture would push out one of its own. What is being packed
+  takes its whole size until then, so call `memory.wait()` and ask again before stopping. `track.solver.isBusy` says that the GPU is so far behind that
+  another step would wait for it: whoever holds a lock comes back later instead.
 
 **An open shutter:** a picture made with `volume(moves: true)` knows how fast its air goes, and `AirMover.moved(_:by:)` shows it a little earlier or later
 without another step. Smoke and light stay as much as they were.

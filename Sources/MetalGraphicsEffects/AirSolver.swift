@@ -820,6 +820,8 @@ public final class AirSolver {
 
   /// Waits until the GPU has worked out every step.
   public func wait() throws { try wait(for: value) }
+  /// Whether the GPU is so far behind that the next step or picture would wait for it.
+  public var isBusy: Bool { event.signaledValue < max(frames[steps % Self.ahead].value, shows[shown % shows.count].value) }
   private func wait(for value: UInt64) throws {
     if value > 0, event.signaledValue < value, !event.wait(untilSignaledValue: value, timeoutMS: 20_000) { throw EffectError("The GPU does not answer.") }
     if let error = outcome.withLock({ $0.error }) { throw EffectError(error) }
