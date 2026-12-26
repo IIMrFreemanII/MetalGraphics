@@ -177,8 +177,8 @@ final class EffectGraphTests: XCTestCase {
     let written = try json(.smoke)
     XCTAssertEqual(written, #"{"nodes":[{"id":"point","kind":"point"},{"id":"wind","kind":"wind","position":[0,120]},"#
       + #"{"id":"turbulence","kind":"turbulence","position":[0,240]},{"id":"objects","kind":"objects","position":[0,360]},"#
-      + #"{"id":"air","kind":"air","position":[220,0]},{"id":"smokeLook","kind":"smokeLook","position":[440,0]},"#
-      + #"{"id":"output","kind":"output","position":[660,0]}],"version":1,"wires":[{"from":["point","out"],"to":["air","sources"]},"#
+      + #"{"id":"air","kind":"air","position":[220,120]},{"id":"smokeLook","kind":"smokeLook","position":[440,180]},"#
+      + #"{"id":"output","kind":"output","position":[660,160]}],"version":1,"wires":[{"from":["point","out"],"to":["air","sources"]},"#
       + #"{"from":["wind","out"],"to":["air","forces"]},{"from":["turbulence","out"],"to":["air","forces"]},"#
       + #"{"from":["objects","out"],"to":["air","forces"]},{"from":["air","gas"],"to":["smokeLook","gas"]},"#
       + #"{"from":["smokeLook","look"],"to":["output","looks"]}]}"#)

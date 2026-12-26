@@ -51,6 +51,7 @@ scene.smoke = [SceneSmoke(id: id, volume: track.shown!.volume, look: recipe.look
   told something else.
 - **`EffectMemory`** keeps the pictures that were shown, packed without loss to about a seventh, and the whole air once a second. What is not kept is
   worked out from the nearest whole air before it. When it is full, the pictures that were not shown for longest go first. Whole airs take at most a quarter.
+  `bytes` is what it takes now. For a gauge use `packedBytes`: unpacked copies fill the memory early on, but go as soon as there is something to keep.
 - **`EffectStore`** keeps pictures on disk under the same names, for the next render, also after a restart. Files are written in the background. Over its limit
   those used longest ago go first, and it takes no more when less than 10 GB would stay free (`isFull`). It holds pictures, not whole airs: a film that goes
   on beyond what is there works its air out from the start.
@@ -59,6 +60,9 @@ scene.smoke = [SceneSmoke(id: id, volume: track.shown!.volume, look: recipe.look
   nothing out. Note `memory.now` when it begins: once `memory.isFull(since:)` that moment, the next picture would push out one of its own. It then begins to
   pack what is not packed yet, so call `memory.wait()` and ask again before stopping. `track.solver.isBusy` says that the GPU is so far behind that
   another step would wait for it: whoever holds a lock comes back later instead.
+- **When macOS stops the GPU** ([GPUStops.md](GPUStops.md)), the track goes on from the last whole air and makes the lost pictures again, with the same result. Until that is
+  known, a picture may hold nothing worth showing. For the screen that does not matter, for the next one is right. A file needs `shown.volume.finish()`, which throws then: ask for the
+  tick again. After the last picture call `finish()`, and `prepare(_:)` for the ticks in `lost`. `isAtWork` says whether `finish()` would have to wait.
 
 **An open shutter:** a picture made with `volume(moves: true)` knows how fast its air goes, and `AirMover.moved(_:by:)` shows it a little earlier or later
 without another step. Smoke and light stay as much as they were.

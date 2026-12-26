@@ -140,9 +140,9 @@ enum AirPacking {
   /// Where each of so many lengths begins when they lie one after the other, and at the end how long they are together.
   private static func places(_ lengths: [Int]) -> [Int] { lengths.reduce(into: [0]) { $0.append($0[$0.count - 1] + $1) } }
 
-  /// The whole file. It waits until the GPU has written the picture. `quick` takes a third of the time and half as much room again.
+  /// The whole file. It waits until the GPU has written the picture, and throws when that was stopped. `quick` takes a third of the time and half as much room again.
   static func pack(_ volume: AirVolume, info: Data = Data(), quick: Bool = false) throws -> Data {
-    if let ready = volume.ready, !ready.event.wait(untilSignaledValue: ready.value, timeoutMS: 20_000) { throw EffectError("The GPU does not answer.") }
+    try volume.finish()
     let maps = maps(volume.memory, volume.cells)
     let boxes = maps + rest(volume.memory, volume.cells, count: volume.count, fires: volume.fires, pages: pages(maps[0]))
     // Each part has a place of its own, as large as it may get; then they move together.
@@ -202,8 +202,9 @@ enum AirPacking {
     // No block may have a brick that there is not.
     guard pages.indices.allSatisfy({ pages[$0] <= (header.fire && $0 % 2 == 1 ? header.fires : header.count) }),
           fill(rest(memory, header.cells, count: header.count, fires: header.fires, pages: pages)), next == header.lengths.count else { return nil }
-    return AirVolume(origin: header.origin, cell: header.cell, cells: header.cells, memory, count: header.count, fires: header.fires, points: header.points, wind: header.wind,
-                     ready: nil) { pool.put($0) }
+    return AirVolume(origin: header.origin, cell: header.cell, cells: header.cells, memory, count: header.count, fires: header.fires, points: header.points, wind: header.wind) {
+      pool.put($0)
+    }
   }
   /// The same for what is in memory.
   static func unpack(_ data: Data, from pool: VolumePool, on device: any MTLDevice) throws -> AirVolume? {
