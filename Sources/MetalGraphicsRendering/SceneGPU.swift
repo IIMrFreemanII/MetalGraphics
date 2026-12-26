@@ -295,6 +295,8 @@ public final class SceneGPU {
   private var rowStarts: (any MTLBuffer)?
   /// For tests: in so many, however long they take.
   var inPieces: Int?
+  /// For tests: whether the rays of a still aim at the sun in a picture of the sky, and do not only meet it by chance.
+  var aimsAtTheSun = true
   private var sequence: UInt64 = 0
   private var primitiveAS: [AssetKey: any MTLAccelerationStructure] = [:]
   private var geometry: [GeometryKey] = []
@@ -1519,8 +1521,10 @@ public final class SceneGPU {
     skylight = sky
     slot.use(sky.dome)
     slot.use(sky.sun)
+    slot.use(sky.aim)
     config.dome = sky.dome.gpuResourceID
     config.sun = sky.sun.gpuAddress
+    config.aim = aimsAtTheSun ? sky.aim.gpuAddress : 0
     let turn = config.sky.y * 2 * .pi
     config.heading = [cos(turn), sin(turn), 0, 0]
   }
@@ -2224,6 +2228,7 @@ private struct StudioConfig {
   /// What `Skylight` made of the sky's picture, and the cosine and sine of how far the sky is turned.
   var dome = MTLResourceID(), sun: UInt64 = 0
   var heading = SIMD4<Float>.zero
+  var aim: UInt64 = 0
 }
 
 /// How wide one pixel of the picture's middle is: at the camera, and more with every metre.

@@ -65,6 +65,11 @@ struct Torch { float4 at,power; };
 // the number of a point for each cell near the skin, from 1. A point has thousands of kelvins, how far the wood there has turned to char, kilograms of char that
 // have burnt off a square metre, and the part of the wood that is gone. from.w: how bright it is shown.
 struct Charred { float4 scale,from; uint4 count; texture3d<uint> cubes; device const half4* points; };
+// How the rays of a still aim at the sun in a picture of the sky: a round patch around it, cut into rings and each ring into parts. `to` is its middle in the
+// picture, and in w the square of how far it reaches, on a ball of size 1: an angle this small has no digits left as a cosine. That is 0 with nothing to aim at.
+// `rings` has how much of the sun's light is in each ring and those inside of it, and `parts` how much of a ring's in each part and those before it.
+constant uint RINGS=256, PARTS=32;
+struct Aim { float4 to; float rings[RINGS]; float parts[RINGS][PARTS]; };
 // `inverseVP` is seen from the camera, without its place: see `sightline`.
 struct Config {
  float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; float4 screen;
@@ -82,8 +87,8 @@ struct Config {
  // x where the places of the copies with a turn of their own begin.
  uint4 turned;
  // For a sky with a picture, what `studioGather` and `studioSun` made of it: copies of it without its sun, each more blurred than the one before, and
- // the sun. `heading` is how far the sky is turned, as a cosine and a sine.
- texturecube<float> dome; device Light* sun; float4 heading;
+ // the sun. `heading` is how far the sky is turned, as a cosine and a sine. `aim` is for stills, whose rays only meet the sun by chance without it.
+ texturecube<float> dome; device Light* sun; float4 heading; device const Aim* aim;
 };
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
@@ -337,11 +342,13 @@ static float3 env(float3 d, constant Config& c,device const Images& pixels) {
  return c.sky.x*mix(float3(0.09f,0.1f,0.13f),float3(0.68f,0.79f,1.0f),saturate(d.y*0.5f+0.5f));
 }
 constexpr sampler DOME(filter::linear,mip_filter::linear);
+// A side of the world in the sky's picture, which may be turned, and the other way round.
+static float3 inPicture(float3 d,constant Config& c) { return float3(d.x*c.heading.x-d.z*c.heading.y,d.y,d.x*c.heading.y+d.z*c.heading.x); }
+static float3 inWorld(float3 d,constant Config& c) { return float3(d.x*c.heading.x+d.z*c.heading.y,d.y,d.z*c.heading.x-d.x*c.heading.y); }
 // What a surface of this roughness gathers of the sky's picture, without its sun, when it is seen and faces along `d`. `studioGather` knows which copy
 // is for which roughness.
 static float3 softened(float3 d,float rough,constant Config& c) {
- float3 at=float3(d.x*c.heading.x-d.z*c.heading.y,d.y,d.x*c.heading.y+d.z*c.heading.x);
- return c.sky.x*c.dome.sample(DOME,at,level(sqrt(40*max(rough,0.1f)-2.79f)-1.1f)).rgb;
+ return c.sky.x*c.dome.sample(DOME,inPicture(d,c),level(sqrt(40*max(rough,0.1f)-2.79f)-1.1f)).rgb;
 }
 // How much of its shine a surface takes from those copies, and from the sun as a lamp. The smoothest mirror the picture itself, with the sun in it.
 static float softness(float rough) { return saturate((rough-0.035f)/0.065f); }
@@ -350,15 +357,50 @@ static float softness(float rough) { return saturate((rough-0.035f)/0.065f); }
 static float3 skylight(float3 n,constant Config& c,device const Images& pixels) { return SKYLIT ? softened(n,1,c) : env(n*(2/3.f),c,pixels); }
 // The sun in a picture of the sky, a lamp without power if there is none: for what does not meet it with rays.
 static Light sunlight(constant Config& c) {
- float3 d=c.sun->dir.xyz;
  float4 power=c.sun->power;
- return {float4(0),float4(d.x*c.heading.x+d.z*c.heading.y,d.y,d.z*c.heading.x-d.x*c.heading.y,0),float4(power.xyz,power.w*c.sky.x),float4(c.sun->params.x,0,1,0)};
+ return {float4(0),float4(inWorld(c.sun->dir.xyz,c),0),float4(power.xyz,power.w*c.sky.x),float4(c.sun->params.x,0,1,0)};
 }
 // The lamps, and that sun after them if there is one.
 static uint lamps(constant Frame& f,constant Config& c) { return f.counts.x+(SKYLIT && c.sun->power.w>0 ? 1 : 0); }
 static Light lamp(uint i,constant Frame& f,constant Config& c) {
  if(SKYLIT && i>=f.counts.x) return sunlight(c);
  return f.lights[i];
+}
+// What of the light that is `seen` in the sky's picture belongs to its sun: all that is brighter than the sky around it.
+static float3 glare(float3 seen,constant Config& c) { return max(seen-c.sky.x*c.sun->pk.xyz,0.f); }
+// Where a ring of `Aim` begins, as a part of the square of how far all of them reach. The smaller a ring, the finer: the sun may be as small as a pixel.
+static float begins(uint ring) { float x=float(ring)/RINGS; x*=x; return x*x; }
+// How likely a ray that aims at the sun goes to such a part, for each piece of the sky of size 1, of which all of it has 4π.
+static float likely(device const Aim& a,uint ring,uint part) {
+ float mine=a.rings[ring]-(ring ? a.rings[ring-1] : 0.f);
+ mine*=a.parts[ring][part]-(part ? a.parts[ring][part-1] : 0.f);
+ return mine*float(PARTS)/(M_PI_F*a.to.w*(begins(ring+1)-begins(ring)));
+}
+// The same for one side of the world.
+static float aims(float3 d,constant Config& c) {
+ device const Aim& a=*c.aim;
+ float3 n=a.to.xyz, off=inPicture(d,c)-n, t=tangent(n);
+ float q=dot(off,off)/a.to.w;
+ if(q>=1) return 0;
+ float turn=atan2(dot(off,cross(n,t)),dot(off,t))/(2*M_PI_F);
+ return likely(a,min(uint(sqrt(sqrt(q))*RINGS),RINGS-1),min(uint((turn<0 ? turn+1 : turn)*PARTS),PARTS-1));
+}
+// A way to that sun, more often to where it is brighter: how likely it was picked, and the light from there in place of that from all of the sun.
+struct Beam { float3 to,light; float chance; };
+static bool beam(constant Config& c,device const Images& pixels,thread uint& seed,thread Beam& b) {
+ device const Aim& a=*c.aim;
+ uint ring=0, part=0;
+ float u=random(seed);
+ for(uint last=RINGS-1;ring<last;) { uint mid=(ring+last)/2; if(a.rings[mid]>u) last=mid; else ring=mid+1; }
+ u=random(seed);
+ for(uint last=PARTS-1;part<last;) { uint mid=(part+last)/2; if(a.parts[ring][mid]>u) last=mid; else part=mid+1; }
+ b.chance=likely(a,ring,part);
+ if(b.chance<=0) return false;
+ float q=a.to.w*mix(begins(ring),begins(ring+1),random(seed)), turn=2*M_PI_F*(float(part)+random(seed))/PARTS;
+ float3 n=a.to.xyz, t=tangent(n);
+ b.to=inWorld((1-0.5f*q)*n+sqrt(q*(1-0.25f*q))*(cos(turn)*t+sin(turn)*cross(n,t)),c);
+ b.light=glare(env(b.to,c,pixels),c)/b.chance;
+ return any(b.light>0);
 }
 // The last six are set by `dress`: the bumped normal under the coat, the way of the grain, then
 // coat, coat roughness, stretch and frost.
@@ -1407,7 +1449,7 @@ static Haze lit(Gone g,float3 o,float3 d,constant Frame& f,constant Config& c,de
  }
  return {0.85f*light,exp(-g.sum),g.fire};
 }
-static Haze haze(float3 o,float3 d,float far,constant Frame& f,constant Config& c,device const Images& pixels) {
+static Gone puffs(float3 o,float3 d,float far,constant Config& c) {
  Gone gone;
  for(uint g=0;g<c.traces.y;g++) {
   float4 b=c.smoke[g];
@@ -1417,8 +1459,9 @@ static Haze haze(float3 o,float3 d,float far,constant Frame& f,constant Config& 
   uint end=min(16*g+16,c.traces.z);
   for(uint i=16*g;i<end;i++) through(gone,c.smoke[c.traces.y+i],o,d,far,c);
  }
- return lit(gone,o,d,f,c,pixels);
+ return gone;
 }
+static Haze haze(float3 o,float3 d,float far,constant Frame& f,constant Config& c,device const Images& pixels) { return lit(puffs(o,d,far,c),o,d,f,c,pixels); }
 // The same over what the viewport shows already.
 static float3 veiled(float3 shown,Haze h,constant Config& c) {
  if(h.left<0.999f) shown=mix(display(h.light,c.optical.x,c.look.x),shown,h.left);
@@ -1577,6 +1620,20 @@ static float3 intersectLights(constant Frame& f,float3 o,float3 d,float limit,fl
  }
  return radiance;
 }
+// The sky with a sun in it, for a ray of a still that went there as likely as `pdf`, or -1 for one that alone stands for what it finds. The others share the
+// sun with those that aim at it: each finds it where that is the better way.
+static float3 beyond(float3 d,float pdf,constant Config& c,device const Images& pixels) {
+ float3 seen=env(d,c,pixels);
+ float chance=pdf<0 ? 0 : aims(d,c);
+ return chance>0 ? seen-(1-powerWeight(pdf,chance))*glare(seen,c) : seen;
+}
+// The same for a ray that alone stands for the light from all sides alike. Each has its share of the sun, or one in a hundred thousand would have all of it.
+static float3 allround(float3 d,constant Config& c,device const Images& pixels,thread uint& seed) {
+ float3 seen=env(d,c,pixels);
+ if(aims(d,c)>0) seen-=glare(seen,c);
+ Beam b;
+ return beam(c,pixels,seed,b) ? seen+b.light*(0.25f/M_PI_F) : seen;
+}
 // How often light goes on when it meets a grain under the surface, for a surface that looks `albedo` from
 // outside (Chiang, Kutz and Burley 2016).
 static float3 kept(float3 albedo) { float3 a=min(albedo,0.995f); return 1-exp(a*(-5.09406f+a*(2.61188f-4.31805f*a))); }
@@ -1654,6 +1711,36 @@ static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit
  }
  return total;
 }
+// As much of the light on a way to the sun in the sky's picture as something at `p` sends on: `flow` of what comes from there, and it sends its own rays there
+// as likely as `pdf`. One that meets nothing of the thing itself starts at `from`, and its first hit is no nearer than `near`.
+static float3 comes(Beam b,float3 flow,float pdf,instance_acceleration_structure scene,float3 p,float3 from,float near,constant Config& c,thread uint& seed) {
+ flow*=powerWeight(b.chance,pdf)*b.light;
+ if(max3(flow.x,flow.y,flow.z)<1e-7f || shadowed(scene,from,b.to,near,INFINITY)) return 0;
+ if(AIRY) flow*=passes(c.volumes,c.clouds.x,p,b.to,NOTHING,seed);
+ if(BURNING) flow*=soots(c.volumes,c.clouds.x,p,b.to,NOTHING,seed);
+ if(c.traces.y) flow*=exp(-puffs(p,b.to,NOTHING,c).sum);
+ return flow;
+}
+// The light of that sun on a surface, on a hair and on a grain of smoke, for stills with a sky that has one. Not for the last hit of a path, from which no ray
+// goes on to the sky either.
+static float3 bySun(Hit hit,Mat m,float3 v,instance_acceleration_structure scene,constant Config& c,device const Images& pixels,thread uint& seed) {
+ Beam b;
+ if(m.trans>=1 || !beam(c,pixels,seed,b) || dot(hit.n,b.to)<=0) return 0;
+ float pdf;
+ float3 flow=LAYERED ? layered(m,hit.n,v,b.to,true,pdf) : bsdf(m,hit.n,v,b.to,pdf)*dot(hit.n,b.to);
+ return comes(b,flow*(1-m.trans),pdf*(1-m.trans),scene,hit.p,DEEP ? hit.p+hit.up+hit.n*hit.lift : hit.p+hit.n*0.0002f,DEEP ? hit.lift*0.5f : 0.0001f,c,seed);
+}
+static float3 bySun(Strand s,fibre::Fibre f,fibre::Way w,float3 wo,instance_acceleration_structure scene,constant Config& c,device const Images& pixels,thread uint& seed) {
+ Beam b;
+ if(!beam(c,pixels,seed,b)) return 0;
+ float pdf;
+ float3 flow=fibre::evaluate(f,w,wo,inward(s,b.to),pdf);
+ return comes(b,flow,pdf,scene,s.p,leaving(s,b.to),0,c,seed);
+}
+static float3 bySun(float3 p,instance_acceleration_structure scene,constant Config& c,device const Images& pixels,thread uint& seed) {
+ Beam b;
+ return beam(c,pixels,seed,b) ? comes(b,0.25f/M_PI_F,0.25f/M_PI_F,scene,p,p,0,c,seed) : 0;
+}
 // Adds the light of one lamp. `sun` is set for the one in a picture of the sky.
 static void shed(thread float3& total,Light l,bool sun,instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,
  bool last) {
@@ -1719,7 +1806,7 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
  float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly,open) : 0;
  for(uint i=0;i<f.counts.x;i++) shed(total,f.lights[i],false,scene,f,hit,m,v,c,seed,preview,last);
  total*=1-m.trans;
- // The rays of a still find the sun in a picture of the sky by themselves. Glass shows no lamps, but this one belongs to the sky that it mirrors.
+ // For a still that is `bySun`. Glass shows no lamps, but this one belongs to the sky that it mirrors.
  if(SKYLIT && preview && c.sun->power.w>0) shed(total,sunlight(c),true,scene,f,hit,m,v,c,seed,true,last);
  return total;
 }
@@ -2315,11 +2402,14 @@ kernel void studioBrightest(texture2d_array<float,access::read> dome [[texture(0
  }
  rows[i]=row;
 }
+// How far what belongs to a sun may be from its middle, as an angle, and the square of that on a ball of size 1.
+constant float REACH=0.1f;
+static float around() { float far=2*sin(0.5f*REACH); return far*far; }
 // What is so small and bright that it lights like a lamp and casts shadows: all that stands out from the sky around it, six degrees from the brightest
 // place. `pk.xyz` has how bright the sky is there, which is left in the copies, `dir.w` the cosine of how far it reaches, and `params.x` the square of
-// half its radius.
+// half its radius. `pk.w` is 1 where stills aim at it, which may be too faint for a lamp.
 kernel void studioSun(constant Config& c [[buffer(9)]],texturecube<float> dome [[texture(0)]],device const float4* rows [[buffer(17)]]) {
- const float reach=0.1f;
+ const float reach=REACH;
  float4 best=0;
  float all=0;
  for(uint i=0;i<6*DOMED;i++) {
@@ -2352,13 +2442,41 @@ kernel void studioSun(constant Config& c [[buffer(9)]],texturecube<float> dome [
   // The last time around where it really is.
   if(turn<2) way=normalize(mean);
  }
+ // The smaller it is, the fewer rays meet it by chance, and the more each of them brings. A matt surface would have more grain from that than from the rest of
+ // the sky.
+ float grainy=brightness(light)>0.5f*0.25f*all*sqrt(2*wide) ? 1 : 0;
  // Below a thirtieth of the light on a surface that turns to it, it is no lamp.
  float power=max3(light.x,light.y,light.z);
- if(brightness(light)<0.03f*0.25f*all || power<=0) { *c.sun={float4(0),float4(way,2),float4(0),float4(0)}; return; }
+ if(brightness(light)<0.03f*0.25f*all || power<=0) { *c.sun={float4(edge,grainy),float4(way,2),float4(0),float4(0)}; return; }
  float3 colour=light/power;
  colour=select(1.055f*pow(colour,1/2.4f)-0.055f,12.92f*colour,colour<=0.0031308f);
  // The light of a disc is half the square of its radius away from its middle, squared, on average.
- *c.sun={float4(edge,0),float4(way,cos(reach)),float4(colour,power),float4(0.5f*wide,0,1,0)};
+ *c.sun={float4(edge,grainy),float4(way,cos(reach)),float4(colour,power),float4(0.5f*wide,0,1,0)};
+}
+// For stills: how bright that is in each part of a ring around the sun, in the picture itself and not in the cube, where a small sun is wider. Then the shares
+// of the rings, which needs all of them.
+kernel void studioRing(constant Config& c [[buffer(9)]],device const Images& pixels [[buffer(11)]],device Aim& aim [[buffer(17)]],uint ring [[thread_position_in_grid]]) {
+ Light sun=*c.sun;
+ float3 n=sun.dir.xyz, t=tangent(n), b=cross(n,t);
+ float all=0, low=begins(ring), size=begins(ring+1)-low;
+ for(uint i=0;i<PARTS;i++) {
+  float bright=0;
+  for(uint k=0;k<8 && sun.pk.w>0;k++) {
+   float q=around()*(low+size*(float(k/4)+0.5f)/2), a=2*M_PI_F*(float(i)+(float(k%4)+0.5f)/4)/PARTS;
+   float3 d=(1-0.5f*q)*n+sqrt(q*(1-0.25f*q))*(cos(a)*t+sin(a)*b);
+   bright+=brightness(max(clamp(painted(d,0,c,pixels),0.f,65504.f)-sun.pk.xyz,0.f));
+  }
+  all+=bright;
+  aim.parts[ring][i]=all;
+ }
+ for(uint i=0;i<PARTS;i++) aim.parts[ring][i]/=max(all,1e-20f);
+ aim.rings[ring]=all*size;
+}
+kernel void studioRings(constant Config& c [[buffer(9)]],device Aim& aim [[buffer(17)]]) {
+ float all=0;
+ for(uint i=0;i<RINGS;i++) { all+=aim.rings[i]; aim.rings[i]=all; }
+ for(uint i=0;i<RINGS;i++) aim.rings[i]/=max(all,1e-20f);
+ aim.to=float4(c.sun->dir.xyz,all>0 ? around() : 0);
 }
 // Takes the sun out.
 kernel void studioCover(constant Config& c [[buffer(9)]],texture2d_array<float,access::read_write> dome [[texture(0)]],uint3 at [[thread_position_in_grid]]) {
@@ -2880,6 +2998,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
  float3 sum=0, weight=1; float previousPDF=-1;
  float width=c.look.z, spread=c.look.y, least=0.00015f;
  uint tufts=0, clouds=0;
+ const bool sunny=SKYLIT && c.aim && c.aim->to.w>0;
  for(uint bounce=0;bounce<c.sampleInfo.y;bounce++) {
    Hit h;
    Strand s;
@@ -2920,9 +3039,10 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
      weight*=c.volumes[cloud].look.xyz;
      bool enough=clouds>=CLOUD_BOUNCES;
      sum+=weight*directCloud(scene,f,o,c,seed,enough);
+     if(sunny && !enough) sum+=weight*bySun(o,scene,c,pixels,seed);
      float turn=1-2*random(seed);
      d=sampleDir(d,turn,2*M_PI_F*random(seed));
-     if(enough) { sum+=weight*env(d,c,pixels); break; }
+     if(enough) { sum+=weight*(sunny ? allround(d,c,pixels,seed) : env(d,c,pixels)); break; }
      previousPDF=0.25f/M_PI_F;
      least=0;
      if(LAYERED || PICTURED) { width+=c.look.y*stop; spread=max(spread,0.4f); }
@@ -2934,7 +3054,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
      bounce--;
      continue;
    }
-   if(!found) { sum+=weight*env(d,c,pixels); break; }
+   if(!found) { sum+=weight*(sunny ? beyond(d,previousPDF,c,pixels) : env(d,c,pixels)); break; }
    if(HAIRY && tuft) {
      // Light goes through many hairs before it is lost, so they are not counted with the other bounces.
      tufts++;
@@ -2943,6 +3063,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
      fibre::Way w=fibre::enter(b,wo);
      sum+=weight*directHair(scene,f,s,b,w,wo,c,seed,tufts==HAIR_BOUNCES);
      if(tufts>=HAIR_BOUNCES) break;
+     if(sunny) sum+=weight*bySun(s,b,w,wo,scene,c,pixels,seed);
      float pick=random(seed), u=random(seed);
      float3 wi=fibre::scatter(b,w,wo,pick,float2(u,random(seed)));
      float pdf;
@@ -2973,6 +3094,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
    }
    stain(m,h.p,max(width,0.012f),width,objects[h.id],c);
    sum+=weight*(m.emission+direct(scene,f,h,m,view,c,seed,false,bounce+1==c.sampleInfo.y));
+   if(sunny && bounce+1<c.sampleInfo.y) sum+=weight*bySun(h,m,view,scene,c,pixels,seed);
    if(LAYERED) {
      float a=m.rough*m.rough;
      if(random(seed)<m.trans) {
@@ -2995,6 +3117,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
            if(!wander(h,m,weight,seed,WORLD)) break;
            n=h.n; m.n=n; m.sub=-1; m.trans=0; m.emission=0;
            sum+=weight*direct(scene,f,h,m,n,c,seed,false,bounce+1==c.sampleInfo.y);
+           if(sunny && bounce+1<c.sampleInfo.y) sum+=weight*bySun(h,m,n,scene,c,pixels,seed);
            float u=random(seed);
            d=sampleDir(n,sqrt(u),2*M_PI_F*random(seed));
            previousPDF=max(dot(n,d),1e-5f)/M_PI_F;
