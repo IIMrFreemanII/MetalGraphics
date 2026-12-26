@@ -43,6 +43,28 @@ Relief (`MaterialRelief`) is cut once, on the surface at rest. When the surface 
 cut points go along: pores, creases and brows stretch and turn with the skin and keep their own shadows. The figures of a crowd share
 one rest and show relief as bumps.
 
+## Materials that follow controls
+
+`RigOperator.look` sets a number of a part's material as far as controls say: a wrinkle that comes with a frown, a blush, a lamp that warms
+up. The number is a `driven` node of the material's graph, found by its name.
+
+```swift
+var g = SurfaceWriter()
+let frown = g.times(g.image(lines), g.driven("Frown Left"))              // 0 where nothing sets it, within 0...1
+look.graph = g.graph(["height": g.minus(pores, g.times(frown, g.number(0.001)))])
+
+RigOperator.look("Frown Left", of: "Skin", by: [Drive("Brow Lower Left", gain: 1.7)], within: 0...1)
+```
+
+- **How far**: as for a shape, the drives in `by` summed, times those in `times`, kept `within`. A node has limits of its own too
+  (`driven(_:_:within:)`).
+- **Several in one picture**: `along(_:_:)` is a dot product. The picture times itself or as it is, along a vector of three driven numbers,
+  takes a kind of wrinkle from each channel for one look at the picture.
+- **Relief** counts a driven number with all it can become. Its depth and the way it was cut stay as they are while a control moves; the cut
+  points only go to other heights. So give a driven number the narrowest limits it needs.
+- A material that has no node of that name stays as it is: a rig can be made before its material, and dressed in another one.
+- Two parts of one material can be driven apart: each has its own numbers. A scene with such a material is saved as version 8.
+
 ## What it costs
 
 Nothing while nothing moves: the same amounts give the same motion, and neither the points nor the relief are worked out again. When a
@@ -52,6 +74,7 @@ control moves, per frame:
 |---|---|
 | `ShapeBlend.pose`, on the CPU | 1.0 ms for 32,400 points of which half move (M-series, optimised). It grows with the points a shape reaches, not with those of the part |
 | Memory | One block of 64 bytes for each point, handed on as the part's `VertexMotion`; the rest is kept in a `ShapeBlend.Room` |
+| A material's driven numbers | Its program is worked out again and written over the old one: 0.8 ms for a graph of 73 nodes with 13 driven ones, in a debug build. Nothing is allocated on the GPU, no other material is touched |
 | Relief | Three passes on the GPU over its patches (zone `relief`) instead of cutting it again, and a refit of the ray tracing structure |
 
 `MetalGraphicsGeometry` is optimised in debug builds too, so a debug app moves as quickly.
@@ -68,5 +91,5 @@ Measure them; a face that looks right at rest hides a lot.
 
 ## Tests
 
-`python3 Tools/test.py MetalGraphicsGeometryTests.ShapeBlendTests MetalGraphicsRenderingTests.AssemblyShapeTests MetalGraphicsRenderingTests.ReliefTests`,
+`python3 Tools/test.py MetalGraphicsGeometryTests.ShapeBlendTests MetalGraphicsRenderingTests.AssemblyShapeTests MetalGraphicsRenderingTests.DrivenMaterialTests MetalGraphicsRenderingTests.ReliefTests`,
 and in the Renderer `RendererTests.FaceRigTests`.

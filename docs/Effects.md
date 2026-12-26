@@ -31,7 +31,7 @@ scene.smoke = [SceneSmoke(id: id, volume: try air.volume(), look: recipe.look)]
 - The same box and the same steps give the same bits, every time. `EffectTrack` uses that for a timeline, see below.
 - `save()` keeps the whole air as a `Moment`, and `restore(_:)` goes on from there as if nothing had been between, bit for bit.
 - `RenderScene.smoke` lives only while the app runs. A scene file holds the graph instead, in `SceneObject.effect`
-  (file version 6). Such an object is not drawn itself, and clicks go through it. `SceneObject.air` (version 8) marks an object that burns, or that air
+  (file version 6). Such an object is not drawn itself, and clicks go through it. `SceneObject.air` (version 9) marks an object that burns, or that air
   flows around or not; what an app makes of it is its own.
 - At most 8 volumes are drawn at once.
 

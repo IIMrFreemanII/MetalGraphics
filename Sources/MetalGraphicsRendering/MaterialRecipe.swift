@@ -26,6 +26,11 @@ public struct MaterialGraph: Codable, Sendable, Hashable {
       /// A picture laid onto the surface: a colour, a number, a height 0...1 or, for `normal`, a tilt.
       case image
       case add, subtract, power, minimum, maximum, range, ramp
+      /// How far one thing goes along another: a channel of a picture, or one axis of a position.
+      case dot
+      /// A number that the controls of an assembly set (`RigOperator.look`), under its label or else its id. Its own value
+      /// is what it has where nothing sets it.
+      case driven
     }
     public var id: String
     public var kind: Kind
@@ -109,7 +114,8 @@ extension MaterialGraph.Node.Kind {
     case .image:
       [.init("size", 0.5, 0.0005...100), .init("lay", 0, 0...Float(PatternLay.mapped.rawValue)), .init("around", 1, 1...1000),
        .init("angle", 0, -180...180), .init("once", 0, 0...1), .init("start", 0, -100...100)]
-    case .range: [.init("from", 0, -100...100), .init("to", 1, -100...100)]
+    // What a range maps to 0 and 1, and the limits of what is driven: they say how deep its relief can get.
+    case .range, .driven: [.init("from", 0, -100...100), .init("to", 1, -100...100)]
     default: []
     }
   }
@@ -120,8 +126,8 @@ extension MaterialGraph.Node.Kind {
   /// The links this kind of node must have, then those it may have.
   public var sockets: (needed: [String], optional: [String]) {
     switch self {
-    case .color, .value, .vector, .position, .corners, .edges, .facing: ([], [])
-    case .multiply, .add, .subtract, .minimum, .maximum: (["a", "b"], [])
+    case .color, .value, .vector, .position, .corners, .edges, .facing, .driven: ([], [])
+    case .multiply, .add, .subtract, .minimum, .maximum, .dot: (["a", "b"], [])
     case .mix: (["a", "b", "factor"], [])
     case .power: (["value", "exponent"], [])
     case .range, .ramp: (["value"], [])
@@ -615,6 +621,10 @@ public struct SurfaceWriter {
   /// A number or colour the finished material shows under this name, to be changed later.
   public mutating func control(_ name: String, _ v: Float) -> String { put(.value, SIMD3(repeating: v), [:], nil, nil, name) }
   public mutating func control(_ name: String, _ v: SIMD3<Float>) -> String { put(.color, v, [:], nil, nil, name) }
+  /// A number that the controls of an assembly set under this name (`RigOperator.look`), and what it is until then.
+  public mutating func driven(_ name: String, _ rest: Float = 0, within: ClosedRange<Float> = 0...1) -> String {
+    put(.driven, SIMD3(repeating: rest), [:], ["from": within.lowerBound, "to": within.upperBound], nil, name)
+  }
   public mutating func number(_ v: Float) -> String {
     if let old = numbers[v] { return old }
     let id = put(.value, SIMD3(repeating: v))
@@ -663,6 +673,8 @@ public struct SurfaceWriter {
   public mutating func vector(_ v: SIMD3<Float>) -> String { put(.vector, v) }
   public mutating func least(_ a: String, _ b: String) -> String { put(.minimum, .zero, ["a": a, "b": b]) }
   public mutating func most(_ a: String, _ b: String) -> String { put(.maximum, .zero, ["a": a, "b": b]) }
+  /// How far `a` goes along `b`: with [1, 0, 0] the red of a picture or the x of a position.
+  public mutating func along(_ a: String, _ b: String) -> String { put(.dot, .zero, ["a": a, "b": b]) }
 
   private mutating func laid(
     _ kind: MaterialGraph.Node.Kind, _ lay: PatternLay, _ axis: SIMD3<Float>, _ around: Float, _ scale: Float, _ at: String?,

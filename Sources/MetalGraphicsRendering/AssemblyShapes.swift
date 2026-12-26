@@ -2,13 +2,10 @@ import Foundation
 import MetalGraphicsGeometry
 import simd
 
-/// How far a shape of a part goes, by the recipe's `RigOperator.shape`.
-struct ShapeDrive: Sendable {
-  let name: String
+/// How far controls take something: the sum of some drives times others, within limits.
+struct DriveSum: Sendable {
   let by, times: [(slot: Int, drive: Drive)]
   let within: ClosedRange<Float>?
-  let about: ShapeTurn?
-  let side: ShapeSide?
 
   func amount(_ values: [Float], at seconds: Float) -> Float {
     var sum: Float = 0
@@ -16,6 +13,14 @@ struct ShapeDrive: Sendable {
     for (slot, drive) in times { sum *= drive.value(values[slot], at: seconds) }
     return within.map { min($0.upperBound, max($0.lowerBound, sum)) } ?? sum
   }
+}
+
+/// How far a shape of a part goes, by the recipe's `RigOperator.shape`.
+struct ShapeDrive: Sendable {
+  let name: String
+  let sum: DriveSum
+  let about: ShapeTurn?
+  let side: ShapeSide?
 }
 
 /// A part whose points follow controls: shared by every placement of the assembly.
@@ -96,7 +101,7 @@ struct ShapeMotion {
   }
 
   mutating func at(_ values: [Float], _ tick: Int) -> VertexMotion {
-    let now = part.drives.map { $0.amount(values, at: Float(tick) / 120) }
+    let now = part.drives.map { $0.sum.amount(values, at: Float(tick) / 120) }
     if let motion, now == amounts { return motion }
     amounts = now
     let count = part.blend.points.count

@@ -316,7 +316,7 @@ final class AirSmokeGPUTests: XCTestCase {
     objects[1].air = SceneAirMark(stirs: false)
     try RenderScene(objects: objects).save(to: file)
     let version = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])?["version"] as? Int)
-    XCTAssertEqual(version, 8, "older apps say that the file is too new, and do not drop the marks")
+    XCTAssertEqual(version, 9, "older apps say that the file is too new, and do not drop the marks")
     XCTAssertEqual(try RenderScene.load(from: file).objects.map(\.air), objects.map(\.air))
   }
 }

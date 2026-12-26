@@ -109,6 +109,8 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
   let shownBy: [(part: Int, slot: Int, on: Bool)]
   /// The parts whose points follow controls.
   let shaped: [Int: ShapedPart]
+  /// What controls set of the materials of some parts.
+  let looks: [Int: [String: DriveSum]]
   fileprivate let placements: [Placement]
   func skinMesh(_ i: Int) -> SceneMesh? { placements[i].mesh }
   let frameIndex: [String: Int]
@@ -395,6 +397,7 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
       shaped[i] = try ShapedPart(drives, geometry, mesh, part: parts[i].name)
     }
     self.shaped = shaped
+    looks = plan.looks
     if let machine {
       let weightless = Set(parts.lazy.filter { $0.when != nil }.map(\.id))
       guard actions.empty else { throw StudioError.invalid("A machine cannot have limbs, skins, cloth or balance. Springs may use an aim.") }
@@ -864,6 +867,10 @@ public final class AssemblyPose {
     let orientation = rotation(root.rotation)
     for i in placements.indices {
       let part = placements[i]
+      if let looks = definition.looks[i] {
+        let now = animation?.values ?? values, set = looks.mapValues { $0.amount(now, at: Float(tick) / 120) }
+        if objects[i].driven != set { objects[i].driven = set }
+      }
       if let motion = animation?.deform(i, definition.inverseBinds) {
         objects[i].deformation = motion
         objects[i].transform = root
