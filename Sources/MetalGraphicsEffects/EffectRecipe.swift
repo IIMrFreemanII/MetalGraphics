@@ -45,19 +45,25 @@ public struct EffectRecipe: Equatable, Sendable {
 }
 
 extension EffectGraph {
+  /// The nodes whose wires lead to a socket.
+  private func leading(to node: EffectNode, _ socket: String) -> [EffectNode] {
+    let ids = Set(wires.filter { $0.to == WiredPort(node.id, socket) }.map(\.from.node))
+    return nodes.filter { ids.contains($0.id) }
+  }
+  /// What lies between Air and Output. Of each kind the first one counts.
+  private var looks: [EffectNode] {
+    guard let output = nodes.first(where: { $0.kind == .output }) else { return [] }
+    return leading(to: output, "looks").filter { !leading(to: $0, "gas").isEmpty }
+  }
+  /// Whether there is neither smoke nor fire to be seen of it yet, as while it is being made: it has no recipe then.
+  public var showsNothing: Bool { !looks.contains { $0.kind == .smokeLook || $0.kind == .fireLook } }
+
   /// Only what is wired up counts: what leads into the Air node, and the looks between Air and Output.
   public func recipe() throws -> EffectRecipe {
     try validate()
-    func leading(to node: EffectNode, _ socket: String) -> [EffectNode] {
-      let ids = Set(wires.filter { $0.to == WiredPort(node.id, socket) }.map(\.from.node))
-      return nodes.filter { ids.contains($0.id) }
-    }
-    guard let output = nodes.first(where: { $0.kind == .output }), let air = nodes.first(where: { $0.kind == .air }) else {
-      throw EffectError("Nothing leads to \"Output\".")
-    }
-    let looks = leading(to: output, "looks").filter { !leading(to: $0, "gas").isEmpty }
+    let looks = looks
     let smoke = looks.first { $0.kind == .smokeLook }, fire = looks.first { $0.kind == .fireLook }, embers = looks.first { $0.kind == .embers }
-    guard smoke != nil || fire != nil else { throw EffectError("Nothing leads to \"Output\".") }
+    guard smoke != nil || fire != nil, let air = nodes.first(where: { $0.kind == .air }) else { throw EffectError("Nothing leads to \"Output\".") }
 
     var weather = AirWeather()
     weather.cooling = air.number("cooling")

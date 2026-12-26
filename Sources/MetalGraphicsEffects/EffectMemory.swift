@@ -92,7 +92,7 @@ public struct AirName: Hashable, Sendable {
 /// When all is full, the pictures that were not shown for the longest time go first. Whole airs take at most half of it. Those that no timeline leads to any more go first, then
 /// every second one, so that a long timeline has them further apart.
 ///
-/// Use it from one thread at a time.
+/// Use it from one thread at a time, but for `wait`.
 public final class EffectMemory {
   private struct Picture {
     var volume: AirVolume?
@@ -199,9 +199,12 @@ public final class EffectMemory {
       (pictures[name]!.packed, pictures[name]!.volume, pictures[name]!.isPacking) = (data, nil, false)
     }
   }
-  /// Waits until all that is being packed is.
+  /// Waits until all that is being packed is. Who works faster than pictures are packed waits now and then, or they fill the memory unpacked and
+  /// others have to go. Any thread may.
+  public func wait() { queue.sync {} }
+  /// Waits, and counts what was packed.
   func settle() {
-    queue.sync {}
+    wait()
     takeIn()
   }
   private func makeRoom() {

@@ -166,8 +166,11 @@ final class EffectTrackTests: XCTestCase {
       small.settle()
     }
     note("\(small.count) pictures in \(small.bytes / 1_000_000) MB of \(limit / 1_000_000)")
+    small.wait()
     small.settle()
     XCTAssertGreaterThan(small.count, 60)
+    XCTAssertEqual([1, 600, 601].map(tight.isKept), [false, true, false], "the oldest is gone, and nobody asked for the last one")
+    XCTAssertEqual((1...600).count(where: tight.isKept), small.count)
     // The newest are there, the oldest are not, and an air is left further back.
     let steps = tight.steps
     try tight.go(to: 595, input: input)
@@ -178,6 +181,7 @@ final class EffectTrackTests: XCTestCase {
 
     small.clear()
     XCTAssertEqual([small.bytes, small.count], [0, 0])
+    XCTAssertFalse(tight.isKept(595))
     try tight.go(to: 152, input: input)
     XCTAssertEqual(tight.burnt(from: 1).count, 600, "what is heard of it stays")
   }

@@ -19,6 +19,14 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### Wires that find their socket
+
+A wire let go over a card of a `NodeGraph` that has several sockets for it joins the first input without a wire; it did nothing there before. A wire that
+was lifted off and is let go over its own card goes back to where it was. `NodeGraphGeometry.target` takes `isFree`.
+
+For effects that are made node by node, `EffectGraph.showsNothing` says that a graph has no recipe yet because nothing leads to Output. For working ahead,
+`EffectTrack.isKept(_:)` says whether a tick is in memory, and `EffectMemory.wait()` waits until all is packed.
+
 ### One graph for effects and operations
 
 `EffectGraph` is a `WiredGraph` of `MetalGraphicsNodes` now, as `GeometryGraph` is. Files are read as before and give the same air; a setting that

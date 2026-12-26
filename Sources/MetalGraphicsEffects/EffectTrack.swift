@@ -200,6 +200,8 @@ public final class EffectTrack {
     }
     return out
   }
+  /// Whether the picture of a tick is in memory.
+  public func isKept(_ tick: Int) -> Bool { names.indices.contains(tick) && memory.has(names[tick]) }
   /// What tells the air at a tick from any other. Nil where nobody has asked for that tick yet.
   public func name(at tick: Int) -> AirName? { names.indices.contains(tick) ? names[tick] : nil }
   /// How the air is that is shown. Without `waiting` it may be that of a few ticks before.

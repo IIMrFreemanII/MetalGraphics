@@ -124,8 +124,8 @@ snapping off (⌘ held while dragging lets a card go free either way).
 | Click the canvas | clears the selection |
 | ⇧-drag the canvas | marquee: selects what it meets |
 | Drag a card | moves the selection, snapped to the 20-point grid (`grid`, `snapsToGrid`); ⌘ held while dragging lets it go free |
-| Drag from an output, or back from an empty input | a dashed wire; dropped within 22 view points of a socket that accepts it (or on a card with exactly one such socket), `.connect`; on empty canvas, `.dropWire` |
-| Drag a linked input | picks its wire up: `.reconnect` onto another input, `.disconnect` onto nothing |
+| Drag from an output, or back from an empty input | a dashed wire; dropped within 22 view points of a socket that accepts it, or on a card that has one (of several inputs the first without a wire), `.connect`; on empty canvas, `.dropWire` |
+| Drag a linked input | picks its wire up: `.reconnect` onto another input, `.disconnect` onto nothing; over its own card it goes back to where it was |
 | Double-click | `.activate` |
 | Drag a group's title bar (or the title floating above it) | moves the group and its cards, snapped; a click selects it |
 | Drag a group's bottom-right corner (18 view points) | resizes it, no smaller than 120 by 80 |
@@ -164,7 +164,7 @@ in place of its rows one dot at each end of the header: the first input's (fille
 is linked) and the first output's. Every wire into it meets at the left dot, every wire out at
 the right one. The header shows how many links it has, in and out, unless it is running. Its dots
 are no sockets to drag from (a wire from it starts from the card when expanded), but a wire
-dropped on it joins its one input that fits, as on any card.
+dropped on it joins an input that fits, as on any card.
 
 ## Run states and previews
 
