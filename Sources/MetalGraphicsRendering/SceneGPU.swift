@@ -1514,7 +1514,7 @@ public final class SceneGPU {
 
   /// Puts what the picture of the sky gives where the shaders find it.
   private func showSkylight(_ scene: RenderScene, _ config: inout StudioConfig, _ slot: FrameSlot) throws {
-    guard let image = scene.world?.image, config.world.y != 0 else { skylight = nil; return }
+    guard let image = scene.world?.image else { skylight = nil; return }
     let sky = try skylight?.image == image.id ? skylight! : Skylight(image.id, device)
     skylight = sky
     slot.use(sky.dome)
@@ -1903,6 +1903,7 @@ public final class SceneGPU {
         // Known only now that the materials are.
         variant = cache.variant
         variant.turned = cache.hasTurned
+        variant.skylit = cache.world.y != 0
         variant.airy = !airs.isEmpty
         variant.burning = airs.contains { $0.volume.fire != nil } || !charred.which.isEmpty
         if variant != StudioVariant() && richStudio[variant] == nil {
@@ -2311,15 +2312,18 @@ struct StudioVariant: Hashable, Sendable {
   var burning = false
   /// Copies that each have a turn and a size of their own.
   var turned = false
+  /// A picture of the sky.
+  var skylit = false
   var withHair: Self {
     var copy = self
     copy.hairy = true
     return copy
   }
-  init(_ kind: Kind = .plain, pictured: Bool = false, soft: Bool = false) {
+  init(_ kind: Kind = .plain, pictured: Bool = false, soft: Bool = false, skylit: Bool = false) {
     self.kind = kind
     self.pictured = pictured
     self.soft = soft
+    self.skylit = skylit
   }
 }
 
@@ -2328,7 +2332,7 @@ func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant: Studio
   base.library = library
   base.name = "studio::" + name
   let values = MTLFunctionConstantValues()
-  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning, turned = variant.turned
+  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning, turned = variant.turned, skylit = variant.skylit
   values.setConstantValue(&layered, type: .bool, index: 0)
   values.setConstantValue(&deep, type: .bool, index: 1)
   values.setConstantValue(&pictured, type: .bool, index: 2)
@@ -2337,6 +2341,7 @@ func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant: Studio
   values.setConstantValue(&airy, type: .bool, index: 5)
   values.setConstantValue(&burning, type: .bool, index: 6)
   values.setConstantValue(&turned, type: .bool, index: 7)
+  values.setConstantValue(&skylit, type: .bool, index: 8)
   let result = MTL4SpecializedFunctionDescriptor()
   result.functionDescriptor = base
   result.constantValues = values

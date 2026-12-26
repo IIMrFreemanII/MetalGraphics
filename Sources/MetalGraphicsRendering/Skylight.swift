@@ -17,7 +17,7 @@ final class Skylight {
       let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
       func kernel(_ name: String) throws -> any MTLComputePipelineState {
         let descriptor = MTL4ComputePipelineDescriptor()
-        descriptor.computeFunctionDescriptor = studioFunction(name, library, StudioVariant(pictured: true))
+        descriptor.computeFunctionDescriptor = studioFunction(name, library, StudioVariant(pictured: true, skylit: true))
         return try compiler.makeComputePipelineState(descriptor: descriptor)
       }
       paint = try kernel("studioPaint")

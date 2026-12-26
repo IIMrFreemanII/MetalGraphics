@@ -95,6 +95,8 @@ constant bool PICTURED [[function_constant(2)]];
 constant bool SOFT [[function_constant(3)]];
 // Set for a scene with copies that each have a turn and a size of their own.
 constant bool TURNED [[function_constant(7)]];
+// Set for a scene with a picture of the sky.
+constant bool SKYLIT [[function_constant(8)]];
 // Such a copy has two entries among the places: its place and its object, then its turn, a quaternion as long as
 // the root of its size. Its number has this bit; any other thing that a ray meets is named by its object.
 constant uint TURN=0x40000000u;
@@ -331,7 +333,7 @@ static float3 painted(float3 d,float turn,constant Config& c,device const Images
  return mapRGB(pixels,uint4(c.world.xyz,0),at);
 }
 static float3 env(float3 d, constant Config& c,device const Images& pixels) {
- if (c.world.y) return c.sky.x*painted(d,c.sky.y,c,pixels);
+ if (SKYLIT) return c.sky.x*painted(d,c.sky.y,c,pixels);
  return c.sky.x*mix(float3(0.09f,0.1f,0.13f),float3(0.68f,0.79f,1.0f),saturate(d.y*0.5f+0.5f));
 }
 constexpr sampler DOME(filter::linear,mip_filter::linear);
@@ -345,18 +347,17 @@ static float3 softened(float3 d,float rough,constant Config& c) {
 static float softness(float rough) { return saturate((rough-0.035f)/0.065f); }
 // The sky's light on a surface that faces `n`, on average from all sides. It comes from two thirds up, and there the plain sky has just the mean light,
 // since it grows evenly from below to above.
-static float3 skylight(float3 n,constant Config& c,device const Images& pixels) { return c.world.y ? softened(n,1,c) : env(n*(2/3.f),c,pixels); }
+static float3 skylight(float3 n,constant Config& c,device const Images& pixels) { return SKYLIT ? softened(n,1,c) : env(n*(2/3.f),c,pixels); }
 // The sun in a picture of the sky, a lamp without power if there is none: for what does not meet it with rays.
 static Light sunlight(constant Config& c) {
- Light l=*c.sun;
- l.dir.xyz=float3(l.dir.x*c.heading.x+l.dir.z*c.heading.y,l.dir.y,l.dir.z*c.heading.x-l.dir.x*c.heading.y);
- l.power.w*=c.sky.x;
- return l;
+ float3 d=c.sun->dir.xyz;
+ float4 power=c.sun->power;
+ return {float4(0),float4(d.x*c.heading.x+d.z*c.heading.y,d.y,d.z*c.heading.x-d.x*c.heading.y,0),float4(power.xyz,power.w*c.sky.x),float4(c.sun->params.x,0,1,0)};
 }
-// The lamps, and that sun after them.
-static uint lamps(constant Frame& f,constant Config& c) { return f.counts.x+(c.world.y ? 1 : 0); }
+// The lamps, and that sun after them if there is one.
+static uint lamps(constant Frame& f,constant Config& c) { return f.counts.x+(SKYLIT && c.sun->power.w>0 ? 1 : 0); }
 static Light lamp(uint i,constant Frame& f,constant Config& c) {
- if(i>=f.counts.x) return sunlight(c);
+ if(SKYLIT && i>=f.counts.x) return sunlight(c);
  return f.lights[i];
 }
 // The last six are set by `dress`: the bumped normal under the coat, the way of the grain, then
@@ -1314,7 +1315,7 @@ static float3 lean(float3 d,float3 n,float rough) {
 // The sky's light that a surface sends to a viewer at `v` as its shine, on average over where that comes from. `d` is where a mirror would show.
 static float3 gathered(float3 d,float3 v,float3 n,float rough,float3 f0,constant Config& c,device const Images& pixels) {
  // The plain sky has just the mean light at the mean side.
- if(!c.world.y) return env(lean(d,n,rough),c,pixels);
+ if(!SKYLIT) return env(lean(d,n,rough),c,pixels);
  float soft=softness(rough);
  if(soft<=0) return env(d,c,pixels);
  // The flatter it is seen, the more a shine is drawn out towards the viewer and away. So a copy is as blurred as the shine is across, and three
@@ -1391,7 +1392,7 @@ static Haze lit(Gone g,float3 o,float3 d,constant Frame& f,constant Config& c,de
  if(g.sum<0.001f) return {float3(0),1,g.fire};
  float3 p=o+d*(g.at/g.sum), n=g.n/max(length(g.n),1e-5f);
  // Light goes about in it so much that the far side is not dark.
- float3 up=normalize(n+float3(0,0.5f,0)), light=c.world.y ? softened(up,1,c) : env(up,c,pixels);
+ float3 up=normalize(n+float3(0,0.5f,0)), light=SKYLIT ? softened(up,1,c) : env(up,c,pixels);
  for(uint i=0;i<lamps(f,c);i++) {
   Light l=lamp(i,f,c);
   float3 wi=l.dir.xyz, power=linearRGB(l.power.xyz)*l.power.w;
@@ -1653,12 +1654,9 @@ static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit
  }
  return total;
 }
-static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false,bool roughly=false,
- uint open=0) {
- float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly,open) : 0, glint=0;
- // The rays of a still find the sun in a picture of the sky by themselves.
- for(uint i=0, most=preview ? lamps(f,c) : f.counts.x;i<most;i++) {
-  Light l=lamp(i,f,c);
+// Adds the light of one lamp. `sun` is set for the one in a picture of the sky.
+static void shed(thread float3& total,Light l,bool sun,instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,
+ bool last) {
   uint samples=preview && l.pk.w==3 ? 9 : 1;
   float fog=-1;
   for(uint sample=0;sample<samples;sample++) {
@@ -1698,18 +1696,13 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
     eval.rough=min(1.f,sqrt(sqrt(a*a+patch*0.36f)));
     if(LAYERED) { float k=m.coatRough*m.coatRough; eval.coatRough=min(1.f,sqrt(sqrt(k*k+patch*0.36f))); }
   }
-  float3 sun=float3(1,1,0);
-  if(preview && i>=f.counts.x) {
+  float3 shine=float3(1,1,0);
+  if(sun) {
+   if(LAYERED) { eval.rough=mix(m.rough,m.frost,m.trans); eval.albedo*=1-m.trans; }
    // What is smooth mirrors it with the rest of the picture.
-   sun=float3(softness(m.rough),LAYERED ? softness(m.coatRough) : 1,l.params.x);
-   if(LAYERED && m.trans>0) {
-    // Glass shows no lamps, but this one belongs to the sky that it mirrors.
-    Mat frosted=m;
-    frosted.albedo=0; frosted.rough=mix(m.rough,m.frost,m.trans);
-    glint+=power*layered(frosted,hit.n,v,wi,false,pdf,float3(softness(frosted.rough),sun.yz));
-   }
+   shine=float3(softness(eval.rough),LAYERED ? softness(m.coatRough) : 1,l.params.x);
   }
-  float3 brdf=LAYERED ? layered(eval,hit.n,v,wi,!preview,pdf,sun) : bsdf(eval,hit.n,v,wi,pdf,sun);
+  float3 brdf=LAYERED ? layered(eval,hit.n,v,wi,!preview,pdf,shine) : bsdf(eval,hit.n,v,wi,pdf,shine);
   float mis=1;
   if(!preview && !last && l.pk.w==3) {
     float lightPDF=dist*dist/(l.params.x*l.params.y*max(1e-6f,dot(-wi,l.dir.xyz)));
@@ -1718,8 +1711,15 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
   // `layered` has the cosine in it.
   total+=LAYERED ? brdf*power*mis/float(samples) : brdf*power*nl*mis/float(samples);
   }
- }
- return total*(1-m.trans)+glint*m.trans;
+}
+static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false,bool roughly=false,
+ uint open=0) {
+ float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly,open) : 0;
+ for(uint i=0;i<f.counts.x;i++) shed(total,f.lights[i],false,scene,f,hit,m,v,c,seed,preview,last);
+ total*=1-m.trans;
+ // The rays of a still find the sun in a picture of the sky by themselves. Glass shows no lamps, but this one belongs to the sky that it mirrors.
+ if(SKYLIT && preview && c.sun->power.w>0) shed(total,sunlight(c),true,scene,f,hit,m,v,c,seed,true,last);
+ return total;
 }
 
 // Light straight from the lamps onto a hair, as much of it as goes on to where the ray came from.
@@ -1868,8 +1868,8 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
   // Glass mirrors as its frost lets it.
   Mat mirror=m;
   if(LAYERED) mirror.rough=mix(m.rough,m.frost,m.trans);
-  float3 reflected=gathered(d,view,bumped,mirror.rough,F0(mirror),c,pixels), sharp=env(d,c,pixels);
-  if(LAYERED && c.world.y && m.coat>0) sharp=gathered(d,view,n,m.coatRough,float3(0.04f),c,pixels);
+  float3 reflected=gathered(d,view,bumped,mirror.rough,F0(mirror),c,pixels), sharp=0;
+  if(LAYERED && m.coat>0) sharp=SKYLIT ? gathered(d,view,n,m.coatRough,float3(0.04f),c,pixels) : env(d,c,pixels);
   // The surface hides what the side of a bump would mirror from below it.
   float clear=1;
   if(LAYERED && m.coat<=0) {
@@ -1903,7 +1903,7 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
    if(m.trans>0.01f) {
     // What stands behind the glass, straight through. Frost blurs it into the light around it.
     float3 seen=env(-view,c,pixels);
-    if(c.world.y && m.frost>0) {
+    if(SKYLIT && m.frost>0) {
      // Going in and out by a rough side turns light about a third as far as such a side does that mirrors it.
      Mat pane={float3(1),float3(0),0.6f*m.frost,1,0,1.5f};
      Light l=sunlight(c);
@@ -2411,7 +2411,7 @@ kernel void studioSides(constant Config& c [[buffer(9)]],device const Images& pi
   float z=(k+0.5f)/256, r=sqrt(1-z*z), a=2.3999632f*k;
   float3 d=abs(float3(r*cos(a),r*sin(a),z))*sign(corner(i));
   // Something small and bright in a picture may lie between two of them.
-  sum+=c.world.y ? softened(d,0.3f,c) : env(d,c,pixels);
+  sum+=SKYLIT ? softened(d,0.3f,c) : env(d,c,pixels);
  }
  c.sides[i]=float4(sum/256,1);
 }
