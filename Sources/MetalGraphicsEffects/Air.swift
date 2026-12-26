@@ -84,9 +84,14 @@ public struct AirSource: Equatable, Sendable {
   public var fuel: Float
   /// Whether something keeps its fuel alight, as a pilot flame does.
   public var isLit: Bool
+  /// Metres a second with which lumps of its gas are thrown apart, to all sides, as by an explosion. While there is such a source, the air goes in short steps.
+  public var thrown: Float
+  /// The sparks that fly out of it.
+  public var sparks: AirSparks?
 
   public init(shape: AirShape, position: SIMD3<Float> = .zero, rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1),
-              smoke: Float = 0, heat: Float = 0, speed: SIMD3<Float> = .zero, uneven: Float = 0, fuel: Float = 0, isLit: Bool = true) {
+              smoke: Float = 0, heat: Float = 0, speed: SIMD3<Float> = .zero, uneven: Float = 0, fuel: Float = 0, isLit: Bool = true, thrown: Float = 0,
+              sparks: AirSparks? = nil) {
     self.shape = shape
     self.position = position
     self.rotation = rotation
@@ -96,6 +101,8 @@ public struct AirSource: Equatable, Sendable {
     self.uneven = uneven
     self.fuel = fuel
     self.isLit = isLit
+    self.thrown = thrown
+    self.sparks = sparks
   }
 
   /// What a burner stands on: a plate of the same form right under it, at least a cell thick. Air then gets to its gas only from above and from the sides.
@@ -110,6 +117,28 @@ public struct AirSource: Equatable, Sendable {
     case .field(let field): (under, up) = (.box(half: [0.5 * (field.end.x - field.origin.x), half, 0.5 * (field.end.z - field.origin.z)]), -field.origin.y)
     }
     return AirObstacle(shape: under, position: position - rotation.act([0, up + half, 0]), rotation: rotation)
+  }
+}
+
+/// Bits of hot metal and burning grains that fly out of a source. The air slows them, they fall and bounce, and cool from yellow to dark red until they go out.
+public struct AirSparks: Codable, Equatable, Sendable {
+  /// How many come out in a second.
+  public var rate: Float
+  /// Metres a second with which most of them fly. Some are half as fast, and a few half as fast again.
+  public var speed: Float
+  /// Where they fly to, along the axes of the world. Zero for all sides.
+  public var way: SIMD3<Float>
+  /// How far they spread around that way: 0 for a thin jet, 1 for all sides.
+  public var spread: Float
+  /// Millimetres across. Large ones fly farther and glow longer.
+  public var size: Float
+
+  public init(rate: Float, speed: Float = 12, way: SIMD3<Float> = .zero, spread: Float = 1, size: Float = 0.6) {
+    self.rate = rate
+    self.speed = speed
+    self.way = way
+    self.spread = spread
+    self.size = size
   }
 }
 

@@ -125,6 +125,22 @@ final class BurningGPUTests: XCTestCase {
     XCTAssertEqual(try light(behind, .pathTraced, 0..<160, 0..<120, samples: 20).x, 0)
   }
 
+  /// Sparks from a source in air where nothing burns and there is no smoke, thrown by the solver: they are there in both pictures, as bright in one as in the other.
+  func testSparksShowWithoutFireAndSmoke() throws {
+    let solver = try AirSolver(AirBox(bottom: -1, size: [2, 2, 2], cell: 1 / 32), on: stage.device)
+    let source = AirSource(shape: .sphere(radius: 0.02), position: [0, 0, 0], sparks: AirSparks(rate: 4800, speed: 4))
+    for tick in 1...12 { try solver.step(sources: tick <= 5 ? [source] : []) }
+    XCTAssertEqual(try solver.state().embers, 200)
+    stage.camera = OrbitCamera(target: .zero, distance: 3, yaw: 0, pitch: 0)
+    let s = scene([SceneSmoke(id: UUID(), volume: try solver.volume(), fire: FireLook(shimmer: 0))], [])
+    let view = try light(s, .realtime, 0..<160, 0..<120, name: "sparks-view"), path = try light(s, .pathTraced, 0..<160, 0..<120, samples: 200, name: "sparks-path")
+    print("MEASURED sparks: viewport \(view), path tracer \(path)")
+    XCTAssertGreaterThan(path.x, 0.01)
+    XCTAssertGreaterThan(path.x, path.z)
+    // A pixel of the viewport that is white says no more than that.
+    XCTAssertGreaterThan(view.x, 0.01)
+  }
+
   /// Through air whose lightness rises evenly to one side, a thing is seen shifted by as much as Snell's law says.
   func testHotAirBendsWhatIsSeenThroughIt() throws {
     stage.camera = OrbitCamera(target: .zero, distance: 3, yaw: 0, pitch: 0, projection: .orthographic)

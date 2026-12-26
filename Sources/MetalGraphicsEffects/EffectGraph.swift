@@ -56,6 +56,54 @@ extension EffectGraph {
     ])
   }
 
+  /// The ready effect of + Add ▸ Effect ▸ Explosion: a kilogram of petrol that goes off half a second after the start. The room is that of its fireball and the cloud that rises from it.
+  public static var explosion: EffectGraph {
+    EffectGraph(nodes: [
+      EffectNode(id: "burst", kind: .burst),
+      EffectNode(id: "wind", kind: .wind, settings: ["wind": .vector([0.3, 0, 0]), "gusts": .number(0.3)], position: [0, 120]),
+      EffectNode(id: "turbulence", kind: .turbulence, settings: ["strength": .number(2), "size": .number(0.8), "swirl": .number(3)], position: [0, 240]),
+      EffectNode(id: "objects", kind: .objects, position: [0, 360]),
+      EffectNode(id: "air", kind: .air, settings: ["cell": .number(0.1), "fine": .number(0.04), "size": .vector([12, 14, 12]), "cooling": .number(0.2)], position: [220, 120]),
+      EffectNode(id: "fireLook", kind: .fireLook, settings: ["blue": .number(0)], position: [440, 60]),
+      EffectNode(id: "sparks", kind: .sparks, settings: ["amount": .number(600), "speed": .number(18)], position: [440, 180]),
+      EffectNode(id: "smokeLook", kind: .smokeLook, settings: ["color": .vector([0.2, 0.19, 0.18])], position: [440, 300]),
+      EffectNode(id: "output", kind: .output, position: [660, 140]),
+    ], wires: [
+      WiredLink(.init("burst", "out"), .init("air", "sources")),
+      WiredLink(.init("wind", "out"), .init("air", "forces")),
+      WiredLink(.init("turbulence", "out"), .init("air", "forces")),
+      WiredLink(.init("objects", "out"), .init("air", "forces")),
+      WiredLink(.init("air", "gas"), .init("fireLook", "gas")),
+      WiredLink(.init("air", "gas"), .init("sparks", "gas")),
+      WiredLink(.init("air", "gas"), .init("smokeLook", "gas")),
+      WiredLink(.init("fireLook", "look"), .init("output", "looks")),
+      WiredLink(.init("sparks", "look"), .init("output", "looks")),
+      WiredLink(.init("smokeLook", "look"), .init("output", "looks")),
+    ])
+  }
+
+  /// The ready effect of + Add ▸ Effect ▸ Sparks: a jet of them, as from a grinder, with a wisp of smoke.
+  public static var sparks: EffectGraph {
+    EffectGraph(nodes: [
+      EffectNode(id: "point", kind: .point, settings: ["radius": .number(0.02), "smoke": .number(0.004), "heat": .number(0.05), "speed": .vector([0.5, 0.2, 0])]),
+      EffectNode(id: "wind", kind: .wind, settings: ["wind": .vector([0.1, 0, 0]), "gusts": .number(0.3)], position: [0, 120]),
+      EffectNode(id: "objects", kind: .objects, position: [0, 240]),
+      EffectNode(id: "air", kind: .air, settings: ["cell": .number(0.03), "fine": .number(0.015), "size": .vector([4, 2, 3])], position: [220, 80]),
+      EffectNode(id: "sparks", kind: .sparks, settings: ["amount": .number(700), "speed": .number(9), "size": .number(0.3), "way": .vector([1, 0.35, 0]), "spread": .number(0.18)],
+                 position: [440, 60]),
+      EffectNode(id: "smokeLook", kind: .smokeLook, position: [440, 180]),
+      EffectNode(id: "output", kind: .output, position: [660, 100]),
+    ], wires: [
+      WiredLink(.init("point", "out"), .init("air", "sources")),
+      WiredLink(.init("wind", "out"), .init("air", "forces")),
+      WiredLink(.init("objects", "out"), .init("air", "forces")),
+      WiredLink(.init("air", "gas"), .init("sparks", "gas")),
+      WiredLink(.init("air", "gas"), .init("smokeLook", "gas")),
+      WiredLink(.init("sparks", "look"), .init("output", "looks")),
+      WiredLink(.init("smokeLook", "look"), .init("output", "looks")),
+    ])
+  }
+
   /// The ready effect of + Add ▸ Effect ▸ Campfire: a small flame that lights a pile of wood low at one side, and the wood, which burns down to coals in about a
   /// minute. The wood is the object that is given, or all that is marked to burn.
   public static func campfire(wood: UUID? = nil, lighting: SIMD3<Float>) -> EffectGraph {

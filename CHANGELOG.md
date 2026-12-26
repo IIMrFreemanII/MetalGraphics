@@ -19,6 +19,15 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### Fireballs and sparks
+
+`AirSource.thrown` throws fuel apart as an explosion does, and `AirSource.sparks` (`AirSparks`) lets sparks fly that fall, bounce and cool. The nodes **Burst** and **Sparks**,
+and the ready graphs `EffectGraph.explosion` and `EffectGraph.sparks`; `EffectRecipe.sparks`, and `starts` and `thrown` of its sources. Pictures that an
+`EffectStore` kept are worked out anew. In the viewport a fire full of soot now lights what is around it from its outside, as in the path tracer: before,
+its own smoke swallowed nearly all of that. `docs/Effects.md` ▸ Fireballs and sparks.
+
+**Breaking:** `EffectNodeKind` has the new cases `burst` and `sparks`, which a `switch` over it has to name.
+
 ### Hair that grows on an object
 
 `SceneObject.groom` (`SceneGroom`) plants and styles hair on another object by a graph of nodes, and `GroomRoom` works it out and takes it along

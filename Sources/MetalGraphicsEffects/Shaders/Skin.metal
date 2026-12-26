@@ -27,7 +27,9 @@ struct Burnt { float heat[LAYERS],water[LAYERS],wood[LAYERS]; float light,gone,g
 struct Body { float4 place,turn,speed,spin,is; };
 // What a step finds out about all skin together. One ember of each slot is born, and one place pops: that whose number is the highest.
 struct Sparks { atomic_uint born[BORN]; atomic_uint pop,loud,embers,hottest,wood,glowing,gas,spare; };
-struct Ember { float4 at,speed; };  // its thousands of kelvins in at.w, 0 without one, and how fast it falls through still air in speed.w
+// Its thousands of kelvins in at.w, 0 without one, and how fast it falls through still air in speed.w. Below 0 that is of a spark, which is heavier: a bit of hot metal or a grain
+// that burns.
+struct Ember { float4 at,speed; };
 
 // The air has four numbers for each cell beside skin: how much skin there is, how much it glows, and the gas and the warmth that it gives. They are whole numbers, so that it
 // does not matter in which order they are added up.
@@ -222,6 +224,57 @@ kernel void burnSkin(In v [[texture(0)]],In smoke [[texture(1)]],In props [[text
   }
 }
 
+// The sparks of a source in a step: where it is and how large, which way they fly and how far around it, how fast, their size in millimetres, and which of the row they are.
+struct Shower { Solid shape; float4 way,how; uint4 which; };
+kernel void throwSparks(constant Step& u [[buffer(0)]],constant Shower& s [[buffer(1)]],device Ember* embers [[buffer(4)]],uint i [[thread_position_in_grid]]) {
+  uint n=s.which.x+i;
+  // They take the places of the embers from the other end.
+  uint slot=EMBERS-1-n%EMBERS;
+  float r[8];
+  for(uint k=0;k<8;k++) r[k]=chance(uint3(n,s.which.y,20+k));
+  float c=1-2*r[0], a=6.2831853f*r[1], sine=sqrt(max(1-c*c,0.f));
+  float3 any=float3(sine*cos(a),c,sine*sin(a)), at=any*pow(r[2],1/3.f)*s.shape.size.w, out=any;
+  // From somewhere in the source. To all sides, each flies on the way from its middle.
+  if(outside(s.shape,s.shape.place.xyz+at)>0) at*=0.3f;
+  if(length_squared(s.way.xyz)>0) {
+    float a=6.2831853f*r[3], d=1-2*r[4], flat=sqrt(max(1-d*d,0.f));
+    out=normalize(s.way.xyz+s.way.w*float3(flat*cos(a),d,flat*sin(a))*1.0001f);
+  }
+  // How fast one falls through still air goes with the root of its size: 7 m/s for steel of 0.6 mm.
+  float size=s.how.y*(0.5f+r[5]*r[5]*1.5f);
+  embers[slot]={float4(s.shape.place.xyz+at,1.75f+0.35f*r[6]),float4(out*s.how.x*(0.5f+0.5f*(r[7]+r[3])),-9.1f*sqrt(size))};
+}
+// Its weight lets a spark fly far, and what stops it grows with the square of its speed.
+static Ember fly(Ember e,In v,device const Solid* solids,constant Step& u) {
+  float dt=u.wind.w, falls=-e.speed.w;
+  float3 way=e.speed.xyz, p=e.at.xyz;
+  uint many=u.count.z, all=many>=32 ? ~0u : (1u<<many)-1;
+  // In steps so short that it does not get through a wall.
+  int parts=clamp(int(ceil(length(way)*dt/0.03f)),1,8);
+  float part=dt/parts;
+  for(int k=0;k<parts;k++) {
+    float3 air=speed(v,room(u,v),(p-u.box.xyz)/u.box.w)+u.wind.xyz, to=way-air;
+    way=air+to/(1+part*9.81f*length(to)/(falls*falls));
+    way.y-=part*9.81f;
+    p+=part*way;
+    float in=meet(solids,all,p,u).away-0.002f;
+    if(in<0) {
+      const float d=0.003f;
+      float3 out=normalize(float3(meet(solids,all,p+float3(d,0,0),u).away,meet(solids,all,p+float3(0,d,0),u).away,meet(solids,all,p+float3(0,0,d),u).away)-in-0.002f+float3(0,1e-6f,0));
+      p-=in*out;
+      float hits=dot(way,out);
+      if(hits<0) way=0.75f*(way-hits*out)-0.45f*hits*out;
+    }
+    if((u.cells.w&4) && p.y<u.box.y+0.002f) { p.y=u.box.y+0.002f; way=float3(0.75f*way.x,way.y<-0.3f ? -0.45f*way.y : 0,0.75f*way.z); }
+    if(any(p<u.box.xyz) || any(p>u.box.xyz+float3(u.cells.xyz)*u.box.w)) { e.at.w=0; break; }
+  }
+  // From yellow to dark red, the larger the slower. Then it is seen no more.
+  float left=0.6f+(e.at.w-0.6f)*exp(-dt*6/falls);
+  e.at=float4(p,e.at.w<=0 || left<0.85f ? 0 : left);
+  e.speed.xyz=way;
+  return e;
+}
+
 // Embers fly with the air as far as their weight lets them, bounce off what they hit, and go out as they cool.
 kernel void moveEmbers(In v [[texture(0)]],constant Step& u [[buffer(0)]],device const Skin* skin [[buffer(1)]],device const Solid* solids [[buffer(2)]],device const Body* bodies [[buffer(3)]],
   device Ember* embers [[buffer(4)]],device Sparks& sparks [[buffer(6)]],uint i [[thread_position_in_grid]]) {
@@ -247,7 +300,8 @@ kernel void moveEmbers(In v [[texture(0)]],constant Step& u [[buffer(0)]],device
       e.speed=pops ? float4((out+0.7f*any+float3(0,0.4f,0))*(0.8f+min(loud,2.5f)),0.4f+1.8f*size*size) : float4(0.4f*out+0.4f*any+float3(0,0.4f,0),0.35f+1.1f*size*size);
     }
   }
-  if(e.at.w>0) {
+  if(e.at.w>0 && e.speed.w<0) e=fly(e,v,solids,u);
+  else if(e.at.w>0) {
     float3 p=e.at.xyz, q=(p-u.box.xyz)/u.box.w;
     if(any(q<0) || any(q>float3(u.cells.xyz))) e.at.w=0;
     else {

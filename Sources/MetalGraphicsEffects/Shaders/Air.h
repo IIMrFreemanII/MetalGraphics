@@ -26,7 +26,7 @@ struct Block { int4 at; int4 of; };
 // The kind in place.w: 0 ball, 1 box, 2 capsule, 3 cylinder, 4 any other form; its reach in size.w. Then for a form the first place of its field and the metres from one
 // to the next, the last place, and how many there are, all seen from its middle.
 struct Solid { float4 place,turn,size,speed,spin,low,high,many; texture3d<float> field; };
-struct Source { Solid shape; float4 gives,burns; };   // soot and warmth of a step where it is full, and how uneven; fuel of a step, and whether it is lit
+struct Source { Solid shape; float4 gives,burns; };   // soot and warmth of a step where it is full, and how uneven; fuel of a step, whether it is lit, how fast it is thrown apart, and which way each lump goes
 // For each place in the pressure: its 27 neighbours, itself among them, then where its weights are.
 constant uint OPEN=0xffffffff, HELD=1u<<28, PLACE=HELD-1;
 struct Near { uint of[27]; int weights; };
