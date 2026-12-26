@@ -71,6 +71,12 @@ Curves and remaking: a list can start from a `curve`; `sweep`, `revolve` and `lo
 **Breaking:** `OperationGroup` has `curves` and `remake`, `OperationKind` the steps above, and `WiredSetting.Kind` has `places`: any number of
 points. A `switch` over them needs the new cases.
 
+Breaking: the step `fracture` cuts a closed shape in pieces that fit together again (`PolyMesh.pieces()`, `pieceCount`), and
+`RigidSettings.bond` holds bodies together as one until something hits them (`RigidWorld.broken(_:)`, `RigidPose.isHeld`). `RigidShape.isSolid` says whether points can be a hull. `RigidShape.convex(fitting:corners:)` finds a hull with few corners for a mesh. Convex hulls meet
+in about a third of the time, and fall a little differently than before. Lists of a mesh's values should ask `PolyMesh.namedColumns`: `columns` may also hold how corners shade.
+**Breaking:** `OperationGroup` has `break`, `OperationKind` has `fracture`. A vehicle leaves what is held together to the rigid bodies.
+`RigidWorld.count` counts one more for each group that is held.
+
 ### Tables, menus and fields
 
 - `TableColumn.headerColor(_:)` and `.onHeaderTap(_:)`: a coloured title, and a click on it where the column does not sort.

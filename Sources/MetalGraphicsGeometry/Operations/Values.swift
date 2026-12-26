@@ -155,7 +155,7 @@ extension PolyMesh {
     guard let other = x.other else { throw GeometryFault("Choose the other object.") }
     guard !other.isEmpty else { throw GeometryFault("The other object has no faces.") }
     let wanted = x.text("column"), topology = PolyTopology(self)
-    let names = wanted.isEmpty ? other.columns.keys.sorted().filter { other.columns[$0]!.domain != .edge } : [wanted]
+    let names = wanted.isEmpty ? other.namedColumns.filter { other.columns[$0]!.domain != .edge } : [wanted]
     guard !names.isEmpty else { throw GeometryFault("The other object has no values.") }
     let surface = Distance(other), theirs = PolyTopology(other)
     var nearest = [PolyDomain: [(corners: SIMD3<Int32>, share: SIMD3<Float>, place: SIMD3<Float>)]]()
@@ -175,7 +175,7 @@ extension PolyMesh {
     return try names.map { name in
       if name == "position" { return (name, PolyColumn(.point, .vector, try find(.point).flatMap { [$0.place.x, $0.place.y, $0.place.z] })) }
       guard let column = other.columns[name] else {
-        let known = other.columns.keys.sorted().map { "\"\($0)\"" }.joined(separator: ", ")
+        let known = other.namedColumns.map { "\"\($0)\"" }.joined(separator: ", ")
         throw GeometryFault("The other object has no values \"\(name)\"\(known.isEmpty ? "." : ", only \(known).")")
       }
       guard column.domain != .edge else { throw GeometryFault("Values of edges cannot be taken over.") }

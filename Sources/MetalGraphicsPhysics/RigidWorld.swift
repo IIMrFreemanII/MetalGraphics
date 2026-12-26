@@ -6,6 +6,8 @@ import simd
 public struct RigidPose: Sendable {
   public let position, velocity, angular: SIMD3<Float>
   public let rotation: simd_quatf
+  /// Still in one piece with others (`RigidBond`).
+  public let isHeld: Bool
 }
 public struct RigidFrame: Sendable {
   public let version: UUID
@@ -33,7 +35,10 @@ public struct RigidCheckpoint {
 public final class RigidWorld {
   public private(set) var version = UUID()
   private var events = [R4]()
+  /// Bodies, with those that stand for a group that is held together after all others.
   public let count, duration: Int
+  /// The groups that are held together.
+  public let bonds: [UUID]
   public private(set) var through = 0, retries = 0, submissions = 0, dispatches = 0
   public private(set) var rowCapacity: Int
   public private(set) var waitMilliseconds = 0.0
@@ -56,14 +61,15 @@ public final class RigidWorld {
     _ bodies: [RigidBody], gravity: SIMD3<Float> = [0, -9.81, 0], iterations: Int = 12,
     duration: Int = 720, initialCapacity: Int = 8, drives: [RigidDrive] = []
   ) throws {
-    let input = try RigidInput(bodies)
+    let input = try RigidInput(bodies, free: Set(drives.flatMap { [$0.body, $0.partner ?? $0.body] }))
     guard (1...720).contains(duration), (1...64).contains(iterations),
       (1...4096).contains(initialCapacity),
       length(gravity) < 10000, input.jointCount <= 16384, input.events.count <= 131072
     else { throw ComputeError.invalidBatch }
     let schedule = try RigidDrivePlan(drives, bodies, duration)
     driveCount = drives.count
-    count = bodies.count
+    count = bodies.count + input.bonds.count
+    bonds = input.bonds
     self.duration = duration
     rowCapacity = initialCapacity
     jointCount = input.jointCount
@@ -86,7 +92,7 @@ public final class RigidWorld {
       0, 0, 0, UInt32(n), UInt32(initialCapacity), UInt32(jointCount),
       UInt32(input.events.count / 2), UInt32(iterations), input.diameter.bitPattern,
       gravity.x.bitPattern, gravity.y.bitPattern, gravity.z.bitPattern, UInt32(driveCount),
-      UInt32(schedule.colors), UInt32(schedule.padStorage),
+      UInt32(schedule.colors), UInt32(schedule.padStorage), UInt32(input.bonds.count),
     ]
     func upload<T>(_ values: [T], length: Int = 0) throws {
       let buffer = try allocate(max(length, values.count * MemoryLayout<T>.stride))
@@ -160,7 +166,7 @@ public final class RigidWorld {
     }
     var append = [R4]()
     for (i, event) in batch {
-      guard (0..<count).contains(i), p[i].w > 0, (tick..<duration).contains(event.tick),
+      guard (0..<count).contains(i), p[i].w != 0, (tick..<duration).contains(event.tick),
         length(event.impulse) < 1e6, length(event.lever) < 1e5
       else { throw ComputeError.invalidBatch }
       append += [R4(event.impulse, Float(i)), R4(event.lever, Float(event.tick))]
@@ -341,6 +347,19 @@ public final class RigidWorld {
     let p = (data.buffer.contents() + data.offset).assumingMemoryBound(to: R4.self)
     return pose(p,index)
   }
+  /// The tick from which a group is no longer held together, as far as it has been worked out.
+  public func broken(_ group: UUID) -> Int? {
+    guard let k = bonds.firstIndex(of: group) else { return nil }
+    let p = buffers[1].contents().assumingMemoryBound(to: R4.self), body = count - bonds.count + k
+    func isWhole(_ tick: Int) -> Bool { p[4 * count * tick + body].w > 0 }
+    guard !isWhole(through) else { return nil }
+    var from = 0, to = through
+    while from < to {
+      let middle = (from + to) / 2
+      if isWhole(middle) { from = middle + 1 } else { to = middle }
+    }
+    return from
+  }
   public func evaluate(at tick: Int) throws -> RigidFrame {
     let data = try poseBuffer(at: tick)
     let p = (data.buffer.contents() + data.offset).assumingMemoryBound(to: R4.self)
@@ -354,6 +373,6 @@ public final class RigidWorld {
     func xyz(_ v: R4) -> R3 { R3(v.x, v.y, v.z) }
     return RigidPose(
       position: xyz(p[i]), velocity: xyz(p[i + 2 * count]), angular: xyz(p[i + 3 * count]),
-      rotation: simd_quatf(vector: p[i + count]))
+      rotation: simd_quatf(vector: p[i + count]), isHeld: p[i].w < 0)
   }
 }

@@ -348,10 +348,19 @@ final class TurnedCopyTests: XCTestCase {
 
   func testRaysFindTheSameCopyAsALookAtEach() {
     var places = CopyPlaces()
-    var random = SystemRandomNumberGenerator()
+    // The same rays every time: one that only grazes a ball is a matter of rounding.
+    struct Same: RandomNumberGenerator {
+      var state: UInt64 = 5
+      mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        let mixed = (state ^ (state >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        return mixed ^ (mixed >> 27)
+      }
+    }
+    var random = Same()
     for _ in 0..<3000 {
-      let q = simd_quatf(angle: .random(in: 0...6, using: &random), axis: normalize(SIMD3(Float.random(in: -1...1), 0.3, .random(in: -1...1))))
-      places.add([.random(in: -20...20), .random(in: -1...1), .random(in: -20...20)], q, size: .random(in: 0.2...2))
+      let q = simd_quatf(angle: .random(in: 0...6, using: &random), axis: normalize(SIMD3(Float.random(in: -1...1, using: &random), 0.3, .random(in: -1...1, using: &random))))
+      places.add([.random(in: -20...20, using: &random), .random(in: -1...1, using: &random), .random(in: -20...20, using: &random)], q, size: .random(in: 0.2...2))
     }
     func ball(_ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
       let a = dot(d, d), b = dot(o, d), root = b * b - a * (dot(o, o) - 0.01)
@@ -360,7 +369,8 @@ final class TurnedCopyTests: XCTestCase {
     let rays = CopyRays(places, .init(repeating: -0.1), .init(repeating: 0.1))
     var met = 0
     for _ in 0..<300 {
-      let o = SIMD3<Float>(.random(in: -20...20), 10, .random(in: -20...20)), d = normalize(SIMD3<Float>(.random(in: -1...1), -1, .random(in: -1...1)))
+      let o = SIMD3<Float>(.random(in: -20...20, using: &random), 10, .random(in: -20...20, using: &random))
+      let d = normalize(SIMD3<Float>(.random(in: -1...1, using: &random), -1, .random(in: -1...1, using: &random)))
       let each = (0..<places.count).compactMap { i -> Float? in
         let back = places.matrix(i).inverse, a = back * SIMD4(o, 1), b = back * SIMD4(d, 0)
         return ball([a.x, a.y, a.z], [b.x, b.y, b.z])

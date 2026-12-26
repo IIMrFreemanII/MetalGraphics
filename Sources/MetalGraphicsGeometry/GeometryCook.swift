@@ -255,6 +255,9 @@ public final class GeometryCook: Sendable {
         default:
           if !copies.isEmpty, note == nil, step.node.kind.movesMesh { note = "Copies stay where they were. Put this before what sets them." }
         }
+        // How a broken shape shaded before says nothing about another one.
+        if mesh.columns[PolyMesh.shading] != nil, step.node.kind.movesMesh, step.node.kind != .fracture, step.node.kind != .merge,
+           mesh.positions != before.mesh.positions || mesh.corners != before.mesh.corners { mesh.columns[PolyMesh.shading] = nil }
         if step.marks.contains("faces") { mesh.groups[step.node.mark("faces")] = mesh.newFaces(since: before.mesh) }
         var values = brought
         if step.node.kind.definition.group == .values, case .text(let name)? = step.node.kind == .transfer ? nil : step.node.value("into") {
@@ -518,6 +521,7 @@ extension OperationKind {
     case .remesh: try x.mesh.remeshed(x)
     case .shell: try x.mesh.shelled(x)
     case .quads: try x.mesh.inQuads(x)
+    case .fracture: try x.mesh.fractured(x, marks: marks)
     case .unwrap: try x.mesh.unwrapped(x)
     case .project: try x.mesh.projected(x)
     case .expression, .measure, .transfer: try x.mesh.withValues(x)

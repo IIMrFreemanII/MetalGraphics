@@ -6,7 +6,7 @@ import simd
 public enum OperationCargo: String, Sendable { case mesh, pick, values }
 
 /// How the operations are sorted in the Add menu.
-public enum OperationGroup: String, CaseIterable, Sendable { case source, shape, faces, bend, `repeat`, combine, curves, remake, uv, values, select, output
+public enum OperationGroup: String, CaseIterable, Sendable { case source, shape, faces, bend, `repeat`, combine, curves, remake, `break`, uv, values, select, output
   public var title: String { self == .uv ? "UV" : rawValue.capitalized }
 }
 
@@ -23,6 +23,7 @@ public enum OperationKind: String, Codable, WiredKind {
   case union, subtract, intersect, blend, merge, clip
   case sweep, revolve, loft
   case reduce, remesh, shell, quads
+  case fracture
   case unwrap, project
   case expression, measure, transfer
   case group, output
@@ -381,6 +382,13 @@ extension OperationKind {
       flag("edges", "Follow Edges", true, "The rows run along the edges that show as sharp."),
       Setting("with", "Along", .text, .text(""), "An object whose curves the rows follow too, by its id; empty for none."),
       flag("hide", "Hide It", true, "The object with the curves is not drawn on its own."),
+    ])
+    case .fracture: return step("Fracture", .break, gives: [Socket("inside", "Inside", .pick)], [
+      whole("pieces", "Pieces", 2...1000, 20, "How many it breaks into. They still fit together: nothing shows until they move."),
+      whole("seed", "Seed", 0...999_999, 0, "Other pieces of the same kind."),
+      number("rough", "Roughness", 0...1, "", 0.5, "How uneven the broken faces are; 0 cuts them flat."),
+      number("denser", "Denser", 0...1, "", 0, "Smaller pieces near a point and larger ones far from it, as where something hits; 0 is even."),
+      vector("center", "Near", far, "m", .zero, "The point that the pieces are smaller around."),
     ])
     case .unwrap: return step("Unwrap", .uv, [
       number("angle", "Seams Above", 1...90, "°", 66, "Faces that turn away more than this from their piece begin another."),

@@ -205,7 +205,7 @@ steers; back at 0 they hold the new direction.
   vehicle's own `Ground` stands there counts then only while its control is not 0. A friction of 0.6 holds a tyre as the road does.
 - **A mass makes it loose:** it falls, slides, rolls, stacks and is knocked over, and pushes back at the vehicle. A box, a ball, or the
   shape without dents around a mesh, of 64 points at most. `velocity`, `angular` and `impulses` count. `strewn` on the pose has where each is.
-- **What hangs on joints** stays with the `RigidWorld`: a vehicle goes through it. What it hangs on is ground for both, if its mass is
+- **What hangs on joints**, or is held together with others (`RigidBond`), stays with the `RigidWorld`: a vehicle goes through it. What it hangs on is ground for both, if its mass is
   0. Loose things go to the scene's first vehicle; every vehicle stands on the ground. With a workcell in the scene, the `RigidWorld`
   keeps all of them. `SceneSurroundings.loose(in:)` has the ones a vehicle takes, so that nothing else moves them.
 - They are part of the machine's state at every tick, so any tick can be shown and always looks the same.
