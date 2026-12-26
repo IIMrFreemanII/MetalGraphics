@@ -136,6 +136,26 @@ final class AirSmokeGPUTests: XCTestCase {
     XCTAssertLessThan(mean, 0.05)
   }
 
+  /// The same under pictures of a sky. Few rays of a still find the sun in the clear one, so half a ball is compared with half a ball.
+  func testAPictureOfTheSkyLightsItAsInAStill() throws {
+    let y = 30..<90, parts = [50..<80, 80..<110]
+    for (what, sky, samples) in [("evening", SkyPictureTests.evening, 64), ("clear", SkyPictureTests.clear, 768)] as [(String, SkyPictureTests.Sky, Int)] {
+      let world = StudioWorld(image: try SkyPictureTests.picture(sky))
+      for density in [0.5, 2] as [Float] {
+        func thrown(_ mode: StudioMode) throws -> [Float] {
+          // Smoke that throws nothing on shows what is behind it, as much as gets through.
+          let less = try stage.picture(scene([ball(density, 0)], world: world), mode, samples: 32)
+          let behind = try parts.map { mode == .pathTraced ? try light($0, y) : light(less, $0, y) }
+          let bright = try stage.picture(scene([ball(density, 0.9)], world: world), mode, samples: samples, name: "air-\(what)-\(density)-\(mode)")
+          return try zip(parts.map { mode == .pathTraced ? try light($0, y) : light(bright, $0, y) }, behind).map { $0 - $1 }
+        }
+        let traced = try thrown(.pathTraced), shown = try thrown(.realtime)
+        print("MEASURED smoke under \(what), \(density) g/m³: traced \(traced), shown \(shown), \(zip(shown, traced).map { $0 / $1 })")
+        for (t, s) in zip(traced, shown) { XCTAssertEqual(s / t, 1, accuracy: 0.1, "\(what), \(density) g/m³") }
+      }
+    }
+  }
+
   /// Smoke before a ball hides it and smoke behind it does not, and the ground is darker where the smoke's shadow falls.
   func testItStandsAmongThings() throws {
     stage.camera = OrbitCamera(target: [0, -0.2, 0], distance: 4, yaw: 0, pitch: 0.35)

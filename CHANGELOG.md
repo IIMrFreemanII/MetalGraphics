@@ -359,7 +359,10 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - The viewport gave rough surfaces as much shine of the sky as smooth ones, and all surfaces a little more of the light that they scatter than there is. A matt black floor was up to
   12 times as bright as in the path tracer when seen at a flat angle, a light grey one up to 2.8 times. Floors of any roughness, black, grey and of metal, are within 8% of it now, from
   above and at a flat angle. **What was too bright gets darker:** matt floors, roads and soil, most of all far from the camera. Clear glass over a rough material no longer loses light.
-- A surface that faces straight up was black in the viewport under a sky picture.
+- Under a picture of the sky the viewport lit a surface only from the one point of it that the surface faces or mirrors, and black where that is straight up: matt floors had between a sixth and nine tenths
+  of the light that they have in a still, and a sun in the picture lit nothing. Things get the light of the whole picture now, and its sun is a lamp that casts shadows, lights smoke and glows through
+  frosted glass. Floors of any roughness, black, grey and of metal, are within 10% of a still, from above and at a flat angle. **Scenes under a picture get brighter in the viewport.** A picture is made
+  ready once, when it is first shown: 7 ms of the GPU and 4 MB for one of 4096 × 2048 (M4 Max).
 - Air that falls into an effect's box through an open side no longer makes itself faster and faster. A fire that was nearly out could break that way after half a
   minute, with fine cells above all, and its picture failed.
 - `AirSolver.volume()` and `sample()` right after `restore(_:)` wait until all of what was kept is back.
