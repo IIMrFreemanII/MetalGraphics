@@ -1700,7 +1700,7 @@ public final class SceneGPU {
       slot.use(flares[i]!.flares)
     }
     if !flares.isEmpty {
-      if torches == nil { torches = device.makeBuffer(length: (2 * Self.mostAirs + FlareLight.most) * 32, options: .storageModePrivate) }
+      if torches == nil { torches = device.makeBuffer(length: (2 * Self.mostAirs + FlareLight.most) * 64, options: .storageModePrivate) }
       guard let torches else { throw RenderFailure("There is no memory for the light of the flames.") }
       slot.use(torches)
       config.torches = torches.gpuAddress

@@ -226,6 +226,20 @@ final class ExplosionTests: XCTestCase {
     XCTAssertEqual(recipe.sparks, .init(amount: 600, speed: 18, size: 0.6, spread: 0.3, way: .zero))
     XCTAssertEqual(recipe.meets, .all)
   }
+  /// The room and its cells grow alike for a fireball that would not fit, and stay as they are for one that does.
+  func testTheRoomGrowsWithTheFireball() throws {
+    func recipe(_ kilograms: Double) throws -> EffectRecipe {
+      let ready = EffectGraph.explosion, burst = EffectNode(id: "burst", kind: .burst, settings: ["amount": .number(kilograms)])
+      return try EffectGraph(nodes: ready.nodes.map { $0.id == "burst" ? burst : $0 }, wires: ready.wires).recipe()
+    }
+    let small = try recipe(0.1), one = try recipe(1), large = try recipe(64)
+    XCTAssertEqual([small.size, one.size], [[12, 14, 12], [12, 14, 12]])
+    XCTAssertEqual(one.cell, 0.1)
+    XCTAssertEqual(large.size.x, 46.4, accuracy: 0.01)
+    XCTAssertEqual(large.size.x / large.cell, 120, accuracy: 0.01)
+    XCTAssertEqual(large.cell / large.fineCell, 2.5, accuracy: 0.01)
+    XCTAssertLessThanOrEqual(try recipe(1000).cell, 1)
+  }
   func testSparksNeedNoOtherLook() throws {
     let ready = EffectGraph.sparks
     let graph = EffectGraph(nodes: ready.nodes.filter { $0.kind != .smokeLook }, wires: ready.wires.filter { $0.from.node != "smokeLook" && $0.to.node != "smokeLook" })

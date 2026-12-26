@@ -109,8 +109,11 @@ extension EffectGraph {
     guard fuels.count <= 1 else { throw EffectError("All burners and bursts of an effect burn the same fuel.") }
     let fuel = fuels.first.map(Fuel.named) ?? (burning.isEmpty ? nil : .wood)
 
+    // The room is at least twice as wide as the largest fireball gets, and its cells grow with it, so that it has no more of them.
+    let size = air.vector("size"), wide = 11.6 * cbrt(sources.filter { $0.kind == .burst }.map { $0.number("amount") }.max() ?? 0)
+    let grown = max(1, wide / max(simd_reduce_min(size), 0.01))
     return EffectRecipe(
-      cell: air.number("cell"), fineCell: air.number("fine"), size: air.vector("size"), floor: air.value("floor") == .flag(true),
+      cell: min(1, grown * air.number("cell")), fineCell: min(1, grown * air.number("fine")), size: grown * size, floor: air.value("floor") == .flag(true),
       sources: try sources.map { try $0.source() }, burning: try burning.map { try $0.burning() },
       embers: embers?.number("amount") ?? 0,
       sparks: sparks.map { .init(amount: $0.number("amount"), speed: $0.number("speed"), size: $0.number("size"), spread: $0.number("spread"), way: $0.vector("way")) },

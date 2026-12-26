@@ -64,9 +64,9 @@ extension EffectGraph {
       EffectNode(id: "turbulence", kind: .turbulence, settings: ["strength": .number(2), "size": .number(0.8), "swirl": .number(3)], position: [0, 240]),
       EffectNode(id: "objects", kind: .objects, position: [0, 360]),
       EffectNode(id: "air", kind: .air, settings: ["cell": .number(0.1), "fine": .number(0.04), "size": .vector([12, 14, 12]), "cooling": .number(0.2)], position: [220, 120]),
-      EffectNode(id: "fireLook", kind: .fireLook, settings: ["blue": .number(0)], position: [440, 40]),
-      EffectNode(id: "sparks", kind: .sparks, settings: ["amount": .number(600), "speed": .number(18)], position: [440, 160]),
-      EffectNode(id: "smokeLook", kind: .smokeLook, settings: ["color": .vector([0.2, 0.19, 0.18])], position: [440, 280]),
+      EffectNode(id: "fireLook", kind: .fireLook, settings: ["blue": .number(0)], position: [440, 60]),
+      EffectNode(id: "sparks", kind: .sparks, settings: ["amount": .number(600), "speed": .number(18)], position: [440, 180]),
+      EffectNode(id: "smokeLook", kind: .smokeLook, settings: ["color": .vector([0.2, 0.19, 0.18])], position: [440, 300]),
       EffectNode(id: "output", kind: .output, position: [660, 140]),
     ], wires: [
       WiredLink(.init("burst", "out"), .init("air", "sources")),
@@ -90,8 +90,8 @@ extension EffectGraph {
       EffectNode(id: "objects", kind: .objects, position: [0, 240]),
       EffectNode(id: "air", kind: .air, settings: ["cell": .number(0.03), "fine": .number(0.015), "size": .vector([4, 2, 3])], position: [220, 80]),
       EffectNode(id: "sparks", kind: .sparks, settings: ["amount": .number(700), "speed": .number(9), "size": .number(0.3), "way": .vector([1, 0.35, 0]), "spread": .number(0.18)],
-                 position: [440, 40]),
-      EffectNode(id: "smokeLook", kind: .smokeLook, position: [440, 160]),
+                 position: [440, 60]),
+      EffectNode(id: "smokeLook", kind: .smokeLook, position: [440, 180]),
       EffectNode(id: "output", kind: .output, position: [660, 100]),
     ], wires: [
       WiredLink(.init("point", "out"), .init("air", "sources")),

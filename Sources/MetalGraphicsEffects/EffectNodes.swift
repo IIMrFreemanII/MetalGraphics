@@ -61,8 +61,8 @@ public enum EffectNodeKind: String, Codable, WiredKind {
       ])
     case .burst:
       return .init("Burst", .sources, outputs: [out], settings: [
-        .init("fuel", "Fuel", .choice(["petrol", "propane"]), .text("petrol"), main: true, "Petrol leaves a darker cloud than propane."),
-        number("amount", "Amount", 0.01...1000, "kg", 1, main: true, "More fuel makes a larger fireball that lasts longer."),
+        .init("fuel", "Fuel", .choice(["wood", "petrol", "propane"]), .text("petrol"), main: true, "Petrol leaves a darker cloud than propane. Wood is fine dust of it."),
+        number("amount", "Amount", 0.01...1000, "kg", 1, main: true, "More fuel makes a larger fireball that lasts longer. The room of the air grows with it."),
         number("time", "Goes Off", 0...3600, "s", 0.5, main: true, "When it goes off on the timeline."),
         number("speed", "Throw", 0...100, "m/s", 25, "How fast the fuel is thrown apart. Faster makes a wider and shorter fireball."),
         number("uneven", "Uneven", 0...1, "", 0.5, "More of it makes the fireball more ragged."),

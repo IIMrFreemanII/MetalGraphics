@@ -123,6 +123,8 @@ so the flame's height, its necking and its puffs come of themselves; none of the
 - **Light:** a fire lights the scene from up to eight places inside its flames, by how bright they are there. With several fires each has
   fewer. In the path tracer light comes from everywhere in them. In the viewport four pixels that lie together on a triangle share the rays that ask for this light
   (`openTo`), and soil, bark and other rough things beside a fire get no traced reflection: next to nothing of it would show, and it took as long as all of the light.
+- **Its own smoke** hides a part of that light. A fireball full of soot shines from its outside, so for each of the eight places the viewport also works out how much gets out
+  through flames and smoke on six ways, in 16 columns through each group of 8 cells, and mixes these by where a thing lies.
 - `state()` also has `burning` (kW), `fuel` (g), `heat` (kJ), the hottest gas (K) and how high the flames reach.
 
 ## Things that burn
@@ -163,7 +165,7 @@ try air.step(sources: tick <= 2 ? [burst] : [], fuel: .petrol)          // a kil
 - **A fireball is fuel that comes all at once**, thrown apart in lumps (`AirSource.thrown`), and burns as air mixes in: the same solver as for a burner. While there is such a source,
   and for four seconds after, a tick is up to eight steps, for gas that burns at once swells to seven times its size.
 - The node **Burst** works out the rest from how many kilograms there are: how large the cloud of fuel is, how long it takes to come and how high it is grow with their cube root, as
-  the size of real fireballs does.
+  the size of real fireballs does. The room of the effect and its cells grow with it, so that a hundred kilograms take as long to work out as one.
 - **Sparks** (`AirSource.sparks`) are bits of hot metal. The air slows them with the square of their speed, they fall, bounce off things and the floor, cool from yellow to
   dark red, the larger the slower, and go out. They fly to all sides or one way. A burst throws all of the node **Sparks** at once, other sources so many a second. They need neither fire nor smoke
   around them, and share the room for 8192 with the embers.
@@ -303,6 +305,8 @@ Of things that burn:
 
 Of fireballs and sparks:
 
+- In the viewport the light of a ball full of soot is 5 to 25% too bright. Where one side of it has burnt out, that side is not as dark as it should be: up to a fifth of the bright side
+  instead of a tenth.
 - Fireballs of a few kilograms are about a fifth narrower than the formula says.
 - No pressure wave, no push on objects, no shock in the picture.
 - Sparks throw no light on what is around them, and do not split.

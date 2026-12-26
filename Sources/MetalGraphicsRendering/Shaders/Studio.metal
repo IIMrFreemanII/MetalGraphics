@@ -61,8 +61,11 @@ struct Frame { float4x4 vp; float4 camera; uint4 counts; Light lights[8]; };
 struct SkidMark { float4 from,to,edges; };
 struct SkidLink { uint mark,next,square; };
 struct Trail { float4x4 into; device const SkidMark* marks; device const SkidLink* links; device const uint* heads; uint count,mask; };
-// at: how large it is in w. power: what a lamp has too, and in w how far from its middle nothing keeps its light away.
-struct Torch { float4 at,power; };
+// at: how large it is in w. power: what a lamp has too, and in w how far from its middle nothing keeps its light away. up and down: how much of its light gets
+// out of its own smoke along x, y and z and against them, and in up.w which volume it is in.
+struct Torch { float4 at,power,up,down; };
+// How much of its light gets out of its own smoke towards `d`.
+static float outOf(Torch t,float3 d) { return dot(d*d,select(t.down.xyz,t.up.xyz,d>0)); }
 // How the skin of something that burns is. scale and from: what turns a place on the part into cells of `cubes`, and in scale.w metres of a cell. `cubes` has
 // the number of a point for each cell near the skin, from 1. A point has thousands of kelvins, how far the wood there has turned to char, kilograms of char that
 // have burnt off a square metre, and the part of the wood that is gone. from.w: how bright it is shown.
@@ -1894,7 +1897,7 @@ static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit
  }
  float unseen=0.0005f*exp2(-c.optical.x);
  uint asked=~0u, each=max(1u,c.lit.y/max(1u,c.lit.x));
- float fog=1;
+ float fog=1, own=1;
  for(uint i=roughly ? 0 : c.lit.x, end=roughly ? c.lit.x : c.lit.x+c.lit.y;i<end;i++) {
   Torch t=c.torches[i];
   if(all(t.power.xyz<=0)) continue;
@@ -1905,15 +1908,17 @@ static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit
   // Under a two-thousandth of white is not seen, and need not be asked for either.
   if(nl<=0 || max3(power.x,power.y,power.z)*nl<unseen) continue;
   if(open&ASKED ? !(open>>(i-c.lit.x)&1) : dist>t.power.w && shadowed(scene,from,wi,near,dist-0.0003f-t.power.w)) continue;
-  // The smoke on the way to the middle of a fire stands for that on the way to all of it.
+  // The smoke on the way to the middle of a fire stands for that on the way to all of it. A ball of fire full of soot shines from its outside, where hardly
+  // any of its own smoke is in the way.
   uint fire=roughly ? i : (i-c.lit.x)/each;
   if(fire!=asked) {
    float3 to=c.torches[fire].at.xyz-hit.p;
    float far=max(length(to),0.001f);
-   fog=veil(c.volumes,c.clouds.x,hit.p,to/far,far,0,true);
+   fog=veil(c.volumes,c.clouds.x,hit.p,to/far,far,0,uint(t.up.w),own);
+   own=exp(-own*swallows(c.volumes[uint(t.up.w)]));
    asked=fire;
   }
-  power*=fog;
+  power*=fog*max(own,outOf(t,-wi));
   Mat eval=m;
   float a=m.rough*m.rough, patch=M_PI_F*size/max(square,size);
   eval.rough=min(1.f,sqrt(sqrt(a*a+patch*0.36f)));
@@ -3086,19 +3091,41 @@ kernel void studioAgain(device const Volume& air [[buffer(19)]],constant uint2& 
 // MARK: The light of flames. `Volume.h` says what `flares` holds.
 kernel void studioFlares(device const Volume& air [[buffer(19)]],threadgroup float* parts [[threadgroup(0)]],uint3 g [[thread_position_in_grid]],
  uint i [[thread_index_in_threadgroup]]) {
- float4 sum=0;
+ float3 sum=0;
+ float side=8/air.box.w, smoky=air.look.w*swallows(air);
+ // Flames and smoke have edges, so light finds its way past what fills only a part of a group: it goes through in 16 columns along each axis.
+ float light[3][16], dark[3][16], thick[3][16];
+ for(uint a=0;a<3;a++) for(uint k=0;k<16;k++) { light[a][k]=0; dark[a][k]=0; thick[a][k]=0; }
  // Somewhere in each cell, always the same place: what is hotter shines so much more that the average of their heat would be too dark.
  uint seed=((g.x*73856093)^(g.y*19349663)^(g.z*83492791))|1;
- if(air.most.read(g).y>0) for(uint k=0;k<512;k++) {
-  float3 to=float3(random(seed),random(seed),random(seed));
-  Flame f=flame(air,float3(8*g+uint3(k&7,(k>>3)&7,k>>6))+to);
-  sum+=float4(f.light,f.dark)/512;
+ float2 most=air.most.read(g).xy;
+ if(any(most>0)) for(uint k=0;k<512;k++) {
+  uint3 at=uint3(k&7,(k>>3)&7,k>>6), n2=at/2;
+  float3 p=float3(8*g+at)+float3(random(seed),random(seed),random(seed));
+  Flame f={float3(0),0};
+  if(most.y>0) f=flame(air,p);
+  float smoke=most.x>0 ? dense(air,p)*smoky : 0;
+  sum+=f.light/512;
+  uint3 column=n2.yxx+4*n2.zzy;
+  for(uint a=0;a<3;a++) {
+   uint n=column[a];
+   light[a][n]+=f.light.x+f.light.y+f.light.z;
+   dark[a][n]+=f.dark*side/32;
+   thick[a][n]+=(f.dark+smoke)*side/32;
+  }
  }
  Shares s=sharesOf(air,g);
- float side=8/air.box.w;
- sum.xyz*=side*side*side;
- device float* mine=air.flares+2+65*s.many+4*(64*s.block+i);
- for(uint k=0;k<4;k++) mine[k]=sum[k];
+ sum*=side*side*side;
+ device float* mine=air.flares+2+65*s.many+OUT*(64*s.block+i);
+ for(uint k=0;k<3;k++) mine[k]=sum[k];
+ for(uint a=0;a<3;a++) {
+  float clear=0, dim=0, all=0, out=0, less=0;
+  for(uint k=0;k<16;k++) {
+   clear+=exp(-dark[a][k])/16; dim+=exp(-thick[a][k])/16;
+   all+=light[a][k]; out+=light[a][k]*escapes(dark[a][k]); less+=light[a][k]*escapes(thick[a][k]);
+  }
+  mine[4+a]=clear; mine[7+a]=dim; mine[10+a]=all>0 ? out/all : 0; mine[13+a]=all>0 ? less/all : 0;
+ }
  parts[i]=(sum.x+sum.y+sum.z)/3;
  threadgroup_barrier(mem_flags::mem_threadgroup);
  if(i) return;
@@ -3120,28 +3147,33 @@ kernel void studioReckon(constant Config& c [[buffer(9)]],uint i [[thread_positi
  }
  for(uint k=0;k<c.clouds.x;k++) if(c.volumes[k].flame.w>0) c.volumes[k].flares[1]=whole;
 }
-// What gets out of the flames of each group, on average over six ways out.
+// What gets out of the flames of each group, on average over six ways out, and how much of it goes each of these ways, without their smoke and with it.
 kernel void studioEscapes(device const Volume& air [[buffer(19)]],uint3 g [[thread_position_in_grid]]) {
  Shares s=sharesOf(air,g);
  uint whole=2+65*s.many;
- device float* mine=air.flares+whole+4*(64*s.block+s.group);
- device float* out=mine+256*s.many;
- if(air.flares[2+s.block]<=(s.block ? air.flares[1+s.block] : 0.f)) { for(uint k=0;k<4;k++) out[k]=0; return; }
- float side=8/air.box.w, sum=0;
+ device const float* mine=air.flares+whole+OUT*(64*s.block+s.group);
+ device float* out=air.flares+whole+OUT*(64*s.many+64*s.block+s.group);
+ for(uint k=0;k<OUT;k++) out[k]=0;
+ if(air.flares[2+s.block]<=(s.block ? air.flares[1+s.block] : 0.f)) return;
+ float sum=0, light=(mine[0]+mine[1]+mine[2])/3;
  int3 ends=int3(air.cells.xyz/8);
  for(uint k=0;k<6;k++) {
+  uint a=k/2;
   int3 at=int3(g), way=0;
-  way[k/2]=k&1 ? 1 : -1;
-  float depth=0;
-  for(uint n=0;n<24;n++) {
+  way[a]=k&1 ? 1 : -1;
+  float clear=mine[10+a], dim=mine[13+a];
+  for(uint n=0;n<24 && clear>1e-6f;n++) {
    at+=way;
    if(any(at<0) || any(at>=ends)) break;
    Shares there=sharesOf(air,uint3(at));
-   depth+=air.flares[whole+4*(64*there.block+there.group)+3]*side;
+   device const float* next=air.flares+whole+OUT*(64*there.block+there.group);
+   clear*=next[4+a]; dim*=next[7+a];
   }
-  sum+=exp(-depth)/6;
+  sum+=clear/6;
+  out[4+k]=light*clear;
+  out[10+k]=light*dim;
  }
- for(uint k=0;k<3;k++) out[k]=mine[k]*sum*escapes(mine[3]*side);
+ for(uint k=0;k<3;k++) out[k]=mine[k]*sum;
 }
 // How much of a ball of flames among things that burn is open to all sides, as a part of its radius.
 constant float AMONG=0.8f;
@@ -3153,11 +3185,13 @@ kernel void studioTorches(constant Config& c [[buffer(9)]],constant uint4& which
  uint many=which.z;
  int3 n=many>=16 ? int3(2,4,2) : many>=8 ? int3(2) : many>=4 ? int3(1,4,1) : int3(1,2,1);
  Shares s=sharesOf(air,uint3(0));
- device const float* out=air.flares+2+65*s.many+256*s.many;
+ device const float* out=air.flares+2+(65+64*OUT)*s.many;
  float side=8/air.box.w, weight=0;
  float3 middle=0, wide=0, light=0, power[16], at[16];
- float share[16], spread[16];
+ // The last is for all of it.
+ float share[16], spread[16], clears[17][6], dims[17][6];
  for(uint k=0;k<16;k++) { power[k]=0; at[k]=0; share[k]=0; spread[k]=0; }
+ for(uint k=0;k<17;k++) for(uint w=0;w<6;w++) { clears[k][w]=0; dims[k][w]=0; }
  for(uint pass=0;pass<2;pass++) {
   float before=0;
   for(uint b=0;b<s.many;b++) {
@@ -3167,11 +3201,16 @@ kernel void studioTorches(constant Config& c [[buffer(9)]],constant uint4& which
    if(dark) continue;
    uint3 block=uint3(b%s.blocks.x,b/s.blocks.x%s.blocks.y,b/(s.blocks.x*s.blocks.y));
    for(uint k=0;k<64;k++) {
-    float3 l=float3(out[4*(64*b+k)],out[4*(64*b+k)+1],out[4*(64*b+k)+2]);
+    device const float* gets=out+OUT*(64*b+k);
+    float3 l=float3(gets[0],gets[1],gets[2]);
     float much=(l.x+l.y+l.z)/3;
     if(much<=0) continue;
     float3 p=(float3(4*block+uint3(k%4,k/4%4,k/16))+0.5f)*side;
-    if(!pass) { weight+=much; middle+=much*p; wide+=much*p*p; light+=l; continue; }
+    if(!pass) {
+     weight+=much; middle+=much*p; wide+=much*p*p; light+=l;
+     for(uint w=0;w<6;w++) { clears[16][w]+=gets[4+w]; dims[16][w]+=gets[10+w]; }
+     continue;
+    }
     float3 u=select(clamp((p-middle)/wide+0.5f*float3(n-1),float3(0),float3(n-1)),float3(0),n==1);
     int3 low=min(int3(u),n-1);
     for(uint e=0;e<8;e++) {
@@ -3181,6 +3220,7 @@ kernel void studioTorches(constant Config& c [[buffer(9)]],constant uint4& which
      if(part<=0 || any(node>=n)) continue;
      int j=node.x+n.x*(node.y+n.y*node.z);
      power[j]+=part*l; at[j]+=part*much*p; share[j]+=part*much; spread[j]+=part*much*dot(p,p);
+     for(uint w=0;w<6;w++) { clears[j][w]+=part*gets[4+w]; dims[j][w]+=part*gets[10+w]; }
     }
    }
   }
@@ -3189,6 +3229,12 @@ kernel void studioTorches(constant Config& c [[buffer(9)]],constant uint4& which
    middle/=weight;
    wide=sqrt(max(wide/weight-middle*middle,side*side/12));
   }
+ }
+ // The ways out go against x, along it, then y and z.
+ float4 up[17], down[17];
+ for(uint k=0;k<17;k++) {
+  for(uint a=0;a<3;a++) { down[k][a]=dims[k][2*a]/max(clears[k][2*a],1e-20f); up[k][a]=dims[k][2*a+1]/max(clears[k][2*a+1],1e-20f); }
+  up[k].w=float(&air-c.volumes); down[k].w=0;
  }
  // A ball that is as bright everywhere is 1.29 times as large as its light is far from its middle on average.
  float size=1.29f*length(wide), clear=0;
@@ -3206,7 +3252,7 @@ kernel void studioTorches(constant Config& c [[buffer(9)]],constant uint4& which
    mid=air.flying->coal.xyz-air.box.xyz;
    clear=AMONG*size;
   }
-  c.torches[which.y+many]={float4(air.box.xyz+mid,max(around,0.03f)),float4(shine,1.6f*around)};
+  c.torches[which.y+many]={float4(air.box.xyz+mid,max(around,0.03f)),float4(shine,1.6f*around),float4(0,0,0,up[16].w),float4(0)};
   float mine=(shine.x+shine.y+shine.z)/3, all=mine+weight;
   if(mine>0) {
    float part=mine/all;
@@ -3214,14 +3260,15 @@ kernel void studioTorches(constant Config& c [[buffer(9)]],constant uint4& which
    middle=weight>0 ? mix(middle,mid,part) : mid;
    size=mix(size,max(around,0.03f),part);
    light+=shine;
+   up[16].xyz*=1-part; down[16]*=1-part;
   }
  }
- c.torches[which.x]={float4(air.box.xyz+middle,size),float4(light,clear)};
+ c.torches[which.x]={float4(air.box.xyz+middle,size),float4(light,clear),up[16],down[16]};
  for(uint k=0;k<many;k++) {
   float3 p=at[k]/max(share[k],1e-20f);
   // Flames between logs come out around them, though their middle may be inside one.
   float ball=1.29f*sqrt(max(spread[k]/max(share[k],1e-20f)-dot(p,p),side*side/12));
-  c.torches[which.y+k]={float4(air.box.xyz+p,ball),float4(power[k],which.w && air.flame.z>0 ? AMONG*ball : 0)};
+  c.torches[which.y+k]={float4(air.box.xyz+p,ball),float4(power[k],which.w && air.flame.z>0 ? AMONG*ball : 0),up[k],down[k]};
  }
 }
 // How far hot air turns what is seen through it, for each 4 by 4 pixels, and how far away it is in w.
