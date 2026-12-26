@@ -58,6 +58,7 @@ done and why; `StepReport` says how many points and faces each gave, how long it
 | Combine | **Union**, **Subtract**, **Intersect**, **Blend**, **Merge** with another object; **Clip** at a plane |
 | Curves | **Sweep**, **Revolve**, **Loft**: surfaces made of curves; **Fill** makes a face of a closed one |
 | Remake | **Reduce**, **Remesh**, **Quads**, **Shell** |
+| Break | **Fracture** |
 | UV | **Unwrap**, **Project** |
 | Values | **Expression**, **Measure**, **Transfer** |
 | Select | **Group**: by hand, or by a rule (facing, inside a box, sharper than, open edges, random, larger than, a named group) |
@@ -179,6 +180,27 @@ try graph.insert(.sweep)                      // a cable
   a few hundredths of a second to ten: `OperationKind.isSlow` says that an app should not work it out while a slider moves.
 - **Shell** gives a surface a wall; every plane moves by the whole thickness. An open one gets sides, a closed one is hollow then.
 
+## Breaking
+
+**Fracture** cuts a closed shape in pieces, each closed, that fit together without a gap. Each face has the number of its piece in the values `piece`;
+`PolyMesh.pieces()` gives them one by one. The output **Inside** picks the faces that were not to be seen before.
+
+- Every piece is what lies nearest to one of as many seeds (`FractureCells`), spread evenly over the volume, or by **Denser** more closely around
+  a point. A wall between two cells is made once, and one field of noise bends them all: **Roughness**.
+- Places are rounded to one grid for all cuts, so both sides of a crack have the same corners.
+- A part that a cell cuts off from its own piece is a piece too. When there are more than asked for, the smallest stay on the piece beside them.
+  A shape of many loose parts can give more than asked for; the row says so.
+- Nothing shows until they move: corners keep the shading of the whole (`corner.shading`, not in `namedColumns`). A later step that moves points drops
+  it, and the cracks may show: put it before Fracture. Glass shows its inner walls. A wall starts exactly at the surface, so a viewport rounds a
+  few single pixels along a crack to it (about five on a vase that fills the window); rays that are averaged do not show it.
+- The inner faces have no UV: give the pick to **Project** or **Unwrap**.
+
+`MetalGraphicsPhysics` lets them fall: bodies with a `RigidBond` of the same group move as one with the mass of all, each with its own shape for
+contacts. When a hit in one tick (1/120 s) would change the speed of the whole by more than `strength` (m/s; lying still is 0.08), they come apart before that
+tick, which is then worked out again: pieces keep the speed that broke them. The whole group breaks at once. `RigidWorld.broken(_:)` says when. Loose
+pieces that go nowhere for half a second sleep until something fast touches them; one whose support leaves slowly stays in the air. Joints and drives
+let go of a bond. `RigidShape.convex(fitting:corners:)` finds the hull of a piece: 16 corners are enough, and more lie no better.
+
 ## Copies on a surface
 
 **Scatter** throws up to three objects over the surface, by its area, and **Copy** sets one at every point, edge or face. Neither changes
@@ -269,8 +291,12 @@ same frame takes up to four times as long.
 
 Reduce, a bumpy ball of 86,400 quads to a tenth: 0.4 s, at most 0.12% of its size away. Quads, a cube at 15,000: 1 s.
 
+Fracture, a vase of 7,685 faces, debug build with this module at `-O`: 50 pieces 0.07 s, 300 pieces 0.6 s; volumes add up within 10⁻⁷. The
+vase falling 1 m and 6 s in all, 50 pieces with 12 points each: 0.45 s; 200 pieces: 1.6 s. All sleep after 2 to 4 s.
+
 ## Tests
 
 `python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests
-MetalGraphicsRenderingTests.EditedMeshTests MetalGraphicsRenderingTests.SceneMarksGPUTests MetalGraphicsRenderingTests.TurnedCopyTests`, and in the Renderer
+MetalGraphicsRenderingTests.EditedMeshTests MetalGraphicsRenderingTests.SceneMarksGPUTests MetalGraphicsRenderingTests.TurnedCopyTests
+MetalGraphicsRenderingTests.Rigid`, and in the Renderer
 `RendererTests.OperationCommandTests RendererTests.OperationLinkTests RendererTests.OperationScatterTests RendererTests.HousingTests`.

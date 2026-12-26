@@ -20,10 +20,10 @@ public struct DrawnMesh: Equatable, Sendable {
 }
 
 extension PolyMesh {
-  /// Triangles with normals that are smooth but where an edge shows.
-  public func drawn() -> DrawnMesh {
-    let topology = PolyTopology(self)
-    let area = (0..<faceCount).map(areaVector)
+  /// Which corners of a point shade as one: for each the first of them.
+  private func shaded(_ topology: PolyTopology, _ area: [SIMD3<Float>], _ own: [Float]?) -> [Int32] {
+    // A corner that says itself how it shades is no part of what the faces beside it look like.
+    func isOwn(_ c: Int32) -> Bool { own.map { $0[3 * Int(c)] != 0 || $0[3 * Int(c) + 1] != 0 || $0[3 * Int(c) + 2] != 0 } ?? false }
     let hard = columns[Self.hard]?.values
     let sharp = cos(sharpAngle * .pi / 180)
     // Corners of a point that shade as one are linked; each finds the first of them.
@@ -51,11 +51,31 @@ extension PolyMesh {
           // Flat enough, or one of them has no side to speak of.
           if dot(a, b) < sharp * sqrt(length_squared(a) * length_squared(b)) { continue }
         }
-        link(Int32(c), topology.next[Int(t)])
-        link(topology.next[c], t)
+        for (a, b) in [(Int32(c), topology.next[Int(t)]), (topology.next[c], t)] where own == nil || isOwn(a) == isOwn(b) { link(a, b) }
       }
       for c in first.indices { first[c] = root(Int32(c)) }
     }
+    return first
+  }
+
+  /// The normal that each corner is drawn with.
+  func cornerNormals() -> [SIMD3<Float>] {
+    let topology = PolyTopology(self), area = (0..<faceCount).map(areaVector), own = columns[Self.shading]?.values
+    let first = shaded(topology, area, own)
+    var normal = [SIMD3<Float>](repeating: .zero, count: corners.count)
+    for c in corners.indices { normal[Int(first[c])] += area[Int(topology.faceOf[c])] }
+    return corners.indices.map { c in
+      if let own, own[3 * c] != 0 || own[3 * c + 1] != 0 || own[3 * c + 2] != 0 { return simd_normalize([own[3 * c], own[3 * c + 1], own[3 * c + 2]]) }
+      let n = normal[Int(first[c])], length = simd_length(n)
+      return length > 0 && length.isFinite ? n / length : [0, 1, 0]
+    }
+  }
+
+  /// Triangles with normals that are smooth but where an edge shows.
+  public func drawn() -> DrawnMesh {
+    let topology = PolyTopology(self)
+    let area = (0..<faceCount).map(areaVector), own = columns[Self.shading]?.values
+    let first = shaded(topology, area, own)
     var normal = [SIMD3<Float>](repeating: .zero, count: corners.count)
     for c in corners.indices { normal[Int(first[c])] += area[Int(topology.faceOf[c])] }
 
@@ -67,13 +87,15 @@ extension PolyMesh {
     var vertex = [UInt32](repeating: 0, count: corners.count)
     for c in corners.indices {
       let r = Int(first[c]), uv = picture.map { SIMD2($0[2 * c], $0[2 * c + 1]) } ?? .zero
+      var said: SIMD3<Float>?
+      if let own, own[3 * c] != 0 || own[3 * c + 1] != 0 || own[3 * c + 2] != 0 { said = simd_normalize([own[3 * c], own[3 * c + 1], own[3 * c + 2]]) }
       var v = chain[r]
-      while v >= 0, out.uv[Int(v)] != uv { v = after[Int(v)] }
+      while v >= 0, out.uv[Int(v)] != uv || said != nil && out.normals[Int(v)] != said { v = after[Int(v)] }
       if v < 0 {
         v = Int32(out.positions.count)
         let n = normal[r], length = simd_length(n)
         out.positions.append(positions[Int(corners[c])])
-        out.normals.append(length > 0 && length.isFinite ? n / length : [0, 1, 0])
+        out.normals.append(said ?? (length > 0 && length.isFinite ? n / length : [0, 1, 0]))
         out.uv.append(uv)
         after.append(chain[r])
         chain[r] = v

@@ -20,8 +20,10 @@ extension PolyMesh {
     return try first.cut(way, second, operation, goOn)
   }
 
-  private func cut(_ way: BooleanWay, _ other: PolyMesh, _ operation: UInt64?, _ goOn: () throws -> Void) throws -> BooleanResult {
-    let cut = try BooleanCut(self, way, other, operation)
+  /// `room` is the box whose grid the places are rounded to, for cuts that have to give the same places; by default the two shapes' own.
+  func cut(_ way: BooleanWay, _ other: PolyMesh, _ operation: UInt64?, _ goOn: () throws -> Void,
+           room: (min: SIMD3<Float>, max: SIMD3<Float>)? = nil) throws -> BooleanResult {
+    let cut = try BooleanCut(self, way, other, operation, room: room)
     do {
       var work = cut
       return try work.result(goOn)
@@ -34,7 +36,7 @@ extension PolyMesh {
   }
 
   /// Parts of a shape that lie over each other become one; the others are left alone.
-  private func united(_ goOn: () throws -> Void) throws -> PolyMesh {
+  func united(_ goOn: () throws -> Void) throws -> PolyMesh {
     let parts = solids()
     guard parts.count > 1 else { return self }
     // Those whose boxes meet, along x.
@@ -69,7 +71,7 @@ extension PolyMesh {
   }
 
   /// Every piece that hangs together, hollows with the piece they are in.
-  private func solids() -> [PolyMesh] {
+  func solids() -> [PolyMesh] {
     var owner = positions.indices.map { Int32($0) }
     func find(_ i: Int32) -> Int32 {
       var i = i
@@ -107,7 +109,9 @@ extension PolyMesh {
 
   /// Some of the faces, and their points.
   func only(_ faces: [Int]) -> PolyMesh {
-    let topology = columns.values.contains { $0.domain == .edge } || groups.values.contains { $0.domain == .edge } ? PolyTopology(self) : nil
+    only(faces, columns.values.contains { $0.domain == .edge } || groups.values.contains { $0.domain == .edge } ? PolyTopology(self) : nil)
+  }
+  func only(_ faces: [Int], _ topology: PolyTopology?) -> PolyMesh {
     var builder = PolyBuilder(self), number = [Int32](repeating: -1, count: pointCount)
     for f in faces {
       for c in face(f) {
@@ -161,7 +165,7 @@ struct BooleanCut {
   private struct Segment { let first: Int32, second: Int32; var from: UInt64, to: UInt64 }
   private var winding: [Int32] = []
 
-  init(_ first: PolyMesh, _ way: BooleanWay, _ second: PolyMesh, _ operation: UInt64?) throws {
+  init(_ first: PolyMesh, _ way: BooleanWay, _ second: PolyMesh, _ operation: UInt64?, room: (min: SIMD3<Float>, max: SIMD3<Float>)? = nil) throws {
     try first.checkClosed(isOther: false)
     try second.checkClosed(isOther: true)
     mesh = operation.map { first.joined(second, by: $0) } ?? first.beside(second)
@@ -173,7 +177,7 @@ struct BooleanCut {
     secondFace = first.faceCount
     ends = topology.edges
     // Whole numbers up to 2²⁷, by a power of two, so that most places are exactly what they were.
-    let box = mesh.bounds, low = SIMD3<Double>(box.min), high = SIMD3<Double>(box.max)
+    let box = room ?? mesh.bounds, low = SIMD3<Double>(box.min), high = SIMD3<Double>(box.max)
     let most = max((high - low).max() / 2, 1e-30)
     var exponent = Int(floor(log2(134_000_000 / most)))
     let coarse = pow(2, Double(exponent - 24))
@@ -381,8 +385,16 @@ struct BooleanCut {
   }
 
   private func place(_ edge: Int32, _ triangle: Int32) -> (Double, SIMD3<Double>) {
-    let p = exact[Int(ends[Int(edge)].x)], q = exact[Int(ends[Int(edge)].y)], t = points[Int(triangle)]
-    let a = exact[Int(t.x)], b = exact[Int(t.y)], c = exact[Int(t.z)]
+    var p = exact[Int(ends[Int(edge)].x)], q = exact[Int(ends[Int(edge)].y)]
+    let t = points[Int(triangle)]
+    var a = exact[Int(t.x)], b = exact[Int(t.y)], c = exact[Int(t.z)]
+    // In an order of their own, so that two shapes that share a wall get the very same place from either side of it.
+    func isAfter(_ i: SIMD3<Int32>, _ j: SIMD3<Int32>) -> Bool { (i.x, i.y, i.z) > (j.x, j.y, j.z) }
+    let isTurned = isAfter(p.at, q.at)
+    if isTurned { swap(&p, &q) }
+    if isAfter(a.at, b.at) { swap(&a, &b) }
+    if isAfter(b.at, c.at) { swap(&b, &c) }
+    if isAfter(a.at, b.at) { swap(&a, &b) }
     func wide(_ v: SIMD3<Int32>) -> SIMD3<Double> { SIMD3<Double>(v) }
     let u = wide(b.at &- a.at), v = wide(c.at &- a.at), n = cross(u, v)
     var from = dot(n, wide(p.at &- a.at)), to = dot(n, wide(q.at &- a.at))
@@ -393,7 +405,7 @@ struct BooleanCut {
       to = dot(turned, wide(q.at &- a.at)) + dot(n, wide(q.nudge &- a.nudge))
     }
     let part = from == to ? 0.5 : min(1, max(0, from / (from - to)))
-    return (part, wide(p.at) + wide(q.at &- p.at) * part)
+    return (isTurned ? 1 - part : part, wide(p.at) + wide(q.at &- p.at) * part)
   }
 
   /// How often each point is inside the other shape: by a ray for one point of each piece, from there along the edges.

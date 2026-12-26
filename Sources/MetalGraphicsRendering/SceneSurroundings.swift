@@ -48,7 +48,7 @@ public struct SceneSurroundings: Equatable, Sendable {
   /// The vehicle whose surroundings the loose things of a scene are: the first one. All vehicles stand on the ground.
   public static func host(_ objects: [SceneObject]) -> UUID? { objects.first { $0.assembly?.definition.isVehicle == true }?.id }
   /// The loose things that a scene's first vehicle has, and the rigid bodies no longer: shapes of their own with a mass, which
-  /// hang on no joint. What a scene with a workcell has loose stays with its hand.
+  /// hang on no joint and are not held together with others. What a scene with a workcell has loose stays with its hand.
   public static func loose(in objects: [SceneObject]) -> Set<UUID> {
     guard host(objects) != nil, !objects.contains(where: { $0.rig?.kind == .workcell }) else { return [] }
     let held = held(objects)
@@ -57,7 +57,7 @@ public struct SceneSurroundings: Equatable, Sendable {
   /// What joints hang on.
   private static func held(_ objects: [SceneObject]) -> Set<UUID> { objects.reduce(into: []) { all, o in o.physics?.joints.forEach { all.insert($0.target) } } }
   private static func takes(_ o: SceneObject, _ held: Set<UUID>) -> Bool {
-    guard let p = o.physics, p.joints.isEmpty, o.assembly == nil, o.rig == nil, o.clip == nil, o.mesh?.copies == nil else { return false }
+    guard let p = o.physics, p.joints.isEmpty, p.bond == nil, o.assembly == nil, o.rig == nil, o.clip == nil, o.mesh?.copies == nil else { return false }
     return o.generator?.animated != true && o.generator?.study == nil && (p.mass == 0 || !held.contains(o.id))
   }
   /// Where a ray in the scene first meets the ground: what is marked as it, or the level at that height. For a path drawn on it.

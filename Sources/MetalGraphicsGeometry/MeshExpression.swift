@@ -34,7 +34,7 @@ struct ExpressionGround {
   /// Names that every mesh has.
   static let names = ["position", "normal", "number", "count", "pi"]
 
-  var known: [String] { Self.names + mesh.columns.keys.sorted() + mesh.groups.keys.sorted() }
+  var known: [String] { Self.names + mesh.namedColumns + mesh.groups.keys.sorted() }
 
   /// The identity of each element: the same after steps that leave it alone.
   func identities() -> [UInt64] {
