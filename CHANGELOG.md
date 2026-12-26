@@ -19,6 +19,11 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### Materials for a path tracer elsewhere
+
+`SceneMaterial.program(driven:)` gives the steps that the shader runs for a material's patterns, coat, grain and frost (`MaterialStep`), for a renderer
+without Metal. A picture is as even there as its average.
+
 ### Wires that find their socket
 
 A wire let go over a card of a `NodeGraph` that has several sockets for it joins the first input without a wire; it did nothing there before. A wire that
