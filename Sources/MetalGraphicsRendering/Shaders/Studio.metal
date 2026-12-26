@@ -69,9 +69,10 @@ struct Torch { float4 at,power; };
 struct Charred { float4 scale,from; uint4 count; texture3d<uint> cubes; device const half4* points; };
 // How the rays of a still aim at the sun in a picture of the sky: a round patch around it, cut into rings and each ring into parts. `to` is its middle in the
 // picture, and in w the square of how far it reaches, on a ball of size 1: an angle this small has no digits left as a cosine. That is 0 with nothing to aim at.
-// `rings` has how much of the sun's light is in each ring and those inside of it, and `parts` how much of a ring's in each part and those before it.
+// `rings` has how much of the sun's light is in each ring and those inside of it, and `parts` how much of a ring's in each part and those before it. `most` has how
+// often a ray goes to the brightest part of each ring and those inside of it, for each piece of the sky of size 1. That is more, the smaller a sun is.
 constant uint RINGS=256, PARTS=32;
-struct Aim { float4 to; float rings[RINGS]; float parts[RINGS][PARTS]; };
+struct Aim { float4 to; float rings[RINGS]; float parts[RINGS][PARTS]; float most[RINGS]; };
 // `inverseVP` is seen from the camera, without its place: see `sightline`.
 struct Config {
  float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; float4 screen;
@@ -2906,7 +2907,7 @@ kernel void studioSun(constant Config& c [[buffer(9)]],texturecube<float> dome [
 kernel void studioRing(constant Config& c [[buffer(9)]],device const Images& pixels [[buffer(11)]],device Aim& aim [[buffer(17)]],uint ring [[thread_position_in_grid]]) {
  Light sun=*c.sun;
  float3 n=sun.dir.xyz, t=tangent(n), b=cross(n,t);
- float all=0, low=begins(ring), size=begins(ring+1)-low;
+ float all=0, most=0, low=begins(ring), size=begins(ring+1)-low;
  for(uint i=0;i<PARTS;i++) {
   float bright=0;
   for(uint k=0;k<8 && sun.pk.w>0;k++) {
@@ -2914,16 +2915,17 @@ kernel void studioRing(constant Config& c [[buffer(9)]],device const Images& pix
    float3 d=(1-0.5f*q)*n+sqrt(q*(1-0.25f*q))*(cos(a)*t+sin(a)*b);
    bright+=brightness(max(clamp(painted(d,0,c,pixels),0.f,65504.f)-sun.pk.xyz,0.f));
   }
-  all+=bright;
+  all+=bright; most=max(most,bright);
   aim.parts[ring][i]=all;
  }
  for(uint i=0;i<PARTS;i++) aim.parts[ring][i]/=max(all,1e-20f);
  aim.rings[ring]=all*size;
+ aim.most[ring]=most*PARTS/(M_PI_F*around());
 }
 kernel void studioRings(constant Config& c [[buffer(9)]],device Aim& aim [[buffer(17)]]) {
- float all=0;
- for(uint i=0;i<RINGS;i++) { all+=aim.rings[i]; aim.rings[i]=all; }
- for(uint i=0;i<RINGS;i++) aim.rings[i]/=max(all,1e-20f);
+ float all=0, most=0;
+ for(uint i=0;i<RINGS;i++) { all+=aim.rings[i]; aim.rings[i]=all; most=max(most,aim.most[i]); aim.most[i]=most; }
+ for(uint i=0;i<RINGS;i++) { aim.rings[i]/=max(all,1e-20f); aim.most[i]/=max(all,1e-20f); }
  aim.to=float4(c.sun->dir.xyz,all>0 ? around() : 0);
 }
 // Takes the sun out.
@@ -3463,7 +3465,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
  float width=c.look.z, spread=c.look.y, least=0.00015f;
  uint tufts=0, clouds=0, panes=0;
  Edge side={0,0,0,ELSEWHERE};
- const bool sunny=SKYLIT && c.aim && c.aim->to.w>0, panels=GLASSY && sunny && c.optical.w>0, tiny=sunny && often(c)*M_PI_F*c.aim->to.w<1;
+ const bool sunny=SKYLIT && c.aim && c.aim->to.w>0, panels=GLASSY && sunny && c.optical.w>0, tiny=sunny && c.aim->most[RINGS-1]>often(c);
  // How rough the way was so far, 0 while it only met what mirrors or lets through as glass does, and whether it left something smoother than that last.
  float blur=0;
  bool glint=false;

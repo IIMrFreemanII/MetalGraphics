@@ -96,13 +96,14 @@ final class GlintTests: XCTestCase {
     let sunny = try sky(sun: 0.53)
     var small = SceneLight(kind: .area, direction: [-0.4, -0.8, -0.4], position: [1.2, 2, 1.2], intensity: 14)
     small.size = [0.1, 0.1]
+    // The more samples a still takes, the more lamps count as wide, but a sun as small as ours never does.
     let scenes = try [
-      ("polished things", scene(polished(), sunny)), ("clear glass", scene(glass, sunny)), ("a mirror", scene(mirror, sunny)), ("a half rough floor", scene(halfRough, sunny)),
-      ("polished things under small lamps", scene(polished(), lights: [SceneLight(kind: .directional, direction: [-0.5, 0.9, 0.6], intensity: 2.2), small])),
+      ("polished things", scene(polished(), sunny), 256), ("clear glass", scene(glass, sunny), 256), ("a mirror", scene(mirror, sunny), 1024), ("a half rough floor", scene(halfRough, sunny), 256),
+      ("polished things under small lamps", scene(polished(), lights: [SceneLight(kind: .directional, direction: [-0.5, 0.9, 0.6], intensity: 2.2), small]), 256),
     ]
-    for (what, scene) in scenes {
-      let count = try dots(scene, samples: 256)
-      print("MEASURED glints | \(what) | \(count) dots after 256 samples")
+    for (what, scene, samples) in scenes {
+      let count = try dots(scene, samples: samples)
+      print("MEASURED glints | \(what) | \(count) dots after \(samples) samples")
       XCTAssertLessThanOrEqual(count, 5, what)
     }
     let before = try dots(scenes[0].1, chance: true, samples: 256)
@@ -179,7 +180,7 @@ final class GlintTests: XCTestCase {
     let matt = [floor, thing(.sphere, [-0.95, 0.35, -0.2], .init(repeating: 0.7), look([0.7, 0.3, 0.2], 0.55)), thing(.sphere, [0.8, 0.3, 0.3], .init(repeating: 0.6), look(.init(repeating: 0.8), 0.55, metallic: 1))]
     let mirrors = [thing(.sphere, [-0.4, 0.35, 0], .init(repeating: 0.7), chrome), thing(.sphere, [0.4, 0.35, 0.1], .init(repeating: 0.7), chrome)]
     for (what, scene) in [("matt things in the sun", scene(matt, sunny)), ("matt things under a lamp", scene(matt, lights: lamp)), ("mirrors in the sun", scene(mirrors, sunny)), ("mirrors under a lamp", scene(mirrors, lights: lamp))] {
-      var stills = [Data]()
+      var stills = [[SIMD4<Float>]]()
       for softness in [0, stage.gpu.softestGlint] {
         let usual = stage.gpu.softestGlint
         defer { stage.gpu.softestGlint = usual }
@@ -187,9 +188,11 @@ final class GlintTests: XCTestCase {
         // Another scene in between starts the still again, with the same random numbers.
         _ = try stage.picture(RenderScene(objects: [], lights: []), .pathTraced)
         _ = try stage.picture(scene, .pathTraced, samples: 16)
-        stills.append(Data(buffer: try pixels()))
+        stills.append(Array(try pixels()))
       }
-      XCTAssertEqual(stills[0], stills[1], what)
+      guard stills[0] != stills[1] else { continue }
+      let off: [Float] = zip(stills[0], stills[1]).filter { $0 != $1 }.map { simd_reduce_max(abs($0 - $1)) / max(simd_reduce_max($0), 1e-6) }
+      XCTFail("\(what): \(off.count) pixels differ, the most by \((off.max() ?? 0) * 100)%")
     }
   }
 }
