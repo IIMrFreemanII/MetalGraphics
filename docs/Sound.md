@@ -69,8 +69,8 @@ try SoundFile.write(heard, to: url)
 
 The roar follows [Chadwick and James](https://research.cs.cornell.edu/Sound/fire/): the simulation gives the low notes, and noise that fits on to
 them the rest. The slope is theirs, for turbulent flames; [many measured flames fall steeper](https://eprints.soton.ac.uk/509852/). Puffs slower than
-16 Hz, which no ear hears, are left out. A wood fire of 50 kW gives 44 dB or 22 dB(A) at 1 m, petrol with 300 kW 57 dB or 36 dB(A). With six
-pops a second it gives 59 dB. Cells twice as large make a fire about 3 dB(A) quieter.
+16 Hz, which no ear hears, are left out. A wood fire of 50 kW gives 45 dB or 24 dB(A) at 1 m, petrol with 300 kW 57 dB or 35 dB(A). With six
+pops a second the wood gives 59 dB. That is with cells of 2 and 4 cm. The wood with cells of 1 cm is 1 dB(A) louder, with 4 cm 6 dB(A) quieter.
 
 **Left out:** other rooms than an open field, what stands between a source and a listener, echoes of walls, how a housing shapes sound by direction,
 the ear's own shape (ears differ by time and level only), and air that swallows high notes on a long way.

@@ -415,6 +415,35 @@ final class FireTests: XCTestCase {
     XCTAssertEqual(found, formula, accuracy: 0.2 * formula, "puffing frequency")
   }
 
+  // MARK: The length of the steps
+
+  /// In shorter steps a flame burns a little less. If they went by how fast it is just now, its heat would jump each time that it flickers past a limit, and all of that would be heard.
+  func testAFlickeringFlameKeepsTheLengthOfItsSteps() throws {
+    let box = try AirBox(size: [0.32, 0.64, 0.32], cell: 0.0025), solver = try AirSolver(box, on: device), source = round(0.1, kilowatts: 3, fuel: gas)
+    try run(solver, seconds: 1.5, source, fuel: gas)
+    try solver.wait()
+    _ = solver.takeStates()
+    let moment = try solver.save(), limit = 12 * box.cell / AirSolver.tick
+    var parts = [Int]()
+    for _ in 0..<360 {
+      try run(solver, seconds: Double(AirSolver.tick), source, fuel: gas)
+      parts.append(solver.parts)
+    }
+    _ = try solver.state()
+    let states = solver.takeStates(), heat = states.map(\.burning)
+    func changes(_ x: [Int]) -> Int { zip(x, x.dropFirst()).filter { $0 != $1 }.count }
+    let flickers = changes(states.map { Int($0.fastest / limit) }), jumps = zip(heat, heat.dropFirst()).map { abs($1 - $0) / $0 }
+    note("\(limit) m/s are the limit: past it \(flickers) times, \(states.map(\.fastest).min()!) to \(states.map(\.fastest).max()!) m/s; steps a tick \(Set(parts).sorted()), changed \(changes(parts)) times; heat changes by at most \(jumps.max()!) a tick")
+    XCTAssertGreaterThan(flickers, 10, "The flame does not flicker past the limit, so nothing was tested.")
+    XCTAssertLessThanOrEqual(changes(parts), 1)
+    // Whoever goes on from a moment knows how long they were.
+    let other = try AirSolver(box, on: device)
+    try other.restore(moment)
+    try run(other, seconds: 0.25, source, fuel: gas)
+    _ = try other.state()
+    XCTAssertEqual(other.takeStates().map(\.burning), Array(heat[..<30]))
+  }
+
   // MARK: The same bits
 
   private func assertSameBits(_ a: AirSolver.Cells, _ b: AirSolver.Cells, _ what: String, file: StaticString = #filePath, line: UInt = #line) {

@@ -68,6 +68,9 @@ public final class AirSolver {
   private var flaming: [Bool]
   /// The fastest air as of four steps ago, in m/s.
   private var fastest: Float = 0
+  /// In how many shorter steps the last one was taken, and the fastest air that this goes by, with the wind. It is forgotten slowly.
+  private(set) var parts = 1
+  private var rush: Float = 0
   private var amounts = [(source: AirSource, covers: [AirObstacle], volume: Float)]()
   /// The wind of the last step.
   private var gust = SIMD3<Float>.zero
@@ -167,7 +170,7 @@ public final class AirSolver {
   private struct Brick { var at: SIMD4<Int32>, to, fire: SIMD4<UInt32> }
 
   /// Works out the air `time` seconds on. It comes back at once, unless the GPU is four steps behind. `fuel` says what the fuel of the sources is; without
-  /// it nothing burns. Things burn as wood does, so with them it is wood, or nil for the same. Where the air goes farther than six cells it takes two or more shorter steps.
+  /// it nothing burns. Things burn as wood does, so with them it is wood, or nil for the same. Where the air goes farther than twelve cells it takes two or more shorter steps.
   public func step(_ time: Float = AirSolver.tick, weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [],
                    fuel: Fuel? = nil, burning: [AirBurning] = []) throws {
     let obstacles = obstacles + burning.map(\.obstacle), fuel = fuel ?? (burning.isEmpty ? nil : .wood)
@@ -178,7 +181,11 @@ public final class AirSolver {
       throw EffectError("Things that burn may have \(BurningSkin.most) points on their skin together. Take larger cells for them.")
     }
     guard time > 0, time <= 0.1 else { throw EffectError("A step is at most a tenth of a second.") }
-    let parts = min(max(Int((fastest * time / (6 * box.cell)).rounded(.up)), 1), 8)
+    // In shorter steps a flame burns a little less, and at each change its heat would jump, which is heard. So there are more of them at once, but fewer again only when the
+    // air has been far slower for some seconds. They change between two pairs, for the pressure pushes the next step in advance (`letGo`), which has to be as long.
+    rush = max(fastest + simd_reduce_max(simd_abs(wind(weather, at: seconds))), rush * exp(-time / 10))
+    let need = { (speed: Float) in min(max(Int((speed * time / (12 * self.box.cell)).rounded(.up)), 1), 8) }
+    if steps % 2 == 0, need(rush) > parts || need(1.5 * rush) < parts { parts = need(rush) }
     for part in 1...parts { try advance(time / Float(parts), weather, sources, obstacles, burning, fuel, share: 1 / Double(parts), ends: part == parts) }
   }
   private func advance(_ time: Float, _ weather: AirWeather, _ sources: [AirSource], _ obstacles: [AirObstacle], _ burning: [AirBurning], _ fuel: Fuel?, share: Double, ends: Bool) throws {
@@ -195,9 +202,14 @@ public final class AirSolver {
       for i in needed.indices where reached[i] { needed[i] = true }
       if let seeds, steps < Self.ahead { for i in needed.indices where seeds[i] { needed[i] = true } }
     }
-    let margin = 12 * box.cell
-    for s in sources { mark(&needed, s.position, s.shape.reach + margin); mark(&smoky, s.position, s.shape.reach + margin) }
-    if fuel != nil { for s in sources where s.fuel > 0 { mark(&flaming, s.position, s.shape.reach + margin) } }
+    let wind = wind(weather, at: seconds)
+    for s in sources {
+      // As far as what comes out of it gets before anybody has looked.
+      let reach = s.shape.reach + max(12 * box.cell, Float(Self.ahead) * time * (simd_length(wind) + simd_length(s.speed)))
+      mark(&needed, s.position, reach)
+      mark(&smoky, s.position, reach)
+      if fuel != nil, s.fuel > 0 { mark(&flaming, s.position, reach) }
+    }
     let skins = beside(burning)
     for index in skins { (needed[index], flaming[index]) = (true, true) }
     let changes = tiles.take(needed, most: all ? .max : mostCells / (32 * 32 * 32))
@@ -215,7 +227,6 @@ public final class AirSolver {
 
     // The lists.
     let used = tiles.used, count = used.count
-    let wind = wind(weather, at: seconds)
     let solids = try obstacles.map { try Solid($0.shape, $0.position, $0.rotation, speed: $0.velocity, spin: $0.spin, in: frame, device) }
     let gives = try sources.map { s -> Source in
       let full = amount(s, obstacles.filter { simd_distance($0.position, s.position) < $0.shape.reach + s.shape.reach + box.cell })
@@ -632,16 +643,20 @@ public final class AirSolver {
       let h = holds[i], at = tiles.place(index)
       fastest = max(fastest, h.fast)
       for (kind, bits) in [h.air, h.smoke, h.fire].enumerated() {
-        var bits = bits
+        // What is very fast gets to the block after next.
+        let far = bits >> 27 == 0 ? 1 : 2
+        var bits = bits & ((1 << 27) - 1)
         while bits != 0 {
           let k = bits.trailingZeroBitCount
           bits &= bits - 1
-          let other = at &+ SIMD3(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)
-          guard tiles.isInside(other) else { continue }
-          switch kind {
-          case 0: reached[tiles.index(other)] = true
-          case 1: smoky[tiles.index(other)] = true
-          default: flaming[tiles.index(other)] = true
+          for n in 1...far {
+            let other = at &+ n &* SIMD3(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1)
+            guard tiles.isInside(other) else { continue }
+            switch kind {
+            case 0: reached[tiles.index(other)] = true
+            case 1: smoky[tiles.index(other)] = true
+            default: flaming[tiles.index(other)] = true
+            }
           }
         }
       }
@@ -1119,7 +1134,7 @@ public final class AirSolver {
     fileprivate struct Found { let used: [Int]; let holds: [Holds]; let sums: [SIMD4<Float>]; let sparks: Sparks?; let skin: Float }
     fileprivate let box: AirBox, tiles: CellTiles
     public let steps: Int
-    fileprivate let seconds: Double, fastest, radiates: Float, gust: SIMD3<Float>, burns: Fuel?
+    fileprivate let seconds: Double, fastest, radiates, rush: Float, parted: Int, gust: SIMD3<Float>, burns: Fuel?
     fileprivate let smoky, flaming, reached: [Bool], seeds: [Bool]?
     /// By how many steps earlier, from the first of them on.
     fileprivate var found: [Found?]
@@ -1133,7 +1148,7 @@ public final class AirSolver {
     var isWhole: Bool { found.allSatisfy { $0 != nil } }
 
     fileprivate init(_ s: AirSolver, _ buffer: any MTLBuffer) {
-      (box, tiles, steps, seconds, fastest, radiates) = (s.box, s.tiles, s.steps, s.seconds, s.fastest, s.radiates)
+      (box, tiles, steps, seconds, fastest, radiates, rush, parted) = (s.box, s.tiles, s.steps, s.seconds, s.fastest, s.radiates, s.rush, s.parts)
       (gust, burns, smoky, flaming, reached, seeds) = (s.gust, s.burns, s.smoky, s.flaming, s.reached, s.seeds)
       found = Array(repeating: nil, count: min(s.steps, AirSolver.ahead))
       (bodies, things) = (s.bodies, s.things)
@@ -1236,7 +1251,7 @@ public final class AirSolver {
         from += b.length
       }
     }
-    (tiles, steps, seconds, fastest, radiates) = (next, moment.steps, moment.seconds, moment.fastest, moment.radiates)
+    (tiles, steps, seconds, fastest, radiates, rush, parts) = (next, moment.steps, moment.seconds, moment.fastest, moment.radiates, moment.rush, moment.parted)
     things = moment.things
     (gust, burns, smoky, flaming, reached, seeds) = (moment.gust, moment.burns, moment.smoky, moment.flaming, moment.reached, moment.seeds)
     for frame in frames { (frame.value, frame.used, frame.share, frame.ends, frame.generation, frame.skin) = (0, nil, nil, true, -1, 0) }

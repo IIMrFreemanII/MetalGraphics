@@ -246,8 +246,9 @@ Of fire:
 - Gas that leaves the box does not burn any more.
 - With cells larger than half a burner's thickness more gas gathers over it. The fire then takes 5 to 10 s to its full heat, and gives about two thirds of it before.
 - In a closed box a fire goes out earlier than its oxygen would allow.
-- How long a step is makes a difference: with steps half as long the campfire burns 15 to 20% weaker. A tick is worked out in two steps where air goes beyond six
-  cells in it, 5.4 m/s with cells of 7.5 mm, and the fire then drifts there within a fifth of a second. It does not jump.
+- How long a step is makes a difference: with steps half as long the campfire burns 15 to 20% weaker, and at the change its heat jumps by up to 9%, which is heard. So a
+  tick is one step until air goes beyond twelve cells in it, 10.8 m/s with cells of 7.5 mm. Then it is two or more, and fewer again only when the air has been far
+  slower for some seconds.
 - The viewport's light close to a tall dense flame is up to about 17% too bright.
 - Flames do not shade the scene's own lights.
 

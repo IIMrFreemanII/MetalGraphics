@@ -112,9 +112,9 @@ static float roomOf(float3 low,float3 high,constant Way& w) {
 // What comes through the low side of the cell that lies `k` further along, when so much goes through it. `room` is that of the cell itself.
 static float4 through(In v,In s,int3 at,int k,float much,float room,constant Way& w,constant Step& u) {
   int a=w.axis, way=much>0 ? -1 : 1, l=much>0 ? k-1 : k;
-  float left=min(abs(much),7.9f), sign=much>0 ? 1 : -1;
+  float left=min(abs(much),15.9f), sign=much>0 ? 1 : -1;
   float4 x=0;
-  for(int i=0;i<10 && left>0;i++,l+=way) {
+  for(int i=0;i<20 && left>0;i++,l+=way) {
     int3 there=at;
     there[a]+=l;
     if(there[a]<0 || there[a]>=u.cells[a]) break;
@@ -526,8 +526,8 @@ kernel void letGo(Both v [[texture(0)]],Out next [[texture(1)]],In props [[textu
   next.write(kept(float4(x-(u.count.x&1 ? 0.f : 1.f)*given,0),at,7,u),uint3(at));
 }
 
-// What a block holds: which neighbours something in it could reach soon, how fast it goes, how dense the smoke is, how hot it is, how high
-// something in it burns, and which neighbours that could reach.
+// What a block holds: which neighbours something in it could reach soon and whether even those behind them, how fast it goes, how dense the smoke is, how hot
+// it is, how high something in it burns, and which neighbours that could reach.
 struct Holds { atomic_uint air, smoke, fast, dense, hot, flame, fire; };
 // Where a flame is seen: the megawatts for each square metre of it that has fuel on one side and air on the other, and how many kelvins it has. How
 // thin it is does not show in cells, so in each of them it is spread over the whole of it.
@@ -559,7 +559,7 @@ kernel void measure(In v [[texture(0)]],In s [[texture(1)]],In props [[texture(2
   float3 far=float3(c)+4*u.wind.w/u.box.w*(mid+u.wind.xyz);
   int3 side=select(int3(0),int3(-1),c<12)+select(int3(0),int3(1),c>=BLOCK-12);
   side=select(select(side,int3(1),far>BLOCK),int3(-1),far<0);
-  uint reach=0;
+  uint reach=any(far>2*BLOCK) || any(far<-float(BLOCK)) ? 1u<<27 : 0;
   for(int n=0;n<8;n++) { int3 o=side*int3(n&1,(n>>1)&1,n>>2); reach|=1u<<(13+o.x+3*o.y+9*o.z); }
   bool smoky=x.y>u.keep.w;
   uint air=simd_or(smoky || abs(x.x)>0.5f || x.z>0.05f || fast>u.keep.z ? reach : 0), smoke=simd_or(smoky ? reach : 0), burns=simd_or(is.y*u.box.w>0.02f*SHEET ? reach : 0);
