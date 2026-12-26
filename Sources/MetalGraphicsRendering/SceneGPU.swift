@@ -297,6 +297,9 @@ public final class SceneGPU {
   var inPieces: Int?
   /// For tests: whether the rays of a still aim at the sun in a picture of the sky, and do not only meet it by chance.
   var aimsAtTheSun = true
+  /// How rough polished things are at least for a ray that has left something rough, for the first sample of a still: see `dull` in Studio.metal. With 0, for
+  /// tests, such a ray only meets a small lamp in them by chance.
+  var softestGlint: Float = 0.25
   private var sequence: UInt64 = 0
   private var primitiveAS: [AssetKey: any MTLAccelerationStructure] = [:]
   private var geometry: [GeometryKey] = []
@@ -1872,9 +1875,11 @@ public final class SceneGPU {
     }
     writeUniforms(scene: scene, camera: camera, aspect: Float(color.width) / Float(color.height), options: options, into: slot.uniforms)
     let charred = try showCharred(scene, slot)
+    var glassy = false
     let transforms = scene.objects.map { object in
       let model = object.transform.matrix
       let material = object.material
+      if let clear = material.transmission, clear > 0, !options.hidden.contains(object.id) { glassy = true }
       return Instance(model: model, normalMatrix: model.inverse.transpose,
                       color: SIMD4(material.baseColor, material.roughness),
                       params: [material.metallic, material.emissionStrength, material.transmission ?? 0, material.ior ?? 1.5],
@@ -1897,7 +1902,7 @@ public final class SceneGPU {
     if let top { slot.table.setResource(top.gpuResourceID, bufferIndex: 3) }
     let active = options.shading.inspection || options.studio.mode != .classic || scene.needsStudio
     let tracing = active && options.studio.mode == .pathTraced && options.shading == .lit
-    var variant = StudioVariant()
+    var variant = StudioVariant(), traced = variant
     if active, let cache, let studio {
       cache.bindGeometry(slot)
       try generateGrid(cache, slot)
@@ -1913,8 +1918,12 @@ public final class SceneGPU {
         if variant != StudioVariant() && richStudio[variant] == nil {
           richStudio[variant] = try StudioPipelines(device, defaultLibrary, variant)
         }
-        if tracing, !tracedHair.isEmpty, richStudio[variant.withHair] == nil {
-          richStudio[variant.withHair] = try StudioPipelines(device, defaultLibrary, variant.withHair)
+        // Hair, and what glass does with the light of the sky's sun, are only for the path tracer.
+        traced = variant
+        traced.hairy = !tracedHair.isEmpty
+        traced.glassy = glassy && variant.skylit && softestGlint > 0
+        if tracing, traced != variant, richStudio[traced] == nil {
+          richStudio[traced] = try StudioPipelines(device, defaultLibrary, traced)
         }
       }
       let layered = cache.layered && !options.shading.inspection
@@ -1929,6 +1938,7 @@ public final class SceneGPU {
       config.look = [s.tone == .classic ? 0 : 1, pixel.y, pixel.x, 0]
       config.world.w = UInt32(cache.jobCount)
       config.turned.x = cache.hasTurned ? UInt32(cache.turnedStart) : .max
+      if tracing { config.optical.w = softestGlint * pow(max(1, Float(sampleCount + 1) / 16), -1 / 6) }
       let remembers = layered && !tracing && cache.programmed
       if !remembers { mirrorTurns = 4 }
       if remembers {
@@ -2014,7 +2024,7 @@ public final class SceneGPU {
         slot.use(mean)
         slot.table.setAddress(mean.gpuAddress,index:12)
         slot.table.setTexture(color.gpuResourceID,index:0)
-        if !tracedHair.isEmpty { variant.hairy = true }
+        variant = traced
         let rows = try rows(), high = 8 * max(color.height / 8 / pieces(of: color), 1)
         slot.use(rows)
         for from in stride(from: 0, to: color.height, by: high) {
@@ -2319,11 +2329,8 @@ struct StudioVariant: Hashable, Sendable {
   var turned = false
   /// A picture of the sky.
   var skylit = false
-  var withHair: Self {
-    var copy = self
-    copy.hairy = true
-    return copy
-  }
+  /// Clear glass under it, which only matters to the path tracer.
+  var glassy = false
   init(_ kind: Kind = .plain, pictured: Bool = false, soft: Bool = false, skylit: Bool = false) {
     self.kind = kind
     self.pictured = pictured
@@ -2337,7 +2344,7 @@ func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant: Studio
   base.library = library
   base.name = "studio::" + name
   let values = MTLFunctionConstantValues()
-  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning, turned = variant.turned, skylit = variant.skylit
+  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning, turned = variant.turned, skylit = variant.skylit, glassy = variant.glassy
   values.setConstantValue(&layered, type: .bool, index: 0)
   values.setConstantValue(&deep, type: .bool, index: 1)
   values.setConstantValue(&pictured, type: .bool, index: 2)
@@ -2347,6 +2354,7 @@ func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant: Studio
   values.setConstantValue(&burning, type: .bool, index: 6)
   values.setConstantValue(&turned, type: .bool, index: 7)
   values.setConstantValue(&skylit, type: .bool, index: 8)
+  values.setConstantValue(&glassy, type: .bool, index: 9)
   let result = MTL4SpecializedFunctionDescriptor()
   result.functionDescriptor = base
   result.constantValues = values
@@ -2389,7 +2397,7 @@ private final class StudioPipelines: @unchecked Sendable {
     let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
     func fn(_ name: String) -> MTL4FunctionDescriptor { studioFunction(name, library, variant) }
     let compute = MTL4ComputePipelineDescriptor()
-    if variant.hairy {
+    if variant.hairy || variant.glassy {
       compute.computeFunctionDescriptor = fn("studioPath")
       path = try compiler.makeComputePipelineState(descriptor: compute)
       (view, smoke, indexed, mesh, remember, mirror, learn, air, fire) = (nil, nil, nil, nil, nil, nil, nil, nil, nil)

@@ -168,7 +168,9 @@ final class SkyPictureTests: XCTestCase {
     var pane = SceneObject(shape: .cube, transform: .init(scale: [60, 0.02, 60]), color: .one)
     pane.material.roughness = 0.05
     pane.material.transmission = 1
-    var under = floor(0.001, roughness: 0.9)
+    // Of metal, so that nothing at all shines on it: a still shows the sun on what lies behind glass, and the viewport does not.
+    var under = floor(0, roughness: 0.9)
+    under.material.metallic = 1
     under.transform.position.y = -1
     for coat: Float in [0, 1] {
       under.material.coat = coat

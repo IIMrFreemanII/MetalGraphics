@@ -382,7 +382,14 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
   Hair, skin, smoke and what is behind it aim at it too, and so does a render under a sun too faint to be a lamp in the viewport, as in the many pictures that cut it off. On average the light is the
   same as before. **A sample takes longer under such a sun:** at 1920 × 1080 1.35 instead of 1.03 ms for a floor, 3.55 instead of 2.27 ms with 24 plain things on it and 15.0 instead
   of 13.0 ms with 24 patterned ones (M4 Max). Under a picture without a sun it takes up to 3% longer, since the shader has grown, and without a picture as long as before; what they show is the same.
-  Sunlight that polished things or clear glass throw onto others, and the sun behind frosted glass, are still met by chance and leave single bright pixels.
+  The sun behind frosted glass is still met by chance and leaves single bright pixels.
+- A render met the light that polished metal, varnish or clear glass throws onto something else only by chance, from that sun and from small lamps. It left white dots, and more of them the longer a
+  render took: 106 of 576,000 pixels around chrome, varnish and brushed metal after 256 samples, 1 now. A ray that has left something rough takes polished things for a little rough, so that it can aim
+  at the lamp in them. **The light that they throw is as much as before and softer,** a glow where a flat mirror threw a sharp patch, and it gets sharper with more samples. The sun in a picture of the
+  sky shines through clear glass onto what is behind it, where there was a dark shadow with dots in it; seen through that glass, its light was lost after the usual five bounces. Lamps still do not
+  shine through glass. What the camera sees directly and in mirrors is as before, and scenes without anything polished are the same to the bit. **A sample takes a little longer:** at 1920 × 1080 3.05
+  instead of 2.93 ms with 24 things of chrome under a lamp and 3.65 instead of 3.41 ms in the sun, and with clear glass in the sun 4.40 instead of 3.57 ms for one thing of it and 4.90 instead of
+  3.54 ms for twelve (M4 Max). The viewport takes as long as before.
 - A matt surface in the viewport showed the glint of a lamp on polished things beside it as a sharp bright spot, such as those of a car's rims on the road.
 - Air that falls into an effect's box through an open side no longer makes itself faster and faster. A fire that was nearly out could break that way after half a
   minute, with fine cells above all, and its picture failed.

@@ -20,7 +20,7 @@ final class SunAimTests: XCTestCase {
   }
 
   /// The sky of `SkyPictureTests`, as finely as pictures of real skies have it, with a sun of its own: whatever is that bright and less than 4 degrees from its middle.
-  private static func sky(_ bright: SIMD3<Float>, _ isSun: (SIMD3<Float>) -> Bool) throws -> SceneImage {
+  static func sky(_ bright: SIMD3<Float>, _ isSun: (SIMD3<Float>) -> Bool) throws -> SceneImage {
     let width = 4096, height = 2048, level = normalize(SIMD3(side.x, 0, side.z))
     func pixel(_ c: SIMD3<Float>) -> SIMD4<UInt16> { SIMD4(Float16(c.x).bitPattern, Float16(c.y).bitPattern, Float16(c.z).bitPattern, Float16(1).bitPattern) }
     func way(_ x: Float, _ y: Float) -> SIMD3<Float> {
@@ -106,14 +106,17 @@ final class SunAimTests: XCTestCase {
   func testTheLightIsWhatVeryManySamplesComeTo() throws {
     let edge = normalize(cross(Self.side, [0.3, 1, 0]))
     let sky = try Self.sky([1000, 900, 750]) { simd_distance($0, Self.side) < 0.0523 && dot($0, edge) > 0 }
-    let plate = SceneObject(shape: .cube, transform: .init(position: Self.side * (1.5 / Self.side.y), scale: [2.4, 0.01, 2.4]), color: SIMD3(repeating: 0.5))
+    let plate = SceneObject(shape: .cube, transform: .init(position: Self.side * (1.5 / Self.side.y), scale: [2.4, 0.01, 2.4]), color: SIMD3(repeating: 0.5)), usual = stage.gpu.softestGlint
     for (what, ground) in grounds {
       for (place, objects) in [("in light", [ground]), ("in shadow", [ground, plate])] {
         var scene = RenderScene(objects: objects, lights: [])
         scene.world = StudioWorld(image: sky)
+        // A mirror throws the sun onto the plate above it, softer than it is. `GlintTests` are about that.
+        stage.gpu.softestGlint = what == "like a mirror" && place == "in shadow" ? 0 : usual
         try check("\(what), \(place)", scene, by: 128, 16)
       }
     }
+    stage.gpu.softestGlint = usual
     // A sky that is turned and made brighter takes the sun along.
     var scene = RenderScene(objects: [ground(roughness: 0.5), SceneObject(shape: .cube, transform: .init(position: [0.2, 0.1, 0], scale: .init(repeating: 0.2)), color: SIMD3(repeating: 0.6))], lights: [])
     scene.world = StudioWorld(image: sky, strength: 1.7, rotation: 100)
@@ -152,6 +155,39 @@ final class SunAimTests: XCTestCase {
     behind.traces = [RoadTraces(trail: SkidTrail(corners: 1), marks: 0, smoke: [SmokePuff(ball: [0, 0.6, 0, 0.6], depth: 2)], seconds: 1, place: matrix_identity_float4x4)]
     stage.camera = OrbitCamera(target: SIMD3(Self.side.x, 0, Self.side.z) * (-0.6 / Self.side.y), distance: 0.5, yaw: 0, pitch: 1.5)
     try check("behind a puff", behind, by: 64, 16)
+  }
+
+  /// So it is behind clear glass, which bends light and bends it back: on a matt ground and on a mirror, and in a scene with anything that has a shader of its own.
+  func testThroughClearGlass() throws {
+    let sky = StudioWorld(image: try Self.sky([1000, 900, 750]) { simd_distance($0, Self.side) < 0.0523 })
+    var clear = SceneMaterial(baseColor: [0.9, 0.97, 0.94], roughness: 0.05)
+    clear.transmission = 1
+    let pane = SceneObject(shape: .cube, transform: .init(position: Self.side * (1.5 / Self.side.y), rotation: [10, 0, 15], scale: [3, 0.02, 3]), material: clear)
+    func scene(_ objects: [SceneObject]) -> RenderScene {
+      var scene = RenderScene(objects: objects + [pane], lights: [])
+      scene.world = sky
+      return scene
+    }
+    for (what, ground) in grounds where what != "half rough" { try check("\(what), behind glass", scene([ground]), by: 128, 16) }
+
+    stage.camera = OrbitCamera(target: [0, 0.1, 0], distance: 0.42, yaw: 0.6, pitch: 0.4)
+    var hairy = scene([ground(roughness: 0.8)])
+    hairy.hair = [SceneHair(strands: try .ball(hairs: 20_000, centre: [0, 0.12, 0]), look: .blond)]
+    try check("hair behind glass", hairy, by: 64, 16)
+    let balls = try [SurfacePreset.grainedLeather, .sandCast].enumerated().map { i, preset in
+      SceneObject(shape: .sphere, transform: .init(position: [Float(i) * 0.2 - 0.1, 0.1, 0], scale: .init(repeating: 0.2)), material: try SceneMaterial(preset.finish()))
+    }
+    try check("relief behind glass", scene([ground(roughness: 0.8)] + balls), by: 64, 16)
+
+    stage.camera = OrbitCamera(target: .zero, distance: 1.7, yaw: 0.6, pitch: 0.4)
+    let box = try AirBox(bottom: -1, size: [2, 2, 2], cell: 1 / 32)
+    var smoky = scene([ground(roughness: 0.8, at: -1)]), sooty = smoky
+    smoky.smoke = [SceneSmoke(id: UUID(), volume: try AirVolume(box, on: stage.device) { max(0, 1 - simd_length_squared($0) / 0.64) * 6 }, look: SmokeLook(color: .init(repeating: 0.9)))]
+    try check("smoke behind glass", smoky, by: 64, 16)
+    let hot = try AirVolume(box, on: stage.device, density: { 0.3 * max(0, 1 - simd_length(SIMD2($0.x, $0.z)) / 0.6) }) { [900, simd_length(SIMD2($0.x, $0.z)) < 0.5 ? 0.15 : 0, 0] }
+    sooty.smoke = [SceneSmoke(id: UUID(), volume: hot, look: SmokeLook(color: .init(repeating: 0.5)), fire: FireLook(brightness: 0.01))]
+    stage.camera = OrbitCamera(target: [-0.7, -1, -0.6], distance: 1.6, yaw: 0.6, pitch: 1)
+    try check("soot behind glass", sooty, by: 64, 16)
   }
 
   /// A picture without a sun has nothing to aim at, and a still of it takes no random numbers for that: it is the same to the bit.

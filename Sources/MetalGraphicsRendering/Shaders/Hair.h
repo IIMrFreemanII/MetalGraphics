@@ -84,6 +84,19 @@ static HairRay hairRay() {
  q.assume_curve_control_point_count(4);
  return q;
 }
+// Anything that stands between a point and a light, by its number among `parts`, or ~0.
+static uint between(instance_acceleration_structure scene,float3 o,float3 d,float near,float far) {
+ if(HAIRY) {
+  HairRay q=hairRay();
+  q.accept_any_intersection(true);
+  auto h=q.intersect(ray(o,d,near,far),scene,0xFF);
+  return h.type==intersection_type::none ? ~0u : h.user_instance_id+h.geometry_id;
+ }
+ intersector<triangle_data,instancing> q;
+ q.assume_geometry_type(geometry_type::triangle); q.accept_any_intersection(true);
+ auto h=q.intersect(ray(o,d,near,far),scene,0xFF);
+ return h.type==intersection_type::none ? ~0u : h.user_instance_id+h.geometry_id;
+}
 // Whether anything stands between a point and a light.
 static bool shadowed(instance_acceleration_structure scene,float3 o,float3 d,float near,float far) {
  if(HAIRY) {
