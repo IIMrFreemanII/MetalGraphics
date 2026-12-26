@@ -322,12 +322,16 @@ static float3 mapRGB(device const Images& pixels, uint4 map,float2 uv,float2 acr
 }
 static float3 env(float3 d, constant Config& c,device const Images& pixels) {
  if (c.world.y) {
-  float2 at=float2(0.5f+atan2(d.z,d.x)/(2*M_PI_F)+c.sky.y,acos(clamp(d.y,-1.f,1.f))/M_PI_F);
+  // Straight up has no way round, which `atan2` answers with no number at all.
+  float2 at=float2(0.5f+atan2(d.z,abs(d.x)<1e-9f ? 1e-9f : d.x)/(2*M_PI_F)+c.sky.y,acos(clamp(d.y,-1.f,1.f))/M_PI_F);
   if (PICTURED && c.world.x>>31) return c.sky.x*pixels.files[c.world.x&0x7fffffff].t.sample(WRAP,at,level(0)).rgb;
   return c.sky.x*mapRGB(pixels,uint4(c.world.xyz,0),at);
  }
  return c.sky.x*mix(float3(0.09f,0.1f,0.13f),float3(0.68f,0.79f,1.0f),saturate(d.y*0.5f+0.5f));
 }
+// The sky's light that comes from more than one side. `mean` is the mean of where from, so it is shorter than 1, and the plain sky
+// has just the mean light there, since it grows evenly from below to above.
+static float3 softly(float3 mean,constant Config& c,device const Images& pixels) { return env(c.world.y ? normalize(mean) : mean,c,pixels); }
 // The last six are set by `dress`: the bumped normal under the coat, the way of the grain, then
 // coat, coat roughness, stretch and frost.
 // Then cloth: the strength of its glow, how far that spreads and its colour. Then how much light goes
@@ -1257,8 +1261,36 @@ static void stain(thread Mat& m,float3 p,float width,float own,device const Inst
 }
 static float3 F0(Mat m) { float r=(m.ior-1)/(m.ior+1); return mix(float3(r*r),m.albedo,m.metal); }
 static float3 fresnel(float3 f,float cosA) { return f+(1-f)*pow(1-saturate(cosA),5.f); }
-// The same for light from all around: a rough surface gathers less of it at a flat angle.
-static float3 sheen(Mat m,float cosA) { float3 f=F0(m); return f+max(1-m.rough-f,0.f)*pow(1-saturate(cosA),5.f); }
+// How much a surface shines in the same light from all around, as rays find it: how far that is from `fresnel`'s F0*(1-q)+q, the
+// first number times F0 and the second times q. A row for each roughness from 0 to 1, along it the root of the cosine at the viewer.
+constant float2 SHINE[30]={
+ {0.000,1.000},{0.000,1.000},{0.000,1.000},{0.000,1.000},{0.000,1.000},
+ {0.382,0.493},{0.079,0.732},{-0.022,0.996},{0.005,1.060},{-0.002,1.359},
+ {0.778,0.215},{0.392,0.274},{-0.042,0.472},{-0.053,0.978},{-0.014,2.800},
+ {0.836,0.091},{0.509,0.108},{-0.057,0.183},{-0.208,0.436},{-0.162,2.800},
+ {0.787,0.040},{0.442,0.045},{-0.148,0.071},{-0.404,0.161},{-0.453,1.730},
+ {0.661,0.019},{0.309,0.020},{-0.308,0.030},{-0.605,0.053},{-0.699,0.791}};
+// `fresnel` for light from all around: the rougher a surface, the less of it comes back, above all at a flat angle.
+static float3 sheen(Mat m,float cosA) {
+ float x=min(sqrt(saturate(cosA))*4,3.999f), y=min(m.rough*5,4.999f), q=pow(1-saturate(cosA),5.f);
+ uint i=uint(x)+5*uint(y);
+ x=fract(x); y=fract(y);
+ float2 s=mix(mix(SHINE[i],SHINE[i+1],x),mix(SHINE[i+5],SHINE[i+6],x),y);
+ return F0(m)*(1-q+s.x)+q*s.y;
+}
+// Where the light that it sends back comes from on average: `d` is where a mirror would show, and a rough surface gathers from all around `n`.
+static float3 lean(float3 d,float3 n,float rough) {
+ float up=dot(d,n), along=1-rough*rough;
+ return d*along+n*(mix(up,0.62f,(1-along)*(3-2*rough))-up*along);
+}
+// What a surface scatters of the sky's light around `n`: all that its shine leaves. The light comes from two thirds up on average.
+static float3 scattered(Mat m,float3 n,constant Config& c,device const Images& pixels) {
+ return m.albedo*(1-m.metal)*(1-F0(m))*softly(n*(2/3.f),c,pixels);
+}
+// The sky's light that it sends to a viewer at `v`.
+static float3 gleam(Mat m,float3 n,float3 v,constant Config& c,device const Images& pixels) {
+ return softly(lean(reflect(-v,n),n,m.rough),c,pixels)*sheen(m,dot(n,v));
+}
 // How thick smoke is from place to place: a cube of 64 that repeats, for 0 to 2.5 times as much.
 kernel void studioWisps(texture3d<float,access::write> output [[texture(0)]],uint3 at [[thread_position_in_grid]]) {
  float3 p=(float3(at)+0.5f)/64;
@@ -1735,7 +1767,7 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
  if(f.counts.z!=1 && f.counts.z!=3) {
   float3 bumped=LAYERED ? m.n : n;
   col=m.emission+direct(scene,f,hit,m,view,c,seed,true,false,false,open);
-  float3 around=env(SOFT ? normalize(mix(bumped,n,m.sub)) : bumped,c,pixels), diffuse=m.albedo*(1-m.metal)*(1-m.trans);
+  float3 around=softly((SOFT ? normalize(mix(bumped,n,m.sub)) : bumped)*(2/3.f),c,pixels), diffuse=m.albedo*(1-m.metal)*(1-m.trans)*(1-F0(m));
   // The fibres of cloth in the light from all around, and what they leave for the rest.
   float under=1;
   if(SOFT && m.fuzz>0) {
@@ -1746,12 +1778,21 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
   col+=around*diffuse;
   // One reflection is traced. A coat gets it sharp and the surface below reuses it, blurred.
   float3 d=reflect(-view,LAYERED && m.coat<=0 ? m.n : n);
-  float3 reflected=env(d,c,pixels), sharp=reflected;
+  // Glass mirrors as its frost lets it.
+  Mat mirror=m;
+  if(LAYERED) mirror.rough=mix(m.rough,m.frost,m.trans);
+  float3 reflected=softly(lean(d,bumped,mirror.rough),c,pixels), sharp=env(d,c,pixels);
+  // The surface hides what the side of a bump would mirror from below it.
+  float clear=1;
+  if(LAYERED && m.coat<=0) {
+   float w=2*mirror.rough*mirror.rough+0.02f;
+   clear=min(1.f,smoothstep(-w,w,dot(n,d))/max(smoothstep(-w,w,dot(m.n,d)),0.001f));
+  }
   // Beside a fire a reflection asks for its light once more. Rough soil, bark and stone show next to nothing of it, at a slant too: theirs is left out, and one ball
   // stands for a whole fire in one that shows a little.
   float shows=1;
   if(BURNING && m.coat<=0) {
-   float3 kept=(1-m.rough*m.rough)*mix(F0(m),max(F0(m),1-m.rough),pow(1-saturate(dot(n,view)),5.f));
+   float3 kept=(1-m.rough*m.rough)*sheen(m,dot(n,view));
    shows=max3(kept.x,kept.y,kept.z);
   }
   Hit h;
@@ -1762,15 +1803,15 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
     if(LAYERED && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,away),MIRRORED,c,objects,maps,steps,memory);
     else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
     stain(b,h.p,wide*0.5f,wide*0.5f,objects[h.id],c);
-    float3 lit=b.emission+direct(scene,f,h,b,-d,c,seed,true,false,shows<0.1f)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
-    if(LAYERED) lit+=env(reflect(d,b.n),c,pixels)*sheen(b,-dot(b.n,d));
+    float3 lit=b.emission+direct(scene,f,h,b,-d,c,seed,true,false,shows<0.1f)+scattered(b,LAYERED ? b.n : h.n,c,pixels);
+    if(LAYERED) lit+=gleam(b,b.n,-d,c,pixels);
     if(BURNING) lit=mix(reflected,lit,saturate(shows/0.03f-1));
-    reflected=mix(lit,reflected,m.rough*m.rough);
+    reflected=mix(lit,reflected,mirror.rough*mirror.rough);
     if(LAYERED) sharp=mix(lit,sharp,m.coatRough*m.coatRough);
   }
   if(LAYERED) {
    float coat=m.coat*fresnel(float3(0.04f),dot(n,view)).x;
-   col+=reflected*sheen(m,dot(m.n,view))*(under*(1-coat))+sharp*coat;
+   col+=reflected*sheen(mirror,dot(m.n,view))*(clear*under*(1-coat))+sharp*coat;
    if(m.trans>0.01f) {
     // What stands behind the glass, straight through. Frost blurs it into the light around it.
     float3 seen=env(-view,c,pixels);
@@ -1781,11 +1822,11 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
      if(c.memory.w) glance(b,far,view,2*(width+c.look.y*distance(hit.p,far.p)),0,MIRRORED,c,objects,maps,steps,memory);
      else if(cover(b,far,maps,steps)) lay(b,far,objects[far.id],maps,steps+maps[far.id].span.y,axes(far,objects[far.id],maps));
      stain(b,far.p,width,width,objects[far.id],c);
-     seen=mix(b.emission+direct(scene,f,far,b,view,c,seed,true)+b.albedo*env(b.n,c,pixels)*(1-b.metal)+env(reflect(-view,b.n),c,pixels)*sheen(b,dot(b.n,view)),seen,m.frost*m.frost);
+     seen=mix(b.emission+direct(scene,f,far,b,view,c,seed,true)+scattered(b,b.n,c,pixels)+gleam(b,b.n,view,c,pixels),seen,m.frost*m.frost);
     }
     col+=seen*m.albedo*m.trans*(1-fresnel(F0(m),dot(m.n,view)));
    }
-  } else col+=reflected*fresnel(F0(m),dot(n,view));
+  } else col+=reflected*sheen(m,dot(n,view));
  }
  return float4(display(col,c.optical.x,c.look.x),1);
 }
@@ -2192,7 +2233,7 @@ kernel void studioFirst(STUDIO_ARGS,device const Volume& air [[buffer(19)]],text
   Hit h;
   if(trace(scene,p,d,h,v,objects,indices,maps,pixels,parts,rests,copies)) {
    Mat m=material(objects[h.id],maps[h.id],h,texel,pixels);
-   light=m.emission+direct(scene,f,h,m,-d,c,seed,true,false,true)+m.albedo*env(h.n,c,pixels)*(1-m.metal);
+   light=m.emission+direct(scene,f,h,m,-d,c,seed,true,false,true)+scattered(m,h.n,c,pixels);
    cone.far=min(cone.far,distance(p,h.p));
   }
   float depth=0,mid,part,size;
