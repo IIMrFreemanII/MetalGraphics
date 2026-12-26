@@ -77,6 +77,10 @@ in about a third of the time, and fall a little differently than before. Lists o
 **Breaking:** `OperationGroup` has `break`, `OperationKind` has `fracture`. A vehicle leaves what is held together to the rigid bodies.
 `RigidWorld.count` counts one more for each group that is held.
 
+A Swift recipe calls the same steps: `geometry.operations { MeshStep(.bevel, ["width": .slider("Edge", 0.02, in: 0...0.05)], only: .made) }`, or
+starts from one of their shapes with `Geometry(.torus)`. `Geometry.polyMesh(overrides:)` gives the faces, `SurfaceModel(_: PolyMesh)` the way back to
+a surface. An assembly with such parts needs `Assembly.laid()` before it is compiled, as one with `inQuads` does. Recipes without operations are as before.
+
 ### Tables, menus and fields
 
 - `TableColumn.headerColor(_:)` and `.onHeaderTap(_:)`: a coloured title, and a click on it where the column does not sort.

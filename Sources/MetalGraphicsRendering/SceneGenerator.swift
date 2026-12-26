@@ -65,14 +65,18 @@ extension Geometry {
         copies == nil, modelData == nil, deformation == nil, recipe.steps.count <= 12
       else { throw GeometryInputError.topology }
     }
-    if surface != nil {
+    if operated != nil {
+      guard steps.isEmpty, surface?.points.isEmpty == true, surface?.primitives.isEmpty == true, recipe == nil, modelData == nil
+      else { throw GeometryInputError.topology }
+    } else if surface != nil {
       guard steps.isEmpty else { throw GeometryInputError.topology }
     } else if !(1...32).contains(steps.count) || steps.first?.operation != .union {
       throw StudioError.invalid("Start with a union and use 1–32 extrusions.")
     }
     var result = [Dimension]()
     func check(_ d: Dimension) throws {
-      guard d.minimum.isFinite, d.maximum.isFinite, d.minimum >= 0, d.maximum <= 10000,
+      // What a step moves or turns may go either way; a size may not.
+      guard d.minimum.isFinite, d.maximum.isFinite, d.minimum >= (operated == nil ? 0 : -10000), d.maximum <= 10000,
         d.value >= d.minimum, d.value <= d.maximum
       else {
         throw StudioError.invalid("Expected a dimension in 0...10000 within its declared range.")
@@ -92,6 +96,7 @@ extension Geometry {
         throw StudioError.invalid("\(name) must be in \(d.minimum)...\(d.maximum).")
       }
     }
+    if let operated { for d in try operated.dimensions() where d.name != nil { try check(d) } }
     if let recipe {
       var levels = 0
       for d in recipe.dimensions { try check(d) }
