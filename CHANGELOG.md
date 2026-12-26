@@ -22,15 +22,19 @@ The first version for apps in repositories of their own.
 ### Wires that find their socket
 
 A wire let go over a card of a `NodeGraph` that has several sockets for it joins the first input without a wire; it did nothing there before. A wire that
-was lifted off and is let go over its own card goes back to where it was. `NodeGraphGeometry.target` takes `isFree`.
+was lifted off and is let go over its own card goes back to where it was. `NodeGraphGeometry.target` takes `isFree`. `NodeGraph.frameMargin` and
+`frameMaxZoom` say how much room `frame(_:)` and F leave and how far they zoom in.
 
 ### Effects ahead of the timeline
 
 `EffectTrack.prepare(_:input:going:)` works out the picture of a later tick and keeps it, while what is shown stays as it is; `isKept(_:)` says whether a tick
-is in memory. `EffectMemory.isFull(since:)` says when another picture would push out one of those just made, and `wait()` waits until all is packed. A full
+is in memory. `EffectMemory.isFull(since:)` says when another picture would push out one of those just made, `wait()` waits until all is packed, and
+`packedBytes` says how full it is, whatever its unpacked copies take. A full
 memory lets go of unpacked copies before pictures, and whole airs take a quarter of it instead of half, so that it holds more of the timeline.
-`AirSolver.isBusy` says that the next step would wait for the GPU. For effects that are made node by node, `EffectGraph.showsNothing` says that a graph has no
-recipe yet because nothing leads to Output.
+`AirSolver.isBusy` says that the next step would wait for the GPU, and `EffectTrack.isAtWork` that it is not through with what it has. `AirVolume.finish()` waits
+until a picture is made and throws when macOS stopped the GPU before that; `isWhole` says the same without waiting, `EffectTrack.lost` has the ticks whose pictures are to be made again
+and `AirSolver.stopReason` the words. `EffectTrack.solver` is another one after a stop. For effects that are made node by node, `EffectGraph.showsNothing` says that a graph has no
+recipe yet because nothing leads to Output. The nodes of `EffectGraph.smoke`, `.fire` and `.campfire` lie in columns that are centred on the tallest.
 
 ### One graph for effects and operations
 
@@ -384,9 +388,14 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - A path-traced sample is worked out in pieces of a few milliseconds, between which other work gets the GPU: when macOS stops one, it more often loses only itself, instead of
   resetting the GPU under every app. The picture is the same, and as fast. Such stops did not become rarer by it: they most likely come from the state that the Mac's GPU is in, and
   end when the Mac is restarted. What is known, and how to look: `docs/GPUStops.md`.
+- Once macOS had stopped the GPU, an effect's air stood still for good, and its track gave the system's "MTL4CommandQueueErrorDomain error 1". What had been lost could stay in memory
+  or get to the disk as if it were a picture. `EffectTrack` now goes on by itself from the last air that is whole, at most a second of the timeline before while that is in memory, and
+  makes the lost pictures again, to the bit as without a stop. `AirMover` takes up its work again, too.
 - A height map that was being read when macOS stopped the GPU could come out flat, and a sky black, without a word. They are read again now, up to twice, and so are the smaller sizes of any
   picture, which failed with "Image allocation failed." When all three tries are lost, `SceneImage(file:as:)` or the renderer that shows the picture throws "The GPU could not read this
   picture in 3 tries." Which calls of Core Image say nothing about a stop, for apps that use it: `docs/GPUStops.md`.
+- Pictures of a window came slowly through the MCP server: `capture` of one of 1440 × 900 points, with two pixels to a point, took 5.5 s (M4 Max). The end of the answer was looked for
+  from its beginning again after each piece of it that arrived. An answer is looked through once now, however long it is, and the same picture takes 0.18 s.
 - A smoke check in memory (`eventually`, a condition on a command) gave up after as many frames as its timeout has, which go by in a moment, although the app was still working something
   out in the background. It now waits for as many real seconds, too.
 - One click could run two views that lie over each other. A button and `onTap` act as the mouse goes down,

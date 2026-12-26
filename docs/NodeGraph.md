@@ -69,7 +69,8 @@ app keep. AIStudio applies edits to its own `Graph` instead.
   from them (`NodeCardMetrics.size(of:)`, `inputSocket`, `outputSocket`, `overhang`).
 - `NodeGraphViewport(offset:zoom:)`: a graph point `p` is drawn at `p * zoom + offset`, view
   points from the graph's top-left corner. Zoom stays in 0.2 to 2.5; `fitting(_:in:)` frames a
-  rect with a 40-point margin, zooming in no further than 1.5.
+  rect with a 40-point margin, zooming in no further than 1.5. A graph in a small panel sets its own
+  `frameMargin` and `frameMaxZoom`, which `frame(_:)` and F go by.
 - `NodeGraphGeometry`: the pure hit tests and measures the element uses (`node(at:)`,
   `socket(near:)`, `link(near:)`, `target(for:at:)`, `nodes(inRectFrom:to:)`, `bounds`, `snap`).
 

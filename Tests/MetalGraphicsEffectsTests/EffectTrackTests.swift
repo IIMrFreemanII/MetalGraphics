@@ -1,3 +1,4 @@
+import CryptoKit
 import Metal
 import XCTest
 import simd
@@ -212,6 +213,35 @@ final class EffectTrackTests: XCTestCase {
     XCTAssertEqual(track.steps, 80)
   }
 
+  func testHowFullTheMemoryIsRisesUntilNothingFitsAnyMore() throws {
+    let input = input(), memory = EffectMemory(limit: 150_000_000), track = try EffectTrack(box, on: device, memory: memory)
+    XCTAssertEqual(memory.packedBytes, 0)
+    var full = [Double](), taken = [Double]()
+    for tick in 1..<2000 {
+      if memory.isFull(since: 0) {
+        memory.wait()
+        if memory.isFull(since: 0) { break }
+      }
+      XCTAssertTrue(try track.prepare(tick, input: input))
+      full.append(Double(memory.packedBytes) / Double(memory.limit))
+      taken.append(Double(memory.bytes) / Double(memory.limit))
+    }
+    let half = full.count / 2
+    note(String(format: "%d pictures: %.2f of the memory at half of them, where %.2f is taken, and %.2f at the last", full.count, full[half], taken[half], full.last!))
+    // The unpacked copies fill it early on. How full it is follows the pictures.
+    XCTAssertLessThan(full[half], 0.7)
+    XCTAssertGreaterThan(full[half], 0.3)
+    XCTAssertLessThanOrEqual(full.max()!, 1)
+    // That the last ones are packed changes little of it.
+    let packed = memory.packedBytes
+    XCTAssertEqual(Double(packed) / Double(memory.limit), full.last!, accuracy: 0.05)
+    // It is full when there is no room for the next picture beside the one that is shown.
+    try track.go(to: full.count, input: input)
+    XCTAssertGreaterThan(packed + 2 * track.shown!.volume.bytes, memory.limit * 97 / 100)
+    memory.clear()
+    XCTAssertEqual(memory.packedBytes, 0)
+  }
+
   func testAFullMemorySaysSoBeforeWhatWasJustMadeHasToGo() throws {
     let input = input(), memory = EffectMemory(limit: 60_000_000), track = try EffectTrack(box, on: device, memory: memory)
     // What was there before may go.
@@ -299,6 +329,84 @@ final class EffectTrackTests: XCTestCase {
     try second.go(to: 240, input: input)
     XCTAssertEqual(second.steps, 0)
     XCTAssertEqual(second.crackled(from: 1), pops)
+  }
+
+  /// What the GPU had not done when macOS stopped it is lost. That may cost time, but nobody may see or hear it, now or when it comes from the disk.
+  func testWhatTheGPUWasStoppedAtIsMadeAgain() throws {
+    let input = input(), ticks = Array(stride(from: 2, through: 200, by: 2))
+    func pictures(_ track: EffectTrack) throws -> [SHA256.Digest] {
+      try ticks.map { tick in
+        XCTAssertTrue(try track.go(to: tick, input: input))
+        XCTAssertEqual(track.shown?.tick, tick)
+        return SHA256.hash(data: try bits(track.shown?.volume).reduce(into: Data()) { $0.append($1) })
+      }
+    }
+    func run(_ stops: [Int], ahead: Bool = false) throws -> (pictures: [SHA256.Digest], heat: [Float], steps: Int) {
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent("effect-track-\(UUID().uuidString)", isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: folder) }
+      let store = try EffectStore(folder, spare: 0)
+      // Once with so little memory that pictures are packed on the way.
+      let track = try EffectTrack(box, fading: 0.2, on: device, memory: EffectMemory(limit: ahead ? 2_000_000_000 : 100_000_000), store: store)
+      AirWork.stops.withLock { $0 = stops }
+      defer { AirWork.stops.withLock { $0 = [] } }
+      for tick in ticks { XCTAssertTrue(try ahead ? track.prepare(tick, input: input) : track.go(to: tick, input: input)) }
+      try track.finish()
+      XCTAssertEqual(AirWork.stops.withLock { $0 }, [], "not all of them came")
+      let kept = track.kept(to: 200), steps = track.steps, seen = try pictures(track), heat = track.burnt(from: 1)
+      XCTAssertEqual(kept.disk, 100, "the lost ones were made again on the way, \(stops)")
+      if ahead {
+        XCTAssertEqual(kept.memory, 100, "\(stops)")
+        XCTAssertEqual(track.steps, steps)
+      }
+      let again = try EffectTrack(box, fading: 0.2, on: device, memory: EffectMemory(), store: EffectStore(folder, spare: 0))
+      XCTAssertEqual(try pictures(again), seen, "from the disk, \(stops)")
+      XCTAssertEqual(again.steps, 0)
+      XCTAssertEqual(again.burnt(from: 1), heat)
+      return (seen, heat, steps)
+    }
+    let calm = try run([])
+    XCTAssertEqual(calm.steps, 200)
+    // Two steps and a picture for every second tick, and after tick 120 an air: what is lost is that air, the picture after it, a step, and now this and now that.
+    for (stops, ahead) in [([179], false), ([180], false), ([178], true), ([40, 90, 3, 200], false), ([40, 90, 3, 200], true)] {
+      let stopped = try run(stops, ahead: ahead)
+      XCTAssertGreaterThan(stopped.steps, 200)
+      XCTAssertEqual(stopped.pictures, calm.pictures, "\(stops)")
+      XCTAssertEqual(stopped.heat, calm.heat, "\(stops)")
+      note("stopped after \(stops) pieces of work\(ahead ? " ahead of what is shown" : ""), it took \(stopped.steps) steps instead of 200")
+    }
+  }
+  func testWhatWasLostAtTheEndIsTold() throws {
+    let input = input(), track = try EffectTrack(box, on: device, memory: EffectMemory()), calm = try EffectTrack(box, on: device, memory: EffectMemory())
+    for tick in [10, 20, 30] { XCTAssertTrue(try calm.go(to: tick, input: input)) }
+    // Ten steps and a picture, three times: the last step but one is lost, and with it the last picture.
+    AirWork.stops.withLock { $0 = [30] }
+    defer { AirWork.stops.withLock { $0 = [] } }
+    for tick in [10, 20, 30] { XCTAssertTrue(try track.prepare(tick, input: input)) }
+    XCTAssertEqual(track.lost, [], "nobody knows yet")
+    try track.finish()
+    XCTAssertEqual([track.lost, [10, 20, 30].filter(track.isKept)], [[30], [10, 20]])
+    XCTAssertFalse(track.isAtWork)
+    XCTAssertTrue(try track.prepare(30, input: input))
+    try track.finish()
+    XCTAssertEqual(track.lost, [])
+    XCTAssertFalse(track.isAtWork)
+    XCTAssertTrue(try track.go(to: 30, input: input))
+    XCTAssertEqual(track.shown?.volume.isWhole, true)
+    XCTAssertEqual(try bits(track.shown?.volume), try bits(calm.shown?.volume))
+  }
+  func testStoppedAtTheSameTickAgainAndAgainItSaysSo() throws {
+    let input = input(), memory = EffectMemory(), track = try EffectTrack(box, on: device, memory: memory), calm = try EffectTrack(box, on: device, memory: EffectMemory())
+    AirWork.stops.withLock { $0 = [7, 7, 7] }
+    defer { AirWork.stops.withLock { $0 = [] } }
+    XCTAssertThrowsError(try track.go(to: 40, input: input)) {
+      XCTAssertEqual($0.localizedDescription, "macOS stopped the GPU: its work took too long. That was 3 times at the same moment of an effect. "
+        + "Larger cells are less work for it. If they do not help, restart the Mac.")
+    }
+    XCTAssertEqual([memory.count, memory.bytes], [0, 0])
+    // Asked again it tries again.
+    for t in [track, calm] { XCTAssertTrue(try t.go(to: 40, input: input)) }
+    XCTAssertEqual(try bits(track.shown?.volume), try bits(calm.shown?.volume))
+    XCTAssertEqual(try track.state().burning, try calm.state().burning)
   }
 
   /// Keeping and going back must not make a picture late.

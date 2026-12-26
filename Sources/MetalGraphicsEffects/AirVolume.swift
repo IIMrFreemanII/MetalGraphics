@@ -47,8 +47,13 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   public let count: Int
   /// How many of flames.
   public let fires: Int
-  /// The GPU has written it once this event has this value. Nil when it always has.
-  public let ready: (event: any MTLSharedEvent, value: UInt64)?
+  /// The GPU is through with it once this event has this value, for whoever waits on the GPU. Nil when it always was.
+  public var ready: (event: any MTLSharedEvent, value: UInt64)? { made.map { ($0.by.event, $0.piece) } }
+  /// Waits until the GPU has written it. Throws when macOS stopped the GPU before that (docs/GPUStops.md): what is in it is nothing to show then, and it has to be made again.
+  public func finish() throws { if let made { try made.by.wait(for: made.piece) } }
+  /// Whether the GPU is known to have written it: false while it is at it, and for good when it was stopped before that.
+  public var isWhole: Bool { made.map { $0.piece <= $0.by.done } ?? true }
+  private let made: (by: AirWork, piece: UInt64)?
 
   let memory: Memory
   /// The picture that this is a later moment of, for what it leaves as it is.
@@ -120,11 +125,11 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   }
 
   init(origin: SIMD3<Float>, cell: Float, cells: SIMD3<Int>, _ memory: Memory, count: Int, fires: Int, points: Int = 0, wind: SIMD3<Float> = .zero, source: AirVolume? = nil,
-       ready: (event: any MTLSharedEvent, value: UInt64)? = nil, release: (@Sendable (Memory) -> Void)? = nil) {
+       made: (by: AirWork, piece: UInt64)? = nil, release: (@Sendable (Memory) -> Void)? = nil) {
     (self.origin, self.cell, self.cells, self.wind) = (origin, cell, cells, wind)
     self.memory = memory
     (self.count, self.fires, self.points, self.source) = (count, fires, points, source)
-    self.ready = ready
+    self.made = made
     self.release = release
   }
 
@@ -135,7 +140,7 @@ public final class AirVolume: Equatable, @unchecked Sendable {
               speed: ((SIMD3<Float>) -> SIMD3<Float>)? = nil, heat: ((SIMD3<Float>) -> Float)? = nil, skins: [SIMD4<Float>] = [],
               embers: [(at: SIMD3<Float>, heat: Float, speed: SIMD3<Float>)]? = nil) throws {
     (origin, cell, cells, wind) = (box.origin, box.cell, box.cells, .zero)
-    (ready, release, source, points) = (nil, nil, nil, skins.count)
+    (made, release, source, points) = (nil, nil, nil, skins.count)
     let n = box.cells, blocks = n / 32, count = blocks.x * blocks.y * blocks.z
     func values<T>(_ value: (SIMD3<Float>) -> T) -> [T] {
       (0..<n.x * n.y * n.z).map { i in value(box.origin + box.cell * (SIMD3(Float(i % n.x), Float(i / n.x % n.y), Float(i / (n.x * n.y))) + 0.5)) }

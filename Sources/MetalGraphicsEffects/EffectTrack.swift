@@ -7,21 +7,31 @@ import Metal
 /// where it tells them something else, and a change that is undone needs none. What is not kept is worked out from the nearest tick before it whose whole air is kept, one
 /// for each second.
 ///
+/// Now and then macOS stops the GPU (docs/GPUStops.md), and what it had not done by then is lost. That costs time, but no picture: another solver goes on from the last air that is whole,
+/// and makes the lost ones again on its way. Where it does not come by any more, as after the last picture of all, they are in `lost` after `finish()`.
+///
 /// Use it from one thread at a time.
 public final class EffectTrack {
   /// What the step to a tick is told, from tick 1 on. It must depend on nothing but the tick.
   public typealias Input = (_ tick: Int) throws -> AirInput
   /// Ticks between two airs that are kept.
   static let apart = 120
+  /// How often it may be stopped at the same tick.
+  static let tries = 3
 
   public let box: AirBox
-  public let solver: AirSolver
+  /// Another one after macOS has stopped the GPU.
+  public private(set) var solver: AirSolver
   /// What is shown, and of which tick it is.
   public private(set) var shown: (tick: Int, volume: AirVolume)?
   /// The tick that the air itself has got to. Its picture may be of another one.
   public private(set) var at = 0
   /// How many steps it has worked out in all.
   public private(set) var steps = 0
+  /// Whether the GPU has not got through all that it was given: `finish()` would wait for it.
+  public var isAtWork: Bool { solver.stopReason == nil && solver.pieces.done < solver.pieces.sent }
+  /// The ticks whose pictures were lost when macOS stopped the GPU, as far as that is known, and not made again yet. For `prepare(_:)` when the air does not come by there any more.
+  public var lost: [Int] { again.sorted() }
 
   private let device: any MTLDevice
   private let memory: EffectMemory
@@ -33,6 +43,12 @@ public final class EffectTrack {
   private var name: AirName
   /// The steps that have not told yet what they found out, and the pictures that wait for it before they go to the disk.
   private var untold = [AirName](), unsaved = [(tick: Int, name: AirName, volume: AirVolume)]()
+  /// The pictures and airs in memory that the GPU may not have made yet, each with the piece of the solver's work that it is.
+  private var unsure = [(tick: Int, name: AirName, piece: UInt64, air: AirSolver.Moment?)]()
+  /// The ticks whose pictures were lost. They are made again as the air comes by.
+  private var again = Set<Int>()
+  /// The tick that the air had got to when the GPU was stopped, and how often it was there.
+  private var stop = (tick: -1, times: 0)
 
   /// What goes to the disk with a picture.
   private struct Info: Codable {
@@ -58,15 +74,22 @@ public final class EffectTrack {
     // What it kept may serve another one of the same box.
     try? solver.finish()
     hear()
+    if solver.stopReason != nil { forgetLost() }
   }
 
   /// Steps after this tick may be told something else from now on. What was worked out stays, and is used again where they are not.
-  public func change(after tick: Int = 0) { names.removeSubrange(min(tick + 1, names.count)...) }
+  public func change(after tick: Int = 0) {
+    names.removeSubrange(min(tick + 1, names.count)...)
+    if !again.isEmpty { again = again.filter { $0 <= tick } }
+  }
 
   /// Shows the air at a tick and says whether it is there. Without `going` it stops on its way, and shows what it has got to or a picture shortly before. With `near`, a kept
   /// picture up to so many ticks before does as well, where the air itself is elsewhere and later ones are kept too: for playing. `whole` brings the air itself there, for looking into it.
   @discardableResult
   public func go(to tick: Int, near: Int = 0, whole: Bool = false, input: Input, going: () -> Bool = { true }) throws -> Bool {
+    try mending { try show(tick, near, whole, input, going) }
+  }
+  private func show(_ tick: Int, _ near: Int, _ whole: Bool, _ input: Input, _ going: () -> Bool) throws -> Bool {
     hear()
     guard tick > 0 else {
       shown = nil
@@ -101,14 +124,16 @@ public final class EffectTrack {
   /// Works out the picture of a tick and keeps it, while what is shown stays as it is, and says whether it is there. Without `going` it stops on its way. For working ahead of
   /// the timeline.
   public func prepare(_ tick: Int, input: Input, going: () -> Bool = { true }) throws -> Bool {
-    hear()
-    guard tick > 0 else { return true }
-    try learn(tick, input)
-    if memory.touch(names[tick]) { return true }
-    if try kept(tick) != nil { return true }
-    guard try work(to: tick, input, going) else { return false }
-    put(try solver.volume(fading: fading, moves: true))
-    return true
+    try mending {
+      hear()
+      guard tick > 0 else { return true }
+      try learn(tick, input)
+      if memory.touch(names[tick]) { return true }
+      if try kept(tick) != nil { return true }
+      guard try work(to: tick, input, going) else { return false }
+      put(try solver.volume(fading: fading, moves: true))
+      return true
+    }
   }
 
   /// Names the ticks up to this one.
@@ -119,6 +144,7 @@ public final class EffectTrack {
   private func work(to tick: Int, _ input: Input, _ going: () -> Bool) throws -> Bool {
     try begin(tick)
     while at < tick {
+      if again.contains(at) { put(try solver.volume(fading: fading, moves: true)) }
       let next = try input(at + 1)
       try solver.step(weather: next.weather, sources: next.sources, obstacles: next.obstacles, fuel: next.fuel, burning: next.burning)
       at += 1
@@ -134,6 +160,8 @@ public final class EffectTrack {
   /// Keeps the picture of the tick that the air has got to.
   private func put(_ volume: AirVolume) {
     memory.put(volume, name)
+    unsure.append((at, name, solver.pieces.sent, nil))
+    again.remove(at)
     if store?.contains(name.text) == false { unsaved.append((at, name, volume)) }
   }
 
@@ -187,7 +215,49 @@ public final class EffectTrack {
     let last = at - at % Self.apart
     if at == last + 1, last < names.count, memory.air(names[last]) != nil { return }
     guard isRight, memory.air(name) == nil, memory.takes(solver.momentBytes) else { return }
-    memory.put(try solver.save(), name, at: at)
+    let moment = try solver.save()
+    memory.put(moment, name, at: at)
+    unsure.append((at, name, solver.pieces.sent, moment))
+  }
+
+  // MARK: When macOS stops the GPU
+
+  /// Does something again as often as the GPU was stopped meanwhile.
+  private func mending<T>(_ work: () throws -> T) throws -> T {
+    while true {
+      if solver.stopReason != nil { try mend() }
+      do { return try work() } catch where solver.stopReason != nil {}
+    }
+  }
+  /// Goes on with another solver. Not when the GPU was stopped at the same tick again and again: then something is wrong with the Mac, or that tick is too much for it.
+  private func mend() throws {
+    let reason = solver.stopReason ?? "", got = forgetLost()
+    stop = (got, got > stop.tick ? 1 : stop.times + 1)
+    guard stop.times < Self.tries else {
+      stop = (-1, 0)
+      throw EffectError("\(reason) That was \(Self.tries) times at the same moment of an effect. Larger cells are less work for it. If they do not help, restart the Mac.")
+    }
+    // Without a pause all tries could fall into one stop.
+    Thread.sleep(forTimeInterval: 0.05)
+    solver = try AirSolver(box, on: device)
+    (at, name) = (0, names[0])
+  }
+  /// Nothing may be shown, kept or gone on from that the GPU did not get done. Gives the last tick that it did.
+  @discardableResult
+  private func forgetLost() -> Int {
+    hear()
+    let got = at - untold.count
+    for lost in unsure {
+      guard lost.air == nil else {
+        memory.dropAir(lost.name)
+        continue
+      }
+      memory.drop(lost.name)
+      if lost.tick < names.count, names[lost.tick] == lost.name { again.insert(lost.tick) }
+    }
+    if let volume = shown?.volume, solver.hasLost(volume) { shown = nil }
+    (unsure, untold, unsaved) = ([], [], [])
+    return got
   }
 
   // MARK: What it found out
@@ -195,7 +265,9 @@ public final class EffectTrack {
   /// Takes in what the steps have found out by now.
   private func hear() {
     for state in solver.takeStates() where !untold.isEmpty { memory.put(state, untold.removeFirst()) }
-    while let store, let next = unsaved.first {
+    let done = solver.pieces.done
+    unsure.removeAll { $0.piece <= done && $0.air?.isWhole != false }
+    while let store, let next = unsaved.first, (next.volume.ready?.value ?? 0) <= done {
       if next.tick < names.count, names[next.tick] == next.name {
         guard let state = memory.state(next.name) else { break }
         let heat = burnt(from: 1)
@@ -210,8 +282,10 @@ public final class EffectTrack {
   }
   /// Waits until all its steps have told what they found out, and until its pictures are on the disk.
   public func finish() throws {
-    try solver.finish()
-    hear()
+    try mending {
+      try solver.finish()
+      hear()
+    }
     store?.wait()
   }
   /// The kilowatts that burnt in the steps from one tick on, as far as all before them are known.
@@ -232,7 +306,7 @@ public final class EffectTrack {
   public func name(at tick: Int) -> AirName? { names.indices.contains(tick) ? names[tick] : nil }
   /// How the air is that is shown. Without `waiting` it may be that of a few ticks before.
   public func state(waiting: Bool = true) throws -> AirSolver.State {
-    if waiting { try solver.finish() }
+    if waiting { try mending { try solver.finish() } }
     hear()
     var s = AirSolver.State()
     if let tick = shown?.tick, tick < names.count {

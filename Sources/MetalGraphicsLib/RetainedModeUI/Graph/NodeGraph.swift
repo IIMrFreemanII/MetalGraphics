@@ -41,6 +41,10 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
   public private(set) var wireStyle: NodeWireStyle = .curved
   /// Below this zoom a card shows its title alone, big enough to read, in place of its rows.
   public var summaryZoom: Float = 0.6
+  /// Space left round what `frame(_:)` and F show, in view points.
+  public var frameMargin: Float = NodeGraphViewport.fitMargin
+  /// `frame(_:)` and F zoom in no further than this.
+  public var frameMaxZoom: Float = NodeGraphViewport.fitMaxZoom
   /// Whether the minimap shows in the bottom-right corner (when the graph is big enough to hold it).
   public private(set) var showsMinimap = false
 
@@ -655,7 +659,7 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     switch press.characters {
     case "f", "F":
       if let id = self.selection.group, let group = self.groups.first(where: { $0.id == id }) {
-        self.look(NodeGraphViewport.fitting((group.position, group.position + group.size), in: self.hitSize))
+        self.frame((group.position, group.position + group.size))
       } else {
         self.frame(self.selection.nodes.isEmpty ? nil : self.selection.nodes)
       }
@@ -790,7 +794,10 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     let box = nodes == nil
       ? NodeGraphGeometry.bounds(of: self.nodes, groups: self.groups) : NodeGraphGeometry.bounds(of: self.nodes, only: nodes)
     guard self.hitSize.min() > 0, let bounds = box else { return }
-    self.look(NodeGraphViewport.fitting(bounds, in: self.hitSize))
+    self.frame(bounds)
+  }
+  private func frame(_ bounds: (min: SIMD2<Float>, max: SIMD2<Float>)) {
+    self.look(NodeGraphViewport.fitting(bounds, in: self.hitSize, margin: self.frameMargin, maxZoom: self.frameMaxZoom))
   }
 
   /// Sets the viewport as panning and zooming do.
