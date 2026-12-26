@@ -25,7 +25,7 @@ Scenes, assemblies, motion, physics, sound and an app's commands build on Linux,
 ([Headless.md](docs/Headless.md)). `Tools/headless.py` builds and tests that. `Packages/LinuxSupport` has what it needs of Apple's `simd`, `os`, `CryptoKit`,
 `Compression` and `Accelerate`. An app without windows serves its commands over MCP with `SessionServer`. For apps with windows nothing changes.
 
-New for all: `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
+New for all: `StudioSettings.quality` says what a path traced picture is for. `SceneGPU` draws the same for both that it has, `reference` and `final`. `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
 on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers.
 
 ### Materials for a path tracer elsewhere

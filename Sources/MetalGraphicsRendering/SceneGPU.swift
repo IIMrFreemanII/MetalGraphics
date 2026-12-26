@@ -213,6 +213,11 @@ private struct TimingState {
   }
 }
 
+extension StudioQuality {
+  /// Those that `SceneGPU` draws. `reference` and `final` are the same to it.
+  public static let offered: Set<Self> = [.reference, .final]
+}
+
 /// Metal 4 rasterization and hardware ray-traced directional shadows. Drive one instance
 /// from a single rendering thread. Returned frames remain valid across subsequent submissions.
 public final class SceneGPU {
