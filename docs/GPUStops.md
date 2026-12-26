@@ -80,6 +80,14 @@ A renderer whose work was stopped draws nothing any more. `SceneGPU.stopReason` 
 the picture again: the Renderer does so in its viewport and, up to twice for each picture, in its renders. A picture whose samples are all there is not drawn again when only its
 file could not be written: the Renderer writes it again.
 
+The air of an effect depends on every step before it, so a lost one spoils all that follow. `EffectTrack` takes another `AirSolver` then and goes on from the last air that it
+knows to be whole, a second of the timeline before at most while that is in memory. Pictures and airs that were lost leave the memory, and none gets to the disk. It makes the
+pictures again as it comes by, and `lost` has those where it does not. When it is stopped three times without getting any further, it throws and says what may help. An app that puts
+a picture into a file asks `AirVolume.finish()` first, which throws when the picture was lost: `go(to:)` then gives it once more.
+
+Waiting for a `MTLSharedEvent` is not enough to know that work was done. Where a queue signals one after a piece of work that was lost, it gets its number all the same (macOS 27.3),
+and what is in the memory looks like a result. Only the feedback of `commit(_:options:)` tells. `AirWork` keeps both together.
+
 Reading a height map or a sky, and making the smaller sizes of any picture, is done again up to twice, 50 ms later each time (`Pictures.swift`). After three tries it throws "The GPU
 could not read this picture in 3 tries." `ImageDifference.make`, which compares two pictures, uses `createCGImage` and does not notice a stop.
 

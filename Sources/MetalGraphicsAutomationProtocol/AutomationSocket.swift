@@ -204,14 +204,17 @@ private func sendJSON(_ value: AutomationValue, to descriptor: Int32) throws {
 
 private func receiveJSON(from descriptor: Int32, pending: inout Data) throws -> AutomationValue? {
   var buffer = [UInt8](repeating: 0, count: 16_384)
+  // How much of `pending` is known not to hold the end of a message. A picture of a window arrives in hundreds of pieces: looked through from the start after each, it took seconds.
+  var searched = 0
   while true {
-    if let newline = pending.firstIndex(of: 10) {
+    if let newline = pending[(pending.startIndex + searched)...].firstIndex(of: 10) {
       let line = pending[..<newline]
       let value = try JSONDecoder().decode(AutomationValue.self, from: line)
       pending.removeSubrange(...newline)
       return value
     }
-    guard pending.count < 64 * 1024 * 1024 else { throw AutomationError("size", "Automation message exceeds 64 MiB") }
+    searched = pending.count
+    guard searched < 64 * 1024 * 1024 else { throw AutomationError("size", "Automation message exceeds 64 MiB") }
     let count = Darwin.read(descriptor, &buffer, buffer.count)
     if count == 0 { return nil }
     if count < 0, errno == EINTR { continue }

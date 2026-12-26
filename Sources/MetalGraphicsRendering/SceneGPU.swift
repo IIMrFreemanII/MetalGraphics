@@ -273,11 +273,6 @@ private struct TimingState {
   }
 }
 
-/// What to say about work that the GPU did not finish: the system only gives a number.
-private func explain(_ error: any Error) -> String {
-  (error as? MTL4CommandQueueError)?.code == .timeout ? "macOS stopped the GPU: its work took too long." : error.localizedDescription
-}
-
 /// Metal 4 rasterization and hardware ray-traced directional shadows. Drive one instance
 /// from a single rendering thread. Returned frames remain valid across subsequent submissions.
 public final class SceneGPU {
@@ -1129,7 +1124,7 @@ public final class SceneGPU {
         Profiler.gpuPass("scene", start: ticks(feedback.gpuStartTime), end: ticks(feedback.gpuEndTime), window: 0)
       }
       #endif
-      let failure = feedback.error.map { explain($0) }
+      let failure = feedback.error.map { whyStopped($0) }
       let callback = timing.withLock { state -> (@Sendable () -> Void)? in
         if let failure { return state.stop(failure) }
         guard elapsed > 0 else { return nil }
@@ -1594,6 +1589,27 @@ public final class SceneGPU {
     encoder.endEncoding()
     return made
   }
+  /// What is drawn so far, for a pass that writes over it.
+  private func copied(_ color: any MTLTexture, _ encoder: any MTL4ComputeCommandEncoder, _ slot: FrameSlot) throws -> any MTLTexture {
+    if slot.drawn?.width != color.width || slot.drawn?.height != color.height { slot.drawn = try texture(.rgba8Unorm, [color.width, color.height], device: device) }
+    let drawn = slot.drawn!
+    slot.use(drawn)
+    encoder.copy(sourceTexture: color, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: color.width, height: color.height, depth: 1),
+                 destinationTexture: drawn, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
+    return drawn
+  }
+  /// Neighbouring pixels of frosted glass follow different ways that light takes through it. Each gets the mean of those around it.
+  private func blendFrost(_ pipeline: any MTLComputePipelineState, over color: any MTLTexture, _ slot: FrameSlot) throws {
+    guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Frosted glass encoding failed.") }
+    encoder.barrier(afterQueueStages: [.fragment, .dispatch], beforeStages: [.dispatch, .blit])
+    slot.table.setTexture(color.gpuResourceID, index: 0)
+    slot.table.setTexture(try copied(color, encoder, slot).gpuResourceID, index: 1)
+    encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch)
+    encoder.setComputePipelineState(pipeline)
+    encoder.setArgumentTable(slot.table)
+    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: color.width, height: color.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+    encoder.endEncoding()
+  }
   /// Lays it over what is drawn there.
   private func drawSmoke(_ pipeline: any MTLComputePipelineState, over color: any MTLTexture, _ window: SIMD4<UInt32>, _ slot: FrameSlot) throws {
     guard window.z > 0, window.w > 0 else { return }
@@ -1823,16 +1839,11 @@ public final class SceneGPU {
     encoder.barrier(afterQueueStages: [.fragment, .dispatch], beforeStages: [.dispatch, .blit])
     if airs.contains(where: { $0.shimmers != nil }) {
       // What lies behind hot air is taken from a copy.
-      let size = SIMD2(color.width, color.height), few = (size &+ 3) / 4
-      if slot.drawn?.width != size.x || slot.drawn?.height != size.y {
-        slot.drawn = try texture(.rgba8Unorm, size, device: device)
-        slot.turns = try texture(.rgba16Float, few, device: device)
-      }
-      let drawn = slot.drawn!, turns = slot.turns!
-      slot.use(drawn)
+      let few = (SIMD2(color.width, color.height) &+ 3) / 4
+      if slot.turns?.width != few.x || slot.turns?.height != few.y { slot.turns = try texture(.rgba16Float, few, device: device) }
+      let turns = slot.turns!
       slot.use(turns)
-      encoder.copy(sourceTexture: color, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: size.x, height: size.y, depth: 1),
-                   destinationTexture: drawn, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
+      let drawn = try copied(color, encoder, slot)
       slot.table.setTexture(turns.gpuResourceID, index: 2)
       slot.table.setTexture(drawn.gpuResourceID, index: 3)
       encoder.setComputePipelineState(pipelines.bends)
@@ -1910,6 +1921,7 @@ public final class SceneGPU {
         variant.skylit = cache.world.y != 0
         variant.airy = !airs.isEmpty
         variant.burning = airs.contains { $0.volume.fire != nil } || !charred.which.isEmpty
+        variant.glassy = cache.glassy || transforms.contains { $0.params.z > 0 }
         if variant != StudioVariant() && richStudio[variant] == nil {
           richStudio[variant] = try StudioPipelines(device, defaultLibrary, variant)
         }
@@ -2055,6 +2067,7 @@ public final class SceneGPU {
       encoder.setArgumentTable(slot.table)
       encoder.dispatchThreads(threadsPerGrid: MTLSize(width: color.width, height: color.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
       encoder.endEncoding()
+      if cache.frosted, let blend = richStudio[variant]?.blend { try blendFrost(blend, over: color, slot) }
       backend = "traced"
       return
     }
@@ -2127,6 +2140,7 @@ public final class SceneGPU {
         }
       }
       encoder.endEncoding()
+      if inspection == nil, cache.frosted, let blend = studio.blend { try blendFrost(blend, over: color, slot) }
       if let pipeline = studio.smoke { try drawSmoke(pipeline, over: color, veil, slot) }
       if inspection == nil, let air = studio.air { try drawAir(air, over: color, fog, slot) }
       if let inspection, let target = slot.inspection {
@@ -2319,6 +2333,8 @@ struct StudioVariant: Hashable, Sendable {
   var turned = false
   /// A picture of the sky.
   var skylit = false
+  /// Something that lets light through, which the viewport looks behind.
+  var glassy = false
   var withHair: Self {
     var copy = self
     copy.hairy = true
@@ -2337,7 +2353,7 @@ func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant: Studio
   base.library = library
   base.name = "studio::" + name
   let values = MTLFunctionConstantValues()
-  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning, turned = variant.turned, skylit = variant.skylit
+  var layered = variant.kind != .plain, deep = variant.kind == .deep, pictured = variant.pictured, soft = variant.soft, hairy = variant.hairy, airy = variant.airy, burning = variant.burning, turned = variant.turned, skylit = variant.skylit, glassy = variant.glassy
   values.setConstantValue(&layered, type: .bool, index: 0)
   values.setConstantValue(&deep, type: .bool, index: 1)
   values.setConstantValue(&pictured, type: .bool, index: 2)
@@ -2347,6 +2363,7 @@ func studioFunction(_ name: String, _ library: any MTLLibrary, _ variant: Studio
   values.setConstantValue(&burning, type: .bool, index: 6)
   values.setConstantValue(&turned, type: .bool, index: 7)
   values.setConstantValue(&skylit, type: .bool, index: 8)
+  values.setConstantValue(&glassy, type: .bool, index: 9)
   let result = MTL4SpecializedFunctionDescriptor()
   result.functionDescriptor = base
   result.constantValues = values
@@ -2378,6 +2395,8 @@ private final class StudioPipelines: @unchecked Sendable {
   let remember, mirror, learn: (any MTLComputePipelineState)?
   /// Smoke over what `indexed` or `mesh` drew.
   let smoke: (any MTLComputePipelineState)?
+  /// Makes frosted glass smooth, where a scene may have some.
+  let blend: (any MTLComputePipelineState)?
   /// Smoke that the air carries: how thin it is, how bright, and it over what was drawn.
   struct Air { let thin, thinner, sides, first, again, over, bends: any MTLComputePipelineState }
   let air: Air?
@@ -2392,7 +2411,7 @@ private final class StudioPipelines: @unchecked Sendable {
     if variant.hairy {
       compute.computeFunctionDescriptor = fn("studioPath")
       path = try compiler.makeComputePipelineState(descriptor: compute)
-      (view, smoke, indexed, mesh, remember, mirror, learn, air, fire) = (nil, nil, nil, nil, nil, nil, nil, nil, nil)
+      (view, smoke, blend, indexed, mesh, remember, mirror, learn, air, fire) = (nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
       return
     }
     func kernel(_ name: String) throws -> any MTLComputePipelineState {
@@ -2403,6 +2422,7 @@ private final class StudioPipelines: @unchecked Sendable {
                              first: try kernel("studioFirst"), again: try kernel("studioAgain"), over: try kernel("studioAir"), bends: try kernel("studioBends")) : nil
     fire = variant.burning ? Fire(flares: try kernel("studioFlares"), reckon: try kernel("studioReckon"), escapes: try kernel("studioEscapes"),
                                   torches: try kernel("studioTorches")) : nil
+    blend = variant.glassy && variant.kind != .plain ? try kernel("studioBlend") : nil
     if variant.kind == .deep {
       compute.computeFunctionDescriptor = fn("studioView")
       view = try compiler.makeComputePipelineState(descriptor: compute)
@@ -2720,6 +2740,10 @@ private final class StudioResources {
   var layered: Bool { variant.kind != .plain }
   private(set) var variant = StudioVariant()
   private(set) var programmed = false
+  /// Whether a pattern decides what lets light through.
+  private(set) var glassy = false
+  /// Whether glass may be frosted.
+  private(set) var frosted = false
   /// Rises whenever a material's program changes.
   private(set) var generation: UInt32 = 0
   convenience init(_ scene: RenderScene, _ device: any MTLDevice, builder: MeshletBuilder, store: GeometryStore, refined: Bool, policy: ReliefPolicy, view: ReliefView?) throws {
@@ -2850,7 +2874,7 @@ private final class StudioResources {
       driving.removeAll()
       // `from` is the program that its table is measured with.
       var bumped = [(row: UInt32, from: UInt32, key: BumpFades.Key, object: Int)]()
-      var soft = false, sticks = false
+      var soft = false, sticks = false, clear = false, rough = false
       looks = scene.objects.map(Look.init)
       let cuts = Dictionary(relief.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
       for (index, o) in scene.objects.enumerated() {
@@ -2883,6 +2907,8 @@ private final class StudioResources {
             steps += made.steps
             if drives { alone.append(program) } else { known[key] = program }
             soft = soft || made.steps[0].code.y & 2 != 0
+            clear = clear || made.steps[0].code.y & 4 != 0
+            rough = rough || made.steps[0].code.y & 8 != 0
           }
         }
         records.append([UInt32(spans[keys[index]]!.lowerBound), program.x, program.y, program.z])
@@ -2909,6 +2935,7 @@ private final class StudioResources {
       variant = StudioVariant(
         sticks || scene.objects.contains { $0.material.relief != nil } ? .deep : known.isEmpty && alone.isEmpty ? .plain : .layered,
         pictured: pictures?.isEmpty == false, soft: soft)
+      (glassy, frosted) = (clear, rough)
       programmed = (Array(known.values) + alone).contains { $0.y >> 16 != 0 || $0.z >> 16 != 0 }
       generation &+= 1
       versions = ids

@@ -100,13 +100,21 @@ public final class EffectMemory {
     /// What the volume takes.
     let size: Int
     var used: Int
-    var isPacking = false
+    /// Which packing of all is on its way with it.
+    var packing: Int?
+    var isPacking: Bool { packing != nil }
     var bytes: Int { (volume == nil ? 0 : size) + (packed?.count ?? 0) }
   }
 
   /// Bytes that all of it may take.
   public let limit: Int
   public var bytes: Int { pictureBytes + airBytes }
+  /// How full it is, in bytes: what all of it takes once every picture is packed. One that is not yet counts as if it came out like the last one that was. The unpacked copy of a packed
+  /// picture does not count, for it goes first when room is needed.
+  public var packedBytes: Int {
+    takeIn()
+    return pictures.values.reduce(airBytes) { $0 + ($1.packed?.count ?? (packs ? Int(Double($1.size) * share) : $1.size)) }
+  }
   /// How many pictures it has.
   public var count: Int { pictures.count }
 
@@ -117,14 +125,17 @@ public final class EffectMemory {
   private var pictureBytes = 0, airBytes = 0, loose = 0, uses = 0
   /// What the last picture took that was put in.
   private var last = 0
+  /// What was left of the last picture that was packed, as a share of its size.
+  private var share = 1.0 / 7
   /// What the steps found out. It stays when all else goes, for a fire is heard by all that burnt before.
   private var found = [AirName: AirSolver.State]()
   private struct Weak { weak var track: EffectTrack? }
   private var tracks = [Weak]()
   private let pool = VolumePool()
   private let queue = DispatchQueue(label: "EffectMemory", qos: .utility)
-  /// Pictures that were packed since the last look. Nil for one that could not be.
-  private let done = OSAllocatedUnfairLock(initialState: [(name: AirName, data: Data?)]())
+  /// Pictures that were packed since the last look, and which packing that was. Nil for one that could not be.
+  private let done = OSAllocatedUnfairLock(initialState: [(name: AirName, packing: Int, data: Data?)]())
+  private var packings = 0
 
   /// Without `packs`, pictures stay as they are: where few are needed again.
   public init(limit: Int = 2_000_000_000, packs: Bool = true) {
@@ -200,7 +211,7 @@ public final class EffectMemory {
     loose += size
     makeRoom()
   }
-  private func drop(_ name: AirName) {
+  func drop(_ name: AirName) {
     guard let gone = pictures.removeValue(forKey: name) else { return }
     pictureBytes -= gone.bytes
     if gone.volume != nil, !gone.isPacking { loose -= gone.size }
@@ -210,15 +221,16 @@ public final class EffectMemory {
       defer { all.removeAll(keepingCapacity: true) }
       return all
     }
-    for (name, data) in new {
+    for (name, packing, data) in new {
       // It may be gone meanwhile, or gone and there again.
-      guard pictures[name]?.isPacking == true else { continue }
+      guard pictures[name]?.packing == packing else { continue }
       guard let data else {
         drop(name)
         continue
       }
+      share = Double(data.count) / Double(max(pictures[name]!.size, 1))
       pictureBytes += data.count - pictures[name]!.size
-      (pictures[name]!.packed, pictures[name]!.volume, pictures[name]!.isPacking) = (data, nil, false)
+      (pictures[name]!.packed, pictures[name]!.volume, pictures[name]!.packing) = (data, nil, nil)
     }
   }
   /// Waits until all that is being packed is. Who works faster than pictures are packed waits now and then, or they fill the memory unpacked and
@@ -253,11 +265,12 @@ public final class EffectMemory {
   /// Begins to pack a picture that is not packed. Until that is done it takes its whole size.
   private func pack(_ name: AirName) {
     guard let picture = pictures[name], let volume = picture.volume, picture.packed == nil, !picture.isPacking else { return }
-    pictures[name]!.isPacking = true
+    packings += 1
+    pictures[name]!.packing = packings
     loose -= picture.size
-    queue.async { [done] in
+    queue.async { [done, packings] in
       let data = autoreleasepool { try? AirPacking.pack(volume, quick: true) }
-      done.withLock { $0.append((name, data)) }
+      done.withLock { $0.append((name, packings, data)) }
     }
   }
   /// Lets go of the unpacked copy of a packed picture.
@@ -274,6 +287,7 @@ public final class EffectMemory {
   // MARK: Whole airs
 
   func air(_ name: AirName) -> AirSolver.Moment? { airs[name]?.moment }
+  func dropAir(_ name: AirName) { airBytes -= airs.removeValue(forKey: name)?.moment.bytes ?? 0 }
   /// Whether an air of so many bytes would be kept at all.
   func takes(_ bytes: Int) -> Bool { bytes <= limit / 4 }
   func put(_ moment: AirSolver.Moment, _ name: AirName, at tick: Int) {

@@ -22,15 +22,19 @@ The first version for apps in repositories of their own.
 ### Wires that find their socket
 
 A wire let go over a card of a `NodeGraph` that has several sockets for it joins the first input without a wire; it did nothing there before. A wire that
-was lifted off and is let go over its own card goes back to where it was. `NodeGraphGeometry.target` takes `isFree`.
+was lifted off and is let go over its own card goes back to where it was. `NodeGraphGeometry.target` takes `isFree`. `NodeGraph.frameMargin` and
+`frameMaxZoom` say how much room `frame(_:)` and F leave and how far they zoom in.
 
 ### Effects ahead of the timeline
 
 `EffectTrack.prepare(_:input:going:)` works out the picture of a later tick and keeps it, while what is shown stays as it is; `isKept(_:)` says whether a tick
-is in memory. `EffectMemory.isFull(since:)` says when another picture would push out one of those just made, and `wait()` waits until all is packed. A full
+is in memory. `EffectMemory.isFull(since:)` says when another picture would push out one of those just made, `wait()` waits until all is packed, and
+`packedBytes` says how full it is, whatever its unpacked copies take. A full
 memory lets go of unpacked copies before pictures, and whole airs take a quarter of it instead of half, so that it holds more of the timeline.
-`AirSolver.isBusy` says that the next step would wait for the GPU. For effects that are made node by node, `EffectGraph.showsNothing` says that a graph has no
-recipe yet because nothing leads to Output.
+`AirSolver.isBusy` says that the next step would wait for the GPU, and `EffectTrack.isAtWork` that it is not through with what it has. `AirVolume.finish()` waits
+until a picture is made and throws when macOS stopped the GPU before that; `isWhole` says the same without waiting, `EffectTrack.lost` has the ticks whose pictures are to be made again
+and `AirSolver.stopReason` the words. `EffectTrack.solver` is another one after a stop. For effects that are made node by node, `EffectGraph.showsNothing` says that a graph has no
+recipe yet because nothing leads to Output. The nodes of `EffectGraph.smoke`, `.fire` and `.campfire` lie in columns that are centred on the tallest.
 
 ### One graph for effects and operations
 
@@ -376,6 +380,14 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
   of the light that they have in a still, and a sun in the picture lit nothing. Things get the light of the whole picture now, and its sun is a lamp that casts shadows, lights smoke and glows through
   frosted glass. Grey and metal floors of any roughness are within 10% of a still, from above and at a flat angle, and pure black ones within 12%. **Scenes under a picture get brighter in the viewport.**
   A picture is made ready once, when it is first shown: 7 ms of the GPU and 4 MB for one of 4096 × 2048 (M4 Max).
+- Varnished, wet and glass things have the light in the viewport that they have in a still, within 10% from above and at a flat angle (a light floor under frosted glass within 15%). A dull coat was up
+  to 2.4 times as bright. **Clear glass in a scene without varnish or patterns showed nothing of what is behind it**, with a twentieth of the light of a still. Now glass bends what is seen through it,
+  frost blurs it the more the farther away it is, lamps with a size and the sun of a sky picture shine through, and mirrors and varnish show what is behind glass too. **Looking through glass takes
+  time:** at 1920 × 1080 five things of clear glass 1.9 instead of 0.6 ms, four frosted panes 4.5 instead of 1.0 and one that fills the picture 13 instead of 2.4 (M4 Max). Scenes without glass take as
+  long as before. `docs/CoatsAndGlass.md`.
+- A still lost more than half of the light in glass with much frost, and three quarters at a flat angle. All of it comes through now: **frosted glass gets brighter in renders.** Glass that stands on
+  something no longer lets light in from below it, and its sides are no longer counted with the bounces, so a tumbler is not dark any more where one side lies behind many others. A sample of a picture
+  with much glass takes 1.6 to 2.5 times as long for it.
 - A sky in a file with a sun brighter than 65,504, as photographs of a clear sky have it, was read as infinitely bright there, and a render of a scene under it was black. It is cut off at that number now.
 - A render met the sun in a picture of the sky only by chance. Under one as small as the real one, half a degree wide, it had white dots instead of sunlight and shadows, however many samples it
   took: a matt floor had grain of 19 times its own light after 64. Rays aim at that sun now, as they do at the lamps of a scene, and the floor has as little grain as under a lamp, 0.04 of its light.
@@ -383,6 +395,7 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
   same as before. **A sample takes longer under such a sun:** at 1920 × 1080 1.35 instead of 1.03 ms for a floor, 3.55 instead of 2.27 ms with 24 plain things on it and 15.0 instead
   of 13.0 ms with 24 patterned ones (M4 Max). Under a picture without a sun it takes up to 3% longer, since the shader has grown, and without a picture as long as before; what they show is the same.
   Sunlight that polished things or clear glass throw onto others, and the sun behind frosted glass, are still met by chance and leave single bright pixels.
+- The light of a sky picture could come out black in the viewport and stay so, when any other texture was made just as the picture was made ready.
 - A matt surface in the viewport showed the glint of a lamp on polished things beside it as a sharp bright spot, such as those of a car's rims on the road.
 - Air that falls into an effect's box through an open side no longer makes itself faster and faster. A fire that was nearly out could break that way after half a
   minute, with fine cells above all, and its picture failed.
@@ -390,9 +403,14 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - A path-traced sample is worked out in pieces of a few milliseconds, between which other work gets the GPU: when macOS stops one, it more often loses only itself, instead of
   resetting the GPU under every app. The picture is the same, and as fast. Such stops did not become rarer by it: they most likely come from the state that the Mac's GPU is in, and
   end when the Mac is restarted. What is known, and how to look: `docs/GPUStops.md`.
+- Once macOS had stopped the GPU, an effect's air stood still for good, and its track gave the system's "MTL4CommandQueueErrorDomain error 1". What had been lost could stay in memory
+  or get to the disk as if it were a picture. `EffectTrack` now goes on by itself from the last air that is whole, at most a second of the timeline before while that is in memory, and
+  makes the lost pictures again, to the bit as without a stop. `AirMover` takes up its work again, too.
 - A height map that was being read when macOS stopped the GPU could come out flat, and a sky black, without a word. They are read again now, up to twice, and so are the smaller sizes of any
   picture, which failed with "Image allocation failed." When all three tries are lost, `SceneImage(file:as:)` or the renderer that shows the picture throws "The GPU could not read this
   picture in 3 tries." Which calls of Core Image say nothing about a stop, for apps that use it: `docs/GPUStops.md`.
+- Pictures of a window came slowly through the MCP server: `capture` of one of 1440 × 900 points, with two pixels to a point, took 5.5 s (M4 Max). The end of the answer was looked for
+  from its beginning again after each piece of it that arrived. An answer is looked through once now, however long it is, and the same picture takes 0.18 s.
 - A smoke check in memory (`eventually`, a condition on a command) gave up after as many frames as its timeout has, which go by in a moment, although the app was still working something
   out in the background. It now waits for as many real seconds, too.
 - One click could run two views that lie over each other. A button and `onTap` act as the mouse goes down,

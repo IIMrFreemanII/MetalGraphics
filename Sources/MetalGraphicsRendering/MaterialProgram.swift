@@ -68,14 +68,18 @@ struct SurfaceKey: Hashable {
       MaterialStep(code: soft, data: SIMD4(length > 0 ? grain / length : [1, 0, 0], 0)),
     ]
     if sheen > 0 || subsurface > 0 { steps[0].code.y = 2 }
+    if transmissionRoughness > 0 { steps[0].code.y |= 8 }
     if let relief { steps[1].data.w = try relief.reach(graph).gain }
     guard let graph else { return (steps, 0, 0) }
     let compiler = try MaterialCompiler(graph, pictures)
     let surface = try compiler.surface(), height = try compiler.height()
-    // Bit 0: what varies does not fit one remembered point. Bit 1: it is cloth or skin.
+    // Bit 0: what varies does not fit one remembered point. Bit 1: it is cloth or skin. Bit 2: how much light it lets through varies.
+    // Bit 3: it may be frosted.
     let fuzzy = compiler.drives(["sheen", "sheenRoughness", "subsurface"])
     if fuzzy || compiler.drives(["emission", "strength", "ior", "anisotropy"]) { steps[0].code.y |= 1 }
     if fuzzy { steps[0].code.y |= 2 }
+    if compiler.drives(["transmission"]) { steps[0].code.y |= 4 }
+    if compiler.drives(["transmissionRoughness"]) { steps[0].code.y |= 8 }
     // Its z is the number of the table that says what its bumps lose with distance (`BumpFades`).
     steps[0].code.w = compiler.drives(["normal"]) ? 1 : 0
     steps += surface.constants + surface.steps + height.constants + height.steps
