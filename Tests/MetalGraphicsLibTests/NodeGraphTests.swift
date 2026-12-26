@@ -274,6 +274,18 @@ final class NodeGraphTests: XCTestCase {
     XCTAssertEqual(self.edits, [.delete(["c"])])
   }
 
+  func testAGraphSaysHowMuchRoomFramingLeavesAndHowFarItZoomsIn() {
+    let (h, graph) = self.harness()
+    graph.frameMargin = 10
+    graph.frameMaxZoom = 1
+    h.click(at: SIMD2(120, 330))
+    h.press("f")
+    let bounds = NodeGraphGeometry.bounds(of: Self.nodes)!
+    XCTAssertEqual(graph.viewport, NodeGraphViewport.fitting(bounds, in: SIMD2(800, 400), margin: 10, maxZoom: 1))
+    graph.frame(["c"])
+    XCTAssertEqual(graph.viewport.zoom, 1, "one card is not blown up")
+  }
+
   func testADoubleClickActivatesTheNodeOrTheCanvas() {
     let (h, _) = self.harness()
     h.doubleClick(at: SIMD2(520, 240))
