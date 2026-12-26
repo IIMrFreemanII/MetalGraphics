@@ -363,8 +363,9 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - Air that falls into an effect's box through an open side no longer makes itself faster and faster. A fire that was nearly out could break that way after half a
   minute, with fine cells above all, and its picture failed.
 - `AirSolver.volume()` and `sample()` right after `restore(_:)` wait until all of what was kept is back.
-- A path-traced sample is worked out in pieces of a few milliseconds, between which the screen gets the GPU: a costly one more often loses only itself when macOS stops it, instead of
-  resetting the GPU under every app. The picture is the same, and as fast.
+- A path-traced sample is worked out in pieces of a few milliseconds, between which other work gets the GPU: when macOS stops one, it more often loses only itself, instead of
+  resetting the GPU under every app. The picture is the same, and as fast. Such stops did not become rarer by it: they most likely come from the state that the Mac's GPU is in, and
+  end when the Mac is restarted. What is known, and how to look: `docs/GPUStops.md`.
 - A smoke check in memory (`eventually`, a condition on a command) gave up after as many frames as its timeout has, which go by in a moment, although the app was still working something
   out in the background. It now waits for as many real seconds, too.
 - One click could run two views that lie over each other. A button and `onTap` act as the mouse goes down,
