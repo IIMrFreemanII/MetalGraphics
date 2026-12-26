@@ -1,11 +1,12 @@
 import XCTest
+import MetalGraphicsNodes
 import simd
 @testable import MetalGraphicsEffects
 
 final class EffectGraphTests: XCTestCase {
   private func assertThrows(_ message: String, file: StaticString = #filePath, line: UInt = #line, _ body: () throws -> Void) {
     XCTAssertThrowsError(try body(), file: file, line: line) {
-      XCTAssertEqual(($0 as? EffectError)?.message, message, "\($0)", file: file, line: line)
+      XCTAssertEqual(($0 as? any LocalizedError)?.errorDescription, message, "\($0)", file: file, line: line)
     }
   }
 
@@ -185,7 +186,6 @@ final class EffectGraphTests: XCTestCase {
 
   func testEveryDefaultPassesItsOwnCheck() throws {
     for kind in EffectNodeKind.allCases {
-      XCTAssertEqual(kind.definition.kind, kind)
       for setting in kind.definition.settings {
         XCTAssertNoThrow(try setting.check(setting.standard), "\(kind) \(setting.name)")
         XCTAssertFalse(setting.help.isEmpty)
@@ -195,7 +195,7 @@ final class EffectGraphTests: XCTestCase {
 
   func testChecksSayWhatASettingTakes() {
     var graph = EffectGraph.smoke
-    assertThrows("\"Wind\" takes −50 to 50 m/s.") { try graph.set("wind", "wind", .vector([0, 51, 0])) }
+    assertThrows("\"Wind\" takes three numbers, −50 to 50 m/s.") { try graph.set("wind", "wind", .vector([0, 51, 0])) }
     assertThrows("\"Density\" takes 0 to 20.") { try graph.set("smokeLook", "density", .number(.nan)) }
     assertThrows("\"Heat\" takes 0 to 10000 kW.") { try graph.set("point", "heat", .text("hot")) }
     assertThrows("\"Colour\" takes three numbers, 0 to 1.") { try graph.set("smokeLook", "color", .vector([2, 0, 0])) }
@@ -231,7 +231,7 @@ final class EffectGraphTests: XCTestCase {
   func testConnectRefusesWhatDoesNotFit() throws {
     var graph = EffectGraph.smoke
     try graph.add(.smokeLook)
-    let cases: [(EffectPort, EffectPort, String)] = [
+    let cases: [(WiredPort, WiredPort, String)] = [
       (.init("wnd", "out"), .init("air", "forces"), "There is no node \"wnd\"."),
       (.init("wind", "out"), .init("wnd", "forces"), "There is no node \"wnd\"."),
       (.init("air", "sources"), .init("smokeLook2", "gas"), "\"Air\" gives no \"sources\"."),
@@ -254,7 +254,7 @@ final class EffectGraphTests: XCTestCase {
 
   func testValidateSaysWhatIsWrong() {
     let smoke = EffectGraph.smoke
-    func check(_ message: String, _ nodes: [EffectNode], _ wires: [EffectWire] = []) {
+    func check(_ message: String, _ nodes: [EffectNode], _ wires: [WiredLink] = []) {
       assertThrows(message) { try EffectGraph(nodes: smoke.nodes + nodes, wires: smoke.wires + wires).validate() }
     }
     check("A node needs an id.", [EffectNode(id: "", kind: .wind)])
@@ -262,7 +262,7 @@ final class EffectGraphTests: XCTestCase {
     check("\"Wind\" has no setting \"heat\".", [EffectNode(id: "w", kind: .wind, settings: ["heat": .number(1)])])
     check("\"Gusts\" takes 0 to 1.", [EffectNode(id: "w", kind: .wind, settings: ["gusts": .number(2)])])
     check("\"Wind\" already leads to \"Forces\" of \"Air\".", [], [smoke.wires[1]])
-    check("There is no node \"wnd\".", [], [EffectWire(.init("wnd", "out"), .init("air", "forces"))])
+    check("There is no node \"wnd\".", [], [WiredLink(.init("wnd", "out"), .init("air", "forces"))])
     check("An effect has one Air node.", [EffectNode(id: "air2", kind: .air)])
     check("An effect has one Output node.", [EffectNode(id: "output2", kind: .output)])
     check("An effect has at most 64 nodes.", (0..<58).map { EffectNode(id: "p\($0)", kind: .point) })
@@ -272,7 +272,7 @@ final class EffectGraphTests: XCTestCase {
 
   // The catalogue's types allow no circle, so only wires that do not fit can make one.
   func testCircleIsRefused() {
-    let back = EffectWire(.init("output", "out"), .init("air", "forces"))
+    let back = WiredLink(.init("output", "out"), .init("air", "forces"))
     let graph = EffectGraph(nodes: EffectGraph.smoke.nodes, wires: EffectGraph.smoke.wires + [back])
     assertThrows("The wires go in a circle.") { _ = try graph.order() }
   }
@@ -379,9 +379,44 @@ final class EffectGraphTests: XCTestCase {
     func file(_ node: String, version: Int = 1) -> String {
       #"{"version":\#(version),"nodes":[\#(node),{"id":"air","kind":"air"},{"id":"output","kind":"output"}],"wires":[]}"#
     }
-    assertThrows("This effect was made by a newer version.") { _ = try read(file(#"{"id":"f","kind":"fire"}"#, version: 2)) }
+    assertThrows("An effect made by a newer version cannot be read.") { _ = try read(file(#"{"id":"f","kind":"fire"}"#, version: 2)) }
     assertThrows("There is no node kind \"fire\".") { _ = try read(file(#"{"id":"f","kind":"fire"}"#)) }
     assertThrows("\"Wind\" has no setting \"heat\".") { _ = try read(file(#"{"id":"w","kind":"wind","settings":{"heat":1}}"#)) }
     assertThrows("\"Gusts\" takes 0 to 1.") { _ = try read(file(#"{"id":"w","kind":"wind","settings":{"gusts":3}}"#)) }
+  }
+
+  /// As a scene kept it before effects were a `WiredGraph`: with settings that say what is the default anyway.
+  func testAFileFromBeforeIsReadAsItWas() throws {
+    let graph = try read("""
+      {"version":1,"nodes":[{"id":"burner","kind":"burner","settings":{"power":6,"radius":0.045,"lasts":6,"offset":[-0.125,0.03,-0.05]}},
+      {"id":"burning","kind":"burning","position":[0,120],"settings":{"object":"","pace":25,"strength":2}},
+      {"id":"wind","kind":"wind","position":[0,240],"settings":{"gusts":0.4,"wind":[0.05,0,0]}},
+      {"id":"turbulence","kind":"turbulence","position":[0,360],"settings":{"size":0.3,"strength":0.6,"swirl":2}},
+      {"id":"objects","kind":"objects","position":[0,480]},
+      {"id":"air","kind":"air","position":[220,0],"settings":{"cell":0.015,"cooling":0.1,"fine":0.0075,"size":[1.44,1.92,1.44]}},
+      {"id":"fireLook","kind":"fireLook","position":[440,0],"settings":{"blue":0.06}},{"id":"embers","kind":"embers","position":[440,120]},
+      {"id":"smokeLook","kind":"smokeLook","position":[440,240],"settings":{"color":[0.75,0.75,0.76],"density":0.4}},{"id":"output","kind":"output","position":[660,0]}],
+      "wires":[{"from":["burner","out"],"to":["air","sources"]},{"from":["burning","out"],"to":["air","sources"]},{"from":["wind","out"],"to":["air","forces"]},
+      {"from":["turbulence","out"],"to":["air","forces"]},{"from":["objects","out"],"to":["air","forces"]},{"from":["air","gas"],"to":["fireLook","gas"]},
+      {"from":["air","gas"],"to":["embers","gas"]},{"from":["air","gas"],"to":["smokeLook","gas"]},{"from":["fireLook","look"],"to":["output","looks"]},
+      {"from":["embers","look"],"to":["output","looks"]},{"from":["smokeLook","look"],"to":["output","looks"]}]}
+      """)
+    let campfire = EffectGraph.campfire(lighting: [-0.125, 0.03, -0.05])
+    XCTAssertEqual(graph.nodes.map(\.id), campfire.nodes.map(\.id))
+    XCTAssertEqual(graph.wires, campfire.wires)
+    XCTAssertEqual(graph.node("burning"), campfire.node("burning"), "what is the default leaves no trace")
+    XCTAssertEqual(try graph.recipe().burning, try campfire.recipe().burning)
+    XCTAssertEqual(try read(json(graph)), graph)
+  }
+
+  /// A node of an effect has no name and no switch, so a file that gives it some is read without, and long ids stay.
+  func testNodesHaveNoSwitch() throws {
+    let long = String(repeating: "w", count: 90)
+    var graph = try read(#"{"version":1,"nodes":[{"id":"\#(long)","kind":"wind","off":true,"name":"Breeze"},{"id":"air","kind":"air"},{"id":"output","kind":"output"}],"wires":[]}"#)
+    XCTAssertEqual(graph.nodes.first, EffectNode(id: long, kind: .wind))
+    let before = graph
+    assertThrows("An effect has no nodes that can be named or switched off.") { try graph.turn(long, on: false) }
+    assertThrows("An effect has no nodes that can be named or switched off.") { try graph.rename(long, "Breeze") }
+    XCTAssertEqual(graph, before)
   }
 }

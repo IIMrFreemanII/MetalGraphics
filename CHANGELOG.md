@@ -19,6 +19,16 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### One graph for effects and operations
+
+`EffectGraph` is a `WiredGraph` of `MetalGraphicsNodes` now, as `GeometryGraph` is. Files are read as before and give the same air; a setting that
+says what is the default anyway is no longer written. `WiredSetting` has `isMain` and `unit`.
+
+**Breaking:** `EffectPort`, `EffectWire`, `EffectValue`, `EffectSetting`, `EffectSocket` and `EffectNodeDefinition` are `WiredPort`, `WiredLink`,
+`WiredValue`, `WiredSetting`, `WiredSocket` and `WiredDefinition`: import `MetalGraphicsNodes`. A socket's `type` is `cargo`, and a definition has no
+`kind`. What is wrong with a graph is thrown as `WiredError`; `EffectError` is left for the air and for `recipe()`, which throws both.
+`WiredSetting.Kind` has `color` and `object`, so a `switch` over it needs them.
+
 ### Shapes that move a mesh
 
 `RigOperator.shape` moves the points of a part as far as controls say, along vectors or round a line (`ShapeTurn`), on one side of it

@@ -157,9 +157,9 @@ let package = Package(
     .testTarget(name: "MetalGraphicsHairTests", dependencies: ["MetalGraphicsHair"], swiftSettings: swiftSettings),
     // Effects: air that carries smoke, worked out on the GPU, and the graphs that describe effects. No drawing code: the
     // scene renderer draws and traces what comes out. Optimised in debug builds, as the machines are. docs/Effects.md.
-    .target(name: "MetalGraphicsEffects", dependencies: ["ProfilerRuntime"], exclude: ["Shaders"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
+    .target(name: "MetalGraphicsEffects", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], exclude: ["Shaders"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
             plugins: ["MetalShaders"]),
-    .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects", "MetalGraphicsNodes"], swiftSettings: swiftSettings),
     // Nodes and wires as data: kinds with settings and sockets, the graph with its checks and its JSON. Knows neither
     // what the nodes do nor how they are drawn. docs/Operations.md.
     .target(name: "MetalGraphicsNodes", swiftSettings: swiftSettings),

@@ -29,7 +29,7 @@ version 7; files without are written as before.
 
 | Target | Holds |
 |---|---|
-| `MetalGraphicsNodes` | `WiredGraph`: nodes, settings that differ from the default, wires, checks, JSON. For any kind of graph: an enum that is a `WiredKind` says which nodes there are |
+| `MetalGraphicsNodes` | `WiredGraph`: nodes, settings that differ from the default, wires, checks, JSON. For any kind of graph: an enum that is a `WiredKind` says which nodes there are. [Effects](Effects.md) use it too |
 | `MetalGraphicsGeometry` | `PolyMesh`, `PolyTopology`, the operations, `GeometryCook`. No Metal. Optimised in debug builds too |
 | `MetalGraphicsRendering` | `ObjectOperations`: where a scene keeps them; recipes' surfaces as a start |
 

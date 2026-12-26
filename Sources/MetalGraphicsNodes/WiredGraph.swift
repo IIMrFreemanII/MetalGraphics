@@ -45,7 +45,7 @@ public struct WiredNode<Kind: WiredKind>: Codable, Equatable, Identifiable, Send
   public init(id: String, kind: Kind, settings: [String: WiredValue] = [:], name: String? = nil, isOff: Bool = false, position: SIMD2<Float> = .zero) {
     self.id = id
     self.kind = kind
-    self.settings = settings
+    self.settings = settings.filter { name, value in kind.definition.settings.first { $0.name == name }?.standard != value }
     self.name = name
     self.isOff = isOff
     self.position = position
@@ -70,8 +70,8 @@ public struct WiredNode<Kind: WiredKind>: Codable, Equatable, Identifiable, Send
     let given = try values.decodeIfPresent([String: WiredValue].self, forKey: .settings) ?? [:]
     // What is the default is not kept, so that equal graphs are equal.
     settings = try given.filter { try kind.definition.setting($0.key).standard != $0.value }
-    name = try values.decodeIfPresent(String.self, forKey: .name)
-    isOff = try values.decodeIfPresent(Bool.self, forKey: .off) ?? false
+    name = Kind.canSwitchOff ? try values.decodeIfPresent(String.self, forKey: .name) : nil
+    isOff = Kind.canSwitchOff ? try values.decodeIfPresent(Bool.self, forKey: .off) ?? false : false
     position = try values.decodeIfPresent(SIMD2<Float>.self, forKey: .position) ?? .zero
   }
 
@@ -149,9 +149,13 @@ public struct WiredGraph<Kind: WiredKind>: Codable, Equatable, Sendable {
   }
 
   public mutating func move(_ id: String, to position: SIMD2<Float>) throws { nodes[try index(id)].position = position }
-  public mutating func turn(_ id: String, on: Bool) throws { nodes[try index(id)].isOff = !on }
+  public mutating func turn(_ id: String, on: Bool) throws {
+    try checkSwitches()
+    nodes[try index(id)].isOff = !on
+  }
   /// Nil or nothing but spaces gives back the title of its kind.
   public mutating func rename(_ id: String, _ name: String?) throws {
+    try checkSwitches()
     let index = try index(id)
     let text = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     guard text.utf8.count <= 80 else { throw WiredError("A name has up to 80 letters.") }
@@ -183,7 +187,7 @@ public struct WiredGraph<Kind: WiredKind>: Codable, Equatable, Sendable {
     guard nodes.count <= Kind.mostNodes else { throw Self.tooMany }
     var ids: Set<String> = []
     for node in nodes {
-      guard !node.id.isEmpty, node.id.utf8.count <= 80 else { throw WiredError("A node needs an id of up to 80 letters.") }
+      guard !node.id.isEmpty else { throw WiredError("A node needs an id.") }
       guard ids.insert(node.id).inserted else { throw WiredError("Two nodes are called \"\(node.id)\".") }
       for (name, value) in node.settings.sorted(by: { $0.key < $1.key }) { try node.kind.definition.setting(name).check(value) }
     }
@@ -198,7 +202,7 @@ public struct WiredGraph<Kind: WiredKind>: Codable, Equatable, Sendable {
 
   public init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: Key.self)
-    guard try values.decodeIfPresent(Int.self, forKey: .version) ?? 1 <= Self.version else { throw WiredError("This graph was made by a newer version.") }
+    guard try values.decodeIfPresent(Int.self, forKey: .version) ?? 1 <= Self.version else { throw WiredError("\(Kind.whole) made by a newer version cannot be read.") }
     nodes = try values.decode([WiredNode<Kind>].self, forKey: .nodes)
     wires = try values.decode([WiredLink].self, forKey: .wires)
     try validate()
@@ -214,6 +218,10 @@ public struct WiredGraph<Kind: WiredKind>: Codable, Equatable, Sendable {
   private func index(_ id: String) throws -> Int {
     guard let index = nodes.firstIndex(where: { $0.id == id }) else { throw WiredError("There is no node \"\(id)\".") }
     return index
+  }
+
+  private func checkSwitches() throws {
+    guard Kind.canSwitchOff else { throw WiredError("\(Kind.whole) has no nodes that can be named or switched off.") }
   }
 
   private static var tooMany: WiredError { WiredError("\(Kind.whole) has at most \(Kind.mostNodes) nodes.") }

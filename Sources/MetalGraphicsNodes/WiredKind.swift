@@ -19,7 +19,13 @@ public protocol WiredKind: RawRepresentable, CaseIterable, Hashable, Sendable wh
   static var mostNodes: Int { get }
   /// Kinds that a graph has exactly one of.
   static var single: Set<Self> { get }
+  /// Whether a node can have a name of its own and be left out. Where not, a file that says so is not listened to.
+  static var canSwitchOff: Bool { get }
   var definition: WiredDefinition<Self> { get }
+}
+
+extension WiredKind {
+  public static var canSwitchOff: Bool { true }
 }
 
 /// A place on a node where a wire starts or ends.
@@ -93,19 +99,33 @@ public struct WiredSetting: Equatable, Sendable {
     case places(ClosedRange<Int>, ClosedRange<Double>, unit: String)
     /// Any number of words.
     case words
+    /// Three numbers 0...1.
+    case color
+    /// The id of an object of the scene, "" for none.
+    case object
   }
   public let name, label: String
   public let kind: Kind
   public let standard: WiredValue
   /// One sentence for the person who turns it.
   public let help: String
+  /// Whether it is one of the few to show where there is no room for all.
+  public let isMain: Bool
+  /// The unit of its numbers, "" when they have none.
+  public var unit: String {
+    switch kind {
+    case .number(_, let unit), .vector(_, let unit), .numbers(_, _, let unit), .places(_, _, let unit): unit
+    case .whole, .counts, .choice, .flag, .text, .formula, .words, .color, .object: ""
+    }
+  }
 
-  public init(_ name: String, _ label: String, _ kind: Kind, _ standard: WiredValue, _ help: String) {
+  public init(_ name: String, _ label: String, _ kind: Kind, _ standard: WiredValue, main: Bool = false, _ help: String) {
     self.name = name
     self.label = label
     self.kind = kind
     self.standard = standard
     self.help = help
+    isMain = main
   }
 
   /// Throws unless the value is of this setting's kind and in its range.
@@ -148,6 +168,12 @@ public struct WiredSetting: Equatable, Sendable {
       // An empty list reads as either.
       if case .words = value { fits = true } else { fits = false }
       takes = "a list of words"
+    case .color:
+      if case .vector(let vector) = value { fits = (0..<3).allSatisfy { (0.0...1.0).contains(vector[$0]) } } else { fits = false }
+      takes = "three numbers, 0 to 1"
+    case .object:
+      if case .text = value { fits = true } else { fits = false }
+      takes = "the id of an object, or \"\""
     }
     guard fits else { throw WiredError("\"\(label)\" takes \(takes).") }
   }
