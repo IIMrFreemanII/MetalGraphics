@@ -34,6 +34,11 @@ public struct VertexMotion: Equatable, Sendable {
   var walkerCount: Int? = nil
   var walkers: Int { walkerCount ?? 1 }
   public var count: Int { weights.count * walkers }
+  /// For a renderer elsewhere, which moves the points itself: with what each point of the mesh goes, four joints and their shares, and how much of a joint's
+  /// inflation it takes along its normal.
+  public var skin: (joints: [SIMD4<UInt32>], shares: [SIMD4<Float>], bulges: [Float]) { (weights.map(\.joints), weights.map(\.factors), weights.map(\.bulge)) }
+  /// The joints' matrices, column by column. The w of the first three is a shift for a point that takes all of the inflation, and that of the last the inflation.
+  public var joints: [simd_float4x4] { matrices.map { simd_float4x4($0.x, $0.y, $0.z, $0.t) } }
 
   /// Where vertex `dst` of the moved mesh is, and its normal, not yet of unit length: what the
   /// `poseSkin` kernel works out. Vertices of a second walker follow those of the first.

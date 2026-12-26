@@ -150,14 +150,15 @@ struct StudioGeometry {
           guard skin == nil || skin!.count == mesh.positions.count else { throw StudioError.invalid("Invalid deformation size") }
           plans.append(try timed("relief plan") {
             try ReliefPlan(
-              positions: mesh.positions, normals: mesh.normals, uv: mesh.uv, indices: mesh.indices[...], cut: cut, skin: skin, cancelled: cancelled)
+              positions: mesh.positions, normals: mesh.normals, uv: mesh.uv, indices: mesh.indices[...], cut: cut.shape,
+              bends: skin.map { zip($0, mesh.normals).map { ReliefBend(joints: $0.joints, shares: $0.factors, bulge: $0.bulge, normal: $1) } } ?? [], cancelled: cancelled)
           })
         } else if let span = primitives.spans[object.shape] {
           let corners = primitives.vertices[span]
           plans.append(try ReliefPlan(
             positions: corners.map { SIMD3($0.position.x, $0.position.y, $0.position.z) },
             normals: corners.map { SIMD3($0.normal.x, $0.normal.y, $0.normal.z) },
-            uv: corners.map { [$0.position.x + 0.5, $0.position.z + 0.5] }, indices: Array(0..<UInt32(corners.count))[...], cut: cut,
+            uv: corners.map { [$0.position.x + 0.5, $0.position.z + 0.5] }, indices: Array(0..<UInt32(corners.count))[...], cut: cut.shape,
             cancelled: cancelled))
         } else { throw StudioError.invalid("Mesh data unavailable.") }
       } else if groups[key] == nil {
@@ -278,15 +279,7 @@ struct StudioGeometry {
   /// arrays end before them.
   private mutating func place(_ plans: [ReliefPlan], _ limit: Int, _ cancelled: (() -> Bool)?) throws {
     guard !plans.isEmpty else { return }
-    var growth: Float = 1
-    for _ in 0..<6 {
-      let total = plans.reduce(0) { $0 + $1.count(growth: growth) }
-      if total <= limit { break }
-      let next = growth * max(1.02, (Float(total) / Float(max(1, limit))).squareRoot())
-      // A part has at least its own triangles, however coarse the cut.
-      if next > 1000 { break }
-      growth = next
-    }
+    let growth = ReliefPlan.growth(plans, limit: limit)
     reliefGrowth = growth
     for (i, var plan) in plans.enumerated() {
       try plan.finish(growth: growth, cancelled: cancelled)

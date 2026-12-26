@@ -24,6 +24,8 @@ The first version for apps in repositories of their own.
 `SceneMaterial.program(driven:)` gives the steps that the shader runs for a material's patterns, coat, grain and frost (`MaterialStep`), for a renderer
 without Metal. `program(driven:pictures:)` takes the numbers that pictures have there; one without a number is as even as its average.
 `SceneImage.pixelsOfFile()` gives the numbers of a picture as the shader gets them (`PicturePixels`).
+`MaterialRelief.reach(_:)` says how a height fills the depth of a relief, and `VertexMotion.skin` and `joints` what bends a mesh. How relief is cut into triangles is in
+`ReliefPlan.swift`, which needs nothing else of the library.
 
 ### Wires that find their socket
 
