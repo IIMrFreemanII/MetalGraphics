@@ -151,7 +151,7 @@ public enum GroomNodeKind: String, Codable, WiredKind {
         number("start", "Start", 0...100, "cm", 10, main: true, "A larger number starts the waves further from the root."),
         number("grow", "Grow", 0...50, "cm", 8, "A larger number lets the waves take longer to reach their full height."),
         number("curl", "Curl", 0...1, "", 0.25, "More curl turns flat waves into spirals."),
-        number("vary", "Vary", 0...1, "", 0.3, "More of it makes the waves differ more from each other."),
+        number("vary", "Vary", 0...1, "", 0.3, "More of it puts the waves of neighboring locks out of step and makes them differ in size."),
         number("lock", "Lock", 0.1...30, "cm", 2.5, "A larger number makes wider locks of hairs wave together."),
         seed,
       ])
