@@ -10,7 +10,7 @@ public enum EffectNodeGroup: String, CaseIterable, Sendable { case sources, forc
 public enum EffectNodeKind: String, Codable, WiredKind {
   public typealias Cargo = EffectSocketType
   public typealias Group = EffectNodeGroup
-  case point, shape, burner, burning, wind, turbulence, objects, air, smokeLook, fireLook, embers, output
+  case point, shape, burner, burning, wind, turbulence, objects, air, smokeLook, fireLook, embers, output, burst, sparks
 
   public static let whole = "An effect"
   public static let mostNodes = 64
@@ -29,7 +29,7 @@ public enum EffectNodeKind: String, Codable, WiredKind {
                 _ help: String) -> WiredSetting {
       WiredSetting(name, label, .vector(range, unit: unit), .vector(standard), main: main, help)
     }
-    let out = WiredSocket<Cargo>("out", "Out", [.point, .shape, .burner, .burning].contains(self) ? .source : .force)
+    let out = WiredSocket<Cargo>("out", "Out", [.point, .shape, .burner, .burning, .burst].contains(self) ? .source : .force)
     let emission = [
       number("smoke", "Smoke", 0...1000, "g/s", 0.15, main: true, "More of it makes thicker smoke."),
       number("heat", "Heat", 0...10000, "kW", 2, main: true, "More heat makes the smoke rise faster."),
@@ -58,6 +58,15 @@ public enum EffectNodeKind: String, Codable, WiredKind {
         vector("speed", "Speed", -50...50, "m/s", .zero, "The way and the pace at which the gas comes out."),
         vector("offset", "Offset", -100...100, "m", .zero, "Moves the place where the fire stands."),
         number("lasts", "Lasts", 0...3600, "s", 0, "The burner goes out after so long. 0 keeps it going."),
+      ])
+    case .burst:
+      return .init("Burst", .sources, outputs: [out], settings: [
+        .init("fuel", "Fuel", .choice(["petrol", "propane"]), .text("petrol"), main: true, "Petrol leaves a darker cloud than propane."),
+        number("amount", "Amount", 0.01...1000, "kg", 1, main: true, "More fuel makes a larger fireball that lasts longer."),
+        number("time", "Goes Off", 0...3600, "s", 0.5, main: true, "When it goes off on the timeline."),
+        number("speed", "Throw", 0...100, "m/s", 25, "How fast the fuel is thrown apart. Faster makes a wider and shorter fireball."),
+        number("uneven", "Uneven", 0...1, "", 0.5, "More of it makes the fireball more ragged."),
+        vector("offset", "Offset", -100...100, "m", .zero, "Moves the place where it goes off."),
       ])
     case .burning:
       return .init("Burning", .sources, outputs: [out], settings: [
@@ -107,6 +116,14 @@ public enum EffectNodeKind: String, Codable, WiredKind {
     case .embers:
       return .init("Embers", .particles, inputs: [.init("gas", "Gas", .gas)], outputs: [.init("look", "Look", .look)], settings: [
         number("amount", "Embers", 0...20, "", 1, main: true, "More of it lets more embers fly from what glows."),
+      ])
+    case .sparks:
+      return .init("Sparks", .particles, inputs: [.init("gas", "Gas", .gas)], outputs: [.init("look", "Look", .look)], settings: [
+        number("amount", "Sparks", 0...2000, "", 400, main: true, "How many fly from each source: all at once from a burst, in a second from others."),
+        number("speed", "Speed", 0...100, "m/s", 12, main: true, "Faster sparks fly farther."),
+        number("size", "Size", 0.1...5, "mm", 0.6, "Larger sparks fly farther and glow longer."),
+        vector("way", "Way", -1...1, "", .zero, "Where they fly to. Zero throws them to all sides."),
+        number("spread", "Spread", 0...2, "", 0.3, "How far they spread around that way."),
       ])
     case .output:
       return .init("Output", .look, inputs: [.init("looks", "Looks", .look, many: true)])

@@ -18,6 +18,18 @@ public struct EffectRecipe: Equatable, Sendable {
     public var isLit = true
     /// Seconds after which it goes out, 0 for never.
     public var lasts: Float = 0
+    /// The second at which it begins. Only a burst waits.
+    public var starts: Float = 0
+    /// How fast its gas is thrown apart, in m/s, as in `AirSource`. 0 for all but a burst.
+    public var thrown: Float = 0
+  }
+  /// The sparks that each source throws.
+  public struct Sparks: Equatable, Sendable {
+    /// How many: all at once from a burst, in a second from others.
+    public var amount: Float
+    public var speed, size, spread: Float
+    /// Around the effect's own place, before it is turned. Zero for all sides.
+    public var way: SIMD3<Float>
   }
   /// Objects that catch fire.
   public struct Burning: Equatable, Sendable {
@@ -35,6 +47,8 @@ public struct EffectRecipe: Equatable, Sendable {
   public var burning: [Burning] = []
   /// How many embers fly from what burns, 1 as usual. None without an Embers node between Air and Output.
   public var embers: Float = 0
+  /// Nil without a Sparks node between Air and Output.
+  public var sparks: Sparks?
   public var weather: AirWeather
   public var meets: Meets
   /// What all the burners burn, or wood where only objects do. Nil without any. Objects burn as wood does: a burner beside them has to burn it too.
@@ -55,15 +69,16 @@ extension EffectGraph {
     guard let output = nodes.first(where: { $0.kind == .output }) else { return [] }
     return leading(to: output, "looks").filter { !leading(to: $0, "gas").isEmpty }
   }
-  /// Whether there is neither smoke nor fire to be seen of it yet, as while it is being made: it has no recipe then.
-  public var showsNothing: Bool { !looks.contains { $0.kind == .smokeLook || $0.kind == .fireLook } }
+  /// Whether there is no smoke, fire or spark to be seen of it yet, as while it is being made: it has no recipe then.
+  public var showsNothing: Bool { !looks.contains { $0.kind == .smokeLook || $0.kind == .fireLook || $0.kind == .sparks } }
 
   /// Only what is wired up counts: what leads into the Air node, and the looks between Air and Output.
   public func recipe() throws -> EffectRecipe {
     try validate()
     let looks = looks
     let smoke = looks.first { $0.kind == .smokeLook }, fire = looks.first { $0.kind == .fireLook }, embers = looks.first { $0.kind == .embers }
-    guard smoke != nil || fire != nil, let air = nodes.first(where: { $0.kind == .air }) else { throw EffectError("Nothing leads to \"Output\".") }
+    let sparks = looks.first { $0.kind == .sparks }
+    guard smoke != nil || fire != nil || sparks != nil, let air = nodes.first(where: { $0.kind == .air }) else { throw EffectError("Nothing leads to \"Output\".") }
 
     var weather = AirWeather()
     weather.cooling = air.number("cooling")
@@ -90,14 +105,16 @@ extension EffectGraph {
     }
 
     let sources = leading(to: air, "sources").filter { $0.kind != .burning }, burning = leading(to: air, "sources").filter { $0.kind == .burning }
-    let fuels = Set(sources.filter { $0.kind == .burner }.map { $0.word("fuel") })
-    guard fuels.count <= 1 else { throw EffectError("All burners of an effect burn the same fuel.") }
+    let fuels = Set(sources.filter { $0.kind == .burner || $0.kind == .burst }.map { $0.word("fuel") })
+    guard fuels.count <= 1 else { throw EffectError("All burners and bursts of an effect burn the same fuel.") }
     let fuel = fuels.first.map(Fuel.named) ?? (burning.isEmpty ? nil : .wood)
 
     return EffectRecipe(
       cell: air.number("cell"), fineCell: air.number("fine"), size: air.vector("size"), floor: air.value("floor") == .flag(true),
       sources: try sources.map { try $0.source() }, burning: try burning.map { try $0.burning() },
-      embers: embers?.number("amount") ?? 0, weather: weather, meets: meets, fuel: fuel,
+      embers: embers?.number("amount") ?? 0,
+      sparks: sparks.map { .init(amount: $0.number("amount"), speed: $0.number("speed"), size: $0.number("size"), spread: $0.number("spread"), way: $0.vector("way")) },
+      weather: weather, meets: meets, fuel: fuel,
       look: smoke.map { SmokeLook(color: $0.vector("color"), density: $0.number("density")) } ?? SmokeLook(density: 0),
       fire: fire.map { FireLook(brightness: $0.number("brightness"), blue: $0.number("blue"), shimmer: $0.number("shimmer"), sheets: $0.number("sheets")) })
   }
@@ -128,6 +145,7 @@ private extension EffectNode {
 
   func source() throws -> EffectRecipe.Source {
     if kind == .burner { return burner() }
+    if kind == .burst { return burst() }
     var shape = AirShape.sphere(radius: 0)
     var object: UUID?
     if kind == .point {
@@ -155,6 +173,14 @@ private extension EffectNode {
 
   func burning() throws -> EffectRecipe.Burning {
     .init(object: try named(), strength: number("strength"), pace: number("pace"), moisture: number("moisture"), crackle: number("crackle"))
+  }
+
+  /// Fuel that has mixed with some of the air around, all of which comes within some hundredths of a second. Its size and that time grow with the cube root of how much it is, as
+  /// those of measured fireballs do.
+  private func burst() -> EffectRecipe.Source {
+    let amount = number("amount"), root = cbrt(amount), lasts = max(2, (2 * root).rounded()) * AirSolver.tick
+    return EffectRecipe.Source(shape: .sphere(radius: 1.2 * root), offset: vector("offset") + [0, 1.3 * root, 0], object: nil, smoke: 0, heat: 0, speed: .zero, uneven: number("uneven"),
+                               fuel: 1000 * amount / lasts, isLit: true, lasts: lasts, starts: number("time"), thrown: number("speed"))
   }
 
   /// A flat disc that gives the fuel of so many kW and no heat or smoke of its own.

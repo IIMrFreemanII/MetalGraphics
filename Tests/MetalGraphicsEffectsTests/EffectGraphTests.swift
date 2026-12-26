@@ -151,7 +151,7 @@ final class EffectGraphTests: XCTestCase {
     try graph.set("burner2", "fuel", .text("petrol"))
     XCTAssertEqual(try graph.recipe().fuel, .wood, "a burner that is not wired does not count")
     try graph.connect(.init("burner2", "out"), .init("air", "sources"))
-    assertThrows("All burners of an effect burn the same fuel.") { _ = try graph.recipe() }
+    assertThrows("All burners and bursts of an effect burn the same fuel.") { _ = try graph.recipe() }
     try graph.set("burner2", "fuel", .text("wood"))
     XCTAssertEqual(try graph.recipe().sources.count, 2)
     try graph.add(.point)
