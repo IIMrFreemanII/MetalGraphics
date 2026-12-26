@@ -147,9 +147,11 @@ public enum NodeGraphGeometry {
 
   /// Where a wire dragged from `from` and let go at `point` would join, or nil: the nearest socket
   /// on the other side within `snap` that accepts it (not on its own node, nor a collapsed card's);
-  /// else, when the point is on a node with exactly one such socket, that one.
+  /// else, when the point is on a node, the one such socket it has, or the first of several that
+  /// `isFree`.
   public static func target(
-    for from: NodeGraphPort, at point: SIMD2<Float>, nodes: [NodeGraphNode], index: [String: Int], snap: Float
+    for from: NodeGraphPort, at point: SIMD2<Float>, nodes: [NodeGraphNode], index: [String: Int], snap: Float,
+    isFree: (NodeGraphPort) -> Bool = { _ in false }
   ) -> NodeGraphPort? {
     guard let socket = self.socket(from, in: nodes, index: index) else { return nil }
     let side: NodeGraphPort.Side = from.side == .output ? .input : .output
@@ -172,8 +174,8 @@ public enum NodeGraphGeometry {
     guard let hit = self.node(at: point, in: nodes) else { return nil }
     let node = nodes[hit]
     let count = side == .input ? node.content.inputs.count : node.content.outputs.count
-    let fitting = (0 ..< count).filter { fits(node, $0) }
-    return fitting.count == 1 ? NodeGraphPort(node.id, side, fitting[0]) : nil
+    let fitting = (0 ..< count).filter { fits(node, $0) }.map { NodeGraphPort(node.id, side, $0) }
+    return fitting.count == 1 ? fitting[0] : fitting.first(where: isFree)
   }
 
   /// The cards in `group`: those whose top-left corner is inside it (AIStudio's rule).

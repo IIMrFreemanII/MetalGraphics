@@ -300,11 +300,19 @@ final class EffectGraphTests: XCTestCase {
     try graph.remove("objects")
     XCTAssertEqual(try graph.recipe().sources, [])
     XCTAssertEqual(try graph.recipe().meets, .none)
+    XCTAssertFalse(graph.showsNothing)
     try graph.disconnect(.init("air", "gas"), .init("smokeLook", "gas"))
+    XCTAssertTrue(graph.showsNothing)
     assertThrows("Nothing leads to \"Output\".") { _ = try graph.recipe() }
     try graph.remove("smokeLook")
     assertThrows("Nothing leads to \"Output\".") { _ = try graph.recipe() }
     assertThrows("Nothing leads to \"Output\".") { _ = try EffectGraph().recipe() }
+    XCTAssertTrue(EffectGraph().showsNothing)
+    var embers = EffectGraph.fire
+    try embers.remove("fireLook")
+    XCTAssertFalse(embers.showsNothing, "its smoke")
+    try embers.remove("smokeLook")
+    XCTAssertTrue(embers.showsNothing, "embers alone do not make an effect")
   }
 
   func testForcesAndLooksAddUp() throws {

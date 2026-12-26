@@ -191,6 +191,30 @@ final class NodeGraphTests: XCTestCase {
     XCTAssertEqual(self.edits, [.dropWire(.output("a", 0), at: SIMD2(280, 310))])
   }
 
+  func testOverACardAWireTakesTheFirstFreeSocketOfThoseThatFit() {
+    // Two sources above each other, and a card with three inputs for them at view (420, 60), (420, 84) and (420, 108).
+    let nodes = [
+      NodeGraphNode("a", at: SIMD2(0, 0), NodeCardContent(title: "Load", outputs: [Self.image])),
+      NodeGraphNode("b", at: SIMD2(0, 200), NodeCardContent(title: "Load", outputs: [Self.image])),
+      NodeGraphNode("c", at: SIMD2(400, 0), NodeCardContent(title: "Mix", inputs: [Self.image, Self.image, Self.image])),
+    ]
+    let output = SIMD2<Float>(270, 260), card = SIMD2<Float>(560, 80)
+    func link(_ from: String, _ input: Int) -> NodeGraphLink { NodeGraphLink(from: from, 0, to: "c", input) }
+    func dropped(_ from: SIMD2<Float>, on spot: SIMD2<Float>, _ links: [NodeGraphLink]) -> [NodeGraphEdit] {
+      self.edits = []
+      self.harness(nodes: nodes, links: links).0.drag(from: from, to: spot)
+      return self.edits
+    }
+    XCTAssertEqual(dropped(output, on: card, []), [.connect(link("b", 0))])
+    XCTAssertEqual(dropped(output, on: card, [link("a", 0)]), [.connect(link("b", 1))], "the first is taken")
+    XCTAssertEqual(dropped(output, on: card, (0..<3).map { link("a", $0) }), [], "none is free")
+    // A wire that is lifted off and let go over its own card goes back to where it was, though another socket is free there.
+    let both = [link("a", 0), link("b", 1)]
+    XCTAssertEqual(dropped(SIMD2(420, 84), on: card, both), [])
+    XCTAssertEqual(dropped(SIMD2(420, 84), on: SIMD2(420, 108), both), [.reconnect(link("b", 1), to: link("b", 2))])
+    XCTAssertEqual(dropped(SIMD2(420, 84), on: SIMD2(300, 330), both), [.disconnect(link("b", 1))])
+  }
+
   func testALinkedInputLetsItsWireBePickedUp() {
     let (h, _) = self.harness(links: [Self.ab])
     h.drag(from: SIMD2(420, 60), to: SIMD2(418, 262))

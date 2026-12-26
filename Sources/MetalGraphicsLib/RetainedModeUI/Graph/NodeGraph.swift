@@ -578,8 +578,20 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     }
   }
 
+  /// Where the dragged wire would join at `g`. Over a card that has several sockets for it, that is
+  /// the first input without a wire; a wire put back on the card it was lifted off goes where it was.
+  private func target(for from: NodeGraphPort, pickedUp: NodeGraphLink?, at g: float2) -> NodeGraphPort? {
+    func find(_ isFree: (NodeGraphPort) -> Bool) -> NodeGraphPort? {
+      NodeGraphGeometry.target(for: from, at: g, nodes: self.nodes, index: self.index, snap: self.socketSnap, isFree: isFree)
+    }
+    if let pickedUp, let own = find({ $0 == pickedUp.target }) { return own }
+    return find { port in
+      port.side == .input && port.index < 64 && (self.linkedInputs[port.node] ?? 0) & (1 << UInt64(port.index)) == 0
+    }
+  }
+
   private func finishWire(from: NodeGraphPort, pickedUp: NodeGraphLink?, at g: float2) {
-    let target = NodeGraphGeometry.target(for: from, at: g, nodes: self.nodes, index: self.index, snap: self.socketSnap)
+    let target = self.target(for: from, pickedUp: pickedUp, at: g)
     if let pickedUp {
       if let target, target.side == .input {
         if target != pickedUp.target {
@@ -904,14 +916,13 @@ public final class NodeGraph: UIRenderableElement, Hittable, CanvasInputTarget, 
     }
 
     switch self.gesture {
-    case .wire(let from, _, let end):
+    case .wire(let from, let pickedUp, let end):
       guard self.dragged, let socket = NodeGraphGeometry.socket(from, in: self.nodes, index: self.index),
             let i = self.index[from.node] else { break }
       let fixed = from.side == .output ? self.nodes[i].outputPoint(from.index) : self.nodes[i].inputPoint(from.index)
       var loose = end
       var looseFrame: NodeWireFrame?
-      if let target = NodeGraphGeometry.target(for: from, at: end, nodes: self.nodes, index: self.index, snap: self.socketSnap),
-         let t = self.index[target.node] {
+      if let target = self.target(for: from, pickedUp: pickedUp, at: end), let t = self.index[target.node] {
         loose = target.side == .output ? self.nodes[t].outputPoint(target.index) : self.nodes[t].inputPoint(target.index)
         looseFrame = NodeWireFrame(origin: self.nodes[t].position, size: self.nodes[t].size)
       }
