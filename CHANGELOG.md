@@ -389,6 +389,8 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - A height map that was being read when macOS stopped the GPU could come out flat, and a sky black, without a word. They are read again now, up to twice, and so are the smaller sizes of any
   picture, which failed with "Image allocation failed." When all three tries are lost, `SceneImage(file:as:)` or the renderer that shows the picture throws "The GPU could not read this
   picture in 3 tries." Which calls of Core Image say nothing about a stop, for apps that use it: `docs/GPUStops.md`.
+- Pictures of a window came slowly through the MCP server: `capture` of one of 1440 × 900 points, with two pixels to a point, took 5.5 s (M4 Max). The end of the answer was looked for
+  from its beginning again after each piece of it that arrived. An answer is looked through once now, however long it is, and the same picture takes 0.18 s.
 - A smoke check in memory (`eventually`, a condition on a command) gave up after as many frames as its timeout has, which go by in a moment, although the app was still working something
   out in the background. It now waits for as many real seconds, too.
 - One click could run two views that lie over each other. A button and `onTap` act as the mouse goes down,
