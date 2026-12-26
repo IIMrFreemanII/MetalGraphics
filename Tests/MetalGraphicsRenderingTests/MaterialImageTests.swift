@@ -597,8 +597,8 @@ final class MaterialImageTests: XCTestCase {
     XCTAssertEqual(try decoder.decode(SceneMaterial.self, from: named).graph?.nodes.compactMap(\.image).first?.file, image.file)
   }
 
-  /// A path tracer elsewhere runs a material by its program, which knows no pictures.
-  func testAProgramForElsewhereHasTheAverageOfAPicture() throws {
+  /// A path tracer elsewhere runs a material by its program. It has the pictures that it says it has.
+  func testAProgramForElsewhereHasTheAverageOfAPictureThatIsNotThere() throws {
     XCTAssertNil(try SceneMaterial().program())
     var coated = SceneMaterial()
     coated.coat = 0.5
@@ -617,8 +617,12 @@ final class MaterialImageTests: XCTestCase {
     material.graph = graph(.init("picture", .image, image: red))
     let made = try XCTUnwrap(material.program())
     XCTAssertEqual(made.steps.count, 2 + [made.surface, made.height].reduce(0) { $0 + Int($1 & 0xffff) + Int($1 >> 16) })
+    let shown = try XCTUnwrap(material.program(pictures: [red.id: 7, UUID(): 8])), step = try XCTUnwrap(shown.steps.firstIndex { $0.code.x == 22 })
+    XCTAssertEqual(shown.steps[step + 1].code.x, 7)
+    XCTAssertEqual(try XCTUnwrap(material.program(pictures: [UUID(): 7])).steps, made.steps)
     material.graph = graph(.init("picture", .vector, value: red.average))
     XCTAssertEqual(made.steps, try XCTUnwrap(material.program()).steps)
     XCTAssertGreaterThan(made.height, 0)
+    XCTAssertEqual(try red.pixelsOfFile().bytes.prefix(4), [255, 0, 0, 255])
   }
 }

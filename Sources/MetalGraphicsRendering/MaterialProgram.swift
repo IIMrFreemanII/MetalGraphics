@@ -13,16 +13,17 @@ extension SceneMaterial {
   /// its height. Each of these two begins with its constants, and `surface` and `height` hold how many there are, and how many rows of steps shifted by 16.
   /// Nil for a plain one, whose numbers say it all.
   ///
-  /// `driven` holds what controls have set, as `SceneObject.driven` does. Pictures are not part of it: each is as even as its average.
-  public func program(driven: [String: Float]? = nil) throws -> (steps: [MaterialStep], surface: UInt32, height: UInt32)? {
+  /// `driven` holds what controls have set, as `SceneObject.driven` does. `pictures` says what number each picture has there, by its `id` and counted from 1. One
+  /// that has none is as even as its average.
+  public func program(driven: [String: Float]? = nil, pictures: [UUID: UInt32] = [:]) throws -> (steps: [MaterialStep], surface: UInt32, height: UInt32)? {
     var even = self
     if let graph {
       even.graph = MaterialGraph(nodes: graph.nodes.map { node in
-        guard node.kind == .image, let image = node.image else { return node }
+        guard node.kind == .image, let image = node.image, pictures[image.id] == nil else { return node }
         return .init(node.id, .vector, value: image.role == .normal ? .zero : image.average)
       })
     }
-    return try SurfaceKey(even, driven)?.program()
+    return try SurfaceKey(even, driven)?.program(pictures)
   }
 }
 

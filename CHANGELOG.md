@@ -22,7 +22,8 @@ The first version for apps in repositories of their own.
 ### Materials for a path tracer elsewhere
 
 `SceneMaterial.program(driven:)` gives the steps that the shader runs for a material's patterns, coat, grain and frost (`MaterialStep`), for a renderer
-without Metal. A picture is as even there as its average.
+without Metal. `program(driven:pictures:)` takes the numbers that pictures have there; one without a number is as even as its average.
+`SceneImage.pixelsOfFile()` gives the numbers of a picture as the shader gets them (`PicturePixels`).
 
 ### Wires that find their socket
 

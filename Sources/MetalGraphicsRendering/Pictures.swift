@@ -9,9 +9,9 @@ import os
 import simd
 
 /// The numbers of a picture as its texture takes them, row by row from the top.
-struct PicturePixels {
+public struct PicturePixels: Sendable {
   /// How they are kept on the GPU.
-  enum Layout: Sendable {
+  public enum Layout: Sendable {
     /// Display colours, and four plain numbers.
     case color, plain
     /// One number, 8 bits.
@@ -20,7 +20,7 @@ struct PicturePixels {
     case fine
     /// Four half floats.
     case light
-    var bytes: Int {
+    public var bytes: Int {
       switch self {
       case .single: 1
       case .fine: 2
@@ -29,9 +29,9 @@ struct PicturePixels {
       }
     }
   }
-  let width, height: Int
-  let layout: Layout
-  var bytes: [UInt8]
+  public let width, height: Int
+  public let layout: Layout
+  public internal(set) var bytes: [UInt8]
 }
 
 /// Does short work on the GPU for a picture. Now and then macOS stops the GPU for up to 10 ms, and what it was doing is lost (docs/GPUStops.md). Then it is done again, up to
@@ -65,8 +65,8 @@ extension SceneImage {
     cache.totalCostLimit = 256 << 20
     return cache
   }()
-  /// Its numbers, read from the file unless that was just done.
-  func pixelsOfFile() throws -> PicturePixels {
+  /// Its numbers, read from the file unless that was just done. Throws for a picture without one, whose numbers are its `pixels`.
+  public func pixelsOfFile() throws -> PicturePixels {
     guard let file, let role else { throw StudioError.invalid("This picture has no file.") }
     if let known = Self.read.object(forKey: id as NSUUID) {
       Self.read.removeObject(forKey: id as NSUUID)
