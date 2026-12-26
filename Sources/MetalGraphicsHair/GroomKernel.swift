@@ -119,13 +119,15 @@ enum GroomKernel {
   static func wave(_ p: [SIMD4<Float>], _ step: GroomStep, _ seat: HairSeat, _ lock: UInt32, _ much: Float, _ along: [Float]) -> [SIMD4<Float>] {
     let n = p.count, l = pieces(p), key = scramble(lock, step.seed), r = three(key), phase = share(scramble(key, 7))
     let turns = 1 / (step.a.x * (1 + 0.5 * step.b.y * r.x)), height = step.a.y * (1 - 0.5 * step.b.y * (1 + r.y)) * much
+    // Half of the locks turn the other way, or spirals would all lean to one side.
+    let hand: Float = r.z < 0 ? -1 : 1
     var q = p, x: Float = 0, out = at(seat.normal)
     for k in 1..<n {
       x += l[k - 1]
       let t = unit(at(p[min(k + 1, n - 1)]) - at(p[k - 1]), or: [0, -1, 0]), flat = out - simd_dot(out, t) * t
       if simd_length(flat) > 1e-4 { out = simd_normalize(flat) }
       let angle = 2 * Float.pi * (x * turns + phase), much = height * smooth((x - step.a.z) / max(step.a.w, 1e-4)) * along[k]
-      q[k] = SIMD4(at(p[k]) + much * (sin(angle) * simd_cross(t, out) + step.b.x * cos(angle) * out), p[k].w)
+      q[k] = SIMD4(at(p[k]) + much * (hand * sin(angle) * simd_cross(t, out) + step.b.x * cos(angle) * out), p[k].w)
     }
     return settle(q, l)
   }

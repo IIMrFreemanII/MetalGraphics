@@ -84,6 +84,8 @@ kernel void wave(constant Numbers& s [[buffer(0)]], device const float4* from [[
   take(from+h*n,n,p,l);
   uint key=scramble(groups[h],s.seed); float3 r=three(key); float phase=share(scramble(key,7));
   float turns=1/(s.a.x*(1+0.5f*s.b.y*r.x)), height=s.a.y*(1-0.5f*s.b.y*(1+r.y))*masks[h], x=0;
+  // Half of the locks turn the other way, or spirals would all lean to one side.
+  float hand=r.z<0 ? -1 : 1;
   float3 out=seats[h].normal.xyz;
   q[0]=p[0];
   for(uint k=1;k<n;k++) {
@@ -91,7 +93,7 @@ kernel void wave(constant Numbers& s [[buffer(0)]], device const float4* from [[
     float3 t=unit(p[min(k+1,n-1)].xyz-p[k-1].xyz,float3(0,-1,0)), flat=out-dot(out,t)*t;
     if(length(flat)>1e-4f) out=normalize(flat);
     float angle=2*M_PI_F*(x*turns+phase), much=height*soft((x-s.a.z)/max(s.a.w,1e-4f))*along[k];
-    q[k]=float4(p[k].xyz+much*(sin(angle)*cross(t,out)+s.b.x*cos(angle)*out),p[k].w);
+    q[k]=float4(p[k].xyz+much*(hand*sin(angle)*cross(t,out)+s.b.x*cos(angle)*out),p[k].w);
   }
   settle(q,l,n,to+h*n);
 }
