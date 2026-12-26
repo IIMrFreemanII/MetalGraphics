@@ -361,8 +361,8 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
   above and at a flat angle. **What was too bright gets darker:** matt floors, roads and soil, most of all far from the camera. Clear glass over a rough material no longer loses light.
 - Under a picture of the sky the viewport lit a surface only from the one point of it that the surface faces or mirrors, and black where that is straight up: matt floors had between a sixth and nine tenths
   of the light that they have in a still, and a sun in the picture lit nothing. Things get the light of the whole picture now, and its sun is a lamp that casts shadows, lights smoke and glows through
-  frosted glass. Floors of any roughness, black, grey and of metal, are within 10% of a still, from above and at a flat angle. **Scenes under a picture get brighter in the viewport.** A picture is made
-  ready once, when it is first shown: 7 ms of the GPU and 4 MB for one of 4096 × 2048 (M4 Max).
+  frosted glass. Grey and metal floors of any roughness are within 10% of a still, from above and at a flat angle, and pure black ones within 12%. **Scenes under a picture get brighter in the viewport.**
+  A picture is made ready once, when it is first shown: 7 ms of the GPU and 4 MB for one of 4096 × 2048 (M4 Max).
 - A sky in a file with a sun brighter than 65,504, as photographs of a clear sky have it, was read as infinitely bright there, and a render of a scene under it was black. It is cut off at that number now.
 - A matt surface in the viewport showed the glint of a lamp on polished things beside it as a sharp bright spot, such as those of a car's rims on the road.
 - Air that falls into an effect's box through an open side no longer makes itself faster and faster. A fire that was nearly out could break that way after half a
