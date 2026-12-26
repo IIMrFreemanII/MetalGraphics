@@ -57,10 +57,31 @@ between them. How long other compute work waits while samples of 13.4 ms run one
 
 It did not make the stops rarer: five or six in 40 minutes of rendering before, four in 26 minutes after. But three of those four were of the mild kind, and none of ten before.
 
+## Core Image may keep quiet
+
+Core Image works on the GPU, too. When that work is lost, some of its calls say nothing, and what they give is empty or half done:
+
+| Call | When its work is lost |
+|---|---|
+| `startTask(toRender:from:to:at:)` and `waitUntilCompleted()` | Throws |
+| `writePNGRepresentation`, `writeOpenEXRRepresentation` | Throws "The operation couldn't be completed. (CINonLocalizedDescriptionKey error 3.)" |
+| `pngRepresentation` | Returns nil |
+| `render(_:toBitmap:…)`, `createCGImage` | **Nothing** |
+
+Found by telling a test process that its command buffers were lost, while the GPU did its work as always (macOS 27.3).
+
+- `startTask` with a `CIRenderDestination` for the memory takes the place of `render(_:toBitmap:…)`. It gives the same bytes once the destination has the same `colorSpace`.
+- A context with `.useSoftwareRenderer` is no way out: it sends as much work to the GPU as one without. ImageIO sends none.
+- Tries need a pause between them. A stop lasts 6 to 10 ms and a short copy half a millisecond, so all of them could fall into one stop.
+
 ## What the library does
 
 A renderer whose work was stopped draws nothing any more. `SceneGPU.stopReason` says why, `onStop` is called once, and `finish()` throws. An app takes another `SceneGPU` and begins
-the picture again: the Renderer does so in its viewport and, up to twice for each picture, in its renders.
+the picture again: the Renderer does so in its viewport and, up to twice for each picture, in its renders. A picture whose samples are all there is not drawn again when only its
+file could not be written: the Renderer writes it again.
+
+Reading a height map or a sky, and making the smaller sizes of any picture, is done again up to twice, 50 ms later each time (`Pictures.swift`). After three tries it throws "The GPU
+could not read this picture in 3 tries." `ImageDifference.make`, which compares two pictures, uses `createCGImage` and does not notice a stop.
 
 `AGX_RELAX_CDM_CTXSTORE_TIMEOUT=1` in the environment is said to let work hold on to the GPU for longer ([MLX](https://github.com/ml-explore/mlx/issues/3267)). It is for finding
 faults, never for an app: the whole Mac waits as long.

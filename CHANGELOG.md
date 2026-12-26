@@ -384,6 +384,9 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - A path-traced sample is worked out in pieces of a few milliseconds, between which other work gets the GPU: when macOS stops one, it more often loses only itself, instead of
   resetting the GPU under every app. The picture is the same, and as fast. Such stops did not become rarer by it: they most likely come from the state that the Mac's GPU is in, and
   end when the Mac is restarted. What is known, and how to look: `docs/GPUStops.md`.
+- A height map that was being read when macOS stopped the GPU could come out flat, and a sky black, without a word. They are read again now, up to twice, and so are the smaller sizes of any
+  picture, which failed with "Image allocation failed." When all three tries are lost, `SceneImage(file:as:)` or the renderer that shows the picture throws "The GPU could not read this
+  picture in 3 tries." Which calls of Core Image say nothing about a stop, for apps that use it: `docs/GPUStops.md`.
 - A smoke check in memory (`eventually`, a condition on a command) gave up after as many frames as its timeout has, which go by in a moment, although the app was still working something
   out in the background. It now waits for as many real seconds, too.
 - One click could run two views that lie over each other. A button and `onTap` act as the mouse goes down,

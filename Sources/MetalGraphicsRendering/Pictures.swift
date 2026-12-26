@@ -34,6 +34,17 @@ struct PicturePixels {
   var bytes: [UInt8]
 }
 
+/// Does short work on the GPU for a picture. Now and then macOS stops the GPU for up to 10 ms, and what it was doing is lost (docs/GPUStops.md). Then it is done again, up to
+/// twice, on a queue of its own: it is not known whether one that was stopped goes on.
+private func onGPU(_ work: (_ again: Bool) throws -> Void) throws {
+  for i in 0..<3 {
+    // Without a pause all three could fall into one stop.
+    if i > 0 { Thread.sleep(forTimeInterval: 0.05) }
+    if (try? work(i > 0)) != nil { return }
+  }
+  throw StudioError.invalid("The GPU could not read this picture in 3 tries.")
+}
+
 extension SceneImage {
   /// The bytes of a PNG, JPEG, EXR, HDR or any other image file, kept as they are.
   public init(file: Data, as role: Role) throws {
@@ -64,15 +75,29 @@ extension SceneImage {
     return try Self.decode(file, role)
   }
 
-  private static let raw = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false])
   private static let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
-  private static let lit = CIContext(options: [.workingColorSpace: linear, .cacheIntermediates: false])
+  /// Reads light in a colour space, and numbers as they are without one.
+  private static func reader(_ space: CGColorSpace?) -> CIContext {
+    CIContext(options: [.workingColorSpace: space ?? NSNull(), .outputColorSpace: space ?? NSNull(), .cacheIntermediates: false])
+  }
+  private static let raw = reader(nil), lit = reader(linear)
 
-  static func decode(_ file: Data, _ role: Role) throws -> PicturePixels {
+  /// Throws when the picture was lost, about which `CIContext.render(_:toBitmap:…)` says nothing.
+  static func draw(_ image: CIImage, _ context: CIContext, _ target: CIRenderDestination) throws {
+    _ = try context.startTask(toRender: image, from: image.extent, to: target, at: .zero).waitUntilCompleted()
+  }
+
+  /// The numbers of a picture file. A test puts in a `draw` that fails.
+  static func decode(_ file: Data, _ role: Role, draw: (CIImage, CIContext, CIRenderDestination) throws -> Void = SceneImage.draw) throws -> PicturePixels {
     let unreadable = StudioError.invalid("Unreadable image, or one above 16384 pixels.")
     func size(_ w: Int, _ h: Int) throws -> (Int, Int) {
       guard (1...16384).contains(w), (1...16384).contains(h) else { throw unreadable }
       return (w, h)
+    }
+    func read(_ image: CIImage, _ context: CIContext, _ format: CIFormat, _ w: Int, _ h: Int, into bytes: UnsafeMutableRawBufferPointer) throws {
+      let target = CIRenderDestination(bitmapData: bytes.baseAddress!, width: w, height: h, bytesPerRow: bytes.count / h, format: format)
+      target.colorSpace = context.workingColorSpace
+      try onGPU { again in try draw(image, again ? reader(context.workingColorSpace) : context, target) }
     }
     switch role {
     case .color, .data, .normal:
@@ -103,7 +128,7 @@ extension SceneImage {
       if let image = CIImage(data: file, options: [.colorSpace: NSNull()]), image.extent.width >= 1 {
         (w, h) = try size(Int(image.extent.width), Int(image.extent.height))
         values = [Float](repeating: 0, count: w * h)
-        values.withUnsafeMutableBytes { raw.render(image, toBitmap: $0.baseAddress!, rowBytes: w * 4, bounds: image.extent, format: .Rf, colorSpace: nil) }
+        try values.withUnsafeMutableBytes { try read(image, raw, .Rf, w, h, into: $0) }
       } else if file.starts(with: [0x76, 0x2f, 0x31, 0x01]) {
         // Most scans come with a kind of compression that the system does not read.
         let exr = try OpenEXR(file)
@@ -115,12 +140,12 @@ extension SceneImage {
       }
       return try heights(&values, w, h)
     case .light:
-      guard let read = CIImage(data: file), read.extent.width >= 1 else { throw unreadable }
-      let (w, h) = try size(Int(read.extent.width), Int(read.extent.height))
+      guard let sky = CIImage(data: file), sky.extent.width >= 1 else { throw unreadable }
+      let (w, h) = try size(Int(sky.extent.width), Int(sky.extent.height))
       // A sun can be brighter than half floats hold. It would be infinite, and with it all that it lights.
-      let most: CGFloat = 65504, image = read.applyingFilter("CIColorClamp", parameters: ["inputMaxComponents": CIVector(x: most, y: most, z: most, w: 1)])
+      let most: CGFloat = 65504, image = sky.applyingFilter("CIColorClamp", parameters: ["inputMaxComponents": CIVector(x: most, y: most, z: most, w: 1)])
       var bytes = [UInt8](repeating: 0, count: w * h * 8)
-      bytes.withUnsafeMutableBytes { lit.render(image, toBitmap: $0.baseAddress!, rowBytes: w * 8, bounds: image.extent, format: .RGBAh, colorSpace: linear) }
+      try bytes.withUnsafeMutableBytes { try read(image, lit, .RGBAh, w, h, into: $0) }
       return PicturePixels(width: w, height: h, layout: .light, bytes: bytes)
     }
   }
@@ -176,6 +201,8 @@ final class PictureStore: @unchecked Sendable {
   private struct Key: Hashable { let image: UUID; let device: UInt64 }
   private let known = OSAllocatedUnfairLock(uncheckedState: [Key: Weak]())
   private let queues = OSAllocatedUnfairLock(uncheckedState: [UInt64: any MTLCommandQueue]())
+  /// For tests: whether the GPU has done some work, or it was lost.
+  var isDone: (any MTLCommandBuffer) -> Bool = { $0.status == .completed }
 
   func textures(_ images: [SceneImage], _ device: any MTLDevice) throws -> [any MTLTexture] {
     let results = OSAllocatedUnfairLock(uncheckedState: [Result<any MTLTexture, any Error>?](repeating: nil, count: images.count))
@@ -221,18 +248,20 @@ final class PictureStore: @unchecked Sendable {
       whole.replace(region: MTLRegionMake2D(0, 0, p.width, p.height), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: p.width * p.layout.bytes)
     }
     if whole.mipmapLevelCount > 1 {
-      let queue = try queues.withLockUnchecked { queues in
-        if let queue = queues[device.registryID] { return queue }
-        guard let queue = device.makeCommandQueue() else { throw failure }
-        queues[device.registryID] = queue
-        return queue
+      try onGPU { again in
+        let queue = try queues.withLockUnchecked { queues in
+          if !again, let queue = queues[device.registryID] { return queue }
+          guard let queue = device.makeCommandQueue() else { throw failure }
+          queues[device.registryID] = queue
+          return queue
+        }
+        guard let commands = queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder() else { throw failure }
+        encoder.generateMipmaps(for: whole)
+        encoder.endEncoding()
+        commands.commit()
+        commands.waitUntilCompleted()
+        guard isDone(commands) else { throw failure }
       }
-      guard let commands = queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder() else { throw failure }
-      encoder.generateMipmaps(for: whole)
-      encoder.endEncoding()
-      commands.commit()
-      commands.waitUntilCompleted()
-      guard commands.status == .completed else { throw failure }
     }
     return p.layout == .color || p.layout == .plain ? squeeze(whole, p, device) ?? whole : whole
   }
