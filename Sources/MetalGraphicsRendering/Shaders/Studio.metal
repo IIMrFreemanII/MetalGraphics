@@ -81,6 +81,9 @@ struct Config {
  device const Charred* charred;
  // x where the places of the copies with a turn of their own begin.
  uint4 turned;
+ // For a sky with a picture, what `studioGather` and `studioSun` made of it: copies of it without its sun, each more blurred than the one before, and
+ // the sun. `heading` is how far the sky is turned, as a cosine and a sine.
+ texturecube<float> dome; device Light* sun; float4 heading;
 };
 // Set for a scene with a pattern, a coat, a grain or frosted glass. Without it the shaders are the plain ones.
 constant bool LAYERED [[function_constant(0)]];
@@ -320,18 +323,42 @@ static float3 mapRGB(device const Images& pixels, uint4 map,float2 uv,float2 acr
  return mix(mix(float3(raw[map.x+a.y*map.y+a.x].rgb),float3(raw[map.x+a.y*map.y+b.x].rgb),w.x),
             mix(float3(raw[map.x+b.y*map.y+a.x].rgb),float3(raw[map.x+b.y*map.y+b.x].rgb),w.x),w.y);
 }
+// The sky's picture at the side `d`, `turn` of a round further on.
+static float3 painted(float3 d,float turn,constant Config& c,device const Images& pixels) {
+ // Straight up has no way round, which `atan2` answers with no number at all.
+ float2 at=float2(0.5f+atan2(d.z,abs(d.x)<1e-9f ? 1e-9f : d.x)/(2*M_PI_F)+turn,acos(clamp(d.y,-1.f,1.f))/M_PI_F);
+ if (PICTURED && c.world.x>>31) return pixels.files[c.world.x&0x7fffffff].t.sample(WRAP,at,level(0)).rgb;
+ return mapRGB(pixels,uint4(c.world.xyz,0),at);
+}
 static float3 env(float3 d, constant Config& c,device const Images& pixels) {
- if (c.world.y) {
-  // Straight up has no way round, which `atan2` answers with no number at all.
-  float2 at=float2(0.5f+atan2(d.z,abs(d.x)<1e-9f ? 1e-9f : d.x)/(2*M_PI_F)+c.sky.y,acos(clamp(d.y,-1.f,1.f))/M_PI_F);
-  if (PICTURED && c.world.x>>31) return c.sky.x*pixels.files[c.world.x&0x7fffffff].t.sample(WRAP,at,level(0)).rgb;
-  return c.sky.x*mapRGB(pixels,uint4(c.world.xyz,0),at);
- }
+ if (c.world.y) return c.sky.x*painted(d,c.sky.y,c,pixels);
  return c.sky.x*mix(float3(0.09f,0.1f,0.13f),float3(0.68f,0.79f,1.0f),saturate(d.y*0.5f+0.5f));
 }
-// The sky's light that comes from more than one side. `mean` is the mean of where from, so it is shorter than 1, and the plain sky
-// has just the mean light there, since it grows evenly from below to above.
-static float3 softly(float3 mean,constant Config& c,device const Images& pixels) { return env(c.world.y ? normalize(mean) : mean,c,pixels); }
+constexpr sampler DOME(filter::linear,mip_filter::linear);
+// What a surface of this roughness gathers of the sky's picture, without its sun, when it is seen and faces along `d`. `studioGather` knows which copy
+// is for which roughness.
+static float3 softened(float3 d,float rough,constant Config& c) {
+ float3 at=float3(d.x*c.heading.x-d.z*c.heading.y,d.y,d.x*c.heading.y+d.z*c.heading.x);
+ return c.sky.x*c.dome.sample(DOME,at,level(sqrt(40*max(rough,0.1f)-2.79f)-1.1f)).rgb;
+}
+// How much of its shine a surface takes from those copies, and from the sun as a lamp. The smoothest mirror the picture itself, with the sun in it.
+static float softness(float rough) { return saturate((rough-0.035f)/0.065f); }
+// The sky's light on a surface that faces `n`, on average from all sides. It comes from two thirds up, and there the plain sky has just the mean light,
+// since it grows evenly from below to above.
+static float3 skylight(float3 n,constant Config& c,device const Images& pixels) { return c.world.y ? softened(n,1,c) : env(n*(2/3.f),c,pixels); }
+// The sun in a picture of the sky, a lamp without power if there is none: for what does not meet it with rays.
+static Light sunlight(constant Config& c) {
+ Light l=*c.sun;
+ l.dir.xyz=float3(l.dir.x*c.heading.x+l.dir.z*c.heading.y,l.dir.y,l.dir.z*c.heading.x-l.dir.x*c.heading.y);
+ l.power.w*=c.sky.x;
+ return l;
+}
+// The lamps, and that sun after them.
+static uint lamps(constant Frame& f,constant Config& c) { return f.counts.x+(c.world.y ? 1 : 0); }
+static Light lamp(uint i,constant Frame& f,constant Config& c) {
+ if(i>=f.counts.x) return sunlight(c);
+ return f.lights[i];
+}
 // The last six are set by `dress`: the bumped normal under the coat, the way of the grain, then
 // coat, coat roughness, stretch and frost.
 // Then cloth: the strength of its glow, how far that spreads and its colour. Then how much light goes
@@ -1261,6 +1288,7 @@ static void stain(thread Mat& m,float3 p,float width,float own,device const Inst
 }
 static float3 F0(Mat m) { float r=(m.ior-1)/(m.ior+1); return mix(float3(r*r),m.albedo,m.metal); }
 static float3 fresnel(float3 f,float cosA) { return f+(1-f)*pow(1-saturate(cosA),5.f); }
+static float smith(float x,float a2) { return 2*x/(x+sqrt(a2+(1-a2)*x*x)); }
 // How much a surface shines in the same light from all around, as rays find it: how far that is from `fresnel`'s F0*(1-q)+q, the
 // first number times F0 and the second times q. A row for each roughness from 0 to 1, along it the root of the cosine at the viewer.
 constant float2 SHINE[30]={
@@ -1283,13 +1311,43 @@ static float3 lean(float3 d,float3 n,float rough) {
  float up=dot(d,n), along=1-rough*rough;
  return d*along+n*(mix(up,0.62f,(1-along)*(3-2*rough))-up*along);
 }
-// What a surface scatters of the sky's light around `n`: all that its shine leaves. The light comes from two thirds up on average.
+// The sky's light that a surface sends to a viewer at `v` as its shine, on average over where that comes from. `d` is where a mirror would show.
+static float3 gathered(float3 d,float3 v,float3 n,float rough,float3 f0,constant Config& c,device const Images& pixels) {
+ // The plain sky has just the mean light at the mean side.
+ if(!c.world.y) return env(lean(d,n,rough),c,pixels);
+ float soft=softness(rough);
+ if(soft<=0) return env(d,c,pixels);
+ // The flatter it is seen, the more a shine is drawn out towards the viewer and away. So a copy is as blurred as the shine is across, and three
+ // places in it, each a third of the light, lie along the way that it is long. Seen from above they are one.
+ float a=rough*rough, nv=max(dot(n,v),0.001f);
+ float3 t=v-n*nv, sum=0, all=0;
+ float slant=length(t), most=0.25f*a*slant, across=min(nv+most,1.f), along=a*sqrt(1-across*across);
+ t=slant>0.0001f ? t/slant : tangent(n);
+ for(int k=-1;k<=1;k++) {
+  float3 h=normalize(n+t*(0.894f*float(k)*along));
+  float vh=dot(v,h);
+  if(vh<=0.001f) continue;
+  float3 l=2*vh*h-v;
+  float wide=a*min(vh+most,1.f), nl=dot(n,l);
+  if(nl<=0) {
+   // Its middle lies in the ground, but not all of it.
+   if(-nl>2*wide) continue;
+   l=normalize(l+n*(0.02f-nl)); nl=dot(n,l);
+  }
+  float3 part=fresnel(f0,vh)*(smith(nl,a*a)*vh/dot(n,h));
+  wide=sqrt(wide);
+  sum+=part*softened(mix(l,normalize(lean(l,n,wide)),0.25f),wide,c); all+=part;
+ }
+ sum/=max(all,1e-6f);
+ return soft<1 ? mix(env(d,c,pixels),sum,soft) : sum;
+}
+// What a surface scatters of the sky's light around `n`: all that its shine leaves.
 static float3 scattered(Mat m,float3 n,constant Config& c,device const Images& pixels) {
- return m.albedo*(1-m.metal)*(1-F0(m))*softly(n*(2/3.f),c,pixels);
+ return m.albedo*(1-m.metal)*(1-F0(m))*skylight(n,c,pixels);
 }
 // The sky's light that it sends to a viewer at `v`.
 static float3 gleam(Mat m,float3 n,float3 v,constant Config& c,device const Images& pixels) {
- return softly(lean(reflect(-v,n),n,m.rough),c,pixels)*sheen(m,dot(n,v));
+ return gathered(reflect(-v,n),v,n,m.rough,F0(m),c,pixels)*sheen(m,dot(n,v));
 }
 // How thick smoke is from place to place: a cube of 64 that repeats, for 0 to 2.5 times as much.
 kernel void studioWisps(texture3d<float,access::write> output [[texture(0)]],uint3 at [[thread_position_in_grid]]) {
@@ -1333,9 +1391,9 @@ static Haze lit(Gone g,float3 o,float3 d,constant Frame& f,constant Config& c,de
  if(g.sum<0.001f) return {float3(0),1,g.fire};
  float3 p=o+d*(g.at/g.sum), n=g.n/max(length(g.n),1e-5f);
  // Light goes about in it so much that the far side is not dark.
- float3 light=env(normalize(n+float3(0,0.5f,0)),c,pixels);
- for(uint i=0;i<f.counts.x;i++) {
-  Light l=f.lights[i];
+ float3 up=normalize(n+float3(0,0.5f,0)), light=c.world.y ? softened(up,1,c) : env(up,c,pixels);
+ for(uint i=0;i<lamps(f,c);i++) {
+  Light l=lamp(i,f,c);
   float3 wi=l.dir.xyz, power=linearRGB(l.power.xyz)*l.power.w;
   if(l.pk.w!=0) {
    float3 delta=l.pk.xyz-p;
@@ -1392,17 +1450,32 @@ static uint blurred(Mat m,float width,float away) {
  float rough=m.coat>0 ? m.coatRough : m.rough;
  return uint(max(1.f,round(log2((width+0.5f*rough*rough*away)/FINEST))));
 }
-static float smith(float x,float a2) { return 2*x/(x+sqrt(a2+(1-a2)*x*x)); }
-static float3 bsdf(Mat m,float3 n,float3 v,float3 l,thread float& pdf) {
+// How many times as much a surface shines that mirrors a round lamp with a width as if all of its light came from its middle. The slopes that GGX has are
+// points on a ball seen from its top, and a round patch of them is a round patch of that ball, so the mean over one has a formula. `k` is what GGX has
+// squared under its line, and `wide` the square of half the lamp's radius.
+static float disc(float k,float3 n,float3 v,float3 l,float3 h,float a2,float wide) {
+ float nh=max(dot(n,h),0.001f), vh=max(dot(v,h),0.001f), size=nh*nh*a2;
+ // Aslant the slopes that mirror the lamp are no circle: they reach further to the sides than towards the viewer, which shows best from there.
+ float3 across=cross(v,l);
+ float side=dot(n,across);
+ side*=side/(max(length_squared(across),1e-9f)*size);
+ k/=size; wide/=size*nh;
+ float q=k-wide*k/(max(k-1-side,0.f)+vh*(vh*side+1)), s=sqrt(q*q+4*wide/vh);
+ return 2*k*k/(s*(s+q));
+}
+// `sun` is for a lamp that is part of a picture of the sky: how much of the surface's own shine is asked for, of its coat's, and in z the square of half
+// the lamp's radius as an angle.
+static float3 bsdf(Mat m,float3 n,float3 v,float3 l,thread float& pdf,float3 sun=float3(1,1,0)) {
  float nv=max(dot(n,v),1e-5f),nl=max(dot(n,l),1e-5f);
  float3 h=normalize(v+l);
  float nh=saturate(dot(n,h)),vh=max(dot(v,h),1e-5f);
  float a=m.rough*m.rough,a2=a*a,k=nh*nh*(a2-1)+1;
  float D=a2/(M_PI_F*k*k);
+ if(sun.z>0) D*=disc(k,n,v,l,h,a2,sun.z);
  float3 F=fresnel(F0(m),vh);
  float spec=0.5f+0.5f*m.metal;
  pdf=mix(nl/M_PI_F,D*nh/(4*vh),spec);
- return (1-F)*m.albedo*(1-m.metal)/M_PI_F + F*D*smith(nv,a2)*smith(nl,a2)/(4*nv*nl);
+ return (1-F)*m.albedo*(1-m.metal)/M_PI_F + sun.x*F*D*smith(nv,a2)*smith(nl,a2)/(4*nv*nl);
 }
 // Roughness along the grain and across it.
 static float2 stretch(Mat m) {
@@ -1429,7 +1502,7 @@ static float fibres(float cosA,float rough) {
 }
 // The surface under its coat, times the cosine at the light. `n` is the smooth normal the coat has. In a
 // still the light that goes under it is left to `wander`; for the viewport it only loses sight of bumps.
-static float3 layered(Mat m,float3 n,float3 v,float3 l,bool still,thread float& pdf) {
+static float3 layered(Mat m,float3 n,float3 v,float3 l,bool still,thread float& pdf,float3 sun=float3(1,1,0)) {
  float3 h=normalize(v+l), flow=0;
  float vh=max(dot(v,h),1e-5f), nl=dot(m.n,l), nv=max(dot(m.n,v),1e-4f), base=0;
  if(SOFT && m.sub<0) { pdf=max(nl,0.f)/M_PI_F; return pdf; }
@@ -1440,11 +1513,12 @@ static float3 layered(Mat m,float3 n,float3 v,float3 l,bool still,thread float& 
   float2 th=float2(dot(m.t,h),dot(b,h)), tv=float2(dot(m.t,v),dot(b,v)), tl=float2(dot(m.t,l),dot(b,l));
   float k=dot(th*th,1/a2)+nh*nh;
   float D=1/(M_PI_F*a.x*a.y*k*k);
+  if(sun.z>0) D*=disc(k*a.x*a.y,m.n,v,l,h,a.x*a.y,sun.z);
   float G=2*nv/(nv+sqrt(dot(tv*tv,a2)+nv*nv))*2*nl/(nl+sqrt(dot(tl*tl,a2)+nl*nl));
   float3 F=fresnel(F0(m),vh);
   flow=(1-F)*m.albedo*(1-m.metal)*(SOFT && !still ? mix(nl,max(dot(n,l),0.f),m.sub) : nl)/M_PI_F;
   if(SOFT && still) flow*=1-m.sub;
-  flow+=F*D*G/(4*nv);
+  flow+=sun.x*F*D*G/(4*nv);
   base=mix(nl/M_PI_F,D*nh/(4*vh),0.5f+0.5f*m.metal);
   if(SOFT && m.fuzz>0) {
    // Fibres stand up from the cloth and glow at a flat angle; what they take does not reach below.
@@ -1459,10 +1533,11 @@ static float3 layered(Mat m,float3 n,float3 v,float3 l,bool still,thread float& 
  if(m.coat>0) {
   float cv=max(dot(n,v),1e-4f), cl=max(dot(n,l),1e-4f), nh=saturate(dot(n,h));
   float a=max(m.coatRough*m.coatRough,0.0012f), a2=a*a, k=nh*nh*(a2-1)+1, D=a2/(M_PI_F*k*k);
+  if(sun.z>0) D*=disc(k,n,v,l,h,a2,sun.z);
   float3 f0=float3(0.04f);
   float chance=coatChance(m,n,v);
   flow*=(1-m.coat*fresnel(f0,cv).x)*(1-m.coat*fresnel(f0,cl).x);
-  flow+=m.coat*fresnel(f0,vh).x*D*smith(cv,a2)*smith(cl,a2)/(4*cv);
+  flow+=sun.y*m.coat*fresnel(f0,vh).x*D*smith(cv,a2)*smith(cl,a2)/(4*cv);
   pdf=mix(base,D*nh/(4*vh),chance);
  }
  return flow;
@@ -1580,9 +1655,10 @@ static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit
 }
 static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false,bool roughly=false,
  uint open=0) {
- float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly,open) : 0;
- for(uint i=0;i<f.counts.x;i++) {
-  Light l=f.lights[i];
+ float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly,open) : 0, glint=0;
+ // The rays of a still find the sun in a picture of the sky by themselves.
+ for(uint i=0, most=preview ? lamps(f,c) : f.counts.x;i<most;i++) {
+  Light l=lamp(i,f,c);
   uint samples=preview && l.pk.w==3 ? 9 : 1;
   float fog=-1;
   for(uint sample=0;sample<samples;sample++) {
@@ -1622,7 +1698,18 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
     eval.rough=min(1.f,sqrt(sqrt(a*a+patch*0.36f)));
     if(LAYERED) { float k=m.coatRough*m.coatRough; eval.coatRough=min(1.f,sqrt(sqrt(k*k+patch*0.36f))); }
   }
-  float3 brdf=LAYERED ? layered(eval,hit.n,v,wi,!preview,pdf) : bsdf(eval,hit.n,v,wi,pdf);
+  float3 sun=float3(1,1,0);
+  if(preview && i>=f.counts.x) {
+   // What is smooth mirrors it with the rest of the picture.
+   sun=float3(softness(m.rough),LAYERED ? softness(m.coatRough) : 1,l.params.x);
+   if(LAYERED && m.trans>0) {
+    // Glass shows no lamps, but this one belongs to the sky that it mirrors.
+    Mat frosted=m;
+    frosted.albedo=0; frosted.rough=mix(m.rough,m.frost,m.trans);
+    glint+=power*layered(frosted,hit.n,v,wi,false,pdf,float3(softness(frosted.rough),sun.yz));
+   }
+  }
+  float3 brdf=LAYERED ? layered(eval,hit.n,v,wi,!preview,pdf,sun) : bsdf(eval,hit.n,v,wi,pdf,sun);
   float mis=1;
   if(!preview && !last && l.pk.w==3) {
     float lightPDF=dist*dist/(l.params.x*l.params.y*max(1e-6f,dot(-wi,l.dir.xyz)));
@@ -1632,7 +1719,7 @@ static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit
   total+=LAYERED ? brdf*power*mis/float(samples) : brdf*power*nl*mis/float(samples);
   }
  }
- return total*(1-m.trans);
+ return total*(1-m.trans)+glint*m.trans;
 }
 
 // Light straight from the lamps onto a hair, as much of it as goes on to where the ray came from.
@@ -1767,7 +1854,7 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
  if(f.counts.z!=1 && f.counts.z!=3) {
   float3 bumped=LAYERED ? m.n : n;
   col=m.emission+direct(scene,f,hit,m,view,c,seed,true,false,false,open);
-  float3 around=softly((SOFT ? normalize(mix(bumped,n,m.sub)) : bumped)*(2/3.f),c,pixels), diffuse=m.albedo*(1-m.metal)*(1-m.trans)*(1-F0(m));
+  float3 around=skylight(SOFT ? normalize(mix(bumped,n,m.sub)) : bumped,c,pixels), diffuse=m.albedo*(1-m.metal)*(1-m.trans)*(1-F0(m));
   // The fibres of cloth in the light from all around, and what they leave for the rest.
   float under=1;
   if(SOFT && m.fuzz>0) {
@@ -1781,7 +1868,8 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
   // Glass mirrors as its frost lets it.
   Mat mirror=m;
   if(LAYERED) mirror.rough=mix(m.rough,m.frost,m.trans);
-  float3 reflected=softly(lean(d,bumped,mirror.rough),c,pixels), sharp=env(d,c,pixels);
+  float3 reflected=gathered(d,view,bumped,mirror.rough,F0(mirror),c,pixels), sharp=env(d,c,pixels);
+  if(LAYERED && c.world.y && m.coat>0) sharp=gathered(d,view,n,m.coatRough,float3(0.04f),c,pixels);
   // The surface hides what the side of a bump would mirror from below it.
   float clear=1;
   if(LAYERED && m.coat<=0) {
@@ -1815,6 +1903,15 @@ static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
    if(m.trans>0.01f) {
     // What stands behind the glass, straight through. Frost blurs it into the light around it.
     float3 seen=env(-view,c,pixels);
+    if(c.world.y && m.frost>0) {
+     // Going in and out by a rough side turns light about a third as far as such a side does that mirrors it.
+     Mat pane={float3(1),float3(0),0.6f*m.frost,1,0,1.5f};
+     Light l=sunlight(c);
+     float3 to=reflect(l.dir.xyz,m.n);
+     float soft=softness(pane.rough), nl=dot(m.n,to), pdf;
+     seen=mix(seen,softened(-view,pane.rough,c),soft);
+     if(nl>0) seen+=linearRGB(l.power.xyz)*l.power.w*nl*bsdf(pane,m.n,view,to,pdf,float3(soft,1,l.params.x));
+    }
     Hit far;
     if(trace(scene,hit.p-n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests,copies)
        && (!same(far,hit) || trace(scene,far.p-far.n*0.0002f,-view,far,v,objects,indices,maps,pixels,parts,rests,copies))) {
@@ -2167,6 +2264,119 @@ kernel void studioSmoke(constant Frame& f [[buffer(1)]],constant Config& c [[buf
  if(gone.sum>=0.001f || gone.fire.x>0) shown.write(float4(veiled(shown.read(xy).xyz,lit(gone,o,d,f,c,pixels),c),1),xy);
 }
 
+// MARK: A picture of the sky, made ready once for what gathers light from more than one side: see `Skylight`.
+
+// How many texels a side of the cube has.
+constant uint DOMED=256;
+// The way to a point of one of its sides, each from -1 to 1.
+static float3 sideways(float2 p,uint side) {
+ switch(side) {
+  case 0: return float3(1,-p.y,-p.x);
+  case 1: return float3(-1,-p.y,p.x);
+  case 2: return float3(p.x,1,p.y);
+  case 3: return float3(p.x,-1,-p.y);
+  case 4: return float3(p.x,-p.y,1);
+  default: return float3(-p.x,-p.y,-1);
+ }
+}
+// How much of the sky lies there, for one of a side's `2x2`.
+static float share(float3 way) { float s=dot(way,way); return 1/(s*sqrt(s)); }
+static float brightness(float3 v) { return dot(v,float3(0.2126f,0.7152f,0.0722f)); }
+// The average of the picture in each texel. No pixel of it is missed, however small: it may be the sun.
+kernel void studioPaint(constant Config& c [[buffer(9)]],device const Images& pixels [[buffer(11)]],texture2d_array<float,access::write> out [[texture(0)]],
+ uint3 at [[thread_position_in_grid]]) {
+ // Texels are largest in the middle of a side.
+ uint many=clamp(uint(1.28f*float(c.world.y)/float(4*DOMED))+1,2u,32u);
+ float3 sum=0;
+ float all=0;
+ for(uint j=0;j<many;j++) for(uint i=0;i<many;i++) {
+  float3 way=sideways(2*(float2(at.xy)+(float2(i,j)+0.5f)/float(many))/float(DOMED)-1,at.z);
+  float part=share(way);
+  // The most that half floats hold.
+  sum+=part*clamp(painted(normalize(way),0,c,pixels),0.f,65504.f); all+=part;
+ }
+ out.write(float4(sum/all,1),at.xy,at.z);
+}
+// The brightest texel of each row, how bright and which one, and the light of them all.
+kernel void studioBrightest(texture2d_array<float,access::read> dome [[texture(0)]],device float4* rows [[buffer(17)]],uint i [[thread_position_in_grid]]) {
+ float4 row=0;
+ for(uint x=0;x<DOMED;x++) {
+  uint2 at=uint2(x,i%DOMED);
+  float v=brightness(dome.read(at,i/DOMED).rgb);
+  row.z+=v*share(sideways(2*(float2(at)+0.5f)/float(DOMED)-1,i/DOMED));
+  if(v>row.x) row.xy=float2(v,x);
+ }
+ rows[i]=row;
+}
+// What is so small and bright that it lights like a lamp and casts shadows: all that stands out from the sky around it, six degrees from the brightest
+// place. `pk.xyz` has how bright the sky is there, which is left in the copies, `dir.w` the cosine of how far it reaches, and `params.x` the square of
+// half its radius.
+kernel void studioSun(constant Config& c [[buffer(9)]],texturecube<float> dome [[texture(0)]],device const float4* rows [[buffer(17)]]) {
+ const float reach=0.1f;
+ float4 best=0;
+ float all=0;
+ for(uint i=0;i<6*DOMED;i++) {
+  all+=rows[i].z;
+  if(rows[i].x>best.x) best=float4(rows[i].xy,i,0);
+ }
+ all*=4/float(DOMED*DOMED);
+ uint row=uint(best.z);
+ float3 way=normalize(sideways(2*(float2(best.y,row%DOMED)+0.5f)/float(DOMED)-1,row/DOMED)), light=0, edge=0;
+ float wide=0;
+ for(uint turn=0;turn<3;turn++) {
+  float3 t=tangent(way), b=cross(way,t), mean=0;
+  edge=0; light=0; wide=0;
+  for(uint i=0;i<64;i++) {
+   float a=2*M_PI_F*(i+0.5f)/64;
+   edge+=dome.sample(DOME,cos(1.1f*reach)*way+sin(1.1f*reach)*(cos(a)*t+sin(a)*b),level(0)).rgb/64;
+  }
+  float heavy=0;
+  for(uint j=0;j<40;j++) {
+   float off=reach*(j+0.5f)/40, part=sin(off)*(reach/40)*(2*M_PI_F/48);
+   for(uint i=0;i<48;i++) {
+    float a=2*M_PI_F*(i+0.5f*(j&1))/48;
+    float3 d=cos(off)*way+sin(off)*(cos(a)*t+sin(a)*b), more=part*max(dome.sample(DOME,d,level(0)).rgb-edge,0.f);
+    float w=brightness(more);
+    light+=more; mean+=w*d; heavy+=w; wide+=w*off*off;
+   }
+  }
+  if(heavy<=0) break;
+  wide/=heavy;
+  // The last time around where it really is.
+  if(turn<2) way=normalize(mean);
+ }
+ // Below a thirtieth of the light on a surface that turns to it, it is no lamp.
+ float power=max3(light.x,light.y,light.z);
+ if(brightness(light)<0.03f*0.25f*all || power<=0) { *c.sun={float4(0),float4(way,2),float4(0),float4(0)}; return; }
+ float3 colour=light/power;
+ colour=select(1.055f*pow(colour,1/2.4f)-0.055f,12.92f*colour,colour<=0.0031308f);
+ // The light of a disc is half the square of its radius away from its middle, squared, on average.
+ *c.sun={float4(edge,0),float4(way,cos(reach)),float4(colour,power),float4(0.5f*wide,0,1,0)};
+}
+// Takes the sun out.
+kernel void studioCover(constant Config& c [[buffer(9)]],texture2d_array<float,access::read_write> dome [[texture(0)]],uint3 at [[thread_position_in_grid]]) {
+ Light l=*c.sun;
+ if(dot(normalize(sideways(2*(float2(at.xy)+0.5f)/float(DOMED)-1,at.z)),l.dir.xyz)<l.dir.w) return;
+ dome.write(float4(min(dome.read(at.xy,at.z).rgb,l.pk.xyz),1),at.xy,at.z);
+}
+// One copy: what a surface gathers that is seen and faces along each side. `which` has the number of the copy, which says how rough that surface is, and
+// how many places are asked. The last is as rough as can be, and that is also what a surface scatters.
+kernel void studioGather(constant uint2& which [[buffer(17)]],texturecube<float> dome [[texture(0)]],texture2d_array<float,access::write> out [[texture(1)]],
+ uint3 at [[thread_position_in_grid]]) {
+ float number=which.x, rough=0.1f+number*(0.055f+0.025f*number), a2=rough*rough*rough*rough, many=which.y;
+ float3 n=normalize(sideways(2*(float2(at.xy)+0.5f)/float(DOMED>>which.x)-1,at.z)), t=tangent(n), b=cross(n,t), sum=0;
+ float all=0;
+ for(uint i=0;i<which.y;i++) {
+  float u=(i+0.5f)/many, square=(1-u)/(1+(a2-1)*u), nl=2*square-1, a=2.3999632f*i;
+  if(nl<=0) continue;
+  // Each place stands for as much of the sky as is as likely as it, and a texel of a smaller version of the cube is as large.
+  float k=square*(a2-1)+1, wide=4*M_PI_F*k*k/(a2*many);
+  float3 l=nl*n+2*sqrt(square*(1-square))*(cos(a)*t+sin(a)*b);
+  sum+=nl*dome.sample(DOME,l,level(0.5f*log2(max(wide*float(6*DOMED*DOMED)/(4*M_PI_F),1.f))+0.5f)).rgb; all+=nl;
+ }
+ out.write(float4(sum/all,1),at.xy,at.z);
+}
+
 // MARK: Smoke that the air carries, in the viewport. Before a picture shows it, these work out how bright the light is in each part of it, on
 // average from all sides: once for all pixels, and again only when the smoke, the lights or the things around it have changed.
 //
@@ -2199,7 +2409,9 @@ kernel void studioSides(constant Config& c [[buffer(9)]],device const Images& pi
  for(uint k=0;k<256;k++) {
   // Even over a sphere, folded into the eighth.
   float z=(k+0.5f)/256, r=sqrt(1-z*z), a=2.3999632f*k;
-  sum+=env(abs(float3(r*cos(a),r*sin(a),z))*sign(corner(i)),c,pixels);
+  float3 d=abs(float3(r*cos(a),r*sin(a),z))*sign(corner(i));
+  // Something small and bright in a picture may lie between two of them.
+  sum+=c.world.y ? softened(d,0.3f,c) : env(d,c,pixels);
  }
  c.sides[i]=float4(sum/256,1);
 }
@@ -2241,8 +2453,8 @@ kernel void studioFirst(STUDIO_ARGS,device const Volume& air [[buffer(19)]],text
   open+=exp(-depth)/CORNERS;
   sum+=light*exp(-depth)/CORNERS;
  }
- for(uint i=0;i<f.counts.x;i++) {
-  Light l=f.lights[i];
+ for(uint i=0;i<lamps(f,c);i++) {
+  Light l=lamp(i,f,c);
   float3 wi=l.dir.xyz, power=linearRGB(l.power.xyz)*l.power.w;
   float dist=NOTHING;
   if(l.pk.w!=0) {
