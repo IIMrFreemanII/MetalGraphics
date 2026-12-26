@@ -266,6 +266,7 @@ How fast sparks cool and how much they bounce are chosen, not measured.
 | A step with fire, for each million cells | 1.9 to 2.0 ms |
 | Viewport, 1600 × 1000 | 0.4 ms without a fire, 3.6 ms with one that stands still, 5.5 ms while it burns |
 | The ready campfire in an app's viewport of 1920 × 1080, a release build | 2.6 ms a step, and 7.2 ms for a picture: 3.6 ms of it are all surfaces with the light on them. At 60 pictures a second that is 12.3 of 16.7 ms |
+| The ready explosion there, 1 kg of petrol | about 10 ms a step in its first tenth of a second, then 3 to 5 ms; 5 to 6 ms for a picture |
 | Packing a picture of a fire, 124 bricks of smoke and 75 of flames | 33 MB to 3.2 MB, at 1.5 GB/s; unpacked at 7.6 GB/s |
 | Keeping a whole air of 56 MB | 2 ms, and 4 ms of the GPU; going back to it 2 ms and 11 ms of the GPU |
 
@@ -274,8 +275,8 @@ How fast sparks cool and how much they bounce are chosen, not measured.
 - A mesh can only be in the way as a `SolidField`, for which it must be closed, though its pieces may lie in each other. What is thinner than two of its cells is lost.
 - The viewport's mirrors and glass do not show smoke and flames: a fire in them is a soft bright spot. The path tracer's show both.
 - In very dense smoke (8 g/m³) the viewport is up to about 22% off the path tracer.
-- The path tracer's denoiser knows nothing of smoke. It smooths smoke before the sky and leaves its grain before things, so a line shows between the two. A still or a film with
-  smoke looks better without it and with more samples: the campfire at 1920 × 1080 takes 1024.
+- The path tracer's denoiser knows nothing of smoke. It smooths smoke before the sky and leaves its grain before things, so a line shows between the two, and
+  dark smoke before a fireball gets blue and green specks. A still or a film with smoke looks better without it and with more samples: the campfire at 1920 × 1080 takes 1024.
 - A step takes more than the 2 ms for each million cells that the plan asked for when 256 cells a side are all in use.
 - It needs Metal 4.
 - Smoke that is moved for an open shutter stays in the bricks it had: what would leave them is cut off, which shows only if it goes more than a few cells.
