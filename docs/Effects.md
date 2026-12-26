@@ -232,6 +232,8 @@ how much longer char lasts among other coals, what bark adds, and how many ember
 - A mesh can only be in the way as a `SolidField`, for which it must be closed, though its pieces may lie in each other. What is thinner than two of its cells is lost.
 - The viewport's mirrors and glass do not show smoke and flames: a fire in them is a soft bright spot. The path tracer's show both.
 - In very dense smoke (8 g/m³) the viewport is up to about 22% off the path tracer.
+- The path tracer's denoiser knows nothing of smoke. It smooths smoke before the sky and leaves its grain before things, so a line shows between the two. A still or a film with
+  smoke looks better without it and with more samples: the campfire at 1920 × 1080 takes 1024.
 - A step takes more than the 2 ms for each million cells that the plan asked for when 256 cells a side are all in use.
 - It needs Metal 4.
 - Smoke that is moved for an open shutter stays in the bricks it had: what would leave them is cut off, which shows only if it goes more than a few cells.
