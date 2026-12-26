@@ -241,7 +241,7 @@ public struct OrbitCamera: Equatable, Sendable {
   }
 
   /// The nearest primitive under a point in the viewport's top-left coordinate system, and the
-  /// world point of its surface there. Objects that stand for an effect have no surface.
+  /// world point of its surface there. Objects that stand for an effect or for hair have no surface.
   public func hit(at point: SIMD2<Float>, viewportSize: SIMD2<Float>,
                   scene: RenderScene, hiding hidden: Set<UUID> = []) -> (id: UUID, point: SIMD3<Float>)? {
     guard viewportSize.min() > 0, point.min() >= 0,
@@ -252,7 +252,7 @@ public struct OrbitCamera: Equatable, Sendable {
     var hidden = hidden.union(scene.hiddenByOperations)
     let (scene, owners) = scene.withCopies()
     for (id, owner) in owners where hidden.contains(owner) { hidden.insert(id) }
-    for object in scene.objects where object.effect == nil && !hidden.contains(object.id) {
+    for object in scene.objects where !object.isStandIn && !hidden.contains(object.id) {
       let inverse = object.transform.matrix.inverse
       let o = inverse * SIMD4(origin, 1)
       let d = inverse * SIMD4(ray, 0)

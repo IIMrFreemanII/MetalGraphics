@@ -19,6 +19,14 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### Hair that grows on an object
+
+`SceneObject.groom` (`SceneGroom`) plants and styles hair on another object by a graph of nodes, and `GroomRoom` works it out and takes it along
+with a pose. The object that has it is a stand-in, as one with an effect is (`isStandIn`): an app that skips effects somewhere skips it there too.
+A scene with a groom has version 10; others are as before. `docs/Hair.md`.
+
+**Breaking:** `SecondaryControls(.portrait)` no longer brings a cap of hair and ribbons: give the person a groom. The people of a crowd keep theirs.
+
 ### Materials for a path tracer elsewhere
 
 `SceneMaterial.program(driven:)` gives the steps that the shader runs for a material's patterns, coat, grain and frost (`MaterialStep`), for a renderer

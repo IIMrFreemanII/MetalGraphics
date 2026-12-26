@@ -34,7 +34,7 @@ public struct ObjectCopies: Codable, Equatable, Sendable {
 extension SceneObject {
   /// One mesh with the copies of `prototype` that stand on this object, as an object of its own.
   func object(_ copies: ObjectCopies, of prototype: SceneObject, id: UUID) -> SceneObject? {
-    guard !copies.places.isEmpty, prototype.effect == nil, let mesh = CopyMeshes.shared.mesh(copies, of: prototype) else { return nil }
+    guard !copies.places.isEmpty, !prototype.isStandIn, let mesh = CopyMeshes.shared.mesh(copies, of: prototype) else { return nil }
     var object = SceneObject(shape: .mesh, name: prototype.name, id: id, transform: SceneTransform(position: transform.position, rotation: transform.rotation),
                              material: prototype.material)
     object.mesh = mesh

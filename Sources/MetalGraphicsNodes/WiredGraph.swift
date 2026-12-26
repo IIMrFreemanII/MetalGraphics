@@ -238,7 +238,8 @@ public struct WiredGraph<Kind: WiredKind>: Codable, Equatable, Sendable {
       throw WiredError("\"\(to.title)\" takes no \"\(wire.to.socket)\".")
     }
     guard output.cargo == input.cargo else {
-      throw WiredError("\"\(input.label)\" of \"\(to.title)\" takes a \(input.cargo.rawValue), not a \(output.cargo.rawValue).")
+      let one = { (cargo: Kind.Cargo) in cargo.rawValue.hasSuffix("s") ? cargo.rawValue : "a \(cargo.rawValue)" }
+      throw WiredError("\"\(input.label)\" of \"\(to.title)\" takes \(one(input.cargo)), not \(one(output.cargo)).")
     }
     guard !others.contains(wire) else { throw WiredError("\"\(from.title)\" already leads to \"\(input.label)\" of \"\(to.title)\".") }
     guard input.many || !others.contains(where: { $0.to == wire.to }) else {

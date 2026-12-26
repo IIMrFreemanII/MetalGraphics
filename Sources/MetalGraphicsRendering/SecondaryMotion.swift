@@ -9,6 +9,10 @@ public struct SecondaryControls: Codable, Equatable, Sendable {
   public var turn: Float = 0, blink: Float = 0, jaw: Float = 0, smile: Float = 0
   public var gazeX: Float = 0, gazeY: Float = 0, brow: Float = 0
   public var wind: Float = 0, compliance: Float = 1, damping: Float = 1
+  /// A cap of simple shapes with ribbons that swing: for the people of a crowd. Others grow hair (`SceneGroom`).
+  public internal(set) var cap: Bool?
+  /// Whether there is cloth, or ribbons, to work out.
+  var drapes: Bool { visible && (kind == .sleeve || cap == true) }
   public init(_ kind: Kind) { self.kind = kind }
   public mutating func neutral() {
     turn = 0
@@ -132,7 +136,7 @@ final class SecondaryTrack {
   // Expression edits do not move collision proxies. Preserve the simulation
   // and immutable mesh when only those channels or the overlay change.
   func retarget(_ c: SecondaryControls) -> Bool {
-    guard c.kind == controls.kind, c.visible == controls.visible, c.perform == controls.perform,
+    guard c.kind == controls.kind, c.drapes == controls.drapes, c.perform == controls.perform,
       c.turn == controls.turn, c.wind == controls.wind, c.damping == controls.damping,
       c.compliance == controls.compliance
     else { return false }
@@ -155,7 +159,7 @@ final class SecondaryTrack {
   private var sheet: SheetSolver
   private var tissue = Tissue()
   private var poses = [[Frame]](), states = [Tissue](), live = [[V3]](), gpu = [V3]()
-  var prepared: Bool { !gpu.isEmpty || !controls.visible }
+  var prepared: Bool { !gpu.isEmpty || !controls.drapes }
   var mesh: SceneMesh { garment.mesh }
   init(_ g: GeneratorInstance, _ c: SecondaryControls) throws {
     controls = c
@@ -219,7 +223,7 @@ final class SecondaryTrack {
     } else {
       face(&f, g, &s, frame[0])
     }
-    guard controls.visible else {
+    guard controls.drapes else {
       f.secondary = s
       return
     }
