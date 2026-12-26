@@ -675,7 +675,7 @@ public final class SceneGPU {
   public private(set) var fallbackReason: String?
   public var lastGPUTimeMilliseconds: Double? { timing.withLock { $0.milliseconds } }
 
-  /// Why the GPU was stopped at something that this renderer drew, as macOS does when the screen has to wait for it; nil while all is well. The renderer
+  /// Why the GPU was stopped at something that this renderer drew, as macOS does now and then (docs/GPUStops.md); nil while all is well. The renderer
   /// draws nothing any more after that: begin the picture again with another one.
   public var stopReason: String? { timing.withLock { $0.error } }
 
@@ -1603,7 +1603,8 @@ public final class SceneGPU {
     slot.use(charred)
     return (which, charred.gpuAddress)
   }
-  /// In how many pieces a sample is path traced, so that each takes a few milliseconds. The screen gets the GPU only between them, and macOS resets a GPU that does not let go.
+  /// In how many pieces a sample is path traced, so that each takes a few milliseconds. Other work on the GPU gets its turn between them, and when macOS stops one,
+  /// it more often leaves the other apps alone (docs/GPUStops.md).
   private func pieces(of color: any MTLTexture) -> Int {
     if let inPieces { return inPieces }
     let last = timing.withLock { $0.milliseconds } ?? 0
