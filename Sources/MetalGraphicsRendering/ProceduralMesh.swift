@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsGeometry
 import os
 import simd
 
@@ -1140,7 +1141,11 @@ extension Geometry {
   /// Keep exactly those fragments for which the two sides disagree on occupancy.
   func restMesh(overrides: [String: Double] = [:]) throws -> SceneMesh {
     _ = try parameters(overrides)
-    if let surface { return try surface.triangulate(copies: copies, modeled: modelData != nil) }
+    if operated != nil {
+      let drawn = try operatedFaces(overrides, asSurface: true).drawn()
+      return try SceneMesh(positions: drawn.positions, normals: drawn.normals, uv: drawn.uv, indices: drawn.indices, copies: copies, inner: drawn.inner)
+    }
+    if let surface { return try surface.triangulate(copies: copies, modeled: modelData != nil, loose: modelData?.isLoose == true) }
     guard steps.contains(where: { $0.fillet != nil }) else { return try solidMesh(overrides).mesh }
     let first = Result { try solidMesh(overrides) }
     if case .success(let made) = first, made.closed { return made.mesh }
@@ -1309,10 +1314,37 @@ extension Geometry {
   }
 }
 
+extension Geometry {
+  /// The faces of a single extrusion, whole: what is drawn is cut into triangles.
+  func solidFaces(_ step: Extrude, _ overrides: [String: Double]) throws -> DrawnMesh {
+    var out = DrawnMesh()
+    for face in try Solid(step, overrides).faces {
+      let start = UInt32(out.positions.count), last = face.points.count - 1
+      let axis = abs(face.normal.y) > 0.95 ? Point(1, 0, 0) : normalize(cross(Point(0, 1, 0), face.normal)), other = cross(face.normal, axis)
+      for (i, p) in face.points.enumerated() {
+        out.positions.append(SIMD3<Float>(p))
+        out.normals.append(SIMD3<Float>(face.curved.map { normalize($0[i]) } ?? face.normal))
+        out.uv.append([Float(dot(p, axis)), Float(dot(p, other))])
+      }
+      for i in 2...last {
+        out.indices += [start, start + UInt32(i - 1), start + UInt32(i)]
+        out.inner.append((i > 2 ? 1 : 0) | (i < last ? 4 : 0))
+      }
+    }
+    return out
+  }
+}
+
 extension PolygonSurface {
   /// Ear clipping preserves the original polygon winding, including concave planar faces.
-  func triangulate(copies: PointCloud?, modeled: Bool = false) throws -> SceneMesh {
+  /// `loose` cuts faces that are bent or thin as well, however that goes best.
+  func triangulate(copies: PointCloud?, modeled: Bool = false, loose: Bool = false) throws -> SceneMesh {
     _ = try halfEdges()
+    if loose {
+      let mesh = PolyMesh(points: points, faces: primitives)
+      let triangles = (0..<mesh.faceCount).flatMap { f in mesh.triangles(of: f).flatMap { t in (0..<3).map { UInt32(mesh.corners[t[$0]]) } } }
+      return try SceneMesh(positions: points, indices: triangles, copies: copies, inner: innerSides(triangles) ?? [])
+    }
     var triangles = [UInt32]()
     var budget = 8_000_000
     for var face in primitives {

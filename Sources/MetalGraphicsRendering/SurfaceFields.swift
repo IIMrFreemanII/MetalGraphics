@@ -150,6 +150,7 @@ extension Geometry {
     -> SurfaceModel
   {
     let parameters = try parameters(overrides)
+    if operated != nil { return try SurfaceModel(operatedFaces(overrides, asSurface: true)) }
     guard let recipe else {
       guard let surface else { throw GeometryInputError.topology }
       var result = try SurfaceModel(surface)

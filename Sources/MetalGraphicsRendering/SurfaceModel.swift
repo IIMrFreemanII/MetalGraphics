@@ -11,6 +11,8 @@ public struct SurfaceData: Codable, Equatable, Sendable {
   public internal(set) var cornerUV: [[SIMD2<Float>]]?
   public internal(set) var channels: [String: SurfaceChannel]?
   public internal(set) var vectors: [String: [SIMD3<Float>]]?
+  /// Operations have made these faces: they may be bent or as thin as a hair, and are cut into triangles however that goes best.
+  public internal(set) var isLoose: Bool?
   public func validate(_ surface: PolygonSurface) throws {
     let ids = Set(pointIDs)
     guard pointIDs.count == surface.points.count, ids.count == pointIDs.count,

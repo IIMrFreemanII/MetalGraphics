@@ -89,9 +89,11 @@ public struct Geometry: Codable, Equatable, Sendable {
   public var modelData: SurfaceData?
   /// How the surface is still to be laid in quads (`inQuads`); nil once `laid()` has.
   public var quads: QuadLayout?
+  /// What is still done to a shape, step by step (`operations`): then the rest of the geometry is empty.
+  public internal(set) var operated: OperatedGeometry?
   public let steps: [Extrude]
   public let surface: PolygonSurface?
-  public let copies: PointCloud?
+  public internal(set) var copies: PointCloud?
   public init(copyTo: PointCloud? = nil, @GeometryBuilder _ build: () -> [Extrude]) {
     steps = build()
     surface = nil
@@ -105,11 +107,116 @@ public struct Geometry: Codable, Equatable, Sendable {
 
 }
 
+/// The operations that a recipe can call. The words are those of `OperationKind` and of the app's lists; its definition says what each has to set.
+/// Not here: **Scatter** and **Copy**, which stand objects of a scene on a surface.
+public enum MeshOperation: String, Codable, Sendable, CaseIterable {
+  case cube, sphere, cylinder, torus, grid, curve
+  case subdivide, smooth, normals, flip
+  case extrude, inset, bridge, loopCut, slide, fill, weld, dissolve, delete
+  case bevel
+  case transform, twist, bend, taper, lattice, noise
+  case mirror, array
+  case union, subtract, intersect, blend, merge, clip
+  case sweep, revolve, loft
+  case reduce, remesh, shell, quads
+  case fracture
+  case unwrap, project
+  case expression, measure, transfer
+}
+
+/// The value of a setting: a number, several, a word, true or false. Numbers may be sliders of the whole geometry.
+public enum MeshValue: Codable, Equatable, Sendable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral, ExpressibleByStringLiteral,
+  ExpressibleByBooleanLiteral, ExpressibleByArrayLiteral
+{
+  case number(Dimension), list([Dimension]), text(String), flag(Bool)
+  public init(floatLiteral value: Double) { self = .number(Dimension(value)) }
+  public init(integerLiteral value: Int) { self = .number(Dimension(Double(value))) }
+  public init(stringLiteral value: String) { self = .text(value) }
+  public init(booleanLiteral value: Bool) { self = .flag(value) }
+  public init(arrayLiteral numbers: Dimension...) { self = .list(numbers) }
+
+  public static func number(_ value: Double) -> Self { .number(Dimension(value)) }
+  /// A number that is turned from outside. Unlike a size it may go below 0. The same name again is the same slider.
+  public static func slider(_ name: String, _ value: Double, in range: ClosedRange<Double>) -> Self { .number(Dimension(name, value, in: range)) }
+  public static func vector(_ v: SIMD3<Float>) -> Self { .list([v.x, v.y, v.z].map { Dimension(Double($0)) }) }
+  /// The points of a curve, one after the other.
+  public static func places(_ points: [SIMD3<Float>]) -> Self { .list(points.flatMap { [$0.x, $0.y, $0.z].map { Dimension(Double($0)) } }) }
+}
+
+/// What a step works on, instead of on everything.
+public enum MeshPick: Codable, Equatable, Sendable, ExpressibleByDictionaryLiteral {
+  /// The settings of a **Group**: `["rule": "facing", "direction": [0, 1, 0]]`.
+  case rule([String: MeshValue])
+  /// What a step before this one has made: new faces, the edges of a cut, the inside of what is broken. The last that makes any.
+  case made
+  public init(dictionaryLiteral rule: (String, MeshValue)...) { self = .rule(Dictionary(rule) { $1 }) }
+}
+
+/// One operation of a recipe, with what differs from its defaults.
+public struct MeshStep: Codable, Equatable, Sendable {
+  public let operation: MeshOperation
+  public let settings: [String: MeshValue]
+  public let only: MeshPick?
+  /// A line that gives each point 0 to 1: how much of the step it takes, such as `smoothstep(0, 1, position.y)`.
+  public let mask: String?
+  /// The other shape of a step that needs one: none or one.
+  public let with: [Geometry]
+
+  public init(
+    _ operation: MeshOperation, _ settings: [String: MeshValue] = [:], with other: Geometry? = nil, only: MeshPick? = nil, mask: String? = nil
+  ) {
+    self.operation = operation
+    self.settings = settings
+    self.only = only
+    self.mask = mask
+    with = other.map { [$0] } ?? []
+  }
+}
+
+@resultBuilder public enum MeshStepBuilder {
+  public static func buildExpression(_ step: MeshStep) -> [MeshStep] { [step] }
+  public static func buildBlock(_ parts: [MeshStep]...) -> [MeshStep] { parts.flatMap { $0 } }
+  public static func buildArray(_ parts: [[MeshStep]]) -> [MeshStep] { parts.flatMap { $0 } }
+  public static func buildOptional(_ part: [MeshStep]?) -> [MeshStep] { part ?? [] }
+  public static func buildEither(first part: [MeshStep]) -> [MeshStep] { part }
+  public static func buildEither(second part: [MeshStep]) -> [MeshStep] { part }
+}
+
+/// A shape and what is done to it. Data like the rest of a recipe: whoever reads the recipe does the work.
+public struct OperatedGeometry: Codable, Equatable, Sendable {
+  /// What the steps start from; none when the first of them makes a shape itself.
+  public internal(set) var base: [Geometry]
+  public internal(set) var steps: [MeshStep]
+}
+
+extension Geometry {
+  /// One of the simple shapes to start from: a cube, sphere, cylinder, torus or grid, or a curve for `sweep`, `revolve` and `loft`.
+  public init(_ shape: MeshOperation, _ settings: [String: MeshValue] = [:]) {
+    self.init(surface: PolygonSurface(points: [], primitives: []))
+    operated = OperatedGeometry(base: [], steps: [MeshStep(shape, settings)])
+  }
+
+  /// Does one operation after another to this geometry: the same as a list of operations in the app, but a part of the recipe. Sliders of the
+  /// geometry and of its steps go on working.
+  public func operations(@MeshStepBuilder _ build: () throws -> [MeshStep]) rethrows -> Geometry {
+    let steps = try build()
+    var next = self
+    if operated != nil, quads == nil, deformation == nil {
+      next.operated!.steps += steps
+      return next
+    }
+    next.copies = nil
+    var whole = Geometry(surface: PolygonSurface(points: [], primitives: []), copyTo: copies)
+    whole.operated = OperatedGeometry(base: [next], steps: steps)
+    return whole
+  }
+}
+
 public enum GeometryInputError: String, LocalizedError {
   case points = "Expected 1–4,000,000 finite points or a positive grid."
   case topology = "Check polygon indices, winding and non-manifold edges."
   case curve = "Expected a finite, nonzero polyline and at least two samples."
-  case unlaid = "This geometry's quads are not laid yet: call laid() on it first."
+  case unlaid = "This geometry still has quads to lay or operations to do: call laid() on it first."
   public var errorDescription: String? { rawValue }
 }
 

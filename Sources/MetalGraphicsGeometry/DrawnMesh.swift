@@ -58,6 +58,9 @@ extension PolyMesh {
     return first
   }
 
+  /// For each corner the first at its point that shades as one with it: where an edge shows, the corners on its sides differ.
+  public func shadedCorners() -> [Int32] { shaded(PolyTopology(self), (0..<faceCount).map(areaVector), columns[Self.shading]?.values) }
+
   /// The normal that each corner is drawn with.
   func cornerNormals() -> [SIMD3<Float>] {
     let topology = PolyTopology(self), area = (0..<faceCount).map(areaVector), own = columns[Self.shading]?.values
