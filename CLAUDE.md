@@ -118,7 +118,7 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 ## Operations on a mesh
 
-`MetalGraphicsGeometry` holds a polygon mesh in flat arrays (`PolyMesh`) and works out lists of operations on it (`GeometryGraph`, `GeometryCook`); the graph itself is `MetalGraphicsNodes`; `SceneObject.operations` keeps a list in a scene. No Metal, never in a frame, never on the main thread; the same list must give the same bits, and scenes without operations are saved and drawn as before. Guide, how to add a step, limits: `docs/Operations.md`. A change to it runs `python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests`, and in the Renderer `RendererTests.OperationCommandTests`.
+`MetalGraphicsGeometry` holds a polygon mesh in flat arrays (`PolyMesh`) and works out lists of operations on it (`GeometryGraph`, `GeometryCook`); the graph itself is `MetalGraphicsNodes`; `SceneObject.operations` keeps a list in a scene, `Geometry.operations { MeshStep(…) }` calls the same steps in a recipe. No Metal, never in a frame, never on the main thread; the same list must give the same bits, and scenes without operations are saved and drawn as before. Guide, how to add a step, limits: `docs/Operations.md`. A change to it runs `python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests MetalGraphicsRenderingTests.OperationRecipeTests`, and in the Renderer `RendererTests.OperationCommandTests`.
 
 ## Agent module
 

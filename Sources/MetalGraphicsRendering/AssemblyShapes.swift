@@ -38,12 +38,13 @@ struct ShapedPart: Sendable {
     // The corners in the order in which the mesh was made from them.
     var corners = [UInt32]()
     corners.reserveCapacity(mesh.indices.count)
-    if surface.primitives.allSatisfy({ $0.count <= 4 }), geometry.modelData != nil || surface.primitives.allSatisfy({ $0.count == 3 }) {
+    let isLoose = geometry.modelData?.isLoose == true
+    if !isLoose, surface.primitives.allSatisfy({ $0.count <= 4 }), geometry.modelData != nil || surface.primitives.allSatisfy({ $0.count == 3 }) {
       for face in surface.primitives {
         for k in 1..<(face.count - 1) { corners += [UInt32(face[0]), UInt32(face[k]), UInt32(face[k + 1])] }
       }
     } else {
-      corners = try surface.triangulate(copies: nil, modeled: geometry.modelData != nil).indices
+      corners = try surface.triangulate(copies: nil, modeled: geometry.modelData != nil, loose: isLoose).indices
     }
     var owner = [UInt32](repeating: .max, count: mesh.positions.count)
     guard corners.count == mesh.indices.count else { throw StudioError.invalid("The mesh of \(part) does not match its surface.") }

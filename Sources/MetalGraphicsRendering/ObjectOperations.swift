@@ -276,14 +276,14 @@ extension SceneObject {
     }
   }
 
-  private func startGeometry() throws -> PolyMesh {
+  func startGeometry() throws -> PolyMesh {
     switch operations?.start ?? mesh.map({ .mesh($0) }) ?? .shape(shape) {
     case .shape(.cube): return try .made(.cube)
     case .shape(.sphere): return try .made(.sphere)
     case .shape(.plane): return try .made(.grid)
     case .mesh(let mesh):
       // A recipe's surface knows its points, groups and values; a mesh only its triangles.
-      if let generator, let model = try? generator.definition.geometry.model(overrides: generator.overrides) { return PolyMesh(model) }
+      if let generator, let faces = try? generator.definition.geometry.faces(overrides: generator.overrides) { return faces }
       return PolyMesh(DrawnMesh(positions: mesh.positions, normals: mesh.normals, uv: mesh.uv, indices: mesh.indices, inner: mesh.inner))
     case .shape(.mesh): throw GeometryFault("There is no mesh to start from.")
     }
@@ -310,14 +310,6 @@ extension RenderScene {
       }
     }
     return all
-  }
-}
-
-extension Geometry {
-  /// The surface that `mesh` draws, when it draws just that.
-  fileprivate func model(overrides: [String: Double]) throws -> SurfaceModel? {
-    guard deformation == nil, copies == nil, recipe != nil || surface?.primitives.isEmpty == false else { return nil }
-    return try buildModel(overrides: overrides)
   }
 }
 

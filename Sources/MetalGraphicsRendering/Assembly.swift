@@ -192,6 +192,7 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
         frames[key] = Joint(key, parent: s.parent, at: s.position, rotation: s.rotation)
       case .prototype(let p):
         key = p.id
+        guard p.geometry.operated == nil else { throw GeometryInputError.unlaid }
         prototypes[key] = p.geometry
       case .operation(let op):
         ops.append(op)

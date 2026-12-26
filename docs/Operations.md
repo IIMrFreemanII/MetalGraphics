@@ -194,6 +194,8 @@ try graph.insert(.sweep)                      // a cable
   it, and the cracks may show: put it before Fracture. Glass shows its inner walls. A wall starts exactly at the surface, so a viewport rounds a
   few single pixels along a crack to it (about five on a vase that fills the window); rays that are averaged do not show it.
 - The inner faces have no UV: give the pick to **Project** or **Unwrap**.
+- An **Expression** moves the pieces apart, by a number that all points of a piece share: `position + (vector(fract(piece * 0.618),
+  fract(piece * 0.755), fract(piece * 0.57)) - 0.5) * 0.1`. `random(piece)` would tear them, as it differs from point to point.
 
 `MetalGraphicsPhysics` lets them fall: bodies with a `RigidBond` of the same group move as one with the mass of all, each with its own shape for
 contacts. When a hit in one tick (1/120 s) would change the speed of the whole by more than `strength` (m/s; lying still is 0.08), they come apart before that
@@ -249,6 +251,42 @@ options.marks = marks
 The marks are drawn over the finished frame in every shading. The mesh hides what lies behind it, unless `seesThrough`; other objects
 hide nothing. In a dense mesh lines and points step back.
 
+## In a recipe
+
+A Swift recipe can call the same operations. They are a part of it, so they come out again with every change of a size, and their numbers can
+be sliders too:
+
+```swift
+let plate = Geometry {
+  Extrude(.rectangle(width: Dimension("Width", 1, in: 0.5...2), depth: 1), height: 0.2)
+}.operations {
+  MeshStep(.subtract, with: Geometry { Extrude(.circle(radius: 0.1), height: 1) })
+  MeshStep(.bevel, ["width": .slider("Edge", 0.02, in: 0...0.05), "segments": 3], only: .made)
+  MeshStep(.noise, ["height": 0.01], only: ["rule": "facing"], mask: "smoothstep(0.3, 0.5, abs(position.x))")
+}
+let mesh = try plate.mesh(overrides: ["Edge": 0.04])       // to draw; `polyMesh` gives the faces, groups and values
+let pipe = Geometry(.curve, ["points": .places([[0, 0, 0], [0, 1, 0], [1, 1, 0]])]).operations { MeshStep(.sweep, ["radius": 0.05]) }
+```
+
+- The words are those of the list: `MeshOperation` has every step and source but Scatter and Copy, which stand objects of a scene on a
+  surface, and `OperationKind.definition` says what each has to set. What is wrong is said with the step's name.
+- `with` is another recipe in the same space, with sliders and operations of its own. **Sweep** then takes its curve as the profile and
+  **Measure** the distance to it, unless told otherwise.
+- **Bend**, **Twist** and **Noise** move points, so large flat faces crease. Start from a shape in rows, `Geometry(.cube, ["size": [0.5, 0.05, 0.4],
+  "segments": [26, 1, 1]])`, and cut the outline out of it with **Intersect**.
+- `only` is what a step before has made (`.made`: new faces, cut edges, the inside of what is broken), or the settings of a **Group**.
+  `mask` is a line of an **Expression**.
+- Solids that a recipe puts together (`Extrude` after `Extrude`) are cut exactly first, so steps find whole faces and no seams. A rounding
+  between solids (`fillet`) exists only as drawn triangles: steps work on those.
+- A recipe stays data (`Geometry.operated`). `GeometryRecipe.swift` compiles alone, without this module, for a script that only writes the
+  recipe down; `mesh`, `polyMesh` and `buildModel` do the work with `GeometryCook.shared`, which keeps every step. So a slider of a late step
+  does only that. Not on the main thread.
+- `buildModel` is the way back to a `SurfaceModel`, so that a compiled recipe can go on with it: values, groups of points and identities keep
+  their names, groups of edges and faces become values of 0 and 1, and where an edge shows its points are two. `PolyMesh(model)` has the same mesh again.
+- `inQuads` may come before operations or after them. `laid()` lays the quads and leaves the operations with their sliders;
+  `Assembly.laid()` does the operations of its prototypes too, as an assembly has no sliders.
+- Recipes without operations are written, read and drawn as before, bit for bit.
+
 ## Adding a step
 
 1. A case in `OperationKind` with its settings. Its raw value is in files: never change it.
@@ -256,7 +294,8 @@ hide nothing. In a dense mesh lines and points step back.
    values, groups and edges along. New ones get `PolyID.made(by: x.operation, from:, _)`.
 3. Refuse with a `GeometryFault` a person understands. Ask `checkSize` before the work, not after: the most is 4,000,000 points.
 4. No randomness without a Seed, and nothing that depends on the order of a `Set` or a `Dictionary`.
-5. Tests: closed stays closed (`assertSolid`), values go along, the same twice.
+5. The same word in `MeshOperation`, for recipes; `OperationRecipeTests` fails without it.
+6. Tests: closed stays closed (`assertSolid`), values go along, the same twice.
 
 ## Limits
 
@@ -271,9 +310,18 @@ step is being worked out, so an app can show progress. `GeometryGraph.duplicate(
 
 The pointer over a mesh of 102,144 edges: 3 ms in a debug build. Without marks nothing is encoded.
 
-Subtract with two shapes of 49,728 triangles each: 34 ms. Bevel on 50,784 quads: 13 ms. Blend at its standard: 55 ms.
+Apple M4 Max, release build, the median of 9 to 20 runs. `OPERATION_BENCH=1 swift test -c release -Xswiftc -enable-testing --filter
+OperationBenchTests` measures them again and fails above the aim:
 
-Subdivide, 50,176 quads once: 4 ms, where `SurfaceModel.subdivide` takes 167 ms. Drawing the 200,704 quads that come out: 33 ms.
+| | Took | Aim |
+|---|---|---|
+| A new number for a step on 50,784 quads until the frame is drawn, 1920 × 1080: Twist, Noise | 14 to 20 ms | 50 ms |
+| The same for Bevel, whose result goes round every sharp edge | 31 to 34 ms | 50 ms |
+| Subdivide, 50,176 quads once; `SurfaceModel.subdivide` takes 167 ms | 7 ms | 15 ms |
+| Subtract, two shapes of 49,728 triangles each | 34 ms | 100 ms |
+| A slider of the last step in a recipe with 50,176 quads: its mesh | 7 ms | |
+
+Bevel alone on 50,784 quads: 13 ms. Blend at its standard: 55 ms. Drawing the 200,704 quads that Subdivide makes for the first time: 33 ms.
 
 100,000 stones of three kinds with 224 triangles each on a hill, 1920 × 1080, Apple M4 Max, release build:
 
@@ -297,6 +345,6 @@ vase falling 1 m and 6 s in all, 50 pieces with 12 points each: 0.45 s; 200 piec
 ## Tests
 
 `python3 Tools/test.py MetalGraphicsGeometryTests MetalGraphicsRenderingTests.ObjectOperationsTests
-MetalGraphicsRenderingTests.EditedMeshTests MetalGraphicsRenderingTests.SceneMarksGPUTests MetalGraphicsRenderingTests.TurnedCopyTests
+MetalGraphicsRenderingTests.OperationRecipeTests MetalGraphicsRenderingTests.EditedMeshTests MetalGraphicsRenderingTests.SceneMarksGPUTests MetalGraphicsRenderingTests.TurnedCopyTests
 MetalGraphicsRenderingTests.Rigid`, and in the Renderer
-`RendererTests.OperationCommandTests RendererTests.OperationLinkTests RendererTests.OperationScatterTests RendererTests.HousingTests`.
+`RendererTests.OperationCommandTests RendererTests.OperationLinkTests RendererTests.OperationScatterTests RendererTests.OperationSampleTests RendererTests.HousingTests`.

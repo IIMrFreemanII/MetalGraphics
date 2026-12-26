@@ -360,7 +360,7 @@ final class TurnedCopyTests: XCTestCase {
     var random = Same()
     for _ in 0..<3000 {
       let q = simd_quatf(angle: .random(in: 0...6, using: &random), axis: normalize(SIMD3(Float.random(in: -1...1, using: &random), 0.3, .random(in: -1...1, using: &random))))
-      places.add([.random(in: -20...20, using: &random), .random(in: -1...1, using: &random), .random(in: -20...20, using: &random)], q, size: .random(in: 0.2...2))
+      places.add([.random(in: -20...20, using: &random), .random(in: -1...1, using: &random), .random(in: -20...20, using: &random)], q, size: .random(in: 0.2...2, using: &random))
     }
     func ball(_ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
       let a = dot(d, d), b = dot(o, d), root = b * b - a * (dot(o, o) - 0.01)
