@@ -59,8 +59,12 @@ struct Frame { float4x4 vp; float4 camera; uint4 counts; Light lights[8]; };
 struct SkidMark { float4 from,to,edges; };
 struct SkidLink { uint mark,next,square; };
 struct Trail { float4x4 into; device const SkidMark* marks; device const SkidLink* links; device const uint* heads; uint count,mask; };
-// at: how large it is in w. power: what a lamp has too.
+// at: how large it is in w. power: what a lamp has too, and in w how far from its middle nothing keeps its light away.
 struct Torch { float4 at,power; };
+// How the skin of something that burns is. scale and from: what turns a place on the part into cells of `cubes`, and in scale.w metres of a cell. `cubes` has
+// the number of a point for each cell near the skin, from 1. A point has thousands of kelvins, how far the wood there has turned to char, kilograms of char that
+// have burnt off a square metre, and the part of the wood that is gone. from.w: how bright it is shown.
+struct Charred { float4 scale,from; uint4 count; texture3d<uint> cubes; device const half4* points; };
 // `inverseVP` is seen from the camera, without its place: see `sightline`.
 struct Config {
  float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; float4 screen;
@@ -73,6 +77,8 @@ struct Config {
  device const Volume* volumes; device float4* sides; uint4 clouds,fog;
  // For the viewport, what stands for the light of its flames: `lit.x` balls, one for each fire, for what need not be exact, then `lit.y` smaller ones.
  device Torch* torches; uint4 lit;
+ // The things that burn: bits 2 and up of `flags.w` of an object have the number of its own, from 1.
+ device const Charred* charred;
  // x where the places of the copies with a turn of their own begin.
  uint4 turned;
 };
@@ -1190,8 +1196,47 @@ static float rubber(float3 p,float width,constant Config& c) {
  }
  return min(sum,BLACK);
 }
-// What a machine's state lays over a material: the marks of tyres, a colour, water, and light. It comes last, for it changes while the material stays.
-static void stain(thread Mat& m,float3 p,float width,device const Instance& o,constant Config& c) {
+// Wood that burns turns brown and then to char, which cracks into small squares. It glows where it is hot, more in the cracks, and where it has burnt a while
+// ash lies on it.
+static void burnt(thread Mat& m,float3 p,float width,device const Instance& o,device const Charred& b) {
+ // `normal` is the other way round and upside down, so this leads back from the world.
+ float3 on=float3(dot(o.normal[0],float4(p,1)),dot(o.normal[1],float4(p,1)),dot(o.normal[2],float4(p,1)));
+ float3 at=on*b.scale.xyz-b.from.xyz-0.5f, f=fract(at), q=at*b.scale.w;
+ int3 low=int3(floor(at));
+ float4 is=0;
+ float sum=0;
+ for(int k=0;k<8;k++) {
+  int3 a=int3(k&1,(k>>1)&1,k>>2), g=low+a;
+  if(any(g<0) || any(g>=int3(b.count.xyz))) continue;
+  uint point=b.cubes.read(uint3(g)).x;
+  float3 near=select(1-f,f,bool3(a));
+  float part=near.x*near.y*near.z;
+  if(!point || part<=0) continue;
+  is+=part*float4(b.points[point-1]);
+  sum+=part;
+ }
+ if(sum<=0) return;
+ is/=sum;
+ float brown=saturate(4*is.y), black=smoothstep(0.15f,0.75f,is.y);
+ if(brown>0) {
+  // Cracks a centimetre apart, with finer ones between them.
+  float rough=noise(q,55,3,0.6f,width), split=cells(q+0.004f*(rough-0.5f),85,0.75f,1,width), fine=cells(q,240,0.9f,1,width);
+  float face=smoothstep(0.02f,0.3f,split)*mix(0.75f,1.f,smoothstep(0.02f,0.35f,fine));
+  float ash=black*saturate(3.5f*is.z-0.35f+0.9f*(rough-0.5f))*(0.35f+0.65f*face);
+  m.albedo=mix(m.albedo*mix(float3(1),float3(0.42f,0.27f,0.17f),brown),float3(0.028f,0.026f,0.025f)*(0.25f+0.75f*face),black);
+  m.albedo=mix(m.albedo,float3(0.42f,0.4f,0.38f)*(0.7f+0.3f*face),ash);
+  m.metal*=1-black; m.rough=mix(m.rough,0.72f,black);
+  if(LAYERED) { m.coat*=1-black; m.aniso*=1-black; }
+  if(is.x>0.7f) {
+   // Air gets into the cracks, and they lose less heat. On the whole it gives off as much as if it were as hot all over.
+   float hot=1000*is.x+90*(1.03f-face)+110*(rough-0.5f);
+   m.emission+=COALS*b.from.w*glowing(hot)*(1-0.55f*ash);
+  }
+ }
+}
+// What a machine's state lays over a material: the marks of tyres, a colour, water, and light; and fire. It comes last, for it changes while the material stays.
+static void stain(thread Mat& m,float3 p,float width,float own,device const Instance& o,constant Config& c) {
+ if(BURNING && o.flags.w>>2) burnt(m,p,own,o,c.charred[(o.flags.w>>2)-1]);
  float4 tint=o.tint, state=o.state;
  if((o.flags.w&2) && c.traces.x) {
   float black=(1-exp(-rubber(p,width,c)/3000))/(1-exp(-BLACK/3000));
@@ -1444,8 +1489,25 @@ static float3 through(instance_acceleration_structure scene,constant Frame& f,Hi
  }
  return left*power*(m.sub*(1-m.metal)*saturate(-dot(hit.n,wi))/M_PI_F);
 }
-// The light of flames on a surface. The path tracer picks one place in them, and the viewport takes what stands for them, all of it or `roughly`.
-static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last,bool roughly) {
+// Which of the balls that stand for flames are seen from a drawn point, a bit for each, and ASKED. The four pixels of a triangle that lie together work side by side
+// and share their rays: each asks for every fourth ball, and tells the others. Goes before all other work on the pixel, which those beside the triangle need not do.
+constant uint ASKED=1u<<31;
+static uint openTo(instance_acceleration_structure scene,Hit hit,constant Config& c,uint2 pixel) {
+ float3 from=hit.p+hit.n*0.0002f;
+ uint open=0;
+ for(uint i=pixel.x%2+2*(pixel.y%2);i<c.lit.y;i+=4) {
+  Torch t=c.torches[c.lit.x+i];
+  float3 way=t.at.xyz-hit.p;
+  float dist=max(length(way),0.001f);
+  if(all(t.power.xyz<=0) || dot(hit.n,way)<=0) continue;
+  if(dist<=t.power.w || !shadowed(scene,from,way/dist,0.0001f,dist-0.0003f-t.power.w)) open|=1u<<i;
+ }
+ return quad_or(open)|ASKED;
+}
+// The light of flames on a surface. The path tracer picks one place in them, and the viewport takes what stands for them, all of it or `roughly`. `open` is
+// from `openTo`, or 0.
+static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last,bool roughly,
+ uint open) {
  float3 total=0, from=DEEP ? hit.p+hit.up+hit.n*hit.lift : hit.p+hit.n*0.0002f;
  float near=DEEP ? hit.lift*0.5f : 0.0001f, pdf;
  if(!preview) {
@@ -1465,13 +1527,14 @@ static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit
   float3 wi=way/dist, power=t.power.xyz/sqrt(square*square+size*size);
   if(SOFT && m.sub>0 && nl<0) total+=through(scene,f,hit,m,wi,power,dist,true);
   // Under a two-thousandth of white is not seen, and need not be asked for either.
-  if(nl<=0 || max3(power.x,power.y,power.z)*nl<unseen || shadowed(scene,from,wi,near,dist-0.0003f)) continue;
+  if(nl<=0 || max3(power.x,power.y,power.z)*nl<unseen) continue;
+  if(open&ASKED ? !(open>>(i-c.lit.x)&1) : dist>t.power.w && shadowed(scene,from,wi,near,dist-0.0003f-t.power.w)) continue;
   // The smoke on the way to the middle of a fire stands for that on the way to all of it.
   uint fire=roughly ? i : (i-c.lit.x)/each;
   if(fire!=asked) {
    float3 to=c.torches[fire].at.xyz-hit.p;
    float far=max(length(to),0.001f);
-   fog=veil(c.volumes,c.clouds.x,hit.p,to/far,far);
+   fog=veil(c.volumes,c.clouds.x,hit.p,to/far,far,0,true);
    asked=fire;
   }
   power*=fog;
@@ -1483,8 +1546,9 @@ static float3 byFire(instance_acceleration_structure scene,constant Frame& f,Hit
  }
  return total;
 }
-static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false,bool roughly=false) {
- float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly) : 0;
+static float3 direct(instance_acceleration_structure scene,constant Frame& f,Hit hit,Mat m,float3 v,constant Config& c,thread uint& seed,bool preview,bool last=false,bool roughly=false,
+ uint open=0) {
+ float3 total=BURNING ? byFire(scene,f,hit,m,v,c,seed,preview,last,roughly,open) : 0;
  for(uint i=0;i<f.counts.x;i++) {
   Light l=f.lights[i];
   uint samples=preview && l.pk.w==3 ? 9 : 1;
@@ -1610,7 +1674,7 @@ static float3 directCloud(instance_acceleration_structure scene,constant Frame& 
  device const Instance* objects, instance_acceleration_structure scene, device const uint* indices,\
  constant Config& c, device const Maps* maps, device const Images& pixels, device const Step* steps, device const uint* parts, device const Rest* rests,device const float4* copies, device const uint4* memory
 #define SHADE v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory
-static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS);
+static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS);
 // The ray through a point of the picture, (0,0) to (1,1) from its top left. The camera's place is
 // added last: in the matrix it is divided by the near plane's distance, a millimetre or so, and a
 // few hundred metres from the origin that costs the ray several pixels.
@@ -1649,16 +1713,17 @@ static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
   if(abs(down)>1e-6f*length(g)) hit.p=o+d*(dot(s.p-o,g)/down);
   view=normalize(f.camera.xyz-hit.p);
  }
- return light(hit,view,objects[id].flags.y && f.counts.w ? max(fwidth(s.p.xz),0.0001f) : 1,SHADE);
+ float2 fine=objects[id].flags.y && f.counts.w ? max(fwidth(s.p.xz),0.0001f) : 1;
+ return light(hit,view,fine,BURNING ? openTo(scene,hit,c,uint2(s.position.xy)) : 0,SHADE);
 }
 // What the viewport shows of a point: `fine` is how much of the floor's grid a pixel covers.
-static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
+static float4 light(Hit hit,float3 view,float2 fine,uint open,SHADE_PARAMS) {
  uint id=hit.id,seed=1;
  float3 n=hit.n;
  float width=c.look.y*distance(f.camera.xyz,hit.p)+c.look.z;
  Mat m=material(objects[id],maps[id],hit,width/max(0.15f,abs(dot(hit.n,view))),pixels);
  if(LAYERED) glance(m,hit,view,width,0,0,c,objects,maps,steps,memory);
- stain(m,hit.p,width,objects[id],c);
+ stain(m,hit.p,width,width,objects[id],c);
  uint4 flags=objects[id].flags;
  if(f.counts.z==2) return float4((LAYERED ? m.n : n)*0.5f+0.5f,1);
  if(f.counts.z==4) { m={float3(0.6f),float3(0),0.6f,0,0,1.5f}; m.n=n; m.t=tangent(n); }
@@ -1669,7 +1734,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
  float3 col=m.emission+m.albedo;
  if(f.counts.z!=1 && f.counts.z!=3) {
   float3 bumped=LAYERED ? m.n : n;
-  col=m.emission+direct(scene,f,hit,m,view,c,seed,true);
+  col=m.emission+direct(scene,f,hit,m,view,c,seed,true,false,false,open);
   float3 around=env(SOFT ? normalize(mix(bumped,n,m.sub)) : bumped,c,pixels), diffuse=m.albedo*(1-m.metal)*(1-m.trans);
   // The fibres of cloth in the light from all around, and what they leave for the rest.
   float under=1;
@@ -1682,16 +1747,24 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
   // One reflection is traced. A coat gets it sharp and the surface below reuses it, blurred.
   float3 d=reflect(-view,LAYERED && m.coat<=0 ? m.n : n);
   float3 reflected=env(d,c,pixels), sharp=reflected;
+  // Beside a fire a reflection asks for its light once more. Rough soil, bark and stone show next to nothing of it, at a slant too: theirs is left out, and one ball
+  // stands for a whole fire in one that shows a little.
+  float shows=1;
+  if(BURNING && m.coat<=0) {
+   float3 kept=(1-m.rough*m.rough)*mix(F0(m),max(F0(m),1-m.rough),pow(1-saturate(dot(n,view)),5.f));
+   shows=max3(kept.x,kept.y,kept.z);
+  }
   Hit h;
-  if(c.sky.z>0 && trace(scene,DEEP ? hit.p+hit.up+n*hit.lift : hit.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts,rests,copies,DEEP ? hit.lift*0.75f : 0.00015f)) {
+  if(c.sky.z>0 && shows>0.03f && trace(scene,DEEP ? hit.p+hit.up+n*hit.lift : hit.p+n*0.0002f,d,h,v,objects,indices,maps,pixels,parts,rests,copies,DEEP ? hit.lift*0.75f : 0.00015f)) {
     Mat b=material(objects[h.id],maps[h.id],h,width+c.look.y*distance(hit.p,h.p),pixels);
     // In a dull reflection a part shows its average without its patterns.
     float away=distance(hit.p,h.p), wide=2*(width+c.look.y*away);
     if(LAYERED && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,away),MIRRORED,c,objects,maps,steps,memory);
     else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
-    stain(b,h.p,wide*0.5f,objects[h.id],c);
-    float3 lit=b.emission+direct(scene,f,h,b,-d,c,seed,true)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
+    stain(b,h.p,wide*0.5f,wide*0.5f,objects[h.id],c);
+    float3 lit=b.emission+direct(scene,f,h,b,-d,c,seed,true,false,shows<0.1f)+b.albedo*env(LAYERED ? b.n : h.n,c,pixels)*(1-b.metal);
     if(LAYERED) lit+=env(reflect(d,b.n),c,pixels)*sheen(b,-dot(b.n,d));
+    if(BURNING) lit=mix(reflected,lit,saturate(shows/0.03f-1));
     reflected=mix(lit,reflected,m.rough*m.rough);
     if(LAYERED) sharp=mix(lit,sharp,m.coatRough*m.coatRough);
   }
@@ -1707,7 +1780,7 @@ static float4 light(Hit hit,float3 view,float2 fine,SHADE_PARAMS) {
      Mat b=material(objects[far.id],maps[far.id],far,width+c.look.y*distance(hit.p,far.p),pixels);
      if(c.memory.w) glance(b,far,view,2*(width+c.look.y*distance(hit.p,far.p)),0,MIRRORED,c,objects,maps,steps,memory);
      else if(cover(b,far,maps,steps)) lay(b,far,objects[far.id],maps,steps+maps[far.id].span.y,axes(far,objects[far.id],maps));
-     stain(b,far.p,width,objects[far.id],c);
+     stain(b,far.p,width,width,objects[far.id],c);
      seen=mix(b.emission+direct(scene,f,far,b,view,c,seed,true)+b.albedo*env(b.n,c,pixels)*(1-b.metal)+env(reflect(-view,b.n),c,pixels)*sheen(b,dot(b.n,view)),seen,m.frost*m.frost);
     }
     col+=seen*m.albedo*m.trans*(1-fresnel(F0(m),dot(m.n,view)));
@@ -1977,7 +2050,7 @@ fragment Sight studioSight(Whole at [[stage_in]],STUDIO_ARGS,device const uint4*
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
  float4 clip=f.vp*float4(h.p,1);
- return {light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory),saturate(clip.z/clip.w)};
+ return {light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),0,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory),saturate(clip.z/clip.w)};
 }
 
 // The viewport of a scene with relief. Its triangles are about as small as a pixel, and drawing them
@@ -1986,7 +2059,17 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
  float3 o,d;
  sightline((float2(xy)+0.5f)/float2(output.get_width(),output.get_height()),f,c,o,d);
  Hit h;
- if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies)) {
+ bool found=trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies);
+ if(BURNING && c.lit.z) {
+  float where;
+  float3 turn=bends(c.volumes,c.clouds.x,o,d,found ? distance(o,h.p) : NOTHING,where);
+  if(any(turn!=0)) {
+   float3 on=normalize(d+turn);
+   o+=where*(d-on); d=on;
+   found=trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies);
+  }
+ }
+ if(!found) {
   float3 none=float3(0.115f,0.14f,0.18f);
   if(c.traces.y) none=veiled(none,haze(o,d,NOTHING,f,c,pixels),c);
   if(AIRY) none=behind(crosses(c.volumes,c.clouds.x,o,d,NOTHING,c.look.z,c.look.y),none,c);
@@ -1996,7 +2079,7 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
  if(c.sampleInfo.w) pinpoint(h,d,scene);
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
- float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory);
+ float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),0,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory);
  if(c.traces.y) shown.xyz=veiled(shown.xyz,haze(o,d,distance(o,h.p),f,c,pixels),c);
  if(AIRY) shown.xyz=behind(crosses(c.volumes,c.clouds.x,o,d,distance(o,h.p),c.look.z,c.look.y),shown.xyz,c);
  output.write(shown,xy);
@@ -2134,7 +2217,7 @@ kernel void studioFirst(STUDIO_ARGS,device const Volume& air [[buffer(19)]],text
   Torch t=c.torches[i];
   float3 way=t.at.xyz-p;
   float square=max(dot(way,way),1e-6f), size=t.at.w*t.at.w, dist=sqrt(square);
-  if(all(t.power.xyz<=0) || shadowed(scene,p,way/dist,0,dist-0.0003f)) continue;
+  if(all(t.power.xyz<=0) || (dist>t.power.w && shadowed(scene,p,way/dist,0,dist-0.0003f-t.power.w))) continue;
   sum+=t.power.xyz/sqrt(square*square+size*size)*(0.25f/M_PI_F)*veil(c.volumes,c.clouds.x,p+0.5f*texel*way/dist,way/dist,max(dist-0.5f*texel,0.f),0.5f);
  }
  out.write(gone*float4(sum,open)*(own+WISP),g);
@@ -2232,8 +2315,11 @@ kernel void studioEscapes(device const Volume& air [[buffer(19)]],uint3 g [[thre
  }
  for(uint k=0;k<3;k++) out[k]=mine[k]*sum*escapes(mine[3]*side);
 }
+// How much of a ball of flames among things that burn is open to all sides, as a part of its radius.
+constant float AMONG=0.8f;
 // A few balls that stand for the flames: a grid of nodes over where most of the light comes from. Each group gives to the nodes around it, by how near
-// they are, so that the balls move and flicker without jumps. which: the ball for all of it, the first of the others, how many they are.
+// they are, so that the balls move and flicker without jumps. which: the ball for all of it, the first of the others, how many they are, and whether
+// there is one more for the coals.
 kernel void studioTorches(constant Config& c [[buffer(9)]],constant uint4& which [[buffer(17)]],device const Volume& air [[buffer(19)]],
  uint i [[thread_position_in_grid]]) {
  uint many=which.z;
@@ -2277,15 +2363,50 @@ kernel void studioTorches(constant Config& c [[buffer(9)]],constant uint4& which
   }
  }
  // A ball that is as bright everywhere is 1.29 times as large as its light is far from its middle on average.
- c.torches[which.x]={float4(air.box.xyz+middle,1.29f*length(wide)),float4(light,0)};
+ float size=1.29f*length(wide), clear=0;
+ if(which.w) {
+  // A body that glows sends to each side what a fourth of its skin does. Coals stand in each other's light: no more comes out than through a ball around them.
+  // They lie within what burns, which would keep their light in if a ray had to reach their middle.
+  float3 shine=0, mid=0;
+  float around=0;
+  if(air.flame.z>0) {
+   float4 sum=air.flying->shine;
+   around=1.29f*air.flying->coal.w;
+   // As if so many square metres glowed all alike.
+   float even=(sum.x+sum.y+sum.z)*(sum.x+sum.y+sum.z)/(9*max(sum.w,1e-12f));
+   shine=sum.xyz*(air.flame.x*COALS*0.25f*min(1.f,4*M_PI_F*around*around/max(even,1e-6f)));
+   mid=air.flying->coal.xyz-air.box.xyz;
+   clear=AMONG*size;
+  }
+  c.torches[which.y+many]={float4(air.box.xyz+mid,max(around,0.03f)),float4(shine,1.6f*around)};
+  float mine=(shine.x+shine.y+shine.z)/3, all=mine+weight;
+  if(mine>0) {
+   float part=mine/all;
+   clear=mix(AMONG*size,1.6f*around,part);
+   middle=weight>0 ? mix(middle,mid,part) : mid;
+   size=mix(size,max(around,0.03f),part);
+   light+=shine;
+  }
+ }
+ c.torches[which.x]={float4(air.box.xyz+middle,size),float4(light,clear)};
  for(uint k=0;k<many;k++) {
   float3 p=at[k]/max(share[k],1e-20f);
-  c.torches[which.y+k]={float4(air.box.xyz+p,1.29f*sqrt(max(spread[k]/max(share[k],1e-20f)-dot(p,p),side*side/12))),float4(power[k],0)};
+  // Flames between logs come out around them, though their middle may be inside one.
+  float ball=1.29f*sqrt(max(spread[k]/max(share[k],1e-20f)-dot(p,p),side*side/12));
+  c.torches[which.y+k]={float4(air.box.xyz+p,ball),float4(power[k],which.w && air.flame.z>0 ? AMONG*ball : 0)};
  }
 }
-// Smoke over a viewport that is drawn, in front of what the depth says.
+// How far hot air turns what is seen through it, for each 4 by 4 pixels, and how far away it is in w.
+kernel void studioBends(constant Frame& f [[buffer(1)]],constant Config& c [[buffer(9)]],texture2d<float,access::write> out [[texture(2)]],uint2 at [[thread_position_in_grid]]) {
+ float3 o,d;
+ sightline((float2(4*at+c.fog.xy)+2)/c.screen.xy,f,c,o,d);
+ float where;
+ float3 turn=bends(c.volumes,c.clouds.x,o,d,NOTHING,where);
+ out.write(float4(1000*turn,where),at);
+}
+// Smoke over a viewport that is drawn, in front of what the depth says. With c.fog.w's top bit, `copy` has what was drawn, for hot air to bend.
 kernel void studioAir(constant Frame& f [[buffer(1)]],constant Config& c [[buffer(9)]],texture2d<float,access::read_write> shown [[texture(0)]],
- texture2d<float,access::read> depth [[texture(1)]],uint2 at [[thread_position_in_grid]]) {
+ texture2d<float,access::read> depth [[texture(1)]],texture2d<float> turns [[texture(2)]],texture2d<float> copy [[texture(3)]],uint2 at [[thread_position_in_grid]]) {
  uint2 xy=at+c.fog.xy;
  float2 uv=(float2(xy)+0.5f)/c.screen.xy;
  float3 o,d;
@@ -2295,7 +2416,26 @@ kernel void studioAir(constant Frame& f [[buffer(1)]],constant Config& c [[buffe
   float4 p=c.inverseVP*float4(2*uv.x-1,1-2*uv.y,z,1);
   far=dot(p.xyz/p.w-(o-f.camera.xyz),d);
  }
+ float3 behindIt=0;
+ bool bent=false;
+ if(BURNING && c.lit.z) {
+  constexpr sampler SOFTLY(filter::linear,address::clamp_to_edge);
+  float4 turn=turns.sample(SOFTLY,float2(at)/(4*float2(turns.get_width(),turns.get_height()))+0.5f/(4*float2(turns.get_width(),turns.get_height())),level(0));
+  float seen=min(far,1e4f);
+  if(turn.w<seen && any(turn.xyz!=0)) {
+   float4 q=f.vp*float4(o+d*seen+turn.xyz*(0.001f*(seen-turn.w)),1);
+   float2 to=(q.xy/q.w*float2(0.5f,-0.5f)+0.5f)*c.screen.xy, by=to-(float2(xy)+0.5f);
+   if(q.w>0 && dot(by,by)>0.0025f) {
+    uint2 there=uint2(clamp(to,float2(0),c.screen.xy-1));
+    float zed=depth.read(there).x, near=NOTHING;
+    if(zed<1) { float4 p=c.inverseVP*float4(2*to.x/c.screen.x-1,1-2*to.y/c.screen.y,zed,1); near=dot(p.xyz/p.w-(o-f.camera.xyz),d); }
+    // What stands before the heat is not bent, and does not show where it is not.
+    if(near>turn.w) { behindIt=copy.sample(SOFTLY,to/c.screen.xy,level(0)).xyz; bent=true; }
+   }
+  }
+ }
  Cloud a=crosses(c.volumes,c.clouds.x,o,d,far,c.look.z,c.look.y);
+ if(bent) { shown.write(float4(behind(a,behindIt,c),1),xy); return; }
  if(a.left<0.9995f || (BURNING && any(a.light>0))) shown.write(float4(behind(a,shown.read(xy).xyz,c),1),xy);
 }
 
@@ -2463,8 +2603,8 @@ static bool wander(thread Hit& h,Mat m,thread float3& weight,thread uint& seed,W
  return false;
 }
 
-kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
- uint2 sz=uint2(output.get_width(),output.get_height());
+kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant uint2& from [[buffer(17)]],texture2d<float,access::write> output [[texture(0)]],uint2 at [[thread_position_in_grid]]) {
+ uint2 xy=from+at, sz=uint2(output.get_width(),output.get_height());
  uint idx=xy.y*sz.x+xy.x;
  uint sample=c.sampleInfo.x;
  uint seed=(idx*2654435761u)^(sample*2246822519u)^c.sampleInfo.z;
@@ -2487,6 +2627,18 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
    bool found=HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,least)
                     : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies,DEEP ? least : 0.00015f);
    if(c.sampleInfo.w && bounce==0 && found && !tuft) pinpoint(h,d,scene);
+   if(BURNING && bounce+tufts+clouds==0) {
+     // Hot air bends what is seen through it. The rays are as good as straight, so one turn stands for all.
+     float where;
+     float3 turn=bends(c.volumes,c.clouds.x,o,d,found ? distance(o,h.p) : NOTHING,where);
+     if(any(turn!=0)) {
+       float3 on=normalize(d+turn);
+       o+=where*(d-on); d=on;
+       found=HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,least)
+                   : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies,DEEP ? least : 0.00015f);
+       if(c.sampleInfo.w && found && !tuft) pinpoint(h,d,scene);
+     }
+   }
    // Where a grain of smoke stops the light before it gets there.
    float stop=NOTHING;
    int cloud=AIRY ? meets(c.volumes,c.clouds.x,o,d,found ? distance(o,h.p) : NOTHING,seed,stop) : -1;
@@ -2497,7 +2649,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
    }
    if(BURNING) {
      float left;
-     sum+=weight*flames(c.volumes,c.clouds.x,o,d,min(stop,found ? distance(o,h.p) : NOTHING),bounce+tufts+clouds>0 ? 2 : 1,previousPDF,seed,left);
+     sum+=weight*flames(c.volumes,c.clouds.x,o,d,min(stop,found ? distance(o,h.p) : NOTHING),bounce+tufts+clouds>0 ? 2 : 1,previousPDF<0 || previousPDF>2 ? c.look.y : 0,previousPDF,seed,left);
      weight*=left;
    }
    if(HAIRY || AIRY ? bounce+tufts+clouds>0 : bounce>0) sum+=weight*intersectLights(f,o,d,found ? length(h.p-o) : INFINITY,previousPDF,cloud<0 ? 2*NOTHING : stop);
@@ -2550,7 +2702,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
      bounce--;
      continue;
    }
-   if(LAYERED || PICTURED) width+=spread*distance(o,h.p);
+   if(LAYERED || PICTURED || BURNING) width+=spread*distance(o,h.p);
    Mat m=material(objects[h.id],maps[h.id],h,width,pixels);
    float3 n=h.n, view=-d;
    bool dived=false;
@@ -2559,7 +2711,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<
      // Later bounces take skin and wax for a plain colour, and so does the inside of an open mesh.
      if(SOFT && (bounce>2 || !h.front)) m.sub=0;
    }
-   stain(m,h.p,max(width,0.012f),objects[h.id],c);
+   stain(m,h.p,max(width,0.012f),width,objects[h.id],c);
    sum+=weight*(m.emission+direct(scene,f,h,m,view,c,seed,false,bounce+1==c.sampleInfo.y));
    if(LAYERED) {
      float a=m.rough*m.rough;
@@ -2671,7 +2823,17 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
    bool tuft=false;
    bool found=HAIRY ? traceHair(scene,o,d,hit,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,0.00015f)
                     : trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests,copies);
-   if(BURNING && !through) hot=flames(c.volumes,c.clouds.x,o,d,found ? distance(o,hit.p) : NOTHING,2,-1,seed,dim);
+   if(BURNING && !through) {
+     float where;
+     float3 turn=bends(c.volumes,c.clouds.x,o,d,found ? distance(o,hit.p) : NOTHING,where);
+     if(any(turn!=0)) {
+       float3 on=normalize(d+turn);
+       o+=where*(d-on); d=on;
+       found=HAIRY ? traceHair(scene,o,d,hit,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,0.00015f)
+                    : trace(scene,o,d,hit,v,objects,indices,maps,pixels,parts,rests,copies);
+     }
+     hot=flames(c.volumes,c.clouds.x,o,d,found ? distance(o,hit.p) : NOTHING,2,c.look.y,-1,seed,dim);
+   }
    if(AIRY) {
      float stop;
      int cloud=meets(c.volumes,c.clouds.x,o,d,found ? distance(o,hit.p) : NOTHING,seed,stop);
@@ -2687,12 +2849,12 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
      n=s.side; albedo=tint*exp(-2.5f*sqrt(absorbs(c.hair[s.set],s.hair))); gloss=tint*0.05f; rough=0.45f;
      break;
    }
-   if(LAYERED || PICTURED) width+=c.look.y*distance(o,hit.p);
+   if(LAYERED || PICTURED || BURNING) width+=c.look.y*distance(o,hit.p);
    Mat m=material(objects[hit.id],maps[hit.id],hit,width,pixels);
    if(LAYERED) {
      dress(m,hit,-d,width,2,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests,copies);
    }
-   stain(m,hit.p,max(width,0.012f),objects[hit.id],c);
+   stain(m,hit.p,max(width,0.012f),width,objects[hit.id],c);
    if(!through) { float4 p=f.vp*float4(hit.p,1); z=saturate(p.z/p.w); }
    n=LAYERED ? m.n : hit.n; albedo=tint*m.albedo*(1-m.metal); gloss=tint*F0(m); rough=m.rough;
    if(SOFT && m.fuzz>0) {

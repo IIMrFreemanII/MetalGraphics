@@ -146,9 +146,11 @@ final class EffectTrackTests: XCTestCase {
   func testMemoryKeepsWithinItsLimit() throws {
     let input = input(), whole = EffectMemory(), track = try EffectTrack(box, on: device, memory: whole)
     var seen = [Data]()
+    // Pictures are packed beside the work, and until then they are large. On a busy machine that takes longer than the steps do, so it is waited for.
     for tick in 1...600 {
       try track.go(to: tick, input: input)
       if tick == 7 { seen = try bits(track.shown?.volume) }
+      if tick.isMultiple(of: 10) { whole.settle() }
     }
     whole.settle()
     note("\(whole.count) pictures and 5 airs take \(whole.bytes / 1_000_000) MB, the last picture \(Double(track.shown!.volume.bytes) / 1e6) MB")
@@ -161,6 +163,7 @@ final class EffectTrackTests: XCTestCase {
     for tick in 1...600 {
       try tight.go(to: tick, input: input)
       XCTAssertLessThanOrEqual(small.bytes, limit)
+      small.settle()
     }
     note("\(small.count) pictures in \(small.bytes / 1_000_000) MB of \(limit / 1_000_000)")
     small.settle()
@@ -211,6 +214,24 @@ final class EffectTrackTests: XCTestCase {
     XCTAssertEqual(second.steps, 32)
     try second.finish()
     XCTAssertEqual(again.count, 31)
+  }
+
+  /// The sound of a fire that comes from the disk crackles as it did.
+  func testPopsComeBackFromTheDisk() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("effect-track-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try EffectStore(folder, spare: 0), body = AirBurning(id: UUID(), skin: try BurningTests.pile(cell: 0.012), pace: 60, warmed: 80)
+    let input: EffectTrack.Input = { _ in AirInput(fuel: .wood, burning: [body]) }
+    let first = try EffectTrack(box, on: device, memory: EffectMemory(), store: store)
+    try first.go(to: 240, input: input)
+    try first.finish()
+    let pops = first.crackled(from: 1)
+    XCTAssertEqual(pops.count, 240)
+    XCTAssertGreaterThan(pops.filter { $0 > 0 }.count, 5)
+    let second = try EffectTrack(box, on: device, memory: EffectMemory(), store: store)
+    try second.go(to: 240, input: input)
+    XCTAssertEqual(second.steps, 0)
+    XCTAssertEqual(second.crackled(from: 1), pops)
   }
 
   /// Keeping and going back must not make a picture late.

@@ -245,7 +245,7 @@ final class AirSolverTests: XCTestCase {
     XCTAssertEqual(try solvers[0].state().passes, [:])
     solvers[0].measuresPasses = true
     try run(solvers[0], 2, sources: [source])
-    XCTAssertEqual(Set(try solvers[0].state().passes.keys), ["move speed", "move smoke", "push", "pressure", "measure"])
+    XCTAssertEqual(Set(try solvers[0].state().passes.keys), ["skin", "move speed", "move smoke", "push", "pressure", "measure"])
   }
 
   func testCoolingAndFadingTakeAnExponentialPart() throws {
@@ -320,6 +320,22 @@ final class AirSolverTests: XCTestCase {
       let left = Double(try solver.state().smoke)
       note("wind \(direction): \(left) g of \(came) g left after 3 s")
       XCTAssertLessThan(left, came * 0.001, "wind \(direction): \(left) g of \(came) g left")
+    }
+  }
+
+  /// By the time that anybody has looked, four steps on, smoke is past the block next to its own.
+  func testAStormCarriesSmokeElevenCellsInAStep() throws {
+    let box = try AirBox(size: [2.56, 0.32, 0.32], cell: 0.01, closed: [])
+    for (speed, parts) in [(Float(13), 1), (-13, 1), (30, 3)] {
+      let solver = try AirSolver(box, on: device), steps = Int(1.7 * 120 / abs(speed)), begin: Float = speed > 0 ? -1.1 : 1.1
+      try run(solver, steps, weather: AirWeather(wind: [speed, 0, 0]), sources: [AirSource(shape: .sphere(radius: 0.06), position: [begin, 0.16, 0], smoke: 1)])
+      let middle = smokeCentre(box, try solver.read()).x - Double(begin), left = Double(try solver.state().smoke), came = Double(steps) / 120
+      // What came in the first step has gone all the way, what came in the last one is still there.
+      let far = Double(speed) * (Double(steps) - 1 / Double(parts)) / 240
+      note("\(speed) m/s, \(solver.parts) steps a tick: its middle has moved \(middle) m of \(far), \(left) g of \(came) g are there")
+      XCTAssertEqual(solver.parts, parts, "\(speed) m/s")
+      XCTAssertEqual(middle, far, accuracy: 0.01, "\(speed) m/s")
+      XCTAssertEqual(left, came, accuracy: 0.01 * came, "\(speed) m/s: the smoke that came in")
     }
   }
 

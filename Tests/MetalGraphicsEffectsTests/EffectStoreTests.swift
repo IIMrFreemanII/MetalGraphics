@@ -55,10 +55,10 @@ final class EffectStoreTests: XCTestCase {
     return values
   }
 
-  /// Puts what `value` gives into every component but the fourth, which stays 0.
+  /// Puts what `value` gives into every component.
   private func fill(_ texture: any MTLTexture, _ components: Int, at: SIMD3<Int> = .zero, size: SIMD3<Int>? = nil, _ value: () -> UInt16) {
     let size = size ?? [texture.width, texture.height, texture.depth], row = 2 * components * size.x
-    let values = (0..<components * size.x * size.y * size.z).map { $0 % components == 3 ? 0 : value() }
+    let values = (0..<components * size.x * size.y * size.z).map { _ in value() }
     values.withUnsafeBytes {
       texture.replace(region: MTLRegionMake3D(at.x, at.y, at.z, size.x, size.y, size.z), mipmapLevel: 0, slice: 0, withBytes: $0.baseAddress!,
                       bytesPerRow: row, bytesPerImage: row * size.y)
@@ -306,11 +306,11 @@ final class EffectStoreTests: XCTestCase {
       withUnsafeBytes(of: value) { bytes.replaceSubrange(word..<word + 4, with: $0) }
       return bytes
     }
-    // The table of lengths comes after 68 bytes of numbers and 3 of info.
-    let damaged: [(String, Data)] = [0, 3, 67, 70, 75, good.count / 2, good.count - 1].map { ("cut at \($0)", good.prefix($0)) } + [
-      ("longer", good + [0]), ("magic", with(0, 0)), ("version", with(4, 2)), ("flags", with(8, 9)), ("info", with(12, .max)), ("parts", with(16, .max)),
-      ("cells", with(20, 33)), ("too many cells", with(24, 2048)), ("count", with(32, 4000)), ("fires", with(36, .max)), ("fewer bricks", with(32, 1)),
-      ("length", with(71, .max)), ("another length", with(75, 1)),
+    // The table of lengths comes after 72 bytes of numbers and 3 of info.
+    let damaged: [(String, Data)] = [0, 3, 71, 74, 79, good.count / 2, good.count - 1].map { ("cut at \($0)", good.prefix($0)) } + [
+      ("longer", good + [0]), ("magic", with(0, 0)), ("version", with(4, 1)), ("flags", with(8, 17)), ("info", with(12, .max)), ("parts", with(16, .max)),
+      ("cells", with(20, 33)), ("too many cells", with(24, 2048)), ("count", with(32, 4000)), ("fires", with(36, .max)), ("fewer bricks", with(32, 1)), ("points", with(40, 7)), ("too many points", with(40, .max)),
+      ("length", with(75, .max)), ("another length", with(79, 1)),
     ]
     for (what, bytes) in damaged {
       try bytes.write(to: file("a"))
@@ -319,7 +319,7 @@ final class EffectStoreTests: XCTestCase {
       XCTAssertFalse(store.contains("a"), what)
       XCTAssertEqual([store.count, store.bytes], [0, 0], what)
     }
-    try good.prefix(70).write(to: file("a"))
+    try good.prefix(74).write(to: file("a"))
     XCTAssertNil(store.info("a"))
     XCTAssertFalse(exists("a"))
     // Damage anywhere may go unseen, but does no harm.
@@ -393,8 +393,8 @@ final class EffectStoreTests: XCTestCase {
     }
     let volume = try air.volume(moves: true), store = try store(), names = (0..<4).map { "m\($0)" }
     try air.wait()
-    // All channels of the bricks that are used: one of smoke and three of flames.
-    let raw = Double(2 * 34 * 34 * 34 * (volume.count + 3 * volume.fires))
+    // All channels of the bricks that are used: one of smoke and four of flames.
+    let raw = Double(2 * 34 * 34 * 34 * (volume.count + 4 * volume.fires))
     var start = Date()
     for name in names { store.save(name, volume, info: Data()) }
     store.wait()

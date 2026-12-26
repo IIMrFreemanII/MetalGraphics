@@ -53,6 +53,19 @@ final class AirSmokeGPUTests: XCTestCase {
     return l / max(1 - l, 1e-3)
   }
 
+  /// Smoke is drawn in a scene with nothing else in it, too, as beside something too small to see.
+  func testSmokeNeedsNoObjects() throws {
+    let puff = try ball(1.5)
+    for mode in [StudioMode.realtime, .pathTraced] {
+      let beside = scene([puff], lights: [sun])
+      var alone = beside
+      alone.objects = []
+      let right = try stage.picture(beside, mode, samples: 16), shown = try stage.picture(alone, mode, samples: 16)
+      XCTAssertGreaterThan(right.mean(60..<100, 40..<80).y, 0.05, "\(mode)")
+      XCTAssertEqual(shown, right, "\(mode)")
+    }
+  }
+
   // MARK: Light on its way through smoke
 
   /// Half a metre of soot lets as much light through as Beer's law says: 8.7 m² of it are taken away by each gram.
@@ -293,5 +306,17 @@ final class AirSmokeGPUTests: XCTestCase {
     let text = try String(contentsOf: file, encoding: .utf8)
     try text.replacingOccurrences(of: "turbulence", with: "nonsense").write(to: file, atomically: true, encoding: .utf8)
     XCTAssertThrowsError(try RenderScene.load(from: file))
+  }
+
+  func testWhatBurnsAndStirsIsSaved() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("marks-\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    var objects = (0..<3).map { _ in SceneObject(shape: .cube, color: [0.5, 0.5, 0.5]) }
+    objects[0].air = SceneAirMark(burns: true)
+    objects[1].air = SceneAirMark(stirs: false)
+    try RenderScene(objects: objects).save(to: file)
+    let version = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])?["version"] as? Int)
+    XCTAssertEqual(version, 9, "older apps say that the file is too new, and do not drop the marks")
+    XCTAssertEqual(try RenderScene.load(from: file).objects.map(\.air), objects.map(\.air))
   }
 }

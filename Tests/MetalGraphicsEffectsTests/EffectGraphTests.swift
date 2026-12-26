@@ -58,6 +58,56 @@ final class EffectGraphTests: XCTestCase {
     XCTAssertEqual(recipe.fuel, .wood)
     XCTAssertEqual(recipe.look, SmokeLook(color: [0.35, 0.34, 0.33]))
     XCTAssertEqual(recipe.fire, FireLook())
+    XCTAssertEqual(recipe.burning, [.init()])
+    XCTAssertEqual(recipe.embers, 1)
+  }
+
+  func testReadyCampfireValidatesRoundTripsAndGivesItsNumbers() throws {
+    let wood = UUID(), graph = EffectGraph.campfire(wood: wood, lighting: [-0.125, 0.03, -0.05])
+    try graph.validate()
+    XCTAssertEqual(try read(json(graph)), graph)
+    XCTAssertEqual(Set(graph.nodes.map { "\($0.position)" }).count, graph.nodes.count)
+    let recipe = try graph.recipe()
+    XCTAssertEqual([recipe.cell, recipe.fineCell], [0.015, 0.0075])
+    XCTAssertEqual(recipe.sources, [.init(shape: .cylinder(radius: 0.045, half: 0.02), offset: [-0.125, 0.03, -0.05], object: nil, smoke: 0, heat: 0, speed: .zero, uneven: 0.3,
+                                          fuel: 6 / 14, isLit: true, lasts: 6)])
+    XCTAssertEqual(recipe.burning, [.init(object: wood, strength: 2, pace: 25, moisture: 0.12, crackle: 1)])
+    XCTAssertEqual(recipe.embers, 1)
+    XCTAssertEqual(recipe.meets, .all)
+    XCTAssertEqual(recipe.fuel, .wood)
+    XCTAssertEqual(recipe.fire, FireLook(blue: 0.06))
+    XCTAssertNoThrow(try AirBox(size: recipe.size, cell: recipe.cell))
+    XCTAssertEqual(try EffectGraph.campfire(lighting: .zero).recipe().burning.map(\.object), [nil], "all that is marked")
+  }
+
+  func testObjectsBurnAsWoodDoes() throws {
+    var graph = EffectGraph.smoke
+    try graph.add(.burning)
+    XCTAssertEqual(try graph.recipe().burning, [], "it counts when it is wired")
+    XCTAssertNil(try graph.recipe().fuel)
+    try graph.connect(.init("burning", "out"), .init("air", "sources"))
+    var recipe = try graph.recipe()
+    XCTAssertEqual(recipe.burning, [.init()], "all that are marked")
+    XCTAssertEqual(recipe.sources.count, 1)
+    XCTAssertEqual(recipe.fuel, .wood)
+    XCTAssertEqual(recipe.embers, 0)
+    try graph.add(.embers)
+    try graph.set("embers", "amount", .number(3))
+    try graph.connect(.init("air", "gas"), .init("embers", "gas"))
+    try graph.connect(.init("embers", "look"), .init("output", "looks"))
+    recipe = try graph.recipe()
+    XCTAssertEqual(recipe.embers, 3)
+    try graph.add(.burner)
+    try graph.set("burner", "fuel", .text("petrol"))
+    try graph.connect(.init("burner", "out"), .init("air", "sources"))
+    XCTAssertEqual(try graph.recipe().fuel, .petrol, "nothing may be there that burns")
+    try graph.set("burning", "object", .text("log"))
+    try graph.set("burner", "fuel", .text("wood"))
+    assertThrows("\"Object\" of \"burning\" is not the id of an object.") { _ = try graph.recipe() }
+    // Embers alone show nothing.
+    try graph.set("burning", "object", .text(""))
+    try graph.remove("smokeLook")
+    assertThrows("Nothing leads to \"Output\".") { _ = try graph.recipe() }
   }
 
   func testSmokeHasNeitherFuelNorFire() throws {

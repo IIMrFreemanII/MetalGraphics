@@ -4,7 +4,7 @@
 as its gas goes through its valves and pipes, gears as their teeth pass a load on, a tyre as it rolls and slides. It depends only on
 `MetalGraphicsMachines`, runs on the CPU, and is compiled with `-O` in debug builds too. The Renderer hears its scenes with it
 (`docs/Renderer.md` ▸ Machines there); why it is as it is: `docs/CarSoundPlan.md` there.
-A fire roars by the heat it gives, tick by tick (`FireTrack`).
+A fire roars by the heat it gives, tick by tick, and the wood in it crackles (`FireTrack`).
 
 ```swift
 let run = try MachineRun(model) { tick, controls in … }
@@ -31,7 +31,7 @@ try SoundFile.write(heard, to: url)
 | `MachineVoice` | In a `MachineModel`: pipes, housings, places. A recipe says it with `Exhaust`, `Inlet`, `GearCase` and `FrameTubes` (`docs/Machines.md` ▸ What it sounds like); the rest is taken from the machine |
 | `SoundTape` | What the two below have in common, and what a `SoundPlayer` plays: samples by time, and up to where they are known |
 | `SoundTrack` | A machine's sound along the time line: 48,000 samples for each second of the machine's own time, source by source, in Pa at 1 m |
-| `FireTrack` | A fire's, from the kilowatts of its ticks: `add(_:from:)`, with what `AirSolver.takeBurnt()` gives. Any moment can be made on its own, so nothing is kept but the heats |
+| `FireTrack` | A fire's, from the kilowatts of its ticks: `add(_:from:)`, with what `AirSolver.takeBurnt()` gives, and `add(_:pops:from:)` with the pops of the wood. Any moment can be made on its own, so nothing is kept but the heats |
 | `SoundScene`, `SoundPlayer`, `SoundListener` | What reaches a listener of it: later, quieter and with the pitch that motion gives, straight and by way of the ground, at one microphone or two ears |
 | `SoundStream` | The same piece by piece for loudspeakers. It follows a clock, and blends where the sound goes on in another way |
 | `SoundLevel` | Pa become samples: slowly to an even loudness, from 25 to 110 dB, then a limiter. What falls below 80 dB is followed much more slowly, so that what an engine leaves behind is not lifted up |
@@ -65,11 +65,12 @@ try SoundFile.write(heard, to: url)
 | Wind | The sixth power of the speed; the note of `FrameTubes` | dB for a square metre of drag |
 | Frame and what it hits | The forces of the solver | What a N gives, and that loose things ring like wood |
 | Fire | The gas that swells as heat is given off, (γ−1)/(4πc²r)·dQ/dt, up to about 25 Hz; how strong the noise above that is, from how the heat flutters at 15 Hz | The noise itself, whose power falls with f^−5/2 up to 11 kHz |
+| Wood that crackles | When water boils under the char, how often and how loud: a pop at most each tick | What a pop sounds like: a note between 0.9 and 8 kHz that dies away in milliseconds, 0.25 Pa at 1 m for the middle one |
 
 The roar follows [Chadwick and James](https://research.cs.cornell.edu/Sound/fire/): the simulation gives the low notes, and noise that fits on to
 them the rest. The slope is theirs, for turbulent flames; [many measured flames fall steeper](https://eprints.soton.ac.uk/509852/). Puffs slower than
-16 Hz, which no ear hears, are left out. A wood fire of 50 kW gives 44 dB or 22 dB(A) at 1 m, petrol with 300 kW 57 dB or 36 dB(A). A real campfire is
-louder because it crackles, and crackling is not made yet. Cells twice as large make a fire about 3 dB(A) quieter.
+16 Hz, which no ear hears, are left out. A wood fire of 50 kW gives 45 dB or 24 dB(A) at 1 m, petrol with 300 kW 57 dB or 35 dB(A). With six
+pops a second the wood gives 59 dB. That is with cells of 2 and 4 cm. The wood with cells of 1 cm is 1 dB(A) louder, with 4 cm 6 dB(A) quieter.
 
 **Left out:** other rooms than an open field, what stands between a source and a listener, echoes of walls, how a housing shapes sound by direction,
 the ear's own shape (ears differ by time and level only), and air that swallows high notes on a long way.
@@ -85,4 +86,4 @@ With `SoundStream.measures` it also measures each group, for a mixer that is ope
 `MetalGraphicsSoundTests`, in a debug build about half a minute: pipes against the formulas for their notes and for what an open end sends back, a pipe that
 loses nothing, gas in against gas out; firing and teeth to 0.1%; 6 dB for twice the distance; the pitch of what drives by; slow motion against a tape; a jump against
 playing to it, bit for bit; four times as many steps of the solver, within 2 dB in every octave from 125 Hz to 8 kHz; rolling against the EU's table; files
-read back. `FireTrackTests`: the pressure of heat that swings, noise that fits on to it, the same samples from any moment on. `AfterBurnTests` (`MetalGraphicsMachinesTests`) has what the solver writes down and what burns late, `SpectrumViewTests` the picture.
+read back. `FireTrackTests`: the pressure of heat that swings, noise that fits on to it, the same samples from any moment on, and pops where they were told. `AfterBurnTests` (`MetalGraphicsMachinesTests`) has what the solver writes down and what burns late, `SpectrumViewTests` the picture.

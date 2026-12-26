@@ -14,13 +14,13 @@ enum AirPacking {
   struct Header {
     static let magic: UInt32 = 0x5249_414D
     /// Raised by hand when the format changes.
-    static let version: UInt32 = 1
+    static let version: UInt32 = 2
     /// How many numbers of 4 bytes it begins with.
-    static let words = 17
+    static let words = 18
 
-    var fire, moves, quick: Bool
+    var fire, moves, quick, embers: Bool
     var cells: SIMD3<Int>
-    var count, fires: Int
+    var count, fires, points: Int
     var origin: SIMD3<Float>, cell: Float, wind: SIMD3<Float>
     var info: Data
     var lengths: [Int]
@@ -29,12 +29,13 @@ enum AirPacking {
 
     init(_ volume: AirVolume, info: Data, quick: Bool, lengths: [Int]) {
       (fire, moves, self.quick, cells, count, fires) = (volume.fire != nil, volume.speeds != nil, quick, volume.cells, volume.count, volume.fires)
+      (points, embers) = (volume.points, volume.embers != nil)
       (origin, cell, wind, self.info, self.lengths) = (volume.origin, volume.cell, volume.wind, info, lengths)
     }
 
     var data: Data {
-      var words: [UInt32] = [Self.magic, Self.version, (fire ? 1 : 0) | (moves ? 2 : 0) | (quick ? 4 : 0), UInt32(info.count), UInt32(lengths.count)]
-      words += [cells.x, cells.y, cells.z, count, fires].map { UInt32($0) }
+      var words: [UInt32] = [Self.magic, Self.version, (fire ? 1 : 0) | (moves ? 2 : 0) | (quick ? 4 : 0) | (embers ? 8 : 0), UInt32(info.count), UInt32(lengths.count)]
+      words += [cells.x, cells.y, cells.z, count, fires, points].map { UInt32($0) }
       words += [origin.x, origin.y, origin.z, cell, wind.x, wind.y, wind.z].map(\.bitPattern)
       var data = words.withUnsafeBytes { Data($0) }
       data.append(info)
@@ -60,51 +61,69 @@ enum AirPacking {
       guard let start = try read(4 * Self.words) else { return nil }
       let words = numbers(start)
       let infoLength = Int(words[3]), parts = Int(words[4])
-      guard words[0] == Self.magic, words[1] == Self.version, words[2] < 8, 4 * Self.words + infoLength + 4 * parts <= size,
+      guard words[0] == Self.magic, words[1] == Self.version, words[2] < 16, 4 * Self.words + infoLength + 4 * parts <= size,
             let info = try read(infoLength), let table = try read(4 * parts) else { return nil }
-      (fire, moves, quick, self.info) = (words[2] & 1 != 0, words[2] & 2 != 0, words[2] & 4 != 0, info)
+      (fire, moves, quick, embers, self.info) = (words[2] & 1 != 0, words[2] & 2 != 0, words[2] & 4 != 0, words[2] & 8 != 0, info)
       cells = SIMD3(Int(words[5]), Int(words[6]), Int(words[7]))
-      (count, fires) = (Int(words[8]), Int(words[9]))
-      let floats = words[10...].map { Float(bitPattern: $0) }
+      (count, fires, points) = (Int(words[8]), Int(words[9]), Int(words[10]))
+      let floats = words[11...].map { Float(bitPattern: $0) }
       (origin, cell, wind) = (SIMD3(floats[0], floats[1], floats[2]), floats[3], SIMD3(floats[4], floats[5], floats[6]))
       lengths = numbers(table).map { Int($0) }
       self.size = size
       guard (0..<3).allSatisfy({ cells[$0] >= 32 && cells[$0] <= 2048 && cells[$0] % 32 == 0 }),
             cells.x * cells.y * cells.z <= AirBox.mostCells else { return nil }
       let blocks = cells.x * cells.y * cells.z / (32 * 32 * 32)
-      guard count <= blocks, fires <= blocks, fire || fires == 0, 4 * Self.words + infoLength + 4 * parts + lengths.reduce(0, +) == size else { return nil }
+      guard count <= blocks, fires <= blocks, fire || fires == 0, points <= BurningSkin.most, 4 * Self.words + infoLength + 4 * parts + lengths.reduce(0, +) == size else { return nil }
     }
   }
 
-  /// A box of texels that is packed on its own: each of the first `channels` of its `components` is one part of the file. The others are 0.
+  /// A box of texels that is packed on its own: each of the first `channels` of its `components` is one part of the file. The others are 0. A buffer is one row of them.
   private struct Box: @unchecked Sendable {
-    let texture: any MTLTexture
+    enum Place { case texture(any MTLTexture), buffer(any MTLBuffer) }
+    let place: Place
     let at, size: SIMD3<Int>
     let components, channels: Int
     var texels: Int { size.x * size.y * size.z }
     var region: MTLRegion { MTLRegionMake3D(at.x, at.y, at.z, size.x, size.y, size.z) }
     var row: Int { 2 * components * size.x }
+    func read(_ to: UnsafeMutableRawPointer) {
+      switch place {
+      case .texture(let t): t.getBytes(to, bytesPerRow: row, bytesPerImage: row * size.y, from: region, mipmapLevel: 0, slice: 0)
+      case .buffer(let b): memcpy(to, b.contents(), row)
+      }
+    }
+    func write(_ from: UnsafeRawPointer) {
+      switch place {
+      case .texture(let t): t.replace(region: region, mipmapLevel: 0, slice: 0, withBytes: from, bytesPerRow: row, bytesPerImage: row * size.y)
+      case .buffer(let b): memcpy(b.contents(), from, row)
+      }
+    }
   }
 
   /// The pages and the densest of each few cells.
   private static func maps(_ memory: AirVolume.Memory, _ cells: SIMD3<Int>) -> [Box] {
     let components = memory.fire == nil ? 1 : 2
     return [(memory.pages, cells / 32), (memory.most, cells / 8)].map {
-      Box(texture: $0.0, at: .zero, size: $0.1, components: components, channels: components)
+      Box(place: .texture($0.0), at: .zero, size: $0.1, components: components, channels: components)
     }
   }
 
-  /// The bricks, and the speeds of each block: none of those of a block without a brick are kept, for they are 0.
+  /// The bricks, the skin and the embers of things that burn, and the speeds of each block: none of those of a block without a brick are kept, for they are 0.
   private static func rest(_ memory: AirVolume.Memory, _ cells: SIMD3<Int>, count: Int, fires: Int, pages: [UInt16]) -> [Box] {
     let brick = SIMD3<Int>(repeating: AirVolume.brick)
-    var boxes = (0..<count).map { Box(texture: memory.bricks, at: AirVolume.Memory.place($0), size: brick, components: 1, channels: 1) }
-    if let fire = memory.fire { boxes += (0..<fires).map { Box(texture: fire, at: AirVolume.Memory.place($0), size: brick, components: 4, channels: 3) } }
+    var boxes = (0..<count).map { Box(place: .texture(memory.bricks), at: AirVolume.Memory.place($0), size: brick, components: 1, channels: 1) }
+    if let fire = memory.fire { boxes += (0..<fires).map { Box(place: .texture(fire), at: AirVolume.Memory.place($0), size: brick, components: 4, channels: 4) } }
+    if let skins = memory.skins { boxes.append(Box(place: .buffer(skins), at: .zero, size: [skins.length / 8, 1, 1], components: 4, channels: 4)) }
+    if let embers = memory.embers, let heads = memory.heads {
+      boxes.append(Box(place: .buffer(embers), at: .zero, size: [embers.length / 2, 1, 1], components: 1, channels: 1))
+      boxes.append(Box(place: .texture(heads), at: .zero, size: cells / 8, components: 1, channels: 1))
+    }
     if let speeds = memory.speeds {
       let blocks = cells / 32, components = memory.fire == nil ? 1 : 2
       boxes += (0..<blocks.x * blocks.y * blocks.z).map { i in
         let at = 8 &* SIMD3(i % blocks.x, i / blocks.x % blocks.y, i / (blocks.x * blocks.y))
         let used = (components * i..<components * (i + 1)).contains { pages[$0] > 0 }
-        return Box(texture: speeds, at: at, size: SIMD3(repeating: 8), components: 4, channels: used ? 3 : 0)
+        return Box(place: .texture(speeds), at: at, size: SIMD3(repeating: 8), components: 4, channels: used ? 4 : 0)
       }
     }
     return boxes
@@ -112,9 +131,7 @@ enum AirPacking {
 
   private static func pages(_ box: Box) -> [UInt16] {
     var pages = [UInt16](repeating: 0, count: box.texels * box.components)
-    pages.withUnsafeMutableBytes {
-      box.texture.getBytes($0.baseAddress!, bytesPerRow: box.row, bytesPerImage: box.row * box.size.y, from: box.region, mipmapLevel: 0, slice: 0)
-    }
+    pages.withUnsafeMutableBytes { box.read($0.baseAddress!) }
     return pages
   }
 
@@ -139,7 +156,7 @@ enum AirPacking {
     let target = Shared(pointer: packed), long = Shared(pointer: lengths)
     spread(boxes, quick) { i, box, worker in
       guard box.channels > 0 else { return }
-      box.texture.getBytes(worker.texels, bytesPerRow: box.row, bytesPerImage: box.row * box.size.y, from: box.region, mipmapLevel: 0, slice: 0)
+      box.read(worker.texels)
       for channel in 0..<box.channels {
         for k in 0..<box.texels { worker.plane[k] = worker.texels[k * box.components + channel] }
         long.pointer[parts[i] + channel] = worker.pack(box.size, into: target.pointer + places[parts[i] + channel])
@@ -153,7 +170,8 @@ enum AirPacking {
 
   /// The picture of a file, or nil when what is in it cannot be.
   static func unpack(_ header: Header, _ packed: Data, from pool: VolumePool, on device: any MTLDevice) throws -> AirVolume? {
-    let memory = try pool.take(header.cells, room: max(1, header.count), fires: header.fire ? max(1, header.fires) : nil, moves: header.moves, device: device)
+    let memory = try pool.take(header.cells, room: max(1, header.count), fires: header.fire ? max(1, header.fires) : nil, moves: header.moves, points: header.points,
+                               embers: header.embers, device: device)
     let places = places(header.lengths)
     guard places[header.lengths.count] == packed.count else { return nil }
     var next = 0
@@ -173,7 +191,7 @@ enum AirPacking {
             guard worker.unpack(box.size, from: source.pointer + places[part], length: header.lengths[part]) else { return damaged.withLock { $0 = true } }
             for k in 0..<box.texels { worker.texels[k * box.components + channel] = worker.plane[k] }
           }
-          box.texture.replace(region: box.region, mipmapLevel: 0, slice: 0, withBytes: worker.texels, bytesPerRow: box.row, bytesPerImage: box.row * box.size.y)
+          box.write(worker.texels)
         }
       }
       return !damaged.withLock { $0 }
@@ -184,7 +202,7 @@ enum AirPacking {
     // No block may have a brick that there is not.
     guard pages.indices.allSatisfy({ pages[$0] <= (header.fire && $0 % 2 == 1 ? header.fires : header.count) }),
           fill(rest(memory, header.cells, count: header.count, fires: header.fires, pages: pages)), next == header.lengths.count else { return nil }
-    return AirVolume(origin: header.origin, cell: header.cell, cells: header.cells, memory, count: header.count, fires: header.fires, wind: header.wind,
+    return AirVolume(origin: header.origin, cell: header.cell, cells: header.cells, memory, count: header.count, fires: header.fires, points: header.points, wind: header.wind,
                      ready: nil) { pool.put($0) }
   }
   /// The same for what is in memory.

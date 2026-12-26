@@ -25,10 +25,22 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   public var pages: any MTLTexture { memory.pages }
   public var most: any MTLTexture { memory.most }
   /// How many grams of soot there are in a cubic metre of the flames times how many thousand kelvins it has, those grams alone, and how many megawatts burn there.
-  /// So a mean of cells is as hot as the flames among them, whatever cold air is beside them. Nil for smoke without fire.
+  /// So a mean of cells is as hot as the flames among them, whatever cold air is beside them. The fourth number is how rich the gas is, 16 plus the power of two of its fuel over
+  /// what burns with nothing left, or 0 where nobody said. Nil for smoke without fire.
   public var fire: (any MTLTexture)? { memory.fire }
-  /// How fast the air goes on average in each 4 cells, in m/s and without the wind. Only where it was asked for: `AirMover` needs it.
+  /// How fast the air goes on average in each 4 cells, in m/s and without the wind, and how much lighter it is there than the air around, as a part of 1. Only where it was asked
+  /// for: `AirMover` needs it.
   public var speeds: (any MTLTexture)? { memory.speeds }
+  /// The texture whose fourth number says how much lighter the air is: light bends there (heat shimmer).
+  public var lightness: (any MTLTexture)? { memory.speeds ?? source?.lightness }
+  /// How the skin of things that burn is: for each point four halves, namely its thousands of kelvins, how far its first layer has turned to char, the kilograms of char that have
+  /// burnt off each square metre, and the part of the wood under it that is gone. All points of the first thing in `AirInput.burning` come first. Nil without such things.
+  public var skins: (any MTLBuffer)? { memory.skins ?? source?.skins }
+  /// How many points `skins` has.
+  public let points: Int
+  /// The embers that fly, as `Flying` in Skin.metal, and for each 8 cells the first link of those that come through. Nil without things that burn.
+  public var embers: (any MTLBuffer)? { memory.embers }
+  public var heads: (any MTLTexture)? { memory.heads }
   /// The wind that goes with `speeds`, in m/s.
   public let wind: SIMD3<Float>
   /// How many bricks there are.
@@ -39,30 +51,34 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   public let ready: (event: any MTLSharedEvent, value: UInt64)?
 
   let memory: Memory
+  /// The picture that this is a later moment of, for what it leaves as it is.
+  private let source: AirVolume?
   private let release: (@Sendable (Memory) -> Void)?
 
   struct Memory: @unchecked Sendable {
     let bricks, pages, most: any MTLTexture
-    let fire, speeds: (any MTLTexture)?
-    var all: [any MTLTexture] { [bricks, pages, most] + [fire, speeds].compactMap { $0 } }
+    let fire, speeds, heads: (any MTLTexture)?
+    let skins, embers: (any MTLBuffer)?
+    var textures: [any MTLTexture] { [bricks, pages, most] + [fire, speeds, heads].compactMap { $0 } }
+    var all: [any MTLResource] { textures + [skins, embers].compactMap { $0 } }
     /// The texture for so many bricks. Few take little room, for many pictures are kept.
     private static func size(_ room: Int) -> SIMD3<Int> {
       let row = AirVolume.row, layers = max(1, (room + row * row - 1) / (row * row))
       return AirVolume.brick &* SIMD3(row, layers > 1 ? row : max(1, (room + row - 1) / row), layers)
     }
     /// Whether it is large enough for so much of a box, and hardly larger.
-    func fits(_ cells: SIMD3<Int>, _ room: Int, _ fires: Int?, moves: Bool) -> Bool {
+    func fits(_ cells: SIMD3<Int>, _ room: Int, _ fires: Int?, moves: Bool, points: Int, embers: Bool) -> Bool {
       func fits(_ texture: any MTLTexture, _ room: Int) -> Bool {
         let has = SIMD3(texture.width, texture.height, texture.depth)
         return has == Self.size(room) || has == Self.size(room + AirVolume.row)
       }
       guard pages.width == cells.x / 32, pages.height == cells.y / 32, pages.depth == cells.z / 32, fits(bricks, room), (fire == nil) == (fires == nil),
-            (speeds != nil) == moves else { return false }
+            (speeds != nil) == moves, (skins?.length ?? 0) == 8 * points, (heads != nil) == embers else { return false }
       return fire.map { fits($0, fires!) } ?? true
     }
 
-    /// `fires` is nil for smoke without fire. `moves` makes room for the speeds.
-    init(_ cells: SIMD3<Int>, room: Int, fires: Int?, moves: Bool = false, device: any MTLDevice) throws {
+    /// `fires` is nil for smoke without fire. `moves` makes room for the speeds, `points` for so much skin.
+    init(_ cells: SIMD3<Int>, room: Int, fires: Int?, moves: Bool = false, points: Int = 0, embers: Bool = false, device: any MTLDevice) throws {
       func texture(_ format: MTLPixelFormat, _ size: SIMD3<Int>) throws -> any MTLTexture {
         let shape = MTLTextureDescriptor()
         (shape.textureType, shape.pixelFormat, shape.storageMode, shape.usage) = (.type3D, format, .shared, [.shaderRead, .shaderWrite])
@@ -80,6 +96,13 @@ public final class AirVolume: Equatable, @unchecked Sendable {
       pages = try texture(fires == nil ? .r16Uint : .rg16Uint, cells / 32)
       most = try texture(fires == nil ? .r16Float : .rg16Float, cells / 8)
       speeds = moves ? try texture(.rgba16Float, cells / 4) : nil
+      heads = embers ? try texture(.r16Uint, cells / 8) : nil
+      func buffer(_ length: Int) throws -> any MTLBuffer {
+        guard let made = device.makeBuffer(length: length, options: .storageModeShared) else { throw EffectError("There is no memory for the smoke.") }
+        return made
+      }
+      skins = points > 0 ? try buffer(8 * points) : nil
+      self.embers = embers ? try buffer(Embers.bytes) : nil
     }
     /// Where a brick lies, counted from 0.
     static func place(_ index: Int) -> SIMD3<Int> {
@@ -88,21 +111,31 @@ public final class AirVolume: Equatable, @unchecked Sendable {
     }
   }
 
-  init(origin: SIMD3<Float>, cell: Float, cells: SIMD3<Int>, _ memory: Memory, count: Int, fires: Int, wind: SIMD3<Float> = .zero,
+  /// How `Flying` in Skin.metal lies in memory: two times four floats, four whole numbers of which the first says how many embers there are, those, and the links.
+  enum Embers {
+    static let most = 2048, links = 6144, head = 48, stride = 32
+    static let bytes = head + most * stride + links * 4
+    /// Seconds that a camera sees of the way of each.
+    static let streak: Float = 0.01
+  }
+
+  init(origin: SIMD3<Float>, cell: Float, cells: SIMD3<Int>, _ memory: Memory, count: Int, fires: Int, points: Int = 0, wind: SIMD3<Float> = .zero, source: AirVolume? = nil,
        ready: (event: any MTLSharedEvent, value: UInt64)? = nil, release: (@Sendable (Memory) -> Void)? = nil) {
     (self.origin, self.cell, self.cells, self.wind) = (origin, cell, cells, wind)
     self.memory = memory
-    (self.count, self.fires) = (count, fires)
+    (self.count, self.fires, self.points, self.source) = (count, fires, points, source)
     self.ready = ready
     self.release = release
   }
 
   /// Smoke that a function gives, in grams for each cubic metre: `density` is asked for the middle of every cell of the box. `fire` gives flames: the kelvins
-  /// of their soot, the grams of it and the megawatts that burn, both for each cubic metre. `speed` says how fast the air goes, in m/s.
-  public init(_ box: AirBox, on device: any MTLDevice, density: (SIMD3<Float>) -> Float, fire: ((SIMD3<Float>) -> SIMD3<Float>)? = nil,
-              speed: ((SIMD3<Float>) -> SIMD3<Float>)? = nil) throws {
+  /// of their soot, the grams of it and the megawatts that burn, both for each cubic metre. `rich` is the fourth number of `fire`. `speed` says how fast the air goes, in m/s, and `heat` how hot it is, in kelvins.
+  /// `skins` is what `skins` will hold, and an ember is a place, its thousands of kelvins and its speed.
+  public init(_ box: AirBox, on device: any MTLDevice, density: (SIMD3<Float>) -> Float, fire: ((SIMD3<Float>) -> SIMD3<Float>)? = nil, rich: ((SIMD3<Float>) -> Float)? = nil,
+              speed: ((SIMD3<Float>) -> SIMD3<Float>)? = nil, heat: ((SIMD3<Float>) -> Float)? = nil, skins: [SIMD4<Float>] = [],
+              embers: [(at: SIMD3<Float>, heat: Float, speed: SIMD3<Float>)]? = nil) throws {
     (origin, cell, cells, wind) = (box.origin, box.cell, box.cells, .zero)
-    (ready, release) = (nil, nil)
+    (ready, release, source, points) = (nil, nil, nil, skins.count)
     let n = box.cells, blocks = n / 32, count = blocks.x * blocks.y * blocks.z
     func values<T>(_ value: (SIMD3<Float>) -> T) -> [T] {
       (0..<n.x * n.y * n.z).map { i in value(box.origin + box.cell * (SIMD3(Float(i % n.x), Float(i / n.x % n.y), Float(i / (n.x * n.y))) + 0.5)) }
@@ -134,10 +167,11 @@ public final class AirVolume: Equatable, @unchecked Sendable {
     let flames = fire.map { fire in packed(values { p -> SIMD4<Float16> in
       // As the shaders keep it: thousands of kelvins times grams, so that a place between a flame and cold air is as hot as the flame.
       let f = fire(p)
-      return SIMD4(SIMD4(f.x / 1000 * f.y, f.y, f.z, 0))
+      return SIMD4(SIMD4(f.x / 1000 * f.y, f.y, f.z, rich?(p) ?? 0))
     }, .zero) { max($0.y, $0.z) } }
     (self.count, fires) = (smoke.bricks.count, flames?.bricks.count ?? 0)
-    memory = try Memory(n, room: max(1, smoke.bricks.count), fires: flames.map { max(1, $0.bricks.count) }, moves: speed != nil, device: device)
+    memory = try Memory(n, room: max(1, smoke.bricks.count), fires: flames.map { max(1, $0.bricks.count) }, moves: speed != nil || heat != nil, points: skins.count,
+                        embers: embers != nil, device: device)
     func put<T>(_ values: [T], _ texture: any MTLTexture, _ at: SIMD3<Int>, _ size: SIMD3<Int>) {
       let row = size.x * MemoryLayout<T>.stride
       values.withUnsafeBytes {
@@ -154,12 +188,34 @@ public final class AirVolume: Equatable, @unchecked Sendable {
       put(smoke.most, memory.most, .zero, blocks &* 4)
     }
     for (i, brick) in smoke.bricks.enumerated() { put(brick, memory.bricks, Memory.place(i), SIMD3(repeating: Self.brick)) }
-    if let speed, let texture = memory.speeds {
+    if let texture = memory.speeds {
       let m = n / 4
       let values = (0..<m.x * m.y * m.z).map { i -> SIMD4<Float16> in
-        SIMD4(SIMD4(speed(box.origin + 4 * box.cell * (SIMD3(Float(i % m.x), Float(i / m.x % m.y), Float(i / (m.x * m.y))) + 0.5)), 0))
+        let p = box.origin + 4 * box.cell * (SIMD3(Float(i % m.x), Float(i / m.x % m.y), Float(i / (m.x * m.y))) + 0.5)
+        return SIMD4(SIMD4(speed?(p) ?? .zero, heat.map { 1 - 293 / max($0(p), 293) } ?? 0))
       }
       put(values, texture, .zero, m)
+    }
+    if let buffer = memory.skins { skins.map { SIMD4<Float16>($0) }.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) } }
+    if let embers, let buffer = memory.embers, let texture = memory.heads {
+      let all = buffer.contents(), g = n / 8
+      memset(all, 0, buffer.length)
+      var heads = [UInt16](repeating: 0, count: g.x * g.y * g.z), links = 0
+      for (i, e) in embers.prefix(Embers.most).enumerated() {
+        let to = all + Embers.head + i * Embers.stride, at = (e.at - origin) / cell, wide = simd_abs(e.speed) * (0.5 * Embers.streak / cell) + 1
+        to.storeBytes(of: SIMD4(e.at, e.heat), as: SIMD4<Float>.self)
+        (to + 16).storeBytes(of: SIMD4(e.speed, 1), as: SIMD4<Float>.self)
+        let low = simd_max(SIMD3<Int>(((at - wide) / 8).rounded(.down)), .zero), high = simd_min(SIMD3<Int>(((at + wide) / 8).rounded(.down)), g &- 1)
+        guard low.x <= high.x, low.y <= high.y, low.z <= high.z else { continue }
+        for z in low.z...high.z { for y in low.y...high.y { for x in low.x...high.x where links < Embers.links {
+          let k = x + g.x * (y + g.y * z)
+          all.storeBytes(of: UInt32(i) | UInt32(heads[k]) << 16, toByteOffset: Embers.head + Embers.most * Embers.stride + 4 * links, as: UInt32.self)
+          links += 1
+          heads[k] = UInt16(links)
+        } } }
+      }
+      all.storeBytes(of: SIMD4(UInt32(min(embers.count, Embers.most)), UInt32(links), 0, 0), toByteOffset: 32, as: SIMD4<UInt32>.self)
+      put(heads, texture, .zero, g)
     }
   }
 
@@ -175,12 +231,12 @@ final class VolumePool: @unchecked Sendable {
   private let lock = NSLock()
   private var rest = [AirVolume.Memory]()
 
-  func take(_ cells: SIMD3<Int>, room: Int, fires: Int?, moves: Bool = false, device: any MTLDevice) throws -> AirVolume.Memory {
+  func take(_ cells: SIMD3<Int>, room: Int, fires: Int?, moves: Bool = false, points: Int = 0, embers: Bool = false, device: any MTLDevice) throws -> AirVolume.Memory {
     lock.lock()
-    let last = rest.lastIndex { $0.fits(cells, room, fires, moves: moves) }.map { rest.remove(at: $0) }
+    let last = rest.lastIndex { $0.fits(cells, room, fires, moves: moves, points: points, embers: embers) }.map { rest.remove(at: $0) }
     lock.unlock()
     if let last { return last }
-    return try AirVolume.Memory(cells, room: room, fires: fires, moves: moves, device: device)
+    return try AirVolume.Memory(cells, room: room, fires: fires, moves: moves, points: points, embers: embers, device: device)
   }
   func put(_ memory: AirVolume.Memory) {
     lock.lock()

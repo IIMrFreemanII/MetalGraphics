@@ -7,14 +7,16 @@ public struct EffectError: LocalizedError, Equatable, Sendable {
   public var errorDescription: String? { message }
 }
 
-/// Shapes that the air knows exactly, around their middle and upright along y. Lengths in metres.
-public enum AirShape: Codable, Equatable, Sendable {
+/// Shapes that the air knows, around their middle and upright along y. Lengths in metres.
+public enum AirShape: Equatable, Sendable {
   case sphere(radius: Float)
   case box(half: SIMD3<Float>)
   /// `half` is half the length of its axis, without the round ends.
   case capsule(radius: Float, half: Float)
   /// `half` is half its height.
   case cylinder(radius: Float, half: Float)
+  /// A thing of any form.
+  case field(SolidField)
 
   /// How far its furthest point is from its middle.
   public var reach: Float {
@@ -23,6 +25,7 @@ public enum AirShape: Codable, Equatable, Sendable {
     case .box(let half): simd_length(half)
     case .capsule(let radius, let half): radius + half
     case .cylinder(let radius, let half): (radius * radius + half * half).squareRoot()
+    case .field(let field): field.reach
     }
   }
   /// Cubic metres.
@@ -32,6 +35,7 @@ public enum AirShape: Codable, Equatable, Sendable {
     case .box(let half): 8 * half.x * half.y * half.z
     case .capsule(let r, let half): .pi * r * r * (2 * half + 4 / 3 * r)
     case .cylinder(let r, let half): 2 * .pi * r * r * half
+    case .field(let field): field.volume
     }
   }
 }
@@ -103,6 +107,7 @@ public struct AirSource: Equatable, Sendable {
     case .box(let size): (under, up) = (.box(half: [size.x, half, size.z]), size.y)
     case .capsule(let r, let long): (under, up) = (.cylinder(radius: r, half: half), long + r)
     case .cylinder(let r, let high): (under, up) = (.cylinder(radius: r, half: half), high)
+    case .field(let field): (under, up) = (.box(half: [0.5 * (field.end.x - field.origin.x), half, 0.5 * (field.end.z - field.origin.z)]), -field.origin.y)
     }
     return AirObstacle(shape: under, position: position - rotation.act([0, up + half, 0]), rotation: rotation)
   }
@@ -134,12 +139,15 @@ public struct AirInput: Equatable, Sendable {
   public var sources: [AirSource]
   public var obstacles: [AirObstacle]
   public var fuel: Fuel?
+  /// Things that can catch fire. They need not be among the obstacles too.
+  public var burning: [AirBurning]
 
-  public init(weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [], fuel: Fuel? = nil) {
+  public init(weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [], fuel: Fuel? = nil, burning: [AirBurning] = []) {
     self.weather = weather
     self.sources = sources
     self.obstacles = obstacles
     self.fuel = fuel
+    self.burning = burning
   }
 }
 
@@ -232,9 +240,15 @@ public struct FireLook: Codable, Equatable, Sendable {
   public var brightness: Float
   /// How strong the blue at the foot of the flame is: 1 as in clean gas flames.
   public var blue: Float
+  /// How much hot air bends what is seen through it: 1 is as in truth, 0 not at all.
+  public var shimmer: Float
+  /// How much the glow gathers in thin sheets, as that of flames does, though they are much thinner than a cell: 0 spreads it evenly, 1 leaves nothing between them.
+  public var sheets: Float
 
-  public init(brightness: Float = 1, blue: Float = 1) {
+  public init(brightness: Float = 1, blue: Float = 1, shimmer: Float = 1, sheets: Float = 0.8) {
     self.brightness = brightness
     self.blue = blue
+    self.shimmer = shimmer
+    self.sheets = sheets
   }
 }

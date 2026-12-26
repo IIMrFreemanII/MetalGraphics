@@ -11,12 +11,16 @@ public struct SceneSmoke: Equatable, Sendable {
   public var look: SmokeLook
   /// How the flames look, where the volume has any. They light the scene.
   public var fire: FireLook
+  /// The things that burn in it, in the order that `volume.skins` has them. The object with the `id` of one shows how it chars and glows, where `skin` lies on it as it is
+  /// with its scale, but without its place and turn.
+  public var burning: [AirBurning]
 
-  public init(id: UUID, volume: AirVolume, look: SmokeLook = SmokeLook(), fire: FireLook = FireLook()) {
+  public init(id: UUID, volume: AirVolume, look: SmokeLook = SmokeLook(), fire: FireLook = FireLook(), burning: [AirBurning] = []) {
     self.id = id
     self.volume = volume
     self.look = look
     self.fire = fire
+    self.burning = burning
   }
 }
 
@@ -30,6 +34,9 @@ struct VolumeUniform {
   var bricks, pages, most: MTLResourceID
   var thin = MTLResourceID(), lit = MTLResourceID(), fire = MTLResourceID()
   var flares: UInt64 = 0
+  var heads = MTLResourceID()
+  var flying: UInt64 = 0
+  var warm = MTLResourceID()
   var flame = SIMD4<Float>.zero, ember = SIMD4<Float>.zero
 
   init(_ smoke: SceneSmoke, _ light: SmokeLight?, flares: (any MTLBuffer)?) {
@@ -37,7 +44,7 @@ struct VolumeUniform {
     box = SIMD4(v.origin, 1 / v.cell)
     look = SIMD4(simd_clamp(smoke.look.color, .zero, .one), max(0, smoke.look.density) * Self.soot)
     cells = SIMD4(UInt32(v.cells.x), UInt32(v.cells.y), UInt32(v.cells.z), UInt32(light?.step ?? 1))
-    size = [1 / Float(v.bricks.width), 1 / Float(v.bricks.height), 1 / Float(v.bricks.depth), 0]
+    size = [1 / Float(v.bricks.width), 1 / Float(v.bricks.height), 1 / Float(v.bricks.depth), simd_clamp(smoke.fire.sheets, 0, 1)]
     (bricks, pages, most) = (v.bricks.gpuResourceID, v.pages.gpuResourceID, v.most.gpuResourceID)
     if let light { (thin, lit) = (light.thin.whole.gpuResourceID, light.lit.gpuResourceID) }
     if let bricks = v.fire, let flares {
@@ -45,10 +52,36 @@ struct VolumeUniform {
       self.flares = flares.gpuAddress
       flame = [max(0, smoke.fire.brightness) * Self.dusk, max(0, smoke.fire.blue), 0, 1]
       ember = [1 / Float(bricks.width), 1 / Float(bricks.height), 1 / Float(bricks.depth), 0]
+      if let warm = smoke.shimmers { (self.warm, ember.w) = (warm.gpuResourceID, simd_clamp(smoke.fire.shimmer, 0, 100) * Self.bends) }
+      if let embers = v.embers, let heads = v.heads { (flying, self.heads, flame.z) = (embers.gpuAddress, heads.gpuResourceID, 1) }
     }
   }
   /// 10,000 candelas from a square metre are so much light in a scene, for a camera that is set for dusk.
   static let dusk: Float = 18
+  /// How much more than 1 the refractive index of air is at 20 °C.
+  static let bends: Float = 2.7e-4
+}
+
+/// What the shaders call `Charred`: where they find how the skin of something that burns is.
+struct CharredUniform {
+  var scale, from: SIMD4<Float>
+  var count: SIMD4<UInt32>
+  var cubes: MTLResourceID
+  var points: UInt64
+
+  init(_ skin: BurningSkin, scale: SIMD3<Float>, cubes: any MTLTexture, points: UInt64, brightness: Float) {
+    let field = skin.field
+    self.scale = SIMD4(scale / field.cell, field.cell)
+    from = SIMD4(field.origin / field.cell, max(0, brightness) * VolumeUniform.dusk)
+    count = [UInt32(cubes.width), UInt32(cubes.height), UInt32(cubes.depth), 0]
+    self.cubes = cubes.gpuResourceID
+    self.points = points
+  }
+}
+
+extension SceneSmoke {
+  /// What says where its hot air bends light, if that is to be seen.
+  var shimmers: (any MTLTexture)? { volume.fire != nil && fire.shimmer > 0 ? volume.lightness : nil }
 }
 
 /// How the brightness of flames is shared out over their volumes, and what stands for them as lamps in the viewport: `torches`.

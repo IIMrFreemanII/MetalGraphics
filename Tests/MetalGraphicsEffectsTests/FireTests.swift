@@ -415,6 +415,35 @@ final class FireTests: XCTestCase {
     XCTAssertEqual(found, formula, accuracy: 0.2 * formula, "puffing frequency")
   }
 
+  // MARK: The length of the steps
+
+  /// In shorter steps a flame burns a little less. If they went by how fast it is just now, its heat would jump each time that it flickers past a limit, and all of that would be heard.
+  func testAFlickeringFlameKeepsTheLengthOfItsSteps() throws {
+    let box = try AirBox(size: [0.32, 0.64, 0.32], cell: 0.0025), solver = try AirSolver(box, on: device), source = round(0.1, kilowatts: 3, fuel: gas)
+    try run(solver, seconds: 1.5, source, fuel: gas)
+    try solver.wait()
+    _ = solver.takeStates()
+    let moment = try solver.save(), limit = 12 * box.cell / AirSolver.tick
+    var parts = [Int]()
+    for _ in 0..<360 {
+      try run(solver, seconds: Double(AirSolver.tick), source, fuel: gas)
+      parts.append(solver.parts)
+    }
+    _ = try solver.state()
+    let states = solver.takeStates(), heat = states.map(\.burning)
+    func changes(_ x: [Int]) -> Int { zip(x, x.dropFirst()).filter { $0 != $1 }.count }
+    let flickers = changes(states.map { Int($0.fastest / limit) }), jumps = zip(heat, heat.dropFirst()).map { abs($1 - $0) / $0 }
+    note("\(limit) m/s are the limit: past it \(flickers) times, \(states.map(\.fastest).min()!) to \(states.map(\.fastest).max()!) m/s; steps a tick \(Set(parts).sorted()), changed \(changes(parts)) times; heat changes by at most \(jumps.max()!) a tick")
+    XCTAssertGreaterThan(flickers, 10, "The flame does not flicker past the limit, so nothing was tested.")
+    XCTAssertLessThanOrEqual(changes(parts), 1)
+    // Whoever goes on from a moment knows how long they were.
+    let other = try AirSolver(box, on: device)
+    try other.restore(moment)
+    try run(other, seconds: 0.25, source, fuel: gas)
+    _ = try other.state()
+    XCTAssertEqual(other.takeStates().map(\.burning), Array(heat[..<30]))
+  }
+
   // MARK: The same bits
 
   private func assertSameBits(_ a: AirSolver.Cells, _ b: AirSolver.Cells, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
@@ -425,6 +454,34 @@ final class FireTests: XCTestCase {
     }.count
     XCTAssertEqual([differing(a.smoke, b.smoke), differing(a.warmth, b.warmth), differing(a.fuel, b.fuel), differing(a.burnt, b.burnt), speed],
                    [0, 0, 0, 0, 0], "\(what): cells that differ in smoke, warmth, fuel, burnt, speed", file: file, line: line)
+  }
+
+  /// Air that falls into the box through its open top was still outside, so nothing drives it: it only gets slower. Were it as fast outside as it is in the last
+  /// cells, it would drive itself, faster and faster until no number holds it.
+  func testAirThatFallsInFromOutsideOnlyGetsSlower() throws {
+    let box = try AirBox(size: [0.64, 0.64, 0.64], cell: 0.01)
+    var cells = AirSolver.Cells(box.cells)
+    let n = box.cells, h = box.cell
+    for z in 0..<n.z { for y in n.y / 2..<n.y { for x in 0..<n.x {
+      let p = SIMD2(Float(x) + 0.5, Float(z) + 0.5) * h - 0.32
+      // Down in the middle and up around it, as much one way as the other.
+      let r = simd_length_squared(p) / (0.1 * 0.1)
+      cells.speed[cells.index(x, y, z)].y = -4 * (1 - r) * exp(-r)
+    } } }
+    for fuel in [nil, Fuel.wood] {
+      let solver = try AirSolver(box, on: device, all: true)
+      try solver.fill(cells)
+      var motion = [Double](), fastest = [Float]()
+      for _ in 0..<8 {
+        for _ in 0..<15 { try solver.step(fuel: fuel) }
+        let state = try solver.state()
+        motion.append(state.motion)
+        fastest.append(state.fastest)
+      }
+      note("\(fuel == nil ? "smoke" : "fire"): joules each eighth of a second \(motion.map { String(format: "%.4f", $0) }), fastest \(fastest)")
+      for (i, joules) in motion.enumerated().dropFirst() { XCTAssertLessThan(joules, motion[i - 1], "eighth \(i) of a second") }
+      XCTAssertLessThan(motion.last!, 0.25 * motion[0], "the motion after a second")
+    }
   }
 
   /// A large box gives memory only to the blocks that are used and takes it back later. What is read where it was taken from is nothing, from the first step

@@ -19,6 +19,7 @@ public final class AirMover {
   private let failure = OSAllocatedUnfairLock<String?>(initialState: nil)
 
   private struct Later { var cells, wind: SIMD4<Float> }
+  private struct Then { var box, later: SIMD4<Float> }
   private struct Brick { var at: SIMD4<Int32>, to, fire: SIMD4<UInt32> }
 
   public init(on device: any MTLDevice) throws {
@@ -54,12 +55,14 @@ public final class AirMover {
       return Brick(at: SIMD4(32 &* SIMD3<Int32>(truncatingIfNeeded: SIMD3(i % blocks.x, i / blocks.x % blocks.y, i / (blocks.x * blocks.y))), 0), to: place(smoke), fire: place(fire))
     }
     let smokes = list.filter { $0.to.w > 0 }, fires = list.filter { $0.fire.w > 0 }
-    let memory = try pool.take(volume.cells, room: max(1, volume.count), fires: burns ? max(1, volume.fires) : nil, device: device)
+    let memory = try pool.take(volume.cells, room: max(1, volume.count), fires: burns ? max(1, volume.fires) : nil, embers: volume.embers != nil, device: device)
 
     frame.begin()
     var submitted = false
     defer { if !submitted { frame.command.endCommandBuffer() } }
-    for t in memory.all + [volume.bricks, volume.pages, speeds] + [volume.fire].compactMap({ $0 }) { frame.residency.addAllocation(t) }
+    for t in memory.all { frame.residency.addAllocation(t) }
+    for t in [volume.bricks, volume.pages, speeds] + [volume.fire].compactMap({ $0 }) { frame.residency.addAllocation(t) }
+    if let embers = volume.embers { frame.residency.addAllocation(embers) }
     guard let encoder = frame.command.makeComputeCommandEncoder() else { throw EffectError("The GPU takes no more work.") }
     let run = AirPass(encoder, frame, pipelines), stride = MemoryLayout<Brick>.stride
     try frame.room("later", 1, of: Later.self, device)[0] = Later(cells: SIMD4(SIMD3<Float>(volume.cells), seconds / volume.cell), wind: SIMD4(volume.wind, 0))
@@ -84,6 +87,16 @@ public final class AirMover {
       run.textures(memory.bricks, memory.most, memory.pages, memory.fire ?? memory.bricks)
       run("showMost", [4, 4, 4 * list.count])
     }
+    if let from = volume.embers, let to = memory.embers, let heads = memory.heads {
+      try frame.room("then", 1, of: Then.self, device)[0] = Then(box: SIMD4(volume.origin, volume.cell), later: [seconds, 0, 0, 0])
+      run.textures(heads)
+      run.table.setAddress(to.gpuAddress, index: 1)
+      run("noEmbers", volume.cells / 8)
+      run.barrier()
+      run.buffer("then", 0)
+      run.table.setAddress(from.gpuAddress, index: 2)
+      run.single("moveShown", threads: 256)
+    }
     encoder.endEncoding()
     frame.residency.commit()
     frame.command.endCommandBuffer()
@@ -97,6 +110,6 @@ public final class AirMover {
     value += 1
     queue.signalEvent(event, value: value)
     frame.value = value
-    return AirVolume(origin: volume.origin, cell: volume.cell, cells: volume.cells, memory, count: volume.count, fires: volume.fires, ready: (event, value)) { [pool] in pool.put($0) }
+    return AirVolume(origin: volume.origin, cell: volume.cell, cells: volume.cells, memory, count: volume.count, fires: volume.fires, points: volume.points, source: volume, ready: (event, value)) { [pool] in pool.put($0) }
   }
 }

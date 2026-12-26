@@ -159,6 +159,7 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - A wet road and the air from the side (docs/Machines.md ▸ A vehicle): `Chassis(…air:water:)` with `AirPush` and `RoadWater`, and `MachineState.Vehicle.water`. A `Driver` goes slower in the wet and gives less throttle in its bends
 - What a machine's state shows on its parts (docs/Machines.md ▸ A vehicle): `Chassis(…heat: HeatColours(…))` colours tyres and discs by how warm they are, hot discs glow, and wet ground is dark and mirrors (`SceneObject.state`, `AssemblyPose.leaveTraces`)
 - Tyres leave marks on the road where they slide (docs/Machines.md ▸ A vehicle): `MachineRun.marks(at:)`, `SkidMarks`, `MachineState.Vehicle.marks`; an app calls `AssemblyPose.leaveTraces(in:)` on the scene it shows
+- Things that burn (docs/Effects.md ▸ Things that burn): `AirBurning` and `BurningSkin` make an object catch fire, char, glow, throw embers and burn down to coals; `SolidField` lets air flow around any closed mesh. `EffectGraph.campfire(wood:lighting:)`, the nodes **Burning** and **Embers** (also in `EffectGraph.fire`), `SceneObject.air` (`SceneAirMark`, scene file version 9), `lasts` of a **Burner**, `FireLook.shimmer`, `FireLook.sheets` (flames show the thin sheets they are made of), `SceneSmoke.burning`, `EffectTrack.crackled(from:)`, and `FireTrack.add(_:pops:from:)` for the crackle. The viewport lights things beside a fire with a quarter of the shadow rays, and does not trace the reflection of rough ones there. Smoke is drawn in a scene without any object, too. A tick of `AirSolver` is one step until air goes beyond twelve cells in it (it was six), so fine cells take less time. The number of steps in a tick seldom changes now: at each change the heat of a fire jumps, which was heard in its roar. **Breaking:** `AirShape` is no longer `Codable` and has a new case `field`; pictures that an `EffectStore` kept are worked out anew
 - Smoke over the tyres that leave them (docs/Machines.md ▸ A vehicle): `MachineRun.smoke(at:into:)`, `TyreSmoke`, `MachineState.Vehicle.smoke`, `RoadTraces.smoke`, live and path traced. On a wet road tyres do neither: the water boils before their rubber crumbles
 - `MachineModel.drawn` names controls that change only how a machine looks: switching one keeps everything its run knows
 - A scene far from the origin is as sharp as one at it. Rays through the picture lost several pixels a few hundred metres out, where a car is after a minute
@@ -168,6 +169,7 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - What an engine leaves unburnt catches in its hot exhaust (docs/Machines.md ▸ What it sounds like): `AfterBurn`, `MachineRun.flames(at:into:)`, and `SmokePuff.glow` for fire among the smoke, live and path traced
 - `SpectrumView` with `SpectrumStore` (docs/MediaViews.md): what is heard, by frequency, as it goes on, with lines for notes that are known
 - `AssemblyDefinition.machineBounds(of:)`: where the parts of an assembly's machine lie at rest, for telling what is near them
+- `SceneGPU.stopReason` and `onStop` say that macOS stopped the GPU at something a renderer drew, after which it draws nothing any more: go on with another one. `finish()` waits for all that was drawn and throws when any of it was stopped
 - Motion blur: `SceneDrawOptions.blends` adds a path-traced sample although objects or the camera have moved, `SceneTransform.mixed(with:_:)`, `RenderScene.unbindRigidPose()`.
 - `SignedVolume.remesh` samples its field on all cores, with the same result.
 - Raised lettering: `SceneImage.lettering(_:aspect:bevel:rows:font:)` draws a line of text as a height picture with sloped edges, for cast marks and tyre walls. `Lettering.swift` belongs to the files an app compiles live with a recipe.
@@ -344,6 +346,13 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 
 ### Fixed
 
+- Air that falls into an effect's box through an open side no longer makes itself faster and faster. A fire that was nearly out could break that way after half a
+  minute, with fine cells above all, and its picture failed.
+- `AirSolver.volume()` and `sample()` right after `restore(_:)` wait until all of what was kept is back.
+- A path-traced sample is worked out in pieces of a few milliseconds, between which the screen gets the GPU: a costly one more often loses only itself when macOS stops it, instead of
+  resetting the GPU under every app. The picture is the same, and as fast.
+- A smoke check in memory (`eventually`, a condition on a command) gave up after as many frames as its timeout has, which go by in a moment, although the app was still working something
+  out in the background. It now waits for as many real seconds, too.
 - One click could run two views that lie over each other. A button and `onTap` act as the mouse goes down,
   `onTapGesture`, `onPress` and drags take the press, and each kind looked for its own topmost view: a click on a
   view with `onTapGesture` over a button ran both. A click is now for the topmost view that takes any of these and

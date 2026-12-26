@@ -1,5 +1,6 @@
 import Metal
 import XCTest
+import os
 import simd
 
 @_spi(MeshletTesting) @testable import MetalGraphicsRendering
@@ -325,6 +326,45 @@ final class StudioGPUTests: XCTestCase {
     XCTAssertEqual(gpu.sampleCount, 1)
     scene.objects[1].transform.position.x -= 1
     XCTAssertEqual(try pixels(scene), one)
+  }
+
+  /// A sample that takes long is worked out in pieces, which nobody can see.
+  func testAPictureInPiecesIsTheSame() throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    try XCTSkipUnless(device.supportsFamily(.metal4) && device.supportsRaytracingFromRender)
+    var options = SceneDrawOptions(grid: false)
+    options.studio.mode = .pathTraced
+    // Neither a multiple of 8 nor of the number of pieces.
+    let size = SIMD2(150, 101)
+    let pictures = try [1, 2, 5, 64].map { pieces in
+      let gpu = try SceneGPU(device: device)
+      gpu.inPieces = pieces
+      for _ in 0..<2 {
+        let f = try gpu.render(scene: .starter, camera: OrbitCamera(), selected: nil, options: options, pixelSize: size)
+        XCTAssertTrue(f.readyEvent!.wait(untilSignaledValue: f.readyValue, timeoutMS: 10_000))
+      }
+      let mean = try XCTUnwrap(gpu.linearBuffer)
+      return Array(UnsafeRawBufferPointer(start: mean.contents(), count: mean.length))
+    }
+    XCTAssertGreaterThan(Set(pictures[0]).count, 100)
+    for picture in pictures.dropFirst() { XCTAssertEqual(picture, pictures[0]) }
+  }
+
+  /// Who draws with a renderer that the GPU has stopped has to know, or the picture stays as it is for good.
+  func testAStoppedRendererSaysSo() throws {
+    let gpu = try SceneGPU(device: try XCTUnwrap(MTLCreateSystemDefaultDevice()))
+    func draw() throws { _ = try gpu.render(scene: .starter, camera: OrbitCamera(), selected: nil, pixelSize: SIMD2(64, 48)) }
+    for _ in 0..<5 { try draw() }
+    XCTAssertNoThrow(try gpu.finish())
+    XCTAssertNil(gpu.stopReason)
+    let told = OSAllocatedUnfairLock(initialState: 0)
+    gpu.onStop = { told.withLock { $0 += 1 } }
+    gpu.stop()
+    gpu.stop()
+    XCTAssertEqual(told.withLock { $0 }, 1)
+    XCTAssertNotNil(gpu.stopReason)
+    XCTAssertThrowsError(try gpu.finish())
+    XCTAssertThrowsError(try draw())
   }
 
   /// While a shutter is open, each sample has the objects somewhere else and the picture is their mean.

@@ -86,6 +86,26 @@ final class FireTrackTests: XCTestCase {
     XCTAssertEqual(stream.missing, 0)
   }
 
+  /// Pops sound in their own tick, as loud as they are, between 1 and 10 kHz, and the same from wherever one listens.
+  func testItCrackles() {
+    let still = [Float](repeating: 50, count: 1200)
+    var pops = [Float](repeating: 0, count: 1200)
+    for i in 0..<60 { pops[20 * i] = [0.2, 1, 2][i % 3] }
+    let track = FireTrack(seed: 3)
+    track.add(still, pops: pops, from: 0)
+    let whole = samples(track, from: 0, 1200 * 400), quiet = samples(self.track(still, seed: 3), from: 0, 1200 * 400)
+    let sound = zip(whole, quiet).map(-)
+    for i in 1..<60 {
+      let own = sound[(20 * i * 400)..<(20 * i * 400 + 800)].map(abs).max()!, loud = pops[20 * i] * FireTrack.pop
+      XCTAssert((0.3 * loud...1.05 * loud).contains(own), "pop \(i): \(own) of \(loud) Pa")
+      XCTAssertEqual(sound[((20 * i - 1) * 400)..<(20 * i * 400)].map(abs).max()!, 0, "silent before pop \(i)")
+    }
+    let measure = SoundMeasure(sound)
+    XCTAssertGreaterThan(measure.level(from: 1000, to: 10_000), measure.level(from: 20, to: 700) + 6)
+    print("MEASURED six pops a second: \(measure.level) dB")
+    for from in [8000, 8011, 160_450, 163_199] { XCTAssertEqual(samples(track, from: from, 5000), Array(whole[from..<from + 5000]), "from \(from)") }
+  }
+
   func testItIsHeardLateAndQuieterFarAway() {
     let heat = turbulent(seconds: 6, density: 9)
     func heard(_ far: Double, late: Double = 0, from: Double = 240) -> [Float] {
