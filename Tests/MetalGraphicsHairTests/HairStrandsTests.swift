@@ -1,4 +1,6 @@
+#if canImport(Metal)
 import Metal
+#endif
 import XCTest
 import simd
 @testable import MetalGraphicsHair
@@ -17,9 +19,11 @@ final class HairStrandsTests: XCTestCase {
       XCTAssertEqual($0[0], [0, -1, 0, 4e-5])
       XCTAssertEqual($0[4], [0, 5, 0, 2e-5])
     }
+#if canImport(Metal)
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice()), before = hairs.read { Array($0) }
     XCTAssertEqual(try hairs.buffer(on: device).length, 160)
     XCTAssertEqual(hairs.read { Array($0) }, before)
+#endif
   }
 
   func testOnlyWholeHairsOfSoundPointsAreTaken() {

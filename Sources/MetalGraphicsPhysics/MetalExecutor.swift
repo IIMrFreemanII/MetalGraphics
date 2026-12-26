@@ -2,11 +2,6 @@ import Foundation
 import Metal
 import os
 
-public enum ComputeError: Error {
-  case unavailable, allocation, invalidBatch
-  case failed(String)
-}
-
 /// CPU snapshot boundary for editing and baking. Serialize access to the single reusable slot.
 /// Metal functions must bounds-check their own input and write every output element.
 public final class BatchCompute: @unchecked Sendable {

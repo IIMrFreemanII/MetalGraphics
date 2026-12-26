@@ -148,7 +148,7 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   func hit(_ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
     guard let copies else { return hitPrototype(o, d) }
     if case .placed(let places) = copies {
-      let key = id as NSUUID
+      let key = id.key
       let rays = Self.copyRays.object(forKey: key) ?? {
         let box = localBounds, made = CopyRays(places, box.min, box.max)
         Self.copyRays.setObject(made, forKey: key)

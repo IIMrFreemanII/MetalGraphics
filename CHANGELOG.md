@@ -19,6 +19,15 @@ another one.
 
 The first version for apps in repositories of their own.
 
+### The library without Metal
+
+Scenes, assemblies, motion, physics, sound and an app's commands build on Linux, without Metal and without windows, and on a Mac with `MG_HEADLESS=1`
+([Headless.md](docs/Headless.md)). `Tools/headless.py` builds and tests that. `Packages/LinuxSupport` has what it needs of Apple's `simd`, `os`, `CryptoKit`,
+`Compression` and `Accelerate`. An app without windows serves its commands over MCP with `SessionServer`. For apps with windows nothing changes.
+
+New for all: `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
+on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers.
+
 ### Materials for a path tracer elsewhere
 
 `SceneMaterial.program(driven:)` gives the steps that the shader runs for a material's patterns, coat, grain and frost (`MaterialStep`), for a renderer

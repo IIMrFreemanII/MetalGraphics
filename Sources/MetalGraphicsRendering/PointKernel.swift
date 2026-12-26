@@ -3,15 +3,6 @@ import MetalGraphicsPhysics
 import simd
 
 public enum KernelDomain { case point, corner, edge, face }
-@attached(peer, names: suffixed(Kernel))
-public macro GeometryKernel(_ domain: KernelDomain) =
-  #externalMacro(module: "GeometryKernelPlugin", type: "GeometryMacro")
-
-@GeometryKernel(.point)
-public func bulge(_ p: inout KernelPoint, _ u: KernelControls) {
-  let offset = p[.activation] * u.amount
-  p.position = p.restPosition + p.restNormal * offset
-}
 
 /// A typed view is resolved once per operator. Constant defaults allocate no array.
 public enum Column<T: Sendable>: Sendable {

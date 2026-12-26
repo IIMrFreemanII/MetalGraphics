@@ -1,6 +1,4 @@
 import Foundation
-import Metal
-import os
 import simd
 
 public struct RigidPose: Sendable {
@@ -21,7 +19,7 @@ public struct RigidFrame: Sendable {
 public struct RigidPoseBuffer {
   public let version: UUID
   public let tick, count, offset: Int
-  public let buffer: any MTLBuffer
+  public let memory: KernelMemory
 }
 public struct RigidCheckpoint {
   fileprivate let version: UUID
@@ -43,17 +41,12 @@ public final class RigidWorld {
   public private(set) var rowCapacity: Int
   public private(set) var waitMilliseconds = 0.0
   public var allocatedBytes: Int { buffers.reduce(0) { $0 + $1.length } }
-  private let device: any MTLDevice
-  private let pipeline: any MTLComputePipelineState
-  private let queue: any MTL4CommandQueue
-  private let allocator: any MTL4CommandAllocator
-  private let table: any MTL4ArgumentTable
-  private let residency: any MTLResidencySet
-  private var buffers = [any MTLBuffer]()
+  private let program: KernelProgram
+  private var buffers = [KernelMemory]()
   public let driveCount: Int
   private let jointCount: Int
   private var ctl: UnsafeMutablePointer<UInt32> {
-    buffers[0].contents().assumingMemoryBound(to: UInt32.self)
+    buffers[0].contents.assumingMemoryBound(to: UInt32.self)
   }
   private var failed = false
 
@@ -73,20 +66,9 @@ public final class RigidWorld {
     self.duration = duration
     rowCapacity = initialCapacity
     jointCount = input.jointCount
-    guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeMTL4CommandQueue(),
-      let allocator = device.makeCommandAllocator()
-    else { throw ComputeError.unavailable }
-    self.device = device
-    self.queue = queue
-    self.allocator = allocator
-    pipeline = try BatchCompute.shared.preparedPipeline(
+    program = try KernelProgram(
       source: Self.narrowPhase + "\n" + Self.solver + "\n" + Self.scheduledDrives + "\n"
-        + Self.kernel, device: device
-    ).0
-    let layout = MTL4ArgumentTableDescriptor()
-    layout.maxBufferBindCount = 18
-    table = try device.makeArgumentTable(descriptor: layout)
-    residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
+        + Self.kernel, slots: 18)
     let n = count
     let header: [UInt32] = [
       0, 0, 0, UInt32(n), UInt32(initialCapacity), UInt32(jointCount),
@@ -98,7 +80,7 @@ public final class RigidWorld {
       let buffer = try allocate(max(length, values.count * MemoryLayout<T>.stride))
       if !values.isEmpty {
         values.withUnsafeBytes {
-          buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count)
+          buffer.contents.copyMemory(from: $0.baseAddress!, byteCount: $0.count)
         }
       }
       bind(buffer, at: buffers.count)
@@ -122,19 +104,18 @@ public final class RigidWorld {
     // Drive history is indexed by output tick like the pose prefix. A
     // rollback leaves the prefix untouched and overwrites its suffix.
     bind(try allocate(32 * driveCount * (duration + 1)), at: 16)
-    memset(buffers[16].contents(), 0, 32 * driveCount)
+    memset(buffers[16].contents, 0, 32 * driveCount)
     bind(try allocate(16 * schedule.padStorage), at: 17)
-    memset(buffers[17].contents(), 0, buffers[17].length)
+    memset(buffers[17].contents, 0, buffers[17].length)
     // Explicitly initialize the cold contact cache and tick-zero diagnostics.
-    for i in [8, 11, 12] { memset(buffers[i].contents(), 0, buffers[i].length) }
+    for i in [8, 11, 12] { memset(buffers[i].contents, 0, buffers[i].length) }
     indexEvents()
-    residency.commit()
   }
   // Stable within a tick. Each lane scans only the impulses due this step.
   private func indexEvents() {
     let order = (0..<(events.count / 2)).sorted { events[2 * $0 + 1].w < events[2 * $1 + 1].w }
-    let offsets = buffers[14].contents().assumingMemoryBound(to: UInt32.self)
-    let packed = buffers[6].contents().assumingMemoryBound(to: R4.self)
+    let offsets = buffers[14].contents.assumingMemoryBound(to: UInt32.self)
+    let packed = buffers[6].contents.assumingMemoryBound(to: R4.self)
     var k = 0
     for tick in 0...720 {
       offsets[tick] = UInt32(k)
@@ -158,7 +139,7 @@ public final class RigidWorld {
       throw ComputeError.invalidBatch
     }
     let slice = try poseBuffer(at: tick)
-    let p = (slice.buffer.contents() + slice.offset).assumingMemoryBound(to: R4.self)
+    let p = (slice.memory.contents + slice.offset).assumingMemoryBound(to: R4.self)
     let batch = try compute(indices.map { pose(p, $0) })
     guard !batch.isEmpty else { return }
     guard version == slice.version, through == tick, batch.count + events.count / 2 <= 65536 else {
@@ -174,27 +155,18 @@ public final class RigidWorld {
     let required = (events.count + append.count) * 16
     if buffers[6].length < required {
       bind(try allocate(max(required, buffers[6].length * 2)), at: 6)
-      residency.commit()
     }
     events += append
     indexEvents()
     version = UUID()
   }
-  private func allocate(_ bytes: Int) throws -> any MTLBuffer {
-    guard bytes <= 256 * 1024 * 1024,
-      let b = device.makeBuffer(length: max(16, bytes), options: .storageModeShared)
-    else { throw ComputeError.allocation }
-    return b
+  private func allocate(_ bytes: Int) throws -> KernelMemory {
+    guard bytes <= 256 * 1024 * 1024 else { throw ComputeError.allocation }
+    return try program.memory(bytes)
   }
-  private func bind(_ b: any MTLBuffer, at index: Int) {
-    if index == buffers.count {
-      buffers.append(b)
-    } else {
-      residency.removeAllocation(buffers[index])
-      buffers[index] = b
-    }
-    residency.addAllocation(b)
-    table.setAddress(b.gpuAddress, index: index)
+  private func bind(_ b: KernelMemory, at index: Int) {
+    if index == buffers.count { buffers.append(b) } else { buffers[index] = b }
+    program.bind(b, at: index)
   }
   private func resize(
     _ capacity: Int, from old: Int, previous: UnsafeRawPointer, counts: UnsafeRawPointer
@@ -202,7 +174,7 @@ public final class RigidWorld {
     let rows = try allocate(320 * count * capacity)
     let work = try allocate(8 * (count * capacity + jointCount))
     let slot = (through + 1) % 2
-    let dst = rows.contents() + slot * count * capacity * 160
+    let dst = rows.contents + slot * count * capacity * 160
     for i in 0..<count {
       let k = Int(counts.load(fromByteOffset: 4 * i, as: UInt32.self))
       if k > 0 {
@@ -211,22 +183,21 @@ public final class RigidWorld {
     }
     bind(rows, at: 9)
     bind(work, at: 10)
-    residency.commit()
     rowCapacity = capacity
     ctl[4] = UInt32(capacity)
   }
   private var counts: UnsafeMutableRawPointer {
-    buffers[8].contents() + 4 * count * (2 + (through + 1) % 2)
+    buffers[8].contents + 4 * count * (2 + (through + 1) % 2)
   }
   private var rows: UnsafeMutableRawPointer {
-    buffers[9].contents() + 160 * count * rowCapacity * ((through + 1) % 2)
+    buffers[9].contents + 160 * count * rowCapacity * ((through + 1) % 2)
   }
   public func checkpoint() -> RigidCheckpoint {
     RigidCheckpoint(
       version: version, tick: through, capacity: rowCapacity,
       contacts: Data(bytes: rows, count: 160 * count * rowCapacity),
       counts: Data(bytes: counts, count: 4 * count),
-      impulses: Data(bytes: buffers[11].contents(), count: buffers[11].length))
+      impulses: Data(bytes: buffers[11].contents, count: buffers[11].length))
   }
   public func restore(_ point: RigidCheckpoint) throws {
     guard point.version == version, point.tick <= through, !failed else {
@@ -234,8 +205,8 @@ public final class RigidWorld {
     }
     // Readers may still hold the old history. Fork its completed prefix.
     let next = try allocate(buffers[1].length)
-    next.contents().copyMemory(
-      from: buffers[1].contents(), byteCount: 64 * count * (point.tick + 1))
+    next.contents.copyMemory(
+      from: buffers[1].contents, byteCount: 64 * count * (point.tick + 1))
     let saved = through
     through = point.tick
     do {
@@ -250,11 +221,10 @@ public final class RigidWorld {
       throw error
     }
     bind(next, at: 1)
-    residency.commit()
     point.counts.copyBytes(
       to: counts.assumingMemoryBound(to: UInt8.self), count: point.counts.count)
     point.impulses.copyBytes(
-      to: buffers[11].contents().assumingMemoryBound(to: UInt8.self), count: point.impulses.count)
+      to: buffers[11].contents.assumingMemoryBound(to: UInt8.self), count: point.impulses.count)
     ctl[0] = UInt32(through)
     ctl[1] = 0
   }
@@ -265,45 +235,14 @@ public final class RigidWorld {
       let end = min(tick, through + max(16, min(720, 16384 / count)))
       ctl[1] = 0
       ctl[2] = UInt32(end)
-      allocator.reset()
-      guard let command = device.makeCommandBuffer() else { throw ComputeError.unavailable }
-      command.beginCommandBuffer(allocator: allocator)
-      command.useResidencySet(residency)
-      guard let encoder = command.makeComputeCommandEncoder() else {
-        command.endCommandBuffer()
-        throw ComputeError.unavailable
+      let start = DispatchTime.now().uptimeNanoseconds, times = (end - through + 15) / 16
+      do { try program.run(threads: min(128, program.widest), group: 128, times: times) } catch {
+        failed = true
+        throw error
       }
-      encoder.setComputePipelineState(pipeline)
-      encoder.setArgumentTable(table)
-      let width = min(128, pipeline.maxTotalThreadsPerThreadgroup)
-      for start in stride(from: through, to: end, by: 16) {
-        if start > through {
-          encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
-        }
-        encoder.dispatchThreadgroups(
-          threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
-          threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1))
-        dispatches += 1
-      }
-      encoder.endEncoding()
-      command.endCommandBuffer()
-      let options = MTL4CommitOptions()
-      let done = DispatchSemaphore(value: 0)
-      let failure = OSAllocatedUnfairLock(initialState: String?.none)
-      options.addFeedbackHandler { feedback in
-        let message = feedback.error?.localizedDescription
-        failure.withLock { $0 = message }
-        done.signal()
-      }
-      let start = DispatchTime.now().uptimeNanoseconds
-      queue.commit([command], options: options)
-      withExtendedLifetime(command) { done.wait() }
       waitMilliseconds += Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
       submissions += 1
-      if let message = failure.withLock({ $0 }) {
-        failed = true
-        throw ComputeError.failed(message)
-      }
+      dispatches += times
       through = Int(ctl[0])
       if ctl[1] == .max {
         failed = true
@@ -322,18 +261,18 @@ public final class RigidWorld {
   public func poseBuffer(at tick: Int) throws -> RigidPoseBuffer {
     try advance(to: tick)
     return RigidPoseBuffer(
-      version: version, tick: tick, count: count, offset: 64 * tick * count, buffer: buffers[1])
+      version: version, tick: tick, count: count, offset: 64 * tick * count, memory: buffers[1])
   }
   public func drive(_ index: Int, at tick: Int) throws -> RigidDriveSample {
     guard (0..<driveCount).contains(index) else { throw ComputeError.invalidBatch }
     try advance(to: tick)
-    let results = buffers[16].contents().assumingMemoryBound(to: R4.self)
+    let results = buffers[16].contents.assumingMemoryBound(to: R4.self)
     let i = 2 * (tick * driveCount + index)
     let impulse = results[i]
     let status = results[i + 1].x
-    let grip = buffers[15].contents().assumingMemoryBound(to: R4.self)[index * 4 + 3]
+    let grip = buffers[15].contents.assumingMemoryBound(to: R4.self)[index * 4 + 3]
     let pads = grip.y == 0 ? R4.zero :
-      buffers[17].contents().assumingMemoryBound(to: R4.self)[Int(grip.z) + tick]
+      buffers[17].contents.assumingMemoryBound(to: R4.self)[Int(grip.z) + tick]
     return RigidDriveSample(
       engaged: status == 1, broken: status < 0, impulse: R3(impulse.x, impulse.y, impulse.z),
       error: impulse.w, contactMask: pads.x.bitPattern, normalForce: pads.y,
@@ -344,13 +283,13 @@ public final class RigidWorld {
   public func body(_ index: Int, at tick: Int) throws -> RigidPose {
     guard (0..<count).contains(index) else { throw ComputeError.invalidBatch }
     let data = try poseBuffer(at: tick)
-    let p = (data.buffer.contents() + data.offset).assumingMemoryBound(to: R4.self)
+    let p = (data.memory.contents + data.offset).assumingMemoryBound(to: R4.self)
     return pose(p,index)
   }
   /// The tick from which a group is no longer held together, as far as it has been worked out.
   public func broken(_ group: UUID) -> Int? {
     guard let k = bonds.firstIndex(of: group) else { return nil }
-    let p = buffers[1].contents().assumingMemoryBound(to: R4.self), body = count - bonds.count + k
+    let p = buffers[1].contents.assumingMemoryBound(to: R4.self), body = count - bonds.count + k
     func isWhole(_ tick: Int) -> Bool { p[4 * count * tick + body].w > 0 }
     guard !isWhole(through) else { return nil }
     var from = 0, to = through
@@ -362,8 +301,8 @@ public final class RigidWorld {
   }
   public func evaluate(at tick: Int) throws -> RigidFrame {
     let data = try poseBuffer(at: tick)
-    let p = (data.buffer.contents() + data.offset).assumingMemoryBound(to: R4.self)
-    let stats = buffers[12].contents().assumingMemoryBound(to: R4.self)[tick]
+    let p = (data.memory.contents + data.offset).assumingMemoryBound(to: R4.self)
+    let stats = buffers[12].contents.assumingMemoryBound(to: R4.self)[tick]
     return RigidFrame(
       version: version, tick: tick, pairs: Int(stats.x), points: Int(stats.y), penetration: stats.z,
       jointError: stats.w,

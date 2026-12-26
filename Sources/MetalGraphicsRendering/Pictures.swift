@@ -8,32 +8,6 @@ import Metal
 import os
 import simd
 
-/// The numbers of a picture as its texture takes them, row by row from the top.
-public struct PicturePixels: Sendable {
-  /// How they are kept on the GPU.
-  public enum Layout: Sendable {
-    /// Display colours, and four plain numbers.
-    case color, plain
-    /// One number, 8 bits.
-    case single
-    /// One number, 16 bits.
-    case fine
-    /// Four half floats.
-    case light
-    public var bytes: Int {
-      switch self {
-      case .single: 1
-      case .fine: 2
-      case .color, .plain: 4
-      case .light: 8
-      }
-    }
-  }
-  public let width, height: Int
-  public let layout: Layout
-  public internal(set) var bytes: [UInt8]
-}
-
 /// Does short work on the GPU for a picture. Now and then macOS stops the GPU for up to 10 ms, and what it was doing is lost (docs/GPUStops.md). Then it is done again, up to
 /// twice, on a queue of its own: it is not known whether one that was stopped goes on.
 private func onGPU(_ work: (_ again: Bool) throws -> Void) throws {
@@ -46,35 +20,6 @@ private func onGPU(_ work: (_ again: Bool) throws -> Void) throws {
 }
 
 extension SceneImage {
-  /// The bytes of a PNG, JPEG, EXR, HDR or any other image file, kept as they are.
-  public init(file: Data, as role: Role) throws {
-    guard file.count <= 512 << 20 else { throw StudioError.invalid("An image file can have at most 512 MB.") }
-    let pixels = try Self.decode(file, role)
-    self.init(width: pixels.width, height: pixels.height, file: file, role: role, average: pixels.average)
-    guard valid else { throw StudioError.invalid("Unreadable image, or one above 16384 pixels.") }
-    // It is about to be shown, and reading it once is enough.
-    Self.read.setObject(Read(pixels), forKey: id as NSUUID, cost: pixels.bytes.count)
-  }
-
-  private final class Read {
-    let pixels: PicturePixels
-    init(_ pixels: PicturePixels) { self.pixels = pixels }
-  }
-  private nonisolated(unsafe) static let read: NSCache<NSUUID, Read> = {
-    let cache = NSCache<NSUUID, Read>()
-    cache.totalCostLimit = 256 << 20
-    return cache
-  }()
-  /// Its numbers, read from the file unless that was just done. Throws for a picture without one, whose numbers are its `pixels`.
-  public func pixelsOfFile() throws -> PicturePixels {
-    guard let file, let role else { throw StudioError.invalid("This picture has no file.") }
-    if let known = Self.read.object(forKey: id as NSUUID) {
-      Self.read.removeObject(forKey: id as NSUUID)
-      return known.pixels
-    }
-    return try Self.decode(file, role)
-  }
-
   private static let linear = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
   /// Reads light in a colour space, and numbers as they are without one.
   private static func reader(_ space: CGColorSpace?) -> CIContext {
@@ -167,30 +112,6 @@ extension SceneImage {
     var bytes = [UInt8](repeating: 0, count: values.count * 2)
     bytes.withUnsafeMutableBytes { vDSP_vfixru16(values, 1, $0.bindMemory(to: UInt16.self).baseAddress!, 1, count) }
     return PicturePixels(width: w, height: h, layout: .fine, bytes: bytes)
-  }
-}
-
-extension PicturePixels {
-  /// The average as a node gives it: display colours, plain numbers or, for a tilt, none.
-  var average: SIMD3<Float> {
-    var sum = SIMD3<Float>.zero, taken: Float = 0
-    // A few thousand places are enough for a colour that stands for the whole.
-    let step = max(1, Int((Double(width * height) / 4096).squareRoot()))
-    bytes.withUnsafeBytes { b in
-      for y in stride(from: step / 2, to: height, by: step) {
-        for x in stride(from: step / 2, to: width, by: step) {
-          let at = (y * width + x) * layout.bytes
-          switch layout {
-          case .single: sum += SIMD3(repeating: Float(b[at]) / 255)
-          case .fine: sum += SIMD3(repeating: Float(b.loadUnaligned(fromByteOffset: at, as: UInt16.self)) / 65535)
-          case .color, .plain: sum += SIMD3(Float(b[at]), Float(b[at + 1]), Float(b[at + 2])) / 255
-          case .light: sum += simd_clamp(SIMD3((0..<3).map { Float(Float16(bitPattern: b.loadUnaligned(fromByteOffset: at + $0 * 2, as: UInt16.self))) }), .zero, .one)
-          }
-          taken += 1
-        }
-      }
-    }
-    return taken > 0 ? sum / taken : [0.5, 0.5, 0.5]
   }
 }
 

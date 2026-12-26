@@ -11,16 +11,6 @@ import ProfilerRuntime
 #endif
 import simd
 
-/// `Profiler.zone` in a build with the profiler, else just the body.
-@inline(__always)
-func timed<R>(_ name: StaticString, _ body: () throws -> R) rethrows -> R {
-  #if MG_PROFILER
-  return try Profiler.zone(name, body)
-  #else
-  return try body()
-  #endif
-}
-
 struct RenderFailure: LocalizedError {
   let message: String
   init(_ message: String) { self.message = message }
@@ -63,36 +53,6 @@ private struct Instance {
   var state: SIMD4<Float>
 }
 
-public enum SceneShading: String, CaseIterable, Codable, Sendable { case lit, unlit, normals, wireframe, clay, solid, xray, meshlets, zebra, meanCurvature, gaussian, continuity
-
-  fileprivate var inspection: Bool { self == .solid || self == .wireframe || self == .xray || self == .meshlets || self == .zebra || self == .meanCurvature || self == .gaussian || self == .continuity }
-}
-
-/// The outline drawn around the selected objects and the one under the pointer, over the
-/// finished frame of every backend that traces the scene (not the inspection shadings, which
-/// mark them in their own colours). Colours are display sRGB with an opacity; widths are pixels
-/// of the frame. Where another object hides an outlined one, its line is `hiddenOpacity` as opaque.
-public struct SceneSelectionStyle: Equatable, Sendable {
-  /// The primary selection: the object the gizmo and the Inspector edit, and its parts.
-  public var primary: SIMD4<Float>
-  /// The rest of the selection.
-  public var others: SIMD4<Float>
-  public var hover: SIMD4<Float>
-  public var width: Float
-  public var hoverWidth: Float
-  public var hiddenOpacity: Float
-
-  public init(primary: SIMD4<Float> = [0.04, 0.52, 1, 1], others: SIMD4<Float>? = nil, hover: SIMD4<Float>? = nil,
-              width: Float = 4, hoverWidth: Float = 2, hiddenOpacity: Float = 0.35) {
-    self.primary = primary
-    self.others = others ?? SIMD4(primary.x * 0.62, primary.y * 0.62, primary.z * 0.62, primary.w)
-    self.hover = hover ?? SIMD4(primary.x, primary.y, primary.z, primary.w * 0.55)
-    self.width = width
-    self.hoverWidth = hoverWidth
-    self.hiddenOpacity = hiddenOpacity
-  }
-}
-
 /// `SelectionOutline.metal`'s uniforms.
 private struct OutlineUniforms {
   var inverseVP: simd_float4x4
@@ -102,26 +62,6 @@ private struct OutlineUniforms {
   var hover: SIMD4<Float>
   var widths: SIMD4<Float>
   var counts: SIMD4<UInt32>
-}
-
-public struct SceneDrawOptions: Equatable, Sendable {
-  public var shading: SceneShading
-  public var studio = StudioSettings()
-  public var grid: Bool
-  /// nil draws no outline.
-  public var selection: SceneSelectionStyle? = SceneSelectionStyle()
-  /// The mesh that is worked on by hand: its edges and what is picked of it.
-  public var marks: SceneMarks?
-  /// Objects that are not drawn and cast no shadow or reflection. They stay in the scene, so hiding and
-  /// showing them prepares no geometry again.
-  public var hidden: Set<UUID> = []
-  /// Whether a path-traced sample is added to the ones before it although the objects or the camera have moved: how
-  /// a picture is taken while its shutter is open. Objects that bend, and other objects, begin it again.
-  public var blends = false
-  public init(shading: SceneShading = .lit, grid: Bool = true) {
-    self.shading = shading
-    self.grid = grid
-  }
 }
 
 /// Objects that move together, traced as one structure with one geometry per object.
@@ -2518,69 +2458,6 @@ private struct MeshletStreams: @unchecked Sendable {
 }
 
 /// What the GPU cuts relief from, and where its share of the geometry begins in each stream.
-extension SceneObject {
-  /// Whether `applyingRelief` has something to apply.
-  public var hasRelief: Bool { assembly == nil && material.relief != nil && (material.graph?.heightSpan ?? 0) > 0 }
-
-  /// The object with its relief made into a mesh of its own, at most `limit` triangles. Its material no
-  /// longer has a height, which would shade the same relief twice.
-  public func applyingRelief(limit: Int = 1_000_000) throws -> SceneObject {
-    guard assembly == nil, rig == nil, deformation == nil else { throw StudioError.invalid("Only an object with a shape of its own can have relief applied.") }
-    guard hasRelief, var graph = material.graph, let surface = graph.nodes.firstIndex(where: { $0.kind.isSurface }) else {
-      throw StudioError.invalid("This material has no relief to apply.")
-    }
-    guard let device = MTLCreateSystemDefaultDevice() else { throw StudioError.invalid("No GPU.") }
-    let gpu = try SceneGPU(device: device)
-    gpu.reliefPolicy = ReliefPolicy(limit: limit)
-    var options = SceneDrawOptions(grid: false)
-    options.studio.mode = .realtime
-    let frame = try gpu.render(scene: RenderScene(objects: [self], lights: []), camera: OrbitCamera(target: .zero, distance: 1, yaw: 0, pitch: 0),
-                               selected: nil, options: options, pixelSize: [16, 16])
-    guard frame.readyEvent?.wait(untilSignaledValue: frame.readyValue, timeoutMS: 60_000) != false, let cut = gpu.cutSurface(id) else {
-      throw StudioError.invalid("The relief could not be cut.")
-    }
-    // Pieces repeat the points along their borders, and folds leave triangles without area.
-    var seen = [StudioVertex: UInt32](), points = [SIMD3<Float>](), normals = points, uv = [SIMD2<Float>]()
-    seen.reserveCapacity(cut.points.count)
-    let ids = cut.points.indices.map { i -> UInt32 in
-      let v = StudioVertex(cut.points[i], cut.normals[i], cut.uv[i])
-      if let old = seen[v] { return old }
-      seen[v] = UInt32(points.count)
-      points.append(cut.points[i])
-      normals.append(cut.normals[i])
-      uv.append(cut.uv[i])
-      return UInt32(points.count - 1)
-    }
-    var corners = [UInt32]()
-    corners.reserveCapacity(cut.indices.count)
-    for t in stride(from: 0, to: cut.indices.count, by: 3) {
-      let a = ids[Int(cut.indices[t])], b = ids[Int(cut.indices[t + 1])], c = ids[Int(cut.indices[t + 2])]
-      if points[Int(a)] != points[Int(b)], points[Int(b)] != points[Int(c)], points[Int(a)] != points[Int(c)] { corners += [a, b, c] }
-    }
-    var used = [UInt32](repeating: .max, count: points.count), kept = [Int]()
-    for i in corners.indices {
-      let old = Int(corners[i])
-      if used[old] == .max { used[old] = UInt32(kept.count); kept.append(old) }
-      corners[i] = used[old]
-    }
-    var out = self
-    out.mesh = try SceneMesh(positions: kept.map { points[$0] }, normals: kept.map { normals[$0] }, uv: kept.map { uv[$0] },
-                             indices: corners, copies: mesh?.copies)
-    out.shape = .mesh
-    out.generator = nil
-    graph.nodes[surface].inputs["height"] = nil
-    var live: Set<String> = []
-    var next = graph.nodes.filter { $0.kind == .output }.map(\.id)
-    while let id = next.popLast() {
-      if live.insert(id).inserted { next += graph.nodes.first { $0.id == id }?.inputs.values.map { $0 } ?? [] }
-    }
-    graph.nodes.removeAll { !live.contains($0.id) }
-    out.material.relief = nil
-    out.material = try graph.resolve(out.material)
-    return out
-  }
-}
-
 private struct ReliefBuffers {
   let seeds, triangles, pieces, patches, creases, nearby: any MTLBuffer
   let vertices, indices, remap, local, batches: Int

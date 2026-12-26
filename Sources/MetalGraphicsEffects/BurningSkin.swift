@@ -1,5 +1,4 @@
 import Foundation
-import Metal
 import simd
 
 /// The skin of a solid thing that can burn: points all over it, one in each cell of its field that the surface goes through. Fire keeps for each of them how hot the wood under it
@@ -22,7 +21,7 @@ public final class BurningSkin: Equatable, Sendable {
   public let cubes: [UInt32]
   /// Square metres in all.
   public let area: Float
-  private let textures = GridTextures()
+  let textures = GridTextures()
 
   public init(_ field: SolidField) throws {
     let n = field.count, m = n &- 1, d = field.distances
@@ -98,26 +97,6 @@ public final class BurningSkin: Equatable, Sendable {
       if best == nil || far < best!.1 { best = (k, far) }
     } } }
     return best?.0
-  }
-
-  /// `cubes` for shaders, made once for each GPU. Cubes up to two away from the skin have the point that is nearest to them, so that every place near it finds some.
-  public func texture(on device: any MTLDevice) throws -> any MTLTexture { try textures.texture(on: device, field.count &- 1, .r32Uint, spread()) }
-  private func spread() -> [UInt32] {
-    let m = field.count &- 1
-    func far(_ v: SIMD3<Int>) -> Int { v.x * v.x + v.y * v.y + v.z * v.z }
-    var around = [SIMD3<Int>]()
-    for z in -2...2 { for y in -2...2 { for x in -2...2 where (x, y, z) != (0, 0, 0) { around.append([x, y, z]) } } }
-    around.sort { far($0) < far($1) }
-    var all = cubes
-    cubes.withUnsafeBufferPointer { cubes in
-      all.withUnsafeMutableBufferPointer { all in
-        for step in around { for z in max(0, -step.z)..<min(m.z, m.z - step.z) { for y in max(0, -step.y)..<min(m.y, m.y - step.y) {
-          let from = m.x * (y + m.y * z), to = from + step.x + m.x * (step.y + m.y * step.z)
-          for x in max(0, -step.x)..<max(max(0, -step.x), min(m.x, m.x - step.x)) where cubes[from + x] != 0 && all[to + x] == 0 { all[to + x] = cubes[from + x] }
-        } } }
-      }
-    }
-    return all
   }
 }
 

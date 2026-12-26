@@ -83,7 +83,7 @@ extension WholeGrid {
       var moved = [[(Int32, C2)]](repeating: [], count: patches.count)
       moved.withUnsafeMutableBufferPointer { p in
         nonisolated(unsafe) let p = p
-        DispatchQueue.concurrentPerform(iterations: patches.count) { i in p[i] = Patch(me, patches[i], near, held).smoothed() }
+        DispatchQueue.concurrentPerform(iterations: patches.count) { [patches, near] i in p[i] = Patch(me, patches[i], near, held).smoothed() }
       }
       var by = [Int32: C2]()
       for (k, d) in moved.joined() { by[k] = d }

@@ -1,82 +1,36 @@
 import Foundation
-import Metal
 import MetalGraphicsPhysics
-import os
 import simd
 
 /// Immutable Metal columns and one reusable scratch output. A tick publishes
 /// an immutable palette snapshot, also used by CPU picking and pose baking.
 /// Access is serialized by the document clock.
 final class CrowdKernel {
-  private let queue: any MTL4CommandQueue
-  private let pipeline: any MTLComputePipelineState
-  private let table: any MTL4ArgumentTable
-  private let allocator: any MTL4CommandAllocator
-  private let command: any MTL4CommandBuffer
-  private let residency: any MTLResidencySet
-  private let buffers: [any MTLBuffer]
+  private let program: KernelProgram
+  private let buffers: [KernelMemory]
   private let count: Int
   private let terrain, rise: Float
   private let gait: [SIMD4<Float>]
   private var corrected = [Int]()
-  private let gate = DispatchSemaphore(value: 0)
-  private let feedback = OSAllocatedUnfairLock(initialState: (String?.none, 0.0))
-  private(set) var milliseconds = 0.0
+  var milliseconds: Double { program.milliseconds }
   var bytes: Int { buffers.reduce(0) { $0 + $1.length } }
   init(_ plan: CrowdPlan, _ settings: CrowdSettings, surface: CrowdSurface? = nil) throws {
     terrain = surface == nil ? settings.ground.code : 4
     rise = settings.elevation
     gait = plan.gait
-    guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeMTL4CommandQueue(),
-      let allocator = device.makeCommandAllocator(), let command = device.makeCommandBuffer()
-    else { throw ComputeError.unavailable }
-    self.queue = queue
-    self.command = command
-    self.allocator = allocator
     count = plan.paths.count
-    pipeline = try BatchCompute.shared.preparedPipeline(source: Self.source, device: device).0
-    let layout = MTL4ArgumentTableDescriptor()
-    layout.maxBufferBindCount = 10
-    table = try device.makeArgumentTable(descriptor: layout)
-    residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
-    var list = [any MTLBuffer]()
-    for column in [plan.paths, plan.gait, plan.windows, plan.pushes] {
-      guard
-        let b = column.withUnsafeBytes({
-          device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
-        })
-      else { throw ComputeError.allocation }
-      list.append(b)
-    }
-    for length in [16, count * 12 * 64, count * 16, count * 48] {
-      guard let b = device.makeBuffer(length: length, options: .storageModeShared) else {
-        throw ComputeError.allocation
-      }
-      list.append(b)
-    }
-    let terrainData = surface?.data ?? [SIMD4<Float>.zero]
-    guard
-      let terrainBuffer = terrainData.withUnsafeBytes({
-        device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)
-      })
-    else { throw ComputeError.allocation }
-    list.append(terrainBuffer)
-    guard let nav = device.makeBuffer(length: count * 32, options: .storageModeShared) else {
-      throw ComputeError.allocation
-    }
-    memset(nav.contents(), 0, count * 32)
-    list.append(nav)
-    for (i, b) in list.enumerated() {
-      residency.addAllocation(b)
-      table.setAddress(b.gpuAddress, index: i)
-    }
-    memset(list[7].contents(), 0, count * 48)
-    residency.commit()
-    buffers = list
+    let program = try KernelProgram(source: Self.source, slots: 10)
+    var list = try [plan.paths, plan.gait, plan.windows, plan.pushes].map { try program.memory($0) }
+    for length in [16, count * 12 * 64, count * 16, count * 48] { list.append(try program.memory(length)) }
+    list.append(try program.memory(surface?.data ?? [SIMD4<Float>.zero]))
+    list.append(try program.memory(count * 32))
+    for i in [7, 9] { memset(list[i].contents, 0, list[i].length) }
+    for (i, b) in list.enumerated() { program.bind(b, at: i) }
+    (self.program, buffers) = (program, list)
   }
   func setWindows(_ values: [SIMD4<Float>]) {
     values.withUnsafeBytes { src in
-      buffers[2].contents().copyMemory(from: src.baseAddress!, byteCount: src.count)
+      buffers[2].contents.copyMemory(from: src.baseAddress!, byteCount: src.count)
     }
   }
   private var routed = [Int]()
@@ -85,7 +39,7 @@ final class CrowdKernel {
       [SkinMatrix], [SkinMatrix], [SIMD4<Float>]
     )
   {
-    let nav = buffers[9].contents().assumingMemoryBound(to: SIMD4<Float>.self)
+    let nav = buffers[9].contents.assumingMemoryBound(to: SIMD4<Float>.self)
     for k in routed { nav[k * 2] = .zero }
     routed.removeAll(keepingCapacity: true)
     let time = Float(tick) / 120
@@ -98,7 +52,7 @@ final class CrowdKernel {
       nav[2 * k] = [p.x, p.y, d.x, d.y]
       nav[2 * k + 1] = [a.x, a.y, b.x, b.y]
     }
-    let body = buffers[7].contents().assumingMemoryBound(to: SIMD4<Float>.self)
+    let body = buffers[7].contents.assumingMemoryBound(to: SIMD4<Float>.self)
     for i in corrected {
       body[i * 3] = .zero
       body[i * 3 + 1] = .zero
@@ -116,41 +70,17 @@ final class CrowdKernel {
         f.stress, Float(response.begin) / 120 - 0.25, Float(response.end) / 120 + 0.4, 1,
       ]
     }
-    buffers[4].contents().storeBytes(
+    buffers[4].contents.storeBytes(
       of: SIMD4<Float>(Float(tick) / 120, Float(count), terrain, rise), as: SIMD4<Float>.self)
-    allocator.reset()
-    command.beginCommandBuffer(allocator: allocator)
-    command.useResidencySet(residency)
-    guard let encoder = command.makeComputeCommandEncoder() else {
-      command.endCommandBuffer()
-      throw ComputeError.unavailable
-    }
-    encoder.setComputePipelineState(pipeline)
-    encoder.setArgumentTable(table)
-    encoder.dispatchThreads(
-      threadsPerGrid: MTLSize(width: count, height: 1, depth: 1),
-      threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
-    encoder.endEncoding()
-    command.endCommandBuffer()
-    let options = MTL4CommitOptions()
-    options.addFeedbackHandler { [feedback, gate] f in
-      let result = (f.error?.localizedDescription, (f.gpuEndTime - f.gpuStartTime) * 1000)
-      feedback.withLock { $0 = result }
-      gate.signal()
-    }
-    queue.commit([command], options: options)
-    gate.wait()
-    let (error, ms) = feedback.withLock { $0 }
-    if let error { throw ComputeError.failed(error) }
-    milliseconds = ms
-    let raw = buffers[5].contents().assumingMemoryBound(to: SkinMatrix.self)
+    try program.run(threads: count, group: 64)
+    let raw = buffers[5].contents.assumingMemoryBound(to: SkinMatrix.self)
     return (
       Array(UnsafeBufferPointer(start: raw, count: distant * 12)),
       Array(
         UnsafeBufferPointer(start: raw.advanced(by: distant * 12), count: (count - distant) * 12)),
       Array(
         UnsafeBufferPointer(
-          start: buffers[6].contents().assumingMemoryBound(to: SIMD4<Float>.self), count: count))
+          start: buffers[6].contents.assumingMemoryBound(to: SIMD4<Float>.self), count: count))
     )
   }
 
