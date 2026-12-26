@@ -273,11 +273,6 @@ private struct TimingState {
   }
 }
 
-/// What to say about work that the GPU did not finish: the system only gives a number.
-private func explain(_ error: any Error) -> String {
-  (error as? MTL4CommandQueueError)?.code == .timeout ? "macOS stopped the GPU: its work took too long." : error.localizedDescription
-}
-
 /// Metal 4 rasterization and hardware ray-traced directional shadows. Drive one instance
 /// from a single rendering thread. Returned frames remain valid across subsequent submissions.
 public final class SceneGPU {
@@ -1127,7 +1122,7 @@ public final class SceneGPU {
         Profiler.gpuPass("scene", start: ticks(feedback.gpuStartTime), end: ticks(feedback.gpuEndTime), window: 0)
       }
       #endif
-      let failure = feedback.error.map { explain($0) }
+      let failure = feedback.error.map { whyStopped($0) }
       let callback = timing.withLock { state -> (@Sendable () -> Void)? in
         if let failure { return state.stop(failure) }
         guard elapsed > 0 else { return nil }

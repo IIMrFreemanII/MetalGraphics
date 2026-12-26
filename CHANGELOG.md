@@ -31,7 +31,9 @@ was lifted off and is let go over its own card goes back to where it was. `NodeG
 is in memory. `EffectMemory.isFull(since:)` says when another picture would push out one of those just made, `wait()` waits until all is packed, and
 `packedBytes` says how full it is, whatever its unpacked copies take. A full
 memory lets go of unpacked copies before pictures, and whole airs take a quarter of it instead of half, so that it holds more of the timeline.
-`AirSolver.isBusy` says that the next step would wait for the GPU. For effects that are made node by node, `EffectGraph.showsNothing` says that a graph has no
+`AirSolver.isBusy` says that the next step would wait for the GPU, and `EffectTrack.isAtWork` that it is not through with what it has. `AirVolume.finish()` waits
+until a picture is made and throws when macOS stopped the GPU before that; `isWhole` says the same without waiting, `EffectTrack.lost` has the ticks whose pictures are to be made again
+and `AirSolver.stopReason` the words. `EffectTrack.solver` is another one after a stop. For effects that are made node by node, `EffectGraph.showsNothing` says that a graph has no
 recipe yet because nothing leads to Output. The nodes of `EffectGraph.smoke`, `.fire` and `.campfire` lie in columns that are centred on the tallest.
 
 ### One graph for effects and operations
@@ -386,6 +388,9 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - A path-traced sample is worked out in pieces of a few milliseconds, between which other work gets the GPU: when macOS stops one, it more often loses only itself, instead of
   resetting the GPU under every app. The picture is the same, and as fast. Such stops did not become rarer by it: they most likely come from the state that the Mac's GPU is in, and
   end when the Mac is restarted. What is known, and how to look: `docs/GPUStops.md`.
+- Once macOS had stopped the GPU, an effect's air stood still for good, and its track gave the system's "MTL4CommandQueueErrorDomain error 1". What had been lost could stay in memory
+  or get to the disk as if it were a picture. `EffectTrack` now goes on by itself from the last air that is whole, at most a second of the timeline before while that is in memory, and
+  makes the lost pictures again, to the bit as without a stop. `AirMover` takes up its work again, too.
 - A height map that was being read when macOS stopped the GPU could come out flat, and a sky black, without a word. They are read again now, up to twice, and so are the smaller sizes of any
   picture, which failed with "Image allocation failed." When all three tries are lost, `SceneImage(file:as:)` or the renderer that shows the picture throws "The GPU could not read this
   picture in 3 tries." Which calls of Core Image say nothing about a stop, for apps that use it: `docs/GPUStops.md`.

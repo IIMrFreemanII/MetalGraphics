@@ -60,6 +60,9 @@ scene.smoke = [SceneSmoke(id: id, volume: track.shown!.volume, look: recipe.look
   nothing out. Note `memory.now` when it begins: once `memory.isFull(since:)` that moment, the next picture would push out one of its own. It then begins to
   pack what is not packed yet, so call `memory.wait()` and ask again before stopping. `track.solver.isBusy` says that the GPU is so far behind that
   another step would wait for it: whoever holds a lock comes back later instead.
+- **When macOS stops the GPU** ([GPUStops.md](GPUStops.md)), the track goes on from the last whole air and makes the lost pictures again, with the same result. Until that is
+  known, a picture may hold nothing worth showing. For the screen that does not matter, for the next one is right. A file needs `shown.volume.finish()`, which throws then: ask for the
+  tick again. After the last picture call `finish()`, and `prepare(_:)` for the ticks in `lost`. `isAtWork` says whether `finish()` would have to wait.
 
 **An open shutter:** a picture made with `volume(moves: true)` knows how fast its air goes, and `AirMover.moved(_:by:)` shows it a little earlier or later
 without another step. Smoke and light stay as much as they were.

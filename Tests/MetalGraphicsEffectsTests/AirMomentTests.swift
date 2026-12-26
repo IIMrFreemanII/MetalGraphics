@@ -161,6 +161,33 @@ final class AirMomentTests: XCTestCase {
     XCTAssertThrowsError(try mover.moved(same, by: 0.01))
   }
 
+  /// A picture that was lost when macOS stopped the GPU says so. Those before it are whole, and so are those that are made later.
+  func testAPictureThatTheGPUWasStoppedAtSaysSo() throws {
+    let box = try AirBox(size: [2, 1, 1], cell: 1.0 / 64), mover = try AirMover(on: device), air = try AirSolver(box, on: device)
+    let volume = try AirVolume(box, on: device, density: { max(0, 1 - simd_distance($0, [-0.45, 0.5, 0]) / 0.2) }, speed: { _ in [4, 0, -2] })
+    defer { AirWork.stops.withLock { $0 = [] } }
+    func stop(after pieces: Int) { AirWork.stops.withLock { $0 = [pieces] } }
+    XCTAssertNoThrow(try volume.finish())
+    stop(after: 1)
+    let first = try mover.moved(volume, by: 0.01), lost = try mover.moved(volume, by: 0.01)
+    XCTAssertThrowsError(try lost.finish()) { XCTAssertEqual($0.localizedDescription, "macOS stopped the GPU: its work took too long.") }
+    let next = try mover.moved(volume, by: 0.01)
+    for picture in [first, next] { XCTAssertNoThrow(try picture.finish()) }
+    XCTAssertEqual([volume, first, lost, next].map(\.isWhole), [true, true, false, true])
+    XCTAssertEqual(try cells(next), try cells(first))
+    XCTAssertGreaterThan(try middle(next).sum, 1)
+
+    try step(air, 1, fuel: nil)
+    let whole = try air.volume()
+    stop(after: 1)
+    try step(air, 2, fuel: nil)
+    XCTAssertThrowsError(try air.volume().finish())
+    XCTAssertNoThrow(try whole.finish())
+    XCTAssertEqual(air.stopReason, "macOS stopped the GPU: its work took too long.")
+    XCTAssertThrowsError(try step(air, 3, fuel: nil))
+    XCTAssertFalse(air.isBusy, "nobody waits for what does not come")
+  }
+
   /// A flame is a cell or two thick with cold air beside it, and its light goes with a high power of how hot it is. It shines as much between cells as in one.
   func testAThinFlameShinesAsMuchWhereverItGoes() throws {
     let box = try AirBox(size: [1, 1, 1], cell: 1.0 / 32), mover = try AirMover(on: device)
