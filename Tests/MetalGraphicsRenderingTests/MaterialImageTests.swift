@@ -166,6 +166,63 @@ final class MaterialImageTests: XCTestCase {
     }
   }
 
+  /// Now and then macOS stops the GPU, and what it was doing is lost (docs/GPUStops.md). What that leaves behind is never taken for the picture.
+  func testAPictureLostOnTheGPUIsReadAgain() throws {
+    var sky = Data("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 16\n".utf8)
+    for i in 0..<128 { sky.append(contentsOf: [UInt8(i), 255 - UInt8(i), 90, 130]) }
+    for (file, role) in [(try XCTUnwrap(Self.bumps(64).file), SceneImage.Role.height), (sky, .light)] {
+      let picture = try SceneImage.decode(file, role).bytes
+      for lost in 1...3 {
+        var tries = [(at: ContinuousClock.Instant, with: CIContext)]()
+        let read = Result {
+          try SceneImage.decode(file, role) { image, context, target in
+            tries.append((.now, context))
+            guard tries.count <= lost else { return try SceneImage.draw(image, context, target) }
+            try SceneImage.draw(CIImage(color: .red).cropped(to: image.extent), context, target)
+            throw CocoaError(.featureUnsupported)
+          }
+        }
+        XCTAssertEqual(tries.count, min(lost + 1, 3))
+        for (one, next) in zip(tries, tries.dropFirst()) {
+          XCTAssertGreaterThan(next.at - one.at, .milliseconds(10), "Two tries could fall into one stop.")
+          XCTAssertFalse(next.with === one.with)
+        }
+        if lost < 3 {
+          XCTAssertTrue(try read.get().bytes == picture, "\(role), lost \(lost) times")
+        } else {
+          XCTAssertThrowsError(try read.get()) { XCTAssertEqual($0.localizedDescription, "The GPU could not read this picture in 3 tries.") }
+        }
+      }
+    }
+  }
+
+  /// The smaller sizes of a picture are made on the GPU, too.
+  func testSmallerSizesLostOnTheGPUAreMadeAgain() throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice()), image = try Self.bumps(64)
+    func middle(_ store: PictureStore) throws -> [UInt16] {
+      var sizes = [UInt16](repeating: 0, count: 64)
+      try store.textures([image], device)[0].getBytes(&sizes, bytesPerRow: 16, from: MTLRegionMake2D(0, 0, 8, 8), mipmapLevel: 3)
+      return sizes
+    }
+    let whole = try middle(PictureStore())
+    XCTAssertGreaterThan(Set(whole).count, 1)
+    for lost in 1...3 {
+      let store = PictureStore()
+      var tries = 0
+      store.isDone = { work in
+        tries += 1
+        return work.status == .completed && tries > lost
+      }
+      let sizes = Result { try middle(store) }
+      XCTAssertEqual(tries, min(lost + 1, 3))
+      if lost < 3 {
+        XCTAssertEqual(try sizes.get(), whole)
+      } else {
+        XCTAssertThrowsError(try sizes.get()) { XCTAssertEqual($0.localizedDescription, "The GPU could not read this picture in 3 tries.") }
+      }
+    }
+  }
+
   func testAPictureIsOnTheGPUOnce() throws {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice()), image = try Self.quarters(256, 128)
     let first = try PictureStore.shared.textures([image], device)[0], second = try PictureStore.shared.textures([image], device)[0]
