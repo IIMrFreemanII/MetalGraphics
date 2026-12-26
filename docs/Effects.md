@@ -51,6 +51,7 @@ scene.smoke = [SceneSmoke(id: id, volume: track.shown!.volume, look: recipe.look
   told something else.
 - **`EffectMemory`** keeps the pictures that were shown, packed without loss to about a seventh, and the whole air once a second. What is not kept is
   worked out from the nearest whole air before it. When it is full, the pictures that were not shown for longest go first. Whole airs take at most a quarter.
+  `bytes` is what it takes now. For a gauge use `packedBytes`: unpacked copies fill the memory early on, but go as soon as there is something to keep.
 - **`EffectStore`** keeps pictures on disk under the same names, for the next render, also after a restart. Files are written in the background. Over its limit
   those used longest ago go first, and it takes no more when less than 10 GB would stay free (`isFull`). It holds pictures, not whole airs: a film that goes
   on beyond what is there works its air out from the start.

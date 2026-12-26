@@ -212,6 +212,35 @@ final class EffectTrackTests: XCTestCase {
     XCTAssertEqual(track.steps, 80)
   }
 
+  func testHowFullTheMemoryIsRisesUntilNothingFitsAnyMore() throws {
+    let input = input(), memory = EffectMemory(limit: 150_000_000), track = try EffectTrack(box, on: device, memory: memory)
+    XCTAssertEqual(memory.packedBytes, 0)
+    var full = [Double](), taken = [Double]()
+    for tick in 1..<2000 {
+      if memory.isFull(since: 0) {
+        memory.wait()
+        if memory.isFull(since: 0) { break }
+      }
+      XCTAssertTrue(try track.prepare(tick, input: input))
+      full.append(Double(memory.packedBytes) / Double(memory.limit))
+      taken.append(Double(memory.bytes) / Double(memory.limit))
+    }
+    let half = full.count / 2
+    note(String(format: "%d pictures: %.2f of the memory at half of them, where %.2f is taken, and %.2f at the last", full.count, full[half], taken[half], full.last!))
+    // The unpacked copies fill it early on. How full it is follows the pictures.
+    XCTAssertLessThan(full[half], 0.7)
+    XCTAssertGreaterThan(full[half], 0.3)
+    XCTAssertLessThanOrEqual(full.max()!, 1)
+    // That the last ones are packed changes little of it.
+    let packed = memory.packedBytes
+    XCTAssertEqual(Double(packed) / Double(memory.limit), full.last!, accuracy: 0.05)
+    // It is full when there is no room for the next picture beside the one that is shown.
+    try track.go(to: full.count, input: input)
+    XCTAssertGreaterThan(packed + 2 * track.shown!.volume.bytes, memory.limit * 97 / 100)
+    memory.clear()
+    XCTAssertEqual(memory.packedBytes, 0)
+  }
+
   func testAFullMemorySaysSoBeforeWhatWasJustMadeHasToGo() throws {
     let input = input(), memory = EffectMemory(limit: 60_000_000), track = try EffectTrack(box, on: device, memory: memory)
     // What was there before may go.

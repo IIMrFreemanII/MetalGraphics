@@ -107,6 +107,12 @@ public final class EffectMemory {
   /// Bytes that all of it may take.
   public let limit: Int
   public var bytes: Int { pictureBytes + airBytes }
+  /// How full it is, in bytes: what all of it takes once every picture is packed. One that is not yet counts as if it came out like the last one that was. The unpacked copy of a packed
+  /// picture does not count, for it goes first when room is needed.
+  public var packedBytes: Int {
+    takeIn()
+    return pictures.values.reduce(airBytes) { $0 + ($1.packed?.count ?? (packs ? Int(Double($1.size) * share) : $1.size)) }
+  }
   /// How many pictures it has.
   public var count: Int { pictures.count }
 
@@ -117,6 +123,8 @@ public final class EffectMemory {
   private var pictureBytes = 0, airBytes = 0, loose = 0, uses = 0
   /// What the last picture took that was put in.
   private var last = 0
+  /// What was left of the last picture that was packed, as a share of its size.
+  private var share = 1.0 / 7
   /// What the steps found out. It stays when all else goes, for a fire is heard by all that burnt before.
   private var found = [AirName: AirSolver.State]()
   private struct Weak { weak var track: EffectTrack? }
@@ -217,6 +225,7 @@ public final class EffectMemory {
         drop(name)
         continue
       }
+      share = Double(data.count) / Double(max(pictures[name]!.size, 1))
       pictureBytes += data.count - pictures[name]!.size
       (pictures[name]!.packed, pictures[name]!.volume, pictures[name]!.isPacking) = (data, nil, false)
     }
