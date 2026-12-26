@@ -2603,8 +2603,8 @@ static bool wander(thread Hit& h,Mat m,thread float3& weight,thread uint& seed,W
  return false;
 }
 
-kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
- uint2 sz=uint2(output.get_width(),output.get_height());
+kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant uint2& from [[buffer(17)]],texture2d<float,access::write> output [[texture(0)]],uint2 at [[thread_position_in_grid]]) {
+ uint2 xy=from+at, sz=uint2(output.get_width(),output.get_height());
  uint idx=xy.y*sz.x+xy.x;
  uint sample=c.sampleInfo.x;
  uint seed=(idx*2654435761u)^(sample*2246822519u)^c.sampleInfo.z;

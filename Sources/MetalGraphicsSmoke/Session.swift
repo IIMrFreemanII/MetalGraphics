@@ -136,20 +136,17 @@ public final class SmokeSession: @unchecked Sendable {
 
   public func perf(duration: Double) async throws -> AutomationValue { try await call("perf", ["duration": .number(duration)]) }
 
-  /// Polls `read` until it equals `wanted` (`timeout` seconds; in memory, of the app's own time).
+  /// Polls `read` until it equals `wanted`, for `timeout` seconds (`Patience`).
   public func eventually<T: Equatable & Sendable>(
     _ message: String, timeout: Double = 2, equals wanted: T, _ read: () async throws -> T
   ) async throws {
-    let inMemory = context.backend == .inProcess
-    let start = ProcessInfo.processInfo.systemUptime
-    var ticks = 0
+    var patience = Patience(timeout, context)
     var last: T
     repeat {
       last = try await read()
       if last == wanted { return }
-      await driver.tick()
-      ticks += 1
-    } while inMemory ? Double(ticks) / 60 < timeout : ProcessInfo.processInfo.systemUptime - start < timeout
+      await patience.tick(driver)
+    } while !patience.isOver
     throw SmokeFailure("\(message): still \(last), expected \(wanted)")
   }
 
@@ -171,5 +168,28 @@ public final class SmokeSession: @unchecked Sendable {
 
   static func fileName(_ text: String) -> String {
     String(text.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "-" })
+  }
+}
+
+/// How long a check waits for something. In memory the frames of the app's own time go by far faster than a second takes, and what the app works
+/// out in the background needs real time: there it waits until both are over.
+struct Patience {
+  private let timeout: Double, inMemory: Bool
+  private let start = ProcessInfo.processInfo.systemUptime
+  private var ticks = 0
+
+  init(_ timeout: Double, _ context: SmokeContext) {
+    self.timeout = timeout
+    inMemory = context.backend == .inProcess
+  }
+
+  private var appIsOver: Bool { !inMemory || Double(ticks) / 60 >= timeout }
+  var isOver: Bool { appIsOver && ProcessInfo.processInfo.systemUptime - start >= timeout }
+
+  /// Lets a frame go by. When the app's own time is over, it leaves the processor to the work in the background between them.
+  mutating func tick(_ driver: any SmokeDriver) async {
+    if inMemory, appIsOver { try? await Task.sleep(nanoseconds: 2_000_000) }
+    await driver.tick()
+    ticks += 1
   }
 }

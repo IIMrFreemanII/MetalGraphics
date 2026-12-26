@@ -263,6 +263,19 @@ private struct TimingState {
   var milliseconds: Double?
   var handler: (@Sendable (Double) -> Void)?
   var error: String?
+  var stopped: (@Sendable () -> Void)?
+
+  /// Whom to tell about it: only once.
+  mutating func stop(_ failure: String) -> (@Sendable () -> Void)? {
+    guard error == nil else { return nil }
+    error = failure
+    return stopped
+  }
+}
+
+/// What to say about work that the GPU did not finish: the system only gives a number.
+private func explain(_ error: any Error) -> String {
+  (error as? MTL4CommandQueueError)?.code == .timeout ? "macOS stopped the GPU: its work took too long." : error.localizedDescription
 }
 
 /// Metal 4 rasterization and hardware ray-traced directional shadows. Drive one instance
@@ -279,6 +292,9 @@ public final class SceneGPU {
   private let spans: [SceneShape: Range<Int>]
   private let slots: [FrameSlot]
   private let timing = OSAllocatedUnfairLock(initialState: TimingState())
+  private var rowStarts: (any MTLBuffer)?
+  /// For tests: in so many, however long they take.
+  var inPieces: Int?
   private var sequence: UInt64 = 0
   private var primitiveAS: [AssetKey: any MTLAccelerationStructure] = [:]
   private var geometry: [GeometryKey] = []
@@ -658,6 +674,26 @@ public final class SceneGPU {
   public private(set) var backend = "classic"
   public private(set) var fallbackReason: String?
   public var lastGPUTimeMilliseconds: Double? { timing.withLock { $0.milliseconds } }
+
+  /// Why the GPU was stopped at something that this renderer drew, as macOS does when the screen has to wait for it; nil while all is well. The renderer
+  /// draws nothing any more after that: begin the picture again with another one.
+  public var stopReason: String? { timing.withLock { $0.error } }
+
+  /// Called on Metal's completion thread, once, when that happens. No GPU duration comes for what was stopped.
+  public var onStop: (@Sendable () -> Void)? {
+    get { timing.withLock { $0.stopped } }
+    set { timing.withLock { $0.stopped = newValue } }
+  }
+
+  /// For tests: as if the GPU had been stopped at what was drawn last.
+  func stop() { timing.withLock { $0.stop("The GPU was stopped.") }?() }
+
+  /// Waits until all that was drawn is there. Throws when the GPU stopped any of it, which `render` only tells about earlier pictures.
+  public func finish() throws {
+    for slot in slots { slot.available.wait() }
+    for slot in slots { slot.available.signal() }
+    if let stopReason { throw RenderFailure(stopReason) }
+  }
 
   /// Called on Metal's completion thread when a GPU duration is available.
   public var onGPUTime: (@Sendable (Double) -> Void)? {
@@ -1085,18 +1121,16 @@ public final class SceneGPU {
         Profiler.gpuPass("scene", start: ticks(feedback.gpuStartTime), end: ticks(feedback.gpuEndTime), window: 0)
       }
       #endif
-      let failure = feedback.error?.localizedDescription
-      let callback = timing.withLock { state -> (@Sendable (Double) -> Void)? in
-        if let failure {
-          state.error = failure
-          return nil
-        }
+      let failure = feedback.error.map { explain($0) }
+      let callback = timing.withLock { state -> (@Sendable () -> Void)? in
+        if let failure { return state.stop(failure) }
         guard elapsed > 0 else { return nil }
         state.milliseconds = elapsed
-        return state.handler
+        guard let handler = state.handler else { return nil }
+        return { handler(elapsed) }
       }
       slot.available.signal()
-      callback?(elapsed)
+      callback?()
     }
     for air in airs { if let ready = air.volume.ready { queue.waitForEvent(ready.event, value: ready.value) } }
     queue.commit([slot.command], options: commit)
@@ -1569,6 +1603,21 @@ public final class SceneGPU {
     slot.use(charred)
     return (which, charred.gpuAddress)
   }
+  /// In how many pieces a sample is path traced, so that each takes a few milliseconds. The screen gets the GPU only between them, and macOS resets a GPU that does not let go.
+  private func pieces(of color: any MTLTexture) -> Int {
+    if let inPieces { return inPieces }
+    let last = timing.withLock { $0.milliseconds } ?? 0
+    return min(max(Int((last / 4).rounded(.up)), color.width * color.height / 400_000 + 1), 64)
+  }
+  /// Where the pieces begin: every eighth row of a picture.
+  private func rows() throws -> any MTLBuffer {
+    if let rowStarts { return rowStarts }
+    let starts = (0..<2048).map { SIMD4<UInt32>(0, UInt32(8 * $0), 0, 0) }
+    guard let made = device.makeBuffer(bytes: starts, length: starts.count * 16, options: .storageModeShared) else { throw RenderFailure("There is no memory to path trace a picture.") }
+    rowStarts = made
+    return made
+  }
+
   /// Puts the smoke that the air carries where the shaders find it.
   private func showAir(_ camera: OrbitCamera, _ size: SIMD2<Int>, _ config: inout StudioConfig, lit: Bool, _ slot: FrameSlot) throws {
     if lit {
@@ -1926,13 +1975,18 @@ public final class SceneGPU {
         slot.use(mean)
         slot.table.setAddress(mean.gpuAddress,index:12)
         slot.table.setTexture(color.gpuResourceID,index:0)
-        guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Path encoding failed.") }
-        encoder.barrier(afterQueueStages: [.accelerationStructure,.dispatch],beforeStages:.dispatch)
         if !tracedHair.isEmpty { variant.hairy = true }
-        encoder.setComputePipelineState(variant != StudioVariant() ? richStudio[variant]!.path : studio.path)
-        encoder.setArgumentTable(slot.table)
-        encoder.dispatchThreads(threadsPerGrid: MTLSize(width:color.width,height:color.height,depth:1),threadsPerThreadgroup:MTLSize(width:8,height:8,depth:1))
-        encoder.endEncoding()
+        let rows = try rows(), high = 8 * max(color.height / 8 / pieces(of: color), 1)
+        slot.use(rows)
+        for from in stride(from: 0, to: color.height, by: high) {
+          guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Path encoding failed.") }
+          encoder.barrier(afterQueueStages: [.accelerationStructure, .dispatch], beforeStages: .dispatch)
+          encoder.setComputePipelineState(variant != StudioVariant() ? richStudio[variant]!.path : studio.path)
+          slot.table.setAddress(rows.gpuAddress + UInt64(from / 8 * 16), index: 17)
+          encoder.setArgumentTable(slot.table)
+          encoder.dispatchThreads(threadsPerGrid: MTLSize(width: color.width, height: min(high, color.height - from), depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+          encoder.endEncoding()
+        }
         backend = "pathTraced"
         if s.denoise {
           if denoiser?.variant != variant { denoiser = nil }

@@ -253,6 +253,15 @@ final class FakeDriver: SmokeDriver, @unchecked Sendable {
     #expect(throws: SmokeFailure.self) { try SmokeRunner.compare(SmokeRunner.normalized(first), SmokeRunner.normalized(leaked)) }
   }
 
+  /// In memory the app's frames go by at once, but what it works out in the background takes real time.
+  @Test func aWaitInMemoryLastsRealTimeToo() async throws {
+    let session = SmokeSession(driver: FakeDriver())
+    #expect(session.context.backend == .inProcess)
+    let done = ProcessInfo.processInfo.systemUptime + 0.2
+    try await session.eventually("what was worked out", timeout: 5, equals: true) { ProcessInfo.processInfo.systemUptime >= done }
+    await #expect(throws: SmokeFailure.self) { try await session.eventually("nothing", timeout: 0.05, equals: true) { false } }
+  }
+
   @Test func aSuiteSkipsWhatItsDriverCannotDo() async {
     let suite = SmokeSuite("Fake") { _ in
       Scenario("in memory") { Click("Lights") }

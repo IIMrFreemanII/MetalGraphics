@@ -75,7 +75,7 @@ results with `.saved(as:)`.
 A **Check** is plain Swift on a `SmokeSession`: `s.command(name, args)`, `s(step)` (any step,
 with its expectations), `s.act`, `s.elements`, `s.shows`, `s.value(of:)`, `s.native`, `s.windows()`,
 `s.perf`, `s.capture`, and `s.eventually(message, equals:) { … }`, which polls (in memory, frame by
-frame of the app's time).
+frame of the app's time, and until as many real seconds are over too: work in the background takes them).
 
 Before a scenario's first step, every command it names is checked against the app's registry:
 `unknown command scene.ad, did you mean scene.add?`.

@@ -187,17 +187,13 @@ final class StepExecutor: @unchecked Sendable {
     let name = condition.command ?? ""
     let arguments = try condition.arguments.resolving(refs)
     let timeout = condition.timeout ?? 5
-    let inMemory = session.context.backend == .inProcess
-    let start = ProcessInfo.processInfo.systemUptime
-    var ticks = 0
+    var patience = Patience(timeout, session.context)
     while true {
       let result = try await session.command(name, arguments)
       let failures = try condition.expectations.compactMap { try $0.resolving(refs).failure(in: result) }
       if failures.isEmpty { return result }
-      let elapsed = inMemory ? Double(ticks) / 60 : ProcessInfo.processInfo.systemUptime - start
-      if elapsed >= timeout { throw SmokeFailure("after \(timeout) s: \(failures.joined(separator: "; "))") }
-      await session.driver.tick()
-      ticks += 1
+      if patience.isOver { throw SmokeFailure("after \(timeout) s: \(failures.joined(separator: "; "))") }
+      await patience.tick(session.driver)
     }
   }
 

@@ -169,6 +169,7 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - What an engine leaves unburnt catches in its hot exhaust (docs/Machines.md ▸ What it sounds like): `AfterBurn`, `MachineRun.flames(at:into:)`, and `SmokePuff.glow` for fire among the smoke, live and path traced
 - `SpectrumView` with `SpectrumStore` (docs/MediaViews.md): what is heard, by frequency, as it goes on, with lines for notes that are known
 - `AssemblyDefinition.machineBounds(of:)`: where the parts of an assembly's machine lie at rest, for telling what is near them
+- `SceneGPU.stopReason` and `onStop` say that macOS stopped the GPU at something a renderer drew, after which it draws nothing any more: go on with another one. `finish()` waits for all that was drawn and throws when any of it was stopped
 - Motion blur: `SceneDrawOptions.blends` adds a path-traced sample although objects or the camera have moved, `SceneTransform.mixed(with:_:)`, `RenderScene.unbindRigidPose()`.
 - `SignedVolume.remesh` samples its field on all cores, with the same result.
 - Raised lettering: `SceneImage.lettering(_:aspect:bevel:rows:font:)` draws a line of text as a height picture with sloped edges, for cast marks and tyre walls. `Lettering.swift` belongs to the files an app compiles live with a recipe.
@@ -348,6 +349,10 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - Air that falls into an effect's box through an open side no longer makes itself faster and faster. A fire that was nearly out could break that way after half a
   minute, with fine cells above all, and its picture failed.
 - `AirSolver.volume()` and `sample()` right after `restore(_:)` wait until all of what was kept is back.
+- A path-traced sample is worked out in pieces of a few milliseconds, between which the screen gets the GPU: a costly one more often loses only itself when macOS stops it, instead of
+  resetting the GPU under every app. The picture is the same, and as fast.
+- A smoke check in memory (`eventually`, a condition on a command) gave up after as many frames as its timeout has, which go by in a moment, although the app was still working something
+  out in the background. It now waits for as many real seconds, too.
 - One click could run two views that lie over each other. A button and `onTap` act as the mouse goes down,
   `onTapGesture`, `onPress` and drags take the press, and each kind looked for its own topmost view: a click on a
   view with `onTapGesture` over a button ran both. A click is now for the topmost view that takes any of these and
