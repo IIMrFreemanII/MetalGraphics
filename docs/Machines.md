@@ -203,6 +203,7 @@ steers; back at 0 they hold the new direction.
 - **Mass 0 is ground**, as it stands at the first tick: meshes, boxes, planes and spheres. Below it lies level ground as deep as the
   lowest of it, unless every wheel begins over it: then it is all the ground there is, and what goes over its edge falls 20 m. What the
   vehicle's own `Ground` stands there counts then only while its control is not 0. A friction of 0.6 holds a tyre as the road does.
+- **An explosion of the scene throws loose things** that lie around the vehicle (`MachineWorld.bursts`, [Effects.md](Effects.md#fireballs-and-sparks)). The vehicle itself does not feel it.
 - **A mass makes it loose:** it falls, slides, rolls, stacks and is knocked over, and pushes back at the vehicle. A box, a ball, or the
   shape without dents around a mesh, of 64 points at most. `velocity`, `angular` and `impulses` count. `strewn` on the pose has where each is.
 - **What hangs on joints**, or is held together with others (`RigidBond`), stays with the `RigidWorld`: a vehicle goes through it. What it hangs on is ground for both, if its mass is

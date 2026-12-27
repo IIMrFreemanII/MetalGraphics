@@ -7,15 +7,18 @@ public struct MachineWorld: Equatable, Sendable {
   /// Added to the chassis's own ground.
   public var ground: [MachineGround]
   public var loose: [MachineLoose]
+  /// What goes off among the loose things. The vehicle itself does not feel it.
+  public var bursts: [MachineBurst]
   public var path: MachinePath?
   /// How high the level ground is, where that is not what the chassis says.
   public var level: Double?
   /// Whether `ground` is all there is once every wheel begins over it. Beyond its edges a vehicle then falls, until 20 m under the
   /// level ground. What the chassis itself raises from the ground is only there while its control is not 0.
   public var ends: Bool
-  public init(ground: [MachineGround] = [], loose: [MachineLoose] = [], path: MachinePath? = nil, level: Double? = nil, ends: Bool = false) {
+  public init(ground: [MachineGround] = [], loose: [MachineLoose] = [], bursts: [MachineBurst] = [], path: MachinePath? = nil, level: Double? = nil, ends: Bool = false) {
     self.ground = ground
     self.loose = loose
+    self.bursts = bursts
     self.path = path
     self.level = level
     self.ends = ends

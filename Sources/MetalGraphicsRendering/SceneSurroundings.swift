@@ -23,7 +23,7 @@ public struct DrivePath: Codable, Equatable, Sendable {
   }
 }
 
-/// What a vehicle in a scene finds around it: what is marked as ground, what lies loose, and its driver's path. A change of
+/// What a vehicle in a scene finds around it: what is marked as ground, what lies loose and what throws that, and its driver's path. A change of
 /// anything else in the scene, as of a colour, leaves it equal.
 public struct SceneSurroundings: Equatable, Sendable {
   struct Thing: Equatable, Sendable {
@@ -38,6 +38,8 @@ public struct SceneSurroundings: Equatable, Sendable {
     }
   }
   var ground = [Thing](), loose = [Thing]()
+  /// What goes off among the loose things. Without any there is none.
+  var bursts = [MachineBurst]()
   var path: DrivePath?
   public init() {}
   public var isEmpty: Bool { ground.isEmpty && loose.isEmpty && path == nil }
@@ -93,6 +95,7 @@ public struct SceneSurroundings: Equatable, Sendable {
       let thing = Thing(id: o.id, name: o.name, shape: o.shape, mesh: o.mesh, transform: o.transform, physics: p)
       if p.mass == 0 { ground.append(thing) } else { loose.append(thing) }
     }
+    if !loose.isEmpty { bursts = ScenePush.all(in: objects).map(\.burst) }
   }
 }
 
@@ -160,6 +163,8 @@ struct VehiclePlace {
             .init(time: Double($0.tick) / 120, impulse: inside(way: $0.impulse), lever: inside(way: $0.lever))
           }))
     }
+    let mean = Double(cbrt(abs(root.scale.x * root.scale.y * root.scale.z)))
+    out.bursts = s.bursts.map { .init(time: $0.time, place: inside(SIMD3<Float>($0.place)), speed: $0.speed / mean, reach: $0.reach / mean) }
     if let path = s.path { out.path = MachinePath(path.points.map { inside($0) }, closed: path.closed) }
     return out
   }

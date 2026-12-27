@@ -38,6 +38,9 @@ its own smoke swallowed nearly all of that. `docs/Effects.md` ▸ Fireballs and 
 
 **Breaking:** `EffectNodeKind` has the new cases `burst` and `sparks`, which a `switch` over it has to name.
 
+A burst throws loose things: its setting **Push** in m/s, 20 unless set, `EffectGraph.pushes`, `ScenePush` and `MachineBurst`. Those around a vehicle fly without an app's doing; for a `RigidWorld`
+the app hands `ScenePush.knock` to `control(at:reading:)`, which now also wakes bodies that sleep. A `RigidWorld` without drives runs up to ten minutes (`duration`, `RigidWorld.ticks(for:)`).
+
 ### Hair that grows on an object
 
 `SceneObject.groom` (`SceneGroom`) plants and styles hair on another object by a graph of nodes, and `GroomRoom` works it out and takes it along

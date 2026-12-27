@@ -23,6 +23,22 @@ final class RigidWorldTests: XCTestCase {
     _ = try world.poseBuffer(at: 90)
     XCTAssertEqual(world.submissions, submissions)
   }
+  /// One that runs longer goes the same way, and on.
+  func testItRunsAsLongAsItIsAsked() throws {
+    var ball = RigidBody(shape: .sphere(0.1), position: [0, 0.5, 0])
+    ball.settings.velocity = [0.5, 0, 0]
+    ball.settings.impulses = [.init(tick: 100, impulse: [0, 1, 0]), .init(tick: 1500, impulse: [0, 3, 0])]
+    let short = try RigidWorld([ball, floorBody]), long = try RigidWorld([ball, floorBody], duration: 3000)
+    for tick in [60, 130, 720] { XCTAssertEqual(try long.evaluate(at: tick).bodies[0].position, try short.evaluate(at: tick).bodies[0].position) }
+    XCTAssertEqual(try long.evaluate(at: 1500).bodies[0].position.y, 0.1, accuracy: 0.003)
+    XCTAssertGreaterThan(try long.evaluate(at: 1530).bodies[0].position.y, 0.4)
+    XCTAssertEqual(try long.evaluate(at: 3000).tick, 3000)
+    XCTAssertThrowsError(try short.evaluate(at: 721))
+    XCTAssertThrowsError(try RigidWorld([ball], duration: RigidWorld.longest + 1))
+    XCTAssertEqual(RigidWorld.ticks(for: 10), RigidWorld.longest)
+    XCTAssertEqual(RigidWorld.ticks(for: 1000), 4193)
+    XCTAssertNoThrow(try RigidWorld((0..<1000).map { RigidBody(shape: .sphere(0.1), position: [Float($0), 1, 0]) }, duration: RigidWorld.ticks(for: 1000)))
+  }
   func testStackAndSlide() throws {
     let box = RigidShape.box(half: [0.25, 0.25, 0.25])
     let stack = (0..<5).map { RigidBody(shape: box, position: [0, Float($0) * 0.5 + 0.26, 0]) }

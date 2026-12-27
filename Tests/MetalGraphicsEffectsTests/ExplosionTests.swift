@@ -235,6 +235,21 @@ final class ExplosionTests: XCTestCase {
     XCTAssertEqual(recipe.sparks, .init(amount: 600, speed: 18, size: 0.6, spread: 0.3, way: .zero))
     XCTAssertEqual(recipe.meets, .all)
   }
+  /// Loose things are thrown from the ground under the fireball, by what is wired up and has a Push.
+  func testABurstPushes() throws {
+    let ready = EffectGraph.explosion
+    XCTAssertEqual(ready.pushes, [.init(time: 0.5, offset: .zero, speed: 20, reach: 8)])
+    XCTAssertEqual(try ready.recipe().pushes, ready.pushes)
+    var graph = ready
+    try graph.set("burst", "amount", .number(8))
+    try graph.set("burst", "offset", .vector([1, 0, 0]))
+    XCTAssertEqual(graph.pushes, [.init(time: 0.5, offset: [1, 0, 0], speed: 20, reach: 16)])
+    try graph.set("burst", "push", .number(0))
+    XCTAssertEqual(graph.pushes, [])
+    XCTAssertEqual(EffectGraph(nodes: ready.nodes, wires: ready.wires.filter { $0.from.node != "burst" }).pushes, [], "It does not go off.")
+    XCTAssertEqual(EffectGraph(nodes: ready.nodes, wires: ready.wires.filter { $0.to.node != "output" }).pushes, [], "There is nothing to be seen of it yet.")
+    for other in [EffectGraph.smoke, .fire, .sparks] { XCTAssertEqual(other.pushes, []) }
+  }
   /// The room and its cells grow alike for a fireball that would not fit, and stay as they are for one that does.
   func testTheRoomGrowsWithTheFireball() throws {
     func recipe(_ kilograms: Double) throws -> EffectRecipe {
