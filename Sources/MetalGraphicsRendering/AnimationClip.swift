@@ -61,6 +61,53 @@ public struct AnimationClip: Codable, Sendable, Equatable {
     min(count - 1, max(0, tick / (120 / fps) - first))
   }
 
+  private enum CodingKeys: String, CodingKey { case id, fps, first, meshID, transforms, looks, weights, skin, walkers, joints, blocks }
+  /// With more points than this a file has what binds them as packed numbers: as words they would take minutes.
+  private static let many = 50_000
+  /// Whether an app from before version 11 of scene files cannot read it.
+  var isPacked: Bool { weights.count > Self.many }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    (id, fps, first) = (try c.decode(UUID.self, forKey: .id), try c.decode(Int.self, forKey: .fps), try c.decode(Int.self, forKey: .first))
+    meshID = try c.decodeIfPresent(UUID.self, forKey: .meshID)
+    transforms = try c.decode([SceneTransform].self, forKey: .transforms)
+    looks = try c.decodeIfPresent([Look].self, forKey: .looks)
+    walkers = try c.decodeIfPresent(Int.self, forKey: .walkers)
+    joints = try c.decode(Int.self, forKey: .joints)
+    blocks = try c.decode([Data].self, forKey: .blocks)
+    guard let skin = try c.decodeIfPresent(Data.self, forKey: .skin) else {
+      weights = try c.decode([SkinWeight].self, forKey: .weights)
+      return
+    }
+    // For each point four joints, their shares and its bulge.
+    weights = try skin.unpacked().withUnsafeBytes { raw in
+      guard raw.count % 36 == 0 else { throw StudioError.invalid("Invalid animated mesh binding.") }
+      return (0..<raw.count / 36).map { i in
+        func at<T>(_ k: Int, _: T.Type) -> T { raw.loadUnaligned(fromByteOffset: 36 * i + 4 * k, as: T.self) }
+        var weight = SkinWeight(0, 0, 0, at(8, Float.self))
+        weight.joints = [at(0, UInt32.self), at(1, UInt32.self), at(2, UInt32.self), at(3, UInt32.self)]
+        weight.factors = [at(4, Float.self), at(5, Float.self), at(6, Float.self), at(7, Float.self)]
+        return weight
+      }
+    }
+  }
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(id, forKey: .id)
+    try c.encode(fps, forKey: .fps)
+    try c.encode(first, forKey: .first)
+    try c.encodeIfPresent(meshID, forKey: .meshID)
+    try c.encode(transforms, forKey: .transforms)
+    try c.encodeIfPresent(looks, forKey: .looks)
+    try c.encodeIfPresent(walkers, forKey: .walkers)
+    try c.encode(joints, forKey: .joints)
+    try c.encode(blocks, forKey: .blocks)
+    guard isPacked else { return try c.encode(weights, forKey: .weights) }
+    let flat = weights.flatMap { w in (0..<4).map { w.joints[$0] } + (0..<4).map { w.factors[$0].bitPattern } + [w.bulge.bitPattern] }
+    try c.encode(flat.withUnsafeBytes { Data($0) }.packed(), forKey: .skin)
+  }
+
   public init(_ part: SceneObject, fps: Int, first: Int) throws {
     guard ShotTiming.rates.contains(fps), (0...600 * fps).contains(first) else {
       throw StudioError.invalid("Invalid clip range.")
@@ -243,10 +290,16 @@ extension SceneObject {
       weight.factors = factors[i]
       binding.append(weight)
     }
-    let palette = stride(from: 0, to: columns.count, by: 4).map { i in
-      SkinMatrix(
-        simd_float4x4(columns: (columns[i], columns[i + 1], columns[i + 2], columns[i + 3])))
-    }
-    deformation = VertexMotion(weights: binding, matrices: palette)
+    deformation = VertexMotion(weights: binding, matrices: Self.palette(columns))
+  }
+  /// Moves the joints of a skin that it has already, which stays bound as it is.
+  public mutating func moveJoints(_ columns: [SIMD4<Float>]) throws {
+    guard let old = deformation, columns.count == 4 * old.matrices.count,
+      columns.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite && $0.w.isFinite })
+    else { throw StudioError.invalid("Invalid joints.") }
+    deformation = VertexMotion(weights: old.weights, matrices: Self.palette(columns), walkerCount: old.walkerCount)
+  }
+  private static func palette(_ columns: [SIMD4<Float>]) -> [SkinMatrix] {
+    stride(from: 0, to: columns.count, by: 4).map { SkinMatrix(simd_float4x4(columns: (columns[$0], columns[$0 + 1], columns[$0 + 2], columns[$0 + 3]))) }
   }
 }
