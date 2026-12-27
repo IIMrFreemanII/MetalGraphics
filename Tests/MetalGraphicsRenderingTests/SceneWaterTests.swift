@@ -72,7 +72,10 @@ final class SceneWaterTests: XCTestCase {
   /// Nothing but water asks for more than the plain viewport can draw, whatever its mode: it is there with no sky, and among plain things.
   func testAPlainSceneShowsIt() throws {
     let water = try box([-0.6, -0.4, -0.5], [0.6, 0.4, 0.5])
-    for objects in [[floor()], []] {
+    // What stands for its effect is not drawn, and does not hide it.
+    var tank = SceneObject(shape: .sphere, id: id)
+    tank.effect = .tank
+    for objects in [[floor()], [], [floor(), tank]] {
       for mode in [StudioMode.classic, .realtime] {
         var plain = RenderScene(objects: objects, lights: [SceneLight(kind: .directional, direction: [-0.8, 1.2, 0.7])])
         let without = objects.isEmpty ? nil : try stage.picture(plain, mode)
@@ -153,5 +156,13 @@ final class SceneWaterTests: XCTestCase {
     XCTAssertEqual(try stage.picture(water), try stage.picture(try scene([floor()], nil)))
     stage.options.hidden = [UUID()]
     XCTAssertEqual(try stage.picture(water), shown)
+    var tank = SceneObject(shape: .sphere, id: id)
+    tank.effect = .tank
+    var whole = water
+    whole.objects.append(tank)
+    stage.options.hidden = []
+    XCTAssertEqual(try stage.picture(whole), shown)
+    stage.options.hidden = [id]
+    XCTAssertEqual(try stage.picture(whole), try stage.picture(try scene([floor()], nil)))
   }
 }

@@ -944,17 +944,17 @@ public final class SceneGPU {
     // Hair is hidden with what it grows on.
     var bald = options.hidden
     for object in scene.objects { if let groom = object.groom, options.hidden.contains(groom.on) { bald.insert(object.id) } }
-    // So is water with its effect.
-    let soaked = options.hidden
+    // So is water with its effect, and copies with what they stand on: with what was hidden, not with what only stands for something else.
+    let concealed = options.hidden.union(scene.hiddenByOperations)
     // An effect shows what it makes and hair itself, not the shape that stands for them.
     for object in scene.objects where object.isStandIn { options.hidden.insert(object.id) }
     options.hidden.formUnion(scene.hiddenByOperations)
-    // Copies are hidden, selected and pointed at with the object they stand on.
+    // Copies are selected and pointed at with the object they stand on too.
     let owners: [UUID: UUID]
-    (scene, owners) = whole(scene, but: soaked)
+    (scene, owners) = whole(scene, but: concealed)
     var (selectedIDs, primaryIDs, hoveredIDs) = (selectedIDs, primaryIDs, hovered.map { [$0] as Set } ?? [])
     for (id, owner) in owners {
-      if options.hidden.contains(owner) { options.hidden.insert(id) }
+      if concealed.contains(owner) { options.hidden.insert(id) }
       if selectedIDs.contains(owner) || owner == selected { selectedIDs.insert(id) }
       if primaryIDs.contains(owner) || owner == selected { primaryIDs.insert(id) }
       if owner == hovered { hoveredIDs.insert(id) }
