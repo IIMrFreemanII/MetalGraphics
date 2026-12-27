@@ -44,10 +44,21 @@ static float take(device const float4* from, uint n, thread float4* p, thread fl
 
 // Buffers: 0 numbers, 1 hairs before, 2 hairs after, 3 seats, 4 how much for each hair, 5 how much along it, 6 groups, 7 guides, 8 body, 9 its distances.
 
+/// The steps of a hair that was moved onto the line `q`: it ends where that does if it is the shorter one.
+static void within(thread const float4* q, thread float* l, uint n) {
+  float way=0, whole=0;
+  for(uint k=0;k+1<n;k++) { way+=distance(q[k+1].xyz,q[k].xyz); whole+=l[k]; }
+  float scale=min(way/max(whole,1e-9f),1.0f);
+  for(uint k=0;k+1<n;k++) l[k]*=scale;
+}
+
+/// a: how much closer a hair gets to its guides, how far from the root it has done so, and whether it ends where they do.
 kernel void fill(constant Numbers& s [[buffer(0)]], device float4* to [[buffer(2)]], device const Seat* seats [[buffer(3)]],
                  device const float4* guides [[buffer(7)]], uint h [[thread_position_in_grid]]) {
   uint n=s.points, g=s.guidePoints; Seat seat=seats[h];
   float4 q[MOST]; float l[MOST];
+  float3 off=0;
+  if(s.a.x>0) { off=seat.place.xyz; for(uint e=0;e<3;e++) if(seat.weights[e]>0) off-=seat.weights[e]*guides[seat.guides[e]*g].xyz; }
   for(uint k=0;k<n;k++) {
     float x=float(k)/float(n-1)*float(g-1); uint i=min(uint(x),g-2); float f=x-float(i);
     float3 sum=0;
@@ -57,8 +68,10 @@ kernel void fill(constant Numbers& s [[buffer(0)]], device float4* to [[buffer(2
       float3 u=0.5f*(c-a), v=0.5f*(d-b), w=2*(b-c)+u+v, z=3*(c-b)-2*u-v;
       sum+=seat.weights[e]*(b+f*(u+f*(z+f*w))-p[0].xyz);
     }
+    if(s.a.x>0) sum-=s.a.x*soft(seat.place.w*float(k)/float(n-1)/s.a.y)*off;
     q[k]=float4(seat.place.xyz+sum,4e-5f); l[k]=seat.place.w/float(n-1);
   }
+  if(s.a.z>0) within(q,l,n);
   settle(q,l,n,to+h*n);
 }
 
@@ -74,6 +87,7 @@ kernel void clump(constant Numbers& s [[buffer(0)]], device const float4* from [
     float pull=t>0 ? s.a.x*pow(t,s.a.z)*masks[h]*along[k] : 0;
     p[k].xyz+=pull*(middle[k].xyz-p[k].xyz);
   }
+  if(s.b.x>0) within(p,l,n);
   settle(p,l,n,to+h*n);
 }
 

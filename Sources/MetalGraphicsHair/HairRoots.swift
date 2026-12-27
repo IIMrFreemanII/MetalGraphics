@@ -202,6 +202,18 @@ struct PlaceGrid: Sendable {
     } }
   }
 
+  /// The nearest four of a short list that are fit, nearest first. −1 where there are no more.
+  func nearest(_ p: SIMD3<Float>, _ wanted: Int = 4, among list: [UInt32], _ isFit: (Int) -> Bool = { _ in true }) -> (SIMD4<Int32>, SIMD4<Float>) {
+    var found = SIMD4<Int32>(repeating: -1), far = SIMD4<Float>(repeating: .infinity)
+    for i in list {
+      let d = simd_distance(places[Int(i)], p)
+      guard d < far[wanted - 1], isFit(Int(i)) else { continue }
+      var k = wanted - 1
+      while k > 0, far[k - 1] > d { (far[k], found[k]) = (far[k - 1], found[k - 1]); k -= 1 }
+      (far[k], found[k]) = (d, Int32(i))
+    }
+    return (found, far)
+  }
   /// The nearest four that are fit, nearest first. −1 where there are no more.
   func nearest(_ p: SIMD3<Float>, _ wanted: Int = 4, _ isFit: (Int) -> Bool = { _ in true }) -> (SIMD4<Int32>, SIMD4<Float>) {
     var found = SIMD4<Int32>(repeating: -1), far = SIMD4<Float>(repeating: .infinity)

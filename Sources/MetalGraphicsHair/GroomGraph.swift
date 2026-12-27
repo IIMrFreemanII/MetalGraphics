@@ -24,7 +24,7 @@ public enum GroomNodeGroup: String, CaseIterable, Sendable {
 public enum GroomNodeKind: String, Codable, WiredKind {
   public typealias Cargo = GroomCargo
   public typealias Group = GroomNodeGroup
-  case scalp, curves, guides
+  case scalp, curves, guides, guideCurves
   case length, part, direction, lift, bend, smooth
   case hair
   case clump, wave, frizz, strays, trim, thickness
@@ -88,6 +88,11 @@ public enum GroomNodeKind: String, Codable, WiredKind {
         whole("points", "Points", 4...64, 16, "More points let each guide bend more finely."),
         seed,
       ])
+    case .guideCurves:
+      return .init("Guide Curves", .source, inputs: [.init("skin", "Skin", .mask), .init("line", "Parting", .curves)], outputs: [guides], settings: [
+        .init("set", "Set", .text, .text(""), "The set of ready curves, by name, that become the guides."),
+        whole("points", "Points", 4...64, 32, "More points let each guide follow its curve more finely."),
+      ])
     case .length:
       return styling("Length", [
         number("length", "Length", 0.1...300, "cm", 38, main: true, "A larger number makes the hair longer."),
@@ -131,6 +136,8 @@ public enum GroomNodeKind: String, Codable, WiredKind {
         whole("count", "Hairs", 100...1_000_000, 100_000, main: true, "More hairs make a fuller head and take longer."),
         whole("points", "Points", 4...64, 32, "More points make each hair curve more smoothly."),
         whole("share", "Guides per Hair", 1...3, 3, "More guides per hair blend their shapes more softly."),
+        number("gather", "Gather", 0...1, "", 0, "More of it brings each hair closer to its guides on its way from its root."),
+        number("within", "Within", 0.1...100, "cm", 8, "A larger number takes the hair longer to get closer to its guides."),
         seed,
       ])
     case .clump:
@@ -142,6 +149,7 @@ public enum GroomNodeKind: String, Codable, WiredKind {
         whole("repeats", "Repeats", 1...4, 2, main: true, "More repeats split the clumps again into smaller clumps."),
         number("shrink", "Shrink", 0.1...0.9, "", 0.4, "A larger number keeps each smaller clump closer in size to the one before."),
         number("strays", "Strays", 0...1, "", 0.05, "More of it leaves more hairs out of the clumps."),
+        flag("guides", "Follow Guides", false, "The hairs of each guide gather around it, or those of a lock of guides around its middle, whatever the size."),
         seed,
       ])
     case .wave:

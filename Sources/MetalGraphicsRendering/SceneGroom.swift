@@ -13,12 +13,14 @@ public struct SceneGroom: Codable, Equatable, Sendable {
   public var look: HairLook
   /// What the Picture nodes of the graph ask for, by name.
   public var pictures: [String: GroomPicture]
+  /// What its Guide Curves nodes ask for, by name, in the coordinates of the surface that hair is planted on.
+  public var curves: [String: GroomCurves]
 
-  public init(on: UUID, part: String? = nil, graph: GroomGraph = .standard, look: HairLook = .brown, pictures: [String: GroomPicture] = [:]) {
-    (self.on, self.part, self.graph, self.look, self.pictures) = (on, part, graph, look, pictures)
+  public init(on: UUID, part: String? = nil, graph: GroomGraph = .standard, look: HairLook = .brown, pictures: [String: GroomPicture] = [:], curves: [String: GroomCurves] = [:]) {
+    (self.on, self.part, self.graph, self.look, self.pictures, self.curves) = (on, part, graph, look, pictures, curves)
   }
 
-  private enum Key: String, CodingKey { case on, part, graph, look, pictures }
+  private enum Key: String, CodingKey { case on, part, graph, look, pictures, curves }
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: Key.self)
     on = try c.decode(UUID.self, forKey: .on)
@@ -26,6 +28,7 @@ public struct SceneGroom: Codable, Equatable, Sendable {
     graph = try c.decode(GroomGraph.self, forKey: .graph)
     look = try c.decode(HairLook.self, forKey: .look)
     pictures = try c.decodeIfPresent([String: GroomPicture].self, forKey: .pictures) ?? [:]
+    curves = try c.decodeIfPresent([String: GroomCurves].self, forKey: .curves) ?? [:]
     try validate()
   }
   public func encode(to encoder: any Encoder) throws {
@@ -35,6 +38,7 @@ public struct SceneGroom: Codable, Equatable, Sendable {
     try c.encode(graph, forKey: .graph)
     try c.encode(look, forKey: .look)
     if !pictures.isEmpty { try c.encode(pictures, forKey: .pictures) }
+    if !curves.isEmpty { try c.encode(curves, forKey: .curves) }
   }
   public func validate() throws {
     try graph.validate()
@@ -50,6 +54,7 @@ public final class GroomRoom: @unchecked Sendable {
   public struct Order: Equatable, Sendable {
     public let graph: GroomGraph
     public let pictures: [String: GroomPicture]
+    public let curves: [String: GroomCurves]
     /// The form that hair is planted on, and the one it is styled on: the same triangles.
     public let planted, form: SceneMesh
     /// Cubes, balls and planes have no mesh of their own.
@@ -58,7 +63,7 @@ public final class GroomRoom: @unchecked Sendable {
                      uv: shape.vertices.map { SIMD2($0.p.w, $0.n.w) }, indices: shape.indices)
     }
     public static func == (a: Order, b: Order) -> Bool {
-      a.planted.id == b.planted.id && a.form.id == b.form.id && a.graph == b.graph && a.pictures == b.pictures
+      a.planted.id == b.planted.id && a.form.id == b.form.id && a.graph == b.graph && a.pictures == b.pictures && a.curves == b.curves
     }
 
     /// `object` is the one that hair grows on, as the scene has it: not moved by a pose. Nil when it has no surface.
@@ -66,6 +71,7 @@ public final class GroomRoom: @unchecked Sendable {
       guard !object.isStandIn, let mesh = object.mesh ?? Self.shapes[object.shape], mesh.copies == nil else { return nil }
       graph = groom.graph
       pictures = groom.pictures
+      curves = groom.curves
       form = mesh
       self.planted = planted.flatMap { $0.positions.count == mesh.positions.count && $0.indices == mesh.indices ? $0 : nil } ?? mesh
     }
@@ -81,7 +87,7 @@ public final class GroomRoom: @unchecked Sendable {
   /// Nil when nothing grows: no way to Output, or no skin inside the hairline.
   public func cook(_ order: Order) throws -> Groomed? {
     let form = try skin(order.form), planted = order.planted.id == order.form.id ? form : try skin(order.planted)
-    return try maker.cook(GroomOrder(order.graph, skin: planted.skin, form: form.skin, solid: form.solid, pictures: order.pictures))
+    return try maker.cook(GroomOrder(order.graph, skin: planted.skin, form: form.skin, solid: form.solid, pictures: order.pictures, curves: order.curves))
   }
 
   /// The hair on `object` as a pose has moved and bent it. At rest that is the hair as it was worked out, and costs nothing.

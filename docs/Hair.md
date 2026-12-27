@@ -53,8 +53,9 @@ scene.hair = [SceneHair(id: hair.id, strands: try room.strands(made!, order, on:
 | Nodes | Do |
 |---|---|
 | Scalp, Curves, Guides | The skin inside a closed line, its soft edge, and the guides planted on it, evenly |
+| Guide Curves | Guides that follow ready curves, such as those traced through a scanned hairstyle: a set of `SceneGroom.curves` (`GroomCurves`: up to 20,000 curves of up to 64 points, 6 bytes a point) by its name. They turn with the skin under their roots and stay out of the body. A hair takes the shape of the curves whose roots are nearest, so the roots should be spread over the scalp evenly. `locks` gives each curve the number of its lock; see [Locks](#locks) |
 | Length, Part, Direction, Lift, Bend, Smooth | Style the guides. Direction lays them on the body and lets them fall |
-| Hair | The hairs between the guides |
+| Hair | The hairs between the guides: each follows 1 to 3 of them (`share`), and with `gather` comes closer to them on its way (`within` cm from its root), so that a guide has a strand of its own |
 | Clump, Wave, Frizz, Strays, Trim, Thickness | Finish the hairs. Trim cuts by length, and with Level at one height under the top of the head, as scissors do |
 | Noise, Random, Along Hair, Picture | Masks: a node with one works only where it is not black |
 
@@ -65,11 +66,25 @@ scene.hair = [SceneHair(id: hair.id, strands: try room.strands(made!, order, on:
   around it (`HairSolid`), which an open mesh does not have.
 - Hair is planted on the form of the recipe with nothing set (`plantedMesh()`) and styled on the form the object has:
   the same triangles, so each hair keeps its place while the body changes. **Curves are in the coordinates of the
-  planted form.** `strands(_:_:on:)` takes finished hair along with a pose: a part of a millisecond, nothing at rest.
+  planted form.** `GroomCurves.carried(from:to:)` takes guide curves to another form of the same skin, for a body that
+  is baked. `strands(_:_:on:)` takes finished hair along with a pose: a part of a millisecond, nothing at rest.
 - An object with a groom or an effect is a stand-in (`SceneObject.isStandIn`): not drawn, not picked, no operations.
   Hair is hidden with itself or with what it grows on. A scene with a groom is a file of version 10.
 - Clumps and waves of the same size and seed gather the same hairs: give Wave the Lock of Clump's Size and whole locks
   wave.
+
+## Locks
+
+Hair that is traced from a hairstyle with locks needs to know which guides are one lock, or it closes the grooves between them. `GroomCurves.locks` says so:
+
+- A hair follows the guides of one lock only: that of the guide nearest to its root.
+- Clump with Follow Guides gathers a whole lock towards the hair in its middle. Its smaller clumps, those of other Clump nodes and the locks of a Wave split locks, and never take hairs of two.
+- A hair ends where the way that it was moved onto ends, or before it when the hair is shorter than that way: that gives a lock its point. Without locks a hair goes on straight to its own length.
+
+Broad, shiny ribbons, as in long wavy hair, come from many guides beside each other in a lock (3 to 4 mm between their roots) with `share` 1 and no `gather`, so that a hair keeps the
+distance that its root has from its guide, and a second Clump of 4 mm at Tightness 0.1 to 0.2. Follow Guides at more than about 0.5, or from the root on, turns ribbons into strings: keep
+it for the tips (Start 0.75). `share` 2 and 3 blend guides that run beside each other at the root and apart further down, and narrow the lock. `gather` is for few guides, far apart: it
+gives each a strand of its own.
 
 ## Making it look like hair
 
