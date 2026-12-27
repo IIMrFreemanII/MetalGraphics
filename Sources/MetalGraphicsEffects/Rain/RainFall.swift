@@ -82,6 +82,21 @@ public struct RainFall: Codable, Equatable, Sendable {
     return exp(-steep * least) * (steep * steep * least * least / 2 + steep * least + 1)
   }
 
+  /// From where to where along x a row of places comes within `around` of what an eye sees, a cone. `row` is how far the row is from the eye in y and z. Nil where that is not so easy to say,
+  /// and a stretch that ends before it starts where none of it does.
+  private static func inView(_ cosine: Float, _ sine: Float, _ forward: SIMD3<Float>, _ row: SIMD2<Float>, _ around: Float) -> (lowerBound: Float, upperBound: Float)? {
+    guard cosine > 0.05 else { return nil }
+    // A place p is in it if the root of |p|² - (p·f)² is no more than (p·f · sine + around) / cosine: a square in x.
+    let along = row.x * forward.y + row.y * forward.z, wide = (along * sine + around) / cosine, slope = forward.x * sine / cosine
+    let a = 1 - forward.x * forward.x - slope * slope, b = -forward.x * along - slope * wide, c = simd_length_squared(row) - along * along - wide * wide
+    // Rows that go along with the view never leave it on one side.
+    guard a > 0.01 else { return nil }
+    let under = b * b - a * c
+    guard under >= 0 else { return (1, -1e9) }
+    let root = under.squareRoot()
+    return ((-b - root) / a, (-b + root) / a)
+  }
+
   /// The drops around an eye at a moment, and the splashes of those that have just met the top of something, as places and radii in metres. The same moment always gives the same
   /// drops. Without `tops` no drop ends.
   public func drops(near eye: SIMD3<Float>, at seconds: Double, view: View, tops: TopMap?) -> (drops: [Drop], splashes: [SIMD4<Float>]) {
@@ -93,14 +108,17 @@ public struct RainFall: Codable, Equatable, Sendable {
     let side = cbrt(2 / each)
     let cosine = simd_clamp(view.cosine, -1, 1), sine = (1 - cosine * cosine).squareRoot(), forward = view.forward
     // The chances of up to so many drops in such a cell.
-    var upTo = [Float](), term = exp(Float(-2)), sum = term
-    for i in 1...8 {
-      upTo.append(sum)
-      term *= 2 / Float(i)
-      sum += term
-    }
+    let upTo = {
+      var chances = [Float](), term = exp(Float(-2)), sum = term
+      for i in 1...8 {
+        chances.append(sum)
+        term *= 2 / Float(i)
+        sum += term
+      }
+      return chances
+    }()
     /// How much larger a drop so far from the eye is drawn, or nil if it is not.
-    func shown(_ from: SIMD3<Float>, _ luck: Float) -> Float? {
+    @Sendable func shown(_ from: SIMD3<Float>, _ luck: Float) -> Float? {
       let distance = simd_length(from)
       guard distance >= Self.closest, distance <= view.reach, simd_dot(from, forward) >= cosine * distance else { return nil }
       if distance <= view.near { return 1 }
@@ -109,7 +127,7 @@ public struct RainFall: Codable, Equatable, Sendable {
     }
 
     /// The drops of one size class, which know nothing of the others.
-    func fall(_ kind: Int) -> (drops: [Drop], splashes: [SIMD4<Float>]) {
+    @Sendable func fall(_ kind: Int) -> (drops: [Drop], splashes: [SIMD4<Float>]) {
       var drops = [Drop](), splashes = [SIMD4<Float>]()
       let top = lowest - share * Float(kind)
       var speed: Float = 0
@@ -128,8 +146,13 @@ public struct RainFall: Codable, Equatable, Sendable {
           let dy = max(0, abs((Float(y) + 0.5) * side + rest.y - eye.y) - side / 2), dz = max(0, abs((Float(z) + 0.5) * side + rest.z - eye.z) - side / 2)
           let left = reach * reach - dy * dy - dz * dz
           guard left > 0 else { continue }
-          let half = left.squareRoot()
-          let first = max(low.x, Int(((eye.x - half - rest.x) / side).rounded(.down))), last = min(high.x, Int(((eye.x + half - rest.x) / side).rounded(.down)))
+          var half = left.squareRoot(), start = -half
+          // And only the part of it in view, with a cell to spare on either side. Each cell is still looked at on its own.
+          if let part = Self.inView(cosine, sine, forward, SIMD2((Float(y) + 0.5) * side + rest.y - eye.y, (Float(z) + 0.5) * side + rest.z - eye.z), around) {
+            (start, half) = (max(start, part.lowerBound - 1.5 * side), min(half, part.upperBound + 1.5 * side))
+          }
+          guard start <= half else { continue }
+          let first = max(low.x, Int(((eye.x + start - rest.x) / side).rounded(.down))), last = min(high.x, Int(((eye.x + half - rest.x) / side).rounded(.down)))
           guard first <= last else { continue }
           for x in first...last {
             let cell = SIMD3<Float>(Float(x), Float(y), Float(z))

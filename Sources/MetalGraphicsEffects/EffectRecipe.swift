@@ -47,7 +47,7 @@ public struct EffectRecipe: Equatable, Sendable {
     /// The car or engine. Nil for the first one there is, and for dust.
     public var object: UUID?
     /// 1 is as in truth, for each.
-    public var amount: Float, heat: Float = 1, uneven: Float = 0
+    public var amount: Float, heat: Float = 1, uneven: Float = 0, mist: Float = 0
   }
   /// Objects that catch fire.
   public struct Burning: Equatable, Sendable {
@@ -224,7 +224,7 @@ extension EffectNode {
 
   func mover() throws -> EffectRecipe.Mover {
     switch kind {
-    case .wheels: .init(kind: .wheels, object: try named(), amount: number("smoke"), heat: number("heat"), uneven: number("uneven"))
+    case .wheels: .init(kind: .wheels, object: try named(), amount: number("smoke"), heat: number("heat"), uneven: number("uneven"), mist: number("mist"))
     case .exhaust: .init(kind: .exhaust, object: try named(), amount: number("flames"))
     default: .init(kind: .dust, amount: number("amount"), uneven: number("uneven"))
     }

@@ -1,6 +1,5 @@
 import simd
 
-
 /// Water that gets into the air of a fire: it takes the heat of the flames, turns to steam, and wets what burns. It is worked out by itself, first, and does not feel the air.
 public struct AirWater: Equatable, Sendable {
   /// Tells it from any other water: where two are named alike, so are their pictures.

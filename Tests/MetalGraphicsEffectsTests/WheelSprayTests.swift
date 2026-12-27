@@ -21,6 +21,19 @@ final class WheelSprayTests: XCTestCase {
   func testLitres() {
     XCTAssertEqual(WheelSpray.litres(wheel()), 13.33, accuracy: 0.01)
     print("MEASURED 20 cm of tyre in 3 mm at 80 km/h: \(WheelSpray.litres(wheel())) l/s")
+    // A tenth of that at 80 km/h floats, and next to nothing at walking pace.
+    XCTAssertEqual(WheelSpray.mist(wheel()), 1333, accuracy: 15)
+    var slow = wheel()
+    slow.speed /= 16
+    XCTAssertLessThan(WheelSpray.mist(slow), 0.5)
+  }
+
+  func testTheDropsStandForAllTheWater() {
+    // Those of one tick, before any has come down.
+    let made = WheelSpray.drops(at: 1, wind: .zero, ground: { _ in -10 }) { _ in [self.wheel()] }
+    let litres = made.reduce(0) { $0 + $1.more * .pi / 6 * pow($1.diameter, 3) } * 1e-6
+    print("MEASURED \(made.count) drops of a tick stand for \(litres) of \(WheelSpray.litres(wheel()) / 120) litres")
+    XCTAssertEqual(litres, WheelSpray.litres(wheel()) / 120, accuracy: 0.5 * litres)
   }
 
   func testNoneOnADryRoad() {

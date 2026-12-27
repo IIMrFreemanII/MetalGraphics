@@ -49,13 +49,13 @@ struct FluidRoom: Equatable, Sendable {
     var vertices, triangles: Int
     /// `SceneWater.isFine`
     var isFine = false
-    /// Grows by half more than is needed, and shrinks when it is much too large.
-    static func fitting(_ mesh: WaterMesh, _ old: Size?) -> Size {
-      func room(_ need: Int, _ old: Int?) -> Int {
-        if let old, need <= old, need > old / 8 || old <= 4096 { return old }
-        return max(4096, (need + need / 2 + 4095) / 4096 * 4096)
+    /// Grows by half more than is needed, and shrinks when it is much too large. Of rain there are more or fewer drops with every look: it starts with room for all that a viewport shows.
+    static func fitting(_ mesh: WaterMesh, _ old: Size?, isFine: Bool = false) -> Size {
+      func room(_ need: Int, _ old: Int?, _ least: Int) -> Int {
+        if let old, need <= old, need > old / 8 || old <= least { return old }
+        return max(least, (need + need / 2 + 4095) / 4096 * 4096)
       }
-      return Size(vertices: room(mesh.vertexCount, old?.vertices), triangles: room(mesh.triangleCount, old?.triangles))
+      return Size(vertices: room(mesh.vertexCount, old?.vertices, isFine ? 6 * 4096 * 8 : 4096), triangles: room(mesh.triangleCount, old?.triangles, isFine ? 8 * 4096 * 8 : 4096), isFine: isFine)
     }
   }
   var size: Size

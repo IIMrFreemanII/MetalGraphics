@@ -25,10 +25,19 @@ public struct WheelSpray: Sendable {
 
   /// Litres a second that it pushes out of its way.
   public static func litres(_ w: Wheel) -> Float { w.width * w.depth / 1000 * simd_length(SIMD2(w.speed.x, w.speed.z)) * 1000 }
+  /// Grams of it a second that float as mist instead of falling: the finest drops, which only a fast tyre tears off. Up to a tenth of it, from 80 km/h on; that share is chosen.
+  public static func mist(_ w: Wheel) -> Float {
+    let fast = min(1, simd_length(SIMD2(w.speed.x, w.speed.z)) / 22)
+    return litres(w) * 100 * fast * fast
+  }
   /// Seconds that a drop is in the air at most.
   public static let lasts: Float = 1.2
 
-  /// The drops that are in the air at a tick, from what the wheels did at the ticks before.
+  /// The mean volume of the drops that stand for all, in millionths of a litre.
+  private static let volume: Float = 2.68
+
+  /// The drops that are in the air at a tick, from what the wheels did at the ticks before. There are thousands of times more in truth, so each one stands for all its share of the
+  /// water: `more` says for how many.
   public static func drops(at tick: Int, wind: SIMD3<Float>, ground: (SIMD2<Float>) -> Float, wheels: (Int) -> [Wheel]) -> [RainFall.Drop] {
     var out = [RainFall.Drop]()
     let longest = Int((lasts * 120).rounded())
@@ -38,7 +47,7 @@ public struct WheelSpray: Sendable {
       for (number, wheel) in wheels(t).enumerated() {
         let litres = litres(wheel)
         guard litres >= 0.02 else { continue }
-        let often = min(48, 6 * litres.squareRoot())
+        let often = min(48, 16 * litres.squareRoot()), stands = max(1, litres * 1e6 / 120 / (often * volume))
         let count = Int(often) + (chance(mixed(UInt32(truncatingIfNeeded: t), UInt32(number), .max)) < often - often.rounded(.down) ? 1 : 0)
         for i in 0..<count {
           let hash = mixed(UInt32(truncatingIfNeeded: t), UInt32(number), UInt32(i))
@@ -52,7 +61,7 @@ public struct WheelSpray: Sendable {
           let end = air + SIMD3(0, -fall, 0), more = first - end, decay = exp(-age / slow)
           let position = from + end * age + more * (slow * (1 - decay))
           if position.y < ground([position.x, position.z]) - 1e-4 { continue }
-          out.append(.init(position: position, velocity: end + more * decay, diameter: diameter))
+          out.append(.init(position: position, velocity: end + more * decay, diameter: diameter, more: stands))
         }
       }
     }

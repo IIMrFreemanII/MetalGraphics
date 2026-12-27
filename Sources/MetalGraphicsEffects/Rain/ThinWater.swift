@@ -101,9 +101,10 @@ public final class ThinWater {
   }
 
   /// So many seconds with rain of so many mm/h. The water is conserved but for what soaks in and leaves over the edge.
-  public func step(_ seconds: Float, rain: Float) {
+  public func step(_ seconds: Float, rain: Float) { step(seconds, rain: rain, longest: seconds >= 5 ? 0.2 : 1.0 / 30) }
+  /// In parts of at most `longest` seconds.
+  func step(_ seconds: Float, rain: Float, longest: Float) {
     guard seconds > 0 else { return }
-    let longest: Float = seconds >= 5 ? 0.5 : 1.0 / 30
     let parts = max(1, Int((seconds / longest - 1e-3).rounded(.up)))
     let time = seconds / Float(parts)
     for _ in 0..<parts { part(time, rain: max(0, rain)) }

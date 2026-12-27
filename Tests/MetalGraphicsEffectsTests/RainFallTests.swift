@@ -161,8 +161,21 @@ final class RainFallTests: XCTestCase {
     XCTAssertEqual(drops[0].more, 1 / rain.bends(from: rain.least(few)), accuracy: 1e-4)
   }
 
+  /// Looking only where the eye looks finds the same drops as looking everywhere.
+  func testWhatIsInViewIsAllOfIt() throws {
+    let rain = RainFall(rate: 50, wind: [3, 0, 1]), eye = SIMD3<Float>(0.3, 1.7, -0.4)
+    for forward in [SIMD3<Float>(1, 0, 0), [-1, 0, 0], [0, 0, 1], [0, -1, 0], [0.7, 0.1, -0.7], [-0.3, -0.9, 0.2], [0.95, 0.2, 0.1]].map(simd_normalize) {
+      for cosine in [Float(0.97), 0.8, 0.5, 0.2] {
+        func drops(_ cosine: Float) -> [RainFall.Drop] { rain.drops(near: eye, at: 3.21, view: .init(forward: forward, cosine: cosine, most: 10_000_000, reach: 4, near: 2), tops: nil).drops }
+        let all = drops(-1).filter { simd_dot($0.position - eye, forward) >= cosine * simd_length($0.position - eye) }, seen = drops(cosine)
+        XCTAssertGreaterThan(seen.count, 100)
+        XCTAssertEqual(seen, all, "\(forward), \(cosine)")
+      }
+    }
+  }
+
   func testADropIsWhereItIsDrawnOnlyForAPartOfTheTime() throws {
-    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no GPU") }
     // 32 mm long and 2 mm wide.
     let drop = RainFall.Drop(position: [1, 2, 3], velocity: [0, -8, 0], diameter: 2)
     func there(_ drop: RainFall.Drop, open: Float = 0.004, strength: Float = 1) throws -> Float {
@@ -191,7 +204,7 @@ final class RainFallTests: XCTestCase {
   }
 
   func testTheMeshOfDrops() throws {
-    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no GPU") }
     let drop = RainFall.Drop(position: [1, 2, 3], velocity: [0, -8, 0], diameter: 2)
     let mesh = try WaterMesh.rain([drop], splashes: [[0, 0, 0, 0.001]], open: 0.004, on: device)
     let (points, normals, triangles) = mesh.read()

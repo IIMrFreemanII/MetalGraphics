@@ -1422,7 +1422,7 @@ static void rained(thread Mat& m,thread Hit& h,float3 d,float width,float film,c
  if(open<=0) return;
  deep=lies>0 ? deep/lies : r.falls.x*mix(0.3f,1.f,saturate(h.n.y));
  deep*=smoothstep(0.1f,0.9f,open);
- float wet=1-exp(-deep/0.2f), full=saturate(deep/1.2f), rough=mix(0.3f,0.03f,full);
+ float wet=1-exp(-deep/0.2f), full=smoothstep(0.4f,1.6f,deep), rough=mix(min(m.rough,0.45f),0.03f,full);
  // What has a smooth skin takes no water in, so that it gets no darker.
  float drinks=smoothstep(0.25f,0.6f,m.rough)*(1-m.metal);
  if(LAYERED) drinks*=1-m.coat;

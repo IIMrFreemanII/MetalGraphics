@@ -55,6 +55,42 @@ final class SceneRainTests: XCTestCase {
     XCTAssertEqual(try store.water(scene(nil), camera, aspect: 1.5, live: true, on: device), [])
   }
 
+  /// Beside surfaces with relief, which are laid out in the background, rain comes and goes without that being done again.
+  func testItKeepsWhatIsLaidOut() throws {
+    let gpu = stage.gpu, ready = DispatchSemaphore(value: 0)
+    gpu.onGeometryReady = { ready.signal() }
+    var dry = try scene(nil), wall = SceneObject(shape: .cube, transform: .init(position: [0, 1, -3]))
+    wall.material.relief = MaterialRelief(depth: 0.001, detail: 0.0003)
+    dry.objects.append(wall)
+    func draw(_ rain: SceneRain, hidden: Set<UUID> = []) throws -> Bool {
+      var scene = dry
+      scene.rain = [rain]
+      guard gpu.prepareGeometry(scene: scene, hidden: hidden) else { return false }
+      var options = SceneDrawOptions()
+      (options.studio.mode, options.hidden) = (.realtime, hidden)
+      _ = try gpu.render(scene: scene, camera: stage.camera, selected: nil, options: options, pixelSize: [64, 40])
+      return true
+    }
+    XCTAssertFalse(try draw(rain()))
+    XCTAssertEqual(ready.wait(timeout: .now() + 20), .success)
+    XCTAssertTrue(try draw(rain()))
+    let builds = gpu.geometryBuilds
+    for (i, rate) in [Float(1), 5, 25, 100, 200].enumerated() {
+      let spray = (0..<2000 * i).map { RainFall.Drop(position: [Float($0) * 0.001, 1, 0], velocity: [1, 1, 0], diameter: 2) }
+      XCTAssertTrue(try draw(rain(rate, seconds: Double(i), spray: spray)), "\(rate) mm/h")
+    }
+    // None in view.
+    stage.camera = OrbitCamera(target: [0, -100, 0])
+    XCTAssertTrue(try draw(rain()))
+    XCTAssertEqual(gpu.geometryBuilds, builds)
+    // Hidden, there is no room for it.
+    XCTAssertFalse(try draw(rain(), hidden: [id]))
+    XCTAssertEqual(ready.wait(timeout: .now() + 20), .success)
+    XCTAssertTrue(try draw(rain(), hidden: [id]))
+    XCTAssertEqual(gpu.geometryBuilds, builds + 1)
+    XCTAssertTrue(try draw(rain(seconds: 7), hidden: [id]))
+  }
+
   /// The drops around a camera are in its picture, and what wheels throw up is there for all of them.
   func testACameraGetsTheDropsInItsPicture() throws {
     let thrown = (0..<500).map { RainFall.Drop(position: [Float($0) * 0.001, 1, 0], velocity: [1, 1, 0], diameter: 2) }

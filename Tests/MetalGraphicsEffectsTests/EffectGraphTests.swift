@@ -441,7 +441,7 @@ final class EffectGraphTests: XCTestCase {
     XCTAssertEqual(recipe.size, [40, 5, 40])
     XCTAssertTrue(recipe.floor)
     XCTAssertEqual(recipe.sources, [])
-    XCTAssertEqual(recipe.movers, [.init(kind: .wheels, object: car, amount: 1, heat: 1, uneven: 0.6)])
+    XCTAssertEqual(recipe.movers, [.init(kind: .wheels, object: car, amount: 1, heat: 1, uneven: 0.6, mist: 1)])
     XCTAssertEqual(recipe.weather, AirWeather(wind: [0.4, 0, 0.2], gusts: 0.4, turbulence: 0.8, turbulenceSize: 0.9, swirl: 2, cooling: 0.4, fading: 0.25))
     XCTAssertNil(recipe.fuel)
     XCTAssertEqual(recipe.rests, 2400, "20 s after the last of it nothing is left")

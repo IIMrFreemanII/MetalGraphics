@@ -131,6 +131,24 @@ final class ThinWaterTests: XCTestCase {
     XCTAssertEqual(walked.depths(at: 700).map(\.bitPattern), direct.map(\.bitPattern))
   }
 
+  /// In a shower water stands in the hollows, and between them there is only what is on its way there. Faster than in truth it comes to the same.
+  func testPuddlesStandInTheHollows() throws {
+    let ground = try flat([12, 12], uneven: 20)
+    func puddles(_ track: ThinTrack, _ tick: Int) -> (part: Float, mean: Float) {
+      let depths = track.depths(at: tick)
+      return (Float(depths.count { $0 > 1 }) / Float(depths.count), depths.reduce(0, +) / Float(depths.count))
+    }
+    let truth = try ThinTrack(.init(ground: ground, rate: 25, pace: 1, before: 5)), start = puddles(truth, 0), later = puddles(truth, 1200)
+    print("MEASURED puddles after 5 min of 25 mm/h: \(start.part) of the ground, \(start.mean) mm on average; ten seconds later \(later.part), \(later.mean) mm")
+    XCTAssert((0.2...0.8).contains(start.part), "\(start.part)")
+    XCTAssertEqual(later.part, start.part, accuracy: 0.05)
+    let fast = puddles(try ThinTrack(.init(ground: ground, rate: 25, pace: 30, before: 0)), 1200), slow = puddles(try ThinTrack(.init(ground: ground, rate: 25, pace: 1, before: 0)), 36_000)
+    print("MEASURED five minutes in ten seconds: \(fast.part) of the ground, \(fast.mean) mm; as they are \(slow.part), \(slow.mean) mm")
+    // Its steps are longer, which holds the water back a little.
+    XCTAssertEqual(fast.part, slow.part, accuracy: 0.08)
+    XCTAssertEqual(fast.mean, slow.mean, accuracy: 0.1 * slow.mean)
+  }
+
   func testWheelTracksAlongATimelineAndTheFilm() throws {
     let setup = ThinTrack.Setup(ground: try flat([3, 3]), rate: 30, pace: 10, before: 0.5)
     let dry = try ThinTrack(setup).depths(at: 480)

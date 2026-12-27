@@ -35,6 +35,13 @@ final class MachineStirTests: XCTestCase {
     }
   }
 
+  func testItTellsHowWetItsRoadIs() throws {
+    let wet = try MachineRun(WetRoadTests.car(speed: [10, 0, 0], depth: 3)), dry = try rolling(10)
+    for run in [wet, dry] { _ = run.reading(at: 4) }
+    XCTAssertEqual(wet.stir(at: 4, bodies: false)?.water, .init(depth: 3, width: 0.165))
+    XCTAssertNil(try XCTUnwrap(dry.stir(at: 4)).water)
+  }
+
   func testItKnowsNothingOfTicksToComeAndAskingChangesNothing() throws {
     let asked = try rolling(10), left = try rolling(10)
     XCTAssertNil(asked.stir(at: 1))
@@ -58,9 +65,11 @@ final class MachineStirTests: XCTestCase {
     stir.scuffs = [Scuff(at: [0, 0, 1], burns: 700, ahead: [1, 0], slides: [0, 4]), .air]
     stir.speed = [3, 0, 0]
     stir.jet = .init(place: [0, 0.5, 0], speed: [3, 0, 0], way: [1, 0, 0], radius: 0.02, grams: 0.4)
+    stir.water = .init(depth: 3, width: 0.165)
     let there = stir.placed(by: m)
     func near(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ what: String) { XCTAssertEqual(simd_distance(a, b), 0, accuracy: 1e-5, "\(what): \(a)") }
     near(there.speed, [0, 0, -6], "speed")
+    XCTAssertEqual(there.water, .init(depth: 3, width: 0.33))
     XCTAssertEqual(there.bodies.map(\.form), [.box(half: [2, 4, 6]), .wheel(radius: 0.6, half: 0.2)])
     near(there.bodies[0].place, [10, 1, -2], "place")
     near(there.bodies[0].spin, [5, 0, 0], "turning is as fast at any size")

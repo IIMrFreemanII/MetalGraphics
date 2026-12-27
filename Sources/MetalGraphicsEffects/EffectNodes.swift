@@ -93,6 +93,7 @@ public enum EffectNodeKind: String, Codable, WiredKind {
       return .init("Wheels", .sources, outputs: [out], settings: [
         .init("object", "Car", .object, .text(""), "The car whose tyres smoke. With none it is the first one of the scene."),
         number("smoke", "Smoke", 0...20, "", 1, main: true, "How much smoke comes from tyres that slide. 1 is a street tyre."),
+        number("mist", "Mist", 0...20, "", 1, main: true, "How much of the water that tyres throw up from a wet road floats as mist."),
         number("heat", "Heat", 0...20, "", 1, "More heat makes the smoke rise faster."),
         number("uneven", "Uneven", 0...1, "", 0.6, "Turns a steady stream into puffs."),
       ])
@@ -201,9 +202,9 @@ public enum EffectNodeKind: String, Codable, WiredKind {
         number("rate", "Rain", 0.1...200, "mm/h", 25, main: true, "How much falls. Drizzle is 1, a shower 10 to 30, a cloudburst 100."),
         number("strength", "Strength", 0...20, "", 1, main: true, "How plainly the drops show, 1 as they do. Films make them plainer."),
         number("streak", "Streak", 0.0005...0.05, "s", 0.004, "How long a camera looks at each drop where no shutter says so. In longer streaks each drop is fainter."),
-        number("pace", "Pace", 1...1000, "", 30, main: true, "How many times faster than in truth puddles fill."),
-        number("before", "Rained Before", 0...600, "min", 5, "How long it has rained when the timeline starts."),
-        number("uneven", "Hollows", 0...50, "mm", 6, main: true, "How deep the ground's hollows are, where puddles stand."),
+        number("pace", "Pace", 1...1000, "", 1, "How many times faster than in truth water gathers and runs together."),
+        number("before", "Rained Before", 0...600, "min", 5, main: true, "How long it has rained when the timeline starts."),
+        number("uneven", "Hollows", 0...50, "mm", 20, main: true, "How deep the ground's hollows are, where puddles stand. A good road has 5, a worn yard 20."),
         number("soaks", "Soaks", 0...200, "mm/h", 0, "How much of it goes into the ground."),
         number("size", "Area", 1...400, "m", 24, "How wide the ground is on which puddles are worked out. Beyond it everything is evenly wet."),
         number("cell", "Cell", 0.01...1, "m", 0.06, "Smaller cells show finer edges of puddles."),

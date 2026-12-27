@@ -17,7 +17,7 @@ final class RainGraphTests: XCTestCase {
     XCTAssertFalse(graph.isWater)
     XCTAssertFalse(graph.showsNothing)
     XCTAssertEqual(graph.pushes, [])
-    XCTAssertEqual(try graph.rainfall(), RainRecipe(rain: RainFall(rate: 25, wind: [0.8, 0, 0.3]), strength: 1, streak: 0.004, pace: 30, before: 5, uneven: 6, soaks: 0, size: 24, cell: 0.06))
+    XCTAssertEqual(try graph.rainfall(), RainRecipe(rain: RainFall(rate: 25, wind: [0.8, 0, 0.3]), strength: 1, streak: 0.004, pace: 1, before: 5, uneven: 20, soaks: 0, size: 24, cell: 0.06))
     assertThrows("This effect is rain, and has no air.") { _ = try graph.recipe() }
     assertThrows("This effect has no water.") { _ = try graph.water() }
     assertThrows("This effect has no rain.") { _ = try EffectGraph.smoke.rainfall() }

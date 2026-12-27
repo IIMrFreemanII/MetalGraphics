@@ -9,7 +9,7 @@ public struct RainRecipe: Equatable, Sendable {
   public var strength: Float
   /// Seconds that a camera would look at each drop.
   public var streak: Float
-  /// How many times faster than in truth puddles fill.
+  /// How many times faster than in truth water gathers and runs together.
   public var pace: Float
   /// Minutes that it has rained when the timeline starts.
   public var before: Float
@@ -17,6 +17,8 @@ public struct RainRecipe: Equatable, Sendable {
   public var uneven, soaks: Float
   /// Metres across of the ground on which puddles are worked out, and of its cells.
   public var size, cell: Float
+  /// The water on all that is out in it.
+  public var film: RainFilm { RainFilm(rate: rain.rate, pace: pace, before: before) }
 }
 
 extension EffectGraph {

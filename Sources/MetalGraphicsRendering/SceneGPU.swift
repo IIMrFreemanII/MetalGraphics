@@ -743,8 +743,13 @@ public final class SceneGPU {
 
   /// Call on the render thread before drawing a changed scene. While this returns
   /// false the existing frame remains valid. Synchronous consumers can skip it.
-  public func prepareGeometry(scene: RenderScene) -> Bool {
-    let scene = whole(scene).scene
+  /// `hidden` as it will be drawn: water that is hidden has no triangles.
+  public func prepareGeometry(scene: RenderScene, hidden: Set<UUID> = []) -> Bool {
+    // Drops are made when a picture is drawn. Here only how much room they have counts.
+    var scene = scene
+    scene.water += scene.rain.compactMap { rains.last(of: $0, on: device) }
+    scene.rain = []
+    scene = whole(scene, but: hidden.union(scene.hiddenByOperations)).scene
     if refinement != nil && !matchesGeometry(scene) {
       refinement = nil
       // An undo may restore this cache before the replacement finishes.
@@ -840,8 +845,7 @@ public final class SceneGPU {
     for water in scene.water where !hidden.contains(water.id) {
       for (object, mesh) in water.objects() where mesh.triangleCount > 0 {
         var object = object
-        var size = FluidRoom.Size.fitting(mesh, rooms[object.id])
-        size.isFine = water.isFine
+        let size = FluidRoom.Size.fitting(mesh, rooms[object.id], isFine: water.isFine)
         object.fluid = FluidRoom(size: size, mesh: mesh)
         known[object.id] = size
         owners[object.id] = water.id
