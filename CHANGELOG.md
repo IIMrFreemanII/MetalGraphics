@@ -54,8 +54,11 @@ Hair can move: with the new node **Simulate** it swings along a timeline, falls 
 (`GroomRoom.motion`, `GroomMotion`, `HairMotion`). Such a scene, and one with a clip that bends more than 50,000 points, is a file of version 11, which older versions of an app cannot open;
 others are as before. `SceneObject.moveJoints(_:)` moves a skin without binding it again.
 
-**Breaking:** `SecondaryControls(.portrait)` no longer brings a cap of hair and ribbons: give the person a groom. The people of a crowd keep theirs. `GroomNodeKind` has the new case
-`simulate`, which a `switch` over it has to name.
+Hair can be tied: the new nodes **Tie** and **Braid** (group Gather, `GroomNodeGroup.gather`) lead it over the head to where a curve begins, hold it with a band and let a tail or a braid of
+three strands hang from there, which swings with Simulate. Guide curves that stand on the head can say how high the hair lies there (`shape`), as a 3D model of the hairstyle has it. The bands are `Groomed.bands`, shown as further `SceneHair`s with the same `id` and a `part`.
+
+**Breaking:** `SecondaryControls(.portrait)` no longer brings a cap of hair and ribbons: give the person a groom. The people of a crowd keep theirs. `GroomNodeKind` has the new cases
+`simulate`, `tie` and `braid`, and `GroomNodeGroup` has `gather`, which a `switch` over them has to name.
 
 ### Materials for a path tracer elsewhere
 

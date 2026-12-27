@@ -55,6 +55,7 @@ scene.hair = [SceneHair(id: hair.id, strands: try room.strands(made!, order, on:
 | Scalp, Curves, Guides | The skin inside a closed line, its soft edge, and the guides planted on it, evenly |
 | Guide Curves | Guides that follow ready curves, such as those traced through a scanned hairstyle: a set of `SceneGroom.curves` (`GroomCurves`: up to 20,000 curves of up to 64 points, 6 bytes a point) by its name. They turn with the skin under their roots and stay out of the body. A hair takes the shape of the curves whose roots are nearest, so the roots should be spread over the scalp evenly. `locks` gives each curve the number of its lock; see [Locks](#locks) |
 | Length, Part, Direction, Lift, Bend, Smooth | Style the guides. Direction lays them on the body and lets them fall |
+| Tie, Braid | Take the guides to a band and let them hang from there; see [Ties and braids](#ties-and-braids) |
 | Simulate | Lets the guides move with the timeline; see [Moving](#moving) |
 | Hair | The hairs between the guides: each follows 1 to 3 of them (`share`), and with `gather` comes closer to them on its way (`within` cm from its root), so that a guide has a strand of its own |
 | Clump, Wave, Frizz, Strays, Trim, Thickness | Finish the hairs. Trim cuts by length, and with Level at one height under the top of the head, as scissors do |
@@ -100,6 +101,28 @@ scene.hair = [SceneHair(id: hair.id, strands: try moving.strands(headAt(240), be
 - The path tracer in Metal shows hair where the shutter opens, without blur.
 
 On an RTX 4090, 5,750 guides of 64 points with 230,000 hairs on a bust that turns its head: 6.4 to 7 ms a tick. Not measured on a Mac yet.
+
+## Ties and braids
+
+A Tie or Braid node takes the guides of its mask along the skin to where its curve begins. Without a mask it takes all of them; at least six are needed.
+
+- **The curve** says where the hair is held and which way it leaves: it goes along the curve for as long as that is, and then falls. Give it `onSkin` false, or it is laid onto the skin.
+- **Over the head** a guide goes the way it was combed for `sweep` cm and then straight to the band. `coat` is how thick the hair lies over the skin, `lift` how much higher it stands on its way. What comes from
+  further away lies on top, and in the bundle further out. Direction before it decides what goes over an ear and what under it.
+- **A shape** (`shape`, from a Guide Curves node) says how high the hair lies instead of `coat`: short curves that stand on the skin all over the head, whose tips are places on the surface of the hair. The hair that
+  comes from furthest away lies on that surface and the rest fills the room under it. It holds within 1 to 2 cm of the curves; beyond them `coat` does. Such curves come from a scan or a 3D model of the hairstyle.
+- **A tie** is a bundle, `width` cm wide at the band and `full` at its widest, `tail` cm long (0: as long as each hair is), narrower at its end by `taper` and less deep than wide by `flat`. It turns
+  down with the radius `bend`; in a turn tighter than it is thick, hair on the inside lies closer together, or it would fold there and fling itself about when it moves. With
+  `uneven` the hair that comes from further away ends higher, up to where all hair is of one length.
+- **A braid** is three strands that take turns, `length` cm to its band, `width` narrowing by `taper`, with shorter turns the more `tight` it is; behind the band a `tuft` hangs loose. In
+  a bend of its strand, hair on the inside lies closer together, so that no strand folds.
+- **The hairs** between the guides follow only guides of the same strand that come round the same side of the head. Clump and Wave begin where hair hangs loose, so a wave does not lift it off the head;
+  only `head` of a Clump draws it together on its way there, in strands as a comb leaves them. Frizz and Strays fade out at the band, so nothing sticks out from under it. Guides that the mask leaves out hang loose, and those that lie apart from each other are locks of their own. Give Guides and Hair 64 to 96
+  points: a braid needs several for each turn.
+- **The band** is `loops` turns of `band` mm in `color`, no part of the hair: `Groomed.bands`, each with a look of its own. A scene draws it as one more `SceneHair` with the same `id` and a `part` from 1 on.
+
+With Simulate, the hair on the head stays with the head and only what hangs moves: each guide of a tail from the band on, a braid as one thick rod that its hairs and its band ride along. Strands of a braid do not touch
+each other in the simulation. `fixed` keeps all of it still against the head, as a bun is, whose curve winds up.
 
 ## Locks
 
@@ -168,7 +191,7 @@ Roots are within 0.0003 mm of the skin, and no point of a hair lies under it.
 ## Tests
 
 `MetalGraphicsHairTests` (`HairFibreTests` against a port of pbrt's code, `HairStrandsTests`, `GroomGraphTests`,
-`GroomCookTests`: the GPU against Swift, lengths, the hairline, the same bits twice, `HairMotionTests`: a hair that bends as a beam does, coming to
+`GroomCookTests`: the GPU against Swift, lengths, the hairline, the same bits twice, `GroomTieTests`: all hair goes through its band, three strands that take turns, a flat tail, hair as high as its shape, only what hangs swings, `HairMotionTests`: a hair that bends as a beam does, coming to
 rest in the style, a fast turn, the GPU against Swift, seeking, staying out of a head and of a ball),
 `MetalGraphicsRenderingTests.HairTracingTests` (where rays meet a hair, that white hair in even light
 vanishes, two balls of hair) and `SceneGroomTests` (files, a body that changes and one that moves, hiding, the time of a

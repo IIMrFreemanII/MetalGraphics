@@ -24,7 +24,7 @@ struct HairField {
 extension GroomGPU {
   private struct Obstacle { var intoA, intoB, outA, outB: HairTurn, field: HairField }
   private struct Carry {
-    var hairs: UInt32, points: UInt32, each: UInt32, obstacles: UInt32, bones: UInt32, isHeld: UInt32, spare = SIMD2<UInt32>.zero
+    var hairs: UInt32, points: UInt32, each: UInt32, obstacles: UInt32, bones: UInt32, isHeld: UInt32, first: UInt32, spare: UInt32 = 0
     var into, out: HairTurn
   }
 
@@ -98,12 +98,12 @@ extension GroomGPU {
       let all = try buffers(guides), kept = try seats(hair), count = hair.hairs, n = hair.strands.points, length = count * (n + 2) * 16, grain = 64
       let final = try taken(length), rest = try hair.strands.buffer(on: device)
       let numbers = try write("hair carry", [Carry(hairs: UInt32(count), points: UInt32(n), each: UInt32(guides.points), obstacles: UInt32(guides.obstacles.count), bones: UInt32(guides.bones),
-                                                   isHeld: skin.isEmpty ? 0 : 1, into: into, out: out)])
+                                                   isHeld: skin.isEmpty ? 0 : 1, first: UInt32(hair.follow.first), into: into, out: out)])
       let turns = try room("hair turns", guides.beads.count * 48, .storageModePrivate), roots = try write("hair roots", now.roots), beside = try obstacles("hair obstacles", all.places, now, now)
       let places = try skin.isEmpty ? room("nothing", 256) : write(skin: skin), parts = (count + grain - 1) / grain, box = try room("hair box", parts * 32)
       let turn = try table(), carry = try table(), bounds = try table()
       for (k, buffer) in [numbers, state.buffer!, turns, all.beads, roots].enumerated() { turn.setAddress(buffer.gpuAddress, index: k) }
-      for (k, buffer) in [numbers, rest, final, kept.seats, turns, kept.holds, places, all.beads, beside, all.fields].enumerated() { carry.setAddress(buffer.gpuAddress, index: k) }
+      for (k, buffer) in [numbers, rest, final, kept.seats, turns, kept.holds, places, all.beads, beside, all.fields, roots].enumerated() { carry.setAddress(buffer.gpuAddress, index: k) }
       for (k, buffer) in [numbers, final, box].enumerated() { bounds.setAddress(buffer.gpuAddress, index: k) }
       var seen = Set<ObjectIdentifier>()
       let uses = [numbers, state.buffer!, turns, all.beads, roots, rest, final, kept.seats, kept.holds, places, beside, all.fields, box]

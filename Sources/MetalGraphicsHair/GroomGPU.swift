@@ -80,7 +80,7 @@ final class GroomGPU: GroomWorker {
 
   func table() throws -> any MTL4ArgumentTable {
     let layout = MTL4ArgumentTableDescriptor()
-    (layout.maxBufferBindCount, layout.initializeBindings) = (10, true)
+    (layout.maxBufferBindCount, layout.initializeBindings) = (11, true)
     return try device.makeArgumentTable(descriptor: layout)
   }
   /// Encodes, runs and waits. Gives the milliseconds on the GPU.
@@ -120,7 +120,7 @@ final class GroomGPU: GroomWorker {
   func run(_ job: GroomJob) throws -> (HairStrands, Double) {
     try Profiler.zone("hair: groom") {
       let count = job.seats.count, n = job.points, bytes = count * n * 16
-      precondition(n <= 64 && job.steps.first?.kind == .fill && job.steps.last?.kind == .finish)
+      precondition(n <= GroomKernel.most && job.steps.first?.kind == .fill && job.steps.last?.kind == .finish)
       let one = try room("one", bytes, .storageModePrivate), two = try room("two", bytes, .storageModePrivate)
       let length = count * (n + 2) * 16, final = try taken(length)
       let seats = try write("seats", job.seats), guides = try write("guides", job.guides)
@@ -214,7 +214,7 @@ final class GroomGPU: GroomWorker {
       let count = hair.hairs, n = hair.strands.points, length = count * (n + 2) * 16
       let kept = try seats(hair)
       let final = try taken(length), rest = try hair.strands.buffer(on: device)
-      let numbers = try write("follow", [GroomNumbers(hairs: UInt32(count), points: UInt32(n), guidePoints: 0, seed: 0)])
+      let numbers = try write("follow", [GroomNumbers(hairs: UInt32(count), points: UInt32(n), guidePoints: UInt32(hair.follow.first), seed: 0)])
       let moved = try write("turns", turns.map { let t = $0.transpose; return Turn(x: t.columns.0, y: t.columns.1, z: t.columns.2) })
       let places = try write(skin: skin)
       let table = try table(), uses = [numbers, rest, final, kept.seats, moved, kept.holds, places]

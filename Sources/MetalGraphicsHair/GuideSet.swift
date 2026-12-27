@@ -20,6 +20,10 @@ struct GuideSet: Sendable {
   private(set) var sides: [HairSides]
   /// Which of them are one lock, when they came sorted.
   private(set) var locks: HairLocks?
+  /// What Tie and Braid nodes have made. What is tied keeps its form: the nodes after them change only what hangs loose.
+  private(set) var ties = [GuideTie]()
+  /// Which of them has each guide, −1 for none, and which of its points is in the ring, and the first that hangs loose from there or from the end of a braid.
+  private var tied: [Int32], knots: [Int32], frees: [Int32]
   var count: Int { roots.count }
 
   /// They stand straight on the skin, 5 cm long.
@@ -32,6 +36,7 @@ struct GuideSet: Sendable {
     ways = Array(repeating: .zero, count: roots.count)
     origins = Array(repeating: .infinity, count: roots.count)
     sides = Array(repeating: HairSides(), count: roots.count)
+    (tied, knots, frees) = (Array(repeating: -1, count: roots.count), Array(repeating: 0, count: roots.count), Array(repeating: 0, count: roots.count))
   }
 
   /// They follow ready curves, one for each root: `offsets` has `each` points of every one, seen from its root. Hairs keep to their side of `line`, as with a Part, and to one of the `locks`.
@@ -68,14 +73,59 @@ struct GuideSet: Sendable {
       return Int(all[far.indices.min { far[$0] < far[$1] }!])
     }
   }
-  func length(_ i: Int) -> Float { (1..<points).reduce(0) { $0 + simd_distance(places[i * points + $1], places[i * points + $1 - 1]) } }
+  func length(_ i: Int) -> Float { length(i, to: points - 1) }
+  private func length(_ i: Int, to last: Int) -> Float { last < 1 ? 0 : (1...last).reduce(0) { $0 + simd_distance(places[i * points + $1], places[i * points + $1 - 1]) } }
+  func isTied(_ i: Int) -> Bool { tied[i] >= 0 }
+  /// The tie that a guide is in, the point of it that is in the ring, and how long it is up to there and up to where it hangs loose. Nil for one that is not tied.
+  func tie(_ i: Int) -> (number: Int, knot: Int, held: Float, free: Float)? {
+    tied[i] < 0 ? nil : (Int(tied[i]), Int(knots[i]), length(i, to: Int(knots[i])), length(i, to: Int(frees[i])))
+  }
+  /// Whether two guides of one tie go the same way around the body to get there.
+  func goes(_ a: Int, with b: Int) -> Bool {
+    guard tied[a] >= 0, tied[a] == tied[b] else { return true }
+    let k = Int(knots[a]) / 2, a = a * points, b = b * points
+    return simd_distance(places[a + k], places[b + k]) < 0.01 + 2.5 * simd_distance(places[a], places[b])
+  }
+  /// Takes note of what a node has tied. Hairs then blend only guides that are in the same tie, and in the same strand of a braid. What stays loose is a lock of its own
+  /// wherever it grows: a wisp before one ear has nothing to do with that before the other.
+  mutating func tie(_ taken: [Int], _ made: GuideTie, knot: Int, free: Int, strand: (Int) -> Int) {
+    var numbers = locks.map { $0.of.map { 4 * Int($0) } } ?? Array(repeating: 0, count: count)
+    for (e, i) in taken.enumerated() {
+      (tied[i], knots[i], frees[i]) = (Int32(ties.count), Int32(knot), Int32(free))
+      numbers[i] += 1 + strand(e)
+    }
+    let most = (numbers.max() ?? 0) + 4, loose = (0..<count).filter { tied[$0] < 0 }
+    for (i, patch) in zip(loose, Self.patches(loose.map { roots.places[$0] }, reach: 3 * (roots.area / Float(max(count, 1))).squareRoot())) { numbers[i] += patch * most }
+    ties.append(made)
+    locks = HairLocks(numbers)
+  }
 
-  /// Gives every guide a new form. `body` gets its number and its points, and may change all but the first.
-  private mutating func reform(_ body: @Sendable (Int, UnsafeMutableBufferPointer<SIMD3<Float>>) -> Void) {
-    let points = points
+  /// Which patch each place is in: from one to the next in it is never further than `reach`.
+  private static func patches(_ places: [SIMD3<Float>], reach: Float) -> [Int] {
+    let cells = places.map { SIMD3<Int32>(($0 / max(reach, 1e-6)).rounded(.down)) }, inside = Dictionary(grouping: places.indices) { cells[$0] }
+    var patch = [Int](repeating: -1, count: places.count), number = 0
+    for first in places.indices where patch[first] < 0 {
+      var open = [first]
+      patch[first] = number
+      while let i = open.popLast() {
+        for k in 0..<27 {
+          for j in inside[cells[i] &+ SIMD3(Int32(k % 3) - 1, Int32(k / 3 % 3) - 1, Int32(k / 9) - 1)] ?? [] where patch[j] < 0 && simd_distance(places[i], places[j]) <= reach {
+            patch[j] = number
+            open.append(j)
+          }
+        }
+      }
+      number += 1
+    }
+    return patch
+  }
+
+  /// Gives every guide a new form, but for those that are tied. `body` gets its number and its points, and may change all but the first.
+  mutating func reform(_ body: @Sendable (Int, UnsafeMutableBufferPointer<SIMD3<Float>>) -> Void) {
+    let points = points, tied = tied
     places.withUnsafeMutableBufferPointer { all in
       let shared = Shared(all)
-      everywhere(all.count / points, by: 32) { for i in $0 { body(i, UnsafeMutableBufferPointer(rebasing: shared.all[i * points..<(i + 1) * points])) } }
+      everywhere(all.count / points, by: 32) { for i in $0 where tied[i] < 0 { body(i, UnsafeMutableBufferPointer(rebasing: shared.all[i * points..<(i + 1) * points])) } }
     }
   }
   private static func total(_ p: UnsafeMutableBufferPointer<SIMD3<Float>>) -> Float {
@@ -209,12 +259,12 @@ struct GuideSet: Sendable {
   }
 
   mutating func soften(_ strength: Float, rounds: Int, around: Float, mask: HairMask) {
-    let shares = mask.values(roots), along = mask.along(points: points), points = points, sides = sides
+    let shares = mask.values(roots), along = mask.along(points: points), points = points, sides = sides, tied = tied
     let lengths = (0..<count).map { length($0) }
     var near = [SIMD4<Int32>]()
     if around > 0 {
       let grid = PlaceGrid(roots.places, cell: (roots.area / Float(max(count, 1))).squareRoot())
-      near = (0..<count).map { i in grid.nearest(roots.places[i]) { $0 != i && sides[$0].agrees(with: sides[i]) }.0 }
+      near = (0..<count).map { i in grid.nearest(roots.places[i]) { $0 != i && tied[$0] < 0 && sides[$0].agrees(with: sides[i]) }.0 }
     }
     for _ in 0..<rounds {
       let old = places

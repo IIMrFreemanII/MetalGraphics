@@ -17,7 +17,8 @@ struct Field { float4 origin; int4 count; float4 shareOrigin; int4 shareCount; }
 /// An obstacle: its own space seen from where hair is at both moments, the other way around, and its numbers.
 struct Obstacle { Turn intoA, intoB, outA, outB; Field field; };
 struct Numbers { uint guides, points, obstacles, bones, tick, spare; float from, to; float4 gravity, wind, rates, room; };
-struct Carry { uint hairs, points, each, obstacles, bones, isHeld, spare, spare2; Turn into, out; };
+struct Carry { uint hairs, points, each, obstacles, bones, isHeld, first, spare; Turn into, out; };
+// In normal.w how far from its root a hair is tied: `HairSeat` says it.
 struct Seat { float4 place, normal; uint4 guides; float4 weights; };
 struct Hold { uint a, b, c; float u, v; };
 
@@ -30,6 +31,7 @@ static float3 wander(uint key, float x) {
   float3 a=three(scramble(i,key)), b=three(scramble(i+1,key));
   return a+f*f*(3-2*f)*(b-a);
 }
+static float soft(float x) { float t=saturate(x); return t*t*(3-2*t); }
 static float3 unit(float3 v, float3 other) { float l=length(v); return l>1e-12f ? v/l : other; }
 
 static Turn between(Turn a, Turn b, float f) { Turn t; t.x=a.x+f*(b.x-a.x); t.y=a.y+f*(b.y-a.y); t.z=a.z+f*(b.z-a.z); return t; }
@@ -204,7 +206,7 @@ kernel void hairMove(constant Numbers& s [[buffer(0)]], device const float4* fro
         float3 force=m*(s.gravity.xyz+get(c.push[k]))-(m/(h*h))*(there-(old+h*get(c.v[k])))-across*off+less*dot(way,off)*way-near*(speed-get(c.along[k]));
         float3x3 A=even(m/(h*h)+(across+near)/h)+outer(way,-less/h);
         if(s.bones>0) touch(skinAt(obstacles,s.bones,fields,foot+there,f1,f0,h),beads[k].more.y,speed,m,s.rates.w,h,force,A);
-        for(uint j=s.bones;j<s.obstacles;j++) touch(besideAt(obstacles,j,fields,foot+there,f1,f0,h),gap,speed,m,s.rates.w,h,force,A);
+        for(uint j=s.bones;j<s.obstacles;j++) touch(besideAt(obstacles,j,fields,foot+there,f1,f0,h),max(gap,beads[k].more.y),speed,m,s.rates.w,h,force,A);
         float keep=bead.more.w, loose=keep*max(1-l/reach,0.0f), hold=bead.hold.w*(1+slow), b=bead.way.w*(1+slow);
         float3x3 turn=turnTo(i>1 ? unit(d0,ahead) : ahead,get(c.want[i]));
         float3 own=keep*(reach-l)*way+(hold*(e-turned(root,bead.hold.xyz))-bead.hold.w*slow*get(c.held[i]))/l;
@@ -221,7 +223,7 @@ kernel void hairMove(constant Numbers& s [[buffer(0)]], device const float4* fro
     for(uint k=2;k<n;k++) {
       float3 p=get(c.x[k]);
       if(s.bones>0) { Near near=skinAt(obstacles,s.bones,fields,foot+p,f1,f0,h); float room=beads[k].more.y; if(near.distance<room) p+=(room-near.distance)*near.out; }
-      for(uint j=s.bones;j<s.obstacles;j++) { Near near=besideAt(obstacles,j,fields,foot+p,f1,f0,h); if(near.distance<gap) p+=(gap-near.distance)*near.out; }
+      for(uint j=s.bones;j<s.obstacles;j++) { Near near=besideAt(obstacles,j,fields,foot+p,f1,f0,h); float room=max(gap,beads[k].more.y); if(near.distance<room) p+=(room-near.distance)*near.out; }
       c.x[k]=packed_float3(p);
     }
     for(uint k=0;k<n;k++) c.v[k]=packed_float3((get(c.x[k])-get(c.old[k]))/h);
@@ -251,29 +253,39 @@ kernel void hairTurns(constant Carry& s [[buffer(0)]], device const float4* stat
   }
 }
 
-// Buffers: 0 numbers, 1 the hairs at rest, 2 those now, 3 seats, 4 the turns of all beads, 5 holds, 6 the skin, 7 beads, 8 obstacles, 9 their numbers.
+// Buffers: 0 numbers, 1 the hairs at rest, 2 those now, 3 seats, 4 the turns of all beads, 5 holds, 6 the skin, 7 beads, 8 obstacles, 9 their numbers, 10 how the
+// roots of the guides turned, and from `first` on the skin under each: a tied hair goes over from the skin to where its tie is, and only then along with what hangs there.
 kernel void hairCarry(constant Carry& s [[buffer(0)]], device const float4* rest [[buffer(1)]], device float4* to [[buffer(2)]], device const Seat* seats [[buffer(3)]],
                       device const Turn* turns [[buffer(4)]], device const Hold* holds [[buffer(5)]], device const packed_float3* skin [[buffer(6)]],
                       device const Bead* beads [[buffer(7)]], device const Obstacle* obstacles [[buffer(8)]], device const float* fields [[buffer(9)]],
-                      uint h [[thread_position_in_grid]]) {
-  uint n=s.points, each=s.each, j=0; Seat seat=seats[h]; device const Bead* lead=beads+seat.guides.x*each;
+                      device const Turn* roots [[buffer(10)]], uint h [[thread_position_in_grid]]) {
+  uint n=s.points, each=s.each, j=0; Seat seat=seats[h];
+  bool isRod=seat.guides.w>0; uint chain=isRod ? seat.guides.w-1 : seat.guides.x; float tie=seat.normal.w; device const Bead* lead=beads+chain*each;
   device const float4* from=rest+h*(n+2)+1; device float4* out=to+h*(n+2)+1;
   float f=0, x=0; float3 off=0, last=0;
   for(uint k=0;k<n;k++) {
-    float4 old=from[k]; float3 p=placed(s.into,old.xyz);
+    float4 old=from[k]; float3 p=placed(s.into,old.xyz), q=0;
+    if(k>0) x+=distance(p,last);
+    last=p;
+    if(tie>0 && x<tie) {
+      for(uint e=0;e<3;e++) if(seat.weights[e]>0) q+=seat.weights[e]*placed(roots[s.first+seat.guides[e]],p);
+      if(k==0 && s.isHeld!=0) { Hold hold=holds[h]; float3 a=skin[hold.a], b=skin[hold.b], c=skin[hold.c]; off=a+hold.u*(b-a)+hold.v*(c-a)-q; }
+      q+=off;
+      q+=soft(x/tie)*(placed(roots[chain],p)-q);
+    } else {
     while(true) {
       float3 a=lead[j].place.xyz, d=lead[j+1].place.xyz-a; float now=dot(p-a,d)/max(dot(d,d),1e-12f);
       if(now>1 && j+2<each) { j++; f=0; continue; }
       f=min(max(max(now,f),0.0f),1.0f);
       break;
     }
-    float3 q=0;
-    for(uint e=0;e<3;e++) if(seat.weights[e]>0) { uint i=seat.guides[e]*each+j; q+=seat.weights[e]*placed(between(turns[i],turns[i+1],f),p); }
-    if(k==0) {
-      if(s.isHeld!=0) { Hold hold=holds[h]; float3 a=skin[hold.a], b=skin[hold.b], c=skin[hold.c]; off=a+hold.u*(b-a)+hold.v*(c-a)-q; }
-    } else x+=distance(p,last);
-    last=p;
-    q+=off;
+    if(isRod) q=placed(between(turns[chain*each+j],turns[chain*each+j+1],f),p);
+    else for(uint e=0;e<3;e++) if(seat.weights[e]>0) { uint i=seat.guides[e]*each+j; q+=seat.weights[e]*placed(between(turns[i],turns[i+1],f),p); }
+    if(tie==0) {
+      if(k==0 && s.isHeld!=0) { Hold hold=holds[h]; float3 a=skin[hold.a], b=skin[hold.b], c=skin[hold.c]; off=a+hold.u*(b-a)+hold.v*(c-a)-q; }
+      q+=off;
+    }
+    }
     if(k>0) {
       float want=min(0.0005f,0.1f*x);
       if(s.bones>0) { Near near=skinAt(obstacles,s.bones,fields,q,1,1,1); if(near.distance<want) q+=(want-near.distance)*near.out; }

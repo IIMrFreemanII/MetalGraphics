@@ -47,7 +47,7 @@ public final class HairMotion {
   let scale: Float
   private let cook: GroomCook
   private let stretch: SIMD3<Float>, gravity: SIMD3<Float>, rest: [simd_float4x4]
-  private var state: HairState?
+  private(set) var state: HairState?
   private var kept = [(tick: Int, state: HairState)]()
   private var moments = [(tick: Int, moment: HairMoment, pose: HairPose)]()
   /// A state is kept every so many ticks, and at most so many are.
@@ -68,7 +68,7 @@ public final class HairMotion {
     (self.scale, self.stretch) = (scale, stretch)
     gravity = [0, -HairSettings.gravity * settings.weight, 0]
     let turn = simd_float3x3(x / size.x, y / size.y, z / size.z)
-    guides = HairGuides(led.places.map { $0 * stretch }, points: led.points, settings: settings, gravity: turn.transpose * gravity / scale, obstacles: obstacles, bones: bones)
+    guides = HairGuides(led.places.map { $0 * stretch }, points: led.points, settings: settings, gravity: turn.transpose * gravity / scale, obstacles: obstacles, bones: bones, kinds: led.kinds)
     rest = led.holds.map { hold in GroomCook.frame(led.skin[Int(hold.a)] * stretch, led.skin[Int(hold.b)] * stretch, led.skin[Int(hold.c)] * stretch, hold.u, hold.v).inverse }
     most = max(4, 400_000_000 / max(1, guides.beads.count * 32))
   }
@@ -135,12 +135,12 @@ public final class HairMotion {
   private static func scaled(_ m: simd_float4x4, _ s: Float) -> simd_float4x4 { simd_float4x4(diagonal: [s, s, s, 1]) * m }
 
   /// All hair as it is at the tick, in the space of what it grows on. `pose` is where that is then; `skin` has the points that `Groomed.watched` names, or none when no
-  /// bone bends the skin: then the guides say enough.
-  public func strands(_ pose: HairPose, skin: [SIMD3<Float>] = []) throws -> HairStrands {
+  /// bone bends the skin: then the guides say enough. `band` is one of `Groomed.bands`, for that instead of the hair.
+  public func strands(_ pose: HairPose, skin: [SIMD3<Float>] = [], of band: Groomed.Band? = nil) throws -> HairStrands {
     guard let state else { throw HairError("The hair has not begun to move.") }
     let into = Self.scaled(pose.place, 1 / scale)
     let there = skin.isEmpty ? [] : filled(skin.count, SIMD3<Float>.zero) { range, out in for i in range { let p = into * SIMD4(skin[i], 1); out[i] = [p.x, p.y, p.z] } }
-    return try cook.carry(hair, guides, state, moment(pose), there, HairTurn(simd_float4x4(diagonal: SIMD4(stretch, 1))), HairTurn(into.inverse))
+    return try cook.carry(band?.hair ?? hair, guides, state, moment(pose), there, HairTurn(simd_float4x4(diagonal: SIMD4(stretch, 1))), HairTurn(into.inverse))
   }
 
   /// The points of all guides in the scene, root first, and how fast they go. For tests, and for who looks at how it does.
