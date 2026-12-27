@@ -95,6 +95,21 @@ final class WetFireTests: XCTestCase {
     XCTAssertGreaterThan(heated.hottest, 1000)
   }
 
+  /// A tap over something that burns, which has not opened yet, is no water.
+  func testATapThatIsStillShutChangesNothing() throws {
+    let plate = Form.box([0.05, 0.02, 0.05]), skin = try BurningSkin(SolidField(positions: plate.positions, indices: plate.indices, cell: 0.005)), id = UUID()
+    let tap = try WaterSolver(WaterBox(size: [0.3, 0.4, 0.3], cell: 0.02), on: device)
+    func burnt(_ water: [WaterPicture]) throws -> AirSolver.State {
+      let air = try AirSolver(AirBox(size: [0.6, 0.6, 0.6], cell: 0.6 / 32), on: device)
+      for _ in 0..<60 { try air.step(fuel: .wood, burning: [AirBurning(id: id, skin: skin, position: [0, 0.2, 0], pace: 10, warmed: 60)], water: water) }
+      return try air.state()
+    }
+    try tap.step(WaterSolver.tick, WaterInput())
+    let shut = try burnt([tap.picture()]), dry = try burnt([])
+    XCTAssertGreaterThan(dry.hottestSkin, 400)
+    XCTAssertEqual([shut.heat, Double(shut.hottestSkin), shut.smoke], [dry.heat, Double(dry.hottestSkin), dry.smoke])
+  }
+
   /// A pile that burns by itself. So many litres fall on it from a metre up.
   func testABucketPutsAFireOutAndHalfOfItDoesNot() throws {
     let skin = try BurningTests.pile(cell: 0.006), body = AirBurning(id: UUID(), skin: skin, pace: 10, strength: 2), weather = AirWeather(turbulence: 0.5)

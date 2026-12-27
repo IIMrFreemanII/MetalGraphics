@@ -669,6 +669,8 @@ public final class AirSolver {
   }
   /// Finds out where the water is, over all that it can get to and all that burns, for that may be wet for longer.
   private func rain(_ water: [WaterPicture], _ burning: [AirBurning], _ run: AirPass, _ encoder: any MTL4ComputeCommandEncoder) throws {
+    // A tap that has not opened yet has no drops: then there is no water.
+    let water = water.filter { $0.count > 0 }
     let frame = run.frame, told = try frame.room("wet", max(1, water.count), of: Wet.self, device), h = box.cell
     told[0] = Wet()
     frame.needs = water
@@ -713,7 +715,7 @@ public final class AirSolver {
     encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch)
     run.buffer("step", 0)
     run.table.setAddress(wet!.gpuAddress, index: 8)
-    for (i, w) in water.enumerated() where w.count > 0 {
+    for (i, w) in water.enumerated() {
       run.table.setAddress(w.particles.gpuAddress, index: 1)
       run.buffer("wet", 7, offset: i * MemoryLayout<Wet>.stride)
       run("wetAir", [w.count, 1, 1])
