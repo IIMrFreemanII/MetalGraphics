@@ -1,7 +1,7 @@
 import Foundation
 
 /// The kinds of sound that machines and effects make, as a mixer has them.
-public enum SoundGroup: String, CaseIterable, Codable, Sendable { case exhaust, intake, engine, gears, tyres, brakes, wind, road, fire }
+public enum SoundGroup: String, CaseIterable, Codable, Sendable { case exhaust, intake, engine, gears, tyres, brakes, wind, road, fire, water }
 
 /// How much of each kind of sound is heard. With nothing set all of it is as loud as it really is.
 public struct SoundMix: Equatable, Sendable, Codable {
