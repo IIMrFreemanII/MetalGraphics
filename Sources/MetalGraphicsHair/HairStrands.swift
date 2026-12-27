@@ -1,5 +1,7 @@
 import Foundation
-#if canImport(Metal)
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
 #endif
 import simd
@@ -30,11 +32,9 @@ public final class HairStrands: Equatable, @unchecked Sendable {
   /// The points are in one of these. `lock` guards both.
   private var memory: [SIMD4<Float>]?
   private let lock = NSLock()
-#if canImport(Metal)
   private var made: (any MTLBuffer)?
   /// Gives the memory back once nobody shows the hairs any more.
   private let release: (@Sendable (any MTLBuffer) -> Void)?
-#endif
 
   /// `points` holds `perHair` of them for each hair, root first.
   public init(_ values: [SIMD4<Float>], perHair: Int) throws {
@@ -63,12 +63,9 @@ public final class HairStrands: Equatable, @unchecked Sendable {
       memory.append(Self.beyond(own[z], own[z - 1]))
     }
     self.memory = memory
-#if canImport(Metal)
     release = nil
-#endif
   }
 
-#if canImport(Metal)
   /// Hairs that the GPU has written, laid out as described above. `release` gets the memory back at the end.
   public init(buffer: any MTLBuffer, count: Int, points: Int, low: SIMD3<Float>, high: SIMD3<Float>,
               release: (@Sendable (any MTLBuffer) -> Void)? = nil) {
@@ -84,7 +81,6 @@ public final class HairStrands: Equatable, @unchecked Sendable {
   deinit {
     if let release, let made { release(made) }
   }
-#endif
 
   /// The point that goes on past `a`, away from `b`.
   static func beyond(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> SIMD4<Float> {
@@ -95,7 +91,6 @@ public final class HairStrands: Equatable, @unchecked Sendable {
 
   public static func == (a: HairStrands, b: HairStrands) -> Bool { a === b }
 
-#if canImport(Metal)
   /// The hairs in memory the GPU can read, for the life of this set.
   public func buffer(on device: any MTLDevice) throws -> any MTLBuffer {
     lock.lock()
@@ -108,20 +103,15 @@ public final class HairStrands: Equatable, @unchecked Sendable {
     memory = nil
     return buffer
   }
-#endif
 
   /// Reads the points as they lie in memory, with the two around each hair.
   public func read<R>(_ body: (UnsafeBufferPointer<SIMD4<Float>>) throws -> R) rethrows -> R {
-#if canImport(Metal)
     lock.lock()
     let (memory, made) = (memory, made)
     lock.unlock()
     if let memory { return try memory.withUnsafeBufferPointer(body) }
     let start = made!.contents().assumingMemoryBound(to: SIMD4<Float>.self)
     return try withExtendedLifetime(made) { try body(UnsafeBufferPointer(start: start, count: count * stride)) }
-#else
-    return try memory!.withUnsafeBufferPointer(body)
-#endif
   }
   /// The points of one hair, root first.
   public func hair(_ index: Int) -> [SIMD4<Float>] { read { Array($0[index * stride + 1..<(index + 1) * stride - 1]) } }

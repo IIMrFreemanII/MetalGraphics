@@ -57,23 +57,31 @@ public final class Groomed: Equatable, Sendable {
   public static func == (a: Groomed, b: Groomed) -> Bool { a === b }
 }
 
+/// What does the steps of a groom to all hairs: `GroomGPU`, or without one the processor.
+protocol GroomWorker: AnyObject {
+  /// The hairs, and the milliseconds that they took the GPU.
+  func run(_ job: GroomJob) throws -> (HairStrands, Double)
+  /// The same hairs where the skin has gone: turned by `turns`, which each root names, or along with the corners of `skin`.
+  func follow(_ hair: Groomed, _ turns: [simd_float4x4], _ skin: [SIMD3<Float>]) throws -> HairStrands
+}
+
 /// Works out grooms: plants roots and styles the guides on the CPU, then all hairs on the GPU. What a change does not touch is kept from the time before.
 ///
 /// Never on the main thread or in a frame: it waits for the GPU. One at a time; others wait.
 public final class GroomCook: @unchecked Sendable {
   private let lock = NSLock()
-  private let gpu: GroomGPU
+  private let worker: any GroomWorker
   private var planted = Kept<PlantKey, HairRoots>(), lines = Kept<LineKey, HairLine>(), regions = Kept<LineKey, HairRegion>()
   private var styled = Kept<StyleKey, GuideSet>(12), led = Kept<LeadKey, Leads>(3), gathered = Kept<GroupKey, [UInt32]>(8)
 
-  init(_ gpu: GroomGPU) { self.gpu = gpu }
+  init(_ worker: any GroomWorker) { self.worker = worker }
 
   /// Nil when no hair reaches Output, or none has skin to grow on.
   public func cook(_ order: GroomOrder) throws -> Groomed? {
     try lock.withLock {
       let start = Date()
       guard let plan = try plan(order) else { return nil }
-      let (strands, time) = try gpu.run(plan.job)
+      let (strands, time) = try worker.run(plan.job)
       let guides = plan.guides, form = order.form
       var watched = [UInt32](), known = [UInt32: UInt32]()
       func hold(_ root: HairRoot) -> Groomed.Hold {
@@ -120,7 +128,7 @@ public final class GroomCook: @unchecked Sendable {
         let h = lead.hold
         return Self.frame(posed[Int(h.a)], posed[Int(h.b)], posed[Int(h.c)], h.u, h.v) * lead.back
       }
-      return try gpu.follow(hair, turns, posed)
+      return try worker.follow(hair, turns, posed)
     }
   }
   /// How a triangle lies, seen from a place on it.

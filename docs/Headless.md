@@ -6,7 +6,7 @@ to check that. An app draws there with something else. The first is the Renderer
 ```bash
 python3 Tools/headless.py build        # on Linux as it is; on a Mac with MG_HEADLESS=1, into .build/headless
 python3 Tools/headless.py test         # the tests that need no Metal, and Tests/Headless
-                                       # with MG_GPU_PACKAGE=<Renderer>/Packages/SwiftCUDA those of smoke and fire too, on an NVIDIA GPU
+                                       # with MG_GPU_PACKAGE=<Renderer>/Packages/SwiftCUDA those of smoke, fire and hair too, on an NVIDIA GPU
 ```
 
 An app that depends on the library gets this part of it by itself on Linux. On a Mac it builds with `MG_HEADLESS=1` in the environment and a `--scratch-path` of its own,
@@ -34,7 +34,7 @@ So a file says `import simd` everywhere.
 | `SceneGPU.selectThrough` | `OrbitCamera.selectThrough`, on the processor; a test holds the two together |
 | Kernels in Metal | The same text, given to `kernelMachine`, which the app sets. `SwiftCUDA`'s `MetalKernels` compiles it for NVIDIA GPUs. Without one: `ComputeError` |
 | `SurfaceCompute`, `SparseSystem` on the GPU or by `Accelerate` | on the processor |
-| The hairs of a groom, `GroomCook(on:)` | `GroomCook()`: on the processor, by the Swift that the tests hold the shaders to |
+| The hairs of a groom, `GroomCook(on:)` | the same, as smoke and fire below. Without a GPU `GroomCook()`: on the processor, by the Swift that the tests hold the shaders to |
 | Raised letters by Core Text | from a TrueType file, JetBrains Mono, as long as the Mac's |
 | Recipes as Swift, which an app compiles while it runs | not there: it takes a compiler. Saved ones and their sliders work |
 | Smoke and fire of `MetalGraphicsEffects` | the same Swift and the same shaders. `Packages/LinuxSupport` ▸ `MetalStandIn` has the few of Metal's names that they use as protocols, and the app says what is behind them: `standInDevice.set { … }`, with `SwiftCUDA`'s `MetalDevice`. Without one: `EffectError` |
@@ -42,8 +42,8 @@ So a file says `import simd` everywhere.
 ## Writing code that stays in both
 
 - A file that imports `Metal`, `AppKit`, `ImageIO`, `CoreText`, `AVFoundation` or `QuartzCore` has to be left out. Keep what is only thinking in another file; that is why
-  `KernelProgram`, `CutSurface`, `HairStore`, `MarkPass` and others are files of their own. Only `MetalGraphicsEffects` says `#if METAL_STAND_IN import MetalStandIn`
-  instead: what it asks of Metal beyond the names there needs a line in `MetalStandIn` and in `MetalDevice`.
+  `KernelProgram`, `CutSurface`, `HairStore`, `MarkPass` and others are files of their own. Only `MetalGraphicsEffects` and `MetalGraphicsHair` say `#if METAL_STAND_IN import MetalStandIn`
+  instead: what they ask of Metal beyond the names there needs a line in `MetalStandIn` and in `MetalDevice`.
 - A new kernel goes through `KernelProgram` and `KernelMemory` (`MetalGraphicsPhysics`), with numbered buffers. Then it also runs on NVIDIA GPUs.
 - Swift's own `Mutex`, or `NSLock`. `OSAllocatedUnfairLock` is there too.
 - Linux gives other last digits for `sin` and `pow`. A mesh that is cut or joined then has other triangles over the same surface, so compare areas and volumes there,

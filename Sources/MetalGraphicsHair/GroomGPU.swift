@@ -1,5 +1,9 @@
 import Foundation
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import ProfilerRuntime
 import simd
 
@@ -13,7 +17,7 @@ extension Groomed {
 }
 
 /// Runs the steps of a groom on the GPU and waits for them. One at a time.
-final class GroomGPU {
+final class GroomGPU: GroomWorker {
   private let device: any MTLDevice
   private let queue: any MTL4CommandQueue
   private let event: any MTLSharedEvent
@@ -43,16 +47,7 @@ final class GroomGPU {
           let allocator = device.makeCommandAllocator(), let command = device.makeCommandBuffer() else { throw HairError("Hair needs Metal 4.") }
     (self.device, self.queue, self.event, self.allocator, self.command) = (device, queue, event, allocator, command)
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
-    let library = try device.makeDefaultLibrary(bundle: .module), compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
-    var pipelines = [String: any MTLComputePipelineState]()
-    for name in library.functionNames {
-      let function = MTL4LibraryFunctionDescriptor()
-      (function.library, function.name) = (library, name)
-      let descriptor = MTL4ComputePipelineDescriptor()
-      descriptor.computeFunctionDescriptor = function
-      pipelines[name] = try compiler.makeComputePipelineState(descriptor: descriptor)
-    }
-    self.pipelines = pipelines
+    pipelines = try GroomPipelines.make(device)
   }
 
   private func made(_ length: Int, _ options: MTLResourceOptions = .storageModeShared) throws -> any MTLBuffer {

@@ -371,7 +371,7 @@ let headless = Context.environment["MG_HEADLESS"] == "1"
 if headless {
   /// The targets there are then, with their files that are left out.
   var left: [String: [String]] = [
-    "AppGraph": [], "MetalGraphicsMachines": [], "MetalGraphicsNodes": [], "MetalGraphicsMeshlets": [], "MetalGraphicsHair": ["GroomGPU"], "MetalGraphicsGeometry": [],
+    "AppGraph": [], "MetalGraphicsMachines": [], "MetalGraphicsNodes": [], "MetalGraphicsMeshlets": [], "MetalGraphicsHair": ["GroomPipelines"], "MetalGraphicsGeometry": [],
     "MetalGraphicsAutomationProtocol": ["AgentToolBridge", "AgentToolPublishing", "AutomationChildEnvironment", "AutomationLauncher", "AutomationSocket", "ImageComparison", "SessionFolders"],
     "MetalGraphicsPhysics": ["MetalExecutor", "KernelProgram"],
     "MetalGraphicsQuads": ["SparseSystem"],
@@ -390,7 +390,7 @@ if headless {
   left.merge(tests) { a, _ in a }
   package.targets.removeAll { left[$0.name] == nil }
   package.products.removeAll { product in !((product as? Product.Library)?.targets.allSatisfy { left[$0] != nil } ?? false) }
-  /// A package with `CUDA` and `MetalDevice` (the Renderer's `Packages/SwiftCUDA`): the tests of smoke and fire run on the GPU that it finds. Without it they are skipped.
+  /// A package with `CUDA` and `MetalDevice` (the Renderer's `Packages/SwiftCUDA`): the tests of smoke, fire and hair run on the GPU that it finds. Without it those of smoke and fire are skipped, and hair is worked out by the processor.
   let gpu = Context.environment["MG_GPU_PACKAGE"]
 #if os(Linux)
   let apple = ["simd", "os", "CryptoKit", "Compression", "Accelerate"]
@@ -407,13 +407,13 @@ if headless {
     case "MetalGraphicsLib", "MetalGraphicsAutomation", "ProfilerRuntime":
       target.path = "Sources/Headless/" + target.name
       if target.name == "MetalGraphicsLib" { target.dependencies = ["ProfilerRuntime"] }
-    case "MetalGraphicsEffects":
+    case "MetalGraphicsEffects", "MetalGraphicsHair":
       // The same Swift under Metal's names, and the shaders as text. The app brings the GPU.
       target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))
       target.swiftSettings = target.swiftSettings! + [.define("METAL_STAND_IN")]
       target.exclude.removeAll { $0 == "Shaders" }
       target.resources = [.copy("Shaders")]
-    case "MetalGraphicsEffectsTests":
+    case "MetalGraphicsEffectsTests", "MetalGraphicsHairTests":
       target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))
       target.swiftSettings = target.swiftSettings! + [.define("METAL_STAND_IN")]
       if gpu != nil {
