@@ -92,6 +92,7 @@ final class GroomCookTests: XCTestCase {
   func testTheGPUDoesWhatTheSwiftDoes() throws {
     let graph = try Self.graph {
       try $0.set("hair", "count", .number(1500))
+      try $0.set("hair", "gather", .number(0.6))
       for (kind, before, after) in [(GroomNodeKind.strays, "frizz", "thickness"), (.trim, "strays", "thickness")] {
         let id = try $0.add(kind)
         try $0.disconnect(.init(before, "hairs"), .init(after, "hairs"))

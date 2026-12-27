@@ -6,15 +6,16 @@ struct GroomTrace: Equatable, Sendable {
   let kind: GroomNodeKind
   let settings: [String: WiredValue]
   let picture: GroomPicture?
+  let curves: GroomCurves?
   let inputs: [String: GroomTrace]
 
   /// The graph must be a sound one: without circles.
-  init(_ node: GroomNode, in graph: GroomGraph, pictures: [String: GroomPicture]) throws {
+  init(_ node: GroomNode, in graph: GroomGraph, pictures: [String: GroomPicture], curves: [String: GroomCurves]) throws {
     kind = node.kind
     settings = node.settings
     var inputs = [String: GroomTrace]()
     for input in node.kind.definition.inputs {
-      if let from = graph.giver(of: node.id, input.name) { inputs[input.name] = try GroomTrace(from, in: graph, pictures: pictures) }
+      if let from = graph.giver(of: node.id, input.name) { inputs[input.name] = try GroomTrace(from, in: graph, pictures: pictures, curves: curves) }
     }
     self.inputs = inputs
     if node.kind == .picture, case .text(let name) = node.value("picture"), !name.isEmpty {
@@ -22,6 +23,13 @@ struct GroomTrace: Equatable, Sendable {
       picture = known
     } else {
       picture = nil
+    }
+    if node.kind == .guideCurves {
+      guard case .text(let name) = node.value("set"), !name.isEmpty else { throw HairError("\"\(node.kind.definition.title)\" needs the name of a set of curves.") }
+      guard let known = curves[name] else { throw HairError("The groom has no guide curves \"\(name)\".") }
+      self.curves = known
+    } else {
+      self.curves = nil
     }
   }
 

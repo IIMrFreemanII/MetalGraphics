@@ -18,6 +18,8 @@ struct GuideSet: Sendable {
   private(set) var parts = [HairLine]()
   /// On which side of the partings each one is.
   private(set) var sides: [HairSides]
+  /// Which of them are one lock, when they came sorted.
+  private(set) var locks: HairLocks?
   var count: Int { roots.count }
 
   /// They stand straight on the skin, 5 cm long.
@@ -32,7 +34,40 @@ struct GuideSet: Sendable {
     sides = Array(repeating: HairSides(), count: roots.count)
   }
 
+  /// They follow ready curves, one for each root: `offsets` has `each` points of every one, seen from its root. Hairs keep to their side of `line`, as with a Part, and to one of the `locks`.
+  init(_ roots: HairRoots, skin: HairSkin, body: HairBody?, points: Int, offsets: [SIMD3<Float>], each: Int, parting line: HairLine?, locks: [Int]? = nil) {
+    self.init(roots, skin: skin, body: body, points: points)
+    self.locks = locks.map { HairLocks($0) }
+    reform { i, p in
+      let curve = offsets[i * each..<(i + 1) * each], first = curve.startIndex, root = p[0]
+      let whole = (first + 1..<curve.endIndex).reduce(Float(0)) { $0 + simd_distance(curve[$1], curve[$1 - 1]) }
+      // In even steps along it.
+      var at = first, before: Float = 0, piece = simd_distance(curve[at], curve[at + 1])
+      for k in 1..<p.count {
+        let x = whole * Float(k) / Float(p.count - 1)
+        while before + piece < x, at + 2 < curve.endIndex {
+          before += piece
+          at += 1
+          piece = simd_distance(curve[at], curve[at + 1])
+        }
+        p[k] = root + simd_mix(curve[at], curve[at + 1], SIMD3(repeating: piece > 0 ? min((x - before) / piece, 1) : 0)) - curve[first]
+      }
+    }
+    guard let line else { return }
+    parts.append(line)
+    for i in 0..<count { sides[i].set(0, line.side(roots.places[i]).side) }
+  }
+
   func guide(_ i: Int) -> ArraySlice<SIMD3<Float>> { places[i * points..<(i + 1) * points] }
+  /// The guide of each lock that runs closest to the middle of it.
+  func middles(of locks: HairLocks) -> [Int] {
+    locks.members.map { all in
+      guard all.count > 2 else { return Int(all[0]) }
+      let mean = (0..<points).map { k in all.reduce(SIMD3<Float>.zero) { $0 + places[Int($1) * points + k] } / Float(all.count) }
+      let far = all.map { i in mean.indices.reduce(Float(0)) { $0 + simd_distance_squared(places[Int(i) * points + $1], mean[$1]) } }
+      return Int(all[far.indices.min { far[$0] < far[$1] }!])
+    }
+  }
   func length(_ i: Int) -> Float { (1..<points).reduce(0) { $0 + simd_distance(places[i * points + $1], places[i * points + $1 - 1]) } }
 
   /// Gives every guide a new form. `body` gets its number and its points, and may change all but the first.
@@ -230,6 +265,30 @@ struct GuideSet: Sendable {
       if self.sides[guide].knows(i) || near.distance < 0.02 { sides.set(i, near.side) }
     }
     return sides
+  }
+}
+
+/// Which of some guides or hairs are one lock.
+struct HairLocks: Equatable, Sendable {
+  /// The lock of each, from 0 on.
+  let of: [UInt32]
+  /// Those in each lock.
+  let members: [[UInt32]]
+
+  /// Those with the same number are one lock.
+  init(_ numbers: [Int]) {
+    var known = [Int: UInt32]()
+    let of = numbers.map { number -> UInt32 in
+      if let lock = known[number] { return lock }
+      known[number] = UInt32(known.count)
+      return known[number]!
+    }
+    self.init(of: of, count: known.count)
+  }
+  init(of: [UInt32], count: Int) {
+    var members = [[UInt32]](repeating: [], count: count)
+    for (i, lock) in of.enumerated() { members[Int(lock)].append(UInt32(i)) }
+    (self.of, self.members) = (of, members)
   }
 }
 
