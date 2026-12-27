@@ -35,6 +35,7 @@ without Metal. `program(driven:pictures:)` takes the numbers that pictures have 
 `SceneImage.pixelsOfFile()` gives the numbers of a picture as the shader gets them (`PicturePixels`).
 `MaterialRelief.reach(_:)` says how a height fills the depth of a relief, and `VertexMotion.skin` and `joints` what bends a mesh. How relief is cut into triangles is in
 `ReliefPlan.swift`, which needs nothing else of the library.
+`RoadTraces` gives what a machine leaves in a scene in full (`trail`, `seconds`, `place`), and `SurfaceState.road` says what its marks lie on.
 
 ### Wires that find their socket
 
