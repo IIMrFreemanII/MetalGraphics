@@ -99,11 +99,11 @@ final class WaterTrackTests: XCTestCase {
 
   // MARK: What floats
 
-  /// Balls that nothing moves but gravity and water.
+  /// Balls that nothing moves but gravity and water, each on an upright rod: nothing here keeps them from going into one another.
   private final class Balls {
     var poses: [[AirObstacle]], told = 0
     let mass: Float = 0.45, inertia: Float = 0.0006
-    init() { poses = [(0..<2).map { AirObstacle(shape: .sphere(radius: 0.06), position: [0.2 * Float($0) - 0.1, 0.35, 0]) }] }
+    init() { poses = [(0..<2).map { AirObstacle(shape: .sphere(radius: 0.06), position: [0.3 * Float($0) - 0.15, 0.35, -0.1]) }] }
     var floats: WaterFloats {
       WaterFloats(name: [1], told: { self.told }, bodies: { tick in
         self.poses[tick].map { WaterBody($0, mass: self.mass, inertia: SIMD3(repeating: self.inertia)) }
@@ -112,7 +112,7 @@ final class WaterTrackTests: XCTestCase {
         self.told += 1
         self.poses.append(zip(self.poses[tick], pushes).map { ball, push in
           var next = ball
-          next.velocity += push.velocity + SIMD3(0, -9.81 / 120, 0)
+          next.velocity.y += push.velocity.y - 9.81 / 120
           next.spin += push.spin
           next.position += next.velocity / 120
           return next
@@ -126,10 +126,10 @@ final class WaterTrackTests: XCTestCase {
     for tick in stride(from: 0, through: 300, by: 3) { try first.go(to: tick, floats: balls.floats, input: input) }
     XCTAssertEqual(balls.told, 300)
     let end = balls.poses[300], water = try places(first)
-    print("MEASURED \(name): balls at \(end.map(\.position.y)) m, \(end.map(\.velocity.y)) m/s")
-    // Half as heavy as water that is 20 cm deep and gets some more. The jet falls on one of them.
-    XCTAssertEqual(end[0].position.y, 0.22, accuracy: 0.03)
-    XCTAssertEqual(end[1].position.y, 0.17, accuracy: 0.06)
+    let mean = (0..<2).map { k in balls.poses[180...300].reduce(0) { $0 + $1[k].position.y } / 121 }
+    print("MEASURED \(name): balls at \(mean) m in the mean, and \(end.map(\.position.y)) m at last")
+    // Half as heavy as water, which was 20 cm deep and is some 23 cm deep by then.
+    for k in 0..<2 { XCTAssertEqual(mean[k], 0.23, accuracy: 0.02) }
     // Going back moves nobody.
     try first.go(to: 130, floats: balls.floats, input: input)
     try first.go(to: 300, floats: balls.floats, input: input)

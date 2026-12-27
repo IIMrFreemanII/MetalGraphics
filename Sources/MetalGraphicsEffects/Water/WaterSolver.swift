@@ -427,17 +427,20 @@ public final class WaterSolver {
     run("waterSpeed", cells)
     run.barrier()
     run.buffer("touch", 5)
-    set([6: level])
+    // What is over is only needed until it is known how far that moves the particles apart.
+    set([6: level, 7: apart])
     run("waterLevel", cells)
     run.barrier()
-    set([7: mended])
-    run("waterMend", cells)
-    run.barrier()
+    for (from, to) in [(level, mended), (mended, level), (level, mended)] {
+      set([6: from, 7: to])
+      run("waterMend", cells)
+      run.barrier()
+    }
     run.time(3, measuresPasses)
 
     // The pressure. What floats goes by its weight and by what the depth does to its skin; then it and the water are found together.
     func weigh() {
-      set([1: state, 2: list, 3: open, 4: whose, 5: mended, 6: speed, 8: weights, 9: wrong, 10: press, 11: crowd])
+      set([1: state, 2: list, 3: open, 4: whose, 5: mended, 6: speed, 8: weights, 9: wrong, 10: press, 11: crowd, 12: apart])
       run.buffer("movers", 7)
       run("waterWeigh", cells)
       run.barrier()

@@ -88,17 +88,19 @@ public struct EffectRecipe: Equatable, Sendable {
 
 extension EffectGraph {
   /// The nodes whose wires lead to a socket.
-  private func leading(to node: EffectNode, _ socket: String) -> [EffectNode] {
+  func leading(to node: EffectNode, _ socket: String) -> [EffectNode] {
     let ids = Set(wires.filter { $0.to == WiredPort(node.id, socket) }.map(\.from.node))
     return nodes.filter { ids.contains($0.id) }
   }
-  /// What lies between Air and Output. Of each kind the first one counts.
-  private var looks: [EffectNode] {
+  /// What lies between Air or Water and Output. Of each kind the first one counts.
+  var looks: [EffectNode] {
     guard let output = nodes.first(where: { $0.kind == .output }) else { return [] }
-    return leading(to: output, "looks").filter { !leading(to: $0, "gas").isEmpty }
+    return leading(to: output, "looks").filter { look in look.kind.definition.inputs.contains { !leading(to: look, $0.name).isEmpty } }
   }
-  /// Whether there is no smoke, fire or spark to be seen of it yet, as while it is being made: it has no recipe then.
-  public var showsNothing: Bool { !looks.contains { $0.kind == .smokeLook || $0.kind == .fireLook || $0.kind == .sparks } }
+  /// Whether it is water. What it comes to then is `water()`, and else `recipe()`.
+  public var isWater: Bool { nodes.contains { $0.kind == .water } }
+  /// Whether there is no smoke, fire, spark or water to be seen of it yet, as while it is being made: it has no recipe then.
+  public var showsNothing: Bool { !looks.contains { [.smokeLook, .fireLook, .sparks, .waterLook].contains($0.kind) } }
 
   /// What its bursts do to loose things around: those that lead into an Air node with something to be seen of it. None of a graph that is no recipe yet.
   public var pushes: [EffectRecipe.Push] {
@@ -109,6 +111,7 @@ extension EffectGraph {
   /// Only what is wired up counts: what leads into the Air node, and the looks between Air and Output.
   public func recipe() throws -> EffectRecipe {
     try validate()
+    guard !isWater else { throw EffectError("This effect is water, and has no air.") }
     let looks = looks
     let smoke = looks.first { $0.kind == .smokeLook }, fire = looks.first { $0.kind == .fireLook }, embers = looks.first { $0.kind == .embers }
     let sparks = looks.first { $0.kind == .sparks }
@@ -172,7 +175,7 @@ private extension Fuel {
 }
 
 /// Reading a node that has been validated, so that every setting is of its kind.
-private extension EffectNode {
+extension EffectNode {
   func number(_ name: String) -> Float {
     if case .number(let number) = value(name) { Float(number) } else { 0 }
   }
@@ -204,7 +207,7 @@ private extension EffectNode {
   }
 
   /// The object of its "object" setting.
-  private func named() throws -> UUID? {
+  func named() throws -> UUID? {
     let id = word("object")
     guard !id.isEmpty else { return nil }
     guard let uuid = UUID(uuidString: id) else { throw EffectError("\"Object\" of \"\(self.id)\" is not the id of an object.") }

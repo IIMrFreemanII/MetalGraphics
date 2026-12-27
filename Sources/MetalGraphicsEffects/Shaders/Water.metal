@@ -225,9 +225,10 @@ kernel void waterSpeed(TANK,device int* sums [[buffer(3)]],device const float4* 
   }
   speed[i]=float4(v,as_type<float>(known));
 }
-// How deep the middle of a cell is under the surface, in cells, as an even surface would be with as much water around: between -1 and 1. And how full it is.
+// How deep the middle of a cell is under the surface, in cells, as an even surface would be with as much water around: between -1 and 1. And how full it is. In `over` how much more
+// there is around it than fits, in cells: what is solid fills its part, however little that leaves open.
 kernel void waterLevel(TANK,device const int* sums [[buffer(3)]],device const float4* open [[buffer(4)]],device const uint* touch [[buffer(5)]],device float2* level [[buffer(6)]],
-  uint3 g [[thread_position_in_grid]]) {
+  device float* over [[buffer(7)]],uint3 g [[thread_position_in_grid]]) {
   CELL
   float full=float(sums[8*i+6])/(FULL*ONE), lost=0;
   if(any(c<=1) || any(c>=t.room.xyz-1) || touch[block]) {
@@ -238,22 +239,23 @@ kernel void waterLevel(TANK,device const int* sums [[buffer(3)]],device const fl
       lost+=open[at(to,t.cells)].w*(o.x ? 0.125f : 0.75f)*(o.y ? 0.125f : 0.75f)*(o.z ? 0.125f : 0.75f);
     }
   }
+  over[i]=full+lost-1;
   full/=max(1-lost,0.2f);
   float deep=full>=0.5f ? 1-sqrt(max(2-2*full,0.f)) : sqrt(2*full)-1;
   // A cell that is all but closed says nothing by itself.
   if(open[i].w>=1) deep=-1;
   level[i]=float2(deep,open[i].w>0.75f ? -1 : full);
 }
-// Those that say nothing take what the deepest open neighbour says.
+// Those that say nothing take what the deepest open neighbour says. In a corner that may have heard it from another one first. Below 0 how full it is stays where nobody knows.
 kernel void waterMend(TANK,device const float4* open [[buffer(4)]],device const float2* level [[buffer(6)]],device float2* mended [[buffer(7)]],uint3 g [[thread_position_in_grid]]) {
   CELL
   float2 l=level[i];
   if(l.y<0) {
     int3 n=int3(1,t.cells.x,t.cells.x*t.cells.y);
-    l=float2(-1,1);
+    l=-1;
     for(int a=0;a<3;a++) {
-      if(c[a]>0 && open[i][a]>0 && level[i-n[a]].y>=0) l.x=max(l.x,level[i-n[a]].x);
-      if(c[a]+1<t.cells[a] && open[i+n[a]][a]>0 && level[i+n[a]].y>=0) l.x=max(l.x,level[i+n[a]].x);
+      if(c[a]>0 && open[i][a]>0 && level[i-n[a]].y>=0) l=float2(max(l.x,level[i-n[a]].x),1);
+      if(c[a]+1<t.cells[a] && open[i+n[a]][a]>0 && level[i+n[a]].y>=0) l=float2(max(l.x,level[i+n[a]].x),1);
     }
   }
   mended[i]=l;
@@ -262,6 +264,10 @@ kernel void waterMend(TANK,device const float4* open [[buffer(4)]],device const 
 // MARK: pressure
 
 static bool isWet(float2 level) { return level.x>0; }
+// A pocket in something solid of which nobody can tell whether water is in it counts as closed: as air it would draw the water in, however deep it is.
+static bool isPocket(float2 level) { return level.y<0; }
+// How full a cell is, where something solid is full.
+static float fullOf(float2 level) { return level.y<0 ? 1 : level.y; }
 // How far the surface is from the middle of a cell under it, on the way to a neighbour over it.
 static float toSurface(float under,float over) { return clamp(under/max(under-over,1e-6f),0.1f,1.f); }
 
@@ -270,7 +276,7 @@ static float toSurface(float under,float over) { return clamp(under/max(under-ov
 // Where water runs into water within a step, more of it is in a cell than fits there. What pushes it apart is found in the same way as the pressure, but it only moves the particles and
 // does not change their speed (Kugelstadt and others 2019, "Implicit Density Projection for Volume Conserving Liquids").
 kernel void waterWeigh(TANK,device const float4* open [[buffer(3)]],device const uint* whose [[buffer(4)]],device const float2* level [[buffer(5)]],device const float4* speed [[buffer(6)]],
-  device const Mover* movers [[buffer(7)]],device float4* counts [[buffer(8)]],device float* wrong [[buffer(9)]],device float* press [[buffer(10)]],device float* crowd [[buffer(11)]],uint3 g [[thread_position_in_grid]]) {
+  device const Mover* movers [[buffer(7)]],device float4* counts [[buffer(8)]],device float* wrong [[buffer(9)]],device float* press [[buffer(10)]],device float* crowd [[buffer(11)]],device const float* more [[buffer(12)]],uint3 g [[thread_position_in_grid]]) {
   CELL
   press[i]=0;
   crowd[i]=0;
@@ -287,6 +293,7 @@ kernel void waterWeigh(TANK,device const float4* open [[buffer(3)]],device const
     float w=open[side][a], flow=0;
     if(w>0) {
       float2 there=level[next];
+      if(isPocket(there)) continue;
       if(isWet(there)) { to.w+=w; if(!up) to[a]=w; } else { to.w+=w/toSurface(l.x,there.x); within=false; }
       flow+=w*speed[side][a];
     }
@@ -300,7 +307,7 @@ kernel void waterWeigh(TANK,device const float4* open [[buffer(3)]],device const
   if(to.w<=0) return;
   wrong[i]=in;
   // Under the surface what is too empty takes some, too.
-  float over=l.y-1;
+  float over=more[i];
   crowd[i]=t.keep.y*(within ? clamp(over,-0.5f,t.keep.w) : clamp(over,0.f,t.keep.w));
 }
 
@@ -516,6 +523,7 @@ kernel void waterPush(TANK,device const float4* open [[buffer(3)]],device const 
     if(open[i][a]<=0 || c[a]==0) continue;
     float2 there=level[i-n[a]];
     bool wet=isWet(here), before=isWet(there);
+    if(isPocket(here) || isPocket(there)) { v[a]=0; known|=1u<<a; continue; }
     if(wet) v[a]-=before ? press[i]-press[i-n[a]] : press[i]/toSurface(here.x,there.x);
     else if(before) v[a]+=press[i-n[a]]/toSurface(there.x,here.x);
     if(wet || before) known|=9u<<a;
@@ -534,6 +542,7 @@ kernel void waterApart(TANK,device const float4* open [[buffer(3)]],device const
     if(open[i][a]<=0 || c[a]==0) continue;
     float2 there=level[i-n[a]];
     bool wet=isWet(here), before=isWet(there);
+    if(isPocket(here) || isPocket(there)) continue;
     float far=0;
     if(wet) far=before ? press[i-n[a]]-press[i] : -press[i]/toSurface(here.x,there.x);
     else if(before) far=press[i-n[a]]/toSurface(there.x,here.x);
@@ -719,15 +728,15 @@ static float2 wild(constant Tank& t,constant Froth& f,device const float2* level
   int i=at(c,t.cells);
   float v=length_squared(way.xyz), stirred=saturate((way.w-f.cuts.x)/f.cuts.y), fast=saturate((v-f.cuts.z)/(f.cuts.w-f.cuts.z));
   if(stirred<=0 && fast<=0) return 0;
-  float own=level[i].y, sum=own, open=own<0.35f ? 1 : 0;
+  float own=fullOf(level[i]), sum=own, open=own<0.35f ? 1 : 0;
   float3 slope=0;
   for(int a=0;a<3;a++) for(int up=-1;up<2;up+=2) {
     if(c[a]+up<0 || c[a]+up>=t.cells[a]) continue;
-    float one=level[i+up*n[a]].y;
+    float one=fullOf(level[i+up*n[a]]);
     sum+=one;
     slope[a]+=float(up)*one;
     if(one<0.35f) open=1;
-    else if(open<0.5f && c[a]+2*up>=0 && c[a]+2*up<t.cells[a] && level[i+2*up*n[a]].y<0.35f) open=0.5f;
+    else if(open<0.5f && c[a]+2*up>=0 && c[a]+2*up<t.cells[a] && fullOf(level[i+2*up*n[a]])<0.35f) open=0.5f;
   }
   // An even surface has half of the seven cells full. A crest has less, and goes out of the water.
   float crest=saturate((0.42f-sum/7)/0.25f), steep=length(slope);
@@ -794,7 +803,7 @@ static float4 waterAt(constant Tank& t,device const uint* live,device const floa
       if(any(c<0) || any(c>=t.cells.xyz) || !live[blockOf(c,t)]) continue;
       int i=at(c,t.cells);
       float w=weight(e.part,k);
-      if(a==3) sum+=w*min(level[i].y,1.f);
+      if(a==3) sum+=w*min(fullOf(level[i]),1.f);
       else { float4 v=speed[i]; if((as_type<uint>(v.w)>>a)&1) { sum+=w*v[a]; many+=w; } }
     }
     if(a==3) out.x=sum; else if(many>1e-4f) out[a+1]=sum/many;

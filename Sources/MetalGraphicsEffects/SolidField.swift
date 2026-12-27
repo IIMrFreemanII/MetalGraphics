@@ -27,7 +27,7 @@ public final class SolidField: Equatable, Sendable {
 
   /// `positions` in metres, three of `indices` for each triangle. The cells get larger than asked for where there would be more than `most` of them.
   /// With `part` the grid is only around what of the thing is between these two corners; what is further away counts for what is inside.
-  public init(positions: [SIMD3<Float>], indices: [UInt32], cell wanted: Float, most: Int = SolidField.most, part: (low: SIMD3<Float>, high: SIMD3<Float>)? = nil) throws {
+  public convenience init(positions: [SIMD3<Float>], indices: [UInt32], cell wanted: Float, most: Int = SolidField.most, part: (low: SIMD3<Float>, high: SIMD3<Float>)? = nil) throws {
     guard indices.count >= 12, indices.count % 3 == 0, indices.allSatisfy({ $0 < positions.count }) else { throw EffectError("That is no solid thing.") }
     guard wanted > 0, positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { throw EffectError("That is no solid thing.") }
     var low = SIMD3<Float>(repeating: .infinity), high = -low, reach: Float = 0
@@ -57,8 +57,10 @@ public final class SolidField: Equatable, Sendable {
       all[i] *= cell
     }
     guard covered > 0 else { throw EffectError("That thing is thinner than a cell.") }
-    (self.origin, self.cell, self.count, distances, self.reach) = (origin, cell, count, all, reach)
-    volume = Float(covered) * cell * cell * cell
+    self.init(origin: origin, cell: cell, count: count, distances: all, volume: Float(covered) * cell * cell * cell, reach: reach)
+  }
+  init(origin: SIMD3<Float>, cell: Float, count: SIMD3<Int>, distances all: [Float], volume: Float, reach: Float) {
+    (self.origin, self.cell, self.count, distances, self.volume, self.reach) = (origin, cell, count, all, volume, reach)
     var hash = SHA256()
     withUnsafeBytes(of: SIMD4(origin, cell)) { hash.update(bufferPointer: $0) }
     withUnsafeBytes(of: count) { hash.update(bufferPointer: $0) }
