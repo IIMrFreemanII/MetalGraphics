@@ -107,6 +107,7 @@ public struct WiredGraph<Kind: WiredKind>: Codable, Equatable, Sendable {
   @discardableResult public mutating func add(_ kind: Kind, at position: SIMD2<Float> = .zero) throws -> String {
     guard nodes.count < Kind.mostNodes else { throw Self.tooMany }
     if Kind.single.contains(kind), nodes.contains(where: { $0.kind == kind }) { throw Self.onlyOne(kind) }
+    if Kind.oneOf.contains(kind), nodes.contains(where: { Kind.oneOf.contains($0.kind) }) { throw Self.oneOfThem }
     var id = kind.rawValue
     var count = 1
     while node(id) != nil {
@@ -195,6 +196,7 @@ public struct WiredGraph<Kind: WiredKind>: Codable, Equatable, Sendable {
     _ = try order()
     if !nodes.isEmpty {
       for kind in Kind.allCases where Kind.single.contains(kind) && nodes.count(where: { $0.kind == kind }) != 1 { throw Self.onlyOne(kind) }
+      if !Kind.oneOf.isEmpty, nodes.count(where: { Kind.oneOf.contains($0.kind) }) != 1 { throw Self.oneOfThem }
     }
   }
 
@@ -225,6 +227,9 @@ public struct WiredGraph<Kind: WiredKind>: Codable, Equatable, Sendable {
   }
 
   private static var tooMany: WiredError { WiredError("\(Kind.whole) has at most \(Kind.mostNodes) nodes.") }
+  private static var oneOfThem: WiredError {
+    WiredError("\(Kind.whole) has one \(Kind.allCases.filter(Kind.oneOf.contains).map(\.definition.title).joined(separator: " or ")) node.")
+  }
   private static func onlyOne(_ kind: Kind) -> WiredError { WiredError("\(Kind.whole) has one \(kind.definition.title) node.") }
 
   /// Whether the wire may join the others; circles are `order()`'s to find.

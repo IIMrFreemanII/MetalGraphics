@@ -27,7 +27,7 @@ public final class SolidField: Equatable, Sendable {
 
   /// `positions` in metres, three of `indices` for each triangle. The cells get larger than asked for where there would be more than `most` of them.
   /// With `part` the grid is only around what of the thing is between these two corners; what is further away counts for what is inside.
-  public init(positions: [SIMD3<Float>], indices: [UInt32], cell wanted: Float, most: Int = SolidField.most, part: (low: SIMD3<Float>, high: SIMD3<Float>)? = nil) throws {
+  public convenience init(positions: [SIMD3<Float>], indices: [UInt32], cell wanted: Float, most: Int = SolidField.most, part: (low: SIMD3<Float>, high: SIMD3<Float>)? = nil) throws {
     guard indices.count >= 12, indices.count % 3 == 0, indices.allSatisfy({ $0 < positions.count }) else { throw EffectError("That is no solid thing.") }
     guard wanted > 0, positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { throw EffectError("That is no solid thing.") }
     var low = SIMD3<Float>(repeating: .infinity), high = -low, reach: Float = 0
@@ -57,14 +57,24 @@ public final class SolidField: Equatable, Sendable {
       all[i] *= cell
     }
     guard covered > 0 else { throw EffectError("That thing is thinner than a cell.") }
-    (self.origin, self.cell, self.count, distances, self.reach) = (origin, cell, count, all, reach)
-    volume = Float(covered) * cell * cell * cell
+    self.init(origin: origin, cell: cell, count: count, distances: all, volume: Float(covered) * cell * cell * cell, reach: reach)
+  }
+  init(origin: SIMD3<Float>, cell: Float, count: SIMD3<Int>, distances all: [Float], volume: Float, reach: Float) {
+    (self.origin, self.cell, self.count, distances, self.volume, self.reach) = (origin, cell, count, all, volume, reach)
     var hash = SHA256()
     withUnsafeBytes(of: SIMD4(origin, cell)) { hash.update(bufferPointer: $0) }
     withUnsafeBytes(of: count) { hash.update(bufferPointer: $0) }
     all.withUnsafeBytes { hash.update(bufferPointer: $0) }
     let bytes = Array(hash.finalize()).map(UInt64.init)
     mark = [bytes[..<8].reduce(0) { $0 << 8 | $1 }, bytes[8..<16].reduce(0) { $0 << 8 | $1 }]
+  }
+
+  /// The same thing somewhere else along its axes, such as around the middle of its mass.
+  public func moved(by way: SIMD3<Float>) -> SolidField {
+    let from = origin + way, to = end + way
+    // The farthest corner is no nearer than anything in it.
+    let far = min(reach + simd_length(way), simd_length(simd_max(simd_abs(from), simd_abs(to))))
+    return SolidField(origin: from, cell: cell, count: count, distances: distances, volume: volume, reach: far)
   }
 
   public static func == (a: SolidField, b: SolidField) -> Bool { a === b || a.mark == b.mark && a.count == b.count }

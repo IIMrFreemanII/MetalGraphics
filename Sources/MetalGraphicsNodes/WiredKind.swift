@@ -19,6 +19,8 @@ public protocol WiredKind: RawRepresentable, CaseIterable, Hashable, Sendable wh
   static var mostNodes: Int { get }
   /// Kinds that a graph has exactly one of.
   static var single: Set<Self> { get }
+  /// Kinds of which a graph has exactly one node, of one of them.
+  static var oneOf: Set<Self> { get }
   /// Whether a node can have a name of its own and be left out. Where not, a file that says so is not listened to.
   static var canSwitchOff: Bool { get }
   var definition: WiredDefinition<Self> { get }
@@ -26,6 +28,7 @@ public protocol WiredKind: RawRepresentable, CaseIterable, Hashable, Sendable wh
 
 extension WiredKind {
   public static var canSwitchOff: Bool { true }
+  public static var oneOf: Set<Self> { [] }
 }
 
 /// A place on a node where a wire starts or ends.

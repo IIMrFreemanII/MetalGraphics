@@ -3,10 +3,10 @@
 Smoke that flows as air does: it rises where it is warm, drifts with the wind, curls, and goes around things. Fire that burns a
 fuel, as tall, as hot and as restless as measured fires are, and that lights what is around it. Wood that catches fire from it, chars, glows,
 throws embers and burns down to coals. Fireballs as wide and as long as measured ones, and sparks that fall and bounce. Air that goes along with a car, for the smoke of its
-tyres, the flames at its exhaust and the dust behind it.
-`MetalGraphicsEffects` works out the air on the GPU and holds how an effect is made; it draws nothing.
-`MetalGraphicsRendering` shows smoke and flames, `MetalGraphicsSound` gives fire its roar (`docs/Sound.md`). The plan, with
-water to come, its reasons and first measurements: `docs/EffectsPlan.md` in the Renderer.
+tyres, the flames at its exhaust and the dust behind it. Water that pours, splashes, foams, comes to rest and carries things.
+`MetalGraphicsEffects` works out the air and the water on the GPU and holds how an effect is made; it draws nothing.
+`MetalGraphicsRendering` shows smoke, flames and water, `MetalGraphicsSound` gives fire its roar and water its bubbles (`docs/Sound.md`). The plan,
+its reasons and first measurements: `docs/EffectsPlan.md` in the Renderer.
 
 ## In a scene
 
@@ -193,6 +193,36 @@ try air.step(sources: tick <= 2 ? [burst] : [], fuel: .petrol)          // a kil
   square metre it shows (a wooden crate half a metre wide), and less with the distance, to nothing at `reach`: a quarter of it is left halfway. Things around a vehicle get it from its machine (`MachineWorld.bursts`). For
   those of a `RigidWorld`, an app gives it with `control(at:reading:)` at the push's tick, so that it meets them where they are by then.
 
+## Water
+
+```swift
+let box = try WaterBox(size: [2, 1, 2], cell: 0.04, closed: .all)
+let water = try WaterSolver(box, spray: WaterSpray(), on: device)
+try water.fill([WaterFill(shape: .box(half: [0.5, 0.5, 1]), position: [-0.5, 0.5, 0])])
+for _ in 0..<240 { try water.step(WaterInput(jets: jets, obstacles: obstacles, bodies: bodies)) }
+let mesh = try WaterSurface(on: device).make(water.picture(), obstacles: obstacles)
+scene.water = [SceneWater(id: id, mesh: mesh, look: WaterLook(color: [0.86, 0.98, 1], depth: 1))]
+```
+
+Particles carry the water and its speed, eight for a full cell, and a grid keeps it from being squeezed (FLIP, with the speed around each particle as in APIC). `Water.metal`.
+
+- **Where it comes from.** A `WaterJet` pours, and a `WaterFill` is there at the start: a tank, a body of water, or what an object holds. `Vessel` finds that: the hollow of a closed mesh that water does not run
+  out of, up to the lowest edge of its rim, `level` of it. The nodes are **Tap** and **Filled With Water**, the ready graphs `EffectGraph.tap`, `.tank` and `.filled(_:size:)`.
+- **A step is one tick of a timeline.** No particle goes farther than 6 cells in it. The pressure is found in five rounds of a multigrid search, each of which leaves about a quarter of what was wrong.
+- **Solid things** cut the cells, so that water runs along a slope and not down stairs. A wall thinner than a cell lets water through; take smaller cells for a cup.
+- **Volume.** Where more particles gather than fit, they are moved apart by a second search (after Kugelstadt and others 2019, "Implicit Density Projection for
+  Volume Conserving Liquids"). It changes where they are and not how fast.
+- **What floats** is a `WaterBody`. Its mass is part of the search for the pressure, so that light things do not shake. The water says what it did to each (`WaterPush`), and something else, a `RigidWorld` for one,
+  adds gravity and what they hit. `WaterTrack` and `WaterFloats` take both through a timeline tick by tick.
+- **The same tick is the same water** bit for bit, however one got there: the grid adds the particles up in whole numbers, and they are put in the same order each time. That holds for one kind of GPU; another one rounds in
+  another way.
+- **The surface** is one mesh of triangles, made anew for each picture in cells half as large as the water's (`WaterSurface`). A particle on its own is a small ball. It goes at most a millimetre into walls and
+  things, so that no gap shows between them.
+- **Spray, foam and bubbles** (`WaterSpray`, the node **Spray and Foam**) are up to 32,768 small balls beside the water, and take nothing from it. They come where water catches air or is torn at a crest, the more the
+  faster it goes (after [Ihmsen and others 2012](https://cg.informatik.uni-freiburg.de/publications/2012_CGI_sprayFoamBubbles.pdf)). Spray falls, bubbles rise with 22 cm/s, foam lies on the water for some seconds.
+- **The look** (`WaterLook`): water is a glass of index 1.33 in the viewport and in the path tracer alike. **Colour** is what is left of white light behind **Depth** metres of it, so shallow water is clear and deep water
+  blue. Light is swallowed on its way through (Beer's law), in shadows too.
+
 ## The picture
 
 `Shaders/Volume.h`, `SceneSmoke`. Smoke shades itself and other things, and others shade it. A gram of soot takes away
@@ -279,6 +309,17 @@ How fast sparks cool and how much they bounce are chosen, not measured.
 | An ember against a glowing ball of its size, path tracer, near, far and in flight | within 3% |
 | How far hot air shifts an edge behind it, against Snell's law | viewport 2%, path tracer 0.3% off |
 
+| Of water | Result |
+|---|---|
+| A wall of water let go, against Martin and Moyce 1952, "An Experimental Study of the Collapse of Liquid Columns on a Rigid Horizontal Plane" | its front within 3.9% |
+| Crates of 250, 500 and 800 kg/m³ in cells of 2 cm | 24.3, 49.2 and 80.1% of them under water |
+| 184 l that slosh for 10 s | the same number of particles, and they fill what they should to within 0.07% |
+| Water that swings to and fro in a tank | in 1.176 s, by the formula for it 1.180 s |
+| A jet of 1.257 l/s | 1.256 l come in a second |
+| Water in a box and around a ball | at most 3.5 mm inside of a solid with cells of 2 cm |
+| What light is left behind water, viewport and still | within 5% of Beer's law and Fresnel's together |
+| Pools as the camera sees them, viewport against still | within 9% |
+
 | Time | |
 |---|---|
 | A step, for each million cells | 1.3 ms at 128 cells a side, 2.9 ms at 256 with every cell in use |
@@ -291,6 +332,9 @@ How fast sparks cool and how much they bounce are chosen, not measured.
 | The ready explosion there, 1 kg of petrol | about 10 ms a step in its first tenth of a second, then 3 to 5 ms; 5 to 6 ms for a picture |
 | The ready tyre smoke there, a car that spins its wheels for 6 to 8 s: 1.9 to 2.3 million of 16.8 million cells | 3 to 4 ms a step, of which one is enough for a picture; 2.5 to 3 ms more for a picture |
 | The ready dust there after 8 s: 4.2 million cells | 5.2 ms a step, 3 ms more for a picture |
+| A step of a million particles of water, with their pressure | 5.3 ms, with spray 5.6 ms |
+| The surface of a million particles, 585,000 triangles | 3.7 ms |
+| The ready tank of 2 × 1 × 2 m there with a crate in it: 250,000 particles | 2.4 ms a step, 2 to 4 ms for a picture |
 | Packing a picture of a fire, 124 bricks of smoke and 75 of flames | 33 MB to 3.2 MB, at 1.5 GB/s; unpacked at 7.6 GB/s |
 | Keeping a whole air of 56 MB | 2 ms, and 4 ms of the GPU; going back to it 2 ms and 11 ms of the GPU |
 
@@ -343,10 +387,22 @@ Of what goes along with a car:
 - What the box leaves behind is gone. With 40 m that is seen only behind a car that goes on smoking for longer than that.
 - Dust leaves no layer on what it settles on.
 
+Of water:
+
+- No open sea, no thin film that runs down a wall, and no surface tension: drops do not cling, and a thin jet does not neck in.
+- A wall has to be at least a cell thick to hold water.
+- How much air water catches, and so how much it foams and how loud it is, is chosen and not measured.
+- At most 32 solid and floating things in one room, and 12 million cells.
+- The path tracer does not know one see-through thing inside another: where water touches the glass it stands in, light bends a little wrong.
+- What floats does not turn as easily as it should while it is wholly under water: the water that it drags around in it is not there as a mass of its own.
+- A picture is not kept on the disk. A long timeline of water that no longer fits into memory is worked out again from the last of the moments that are kept every second.
+
 ## Tests
 
 `MetalGraphicsEffectsTests` (`AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter, `AirFollowTests` for a box that goes along, settling and rest,
-`EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`, `BurningTests` for what burns, `ExplosionTests` for fireballs and sparks),
+`EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`, `BurningTests` for what burns, `ExplosionTests` for fireballs and sparks,
+`WaterTests` for the table above, `WaterSurfaceTests`, `WaterSprayTests`, `VesselTests`, `WaterTrackTests` and `WaterGraphTests`, and `WaterTimeTests`, which runs alone),
 `MetalGraphicsRenderingTests.BurningGPUTests` (char, glow, coals, embers and shimmer against what is right),
 `MetalGraphicsRenderingTests.AirSmokeGPUTests` (slabs, white smoke in even light that cannot be seen, shadows, hiding,
-clicks) and `MetalGraphicsRenderingTests.AirFireGPUTests` (glow, light on a wall, viewport against path tracer).
+clicks), `MetalGraphicsRenderingTests.AirFireGPUTests` (glow, light on a wall, viewport against path tracer), `MetalGraphicsRenderingTests.SceneWaterTests` (glass, colour by depth, pools
+in the viewport and in a still) and `MetalGraphicsRenderingTests.WaterBodiesTests` (what floats, as a `RigidWorld` has it).

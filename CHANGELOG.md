@@ -29,6 +29,16 @@ Smoke, fire and hair are worked out there too, by the same code: `MetalStandIn` 
 New for all: `StudioSettings.quality` says what a path traced picture is for. `SceneGPU` draws the same for both that it has, `reference` and `final`. `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
 on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers.
 
+### Water
+
+`WaterSolver` works out water on the GPU that pours, splashes and carries things, `WaterSurface` makes one mesh of it for each picture, `WaterTrack` takes it through a timeline, and `RenderScene.water`
+(`SceneWater`, `WaterLook`) shows it. The nodes **Tap**, **Filled With Water**, **Water**, **Spray and Foam** and **Water Look**, the ready graphs `EffectGraph.tap`, `.tank` and `.filled(_:size:)`, and
+`EffectGraph.water()` for what a graph with a **Water** node comes to; `isWater` tells the two apart. `Vessel` finds what a mesh can hold. Loose things swim: `RigidWorld.push(at:_:)`, `weight(of:)` and
+`WaterBody`. `WaterVoice` and the group **Water** of the mixer give it its sound. `docs/Effects.md` ▸ Water, `docs/Sound.md`.
+
+**Breaking:** `EffectNodeKind` has the new cases `tap`, `filled`, `water`, `spray` and `waterLook`, `EffectSocketType` has `stream` and `water`, and `SoundGroup` has `water`, which a `switch` over them has to name.
+`EffectNodeKind.single` is only `output` now: a graph has one node of `oneOf`, which is `air` or `water`, and `kept` has all three. `WiredKind` has `oneOf`, empty unless a kind says otherwise.
+
 ### Smoke, flames and dust of a drive
 
 What a machine does to the air around it is a `MachineStir`: `MachineRun.stir(at:bodies:)`, in a scene `AssemblyPose.stir(at:_:bodies:)`. The nodes **Wheels**, **Exhaust** and **Dust**, the

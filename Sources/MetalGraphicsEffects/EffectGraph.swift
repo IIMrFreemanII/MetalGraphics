@@ -171,13 +171,55 @@ extension EffectGraph {
     ])
   }
 
-  /// Sources and forces that lead into an air, and looks of it: all of them wired up and placed.
+  /// The ready effect of + Add ▸ Effect ▸ Tap: that of a kitchen, or a garden hose with more flow. The water runs off over the ground.
+  public static var tap: EffectGraph {
+    line([
+      EffectNode(id: "tap", kind: .tap),
+      EffectNode(id: "objects", kind: .objects),
+    ], EffectNode(id: "water", kind: .water, settings: ["cell": .number(0.01), "fine": .number(0.005), "size": .vector([0.8, 0.8, 0.8]), "walls": .flag(false)]), [
+      EffectNode(id: "waterLook", kind: .waterLook),
+      EffectNode(id: "spray", kind: .spray),
+    ])
+  }
+
+  /// The ready effect of + Add ▸ Effect ▸ Water Tank: a box half full of still water, for things to fall into and swim.
+  public static var tank: EffectGraph {
+    line([
+      EffectNode(id: "filled", kind: .filled),
+      EffectNode(id: "objects", kind: .objects),
+    ], EffectNode(id: "water", kind: .water), [
+      EffectNode(id: "waterLook", kind: .waterLook),
+      EffectNode(id: "spray", kind: .spray),
+    ])
+  }
+
+  /// The ready effect of + Add ▸ Effect ▸ Fill With Water: a vessel that is nearly full at the start. The room and its cells go by how large the vessel is, in metres.
+  public static func filled(_ vessel: UUID, size: SIMD3<Float>) -> EffectGraph {
+    // Room to splash to all sides, and some 50 cells along the vessel.
+    let room = simd_clamp(SIMD3<Double>(2 * size) + 0.5 * Double(size.max()), SIMD3(repeating: 0.02), SIMD3(repeating: 200))
+    let cell = min(max(Double(size.max()) / 50, 0.002), 1)
+    func round(_ x: Double) -> Double { (x * 1000).rounded() / 1000 }
+    // Half as large in a render, or as small as such a room may have them, in tenths of a millimetre.
+    let least = pow(room.x * room.y * room.z / (0.75 * Double(WaterBox.mostCells)), 1.0 / 3), fine = min(round(cell), max(0.001, (max(round(cell) / 2, least) * 10000).rounded(.up) / 10000))
+    return line([
+      EffectNode(id: "filled", kind: .filled, settings: ["object": .text(vessel.uuidString), "level": .number(0.9)]),
+      EffectNode(id: "objects", kind: .objects),
+    ], EffectNode(id: "water", kind: .water, settings: [
+      "cell": .number(round(cell)), "fine": .number(fine), "size": .vector([round(room.x), round(room.y), round(room.z)]), "walls": .flag(false),
+    ]), [
+      EffectNode(id: "waterLook", kind: .waterLook),
+      EffectNode(id: "spray", kind: .spray),
+    ])
+  }
+
+  /// Sources and forces that lead into air or water, and looks of it: all of them wired up and placed.
   private static func line(_ into: [EffectNode], _ air: EffectNode, _ looks: [EffectNode]) -> EffectGraph {
     func placed(_ list: [EffectNode], _ x: Float) -> [EffectNode] {
       list.enumerated().map { i, n in EffectNode(id: n.id, kind: n.kind, settings: n.settings, position: [x, 120 * Float(i)]) }
     }
+    let gives = air.kind.definition.outputs[0].name
     let nodes = placed(into, 0) + placed([air], 220) + placed(looks, 440) + placed([EffectNode(id: "output", kind: .output)], 660)
     return EffectGraph(nodes: nodes, wires: into.map { n in WiredLink(.init(n.id, "out"), .init(air.id, EffectNodeKind.isForce(n.kind) ? "forces" : "sources")) }
-      + looks.flatMap { [WiredLink(.init(air.id, "gas"), .init($0.id, "gas")), WiredLink(.init($0.id, "look"), .init("output", "looks"))] })
+      + looks.flatMap { [WiredLink(.init(air.id, gives), .init($0.id, gives)), WiredLink(.init($0.id, "look"), .init("output", "looks"))] })
   }
 }
