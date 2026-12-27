@@ -1,4 +1,8 @@
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
@@ -487,6 +491,7 @@ final class FireTests: XCTestCase {
   /// A large box gives memory only to the blocks that are used and takes it back later. What is read where it was taken from is nothing, from the first step
   /// on, or a fire comes out differently each time that the program runs.
   func testMemoryThatIsTakenBackReadsAsNothing() throws {
+    try XCTSkipUnless(CellStore.hasTiles(device), "This GPU has no textures in tiles.")
     let box = try AirBox(size: [2, 2.6, 2], cell: 0.02)
     let source = AirSource(shape: .cylinder(radius: 0.25, half: 0.015), position: [0, 0.05, 0], uneven: 0.5, fuel: 50 / 14)
     let plate = AirObstacle(shape: .cylinder(radius: 0.27, half: 0.05), position: [0, -0.01, 0])

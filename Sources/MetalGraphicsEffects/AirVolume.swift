@@ -1,5 +1,9 @@
 import Foundation
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import simd
 
 /// The smoke and the flames of one moment, as a renderer takes them. They never change once made; smoke that moves is a new one.
@@ -16,6 +20,8 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   /// Bricks along x and along y of `bricks`.
   public static let row = 8
 
+  /// Its own, for whoever keeps its numbers somewhere else.
+  public let mark = UUID()
   /// The lowest corner of its box, and the side of a cell, in metres.
   public let origin: SIMD3<Float>
   public let cell: Float
@@ -222,6 +228,33 @@ public final class AirVolume: Equatable, @unchecked Sendable {
       all.storeBytes(of: SIMD4(UInt32(min(embers.count, Embers.most)), UInt32(links), 0, 0), toByteOffset: 32, as: SIMD4<UInt32>.self)
       put(heads, texture, .zero, g)
     }
+  }
+
+  /// All that it holds, once the GPU has written it.
+  public func numbers() throws -> AirNumbers {
+    try finish()
+    /// The first points of a texture, whose each takes `bytes`, and with `alone` one more number of nothing after each.
+    func read(_ texture: any MTLTexture, _ bytes: Int, _ size: SIMD3<Int>? = nil, alone: Bool = false) -> AirNumbers.Grid {
+      let size = size ?? SIMD3(texture.width, texture.height, texture.depth), count = size.x * size.y * size.z
+      var all = Data(count: count * bytes)
+      all.withUnsafeMutableBytes {
+        texture.getBytes($0.baseAddress!, bytesPerRow: size.x * bytes, bytesPerImage: size.x * size.y * bytes, from: MTLRegionMake3D(0, 0, 0, size.x, size.y, size.z), mipmapLevel: 0, slice: 0)
+      }
+      guard alone else { return .init(size: size, bytes: all) }
+      var two = Data(count: 2 * all.count)
+      two.withUnsafeMutableBytes { to in all.withUnsafeBytes { from in for i in 0..<count { to.storeBytes(of: from.loadUnaligned(fromByteOffset: 2 * i, as: UInt16.self), toByteOffset: 4 * i, as: UInt16.self) } } }
+      return .init(size: size, bytes: two)
+    }
+    /// The bricks in use: whole layers, or whole rows where one layer is enough, or a part of one row.
+    func bricks(_ texture: any MTLTexture, _ bytes: Int, _ count: Int) -> AirNumbers.Grid {
+      let row = Self.row, count = max(1, count), rows = (count + row - 1) / row
+      return read(texture, bytes, Self.brick &* SIMD3(min(count, row), min(rows, row), (rows + row - 1) / row))
+    }
+    func read(_ buffer: any MTLBuffer) -> Data { Data(bytes: buffer.contents(), count: buffer.length) }
+    let isAlone = fire == nil
+    return AirNumbers(
+      bricks: bricks(self.bricks, 2, count), pages: read(pages, isAlone ? 2 : 4, alone: isAlone), most: read(most, isAlone ? 2 : 4, alone: isAlone), fire: fire.map { bricks($0, 8, fires) },
+      lightness: lightness.map { read($0, 8) }, heads: heads.map { read($0, 2) }, embers: embers.map(read), skins: skins.map(read))
   }
 
   deinit { release?(memory) }

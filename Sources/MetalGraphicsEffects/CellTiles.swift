@@ -1,4 +1,8 @@
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import simd
 
 /// Which blocks of a box are worked out, and where each keeps its pressure.
@@ -86,8 +90,12 @@ struct CellTiles {
 /// Textures that hold the cells of a box. A small box has memory for all of its cells. A large one gets it in chunks for the blocks that are used,
 /// two that lie side by side at a time, since a tile of such a texture is 64 cells wide.
 final class CellStore {
-  /// Boxes up to so many cells have all of their memory at once.
+  /// Boxes up to so many cells have all of their memory at once. Without Metal that is 5 GB, for no texture gets its memory in tiles there.
+#if METAL_STAND_IN
+  static let whole = 128 << 20
+#else
   static let whole = 4 << 20
+#endif
   private static let chunk = 32
   private static let tile = 16 << 10
   /// The tiles that one pair of blocks takes in one texture.
@@ -119,8 +127,7 @@ final class CellStore {
     (shape.textureType, shape.pixelFormat, shape.storageMode, shape.usage) = (.type3D, .rgba16Float, .private, [.shaderRead, .shaderWrite])
     (shape.width, shape.height, shape.depth) = (isSparse ? pairs.x * 64 : box.cells.x, box.cells.y, box.cells.z)
     if isSparse {
-      let size = device.sparseTileSize(textureType: .type3D, pixelFormat: .rgba16Float, sampleCount: 1, sparsePageSize: .size16)
-      guard size.width == 64, size.height == 32, size.depth == 1 else { throw EffectError("This Mac cannot hold so large an effect.") }
+      guard Self.hasTiles(device) else { throw EffectError("This GPU cannot hold so large an effect.") }
       shape.placementSparsePageSize = .size16
     }
     textures = try (0..<count).map { _ in
@@ -128,6 +135,12 @@ final class CellStore {
       residency.addAllocation(texture)
       return texture
     }
+  }
+
+  /// Whether textures of the GPU can get their memory in tiles of the size that this is made for.
+  static func hasTiles(_ device: any MTLDevice) -> Bool {
+    let size = device.sparseTileSize(textureType: .type3D, pixelFormat: .rgba16Float, sampleCount: 1, sparsePageSize: .size16)
+    return size.width == 64 && size.height == 32 && size.depth == 1
   }
 
   var bytes: Int { isSparse ? heaps.reduce(0) { $0 + $1.size } : textures.reduce(0) { $0 + $1.allocatedSize } }

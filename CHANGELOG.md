@@ -24,6 +24,7 @@ The first version for apps in repositories of their own.
 Scenes, assemblies, motion, physics, sound and an app's commands build on Linux, without Metal and without windows, and on a Mac with `MG_HEADLESS=1`
 ([Headless.md](docs/Headless.md)). `Tools/headless.py` builds and tests that. `Packages/LinuxSupport` has what it needs of Apple's `simd`, `os`, `CryptoKit`,
 `Compression` and `Accelerate`. An app without windows serves its commands over MCP with `SessionServer`. For apps with windows nothing changes.
+Smoke and fire are worked out there too, by the same code: `MetalStandIn` has the names of Metal that they use, and an app sets `standInDevice` to what is behind them.
 
 New for all: `StudioSettings.quality` says what a path traced picture is for. `SceneGPU` draws the same for both that it has, `reference` and `final`. `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
 on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers.
@@ -35,6 +36,7 @@ without Metal. `program(driven:pictures:)` takes the numbers that pictures have 
 `SceneImage.pixelsOfFile()` gives the numbers of a picture as the shader gets them (`PicturePixels`).
 `MaterialRelief.reach(_:)` says how a height fills the depth of a relief, and `VertexMotion.skin` and `joints` what bends a mesh. How relief is cut into triangles is in
 `ReliefPlan.swift`, which needs nothing else of the library.
+`AirVolume.numbers()` gives a picture of smoke and flames as plain numbers (`AirNumbers`), and `mark` tells it from every other.
 `RoadTraces` gives what a machine leaves in a scene in full (`trail`, `seconds`, `place`), and `SurfaceState.road` says what its marks lie on.
 
 ### Wires that find their socket

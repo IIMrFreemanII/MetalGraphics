@@ -159,7 +159,7 @@ let package = Package(
     // scene renderer draws and traces what comes out. Optimised in debug builds, as the machines are. docs/Effects.md.
     .target(name: "MetalGraphicsEffects", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], exclude: ["Shaders", "Headless"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
             plugins: ["MetalShaders"]),
-    .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects", "MetalGraphicsNodes"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects", "MetalGraphicsNodes"], exclude: ["Headless"], swiftSettings: swiftSettings),
     // Nodes and wires as data: kinds with settings and sockets, the graph with its checks and its JSON. Knows neither
     // what the nodes do nor how they are drawn. docs/Operations.md.
     .target(name: "MetalGraphicsNodes", swiftSettings: swiftSettings),
@@ -375,7 +375,7 @@ if headless {
     "MetalGraphicsPhysics": ["MetalExecutor", "KernelProgram"],
     "MetalGraphicsQuads": ["SparseSystem"],
     "MetalGraphicsSound": ["MovieFile", "SoundOutput"],
-    "MetalGraphicsEffects": ["AirFrame", "AirMover", "AirPacking", "AirSolver", "AirVolume", "AirWork", "CellTiles", "EffectMemory", "EffectStore", "EffectTrack", "GridTextures"],
+    "MetalGraphicsEffects": ["AirPipelines"],
     "MetalGraphicsRendering": ["SceneGPU", "RenderViewport", "SurfaceCompute", "MarkPass", "MetalPointGraph", "SmokeLight", "SkidStore", "Skylight", "SceneShaderLibrary", "HairStore",
                                "TestPatternRenderer", "TransformGizmo+Drawing", "Pictures", "DrawnPicture", "Lettering", "CutSurface", "GeometryKernel"],
     // What the models of an app take from the UI, and its commands: other files under the same names.
@@ -384,11 +384,13 @@ if headless {
   /// The tests that are there then, with their files that are left out. `Tools/headless.py test` runs them.
   let tests: [String: [String]] = [
     "AppGraphTests": [], "MetalGraphicsMachinesTests": [], "MetalGraphicsGeometryTests": [], "MetalGraphicsQuadsTests": [],
-    "MetalGraphicsSoundTests": ["MovieFileTests", "SoundOutputTests"], "MetalGraphicsHairTests": ["HairFibreTests"],
+    "MetalGraphicsSoundTests": ["MovieFileTests", "SoundOutputTests"], "MetalGraphicsHairTests": ["HairFibreTests"], "MetalGraphicsEffectsTests": [],
   ]
   left.merge(tests) { a, _ in a }
   package.targets.removeAll { left[$0.name] == nil }
   package.products.removeAll { product in !((product as? Product.Library)?.targets.allSatisfy { left[$0] != nil } ?? false) }
+  /// A package with `CUDA` and `MetalDevice` (the Renderer's `Packages/SwiftCUDA`): the tests of smoke and fire run on the GPU that it finds. Without it they are skipped.
+  let gpu = Context.environment["MG_GPU_PACKAGE"]
 #if os(Linux)
   let apple = ["simd", "os", "CryptoKit", "Compression", "Accelerate"]
 #else
@@ -404,6 +406,19 @@ if headless {
     case "MetalGraphicsLib", "MetalGraphicsAutomation", "ProfilerRuntime":
       target.path = "Sources/Headless/" + target.name
       if target.name == "MetalGraphicsLib" { target.dependencies = ["ProfilerRuntime"] }
+    case "MetalGraphicsEffects":
+      // The same Swift under Metal's names, and the shaders as text. The app brings the GPU.
+      target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))
+      target.swiftSettings = target.swiftSettings! + [.define("METAL_STAND_IN")]
+      target.exclude.removeAll { $0 == "Shaders" }
+      target.resources = [.copy("Shaders")]
+    case "MetalGraphicsEffectsTests":
+      target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))
+      target.swiftSettings = target.swiftSettings! + [.define("METAL_STAND_IN")]
+      if gpu != nil {
+        target.dependencies += ["CUDA", "MetalDevice"].map { .product(name: $0, package: "SwiftCUDA") }
+        target.swiftSettings! += [.define("HAS_GPU")]
+      }
     case "MetalGraphicsRendering":
       target.dependencies.append(.product(name: "PictureFiles", package: "LinuxSupport"))
       target.resources = [.copy("../MetalGraphicsCore/Resources/Fonts/JetBrainsMono-Bold.ttf")]
@@ -413,5 +428,5 @@ if headless {
   // What stands in for Metal and for windows, which no other build has.
   package.targets.append(.testTarget(name: "HeadlessTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsAutomation", "MetalGraphicsAutomationProtocol"]
     + apple.map { .product(name: $0, package: "LinuxSupport") }, path: "Tests/Headless", swiftSettings: swiftSettings))
-  package.dependencies = [.package(path: "Packages/LinuxSupport")]
+  package.dependencies = [.package(path: "Packages/LinuxSupport")] + (gpu.map { [.package(name: "SwiftCUDA", path: $0)] } ?? [])
 }

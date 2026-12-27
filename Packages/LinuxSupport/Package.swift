@@ -11,13 +11,16 @@ let fast = settings + [.unsafeFlags(["-O"], .when(configuration: .debug))]
 
 let package = Package(
   name: "LinuxSupport", platforms: [.macOS(.v26)],
-  products: [.library(name: "VectorMath", targets: ["VectorMath"]), .library(name: "PictureFiles", targets: ["PictureFiles"]), .library(name: "AppleStandIns", targets: ["AppleStandIns"])],
+  products: [.library(name: "VectorMath", targets: ["VectorMath"]), .library(name: "PictureFiles", targets: ["PictureFiles"]), .library(name: "AppleStandIns", targets: ["AppleStandIns"]),
+             .library(name: "MetalStandIn", targets: ["MetalStandIn"])],
   targets: [
     // Apple's `simd` on Swift's own SIMD types.
     .target(name: "CVectorMath"),
     .target(name: "VectorMath", dependencies: ["CVectorMath"], swiftSettings: settings),
     // As much of `os`, `CryptoKit`, `Compression` and `Accelerate` as the library and the apps on it use.
     .target(name: "AppleStandIns", swiftSettings: fast),
+    // The names of Metal that air and fire use. An app brings the GPU.
+    .target(name: "MetalStandIn", swiftSettings: settings),
     // JPEG and PNG files as numbers, with stb_image.h (v2.34, public domain; nothings/stb at 1da9ade1).
     .target(name: "CPictureFiles", cSettings: [.unsafeFlags(["-O2"], .when(configuration: .debug))]),
     .target(name: "PictureFiles", dependencies: ["CPictureFiles"], swiftSettings: fast),

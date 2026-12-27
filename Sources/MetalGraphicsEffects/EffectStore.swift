@@ -1,5 +1,9 @@
 import Foundation
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 
 /// Pictures of smoke and flames on disk, so that what took long to work out is not worked out twice. They come back bit for bit, and are packed to take
 /// little room. When they take more than so many bytes, those that were used longest ago go first.
@@ -138,9 +142,15 @@ public final class EffectStore: @unchecked Sendable {
     unlink(url(name).path)
     forget(name)
   }
+  /// Dates a file now. The dates that Linux gives by itself are the same for some milliseconds, and then nobody could tell which file is older.
+  private static func touch(_ url: URL) -> Bool {
+    var now = timeval()
+    gettimeofday(&now, nil)
+    return utimes(url.path, [now, now]) == 0
+  }
   /// It was used just now, which its date says to the next run.
   private func young(_ name: String, _ size: Int) {
-    guard utimes(url(name).path, nil) == 0 else { return forget(name) }
+    guard Self.touch(url(name)) else { return forget(name) }
     condition.withLock { keep(name, size) }
   }
 
@@ -170,6 +180,7 @@ public final class EffectStore: @unchecked Sendable {
       let part = folder.appendingPathComponent("\(name).\(UInt64.random(in: 0...UInt64.max)).part", isDirectory: false)
       do {
         try file.write(to: part)
+        _ = Self.touch(part)
         guard rename(part.path, url(name).path) == 0 else { throw EffectError("The picture of the smoke could not be put in its place.") }
       } catch {
         unlink(part.path)
@@ -199,11 +210,15 @@ public final class EffectStore: @unchecked Sendable {
     let now = DispatchTime.now()
     // Asking is slow.
     if asked.map({ now.uptimeNanoseconds - $0.uptimeNanoseconds >= 1_000_000_000 }) ?? true {
+#if canImport(Darwin)
       var place = folder
       place.removeAllCachedResourceValues()
       let values = try? place.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
       // Some disks say 0 to the first question.
       space = values?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? Int($0) : nil } ?? values?.volumeAvailableCapacity ?? .max
+#else
+      space = ((try? FileManager.default.attributesOfFileSystem(forPath: folder.path))?[.systemFreeSize] as? NSNumber)?.intValue ?? .max
+#endif
       asked = now
     }
     return space - size >= spare

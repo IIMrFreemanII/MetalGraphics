@@ -36,6 +36,7 @@ final class HairStrandsTests: XCTestCase {
     XCTAssertThrowsError(try HairStrands([one[0], [0, 1, 0, 0.1]], perHair: 2))
   }
 
+#if canImport(Metal)
   func testMemoryComesBackOnceNobodyShowsTheHair() throws {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice()), buffer = try XCTUnwrap(device.makeBuffer(length: 64))
     let back = expectation(description: "released")
@@ -44,6 +45,7 @@ final class HairStrandsTests: XCTestCase {
     hairs = nil
     wait(for: [back], timeout: 1)
   }
+#endif
 
   func testLooksAreChecked() throws {
     try HairLook.brown.validate()

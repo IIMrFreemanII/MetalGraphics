@@ -30,6 +30,25 @@ private func encode(_ plain: [UInt8], room: Int, _ algorithm: AppleStandIns.comp
     #expect(decode(Array(packed.dropLast()), room: 100, AppleStandIns.COMPRESSION_LZFSE).written == 0)
     #expect(encode(hello, room: 35, AppleStandIns.COMPRESSION_LZFSE).isEmpty)
   }
+  /// Small and large, of every kind, and with too little room.
+  @Test(arguments: [AppleStandIns.COMPRESSION_LZFSE, AppleStandIns.COMPRESSION_LZ4]) func comesBack(_ algorithm: AppleStandIns.compression_algorithm) {
+    var random = Random(5), wrong: [Int] = [], all = 0, packedAll = 0
+    for i in 0..<400 {
+      let plain = sample(i < 40 ? i : i % 50 == 0 ? 300_000 : random.below(9000), kind: i, &random), packed = encode(plain, room: plain.count + 12, algorithm)
+      if packed.isEmpty || decode(packed, room: plain.count + 1, algorithm).bytes != plain { wrong.append(i) }
+      let room = random.below(max(1, packed.count))
+      if room > 0, !encode(plain, room: room, algorithm).isEmpty { wrong.append(-i) }
+      (all, packedAll) = (all + plain.count, packedAll + packed.count)
+    }
+    #expect(wrong.isEmpty, "\(wrong.prefix(10))")
+    #expect(packedAll < all / 2, "\(packedAll) of \(all)")
+  }
+  /// A megabyte of nothing takes no longer than anything else.
+  @Test func nothing() {
+    let plain = [UInt8](repeating: 0, count: 1 << 20), packed = encode(plain, room: plain.count, AppleStandIns.COMPRESSION_LZFSE)
+    #expect(packed.count < 1000)
+    #expect(decode(packed, room: plain.count, AppleStandIns.COMPRESSION_LZFSE).bytes == plain)
+  }
   @Test func lzvn() {
     // 6 literals "hello "; 10 bytes from 6 back; 7 more from there; the literal "\n"; the end.
     let ops: [UInt8] = [0xe6] + Array("hello ".utf8) + [0x38, 0x06, 0xf7, 0xe1, 0x0a, 0x06, 0, 0, 0, 0, 0, 0, 0]
@@ -108,10 +127,15 @@ private func size(_ i: Int, _ random: inout Random) -> Int {
   @Test(arguments: 0..<2) func applesUnpacksOurs(_ which: Int) {
     let (theirs, ours) = algorithms[which]
     var random = Random(2)
-    for i in 0..<300 {
+    var bytes = [Int](repeating: 0, count: 5), applesBytes = bytes, wrong: [Int] = []
+    for i in 0..<1500 {
       let plain = sample(1 + size(i, &random), kind: i / 3, &random), packed = encode(plain, room: plain.count + 100, ours)
-      #expect(appleDecode(packed, room: plain.count + 1, theirs).bytes == plain, "case \(i)")
+      if appleDecode(packed, room: plain.count + 1, theirs).bytes != plain { wrong.append(i) }
+      if plain.count > 5000 { (bytes[i / 3 % 5], applesBytes[i / 3 % 5]) = (bytes[i / 3 % 5] + packed.count, applesBytes[i / 3 % 5] + apple(plain, theirs).count) }
     }
+    #expect(wrong.isEmpty, "\(wrong.prefix(10))")
+    print("ours and Apple's by kind:", bytes, applesBytes)
+    for (ours, theirs) in zip(bytes, applesBytes) { #expect(Double(ours) < 1.1 * Double(theirs)) }
   }
 
   @Test(arguments: 0..<3) func damaged(_ which: Int) {

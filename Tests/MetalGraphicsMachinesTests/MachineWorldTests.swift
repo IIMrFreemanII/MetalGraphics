@@ -18,7 +18,7 @@ final class MachineWorldTests: XCTestCase {
   }
   /// The car of the chassis tests, 1.2 m wide in front, with ends of its frame that touch things.
   private func car(_ world: MachineWorld, speed: Double = 0, slippery: Bool = false) -> MachineModel {
-    var m = ChassisSolverTests().car(speed: speed)
+    var m = ChassisSolverTests.car(speed: speed)
     let ends: [V3] = [[0.45, 0.15, 0.4], [0.45, 0.5, 0.4], [-2.8, 0.15, 0.4], [-2.8, 0.7, 0.4]]
     m.chassis!.feelers = ends.flatMap { e in [1.0, -1].map { s in MachineFeeler(from: [e.x * 0.9, e.y + 0.05, e.z * 0.8 * s], to: [e.x, e.y, e.z * s]) } }
     m.chassis!.solids = [m.chassis!.feelers.map(\.outer)]

@@ -1,4 +1,8 @@
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
@@ -378,6 +382,26 @@ final class EffectStoreTests: XCTestCase {
     XCTAssertNil(store.failure)
     XCTAssertEqual(store.count, 3 + 8 * 3)
     same(volume, try XCTUnwrap(store.load("own-7-5", on: device)).volume)
+  }
+
+  // MARK: as numbers
+
+  /// The bricks in use, and all places. Where there are no flames, each place has a 0 for them.
+  func testNumbersAreThoseOfTheTextures() throws {
+    func list(_ data: Data) -> [UInt16] { data.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) } }
+    let brick = AirVolume.brick
+    for fire in [false, true] {
+      let volume = try made(fire: fire, moves: true), numbers = try volume.numbers()
+      XCTAssertEqual(volume.count, 2)
+      XCTAssertEqual(numbers.bricks.size, [2 * brick, brick, brick])
+      XCTAssertEqual(list(numbers.bricks.bytes), texels(volume.bricks, 1, size: [2 * brick, brick, brick]))
+      XCTAssertEqual([numbers.pages.size, numbers.most.size], [[3, 1, 1], [12, 4, 4]])
+      for (grid, texture) in [(numbers.pages, volume.pages), (numbers.most, volume.most)] {
+        XCTAssertEqual(list(grid.bytes), fire ? texels(texture, 2) : texels(texture, 1).flatMap { [$0, 0] })
+      }
+      XCTAssertEqual(numbers.fire.map { list($0.bytes) }, volume.fire.map { texels($0, 4, size: [volume.fires * brick, brick, brick]) })
+    }
+    XCTAssertNotEqual(try made().mark, try made().mark)
   }
 
   // MARK: how fast and how small

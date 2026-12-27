@@ -1,5 +1,9 @@
 import Foundation
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import simd
 
 /// Numbers on a grid as a texture, made once for each GPU.

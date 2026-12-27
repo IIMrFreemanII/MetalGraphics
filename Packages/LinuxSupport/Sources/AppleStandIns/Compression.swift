@@ -32,38 +32,18 @@ public func compression_decode_buffer(
   }
 }
 
-/// The bytes written, 0 when they do not fit. LZFSE and LZ4 only store what they are given: every decoder reads that, and nothing gets smaller.
+/// The bytes written, 0 when they do not fit.
 public func compression_encode_buffer(
   _ dst: UnsafeMutablePointer<UInt8>, _ dst_size: Int, _ src: UnsafePointer<UInt8>, _ src_size: Int, _ scratch: UnsafeMutableRawPointer?,
   _ algorithm: compression_algorithm
 ) -> Int {
   guard dst_size > 0, src_size >= 0 else { return 0 }
   switch algorithm {
-  case COMPRESSION_LZFSE: return unsafe store(dst, dst_size, src, src_size, block: 0x2d787662, end: 0x24787662)
-  case COMPRESSION_LZ4: return unsafe store(dst, dst_size, src, src_size, block: 0x2d347662, end: 0x24347662)
+  case COMPRESSION_LZFSE:
+    var encoder = unsafe LZFSEEncoder(dst, dst_size, src, src_size)
+    return encoder.run()
+  case COMPRESSION_LZ4: return unsafe LZ4Encoder.run(dst, dst_size, src, src_size)
   case COMPRESSION_ZLIB: return unsafe ZLib.encode(dst, dst_size, src, src_size)
   default: return 0
   }
-}
-
-/// Blocks of a mark, a length and the bytes as they are, then the end's mark.
-private func store(_ dst: UnsafeMutablePointer<UInt8>, _ room: Int, _ src: UnsafePointer<UInt8>, _ count: Int, block: UInt32, end: UInt32) -> Int {
-  let most = 1 << 30, blocks = count / most + (count % most > 0 ? 1 : 0)
-  guard room >= count + 8 * blocks + 4 else { return 0 }
-  let out = UnsafeMutableRawPointer(dst)
-  var at = 0, from = 0
-  func put(_ word: UInt32) {
-    unsafe out.storeBytes(of: word.littleEndian, toByteOffset: at, as: UInt32.self)
-    at += 4
-  }
-  while from < count {
-    let n = min(most, count - from)
-    put(block)
-    put(UInt32(n))
-    unsafe out.advanced(by: at).copyMemory(from: src + from, byteCount: n)
-    at += n
-    from += n
-  }
-  put(end)
-  return at
 }

@@ -1,4 +1,8 @@
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
@@ -30,6 +34,7 @@ final class AirMomentTests: XCTestCase {
   }
 
   private func check(_ fuel: Fuel?, sparse: Bool) throws {
+    try XCTSkipUnless(!sparse || CellStore.hasTiles(device), "This GPU has no textures in tiles.")
     let box = try AirBox(size: [4, 3, 3], cell: 1.0 / 32)
     let air = try AirSolver(box, on: device, sparse: sparse)
     let start = try air.save()
@@ -80,7 +85,7 @@ final class AirMomentTests: XCTestCase {
 
   /// A picture that is taken as soon as the air is back shows that air: it waits until all of it is there.
   func testAPictureRightAfterGoingBackIsTheSame() throws {
-    let air = try AirSolver(AirBox(size: [4, 3, 3], cell: 1.0 / 32), on: device, sparse: true)
+    let air = try AirSolver(AirBox(size: [4, 3, 3], cell: 1.0 / 32), on: device, sparse: CellStore.hasTiles(device))
     func picture() throws -> [[UInt16]] {
       let volume = try air.volume(moves: true)
       if let ready = volume.ready { XCTAssertTrue(ready.event.wait(untilSignaledValue: ready.value, timeoutMS: 10_000)) }
