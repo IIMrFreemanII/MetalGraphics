@@ -1,8 +1,7 @@
 import Foundation
 import simd
 
-/// Mixture that left an engine's cylinders unburnt and catches fire in its exhaust, from tick to tick: with a bang and, where it gets as far as the
-/// open end, with a flame.
+/// Mixture that left an engine's cylinders unburnt and catches fire in its exhaust, from tick to tick: with a bang.
 ///
 /// It gathers where the pipes of all cylinders meet, and gas that follows pushes it out. A hot pipe lights it, or the hot gas of the next cylinder that did fire, and
 /// some of it burns after a moment. How hot, how soon, how much and how fast is chosen.
@@ -68,26 +67,5 @@ public struct AfterBurn: Equatable, Sendable {
   func burning(at time: Double, of seconds: Double, before: AfterBurn) -> Double {
     let began = seconds - Double(age)
     return begins(within: seconds) && time >= began ? burning(time - began) : before.burning(Double(before.age) + time)
-  }
-
-  /// What a bang sends out of the open end: balls of flame, that grow, fly off and are gone after a twentieth of a second.
-  func flame(_ age: Float, _ pipe: MachineVoice.Engine, silenced: Bool, seed: Int, into out: inout [SmokePuff]) {
-    let before = pipe.pipes.firstIndex { $0.can != nil } ?? pipe.pipes.count, tubes = silenced ? pipe.pipes[...] : pipe.pipes[..<max(1, before)]
-    let long = Float(tubes.reduce(0) { $0 + $1.length }), age = age - long / 400, lives: Float = 0.055
-    guard age > 0, age < lives else { return }
-    let comes = burnt * exp(-long / 0.9) * (silenced && before < pipe.pipes.count ? 0.5 : 1)
-    guard comes > 1.5e-5 else { return }
-    // A ball of burning petrol is 5.8 m wide for the cube root of its kg. Here it comes out as a jet.
-    let wide = 5.8 * cbrt(comes / 15), x = age / lives, grows = min(1, 0.35 + 3 * x), fades = 1 - simd_smoothstep(0.35, 1, x)
-    let mouth = SIMD3<Float>(silenced ? pipe.mouth : pipe.end), way = SIMD3<Float>(pipe.way)
-    var turn = UInt64(truncatingIfNeeded: seed) &* 0x9E37_79B9_7F4A_7C15 | 1
-    for i in 0..<5 {
-      let k = Float(i) / 4
-      turn = turn &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-      let aside = SIMD3<Float>(Float(turn >> 48 & 255), Float(turn >> 40 & 255), Float(turn >> 32 & 255)) / 127.5 - 1
-      let size = wide * grows * (0.28 + 0.75 * k * (1.35 - k))
-      let at = mouth + way * (wide * (0.15 + 2.1 * k) * grows) + aside * (0.22 * wide * k) + SIMD3(0, 0.6 * wide * k * x, 0)
-      out.append(SmokePuff(ball: SIMD4(at, size), depth: 0, glow: 5 * fades * (1.25 - 0.75 * k)))
-    }
   }
 }

@@ -113,6 +113,23 @@ final class AirFollowTests: XCTestCase {
   }
 
   /// Times cut a step in pieces, and the pieces must still wait for each other.
+  func testThinSmokeFadesOutAndThickSmokeStays() throws {
+    try XCTSkipUnless(CellStore.hasTiles(device), "This GPU has no textures in tiles.")
+    /// A thick puff on the right and a thin one on the left, some seconds later.
+    func puffs(_ thinning: Float) throws -> (thick: Float, thin: Float, used: Int) {
+      let air = try AirSolver(AirBox(size: [8, 4, 4], cell: 1.0 / 16), on: device)
+      (air.quiet, air.thinning) = (1000, thinning)
+      let puffs = [(Float(2), Float(3)), (-2, 0.002)].map { AirSource(shape: .sphere(radius: 0.4), position: [$0.0, 1, 0], smoke: $0.1) }
+      for tick in 1...300 { try air.step(weather: AirWeather(), sources: tick < 40 ? puffs : []) }
+      return (try cloud(air, from: 0).grams, try cloud(air).grams - cloud(air, from: 0).grams, try air.state().used)
+    }
+    let plain = try puffs(0), thinned = try puffs(0.001)
+    note("thick \(plain.thick) and \(thinned.thick) g, thin \(plain.thin) and \(thinned.thin) g, \(plain.used) and \(thinned.used) cells")
+    XCTAssertEqual(thinned.thick, plain.thick, accuracy: 0.01 * plain.thick)
+    XCTAssertLessThan(thinned.thin, 0.1 * plain.thin)
+    XCTAssertLessThan(thinned.used, plain.used)
+  }
+
   func testTimesChangeNothing() throws {
     try XCTSkipUnless(CellStore.hasTiles(device), "This GPU has no textures in tiles.")
     let results = try [false, true].map { times in

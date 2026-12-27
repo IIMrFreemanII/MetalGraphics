@@ -198,100 +198,40 @@ final class AfterBurnTests: XCTestCase {
   func testAskingChangesNothing() throws {
     let asked = try cutting(), alone = try cutting()
     asked.listen(for: [.afterBurn])
-    var puffs = [SmokePuff]()
     for tick in stride(from: 0, through: 420, by: 1) {
       let a = asked.reading(at: tick).reading
       _ = asked.told(from: tick)
-      asked.flames(at: tick, into: &puffs)
       XCTAssertEqual(a, alone.reading(at: tick).reading, "tick \(tick)")
     }
-    XCTAssertFalse(puffs.isEmpty)
   }
 
-  // MARK: Flames
+  // MARK: Out of the open end
 
-  private static let pipe = MachineVoice.Engine(
-    header: .init(length: 0.5, bore: 0.038), pipes: [.init(length: 0.4, bore: 0.044), .init(length: 0.3, bore: 0.044, can: 0.11)],
-    mouth: [0, 0, 3], silencer: 2, end: [0, 0, 1], way: [0, 0, 1], runner: .init(length: 0.28, bore: 0.032), volume: 0.003,
-    throat: .init(length: 0.1, bore: 0.04), inlet: [0, 0.3, 0])
-
-  /// A first bang of a pipe that is fed well.
-  private func banged() throws -> AfterBurn {
-    var burn = AfterBurn(warmth: AfterBurn.warm)
-    for tick in 0..<1200 {
-      burn = burn.after(Flow(out: 0.02, unburnt: 0.8).spent(1.0 / 120), 1.0 / 120, seed: tick)
-      if burn.begins(within: 1.0 / 120) { return burn }
-    }
-    throw XCTSkip("no bang")
-  }
-
-  func testAFlameComesAfterThePipeAndIsGoneSoon() throws {
-    let burn = try banged()
-    for (silenced, long, mouth) in [(false, Float(0.4), Float(1)), (true, 0.7, 3)] {
-      let shown = (0..<2000).map { Float($0) * 1e-4 }.filter { age in
-        var puffs = [SmokePuff]()
-        burn.flame(age, Self.pipe, silenced: silenced, seed: 1, into: &puffs)
-        XCTAssertTrue(puffs.allSatisfy { $0.glow >= 0 && $0.depth == 0 && $0.ball.w > 0 })
-        return puffs.contains { $0.glow > 0 }
+  /// What leaves the pipe is part of what burnt in it, a moment later, and nothing between the bangs.
+  func testABangLeavesThePipeAsAJet() throws {
+    func jets(silenced: Bool) throws -> (grams: Double, burnt: Double, ticks: [Int], last: [Int], places: Set<SIMD3<Float>>) {
+      let run = try cutting(silenced: silenced), found = bangs(run, ticks: 430)
+      var all = (grams: 0.0, ticks: [Int](), places: Set<SIMD3<Float>>())
+      for tick in 1...420 {
+        guard let jet = run.stir(at: tick)?.jet else { continue }
+        XCTAssertEqual(simd_length(jet.way), 1, accuracy: 1e-5)
+        XCTAssertTrue(found.contains { ($0.tick...$0.tick + 10).contains(tick) }, "gas follows a bang only for a moment, not at tick \(tick)")
+        all.places.insert(jet.place)
+        guard jet.grams > 0 else { continue }
+        all.grams += Double(jet.grams)
+        all.ticks.append(tick)
       }
-      let first = try XCTUnwrap(shown.first), last = try XCTUnwrap(shown.last)
-      var puffs = [SmokePuff]()
-      burn.flame(long / 400 + 0.02, Self.pipe, silenced: silenced, seed: 1, into: &puffs)
-      let near = puffs.map { $0.ball.z }.min() ?? 0, size = puffs.map { $0.ball.w }.max() ?? 0
-      measured("flame silenced \(silenced): from \(first) s to \(last) s, \(puffs.count) puffs from z \(near), the widest \(size) m, bang \(burn.burnt) kg")
-      XCTAssertEqual(first, long / 400, accuracy: 3e-4)
-      XCTAssertLessThanOrEqual(last - first, 0.06)
-      XCTAssertEqual(near, mouth, accuracy: 0.1)
+      return (all.grams, found.reduce(0) { $0 + 1000 * Double($1.kg) }, all.ticks, found.map(\.tick), all.places)
     }
-    func widest(_ silenced: Bool) -> Float {
-      var puffs = [SmokePuff]()
-      burn.flame(0.023, Self.pipe, silenced: silenced, seed: 1, into: &puffs)
-      return puffs.map(\.ball.w).max() ?? 0
+    let quiet = try jets(silenced: true), open = try jets(silenced: false)
+    measured("jets: \(open.grams) g of \(open.burnt) g burnt with an open pipe, in \(open.ticks.count) ticks after \(open.last.count) bangs; \(quiet.grams) g of \(quiet.burnt) g through the silencer")
+    XCTAssertGreaterThan(open.ticks.count, 3)
+    for one in [quiet, open] {
+      XCTAssertLessThan(one.grams, one.burnt)
+      for tick in one.ticks { XCTAssertTrue(one.last.contains { ($0...$0 + 4).contains(tick) }, "a flame at tick \(tick) without a bang") }
     }
-    XCTAssertLessThan(widest(true), widest(false), "smaller with the silencer")
-  }
-
-  func testAMachineShowsFlamesOnlyAfterBangs() throws {
-    let run = try cutting(silenced: false), found = bangs(run, ticks: 420)
-    var seen = [Int]()
-    for tick in 0...420 {
-      var puffs = [SmokePuff]()
-      run.flames(at: tick, into: &puffs)
-      if !puffs.isEmpty {
-        seen.append(tick)
-        XCTAssertTrue(found.contains { (0...8).contains(tick - $0.tick) }, "tick \(tick) has a flame and no bang before it")
-      }
-    }
-    measured("flames in ticks \(seen.count) after \(found.count) bangs")
-    XCTAssertFalse(seen.isEmpty)
-  }
-
-  /// The delay and life of a flame are of the machine's time: slowed a hundred times it takes 5 s to watch.
-  func testSlowedDownAFlameLivesAsLongInTheMachine() throws {
-    func longest(_ scale: Double) throws -> Double {
-      let run = try cutting(scale: scale, silenced: false)
-      // The first second and a half of the machine's time has the first cuts.
-      let ticks = Int(1.8 * 120 / scale)
-      let found = bangs(run, ticks: ticks, scale: scale)
-      var longest = 0
-      for (i, bang) in found.enumerated() {
-        let next = i + 1 < found.count ? found[i + 1].tick : ticks
-        var puffs = [SmokePuff](), shown = [Int]()
-        for tick in bang.tick..<min(next, bang.tick + Int(0.1 * 120 / scale)) {
-          puffs.removeAll()
-          run.flames(at: tick, into: &puffs)
-          if !puffs.isEmpty { shown.append(tick) }
-        }
-        longest = max(longest, shown.count)
-      }
-      return Double(longest) * scale / 120
-    }
-    let whole = try longest(1), slow = try longest(0.02)
-    measured("longest flame: \(whole) s of the machine at scale 1, \(slow) s at 0.02")
-    XCTAssertEqual(slow, whole, accuracy: 0.012)
-    let slowest = try longest(0.01)
-    measured("longest flame: \(slowest) s at 0.01")
-    XCTAssertEqual(slowest, whole, accuracy: 0.012)
+    XCTAssertLessThan(quiet.grams / quiet.burnt, 0.6 * open.grams / open.burnt, "the silencer keeps most of it")
+    XCTAssertTrue(open.places == [[0, 0, 0.4]] && quiet.places.isSubset(of: [[0, 0, 1]]), "\(open.places) \(quiet.places)")
   }
 }
 

@@ -158,6 +158,7 @@ kernel void carrySmoke(In v [[texture(0)]],In s [[texture(1)]],Out o [[texture(2
     int c=u.cells.w;
     if(any((at==0 && !bool3(c&1,c&4,c&16)) || (at==u.cells.xyz-1 && !bool3(c&2,c&8,c&32)))) x/=max(after,1.f);
     x.xy*=u.keep.xy;
+    if(u.glow.w>0) x.y=max(x.y-u.glow.w,0.f);
   }
   o.write(kept(x,at,2+w.turn,u),uint3(at));
 }

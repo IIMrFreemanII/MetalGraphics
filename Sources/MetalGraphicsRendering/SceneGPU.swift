@@ -135,7 +135,6 @@ private final class FrameSlot: @unchecked Sendable {
   var config: (any MTLBuffer)?
   /// The trails of marks that the scene shows.
   var trails: (any MTLBuffer)?
-  var smoke: (any MTLBuffer)?
   /// How many surface points the frame works out.
   var newCounts: (any MTLBuffer)?
   /// The selection outline's per-pixel classes, its uniforms and its per-object classes.
@@ -600,9 +599,6 @@ public final class SceneGPU {
   /// What is on the GPU of the marks of each vehicle in the scene.
   private var skids = [SkidStore]()
   private static let mostTrails = 8
-  private var smoke = SmokeVeil()
-  /// How thick smoke is from place to place. Made for the first that is seen.
-  private var wisps: (any MTLTexture)?
   /// The picture of the sky, ready for what is no mirror, and how often one was made so.
   private var skylight: Skylight?
   private var skylightPipelines: Skylight.Pipelines?
@@ -1436,12 +1432,12 @@ public final class SceneGPU {
 
   /// Marks on the road go to the shaders as they come: only new ones are taken over.
   private func showTraces(_ scene: RenderScene, _ config: inout StudioConfig, _ slot: FrameSlot) throws {
-    guard scene.traces.contains(where: { $0.trail != nil }) else {
+    guard !scene.traces.isEmpty else {
       skids = []
       return
     }
     try timed("skid marks") {
-      let shown = scene.traces.compactMap { t in t.trail.map { (trail: $0, marks: t.marks, place: t.place) } }.prefix(Self.mostTrails)
+      let shown = scene.traces.prefix(Self.mostTrails)
       skids = try shown.map { t in try skids.first { $0.trail === t.trail } ?? SkidStore(t.trail, device: device, frames: slots.count) }
       var trails = [SkidStore.Uniform]()
       for (store, t) in zip(skids, shown) {
@@ -1500,46 +1496,6 @@ public final class SceneGPU {
     config.hair = sets.gpuAddress
   }
 
-  /// Puts the smoke where the shaders find it.
-  private func showSmoke(_ scene: RenderScene, _ camera: OrbitCamera, _ size: SIMD2<Int>, _ config: inout StudioConfig, _ slot: FrameSlot) throws {
-    try timed("smoke") {
-      smoke.take(scene.traces)
-      let bytes = smoke.rows.count * MemoryLayout<SIMD4<Float>>.stride
-      if (slot.smoke?.length ?? 0) < bytes { slot.smoke = device.makeBuffer(length: max(bytes, 16 << 10), options: .storageModeShared) }
-      guard let buffer = slot.smoke else { throw RenderFailure("Could not allocate smoke.") }
-      smoke.rows.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: bytes) }
-      slot.use(buffer)
-      let wisps = try wisps ?? makeWisps(slot)
-      self.wisps = wisps
-      slot.use(wisps)
-      config.wisps = wisps.gpuResourceID
-      config.smoke = buffer.gpuAddress
-      config.veil = smoke.window(camera.viewProjection(aspect: Float(size.x) / Float(size.y)), size)
-      config.traces.y = UInt32(smoke.groups)
-      config.traces.z = UInt32(smoke.puffs)
-      config.traces.w = (scene.traces.map(\.seconds).max() ?? 0).bitPattern
-    }
-  }
-  private func makeWisps(_ slot: FrameSlot) throws -> any MTLTexture {
-    let shape = MTLTextureDescriptor()
-    (shape.textureType, shape.pixelFormat, shape.width, shape.height, shape.depth) = (.type3D, .r8Unorm, 64, 64, 64)
-    (shape.storageMode, shape.usage) = (.private, [.shaderRead, .shaderWrite])
-    let function = MTL4LibraryFunctionDescriptor()
-    (function.library, function.name) = (defaultLibrary, "studio::studioWisps")
-    let descriptor = MTL4ComputePipelineDescriptor()
-    descriptor.computeFunctionDescriptor = function
-    let pipeline = try device.makeCompiler(descriptor: MTL4CompilerDescriptor()).makeComputePipelineState(descriptor: descriptor)
-    guard let made = device.makeTexture(descriptor: shape), let encoder = slot.command.makeComputeCommandEncoder() else {
-      throw RenderFailure("Could not allocate smoke.")
-    }
-    slot.use(made)
-    slot.table.setTexture(made.gpuResourceID, index: 0)
-    encoder.setComputePipelineState(pipeline)
-    encoder.setArgumentTable(slot.table)
-    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: 64, height: 64, depth: 64), threadsPerThreadgroup: MTLSize(width: 4, height: 4, depth: 4))
-    encoder.endEncoding()
-    return made
-  }
   /// What is drawn so far, for a pass that writes over it.
   private func copied(_ color: any MTLTexture, _ encoder: any MTL4ComputeCommandEncoder, _ slot: FrameSlot) throws -> any MTLTexture {
     if slot.drawn?.width != color.width || slot.drawn?.height != color.height { slot.drawn = try texture(.rgba8Unorm, [color.width, color.height], device: device) }
@@ -1559,20 +1515,6 @@ public final class SceneGPU {
     encoder.setComputePipelineState(pipeline)
     encoder.setArgumentTable(slot.table)
     encoder.dispatchThreads(threadsPerGrid: MTLSize(width: color.width, height: color.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-    encoder.endEncoding()
-  }
-  /// Lays it over what is drawn there.
-  private func drawSmoke(_ pipeline: any MTLComputePipelineState, over color: any MTLTexture, _ window: SIMD4<UInt32>, _ slot: FrameSlot) throws {
-    guard window.z > 0, window.w > 0 else { return }
-    guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Smoke encoding failed.") }
-    slot.table.setTexture(color.gpuResourceID, index: 0)
-    slot.table.setTexture(slot.depth!.gpuResourceID, index: 1)
-    encoder.barrier(afterQueueStages: [.fragment, .dispatch], beforeStages: .dispatch)
-    encoder.setComputePipelineState(pipeline)
-    encoder.setArgumentTable(slot.table)
-    // A bit for each puff that a tile could show.
-    encoder.setThreadgroupMemoryLength((smoke.puffs + 127) / 128 * 16, index: 0)
-    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: Int(window.z), height: Int(window.w), depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
     encoder.endEncoding()
   }
 
@@ -1825,9 +1767,8 @@ public final class SceneGPU {
     pass.depthAttachment.texture = slot.depth
     pass.depthAttachment.loadAction = .clear
     pass.depthAttachment.clearDepth = 1
-    let smoky = options.shading == .lit && scene.traces.contains { !$0.smoke.isEmpty }
-    pass.depthAttachment.storeAction = storeDepthForComparison || smoky || !airs.isEmpty ? .store : .dontCare
-    var veil = SIMD4<UInt32>.zero, fog = veil
+    pass.depthAttachment.storeAction = storeDepthForComparison || !airs.isEmpty ? .store : .dontCare
+    var fog = SIMD4<UInt32>.zero
     if storeDepthForComparison { comparisonDepth = slot.depth }
     if tracedHair.isEmpty, airs.isEmpty, scene.objects.allSatisfy({ options.hidden.contains($0.id) }) {
       guard let clear = slot.command.makeRenderCommandEncoder(descriptor: pass) else { throw RenderFailure("Clear failed.") }
@@ -1916,7 +1857,6 @@ public final class SceneGPU {
       }
       if tracing { try showHair(&config, slot) }
       if !airs.isEmpty { try showAir(camera, SIMD2(color.width, color.height), &config, lit: !tracing, slot); fog = config.fog }
-      if smoky { try showSmoke(scene, camera, SIMD2(color.width, color.height), &config, slot); veil = config.veil }
       if slot.config == nil { slot.config = try sharedBuffer([config],device:device) }
       slot.config!.contents().storeBytes(of: config, as: StudioConfig.self)
       slot.use(slot.config!)
@@ -2098,7 +2038,6 @@ public final class SceneGPU {
       }
       encoder.endEncoding()
       if inspection == nil, cache.frosted, let blend = studio.blend { try blendFrost(blend, over: color, slot) }
-      if let pipeline = studio.smoke { try drawSmoke(pipeline, over: color, veil, slot) }
       if inspection == nil, let air = studio.air { try drawAir(air, over: color, fog, slot) }
       if let inspection, let target = slot.inspection {
         guard let resolve = slot.command.makeComputeCommandEncoder() else {
@@ -2179,10 +2118,8 @@ private struct StudioConfig {
   /// The size of the picture in pixels.
   var screen: SIMD4<Float>
   /// x how many trails of marks there are at `trails`.
-  /// Then y groups and z puffs of smoke at `smoke`, and w its time in seconds. `veil` is where the picture shows some.
   var traces = SIMD4<UInt32>.zero
-  var trails: UInt64 = 0, smoke: UInt64 = 0, wisps = MTLResourceID()
-  var veil = SIMD4<UInt32>.zero
+  var trails: UInt64 = 0
   /// The sets of hairs that the path tracer meets.
   var hair: UInt64 = 0
   /// Smoke that the air carries, how many boxes of it, and where the picture shows some. See `Volume.h`.
@@ -2345,8 +2282,6 @@ private final class StudioPipelines: @unchecked Sendable {
   private(set) var sight: (any MTLRenderPipelineState)?
   let path: any MTLComputePipelineState
   let remember, mirror, learn: (any MTLComputePipelineState)?
-  /// Smoke over what `indexed` or `mesh` drew.
-  let smoke: (any MTLComputePipelineState)?
   /// Makes frosted glass smooth, where a scene may have some.
   let blend: (any MTLComputePipelineState)?
   /// Smoke that the air carries: how thin it is, how bright, and it over what was drawn.
@@ -2363,7 +2298,7 @@ private final class StudioPipelines: @unchecked Sendable {
     if variant.hairy {
       compute.computeFunctionDescriptor = fn("studioPath")
       path = try compiler.makeComputePipelineState(descriptor: compute)
-      (view, smoke, blend, indexed, mesh, remember, mirror, learn, air, fire) = (nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+      (view, blend, indexed, mesh, remember, mirror, learn, air, fire) = (nil, nil, nil, nil, nil, nil, nil, nil, nil)
       return
     }
     func kernel(_ name: String) throws -> any MTLComputePipelineState {
@@ -2378,12 +2313,9 @@ private final class StudioPipelines: @unchecked Sendable {
     if variant.kind == .deep {
       compute.computeFunctionDescriptor = fn("studioView")
       view = try compiler.makeComputePipelineState(descriptor: compute)
-      smoke = nil
       indexed = nil
       mesh = nil
     } else {
-      compute.computeFunctionDescriptor = fn("studioSmoke")
-      smoke = try compiler.makeComputePipelineState(descriptor: compute)
       view = nil
       let classic = MTL4RenderPipelineDescriptor()
       classic.vertexFunctionDescriptor = fn("studioVertex")

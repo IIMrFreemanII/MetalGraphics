@@ -82,7 +82,7 @@ public struct EffectRecipe: Equatable, Sendable {
   public var rests: Int? {
     guard sources.isEmpty, burning.isEmpty, !movers.isEmpty else { return nil }
     if fuel != nil { return 120 }
-    return weather.fading > 0.05 ? Int(5 / weather.fading / AirSolver.tick) : nil
+    return weather.fading > 0.05 ? Int((5 / weather.fading / AirSolver.tick).rounded()) : nil
   }
 }
 
@@ -142,9 +142,9 @@ extension EffectGraph {
     let all = leading(to: air, "sources"), burning = all.filter { $0.kind == .burning }, movers = all.filter { [.wheels, .exhaust, .dust].contains($0.kind) }
     let sources = all.filter { $0.kind != .burning && ![.wheels, .exhaust, .dust].contains($0.kind) }
     guard movers.isEmpty || sources.isEmpty && burning.isEmpty else { throw EffectError("Wheels, Exhaust and Dust need an effect of their own: their air goes along with what moves.") }
-    let fuels = Set(sources.filter { $0.kind == .burner || $0.kind == .burst }.map { $0.word("fuel") } + movers.filter { $0.kind == .exhaust }.map { _ in "petrol" })
-    guard fuels.count <= 1 else { throw EffectError("All burners and bursts of an effect burn the same fuel, and an exhaust burns petrol.") }
-    let fuel = fuels.first.map(Fuel.named) ?? (burning.isEmpty ? nil : .wood)
+    let fuels = Set(sources.filter { $0.kind == .burner || $0.kind == .burst }.map { $0.word("fuel") })
+    guard fuels.count <= 1 else { throw EffectError("All burners and bursts of an effect burn the same fuel.") }
+    let fuel = fuels.first.map(Fuel.named) ?? (movers.contains { $0.kind == .exhaust } ? .petrol : burning.isEmpty ? nil : .wood)
 
     // The room is at least twice as wide as the largest fireball gets, and its cells grow with it, so that it has no more of them.
     let size = air.vector("size"), wide = 11.6 * cbrt(sources.filter { $0.kind == .burst }.map { $0.number("amount") }.max() ?? 0)

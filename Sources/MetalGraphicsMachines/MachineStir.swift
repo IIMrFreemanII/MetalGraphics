@@ -24,7 +24,7 @@ public struct MachineStir: Equatable, Sendable {
     /// Where it flies to, of length 1.
     public var way: SIMD3<Float>
     public var radius: Float
-    /// Of fuel and air together, in the tick.
+    /// Of fuel and air together, in the tick. For a moment after a bang it is 0, and gas alone comes out.
     public var grams: Float
   }
   /// The frame of a vehicle and its wheels. None of a machine that stands.

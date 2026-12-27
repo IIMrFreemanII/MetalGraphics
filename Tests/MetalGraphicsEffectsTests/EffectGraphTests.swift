@@ -427,4 +427,57 @@ final class EffectGraphTests: XCTestCase {
     assertThrows("An effect has no nodes that can be named or switched off.") { try graph.rename(long, "Breeze") }
     XCTAssertEqual(graph, before)
   }
+
+  // MARK: What moves
+
+  func testReadyTyreSmokeGoesWithItsCar() throws {
+    let car = UUID(), graph = EffectGraph.tyreSmoke(of: car)
+    try graph.validate()
+    XCTAssertEqual(try read(json(graph)), graph)
+    XCTAssertEqual(Set(graph.nodes.map { "\($0.position)" }).count, graph.nodes.count)
+    let recipe = try graph.recipe()
+    XCTAssertEqual([recipe.cell, recipe.fineCell], [0.08, 0.04])
+    XCTAssertEqual(recipe.size, [40, 5, 40])
+    XCTAssertTrue(recipe.floor)
+    XCTAssertEqual(recipe.sources, [])
+    XCTAssertEqual(recipe.movers, [.init(kind: .wheels, object: car, amount: 1, heat: 1, uneven: 0.6)])
+    XCTAssertEqual(recipe.weather, AirWeather(wind: [0.4, 0, 0.2], gusts: 0.4, turbulence: 0.8, turbulenceSize: 0.9, swirl: 2, cooling: 0.4, fading: 0.25))
+    XCTAssertNil(recipe.fuel)
+    XCTAssertEqual(recipe.rests, 2400, "20 s after the last of it nothing is left")
+    XCTAssertNil(try EffectGraph.tyreSmoke().recipe().movers[0].object, "the first car there is")
+  }
+
+  func testReadyExhaustBurnsPetrol() throws {
+    let recipe = try EffectGraph.exhaust().recipe()
+    XCTAssertEqual(try read(json(.exhaust())), .exhaust())
+    XCTAssertEqual(recipe.movers, [.init(kind: .exhaust, amount: 1)])
+    XCTAssertEqual(recipe.fuel, .petrol)
+    XCTAssertFalse(recipe.floor)
+    XCTAssertEqual(recipe.rests, 120)
+    XCTAssertNotNil(recipe.fire)
+  }
+
+  func testReadyDustSettles() throws {
+    let recipe = try EffectGraph.dust.recipe()
+    XCTAssertEqual(try read(json(.dust)), .dust)
+    XCTAssertEqual(recipe.movers, [.init(kind: .dust, amount: 1, uneven: 0.6)])
+    XCTAssertEqual(recipe.weather.settling, 0.15)
+    XCTAssertEqual(recipe.rests, 4000)
+  }
+
+  /// Air that never clears may not rest.
+  func testAirRestsOnlyWhereItClears() throws {
+    var graph = EffectGraph.tyreSmoke()
+    try graph.set("air", "fading", .number(0))
+    XCTAssertNil(try graph.recipe().rests)
+    XCTAssertNil(try EffectGraph.smoke.recipe().rests)
+  }
+
+  /// The room goes along with what moves, so nothing that stands can share it.
+  func testWhatMovesNeedsAnEffectOfItsOwn() throws {
+    var graph = EffectGraph.tyreSmoke()
+    try graph.add(.point)
+    try graph.connect(WiredPort("point", "out"), WiredPort("air", "sources"))
+    assertThrows("Wheels, Exhaust and Dust need an effect of their own: their air goes along with what moves.") { _ = try graph.recipe() }
+  }
 }

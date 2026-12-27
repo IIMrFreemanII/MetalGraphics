@@ -2,10 +2,11 @@
 
 Smoke that flows as air does: it rises where it is warm, drifts with the wind, curls, and goes around things. Fire that burns a
 fuel, as tall, as hot and as restless as measured fires are, and that lights what is around it. Wood that catches fire from it, chars, glows,
-throws embers and burns down to coals. Fireballs as wide and as long as measured ones, and sparks that fall and bounce.
+throws embers and burns down to coals. Fireballs as wide and as long as measured ones, and sparks that fall and bounce. Air that goes along with a car, for the smoke of its
+tyres, the flames at its exhaust and the dust behind it.
 `MetalGraphicsEffects` works out the air on the GPU and holds how an effect is made; it draws nothing.
 `MetalGraphicsRendering` shows smoke and flames, `MetalGraphicsSound` gives fire its roar (`docs/Sound.md`). The plan, with
-dust and water to come, its reasons and first measurements: `docs/EffectsPlan.md` in the Renderer.
+water to come, its reasons and first measurements: `docs/EffectsPlan.md` in the Renderer.
 
 ## In a scene
 
@@ -29,6 +30,9 @@ scene.smoke = [SceneSmoke(id: id, volume: try air.volume(), look: recipe.look)]
 - An obstacle says where it is **at the end** of a step, how fast it goes and turns. The air sticks to it. At most 32
   obstacles and 32 sources. Besides balls, boxes, capsules and cylinders any closed mesh can be one, as a `SolidField`.
 - The same box and the same steps give the same bits, every time. `EffectTrack` uses that for a timeline, see below.
+- **The box can go along** with what moves: `AirBox.moves`, and `AirInput.follows` or `AirSolver.follow(_:)` say where its middle is to be. It goes by whole tiles of 8 cells, so that nothing
+  in it is smoothed; what is left behind is gone. The same room that follows holds the same smoke as a large one that stands, bit for bit, where both have it.
+- `AirWeather.settling` lets everything in the air sink, in m/s, as dust does. It ends on the ground.
 - `save()` keeps the whole air as a `Moment`, and `restore(_:)` goes on from there as if nothing had been between, bit for bit.
 - `RenderScene.smoke` lives only while the app runs. A scene file holds the graph instead, in `SceneObject.effect`
   (file version 6). Such an object is not drawn itself, and clicks go through it. `SceneObject.air` (version 9) marks an object that burns, or that air
@@ -55,6 +59,9 @@ scene.smoke = [SceneSmoke(id: id, volume: track.shown!.volume, look: recipe.look
 - **`EffectStore`** keeps pictures on disk under the same names, for the next render, also after a restart. Files are written in the background. Over its limit
   those used longest ago go first, and it takes no more when less than 10 GB would stay free (`isFull`). It holds pictures, not whole airs: a film that goes
   on beyond what is there works its air out from the start.
+- **Air that rests costs nothing.** `AirInput.rests` says that a step gives nothing and that nothing of earlier ones is left. Such ticks take no step and show nothing, and the air begins
+  anew after them. `EffectRecipe.rests` says after how many ticks without smoke that is so.
+- `EffectTrack(…pace: 2)` takes one step for two ticks, for air that needs no more, such as smoke in cells of 8 cm. `isLean` lets smoke fade out where it is too thin to be seen (`AirSolver.thinning`), and gives up slow air without any.
 - `go(to:going:)` stops when `going` says so, and `near` accepts a picture of shortly before while playing.
 - **Ahead of the timeline:** `prepare(_:)` works out the picture of a later tick and keeps it, while `shown` stays as it is, so that playing over it works
   nothing out. Note `memory.now` when it begins: once `memory.isFull(since:)` that moment, the next picture would push out one of its own. It then begins to
@@ -76,13 +83,24 @@ app can build its controls from it. A node takes part when wires lead from it to
 
 | Group | Nodes |
 |---|---|
-| Sources | **Point**, **Shape** (a form of its own, or an object of the scene that it follows), **Burner** (fuel, kW, radius, lit or not, for how long), **Burning** (an object that can catch fire, or all that are marked to), **Burst** (fuel, kilograms, when it goes off, how hard it pushes loose things, how fast it is thrown apart) |
+| Sources | **Point**, **Shape** (a form of its own, or an object of the scene that it follows), **Burner** (fuel, kW, radius, lit or not, for how long), **Burning** (an object that can catch fire, or all that are marked to), **Burst** (fuel, kilograms, when it goes off, how hard it pushes loose things, how fast it is thrown apart), **Wheels** (the tyres of a car that slide), **Exhaust** (of a car or an engine), **Dust** (where wheels, feet and falling things meet dusty ground) |
 | Forces | **Wind**, **Turbulence**, **Objects** (what the smoke flows around) |
-| Solvers | **Air** (cell size, box, floor, cooling, fading) |
+| Solvers | **Air** (cell size, box, floor, cooling, fading, settling) |
 | Particles | **Embers** (how many fly from what glows), **Sparks** (how many each source throws, how fast, how large, which way) |
 | Look | **Smoke Look** (colour, density), **Fire Look** (brightness, blue, shimmer, sheets), **Output** |
 
-`EffectGraph.smoke`, `EffectGraph.fire`, `EffectGraph.campfire(wood:lighting:)`, `EffectGraph.explosion` and `EffectGraph.sparks` are ready to use.
+`EffectGraph.smoke`, `EffectGraph.fire`, `EffectGraph.campfire(wood:lighting:)`, `EffectGraph.explosion`, `EffectGraph.sparks`, `EffectGraph.tyreSmoke(of:)`,
+`EffectGraph.exhaust(of:)` and `EffectGraph.dust` are ready to use.
+
+## What moves
+
+**Wheels**, **Exhaust** and **Dust** give smoke wherever something of the scene moves, so they have no place of their own: `EffectRecipe.movers`, not `sources`. Who has the scene
+works out for each step where the smoke comes from, and where the box is to be. What a machine does to the air it says itself (`MachineStir`, [Machines.md](Machines.md) ▸ A vehicle):
+where its frame and wheels are, how they go and turn, the heat of the rubber that each tyre rubs off, and the grams that leave its exhaust burning. Such an effect takes no other
+source, for its box does not stay where that is.
+
+`SceneAirMark.dusty` marks ground that dust comes up from. In the Renderer this is `EffectMovers`; how much smoke a kilowatt of rubber gives and how much dust a wheel are chosen
+by eye there, not measured.
 
 ## The solver
 
@@ -103,8 +121,9 @@ faster and faster.
 In every second step the push of the pressure is given once more to what moves in the next one (after Narain, Zehnder and
 Thomaszewski, 2019). Eddies keep their force that way.
 
-`steps`, `rounds`, `quiet` and `mostCells` are explained where they are declared. Under `MG_PROFILER` every pass is a GPU
-pass in the Profiler (**air: pressure**); without it `measuresPasses` gives the times in `state().passes`.
+`steps`, `rounds`, `quiet`, `thinning` and `mostCells` are explained where they are declared. Under `MG_PROFILER` every pass is a GPU
+pass in the Profiler (**air: pressure**); without it `measuresPasses` gives the times in `state().passes`. The time of a whole step is right there; how it splits up between the
+passes is rough, for the GPU works at the next pass before the last is done.
 
 ## Fire
 
@@ -270,6 +289,8 @@ How fast sparks cool and how much they bounce are chosen, not measured.
 | Viewport, 1600 × 1000 | 0.4 ms without a fire, 3.6 ms with one that stands still, 5.5 ms while it burns |
 | The ready campfire in an app's viewport of 1920 × 1080, a release build | 2.6 ms a step, and 7.2 ms for a picture: 3.6 ms of it are all surfaces with the light on them. At 60 pictures a second that is 12.3 of 16.7 ms |
 | The ready explosion there, 1 kg of petrol | about 10 ms a step in its first tenth of a second, then 3 to 5 ms; 5 to 6 ms for a picture |
+| The ready tyre smoke there, a car that spins its wheels for 6 to 8 s: 1.9 to 2.3 million of 16.8 million cells | 3 to 4 ms a step, of which one is enough for a picture; 2.5 to 3 ms more for a picture |
+| The ready dust there after 8 s: 4.2 million cells | 5.2 ms a step, 3 ms more for a picture |
 | Packing a picture of a fire, 124 bricks of smoke and 75 of flames | 33 MB to 3.2 MB, at 1.5 GB/s; unpacked at 7.6 GB/s |
 | Keeping a whole air of 56 MB | 2 ms, and 4 ms of the GPU; going back to it 2 ms and 11 ms of the GPU |
 
@@ -312,13 +333,19 @@ Of fireballs and sparks:
 - In the viewport the light of a ball full of soot is 5 to 25% too bright. Where one side of it has burnt out, that side is not as dark as it should be: up to a fifth of the bright side
   instead of a tenth.
 - Fireballs of a few kilograms are about a fifth narrower than the formula says.
-- No pressure wave, no push on objects, no shock in the picture.
+- No pressure wave and no shock in the picture. The push on loose things is a setting, not a result.
 - Sparks throw no light on what is around them, and do not split.
 - At most 2048 sparks and embers are shown at once.
 
+Of what goes along with a car:
+
+- A car is in the way as one box and four wheels: air does not go through its frame.
+- What the box leaves behind is gone. With 40 m that is seen only behind a car that goes on smoking for longer than that.
+- Dust leaves no layer on what it settles on.
+
 ## Tests
 
-`MetalGraphicsEffectsTests` (`AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter,
+`MetalGraphicsEffectsTests` (`AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter, `AirFollowTests` for a box that goes along, settling and rest,
 `EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`, `BurningTests` for what burns, `ExplosionTests` for fireballs and sparks),
 `MetalGraphicsRenderingTests.BurningGPUTests` (char, glow, coals, embers and shimmer against what is right),
 `MetalGraphicsRenderingTests.AirSmokeGPUTests` (slabs, white smoke in even light that cannot be seen, shadows, hiding,

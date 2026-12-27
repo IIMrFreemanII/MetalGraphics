@@ -38,6 +38,8 @@ public final class AirSolver {
   public var quiet: Float = 0.05
   /// Air with less smoke than this counts as clean, in grams in a cubic metre.
   public var faint: Float = 0.0005
+  /// Grams of smoke that go from every cubic metre in a second. Thick smoke does not show it, and thin smoke is gone before its block is let go, which would leave an edge.
+  public var thinning: Float = 0
   /// Whether to find out how long each pass takes. It costs a little.
   public var measuresPasses = false
   /// Only once it is needed, for there are few in the system.
@@ -495,6 +497,7 @@ public final class AirSolver {
   private func settings(_ time: Float, _ wind: SIMD3<Float>, _ weather: AirWeather, _ fuel: Fuel?) -> Step {
     var gives = SIMD4<Float>.zero, fire = gives, glow = gives
     glow.z = simd_clamp(weather.settling, 0, 50) * time / box.cell
+    glow.w = max(thinning, 0) * time
     if let fuel {
       let heat = max(fuel.heat, 0.01)
       gives = [heat * 1000 / Self.heatOfAir, heat / 13.1, max(fuel.soot, 0), heat / (1000 * time)]

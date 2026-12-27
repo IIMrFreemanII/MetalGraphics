@@ -82,7 +82,7 @@ public final class EffectTrack {
   }
   private static func solver(_ box: AirBox, _ isLean: Bool, _ device: any MTLDevice) throws -> AirSolver {
     let solver = try AirSolver(box, on: device)
-    if isLean { (solver.quiet, solver.faint) = (1000, 0.002) }
+    if isLean { (solver.quiet, solver.thinning) = (1000, 0.001) }
     return solver
   }
   deinit {
