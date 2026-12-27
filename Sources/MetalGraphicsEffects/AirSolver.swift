@@ -142,7 +142,7 @@ public final class AirSolver {
   // The lists as the shaders take them.
   private struct Step { var box: SIMD4<Float>, cells: SIMD4<Int32>, wind, push, keep: SIMD4<Float>, count: SIMD4<UInt32>, fuel, fire, glow: SIMD4<Float> }
   private struct Block { var at, of: SIMD4<Int32> }
-  private struct Solid {
+  struct Solid {
     var place, turn, size, speed, spin: SIMD4<Float>, low = SIMD4<Float>.zero, high = SIMD4<Float>.zero, many = SIMD4<Float>.zero, field = SIMD2<UInt64>.zero
     init(_ shape: AirShape, _ position: SIMD3<Float>, _ rotation: simd_quatf, speed: SIMD3<Float>, spin: SIMD3<Float> = .zero, in frame: AirFrame, _ device: any MTLDevice) throws {
       let kind: Float
