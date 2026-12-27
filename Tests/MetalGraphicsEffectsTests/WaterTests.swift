@@ -229,6 +229,23 @@ final class WaterTests: XCTestCase {
     XCTAssertLessThan(after, before / 10)
     XCTAssertEqual(try water.read().positions.count, after)
   }
+  /// Water that leaves between stones, out of a room after which the grid has a single row of cells. The cells of that row have none beside them, so no water may count as in them:
+  /// a kernel would then read past the end of its memory, which an NVIDIA GPU stops for. Metal says so only when asked, with MTL_SHADER_VALIDATION=1.
+  func testLeavesPastThingsAtTheLastCell() throws {
+    let box = try WaterBox(size: [0.44, 0.44, 0.44], cell: 0.02, closed: .floor)
+    XCTAssertEqual(box.grid, box.cells &+ 2)
+    let water = try WaterSolver(box, on: device)
+    try water.fill([WaterFill(shape: .box(half: [1, 0.2, 1]))])
+    let before = try water.state().particles, stones = (0..<12).map { k in
+      let a = Float(k) * .pi / 6, r = 0.22 / max(abs(cos(a)), abs(sin(a)))
+      return AirObstacle(shape: .sphere(radius: 0.045), position: [r * cos(a), 0.03 + 0.05 * Float(k % 3), r * sin(a)])
+    }
+    for _ in 0..<240 { try water.step(WaterSolver.tick, WaterInput(obstacles: stones)) }
+    let after = try water.state().particles
+    note("\(before) particles, then \(after)")
+    XCTAssertLessThan(after, before / 5)
+    for v in try water.read().velocities { XCTAssertLessThan(simd_length(v), 4) }
+  }
   func testStaysOutOfThings() throws {
     let ball = AirObstacle(shape: .sphere(radius: 0.12), position: [0, 0.12, 0]), wall = AirObstacle(shape: .box(half: [0.02, 0.2, 0.4]), position: [0.25, 0.2, 0])
     let water = try WaterSolver(WaterBox(size: [0.8, 0.8, 0.4], cell: 0.02, closed: .all), on: device)

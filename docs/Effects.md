@@ -366,7 +366,7 @@ How fast sparks cool and how much they bounce are chosen, not measured.
 | A flat yard with hollows of 20 mm after 5 minutes of 25 mm/h | 57% of it under more than 1 mm; worked out in shorter steps 51% |
 | Water in a yard with a kerb after a shower | all of it still there, but for what soaked in and ran off |
 | A tyre 20 cm wide in 3 mm of water at 80 km/h | throws up 13.3 l/s |
-| Ten litres over the burning campfire | 48 kW go down to 0.2 kW, and stay out |
+| Water over the burning campfire, three pours each | After ten litres 48 kW go down to 0.2 to 0.5 kW and glow by 1% as much. Five leave two to six times as much glowing |
 | Five litres | the flames go, but what stayed dry glows again |
 | A shower, viewport against still | 0.84 times as much light in the drops |
 
