@@ -13,16 +13,17 @@ extension SceneMaterial {
   /// its height. Each of these two begins with its constants, and `surface` and `height` hold how many there are, and how many rows of steps shifted by 16.
   /// Nil for a plain one, whose numbers say it all.
   ///
-  /// `driven` holds what controls have set, as `SceneObject.driven` does. Pictures are not part of it: each is as even as its average.
-  public func program(driven: [String: Float]? = nil) throws -> (steps: [MaterialStep], surface: UInt32, height: UInt32)? {
+  /// `driven` holds what controls have set, as `SceneObject.driven` does. `pictures` says what number each picture has there, by its `id` and counted from 1. One
+  /// that has none is as even as its average.
+  public func program(driven: [String: Float]? = nil, pictures: [UUID: UInt32] = [:]) throws -> (steps: [MaterialStep], surface: UInt32, height: UInt32)? {
     var even = self
     if let graph {
       even.graph = MaterialGraph(nodes: graph.nodes.map { node in
-        guard node.kind == .image, let image = node.image else { return node }
+        guard node.kind == .image, let image = node.image, pictures[image.id] == nil else { return node }
         return .init(node.id, .vector, value: image.role == .normal ? .zero : image.average)
       })
     }
-    return try SurfaceKey(even, driven)?.program()
+    return try SurfaceKey(even, driven)?.program(pictures)
   }
 }
 
@@ -108,7 +109,7 @@ struct SurfaceKey: Hashable {
 
 extension MaterialRelief {
   /// How much a graph's height is stretched to fill the depth, and its highest value.
-  func reach(_ graph: MaterialGraph?) throws -> (gain: Float, top: Float) {
+  public func reach(_ graph: MaterialGraph?) throws -> (gain: Float, top: Float) {
     guard let graph, graph.isPatterned, let range = try MaterialCompiler(graph).heightRange() else { return (1, 0) }
     let span = range.upperBound - range.lowerBound
     // Heights that follow the position have no such limits: they are metres as they stand.
@@ -186,7 +187,7 @@ extension MaterialGraph {
     return found
   }
   /// Whether the texture coordinates of the mesh matter to it.
-  var isMapped: Bool { nodes.contains { $0.isMapped } }
+  public var isMapped: Bool { nodes.contains { $0.isMapped } }
 
   /// The surface's own controls: its labelled colours and values.
   public var controls: [Node] { nodes.filter { $0.label != nil && ($0.kind == .color || $0.kind == .value) } }

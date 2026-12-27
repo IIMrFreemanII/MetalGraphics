@@ -117,6 +117,25 @@ final class SceneBatchGPUTests: XCTestCase {
       try gpu.selectThrough(scene: scene, camera: camera, viewportSize: size, from: size / 2, to: size / 2, hiding: [all[0]]), Array(all.dropFirst()))
   }
 
+  /// An app without Metal asks the CPU: the same objects, nearest first.
+  func testTheCPUSeesThroughTheSceneAsTheGPUDoes() throws {
+    let pose = try pose()
+    pose.evaluate(SceneTransform(), tick: 0)
+    let scene = RenderScene(objects: pose.objects)
+    let camera = OrbitCamera(target: [0.2, 0.7, 0], distance: 3.5, yaw: 0.5, pitch: 0.4), size = SIMD2<Float>(256, 192)
+    var random = SystemRandomNumberGenerator(), most = 0
+    for i in 0..<40 {
+      let from = SIMD2<Float>(.random(in: 0...256, using: &random), .random(in: 0...192, using: &random)), to = from + [Float(i % 4) * 20, Float(i % 3) * 15]
+      let gone = i % 5 == 0 ? Set(pose.objects.prefix(3).map(\.id)) : []
+      let seen = try camera.selectThrough(scene: scene, viewportSize: size, from: from, to: to, hiding: gone)
+      let expected = try gpu.selectThrough(scene: scene, camera: camera, viewportSize: size, from: from, to: to, hiding: gone)
+      XCTAssertEqual(Set(seen), Set(expected), "\(from) \(to)")
+      XCTAssertEqual(seen.first, expected.first, "\(from) \(to)")
+      most = max(most, seen.count)
+    }
+    XCTAssertGreaterThan(most, 2)
+  }
+
   private func differing(_ a: [UInt8], _ b: [UInt8]) -> Int {
     stride(from: 0, to: a.count, by: 4).filter { i in (0..<3).contains { abs(Int(a[i + $0]) - Int(b[i + $0])) > 6 } }.count
   }

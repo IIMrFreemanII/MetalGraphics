@@ -257,7 +257,7 @@ final class MachineDriveTests: XCTestCase {
   }
 
   func testWhatNobodyCanDriveSaysWhy() {
-    var model = ChassisSolverTests().car()
+    var model = ChassisSolverTests.car()
     model.controls = (0..<8).map { MachineControl("c\($0)", 0) }
     model.driver = Toy.driver
     // Body 0 is a wheel.

@@ -1,5 +1,9 @@
 import CryptoKit
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
@@ -244,11 +248,11 @@ final class EffectTrackTests: XCTestCase {
 
   func testAFullMemorySaysSoBeforeWhatWasJustMadeHasToGo() throws {
     let input = input(), memory = EffectMemory(limit: 60_000_000), track = try EffectTrack(box, on: device, memory: memory)
-    // What was there before may go.
-    for tick in 1...200 { try track.go(to: tick, input: input) }
+    // What was there before may go. These are more than there is room for, however quickly they are packed.
+    for tick in 1...450 { try track.go(to: tick, input: input) }
     memory.wait()
     XCTAssertFalse(track.isKept(1))
-    XCTAssertTrue(track.isKept(200))
+    XCTAssertTrue(track.isKept(450))
     track.change()
     let windy = self.input(windier: 0)
     try track.go(to: 20, input: windy)
@@ -378,8 +382,8 @@ final class EffectTrackTests: XCTestCase {
   func testWhatWasLostAtTheEndIsTold() throws {
     let input = input(), track = try EffectTrack(box, on: device, memory: EffectMemory()), calm = try EffectTrack(box, on: device, memory: EffectMemory())
     for tick in [10, 20, 30] { XCTAssertTrue(try calm.go(to: tick, input: input)) }
-    // Ten steps and a picture, three times: the last step but one is lost, and with it the last picture.
-    AirWork.stops.withLock { $0 = [30] }
+    // Ten steps and a picture, three times: the last picture is lost. Of a step before it a quick GPU would tell while it is still made, and then it is made again at once.
+    AirWork.stops.withLock { $0 = [32] }
     defer { AirWork.stops.withLock { $0 = [] } }
     for tick in [10, 20, 30] { XCTAssertTrue(try track.prepare(tick, input: input)) }
     XCTAssertEqual(track.lost, [], "nobody knows yet")

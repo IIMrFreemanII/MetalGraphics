@@ -1,7 +1,6 @@
 import CryptoKit
 import Dispatch
 import Foundation
-import Metal
 import simd
 
 /// How far places are from the surface of a solid thing of any form, on a grid around it: with it air flows around the thing, and fire burns on it (`BurningSkin`).
@@ -24,7 +23,7 @@ public final class SolidField: Equatable, Sendable {
   public let reach: Float
   /// The same for the same places and distances only.
   public let mark: SIMD2<UInt64>
-  private let textures = GridTextures()
+  let textures = GridTextures()
 
   /// `positions` in metres, three of `indices` for each triangle. The cells get larger than asked for where there would be more than `most` of them.
   /// With `part` the grid is only around what of the thing is between these two corners; what is further away counts for what is inside.
@@ -92,11 +91,6 @@ public final class SolidField: Equatable, Sendable {
     let d = SIMD3(distance(p + [h, 0, 0]) - distance(p - [h, 0, 0]), distance(p + [0, h, 0]) - distance(p - [0, h, 0]), distance(p + [0, 0, h]) - distance(p - [0, 0, h]))
     let l = simd_length(d)
     return l > 0 ? d / l : [0, 1, 0]
-  }
-
-  /// The same for the shaders, made once for each GPU.
-  func texture(on device: any MTLDevice) throws -> any MTLTexture {
-    try textures.texture(on: device, count, .r16Float, distances.map { Float16($0) })
   }
 
   // MARK: made from triangles
@@ -220,27 +214,6 @@ public final class SolidField: Equatable, Sendable {
       } }
     }
     return (votes.map { $0 > 0 }, lines > 0 && Float(open) < 0.05 * Float(lines))
-  }
-}
-
-/// Numbers on a grid as a texture, made once for each GPU.
-final class GridTextures: @unchecked Sendable {
-  private let lock = NSLock()
-  private var made = [UInt64: any MTLTexture]()
-
-  func texture<T>(on device: any MTLDevice, _ n: SIMD3<Int>, _ format: MTLPixelFormat, _ values: @autoclosure () -> [T]) throws -> any MTLTexture {
-    try lock.withLock {
-      if let known = made[device.registryID] { return known }
-      let shape = MTLTextureDescriptor(), size = MemoryLayout<T>.stride
-      (shape.textureType, shape.pixelFormat, shape.storageMode, shape.usage) = (.type3D, format, .shared, .shaderRead)
-      (shape.width, shape.height, shape.depth) = (n.x, n.y, n.z)
-      guard let new = device.makeTexture(descriptor: shape) else { throw EffectError("There is no memory for the form of an object.") }
-      values().withUnsafeBytes {
-        new.replace(region: MTLRegionMake3D(0, 0, 0, n.x, n.y, n.z), mipmapLevel: 0, slice: 0, withBytes: $0.baseAddress!, bytesPerRow: size * n.x, bytesPerImage: size * n.x * n.y)
-      }
-      made[device.registryID] = new
-      return new
-    }
   }
 }
 

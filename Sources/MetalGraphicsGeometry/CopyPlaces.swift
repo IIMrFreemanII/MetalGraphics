@@ -16,7 +16,7 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
 
   public var count: Int { positions.count }
   public var isEmpty: Bool { positions.isEmpty }
-  public var isFinite: Bool { zip(positions, turns).allSatisfy { ($0 * 0 == .zero) && ($1 * 0 == .zero) && length_squared($1) > 0 } }
+  public var isFinite: Bool { positions.allSatisfy { $0 * 0 == .zero } && turns.allSatisfy { $0 * 0 == .zero && length_squared($0) > 0 } }
 
   public mutating func add(_ position: SIMD3<Float>, _ turn: simd_quatf, size: Float) {
     positions.append(position)

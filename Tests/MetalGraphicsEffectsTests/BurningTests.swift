@@ -1,4 +1,8 @@
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import XCTest
 import simd
 @testable import MetalGraphicsEffects

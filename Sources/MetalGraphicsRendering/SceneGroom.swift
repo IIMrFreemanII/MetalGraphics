@@ -1,5 +1,4 @@
 import Foundation
-import Metal
 import MetalGraphicsEffects
 import MetalGraphicsHair
 import simd
@@ -77,7 +76,7 @@ public final class GroomRoom: @unchecked Sendable {
   private var skins = [(id: UUID, skin: HairSkin, solid: HairSolid)]()
   private static let kept = 8
 
-  public init(on device: any MTLDevice) throws { maker = try GroomCook(on: device) }
+  public init(_ maker: GroomCook) { self.maker = maker }
 
   /// Nil when nothing grows: no way to Output, or no skin inside the hairline.
   public func cook(_ order: Order) throws -> Groomed? {

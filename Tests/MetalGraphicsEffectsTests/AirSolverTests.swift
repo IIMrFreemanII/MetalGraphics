@@ -1,4 +1,8 @@
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
@@ -215,7 +219,7 @@ final class AirSolverTests: XCTestCase {
     for all in [false, true] {
       assertSameBits(try stirred(box, all: all, sparse: nil), try stirred(box, all: all, sparse: nil), "all \(all), twice")
     }
-    assertSameBits(try stirred(box, all: true, sparse: true), try stirred(box, all: true, sparse: false), "sparse against dense")
+    if CellStore.hasTiles(device) { assertSameBits(try stirred(box, all: true, sparse: true), try stirred(box, all: true, sparse: false), "sparse against dense") }
   }
 
   /// However uneven it is, a source gives as much as it says: over a while, and in every tenth of a second.
@@ -411,6 +415,7 @@ final class AirSolverTests: XCTestCase {
   }
 
   func testALargeBoxTakesMemoryOnlyForWhatItUses() throws {
+    try XCTSkipUnless(CellStore.hasTiles(device), "This GPU has no textures in tiles.")
     let box = try AirBox(size: [12, 8, 12], cell: 0.04)
     let all = box.cells.x * box.cells.y * box.cells.z
     XCTAssertGreaterThan(all, 4_000_000)

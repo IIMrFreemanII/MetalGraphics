@@ -143,7 +143,7 @@ let package = Package(
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
 
-    .target(name: "MetalGraphicsPhysics", swiftSettings: swiftSettings),
+    .target(name: "MetalGraphicsPhysics", exclude: ["Headless"], swiftSettings: swiftSettings),
     // The solver behind gears and engines: thousands of tiny steps a frame, on the CPU in double precision.
     // Optimised in debug builds too, where it would otherwise be far slower than real time. docs/Machines.md.
     .target(name: "MetalGraphicsMachines", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
@@ -153,14 +153,14 @@ let package = Package(
     .testTarget(name: "MetalGraphicsSoundTests", dependencies: ["MetalGraphicsSound", "MetalGraphicsMachines"], swiftSettings: swiftSettings),
     // Hair: the strands, the groom that grows them and what moves them, on the GPU. No drawing code: the scene
     // renderer draws and traces the strands. Optimised in debug builds, as the machines are. docs/Hair.md.
-    .target(name: "MetalGraphicsHair", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], exclude: ["Shaders"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
+    .target(name: "MetalGraphicsHair", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], exclude: ["Shaders", "Headless"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
             plugins: ["MetalShaders"]),
-    .testTarget(name: "MetalGraphicsHairTests", dependencies: ["MetalGraphicsHair", "MetalGraphicsNodes"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsHairTests", dependencies: ["MetalGraphicsHair", "MetalGraphicsNodes"], exclude: ["Headless"], swiftSettings: swiftSettings),
     // Effects: air that carries smoke, worked out on the GPU, and the graphs that describe effects. No drawing code: the
     // scene renderer draws and traces what comes out. Optimised in debug builds, as the machines are. docs/Effects.md.
-    .target(name: "MetalGraphicsEffects", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], exclude: ["Shaders"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
+    .target(name: "MetalGraphicsEffects", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], exclude: ["Shaders", "Headless"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
             plugins: ["MetalShaders"]),
-    .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects", "MetalGraphicsNodes"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects", "MetalGraphicsNodes"], exclude: ["Headless"], swiftSettings: swiftSettings),
     // Nodes and wires as data: kinds with settings and sockets, the graph with its checks and its JSON. Knows neither
     // what the nodes do nor how they are drawn. docs/Operations.md.
     .target(name: "MetalGraphicsNodes", swiftSettings: swiftSettings),
@@ -170,7 +170,7 @@ let package = Package(
     .testTarget(name: "MetalGraphicsGeometryTests", dependencies: ["MetalGraphicsGeometry", "MetalGraphicsNodes"], swiftSettings: swiftSettings),
     // Lays quads over a surface along its form. Optimised in debug builds, as the machines are: it solves for hundreds of
     // thousands of numbers. docs/QuadLayout.md.
-    .target(name: "MetalGraphicsQuads", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+    .target(name: "MetalGraphicsQuads", exclude: ["Headless"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
     // Sorts the triangles of a mesh into meshlets for the scene renderer, and joins the meshes of a scene. Optimised in debug
     // builds, as the machines are: every change of a mesh waits for it.
     .target(name: "MetalGraphicsMeshlets", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
@@ -184,7 +184,7 @@ let package = Package(
     .target(
       name: "MetalGraphicsRendering",
       dependencies: ["MetalGraphicsLib", "MetalGraphicsPhysics", "MetalGraphicsMachines", "MetalGraphicsHair", "MetalGraphicsEffects", "MetalGraphicsQuads", "MetalGraphicsMeshlets", "MetalGraphicsGeometry", "MetalGraphicsNodes", "GeometryKernelPlugin"],
-      exclude: ["Shaders"],
+      exclude: ["Shaders", "Headless"],
       swiftSettings: swiftSettings,
       // Compresses the pictures of materials.
       linkerSettings: [.linkedLibrary("ate")],
@@ -360,3 +360,74 @@ let package = Package(
   ],
   swiftLanguageModes: [.v6]
 )
+
+// Without a screen and without Metal: on Linux, and on a Mac with MG_HEADLESS=1. The files stay where they are; those that need Metal, a window or
+// one of Apple's frameworks are left out here, and what stands in for them is in the target's `Headless` folder. docs/Headless.md, `Tools/headless.py`.
+#if os(Linux)
+let headless = true
+#else
+let headless = Context.environment["MG_HEADLESS"] == "1"
+#endif
+if headless {
+  /// The targets there are then, with their files that are left out.
+  var left: [String: [String]] = [
+    "AppGraph": [], "MetalGraphicsMachines": [], "MetalGraphicsNodes": [], "MetalGraphicsMeshlets": [], "MetalGraphicsHair": ["GroomGPU"], "MetalGraphicsGeometry": [],
+    "MetalGraphicsAutomationProtocol": ["AgentToolBridge", "AgentToolPublishing", "AutomationChildEnvironment", "AutomationLauncher", "AutomationSocket", "ImageComparison", "SessionFolders"],
+    "MetalGraphicsPhysics": ["MetalExecutor", "KernelProgram"],
+    "MetalGraphicsQuads": ["SparseSystem"],
+    "MetalGraphicsSound": ["MovieFile", "SoundOutput"],
+    "MetalGraphicsEffects": ["AirPipelines"],
+    "MetalGraphicsRendering": ["SceneGPU", "RenderViewport", "SurfaceCompute", "MarkPass", "MetalPointGraph", "SmokeLight", "SkidStore", "Skylight", "SceneShaderLibrary", "HairStore",
+                               "TestPatternRenderer", "TransformGizmo+Drawing", "Pictures", "DrawnPicture", "Lettering", "CutSurface", "GeometryKernel"],
+    // What the models of an app take from the UI, and its commands: other files under the same names.
+    "MetalGraphicsLib": [], "MetalGraphicsAutomation": [], "ProfilerRuntime": [],
+  ]
+  /// The tests that are there then, with their files that are left out. `Tools/headless.py test` runs them.
+  let tests: [String: [String]] = [
+    "AppGraphTests": [], "MetalGraphicsMachinesTests": [], "MetalGraphicsGeometryTests": [], "MetalGraphicsQuadsTests": [],
+    "MetalGraphicsSoundTests": ["MovieFileTests", "SoundOutputTests"], "MetalGraphicsHairTests": ["HairFibreTests", "NewCook"], "MetalGraphicsEffectsTests": [],
+  ]
+  left.merge(tests) { a, _ in a }
+  package.targets.removeAll { left[$0.name] == nil }
+  package.products.removeAll { product in !((product as? Product.Library)?.targets.allSatisfy { left[$0] != nil } ?? false) }
+  /// A package with `CUDA` and `MetalDevice` (the Renderer's `Packages/SwiftCUDA`): the tests of smoke and fire run on the GPU that it finds. Without it they are skipped.
+  let gpu = Context.environment["MG_GPU_PACKAGE"]
+#if os(Linux)
+  let apple = ["simd", "os", "CryptoKit", "Compression", "Accelerate"]
+#else
+  let apple = [String]()
+#endif
+  for target in package.targets {
+    target.exclude = target.exclude.filter { $0 != "Headless" } + left[target.name]!.map { $0 + ".swift" }
+    target.dependencies.removeAll { if case .byNameItem(let name, _) = $0 { left[name] == nil } else { true } }
+    target.dependencies += apple.map { .product(name: $0, package: "LinuxSupport") }
+    target.plugins = nil
+    target.linkerSettings = nil
+    switch target.name {
+    case "MetalGraphicsLib", "MetalGraphicsAutomation", "ProfilerRuntime":
+      target.path = "Sources/Headless/" + target.name
+      if target.name == "MetalGraphicsLib" { target.dependencies = ["ProfilerRuntime"] }
+    case "MetalGraphicsEffects":
+      // The same Swift under Metal's names, and the shaders as text. The app brings the GPU.
+      target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))
+      target.swiftSettings = target.swiftSettings! + [.define("METAL_STAND_IN")]
+      target.exclude.removeAll { $0 == "Shaders" }
+      target.resources = [.copy("Shaders")]
+    case "MetalGraphicsEffectsTests":
+      target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))
+      target.swiftSettings = target.swiftSettings! + [.define("METAL_STAND_IN")]
+      if gpu != nil {
+        target.dependencies += ["CUDA", "MetalDevice"].map { .product(name: $0, package: "SwiftCUDA") }
+        target.swiftSettings! += [.define("HAS_GPU")]
+      }
+    case "MetalGraphicsRendering":
+      target.dependencies.append(.product(name: "PictureFiles", package: "LinuxSupport"))
+      target.resources = [.copy("../MetalGraphicsCore/Resources/Fonts/JetBrainsMono-Bold.ttf")]
+    default: break
+    }
+  }
+  // What stands in for Metal and for windows, which no other build has.
+  package.targets.append(.testTarget(name: "HeadlessTests", dependencies: ["MetalGraphicsRendering", "MetalGraphicsAutomation", "MetalGraphicsAutomationProtocol"]
+    + apple.map { .product(name: $0, package: "LinuxSupport") }, path: "Tests/Headless", swiftSettings: swiftSettings))
+  package.dependencies = [.package(path: "Packages/LinuxSupport")] + (gpu.map { [.package(name: "SwiftCUDA", path: $0)] } ?? [])
+}

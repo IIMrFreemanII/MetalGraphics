@@ -451,6 +451,30 @@ extension ReliefTests {
   }
 
   /// A still picture costs nothing after its first frame, and one that moves leaves the rest alone.
+  /// A renderer elsewhere moves the points itself, with what `skin`, `joints` and `reach` tell.
+  func testARendererElsewhereIsToldHowASurfaceBendsAndHowDeepItIs() throws {
+    let mesh = try Self.cylinder(12), motion = VertexMotion(
+      weights: mesh.positions.map { SkinWeight(0, 1, min(1, max(0, $0.y + 0.5)), $0.x) },
+      matrices: [SkinMatrix(matrix_identity_float4x4), SkinMatrix(Self.turned(40, [1, 0, 0], [0.1, 0.2, 0]), 0.3, [0, 0.05, 0])])
+    let skin = motion.skin, joints = motion.joints
+    for i in mesh.positions.indices {
+      var p = SIMD3<Float>.zero, n = p
+      for k in 0..<4 where skin.shares[i][k] > 0 {
+        let (x, y, z, t) = joints[Int(skin.joints[i][k])].columns, at = mesh.positions[i] + mesh.normals[i] * (skin.bulges[i] * t.w)
+        let xyz = simd_float3x3([x.x, x.y, x.z], [y.x, y.y, y.z], [z.x, z.y, z.z])
+        p += skin.shares[i][k] * (xyz * at + SIMD3(t.x, t.y, t.z) + skin.bulges[i] * SIMD3(x.w, y.w, z.w))
+        n += skin.shares[i][k] * (xyz * mesh.normals[i])
+      }
+      let moved = motion.vertex(i, of: mesh)
+      XCTAssertLessThan(simd_distance(p, moved.position), 1e-6)
+      XCTAssertLessThan(simd_distance(n, moved.normal), 1e-6)
+    }
+    let look = Self.finish(0.002) { $0.times($0.knurl(scale: 300), $0.number(0.5)) }, reach = try XCTUnwrap(look.relief).reach(look.graph)
+    XCTAssertEqual(reach.top, 0.001, accuracy: 1e-7)
+    XCTAssertEqual(reach.gain, 2, accuracy: 1e-4)
+    XCTAssertEqual(look.graph?.isMapped, false)
+  }
+
   func testAStillBendIsNotWorkedOutAgain() throws {
     let stage = try SurfaceStage()
     let look = Self.finish(0.001) { $0.weave(scale: 320) }

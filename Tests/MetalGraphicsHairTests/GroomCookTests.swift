@@ -1,4 +1,3 @@
-import Metal
 import MetalGraphicsNodes
 import XCTest
 import simd
@@ -40,7 +39,7 @@ final class GroomCookTests: XCTestCase {
     try change(&graph)
     return graph
   }
-  private static let cook = Result { try GroomCook(on: XCTUnwrap(MTLCreateSystemDefaultDevice())) }
+  private static let cook = Result { try GroomCook.new() }
   private func cook(_ order: GroomOrder) throws -> Groomed {
     let hair = try Self.cook.get().cook(order)
     return try XCTUnwrap(hair)
@@ -148,8 +147,8 @@ final class GroomCookTests: XCTestCase {
   }
 
   func testTheSameGroomIsTheSameBitForBit() throws {
-    let order = GroomOrder(try Self.graph(), skin: try Self.ball(), body: Self.body()), device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
-    let one = try XCTUnwrap(GroomCook(on: device).cook(order)), two = try XCTUnwrap(GroomCook(on: device).cook(order)), three = try XCTUnwrap(Self.cook.get().cook(order))
+    let order = GroomOrder(try Self.graph(), skin: try Self.ball(), body: Self.body())
+    let one = try XCTUnwrap(GroomCook.new().cook(order)), two = try XCTUnwrap(GroomCook.new().cook(order)), three = try XCTUnwrap(Self.cook.get().cook(order))
     let first = one.strands.read { Array($0) }
     XCTAssertTrue(first == two.strands.read { Array($0) })
     XCTAssertTrue(first == three.strands.read { Array($0) })

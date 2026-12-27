@@ -1,5 +1,9 @@
 import Foundation
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 
 /// The air of one effect along the timeline: at the same tick it is the same, however one got there.
 ///

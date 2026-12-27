@@ -84,7 +84,7 @@ public struct AnimationClip: Codable, Sendable, Equatable {
     }
     if let d = part.deformation {
       let raw = d.matrices.withUnsafeBytes { Data($0) }
-      let compressed = try (raw as NSData).compressed(using: .lzfse) as Data
+      let compressed = try raw.packed()
       blocks.append(compressed)
     }
     let look = Look(part.material, part.driven)

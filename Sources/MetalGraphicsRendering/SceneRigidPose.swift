@@ -1,5 +1,4 @@
 import Foundation
-import Metal
 import MetalGraphicsPhysics
 import simd
 

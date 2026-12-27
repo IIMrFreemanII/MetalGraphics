@@ -1,5 +1,4 @@
 import Foundation
-import Metal
 import ProfilerRuntime
 import simd
 
@@ -46,8 +45,6 @@ public final class Groomed: Equatable, Sendable {
     let buffers = Once<Buffers?>()
   }
   struct Hold { var a, b, c: UInt32; var u, v: Float }
-  /// The seats and the holds where the GPU reads them.
-  struct Buffers: @unchecked Sendable { let seats, holds: any MTLBuffer }
 
   init(strands: HairStrands, guides: Int, area: Float, lengths: SIMD3<Float>, milliseconds: Double, gpuMilliseconds: Double, isKeptOut: Bool, watched: [UInt32],
        follow: Follow) {
@@ -61,16 +58,12 @@ public final class Groomed: Equatable, Sendable {
 ///
 /// Never on the main thread or in a frame: it waits for the GPU. One at a time; others wait.
 public final class GroomCook: @unchecked Sendable {
-  private let device: any MTLDevice
   private let lock = NSLock()
   private let gpu: GroomGPU
   private var planted = Kept<PlantKey, HairRoots>(), lines = Kept<LineKey, HairLine>(), regions = Kept<LineKey, HairRegion>()
   private var styled = Kept<StyleKey, GuideSet>(12), led = Kept<LeadKey, Leads>(3), gathered = Kept<GroupKey, [UInt32]>(8)
 
-  public init(on device: any MTLDevice) throws {
-    self.device = device
-    gpu = try GroomGPU(device)
-  }
+  init(_ gpu: GroomGPU) { self.gpu = gpu }
 
   /// Nil when no hair reaches Output, or none has skin to grow on.
   public func cook(_ order: GroomOrder) throws -> Groomed? {

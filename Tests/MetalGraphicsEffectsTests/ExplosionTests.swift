@@ -1,4 +1,8 @@
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
@@ -19,6 +23,11 @@ final class ExplosionTests: XCTestCase {
   /// A flame gives off about a fourth of its heat as light, half of it to each side: where a line of sight burns this many MW on a square metre, some 40 kW of them come out to one side.
   static let line = 0.3
 
+  static func device() throws -> any MTLDevice {
+    guard let found = MTLCreateSystemDefaultDevice(), found.supportsFamily(.metal4) else { throw XCTSkip("Needs a GPU with Metal 4.") }
+    return found
+  }
+
   struct Ball {
     /// The diameter of a circle with the largest area that is seen from the side, when that was, and the middle of it above the ground.
     var wide = 0.0, at = 0.0, high = 0.0
@@ -33,7 +42,7 @@ final class ExplosionTests: XCTestCase {
     let graph = EffectGraph(nodes: ready.nodes.map { $0.id == "burst" ? burst : $0 }, wires: ready.wires)
     let recipe = try graph.recipe(), s = try XCTUnwrap(recipe.sources.first)
     let wide = Float(diameter(kilograms)), box = try AirBox(size: [2.2 * wide, 2.4 * wide, 2.2 * wide], cell: wide / Float(cells))
-    let solver = try AirSolver(box, on: try XCTUnwrap(MTLCreateSystemDefaultDevice()))
+    let solver = try AirSolver(box, on: try Self.device())
     let source = AirSource(shape: s.shape, position: s.offset, uneven: s.uneven, fuel: s.fuel, thrown: s.thrown), ticks = Int((s.lasts * 120).rounded())
     XCTAssertEqual(Double(s.fuel * s.lasts), 1000 * kilograms, accuracy: kilograms)
     var ball = Ball(), burnt = [Double]()
@@ -91,7 +100,7 @@ final class ExplosionTests: XCTestCase {
   // MARK: Sparks
 
   private func still(_ size: SIMD3<Float> = [8, 6, 8], cell: Float = 0.125) throws -> AirSolver {
-    try AirSolver(try AirBox(size: size, cell: cell), on: try XCTUnwrap(MTLCreateSystemDefaultDevice()))
+    try AirSolver(try AirBox(size: size, cell: cell), on: try Self.device())
   }
   /// What a picture has of them.
   private func flying(_ solver: AirSolver) throws -> [(at: SIMD4<Float>, speed: SIMD4<Float>)] {
@@ -144,7 +153,7 @@ final class ExplosionTests: XCTestCase {
   }
 
   func testSparksBounceAndStayOnTheFloorAndOutOfAWall() throws {
-    let solver = try AirSolver(try AirBox(size: [6, 4, 6], cell: 0.125, closed: .floor), on: try XCTUnwrap(MTLCreateSystemDefaultDevice()))
+    let solver = try AirSolver(try AirBox(size: [6, 4, 6], cell: 0.125, closed: .floor), on: try Self.device())
     let wall = AirObstacle(shape: .box(half: [0.05, 2, 3]), position: [1, 2, 0])
     let source = AirSource(shape: .sphere(radius: 0.02), position: [0, 0.5, 0], sparks: AirSparks(rate: 2400, speed: 15, way: [1, 0.2, 0], spread: 0.2, size: 1))
     var back = false
@@ -211,7 +220,7 @@ final class ExplosionTests: XCTestCase {
     try solver.wait()
     store.save("a", volume, info: Data())
     store.wait()
-    let loaded = try XCTUnwrap(try EffectStore(folder, spare: 0).load("a", on: try XCTUnwrap(MTLCreateSystemDefaultDevice()))).volume, length = AirVolume.Embers.bytes
+    let loaded = try XCTUnwrap(try EffectStore(folder, spare: 0).load("a", on: try Self.device())).volume, length = AirVolume.Embers.bytes
     XCTAssertEqual(memcmp(try XCTUnwrap(volume.embers).contents(), try XCTUnwrap(loaded.embers).contents(), length), 0)
     XCTAssertEqual(volume.embers?.contents().load(fromByteOffset: 32, as: UInt32.self), 200)
   }
@@ -248,7 +257,7 @@ final class ExplosionTests: XCTestCase {
     XCTAssertEqual(try graph.recipe().sparks?.way, [1, 0.35, 0])
   }
   func testNamesOfStepsTellSparksAndThrowsApart() throws {
-    let start = AirName(EffectGraphNames.box, fading: 0, cells: 0, on: try XCTUnwrap(MTLCreateSystemDefaultDevice()))
+    let start = AirName(EffectGraphNames.box, fading: 0, cells: 0, on: try Self.device())
     var source = AirSource(shape: .sphere(radius: 1), fuel: 10)
     var names = Set<String>()
     func add() { names.insert(start.after(AirInput(sources: [source], fuel: .petrol)).text) }

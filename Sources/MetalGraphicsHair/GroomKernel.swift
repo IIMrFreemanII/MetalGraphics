@@ -201,4 +201,26 @@ enum GroomKernel {
     }
     return q
   }
+
+  /// Takes hair along with its skin, as the guides around each hair went: `turns` has how the root of each guide turned and moved, `skin` the points of the skin
+  /// that the holds name.
+  static func follow(_ hair: HairStrands, _ follow: Groomed.Follow, _ turns: [simd_float4x4], _ skin: [SIMD3<Float>]) -> [SIMD4<Float>] {
+    let n = hair.points, stride = hair.stride
+    return hair.read { all in
+      let from = Shared(UnsafeMutableBufferPointer(mutating: all))
+      return filled(hair.count * n, .zero, by: 256 * n) { range, out in
+        for h in range.lowerBound / n..<range.upperBound / n {
+          let seat = follow.seats[h], hold = follow.holds[h]
+          var turn = simd_float4x4()
+          for e in 0..<3 where seat.weights[e] > 0 { turn += seat.weights[e] * turns[Int(seat.guides[e])] }
+          let a = skin[Int(hold.a)], root = a + hold.u * (skin[Int(hold.b)] - a) + hold.v * (skin[Int(hold.c)] - a), first = h * stride + 1
+          let off = root - at(turn * SIMD4(at(from.all[first]), 1))
+          for k in 0..<n {
+            let p = from.all[first + k]
+            out[h * n + k] = SIMD4(at(turn * SIMD4(at(p), 1)) + off, p.w)
+          }
+        }
+      }
+    }
+  }
 }

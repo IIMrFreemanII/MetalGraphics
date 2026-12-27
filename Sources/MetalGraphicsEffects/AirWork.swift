@@ -1,5 +1,9 @@
 import Foundation
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import os
 
 /// Work for the GPU in numbered pieces, one after the other, and how far it is done.

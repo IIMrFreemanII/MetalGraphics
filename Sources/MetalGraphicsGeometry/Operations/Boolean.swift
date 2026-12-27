@@ -313,7 +313,7 @@ struct BooleanCut {
   /// Every two triangles that meet, with the way along which they do.
   private mutating func findCrossings() throws -> [Segment] {
     let exact = exact, points = points, sides = sides, secondTriangle = secondTriangle
-    func box(_ t: Int) -> WholeBox {
+    @Sendable func box(_ t: Int) -> WholeBox {
       var box = WholeBox()
       for k in 0..<3 { box.add(exact[Int(points[t][k])].at) }
       return box

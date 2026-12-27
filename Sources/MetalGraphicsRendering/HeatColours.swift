@@ -29,7 +29,7 @@ public struct SurfaceState: Equatable, Sendable {
   /// Millimetres of water on it: it gets darker, and mirrors.
   public var water: Float = 0
   /// Whether tyres leave marks on it.
-  var road = false
+  public internal(set) var road = false
   public init() {}
 }
 

@@ -15,7 +15,7 @@ final class ChassisSolverTests: XCTestCase {
 
   /// Front axle at x = 0, forwards is +x, the left side at -z. Bodies: wheels 0...3, lower arms 4...7, upper arms 8...11,
   /// the rack 12. `parallel` has arms and rod level, parallel and equally long, so that a wheel keeps its angles.
-  func car(parallel: Bool = false, tyre: MachineTyre = MachineTyre(radius: ChassisSolverTests.radius), speed: Double = 0) -> MachineModel {
+  static func car(parallel: Bool = false, tyre: MachineTyre = MachineTyre(radius: ChassisSolverTests.radius), speed: Double = 0) -> MachineModel {
     var wheels = [MachineBody](), lowers = [MachineBody](), uppers = [MachineBody](), corners = [MachineCorner]()
     for i in 0..<4 {
       let front = i < 2, s: Double = i % 2 == 0 ? -1 : 1, x = front ? 0 : -Self.base, name = Self.names[i]
@@ -116,7 +116,7 @@ final class ChassisSolverTests: XCTestCase {
   // MARK: Standing
 
   func testStandingCarriesItsWeightByTheMoments() throws {
-    let model = car(), g = try group(model, running: false)
+    let model = Self.car(), g = try group(model, running: false)
     run(g, 0.5)
     let start = place(g)
     run(g, 2.5)
@@ -131,7 +131,7 @@ final class ChassisSolverTests: XCTestCase {
   }
 
   func testItHoldsOnAHillWithTheBrakesOn() throws {
-    var model = car()
+    var model = Self.car()
     let angle = atan(0.2)
     var road = box("hill", [-10, -0.299, -5], [90, 0.001, 5])
     road.control = Self.hill
@@ -166,7 +166,7 @@ final class ChassisSolverTests: XCTestCase {
     let angle = atan(0.2)
     var road = box("hill", [-10, -0.299, -5], [90, 0.001, 5])
     (road.control, road.place, road.axis, road.gain, road.quick) = (Self.hill, [-10, 0.001, 0], [0, 0, 1], angle, 0.05)
-    var model = car(), flat = [Double]()
+    var model = Self.car(), flat = [Double]()
     flat = loads(try group(model, running: false))
     model.chassis!.ground = [road]
     model.controls[Self.hill].value = 1
@@ -181,7 +181,7 @@ final class ChassisSolverTests: XCTestCase {
     XCTAssertEqual(loads(g).reduce(0, +), mass(model) * Self.g * cos(angle), accuracy: 0.005 * mass(model) * Self.g)
 
     // A plank 60 mm high under the left wheels.
-    model = car()
+    model = Self.car()
     model.chassis!.ground = [box("plank", [-3, -0.05, -1], [1, 0.06, -0.3])]
     let p = try group(model, running: false)
     XCTAssertEqual(abs(asin(place(p).turn.act([0, 0, 1]).y)), atan(0.06 / (2 * Self.half)), accuracy: 0.002)
@@ -198,7 +198,7 @@ final class ChassisSolverTests: XCTestCase {
   }
 
   func testLockedWheelsStopByTheirSlidingGrip() throws {
-    let v = 100 / 3.6, g = try group(car(tyre: plain(fade: 0.5), speed: v), running: true)
+    let v = 100 / 3.6, g = try group(Self.car(tyre: plain(fade: 0.5), speed: v), running: true)
     g.setControl(Self.brake, 8)
     let from = place(g).position.x
     var locked = false
@@ -214,7 +214,7 @@ final class ChassisSolverTests: XCTestCase {
   }
 
   func testWeakBrakesSlowItByTheirTorque() throws {
-    let model = car(tyre: plain(), speed: 30), g = try group(model, running: true)
+    let model = Self.car(tyre: plain(), speed: 30), g = try group(model, running: true)
     g.setControl(Self.brake, 0.2)
     run(g, 0.5)
     let a = vehicle(g).speed.x
@@ -227,7 +227,7 @@ final class ChassisSolverTests: XCTestCase {
   }
 
   func testCoastingSlowsByTheDrag() throws {
-    var model = car(tyre: plain(), speed: 40)
+    var model = Self.car(tyre: plain(), speed: 40)
     model.chassis!.drag = 0.75
     let g = try group(model, running: true)
     let heavy = mass(model) + 4 * 0.75 / (Self.radius * Self.radius)
@@ -242,7 +242,7 @@ final class ChassisSolverTests: XCTestCase {
   private func gain(speed: Double, trail: Double) throws -> Double {
     var tyre = plain()
     tyre.trail = trail
-    var model = car(parallel: true, tyre: tyre, speed: speed)
+    var model = Self.car(parallel: true, tyre: tyre, speed: speed)
     stiffen(&model, rate: 2e6, damping: 2e4)
     let g = try group(model, running: true)
     let control = 0.981 * Self.base / (speed * speed) * 0.11 / 0.06
@@ -275,7 +275,7 @@ final class ChassisSolverTests: XCTestCase {
   /// difference adds `a_y · t L / (g C p q)` to the steering angle, so that the yaw rate is `v δ / L` over
   /// `1 + v² t / (g C p q)`.
   func testTheTyresTrailMakesItUndersteer() throws {
-    let model = car(parallel: true), p = -centre(model).x, q = Self.base - p, weight = mass(model) * Self.g
+    let model = Self.car(parallel: true), p = -centre(model).x, q = Self.base - p, weight = mass(model) * Self.g
     let lying = weight / 4 / 190_000
     let t = (2 * Self.radius * lying - lying * lying).squareRoot() / 3
     for speed in [10.0, 20, 30] {
@@ -293,7 +293,7 @@ final class ChassisSolverTests: XCTestCase {
     var tyre = plain()
     tyre.grip = 2
     tyre.sliding = 2
-    var model = car(parallel: true, tyre: tyre, speed: 15)
+    var model = Self.car(parallel: true, tyre: tyre, speed: 15)
     stiffen(&model, rate: 1e7, damping: 1e5)
     model.chassis!.bars = []
     model.chassis!.center.y = 1.1
@@ -318,7 +318,7 @@ final class ChassisSolverTests: XCTestCase {
 
   /// The car with a motor on a differential's ring, behind it, and two shafts to the rear wheels.
   private func driven(holds: Double) -> MachineModel {
-    var model = car()
+    var model = Self.car()
     let ring = model.bodies.count, left = ring + 1, right = ring + 2
     model.bodies += [
       .rotor("ring", at: [-2.6, Self.radius, 0], inertia: 0.05), .rotor("left side", at: [-2.6, Self.radius, -0.2], inertia: 0.01),
@@ -379,7 +379,7 @@ final class ChassisSolverTests: XCTestCase {
   private func carrying(
     _ inside: [MachineBody], more: [MachineBody] = [], cuts: [Int] = [], heavier: Double = 1, couplings: (Int) -> [MachineCoupling]
   ) -> MachineModel {
-    var model = car()
+    var model = Self.car()
     model.chassis!.mass *= heavier
     model.chassis!.inertia *= heavier
     let first = model.bodies.count
@@ -570,7 +570,7 @@ final class ChassisSolverTests: XCTestCase {
   /// before.
   func testWithNothingToTakeItEachBounceIsAsHigh() throws {
     let tyre = MachineTyre(radius: Self.radius, damping: 0, grip: 1e-9, sliding: 1e-9, less: 0, trail: 0, rolling: 0)
-    var model = car(parallel: true, tyre: tyre, speed: 5)
+    var model = Self.car(parallel: true, tyre: tyre, speed: 5)
     stiffen(&model, rate: 2e7, damping: 0)
     model.chassis!.bars = []
     model.chassis!.rack = nil
@@ -613,7 +613,7 @@ final class ChassisSolverTests: XCTestCase {
   }
 
   func testAShorterStepEndsInTheSamePlace() throws {
-    let model = car(speed: 22)
+    let model = Self.car(speed: 22)
     let a = try group(model, running: true), b = try group(model, running: true)
     slalom(a, 0..<480)
     slalom(b, 0..<480, parts: 8)
@@ -623,7 +623,7 @@ final class ChassisSolverTests: XCTestCase {
   }
 
   func testTheSameInputsGiveTheSameAndASavedStateGoesOn() throws {
-    let model = car(speed: 22)
+    let model = Self.car(speed: 22)
     let a = try group(model, running: true), b = try group(model, running: true), c = try group(model, running: true)
     slalom(a, 0..<240)
     slalom(b, 0..<240)
@@ -639,7 +639,7 @@ final class ChassisSolverTests: XCTestCase {
 
   func testItRidesOverARidgeAndSettles() throws {
     func ride(_ high: Double?) throws -> (before: [[Double]], most: [Double], rise: Double, after: [Double], end: SIMD3<Double>) {
-      var model = car(speed: 20)
+      var model = Self.car(speed: 20)
       if let high { model.chassis!.ground = [ridge(at: 10, long: 0.5, high: high)] }
       let g = try group(model, running: true)
       var before = [[Double]](), most = [0.0, 0, 0, 0], rise = 0.0
@@ -672,17 +672,17 @@ final class ChassisSolverTests: XCTestCase {
   }
 
   func testItRefusesWhatCannotBeByName() {
-    var model = car()
+    var model = Self.car()
     model.couplings = [.friction(1, dry: 1, drag: 0)]
     refused(model, Self.names[1])
-    model = car()
+    model = Self.car()
     let c = model.chassis!.corners[0]
     model.chassis!.corners[0].rodOuter = (c.lowerBall + c.upperBall) / 2
     refused(model, Self.names[0])
-    model = car()
+    model = Self.car()
     model.bodies.append(.rotor("cap", on: 0, inertia: 1e-3))
     refused(model, "cap")
-    model = car()
+    model = Self.car()
     model.base = MachineBase(mass: 1, center: .zero, inertia: simd_double3x3(diagonal: [1, 1, 1]), mounts: [])
     refused(model, "Nothing moves in the housing")
   }

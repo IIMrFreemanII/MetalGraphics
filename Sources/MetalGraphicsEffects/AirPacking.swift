@@ -1,6 +1,10 @@
 import Compression
 import Foundation
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import os
 import simd
 

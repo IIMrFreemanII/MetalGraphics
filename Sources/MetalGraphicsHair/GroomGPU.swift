@@ -3,6 +3,15 @@ import Metal
 import ProfilerRuntime
 import simd
 
+extension GroomCook {
+  public convenience init(on device: any MTLDevice) throws { self.init(try GroomGPU(device)) }
+}
+
+extension Groomed {
+  /// The seats and the holds where the GPU reads them.
+  struct Buffers: @unchecked Sendable { let seats, holds: any MTLBuffer }
+}
+
 /// Runs the steps of a groom on the GPU and waits for them. One at a time.
 final class GroomGPU {
   private let device: any MTLDevice

@@ -229,10 +229,10 @@ extension SceneImage: Codable {
     let width = try c.decode(Int.self, forKey: .width), height = try c.decode(Int.self, forKey: .height)
     var pixels = try c.decodeIfPresent(Data.self, forKey: .pixels) ?? Data()
     if let packed = try c.decodeIfPresent(Data.self, forKey: .packed) {
-      guard let raw = try? (packed as NSData).decompressed(using: .lzfse) else {
+      guard let raw = try? packed.unpacked() else {
         throw DecodingError.dataCorruptedError(forKey: .packed, in: c, debugDescription: "Damaged picture.")
       }
-      pixels = raw as Data
+      pixels = raw
     }
     self.init(
       id: try c.decode(UUID.self, forKey: .id), width: width, height: height, pixels: pixels,
@@ -248,8 +248,8 @@ extension SceneImage: Codable {
       try c.encode(file, forKey: .file)
       try c.encodeIfPresent(role, forKey: .role)
       try c.encode(average, forKey: .average)
-    } else if packed, let small = try? (pixels as NSData).compressed(using: .lzfse) {
-      try c.encode(small as Data, forKey: .packed)
+    } else if packed, let small = try? pixels.packed() {
+      try c.encode(small, forKey: .packed)
     } else {
       try c.encode(pixels, forKey: .pixels)
     }

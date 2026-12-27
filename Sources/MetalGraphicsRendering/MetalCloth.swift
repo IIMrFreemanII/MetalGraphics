@@ -1,7 +1,5 @@
 import Foundation
-import Metal
 import MetalGraphicsPhysics
-import os
 import simd
 
 /// One threadgroup per independent panel. A color contains only disjoint edges,
@@ -124,28 +122,14 @@ enum MetalCloth {
     """
   static func prepare(_ d: ClothPattern, _ frames: [[Frame]], wind: Float) throws -> ([V3], [Int]) {
     let n = d.rest.count
-    guard n <= 256, d.edges.count <= 1536, frames.count == 721,
-      let device = MTLCreateSystemDefaultDevice(), let queue = device.makeMTL4CommandQueue(),
-      let allocator = device.makeCommandAllocator(), let cmd = device.makeCommandBuffer()
+    guard n <= 256, d.edges.count <= 1536, frames.count == 721
     else { throw ComputeError.invalidBatch }
-    let (pipeline, _) = try BatchCompute.shared.preparedPipeline(source: source, device: device)
-    guard pipeline.maxTotalThreadsPerThreadgroup >= 256 else { throw ComputeError.unavailable }
-    let layout = MTL4ArgumentTableDescriptor()
-    layout.maxBufferBindCount = 6
-    let table = try device.makeArgumentTable(descriptor: layout)
-    let resident = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
-    var buffers = [any MTLBuffer]()
+    let program = try KernelProgram(source: source, slots: 6)
+    guard program.widest >= 256 else { throw ComputeError.unavailable }
+    var slot = 0
     func bind<T>(_ data: [T]) throws {
-      let b = try data.withUnsafeBytes { raw -> any MTLBuffer in
-        guard
-          let b = device.makeBuffer(
-            bytes: raw.baseAddress!, length: raw.count, options: .storageModeShared)
-        else { throw ComputeError.allocation }
-        return b
-      }
-      table.setAddress(b.gpuAddress, index: buffers.count)
-      buffers.append(b)
-      resident.addAllocation(b)
+      program.bind(try program.memory(data), at: slot)
+      slot += 1
     }
     try bind(d.rest)
     try bind(d.edges.map { SIMD4<Float>(Float($0.a), Float($0.b), $0.length, $0.compliance) })
@@ -162,43 +146,14 @@ enum MetalCloth {
       wind.bitPattern, d.groom ? 1 : 0, d.thickness.bitPattern,
       UInt32(d.iterations * 2 + (d.tube ? 1 : 0)),
     ])
-    guard let output = device.makeBuffer(length: n * 721 * 16, options: .storageModeShared) else {
-      throw ComputeError.allocation
-    }
-    resident.addAllocation(output)
-    resident.commit()
-    table.setAddress(output.gpuAddress, index: 5)
-    cmd.beginCommandBuffer(allocator: allocator)
-    cmd.useResidencySet(resident)
-    guard let e = cmd.makeComputeCommandEncoder() else {
-      cmd.endCommandBuffer()
-      throw ComputeError.unavailable
-    }
-    e.setComputePipelineState(pipeline)
-    e.setArgumentTable(table)
-    e.dispatchThreadgroups(
-      threadgroupsPerGrid: MTLSize(width: 1, height: 1, depth: 1),
-      threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
-    e.endEncoding()
-    cmd.endCommandBuffer()
-    let signal = DispatchSemaphore(value: 0)
-    let error = OSAllocatedUnfairLock(initialState: String?.none)
-    let options = MTL4CommitOptions()
-    options.addFeedbackHandler { feedback in
-      let message = feedback.error?.localizedDescription
-      error.withLock { $0 = message }
-      signal.signal()
-    }
-    queue.commit([cmd], options: options)
-    withExtendedLifetime((buffers, allocator, table, queue, resident, cmd, pipeline)) {
-      signal.wait()
-    }
-    if let s = error.withLock({ $0 }) { throw ComputeError.failed(s) }
+    let output = try program.memory(n * 721 * 16)
+    program.bind(output, at: slot)
+    try program.run(threads: 256, group: 256)
     let data = Array(
-      UnsafeBufferPointer(start: output.contents().assumingMemoryBound(to: V3.self), count: n * 721)
+      UnsafeBufferPointer(start: output.contents.assumingMemoryBound(to: V3.self), count: n * 721)
     )
     guard data.allSatisfy(\.isFiniteVector) else { throw ComputeError.invalidBatch }
-    let raw = output.contents().assumingMemoryBound(to: SIMD4<Float>.self)
+    let raw = output.contents.assumingMemoryBound(to: SIMD4<Float>.self)
     var counts = [Int](repeating: 0, count: 721)
     for i in 0..<(721 * n) { counts[i / n] += Int(raw[i].w) }
     return (data, counts)

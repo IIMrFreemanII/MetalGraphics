@@ -4,15 +4,15 @@ import simd
 /// What a machine leaves behind where it is shown: marks on the road, smoke over it, and fire at its exhaust. Never saved.
 public struct RoadTraces: Equatable, Sendable {
   /// Nil for what stands.
-  let trail: SkidTrail?
+  public let trail: SkidTrail?
   /// How many of the trail's marks there are by now.
   public let marks: Int
   /// What there is of smoke and fire now, in the ground's space.
   public let smoke: [SmokePuff]
   /// The time in seconds while there is smoke, which moves on in itself; else 0.
-  let seconds: Float
+  public let seconds: Float
   /// From the ground's space, in metres, into the scene.
-  let place: simd_float4x4
+  public let place: simd_float4x4
 
   /// The marks, in the order in which they came.
   public var pieces: [SkidMark] {
