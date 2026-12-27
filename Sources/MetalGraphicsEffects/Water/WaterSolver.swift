@@ -103,7 +103,7 @@ public final class WaterSolver {
     work = try AirWork(on: device)
     pipelines = try AirPipelines.shared(device)
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
-    frames = try (0..<Self.ahead).map { _ in try AirFrame(device, parts: Self.parts) }
+    frames = try (0..<Self.ahead).map { _ in try AirFrame(device, parts: Self.parts, exact: true) }
     let n = box.grid, all = n.x * n.y * n.z, blocks = all / 512
     var levels = [(cells: n, first: 0)], size = n, first = all
     while size.max() > 4 {

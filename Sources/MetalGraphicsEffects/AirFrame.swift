@@ -35,6 +35,8 @@ final class AirFrame: @unchecked Sendable {
 
   /// The parts of its own steps, between the times that are taken.
   let parts: [String]
+  /// Whether these times are exact. The GPU then stops for each of them, and the air came out wrong with that where its cells are in tiles.
+  private let isExact: Bool
 
   /// Gives frames a place for the times of their passes. The system has few of them for everyone, so there may be none: then `times` are empty.
   static func time(_ frames: [AirFrame], _ device: any MTLDevice) {
@@ -44,8 +46,8 @@ final class AirFrame: @unchecked Sendable {
     for (i, frame) in frames.enumerated() { frame.clock = (heap, i * each) }
   }
 
-  init(_ device: any MTLDevice, parts: [String] = AirFrame.parts) throws {
-    self.parts = parts
+  init(_ device: any MTLDevice, parts: [String] = AirFrame.parts, exact: Bool = false) throws {
+    (self.parts, isExact) = (parts, exact)
     guard let allocator = device.makeCommandAllocator(), let command = device.makeCommandBuffer() else { throw EffectError("The GPU takes no more work.") }
     self.allocator = allocator
     self.command = command
@@ -80,7 +82,9 @@ final class AirFrame: @unchecked Sendable {
   func buffer(_ name: String) -> any MTLBuffer { buffers[name]! }
 
   func stamp(_ index: Int, _ encoder: any MTL4ComputeCommandEncoder) {
-    if let clock { encoder.writeTimestamp(granularity: .precise, counterHeap: clock.heap, index: clock.first + index) }
+    guard let clock else { return }
+    encoder.writeTimestamp(granularity: isExact ? .precise : .relaxed, counterHeap: clock.heap, index: clock.first + index)
+    if isExact { encoder.barrier(afterQueueStages: .dispatch, beforeStages: .dispatch, visibilityOptions: .device) }
   }
   /// Milliseconds of each part, once the GPU is done. Empty without a clock.
   func times() -> [String: Double] {

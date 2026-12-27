@@ -277,6 +277,8 @@ final class WaterTests: XCTestCase {
   }
   func testSameStepsGiveTheSame() throws {
     let a = try room(), b = try room()
+    // Taking times changes nothing either.
+    b.measuresPasses = true
     try scene(false, 150, a)
     try scene(true, 150, b)
     let one = try a.read(), two = try b.read()
