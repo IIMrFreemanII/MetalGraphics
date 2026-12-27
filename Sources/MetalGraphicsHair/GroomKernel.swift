@@ -55,7 +55,7 @@ enum GroomKernel {
           let p = Array(old[h * n..<(h + 1) * n]), seat = job.seats[h], much = step.masks?[h] ?? 1, group = step.groups?[h] ?? 0
           let along = step.along.isEmpty ? Array(repeating: 1, count: n) : step.along
           let new: [SIMD4<Float>] = switch step.kind {
-          case .fill: fill(job, seat)
+          case .fill: fill(job, seat, step)
           case .clump: clump(p, Array(old[Int(group) * n..<(Int(group) + 1) * n]), step, UInt32(h), much, along)
           case .wave: wave(p, step, seat, group, much, along)
           case .frizz: frizz(p, step, UInt32(h), much, along)
@@ -87,8 +87,20 @@ enum GroomKernel {
     return out
   }
 
-  static func fill(_ job: GroomJob, _ seat: HairSeat) -> [SIMD4<Float>] {
+  /// The steps of a hair that is moved onto the line `q`, and ends where that does if it is the shorter one.
+  private static func within(_ q: [SIMD4<Float>], _ l: [Float]) -> [Float] {
+    let whole = l.reduce(0, +), scale = min(pieces(q).reduce(0, +) / max(whole, 1e-9), 1)
+    return l.map { $0 * scale }
+  }
+
+  /// a: how much closer a hair gets to its guides, how far from the root it has done so, and whether it ends where they do.
+  static func fill(_ job: GroomJob, _ seat: HairSeat, _ step: GroomStep) -> [SIMD4<Float>] {
     let n = job.points, g = job.guidePoints
+    var off = SIMD3<Float>.zero
+    if step.a.x > 0 {
+      off = at(seat.place)
+      for e in 0..<3 where seat.weights[e] > 0 { off -= seat.weights[e] * at(job.guides[Int(seat.guides[e]) * g]) }
+    }
     let q = (0..<n).map { k -> SIMD4<Float> in
       let x = Float(k) / Float(n - 1) * Float(g - 1), i = min(Int(x), g - 2), f = x - Float(i)
       var sum = SIMD3<Float>.zero
@@ -99,12 +111,14 @@ enum GroomKernel {
         let u = 0.5 * (c - a), v = 0.5 * (d - b), w = 2 * (b - c) + u + v, z = 3 * (c - b) - 2 * u - v
         sum += seat.weights[e] * (b + f * (u + f * (z + f * w)) - at(job.guides[first]))
       }
+      if step.a.x > 0 { sum -= step.a.x * smooth(seat.place.w * Float(k) / Float(n - 1) / step.a.y) * off }
       return SIMD4(at(seat.place) + sum, 4e-5)
     }
-    return settle(q, Array(repeating: seat.place.w / Float(n - 1), count: n - 1))
+    let l = Array(repeating: seat.place.w / Float(n - 1), count: n - 1)
+    return settle(q, step.a.z > 0 ? within(q, l) : l)
   }
 
-  /// a: tightness, start, shape, the share that stays out.
+  /// a: tightness, start, shape, the share that stays out; b: whether a hair ends where the way to its middle does, or goes on straight to its length.
   static func clump(_ p: [SIMD4<Float>], _ middle: [SIMD4<Float>], _ step: GroomStep, _ h: UInt32, _ much: Float, _ along: [Float]) -> [SIMD4<Float>] {
     guard share(scramble(h, step.seed)) >= step.a.w else { return p }
     var q = p
@@ -112,7 +126,7 @@ enum GroomKernel {
       let s = Float(k) / Float(p.count - 1), pull = step.a.x * pow(min(max((s - step.a.y) / max(1 - step.a.y, 0.001), 0), 1), step.a.z) * much * along[k]
       q[k] = SIMD4(at(p[k]) + pull * (at(middle[k]) - at(p[k])), p[k].w)
     }
-    return settle(q, pieces(p))
+    return settle(q, step.b.x > 0 ? within(q, pieces(p)) : pieces(p))
   }
 
   /// a: length, height, start, grow; b: curl, vary.

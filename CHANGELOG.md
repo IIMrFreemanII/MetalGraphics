@@ -45,7 +45,10 @@ the app hands `ScenePush.knock` to `control(at:reading:)`, which now also wakes 
 
 `SceneObject.groom` (`SceneGroom`) plants and styles hair on another object by a graph of nodes, and `GroomRoom` works it out and takes it along
 with a pose. The object that has it is a stand-in, as one with an effect is (`isStandIn`): an app that skips effects somewhere skips it there too.
-A scene with a groom has version 10; others are as before. `docs/Hair.md`.
+A scene with a groom has version 10; others are as before. A Guide Curves node takes its guides from curves that were traced elsewhere
+(`SceneGroom.curves`, `GroomCurves`), sorted into locks if they are (`locks`): hair then follows and gathers in one lock. A Clump may gather the hairs of each
+guide (`guides`), and Hair brings hairs closer to their guides (`gather`, `within`). `GroomCurves.carried(from:to:)` takes such curves to another form of the
+same skin. `docs/Hair.md`.
 
 **Breaking:** `SecondaryControls(.portrait)` no longer brings a cap of hair and ribbons: give the person a groom. The people of a crowd keep theirs.
 

@@ -13,9 +13,12 @@ public struct GroomOrder: Sendable {
   public var body: HairBody?
   public var solid: HairSolid?
   public var pictures: [String: GroomPicture]
+  /// What the Guide Curves nodes of the graph ask for, by name, on `skin`.
+  public var curves: [String: GroomCurves]
 
-  public init(_ graph: GroomGraph, skin: HairSkin, form: HairSkin? = nil, body: HairBody? = nil, solid: HairSolid? = nil, pictures: [String: GroomPicture] = [:]) {
-    (self.graph, self.skin, self.form, self.body, self.solid, self.pictures) = (graph, skin, form ?? skin, body, solid, pictures)
+  public init(_ graph: GroomGraph, skin: HairSkin, form: HairSkin? = nil, body: HairBody? = nil, solid: HairSolid? = nil, pictures: [String: GroomPicture] = [:],
+              curves: [String: GroomCurves] = [:]) {
+    (self.graph, self.skin, self.form, self.body, self.solid, self.pictures, self.curves) = (graph, skin, form ?? skin, body, solid, pictures, curves)
   }
 }
 
@@ -126,6 +129,17 @@ public final class GroomCook: @unchecked Sendable {
     return simd_float4x4(SIMD4(x, 0), SIMD4(simd_cross(z, x), 0), SIMD4(z, 0), SIMD4(a + u * (b - a) + v * (c - a), 1))
   }
 
+  /// How the skin has turned at a root from one form to another.
+  static func turn(_ root: HairRoot, from old: HairSkin, to new: HairSkin) -> simd_float3x3 {
+    guard old !== new else { return matrix_identity_float3x3 }
+    let (i, j, k) = old.corners(Int(root.triangle))
+    func turned(_ skin: HairSkin) -> simd_float3x3 {
+      let all = frame(skin.positions[i], skin.positions[j], skin.positions[k], root.b, root.c).columns
+      return simd_float3x3([all.0.x, all.0.y, all.0.z], [all.1.x, all.1.y, all.1.z], [all.2.x, all.2.y, all.2.z])
+    }
+    return turned(new) * turned(old).transpose
+  }
+
   // MARK: from the graph to numbers
 
   struct Plan {
@@ -133,20 +147,24 @@ public final class GroomCook: @unchecked Sendable {
     var roots: HairRoots
     var guides: GuideSet
   }
-  private struct PlantKey: Equatable { var count: Int, seed: UInt32, masks: [GroomTrace?], skin: HairSkin, isSpread: Bool }
+  private struct PlantKey: Equatable { var count: Int, seed: UInt32, masks: [GroomTrace?], skin: HairSkin, isSpread: Bool, curves: GroomCurves? = nil }
   private struct LineKey: Equatable { var line: GroomTrace, skin: HairSkin }
   private struct StyleKey: Equatable { var node: GroomTrace, skin, form: HairSkin, body: HairBody? }
-  private struct LeadKey: Equatable { var hairs, guides: HairRoots, parts: [HairLine], sides: [HairSides], share: Int }
-  private struct GroupKey: Equatable { var hairs: HairRoots, sides: [HairSides], size: Float, seed: UInt32 }
+  private struct LeadKey: Equatable { var hairs, guides: HairRoots, parts: [HairLine], sides: [HairSides], share: Int, locks: HairLocks? }
+  private struct GroupKey: Equatable { var hairs: HairRoots, sides: [HairSides], size: Float, seed: UInt32, locks: HairLocks?, leads: [SIMD4<UInt32>]? = nil, middles = [Int]() }
   /// Which guides each hair follows, how much of each, and on which side of the partings it is.
-  private struct Leads: Sendable { var guides: [SIMD4<UInt32>], weights: [SIMD4<Float>], sides: [HairSides] }
+  private struct Leads: Sendable {
+    var guides: [SIMD4<UInt32>], weights: [SIMD4<Float>], sides: [HairSides]
+    /// Which hairs are one lock, when the guides are sorted into locks.
+    var locks: HairLocks?
+  }
 
   /// All that the GPU needs to know.
   func plan(_ order: GroomOrder) throws -> Plan? {
     guard order.skin.matches(order.form) else { throw HairError("The skin that hair is planted on has other triangles than the one it is styled on.") }
     try order.graph.validate()
     guard let output = order.graph.nodes.first(where: { $0.kind == .output && !$0.isOff }) else { return nil }
-    let trace = try GroomTrace(output, in: order.graph, pictures: order.pictures)
+    let trace = try GroomTrace(output, in: order.graph, pictures: order.pictures, curves: order.curves)
     var chain = [GroomTrace](), next = trace.inputs["hairs"]
     while let one = next, one.kind != .hair { chain.append(one); next = one.inputs["hairs"] }
     guard let hair = next, let source = hair.inputs["guides"] else { return nil }
@@ -162,7 +180,7 @@ public final class GroomCook: @unchecked Sendable {
       HairRoots.plant(count, on: order.skin, mask: try mask(masks, order), seed: seed)
     }
     guard roots.count > 0 else { return nil }
-    let leads = led(LeadKey(hairs: roots, guides: guides.roots, parts: guides.parts, sides: guides.sides, share: hair.whole("share"))) {
+    let leads = led(LeadKey(hairs: roots, guides: guides.roots, parts: guides.parts, sides: guides.sides, share: hair.whole("share"), locks: guides.locks)) {
       Self.lead(roots, by: guides, share: hair.whole("share"))
     }
     let lengths = (0..<guides.count).map { guides.length($0) }, form = order.form
@@ -173,8 +191,8 @@ public final class GroomCook: @unchecked Sendable {
         out[i] = HairSeat(place: SIMD4(form.place(roots.roots[i]), length), normal: SIMD4(form.normal(roots.roots[i]), 0), guides: g, weights: w)
       }
     }
-    var steps = [GroomStep(kind: .fill)]
-    for node in chain.reversed() { steps += try self.steps(node, roots, leads.sides, points: n, order) }
+    var steps = [GroomStep(kind: .fill, a: [hair.number("gather"), hair.number("within") * 0.01, leads.locks == nil ? 0 : 1, 0])]
+    for node in chain.reversed() { steps += try self.steps(node, roots, leads, by: guides, points: n, order) }
     steps.append(GroomStep(kind: .finish))
     let job = GroomJob(seats: seats, guides: guides.places.map { SIMD4($0, 0) }, guidePoints: guides.points, points: n, steps: steps, body: order.body)
     return Plan(job: job, roots: roots, guides: guides)
@@ -225,12 +243,13 @@ public final class GroomCook: @unchecked Sendable {
   /// As far as the hair of these guides can get, however it is styled.
   private func reach(of node: GroomTrace, _ order: GroomOrder) throws -> (low: SIMD3<Float>, high: SIMD3<Float>)? {
     var longest: Float = 0, first: GroomTrace? = node
-    while let one = first, one.kind != .guides {
+    while let one = first, one.kind != .guides, one.kind != .guideCurves {
       if one.kind == .length { longest = max(longest, one.number("length") * 0.01) }
       first = one.inputs["guides"]
     }
     guard let first else { return nil }
-    let places = try rooted(first, order).roots.map { order.form.place($0) }
+    var places = try rooted(first, order).roots.map { order.form.place($0) }
+    if first.kind == .guideCurves { places = try style(first, order).places }
     guard var low = places.first else { return nil }
     var high = low
     for p in places { (low, high) = (simd_min(low, p), simd_max(high, p)) }
@@ -240,7 +259,17 @@ public final class GroomCook: @unchecked Sendable {
   }
   /// The roots of the guides that a Guides node plants.
   private func rooted(_ node: GroomTrace, _ order: GroomOrder) throws -> HairRoots {
-    let count = node.whole("count"), masks = [node.inputs["skin"]], area = try mask(masks, order)
+    let masks = [node.inputs["skin"]], area = try mask(masks, order)
+    if let curves = node.curves {
+      // As many as there are curves. Those whose roots are not where hair grows only lead the hairs beside them.
+      return planted(PlantKey(count: curves.count, seed: 0, masks: masks, skin: order.skin, isSpread: true, curves: curves)) {
+        let places = curves.places, skin = order.skin
+        let roots = filled(curves.count, HairRoot(triangle: 0, b: 0, c: 0), by: 16) { range, out in for i in range { out[i] = skin.nearest(places[i * curves.points]) } }
+        let some = HairRoots.plant(1000, on: skin, mask: area, seed: 0)
+        return HairRoots(roots, on: skin, area: some.area)
+      }
+    }
+    let count = node.whole("count")
     return planted(PlantKey(count: count, seed: node.seed, masks: masks, skin: order.skin, isSpread: true)) {
       let many = HairRoots.plant(count * 5, on: order.skin, mask: area, seed: node.seed)
       return HairRoots(HairRoots.spread(many.places, keep: count, area: many.area).map { many.roots[$0] }, on: order.skin, area: many.area)
@@ -256,6 +285,18 @@ public final class GroomCook: @unchecked Sendable {
     return try styled(key) {
       if node.kind == .guides {
         return GuideSet(try rooted(node, order), skin: order.form, body: order.body, points: node.whole("points"))
+      }
+      if let curves = node.curves {
+        let roots = try rooted(node, order), line = try node.inputs["line"].map { try line($0, order) }, places = curves.places, each = curves.points
+        var offsets = [SIMD3<Float>]()
+        offsets.reserveCapacity(places.count)
+        for i in 0..<curves.count {
+          let first = places[i * each], turn = Self.turn(roots.roots[i], from: order.skin, to: order.form)
+          for k in 0..<each { offsets.append(turn * (places[i * each + k] - first)) }
+        }
+        var set = GuideSet(roots, skin: order.form, body: order.body, points: node.whole("points"), offsets: offsets, each: each, parting: line, locks: curves.locks)
+        set.keepOut()
+        return set
       }
       guard var set = before else { throw HairError("\"\(node.kind.definition.title)\" needs guides.") }
       switch node.kind {
@@ -275,30 +316,40 @@ public final class GroomCook: @unchecked Sendable {
     }
   }
 
-  /// Finds the guides for every hair: the nearest ones on its side of the partings. None jumps as a root goes from one guide to the next.
+  /// Finds the guides for every hair: the nearest ones on its side of the partings. None jumps as a root goes from one guide to the next, only from lock to lock:
+  /// where the guides are sorted, a hair follows those of the lock that the nearest one is in.
   private static func lead(_ roots: HairRoots, by set: GuideSet, share: Int) -> Leads {
     let grid = PlaceGrid(set.roots.places, cell: (roots.area / Float(set.count)).squareRoot() * 1.2)
     let sides = filled(roots.count, HairSides()) { range, out in
       for i in range { out[i] = set.sides(at: roots.places[i], beside: Int(grid.nearest(roots.places[i], 1).0.x)) }
     }
-    let nothing = (SIMD4<UInt32>.zero, SIMD4<Float>.zero)
+    let nothing = (SIMD4<UInt32>.zero, SIMD4<Float>.zero, UInt32(0))
     let found = filled(roots.count, nothing) { [sides] range, out in
       for i in range {
-        var (near, far) = grid.nearest(roots.places[i], share + 1) { set.sides[$0].agrees(with: sides[i]) }
-        if near.x < 0 { (near, far) = grid.nearest(roots.places[i], share + 1) }
+        let wanted = set.locks == nil ? share + 1 : 1
+        var (near, far) = grid.nearest(roots.places[i], wanted) { set.sides[$0].agrees(with: sides[i]) }
+        if near.x < 0 { (near, far) = grid.nearest(roots.places[i], wanted) }
+        var lock: UInt32 = 0
+        if let locks = set.locks {
+          let side = set.sides[Int(near.x)]
+          lock = locks.of[Int(near.x)]
+          (near, far) = grid.nearest(roots.places[i], share + 1, among: locks.members[Int(lock)]) { set.sides[$0].agrees(with: side) }
+        }
         let end = far[share].isFinite ? max(far[share], 1e-6) : 2 * max(far[max(0, (0..<share).last { near[$0] >= 0 } ?? 0)], 1e-6)
         var w = SIMD4<Float>.zero, sum: Float = 0
         for e in 0..<share where near[e] >= 0 { let x = max(1 - far[e] / end, 0); w[e] = x * x; sum += w[e] }
         if sum > 1e-9 { w /= sum } else { w = [1, 0, 0, 0] }
-        out[i] = (SIMD4<UInt32>(clamping: near), w)
+        out[i] = (SIMD4<UInt32>(clamping: near), w, lock)
       }
     }
-    return Leads(guides: found.map(\.0), weights: found.map(\.1), sides: sides)
+    return Leads(guides: found.map(\.0), weights: found.map(\.1), sides: sides, locks: set.locks.map { HairLocks(of: found.map(\.2), count: $0.members.count) })
   }
 
-  /// The hair in the middle of the clump that each one belongs to. Clumps are about `size` wide and never go across a parting.
-  private func groups(_ roots: HairRoots, _ sides: [HairSides], size: Float, seed: UInt32) -> [UInt32] {
-    gathered(GroupKey(hairs: roots, sides: sides, size: size, seed: seed)) {
+  /// The hair in the middle of the clump that each one belongs to. Clumps are about `size` wide and never go across a parting, or from lock to lock.
+  private func groups(_ roots: HairRoots, _ leads: Leads, size: Float, seed: UInt32) -> [UInt32] {
+    let sides = leads.sides
+    return gathered(GroupKey(hairs: roots, sides: sides, size: size, seed: seed, locks: leads.locks)) {
+      if let locks = leads.locks { return Self.split(locks, roots, size: size, seed: seed) }
       let count = min(max(Int(roots.area / (0.866 * size * size)), 1), max(roots.count / 3, 1)), step = max(1, roots.count / (count * 5))
       let some = Array(stride(from: Int(seed) % step, to: roots.count, by: step))
       let middles = HairRoots.spread(some.map { roots.places[$0] }, keep: count, area: roots.area).map { some[$0] }
@@ -314,7 +365,61 @@ public final class GroomCook: @unchecked Sendable {
     }
   }
 
-  private func steps(_ node: GroomTrace, _ roots: HairRoots, _ sides: [HairSides], points: Int, _ order: GroomOrder) throws -> [GroomStep] {
+  /// Clumps of about `size` in every lock: at least one, which is all of it.
+  private static func split(_ locks: HairLocks, _ roots: HairRoots, size: Float, seed: UInt32) -> [UInt32] {
+    filledByLock(locks, roots.count) { all, put in
+      let area = roots.area * Float(all.count) / Float(roots.count), count = min(max(Int((area / (0.866 * size * size)).rounded()), 1), max(all.count / 3, 1))
+      let step = max(1, all.count / (count * 5)), some = stride(from: Int(seed) % step, to: all.count, by: step).map { all[$0] }
+      let firsts = HairRoots.spread(some.map { roots.places[Int($0)] }, keep: count, area: area).map { roots.places[Int(some[$0])] }
+      // Edges that wander, as those of other clumps.
+      let clump = all.map { i -> Int in
+        let p = roots.places[Int(i)], off = SIMD3(cloud(p / size, seed), cloud(p / size, seed &+ 1), cloud(p / size, seed &+ 2)) - 0.5, q = p + 0.8 * size * off
+        return firsts.indices.min { simd_distance_squared(firsts[$0], q) < simd_distance_squared(firsts[$1], q) }!
+      }
+      // So few clumps have to be led from their middles, not from the edge of the lock.
+      var means = [SIMD4<Float>](repeating: .zero, count: firsts.count), middles = [(hair: UInt32, far: Float)](repeating: (0, .infinity), count: firsts.count)
+      for (i, c) in zip(all, clump) { means[c] += SIMD4(roots.places[Int(i)], 1) }
+      for (i, c) in zip(all, clump) {
+        let mean = means[c] / means[c].w, far = simd_distance_squared(roots.places[Int(i)], SIMD3(mean.x, mean.y, mean.z))
+        if far < middles[c].far { middles[c] = (i, far) }
+      }
+      for (i, c) in zip(all, clump) { put(i, middles[c].hair) }
+    }
+  }
+  /// `body` gets the hairs of a lock, and says for each what it is to have.
+  private static func filledByLock(_ locks: HairLocks, _ count: Int, _ body: @Sendable ([UInt32], (UInt32, UInt32) -> Void) -> Void) -> [UInt32] {
+    var out = [UInt32](repeating: 0, count: count)
+    out.withUnsafeMutableBufferPointer { out in
+      let shared = Shared(out)
+      everywhere(locks.members.count, by: 8) { for lock in $0 where !locks.members[lock].isEmpty { body(locks.members[lock]) { shared.all[Int($0)] = $1 } } }
+    }
+    return out
+  }
+
+  /// The hair closest to the root of its first guide, for each hair that follows this guide before others. For a lock the one closest to the guide in its middle.
+  private func groups(_ roots: HairRoots, _ leads: Leads, by set: GuideSet) -> [UInt32] {
+    let guides = set.roots
+    if let locks = leads.locks, let all = set.locks {
+      let middles = set.middles(of: all)
+      return gathered(GroupKey(hairs: roots, sides: leads.sides, size: 0, seed: 0, locks: locks, middles: middles)) {
+        Self.filledByLock(locks, roots.count) { hairs, put in
+          let place = guides.places[middles[Int(locks.of[Int(hairs[0])])]]
+          let middle = hairs.min { simd_distance_squared(roots.places[Int($0)], place) < simd_distance_squared(roots.places[Int($1)], place) }!
+          for i in hairs { put(i, middle) }
+        }
+      }
+    }
+    return gathered(GroupKey(hairs: roots, sides: leads.sides, size: 0, seed: 0, locks: nil, leads: leads.guides)) {
+      var middles = [(hair: UInt32, far: Float)](repeating: (0, .infinity), count: guides.count)
+      for i in 0..<roots.count {
+        let guide = Int(leads.guides[i].x), far = simd_distance_squared(roots.places[i], guides.places[guide])
+        if far < middles[guide].far { middles[guide] = (UInt32(i), far) }
+      }
+      return leads.guides.map { middles[Int($0.x)].hair }
+    }
+  }
+
+  private func steps(_ node: GroomTrace, _ roots: HairRoots, _ leads: Leads, by guides: GuideSet, points: Int, _ order: GroomOrder) throws -> [GroomStep] {
     let mask = try mask([node.inputs["mask"]], order)
     var step = GroomStep(kind: .fill, masks: mask.values(roots), along: mask.along(points: points))
     switch node.kind {
@@ -325,8 +430,12 @@ public final class GroomCook: @unchecked Sendable {
         one.kind = .clump
         one.seed = node.seed &+ UInt32(round)
         one.a = [node.number("tight"), node.number("start"), node.number("shape"), node.number("strays")]
-        one.groups = groups(roots, sides, size: size, seed: one.seed)
-        size *= node.number("shrink")
+        one.b = [leads.locks == nil ? 0 : 1, 0, 0, 0]
+        // The hairs of one guide or lock first, then smaller clumps.
+        if round == 0, node.flag("guides") { one.groups = groups(roots, leads, by: guides) } else {
+          one.groups = groups(roots, leads, size: size, seed: one.seed)
+          size *= node.number("shrink")
+        }
         return one
       }
     case .wave:
@@ -334,7 +443,7 @@ public final class GroomCook: @unchecked Sendable {
       step.kind = .wave
       step.a = [node.number("length") * 0.01, node.number("height") * 0.01, node.number("start") * 0.01, node.number("grow") * 0.01]
       step.b = [node.number("curl"), node.number("vary"), 0, 0]
-      step.groups = groups(roots, sides, size: node.number("lock") * 0.01, seed: node.seed)
+      step.groups = groups(roots, leads, size: node.number("lock") * 0.01, seed: node.seed)
     case .frizz: (step.kind, step.a) = (.frizz, [node.number("height") * 0.001, node.number("length") * 0.01, node.number("start") * 0.01, 0])
     case .strays: (step.kind, step.a) = (.strays, [node.number("share"), node.number("height") * 0.01, node.number("length") * 0.01, 0])
     case .trim:
