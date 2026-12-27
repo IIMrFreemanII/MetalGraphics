@@ -139,8 +139,9 @@ kernel void carrySmoke(In v [[texture(0)]],In s [[texture(1)]],Out o [[texture(2
   float3 low, high;
   sides(v,at,u,low,high);
   int a=w.axis;
-  float room=roomOf(low,high,w), after=room+low[a]-high[a];
-  float4 x=s.read(uint3(at))*room+through(v,s,at,0,low[a],room,w,u)-through(v,s,at,1,high[a],room,w,u);
+  float room=roomOf(low,high,w), after=room+low[a]-high[a], sinks=a==1 ? u.glow.z : 0;
+  // What sinks goes through both sides alike, so no air is squeezed by it. What goes through the floor lies there.
+  float4 x=s.read(uint3(at))*room+through(v,s,at,0,low[a]-sinks,room,w,u)-through(v,s,at,1,high[a]-sinks,room,w,u);
   if(u.fire.w>0) {
     // Heat and gas mix twice as fast as speed does.
     float4 mid=s.read(uint3(at));
@@ -157,6 +158,7 @@ kernel void carrySmoke(In v [[texture(0)]],In s [[texture(1)]],Out o [[texture(2
     int c=u.cells.w;
     if(any((at==0 && !bool3(c&1,c&4,c&16)) || (at==u.cells.xyz-1 && !bool3(c&2,c&8,c&32)))) x/=max(after,1.f);
     x.xy*=u.keep.xy;
+    if(u.glow.w>0) x.y=max(x.y-u.glow.w,0.f);
   }
   o.write(kept(x,at,2+w.turn,u),uint3(at));
 }

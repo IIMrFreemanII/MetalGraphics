@@ -69,6 +69,20 @@ struct CellTiles {
     return (new, gone)
   }
 
+  /// The same blocks for a box that has moved on by so many: they stay where they are in the world and keep their pressure. Those outside of it are gone.
+  func moved(by way: SIMD3<Int>) -> CellTiles {
+    var next = self
+    next.slots = Array(repeating: -1, count: slots.count)
+    next.idle = Array(repeating: 0, count: slots.count)
+    for i in used {
+      let at = place(i) &- way
+      if isInside(at) { (next.slots[index(at)], next.idle[index(at)]) = (slots[i], idle[i]) } else { next.free.append(slots[i]) }
+    }
+    next.used = next.slots.indices.filter { next.slots[$0] >= 0 }
+    next.generation += 1
+    return next
+  }
+
   /// The 27 neighbours of a block, itself among them, as `Near` in Air.metal takes them.
   func neighbours(_ index: Int, _ write: (Int, UInt32) -> Void) {
     let at = place(index)

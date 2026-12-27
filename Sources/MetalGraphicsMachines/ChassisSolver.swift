@@ -890,6 +890,26 @@ final class ChassisSolver {
         ahead: SIMD2(Float(ahead.x), Float(ahead.z)), slides: SIMD2(Float(slides.x), Float(slides.z)))
     }
   }
+  /// The box around each of the frame's solids.
+  private lazy var rooms = spec.solids.compactMap { points in points.first.map { p in (low: points.reduce(p, simd_min), high: points.reduce(p, simd_max)) } }
+  /// What of it is in the way of the air: a box around the frame's solids, and each wheel.
+  func stirs() -> (bodies: [MachineStir.Body], speed: SIMD3<Float>) {
+    pose()
+    func vector(_ p: UnsafeMutablePointer<Double>) -> V3 { V3(p[0], p[1], p[2]) }
+    let q = facing, u = state + oU, v = vector(u + b0), w = vector(u + b0 + 3), here = SIMD3<Double>(state[0], state[1], state[2])
+    func body(_ form: MachineStir.Body.Form, _ at: V3, _ turn: simd_quatd, _ spin: V3) -> MachineStir.Body {
+      let t = (q * turn).normalized
+      return .init(form: form, place: SIMD3<Float>(here + q.act(at)), speed: SIMD3<Float>(q.act(v + simd_cross(w, at))),
+                   turn: simd_quatf(ix: Float(t.imag.x), iy: Float(t.imag.y), iz: Float(t.imag.z), r: Float(t.real)), spin: SIMD3<Float>(q.act(w + spin)))
+    }
+    var bodies = [MachineStir.Body]()
+    for (low, high) in rooms { bodies.append(body(.box(half: SIMD3<Float>((high - low) / 2)), (low + high) / 2, simd_quatd(ix: 0, iy: 0, iz: 0, r: 1), .zero)) }
+    for i in 0..<count {
+      let k = corners[i], p = poses[i], axle = simd_normalize(p.turn * k.axle)
+      bodies.append(body(.wheel(radius: Float(k.tyre.radius), half: Float(max(k.tyre.crown, 0.05))), p.at + p.turn * k.hub, simd_quatd(from: V3(0, 1, 0), to: axle), axle * u[2 * i + 1]))
+    }
+    return (bodies, SIMD3<Float>(q.act(v)))
+  }
   /// A wheel's, an arm's or the rack's place and speed.
   enum Part: Equatable { case wheel(Int), lower(Int), upper(Int), rack }
   func read(_ part: Part) -> (place: Double, speed: Double) {

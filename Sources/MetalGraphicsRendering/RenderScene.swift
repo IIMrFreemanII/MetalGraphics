@@ -151,9 +151,12 @@ public struct SceneAirMark: Codable, Equatable, Hashable, Sendable {
   public var stirs: Bool?
   /// Whether it catches fire.
   public var burns: Bool
-  public init(stirs: Bool? = nil, burns: Bool = false) {
+  /// For ground: whether dust comes up where wheels, feet and falling things meet it. Nil is no.
+  public var dusty: Bool?
+  public init(stirs: Bool? = nil, burns: Bool = false, dusty: Bool? = nil) {
     self.stirs = stirs
     self.burns = burns
+    self.dusty = dusty
   }
 }
 
@@ -343,7 +346,7 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
 public struct RenderScene: Equatable, Sendable {
   public var timing = ShotTiming()
   var rigidPose: SceneRigidPose?
-  /// What its vehicles have left behind: marks on the road, and smoke.
+  /// What its vehicles have left behind: marks on the road.
   public internal(set) var traces = [RoadTraces]()
   /// The hair as it stands now. Never saved: a groom makes it.
   public var hair = [SceneHair]()
