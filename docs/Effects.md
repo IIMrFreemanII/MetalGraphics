@@ -2,10 +2,10 @@
 
 Smoke that flows as air does: it rises where it is warm, drifts with the wind, curls, and goes around things. Fire that burns a
 fuel, as tall, as hot and as restless as measured fires are, and that lights what is around it. Wood that catches fire from it, chars, glows,
-throws embers and burns down to coals.
+throws embers and burns down to coals. Fireballs as wide and as long as measured ones, and sparks that fall and bounce.
 `MetalGraphicsEffects` works out the air on the GPU and holds how an effect is made; it draws nothing.
 `MetalGraphicsRendering` shows smoke and flames, `MetalGraphicsSound` gives fire its roar (`docs/Sound.md`). The plan, with
-explosions and water to come, its reasons and first measurements: `docs/EffectsPlan.md` in the Renderer.
+dust and water to come, its reasons and first measurements: `docs/EffectsPlan.md` in the Renderer.
 
 ## In a scene
 
@@ -76,13 +76,13 @@ app can build its controls from it. A node takes part when wires lead from it to
 
 | Group | Nodes |
 |---|---|
-| Sources | **Point**, **Shape** (a form of its own, or an object of the scene that it follows), **Burner** (fuel, kW, radius, lit or not, for how long), **Burning** (an object that can catch fire, or all that are marked to) |
+| Sources | **Point**, **Shape** (a form of its own, or an object of the scene that it follows), **Burner** (fuel, kW, radius, lit or not, for how long), **Burning** (an object that can catch fire, or all that are marked to), **Burst** (fuel, kilograms, when it goes off, how fast it is thrown apart) |
 | Forces | **Wind**, **Turbulence**, **Objects** (what the smoke flows around) |
 | Solvers | **Air** (cell size, box, floor, cooling, fading) |
-| Particles | **Embers** (how many fly from what glows) |
+| Particles | **Embers** (how many fly from what glows), **Sparks** (how many each source throws, how fast, how large, which way) |
 | Look | **Smoke Look** (colour, density), **Fire Look** (brightness, blue, shimmer, sheets), **Output** |
 
-`EffectGraph.smoke`, `EffectGraph.fire` and `EffectGraph.campfire(wood:lighting:)` are ready to use.
+`EffectGraph.smoke`, `EffectGraph.fire`, `EffectGraph.campfire(wood:lighting:)`, `EffectGraph.explosion` and `EffectGraph.sparks` are ready to use.
 
 ## The solver
 
@@ -123,6 +123,8 @@ so the flame's height, its necking and its puffs come of themselves; none of the
 - **Light:** a fire lights the scene from up to eight places inside its flames, by how bright they are there. With several fires each has
   fewer. In the path tracer light comes from everywhere in them. In the viewport four pixels that lie together on a triangle share the rays that ask for this light
   (`openTo`), and soil, bark and other rough things beside a fire get no traced reflection: next to nothing of it would show, and it took as long as all of the light.
+- **Its own smoke** hides a part of that light. A fireball full of soot shines from its outside, so for each of the eight places the viewport also works out how much gets out
+  through flames and smoke on six ways, in 16 columns through each group of 8 cells, and mixes these by where a thing lies.
 - `state()` also has `burning` (kW), `fuel` (g), `heat` (kJ), the hottest gas (K) and how high the flames reach.
 
 ## Things that burn
@@ -152,6 +154,22 @@ each lie eight layers of wood, thicker the deeper they are, down to six tenths o
 - `state()` has `wood` (the part that is left), `gas` (g/s), `glowing` (m²), `hottestSkin` (K), `embers` and `crackle`, how loud a pop came with this step;
   `EffectTrack.crackled(from:)` gives the pops of a take for `FireTrack` (docs/Sound.md).
 - A step tells the skin where its object is, how it is turned and how it moves (`position`, `rotation`, `velocity`, `spin`), so it may be thrown while it burns.
+
+## Fireballs and sparks
+
+```swift
+let burst = AirSource(shape: .sphere(radius: 1.2), position: [0, 1.3, 0], uneven: 0.5, fuel: 60_000, thrown: 25)
+try air.step(sources: tick <= 2 ? [burst] : [], fuel: .petrol)          // a kilogram in two ticks
+```
+
+- **A fireball is fuel that comes all at once**, thrown apart in lumps (`AirSource.thrown`), and burns as air mixes in: the same solver as for a burner. While there is such a source,
+  and for four seconds after, a tick is up to eight steps, for gas that burns at once swells to seven times its size.
+- The node **Burst** works out the rest from how many kilograms there are: how large the cloud of fuel is, how long it takes to come and how high it is grow with their cube root, as
+  the size of real fireballs does. The room of the effect and its cells grow with it, so that a hundred kilograms take as long to work out as one.
+- **Sparks** (`AirSource.sparks`) are bits of hot metal. The air slows them with the square of their speed, they fall, bounce off things and the floor, cool from yellow to
+  dark red, the larger the slower, and go out. They fly to all sides or one way. A burst throws all of the node **Sparks** at once, other sources so many a second. They need neither fire nor smoke
+  around them, and share the room for 8192 with the embers.
+- **It pushes nothing.** The pressure wave of an explosion is not worked out: objects stay where they are.
 
 ## The picture
 
@@ -208,6 +226,20 @@ wood: [charring](https://link.springer.com/article/10.1007/s10694-018-0787-y), [
 [embers](https://publish.csiro.au/WF/WF23151). Chosen, not measured: how fast wood turns to gas at a heat (within what gives the numbers above), 35 W/m²K from flames to skin,
 how much longer char lasts among other coals, what bark adds, and how many embers fly. How hot these are follows from the heat that burning char gives and loses in moving air.
 
+| Fireball | Width, by 5.8·m^⅓ m | 95% burnt after, by 1.07·m^0.181 s |
+|---|---|---|
+| 0.31 kg of petrol | 3.2 m, 3.9 m | 0.77 s, 0.87 s |
+| 1 kg of petrol | 4.8 m, 5.8 m | 0.96 s, 1.07 s |
+| The same in cells of 10 cm, not 18 | 4.8 m | 0.83 s |
+| 1 kg of propane | 4.9 m, 5.8 m | 1.04 s, 1.07 s |
+| 6.2 kg of petrol | 8.8 m, 10.7 m | 1.58 s, 1.49 s |
+| 279 kg of propane, against a trial with as much | 38.6 m, measured 35.0 and 40.7 m | 3.5 s, seen for 3.0 and 3.8 s |
+
+The width is that of a circle as large as the area seen from the side inside of the line where some 40 kW come off a square metre, as the trials measured it. The tests allow 25%.
+Sources: the review [RR1185](https://www.hse.gov.uk/research/assets/docs/rr1185.pdf) for both formulas, of which that for the time comes from fireballs of 0.31 to 6.2 kg, and
+[the trial](https://www.icheme.org/media/10224/xv-paper-09.pdf). How fast the fuel is thrown, how large its cloud is and how long it takes to come were chosen so that these come out.
+How fast sparks cool and how much they bounce are chosen, not measured.
+
 | Picture | Result |
 |---|---|
 | A slab of smoke against Beer's law | path tracer within 0.4%, viewport within 1% |
@@ -234,6 +266,7 @@ how much longer char lasts among other coals, what bark adds, and how many ember
 | A step with fire, for each million cells | 1.9 to 2.0 ms |
 | Viewport, 1600 × 1000 | 0.4 ms without a fire, 3.6 ms with one that stands still, 5.5 ms while it burns |
 | The ready campfire in an app's viewport of 1920 × 1080, a release build | 2.6 ms a step, and 7.2 ms for a picture: 3.6 ms of it are all surfaces with the light on them. At 60 pictures a second that is 12.3 of 16.7 ms |
+| The ready explosion there, 1 kg of petrol | about 10 ms a step in its first tenth of a second, then 3 to 5 ms; 5 to 6 ms for a picture |
 | Packing a picture of a fire, 124 bricks of smoke and 75 of flames | 33 MB to 3.2 MB, at 1.5 GB/s; unpacked at 7.6 GB/s |
 | Keeping a whole air of 56 MB | 2 ms, and 4 ms of the GPU; going back to it 2 ms and 11 ms of the GPU |
 
@@ -242,8 +275,8 @@ how much longer char lasts among other coals, what bark adds, and how many ember
 - A mesh can only be in the way as a `SolidField`, for which it must be closed, though its pieces may lie in each other. What is thinner than two of its cells is lost.
 - The viewport's mirrors and glass do not show smoke and flames: a fire in them is a soft bright spot. The path tracer's show both.
 - In very dense smoke (8 g/m³) the viewport is up to about 22% off the path tracer.
-- The path tracer's denoiser knows nothing of smoke. It smooths smoke before the sky and leaves its grain before things, so a line shows between the two. A still or a film with
-  smoke looks better without it and with more samples: the campfire at 1920 × 1080 takes 1024.
+- The path tracer's denoiser knows nothing of smoke. It smooths smoke before the sky and leaves its grain before things, so a line shows between the two, and
+  dark smoke before a fireball gets blue and green specks. A still or a film with smoke looks better without it and with more samples: the campfire at 1920 × 1080 takes 1024.
 - A step takes more than the 2 ms for each million cells that the plan asked for when 256 cells a side are all in use.
 - It needs Metal 4.
 - Smoke that is moved for an open shutter stays in the bricks it had: what would leave them is cut off, which shows only if it goes more than a few cells.
@@ -271,10 +304,19 @@ Of things that burn:
 - An ember can be up to a third too bright or too dark in the viewport, which has one ray for each pixel.
 - At most 262,144 points of skin and 2048 embers for each effect.
 
+Of fireballs and sparks:
+
+- In the viewport the light of a ball full of soot is 5 to 25% too bright. Where one side of it has burnt out, that side is not as dark as it should be: up to a fifth of the bright side
+  instead of a tenth.
+- Fireballs of a few kilograms are about a fifth narrower than the formula says.
+- No pressure wave, no push on objects, no shock in the picture.
+- Sparks throw no light on what is around them, and do not split.
+- At most 2048 sparks and embers are shown at once.
+
 ## Tests
 
 `MetalGraphicsEffectsTests` (`AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter,
-`EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`, `BurningTests` for what burns),
+`EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`, `BurningTests` for what burns, `ExplosionTests` for fireballs and sparks),
 `MetalGraphicsRenderingTests.BurningGPUTests` (char, glow, coals, embers and shimmer against what is right),
 `MetalGraphicsRenderingTests.AirSmokeGPUTests` (slabs, white smoke in even light that cannot be seen, shadows, hiding,
 clicks) and `MetalGraphicsRenderingTests.AirFireGPUTests` (glow, light on a wall, viewport against path tracer).

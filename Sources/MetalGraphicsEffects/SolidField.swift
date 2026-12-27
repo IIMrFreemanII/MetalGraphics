@@ -26,13 +26,18 @@ public final class SolidField: Equatable, Sendable {
   let textures = GridTextures()
 
   /// `positions` in metres, three of `indices` for each triangle. The cells get larger than asked for where there would be more than `most` of them.
-  public init(positions: [SIMD3<Float>], indices: [UInt32], cell wanted: Float, most: Int = SolidField.most) throws {
+  /// With `part` the grid is only around what of the thing is between these two corners; what is further away counts for what is inside.
+  public init(positions: [SIMD3<Float>], indices: [UInt32], cell wanted: Float, most: Int = SolidField.most, part: (low: SIMD3<Float>, high: SIMD3<Float>)? = nil) throws {
     guard indices.count >= 12, indices.count % 3 == 0, indices.allSatisfy({ $0 < positions.count }) else { throw EffectError("That is no solid thing.") }
     guard wanted > 0, positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { throw EffectError("That is no solid thing.") }
     var low = SIMD3<Float>(repeating: .infinity), high = -low, reach: Float = 0
     for i in indices {
       let p = positions[Int(i)]
       (low, high, reach) = (simd_min(low, p), simd_max(high, p), max(reach, simd_length(p)))
+    }
+    if let part {
+      (low, high) = (simd_max(low, part.low), simd_min(high, part.high))
+      guard all(low .< high) else { throw EffectError("There is nothing of that thing here.") }
     }
     var cell = wanted, count = SIMD3<Int>.one
     while true {

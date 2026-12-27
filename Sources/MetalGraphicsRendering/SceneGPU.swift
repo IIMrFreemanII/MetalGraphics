@@ -385,7 +385,7 @@ public final class SceneGPU {
     if let error = failure.withLock({ $0 }) { throw RenderFailure(error) }
     return withExtendedLifetime(depths) {
       let values = depths.contents().assumingMemoryBound(to: UInt32.self)
-      return scene.objects.indices.filter { values[$0] != .max && scene.objects[$0].effect == nil && !hidden.contains(scene.objects[$0].id) }
+      return scene.objects.indices.filter { values[$0] != .max && !scene.objects[$0].isStandIn && !hidden.contains(scene.objects[$0].id) }
         .sorted { values[$0] < values[$1] }.map { owners[scene.objects[$0].id] ?? scene.objects[$0].id }
         // An object and what stands on it are one.
         .reduce(into: []) { if owners.isEmpty || !$0.contains($1) { $0.append($1) } }
@@ -883,8 +883,11 @@ public final class SceneGPU {
       scene.objects = [Self.nothing]
       options.hidden.insert(Self.nothing.id)
     }
-    // An effect shows what it makes, not the shape that stands for it.
-    for object in scene.objects where object.effect != nil { options.hidden.insert(object.id) }
+    // Hair is hidden with what it grows on.
+    var bald = options.hidden
+    for object in scene.objects { if let groom = object.groom, options.hidden.contains(groom.on) { bald.insert(object.id) } }
+    // An effect shows what it makes and hair itself, not the shape that stands for them.
+    for object in scene.objects where object.isStandIn { options.hidden.insert(object.id) }
     options.hidden.formUnion(scene.hiddenByOperations)
     // Copies are hidden, selected and pointed at with the object they stand on.
     let owners: [UUID: UUID]
@@ -933,7 +936,7 @@ public final class SceneGPU {
     let nothing = keys.allSatisfy { options.hidden.contains($0.id) }
     // Only the path tracer meets hair with rays.
     let hairs = options.shading == .lit && options.studio.mode == .pathTraced
-      ? Array(scene.hair.lazy.filter { !options.hidden.contains($0.id) }.prefix(HairStore.most)) : []
+      ? Array(scene.hair.lazy.filter { !bald.contains($0.id) }.prefix(HairStore.most)) : []
     let hairMoved = hairs.count != tracedHair.count || !zip(hairs, tracedHair).allSatisfy { $0.strands == $1.strands && $0.place == $1.place }
     let active = !keys.isEmpty && (options.shading.inspection || options.studio.mode != .classic || scene.needsStudio)
     if options.shading != .lit || !options.studio.denoise || options.studio.mode != .pathTraced || denoiser?.size != pixelSize {
@@ -964,7 +967,7 @@ public final class SceneGPU {
     settings.exposure = 0
     settings.tone = .classic
     let blends = blending && !topologyChanged && !posed && lastScene != nil
-    if options.shading != .lit || !active || settings != lastSettings || (!blends && (lastScene != scene || lastCamera != camera)) || hiddenChanged || lastSize != pixelSize {
+    if options.shading != .lit || !active || settings != lastSettings || (!blends && (lastScene != scene || lastCamera != camera || hairMoved)) || hiddenChanged || lastSize != pixelSize {
       sampleCount = 0
       mirrorRested = !changing
       mirrorTurns = 0
@@ -1605,7 +1608,9 @@ public final class SceneGPU {
   private func pieces(of color: any MTLTexture) -> Int {
     if let inPieces { return inPieces }
     let last = timing.withLock { $0.milliseconds } ?? 0
-    return min(max(Int((last / 4).rounded(.up)), color.width * color.height / 400_000 + 1), 64)
+    // Light goes from hair to hair for a dozen milliseconds, and every piece waits for its last ray: small ones would leave the GPU idle.
+    let most = tracedHair.isEmpty ? 64 : min(color.width * color.height / 50_000 + 1, 64)
+    return min(max(Int((last / 4).rounded(.up)), color.width * color.height / 400_000 + 1), most)
   }
   /// Where the pieces begin: every eighth row of a picture.
   private func rows() throws -> any MTLBuffer {
@@ -1640,7 +1645,7 @@ public final class SceneGPU {
       slot.use(flares[i]!.flares)
     }
     if !flares.isEmpty {
-      if torches == nil { torches = device.makeBuffer(length: (2 * Self.mostAirs + FlareLight.most) * 32, options: .storageModePrivate) }
+      if torches == nil { torches = device.makeBuffer(length: (2 * Self.mostAirs + FlareLight.most) * 64, options: .storageModePrivate) }
       guard let torches else { throw RenderFailure("There is no memory for the light of the flames.") }
       slot.use(torches)
       config.torches = torches.gpuAddress

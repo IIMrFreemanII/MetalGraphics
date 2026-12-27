@@ -139,6 +139,30 @@ final class AirFireGPUTests: XCTestCase {
     }
   }
 
+  /// A ball full of hot soot and the smoke that this is shines from its outside: what is around it gets as much light as in the path tracer. So it does when half of it has burnt out.
+  func testAFireballShinesFromItsOutside() throws {
+    stage.camera = OrbitCamera(target: [0, -0.5, 0], distance: 4.2, yaw: 0.3, pitch: 0.5)
+    let things = [thing(.plane, [0, -1, 0], [12, 1, 12], [0.6, 0.55, 0.5])]
+    for (name, burns) in [("whole", { _ in true }), ("half", { $0.x < 0 })] as [(String, (SIMD3<Float>) -> Bool)] {
+      for soot in [1, 4] as [Float] {
+        func inside(_ p: SIMD3<Float>) -> Float { simd_smoothstep(0.62, 0.55, simd_length(p - [0, -0.35, 0])) }
+        var ball = try fire(FireLook(brightness: 0.02, blue: 0), smoke: { soot * inside($0) }) { [1700, burns($0) ? soot * inside($0) : 0, 0] }
+        ball.look = SmokeLook(color: .init(repeating: 0.2))
+        let view = try stage.picture(scene([ball], things), name: "ball-view-\(name)-\(soot)")
+        _ = try stage.picture(scene([ball], things), .pathTraced, samples: 300, name: "ball-path-\(name)-\(soot)")
+        var seen: [String: Float] = [:]
+        for (place, x, y) in [("front", 70..<90, 100..<115), ("left", 8..<28, 60..<75), ("right", 132..<152, 60..<75)] {
+          let v = shown(view, x, y).x, p = try traced(x, y).x
+          print("MEASURED fireball \(name), \(soot) g/m³, \(place): viewport \(v), path tracer \(p), \(v / p)")
+          seen[place] = v
+          // On its burnt out side it is dark, which the viewport knows only roughly.
+          if name == "whole" || place == "left" { XCTAssertEqual(v / p, 1.05, accuracy: 0.2, "\(name), \(soot), \(place)") }
+        }
+        if name == "half" { XCTAssertLessThan(seen["right"]!, 0.25 * seen["left"]!, "\(soot)") }
+      }
+    }
+  }
+
   /// Pixels that lie together share the rays that ask for the light of a fire. On a floor of triangles smaller than a pixel they give the light and the shadows of one of two.
   func testFineTrianglesAreLitAsLargeOnesAre() throws {
     stage.camera = OrbitCamera(target: [0, -0.6, 0], distance: 3, yaw: 0.3, pitch: 0.6)

@@ -72,7 +72,7 @@ struct FlareLight {
 
   init?(_ cells: SIMD3<Int>, device: any MTLDevice) {
     let blocks = cells / 32, count = blocks.x * blocks.y * blocks.z
-    guard let flares = device.makeBuffer(length: (2 + 65 * count + 512 * count) * 4, options: .storageModePrivate) else { return nil }
+    guard let flares = device.makeBuffer(length: (2 + (65 + 2048) * count) * 4, options: .storageModePrivate) else { return nil }
     (self.cells, self.flares) = (cells, flares)
   }
   /// How many balls each of so many fires gets.

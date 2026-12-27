@@ -34,6 +34,7 @@ So a file says `import simd` everywhere.
 | `SceneGPU.selectThrough` | `OrbitCamera.selectThrough`, on the processor; a test holds the two together |
 | Kernels in Metal | The same text, given to `kernelMachine`, which the app sets. `SwiftCUDA`'s `MetalKernels` compiles it for NVIDIA GPUs. Without one: `ComputeError` |
 | `SurfaceCompute`, `SparseSystem` on the GPU or by `Accelerate` | on the processor |
+| The hairs of a groom, `GroomCook(on:)` | `GroomCook()`: on the processor, by the Swift that the tests hold the shaders to |
 | Raised letters by Core Text | from a TrueType file, JetBrains Mono, as long as the Mac's |
 | Recipes as Swift, which an app compiles while it runs | not there: it takes a compiler. Saved ones and their sliders work |
 | Smoke and fire of `MetalGraphicsEffects` | the same Swift and the same shaders. `Packages/LinuxSupport` ▸ `MetalStandIn` has the few of Metal's names that they use as protocols, and the app says what is behind them: `standInDevice.set { … }`, with `SwiftCUDA`'s `MetalDevice`. Without one: `EffectError` |

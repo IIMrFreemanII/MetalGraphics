@@ -79,18 +79,22 @@ extension ModelAnimator {
         RigPart(name, h + q.act(center * size), dims * size, color, 0, .sphere),
         orientation: rotation, metal: 0, roughness: 0.55)
     }
-    detail("Crown", [0, 0.085, -0.025], [0.251, 0.154, 0.279], hair)
-    detail("Chignon", [0, 0.095, -0.124], [0.164, 0.152, 0.143], hair)
-    detail("Tie", [0, 0.055, -0.151], [0.142, 0.035, 0.081], [0.87, 0.49, 0.17])
+    if c.cap == true {
+      detail("Crown", [0, 0.085, -0.025], [0.251, 0.154, 0.279], hair)
+      detail("Chignon", [0, 0.095, -0.124], [0.164, 0.152, 0.143], hair)
+      detail("Tie", [0, 0.055, -0.151], [0.142, 0.035, 0.081], [0.87, 0.49, 0.17])
+    }
     let lid = max(0.028, 1 - c.blink)
     for i in 0...1 {
       let k: Float = i == 0 ? -1 : 1
       detail("Ear\(i)", [0.115 * k, -0.027, -0.002], [0.035, 0.068, 0.04], skin, k * -0.22)
       detail("Stud\(i)", [0.123 * k, -0.052, 0.012], [0.012, 0.013, 0.012], [0.98, 0.66, 0.21])
-      detail("Temple\(i)", [k * 0.088, 0.049, -0.01], [0.079, 0.137, 0.208], hair, k * 0.22)
-      detail(
-        "Sweep\(i)", [i == 0 ? -0.043 : 0.066, 0.089, 0.069], [i == 0 ? 0.17 : 0.112, 0.07, 0.124],
-        hair, -k * 0.46)
+      if c.cap == true {
+        detail("Temple\(i)", [k * 0.088, 0.049, -0.01], [0.079, 0.137, 0.208], hair, k * 0.22)
+        detail(
+          "Sweep\(i)", [i == 0 ? -0.043 : 0.066, 0.089, 0.069], [i == 0 ? 0.17 : 0.112, 0.07, 0.124],
+          hair, -k * 0.46)
+      }
       let yaw = 0.345 * k
       detail(
         "Brow\(i)", [0.048 * k, 0.019 + 0.011 * c.brow, 0.125], [0.061, 0.009, 0.012], hair,

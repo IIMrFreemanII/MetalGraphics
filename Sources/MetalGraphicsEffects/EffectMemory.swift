@@ -43,6 +43,12 @@ public struct AirName: Hashable, Sendable {
       b.add(s.shape, s.position, s.rotation)
       for x in [s.smoke, s.heat, s.uneven, s.fuel, s.isLit ? 1 : 0] { b.add(x) }
       b.add(s.speed)
+      // Without them the name is what it was before there were any.
+      if s.thrown > 0 { b.add(s.thrown) }
+      if let k = s.sparks {
+        for x in [k.rate, k.speed, k.spread, k.size] { b.add(x) }
+        b.add(k.way)
+      }
     }
     for o in input.obstacles {
       b.add(o.shape, o.position, o.rotation)

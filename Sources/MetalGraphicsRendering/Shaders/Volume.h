@@ -83,6 +83,8 @@ static Flame flame(device const Volume& v,float3 p) {
  float sheet=gathers(is.w,v.size.w), dark=sheet*max(is.y,0.f)*SOOT;
  return {v.flame.x*(dark*glowing(1000*is.x/max(is.y,1e-6f))+v.flame.y*sheet*max(is.z,0.f)*float3(0.0015f,0.005f,0.02f)),dark};
 }
+// How much of the light that smoke stops is lost: what its grains only turn aside comes out all the same.
+static float swallows(device const Volume& v) { return 1-(v.look.x+v.look.y+v.look.z)/3; }
 // How much of its light gets out of something at once, on average, if it takes away `depth` of it on the way through.
 static float escapes(float depth) { return depth<1e-3f ? 1-0.5f*depth : (1-exp(-depth))/depth; }
 
@@ -242,8 +244,11 @@ static float soots(device const Volume* volumes,uint count,float3 o,float3 d,flo
 }
 
 // How the brightness of a volume's flames is shared out: `flares` has first that of all of it and that of all volumes together, then for each block that
-// of it and of those before it, then for each group of 8 cells that of it and of those before it in its block. After these come four numbers for each
-// group, the light that it sends out in each direction and how much its soot takes away on a metre, and four more with only what gets out of the flames.
+// of it and of those before it, then for each group of 8 cells that of it and of those before it in its block. After these come `OUT` numbers for each
+// group: the light that it sends out in each direction, and from the fifth on along x, y and z how much light gets through it, how much with its smoke, and
+// how much of its own gets out of it, and how much with its smoke. Then `OUT` more: the light that gets out of all flames, and from the fifth on how much
+// that is on each of the six ways out, and how much of it gets out of the smoke as well.
+constant uint OUT=16;
 struct Shares { uint3 blocks; uint many,block,group; };
 static Shares sharesOf(device const Volume& v,uint3 g) {
  uint3 n=v.cells.xyz/32, b=g/4, c=g%4;
@@ -351,10 +356,11 @@ static Cloud crosses(device const Volume* volumes,uint count,float3 o,float3 d,f
  return c;
 }
 // How much light gets through on a way, as the viewport works it out: in texels as large as its steps. These are even, or with `grows` (how
-// many texels the first is) ever longer, for a way that begins in the smoke. With `within` it is for the light of flames in smoke of their own: what
-// its grains only turn aside comes out all the same, so that just what they swallow is lost.
-static float veil(device const Volume* volumes,uint count,float3 o,float3 d,float far,float grows=0,bool within=false) {
+// many texels the first is) ever longer, for a way that begins in the smoke. How much there is
+// of the volume `own` is told apart, in `mine`: the light of flames in smoke of their own gets out in other ways too.
+static float veil(device const Volume* volumes,uint count,float3 o,float3 d,float far,float grows,uint own,thread float& mine) {
  float sum=0;
+ mine=0;
  for(uint i=0;i<count;i++) {
   device const Volume& v=volumes[i];
   Wade w;
@@ -369,9 +375,13 @@ static float veil(device const Volume* volumes,uint count,float3 o,float3 d,floa
    t+=part;
    if(grows>0) step*=1.3f;
   }
-  if(within && v.flame.x>0) sum=before+(sum-before)*(1-(v.look.x+v.look.y+v.look.z)/3);
+  if(i==own) { mine=sum-before; sum=before; }
  }
  return exp(-sum);
+}
+static float veil(device const Volume* volumes,uint count,float3 o,float3 d,float far,float grows=0) {
+ float mine;
+ return veil(volumes,count,o,d,far,grows,~0u,mine);
 }
 // How far hot air turns a ray from its way, in radians, on average `where` metres from its start. Light goes a little faster where air is thinner, so it turns
 // towards the colder side.

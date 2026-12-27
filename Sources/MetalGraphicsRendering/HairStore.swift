@@ -82,3 +82,7 @@ final class HairStore {
     return buffer
   }
 }
+
+extension GroomRoom {
+  public convenience init(on device: any MTLDevice) throws { self.init(try GroomCook(on: device)) }
+}

@@ -153,8 +153,9 @@ let package = Package(
     .testTarget(name: "MetalGraphicsSoundTests", dependencies: ["MetalGraphicsSound", "MetalGraphicsMachines"], swiftSettings: swiftSettings),
     // Hair: the strands, the groom that grows them and what moves them, on the GPU. No drawing code: the scene
     // renderer draws and traces the strands. Optimised in debug builds, as the machines are. docs/Hair.md.
-    .target(name: "MetalGraphicsHair", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
-    .testTarget(name: "MetalGraphicsHairTests", dependencies: ["MetalGraphicsHair"], swiftSettings: swiftSettings),
+    .target(name: "MetalGraphicsHair", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], exclude: ["Shaders", "Headless"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
+            plugins: ["MetalShaders"]),
+    .testTarget(name: "MetalGraphicsHairTests", dependencies: ["MetalGraphicsHair", "MetalGraphicsNodes"], exclude: ["Headless"], swiftSettings: swiftSettings),
     // Effects: air that carries smoke, worked out on the GPU, and the graphs that describe effects. No drawing code: the
     // scene renderer draws and traces what comes out. Optimised in debug builds, as the machines are. docs/Effects.md.
     .target(name: "MetalGraphicsEffects", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], exclude: ["Shaders", "Headless"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
@@ -370,7 +371,7 @@ let headless = Context.environment["MG_HEADLESS"] == "1"
 if headless {
   /// The targets there are then, with their files that are left out.
   var left: [String: [String]] = [
-    "AppGraph": [], "MetalGraphicsMachines": [], "MetalGraphicsNodes": [], "MetalGraphicsMeshlets": [], "MetalGraphicsHair": [], "MetalGraphicsGeometry": [],
+    "AppGraph": [], "MetalGraphicsMachines": [], "MetalGraphicsNodes": [], "MetalGraphicsMeshlets": [], "MetalGraphicsHair": ["GroomGPU"], "MetalGraphicsGeometry": [],
     "MetalGraphicsAutomationProtocol": ["AgentToolBridge", "AgentToolPublishing", "AutomationChildEnvironment", "AutomationLauncher", "AutomationSocket", "ImageComparison", "SessionFolders"],
     "MetalGraphicsPhysics": ["MetalExecutor", "KernelProgram"],
     "MetalGraphicsQuads": ["SparseSystem"],
@@ -384,7 +385,7 @@ if headless {
   /// The tests that are there then, with their files that are left out. `Tools/headless.py test` runs them.
   let tests: [String: [String]] = [
     "AppGraphTests": [], "MetalGraphicsMachinesTests": [], "MetalGraphicsGeometryTests": [], "MetalGraphicsQuadsTests": [],
-    "MetalGraphicsSoundTests": ["MovieFileTests", "SoundOutputTests"], "MetalGraphicsHairTests": ["HairFibreTests"], "MetalGraphicsEffectsTests": [],
+    "MetalGraphicsSoundTests": ["MovieFileTests", "SoundOutputTests"], "MetalGraphicsHairTests": ["HairFibreTests", "NewCook"], "MetalGraphicsEffectsTests": [],
   ]
   left.merge(tests) { a, _ in a }
   package.targets.removeAll { left[$0.name] == nil }

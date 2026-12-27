@@ -29,6 +29,23 @@ Smoke and fire are worked out there too, by the same code: `MetalStandIn` has th
 New for all: `StudioSettings.quality` says what a path traced picture is for. `SceneGPU` draws the same for both that it has, `reference` and `final`. `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
 on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers.
 
+### Fireballs and sparks
+
+`AirSource.thrown` throws fuel apart as an explosion does, and `AirSource.sparks` (`AirSparks`) lets sparks fly that fall, bounce and cool. The nodes **Burst** and **Sparks**,
+and the ready graphs `EffectGraph.explosion` and `EffectGraph.sparks`; `EffectRecipe.sparks`, and `starts` and `thrown` of its sources. Pictures that an
+`EffectStore` kept are worked out anew. In the viewport a fire full of soot now lights what is around it from its outside, as in the path tracer: before,
+its own smoke swallowed nearly all of that. `docs/Effects.md` ▸ Fireballs and sparks.
+
+**Breaking:** `EffectNodeKind` has the new cases `burst` and `sparks`, which a `switch` over it has to name.
+
+### Hair that grows on an object
+
+`SceneObject.groom` (`SceneGroom`) plants and styles hair on another object by a graph of nodes, and `GroomRoom` works it out and takes it along
+with a pose. The object that has it is a stand-in, as one with an effect is (`isStandIn`): an app that skips effects somewhere skips it there too.
+A scene with a groom has version 10; others are as before. `docs/Hair.md`.
+
+**Breaking:** `SecondaryControls(.portrait)` no longer brings a cap of hair and ribbons: give the person a groom. The people of a crowd keep theirs.
+
 ### Materials for a path tracer elsewhere
 
 `SceneMaterial.program(driven:)` gives the steps that the shader runs for a material's patterns, coat, grain and frost (`MaterialStep`), for a renderer

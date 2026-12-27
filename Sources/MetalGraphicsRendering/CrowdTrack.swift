@@ -114,6 +114,7 @@ public final class CrowdTrack {
     var g = GeneratorInstance(
       def, overrides: ["Head": 0.87, "Arms": 1.045, "Legs": 1.055, "Torso": 1.05, "Width": 1.025])
     g.secondary = SecondaryControls(.portrait)
+    g.secondary?.cap = true
     g.dynamics = BodyDynamics()
     g.body = BodyControls()
     return (g, try def.geometry.mesh(overrides: g.overrides))
