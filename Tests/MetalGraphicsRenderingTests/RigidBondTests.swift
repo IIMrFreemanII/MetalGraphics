@@ -116,6 +116,23 @@ final class RigidBondTests: XCTestCase {
     XCTAssertGreaterThan(simd_length(try world.evaluate(at: 610).bodies[8].velocity), 1)
   }
 
+  /// Something that acts on what it finds breaks what is held together, and wakes what sleeps.
+  func testWhatActsOnThemWhileTheyLie() throws {
+    let world = try RigidWorld([floor] + held(boxes([0, 0.2, 0]), 1))
+    func kick(_ tick: Int, _ impulse: SIMD3<Float>) throws {
+      try world.control(at: tick, reading: Array(1...8)) { poses in poses.indices.map { ($0 + 1, RigidImpulse(tick: tick, impulse: impulse)) } }
+    }
+    try kick(20, [0, 0.4, 0])   // each of half a kilogram
+    XCTAssertNil(world.broken(world.bonds[0]))
+    try kick(60, [0, 1, 0])
+    XCTAssertGreaterThan(try world.evaluate(at: 61).bodies[3].velocity.y, 1.5)
+    XCTAssertEqual(world.broken(world.bonds[0]), 60)
+    XCTAssertTrue(try world.evaluate(at: 599).bodies[1...8].allSatisfy { $0.velocity == .zero })
+    try kick(600, [0, 1, 0])
+    XCTAssertGreaterThan(try world.evaluate(at: 601).bodies[3].velocity.y, 1.5)
+    XCTAssertThrowsError(try world.control(at: 601, reading: [0]) { _ in [(0, RigidImpulse(tick: 601, impulse: [0, 1, 0]))] }, "The floor has no mass.")
+  }
+
   func testWhatIsWrong() throws {
     XCTAssertFalse(RigidSettings.valid(bond: -1))
     XCTAssertTrue(RigidSettings.valid(bond: 2))

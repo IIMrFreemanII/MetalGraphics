@@ -76,7 +76,7 @@ app can build its controls from it. A node takes part when wires lead from it to
 
 | Group | Nodes |
 |---|---|
-| Sources | **Point**, **Shape** (a form of its own, or an object of the scene that it follows), **Burner** (fuel, kW, radius, lit or not, for how long), **Burning** (an object that can catch fire, or all that are marked to), **Burst** (fuel, kilograms, when it goes off, how fast it is thrown apart) |
+| Sources | **Point**, **Shape** (a form of its own, or an object of the scene that it follows), **Burner** (fuel, kW, radius, lit or not, for how long), **Burning** (an object that can catch fire, or all that are marked to), **Burst** (fuel, kilograms, when it goes off, how hard it pushes loose things, how fast it is thrown apart) |
 | Forces | **Wind**, **Turbulence**, **Objects** (what the smoke flows around) |
 | Solvers | **Air** (cell size, box, floor, cooling, fading) |
 | Particles | **Embers** (how many fly from what glows), **Sparks** (how many each source throws, how fast, how large, which way) |
@@ -169,7 +169,10 @@ try air.step(sources: tick <= 2 ? [burst] : [], fuel: .petrol)          // a kil
 - **Sparks** (`AirSource.sparks`) are bits of hot metal. The air slows them with the square of their speed, they fall, bounce off things and the floor, cool from yellow to
   dark red, the larger the slower, and go out. They fly to all sides or one way. A burst throws all of the node **Sparks** at once, other sources so many a second. They need neither fire nor smoke
   around them, and share the room for 8192 with the embers.
-- **It pushes nothing.** The pressure wave of an explosion is not worked out: objects stay where they are.
+- **Push** throws loose things, by a simple rule and for the look alone: the pressure wave of an explosion is not worked out. The air has no part in it. `EffectGraph.pushes` says when, where,
+  how fast and how far, `ScenePush.all(in:)` gives those of a scene, and `MachineBurst.knock` what each thing gets: up to `speed` for a light one right beside it, half for one with 75 kg behind each
+  square metre it shows (a wooden crate half a metre wide), and less with the distance, to nothing at `reach`: a quarter of it is left halfway. Things around a vehicle get it from its machine (`MachineWorld.bursts`). For
+  those of a `RigidWorld`, an app gives it with `control(at:reading:)` at the push's tick, so that it meets them where they are by then.
 
 ## The picture
 

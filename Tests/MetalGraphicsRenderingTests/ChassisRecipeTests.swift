@@ -414,8 +414,27 @@ final class ChassisRecipeTests: XCTestCase {
     flat.transform.scale.y = 1e-7
     XCTAssertThrowsError(try SceneSurroundings(of: first, in: [first, flat]).validate()) { XCTAssertTrue($0.localizedDescription.contains("flat"), $0.localizedDescription) }
 
+    // An explosion of the scene, seen from a vehicle that is turned and twice as large. It counts only where something is loose.
+    var fire = SceneObject(shape: .cube, name: "fire", transform: .init(position: [3, 1, 0], rotation: [0, 90, 0], scale: [2, 2, 2]))
+    fire.effect = .explosion
+    try fire.effect!.set("burst", "offset", .vector([1, 0, 0]))
+    let push = try XCTUnwrap(ScenePush.all(in: all + [fire]).first)
+    XCTAssertEqual(push.tick, 60)
+    XCTAssertLessThan(simd_distance(push.burst.place, [3, 1, -2]), 1e-6)
+    XCTAssertEqual([push.burst.speed, push.burst.reach], [20, 16])
+    XCTAssertTrue(SceneSurroundings(of: first, in: [first, slab, fire]).bursts.isEmpty)
+    XCTAssertEqual(SceneSurroundings(of: first, in: all + [fire]).bursts, [push.burst])
+    let large = SceneTransform(position: [1, 1, 0], rotation: [0, 90, 0], scale: [2, 2, 2])
+    let inside = try XCTUnwrap(VehiclePlace(root: large, drawn: Frame(.zero, degrees: .zero)).world(SceneSurroundings(of: first, in: all + [fire]))?.bursts.first)
+    XCTAssertLessThan(simd_distance(inside.place, [1, 0, 1]), 1e-6)
+    XCTAssertEqual([inside.time, inside.speed, inside.reach], [0.5, 10, 8])
+
     // Only what the machine feels makes it begin again.
     let pose = try AssemblyPose(first.assembly!, root: first, among: a)
+    XCTAssertFalse(pose.fits(SceneSurroundings(of: first, in: all + [fire]), at: first.transform))
+    var brighter = fire
+    try brighter.effect!.set("fireLook", "brightness", .number(2))
+    XCTAssertEqual(SceneSurroundings(of: first, in: all + [brighter]), SceneSurroundings(of: first, in: all + [fire]))
     var painted = all
     painted[2].color = [1, 0, 0]
     plain.transform.position.x = 4

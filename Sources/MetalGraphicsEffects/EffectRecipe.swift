@@ -23,6 +23,15 @@ public struct EffectRecipe: Equatable, Sendable {
     /// How fast its gas is thrown apart, in m/s, as in `AirSource`. 0 for all but a burst.
     public var thrown: Float = 0
   }
+  /// What a burst does to loose things around it. The air knows nothing of it: who moves the things of a scene throws them.
+  public struct Push: Equatable, Sendable {
+    /// The second at which it goes off.
+    public var time: Float
+    /// Around the effect's own place, before it is moved or turned: where its fuel lies, on the ground under the middle of the fireball.
+    public var offset: SIMD3<Float>
+    /// What a light thing right beside it gets, in m/s, and how far off there is nothing left of it, in metres.
+    public var speed, reach: Float
+  }
   /// The sparks that each source throws.
   public struct Sparks: Equatable, Sendable {
     /// How many: all at once from a burst, in a second from others.
@@ -45,6 +54,8 @@ public struct EffectRecipe: Equatable, Sendable {
   public var floor: Bool
   public var sources: [Source]
   public var burning: [Burning] = []
+  /// One for each burst with a Push above 0.
+  public var pushes: [Push] = []
   /// How many embers fly from what burns, 1 as usual. None without an Embers node between Air and Output.
   public var embers: Float = 0
   /// Nil without a Sparks node between Air and Output.
@@ -71,6 +82,12 @@ extension EffectGraph {
   }
   /// Whether there is no smoke, fire or spark to be seen of it yet, as while it is being made: it has no recipe then.
   public var showsNothing: Bool { !looks.contains { $0.kind == .smokeLook || $0.kind == .fireLook || $0.kind == .sparks } }
+
+  /// What its bursts do to loose things around: those that lead into an Air node with something to be seen of it. None of a graph that is no recipe yet.
+  public var pushes: [EffectRecipe.Push] {
+    guard nodes.contains(where: { $0.kind == .burst }), !showsNothing, let air = nodes.first(where: { $0.kind == .air }) else { return [] }
+    return leading(to: air, "sources").filter { $0.kind == .burst }.compactMap { $0.push() }
+  }
 
   /// Only what is wired up counts: what leads into the Air node, and the looks between Air and Output.
   public func recipe() throws -> EffectRecipe {
@@ -114,7 +131,7 @@ extension EffectGraph {
     let grown = max(1, wide / max(simd_reduce_min(size), 0.01))
     return EffectRecipe(
       cell: min(1, grown * air.number("cell")), fineCell: min(1, grown * air.number("fine")), size: grown * size, floor: air.value("floor") == .flag(true),
-      sources: try sources.map { try $0.source() }, burning: try burning.map { try $0.burning() },
+      sources: try sources.map { try $0.source() }, burning: try burning.map { try $0.burning() }, pushes: pushes,
       embers: embers?.number("amount") ?? 0,
       sparks: sparks.map { .init(amount: $0.number("amount"), speed: $0.number("speed"), size: $0.number("size"), spread: $0.number("spread"), way: $0.vector("way")) },
       weather: weather, meets: meets, fuel: fuel,
@@ -184,6 +201,12 @@ private extension EffectNode {
     let amount = number("amount"), root = cbrt(amount), lasts = max(2, (2 * root).rounded()) * AirSolver.tick
     return EffectRecipe.Source(shape: .sphere(radius: 1.2 * root), offset: vector("offset") + [0, 1.3 * root, 0], object: nil, smoke: 0, heat: 0, speed: .zero, uneven: number("uneven"),
                                fuel: 1000 * amount / lasts, isLit: true, lasts: lasts, starts: number("time"), thrown: number("speed"))
+  }
+
+  /// It reaches about as far as its fireball is wide, and somewhat more.
+  func push() -> EffectRecipe.Push? {
+    let speed = number("push")
+    return speed > 0 ? .init(time: number("time"), offset: vector("offset"), speed: speed, reach: 8 * cbrt(number("amount"))) : nil
   }
 
   /// A flat disc that gives the fuel of so many kW and no heat or smoke of its own.

@@ -31,6 +31,12 @@ public struct RigidCheckpoint {
 /// Single writer. Queue feedback publishes a complete tick before CPU or GPU
 /// readers can obtain its slice. Scrubbing the prefix requires no submission.
 public final class RigidWorld {
+  /// The most ticks that one runs: ten minutes.
+  public static let longest = 72_000
+  /// The most ticks for which there is memory with so many bodies, those that stand for a group included.
+  public static func ticks(for bodies: Int) -> Int { min(longest, most / (64 * max(1, bodies)) - 1) }
+  /// The most bytes of one buffer.
+  private static let most = 256 * 1024 * 1024
   public private(set) var version = UUID()
   private var events = [R4]()
   /// Bodies, with those that stand for a group that is held together after all others.
@@ -55,7 +61,8 @@ public final class RigidWorld {
     duration: Int = 720, initialCapacity: Int = 8, drives: [RigidDrive] = []
   ) throws {
     let input = try RigidInput(bodies, free: Set(drives.flatMap { [$0.body, $0.partner ?? $0.body] }))
-    guard (1...720).contains(duration), (1...64).contains(iterations),
+    // What drives and pads do is laid out for six seconds.
+    guard (1...(drives.isEmpty ? Self.longest : 720)).contains(duration), (1...64).contains(iterations),
       (1...4096).contains(initialCapacity),
       length(gravity) < 10000, input.jointCount <= 16384, input.events.count <= 131072
     else { throw ComputeError.invalidBatch }
@@ -99,7 +106,7 @@ public final class RigidWorld {
     ] {
       bind(try allocate(length), at: buffers.count)
     }
-    try upload(Array(repeating: UInt32(0), count: 722))
+    try upload(Array(repeating: UInt32(0), count: duration + 2))
     try upload(schedule.data)
     // Drive history is indexed by output tick like the pose prefix. A
     // rollback leaves the prefix untouched and overwrites its suffix.
@@ -117,7 +124,7 @@ public final class RigidWorld {
     let offsets = buffers[14].contents.assumingMemoryBound(to: UInt32.self)
     let packed = buffers[6].contents.assumingMemoryBound(to: R4.self)
     var k = 0
-    for tick in 0...720 {
+    for tick in 0...duration {
       offsets[tick] = UInt32(k)
       while k < order.count && events[order[k] * 2 + 1].w == Float(tick) {
         packed[k * 2] = events[order[k] * 2]
@@ -129,7 +136,8 @@ public final class RigidWorld {
   }
 
   /// One synchronous feedback boundary for a batch of trusted controllers.
-  /// The closure sees only the requested poses in input order. Its results
+  /// The closure sees only the requested poses in input order. What sleeps is
+  /// woken by what it is given, and what has no mass cannot be given any. Its results
   /// are appended atomically to the schedule, starting at this tick.
   public func control(
     at tick: Int, reading indices: [Int],
@@ -145,9 +153,10 @@ public final class RigidWorld {
     guard version == slice.version, through == tick, batch.count + events.count / 2 <= 65536 else {
       throw ComputeError.invalidBatch
     }
+    let light = buffers[2].contents.assumingMemoryBound(to: R4.self)
     var append = [R4]()
     for (i, event) in batch {
-      guard (0..<count).contains(i), p[i].w != 0, (tick..<duration).contains(event.tick),
+      guard (0..<count).contains(i), light[i].w != 0, (tick..<duration).contains(event.tick),
         length(event.impulse) < 1e6, length(event.lever) < 1e5
       else { throw ComputeError.invalidBatch }
       append += [R4(event.impulse, Float(i)), R4(event.lever, Float(event.tick))]
@@ -161,7 +170,7 @@ public final class RigidWorld {
     version = UUID()
   }
   private func allocate(_ bytes: Int) throws -> KernelMemory {
-    guard bytes <= 256 * 1024 * 1024 else { throw ComputeError.allocation }
+    guard bytes <= Self.most else { throw ComputeError.allocation }
     return try program.memory(bytes)
   }
   private func bind(_ b: KernelMemory, at index: Int) {

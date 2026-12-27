@@ -30,6 +30,8 @@ final class LooseSolver {
     let grip, bounce, calm: Double
     let place: V3, facing: simd_quatd, speed, spin: V3
     let pushes: [MachineLoose.Push]
+    /// The box around it: its middle seen from the centre of mass, and how far it reaches to each side.
+    let middle, half: V3
   }
   /// How something moves: a place of it is at `origin + turn * x`, and goes at `flow + spin × (place - pivot)`.
   struct Frame {
@@ -64,7 +66,8 @@ final class LooseSolver {
   /// an axle along which alone it pushes.
   private let hulls: [HullShape], solids: [(frame: Int, axle: V3?)], bodies: [V3]
   private let ground: GroundPlan
-  private let gravity: V3
+  private let gravity, up: V3
+  private let bursts: [MachineBurst]
   /// The triangles of each piece of ground: the normals across their three sides, or their own where nothing follows.
   private let across: [[(V3, V3, V3)]]
   private var frames: [Frame]
@@ -95,10 +98,12 @@ final class LooseSolver {
   var places: [V3] { frames.map(\.origin) }
 
   init(
-    _ loose: [MachineLoose], solids bumpers: [(frame: Int, axle: V3?, points: [V3])], ground: GroundPlan, gravity: V3
+    _ loose: [MachineLoose], bursts: [MachineBurst] = [], solids bumpers: [(frame: Int, axle: V3?, points: [V3])], ground: GroundPlan, gravity: V3
   ) throws {
     self.ground = ground
     self.gravity = gravity
+    self.bursts = bursts
+    up = simd_length(gravity) > 0 ? -simd_normalize(gravity) : [0, 1, 0]
     count = loose.count
     things = try loose.map(Self.thing)
     hulls = try bumpers.map { try HullShape($0.points, name: "A solid of the vehicle") }
@@ -125,9 +130,10 @@ final class LooseSolver {
     guard s.mass > 0, s.mass.isFinite, s.grip >= 0, (0...1).contains(s.bounce) else { throw MachineError("\(s.name) needs a mass, a grip of zero or more and a bounce of 0 to 1.") }
     let l = log(max(1e-3, s.bounce)), calm = -l / (.pi * .pi + l * l).squareRoot()
     func made(_ hull: HullShape?, _ radius: Double, _ center: V3, _ inertia: M3) -> Thing {
-      Thing(
+      let (low, high) = hull.map { h in h.points.reduce((h.points[0], h.points[0])) { (simd_min($0.0, $1), simd_max($0.1, $1)) } } ?? (center - radius, center + radius)
+      return Thing(
         hull: hull, radius: radius, mass: s.mass, center: center, inertia: inertia, light: inertia.inverse, grip: s.grip, bounce: s.bounce, calm: calm, place: s.place,
-        facing: simd_normalize(s.turn), speed: s.speed, spin: s.spin, pushes: s.pushes)
+        facing: simd_normalize(s.turn), speed: s.speed, spin: s.spin, pushes: s.pushes, middle: (low + high) / 2 - center, half: (high - low) / 2)
     }
     switch s.shape {
     case .hull(let points):
@@ -309,13 +315,18 @@ final class LooseSolver {
     clock = time + h
     for i in 0..<count {
       let t = things[i], s = state + i * Self.size
-      for p in t.pushes where p.time >= time && p.time < time + h {
+      func knock(_ impulse: V3, _ lever: V3) {
         wake(i)
-        let v = p.impulse / t.mass, w = frames[i].turn * (t.light * (frames[i].turn.transpose * simd_cross(p.lever, p.impulse)))
+        let v = impulse / t.mass, w = frames[i].turn * (t.light * (frames[i].turn.transpose * simd_cross(lever, impulse)))
         for k in 0..<3 {
           s[Self.flow + k] += v[k]
           s[Self.spin + k] += w[k]
         }
+      }
+      for p in t.pushes where p.time >= time && p.time < time + h { knock(p.impulse, p.lever) }
+      for b in bursts where b.time >= time && b.time < time + h {
+        let q = simd_quatd(ix: s[3], iy: s[4], iz: s[5], r: s[6]), x = vector(i, 0)
+        if let hit = b.knock(mass: t.mass, at: x + q.act(t.middle), turn: q, half: t.half, isRound: t.hull == nil, up: up) { knock(hit.impulse, hit.at - x) }
       }
       guard !sleeps(i) else { continue }
       let turn = frames[i].turn, back = turn.transpose, was = back * vector(i, Self.spin)

@@ -240,7 +240,7 @@ final class ChassisSolver {
         }))
       }
     }
-    loose = try LooseSolver(model.world?.loose ?? [], solids: solids, ground: ground, gravity: model.gravity)
+    loose = try LooseSolver(model.world?.loose ?? [], bursts: model.world?.bursts ?? [], solids: solids, ground: ground, gravity: model.gravity)
     r0 = 2 * count
     b0 = r0 + 1
     m = b0 + 6
