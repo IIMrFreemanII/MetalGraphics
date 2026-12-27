@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// A machine along a time line. It remembers its state at every tick, so any tick already passed can be shown
 /// again at once and always looks the same. A change of its controls at some tick keeps everything before.
@@ -175,6 +176,38 @@ public final class MachineRun: @unchecked Sendable {
       guard corners > 0, count > 0 else { return out.removeAll() }
       TyreSmoke.puffs(at: min(tick, count - 1), corners: corners, scuffs: { scuffs[$0 / block][$0 % block * corners + $1] }, into: &out)
     }
+  }
+
+  /// What it does to the air around it at a tick. Nil for a later one than it has got to. Without `bodies` it is quick, and leaves those out.
+  public func stir(at tick: Int, bodies: Bool = true) -> MachineStir? {
+    lock.withLock {
+      guard tick >= 0, tick < count else { return nil }
+      var stir = MachineStir()
+      if !scuff.isEmpty { stir.scuffs = Array(UnsafeBufferPointer(start: scuffs[tick / block] + (tick % block) * scuff.count, count: scuff.count)) }
+      let jet = jet(at: tick)
+      guard bodies || jet != nil else { return stir }
+      solver.load(from: states[tick / block] + (tick % block) * size)
+      if let chassis = solver.chassis { (stir.bodies, stir.speed) = chassis.stirs() }
+      guard var jet else { return stir }
+      // Its places go with the frame of a vehicle.
+      if solver.chassis != nil, let base = solver.read().base {
+        func turned(_ v: SIMD3<Float>) -> SIMD3<Float> { SIMD3<Float>(base.turn.act(SIMD3<Double>(v))) }
+        (jet.place, jet.way, jet.speed) = (SIMD3<Float>(base.position) + turned(jet.place), turned(jet.way), stir.speed)
+      }
+      stir.jet = jet
+      return stir
+    }
+  }
+  /// What comes out of the exhaust still burning in the tick before this one.
+  private func jet(at tick: Int) -> MachineStir.Jet? {
+    guard breathes, let pipe = model.voice.engine else { return nil }
+    let silenced = pipe.silencer.map { inputs[tick / block][(tick % block) * width + $0] > 0.5 } ?? true
+    let out = AfterBurn.gets(out: pipe, silenced: silenced), k = tick - Int((out.after * Self.rate).rounded())
+    guard k > 0, Double(max(burns[k].burnt, burns[k - 1].burnt)) * out.share > 1.5e-5 else { return nil }
+    let seconds = long(k), parts = 16
+    let burnt = (0..<parts).reduce(0.0) { $0 + burns[k].burning(at: (Double($1) + 0.5) / Double(parts) * seconds, of: seconds, before: burns[k - 1]) } * seconds / Double(parts)
+    guard burnt > 0 else { return nil }
+    return .init(place: SIMD3<Float>(silenced ? pipe.mouth : pipe.end), speed: .zero, way: SIMD3<Float>(simd_normalize(pipe.way)), radius: Float(out.tube.bore / 2), grams: Float(1000 * burnt * out.share))
   }
 
   /// What the machine did at the last `count` ticks before and at a tick, as far as they are known, oldest first.

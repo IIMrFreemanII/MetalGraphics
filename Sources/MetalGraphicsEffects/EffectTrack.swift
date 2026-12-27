@@ -26,6 +26,8 @@ public final class EffectTrack {
   public let box: AirBox
   /// Another one after macOS has stopped the GPU.
   public private(set) var solver: AirSolver
+  /// The tick up to which it is shown as was asked for: where the air rests, nothing is.
+  public private(set) var tick = 0
   /// What is shown, and of which tick it is.
   public private(set) var shown: (tick: Int, volume: AirVolume)?
   /// The tick that the air itself has got to. Its picture may be of another one.
@@ -41,6 +43,7 @@ public final class EffectTrack {
   private let memory: EffectMemory
   private let store: EffectStore?
   private let fading: Float
+  private let pace: Int, isLean: Bool
   /// By tick, as far as they are known. The first is still air.
   private(set) var names: [AirName]
   private let start: AirSolver.Moment
@@ -61,18 +64,26 @@ public final class EffectTrack {
     let pops: [Int: Float]
   }
 
-  /// `fading` is the room before open sides over which smoke is shown ever thinner, in metres. Without a store nothing goes to the disk.
-  public init(_ box: AirBox, fading: Float = 0, on device: any MTLDevice, memory: EffectMemory, store: EffectStore? = nil) throws {
+  /// `fading` is the room before open sides over which smoke is shown ever thinner, in metres. A step takes `pace` ticks: with 2, every other tick has the picture of the one before it.
+  /// `isLean` leaves out air that moves but has no smoke in it. Without a store nothing goes to the disk.
+  public init(_ box: AirBox, fading: Float = 0, pace: Int = 1, isLean: Bool = false, on device: any MTLDevice, memory: EffectMemory, store: EffectStore? = nil) throws {
     self.box = box
+    self.pace = max(1, pace)
+    self.isLean = isLean
     self.fading = fading
     self.memory = memory
     self.device = device
     self.store = store
-    solver = try AirSolver(box, on: device)
+    solver = try Self.solver(box, isLean, device)
     start = try solver.save()
-    name = AirName(box, fading: fading, cells: solver.mostCells, on: device)
+    name = AirName(box, fading: fading, cells: solver.mostCells, pace: self.pace, isLean: isLean, on: device)
     names = [name]
     memory.add(self)
+  }
+  private static func solver(_ box: AirBox, _ isLean: Bool, _ device: any MTLDevice) throws -> AirSolver {
+    let solver = try AirSolver(box, on: device)
+    if isLean { (solver.quiet, solver.faint) = (1000, 0.002) }
+    return solver
   }
   deinit {
     // What it kept may serve another one of the same box.
@@ -91,7 +102,11 @@ public final class EffectTrack {
   /// picture up to so many ticks before does as well, where the air itself is elsewhere and later ones are kept too: for playing. `whole` brings the air itself there, for looking into it.
   @discardableResult
   public func go(to tick: Int, near: Int = 0, whole: Bool = false, input: Input, going: () -> Bool = { true }) throws -> Bool {
-    try mending { try show(tick, near, whole, input, going) }
+    try mending {
+      let there = try show(tick, near, whole, input, going)
+      self.tick = shown?.tick ?? (there ? max(0, tick) : min(at, tick))
+      return there
+    }
   }
   private func show(_ tick: Int, _ near: Int, _ whole: Bool, _ input: Input, _ going: () -> Bool) throws -> Bool {
     hear()
@@ -100,6 +115,10 @@ public final class EffectTrack {
       return true
     }
     try learn(tick, input)
+    if rests(tick) {
+      shown = nil
+      return true
+    }
     if !whole {
       if let volume = try kept(tick) {
         shown = (tick, volume)
@@ -114,6 +133,11 @@ public final class EffectTrack {
     if !there, let last = lately(tick, 12) {
       shown = last
       return false
+    }
+    // It may have been stopped before anything smoked.
+    if rests(at) {
+      shown = nil
+      return there
     }
     if there, let volume = memory.picture(name, on: device) {
       shown = (tick, volume)
@@ -132,7 +156,7 @@ public final class EffectTrack {
       hear()
       guard tick > 0 else { return true }
       try learn(tick, input)
-      if memory.touch(names[tick]) { return true }
+      if rests(tick) || memory.touch(names[tick]) { return true }
       if try kept(tick) != nil { return true }
       guard try work(to: tick, input, going) else { return false }
       put(try solver.volume(fading: fading, moves: true))
@@ -142,21 +166,37 @@ public final class EffectTrack {
 
   /// Names the ticks up to this one.
   private func learn(_ tick: Int, _ input: Input) throws {
-    for t in names.count..<max(names.count, tick + 1) { names.append(names[t - 1].after(try input(t))) }
+    for t in names.count..<max(names.count, tick + 1) {
+      guard t % pace == 0 else {
+        names.append(names[t - 1])
+        continue
+      }
+      let next = try input(t)
+      names.append(next.rests ? names[0] : names[t - 1].after(next))
+    }
   }
+  /// Whether the air at a tick is as at the start, and nothing is to be seen.
+  private func rests(_ tick: Int) -> Bool { names[tick] == names[0] }
   /// Brings the air to a tick, or on its way there.
   private func work(to tick: Int, _ input: Input, _ going: () -> Bool) throws -> Bool {
     try begin(tick)
     while at < tick {
       if again.contains(at) { put(try solver.volume(fading: fading, moves: true)) }
+      guard !rests(at + 1), (at + 1) % pace == 0 else {
+        at += 1
+        name = names[at]
+        continue
+      }
+      if rests(at), solver.steps > 0 { try solver.restore(start) }
       let next = try input(at + 1)
-      try solver.step(weather: next.weather, sources: next.sources, obstacles: next.obstacles, fuel: next.fuel, burning: next.burning)
+      if let place = next.follows { try solver.follow(place) }
+      try solver.step(Float(pace) * AirSolver.tick, weather: next.weather, sources: next.sources, obstacles: next.obstacles, fuel: next.fuel, burning: next.burning)
       at += 1
       steps += 1
       name = names[at]
       untold.append(name)
       // After an even number of steps it takes less.
-      if at % Self.apart == 0 && solver.steps % 2 == 0 || at % Self.apart == 1 && at > 1 { try keep() }
+      if at % Self.apart == 0 && (pace > 1 || solver.steps % 2 == 0) || at % Self.apart == 1 && at > 1 { try keep() }
       if at < tick, !going() { break }
     }
     return at == tick
@@ -201,6 +241,10 @@ public final class EffectTrack {
     try solver.finish()
     var best: (tick: Int, moment: AirSolver.Moment)?
     for t in stride(from: tick, to: max(mine, 0), by: -1) {
+      if rests(t) {
+        best = (t, start)
+        break
+      }
       if let moment = memory.air(names[t]), moment.isWhole {
         best = (t, moment)
         break
@@ -218,7 +262,7 @@ public final class EffectTrack {
   private func keep() throws {
     let last = at - at % Self.apart
     if at == last + 1, last < names.count, memory.air(names[last]) != nil { return }
-    guard isRight, memory.air(name) == nil, memory.takes(solver.momentBytes) else { return }
+    guard isRight, !rests(at), memory.air(name) == nil, memory.takes(solver.momentBytes) else { return }
     let moment = try solver.save()
     memory.put(moment, name, at: at)
     unsure.append((at, name, solver.pieces.sent, moment))
@@ -243,7 +287,7 @@ public final class EffectTrack {
     }
     // Without a pause all tries could fall into one stop.
     Thread.sleep(forTimeInterval: 0.05)
-    solver = try AirSolver(box, on: device)
+    solver = try Self.solver(box, isLean, device)
     (at, name) = (0, names[0])
   }
   /// Nothing may be shown, kept or gone on from that the GPU did not get done. Gives the last tick that it did.
@@ -299,13 +343,17 @@ public final class EffectTrack {
   private func told(from tick: Int, _ what: (AirSolver.State) -> Float) -> [Float] {
     var out = [Float]()
     for t in max(1, tick)..<max(1, tick, names.count) {
+      if rests(t) {
+        out.append(what(AirSolver.State()))
+        continue
+      }
       guard let state = memory.state(names[t]) else { break }
       out.append(what(state))
     }
     return out
   }
   /// Whether the picture of a tick is in memory.
-  public func isKept(_ tick: Int) -> Bool { names.indices.contains(tick) && memory.has(names[tick]) }
+  public func isKept(_ tick: Int) -> Bool { names.indices.contains(tick) && (tick > 0 && rests(tick) || memory.has(names[tick])) }
   /// What tells the air at a tick from any other. Nil where nobody has asked for that tick yet.
   public func name(at tick: Int) -> AirName? { names.indices.contains(tick) ? names[tick] : nil }
   /// How the air is that is shown. Without `waiting` it may be that of a few ticks before.

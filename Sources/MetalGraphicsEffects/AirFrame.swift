@@ -22,8 +22,8 @@ final class AirFrame: @unchecked Sendable {
   private var buffers = [String: any MTLBuffer]()
   /// What the event says once the GPU is done with it.
   var value: UInt64 = 0
-  /// The blocks it worked out.
-  var used: [Int]?
+  /// The blocks it worked out, and how far the box had moved by then.
+  var used: [Int]?, moves = SIMD3<Int>.zero
   /// For a step that burns, how much of the time that was asked for it takes, and whether it is the last of it.
   var share: Double?, ends = true
   /// Square metres of skin that can burn.
@@ -73,7 +73,7 @@ final class AirFrame: @unchecked Sendable {
   func address(_ name: String) -> UInt64 { buffers[name]!.gpuAddress }
 
   func stamp(_ index: Int, _ encoder: any MTL4ComputeCommandEncoder) {
-    if let clock { encoder.writeTimestamp(granularity: .precise, counterHeap: clock.heap, index: clock.first + index) }
+    if let clock { encoder.writeTimestamp(granularity: .relaxed, counterHeap: clock.heap, index: clock.first + index) }
   }
   /// Milliseconds of each part, once the GPU is done. Empty without a clock.
   func times() -> [String: Double] {

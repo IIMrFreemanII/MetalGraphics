@@ -781,6 +781,8 @@ public final class AssemblyPose {
     guard let stood, instance.definition.machine?.model.chassis != nil else { return root.matrix }
     return (surroundings.isEmpty ? root : stood.root).matrix * stood.drawn.matrix
   }
+  /// What its machine does to the air around it at a tick, in the scene. Nil without a machine, and for a tick that it has not got to. Without `bodies` those are left out.
+  public func stir(at tick: Int, _ root: SceneTransform, bodies: Bool = true) -> MachineStir? { run?.stir(at: tick, bodies: bodies)?.placed(by: machinePlace(root)) }
   /// What the machine did where it was last shown.
   var shown: (MachineReading, Int)? { seen.map { ($0.reading, $0.tick) } }
   /// Steers a machine by hand: from each sample's tick on, until the next.

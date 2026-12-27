@@ -151,9 +151,12 @@ public struct SceneAirMark: Codable, Equatable, Hashable, Sendable {
   public var stirs: Bool?
   /// Whether it catches fire.
   public var burns: Bool
-  public init(stirs: Bool? = nil, burns: Bool = false) {
+  /// For ground: whether dust comes up where wheels, feet and falling things meet it. Nil is no.
+  public var dusty: Bool?
+  public init(stirs: Bool? = nil, burns: Bool = false, dusty: Bool? = nil) {
     self.stirs = stirs
     self.burns = burns
+    self.dusty = dusty
   }
 }
 

@@ -170,6 +170,10 @@ public struct AirInput: Equatable, Sendable {
   public var fuel: Fuel?
   /// Things that can catch fire. They need not be among the obstacles too.
   public var burning: [AirBurning]
+  /// A place that the room goes along with, by whole blocks (`AirSolver.follow`). Nil leaves it where it is.
+  public var follows: SIMD3<Float>?
+  /// Nothing smokes or burns, and what did is gone: the air is as it was at the very start, and there is nothing to work out. The rest does not count then.
+  public var rests = false
 
   public init(weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [], fuel: Fuel? = nil, burning: [AirBurning] = []) {
     self.weather = weather
@@ -196,6 +200,8 @@ public struct AirWeather: Codable, Equatable, Sendable {
   public var cooling: Float = 0
   /// The part of the smoke that is lost in a second.
   public var fading: Float = 0
+  /// Metres a second by which the smoke sinks through the air, as dust does. What gets to a floor stays there and is gone.
+  public var settling: Float = 0
 
   public init(wind: SIMD3<Float> = .zero, gusts: Float = 0, turbulence: Float = 0, turbulenceSize: Float = 0.5, swirl: Float = 0, cooling: Float = 0,
               fading: Float = 0) {
@@ -226,8 +232,11 @@ public struct AirBox: Equatable, Sendable {
   /// The most cells a box may have, counting those that are never needed.
   public static let mostCells = 256 << 20
 
+  /// Its lowest corner where it began, and by how many blocks it has moved since then.
+  public let start: SIMD3<Float>
+  public internal(set) var moves = SIMD3<Int>.zero
   /// Its lowest corner.
-  public let origin: SIMD3<Float>
+  public var origin: SIMD3<Float> { start + cell * Float(Self.block) * SIMD3<Float>(moves) }
   /// The side of a cell in metres.
   public let cell: Float
   /// In whole blocks, so the box may be larger than asked for.
@@ -246,7 +255,18 @@ public struct AirBox: Equatable, Sendable {
     self.cell = cell
     self.closed = closed
     let whole = cell * SIMD3<Float>(cells)
-    origin = [middle.x - whole.x / 2, bottom, middle.y - whole.z / 2]
+    start = [middle.x - whole.x / 2, bottom, middle.y - whole.z / 2]
+  }
+}
+
+extension AirBox {
+  /// By how many blocks it has to go for a place to be in the middle of it again, once that is more than a block and a half away from there. It does not go along an axis that it is
+  /// closed on, so one with a floor stays on that.
+  func way(to place: SIMD3<Float>) -> SIMD3<Int> {
+    let off = (place - origin - size / 2) / (cell * Float(Self.block)), shut: [AirSides] = [[.left, .right], [.floor, .ceiling], [.back, .front]]
+    var way = SIMD3<Int>.zero
+    for a in 0..<3 where abs(off[a]) > 1.5 && closed.isDisjoint(with: shut[a]) { way[a] = Int(simd_clamp(off[a], -1e6, 1e6).rounded()) }
+    return way
   }
 }
 

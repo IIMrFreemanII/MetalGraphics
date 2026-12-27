@@ -40,6 +40,15 @@ public struct EffectRecipe: Equatable, Sendable {
     /// Around the effect's own place, before it is turned. Zero for all sides.
     public var way: SIMD3<Float>
   }
+  /// What gives off smoke, dust or flames wherever something of the scene moves. Who knows how that goes works out from it what each step is told, and the room goes along.
+  public struct Mover: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case wheels, exhaust, dust }
+    public var kind: Kind
+    /// The car or engine. Nil for the first one there is, and for dust.
+    public var object: UUID?
+    /// 1 is as in truth, for each.
+    public var amount: Float, heat: Float = 1, uneven: Float = 0
+  }
   /// Objects that catch fire.
   public struct Burning: Equatable, Sendable {
     /// Nil for all that are marked to burn.
@@ -54,6 +63,7 @@ public struct EffectRecipe: Equatable, Sendable {
   public var floor: Bool
   public var sources: [Source]
   public var burning: [Burning] = []
+  public var movers: [Mover] = []
   /// One for each burst with a Push above 0.
   public var pushes: [Push] = []
   /// How many embers fly from what burns, 1 as usual. None without an Embers node between Air and Output.
@@ -67,6 +77,13 @@ public struct EffectRecipe: Equatable, Sendable {
   public var look: SmokeLook
   /// Nil without a Fire Look between Air and Output.
   public var fire: FireLook?
+
+  /// How many ticks after the last smoke of a mover none of it is left, so that the air may rest. Nil where something else gives smoke, or where it never fades.
+  public var rests: Int? {
+    guard sources.isEmpty, burning.isEmpty, !movers.isEmpty else { return nil }
+    if fuel != nil { return 120 }
+    return weather.fading > 0.05 ? Int(5 / weather.fading / AirSolver.tick) : nil
+  }
 }
 
 extension EffectGraph {
@@ -100,6 +117,7 @@ extension EffectGraph {
     var weather = AirWeather()
     weather.cooling = air.number("cooling")
     weather.fading = air.number("fading")
+    weather.settling = air.number("settling")
     var meets = EffectRecipe.Meets.none
     var strongest: Float = -1
     for force in leading(to: air, "forces") {
@@ -121,9 +139,11 @@ extension EffectGraph {
       }
     }
 
-    let sources = leading(to: air, "sources").filter { $0.kind != .burning }, burning = leading(to: air, "sources").filter { $0.kind == .burning }
-    let fuels = Set(sources.filter { $0.kind == .burner || $0.kind == .burst }.map { $0.word("fuel") })
-    guard fuels.count <= 1 else { throw EffectError("All burners and bursts of an effect burn the same fuel.") }
+    let all = leading(to: air, "sources"), burning = all.filter { $0.kind == .burning }, movers = all.filter { [.wheels, .exhaust, .dust].contains($0.kind) }
+    let sources = all.filter { $0.kind != .burning && ![.wheels, .exhaust, .dust].contains($0.kind) }
+    guard movers.isEmpty || sources.isEmpty && burning.isEmpty else { throw EffectError("Wheels, Exhaust and Dust need an effect of their own: their air goes along with what moves.") }
+    let fuels = Set(sources.filter { $0.kind == .burner || $0.kind == .burst }.map { $0.word("fuel") } + movers.filter { $0.kind == .exhaust }.map { _ in "petrol" })
+    guard fuels.count <= 1 else { throw EffectError("All burners and bursts of an effect burn the same fuel, and an exhaust burns petrol.") }
     let fuel = fuels.first.map(Fuel.named) ?? (burning.isEmpty ? nil : .wood)
 
     // The room is at least twice as wide as the largest fireball gets, and its cells grow with it, so that it has no more of them.
@@ -131,7 +151,7 @@ extension EffectGraph {
     let grown = max(1, wide / max(simd_reduce_min(size), 0.01))
     return EffectRecipe(
       cell: min(1, grown * air.number("cell")), fineCell: min(1, grown * air.number("fine")), size: grown * size, floor: air.value("floor") == .flag(true),
-      sources: try sources.map { try $0.source() }, burning: try burning.map { try $0.burning() }, pushes: pushes,
+      sources: try sources.map { try $0.source() }, burning: try burning.map { try $0.burning() }, movers: try movers.map { try $0.mover() }, pushes: pushes,
       embers: embers?.number("amount") ?? 0,
       sparks: sparks.map { .init(amount: $0.number("amount"), speed: $0.number("speed"), size: $0.number("size"), spread: $0.number("spread"), way: $0.vector("way")) },
       weather: weather, meets: meets, fuel: fuel,
@@ -189,6 +209,14 @@ private extension EffectNode {
     guard !id.isEmpty else { return nil }
     guard let uuid = UUID(uuidString: id) else { throw EffectError("\"Object\" of \"\(self.id)\" is not the id of an object.") }
     return uuid
+  }
+
+  func mover() throws -> EffectRecipe.Mover {
+    switch kind {
+    case .wheels: .init(kind: .wheels, object: try named(), amount: number("smoke"), heat: number("heat"), uneven: number("uneven"))
+    case .exhaust: .init(kind: .exhaust, object: try named(), amount: number("flames"))
+    default: .init(kind: .dust, amount: number("amount"), uneven: number("uneven"))
+    }
   }
 
   func burning() throws -> EffectRecipe.Burning {
