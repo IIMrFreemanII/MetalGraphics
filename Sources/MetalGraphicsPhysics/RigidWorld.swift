@@ -169,6 +169,48 @@ public final class RigidWorld {
     indexEvents()
     version = UUID()
   }
+  /// The last tick that has pushes of `push`, or −1.
+  public private(set) var pushed = -1
+  /// What a body weighs in kilograms, and how hard it is to turn around its own axes in kg·m². Nil for what stands.
+  public func weight(of body: Int) -> (mass: Float, inertia: SIMD3<Float>)? {
+    guard (0..<count).contains(body) else { return nil }
+    let shapes = buffers[2].contents.assumingMemoryBound(to: R4.self), turning = shapes[body + count]
+    return shapes[body].w > 0 ? (1 / shapes[body].w, 1 / R3(turning.x, turning.y, turning.z)) : nil
+  }
+  /// How much faster bodies go, in m/s, and turn, in 1/s around the axes of the world, by something that is worked out beside this world, tick by tick in step with it, as water is: from the
+  /// tick that it has got to on, once for each tick. What was worked out before stays, and after `restore` they come again by themselves. What stands takes none.
+  public func push(at tick: Int, _ pushes: [(body: Int, velocity: SIMD3<Float>, spin: SIMD3<Float>)]) throws {
+    guard tick == through, tick > pushed, tick < duration, !failed else { throw ComputeError.invalidBatch }
+    var new = [R4]()
+    for (i, velocity, spin) in pushes where velocity != .zero || spin != .zero {
+      guard let weight = weight(of: i) else { continue }
+      let q = simd_quatf(vector: buffers[1].contents.assumingMemoryBound(to: R4.self)[4 * count * tick + count + i]), turn = q.act(weight.inertia * q.inverse.act(spin)), whole = weight.mass * velocity
+      guard length(whole) < 1e6, length(turn) < 1e6 else { throw ComputeError.invalidBatch }
+      // Two that are the same but for the way turn it: one at its middle and one far beside it.
+      var pull = R3.zero, lever = R3.zero
+      if length(turn) > 0 {
+        let across = normalize(cross(abs(turn.x) > 0.7 * length(turn) ? [0, 1, 0] : [1, 0, 0], turn))
+        (lever, pull) = (100 * across, cross(turn, across) / 100)
+      }
+      new += [R4(whole - pull, Float(i)), R4(0, 0, 0, Float(tick)), R4(pull, Float(i)), R4(lever, Float(tick))]
+    }
+    defer { pushed = tick }
+    guard !new.isEmpty else { return }
+    // Those that would come after the end are not in the buffer.
+    let had = 2 * Int(ctl[6]), required = (had + new.count) * 16
+    if buffers[6].length < required {
+      let larger = try allocate(max(required, min(Self.most, buffers[6].length * 2)))
+      larger.contents.copyMemory(from: buffers[6].contents, byteCount: had * 16)
+      bind(larger, at: 6)
+    }
+    // After all others of this tick, and before those that are to come.
+    let offsets = buffers[14].contents.assumingMemoryBound(to: UInt32.self), packed = buffers[6].contents.assumingMemoryBound(to: R4.self), at = 2 * Int(offsets[tick + 1])
+    if at < had { (packed + at + new.count).update(from: packed + at, count: had - at) }
+    (packed + at).update(from: new, count: new.count)
+    events += new
+    for t in tick + 1...duration { offsets[t] += UInt32(new.count / 2) }
+    ctl[6] += UInt32(new.count / 2)
+  }
   private func allocate(_ bytes: Int) throws -> KernelMemory {
     guard bytes <= Self.most else { throw ComputeError.allocation }
     return try program.memory(bytes)

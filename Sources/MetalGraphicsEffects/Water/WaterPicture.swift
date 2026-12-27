@@ -39,6 +39,8 @@ public final class WaterPicture: @unchecked Sendable {
     packed.withUnsafeBytes { if $0.count > 0 { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) } }
     self.init(box, buffer, count: packed.count, blocks: blocks.sorted())
   }
+  /// Whether the GPU has made it.
+  var isWhole: Bool { made.map { $0.by.done >= $0.piece } ?? true }
   /// Waits until the GPU has made it.
   public func finish() throws { if let made { try made.by.wait(for: made.piece) } }
 
