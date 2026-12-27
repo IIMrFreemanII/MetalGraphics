@@ -19,7 +19,7 @@ public struct AirName: Hashable, Sendable {
   }
 
   /// Still air, before the first step. `fading` is how its pictures are made.
-  init(_ box: AirBox, fading: Float, cells: Int, on device: any MTLDevice) {
+  init(_ box: AirBox, fading: Float, cells: Int, pace: Int = 1, isLean: Bool = false, on device: any MTLDevice) {
     var b = Bytes()
     b.add(AirSolver.version)
     b.all += AirPipelines.mark
@@ -28,6 +28,8 @@ public struct AirName: Hashable, Sendable {
     b.add(box.cell)
     for n in [box.cells.x, box.cells.y, box.cells.z, Int(box.closed.rawValue), cells] { b.add(n) }
     b.add(fading)
+    // As usual the name is what it was before there was anything else.
+    if pace != 1 || isLean { for n in [pace, isLean ? 1 : 0] { b.add(n) } }
     self.init(b.all)
   }
   /// The air after one more step.
@@ -38,6 +40,8 @@ public struct AirName: Hashable, Sendable {
     let w = input.weather
     b.add(w.wind)
     for x in [w.gusts, w.turbulence, w.turbulenceSize, w.swirl, w.cooling, w.fading] { b.add(x) }
+    if w.settling != 0 { b.add([7, w.settling, 0]) }
+    if let place = input.follows { b.add(place) }
     b.add(input.sources.count)
     for s in input.sources {
       b.add(s.shape, s.position, s.rotation)

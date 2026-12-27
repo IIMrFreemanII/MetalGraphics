@@ -286,25 +286,20 @@ final class TyreHeatTests: XCTestCase {
     XCTAssertEqual(try marks(run, 90), half)
   }
 
-  func testAStopSmokesTheSameHoweverOneGetsThere() throws {
+  func testAStopBurnsRubberTheSameHoweverOneGetsThere() throws {
     let model = car(parallel: false, tyre: MachineTyre(radius: Self.radius, heat: MachineTyreHeat()), speed: 100 / 3.6)
     let braking: MachineRun.Controls = { t, out in (out[Self.steer], out[Self.brake]) = (0, t < 60 ? 0 : 8) }
-    func smoke(_ run: MachineRun, _ tick: Int) -> [SmokePuff] {
+    func burns(_ run: MachineRun, _ tick: Int) -> [Float] {
       _ = run.reading(at: tick)
-      var puffs = [SmokePuff]()
-      run.smoke(at: tick, into: &puffs)
-      return puffs
+      return run.stir(at: tick, bodies: false)!.scuffs.map(\.burns)
     }
     let played = try MachineRun(model, controls: braking), jumped = try MachineRun(model, controls: braking)
-    let all = stride(from: 0, through: 180, by: 1).map { smoke(played, $0) }
-    XCTAssertGreaterThan(all[180].count, 20)
-    XCTAssertTrue(all[60].isEmpty, "it rolls until then")
-    XCTAssertEqual(smoke(jumped, 180), all[180])
-    XCTAssertEqual(smoke(jumped, 120), all[120])
-    // It hangs over the way that the car slid, and is gone some seconds after it stands.
-    XCTAssertGreaterThan(all[180].map(\.ball.x).max()! - all[180].map(\.ball.x).min()!, 10)
-    XCTAssertTrue(all[180].allSatisfy { $0.ball.y > 0 && $0.ball.w > 0 })
-    XCTAssertTrue(smoke(jumped, 1200).isEmpty)
+    let all = stride(from: 0, through: 180, by: 1).map { burns(played, $0) }
+    XCTAssertGreaterThan(all[180].max()!, 0)
+    XCTAssertEqual(all[60].max(), 0, "it rolls until then")
+    XCTAssertEqual(burns(jumped, 180), all[180])
+    XCTAssertEqual(burns(jumped, 120), all[120])
+    XCTAssertEqual(burns(jumped, 1200).max(), 0, "it stands")
   }
 
   func testARollingWheelInAGentleTurnDoesNotBurn() throws {

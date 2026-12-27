@@ -352,6 +352,13 @@ public final class ModelAnimator {
       f.response = "muscle"
     } else if let rig = bodyRig {
       f.palette = rig.palette(c, at: t, preview: preview)
+      if c.walk {
+        for limb in [BodyLimb.leftLeg, .rightLeg] {
+          let sole = rig.pose(limb, c, at: t, preview: preview).end - V3(0, 0.112, 0)
+          f.feet.append(sole)
+          f.contacts.append(sole.y < 0.005)
+        }
+      }
       if generator.props != nil {
         let offset = rig.offset(c, at: t)
         f.socket("head", V3(0, rig.hip + 0.637 * rig.torso + 0.14 * rig.head, 0) + offset)

@@ -123,7 +123,7 @@ final class SunAimTests: XCTestCase {
     try check("turned and brighter", scene, by: 128, 16)
   }
 
-  /// So it is where light goes into things: hair, skin and wax, smoke, soot, and what is behind a puff of smoke.
+  /// So it is where light goes into things: hair, skin and wax, smoke and soot.
   func testHairSkinAndSmoke() throws {
     let r = Float(0.0523), sky = StudioWorld(image: try Self.sky([1000, 900, 750]) { simd_distance($0, Self.side) < r })
     func scene(_ objects: [SceneObject]) -> RenderScene {
@@ -143,7 +143,7 @@ final class SunAimTests: XCTestCase {
 
     stage.camera = OrbitCamera(target: .zero, distance: 1.7, yaw: 0.6, pitch: 0.4)
     let box = try AirBox(bottom: -1, size: [2, 2, 2], cell: 1 / 32), low = ground(roughness: 0.8, at: -1)
-    var smoky = scene([low]), sooty = scene([low]), behind = scene([ground(roughness: 0.8)])
+    var smoky = scene([low]), sooty = scene([low])
     smoky.smoke = [SceneSmoke(id: UUID(), volume: try AirVolume(box, on: stage.device) { max(0, 1 - simd_length_squared($0) / 0.64) * 6 }, look: SmokeLook(color: .init(repeating: 0.9)))]
     try check("smoke", smoky, by: 64, 16)
 
@@ -151,10 +151,6 @@ final class SunAimTests: XCTestCase {
     sooty.smoke = [SceneSmoke(id: UUID(), volume: hot, look: SmokeLook(color: .init(repeating: 0.5)), fire: FireLook(brightness: 0.01))]
     stage.camera = OrbitCamera(target: [-0.7, -1, -0.6], distance: 1.6, yaw: 0.6, pitch: 1)
     try check("soot", sooty, by: 64, 16)
-
-    behind.traces = [RoadTraces(trail: SkidTrail(corners: 1), marks: 0, smoke: [SmokePuff(ball: [0, 0.6, 0, 0.6], depth: 2)], seconds: 1, place: matrix_identity_float4x4)]
-    stage.camera = OrbitCamera(target: SIMD3(Self.side.x, 0, Self.side.z) * (-0.6 / Self.side.y), distance: 0.5, yaw: 0, pitch: 1.5)
-    try check("behind a puff", behind, by: 64, 16)
   }
 
   /// So it is behind clear glass, which bends light and bends it back: on a matt ground and on a mirror, and in a scene with anything that has a shader of its own.

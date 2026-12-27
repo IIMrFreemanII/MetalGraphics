@@ -65,7 +65,7 @@ public enum MTLHeapType: Sendable { case placement }
 public enum MTLHazardTrackingMode: Sendable { case untracked }
 public enum MTLGPUFamily: Sendable { case metal4 }
 public enum MTL4CounterHeapType: Sendable { case timestamp }
-public enum MTL4TimestampGranularity: Sendable { case precise }
+public enum MTL4TimestampGranularity: Sendable { case relaxed, precise }
 public struct MTLTextureUsage: OptionSet, Sendable {
   public let rawValue: Int
   public init(rawValue: Int) { self.rawValue = rawValue }

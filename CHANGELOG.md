@@ -29,6 +29,21 @@ Smoke, fire and hair are worked out there too, by the same code: `MetalStandIn` 
 New for all: `StudioSettings.quality` says what a path traced picture is for. `SceneGPU` draws the same for both that it has, `reference` and `final`. `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
 on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers.
 
+### Smoke, flames and dust of a drive
+
+What a machine does to the air around it is a `MachineStir`: `MachineRun.stir(at:bodies:)`, in a scene `AssemblyPose.stir(at:_:bodies:)`. The nodes **Wheels**, **Exhaust** and **Dust**, the
+ready graphs `EffectGraph.tyreSmoke(of:)`, `exhaust(of:)` and `dust`, and `EffectRecipe.movers` and `rests`. A box of air can go along with what moves (`AirBox.moves`, `AirInput.follows`,
+`AirSolver.follow(_:)`), dust sinks (`AirWeather.settling`, **Settling** of the node **Air**), and air in which nothing is left takes no steps (`AirInput.rests`). `EffectTrack` has a `pace`
+and `isLean` for air that needs fewer steps and fewer cells, and `AirSolver.thinning` lets smoke fade out where it is too thin to be seen. `SceneAirMark.dusty` marks ground that dust comes up from. `docs/Effects.md` ▸ What moves.
+
+**Breaking:** the soft balls that stood for the smoke of tyres and for the fire at an exhaust are gone, with `TyreSmoke`, `SmokePuff`, `MachineRun.smoke(at:into:)`, `MachineRun.flames(at:into:)`,
+`AfterBurn.flame`, `MachineState.Vehicle.smoke`, and `smoke` and `seconds` of `RoadTraces`. A scene shows that smoke only where an app works out the air for it. `RoadTraces.trail` is always there.
+`EffectNodeKind` has the new cases `wheels`, `exhaust` and `dust`, which a `switch` over it has to name.
+
+The marks of tyres in path traced pictures blur with distance as in the viewport, also in scenes without layered materials or pictures. A generated body that walks by its plain rig says where its
+feet are (`BodySample.feet`, `contacts`). A `MachineRun` that is steered another way from its first tick begins exactly as a new one does. Before, a vehicle stood a hair differently, by where its engine
+had been when it was changed, and so drove a hair differently once its scene was opened again.
+
 ### Fireballs and sparks
 
 `AirSource.thrown` throws fuel apart as an explosion does, and `AirSource.sparks` (`AirSparks`) lets sparks fly that fall, bounce and cool. The nodes **Burst** and **Sparks**,
@@ -65,7 +80,7 @@ without Metal. `program(driven:pictures:)` takes the numbers that pictures have 
 `MaterialRelief.reach(_:)` says how a height fills the depth of a relief, and `VertexMotion.skin` and `joints` what bends a mesh. How relief is cut into triangles is in
 `ReliefPlan.swift`, which needs nothing else of the library.
 `AirVolume.numbers()` gives a picture of smoke and flames as plain numbers (`AirNumbers`), and `mark` tells it from every other.
-`RoadTraces` gives what a machine leaves in a scene in full (`trail`, `seconds`, `place`), and `SurfaceState.road` says what its marks lie on.
+`RoadTraces` gives what a machine leaves in a scene in full (`trail`, `marks`, `place`), and `SurfaceState.road` says what its marks lie on.
 
 ### Wires that find their socket
 
@@ -235,13 +250,13 @@ MCP `launch` takes `hotReload: true`; with `build: true` it builds with
 - What a machine's state shows on its parts (docs/Machines.md ▸ A vehicle): `Chassis(…heat: HeatColours(…))` colours tyres and discs by how warm they are, hot discs glow, and wet ground is dark and mirrors (`SceneObject.state`, `AssemblyPose.leaveTraces`)
 - Tyres leave marks on the road where they slide (docs/Machines.md ▸ A vehicle): `MachineRun.marks(at:)`, `SkidMarks`, `MachineState.Vehicle.marks`; an app calls `AssemblyPose.leaveTraces(in:)` on the scene it shows
 - Things that burn (docs/Effects.md ▸ Things that burn): `AirBurning` and `BurningSkin` make an object catch fire, char, glow, throw embers and burn down to coals; `SolidField` lets air flow around any closed mesh. `EffectGraph.campfire(wood:lighting:)`, the nodes **Burning** and **Embers** (also in `EffectGraph.fire`), `SceneObject.air` (`SceneAirMark`, scene file version 9), `lasts` of a **Burner**, `FireLook.shimmer`, `FireLook.sheets` (flames show the thin sheets they are made of), `SceneSmoke.burning`, `EffectTrack.crackled(from:)`, and `FireTrack.add(_:pops:from:)` for the crackle. The viewport lights things beside a fire with a quarter of the shadow rays, and does not trace the reflection of rough ones there. Smoke is drawn in a scene without any object, too. A tick of `AirSolver` is one step until air goes beyond twelve cells in it (it was six), so fine cells take less time. The number of steps in a tick seldom changes now: at each change the heat of a fire jumps, which was heard in its roar. **Breaking:** `AirShape` is no longer `Codable` and has a new case `field`; pictures that an `EffectStore` kept are worked out anew
-- Smoke over the tyres that leave them (docs/Machines.md ▸ A vehicle): `MachineRun.smoke(at:into:)`, `TyreSmoke`, `MachineState.Vehicle.smoke`, `RoadTraces.smoke`, live and path traced. On a wet road tyres do neither: the water boils before their rubber crumbles
+- On a wet road sliding tyres leave no marks: the water boils before their rubber crumbles (docs/Machines.md ▸ A vehicle)
 - `MachineModel.drawn` names controls that change only how a machine looks: switching one keeps everything its run knows
 - A scene far from the origin is as sharp as one at it. Rays through the picture lost several pixels a few hundred metres out, where a car is after a minute
 - A cylinder whose crankpin points straight down at rest fires half a turn on, as one that points up fires at rest. Before, which of its two turns it fired on hung on a rounding error
 - `AssemblyPose.journey` says how far a vehicle has gone, for a camera to go with it. `AssemblyInstance.bounds` leaves out parts that a control hides
 - The sound of machines (docs/Sound.md): a new product `MetalGraphicsSound`. `SoundTrack` works out what a `MachineRun` sounds like, `SoundScene` what reaches a listener of it, `SoundStream`, `SoundLevel` and `SoundOutput` play it live, `SoundFile` and `MovieFile` write WAV and MP4 files, `SoundMeasure` and `SoundSpectrum` measure it. In a recipe `Exhaust`, `Inlet`, `GearCase` and `FrameTubes`; in the solver `MachineRun.listen(for:)`, `told(from:)`, `changed(since:)` and `MachineModel.voice`. A mixer, `SoundMix`, is saved with a scene (`RenderScene.mix`). **Breaking:** a `switch` over `MachinePart` needs the new cases
-- What an engine leaves unburnt catches in its hot exhaust (docs/Machines.md ▸ What it sounds like): `AfterBurn`, `MachineRun.flames(at:into:)`, and `SmokePuff.glow` for fire among the smoke, live and path traced
+- What an engine leaves unburnt catches in its hot exhaust with a bang (docs/Machines.md ▸ What it sounds like): `AfterBurn`
 - `SpectrumView` with `SpectrumStore` (docs/MediaViews.md): what is heard, by frequency, as it goes on, with lines for notes that are known
 - `AssemblyDefinition.machineBounds(of:)`: where the parts of an assembly's machine lie at rest, for telling what is near them
 - `SceneGPU.stopReason` and `onStop` say that macOS stopped the GPU at something a renderer drew, after which it draws nothing any more: go on with another one. `finish()` waits for all that was drawn and throws when any of it was stopped

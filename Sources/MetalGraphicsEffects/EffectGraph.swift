@@ -134,4 +134,50 @@ extension EffectGraph {
       WiredLink(.init("smokeLook", "look"), .init("output", "looks")),
     ])
   }
+
+  /// The smoke of a car's sliding tyres: that of every car that has none of its own, and of + Add ▸ Effect ▸ Tyre Smoke. The room is as large as the cloud of a long skid, and goes along
+  /// with the car. The car is the object that is given, or the first one of the scene.
+  public static func tyreSmoke(of car: UUID? = nil) -> EffectGraph {
+    line([
+      EffectNode(id: "wheels", kind: .wheels, settings: ["object": .text(car?.uuidString ?? "")]),
+      EffectNode(id: "wind", kind: .wind, settings: ["wind": .vector([0.4, 0, 0.2]), "gusts": .number(0.4)]),
+      EffectNode(id: "turbulence", kind: .turbulence, settings: ["strength": .number(0.8), "size": .number(0.9), "swirl": .number(2)]),
+      EffectNode(id: "objects", kind: .objects),
+    ], EffectNode(id: "air", kind: .air, settings: ["cell": .number(0.08), "fine": .number(0.04), "size": .vector([40, 5, 40]), "cooling": .number(0.4), "fading": .number(0.25)]), [
+      EffectNode(id: "smokeLook", kind: .smokeLook, settings: ["color": .vector([0.92, 0.92, 0.93])]),
+    ])
+  }
+
+  /// The flames at the end of an exhaust when mixture burns there: those of every engine that has none of its own, and of + Add ▸ Effect ▸ Exhaust.
+  public static func exhaust(of machine: UUID? = nil) -> EffectGraph {
+    line([
+      EffectNode(id: "exhaust", kind: .exhaust, settings: ["object": .text(machine?.uuidString ?? "")]),
+      EffectNode(id: "turbulence", kind: .turbulence, settings: ["strength": .number(1), "size": .number(0.1), "swirl": .number(4)]),
+      EffectNode(id: "objects", kind: .objects),
+    ], EffectNode(id: "air", kind: .air, settings: ["cell": .number(0.02), "fine": .number(0.01), "size": .vector([2.5, 1.2, 2.5]), "floor": .flag(false), "cooling": .number(0.5)]), [
+      EffectNode(id: "fireLook", kind: .fireLook),
+    ])
+  }
+
+  /// The dust over ground that is marked as dusty: that of every scene with some that has none of its own, and of + Add ▸ Effect ▸ Dust.
+  public static var dust: EffectGraph {
+    line([
+      EffectNode(id: "dust", kind: .dust),
+      EffectNode(id: "wind", kind: .wind, settings: ["wind": .vector([0.4, 0, 0.2]), "gusts": .number(0.4)]),
+      EffectNode(id: "turbulence", kind: .turbulence, settings: ["strength": .number(0.8), "size": .number(0.9), "swirl": .number(2)]),
+      EffectNode(id: "objects", kind: .objects),
+    ], EffectNode(id: "air", kind: .air, settings: ["cell": .number(0.08), "fine": .number(0.04), "size": .vector([40, 5, 40]), "fading": .number(0.15), "settling": .number(0.15)]), [
+      EffectNode(id: "smokeLook", kind: .smokeLook, settings: ["color": .vector([0.72, 0.6, 0.46]), "density": .number(0.12)]),
+    ])
+  }
+
+  /// Sources and forces that lead into an air, and looks of it: all of them wired up and placed.
+  private static func line(_ into: [EffectNode], _ air: EffectNode, _ looks: [EffectNode]) -> EffectGraph {
+    func placed(_ list: [EffectNode], _ x: Float) -> [EffectNode] {
+      list.enumerated().map { i, n in EffectNode(id: n.id, kind: n.kind, settings: n.settings, position: [x, 120 * Float(i)]) }
+    }
+    let nodes = placed(into, 0) + placed([air], 220) + placed(looks, 440) + placed([EffectNode(id: "output", kind: .output)], 660)
+    return EffectGraph(nodes: nodes, wires: into.map { n in WiredLink(.init(n.id, "out"), .init(air.id, EffectNodeKind.isForce(n.kind) ? "forces" : "sources")) }
+      + looks.flatMap { [WiredLink(.init(air.id, "gas"), .init($0.id, "gas")), WiredLink(.init($0.id, "look"), .init("output", "looks"))] })
+  }
 }

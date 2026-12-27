@@ -781,6 +781,8 @@ public final class AssemblyPose {
     guard let stood, instance.definition.machine?.model.chassis != nil else { return root.matrix }
     return (surroundings.isEmpty ? root : stood.root).matrix * stood.drawn.matrix
   }
+  /// What its machine does to the air around it at a tick, in the scene. Nil without a machine, and for a tick that it has not got to. Without `bodies` those are left out.
+  public func stir(at tick: Int, _ root: SceneTransform, bodies: Bool = true) -> MachineStir? { run?.stir(at: tick, bodies: bodies)?.placed(by: machinePlace(root)) }
   /// What the machine did where it was last shown.
   var shown: (MachineReading, Int)? { seen.map { ($0.reading, $0.tick) } }
   /// Steers a machine by hand: from each sample's tick on, until the next.
@@ -889,35 +891,19 @@ public final class AssemblyPose {
       paint.paint(v, values, marked: (run?.marks(at: seen.tick)?.count ?? 0) > 0, &objects)
     }
   }
-  private var smoke = [SmokePuff]()
   /// Whether this machine leaves anything in a scene: `leaveTraces`.
-  public var leaves: Bool { instance.definition.isVehicle || run?.model.voice.engine != nil }
-  /// Shows in a scene the fire at this machine's exhaust, and what a vehicle does to the ground: water as deep as it drives through, the marks of its tyres, and their smoke. Marks lie on
+  public var leaves: Bool { instance.definition.isVehicle }
+  /// Shows in a scene what a vehicle does to the ground: water as deep as it drives through, and the marks of its tyres. Marks lie on
   /// what is marked as ground and, where nothing is, on planes that lie level where it stands.
   public func leaveTraces(in scene: inout RenderScene) {
-    if let seen, let run, let last {
-      smoke.removeAll(keepingCapacity: true)
-      run.flames(at: seen.tick, into: &smoke)
-      if !smoke.isEmpty {
-        // Its places go with the frame of a vehicle.
-        if seen.reading.vehicle != nil, let frame = seen.reading.base {
-          for i in smoke.indices {
-            let b = smoke[i].ball, p = SIMD3<Float>(frame.position + frame.turn.act(SIMD3<Double>(Double(b.x), Double(b.y), Double(b.z))))
-            smoke[i].ball = SIMD4(p, b.w)
-          }
-        }
-        scene.traces.append(RoadTraces(trail: nil, marks: 0, smoke: smoke, seconds: Float(seen.tick) / 120, place: machinePlace(last)))
-      }
-    }
     guard let seen, let vehicle = seen.reading.vehicle, let run, let last, let drawn = stood?.drawn else { return }
     let depth = vehicle.water
-    run.smoke(at: seen.tick, into: &smoke)
-    if let (trail, count) = run.marks(at: seen.tick), count > 0 || !smoke.isEmpty {
+    if let (trail, count) = run.marks(at: seen.tick), count > 0 {
       // The machine began where the vehicle stood then, unless nothing is around it: then it takes its road along.
       let root = surroundings.isEmpty ? last : stood!.root
-      scene.traces.append(RoadTraces(trail: trail, marks: count, smoke: smoke, seconds: smoke.isEmpty ? 0 : Float(seen.tick) / 120, place: root.matrix * drawn.matrix))
+      scene.traces.append(RoadTraces(trail: trail, marks: count, place: root.matrix * drawn.matrix))
     }
-    let marks = scene.traces.contains { $0.trail != nil }
+    let marks = !scene.traces.isEmpty
     guard depth > 0 || marks else { return }
     let marked = surroundings.groundIDs
     for i in scene.objects.indices {

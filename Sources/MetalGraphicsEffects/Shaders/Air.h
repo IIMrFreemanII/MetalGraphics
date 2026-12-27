@@ -18,7 +18,8 @@ struct Step {
   float4 fuel;   // what a gram of it gives: warmth to a cubic metre, grams of oxygen it takes, grams of soot, and megawatts when it burns in a step
   float4 fire;   // how much of the fuel burns in a step in still air, above how many kelvins, what is left of the warmth, and how hot its flame gets at
                  // most, 0 without fire
-  float4 glow;   // the warmth that gas of 1000 kelvins radiates in a step, and the grams of glowing soot for each megawatt that burns
+  float4 glow;   // the warmth that gas of 1000 kelvins radiates in a step, the grams of glowing soot for each megawatt that burns, and how many cells
+                 // smoke sinks in a step
 };
 // `at` is the lowest cell and the place in the pressure. `of` is the place among those with weights or -1, then a bit for each obstacle
 // and for each source that is near, and 1 more than the place among those with skin that burns, or 0.

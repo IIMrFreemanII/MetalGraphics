@@ -158,11 +158,9 @@ Machine {
   1920 × 1080 for a stop or a doughnut, 1.2 ms where dozens of faint ones lie over each other, nothing without marks.
 - **Not on a wet road**: water between rubber and road boils at 100 °C and takes up to 1.1 MW per m² (Zuber's formula), more than a slide gives
   it, so the rubber does not get hot enough to crumble. A damp road takes some of it.
-- **They smoke, too** (`MachineRun.smoke(at:into:)`, `TyreSmoke`): a puff every 0.05 s from each tyre whose rubber crumbles, as thick as
-  its work. It is thrown after the wheel, stopped by the air, rises, grows and is gone in 3.4 s; it depends only on what the tyres did in
-  that time. `leaveTraces` puts it into the scene as at most 256 soft balls. The shaders add them up along each ray, in front of what is
-  drawn there: at 1920 × 1080 a burnout takes 0.7 ms live from 8 m and 1.0 from within, 2 to 4 ms more for each sample of a path traced
-  picture. It casts no shadow, and does not show in the mirrors of the live viewport.
+- **What it does to the air** (`MachineRun.stir(at:)`, `MachineStir`; in a scene `AssemblyPose.stir(at:_:)`), for whoever works out smoke, dust and flames
+  ([Effects.md](Effects.md) ▸ What moves): a box around the solids of its frame and a cylinder for each wheel, with how they go and turn, what each tyre rubs off, and what leaves the
+  exhaust burning. Any tick that the machine has got to can be asked for, in 2 to 3 µs, and nothing it does depends on it.
 - **`Ground`** is any closed parts of a joint that is no part of the vehicle; a control may turn or slide that joint. Spheres
   are refused. Two that overlap both push, so keep them apart. A vehicle drawn over a slope starts standing on it.
 - **`Differential(ring, left:, right:, holds:, control:)`**: the ring turns at the mean of both, which share its torque. `holds` is
@@ -283,8 +281,8 @@ FrameTubes(width: 0.025, length: 6)
 - **`FrameTubes(width:, length:)`** are the tubes of a `Chassis` that the wind goes across: they hum.
 
 **Bangs:** with the throttle shut or the ignition cut, a cylinder's charge does not all burn. What goes out unburnt gathers in the exhaust and
-catches there once that is hot enough (`AfterBurn`): it bangs, and `MachineRun.flames(at:into:)` has a flame at the open end, which few bangs reach through a silencer. `leaveTraces` puts it into the
-scene beside the tyres' smoke.
+catches there once that is hot enough (`AfterBurn`): it bangs, and `MachineStir.jet` says how many grams of it come out of the open end still burning, and for 0.05 s after that where gas still blows out. The pipe cools them on the way, and a silencer
+takes most of the rest.
 
 ## Running it
 
@@ -351,5 +349,5 @@ forces, gear play and efficiency, compression, the energy of the burn; for a gea
 that catch or rattle, a coasting vehicle). `SynchroSolverTests` does so for a cone ring: how long it takes, what it keeps out, a worn one, and five speeds with a stick. `ChassisSolverTests` compares a vehicle with formulas: its loads, a hill, braking, coasting,
 cornering, rolling over, a differential on ice, bounces that lose nothing, and a housing on mounts in it: as on a stand when the frame is too heavy to move, and with no momentum made or lost when both float. `MeshTreeTests` holds the tree to trying every
 triangle. `LooseSolverTests` drops, stacks, slides, rolls and bounces, `MachineWorldTests` drives a car into crates and compares the momentum, and
-`MachineDriveTests` has a driver on a vehicle that is a point with wheels. `ChassisRecipeTests` drives a car of boxes, and through things in a scene, `BevelGearTests` turns pairs through each other's teeth. `MachineRecipeTests` does the same for gears,
+`MachineDriveTests` has a driver on a vehicle that is a point with wheels, `MachineStirTests` holds what a car does to the air to how it goes. `ChassisRecipeTests` drives a car of boxes, and through things in a scene, `BevelGearTests` turns pairs through each other's teeth. `MachineRecipeTests` does the same for gears,
 solids and assemblies, `StudioGPUTests` for blended samples.

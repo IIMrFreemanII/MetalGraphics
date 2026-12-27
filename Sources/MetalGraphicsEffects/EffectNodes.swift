@@ -10,11 +10,12 @@ public enum EffectNodeGroup: String, CaseIterable, Sendable { case sources, forc
 public enum EffectNodeKind: String, Codable, WiredKind {
   public typealias Cargo = EffectSocketType
   public typealias Group = EffectNodeGroup
-  case point, shape, burner, burning, wind, turbulence, objects, air, smokeLook, fireLook, embers, output, burst, sparks
+  case point, shape, burner, burning, wind, turbulence, objects, air, smokeLook, fireLook, embers, output, burst, sparks, wheels, exhaust, dust
 
   public static let whole = "An effect"
   public static let mostNodes = 64
   public static let single: Set<Self> = [.air, .output]
+  static func isForce(_ kind: Self) -> Bool { kind.definition.group == .forces }
   /// A node takes part when wires lead from it to Output: that is its switch.
   public static let canSwitchOff = false
   public var definition: WiredDefinition<Self> { Self.table[self]! }
@@ -29,7 +30,7 @@ public enum EffectNodeKind: String, Codable, WiredKind {
                 _ help: String) -> WiredSetting {
       WiredSetting(name, label, .vector(range, unit: unit), .vector(standard), main: main, help)
     }
-    let out = WiredSocket<Cargo>("out", "Out", [.point, .shape, .burner, .burning, .burst].contains(self) ? .source : .force)
+    let out = WiredSocket<Cargo>("out", "Out", [.point, .shape, .burner, .burning, .burst, .wheels, .exhaust, .dust].contains(self) ? .source : .force)
     let emission = [
       number("smoke", "Smoke", 0...1000, "g/s", 0.15, main: true, "More of it makes thicker smoke."),
       number("heat", "Heat", 0...10000, "kW", 2, main: true, "More heat makes the smoke rise faster."),
@@ -77,6 +78,23 @@ public enum EffectNodeKind: String, Codable, WiredKind {
         number("moisture", "Moisture", 0...2, "", 0.12, "Wetter wood catches fire later and burns weaker."),
         number("crackle", "Crackle", 0...20, "", 1, "More of it makes more pops, which throw embers."),
       ])
+    case .wheels:
+      return .init("Wheels", .sources, outputs: [out], settings: [
+        .init("object", "Car", .object, .text(""), "The car whose tyres smoke. With none it is the first one of the scene."),
+        number("smoke", "Smoke", 0...20, "", 1, main: true, "How much smoke comes from tyres that slide. 1 is a street tyre."),
+        number("heat", "Heat", 0...20, "", 1, "More heat makes the smoke rise faster."),
+        number("uneven", "Uneven", 0...1, "", 0.6, "Turns a steady stream into puffs."),
+      ])
+    case .exhaust:
+      return .init("Exhaust", .sources, outputs: [out], settings: [
+        .init("object", "Machine", .object, .text(""), "The car or engine whose exhaust it is. With none it is the first one of the scene."),
+        number("flames", "Flames", 0...20, "", 1, main: true, "How large the flames are that leave the exhaust with a bang."),
+      ])
+    case .dust:
+      return .init("Dust", .sources, outputs: [out], settings: [
+        number("amount", "Dust", 0...20, "", 1, main: true, "How much comes up where wheels, feet and falling things meet dusty ground."),
+        number("uneven", "Uneven", 0...1, "", 0.6, "Turns a steady stream into puffs."),
+      ])
     case .wind:
       return .init("Wind", .forces, outputs: [out], settings: [
         vector("wind", "Wind", -50...50, "m/s", [0.6, 0, 0], main: true, "The smoke drifts this way, faster with larger numbers."),
@@ -101,6 +119,7 @@ public enum EffectNodeKind: String, Codable, WiredKind {
         .init("floor", "Floor", .flag, .flag(true), "With a floor, the smoke cannot go below the ground."),
         number("cooling", "Cooling", 0...10, "1/s", 0.25, "Faster cooling stops the smoke rising sooner."),
         number("fading", "Fading", 0...10, "1/s", 0, "Faster fading makes the smoke disappear sooner."),
+        number("settling", "Settling", 0...10, "m/s", 0, "Faster settling lets the smoke sink to the ground like dust."),
       ])
     case .smokeLook:
       return .init("Smoke Look", .look, inputs: [.init("gas", "Gas", .gas)], outputs: [.init("look", "Look", .look)], settings: [

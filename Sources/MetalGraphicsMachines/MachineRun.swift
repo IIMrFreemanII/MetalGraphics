@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// A machine along a time line. It remembers its state at every tick, so any tick already passed can be shown
 /// again at once and always looks the same. A change of its controls at some tick keeps everything before.
@@ -13,7 +14,9 @@ public final class MachineRun: @unchecked Sendable {
 
   public let model: MachineModel
   private let lock = NSLock()
-  private let solver: MachineGroup
+  private var solver: MachineGroup
+  /// Whether the solver has run before: what it did then would show in how a vehicle comes to stand.
+  private var used = false
   private let block = 256
   private var states = [UnsafeMutablePointer<Double>]()
   private var inputs = [UnsafeMutablePointer<Double>]()
@@ -168,13 +171,36 @@ public final class MachineRun: @unchecked Sendable {
     lock.withLock { trail.map { ($0, $0.hand(at: min(tick, count - 1))) } }
   }
 
-  /// The smoke over a vehicle's tyres at a tick, or at the last one that is known. `out` is emptied first.
-  public func smoke(at tick: Int, into out: inout [SmokePuff]) {
+  /// What it does to the air around it at a tick. Nil for a later one than it has got to. Without `bodies` it is quick, and leaves those out.
+  public func stir(at tick: Int, bodies: Bool = true) -> MachineStir? {
     lock.withLock {
-      let corners = scuff.count
-      guard corners > 0, count > 0 else { return out.removeAll() }
-      TyreSmoke.puffs(at: min(tick, count - 1), corners: corners, scuffs: { scuffs[$0 / block][$0 % block * corners + $1] }, into: &out)
+      guard tick >= 0, tick < count else { return nil }
+      var stir = MachineStir()
+      if !scuff.isEmpty { stir.scuffs = Array(UnsafeBufferPointer(start: scuffs[tick / block] + (tick % block) * scuff.count, count: scuff.count)) }
+      let jet = jet(at: tick)
+      guard bodies || jet != nil else { return stir }
+      solver.load(from: states[tick / block] + (tick % block) * size)
+      if let chassis = solver.chassis { (stir.bodies, stir.speed) = chassis.stirs() }
+      guard var jet else { return stir }
+      // Its places go with the frame of a vehicle.
+      if solver.chassis != nil, let base = solver.read().base {
+        func turned(_ v: SIMD3<Float>) -> SIMD3<Float> { SIMD3<Float>(base.turn.act(SIMD3<Double>(v))) }
+        (jet.place, jet.way, jet.speed) = (SIMD3<Float>(base.position) + turned(jet.place), turned(jet.way), stir.speed)
+      }
+      stir.jet = jet
+      return stir
     }
+  }
+  /// What comes out of the exhaust still burning in the tick before this one, and for a moment the gas that follows it.
+  private func jet(at tick: Int) -> MachineStir.Jet? {
+    guard breathes, let pipe = model.voice.engine else { return nil }
+    let silenced = pipe.silencer.map { inputs[tick / block][(tick % block) * width + $0] > 0.5 } ?? true
+    let out = AfterBurn.gets(out: pipe, silenced: silenced), k = tick - Int((out.after * Self.rate).rounded())
+    guard k > 0, Double(max(burns[k].burnt, burns[k - 1].burnt)) * out.share > 1.5e-5 else { return nil }
+    let seconds = long(k), parts = 16
+    let burnt = (0..<parts).reduce(0.0) { $0 + burns[k].burning(at: (Double($1) + 0.5) / Double(parts) * seconds, of: seconds, before: burns[k - 1]) } * seconds / Double(parts)
+    guard burnt > 0 || burns[k].age < 0.05 else { return nil }
+    return .init(place: SIMD3<Float>(silenced ? pipe.mouth : pipe.end), speed: .zero, way: SIMD3<Float>(simd_normalize(pipe.way)), radius: Float(out.tube.bore / 2), grams: Float(1000 * burnt * out.share))
   }
 
   /// What the machine did at the last `count` ticks before and at a tick, as far as they are known, oldest first.
@@ -228,25 +254,6 @@ public final class MachineRun: @unchecked Sendable {
   package func burnt(_ tick: Int) -> (new: Bool, waits: Float, warmth: Float, kg: Float) {
     lock.withLock { (tick > 0 && burns[tick].begins(within: long(tick)), burns[tick].waits, burns[tick].warmth, burns[tick].burnt) }
   }
-  /// The flames at the end of an engine's exhaust at a tick, or at the last one that is known, where a `MachineVoice` has its places.
-  /// They are added to `out`.
-  public func flames(at tick: Int, into out: inout [SmokePuff]) {
-    lock.withLock {
-      guard breathes, count > 0, let pipe = model.voice.engine else { return }
-      let last = min(tick, count - 1)
-      var age: Float = 0
-      // As far back as the last bang began: that every tick knows.
-      for k in stride(from: last, to: max(0, last - 4000), by: -1) {
-        guard burns[k].burnt > 0, age + burns[k].age < 0.1 else { break }
-        let long = long(k)
-        if burns[k].begins(within: long) {
-          burns[k].flame(age + burns[k].age, pipe, silenced: pipe.silencer.map { inputs[last / block][(last % block) * width + $0] > 0.5 } ?? true, seed: k, into: &out)
-        }
-        age += Float(long)
-        if age > 0.08 { break }
-      }
-    }
-  }
 
   private func take(_ values: UnsafeMutablePointer<Double>) {
     for i in 0..<model.controls.count { solver.setControl(i, values[i]) }
@@ -266,6 +273,11 @@ public final class MachineRun: @unchecked Sendable {
     let mine = inputs[count / block] + (count % block) * width
     for i in 0..<width { mine[i] = scratch[i] }
     if count == 0 {
+      if used, let fresh = try? MachineGroup(model) {
+        solver = fresh
+        if tap != nil { tap = MachineTap(heeded, in: fresh) }
+      }
+      used = true
       take(mine)
       let running = model.running.map { mine[$0] > 0.5 } ?? true
       solver.reset(running: running)

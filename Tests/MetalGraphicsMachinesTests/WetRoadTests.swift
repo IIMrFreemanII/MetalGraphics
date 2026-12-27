@@ -16,7 +16,7 @@ final class WetRoadTests: XCTestCase {
   // MARK: The car
 
   /// The car of `BrakeHeatTests` without discs. `depth` puts a `MachineWater` on it, with that many millimetres.
-  private func car(
+  static func car(
     tyre: MachineTyre = MachineTyre(radius: WetRoadTests.radius), speed: SIMD3<Double> = .zero, depth: Double? = nil, drag: Double = 0,
     air: MachineAir? = nil
   ) -> MachineModel {
@@ -105,7 +105,7 @@ final class WetRoadTests: XCTestCase {
 
   func testWaterAtNoDepthChangesNothing() throws {
     let tyre = MachineTyre(radius: Self.radius, heat: MachineTyreHeat())
-    let a = try group(car(tyre: tyre, speed: [100 / 3.6, 0, 0])), b = try group(car(tyre: tyre, speed: [100 / 3.6, 0, 0], depth: 0))
+    let a = try group(Self.car(tyre: tyre, speed: [100 / 3.6, 0, 0])), b = try group(Self.car(tyre: tyre, speed: [100 / 3.6, 0, 0], depth: 0))
     for i in 0..<420 {
       let t = Double(i) * Self.tick
       for g in [a, b] {
@@ -130,7 +130,7 @@ final class WetRoadTests: XCTestCase {
     let v = kmh / 3.6
     // Only to start far enough above the speed that the frame has settled from the first dive of the brakes when it gets there.
     let guess = hold(d, bar, v) * 0.8 * Self.gravity + 4 * push(d, bar, v) / Self.whole
-    let model = car(tyre: plain(pressure: bar), speed: [v + 1.2 * guess + 0.3, 0, 0], depth: d), cg = centre(model), g = try group(model)
+    let model = Self.car(tyre: plain(pressure: bar), speed: [v + 1.2 * guess + 0.3, 0, 0], depth: d), cg = centre(model), g = try group(model)
     g.setControl(Self.brake, 8)
     while speed(g, cg).x > v + 0.025 * guess, g.time < 8 { g.advance(Self.tick) }
     XCTAssertGreaterThan(g.time, 0.6, "\(d) mm at \(kmh): not settled")
@@ -181,7 +181,7 @@ final class WetRoadTests: XCTestCase {
 
   func testWaterHoldsACoastingCarBack() throws {
     for kmh in [60.0, 140] {
-      let v = kmh / 3.6, model = car(tyre: MachineTyre(radius: Self.radius, rolling: 0), speed: [v, 0, 0], depth: 5), cg = centre(model)
+      let v = kmh / 3.6, model = Self.car(tyre: MachineTyre(radius: Self.radius, rolling: 0), speed: [v, 0, 0], depth: 5), cg = centre(model)
       let g = try group(model)
       run(g, 0.5)
       let from = speed(g, cg).x, start = g.time
@@ -196,7 +196,7 @@ final class WetRoadTests: XCTestCase {
   func testWaterDoesNotSpinTheWheelsUpOrDown() throws {
     for kmh in [60.0, 140] {
       func rolling(_ depth: Double) throws -> [Double] {
-        let g = try group(car(tyre: MachineTyre(radius: Self.radius, rolling: 0), speed: [kmh / 3.6, 0, 0], depth: depth))
+        let g = try group(Self.car(tyre: MachineTyre(radius: Self.radius, rolling: 0), speed: [kmh / 3.6, 0, 0], depth: depth))
         run(g, 2)
         return g.read().speeds.prefix(4).map { abs($0) * Self.radius / vehicle(g).speed.x }
       }
@@ -216,7 +216,7 @@ final class WetRoadTests: XCTestCase {
     (heat.start, heat.filled, heat.keeps, heat.through) = (100, 100, 0, 0)
     var fell = [Double]()
     for depth in [0.0, 0.3, 5] {
-      let g = try group(car(tyre: MachineTyre(radius: Self.radius, rolling: 0, heat: heat), speed: [20, 0, 0], depth: depth))
+      let g = try group(Self.car(tyre: MachineTyre(radius: Self.radius, rolling: 0, heat: heat), speed: [20, 0, 0], depth: depth))
       run(g, 1)
       let corners = vehicle(g).corners
       fell.append(corners.reduce(0) { $0 + heat.start - $1.warmth!.tread } / 4)
@@ -228,34 +228,31 @@ final class WetRoadTests: XCTestCase {
   }
 
   /// In the dry the locked wheels crumble. Under water, which boils at 100 °C, the rubber does not get hot enough, so there is neither
-  /// a mark nor smoke.
+  /// a mark nor burnt rubber.
   func testTyresDoNotBurnUnderWater() throws {
-    func stop(_ depth: Double) throws -> (hottest: Double, burns: Double, marks: Int, smoke: Int) {
-      let model = car(tyre: MachineTyre(radius: Self.radius, heat: MachineTyreHeat()), speed: [80 / 3.6, 0, 0], depth: depth)
+    func stop(_ depth: Double) throws -> (hottest: Double, burns: Double, marks: Int) {
+      let model = Self.car(tyre: MachineTyre(radius: Self.radius, heat: MachineTyreHeat()), speed: [80 / 3.6, 0, 0], depth: depth)
       let run = try MachineRun(model) { t, out in (out[Self.steer], out[Self.brake], out[Self.second], out[Self.wet]) = (0, t < 12 ? 0 : 8, 0, depth) }
-      var hottest = 0.0, burns = 0.0, puffs = [SmokePuff]()
+      var hottest = 0.0, burns = 0.0
       for t in 0...200 {
         for w in run.reading(at: t).0.vehicle!.corners { (hottest, burns) = (max(hottest, w.warmth!.contact), max(burns, w.warmth!.burns)) }
       }
-      run.smoke(at: 200, into: &puffs)
-      return (hottest, burns, run.marks(at: 200)!.count, puffs.count)
+      return (hottest, burns, run.marks(at: 200)!.count)
     }
     let dry = try stop(0), damp = try stop(0.3), wet = try stop(3)
     XCTAssertGreaterThan(dry.hottest, 200)
     XCTAssertGreaterThan(dry.marks, 100)
-    XCTAssertGreaterThan(dry.smoke, 10)
     XCTAssertLessThan(damp.burns, dry.burns)
     XCTAssertGreaterThan(wet.hottest, 90, "it still rubs")
     XCTAssertLessThan(wet.hottest, 140)
     XCTAssertLessThan(wet.burns, 1)
     XCTAssertEqual(wet.marks, 0)
-    XCTAssertEqual(wet.smoke, 0)
   }
 
   // MARK: The same again
 
   private func wetStop(_ step: Double) throws -> (way: Double, state: [Double]) {
-    let g = try group(car(speed: [80 / 3.6, 0, 0], depth: 1.5))
+    let g = try group(Self.car(speed: [80 / 3.6, 0, 0], depth: 1.5))
     let from = place(g).position.x
     g.setControl(Self.brake, 0.575)
     while vehicle(g).speed.x > 0.05, g.time < 12 { g.advance(step) }
@@ -283,7 +280,7 @@ final class WetRoadTests: XCTestCase {
   }
 
   func testDragAloneHoldsBackAsBefore() throws {
-    let got = try pushed(car(tyre: ice(), speed: [30, 0, 0], drag: 0.75))
+    let got = try pushed(Self.car(tyre: ice(), speed: [30, 0, 0], drag: 0.75))
     let expected = -Self.air / 2 * 0.75 * simd_length_squared(got.speed)
     XCTAssertEqual(got.force.x, expected, accuracy: 0.01 * abs(expected))
   }
@@ -291,7 +288,7 @@ final class WetRoadTests: XCTestCase {
   func testTheAirPushesFromTheFrontAndTheSide() throws {
     let drag = 0.75, side = 1.8
     for start: SIMD3<Double> in [[30, 0, 0], [0, 0, 30], [0, 0, -30], [24, 0, 18], [-24, 0, 18]] {
-      var model = car(tyre: ice(), speed: start, drag: drag)
+      var model = Self.car(tyre: ice(), speed: start, drag: drag)
       // At the centre of mass, so that it turns nothing.
       model.chassis!.air = MachineAir(place: centre(model), side: side)
       let got = try pushed(model), v = got.speed
@@ -304,7 +301,7 @@ final class WetRoadTests: XCTestCase {
 
   func testASideWindTurnsItAboutItsPlace() throws {
     for ahead in [0.6, -0.6] {
-      var model = car(tyre: ice(), speed: [0, 0, 30])
+      var model = Self.car(tyre: ice(), speed: [0, 0, 30])
       let cg = centre(model)
       model.chassis!.air = MachineAir(place: cg + [ahead, 0, 0], side: 1.8)
       // The weight of all of it against turning about the upright axis through its middle.
@@ -343,8 +340,8 @@ final class WetRoadTests: XCTestCase {
   func testDragHigherUpMovesLoadToTheRear() throws {
     let tyre = MachineTyre(radius: Self.radius), drag = 1.2
     let low: SIMD3<Double> = [-1.2, 0.2, 0], high: SIMD3<Double> = [-1.2, 1.2, 0]
-    let a = try axles(car(tyre: tyre, speed: [30, 0, 0], drag: drag, air: MachineAir(place: low, side: 0)))
-    let b = try axles(car(tyre: tyre, speed: [30, 0, 0], drag: drag, air: MachineAir(place: high, side: 0)))
+    let a = try axles(Self.car(tyre: tyre, speed: [30, 0, 0], drag: drag, air: MachineAir(place: low, side: 0)))
+    let b = try axles(Self.car(tyre: tyre, speed: [30, 0, 0], drag: drag, air: MachineAir(place: high, side: 0)))
     XCTAssertEqual(a.speed, b.speed, accuracy: 0.02)
     let force = Self.air / 2 * drag * a.speed * a.speed, moved = force * (height(b.frame, high) - height(a.frame, low)) / Self.base
     XCTAssertEqual(b.front - a.front, -moved, accuracy: 0.03 * moved, "front")
@@ -354,8 +351,8 @@ final class WetRoadTests: XCTestCase {
   /// Against no drag at all the car also slows, so its own weight leans forward against the push.
   func testDragMovesLoadByItsHeightOverTheMiddle() throws {
     let tyre = MachineTyre(radius: Self.radius), drag = 1.2, high: SIMD3<Double> = [-1.2, 1.2, 0]
-    let model = car(tyre: tyre, speed: [30, 0, 0], drag: drag, air: MachineAir(place: high, side: 0))
-    let with = try axles(model), without = try axles(car(tyre: tyre, speed: [30, 0, 0]))
+    let model = Self.car(tyre: tyre, speed: [30, 0, 0], drag: drag, air: MachineAir(place: high, side: 0))
+    let with = try axles(model), without = try axles(Self.car(tyre: tyre, speed: [30, 0, 0]))
     let force = Self.air / 2 * drag * with.speed * with.speed
     // The frame's weight at its height, and the wheels' spin that the road takes down with it.
     let inertia = force / Self.rolls * (Self.whole * height(with.frame, centre(model)) + 4 * 0.75 / Self.radius)
@@ -366,9 +363,9 @@ final class WetRoadTests: XCTestCase {
 
   func testLiftComesOffItsOwnAxle() throws {
     let tyre = MachineTyre(radius: Self.radius)
-    let without = try axles(car(tyre: tyre, speed: [30, 0, 0]))
+    let without = try axles(Self.car(tyre: tyre, speed: [30, 0, 0]))
     for (front, rear) in [(0.6, 0.0), (0, 0.6), (-0.4, 0.8)] {
-      let got = try axles(car(tyre: tyre, speed: [30, 0, 0], air: MachineAir(place: [-1.2, 0.4, 0], side: 1.8, front: front, rear: rear)))
+      let got = try axles(Self.car(tyre: tyre, speed: [30, 0, 0], air: MachineAir(place: [-1.2, 0.4, 0], side: 1.8, front: front, rear: rear)))
       let k = Self.air / 2 * got.speed * got.speed, within = 0.03 * k * max(abs(front), abs(rear))
       XCTAssertEqual(got.front - without.front, -k * front, accuracy: within, "front with \(front), \(rear)")
       XCTAssertEqual(got.rear - without.rear, -k * rear, accuracy: within, "rear with \(front), \(rear)")
@@ -377,8 +374,8 @@ final class WetRoadTests: XCTestCase {
 
   func testThereIsNoLiftBackwards() throws {
     let tyre = MachineTyre(radius: Self.radius), lifting = MachineAir(place: [-1.2, 0.4, 0], side: 1.8, front: 0.6, rear: 0.8)
-    let without = try axles(car(tyre: tyre, speed: [-30, 0, 0]))
-    let with = try axles(car(tyre: tyre, speed: [-30, 0, 0], air: lifting))
+    let without = try axles(Self.car(tyre: tyre, speed: [-30, 0, 0]))
+    let with = try axles(Self.car(tyre: tyre, speed: [-30, 0, 0], air: lifting))
     XCTAssertLessThan(with.speed, -20, "it does not drive backwards")
     XCTAssertEqual(with.front, without.front, accuracy: 3, "front")
     XCTAssertEqual(with.rear, without.rear, accuracy: 3, "rear")
