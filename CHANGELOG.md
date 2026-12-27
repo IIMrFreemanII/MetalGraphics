@@ -50,7 +50,12 @@ A scene with a groom has version 10; others are as before. A Guide Curves node t
 guide (`guides`), and Hair brings hairs closer to their guides (`gather`, `within`). `GroomCurves.carried(from:to:)` takes such curves to another form of the
 same skin. `docs/Hair.md`.
 
-**Breaking:** `SecondaryControls(.portrait)` no longer brings a cap of hair and ribbons: give the person a groom. The people of a crowd keep theirs.
+Hair can move: with the new node **Simulate** it swings along a timeline, falls back into its style and stays out of the skin and of objects with `SceneObject.stopsHair`
+(`GroomRoom.motion`, `GroomMotion`, `HairMotion`). Such a scene, and one with a clip that bends more than 50,000 points, is a file of version 11, which older versions of an app cannot open;
+others are as before. `SceneObject.moveJoints(_:)` moves a skin without binding it again.
+
+**Breaking:** `SecondaryControls(.portrait)` no longer brings a cap of hair and ribbons: give the person a groom. The people of a crowd keep theirs. `GroomNodeKind` has the new case
+`simulate`, which a `switch` over it has to name.
 
 ### Materials for a path tracer elsewhere
 

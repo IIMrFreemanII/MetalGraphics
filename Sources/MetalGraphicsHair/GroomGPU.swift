@@ -18,7 +18,7 @@ extension Groomed {
 
 /// Runs the steps of a groom on the GPU and waits for them. One at a time.
 final class GroomGPU: GroomWorker {
-  private let device: any MTLDevice
+  let device: any MTLDevice
   private let queue: any MTL4CommandQueue
   private let event: any MTLSharedEvent
   private let allocator: any MTL4CommandAllocator
@@ -33,13 +33,15 @@ final class GroomGPU: GroomWorker {
   private final class Spare: @unchecked Sendable {
     private let lock = NSLock()
     private var all = [any MTLBuffer]()
-    func give(_ buffer: any MTLBuffer) { lock.withLock { if all.count >= 3 { all.removeFirst() }; all.append(buffer) } }
-    func take(_ length: Int) -> (any MTLBuffer)? {
+    /// At most three of one length, and of the last two lengths: hair, and the guides that move it.
+    func give(_ buffer: any MTLBuffer) {
       lock.withLock {
-        all.removeAll { $0.length != length }
-        return all.popLast()
+        if all.count(where: { $0.length == buffer.length }) >= 3 { all.remove(at: all.firstIndex { $0.length == buffer.length }!) }
+        all.append(buffer)
+        while Set(all.map(\.length)).count > 2 { all.removeFirst() }
       }
     }
+    func take(_ length: Int) -> (any MTLBuffer)? { lock.withLock { all.lastIndex { $0.length == length }.map { all.remove(at: $0) } } }
   }
 
   init(_ device: any MTLDevice) throws {
@@ -55,25 +57,34 @@ final class GroomGPU: GroomWorker {
     return buffer
   }
   /// Memory kept under a name from one time to the next.
-  private func room(_ name: String, _ length: Int, _ options: MTLResourceOptions = .storageModeShared) throws -> any MTLBuffer {
+  func room(_ name: String, _ length: Int, _ options: MTLResourceOptions = .storageModeShared) throws -> any MTLBuffer {
     if let old = buffers[name], old.length >= length, old.length <= 4 * max(length, 65536) { return old }
     let new = try made(length, options)
     buffers[name] = new
     return new
   }
-  private func write<T>(_ name: String, _ values: [T]) throws -> any MTLBuffer {
+  func write<T>(_ name: String, _ values: [T]) throws -> any MTLBuffer {
     let length = values.count * MemoryLayout<T>.stride, buffer = try room(name, length)
     values.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: length) }
     return buffer
   }
 
-  private func table() throws -> any MTL4ArgumentTable {
+  func write(skin: [SIMD3<Float>]) throws -> any MTLBuffer {
+    let places = try room("skin", skin.count * 12), out = places.contents().assumingMemoryBound(to: Float.self)
+    for (i, p) in skin.enumerated() { (out[3 * i], out[3 * i + 1], out[3 * i + 2]) = (p.x, p.y, p.z) }
+    return places
+  }
+  /// Memory for something that is kept, and what gives it back.
+  func taken(_ length: Int) throws -> any MTLBuffer { try spare.take(length) ?? made(length) }
+  func kept(_ state: any MTLBuffer) -> HairState { HairState(state) { [spare] in spare.give($0) } }
+
+  func table() throws -> any MTL4ArgumentTable {
     let layout = MTL4ArgumentTableDescriptor()
     (layout.maxBufferBindCount, layout.initializeBindings) = (10, true)
     return try device.makeArgumentTable(descriptor: layout)
   }
   /// Encodes, runs and waits. Gives the milliseconds on the GPU.
-  private func run(_ uses: [any MTLBuffer], _ encode: (any MTL4ComputeCommandEncoder) throws -> Void) throws -> Double {
+  func run(_ uses: [any MTLBuffer], _ encode: (any MTL4ComputeCommandEncoder) throws -> Void) throws -> Double {
     residency.removeAllAllocations()
     for buffer in uses { residency.addAllocation(buffer) }
     residency.commit()
@@ -111,7 +122,7 @@ final class GroomGPU: GroomWorker {
       let count = job.seats.count, n = job.points, bytes = count * n * 16
       precondition(n <= 64 && job.steps.first?.kind == .fill && job.steps.last?.kind == .finish)
       let one = try room("one", bytes, .storageModePrivate), two = try room("two", bytes, .storageModePrivate)
-      let length = count * (n + 2) * 16, final = try spare.take(length) ?? made(length)
+      let length = count * (n + 2) * 16, final = try taken(length)
       let seats = try write("seats", job.seats), guides = try write("guides", job.guides)
       let ones = try write("ones", [Float](repeating: 1, count: max(count, 64)))
       let nothing = try room("nothing", 256), body = try write("body", [Self.uniform(job.body)])
@@ -140,7 +151,7 @@ final class GroomGPU: GroomWorker {
       return (try strands(final, count, n), time)
     }
   }
-  private func pass(_ name: String, _ table: any MTL4ArgumentTable, _ count: Int, _ encoder: any MTL4ComputeCommandEncoder) {
+  func pass(_ name: String, _ table: any MTL4ArgumentTable, _ count: Int, _ encoder: any MTL4ComputeCommandEncoder) {
     encoder.setComputePipelineState(pipelines[name]!)
     encoder.setArgumentTable(table)
     encoder.dispatchThreads(threadsPerGrid: MTLSize(width: count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1))
@@ -161,7 +172,10 @@ final class GroomGPU: GroomWorker {
       }
     }
     let low = bounds.reduce(SIMD4<Float>(repeating: .infinity)) { simd_min($0, $1.0) }, high = bounds.reduce(SIMD4<Float>(repeating: -.infinity)) { simd_max($0, $1.1) }
-    guard simd_reduce_max(simd_abs(low)).isFinite, simd_reduce_max(simd_abs(high)).isFinite else { throw HairError("The hair went nowhere: a number in the groom is too large.") }
+    return try strands(buffer, count, n, low, high, isSound: true)
+  }
+  func strands(_ buffer: any MTLBuffer, _ count: Int, _ n: Int, _ low: SIMD4<Float>, _ high: SIMD4<Float>, isSound: Bool) throws -> HairStrands {
+    guard isSound, simd_reduce_max(simd_abs(low)).isFinite, simd_reduce_max(simd_abs(high)).isFinite else { throw HairError("The hair went nowhere: a number in the groom is too large.") }
     return HairStrands(buffer: buffer, count: count, points: n, low: SIMD3(low.x, low.y, low.z), high: SIMD3(high.x, high.y, high.z)) { [spare] in spare.give($0) }
   }
 
@@ -180,25 +194,29 @@ final class GroomGPU: GroomWorker {
     return buffer
   }
 
+  func seats(_ hair: Groomed) throws -> Groomed.Buffers {
+    let kept = hair.follow.buffers.value { [device] in
+      hair.follow.seats.withUnsafeBytes { a in
+        hair.follow.holds.withUnsafeBytes { b in
+          guard let seats = device.makeBuffer(bytes: a.baseAddress!, length: a.count, options: .storageModeShared),
+                let holds = device.makeBuffer(bytes: b.baseAddress!, length: b.count, options: .storageModeShared) else { return nil }
+          return Groomed.Buffers(seats: seats, holds: holds)
+        }
+      }
+    }
+    guard let kept else { throw HairError("There is no memory for the hair.") }
+    return kept
+  }
+
   private struct Turn { var x, y, z: SIMD4<Float> }
   func follow(_ hair: Groomed, _ turns: [simd_float4x4], _ skin: [SIMD3<Float>]) throws -> HairStrands {
     try Profiler.zone("hair: follow") {
       let count = hair.hairs, n = hair.strands.points, length = count * (n + 2) * 16
-      let kept = hair.follow.buffers.value { [device] in
-        hair.follow.seats.withUnsafeBytes { a in
-          hair.follow.holds.withUnsafeBytes { b in
-            guard let seats = device.makeBuffer(bytes: a.baseAddress!, length: a.count, options: .storageModeShared),
-                  let holds = device.makeBuffer(bytes: b.baseAddress!, length: b.count, options: .storageModeShared) else { return nil }
-            return Groomed.Buffers(seats: seats, holds: holds)
-          }
-        }
-      }
-      guard let kept else { throw HairError("There is no memory for the hair.") }
-      let final = try spare.take(length) ?? made(length), rest = try hair.strands.buffer(on: device)
+      let kept = try seats(hair)
+      let final = try taken(length), rest = try hair.strands.buffer(on: device)
       let numbers = try write("follow", [GroomNumbers(hairs: UInt32(count), points: UInt32(n), guidePoints: 0, seed: 0)])
       let moved = try write("turns", turns.map { let t = $0.transpose; return Turn(x: t.columns.0, y: t.columns.1, z: t.columns.2) })
-      let places = try room("skin", skin.count * 12), out = places.contents().assumingMemoryBound(to: Float.self)
-      for (i, p) in skin.enumerated() { (out[3 * i], out[3 * i + 1], out[3 * i + 2]) = (p.x, p.y, p.z) }
+      let places = try write(skin: skin)
       let table = try table(), uses = [numbers, rest, final, kept.seats, moved, kept.holds, places]
       for (k, buffer) in uses.enumerated() { table.setAddress(buffer.gpuAddress, index: k) }
       _ = try run(uses) { self.pass("follow", table, count, $0) }

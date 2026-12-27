@@ -55,6 +55,7 @@ scene.hair = [SceneHair(id: hair.id, strands: try room.strands(made!, order, on:
 | Scalp, Curves, Guides | The skin inside a closed line, its soft edge, and the guides planted on it, evenly |
 | Guide Curves | Guides that follow ready curves, such as those traced through a scanned hairstyle: a set of `SceneGroom.curves` (`GroomCurves`: up to 20,000 curves of up to 64 points, 6 bytes a point) by its name. They turn with the skin under their roots and stay out of the body. A hair takes the shape of the curves whose roots are nearest, so the roots should be spread over the scalp evenly. `locks` gives each curve the number of its lock; see [Locks](#locks) |
 | Length, Part, Direction, Lift, Bend, Smooth | Style the guides. Direction lays them on the body and lets them fall |
+| Simulate | Lets the guides move with the timeline; see [Moving](#moving) |
 | Hair | The hairs between the guides: each follows 1 to 3 of them (`share`), and with `gather` comes closer to them on its way (`within` cm from its root), so that a guide has a strand of its own |
 | Clump, Wave, Frizz, Strays, Trim, Thickness | Finish the hairs. Trim cuts by length, and with Level at one height under the top of the head, as scissors do |
 | Noise, Random, Along Hair, Picture | Masks: a node with one works only where it is not black |
@@ -69,9 +70,36 @@ scene.hair = [SceneHair(id: hair.id, strands: try room.strands(made!, order, on:
   planted form.** `GroomCurves.carried(from:to:)` takes guide curves to another form of the same skin, for a body that
   is baked. `strands(_:_:on:)` takes finished hair along with a pose: a part of a millisecond, nothing at rest.
 - An object with a groom or an effect is a stand-in (`SceneObject.isStandIn`): not drawn, not picked, no operations.
-  Hair is hidden with itself or with what it grows on. A scene with a groom is a file of version 10.
+  Hair is hidden with itself or with what it grows on. A scene with a groom is a file of version 10, and of version 11 when
+  the hair moves, an object stops it (`SceneObject.stopsHair`) or a clip bends more than 50,000 points.
 - Clumps and waves of the same size and seed gather the same hairs: give Wave the Lock of Clump's Size and whole locks
   wave.
+
+## Moving
+
+With a Simulate node between its guides and its hairs a groom moves along a timeline of 120 ticks a second.
+
+```swift
+let moving = try room.motion(made!, order, on: head, beside: [comb])!        // nil without a Simulate node
+let isThere = try moving.motion.go(to: 240, step: 5) { tick in moving.pose(headAt(tick), beside: [combAt(tick)]) }
+scene.hair = [SceneHair(id: hair.id, strands: try moving.strands(headAt(240), beside: [combAt(240)]), look: hair.groom!.look, place: headAt(240).transform.matrix)]
+```
+
+- **A tick has the same hair however one gets there.** `go` keeps the state every 60 ticks and goes on from the last one before its goal. Between two calls of `pose`, `step` ticks apart, the skin goes evenly.
+  Its last argument may stop it on the way, for a frame that has no more time.
+- **The style is what hair comes to rest in.** Each guide is a chain of pieces that bend, and is first bent against its own weight by as much as gravity bends it back. What bending alone cannot carry, **Hold**
+  does. A guide is solved in one go for the changes of all its pieces, from the tip to the root and back; its length hardly changes (under 1% in a turn of 80° in 0.35 s).
+- **It stays out of its skin** and out of up to `GroomMotion.mostBeside` (8) other objects, by grids of distances. The skin's grid goes with its eight heaviest bones, and near a bent joint differs a little from
+  what is drawn.
+- **Hairs that touch** share their speed (**Rub**) and push apart where they are denser than in the style (**Volume**), on a grid of whole numbers, so that every run is the same.
+- **Hairs follow their guides**, each at its own offset, which turns with the guide. One that is far from its guide stretches where that bends: with a guide for a dozen hairs on a ball the size of a head,
+  half of the hairs by less than 0.2% and one in a hundred by 4%. More guides help.
+- `measure` says how much hair is in the skin, how much longer it got, how full it is and how fast it goes.
+- The kernels are `Shaders/HairSolver.metal`; `HairKernel.swift` is the same in Swift, for the tests and where there is no GPU. The two agree within 0.05 mm for 99 of 100 points over four ticks. Over a longer
+  time a hair that touches something may take another side on another GPU.
+- The path tracer in Metal shows hair where the shutter opens, without blur.
+
+On an RTX 4090, 5,750 guides of 64 points with 230,000 hairs on a bust that turns its head: 6.4 to 7 ms a tick. Not measured on a Mac yet.
 
 ## Locks
 
@@ -140,7 +168,8 @@ Roots are within 0.0003 mm of the skin, and no point of a hair lies under it.
 ## Tests
 
 `MetalGraphicsHairTests` (`HairFibreTests` against a port of pbrt's code, `HairStrandsTests`, `GroomGraphTests`,
-`GroomCookTests`: the GPU against Swift, lengths, the hairline, the same bits twice),
+`GroomCookTests`: the GPU against Swift, lengths, the hairline, the same bits twice, `HairMotionTests`: a hair that bends as a beam does, coming to
+rest in the style, a fast turn, the GPU against Swift, seeking, staying out of a head and of a ball),
 `MetalGraphicsRenderingTests.HairTracingTests` (where rays meet a hair, that white hair in even light
 vanishes, two balls of hair) and `SceneGroomTests` (files, a body that changes and one that moves, hiding, the time of a
 slider's step).

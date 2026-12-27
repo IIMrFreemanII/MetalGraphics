@@ -57,6 +57,13 @@ final class SceneGroomTests: XCTestCase {
     struct Header: Decodable { let version: Int }
     XCTAssertEqual(try JSONDecoder().decode(Header.self, from: Data(contentsOf: url)).version, 10)
     XCTAssertEqual(try RenderScene.load(from: url), scene)
+    // Hair that moves, and what stops it, need a newer app.
+    var moving = scene
+    try moving.objects[1].groom!.graph.add(.simulate)
+    moving.objects[0].stopsHair = true
+    try moving.save(to: url)
+    XCTAssertEqual(try JSONDecoder().decode(Header.self, from: Data(contentsOf: url)).version, 11)
+    XCTAssertEqual(try RenderScene.load(from: url), moving)
     // Without hair the file is the one it was before there was any.
     scene.objects.removeLast()
     try scene.save(to: url)

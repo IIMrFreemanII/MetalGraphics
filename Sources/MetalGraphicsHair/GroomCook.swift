@@ -37,7 +37,21 @@ public final class Groomed: Equatable, Sendable {
   /// The points of the skin that `GroomCook.follow` needs to know.
   public let watched: [UInt32]
   let follow: Follow
+  /// The guides, for hair that moves. Nil without a Simulate node.
+  let leading: Leading?
+  /// The points of the skin that `HairMotion` needs to know: those under the guides.
+  public var led: [UInt32] { leading?.watched ?? [] }
+  /// Whether a Simulate node moves it.
+  public var moves: Bool { leading != nil }
   public var hairs: Int { strands.count }
+
+  /// The guides as they are styled, where they stand, and how they move.
+  struct Leading: Sendable {
+    var places: [SIMD3<Float>], points: Int
+    /// The roots among `watched`, and where those are at rest.
+    var holds: [Hold], watched: [UInt32], skin: [SIMD3<Float>]
+    var settings: HairSettings
+  }
 
   /// What it takes to go along with the skin.
   struct Follow: Sendable {
@@ -50,9 +64,9 @@ public final class Groomed: Equatable, Sendable {
   struct Hold { var a, b, c: UInt32; var u, v: Float }
 
   init(strands: HairStrands, guides: Int, area: Float, lengths: SIMD3<Float>, milliseconds: Double, gpuMilliseconds: Double, isKeptOut: Bool, watched: [UInt32],
-       follow: Follow) {
+       follow: Follow, leading: Leading?) {
     (self.strands, self.guides, self.area, self.lengths) = (strands, guides, area, lengths)
-    (self.milliseconds, self.gpuMilliseconds, self.isKeptOut, self.watched, self.follow) = (milliseconds, gpuMilliseconds, isKeptOut, watched, follow)
+    (self.milliseconds, self.gpuMilliseconds, self.isKeptOut, self.watched, self.follow, self.leading) = (milliseconds, gpuMilliseconds, isKeptOut, watched, follow, leading)
   }
   public static func == (a: Groomed, b: Groomed) -> Bool { a === b }
 }
@@ -63,6 +77,13 @@ protocol GroomWorker: AnyObject {
   func run(_ job: GroomJob) throws -> (HairStrands, Double)
   /// The same hairs where the skin has gone: turned by `turns`, which each root names, or along with the corners of `skin`.
   func follow(_ hair: Groomed, _ turns: [simd_float4x4], _ skin: [SIMD3<Float>]) throws -> HairStrands
+
+  /// Hair at rest at the first of two moments, ready to move.
+  func begin(_ guides: HairGuides, _ a: HairMoment, _ b: HairMoment, _ numbers: HairNumbers) throws -> HairState
+  /// Some ticks later, all between the same two moments, and the milliseconds that they took the GPU.
+  func move(_ guides: HairGuides, _ state: HairState, _ a: HairMoment, _ b: HairMoment, _ ticks: [HairNumbers]) throws -> (HairState, Double)
+  /// Every hair where its guides have gone.
+  func carry(_ hair: Groomed, _ guides: HairGuides, _ state: HairState, _ now: HairMoment, _ skin: [SIMD3<Float>], _ into: HairTurn, _ out: HairTurn) throws -> HairStrands
 }
 
 /// Works out grooms: plants roots and styles the guides on the CPU, then all hairs on the GPU. What a change does not touch is kept from the time before.
@@ -98,10 +119,14 @@ public final class GroomCook: @unchecked Sendable {
         let (i, j, k) = form.corners(Int(root.triangle))
         return (hold(root), Self.frame(form.positions[i], form.positions[j], form.positions[k], root.b, root.c).inverse)
       }
+      // Those under the guides come first.
+      let leading = plan.settings.map { settings in
+        Groomed.Leading(places: guides.places, points: guides.points, holds: leads.map(\.0), watched: watched, skin: watched.map { form.positions[Int($0)] }, settings: settings)
+      }
       let holds = plan.roots.roots.map { hold($0) }
       return Groomed(strands: strands, guides: guides.count, area: plan.roots.area, lengths: Self.lengths(plan.job, strands),
                      milliseconds: Date().timeIntervalSince(start) * 1000, gpuMilliseconds: time, isKeptOut: plan.job.body != nil,
-                     watched: watched, follow: .init(guides: leads, holds: holds, seats: plan.job.seats))
+                     watched: watched, follow: .init(guides: leads, holds: holds, seats: plan.job.seats), leading: leading)
     }
   }
 
@@ -131,8 +156,17 @@ public final class GroomCook: @unchecked Sendable {
       return try worker.follow(hair, turns, posed)
     }
   }
+  // Hair that moves: `HairMotion` asks for it.
+  func begin(_ guides: HairGuides, _ a: HairMoment, _ b: HairMoment, _ numbers: HairNumbers) throws -> HairState { try lock.withLock { try worker.begin(guides, a, b, numbers) } }
+  func move(_ guides: HairGuides, _ state: HairState, _ a: HairMoment, _ b: HairMoment, _ ticks: [HairNumbers]) throws -> (HairState, Double) {
+    try lock.withLock { try worker.move(guides, state, a, b, ticks) }
+  }
+  func carry(_ hair: Groomed, _ guides: HairGuides, _ state: HairState, _ now: HairMoment, _ skin: [SIMD3<Float>], _ into: HairTurn, _ out: HairTurn) throws -> HairStrands {
+    try lock.withLock { try worker.carry(hair, guides, state, now, skin, into, out) }
+  }
+
   /// How a triangle lies, seen from a place on it.
-  private static func frame(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ u: Float, _ v: Float) -> simd_float4x4 {
+  static func frame(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ u: Float, _ v: Float) -> simd_float4x4 {
     let x = unit(b - a, or: [1, 0, 0]), z = unit(simd_cross(b - a, c - a), or: [0, 0, 1])
     return simd_float4x4(SIMD4(x, 0), SIMD4(simd_cross(z, x), 0), SIMD4(z, 0), SIMD4(a + u * (b - a) + v * (c - a), 1))
   }
@@ -154,6 +188,8 @@ public final class GroomCook: @unchecked Sendable {
     var job: GroomJob
     var roots: HairRoots
     var guides: GuideSet
+    /// What the Simulate node says that is closest to the hairs.
+    var settings: HairSettings?
   }
   private struct PlantKey: Equatable { var count: Int, seed: UInt32, masks: [GroomTrace?], skin: HairSkin, isSpread: Bool, curves: GroomCurves? = nil }
   private struct LineKey: Equatable { var line: GroomTrace, skin: HairSkin }
@@ -180,8 +216,12 @@ public final class GroomCook: @unchecked Sendable {
     if order.body == nil, let solid = order.solid, let (low, high) = try reach(of: source, order) { order.body = solid.body(low, high) }
     let guides = try style(source, order)
     guard guides.count > 0 else { return nil }
-    var first = source
-    while let before = first.inputs["guides"] { first = before }
+    var first = source, simulate: GroomTrace?
+    while true {
+      if first.kind == .simulate, simulate == nil { simulate = first }
+      guard let before = first.inputs["guides"] else { break }
+      first = before
+    }
     let masks = [first.inputs["skin"], hair.inputs["mask"]]
     let count = hair.whole("count"), n = hair.whole("points"), seed = hair.seed &+ 0x4a17
     let roots = try planted(PlantKey(count: count, seed: seed, masks: masks, skin: order.skin, isSpread: false)) {
@@ -203,7 +243,7 @@ public final class GroomCook: @unchecked Sendable {
     for node in chain.reversed() { steps += try self.steps(node, roots, leads, by: guides, points: n, order) }
     steps.append(GroomStep(kind: .finish))
     let job = GroomJob(seats: seats, guides: guides.places.map { SIMD4($0, 0) }, guidePoints: guides.points, points: n, steps: steps, body: order.body)
-    return Plan(job: job, roots: roots, guides: guides)
+    return Plan(job: job, roots: roots, guides: guides, settings: simulate.map { HairSettings($0) })
   }
 
   /// Masks times each other.
@@ -286,6 +326,8 @@ public final class GroomCook: @unchecked Sendable {
 
   /// The guides as they leave a node.
   private func style(_ node: GroomTrace, _ order: GroomOrder) throws -> GuideSet {
+    // How guides move changes nothing about how they are styled.
+    if node.kind == .simulate, let before = node.inputs["guides"] { return try style(before, order) }
     let key = StyleKey(node: node, skin: order.skin, form: order.form, body: order.body)
     // What comes before is asked for first: `styled` cannot be changed while it is being changed.
     let before = try node.inputs["guides"].map { try style($0, order) }

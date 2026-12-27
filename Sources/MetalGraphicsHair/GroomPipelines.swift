@@ -1,7 +1,7 @@
 import Foundation
 import Metal
 
-/// The kernels of Groom.metal, by their names.
+/// The kernels of Groom.metal and HairSolver.metal, by their names.
 enum GroomPipelines {
   static func make(_ device: any MTLDevice) throws -> [String: any MTLComputePipelineState] {
     let library = try device.makeDefaultLibrary(bundle: .module), compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())

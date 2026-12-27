@@ -11,6 +11,9 @@ public final class HairSolid: Sendable {
   /// `make` gets two corners of a box. It gives nothing when the thing has no inside.
   public init(_ make: @escaping @Sendable (_ low: SIMD3<Float>, _ high: SIMD3<Float>) -> HairBody?) { self.make = make }
 
+  /// The body between two corners. Nil when the thing has no inside there.
+  public func body(around low: SIMD3<Float>, _ high: SIMD3<Float>) -> HairBody? { body(low, high) }
+
   func body(_ low: SIMD3<Float>, _ high: SIMD3<Float>) -> HairBody? {
     let low = Self.step * (low / Self.step).rounded(.down), high = Self.step * (high / Self.step).rounded(.up)
     return made.with { made in

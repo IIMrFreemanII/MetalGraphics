@@ -62,13 +62,17 @@ public final class GroomRoom: @unchecked Sendable {
       try? SceneMesh(positions: shape.vertices.map { SIMD3($0.p.x, $0.p.y, $0.p.z) }, normals: shape.vertices.map { SIMD3($0.n.x, $0.n.y, $0.n.z) },
                      uv: shape.vertices.map { SIMD2($0.p.w, $0.n.w) }, indices: shape.indices)
     }
+    static func surface(of object: SceneObject) -> SceneMesh? {
+      guard !object.isStandIn, let mesh = object.mesh ?? shapes[object.shape], mesh.copies == nil else { return nil }
+      return mesh
+    }
     public static func == (a: Order, b: Order) -> Bool {
       a.planted.id == b.planted.id && a.form.id == b.form.id && a.graph == b.graph && a.pictures == b.pictures && a.curves == b.curves
     }
 
     /// `object` is the one that hair grows on, as the scene has it: not moved by a pose. Nil when it has no surface.
     public init?(_ groom: SceneGroom, on object: SceneObject, planted: SceneMesh? = nil) {
-      guard !object.isStandIn, let mesh = object.mesh ?? Self.shapes[object.shape], mesh.copies == nil else { return nil }
+      guard let mesh = Self.surface(of: object) else { return nil }
       graph = groom.graph
       pictures = groom.pictures
       curves = groom.curves
@@ -77,7 +81,7 @@ public final class GroomRoom: @unchecked Sendable {
     }
   }
 
-  private let maker: GroomCook
+  let maker: GroomCook
   private let lock = NSLock()
   private var skins = [(id: UUID, skin: HairSkin, solid: HairSolid)]()
   private static let kept = 8
@@ -101,7 +105,7 @@ public final class GroomRoom: @unchecked Sendable {
     return try maker.follow(hair, hair.watched.map { mesh.positions[Int($0)] })
   }
 
-  private func skin(_ mesh: SceneMesh) throws -> (skin: HairSkin, solid: HairSolid) {
+  func skin(_ mesh: SceneMesh) throws -> (skin: HairSkin, solid: HairSolid) {
     if let old = lock.withLock({ skins.first { $0.id == mesh.id } }) { return (old.skin, old.solid) }
     let skin = try HairSkin(positions: mesh.positions, normals: mesh.normals, uv: mesh.uv, indices: mesh.indices)
     let solid = HairSolid { low, high in HairBody(positions: skin.positions, indices: skin.indices, low: low, high: high) }
