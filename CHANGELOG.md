@@ -24,7 +24,7 @@ The first version for apps in repositories of their own.
 Scenes, assemblies, motion, physics, sound and an app's commands build on Linux, without Metal and without windows, and on a Mac with `MG_HEADLESS=1`
 ([Headless.md](docs/Headless.md)). `Tools/headless.py` builds and tests that. `Packages/LinuxSupport` has what it needs of Apple's `simd`, `os`, `CryptoKit`,
 `Compression` and `Accelerate`. An app without windows serves its commands over MCP with `SessionServer`. For apps with windows nothing changes.
-Smoke and fire are worked out there too, by the same code: `MetalStandIn` has the names of Metal that they use, and an app sets `standInDevice` to what is behind them.
+Smoke, fire and hair are worked out there too, by the same code: `MetalStandIn` has the names of Metal that they use, and an app sets `standInDevice` to what is behind them.
 
 New for all: `StudioSettings.quality` says what a path traced picture is for. `SceneGPU` draws the same for both that it has, `reference` and `final`. `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
 on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers.
@@ -65,7 +65,12 @@ A scene with a groom has version 10; others are as before. A Guide Curves node t
 guide (`guides`), and Hair brings hairs closer to their guides (`gather`, `within`). `GroomCurves.carried(from:to:)` takes such curves to another form of the
 same skin. `docs/Hair.md`.
 
-**Breaking:** `SecondaryControls(.portrait)` no longer brings a cap of hair and ribbons: give the person a groom. The people of a crowd keep theirs.
+Hair can move: with the new node **Simulate** it swings along a timeline, falls back into its style and stays out of the skin and of objects with `SceneObject.stopsHair`
+(`GroomRoom.motion`, `GroomMotion`, `HairMotion`). Such a scene, and one with a clip that bends more than 50,000 points, is a file of version 11, which older versions of an app cannot open;
+others are as before. `SceneObject.moveJoints(_:)` moves a skin without binding it again.
+
+**Breaking:** `SecondaryControls(.portrait)` no longer brings a cap of hair and ribbons: give the person a groom. The people of a crowd keep theirs. `GroomNodeKind` has the new case
+`simulate`, which a `switch` over it has to name.
 
 ### Materials for a path tracer elsewhere
 

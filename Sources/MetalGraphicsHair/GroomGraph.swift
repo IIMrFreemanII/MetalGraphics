@@ -26,6 +26,7 @@ public enum GroomNodeKind: String, Codable, WiredKind {
   public typealias Group = GroomNodeGroup
   case scalp, curves, guides, guideCurves
   case length, part, direction, lift, bend, smooth
+  case simulate
   case hair
   case clump, wave, frizz, strays, trim, thickness
   case noise, random, along, picture
@@ -130,6 +131,19 @@ public enum GroomNodeKind: String, Codable, WiredKind {
         number("strength", "Strength", 0...1, "", 0.5, main: true, "More strength takes out more of the kinks."),
         whole("rounds", "Rounds", 1...50, 4, "More rounds make the hair smoother still."),
         number("around", "Around", 0...1, "", 0, "More of it makes each guide go along with those around it."),
+      ])
+    case .simulate:
+      return .init("Simulate", .guides, inputs: [guides], outputs: [guides], settings: [
+        number("stiffness", "Stiffness", 0...100, "×", 1, main: true, "A larger number bends the hair less easily; 1 is a human hair."),
+        number("hold", "Hold", 0...1, "", 0.4, main: true, "More hold keeps the hair closer to its style, most at the root and hardly at the tip."),
+        number("damping", "Damping", 0...1, "", 0.4, main: true, "More damping lets the hair stop shaking sooner."),
+        number("air", "Air", 0...1, "", 0.12, main: true, "More air slows the hair down as it swings and lets the wind take it further; 1 is a single hair on its own."),
+        number("volume", "Volume", 0...1, "", 0.2, main: true, "More of it keeps the hair as full as its style is."),
+        number("rub", "Rub", 0...1, "", 0.4, "More of it makes hairs that touch move together, and slows them on the body."),
+        number("gap", "Gap", 0...20, "mm", 1.5, "A larger gap keeps moving hair further off the body, where the style leaves that much room."),
+        number("weight", "Weight", 0...5, "×", 1, "A larger number pulls the hair down harder; 0 lets it float."),
+        vector("wind", "Wind", -50...50, "m/s", "A longer arrow is a stronger wind, blowing the way it points in the scene."),
+        number("gusts", "Gusts", 0...1, "", 0.4, "More of it lets the wind come and go."),
       ])
     case .hair:
       return .init("Hair", .fill, inputs: [guides, mask], outputs: [hairs], settings: [

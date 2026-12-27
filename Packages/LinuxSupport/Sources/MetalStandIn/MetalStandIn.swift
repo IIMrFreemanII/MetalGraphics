@@ -1,7 +1,7 @@
 public import Foundation
 internal import Synchronization
 
-/// As much of Metal, under its names, as `MetalGraphicsEffects` uses, for a machine without it: Air and fire are worked out by the same Swift there, and by the same shaders.
+/// As much of Metal, under its names, as `MetalGraphicsEffects` and `MetalGraphicsHair` use, for a machine without it: air, fire and hair are worked out by the same Swift there, and by the same shaders.
 ///
 /// There are only the names here. What is behind them comes from the app, which knows a GPU: it sets `standInDevice`, as the Renderer does for NVIDIA's. Whoever makes one
 /// may take its barriers and residency sets for nothing when its work comes one after the other anyway and its memory is always there.
@@ -178,6 +178,13 @@ public protocol MTLDevice: AnyObject, Sendable {
   func makeKernels(_ files: [(name: String, text: String)], headers: [String: String]) throws -> [String: any MTLComputePipelineState]
 }
 
+extension MTLDevice {
+  public func makeBuffer(bytes: UnsafeRawPointer, length: Int, options: MTLResourceOptions) -> (any MTLBuffer)? {
+    guard let buffer = makeBuffer(length: length, options: options) else { return nil }
+    buffer.contents().copyMemory(from: bytes, byteCount: length)
+    return buffer
+  }
+}
 public protocol MTL4CommandAllocator: AnyObject, Sendable { func reset() }
 public protocol MTL4ArgumentTable: AnyObject, Sendable {
   func setAddress(_ address: UInt64, index: Int)

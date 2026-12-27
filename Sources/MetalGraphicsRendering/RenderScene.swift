@@ -180,6 +180,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public var groom: SceneGroom?
   /// How the smoke and the fire of the effects around meet it. Nil as usual.
   public var air: SceneAirMark?
+  /// Whether hair that moves stays out of it.
+  public var stopsHair = false
   /// What is done to its mesh, step by step. `setOperations` and `workOut` change it.
   public internal(set) var operations: ObjectOperations?
   /// What the operations have put on it: other objects, many times.
@@ -220,7 +222,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     self.material = material
   }
 
-  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path, effect, groom, air, operations, copies }
+  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path, effect, groom, air, stopsHair, operations, copies }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -242,6 +244,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     try effect?.validate()
     groom = try c.decodeIfPresent(SceneGroom.self, forKey: .groom)
     air = try c.decodeIfPresent(SceneAirMark.self, forKey: .air)
+    stopsHair = try c.decodeIfPresent(Bool.self, forKey: .stopsHair) ?? false
     operations = try c.decodeIfPresent(ObjectOperations.self, forKey: .operations)
     copies = try c.decodeIfPresent([ObjectCopies].self, forKey: .copies) ?? []
     physics = try c.decodeIfPresent(RigidSettings.self, forKey: .physics)
@@ -270,6 +273,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     try c.encodeIfPresent(effect, forKey: .effect)
     try c.encodeIfPresent(groom, forKey: .groom)
     try c.encodeIfPresent(air, forKey: .air)
+    if stopsHair { try c.encode(true, forKey: .stopsHair) }
     try c.encodeIfPresent(operations, forKey: .operations)
     if !copies.isEmpty { try c.encode(copies, forKey: .copies) }
     try c.encodeIfPresent(physics, forKey: .physics)
@@ -460,7 +464,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...10).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...11).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -486,6 +490,8 @@ public struct RenderScene: Equatable, Sendable {
     return scene
   }
 
+  /// Whether the scene holds what an app from before version 11 cannot read: hair that moves, what stops it, and clips that bend many points.
+  private var movesHair: Bool { objects.contains { $0.stopsHair || $0.clip?.isPacked == true || $0.groom?.graph.nodes.contains { $0.kind == .simulate } == true } }
   /// Whether the scene holds what an app from before version 5 would lose or fail to read: relief, the
   /// patterns that came with it, cloth and skin, pictures of a file or large ones, and meshes saved as bytes.
   private var isRecent: Bool {
@@ -517,7 +523,7 @@ public struct RenderScene: Equatable, Sendable {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }

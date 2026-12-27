@@ -1,4 +1,6 @@
-#if canImport(Metal)
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
 #endif
 import XCTest
@@ -19,11 +21,10 @@ final class HairStrandsTests: XCTestCase {
       XCTAssertEqual($0[0], [0, -1, 0, 4e-5])
       XCTAssertEqual($0[4], [0, 5, 0, 2e-5])
     }
-#if canImport(Metal)
-    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice()), before = hairs.read { Array($0) }
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("There is no GPU.") }
+    let before = hairs.read { Array($0) }
     XCTAssertEqual(try hairs.buffer(on: device).length, 160)
     XCTAssertEqual(hairs.read { Array($0) }, before)
-#endif
   }
 
   func testOnlyWholeHairsOfSoundPointsAreTaken() {
@@ -36,16 +37,15 @@ final class HairStrandsTests: XCTestCase {
     XCTAssertThrowsError(try HairStrands([one[0], [0, 1, 0, 0.1]], perHair: 2))
   }
 
-#if canImport(Metal)
   func testMemoryComesBackOnceNobodyShowsTheHair() throws {
-    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice()), buffer = try XCTUnwrap(device.makeBuffer(length: 64))
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("There is no GPU.") }
+    let buffer = try XCTUnwrap(device.makeBuffer(length: 64, options: .storageModeShared))
     let back = expectation(description: "released")
     var hairs: HairStrands? = HairStrands(buffer: buffer, count: 1, points: 2, low: .zero, high: .one) { _ in back.fulfill() }
     XCTAssertEqual(hairs?.count, 1)
     hairs = nil
     wait(for: [back], timeout: 1)
   }
-#endif
 
   func testLooksAreChecked() throws {
     try HairLook.brown.validate()
