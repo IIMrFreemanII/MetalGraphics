@@ -108,6 +108,8 @@ public struct WaterPush: Equatable, Sendable {
   public var velocity: SIMD3<Float>
   /// Radians a second.
   public var spin: SIMD3<Float>
+
+  public init(velocity: SIMD3<Float> = .zero, spin: SIMD3<Float> = .zero) { (self.velocity, self.spin) = (velocity, spin) }
 }
 
 /// All that a step of water is told.
