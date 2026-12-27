@@ -21,8 +21,8 @@ public struct SceneWater: Equatable, Sendable {
     func linear(_ x: Float) -> Float { x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
     return SIMD3(-log(linear(c.x)), -log(linear(c.y)), -log(linear(c.z))) / max(look.depth, 1e-4)
   }
-  /// Water and foam as objects of a scene, with materials that the renderer knows. Their triangles come from the GPU.
-  func objects() -> [(object: SceneObject, mesh: WaterMesh)] {
+  /// Water and foam as objects of a scene, with materials that the renderer knows. Their triangles come from the GPU: who draws a scene in another way than `SceneGPU` reads them.
+  public func objects() -> [(object: SceneObject, mesh: WaterMesh)] {
     var glass = SceneMaterial(baseColor: .one, roughness: 0.035)
     (glass.transmission, glass.ior, glass.absorption) = (1, 1.333, Self.absorption(look))
     var all = [(SceneObject(shape: .mesh, name: "Water", id: Self.name(id, 1), material: glass), mesh)]

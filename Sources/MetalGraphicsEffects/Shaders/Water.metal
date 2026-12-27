@@ -312,9 +312,9 @@ kernel void waterWeigh(TANK,device const float4* open [[buffer(3)]],device const
 }
 
 #define LEVEL constant Level& l [[buffer(4)]]
-// The cell of a level that a thread is for: in the blocks of the list, or in all of a coarse one.
-#define PLACE(step) int3 c; if(l.how.x>0) { uint slot=g.z/uint(l.how.x); if(slot>=state[LIVE]) return; c=blockAt(list[slot],t)*l.how.x+int3(int(g.x)*step,int(g.y),int(g.z)%l.how.x); } \
-  else c=int3(int(g.x)*step,int(g.y),int(g.z)); if(step==2) c.x+=(c.y+c.z+l.how.y)&1; if(any(c>=l.cells.xyz)) return; int i=l.cells.w+at(c,l.cells);
+// The cell of a level that a thread is for: in the blocks of the list, or in all of a coarse one. Every other one where `along` is 2.
+#define THERE int3 c; if(l.how.x>0) { uint slot=g.z/uint(l.how.x); if(slot>=state[LIVE]) return; c=blockAt(list[slot],t)*l.how.x+int3(int(g.x)*along,int(g.y),int(g.z)%l.how.x); } \
+  else c=int3(int(g.x)*along,int(g.y),int(g.z)); if(along==2) c.x+=(c.y+c.z+l.how.y)&1; if(any(c>=l.cells.xyz)) return; int i=l.cells.w+at(c,l.cells);
 
 // The pressures around a cell, each as much as it counts.
 static float around(device const float* p,device const float4* counts,int3 c,int i,int4 n) {
@@ -330,7 +330,8 @@ static float around(device const float* p,device const float4* counts,int3 c,int
 }
 // The same for a cell of the next level, which stands for eight: what they count by together, and half of that for the longer way.
 kernel void waterJoin(TANK,device float4* counts [[buffer(3)]],LEVEL,device const uint* live [[buffer(5)]],uint3 g [[thread_position_in_grid]]) {
-  PLACE(1)
+  const int along=1;
+  THERE
   float4 sum=0;
   // Where a cell stands for a whole block, only those in the list have been worked out.
   if(l.how.z==0 || live[i-l.cells.w]) for(int k=0;k<8;k++) {
@@ -344,19 +345,22 @@ kernel void waterJoin(TANK,device float4* counts [[buffer(3)]],LEVEL,device cons
 }
 // Every other cell from its neighbours, then the rest.
 kernel void waterBegin(TANK,device const float4* counts [[buffer(3)]],LEVEL,device float* x [[buffer(5)]],device const float* b [[buffer(6)]],uint3 g [[thread_position_in_grid]]) {
-  PLACE(1)
+  const int along=1;
+  THERE
   float own=counts[i].w;
   x[i]=own>1e-6f && ((c.x+c.y+c.z+l.how.y)&1)==0 ? b[i]/own : 0;
 }
 kernel void waterRelax(TANK,device const float4* counts [[buffer(3)]],LEVEL,device float* x [[buffer(5)]],device const float* b [[buffer(6)]],uint3 g [[thread_position_in_grid]]) {
-  PLACE(2)
+  const int along=2;
+  THERE
   float own=counts[i].w;
   if(own>1e-6f) x[i]=(b[i]+around(x,counts,c,i,l.cells))/own;
 }
 // What is still wrong, added up for the cells of the next level.
 kernel void waterRest(TANK,device const float4* counts [[buffer(3)]],LEVEL,device const float* x [[buffer(5)]],device float* b [[buffer(6)]],device const uint* live [[buffer(7)]],
   uint3 g [[thread_position_in_grid]]) {
-  PLACE(1)
+  const int along=1;
+  THERE
   float sum=0;
   if(l.how.z==0 || live[i-l.cells.w]) for(int k=0;k<8;k++) {
     int3 q=2*c+corner(k);
@@ -368,7 +372,8 @@ kernel void waterRest(TANK,device const float4* counts [[buffer(3)]],LEVEL,devic
   b[i]=sum;
 }
 kernel void waterRefine(TANK,device const float4* counts [[buffer(3)]],LEVEL,device float* x [[buffer(5)]],uint3 g [[thread_position_in_grid]]) {
-  PLACE(1)
+  const int along=1;
+  THERE
   if(counts[i].w>1e-6f) x[i]+=x[l.above.w+at(c/2,l.above)];
 }
 

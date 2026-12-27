@@ -50,7 +50,7 @@ final class AirFrame: @unchecked Sendable {
     self.allocator = allocator
     self.command = command
     let layout = MTL4ArgumentTableDescriptor()
-    (layout.maxBufferBindCount, layout.maxTextureBindCount, layout.initializeBindings) = (12, 6, true)
+    (layout.maxBufferBindCount, layout.maxTextureBindCount, layout.initializeBindings) = (16, 6, true)
     table = try device.makeArgumentTable(descriptor: layout)
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
     frequency = device.queryTimestampFrequency()

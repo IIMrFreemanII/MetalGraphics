@@ -50,7 +50,6 @@ public final class WaterSurface {
       try room("rate", 1, of: Float.self)[0] = ahead / box.cell
     }
     moves = ahead != 0
-    let grid = try room("grid", 1, of: Grid.self)
     let touch = try room("touch", all, of: UInt32.self)
     masks.withUnsafeBufferPointer { touch.update(from: $0.baseAddress!, count: all) }
     // Whole numbers that shaders are given: the axes, then how many blocks, rows and particles, and which of the counts each prefix sum gives.
@@ -72,8 +71,9 @@ public final class WaterSurface {
     var vertexRoom = max(4096, particles / 4, last.vertices + last.vertices / 4), quadRoom = max(4096, particles / 4, last.quads + last.quads / 4)
     var dropRoom = 4096
 
-    /// Room for what is written, and the numbers of the grid with it.
+    /// Room for what is written, and the numbers of the grid with it. Asked for anew each time: only so does a GPU with memory of its own get what has changed.
     func outputs() throws {
+      let grid = try room("grid", 1, of: Grid.self)
       _ = try room("vertices", 8 * vertexRoom, of: Float.self)
       _ = try room("indices", 6 * quadRoom, of: UInt32.self)
       _ = try room("drops", dropRoom, of: SIMD4<Float>.self)

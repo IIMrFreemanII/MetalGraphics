@@ -59,6 +59,8 @@ public final class WaterSolver {
   private let work: AirWork
   private let pipelines: AirPipelines
   private let residency: any MTLResidencySet
+  /// Bytes of what never grows.
+  private let fixed: Int
   private let frames: [AirFrame]
   private var hasClock = false
   private let outcome = OSAllocatedUnfairLock(initialState: Outcome())
@@ -125,6 +127,7 @@ public final class WaterSolver {
     (places, ways, bends, order) = ([], [], [], state)
     if let spray = self.spray { beads = try room(Self.beadBytes * spray.most) }
     known = Known(marks: Array(repeating: false, count: blocks))
+    fixed = made.reduce(-grips.length) { $0 + $1.length }
     for b in made { residency.addAllocation(b) }
     residency.commit()
     work.queue.addResidencySet(residency)
@@ -740,7 +743,7 @@ public final class WaterSolver {
     if waiting { try finish() } else { note() }
     var s = found
     s.litres = Double(s.particles) * Double(box.cell * box.cell * box.cell) / Double(Self.full) * 1000
-    s.bytes = residency.allocatedSize == 0 ? 0 : Int(residency.allocatedSize)
+    s.bytes = fixed + ([grips, order] + places + ways + bends + births).reduce(0) { $0 + $1.length }
     (s.milliseconds, s.passes) = outcome.withLock { ($0.milliseconds, $0.passes) }
     return s
   }
