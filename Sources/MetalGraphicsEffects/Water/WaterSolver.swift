@@ -20,6 +20,8 @@ public final class WaterSolver {
   public static let tick: Float = 1 / 120
   /// Particles in a full cell.
   public static let full = 8
+  /// The radius of the ball that a particle on its own is, in cells.
+  public static let dropRadius: Float = 0.3102
   /// kg/m³
   public static let density: Float = 1000
   /// The most cells that a particle goes in a step.
