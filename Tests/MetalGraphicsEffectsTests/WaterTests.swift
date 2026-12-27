@@ -63,6 +63,15 @@ final class WaterTests: XCTestCase {
     XCTAssertEqual(full.mean, 1, accuracy: 0.01)
   }
 
+  /// Of a ball only the lower part is filled up to a height.
+  func testFilledUpToAHeight() throws {
+    let water = try WaterSolver(WaterBox(size: [0.4, 0.4, 0.4], cell: 0.01), on: device)
+    try water.fill([WaterFill(shape: .sphere(radius: 0.15), position: [0, 0.2, 0], top: 0.2)])
+    let half = 2 / 3 * Double.pi * pow(0.15, 3) * 1000
+    XCTAssertEqual(try water.state().litres, half, accuracy: 0.01 * half)
+    XCTAssertLessThan(try water.read().positions.map(\.y).max()!, 0.2)
+  }
+
   func testFreeFall() throws {
     let water = try WaterSolver(WaterBox(size: [0.4, 1.6, 0.4], cell: 0.02, closed: .all), on: device)
     try water.fill([WaterFill(shape: .sphere(radius: 0.08), position: [0, 1.4, 0], velocity: [0.2, 0, 0])])

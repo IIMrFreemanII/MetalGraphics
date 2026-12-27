@@ -111,6 +111,20 @@ public final class WaterTrack {
     }
   }
 
+  /// Works the water out up to a tick and keeps no picture of it, and says whether it is there. For several waters that carry the same bodies: they go tick by tick, one after the other.
+  public func hold(_ tick: Int, floats: WaterFloats? = nil, input: Input, going: () -> Bool = { true }) throws -> Bool {
+    try mending {
+      try learn(tick, floats, input)
+      if let floats, floats.told() >= tick { return true }
+      return try work(to: tick, floats, input, going)
+    }
+  }
+  /// Whether another picture has room beside those from a tick on. Earlier ones and those of other timelines go first.
+  public func hasRoom(from tick: Int) -> Bool {
+    let mine = names.dropFirst(max(0, tick)).reduce((bytes: 0, last: 0)) { sum, name in pictures[name].map { (sum.bytes + $0.picture.bytes, $0.picture.bytes) } ?? sum }
+    return mine.bytes + mine.last <= limit / 4 * 3
+  }
+
   /// What could be heard in the steps from one tick on, as far as all before them are known.
   public func heard(from tick: Int) -> [WaterHeard] {
     var out = [WaterHeard]()

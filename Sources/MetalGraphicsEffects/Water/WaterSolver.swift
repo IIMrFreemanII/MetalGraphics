@@ -203,7 +203,7 @@ public final class WaterSolver {
         let number = UInt32(truncatingIfNeeded: born + spots.count)
         let chance = SIMD3<Float>(SIMD3<UInt32>(number &* 3_518_319_155, number &* 2_882_110_345, number &* 2_360_945_575) &>> 8) / 16_777_216
         let p = box.origin + h * (SIMD3(Float(x), Float(y), Float(z)) + 0.5 + 0.4 * (chance - 0.5))
-        guard fill.shape.distance(back.act(p - middle)) < 0 else { continue }
+        guard p.y < fill.top, fill.shape.distance(back.act(p - middle)) < 0 else { continue }
         guard !obstacles.contains(where: { $0.shape.distance($0.rotation.inverse.act(p - $0.position)) < 0.1 * box.cell }) else { continue }
         spots.append(SIMD4((p - corner) / box.cell, Float(bitPattern: number)))
         speeds.append(velocity)

@@ -69,6 +69,14 @@ public final class SolidField: Equatable, Sendable {
     mark = [bytes[..<8].reduce(0) { $0 << 8 | $1 }, bytes[8..<16].reduce(0) { $0 << 8 | $1 }]
   }
 
+  /// The same thing somewhere else along its axes, such as around the middle of its mass.
+  public func moved(by way: SIMD3<Float>) -> SolidField {
+    let from = origin + way, to = end + way
+    // The farthest corner is no nearer than anything in it.
+    let far = min(reach + simd_length(way), simd_length(simd_max(simd_abs(from), simd_abs(to))))
+    return SolidField(origin: from, cell: cell, count: count, distances: distances, volume: volume, reach: far)
+  }
+
   public static func == (a: SolidField, b: SolidField) -> Bool { a === b || a.mark == b.mark && a.count == b.count }
   public func index(_ x: Int, _ y: Int, _ z: Int) -> Int { x + count.x * (y + count.y * z) }
   public func place(_ x: Int, _ y: Int, _ z: Int) -> SIMD3<Float> { origin + cell * SIMD3(Float(x), Float(y), Float(z)) }

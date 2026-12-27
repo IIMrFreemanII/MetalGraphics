@@ -67,9 +67,11 @@ public struct WaterFill: Equatable, Sendable {
   public var position: SIMD3<Float>
   public var rotation: simd_quatf
   public var velocity: SIMD3<Float>
+  /// How high the water stands at most, in the world.
+  public var top: Float
 
-  public init(shape: AirShape, position: SIMD3<Float> = .zero, rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), velocity: SIMD3<Float> = .zero) {
-    (self.shape, self.position, self.rotation, self.velocity) = (shape, position, rotation, velocity)
+  public init(shape: AirShape, position: SIMD3<Float> = .zero, rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), velocity: SIMD3<Float> = .zero, top: Float = .infinity) {
+    (self.shape, self.position, self.rotation, self.velocity, self.top) = (shape, position, rotation, velocity, top)
   }
 }
 

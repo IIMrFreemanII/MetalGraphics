@@ -75,4 +75,17 @@ final class VesselTests: XCTestCase {
     XCTAssertEqual(top, -0.1 + 0.22 * 0.8, accuracy: 0.012)
     XCTAssertLessThan(speed, 0.01)
   }
+
+  /// The form of a thing around another middle, and where it is a moment later.
+  func testMovedForm() throws {
+    let cup = try SolidField(positions: Self.cup().positions, indices: Self.cup().indices, cell: 0.004), way = SIMD3<Float>(0.01, -0.03, 0.02), moved = cup.moved(by: way)
+    for p in [SIMD3<Float>(0.02, 0.01, 0), [0.05, 0.03, -0.01], .zero] { XCTAssertEqual(moved.distance(p + way), cup.distance(p), accuracy: 1e-5) }
+    XCTAssertEqual(moved.volume, cup.volume)
+    XCTAssertNotEqual(moved, cup)
+    XCTAssertGreaterThanOrEqual(moved.reach + 1e-5, simd_length(way) - cup.reach)
+    let ball = AirObstacle(shape: .sphere(radius: 0.1), position: [1, 0, 0], velocity: [0, 2, 0], spin: [0, .pi, 0]), next = ball.after(0.5)
+    XCTAssertEqual(next.position, [1, 1, 0])
+    XCTAssertLessThan(simd_length(next.rotation.act([1, 0, 0]) - [0, 0, -1]), 1e-5)
+    XCTAssertEqual(ball.after(0), ball)
+  }
 }

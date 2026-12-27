@@ -87,6 +87,7 @@ public struct AirName: Hashable, Sendable {
     for f in fills {
       b.add(f.shape, f.position, f.rotation)
       b.add(f.velocity)
+      b.add(f.top)
     }
     for o in obstacles { b.add(o) }
     b.all += floats

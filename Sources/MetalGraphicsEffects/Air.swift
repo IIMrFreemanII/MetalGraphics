@@ -160,6 +160,14 @@ public struct AirObstacle: Equatable, Sendable {
     self.velocity = velocity
     self.spin = spin
   }
+  /// Where it is some seconds later, when it just goes on.
+  public func after(_ seconds: Float) -> AirObstacle {
+    var next = self
+    next.position += seconds * velocity
+    let fast = simd_length(spin)
+    if fast * abs(seconds) > 1e-7 { next.rotation = (simd_quatf(angle: fast * seconds, axis: spin / fast) * rotation).normalized }
+    return next
+  }
 }
 
 /// All that a step of the air is told.

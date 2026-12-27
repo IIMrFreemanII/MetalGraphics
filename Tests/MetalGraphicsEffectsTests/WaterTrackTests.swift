@@ -146,6 +146,35 @@ final class WaterTrackTests: XCTestCase {
     XCTAssertEqual(try places(second), water)
   }
 
+  /// Two waters that carry the same balls go tick by tick, and are what each would be that is shown at every tick.
+  func testHoldsWithoutAPicture() throws {
+    let input = input(), shown = try track(floats: [1]), balls = Balls(), held = try track(floats: [1]), others = Balls()
+    try shown.go(to: 60, floats: balls.floats, input: input)
+    for tick in 1...60 { XCTAssertTrue(try held.hold(tick, floats: others.floats, input: input)) }
+    XCTAssertEqual(held.at, 60)
+    XCTAssertEqual(held.kept(to: 60), 0)
+    XCTAssertNil(held.shown)
+    try held.go(to: 60, floats: others.floats, input: input)
+    XCTAssertEqual(held.steps, 60)
+    XCTAssertEqual(try places(held), try places(shown))
+    XCTAssertEqual(others.poses[60], balls.poses[60])
+  }
+
+  func testRoomForPictures() throws {
+    let input = input(), wide = try track()
+    try wide.go(to: 1, input: input)
+    let one = try XCTUnwrap(wide.shown).picture.bytes, track = try track(limit: one * 8)
+    var full: Int?
+    for tick in 1...20 {
+      _ = try track.prepare(tick, input: input)
+      if !track.hasRoom(from: 1) { full = tick; break }
+    }
+    // Three quarters of eight. The jet makes later pictures a little larger.
+    XCTAssertTrue([5, 6].contains(try XCTUnwrap(full)), "\(full!)")
+    XCTAssertTrue(track.isKept(1))
+    XCTAssertTrue(track.hasRoom(from: 4), "the first ones may go")
+  }
+
   /// macOS stops the GPU now and then. That costs time, and changes nothing.
   func testAStopOfTheGPUChangesNothing() throws {
     let input = input(), calm = try track(floats: [1]), balls = Balls()
