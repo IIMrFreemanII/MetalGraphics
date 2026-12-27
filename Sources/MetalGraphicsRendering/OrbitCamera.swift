@@ -14,7 +14,8 @@ public struct OrbitCamera: Equatable, Sendable {
   public private(set) var yaw: Float
   public private(set) var pitch: Float
   public var projection: CameraProjection
-  private let fov: Float = .pi / 4
+  static let fov: Float = .pi / 4
+  private var fov: Float { Self.fov }
   private static let pitchLimit: Float = .pi / 2
 
   public init(target: SIMD3<Float> = [0, 0.6, 0], distance: Float = 7.5, yaw: Float = 0.44, pitch: Float = 0.40,

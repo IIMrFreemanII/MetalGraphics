@@ -11,9 +11,14 @@ public struct SceneWater: Equatable, Sendable {
   /// White and matt: what bubbles that lie close together look like.
   public var foam: WaterMesh?
   public var look: WaterLook
+  /// Falling drops, as `WaterMesh.rain` makes them: light bends in each as in a ball, and goes by it as often as the first number for patterns of its points says.
+  /// Only who looks at them meets them.
+  public var isFine: Bool
 
-  public init(id: UUID, mesh: WaterMesh, foam: WaterMesh? = nil, look: WaterLook = WaterLook()) { (self.id, self.mesh, self.foam, self.look) = (id, mesh, foam, look) }
-  public static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.mesh === b.mesh && a.foam === b.foam && a.look == b.look }
+  public init(id: UUID, mesh: WaterMesh, foam: WaterMesh? = nil, look: WaterLook = WaterLook(), isFine: Bool = false) {
+    (self.id, self.mesh, self.foam, self.look, self.isFine) = (id, mesh, foam, look, isFine)
+  }
+  public static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.mesh === b.mesh && a.foam === b.foam && a.look == b.look && a.isFine == b.isFine }
 
   /// What light of each colour loses in a metre of it.
   static func absorption(_ look: WaterLook) -> SIMD3<Float> {
@@ -42,13 +47,15 @@ public struct SceneWater: Equatable, Sendable {
 struct FluidRoom: Equatable, Sendable {
   struct Size: Hashable, Sendable {
     var vertices, triangles: Int
-    /// Grows by half more than is needed, and shrinks when it is much too large.
-    static func fitting(_ mesh: WaterMesh, _ old: Size?) -> Size {
-      func room(_ need: Int, _ old: Int?) -> Int {
-        if let old, need <= old, need > old / 8 || old <= 4096 { return old }
-        return max(4096, (need + need / 2 + 4095) / 4096 * 4096)
+    /// `SceneWater.isFine`
+    var isFine = false
+    /// Grows by half more than is needed, and shrinks when it is much too large. Of rain there are more or fewer drops with every look: it starts with room for all that a viewport shows.
+    static func fitting(_ mesh: WaterMesh, _ old: Size?, isFine: Bool = false) -> Size {
+      func room(_ need: Int, _ old: Int?, _ least: Int) -> Int {
+        if let old, need <= old, need > old / 8 || old <= least { return old }
+        return max(least, (need + need / 2 + 4095) / 4096 * 4096)
       }
-      return Size(vertices: room(mesh.vertexCount, old?.vertices), triangles: room(mesh.triangleCount, old?.triangles))
+      return Size(vertices: room(mesh.vertexCount, old?.vertices, isFine ? 6 * 4096 * 8 : 4096), triangles: room(mesh.triangleCount, old?.triangles, isFine ? 8 * 4096 * 8 : 4096), isFine: isFine)
     }
   }
   var size: Size

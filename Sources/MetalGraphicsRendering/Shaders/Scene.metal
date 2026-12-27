@@ -131,7 +131,8 @@ fragment float4 sceneFragment(
     float visibility = 1.0;
     if (frame.counts.y != 0 && light.params.z > 0.0) {
       ray shadow(in.world + N * bias, L, bias, maxDistance);
-      visibility = tracer.intersect(shadow, scene, 0xFF).type == intersection_type::none ? 1.0 : 0.0;
+      // Everything but the drops of rain.
+      visibility = tracer.intersect(shadow, scene, 0x03).type == intersection_type::none ? 1.0 : 0.0;
     }
     float3 H = normalize(L + V);
     float NdotH = saturate(dot(N, H));

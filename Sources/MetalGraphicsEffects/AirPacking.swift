@@ -18,14 +18,14 @@ enum AirPacking {
   struct Header {
     static let magic: UInt32 = 0x5249_414D
     /// Raised by hand when the format changes.
-    static let version: UInt32 = 2
+    static let version: UInt32 = 3
     /// How many numbers of 4 bytes it begins with.
-    static let words = 18
+    static let words = 19
 
     var fire, moves, quick, embers: Bool
     var cells: SIMD3<Int>
     var count, fires, points: Int
-    var origin: SIMD3<Float>, cell: Float, wind: SIMD3<Float>
+    var origin: SIMD3<Float>, cell: Float, wind: SIMD3<Float>, steam: Float
     var info: Data
     var lengths: [Int]
     /// Of the whole file.
@@ -34,13 +34,13 @@ enum AirPacking {
     init(_ volume: AirVolume, info: Data, quick: Bool, lengths: [Int]) {
       (fire, moves, self.quick, cells, count, fires) = (volume.fire != nil, volume.speeds != nil, quick, volume.cells, volume.count, volume.fires)
       (points, embers) = (volume.points, volume.embers != nil)
-      (origin, cell, wind, self.info, self.lengths) = (volume.origin, volume.cell, volume.wind, info, lengths)
+      (origin, cell, wind, steam, self.info, self.lengths) = (volume.origin, volume.cell, volume.wind, volume.steam, info, lengths)
     }
 
     var data: Data {
       var words: [UInt32] = [Self.magic, Self.version, (fire ? 1 : 0) | (moves ? 2 : 0) | (quick ? 4 : 0) | (embers ? 8 : 0), UInt32(info.count), UInt32(lengths.count)]
       words += [cells.x, cells.y, cells.z, count, fires, points].map { UInt32($0) }
-      words += [origin.x, origin.y, origin.z, cell, wind.x, wind.y, wind.z].map(\.bitPattern)
+      words += [origin.x, origin.y, origin.z, cell, wind.x, wind.y, wind.z, steam].map(\.bitPattern)
       var data = words.withUnsafeBytes { Data($0) }
       data.append(info)
       lengths.map { UInt32($0) }.withUnsafeBytes { data.append(contentsOf: $0) }
@@ -71,7 +71,7 @@ enum AirPacking {
       cells = SIMD3(Int(words[5]), Int(words[6]), Int(words[7]))
       (count, fires, points) = (Int(words[8]), Int(words[9]), Int(words[10]))
       let floats = words[11...].map { Float(bitPattern: $0) }
-      (origin, cell, wind) = (SIMD3(floats[0], floats[1], floats[2]), floats[3], SIMD3(floats[4], floats[5], floats[6]))
+      (origin, cell, wind, steam) = (SIMD3(floats[0], floats[1], floats[2]), floats[3], SIMD3(floats[4], floats[5], floats[6]), floats[7])
       lengths = numbers(table).map { Int($0) }
       self.size = size
       guard (0..<3).allSatisfy({ cells[$0] >= 32 && cells[$0] <= 2048 && cells[$0] % 32 == 0 }),
@@ -206,7 +206,7 @@ enum AirPacking {
     // No block may have a brick that there is not.
     guard pages.indices.allSatisfy({ pages[$0] <= (header.fire && $0 % 2 == 1 ? header.fires : header.count) }),
           fill(rest(memory, header.cells, count: header.count, fires: header.fires, pages: pages)), next == header.lengths.count else { return nil }
-    return AirVolume(origin: header.origin, cell: header.cell, cells: header.cells, memory, count: header.count, fires: header.fires, points: header.points, wind: header.wind) {
+    return AirVolume(origin: header.origin, cell: header.cell, cells: header.cells, memory, count: header.count, fires: header.fires, points: header.points, wind: header.wind, steam: header.steam) {
       pool.put($0)
     }
   }

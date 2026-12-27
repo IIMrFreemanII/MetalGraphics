@@ -31,7 +31,7 @@ final class EffectStoreTests: XCTestCase {
     let box = try AirBox(size: [3, 1, 1], cell: 1.0 / 32)
     let density = { (p: SIMD3<Float>) -> Float in nothing ? 0 : (everywhere ? 0.5 : 0) + max(0, 1 - simd_length_squared(p - [-0.5, 0.5, 0]) / 0.09) * 3 }
     let flames: (SIMD3<Float>) -> SIMD3<Float> = { [293 + 900 * density($0), density($0), 2 * density($0)] }
-    return try AirVolume(box, on: device, density: density, fire: fire ? flames : nil, speed: moves ? { [$0.y, 1, -$0.x] } : nil)
+    return try AirVolume(box, on: device, density: density, fire: fire ? flames : nil, speed: moves ? { [$0.y, 1, -$0.x] } : nil, steam: fire ? 0.25 : 0)
   }
 
   private func smoking(fire: Bool, ticks: Int = 90, size: SIMD3<Float> = [3, 2, 2]) throws -> AirVolume {
@@ -76,6 +76,7 @@ final class EffectStoreTests: XCTestCase {
     XCTAssertEqual(a.cell, b.cell, line: line)
     XCTAssertEqual(a.cells, b.cells, line: line)
     XCTAssertEqual(a.wind, b.wind, line: line)
+    XCTAssertEqual(a.steam, b.steam, line: line)
     XCTAssertEqual([a.count, a.fires], [b.count, b.fires], line: line)
     XCTAssertEqual(a.fire == nil, b.fire == nil, line: line)
     XCTAssertEqual(a.speeds == nil, b.speeds == nil, line: line)
@@ -310,11 +311,11 @@ final class EffectStoreTests: XCTestCase {
       withUnsafeBytes(of: value) { bytes.replaceSubrange(word..<word + 4, with: $0) }
       return bytes
     }
-    // The table of lengths comes after 72 bytes of numbers and 3 of info.
-    let damaged: [(String, Data)] = [0, 3, 71, 74, 79, good.count / 2, good.count - 1].map { ("cut at \($0)", good.prefix($0)) } + [
+    // The table of lengths comes after 76 bytes of numbers and 3 of info.
+    let damaged: [(String, Data)] = [0, 3, 75, 78, 83, good.count / 2, good.count - 1].map { ("cut at \($0)", good.prefix($0)) } + [
       ("longer", good + [0]), ("magic", with(0, 0)), ("version", with(4, 1)), ("flags", with(8, 17)), ("info", with(12, .max)), ("parts", with(16, .max)),
       ("cells", with(20, 33)), ("too many cells", with(24, 2048)), ("count", with(32, 4000)), ("fires", with(36, .max)), ("fewer bricks", with(32, 1)), ("points", with(40, 7)), ("too many points", with(40, .max)),
-      ("length", with(75, .max)), ("another length", with(79, 1)),
+      ("length", with(79, .max)), ("another length", with(83, 1)),
     ]
     for (what, bytes) in damaged {
       try bytes.write(to: file("a"))
@@ -323,7 +324,7 @@ final class EffectStoreTests: XCTestCase {
       XCTAssertFalse(store.contains("a"), what)
       XCTAssertEqual([store.count, store.bytes], [0, 0], what)
     }
-    try good.prefix(74).write(to: file("a"))
+    try good.prefix(78).write(to: file("a"))
     XCTAssertNil(store.info("a"))
     XCTAssertFalse(exists("a"))
     // Damage anywhere may go unseen, but does no harm.

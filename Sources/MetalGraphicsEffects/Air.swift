@@ -178,17 +178,21 @@ public struct AirInput: Equatable, Sendable {
   public var fuel: Fuel?
   /// Things that can catch fire. They need not be among the obstacles too.
   public var burning: [AirBurning]
+  /// Water that puts out what it gets to. It does nothing where nothing can burn.
+  public var water: [AirWater]
   /// A place that the room goes along with, by whole blocks (`AirSolver.follow`). Nil leaves it where it is.
   public var follows: SIMD3<Float>?
   /// Nothing smokes or burns, and what did is gone: the air is as it was at the very start, and there is nothing to work out. The rest does not count then.
   public var rests = false
 
-  public init(weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [], fuel: Fuel? = nil, burning: [AirBurning] = []) {
+  public init(weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [], fuel: Fuel? = nil, burning: [AirBurning] = [],
+              water: [AirWater] = []) {
     self.weather = weather
     self.sources = sources
     self.obstacles = obstacles
     self.fuel = fuel
     self.burning = burning
+    self.water = water
   }
 }
 

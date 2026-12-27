@@ -177,6 +177,7 @@ public final class MachineRun: @unchecked Sendable {
       guard tick >= 0, tick < count else { return nil }
       var stir = MachineStir()
       if !scuff.isEmpty { stir.scuffs = Array(UnsafeBufferPointer(start: scuffs[tick / block] + (tick % block) * scuff.count, count: scuff.count)) }
+      if let water = model.chassis?.water { stir.water = .init(depth: Float(max(0, inputs[tick / block][(tick % block) * width + water.control])), width: Float(water.width)) }
       let jet = jet(at: tick)
       guard bodies || jet != nil else { return stir }
       solver.load(from: states[tick / block] + (tick % block) * size)

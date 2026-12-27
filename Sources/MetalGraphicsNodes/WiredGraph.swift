@@ -228,7 +228,8 @@ public struct WiredGraph<Kind: WiredKind>: Codable, Equatable, Sendable {
 
   private static var tooMany: WiredError { WiredError("\(Kind.whole) has at most \(Kind.mostNodes) nodes.") }
   private static var oneOfThem: WiredError {
-    WiredError("\(Kind.whole) has one \(Kind.allCases.filter(Kind.oneOf.contains).map(\.definition.title).joined(separator: " or ")) node.")
+    let titles = Kind.allCases.filter(Kind.oneOf.contains).map(\.definition.title)
+    return WiredError("\(Kind.whole) has one \(titles.dropLast().joined(separator: ", ")) or \(titles.last ?? "") node.")
   }
   private static func onlyOne(_ kind: Kind) -> WiredError { WiredError("\(Kind.whole) has one \(kind.definition.title) node.") }
 

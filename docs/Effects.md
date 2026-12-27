@@ -3,9 +3,10 @@
 Smoke that flows as air does: it rises where it is warm, drifts with the wind, curls, and goes around things. Fire that burns a
 fuel, as tall, as hot and as restless as measured fires are, and that lights what is around it. Wood that catches fire from it, chars, glows,
 throws embers and burns down to coals. Fireballs as wide and as long as measured ones, and sparks that fall and bounce. Air that goes along with a car, for the smoke of its
-tyres, the flames at its exhaust and the dust behind it. Water that pours, splashes, foams, comes to rest and carries things.
+tyres, the flames at its exhaust and the dust behind it. Water that pours, splashes, foams, comes to rest, carries things and puts out fires. Rain that wets what it falls on,
+gathers in puddles, and is thrown up by wheels.
 `MetalGraphicsEffects` works out the air and the water on the GPU and holds how an effect is made; it draws nothing.
-`MetalGraphicsRendering` shows smoke, flames and water, `MetalGraphicsSound` gives fire its roar and water its bubbles (`docs/Sound.md`). The plan,
+`MetalGraphicsRendering` shows smoke, flames, water and rain, `MetalGraphicsSound` gives fire its roar and water its bubbles (`docs/Sound.md`). The plan,
 its reasons and first measurements: `docs/EffectsPlan.md` in the Renderer.
 
 ## In a scene
@@ -223,6 +224,43 @@ Particles carry the water and its speed, eight for a full cell, and a grid keeps
 - **The look** (`WaterLook`): water is a glass of index 1.33 in the viewport and in the path tracer alike. **Colour** is what is left of white light behind **Depth** metres of it, so shallow water is clear and deep water
   blue. Light is swallowed on its way through (Beer's law), in shadows too.
 
+### Water on fire
+
+`AirInput.water` (`AirWater`) puts the picture of a `WaterSolver` into burning air: a name that is new when the water is, and a closure that gives its `WaterPicture`. `Wet.metal`, and `burn` in `Air.metal`.
+
+- **It cools.** Drops take heat from the hot gas that goes by them, 2.6 kJ for each gram that boils away, until the gas is no hotter than the steam. Flames go out in it, for they need far more.
+- **Steam** takes 1,700 times the room of the water that it was, so it drives the air away, oxygen and all. It is seen as a white cloud (`SmokeLook.with(steam:)`).
+- **What glows gets wet.** Skin (`BurningSkin`) keeps a film of water that holds the air off and has to boil away, and char drinks from it, so wet coals are black and stay cold until they are dry. What is hotter than some 600 K has a skin of steam
+  under the water and cools slowly at first. What stays dry beside it goes on glowing.
+- The water does not get less by what boils: the two are worked out side by side, and water that has been through a fire still lies on the ground.
+
+## Rain
+
+```swift
+let recipe = try EffectGraph.rain.rainfall()                        // 25 mm an hour
+var tops = try TopMap(middle: [0, 0], size: [24, 24], cell: 0.06, ground: 0)
+tops.cover(obstacle)                                                // whatever keeps it off the ground
+let track = try ThinTrack(.init(ground: .init(tops: tops, uneven: recipe.uneven, soaks: recipe.soaks), rate: recipe.rain.rate, pace: recipe.pace, before: recipe.before))
+track.go(to: tick)
+let seconds = Double(tick) / 120
+scene.rain = [SceneRain(id: id, fall: recipe.rain, tops: tops, seconds: seconds, strength: recipe.strength, open: recipe.streak, spray: spray)]
+scene.wetness = SceneWetness(tops: tops, depths: track.depths, film: track.film(at: tick), seconds: seconds, rate: recipe.rain.rate)
+```
+
+- **`RainFall`** has as many drops of each size as [Marshall and Palmer](https://en.wikipedia.org/wiki/Raindrop_size_distribution) counted, and each falls as fast as Atlas and others measured in 1973. Where the drops are follows from the time alone,
+  so that nothing is simulated or kept. They are made for the camera when a picture is drawn, up to 14 m away: far ones are fewer and larger, and each stands for those left out, so that the light they bend stays the same.
+- **`TopMap`** is what lies under the open sky, as heights in a grid. A drop ends there, with a splash, and under a roof it is dry.
+- **A drop in a picture** is a streak as long as it falls while the shutter is open, and there for only a part of that time, so it is faint. `strength` makes it plainer.
+- **`ThinWater`** is what lies on the tops, tenths of a millimetre up to centimetres deep. It runs downhill as a film does, or as shallow water where it is deeper (Manning), soaks in or runs over the edge, and stays in the hollows. `uneven` is how deep
+  these are. `ThinTrack` takes it along a timeline in steps of 4 ticks, the same bit for bit however one gets to a tick. With a `pace` of more than 1 it gathers and runs together that many times faster than in truth.
+- **`SceneWetness`** makes wet things darker and shinier, on top more than at the sides, and puddles into mirrors with rings where drops fall. A film of less than half a
+  millimetre follows the grain of what it lies on, so high places stay duller than the puddles between them. Outside of the grid the film alone is there.
+- **`WheelSpray`** throws up the water that lies in a tyre's way, all of it: width × depth × speed. `WheelSpray.litres(_:)` is how much, `drops(at:wind:ground:wheels:)` the drops, each of which stands for many, and `mist(_:)` the grams a second that are too
+  fine to fall. Those belong into the air of the node **Wheels**, whose **Mist** says how much of them. Tyres leave their tracks in the water (`ThinTrack.wheels`).
+- **The node** is **Rain**, the ready graph `EffectGraph.rain`, `isRain` tells it from air and water, and `rainfall()` is what it comes to. It takes **Wind**.
+- It sounds through a `WaterVoice` as other drops do.
+- **Room for the drops** is laid out once, for some 32,000 of them, so that a picture with more or fewer does not lay out the scene again. Call `SceneGPU.prepareGeometry(scene:hidden:)` with what is hidden, as it will be drawn.
+
 ## The picture
 
 `Shaders/Volume.h`, `SceneSmoke`. Smoke shades itself and other things, and others shade it. A gram of soot takes away
@@ -320,6 +358,18 @@ How fast sparks cool and how much they bounce are chosen, not measured.
 | What light is left behind water, viewport and still | within 5% of Beer's law and Fresnel's together |
 | Pools as the camera sees them, viewport against still | within 9% |
 
+| Of rain and of water on fire | Result |
+|---|---|
+| Drops of each size in the air, against the law of Marshall and Palmer | within 0.6% |
+| Water that these drops bring down at 5, 25 and 100 mm/h | 5.9, 28 and 103 mm/h; the law itself gives 5.9, 28 and 105 |
+| Water on a slope, against the formula for a film | 0.802 mm deep, by the formula 0.800 mm |
+| A flat yard with hollows of 20 mm after 5 minutes of 25 mm/h | 57% of it under more than 1 mm; worked out in shorter steps 51% |
+| Water in a yard with a kerb after a shower | all of it still there, but for what soaked in and ran off |
+| A tyre 20 cm wide in 3 mm of water at 80 km/h | throws up 13.3 l/s |
+| Water over the burning campfire, three pours each | After ten litres 48 kW go down to 0.2 to 0.5 kW and glow by 1% as much. Five leave two to six times as much glowing |
+| Five litres | the flames go, but what stayed dry glows again |
+| A shower, viewport against still | 0.84 times as much light in the drops |
+
 | Time | |
 |---|---|
 | A step, for each million cells | 1.3 ms at 128 cells a side, 2.9 ms at 256 with every cell in use |
@@ -335,6 +385,10 @@ How fast sparks cool and how much they bounce are chosen, not measured.
 | A step of a million particles of water, with their pressure | 5.3 ms, with spray 5.6 ms |
 | The surface of a million particles, 585,000 triangles | 3.7 ms |
 | The ready tank of 2 × 1 × 2 m there with a crate in it: 250,000 particles | 2.4 ms a step, 2 to 4 ms for a picture |
+| A step of thin water on 512 × 512 cells, on one core of the processor | 0.7 ms |
+| The drops off four wheels at 80 km/h, 19,000 | 1.6 ms |
+| Drops and splashes for a picture at 25 mm/h, on the processor | 2 to 3 ms |
+| The ready rain in an app's window of 1280 × 800, a release build | 13 ms for a whole picture, against 4.5 ms without rain; the wet ground is about 3 ms of it |
 | Packing a picture of a fire, 124 bricks of smoke and 75 of flames | 33 MB to 3.2 MB, at 1.5 GB/s; unpacked at 7.6 GB/s |
 | Keeping a whole air of 56 MB | 2 ms, and 4 ms of the GPU; going back to it 2 ms and 11 ms of the GPU |
 
@@ -389,7 +443,7 @@ Of what goes along with a car:
 
 Of water:
 
-- No open sea, no thin film that runs down a wall, and no surface tension: drops do not cling, and a thin jet does not neck in.
+- No open sea, no film that runs down a wall or a pane, and no surface tension: drops do not cling, and a thin jet does not neck in.
 - A wall has to be at least a cell thick to hold water.
 - How much air water catches, and so how much it foams and how loud it is, is chosen and not measured.
 - At most 32 solid and floating things in one room, and 12 million cells.
@@ -397,12 +451,27 @@ Of water:
 - What floats does not turn as easily as it should while it is wholly under water: the water that it drags around in it is not there as a mass of its own.
 - A picture is not kept on the disk. A long timeline of water that no longer fits into memory is worked out again from the last of the moments that are kept every second.
 
+Of water on fire:
+
+- What boils is not taken from the water, and steam does not turn back into drops or wet anything.
+- `Rain` does not reach a fire.
+
+Of rain:
+
+- One rain for a scene (`SceneWetness`), on a grid of at most 512 cells a side.
+- How dark and how shiny a wet thing gets is by its colour and roughness alone, chosen by eye: stone, wood and cloth get wet alike.
+- What moves stops drops, but leaves no dry place under it.
+- The path tracer's drops throw no shadow, and mirrors show none in the viewport.
+- How much of the spray floats as mist, a tenth from 80 km/h on, is chosen and not measured.
+
 ## Tests
 
 `MetalGraphicsEffectsTests` (`AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter, `AirFollowTests` for a box that goes along, settling and rest,
 `EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`, `BurningTests` for what burns, `ExplosionTests` for fireballs and sparks,
-`WaterTests` for the table above, `WaterSurfaceTests`, `WaterSprayTests`, `VesselTests`, `WaterTrackTests` and `WaterGraphTests`, and `WaterTimeTests`, which runs alone),
+`WaterTests` for the table above, `WaterSurfaceTests`, `WaterSprayTests`, `VesselTests`, `WaterTrackTests` and `WaterGraphTests`, and `WaterTimeTests`, which runs alone,
+`WetFireTests` for water on fire, `RainFallTests`, `ThinWaterTests`, `WheelSprayTests` and `RainGraphTests` for rain),
 `MetalGraphicsRenderingTests.BurningGPUTests` (char, glow, coals, embers and shimmer against what is right),
 `MetalGraphicsRenderingTests.AirSmokeGPUTests` (slabs, white smoke in even light that cannot be seen, shadows, hiding,
 clicks), `MetalGraphicsRenderingTests.AirFireGPUTests` (glow, light on a wall, viewport against path tracer), `MetalGraphicsRenderingTests.SceneWaterTests` (glass, colour by depth, pools
-in the viewport and in a still) and `MetalGraphicsRenderingTests.WaterBodiesTests` (what floats, as a `RigidWorld` has it).
+in the viewport and in a still) and `MetalGraphicsRenderingTests.WaterBodiesTests` (what floats, as a `RigidWorld` has it),
+`MetalGraphicsRenderingTests.SceneRainTests` (drops and spray in the viewport and in a still) and `MetalGraphicsRenderingTests.SceneWetnessTests` (dark, shiny, puddles).

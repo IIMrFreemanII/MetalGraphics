@@ -48,4 +48,8 @@ So a file says `import simd` everywhere.
 - Swift's own `Mutex`, or `NSLock`. `OSAllocatedUnfairLock` is there too.
 - Linux gives other last digits for `sin` and `pow`. A mesh that is cut or joined then has other triangles over the same surface, so compare areas and volumes there,
   not lists of corners.
+- **A kernel must not read or write outside of a buffer, not even a value that it then counts by nothing.** Metal lets it pass and gives 0; an NVIDIA GPU stops the program
+  ("There is no memory for the air."), and only with the scene that does it. After a change to a kernel, run its tests once with
+  `MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_FAIL_MODE=allow python3 Tools/test.py --keep …`, and look for `Invalid load` or
+  `Invalid store` in the logs of the shards: they name the kernel. The tests pass all the same.
 - After a change to a target of the list above, run `python3 Tools/headless.py build`. What it does not show on a Mac are calls that only Apple's Foundation has.

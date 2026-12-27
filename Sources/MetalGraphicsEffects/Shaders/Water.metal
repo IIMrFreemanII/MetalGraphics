@@ -250,13 +250,15 @@ kernel void waterLevel(TANK,device const int* sums [[buffer(3)]],device const fl
   float deep=full>=0.5f ? 1-sqrt(max(2-2*full,0.f)) : sqrt(2*full)-1;
   // A cell that is all but closed says nothing by itself.
   if(open[i].w>=1) deep=-1;
+  // Water that is on its way out of the room is in no cell any more, however full things there make it. A cell of the last row has none beside it that its pressure could go to.
+  if(isOut(c,t)) deep=min(deep,0.f);
   level[i]=float2(deep,open[i].w>0.75f ? -1 : full);
 }
 // Those that say nothing take what the deepest open neighbour says. In a corner that may have heard it from another one first. Below 0 how full it is stays where nobody knows.
 kernel void waterMend(TANK,device const float4* open [[buffer(4)]],device const float2* level [[buffer(6)]],device float2* mended [[buffer(7)]],uint3 g [[thread_position_in_grid]]) {
   CELL
   float2 l=level[i];
-  if(l.y<0) {
+  if(l.y<0 && !isOut(c,t)) {
     int3 n=int3(1,t.cells.x,t.cells.x*t.cells.y);
     l=-1;
     for(int a=0;a<3;a++) {
@@ -581,8 +583,11 @@ kernel void waterReach(TANK,device const float4* speed [[buffer(3)]],device floa
   }
   next[i]=v;
 }
-static float3 wayOut(device const float* away,int i,int3 n) {
+// The way out of what is solid, in the middle of cell `c`. The last cells of the grid have no corners beyond it.
+static float3 wayOut(device const float* away,int3 c,int4 cells) {
   float3 way=0;
+  int i=at(c,cells);
+  int3 n=select(int3(1,cells.x,cells.x*cells.y),int3(0),c+1>=cells.xyz);
   for(int k=0;k<8;k++) way+=away[i+(k&1)*n.x+((k>>1)&1)*n.y+(k>>2)*n.z]*float3((k&1) ? 1 : -1,(k&2) ? 1 : -1,(k&4) ? 1 : -1);
   float l=length(way);
   return l>1e-6f ? way/l : float3(0);
@@ -593,11 +598,12 @@ kernel void waterHold(TANK,device const float4* open [[buffer(3)]],device const 
   CELL
   float4 v=speed[i];
   uint known=as_type<uint>(v.w);
-  int3 n=int3(1,t.cells.x,t.cells.x*t.cells.y);
   for(int a=0;a<3;a++) {
     if(open[i][a]>0 || c[a]==0) continue;
+    int3 before=c;
+    before[a]-=1;
     uint who=owner(whose[i],a);
-    float3 p=float3(c)+0.5f, u=0, out=wayOut(away,i,n)+wayOut(away,i-n[a],n);
+    float3 p=float3(c)+0.5f, u=0, out=wayOut(away,c,t.cells)+wayOut(away,before,t.cells);
     p[a]=float(c[a]);
     float3 solid=who<WALL ? goes(movers[who],p) : float3(0);
     float l=length(out);
@@ -627,7 +633,8 @@ static float along(device const float4* speed,constant Tank& t,float3 p,int a,fl
   Eight e=eight(p,a);
   float sum=0, many=0;
   for(int k=0;k<8;k++) {
-    float4 v=speed[at(e.low+corner(k),t.cells)];
+    // At the end of the room the corner after it may lie beyond the grid. It counts by nothing.
+    float4 v=speed[at(min(e.low+corner(k),t.cells.xyz-1),t.cells)];
     if((as_type<uint>(v.w)>>a)&1) { float w=weight(e.part,k); sum+=w*v[a]; many+=w; }
   }
   return many>1e-4f ? sum/many : other;

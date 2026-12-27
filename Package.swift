@@ -377,7 +377,7 @@ if headless {
     "MetalGraphicsQuads": ["SparseSystem"],
     "MetalGraphicsSound": ["MovieFile", "SoundOutput"],
     "MetalGraphicsEffects": ["AirPipelines"],
-    "MetalGraphicsRendering": ["SceneGPU", "RenderViewport", "SurfaceCompute", "MarkPass", "MetalPointGraph", "SmokeLight", "SkidStore", "Skylight", "SceneShaderLibrary", "HairStore",
+    "MetalGraphicsRendering": ["SceneGPU", "RenderViewport", "SurfaceCompute", "MarkPass", "MetalPointGraph", "SmokeLight", "SkidStore", "Skylight", "SceneShaderLibrary", "HairStore", "RainStore",
                                "TestPatternRenderer", "TransformGizmo+Drawing", "Pictures", "DrawnPicture", "Lettering", "CutSurface", "GeometryKernel"],
     // What the models of an app take from the UI, and its commands: other files under the same names.
     "MetalGraphicsLib": [], "MetalGraphicsAutomation": [], "ProfilerRuntime": [],

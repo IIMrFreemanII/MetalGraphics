@@ -1,7 +1,7 @@
 #pragma once
 #include "Air.h"
 // What the shaders of water share. Places are in cells from the lowest corner of the grid, speeds in cells a step, and pressure is what it changes the speed by from one cell to the next.
-// Cells outside of the room for water are part of the grid, one at least on every side, so that every cell with water in it has neighbours.
+// Cells outside of the room for water are part of the grid, one at least on every side, and never count as wet, so that every cell with water in it has neighbours.
 namespace water {
 using namespace air;
 constant int SIDE=8, CELLS=512;
@@ -60,6 +60,8 @@ static inline int3 blockAt(uint b,constant Tank& t) { int k=int(b); return int3(
 static inline uint blockOf(int3 c,constant Tank& t) { int3 b=c/SIDE; return uint(b.x+t.blocks.x*(b.y+t.blocks.y*b.z)); }
 static inline float3 goes(Mover m,float3 p) { return m.speed.xyz+cross(m.spin.xyz,p-m.place.xyz); }
 static inline uint owner(uint whose,int a) { return (whose>>(8*a))&255; }
+// A cell around the room for water.
+static inline bool isOut(int3 c,constant Tank& t) { return any(c<1) || any(c>=t.room.xyz); }
 static inline bool isIn(float3 p,constant Tank& t) { return all(p>=1) && all(p<float3(t.room.xyz)); }
 }
 // For every cell of the blocks in the list.

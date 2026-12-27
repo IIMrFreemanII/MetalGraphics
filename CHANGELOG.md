@@ -29,6 +29,16 @@ Smoke, fire and hair are worked out there too, by the same code: `MetalStandIn` 
 New for all: `StudioSettings.quality` says what a path traced picture is for. `SceneGPU` draws the same for both that it has, `reference` and `final`. `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
 on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers.
 
+### Rain, and water on fire
+
+Water puts out fires: `AirInput.water` (`AirWater`) puts the picture of a `WaterSolver` into burning air, which cools, fills with steam (`SmokeLook.with(steam:)`), and wets what glows. `EffectGraph.rain`
+and the node **Rain** (`RainFall`, `RainRecipe`, `rainfall()`, `isRain`), `TopMap` for what lies under the open sky, `ThinWater` and `ThinTrack` for the puddles on it, `WheelSpray` for what tyres throw up, and
+`RenderScene.rain` (`SceneRain`) and `.wetness` (`SceneWetness`) to show it all. `MachineStir.water` says how wet the road is that a vehicle has by itself, and the node **Wheels** has **Mist**. `WaterTrack.picture(at:floats:input:)` gives
+the water of a tick, and `RenderScene.withCopies()` is public. `SceneGPU.prepareGeometry(scene:hidden:)` takes what is hidden
+and has room for rain, so that a scene is laid out as it will be drawn. `docs/Effects.md` ▸ Rain, Water on fire.
+
+**Breaking:** `EffectNodeKind` has the new case `rain`, which a `switch` over it has to name, and `EffectNodeKind.oneOf` has it too. `EffectRecipe.Mover` has `mist`. Files of `EffectStore` that an earlier version wrote are thrown away and worked out anew.
+
 ### Water
 
 `WaterSolver` works out water on the GPU that pours, splashes and carries things, `WaterSurface` makes one mesh of it for each picture, `WaterTrack` takes it through a timeline, and `RenderScene.water`

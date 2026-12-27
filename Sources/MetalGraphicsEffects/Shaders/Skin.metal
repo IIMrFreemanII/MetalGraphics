@@ -18,11 +18,17 @@ constant float LASTS=4;
 // What a black surface of 1000 kelvins gives off, in kilowatts for each square metre.
 constant float SHINES=56.7f;
 constant uint EMBERS=8192, BORN=8;
+// Kilojoules that turn a kilogram of cold water to steam. And the most that stays on a square metre of skin, in kilograms, as long as more comes, and what is left once it has run off.
+constant float STEAMS=2595, FILM=0.2f, CLINGS=0.05f;
+// How much of the water above or beside it gets to skin that none falls on: it runs down and around things.
+constant float RUNS=0.1f;
+// Kilograms of water in a cubic metre of char that has drunk its fill, and of wood; and how many a square metre drinks in a second.
+constant float DRINKS=700, SIPS=60, THIRST=0.15f;
 
 struct Skin { packed_float3 at; float area; packed_float3 out; float depth; uint body; };
 // Of each layer: its kelvins, and kilograms in a cubic metre of water and of wood. Then the kilowatts that fall on a square metre, the kilograms of char that have burnt
-// off it, and the kilograms of gas that it gives in a second.
-struct Burnt { float heat[LAYERS],water[LAYERS],wood[LAYERS]; float light,gone,gas,spare; };
+// off it, the kilograms of gas that it gives in a second, those of water that lie on it, and those that it has drunk.
+struct Burnt { float heat[LAYERS],water[LAYERS],wood[LAYERS]; float light,gone,gas,film,drunk; };
 // The pace in place.w, and in speed.w how much gas it gives, 1 as smooth wood. `is` has the water for each part of dry wood, kilowatts that fall on a square metre from elsewhere, and how many embers and pops there are, 1 as usual.
 struct Body { float4 place,turn,speed,spin,is; };
 // What a step finds out about all skin together. One ember of each slot is born, and one place pops: that whose number is the highest.
@@ -62,7 +68,7 @@ kernel void startSkin(device const Skin* skin [[buffer(1)]],device Burnt* burnt 
   float water=bodies[skin[k].body].is.x*WOOD;
   Burnt b;
   for(int l=0;l<LAYERS;l++) { b.heat[l]=AROUND; b.water[l]=water; b.wood[l]=WOOD; }
-  b.light=b.gone=b.gas=b.spare=0;
+  b.light=b.gone=b.gas=b.film=b.drunk=0;
   burnt[k]=b;
 }
 
@@ -83,7 +89,8 @@ kernel void glowSkin(In props [[texture(0)]],SKIN) {
 
 // How fast wood comes apart, in parts of what is left for each second (one step of Arrhenius' law).
 static float breaks(float kelvins) { return 5.25e7f*exp(-15106/kelvins); }
-kernel void burnSkin(In v [[texture(0)]],In smoke [[texture(1)]],In props [[texture(2)]],SKIN,device Sparks& sparks [[buffer(6)]]) {
+kernel void burnSkin(In v [[texture(0)]],In smoke [[texture(1)]],In props [[texture(2)]],SKIN,device Sparks& sparks [[buffer(6)]],constant Wet& w [[buffer(7)]],
+  device atomic_int* water [[buffer(8)]]) {
   Skin s=skin[i];
   Body b=bodies[s.body];
   Burnt x=burnt[i];
@@ -151,6 +158,13 @@ kernel void burnSkin(In v [[texture(0)]],In smoke [[texture(1)]],In props [[text
     x.light=mix(x.light,0.25f*gives*h*sum+SHINES*glow,1-exp(-dt/0.25f));
   } else x.light*=exp(-dt/0.25f);
 
+  // The water that runs over it, in kilograms for each square metre and second: what the fullest cell within 2.5 cm has goes by at about 1 m/s.
+  float comes=0, steams=0;
+  if(w.cells.x>0 && up>=0) for(int k=0;k<max(1,int(0.025f/h+0.5f)) && k<8;k++) {
+    int r=wetCell(int3(floor(q+(up+k)*out)),w);
+    if(r>=0) comes=max(comes,1000*max(float(atomic_load_explicit(&water[r],memory_order_relaxed)),RUNS*atomic_load_explicit(&water[r+2],memory_order_relaxed))/DROPS);
+  }
+
   float thick[LAYERS], away=mix(10+12*sqrt(blows),35+6*sqrt(blows),flames)*1e-3f, pushes=away/1.1f, all=0, was=0, dried=0, broke=0;
   for(int l=0;l<LAYERS;l++) thick[l]=s.depth*FIRST*pow(1.5f,float(l));
   float whole=b.place.w*dt;
@@ -167,11 +181,15 @@ kernel void burnSkin(In v [[texture(0)]],In smoke [[texture(1)]],In props [[text
     // Char burns as fast as air brings oxygen, once it is hot. A flame in front of it leaves none, and ash keeps some away.
     float t=x.heat[0], brings=pushes*oxygen*0.375f*exp(-x.gas/1.2e-3f), can=1.4e-3f*exp(-19000*(1/t-1/780.f));
     float burns=brings*can/max(brings+can,1e-12f)/(1+x.gone/1.5f);
+    // Water on it keeps the air away and boils. Where it is hotter than some 600 kelvins a skin of steam lies between them, which leads heat ten times worse.
+    x.film=comes>0 ? min(x.film+comes*time,max(x.film,FILM)) : x.film-max(x.film-CLINGS,0.f)*(1-exp(-time));
+    burns*=exp(-x.film/0.02f);
+    float boils=t>373 ? min(mix(3.f,0.3f,smoothstep(450.f,700.f,t)),x.film*STEAMS/(time*max(t-373,1.f))) : 0;
     burns=min(burns,LASTS*max(coal,0.f)/time);
     x.gone+=burns*time/LASTS;
     // Heat, worked out for all layers together as it is at the end of the time.
     float k=t/1000, dark=mix(0.85f,0.95f,saturate(2-2*x.wood[0]/WOOD));
-    float takes=dark*(x.light+b.is.y-SHINES*(k*k*k*k-0.00737f))+away*(gas-t)+COALS*burns, less=dark*SHINES*4*k*k*k/1000+away;
+    float takes=dark*(x.light+b.is.y-SHINES*(k*k*k*k-0.00737f))+away*(gas-t)+COALS*burns-boils*(t-373), less=dark*SHINES*4*k*k*k/1000+away+boils;
     float low[LAYERS], right[LAYERS], up[LAYERS];
     for(int l=0;l<LAYERS;l++) {
       float before=l>0 ? 2/(thick[l-1]/leads[l-1]+thick[l]/leads[l]) : 0, after=l+1<LAYERS ? 2/(thick[l]/leads[l]+thick[l+1]/leads[l+1]) : 0;
@@ -184,12 +202,31 @@ kernel void burnSkin(In v [[texture(0)]],In smoke [[texture(1)]],In props [[text
       right[l]/=mid;
     }
     for(int l=LAYERS-1;l>=0;l--) { if(l+1<LAYERS) right[l]-=up[l]*right[l+1]; x.heat[l]=clamp(right[l],250.f,2000.f); }
+    float dries=min(boils*max(x.heat[0]-373,0.f)*time/STEAMS,x.film);
+    x.film-=dries;
+    steams+=dries;
+    // Char drinks it, the outer layers first, once it is no hotter than water gets.
+    for(int l=0;l<LAYERS && x.film>0;l++) {
+      float full=mix(DRINKS,SIPS,x.wood[l]/WOOD);
+      if(x.heat[l]<400) {
+        float takes=min(min(x.film,max(full-x.water[l],0.f)*thick[l]),THIRST*time);
+        x.heat[l]=(x.heat[l]*holds[l]+AROUND*4.18f*takes)/(holds[l]+4.18f*takes);
+        holds[l]+=4.18f*takes;
+        x.water[l]+=takes/thick[l];
+        x.film-=takes;
+        x.drunk+=takes;
+      }
+      if(x.water[l]<0.9f*full) break;
+    }
     // Water boils away, and wood comes apart. Both take heat.
     for(int l=0;l<LAYERS;l++) {
       float boils=min(x.water[l],max(x.heat[l]-373,0.f)*holds[l]/thick[l]/BOILS);
       x.water[l]-=boils;
       x.heat[l]-=boils*BOILS*thick[l]/holds[l];
       dried+=boils*thick[l];
+      float back=min(boils*thick[l],x.drunk);
+      x.drunk-=back;
+      steams+=back;
       float left=x.wood[l]*(1-exp(-breaks(x.heat[l])*time)), most=max(x.heat[l]-500,0.f)*holds[l]/thick[l]/(BREAKS*(1-CHAR));
       left=min(left,most);
       x.wood[l]-=left;
@@ -205,6 +242,8 @@ kernel void burnSkin(In v [[texture(0)]],In smoke [[texture(1)]],In props [[text
     int gives=int(b.speed.w*x.gas*1000*per*GIVES+0.5f), warms=int(clamp(away*(t-gas)*per/1.206f,-1e4f,1e4f)*GIVES);
     if(gives) atomic_fetch_add_explicit(&cells[record+2],gives,memory_order_relaxed);
     if(warms) atomic_fetch_add_explicit(&cells[record+3],warms,memory_order_relaxed);
+    int r=steams>0 ? wetCell(cell,w) : -1;
+    if(r>=0) atomic_fetch_add_explicit(&water[r+1],int(steams/whole*1000*per/(w.cells.w*w.cells.w*w.cells.w)*GIVES+0.5f),memory_order_relaxed);
   }
 
   // Bits of char that glow come off, many more where the air goes fast. Where water boils deep inside, it bursts out now and then with a pop.
@@ -277,7 +316,7 @@ static Ember fly(Ember e,In v,device const Solid* solids,constant Step& u) {
 
 // Embers fly with the air as far as their weight lets them, bounce off what they hit, and go out as they cool.
 kernel void moveEmbers(In v [[texture(0)]],constant Step& u [[buffer(0)]],device const Skin* skin [[buffer(1)]],device const Solid* solids [[buffer(2)]],device const Body* bodies [[buffer(3)]],
-  device Ember* embers [[buffer(4)]],device Sparks& sparks [[buffer(6)]],uint i [[thread_position_in_grid]]) {
+  device Ember* embers [[buffer(4)]],device Sparks& sparks [[buffer(6)]],constant Wet& w [[buffer(7)]],device const int* water [[buffer(8)]],uint i [[thread_position_in_grid]]) {
   Ember e=embers[i];
   float dt=u.wind.w;
   uint slot=(i-2*BORN*u.count.x)%EMBERS;
@@ -324,6 +363,8 @@ kernel void moveEmbers(In v [[texture(0)]],constant Step& u [[buffer(0)]],device
       e.speed.xyz=way;
     }
   }
+  int drops=e.at.w>0 ? wetCell(int3(floor((e.at.xyz-u.box.xyz)/u.box.w)),w) : -1;
+  if(drops>=0 && water[drops]>0.002f*DROPS) e.at.w=0;
   embers[i]=e;
   uint lives=simd_sum(e.at.w>0 ? 1u : 0u);
   if(simd_is_first() && lives) atomic_fetch_add_explicit(&sparks.embers,lives,memory_order_relaxed);
