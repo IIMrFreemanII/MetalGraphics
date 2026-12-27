@@ -359,6 +359,10 @@ public struct RenderScene: Equatable, Sendable {
   public var smoke = [SceneSmoke]()
   /// The water as it stands now. Never saved either.
   public var water = [SceneWater]()
+  /// The rain as it falls now, whose drops are made for whoever looks. Never saved either.
+  public var rain = [SceneRain]()
+  /// What rain leaves on it as it stands now. Never saved either.
+  public var wetness: SceneWetness?
   public static let maxLights = 8
   public static let defaultLightDirection: SIMD3<Float> = [-0.8, 1.2, 0.7]
 

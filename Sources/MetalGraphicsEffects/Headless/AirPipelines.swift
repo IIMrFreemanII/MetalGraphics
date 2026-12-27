@@ -19,7 +19,7 @@ final class AirPipelines: Sendable {
     guard let folder = Bundle.module.url(forResource: "Shaders", withExtension: nil) else { throw EffectError("The shaders of smoke are not there.") }
     return try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
   }
-  private static let headers = ["Air.h", "Water.h"], files = ["Air.metal", "Skin.metal", "Water.metal", "WaterSurface.metal"]
+  private static let headers = ["Air.h", "Water.h"], files = ["Air.metal", "Skin.metal", "Wet.metal", "Water.metal", "WaterSurface.metal"]
   /// Tells the shaders of one build from those of another.
   static let mark: [UInt8] = {
     guard let text = try? (headers + files).map(text).joined() else { return [] }

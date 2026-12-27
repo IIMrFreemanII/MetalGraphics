@@ -66,6 +66,7 @@ public struct AirName: Hashable, Sendable {
         for x in [t.moisture, t.pace, t.strength, t.embers, t.crackle, t.warmed] { b.add(x) }
       }
     }
+    if input.fuel != nil || !input.burning.isEmpty { for w in input.water { for part in [w.name.high, w.name.low] { b.add(Int(bitPattern: UInt(part))) } } }
     return AirName(b.all)
   }
 

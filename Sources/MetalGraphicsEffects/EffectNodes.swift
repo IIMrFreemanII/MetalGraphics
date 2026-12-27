@@ -10,16 +10,17 @@ public enum EffectNodeGroup: String, CaseIterable, Sendable { case sources, forc
 public enum EffectNodeKind: String, Codable, WiredKind {
   public typealias Cargo = EffectSocketType
   public typealias Group = EffectNodeGroup
-  case point, shape, burner, burning, wind, turbulence, objects, air, smokeLook, fireLook, embers, output, burst, sparks, wheels, exhaust, dust, tap, filled, water, spray, waterLook
+  case point, shape, burner, burning, wind, turbulence, objects, air, smokeLook, fireLook, embers, output, burst, sparks, wheels, exhaust, dust, tap, filled, water, spray, waterLook, rain
 
   public static let whole = "An effect"
   public static let mostNodes = 64
   public static let single: Set<Self> = [.output]
-  public static let oneOf: Set<Self> = [.air, .water]
+  public static let oneOf: Set<Self> = [.air, .water, .rain]
   /// Those that an effect always keeps: it is made with them.
   public static let kept = single.union(oneOf)
-  /// Whether it does something in an effect of air, or in one of water.
+  /// Whether it does something in an effect of air, in one of water, or in one of rain.
   public func fits(_ solver: Self) -> Bool {
+    if self == .rain || solver == .rain { return solver == .rain && [.wind, .output, .rain].contains(self) }
     let d = definition, cargo = Set((d.inputs + d.outputs).map(\.cargo))
     if self == .turbulence || self == .output { return self == .output || solver == .air }
     return solver == .water ? cargo.isDisjoint(with: [.source, .gas]) : cargo.isDisjoint(with: [.stream, .water])
@@ -194,6 +195,18 @@ public enum EffectNodeKind: String, Codable, WiredKind {
       return .init("Water Look", .look, inputs: [.init("water", "Water", .water)], outputs: [.init("look", "Look", .look)], settings: [
         .init("color", "Colour", .color, .vector([0.86, 0.976, 0.996]), main: true, "The colour that white light has once it has gone through the water."),
         number("depth", "Depth", 0.001...1000, "m", 1, main: true, "How far the light goes until it has that colour. A smaller depth makes the colour stronger."),
+      ])
+    case .rain:
+      return .init("Rain", .solvers, inputs: [.init("forces", "Forces", .force, many: true)], outputs: [.init("look", "Look", .look)], settings: [
+        number("rate", "Rain", 0.1...200, "mm/h", 25, main: true, "How much falls. Drizzle is 1, a shower 10 to 30, a cloudburst 100."),
+        number("strength", "Strength", 0...20, "", 1, main: true, "How plainly the drops show, 1 as they do. Films make them plainer."),
+        number("streak", "Streak", 0.0005...0.05, "s", 0.004, "How long a camera looks at each drop where no shutter says so. In longer streaks each drop is fainter."),
+        number("pace", "Pace", 1...1000, "", 30, main: true, "How many times faster than in truth puddles fill."),
+        number("before", "Rained Before", 0...600, "min", 5, "How long it has rained when the timeline starts."),
+        number("uneven", "Hollows", 0...50, "mm", 6, main: true, "How deep the ground's hollows are, where puddles stand."),
+        number("soaks", "Soaks", 0...200, "mm/h", 0, "How much of it goes into the ground."),
+        number("size", "Area", 1...400, "m", 24, "How wide the ground is on which puddles are worked out. Beyond it everything is evenly wet."),
+        number("cell", "Cell", 0.01...1, "m", 0.06, "Smaller cells show finer edges of puddles."),
       ])
     case .output:
       return .init("Output", .look, inputs: [.init("looks", "Looks", .look, many: true)])

@@ -222,7 +222,7 @@ final class EffectGraphTests: XCTestCase {
     XCTAssertFalse(graph.wires.contains { $0.from.node == "wind" })
     assertThrows("There is no node \"wind\".") { try graph.remove("wind") }
     assertThrows("There is no node \"wind\".") { try graph.move("wind", to: .zero) }
-    assertThrows("An effect has one Air or Water node.") { try graph.add(.air) }
+    assertThrows("An effect has one Air, Water or Rain node.") { try graph.add(.air) }
     assertThrows("An effect has one Output node.") { try graph.add(.output) }
     while graph.nodes.count < 64 { try graph.add(.point) }
     assertThrows("An effect has at most 64 nodes.") { try graph.add(.point) }
@@ -263,11 +263,11 @@ final class EffectGraphTests: XCTestCase {
     check("\"Gusts\" takes 0 to 1.", [EffectNode(id: "w", kind: .wind, settings: ["gusts": .number(2)])])
     check("\"Wind\" already leads to \"Forces\" of \"Air\".", [], [smoke.wires[1]])
     check("There is no node \"wnd\".", [], [WiredLink(.init("wnd", "out"), .init("air", "forces"))])
-    check("An effect has one Air or Water node.", [EffectNode(id: "air2", kind: .air)])
+    check("An effect has one Air, Water or Rain node.", [EffectNode(id: "air2", kind: .air)])
     check("An effect has one Output node.", [EffectNode(id: "output2", kind: .output)])
     check("An effect has at most 64 nodes.", (0..<58).map { EffectNode(id: "p\($0)", kind: .point) })
     assertThrows("An effect has one Output node.") { try EffectGraph(nodes: [EffectNode(id: "w", kind: .wind)]).validate() }
-    assertThrows("An effect has one Air or Water node.") { try EffectGraph(nodes: [EffectNode(id: "o", kind: .output)]).validate() }
+    assertThrows("An effect has one Air, Water or Rain node.") { try EffectGraph(nodes: [EffectNode(id: "o", kind: .output)]).validate() }
     XCTAssertNoThrow(try EffectGraph().validate())
   }
 

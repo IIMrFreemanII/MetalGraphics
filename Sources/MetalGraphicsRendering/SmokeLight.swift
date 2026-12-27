@@ -19,9 +19,9 @@ struct VolumeUniform {
   var flame = SIMD4<Float>.zero, ember = SIMD4<Float>.zero
 
   init(_ smoke: SceneSmoke, _ light: SmokeLight?, flares: (any MTLBuffer)?) {
-    let v = smoke.volume
+    let v = smoke.volume, seen = smoke.look.with(steam: v.steam)
     box = SIMD4(v.origin, 1 / v.cell)
-    look = SIMD4(simd_clamp(smoke.look.color, .zero, .one), max(0, smoke.look.density) * Self.soot)
+    look = SIMD4(simd_clamp(seen.color, .zero, .one), max(0, seen.density) * Self.soot)
     cells = SIMD4(UInt32(v.cells.x), UInt32(v.cells.y), UInt32(v.cells.z), UInt32(light?.step ?? 1))
     size = [1 / Float(v.bricks.width), 1 / Float(v.bricks.height), 1 / Float(v.bricks.depth), simd_clamp(smoke.fire.sheets, 0, 1)]
     (bricks, pages, most) = (v.bricks.gpuResourceID, v.pages.gpuResourceID, v.most.gpuResourceID)

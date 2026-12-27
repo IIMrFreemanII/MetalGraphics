@@ -190,7 +190,8 @@ public final class EffectTrack {
       if rests(at), solver.steps > 0 { try solver.restore(start) }
       let next = try input(at + 1)
       if let place = next.follows { try solver.follow(place) }
-      try solver.step(Float(pace) * AirSolver.tick, weather: next.weather, sources: next.sources, obstacles: next.obstacles, fuel: next.fuel, burning: next.burning)
+      try solver.step(Float(pace) * AirSolver.tick, weather: next.weather, sources: next.sources, obstacles: next.obstacles, fuel: next.fuel, burning: next.burning,
+                      water: next.fuel == nil && next.burning.isEmpty ? [] : next.water.map { try $0.picture() })
       at += 1
       steps += 1
       name = names[at]

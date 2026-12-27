@@ -99,8 +99,15 @@ extension EffectGraph {
   }
   /// Whether it is water. What it comes to then is `water()`, and else `recipe()`.
   public var isWater: Bool { nodes.contains { $0.kind == .water } }
-  /// Whether there is no smoke, fire, spark or water to be seen of it yet, as while it is being made: it has no recipe then.
-  public var showsNothing: Bool { !looks.contains { [.smokeLook, .fireLook, .sparks, .waterLook].contains($0.kind) } }
+  /// Whether it is rain. What it comes to then is `rainfall()`.
+  public var isRain: Bool { nodes.contains { $0.kind == .rain } }
+  /// Whether Rain leads to Output. It needs nothing to lead into it, so it is not among `looks` for sure.
+  var rainShows: Bool {
+    guard let output = nodes.first(where: { $0.kind == .output }) else { return false }
+    return leading(to: output, "looks").contains { $0.kind == .rain }
+  }
+  /// Whether there is no smoke, fire, spark, water or rain to be seen of it yet, as while it is being made: it has no recipe then.
+  public var showsNothing: Bool { !rainShows && !looks.contains { [.smokeLook, .fireLook, .sparks, .waterLook].contains($0.kind) } }
 
   /// What its bursts do to loose things around: those that lead into an Air node with something to be seen of it. None of a graph that is no recipe yet.
   public var pushes: [EffectRecipe.Push] {
@@ -112,6 +119,7 @@ extension EffectGraph {
   public func recipe() throws -> EffectRecipe {
     try validate()
     guard !isWater else { throw EffectError("This effect is water, and has no air.") }
+    guard !isRain else { throw EffectError("This effect is rain, and has no air.") }
     let looks = looks
     let smoke = looks.first { $0.kind == .smokeLook }, fire = looks.first { $0.kind == .fireLook }, embers = looks.first { $0.kind == .embers }
     let sparks = looks.first { $0.kind == .sparks }

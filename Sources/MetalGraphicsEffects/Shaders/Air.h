@@ -73,6 +73,18 @@ static inline half4 kept(float4 x,int3 at,uint pass,constant Step& u) {
 constant float AROUND=293, AIR=1204;
 // Hot gas takes more heat for each kelvin: this part more for each kelvin that it is hotter.
 constant float MORE=1.3e-4f;
+
+// Water in the air. Its grid has cells of `cells.w` of the air's a side, from the cell `low` on, and none at all where there is no water. Each has four whole numbers: the part of it that is
+// water, in millionths; the grams of steam in a cubic metre that wet skin gave in this step, in 10,000ths; the most water that is just above it or beside it, which
+// runs down and around what it falls on; and one to work that out with.
+struct Wet { int4 low,cells; float4 box,each; };   // the corner of the water's own room and its cell, in metres; and the part of a cell of this grid that a particle fills
+constant float DROPS=1e6f;
+static inline int wetCell(int3 c,constant Wet& w) {
+  int3 k=c-w.low.xyz;
+  if(w.cells.x<=0 || any(k<0)) return -1;
+  k/=w.cells.w;
+  return any(k>=w.cells.xyz) ? -1 : 4*(k.x+w.cells.x*(k.y+w.cells.y*k.z));
+}
 // How many kelvins gas is hotter than the air around, from its warmth.
 static inline float hotter(float x) {
   x=max(x,0.f);

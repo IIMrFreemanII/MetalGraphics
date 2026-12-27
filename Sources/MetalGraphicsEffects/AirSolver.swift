@@ -13,7 +13,7 @@ import simd
 /// The same box, with the same settings for every step, gives the same bits. Use it from one thread at a time.
 public final class AirSolver {
   /// To be raised with every change of this file after which a step comes to something else. Pictures on disk then count no more. A change of the shaders is noticed by itself.
-  static let version = 2
+  static let version = 3
   /// A step of 1/120 s is one tick of the timeline.
   public static let tick: Float = 1 / 120
   /// The most obstacles there may be, things that burn among them, and the most sources.
@@ -100,7 +100,7 @@ public final class AirSolver {
   private var skinRoom = 0
 
   fileprivate struct Body: Equatable { var id: UUID, skin: BurningSkin, first: Int }
-  private static let mostEmbers = 8192, emberBytes = 32, burntBytes = 112
+  private static let mostEmbers = 8192, emberBytes = 32, burntBytes = 116
 
   private struct Outcome {
     var milliseconds = 0.0
@@ -174,15 +174,22 @@ public final class AirSolver {
   fileprivate struct Burning { var place, turn, speed, spin, `is`: SIMD4<Float> }
   /// What a step finds out about skin and embers. The first nine say which are born and which pops.
   fileprivate struct Sparks {
-    var born = SIMD8<UInt32>.zero, pop: UInt32 = 0, loud: Float = 0, embers: UInt32 = 0, hottest: UInt32 = 0, wood: UInt32 = 0, glowing: UInt32 = 0, gas: UInt32 = 0, spare: UInt32 = 0
+    var born = SIMD8<UInt32>.zero, pop: UInt32 = 0, loud: Float = 0, embers: UInt32 = 0, hottest: UInt32 = 0, wood: UInt32 = 0, glowing: UInt32 = 0, gas: UInt32 = 0, misted: UInt32 = 0
   }
+  /// Where water is in the air, as `Wet` in Air.h.
+  private struct Wet { var low = SIMD4<Int32>.zero, cells = SIMD4<Int32>.zero, box = SIMD4<Float>.zero, each = SIMD4<Float>.zero }
+  /// The cells that it has at most, of 16 bytes each. Beyond that they are larger than those of the air.
+  private static let mostWet = 1 << 21
+  /// How much soot takes as much light away as a gram of steam, as in Air.metal, and for how many seconds its drops last on average until dry air has taken them.
+  static let mists: Float = 0.035, lasts: Float = 4
   private struct Brick { var at: SIMD4<Int32>, to, fire: SIMD4<UInt32> }
 
   /// Works out the air `time` seconds on. It comes back at once, unless the GPU is four steps behind. `fuel` says what the fuel of the sources is; without
-  /// it nothing burns. Things burn as wood does, so with them it is wood, or nil for the same. Where the air goes farther than twelve cells it takes two or more shorter steps.
+  /// it nothing burns. `water` puts out what it gets to. Things burn as wood does, so with them it is wood, or nil for the same. Where the air goes farther than twelve cells it takes two or more shorter steps.
   public func step(_ time: Float = AirSolver.tick, weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [],
-                   fuel: Fuel? = nil, burning: [AirBurning] = []) throws {
-    let obstacles = obstacles + burning.map(\.obstacle), fuel = fuel ?? (burning.isEmpty ? nil : .wood)
+                   fuel: Fuel? = nil, burning: [AirBurning] = [], water: [WaterPicture] = []) throws {
+    let obstacles = obstacles + burning.map(\.obstacle), fuel = fuel ?? (burning.isEmpty ? nil : .wood), water = fuel == nil ? [] : water
+    for w in water { try w.finish() }
     guard sources.count <= Self.most, obstacles.count <= Self.most else { throw EffectError("Air meets at most \(Self.most) objects and \(Self.most) sources.") }
     guard burning.isEmpty || fuel == .wood else { throw EffectError("Objects burn as wood does, so a burner beside them has to burn wood too.") }
     guard Set(burning.map(\.id)).count == burning.count else { throw EffectError("Two things that burn have the same id.") }
@@ -200,9 +207,9 @@ public final class AirSolver {
       // Gas that burns at once swells to seven times its size, and may do so by two fifths in a step.
       (calm, parts) = (Self.settles, 8)
     } else if steps % 2 == 0, need(rush) > parts || need(1.5 * rush) < parts { parts = need(rush) }
-    for part in 1...parts { try advance(time / Float(parts), weather, sources, obstacles, burning, fuel, share: 1 / Double(parts), ends: part == parts) }
+    for part in 1...parts { try advance(time / Float(parts), weather, sources, obstacles, burning, fuel, water, share: 1 / Double(parts), ends: part == parts) }
   }
-  private func advance(_ time: Float, _ weather: AirWeather, _ sources: [AirSource], _ obstacles: [AirObstacle], _ burning: [AirBurning], _ fuel: Fuel?, share: Double, ends: Bool) throws {
+  private func advance(_ time: Float, _ weather: AirWeather, _ sources: [AirSource], _ obstacles: [AirObstacle], _ burning: [AirBurning], _ fuel: Fuel?, _ water: [WaterPicture], share: Double, ends: Bool) throws {
     let frame = frames[steps % Self.ahead]
     try wait(for: frame.value)
     note()
@@ -285,7 +292,7 @@ public final class AirSolver {
     let holds = try frame.room("holds", max(1, count), of: Holds.self, device)
     for i in 0..<count { holds[i] = Holds(air: 0, smoke: 0, fast: 0, dense: 0, hot: 0, flame: 0, fire: 0) }
     _ = try frame.room("sums", max(1, count) * 128, of: SIMD4<Float>.self, device)
-    (frame.used, frame.moves, frame.share, frame.ends) = (used, box.moves, fuel == nil ? 0 : share, ends)
+    (frame.used, frame.moves, frame.share, frame.ends, frame.seconds) = (used, box.moves, fuel == nil ? 0 : share, ends, time)
     let constants = try frame.room("step", 1, of: Step.self, device)
     constants[0] = settings(time, wind, weather, fuel)
     constants[0].count.z = UInt32(solids.count)
@@ -330,6 +337,11 @@ public final class AirSolver {
       run("clear", [32, 32, 32 * empty.count])
       run.barrier()
     }
+    try rain(water, burning, run, encoder)
+    func bindWater() {
+      run.buffer("wet", 7)
+      run.table.setAddress(wet?.gpuAddress ?? frame.address("wet"), index: 8)
+    }
     // As many sparks as are due by the end of the step, for each source in its turn.
     var showers = [(count: Int, shower: Shower)]()
     for s in throwers {
@@ -368,6 +380,7 @@ public final class AirSolver {
         run.textures(one)
         run("glowSkin", [points, 1, 1])
         run.barrier()
+        bindWater()
         run.textures(speed, smoke, one)
         run("burnSkin", [points, 1, 1])
         run.barrier()
@@ -391,6 +404,7 @@ public final class AirSolver {
       run.buffer("solids", 2)
       run.buffer("bodies", 3)
       run.buffer("sparks", 6)
+      bindWater()
       run("moveEmbers", [Self.mostEmbers, 1, 1])
       run.barrier()
     }
@@ -422,6 +436,8 @@ public final class AirSolver {
       if fuel != nil {
         run.textures(smoke, noise, moving, speed)
         if let beside = self.cells { run.table.setAddress(beside.gpuAddress, index: 4) }
+        run.buffer("sparks", 6)
+        bindWater()
         run("burn", cells)
         run.table.setAddress(weights.gpuAddress, index: 4)
         run.barrier()
@@ -511,7 +527,7 @@ public final class AirSolver {
     let cooling = fuel == nil ? exp(-weather.cooling * time) : 1
     return Step(box: SIMD4(box.origin, box.cell), cells: SIMD4(SIMD3<Int32>(truncatingIfNeeded: box.cells), Int32(box.closed.rawValue)), wind: SIMD4(wind, time),
          push: [weather.turbulence, 1 / max(weather.turbulenceSize, 0.01), weather.swirl, Float(seconds)],
-         keep: [cooling, exp(-weather.fading * time), max(0.02, quiet * fastest), faint], count: [UInt32(truncatingIfNeeded: steps), 0, 0, 0],
+         keep: [cooling, exp(-weather.fading * time) * (1 - white * (1 - exp(-time / Self.lasts))), max(0.02, quiet * fastest), faint], count: [UInt32(truncatingIfNeeded: steps), 0, 0, 0],
          fuel: gives, fire: fire, glow: glow)
   }
 
@@ -651,6 +667,71 @@ public final class AirSolver {
     encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch)
     embers = made
   }
+  /// Finds out where the water is, over all that it can get to and all that burns, for that may be wet for longer.
+  private func rain(_ water: [WaterPicture], _ burning: [AirBurning], _ run: AirPass, _ encoder: any MTL4ComputeCommandEncoder) throws {
+    let frame = run.frame, told = try frame.room("wet", max(1, water.count), of: Wet.self, device), h = box.cell
+    told[0] = Wet()
+    frame.needs = water
+    guard !water.isEmpty else { return }
+    var low = SIMD3<Float>(repeating: .infinity), high = -low
+    for w in water where !w.blocks.isEmpty {
+      var first = SIMD3<Int>(repeating: .max), last = SIMD3<Int>.zero
+      let n = w.box.blocks
+      for b in w.blocks {
+        let k = Int(b), at = SIMD3(k % n.x, k / n.x % n.y, k / (n.x * n.y))
+        (first, last) = (simd_min(first, at), simd_max(last, at))
+      }
+      low = simd_min(low, w.box.corner + 8 * w.box.cell * SIMD3<Float>(first))
+      high = simd_max(high, w.box.corner + 8 * w.box.cell * SIMD3<Float>(last &+ 1))
+    }
+    for b in burning {
+      let reach = b.skin.field.reach + 4 * h
+      (low, high) = (simd_min(low, b.position - reach), simd_max(high, b.position + reach))
+    }
+    let from = simd_max(((low - box.origin) / h).rounded(.down) - 1, .zero), to = simd_min(((high - box.origin) / h).rounded(.up) + 1, SIMD3<Float>(box.cells))
+    guard from.x < to.x, from.y < to.y, from.z < to.z else { return }
+    let size = SIMD3<Int>(to - from)
+    var side = 1, cells = size
+    while cells.x * cells.y * cells.z > Self.mostWet {
+      side += 1
+      cells = (size &+ (side - 1)) / side
+    }
+    let bytes = 16 * cells.x * cells.y * cells.z
+    if (wet?.length ?? 0) < bytes {
+      guard let made = device.makeBuffer(length: bytes + bytes / 2, options: .storageModePrivate) else { throw EffectError("There is no memory for the water in the air.") }
+      residency.addAllocation(made)
+      residency.commit()
+      drop([wet].compactMap { $0 })
+      wet = made
+    }
+    for (i, w) in water.enumerated() {
+      told[i] = Wet(low: SIMD4(SIMD3<Int32>(from), 0), cells: SIMD4(SIMD3<Int32>(truncatingIfNeeded: cells), Int32(side)), box: SIMD4(w.box.corner, w.box.cell),
+                    each: [pow(w.box.cell / (Float(side) * h), 3) / 8, 0.05 / (Float(side) * h), 0, 0])
+      frame.residency.addAllocation(w.particles)
+    }
+    encoder.fill(buffer: wet!, range: 0..<bytes, value: 0)
+    encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch)
+    run.buffer("step", 0)
+    run.table.setAddress(wet!.gpuAddress, index: 8)
+    for (i, w) in water.enumerated() where w.count > 0 {
+      run.table.setAddress(w.particles.gpuAddress, index: 1)
+      run.buffer("wet", 7, offset: i * MemoryLayout<Wet>.stride)
+      run("wetAir", [w.count, 1, 1])
+    }
+    run.barrier()
+    // Along x, then y, then z.
+    let ways = try frame.room("runs", 3, of: SIMD4<Int32>.self, device)
+    for (axis, way) in [SIMD4<Int32>(0, 0, 2, 0), [1, 2, 3, 0], [2, 3, 2, 0]].enumerated() {
+      ways[axis] = way
+      run.buffer("runs", 9, offset: 16 * axis)
+      run("runWet", cells)
+      run.barrier()
+    }
+  }
+  private var wet: (any MTLBuffer)?
+  /// Grams of soot that take as much light away as all steam in the air does, and the part of all smoke that this is.
+  private var steam: Float = 0, white: Float = 0
+
   /// The blocks that the skin of something that burns goes through or passes by.
   private func beside(_ things: [AirBurning]) -> Set<Int> {
     var all = Set<Int>()
@@ -692,6 +773,15 @@ public final class AirSolver {
       for i in 0..<used.count * 64 { sum += sums[2 * i + 1] }
       // Megawatts as warmth: all that burns, shared out among the hot cells.
       radiates = sum.z > 0 ? sum.y * 1e6 / Self.heatOfAir / sum.z : 0
+      let misted = frame.contents("sparks", of: Sparks.self)?[0].misted ?? 0
+      if misted > 0 || steam > 0 {
+        let volume = pow(box.cell, 3)
+        var smoke: Float = 0
+        for i in 0..<used.count * 64 { smoke += sums[2 * i].y }
+        steam = min((steam + Float(misted) * 1e-3 * volume) * exp(-frame.seconds / Self.lasts), smoke * volume)
+        if steam < 1e-6 { steam = 0 }
+        white = steam > 0 ? steam / (smoke * volume) : 0
+      }
     }
     for (i, index) in used.enumerated() {
       let h = holds[i], at = tiles.place(index) &+ frame.moves &- box.moves
@@ -872,7 +962,7 @@ public final class AirSolver {
     end(encoder)
     submitted = true
     commit(frame, times: false)
-    return AirVolume(origin: box.origin, cell: box.cell, cells: box.cells, memory, count: smokes, fires: fires, points: (memory.skins?.length ?? 0) / 8, wind: gust, made: (work, work.count)) { [pool] in pool.put($0) }
+    return AirVolume(origin: box.origin, cell: box.cell, cells: box.cells, memory, count: smokes, fires: fires, points: (memory.skins?.length ?? 0) / 8, wind: gust, steam: white, made: (work, work.count)) { [pool] in pool.put($0) }
   }
 
   /// Waits until the GPU has worked out every step. Throws when macOS stopped it at one.
@@ -971,6 +1061,8 @@ public final class AirSolver {
     public var embers = 0
     /// How loud something popped in the step: 0 for nothing, 0.2 as most do, 3 for the loudest.
     public var crackle: Float = 0
+    /// Grams of water that boiled in the step, as far as the steam got into the air.
+    public var boiled: Float = 0
     public init() {}
   }
   /// Waits for the last step and looks at it. With `waiting` false it is what the last step that is done found out, a few steps ago at most.
@@ -981,7 +1073,7 @@ public final class AirSolver {
     var s = found
     s.cells = box.cells.x * box.cells.y * box.cells.z
     if steps > 0, waiting { s.used = tiles.used.count * 32 * 32 * 32 }
-    s.bytes = store.bytes + 3 * wrong.length + weights.length + [skin, burnt, embers, cells].reduce(0) { $0 + ($1?.length ?? 0) }
+    s.bytes = store.bytes + 3 * wrong.length + weights.length + [skin, burnt, embers, cells, wet].reduce(0) { $0 + ($1?.length ?? 0) }
     (s.milliseconds, s.passes) = outcome.withLock { ($0.milliseconds, $0.passes) }
     return s
   }
@@ -996,7 +1088,7 @@ public final class AirSolver {
     return told
   }
   /// What the last step that is done found out, how many are, and what each found.
-  private var found = State(), noted = 0, told = [State](), part = 0.0, popped: Float = 0
+  private var found = State(), noted = 0, told = [State](), part = 0.0, popped: Float = 0, boiled: Float = 0
   private func note() {
     let done = work.done
     while noted < steps, case let frame = frames[noted % Self.ahead], frame.value <= done {
@@ -1025,15 +1117,16 @@ public final class AirSolver {
         (s.wood, s.gas, s.glowing) = (Float(k.wood) / 1e7 / frame.skin, Float(k.gas) / 1e6, Float(k.glowing) / 1e7)
         (s.hottestSkin, s.crackle) = (max(Float(k.hottest), 293), k.loud)
       }
-      if let k = frame.contents("sparks", of: Sparks.self)?[0] { s.embers = Int(k.embers) }
+      if let k = frame.contents("sparks", of: Sparks.self)?[0] { (s.embers, s.boiled) = (Int(k.embers), Float(k.misted) * 1e-3 * Float(volume) / Self.mists) }
       found = s
       guard let share = frame.share else { continue }
       if share > 0 { part += share * s.burning }
       popped = max(popped, s.crackle)
+      boiled += s.boiled
       if frame.ends {
-        (s.burning, s.crackle) = (part, popped)
+        (s.burning, s.crackle, s.boiled) = (part, popped, boiled)
         told.append(s)
-        (part, popped) = (0, 0)
+        (part, popped, boiled) = (0, 0, 0)
       }
     }
   }
@@ -1260,10 +1353,10 @@ public final class AirSolver {
   /// that made it, or one with the same box, can use it.
   public final class Moment {
     /// What the last few steps found out, which tells later ones what they need. It comes in while these are worked out.
-    fileprivate struct Found { let used: [Int]; let moves: SIMD3<Int>; let holds: [Holds]; let sums: [SIMD4<Float>]; let sparks: Sparks?; let skin: Float }
+    fileprivate struct Found { let used: [Int]; let moves: SIMD3<Int>; let holds: [Holds]; let sums: [SIMD4<Float>]; let sparks: Sparks?; let skin, seconds: Float }
     fileprivate let box: AirBox, tiles: CellTiles
     public let steps: Int
-    fileprivate let seconds: Double, fastest, radiates, rush, calm: Float, parted, thrown: Int, hasEmbers: Bool, gust: SIMD3<Float>, burns: Fuel?
+    fileprivate let seconds: Double, fastest, radiates, rush, calm, steam, white: Float, parted, thrown: Int, hasEmbers: Bool, gust: SIMD3<Float>, burns: Fuel?
     fileprivate let smoky, flaming, reached: [Bool], seeds: [Bool]?
     /// By how many steps earlier, from the first of them on.
     fileprivate var found: [Found?]
@@ -1278,7 +1371,7 @@ public final class AirSolver {
 
     fileprivate init(_ s: AirSolver, _ buffer: any MTLBuffer) {
       (box, tiles, steps, seconds, fastest, radiates, rush, calm, parted) = (s.box, s.tiles, s.steps, s.seconds, s.fastest, s.radiates, s.rush, s.calm, s.parts)
-      (thrown, hasEmbers) = (s.thrown, s.embers != nil)
+      (thrown, hasEmbers, steam, white) = (s.thrown, s.embers != nil, s.steam, s.white)
       (gust, burns, smoky, flaming, reached, seeds) = (s.gust, s.burns, s.smoky, s.flaming, s.reached, s.seeds)
       found = Array(repeating: nil, count: min(s.steps, AirSolver.ahead))
       (bodies, things) = (s.bodies, s.things)
@@ -1325,7 +1418,7 @@ public final class AirSolver {
       let i = step - m.steps + m.found.count
       guard m.found.indices.contains(i), m.found[i] == nil else { continue }
       m.found[i] = Moment.Found(used: used, moves: frame.moves, holds: Array(UnsafeBufferPointer(start: holds, count: used.count)), sums: Array(UnsafeBufferPointer(start: sums, count: 128 * used.count)),
-                                sparks: frame.contents("sparks", of: Sparks.self)?[0], skin: frame.skin)
+                                sparks: frame.contents("sparks", of: Sparks.self)?[0], skin: frame.skin, seconds: frame.seconds)
     }
     unfinished.removeAll { m in m.found.allSatisfy { $0 != nil } }
   }
@@ -1388,7 +1481,7 @@ public final class AirSolver {
       }
     }
     (box, tiles, steps, seconds, fastest, radiates, rush, calm, parts) = (moment.box, next, moment.steps, moment.seconds, moment.fastest, moment.radiates, moment.rush, moment.calm, moment.parted)
-    thrown = moment.thrown
+    (thrown, steam, white) = (moment.thrown, moment.steam, moment.white)
     things = moment.things
     (gust, burns, smoky, flaming, reached, seeds) = (moment.gust, moment.burns, moment.smoky, moment.flaming, moment.reached, moment.seeds)
     for frame in frames { (frame.value, frame.used, frame.share, frame.ends, frame.generation, frame.skin) = (0, nil, nil, true, -1, 0) }
@@ -1398,10 +1491,10 @@ public final class AirSolver {
       try frame.room("holds", max(1, found.used.count), of: Holds.self, device).update(from: found.holds, count: found.holds.count)
       try frame.room("sums", max(1, found.used.count) * 128, of: SIMD4<Float>.self, device).update(from: found.sums, count: found.sums.count)
       if let sparks = found.sparks { try frame.room("sparks", 1, of: Sparks.self, device)[0] = sparks }
-      (frame.used, frame.moves, frame.value, frame.skin) = (found.used, found.moves, done, found.skin)
+      (frame.used, frame.moves, frame.value, frame.skin, frame.seconds) = (found.used, found.moves, done, found.skin, found.seconds)
     }
     // What its last step found out is read again, but was told already.
-    (self.found, noted, part, popped) = (State(), max(0, steps - 1), 0, 0)
+    (self.found, noted, part, popped, boiled) = (State(), max(0, steps - 1), 0, 0, 0)
   }
 }
 

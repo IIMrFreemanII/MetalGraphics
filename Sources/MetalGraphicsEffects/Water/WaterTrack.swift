@@ -49,7 +49,11 @@ public final class WaterTrack {
   public private(set) var steps = 0
   /// Bytes that all it keeps may take: a quarter of it for whole moments, the rest for pictures.
   public let limit: Int
-  public var bytes: Int { pictureBytes + momentBytes }
+  public var bytes: Int { pictureBytes + momentBytes + passed.reduce(0) { $0 + $1.picture.bytes } }
+
+  /// Whether the picture of every tick on the way is made, and the last of them kept: for a fire that the water meets, whose air asks for each (`picture(at:)`).
+  public var showsEach = false
+  private var passed = [(name: AirName, picture: WaterPicture)]()
 
   private let device: any MTLDevice, splash: Float, spray: WaterSpray?
   private let start: WaterSolver.Moment
@@ -111,6 +115,15 @@ public final class WaterTrack {
     }
   }
 
+  /// The picture of a tick that is known by now, while what is shown stays as it is. The water goes there again when that is not kept.
+  public func picture(at tick: Int, floats: WaterFloats? = nil, input: Input) throws -> WaterPicture {
+    try mending {
+      try learn(tick, floats, input)
+      if let picture = kept(tick) ?? passed.last(where: { $0.name == names[tick] })?.picture { return picture }
+      _ = try work(to: tick, floats, input, { true })
+      return try passed.last { $0.name == names[tick] }?.picture ?? picture()
+    }
+  }
   /// Works the water out up to a tick and keeps no picture of it, and says whether it is there. For several waters that carry the same bodies: they go tick by tick, one after the other.
   public func hold(_ tick: Int, floats: WaterFloats? = nil, input: Input, going: () -> Bool = { true }) throws -> Bool {
     try mending {
@@ -165,6 +178,7 @@ public final class WaterTrack {
       steps += 1
       name = names[at]
       if at % Self.apart == 0 { try keep() }
+      if showsEach { try pass() }
       if at < tick, !going() { break }
     }
     try listen()
@@ -192,10 +206,17 @@ public final class WaterTrack {
 
   // MARK: What is kept
 
+  /// Keeps the picture of the tick it has just got to, and of so many before that a fire which goes from picture to picture finds all between them.
+  private func pass() throws {
+    guard !passed.contains(where: { $0.name == name }) else { return }
+    passed.append((name, try kept(at) ?? solver.picture()))
+    var bytes = passed.reduce(0) { $0 + $1.picture.bytes }
+    while passed.count > 16, bytes > limit / 8 || passed.count > 240 { bytes -= passed.removeFirst().picture.bytes }
+  }
   /// The water as it is now.
   private func picture() throws -> WaterPicture {
     if isRight, let picture = kept(at) { return picture }
-    let picture = try solver.picture()
+    let picture = try passed.last { $0.name == name }?.picture ?? solver.picture()
     uses += 1
     pictures[name] = (picture, uses)
     pictureBytes += picture.bytes
@@ -254,7 +275,7 @@ public final class WaterTrack {
   public func name(at tick: Int) -> AirName? { names.indices.contains(tick) ? names[tick] : nil }
   /// Lets go of all but what is shown.
   public func clear() {
-    (pictures, moments, pictureBytes, momentBytes) = ([:], [:], 0, 0)
+    (pictures, moments, passed, pictureBytes, momentBytes) = ([:], [:], [], 0, 0)
   }
   public func finish() throws { try mending { try solver.finish() } }
 
@@ -283,6 +304,7 @@ public final class WaterTrack {
       moments[name] = nil
       momentBytes -= kept.moment.bytes
     }
+    passed.removeAll { !$0.picture.isWhole }
     if shown?.picture.isWhole == false { shown = nil }
     // Without a pause all tries could fall into one stop.
     Thread.sleep(forTimeInterval: 0.05)

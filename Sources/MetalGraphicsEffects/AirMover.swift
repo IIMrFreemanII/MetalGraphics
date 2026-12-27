@@ -110,6 +110,6 @@ public final class AirMover {
     frame.command.endCommandBuffer()
     submitted = true
     frame.value = work.commit(frame.command) { [pipelines, frame, volume] _ in withExtendedLifetime((pipelines, frame, volume)) {} }
-    return AirVolume(origin: volume.origin, cell: volume.cell, cells: volume.cells, memory, count: volume.count, fires: volume.fires, points: volume.points, source: volume, made: (work, frame.value)) { [pool] in pool.put($0) }
+    return AirVolume(origin: volume.origin, cell: volume.cell, cells: volume.cells, memory, count: volume.count, fires: volume.fires, points: volume.points, steam: volume.steam, source: volume, made: (work, frame.value)) { [pool] in pool.put($0) }
   }
 }
