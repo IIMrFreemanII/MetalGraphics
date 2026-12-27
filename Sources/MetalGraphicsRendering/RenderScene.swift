@@ -81,6 +81,8 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   public var subsurface: Float?
   /// How far red, green and blue go in there, in metres. `SceneMaterial.skinReach` when nil.
   public var subsurfaceRadius: SIMD3<Float>?
+  /// What light of each colour loses in a metre of what lets it through, as it does in water or tinted glass: after that far e⁻ˣ of it is left. Nil loses none.
+  public var absorption: SIMD3<Float>?
   public static let skinReach: SIMD3<Float> = [0.0037, 0.0014, 0.0007]
   public var graph: MaterialGraph?
   /// Turns the graph's height into real relief. Nil keeps it to bumps, which only tilt the light.
@@ -104,6 +106,7 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
       && [transmissionRoughness, coat, coatRoughness, anisotropy, sheen, sheenRoughness, subsurface].allSatisfy { (0...1).contains($0 ?? 0) }
       && relief?.isValid != false
       && sheenColor.map { $0.isFiniteVector && $0.min() >= 0 && $0.max() <= 1 } != false
+      && absorption.map { $0.isFiniteVector && $0.min() >= 0 && $0.max() <= 100_000 } != false
       && subsurfaceRadius.map { $0.isFiniteVector && $0.min() >= 0.000001 && $0.max() <= 1 } != false
       && grain.map { $0.isFiniteVector && simd_length($0) > 1e-6 } != false
       && [baseMap, metalRoughMap, normalMap, emissionMap].allSatisfy { $0?.valid != false }
@@ -195,6 +198,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public internal(set) var body: SceneBody?
   /// What a machine's state shows on it. Set by a pose, never saved.
   public var state: SurfaceState?
+  /// Its triangles, for water that the GPU makes. Set by the renderer for what `RenderScene.water` has.
+  var fluid: FluidRoom?
   public var transform: SceneTransform
   public var material: SceneMaterial
 
@@ -352,6 +357,8 @@ public struct RenderScene: Equatable, Sendable {
   public var hair = [SceneHair]()
   /// The smoke that the air carries, as it stands now. Never saved: its effects make it.
   public var smoke = [SceneSmoke]()
+  /// The water as it stands now. Never saved either.
+  public var water = [SceneWater]()
   public static let maxLights = 8
   public static let defaultLightDirection: SIMD3<Float> = [-0.8, 1.2, 0.7]
 

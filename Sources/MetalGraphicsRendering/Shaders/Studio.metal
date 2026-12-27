@@ -579,6 +579,13 @@ static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread
 enum Place: uint { ELSEWHERE, WITHIN, LEAVING, UNDER };
 struct Edge { float3 o; float far; uint own; Place place; };
 static uint number(Hit h) { return TURNED ? h.which : h.id; }
+// What is left of light that went `far` through what the object lets it through: `emission.w` has what a metre takes of each colour, see `packed` in SceneGPU.swift.
+static float3 absorbed(device const Instance& o,float far) {
+ uint k=as_type<uint>(o.emission.w);
+ if(!k) return 1;
+ uint3 nine=uint3(k&511,(k>>9)&511,(k>>18)&511);
+ return exp(-far*select(exp2(float3(nine-1)*(18.f/510)-11),float3(0),nine==0));
+}
 static Edge edge(Hit h,float3 d,uint own,Place place) {
  float lift=DEEP ? h.lift : 0.0002f;
  return {dot(h.n,d)<0 ? h.p+(DEEP ? h.up : 0)+h.n*lift : h.p-h.n*lift,2*lift/max(0.05f,abs(dot(h.n,d))),own,place};
@@ -1747,6 +1754,7 @@ static float3 clears(float3 o,float3 d,float near,Edge side,constant Config& c,W
   inside(scene,side,way,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
   Mat m=material(objects[h.id],maps[h.id],h,0,pixels);
   if(m.trans<=0) return 0;
+  if(!h.front) left*=absorbed(objects[h.id],distance(o,h.p));
   if(LAYERED) cover(m,h,maps,steps);
   float eta=h.front ? 1/m.ior : m.ior;
   float3 r=refract(way,h.n,eta);
@@ -1895,6 +1903,7 @@ static float3 admitted(instance_acceleration_structure scene,float3 o,float3 d,f
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle);
  float3 left=1, bent=0;
+ float last=0;
  uint sides=0;
  for(;sides<GLASS_SIDES;sides++) {
   auto h=q.intersect(ray(o,d,near,far),scene,SOLID);
@@ -1910,6 +1919,8 @@ static float3 admitted(instance_acceleration_structure scene,float3 o,float3 d,f
   n=normalize((thing.normal*float4(n,0)).xyz);
   Mat pane={linearRGB(thing.color.rgb),float3(0),0.035f,0,thing.params.z,thing.params.w};
   left*=pane.trans*pane.albedo*sqrt(1-returned(pane,abs(dot(n,d))));
+  if(dot(n,d)>0) left*=absorbed(thing,h.distance-last);
+  last=h.distance;
   bent+=n;
   near=h.distance+0.0002f;
  }
@@ -2208,6 +2219,7 @@ static Mirrored mirrored(Hit hit,Mat m,float3 view,float width,float worth,bool 
    return s;
   }
   if(!side) s.far=distance(hit.p,h.p);
+  if(GLASSY && !h.front) left*=absorbed(objects[h.id],distance(r.o,h.p));
   b=material(objects[h.id],maps[h.id],h,width+c.look.y*s.far,pixels);
   if(!GLASSY || !first || b.trans<0.5f || side==GLASS_SIDES) break;
   if(LAYERED) cover(b,h,maps,steps);
@@ -2233,6 +2245,16 @@ static Mirrored mirrored(Hit hit,Mat m,float3 view,float width,float worth,bool 
  if(BURNING || !first) lit=mix(s.blurred,lit,saturate(worth/0.03f-1));
  shows(s,lit,m,frosty);
  return s;
+}
+// What is left of the light of the sky once it gets to something in tinted glass or water, and of light that the thing sends out and the near side mirrors back to it.
+// Beyond a side that it goes in by, light keeps to a cone, where its mean way is 1.2 times as long as the straight one. What the side mirrors goes flatter: 3 times.
+static void deep(instance_acceleration_structure scene,Hit h,device const Instance& glass,thread float3& kept,thread float3& again) {
+ if(!as_type<uint>(glass.emission.w)) return;
+ intersector<triangle_data,instancing> q;
+ q.assume_geometry_type(geometry_type::triangle);
+ auto up=q.intersect(ray(h.p+h.n*0.0002f,h.n.y>-0.2f ? float3(0,1,0) : h.n,0.0002f,NOTHING),scene,SOLID);
+ float far=up.type==intersection_type::none ? 0 : up.distance;
+ kept=absorbed(glass,1.2f*far); again=absorbed(glass,6*far);
 }
 // What the viewport shows of a point: `fine` is how much of the floor's grid a pixel covers. The last number is less than 1 where the pixel shows only some of the
 // ways that light takes through frost: 0.5 where it needs the mean of those around it in full.
@@ -2294,7 +2316,7 @@ static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE
    float blur=spread(m.frost), past=0, wide=0;
    bool leaving=false, split=false, filled=true;
    frosty=blur>0;
-   float3 seen=0, sky=0, dim=1, leaves=0;
+   float3 seen=0, sky=0, dim=1, leaves=0, tint=1;
    Refracted r, out;
    r.d=-view;
    pass(r,hit,m.ior);
@@ -2312,7 +2334,13 @@ static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE
     bool ends=false;
     for(uint side=0;side<GLASS_SIDES;side++) {
      Landing at;
+     bool within=r.edge.place==WITHIN;
      bool found=next(r,LAYERED && leaving,b,at,WORLD);
+     if(within && found) {
+      float3 kept=absorbed(objects[TURNED ? owner(r.edge.own,copies) : r.edge.own],distance(r.o,b.p));
+      left*=kept;
+      if(!side && !way) tint=kept;
+     }
      if(LAYERED && leaving) {
       if(!found) { split=true; break; }
       // What the glass stands on is as sharp behind it as it is, by one way.
@@ -2354,15 +2382,17 @@ static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE
     if(ends) {
      k.trans=0;
      // Much of what a rough thing sends out within the glass is mirrored by the near side, and scattered again.
-     float out=0.91f/(m.ior*m.ior);
-     if(filled) k.albedo*=mix(out/(1-(1-out)*k.albedo),float3(1),k.metal);
+     float out=(0.91f+0.14f*(1.5f-m.ior))/(m.ior*m.ior);
+     float3 kept=1, again=1;
+     if(filled && r.edge.place==WITHIN) deep(scene,b,objects[TURNED ? owner(r.edge.own,copies) : r.edge.own],kept,again);
+     if(filled) k.albedo*=mix(out/(1-(1-out)*again*k.albedo),float3(1),k.metal);
      Portions s=portions(k,b.n,-r.d);
      if(filled) s.shine*=mix(1.f,out,softness(k.rough)*(1-k.metal));
      // Chrome in there mirrors what stands around it too. A floor shows so little of that that it goes without.
-     float3 kept=s.shine*(1-k.rough*k.rough)+s.coat;
-     Mirrored within=mirrored(b,k,-r.d,width+c.look.y*away,split ? 0 : 0.5f*max3(kept.x,kept.y,kept.z),false,false,square,things,SHADE);
+     float3 mirrors=s.shine*(1-k.rough*k.rough)+s.coat;
+     Mirrored within=mirrored(b,k,-r.d,width+c.look.y*away,split ? 0 : 0.5f*max3(mirrors.x,mirrors.y,mirrors.z),false,false,square,things,SHADE);
      things.looks=split ? 1 : 9; things.first=split ? 4*(way-1)+square.x : 0;
-     shown+=left*(k.emission+direct(scene,f,b,k,-r.d,c,seed,true,false,false,0,things)+scattered(k,LAYERED ? k.n : b.n,c,pixels)*s.dull+within.blurred*s.shine+within.sharp*s.coat);
+     shown+=left*(k.emission+direct(scene,f,b,k,-r.d,c,seed,true,false,false,0,things)+kept*scattered(k,LAYERED ? k.n : b.n,c,pixels)*s.dull+within.blurred*s.shine+within.sharp*s.coat);
      left=0;
     }
     float across=blur*(ends ? away-past : NOTHING);
@@ -2377,6 +2407,8 @@ static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE
     col+=there.blurred*(less.shine-shows.shine)*(clear*under);
     shows.through=less.through;
    }
+   // What the far side mirrors has gone through the glass twice.
+   else if(any(tint<1)) col+=there.blurred*(portions(m,n,view,true).shine-shows.shine)*((1-tint*tint)*clear*under);
    col+=seen*shows.through;
   }
  }
@@ -2665,6 +2697,12 @@ fragment Sight studioSight(Whole at [[stage_in]],STUDIO_ARGS,device const uint4*
 
 // The viewport of a scene with relief. Its triangles are about as small as a pixel, and drawing them
 // would shade every pixel several times. A ray finds the one point that shows.
+// Puts the triangles of water among those of the scene. from: the number of its first point there, and of its first corner.
+kernel void pourPoints(device Vertex* v [[buffer(0)]],constant uint4& from [[buffer(1)]],device const Vertex* points [[buffer(2)]],uint i [[thread_position_in_grid]]) { v[from.x+i]=points[i]; }
+kernel void pourFaces(constant uint4& from [[buffer(1)]],device const uint* corners [[buffer(3)]],device uint* indices [[buffer(4)]],uint i [[thread_position_in_grid]]) {
+ indices[from.y+i]=from.x+corners[i];
+}
+
 kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
  float3 o,d;
  sightline((float2(xy)+0.5f)/float2(output.get_width(),output.get_height()),f,c,o,d);
@@ -3407,7 +3445,11 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
    float near=GLASSY && side.place==WITHIN ? 0 : DEEP || HAIRY ? least : 0.00015f;
    bool found=touching || (HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,near)
                                  : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies,near));
-   if(GLASSY && found && !tuft) inside(scene,side,d,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
+   if(GLASSY && found && !tuft) {
+     inside(scene,side,d,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
+     // Either it started in there, or it comes from something in there to the side that it leaves by.
+     if(side.place==WITHIN || !h.front) weight*=absorbed(objects[side.place!=WITHIN ? h.id : TURNED ? owner(side.own,copies) : side.own],distance(o,h.p));
+   }
    // What the light meets here lies on the glass that it has left, or is that glass again.
    Place before=touching ? side.place : ELSEWHERE;
    side.place=ELSEWHERE;
