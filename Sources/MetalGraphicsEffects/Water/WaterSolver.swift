@@ -31,8 +31,20 @@ public final class WaterSolver {
   /// Steps that may be on their way to the GPU at once.
   static let ahead = 3
   static let parts = ["sort", "to the grid", "solids", "pressure", "move"]
+  /// Of a litre of water that is as wild as can be, how many litres of air it takes with it in a second. Chosen, not measured.
+  static let catches: Float = 3
+  /// How many balls of foam or spray come from a particle in a second where it is as wild. Chosen by how it looks.
+  private static let tears: Float = 12
+  /// The mean radius of a ball of spray or foam, in cells. They go from half of it to half as much again.
+  static let beadRadius: Float = 0.05
+  /// How fast a bubble of more than a millimetre rises, in m/s (Dev and others 2024, arXiv 2311.17572).
+  static let rises: Float = 0.22
+  /// kg/m³ of the air, and how much a ball is held back by it.
+  private static let air: Float = 1.2, drag: Float = 0.47
 
   public let box: WaterBox
+  /// Nil for water without any.
+  public let spray: WaterSpray?
   /// The part of its own speed that a particle keeps beside what the grid says: 0 for thick, calm water, 1 for wild splashes.
   public var splash: Float = 0.9
   /// How often the pressure is made better. Each time leaves about a quarter of what was wrong.
@@ -65,19 +77,26 @@ public final class WaterSolver {
   // By solid, and single numbers.
   private let gives, still, state, search: any MTLBuffer
   private var grips: any MTLBuffer
+  /// How many balls of spray come from each 64 particles, where theirs begin, and the sums on the way there. Then the balls themselves.
+  private var births = [any MTLBuffer]()
+  private var beads: (any MTLBuffer)?
+  private static let beadBytes = 32
   private let levels: [(cells: SIMD3<Int>, first: Int)]
 
-  /// Where the water was after some step, as far as it is known: which blocks had some, and how many particles there were.
-  private struct Known: Sendable { var step = 0, marks: [Bool], count = 0 }
+  /// Where the water was after some step, as far as it is known: which blocks had some, how many particles there were, and where the next ball of spray goes.
+  fileprivate struct Known: Sendable { var step = 0, marks: [Bool], count = 0, next = 0 }
   private var known: Known
+  /// What the steps that are done told, up to `takeHeard()`.
+  private var heard = [(step: Int, heard: WaterHeard)]()
   /// How many particles have ever come, how many of them since `known`, by step, and the part of a particle that each jet has still to give.
   private var born = 0, recent = [(step: Int, count: Int)](), owed = [Double]()
   private var touching: (obstacles: [AirObstacle], masks: [UInt32], from: Int)?
   private var lastBodies = [WaterBody](), lastTime: Float = WaterSolver.tick
   private var found = State()
 
-  public init(_ box: WaterBox, on device: any MTLDevice) throws {
+  public init(_ box: WaterBox, spray: WaterSpray? = nil, on device: any MTLDevice) throws {
     self.box = box
+    self.spray = spray.map { WaterSpray(spray: max(0, $0.spray), foam: max(0, $0.foam), lasts: max(0.05, $0.lasts), most: min(max(1024, $0.most), 1 << 20)) }
     self.device = device
     work = try AirWork(on: device)
     pipelines = try AirPipelines.shared(device)
@@ -104,6 +123,7 @@ public final class WaterSolver {
     (marks, live, list, starts, tally, heaps) = try (room(4 * blocks), room(4 * blocks), room(4 * blocks), room(4 * blocks), room(4 * (blocks / 64 + 1)), room(4 * blocks))
     (gives, still, state, search, grips) = try (room(48 * Self.mostSolids), room(48 * Self.mostSolids), room(64), room(64), room(256))
     (places, ways, bends, order) = ([], [], [], state)
+    if let spray = self.spray { beads = try room(Self.beadBytes * spray.most) }
     known = Known(marks: Array(repeating: false, count: blocks))
     for b in made { residency.addAllocation(b) }
     residency.commit()
@@ -119,25 +139,24 @@ public final class WaterSolver {
   private struct Mover { var speed, spin, place: SIMD4<Float> }
   private struct Load { var mass, x, y, z: SIMD4<Float>, which: SIMD4<UInt32> }
   private struct Level { var cells, above, how: SIMD4<Int32> }
+  private struct Froth { var rates, cuts, wind, rise: SIMD4<Float>, count: SIMD4<UInt32> }
 
   // MARK: Memory
 
   /// Room for so many particles, with those that are there already.
   private func grow(_ needed: Int, copying count: Int) throws {
     guard needed > capacity else { return }
-    let size = max(needed, capacity + capacity / 2), had = capacity > 0 ? [places[turn], ways[turn], bends[turn]] : [], old = places + ways + bends + (capacity > 0 ? [order] : [])
-    func pair(_ bytes: Int) throws -> [any MTLBuffer] {
-      try (0..<2).map { _ in
-        guard let b = device.makeBuffer(length: size * bytes, options: .storageModePrivate) else { throw EffectError("There is no memory for so much water.") }
-        residency.addAllocation(b)
-        return b
-      }
+    let size = max(needed, capacity + capacity / 2), had = capacity > 0 ? [places[turn], ways[turn], bends[turn]] : [], old = places + ways + bends + births + (capacity > 0 ? [order] : [])
+    func room(_ bytes: Int) throws -> any MTLBuffer {
+      guard let b = device.makeBuffer(length: bytes, options: .storageModePrivate) else { throw EffectError("There is no memory for so much water.") }
+      residency.addAllocation(b)
+      return b
     }
+    func pair(_ bytes: Int) throws -> [any MTLBuffer] { try [room(size * bytes), room(size * bytes)] }
     (places, ways, bends) = try (pair(16), pair(16), pair(24))
-    guard let order = device.makeBuffer(length: size * 4, options: .storageModePrivate) else { throw EffectError("There is no memory for so much water.") }
-    residency.addAllocation(order)
+    order = try room(size * 4)
+    births = try [room(4 * (size / 64 + 1)), room(4 * (size / 64 + 1)), room(4 * (size / 4096 + 1))]
     residency.commit()
-    self.order = order
     capacity = size
     if count > 0 {
       try run { encoder, _ in
@@ -213,12 +232,13 @@ public final class WaterSolver {
   }
   /// Tells the GPU what is known.
   private func writeKnown(_ encoder: any MTL4ComputeCommandEncoder, _ frame: AirFrame) throws {
-    let blocks = known.marks.count, m = try frame.room("known", blocks + 4, of: UInt32.self, device)
-    (m[0], m[1], m[2], m[3]) = (UInt32(known.count), 0, 0, 0)
-    for (i, mark) in known.marks.enumerated() { m[4 + i] = mark ? 1 : 0 }
+    let blocks = known.marks.count, m = try frame.room("known", blocks + 8, of: UInt32.self, device)
+    m.update(repeating: 0, count: 8)
+    (m[0], m[4]) = (UInt32(known.count), UInt32(known.next))
+    for (i, mark) in known.marks.enumerated() { m[8 + i] = mark ? 1 : 0 }
     let from = frame.buffer("known")
-    encoder.copy(sourceBuffer: from, sourceOffset: 0, destinationBuffer: state, destinationOffset: 0, size: 16)
-    encoder.copy(sourceBuffer: from, sourceOffset: 16, destinationBuffer: marks, destinationOffset: 0, size: 4 * blocks)
+    encoder.copy(sourceBuffer: from, sourceOffset: 0, destinationBuffer: state, destinationOffset: 0, size: 32)
+    encoder.copy(sourceBuffer: from, sourceOffset: 32, destinationBuffer: marks, destinationOffset: 0, size: 4 * blocks)
   }
   private func block(_ c: SIMD3<Int>) -> Int { c.x + box.blocks.x * (c.y + box.blocks.y * c.z) }
 
@@ -250,6 +270,7 @@ public final class WaterSolver {
     guard had + new > 0 else {
       steps += 1
       (known.step, frame.value, frame.used) = (steps, 0, nil)
+      heard.append((steps, WaterHeard()))
       return
     }
     guard had + new <= 24_000_000 else { throw EffectError("That is more water than 24 million particles. Take larger cells.") }
@@ -309,11 +330,20 @@ public final class WaterSolver {
     }
     // Whole numbers that shaders are given: 0, 1, 2, how many blocks, how many slots and where their sums go.
     let numbers = try frame.room("numbers", 16, of: UInt32.self, device)
-    for (i, n) in [0, 1, 2, 3, all, 1, slots, 2].enumerated() { numbers[i] = UInt32(n) }
+    let groups = (particles + 63) / 64
+    for (i, n) in [0, 1, 2, 3, all, 1, slots, 2, groups, 3].enumerated() { numbers[i] = UInt32(n) }
     let spouts = try frame.room("jets", max(1, jets.count), of: Jet.self, device)
     for (i, j) in jets.enumerated() { spouts[i] = j }
-    _ = try frame.room("report", 4, of: UInt32.self, device)
+    _ = try frame.room("report", 5, of: UInt32.self, device)
     _ = try frame.room("bits", all / 32 + 1, of: UInt32.self, device)
+    frame.seconds = time
+    try frame.room("told", 16, of: UInt32.self, device).update(repeating: 0, count: 16)
+    let rate = time / h, most = spray?.most ?? 1024, up = simd_length(pull) > 0 ? -simd_normalize(pull) : .zero
+    let balls = Self.tears * time
+    try frame.room("froth", 1, of: Froth.self, device)[0] = Froth(
+      rates: [balls * (spray?.foam ?? 0), balls * (spray?.spray ?? 0), spray?.lasts ?? 1, Self.beadRadius], cuts: [0.5 * rate, 2 * rate, 2.25 * rate * rate, 25 * rate * rate],
+      wind: SIMD4(input.wind * rate, 0.375 * Self.air / Self.density * Self.drag), rise: SIMD4(up * Self.rises * rate, Float(bitPattern: UInt32(truncatingIfNeeded: steps))),
+      count: [UInt32(most), UInt32(max(64, Int(2 * Float(most) * time / (spray?.lasts ?? 1)))), UInt32(groups), 0])
     let notes = (particles + 255) / 256
     _ = try frame.room("notes", notes, of: SIMD4<Float>.self, device)
 
@@ -526,6 +556,32 @@ public final class WaterSolver {
     run.barrier()
     set([4: mended, 5: shove, 7: apart])
     run("waterApart", cells)
+    // What is torn off and stirred in goes by where the particles are now.
+    set([3: places[turn], 4: ways[turn], 5: mended, 6: births[0]])
+    run.buffer("froth", 2)
+    run.buffer("told", 7)
+    run.row("waterBear", groups)
+    if let beads, let spray {
+      run.barrier()
+      set([3: births[0], 4: births[2], 6: births[1]])
+      number(8, at: 5)
+      run.row("waterTally", (groups + 63) / 64)
+      run.barrier()
+      run.row("waterLine", 1)
+      run.barrier()
+      run.row("waterStarts", (groups + 63) / 64)
+      run.barrier()
+      set([3: places[turn], 4: ways[turn], 5: mended, 7: beads])
+      run.row("waterLay", groups)
+      run.barrier()
+      run.buffer("told", 7)
+      run.row("waterNext", 1)
+      set([1: live, 5: mended, 6: next, 8: beads, 9: state])
+      run.buffer("solids", 3)
+      run.buffer("touch", 4)
+      run.row("waterDrift", spray.most)
+      set([1: state])
+    }
     encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: [.dispatch, .blit])
     encoder.fill(buffer: marks, range: 0..<4 * all, value: 0)
     encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch)
@@ -618,7 +674,7 @@ public final class WaterSolver {
         let report = frame.contents("report", of: UInt32.self), let bits = frame.contents("bits", of: UInt32.self), let notes = frame.contents("notes", of: SIMD4<Float>.self)
       else { continue }
       known.step = used[0]
-      known.count = Int(report[0])
+      (known.count, known.next) = (Int(report[0]), Int(report[4]))
       for i in known.marks.indices { known.marks[i] = bits[i / 32] >> UInt32(i % 32) & 1 == 1 }
       recent.removeAll { $0.step < used[0] }
       var s = State(), speeds = 0.0, heights = 0.0, fastest: Float = 0
@@ -629,6 +685,16 @@ public final class WaterSolver {
         fastest = max(fastest, notes[k].w)
       }
       s.blocks = Int(report[1])
+      if let told = frame.contents("told", of: UInt32.self) {
+        var h = WaterHeard()
+        let caught = Float(told[0]) / 1024, fast = Float(told[1]) / 256, hits = Float(told[2]), speed = box.cell / frame.seconds
+        h.air = caught * Self.catches * frame.seconds * box.cell * box.cell * box.cell / Float(Self.full) * 1000
+        h.speed = caught > 0 ? fast / caught * speed : 0
+        (h.drops, h.hits) = (hits, hits > 0 ? Float(told[3]) / 1024 / hits * speed : 0)
+        h.size = hits > 0 ? Float(told[4]) / 4096 / hits * 2 * box.cell * 1000 : 0
+        heard.append((used[0], h))
+        (s.spray, s.foam, s.bubbles) = (Int(told[5]), Int(told[6]), Int(told[7]))
+      }
       let first = Float(bitPattern: report[2]), left = Float(bitPattern: report[3]), rate = box.cell / lastTime, each = Double(box.cell * box.cell * box.cell) / Double(Self.full) * Double(Self.density)
       s.left = first > 0 ? (max(left, 0) / first).squareRoot() : 0
       s.fastest = fastest.squareRoot() * rate
@@ -654,9 +720,17 @@ public final class WaterSolver {
     public var motion = 0.0
     /// Metres that its middle is above the bottom of the room.
     public var height: Float = 0
+    /// How many balls there are of each.
+    public var spray = 0, foam = 0, bubbles = 0
     /// What the pressure left wrong, as a part of what was wrong before.
     public var left: Float = 0
     public init() {}
+  }
+  /// What could be heard in each step that nobody was told of yet, as far as it is known by now: the last few steps are still on their way.
+  public func takeHeard() -> [(step: Int, heard: WaterHeard)] {
+    note()
+    defer { heard = [] }
+    return heard
   }
   /// Without `waiting` it is what the last step that is done found out.
   public func state(waiting: Bool = true) throws -> State {
@@ -698,44 +772,56 @@ public final class WaterSolver {
     run.buffer("rate", 0)
     for (i, b) in [places[turn], ways[turn], buffer].enumerated() { run.table.setAddress(b.gpuAddress, index: i + 1) }
     run.row("waterPicture", n)
+    var balls: (any MTLBuffer, Int)?
+    if let spray, let beads {
+      guard let to = device.makeBuffer(length: 16 * spray.most, options: .storageModeShared) else { throw EffectError("There is no memory for a picture of the spray.") }
+      frame.residency.addAllocation(to)
+      for (i, b) in [beads, to].enumerated() { run.table.setAddress(b.gpuAddress, index: i + 1) }
+      run.row("waterBeads", spray.most)
+      balls = (to, spray.most)
+    }
     frame.residency.commit()
     encoder.endEncoding()
     frame.command.endCommandBuffer()
     frame.value = work.commit(frame.command) { [pipelines, frame] _ in withExtendedLifetime((pipelines, frame)) {} }
-    return WaterPicture(box, buffer, count: n, blocks: blocks, made: (work, frame.value))
+    return WaterPicture(box, buffer, count: n, blocks: blocks, beads: balls, made: (work, frame.value))
   }
 
   /// All that later steps go by.
   public final class Moment {
-    let box: WaterBox, steps, born, count: Int, marks: [Bool], owed: [Double], time: Float
-    /// Places, speeds and slopes, one after the other.
+    let box: WaterBox, steps, born, count, next: Int, marks: [Bool], owed: [Double], time: Float
+    /// Places, speeds and slopes, one after the other, and then the balls of spray and foam.
     let buffer: (any MTLBuffer)?
     let made: (by: AirWork, piece: UInt64)?
     public var bytes: Int { buffer?.length ?? 0 }
     /// Whether the GPU has got it done.
     var isWhole: Bool { made.map { $0.by.done >= $0.piece } ?? true }
-    init(_ box: WaterBox, _ steps: Int, _ born: Int, _ count: Int, _ marks: [Bool], _ owed: [Double], _ time: Float, _ buffer: (any MTLBuffer)?, _ made: (AirWork, UInt64)?) {
-      (self.box, self.steps, self.born, self.count, self.marks, self.owed, self.time, self.buffer) = (box, steps, born, count, marks, owed, time, buffer)
+    fileprivate init(_ box: WaterBox, _ steps: Int, _ born: Int, _ known: Known, _ owed: [Double], _ time: Float, _ buffer: (any MTLBuffer)?, _ made: (AirWork, UInt64)?) {
+      (self.box, self.steps, self.born, count, next, marks) = (box, steps, born, known.count, known.next, known.marks)
+      (self.owed, self.time, self.buffer) = (owed, time, buffer)
       self.made = made.map { ($0.0, $0.1) }
     }
   }
   public func save() throws -> Moment {
     try finish()
     let n = known.count
-    guard n > 0 else { return Moment(box, steps, born, 0, known.marks, owed, lastTime, nil, nil) }
-    guard let buffer = device.makeBuffer(length: 56 * n, options: .storageModePrivate) else { throw EffectError("There is no memory to keep the water.") }
+    guard n > 0 else { return Moment(box, steps, born, known, owed, lastTime, nil, nil) }
+    let more = beads?.length ?? 0
+    guard let buffer = device.makeBuffer(length: 56 * n + more, options: .storageModePrivate) else { throw EffectError("There is no memory to keep the water.") }
     try run { encoder, frame in
       frame.residency.addAllocation(buffer)
       self.each { b, at, size in encoder.copy(sourceBuffer: b, sourceOffset: 0, destinationBuffer: buffer, destinationOffset: at * n, size: size * n) }
+      if let beads = self.beads { encoder.copy(sourceBuffer: beads, sourceOffset: 0, destinationBuffer: buffer, destinationOffset: 56 * n, size: more) }
     }
-    return Moment(box, steps, born, n, known.marks, owed, lastTime, buffer, (work, work.count))
+    return Moment(box, steps, born, known, owed, lastTime, buffer, (work, work.count))
   }
   public func restore(_ moment: Moment) throws {
     guard moment.box == box else { throw EffectError("That water is of another room.") }
     try finish()
     try grow(moment.count, copying: 0)
     (steps, born, owed, lastTime, recent) = (moment.steps, moment.born, moment.owed, moment.time, [])
-    known = Known(step: moment.steps, marks: moment.marks, count: moment.count)
+    known = Known(step: moment.steps, marks: moment.marks, count: moment.count, next: moment.next)
+    heard = []
     for frame in frames { frame.used = nil }
     lastBodies = []
     found = State()
@@ -744,6 +830,12 @@ public final class WaterSolver {
       if let buffer = moment.buffer {
         frame.residency.addAllocation(buffer)
         self.each { b, at, size in encoder.copy(sourceBuffer: buffer, sourceOffset: at * moment.count, destinationBuffer: b, destinationOffset: 0, size: size * moment.count) }
+      }
+      if let beads = self.beads {
+        // One of a solver without spray has none.
+        if let buffer = moment.buffer, buffer.length >= 56 * moment.count + beads.length {
+          encoder.copy(sourceBuffer: buffer, sourceOffset: 56 * moment.count, destinationBuffer: beads, destinationOffset: 0, size: beads.length)
+        } else { encoder.fill(buffer: beads, range: 0..<beads.length, value: 0) }
       }
       try self.writeKnown(encoder, frame)
     }

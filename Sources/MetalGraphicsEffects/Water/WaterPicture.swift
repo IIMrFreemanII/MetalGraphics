@@ -18,11 +18,14 @@ public final class WaterPicture: @unchecked Sendable {
   let particles: any MTLBuffer
   /// The blocks of 8 cells a side that have particles in them, from the lowest number on: x first, then y, then z.
   let blocks: [UInt32]
+  /// Spray, foam and bubbles, 16 bytes each (`Bead` in Water.h), some of which are gone.
+  private let beads: (buffer: any MTLBuffer, count: Int)?
   private let made: (by: AirWork, piece: UInt64)?
-  public var bytes: Int { particles.length }
+  public var bytes: Int { particles.length + (beads?.buffer.length ?? 0) }
 
-  init(_ box: WaterBox, _ particles: any MTLBuffer, count: Int, blocks: [UInt32], made: (AirWork, UInt64)? = nil) {
+  init(_ box: WaterBox, _ particles: any MTLBuffer, count: Int, blocks: [UInt32], beads: (any MTLBuffer, Int)? = nil, made: (AirWork, UInt64)? = nil) {
     (self.box, self.particles, self.count, self.blocks) = (box, particles, count, blocks)
+    self.beads = beads.map { ($0.0, $0.1) }
     self.made = made.map { ($0.0, $0.1) }
   }
   /// Of particles at these places in metres. Those outside of the room are left out.
@@ -44,14 +47,40 @@ public final class WaterPicture: @unchecked Sendable {
   /// Waits until the GPU has made it.
   public func finish() throws { if let made { try made.by.wait(for: made.piece) } }
 
+  /// A place in metres, and a radius.
+  public struct Balls: Sendable {
+    /// Drops of spray, then bubbles under the water, whose radii are below 0: `WaterSurface.make` takes them as its `beads`.
+    public var spray = [SIMD4<Float>](), bubbles = [SIMD4<Float>]()
+    /// What lies on the water: for `WaterSurface.balls`.
+    public var foam = [SIMD4<Float>]()
+  }
+  /// Its spray, bubbles and foam, or where they are some seconds later when each just goes on.
+  public func balls(ahead: Float = 0) throws -> Balls {
+    try finish()
+    var balls = Balls()
+    guard let beads else { return balls }
+    let all = UnsafeBufferPointer(start: beads.buffer.contents().assumingMemoryBound(to: SIMD4<UInt32>.self), count: beads.count), corner = box.corner, cell = box.cell
+    for q in all where q.y >> 31 == 0 {
+      let r = Float(q.w >> 16 & 0x3fff) / 65536 * cell, p = corner + cell * Self.place(q) + ahead * Self.speed(q)
+      switch q.w >> 30 {
+      case 0: balls.spray.append(SIMD4(p, r))
+      case 1: balls.foam.append(SIMD4(p, r))
+      default: balls.bubbles.append(SIMD4(p, -r))
+      }
+    }
+    return balls
+  }
+  /// In cells, and in m/s.
+  private static func place(_ q: SIMD4<UInt32>) -> SIMD3<Float> { SIMD3<Float>(SIMD3<UInt32>(q.x & 0x1fffff, q.x >> 21 | (q.y & 0x3ff) << 11, q.y >> 10 & 0x1fffff)) / 2048 }
+  private static func speed(_ q: SIMD4<UInt32>) -> SIMD3<Float> {
+    func half(_ bits: UInt32) -> Float { Float(Float16(bitPattern: UInt16(truncatingIfNeeded: bits))) }
+    return [half(q.z), half(q.z >> 16), half(q.w)]
+  }
+
   /// The places in metres and the speeds in m/s.
   public func read() throws -> [(position: SIMD3<Float>, velocity: SIMD3<Float>)] {
     try finish()
     let p = particles.contents().assumingMemoryBound(to: SIMD4<UInt32>.self)
-    return (0..<count).filter { p[$0].y >> 31 == 0 }.map { i in
-      let q = p[i], at = SIMD3<UInt32>(q.x & 0x1fffff, q.x >> 21 | (q.y & 0x3ff) << 11, q.y >> 10 & 0x1fffff)
-      func half(_ bits: UInt32) -> Float { Float(Float16(bitPattern: UInt16(truncatingIfNeeded: bits))) }
-      return (box.corner + box.cell * SIMD3<Float>(at) / 2048, [half(q.z), half(q.z >> 16), half(q.w)])
-    }
+    return (0..<count).filter { p[$0].y >> 31 == 0 }.map { (box.corner + box.cell * Self.place(p[$0]), Self.speed(p[$0])) }
   }
 }

@@ -24,6 +24,8 @@ final class AirFrame: @unchecked Sendable {
   var value: UInt64 = 0
   /// The blocks it worked out, and how far the box had moved by then.
   var used: [Int]?, moves = SIMD3<Int>.zero
+  /// How long a step of water is, in seconds.
+  var seconds: Float = 0
   /// For a step that burns, how much of the time that was asked for it takes, and whether it is the last of it.
   var share: Double?, ends = true
   /// Square metres of skin that can burn.

@@ -6,5 +6,8 @@
   "MetalGraphicsEffectsTests",
   "StorybookTests"
  ],
+ "alone": [
+  "MetalGraphicsEffectsTests.WaterTimeTests"
+ ],
  "defaultsSuiteEnv": "METALGRAPHICS_DEFAULTS_SUITE"
 }

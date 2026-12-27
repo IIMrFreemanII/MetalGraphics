@@ -70,7 +70,7 @@ public struct AirName: Hashable, Sendable {
   }
 
   /// Water before its first step. `floats` tells what it carries from anything else.
-  init(_ box: WaterBox, _ fills: [WaterFill], _ obstacles: [AirObstacle], floats: [UInt8], splash: Float, on device: any MTLDevice) {
+  init(_ box: WaterBox, _ fills: [WaterFill], _ obstacles: [AirObstacle], floats: [UInt8], splash: Float, spray: WaterSpray?, on device: any MTLDevice) {
     var b = Bytes()
     b.all += Array("water".utf8)
     b.add(WaterSolver.version)
@@ -80,6 +80,10 @@ public struct AirName: Hashable, Sendable {
     b.add(box.cell)
     for n in [box.cells.x, box.cells.y, box.cells.z, Int(box.closed.rawValue), fills.count, floats.count] { b.add(n) }
     b.add(splash)
+    if let s = spray {
+      for x in [s.spray, s.foam, s.lasts] { b.add(x) }
+      b.add(s.most)
+    }
     for f in fills {
       b.add(f.shape, f.position, f.rotation)
       b.add(f.velocity)
@@ -94,6 +98,7 @@ public struct AirName: Hashable, Sendable {
     b.add(Int(bitPattern: UInt(high)))
     b.add(Int(bitPattern: UInt(low)))
     b.add(input.gravity)
+    b.add(input.wind)
     b.add(input.jets.count)
     for j in input.jets {
       b.add(j.position)

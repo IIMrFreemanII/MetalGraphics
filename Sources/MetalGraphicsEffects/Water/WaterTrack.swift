@@ -51,24 +51,26 @@ public final class WaterTrack {
   public let limit: Int
   public var bytes: Int { pictureBytes + momentBytes }
 
-  private let device: any MTLDevice, splash: Float
+  private let device: any MTLDevice, splash: Float, spray: WaterSpray?
   private let start: WaterSolver.Moment
   private(set) var names: [AirName]
   private var name: AirName
   private var pictures = [AirName: (picture: WaterPicture, used: Int)](), pictureBytes = 0, uses = 0
   private var moments = [AirName: (moment: WaterSolver.Moment, tick: Int)](), momentBytes = 0
   private var pushes = [AirName: [WaterPush]]()
+  /// What could be heard in the step to each tick.
+  private var heard = [AirName: WaterHeard]()
   /// The tick that the water had got to when the GPU was stopped, and how often it was there.
   private var stop = (tick: -1, times: 0)
 
   /// `fills` are there from the start, but for what is in `obstacles`, those that float among them. `floats` is the name of what floats, or empty.
-  public init(_ box: WaterBox, fills: [WaterFill] = [], obstacles: [AirObstacle] = [], floats: [UInt8] = [], splash: Float = 0.9, on device: any MTLDevice, limit: Int = 1_500_000_000) throws {
-    (self.box, self.device, self.splash, self.limit) = (box, device, splash, limit)
-    solver = try WaterSolver(box, on: device)
+  public init(_ box: WaterBox, fills: [WaterFill] = [], obstacles: [AirObstacle] = [], floats: [UInt8] = [], splash: Float = 0.9, spray: WaterSpray? = nil, on device: any MTLDevice, limit: Int = 1_500_000_000) throws {
+    (self.box, self.device, self.splash, self.spray, self.limit) = (box, device, splash, spray, limit)
+    solver = try WaterSolver(box, spray: spray, on: device)
     solver.splash = splash
     try solver.fill(fills, obstacles: obstacles)
     start = try solver.save()
-    name = AirName(box, fills, obstacles, floats: floats, splash: splash, on: device)
+    name = AirName(box, fills, obstacles, floats: floats, splash: splash, spray: spray, on: device)
     names = [name]
   }
 
@@ -109,6 +111,25 @@ public final class WaterTrack {
     }
   }
 
+  /// What could be heard in the steps from one tick on, as far as all before them are known.
+  public func heard(from tick: Int) -> [WaterHeard] {
+    var out = [WaterHeard]()
+    for t in max(1, tick)..<max(1, tick, names.count) {
+      guard let one = heard[names[t]] else { break }
+      out.append(one)
+    }
+    return out
+  }
+  /// The steps that nobody was told of are all of this timeline: `change(after:)` comes between two calls, and each ends with `listen()`.
+  private func listen() throws {
+    try solver.finish()
+    for (step, one) in solver.takeHeard() where step < names.count { heard[names[step]] = one }
+    if heard.count > 400_000 {
+      let needed = Set(names)
+      heard = heard.filter { needed.contains($0.key) }
+    }
+  }
+
   /// Names the ticks up to this one, and tells what floats all that is known already.
   private func learn(_ tick: Int, _ floats: WaterFloats?, _ input: Input) throws {
     for t in names.count..<max(names.count, tick + 1) { names.append(names[t - 1].after(try input(t))) }
@@ -132,6 +153,7 @@ public final class WaterTrack {
       if at % Self.apart == 0 { try keep() }
       if at < tick, !going() { break }
     }
+    try listen()
     return at == tick
   }
   /// Whether the water is one of this timeline, as far as that is known.
@@ -250,7 +272,7 @@ public final class WaterTrack {
     if shown?.picture.isWhole == false { shown = nil }
     // Without a pause all tries could fall into one stop.
     Thread.sleep(forTimeInterval: 0.05)
-    solver = try WaterSolver(box, on: device)
+    solver = try WaterSolver(box, spray: spray, on: device)
     solver.splash = splash
     try solver.restore(start)
     (at, name) = (0, names[0])

@@ -15,7 +15,8 @@ struct Tank {
   uint4 count;   // how many particles are new in this step, over how many places of the list of blocks the passes go, and how many blocks and particles that is in 64s
 };
 // Counted by the GPU: how many particles there are, how many blocks have some in them or beside them, and how many particles were found in the room.
-constant uint HERE=0, LIVE=1, FOUND=2;
+// And how many balls of spray and foam are new, and the place in their ring for the next one.
+constant uint HERE=0, LIVE=1, FOUND=2, BORN=3, NEXT=4;
 struct Bend { half4 x,y,z; };                      // how the speed changes along each axis, for each of its three parts
 struct Jet { float4 place,way; uint4 which; };     // the middle of its mouth and its radius; its speed; the first of its particles among the new ones, how many, and the number of the first
 struct Mover { float4 speed,spin,place; };         // of a solid
@@ -30,6 +31,27 @@ static inline Packed pack(float3 p,float4 v) {
 }
 static inline bool isGone(Packed q) { return q.place.y>>31; }
 static inline float3 placeOf(Packed q) { return float3(uint3(q.place.x&0x1fffff,(q.place.x>>21)|((q.place.y&0x3ff)<<11),(q.place.y>>10)&0x1fffff))*(1.0f/2048.0f); }
+
+// Spray, foam and bubbles.
+struct Froth {
+  float4 rates;  // how many a particle gives in a step where all is wild, of the air that it catches and of what is torn off it; how long they last in seconds; their mean radius in cells
+  float4 cuts;   // from what speed against the water around it a particle catches air, and how much more is wild; the squares of the speeds from which and at which a crest is torn to spray
+  float4 wind;   // in cells a step; and how much of its speed against the air a ball with a radius of one cell loses for each cell that it goes
+  float4 rise;   // of a bubble, in cells a step; and which step it is
+  uint4 count;   // how many balls there is room for, how many may be new in a step, and over how many groups of 64 particles the passes go
+};
+constant int SPRAY=0, FOAM=1, BUBBLE=2;
+struct Bead { float4 place,way; };                 // seconds that are left to it in w, 0 for none; its radius in cells in w, and which kind it is before the point
+static inline float radiusOf(Bead b) { return b.way.w-floor(b.way.w); }
+// One in a picture: the place as for a particle, the speed in m/s, then two bits for the kind and 14 for the radius in 65536ths of a cell.
+static inline uint4 pack(Bead b,float rate) {
+  Packed q=pack(b.place.xyz,float4(b.way.xyz*rate,0));
+  if(b.place.w<=0) q.place.y|=1u<<31;
+  uint x=as_type<ushort>(q.way.x), y=as_type<ushort>(q.way.y), z=as_type<ushort>(q.way.z);
+  return uint4(q.place,x|(y<<16),z|(uint(b.way.w)<<30)|(min(uint(radiusOf(b)*65536),16383u)<<16));
+}
+// What a step tells of them, in whole numbers.
+constant uint CAUGHT=0, WILD=1, HITS=2, FAST=3, LARGE=4, KINDS=5, LAID=8;
 
 constant uint WALL=254, NOBODY=255;
 

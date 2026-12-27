@@ -115,8 +115,31 @@ public struct WaterInput: Equatable, Sendable {
   public var bodies: [WaterBody]
   /// m/s²
   public var gravity: SIMD3<Float>
+  /// How the air goes that spray flies through, in m/s. The water itself does not feel it.
+  public var wind: SIMD3<Float>
 
-  public init(jets: [WaterJet] = [], obstacles: [AirObstacle] = [], bodies: [WaterBody] = [], gravity: SIMD3<Float> = [0, -9.81, 0]) {
-    (self.jets, self.obstacles, self.bodies, self.gravity) = (jets, obstacles, bodies, gravity)
+  public init(jets: [WaterJet] = [], obstacles: [AirObstacle] = [], bodies: [WaterBody] = [], gravity: SIMD3<Float> = [0, -9.81, 0], wind: SIMD3<Float> = .zero) {
+    (self.jets, self.obstacles, self.bodies, self.gravity, self.wind) = (jets, obstacles, bodies, gravity, wind)
   }
+}
+
+/// Spray that is torn off the water, and air that is stirred into it, rises as bubbles and lies on it as foam: many small balls, which take nothing from the water.
+public struct WaterSpray: Codable, Equatable, Sendable {
+  /// How much there is of each, with 1 for the usual.
+  public var spray: Float, foam: Float
+  /// Seconds that foam lasts. Bubbles and spray last longer, or until they are foam.
+  public var lasts: Float
+  /// The most balls there are at once. The oldest go first.
+  public var most: Int
+
+  public init(spray: Float = 1, foam: Float = 1, lasts: Float = 3, most: Int = 1 << 15) { (self.spray, self.foam, self.lasts, self.most) = (spray, foam, lasts, most) }
+}
+
+/// What can be heard of water in a step.
+public struct WaterHeard: Codable, Equatable, Sendable {
+  /// Litres of air that it caught, and how fast it went against the water around it there, in m/s.
+  public var air: Float = 0, speed: Float = 0
+  /// Drops of the spray that hit something: how many, how wide they are in mm, and how fast they were, in m/s.
+  public var drops: Float = 0, size: Float = 0, hits: Float = 0
+  public init() {}
 }

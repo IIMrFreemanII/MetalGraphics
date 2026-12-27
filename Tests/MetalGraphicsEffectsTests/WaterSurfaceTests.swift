@@ -271,21 +271,4 @@ final class WaterSurfaceTests: XCTestCase {
     XCTAssertEqual(bytes(large), bytes(fresh))
     closed(read(large))
   }
-
-  func testAMillionParticlesInTime() throws {
-    let box = try WaterBox(size: [2.4, 1.2, 1.2], cell: 0.015, closed: .all), solver = try WaterSolver(box, on: device)
-    try solver.fill([WaterFill(shape: .box(half: [0.18, 0.5, 2]), position: box.origin + [0.18, 0.5, 0])])
-    for _ in 0..<60 { try solver.step() }
-    let picture = try solver.picture(), surface = try WaterSurface(on: device)
-    var times = [Double](), made: WaterMesh?
-    for call in 0..<9 {
-      made = try surface.make(picture)
-      if call >= 3 { times.append(surface.milliseconds) }
-    }
-    let median = times.sorted()[times.count / 2], mesh = made!
-    note("\(picture.count) particles, \(mesh.vertexCount) vertices, \(mesh.triangleCount) triangles, \(mesh.dropCount) drops, "
-         + "fourth call \(times[0]) ms, median \(median) ms of \(times)")
-    XCTAssertLessThan(median, 30)
-    closed(read(mesh))
-  }
 }

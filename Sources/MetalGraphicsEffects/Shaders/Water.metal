@@ -208,7 +208,7 @@ kernel void waterOpen(TANK,device const float* away [[buffer(3)]],device const u
 
 // MARK: speeds and depths of the grid
 
-// The speed on the lower sides of a cell. In w a bit for each that is known.
+// The speed on the lower sides of a cell. In w a bit for each that is known, and later one more for each that the pressure has worked on.
 kernel void waterSpeed(TANK,device int* sums [[buffer(3)]],device const float4* open [[buffer(4)]],device float4* speed [[buffer(5)]],uint3 g [[thread_position_in_grid]]) {
   CELL
   float3 v=0;
@@ -518,7 +518,7 @@ kernel void waterPush(TANK,device const float4* open [[buffer(3)]],device const 
     bool wet=isWet(here), before=isWet(there);
     if(wet) v[a]-=before ? press[i]-press[i-n[a]] : press[i]/toSurface(here.x,there.x);
     else if(before) v[a]+=press[i-n[a]]/toSurface(there.x,here.x);
-    if(wet || before) known|=1u<<a;
+    if(wet || before) known|=9u<<a;
   }
   v.w=as_type<float>(known);
   speed[i]=v;
@@ -546,7 +546,7 @@ kernel void waterReach(TANK,device const float4* speed [[buffer(3)]],device floa
   CELL
   float4 v=speed[i];
   uint known=as_type<uint>(v.w);
-  if(known!=7) {
+  if((known&7)!=7) {
     float3 sum=0, many=0;
     for(int a=0;a<3;a++) for(int up=-1;up<2;up+=2) {
       int3 to=c;
@@ -631,19 +631,21 @@ kernel void waterMove(constant Tank& t [[buffer(0)]],device const uint* state [[
   device const uint* whose [[buffer(9)]],device const Mover* movers [[buffer(10)]],device atomic_uint* marks [[buffer(11)]],device const float4* apart [[buffer(2)]],
   uint i [[thread_position_in_grid]]) {
   if(i>=state[HERE]) return;
-  float3 p=places[i].xyz, own=ways[i].xyz, v=0, shift;
+  float3 p=places[i].xyz, own=ways[i].xyz, v=0, shift, against=0;
   Bend bend;
+  float turns=0;
   for(int a=0;a<3;a++) {
     Eight e=eight(p,a);
     float sum=0, many=0, was=0, manyWere=0;
     float u[8];
-    uint all=0;
+    uint all=0, wet=0;
     for(int k=0;k<8;k++) {
       int c=at(e.low+corner(k),t.cells);
       float4 s=speed[c];
       float w=weight(e.part,k);
       bool known=(as_type<uint>(s.w)>>a)&1;
       u[k]=s[a];
+      wet|=((as_type<uint>(s.w)>>(3+a))&1)<<k;
       if(known) {
         all|=1u<<k;
         sum+=w*s[a]; many+=w;
@@ -651,11 +653,13 @@ kernel void waterMove(constant Tank& t [[buffer(0)]],device const uint* state [[
       }
     }
     float now=many>1e-4f ? sum/many : own[a]+t.pull[a];
-    float3 slopes=0;
-    for(int k=0;k<8;k++) if((all>>k)&1) slopes+=slope(e.part,k)*(u[k]-now);
+    float3 slopes=0, sure=0;
+    for(int k=0;k<8;k++) if((all>>k)&1) { float3 one=slope(e.part,k)*(u[k]-now); slopes+=one; if((wet>>k)&1) sure+=one; }
     float changed=manyWere>1e-4f ? own[a]+was/manyWere : now;
+    against[a]=changed-now;
     v[a]=mix(now,changed,t.keep.x);
     half4 b=half4(half3(clamp(slopes,-4.f,4.f)),0);
+    turns+=length_squared(sure);
     if(a==0) bend.x=b; else if(a==1) bend.y=b; else bend.z=b;
   }
   // First apart from others where there are too many. Then along the way that the water goes, a cell at a time and not into anything solid, which goes on meanwhile.
@@ -690,9 +694,184 @@ kernel void waterMove(constant Tank& t [[buffer(0)]],device const uint* state [[
   }
   bool in=isIn(to,t) && all(isfinite(to)) && all(isfinite(v));
   places[i]=float4(in ? to : float3(-1),places[i].w);
-  ways[i]=float4(v,ways[i].w);
+  // And how fast the water a cell away goes against it. Over the surface the grid only guesses.
+  ways[i]=float4(v,min(sqrt(length_squared(against)+turns),t.keep.z));
   bends[i]=bend;
   if(in) atomic_fetch_or_explicit(&marks[blockOf(int3(to),t)],1u,memory_order_relaxed);
+}
+
+// MARK: spray, foam and bubbles
+
+// Small balls beside the water, after Ihmsen and others 2012, "Unified Spray, Foam and Air Bubbles for Particle-Based Fluids": they come where water is torn or takes air with it, and what
+// one is goes by how full the cells around it are. They take nothing from the water and do nothing to it.
+
+// Three even numbers below 1 for three whole ones (Jarzynski and Olano 2020, "Hash Functions for GPU Rendering").
+static float3 chance(uint3 v) {
+  v=v*1664525u+1013904223u;
+  v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
+  v^=v>>16;
+  v.x+=v.y*v.z; v.y+=v.z*v.x; v.z+=v.x*v.y;
+  return float3(v>>8)*(1.0f/16777216.0f);
+}
+// How wild it is where a particle is, for air that it takes with it and for what is torn off, both from 0 to 1.
+static float2 wild(constant Tank& t,constant Froth& f,device const float2* level,float3 p,float4 way) {
+  int3 c=int3(p), n=int3(1,t.cells.x,t.cells.x*t.cells.y);
+  int i=at(c,t.cells);
+  float v=length_squared(way.xyz), stirred=saturate((way.w-f.cuts.x)/f.cuts.y), fast=saturate((v-f.cuts.z)/(f.cuts.w-f.cuts.z));
+  if(stirred<=0 && fast<=0) return 0;
+  float own=level[i].y, sum=own, open=own<0.35f ? 1 : 0;
+  float3 slope=0;
+  for(int a=0;a<3;a++) for(int up=-1;up<2;up+=2) {
+    if(c[a]+up<0 || c[a]+up>=t.cells[a]) continue;
+    float one=level[i+up*n[a]].y;
+    sum+=one;
+    slope[a]+=float(up)*one;
+    if(one<0.35f) open=1;
+    else if(open<0.5f && c[a]+2*up>=0 && c[a]+2*up<t.cells[a] && level[i+2*up*n[a]].y<0.35f) open=0.5f;
+  }
+  // An even surface has half of the seven cells full. A crest has less, and goes out of the water.
+  float crest=saturate((0.42f-sum/7)/0.25f), steep=length(slope);
+  float out=steep>0.2f ? saturate(-dot(slope,way.xyz)/(steep*sqrt(max(v,1e-12f)))/0.6f) : 1;
+  return float2(stirred*open,crest*fast*out);
+}
+// How many balls of each kind that makes of a particle.
+static uint2 many(float2 rates,float2 wild,float3 chance) { return min(uint2(rates*wild+chance.xy),uint2(4)); }
+
+kernel void waterBear(constant Tank& t [[buffer(0)]],device const uint* state [[buffer(1)]],constant Froth& f [[buffer(2)]],device const float4* places [[buffer(3)]],
+  device const float4* ways [[buffer(4)]],device const float2* level [[buffer(5)]],device uint* births [[buffer(6)]],device atomic_uint* told [[buffer(7)]],uint g [[thread_position_in_grid]]) {
+  uint sum=0;
+  float caught=0, fast=0;
+  for(uint i=64*g;i<min(64*g+64,state[HERE]);i++) {
+    float2 w=wild(t,f,level,places[i].xyz,ways[i]);
+    if(w.x+w.y<=0) continue;
+    uint2 n=many(f.rates.xy,w,chance(uint3(as_type<uint>(places[i].w),as_type<uint>(f.rise.w),0)));
+    sum+=n.x+n.y;
+    caught+=w.x;
+    fast+=w.x*ways[i].w;
+  }
+  births[g]=sum;
+  if(caught>0) {
+    atomic_fetch_add_explicit(&told[CAUGHT],uint(caught*1024+0.5f),memory_order_relaxed);
+    atomic_fetch_add_explicit(&told[WILD],uint(fast*256+0.5f),memory_order_relaxed);
+  }
+}
+// Into a ring, over the oldest. Where there are too many, every second or third is left out, or as many as it takes.
+kernel void waterLay(constant Tank& t [[buffer(0)]],device const uint* state [[buffer(1)]],constant Froth& f [[buffer(2)]],device const float4* places [[buffer(3)]],
+  device const float4* ways [[buffer(4)]],device const float2* level [[buffer(5)]],device const uint* starts [[buffer(6)]],device Bead* beads [[buffer(7)]],uint g [[thread_position_in_grid]]) {
+  uint each=max((state[BORN]+f.count.y-1)/f.count.y,1u), k=starts[g];
+  for(uint i=64*g;i<min(64*g+64,state[HERE]);i++) {
+    float2 w=wild(t,f,level,places[i].xyz,ways[i]);
+    if(w.x+w.y<=0) continue;
+    uint number=as_type<uint>(places[i].w), step=as_type<uint>(f.rise.w);
+    uint2 n=many(f.rates.xy,w,chance(uint3(number,step,0)));
+    for(uint j=0;j<n.x+n.y;j++,k++) {
+      if(k%each) continue;
+      float3 one=chance(uint3(number,step,1+2*j)), other=chance(uint3(number,step,2+2*j)), way=ways[i].xyz;
+      if(j>=n.x) way=way*(0.8f+0.4f*other.x)+0.3f*length(way)*(chance(uint3(number,step,64+j))-0.5f);
+      float3 p=places[i].xyz+one-0.5f;
+      Bead b;
+      b.place=float4(p,isIn(p,t) ? f.rates.z*(0.5f+other.y) : 0);
+      b.way=float4(way,float(j<n.x ? FOAM : SPRAY)+min(f.rates.w*(0.5f+other.z),0.24f));
+      beads[(state[NEXT]+k/each)%f.count.x]=b;
+    }
+  }
+}
+kernel void waterNext(device uint* state [[buffer(1)]],constant Froth& f [[buffer(2)]],device atomic_uint* told [[buffer(7)]],uint i [[thread_position_in_grid]]) {
+  if(i>0) return;
+  uint each=max((state[BORN]+f.count.y-1)/f.count.y,1u), laid=(state[BORN]+each-1)/each;
+  // Nothing is left of them without water.
+  state[NEXT]=state[HERE]>0 ? (state[NEXT]+laid)%f.count.x : 0;
+  atomic_fetch_add_explicit(&told[LAID],laid,memory_order_relaxed);
+}
+// How full it is around a place, and in yzw how fast the water goes there, where there is any.
+static float4 waterAt(constant Tank& t,device const uint* live,device const float2* level,device const float4* speed,float3 p,float3 other) {
+  float4 out=float4(0,other);
+  for(int a=0;a<4;a++) {
+    Eight e=eight(p,a);
+    float sum=0, many=0;
+    for(int k=0;k<8;k++) {
+      int3 c=e.low+corner(k);
+      if(any(c<0) || any(c>=t.cells.xyz) || !live[blockOf(c,t)]) continue;
+      int i=at(c,t.cells);
+      float w=weight(e.part,k);
+      if(a==3) sum+=w*min(level[i].y,1.f);
+      else { float4 v=speed[i]; if((as_type<uint>(v.w)>>a)&1) { sum+=w*v[a]; many+=w; } }
+    }
+    if(a==3) out.x=sum; else if(many>1e-4f) out[a+1]=sum/many;
+  }
+  return out;
+}
+kernel void waterDrift(constant Tank& t [[buffer(0)]],device const uint* live [[buffer(1)]],constant Froth& f [[buffer(2)]],device const Solid* solids [[buffer(3)]],
+  device const uint* touch [[buffer(4)]],device const float2* level [[buffer(5)]],device const float4* speed [[buffer(6)]],device atomic_uint* told [[buffer(7)]],device Bead* beads [[buffer(8)]],
+  device const uint* state [[buffer(9)]],uint i [[thread_position_in_grid]]) {
+  Bead b=beads[i];
+  if(b.place.w<=0) return;
+  if(state[HERE]==0) { beads[i].place.w=0; return; }
+  float3 p=b.place.xyz, v=b.way.xyz;
+  float r=radiusOf(b), h=t.box.w;
+  int was=int(b.way.w);
+  float4 water=waterAt(t,live,level,speed,p,v);
+  float full=water.x;
+  // What flies has to get a little deeper to be caught than what floats to get off.
+  int kind=full<(was==SPRAY ? 0.3f : 0.1f) ? SPRAY : full>0.85f ? BUBBLE : FOAM;
+  float struck=0;
+  if(kind==SPRAY) {
+    // The air holds it back by the square of its speed, taken where the step ends.
+    float3 against=v-f.wind.xyz;
+    v=f.wind.xyz+against/(1+f.wind.w*length(against)/r)+t.pull.xyz;
+    b.place.w-=0.25f*t.pull.w;
+  } else {
+    if(was==SPRAY) {
+      float fast=length(v-water.yzw);
+      if(fast>f.cuts.x) { struck=fast; b.place.w*=0.25f; }
+    }
+    v=water.yzw;
+    if(kind==BUBBLE) { v+=f.rise.xyz; b.place.w-=0.25f*t.pull.w; }
+    else {
+      // It lies on the water.
+      float up=length(f.rise.xyz);
+      if(up>0) v+=f.rise.xyz/up*0.2f*(full-0.5f);
+      b.place.w-=t.pull.w;
+    }
+  }
+  float far=length(v);
+  if(far>t.keep.z) v*=t.keep.z/far;
+  p+=v;
+  bool gone=!all(isfinite(p));
+  if(!gone) {
+    for(int a=0;a<3;a++) for(int up=0;up<2;up++) {
+      float side=up ? float(t.room[a])-r : 1+r;
+      if(up ? p[a]<=side : p[a]>=side) continue;
+      if(!((t.cells.w>>(2*a+up))&1)) { if(up ? p[a]>=float(t.room[a]) : p[a]<1) gone=true; continue; }
+      p[a]=side;
+      if(kind==SPRAY) { struck=length(v); gone=true; }
+    }
+    if(!gone) for(uint bits=touch[blockOf(int3(p),t)];bits;bits&=bits-1) {
+      uint s=ctz(bits);
+      float3 q=t.box.xyz+h*p;
+      float d=outside(solids[s],q)/h-r;
+      if(d>=0) continue;
+      if(kind==SPRAY) { struck=length(v); gone=true; break; }
+      float e=0.05f*h;
+      float3 out=float3(outside(solids[s],q+float3(e,0,0)),outside(solids[s],q+float3(0,e,0)),outside(solids[s],q+float3(0,0,e)))/h-r-d;
+      float l=length(out);
+      if(l>1e-6f) p-=d*out/l;
+    }
+    if(!isIn(p,t)) gone=true;
+  }
+  if(struck>0) {
+    atomic_fetch_add_explicit(&told[HITS],1u,memory_order_relaxed);
+    atomic_fetch_add_explicit(&told[FAST],uint(min(struck,8.f)*1024+0.5f),memory_order_relaxed);
+    atomic_fetch_add_explicit(&told[LARGE],uint(r*4096+0.5f),memory_order_relaxed);
+  }
+  if(gone) b.place.w=0;
+  if(b.place.w>0) atomic_fetch_add_explicit(&told[KINDS+kind],1u,memory_order_relaxed); else b.place.w=0;
+  b.place.xyz=gone ? float3(2) : p;
+  b.way=float4(v,float(kind)+r);
+  beads[i]=b;
+}
+kernel void waterBeads(constant float& rate [[buffer(0)]],device const Bead* beads [[buffer(1)]],device uint4* picture [[buffer(2)]],uint i [[thread_position_in_grid]]) {
+  picture[i]=pack(beads[i],rate);
 }
 
 // MARK: what the processor is told
@@ -713,7 +892,7 @@ kernel void waterReport(constant Tank& t [[buffer(0)]],device const uint* state 
   uint all=0;
   for(uint k=0;k<32;k++) if(32*i+k<uint(t.blocks.w) && marks[32*i+k]) all|=1u<<k;
   bits[i]=all;
-  if(i==0) { report[0]=state[HERE]; report[1]=state[LIVE]; report[2]=as_type<uint>(s.first); report[3]=as_type<uint>(s.left); }
+  if(i==0) { report[0]=state[HERE]; report[1]=state[LIVE]; report[2]=as_type<uint>(s.first); report[3]=as_type<uint>(s.left); report[4]=state[NEXT]; }
 }
 kernel void waterPicture(constant float& rate [[buffer(0)]],device const float4* places [[buffer(1)]],device const float4* ways [[buffer(2)]],device Packed* picture [[buffer(3)]],
   uint i [[thread_position_in_grid]]) { picture[i]=pack(places[i].xyz,float4(ways[i].xyz*rate,0)); }
