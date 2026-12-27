@@ -1,4 +1,8 @@
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
@@ -6,7 +10,7 @@ import simd
 /// How long a million particles of water take. Nothing else may run beside these (`alone` in Tools/test.json).
 final class WaterTimeTests: XCTestCase {
   func testAMillionParticlesInTime() throws {
-    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else { throw XCTSkip("Needs a GPU with Metal 4.") }
     let box = try WaterBox(size: [2.4, 1.2, 1.2], cell: 0.015, closed: .all)
     func median(_ times: [Double]) -> Double { times.sorted()[times.count / 2] }
     for spray in [nil, WaterSpray()] {

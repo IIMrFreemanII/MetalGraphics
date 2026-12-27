@@ -1,4 +1,8 @@
+#if METAL_STAND_IN
+import MetalStandIn
+#else
 import Metal
+#endif
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
@@ -58,7 +62,7 @@ final class VesselTests: XCTestCase {
   }
   /// What was poured in stays there and comes to rest, though the walls go across the cells.
   func testItStaysInTheCup() throws {
-    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else { throw XCTSkip("Needs a GPU with Metal 4.") }
     let field = try field(0.005), water = try XCTUnwrap(field.held(level: 0.8)), at = SIMD3<Float>(0.01, 0.12, -0.02), turn = simd_quatf(angle: 0.2, axis: [0, 1, 0])
     let cup = AirObstacle(shape: .field(field), position: at, rotation: turn)
     let solver = try WaterSolver(WaterBox(size: [0.4, 0.4, 0.4], cell: 0.01), on: device)
