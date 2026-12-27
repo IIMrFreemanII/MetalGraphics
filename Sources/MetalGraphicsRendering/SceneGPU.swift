@@ -2277,7 +2277,7 @@ private final class InspectionPipelines {
 extension RenderScene {
   /// Shows something the plain viewport cannot draw.
   fileprivate var needsStudio: Bool {
-    objects.contains { $0.mesh != nil || $0.state != nil } || !traces.isEmpty || !smoke.isEmpty || world != nil || lights.contains { $0.kind == .area }
+    objects.contains { $0.mesh != nil || $0.state != nil || $0.fluid != nil } || !traces.isEmpty || !smoke.isEmpty || world != nil || lights.contains { $0.kind == .area }
       || !hair.isEmpty || objects.contains { $0.material.isLayered || $0.material.graph?.isPatterned == true }
   }
 }

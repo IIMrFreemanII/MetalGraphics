@@ -179,31 +179,37 @@ static float openPart(float a,float b,float c,float d) {
   float part=saturate(0.5f+(0.25f*(a+b+c+d)-1e-3f)/max(max(across,along)+0.4f*min(across,along),1e-4f));
   return part<0.02f ? 0 : part;
 }
-static uint nearer(device const float* away,device const uint* nearest,int4 i) {
-  int k=i.x;
-  if(away[i.y]<away[k]) k=i.y;
-  if(away[i.z]<away[k]) k=i.z;
-  if(away[i.w]<away[k]) k=i.w;
-  return nearest[k];
-}
 // The open part of the three lower sides of a cell and the closed part of the cell itself; and to whom what is closed belongs.
 kernel void waterOpen(TANK,device const float* away [[buffer(3)]],device const uint* nearest [[buffer(4)]],device float4* open [[buffer(5)]],device uint* whose [[buffer(6)]],
   uint3 g [[thread_position_in_grid]]) {
   CELL
-  int3 n=int3(1,t.cells.x,t.cells.x*t.cells.y);
+  float d[8];
+  uint whom[8];
+  float middle=0;
+  int least=0;
+  for(int k=0;k<8;k++) {
+    int3 q=c+corner(k), in=min(q,t.cells.xyz-1);
+    int j=at(in,t.cells);
+    d[k]=away[j];
+    whom[k]=nearest[j];
+    // The last corners lie beyond the grid: a cell further than those before them behind a wall that is closed.
+    for(int a=0;a<3;a++) if(q[a]>in[a] && ((t.cells.w>>(2*a+1))&1)) { d[k]-=1; whom[k]=WALL; }
+    middle+=0.125f*d[k];
+    if(d[k]<d[least]) least=k;
+  }
   float4 w;
   uint who=0;
   for(int a=0;a<3;a++) {
-    int4 k=int4(i,i+n[(a+1)%3],i+n[(a+1)%3]+n[(a+2)%3],i+n[(a+2)%3]);
-    w[a]=openPart(away[k.x],away[k.y],away[k.z],away[k.w]);
-    who|=(w[a]<1 ? nearer(away,nearest,k) : NOBODY)<<(8*a);
+    int u=1<<((a+1)%3), v=1<<((a+2)%3), k=0;
+    w[a]=openPart(d[0],d[u],d[u+v],d[v]);
+    if(d[u]<d[k]) k=u;
+    if(d[u+v]<d[k]) k=u+v;
+    if(d[v]<d[k]) k=v;
+    who|=(w[a]<1 ? whom[k] : NOBODY)<<(8*a);
   }
-  float middle=0;
-  int least=i;
-  for(int k=0;k<8;k++) { int j=i+(k&1)*n.x+((k>>1)&1)*n.y+(k>>2)*n.z; middle+=0.125f*away[j]; if(away[j]<away[least]) least=j; }
   w.w=saturate(0.5f-middle);
   open[i]=w;
-  whose[i]=who|nearest[least]<<24;
+  whose[i]=who|whom[least]<<24;
 }
 
 // MARK: speeds and depths of the grid

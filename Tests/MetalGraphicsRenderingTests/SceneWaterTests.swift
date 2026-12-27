@@ -69,6 +69,20 @@ final class SceneWaterTests: XCTestCase {
     }
   }
 
+  /// Nothing but water asks for more than the plain viewport can draw, whatever its mode: it is there with no sky, and among plain things.
+  func testAPlainSceneShowsIt() throws {
+    let water = try box([-0.6, -0.4, -0.5], [0.6, 0.4, 0.5])
+    for objects in [[floor()], []] {
+      for mode in [StudioMode.classic, .realtime] {
+        var plain = RenderScene(objects: objects, lights: [SceneLight(kind: .directional, direction: [-0.8, 1.2, 0.7])])
+        let without = objects.isEmpty ? nil : try stage.picture(plain, mode)
+        plain.water = [SceneWater(id: id, mesh: water, look: WaterLook(color: [0.3, 0.6, 0.8], depth: 0.5))]
+        let with = try stage.picture(plain, mode)
+        if let without { XCTAssertGreaterThan(with.difference(without), 0.005, "\(mode)") }
+      }
+    }
+  }
+
   /// Light loses e⁻ˣ on its way through it, each colour its own part, and the viewport shows that as a still does.
   func testItTakesColourByItsDepth() throws {
     stage.camera = OrbitCamera(target: .zero, distance: 4, yaw: 0, pitch: 1.5)
