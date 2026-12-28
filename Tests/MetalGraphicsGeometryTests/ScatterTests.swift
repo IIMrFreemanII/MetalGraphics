@@ -180,7 +180,7 @@ final class ScatterTests: XCTestCase {
     let places = try input(.scatter, ["number": .number(500)], try grid()).scattered()[0].places
     let data = try JSONEncoder().encode(places)
     XCTAssertEqual(try JSONDecoder().decode(CopyPlaces.self, from: data), places)
-    XCTAssertLessThan(data.count, 500 * 40)
+    XCTAssertLessThan(data.count, 500 * 45)
     XCTAssertThrowsError(try JSONDecoder().decode(CopyPlaces.self, from: Data(#"{"count":2,"data":"AAAA"}"#.utf8)))
   }
 

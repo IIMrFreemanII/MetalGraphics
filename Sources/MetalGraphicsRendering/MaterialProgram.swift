@@ -42,11 +42,11 @@ struct SurfaceKey: Hashable {
 
   /// `driven` holds what controls have set of the graph's `driven` nodes. Without `layers` it is what Metal draws of it.
   init?(_ m: SceneMaterial, _ driven: [String: Float]? = nil, layers layered: Bool = false) {
-    let patterned = m.graph?.isPatterned == true
+    let drawn = layered ? m.graph : m.graph?.withoutLayers, patterned = drawn?.isPatterned == true
     layers = layered && m.hasLayers ? m.layers ?? SurfaceLayers() : nil
     guard patterned || layers != nil || m.relief != nil || (m.coat ?? 0) > 0 || (m.anisotropy ?? 0) > 0 || (m.transmissionRoughness ?? 0) > 0
       || (m.sheen ?? 0) > 0 || (m.subsurface ?? 0) > 0 else { return nil }
-    graph = patterned ? (layered ? m.graph : m.graph?.withoutLayers)?.driven(by: driven) : nil
+    graph = patterned ? drawn?.driven(by: driven) : nil
     coat = m.coat ?? 0
     coatRoughness = m.coatRoughness ?? 0.03
     anisotropy = m.anisotropy ?? 0
@@ -148,7 +148,7 @@ extension MaterialGraph.Node.Kind {
   /// Varies from point to point. Everything else is only as varied as what feeds it.
   var isPattern: Bool {
     switch self {
-    case .position, .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave, .image, .corners, .edges, .facing: true
+    case .position, .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave, .image, .corners, .edges, .facing, .varied: true
     default: false
     }
   }
@@ -167,6 +167,12 @@ extension MaterialGraph.Node {
   var driver: String? { kind == .driven ? label ?? id : nil }
   /// A picture that follows the mesh's texture coordinates.
   var isMapped: Bool { kind == .image && image != nil && (settings?["lay"] ?? 0).rounded() == Float(PatternLay.mapped.rawValue) }
+  /// A picture that each bit of a large surface takes from another place of it, turned another way.
+  var isPatched: Bool {
+    guard kind == .image, image != nil, (settings?["patches"] ?? 0) >= 0.5, (settings?["once"] ?? 0) < 0.5 else { return false }
+    let lay = (settings?["lay"] ?? 0).rounded()
+    return [PatternLay.sides, .flat, .mapped].contains { Float($0.rawValue) == lay }
+  }
 }
 
 extension MaterialGraph {
@@ -197,6 +203,10 @@ extension MaterialGraph {
   }
   /// Whether the texture coordinates of the mesh matter to it.
   public var isMapped: Bool { nodes.contains { $0.isMapped } }
+  /// Whether something of it is another one for each copy, object or part.
+  public var isVaried: Bool { nodes.contains { $0.kind == .varied } }
+  /// Whether a picture of it lies in patches.
+  public var isPatched: Bool { nodes.contains { $0.isPatched } }
 
   /// The surface's own controls: its labelled colours and values.
   public var controls: [Node] { nodes.filter { $0.label != nil && ($0.kind == .color || $0.kind == .value) } }
@@ -410,9 +420,9 @@ private struct MaterialCompiler {
         let own = (3..<n.kind.settings.count).map(setting) + [0, 0, 0]
         result.append(.init(code: .zero, data: [setting(2).rounded(), own[0], own[1], own[2]]))
       case .image:
-        // code.w: bit 0 the position, 4 to 6 how it lies, 8 whether it shows only once.
+        // code.w: bit 0 the position, 4 to 6 how it lies, 8 whether it shows only once, 9 whether it lies in patches.
         let picture = n.image!, role = SceneImage.Role.allCases.firstIndex(of: picture.role ?? .color)!
-        let options = placed | UInt32(setting(1).rounded()) << 4 | (setting(4) >= 0.5 ? 256 : 0)
+        let options = placed | UInt32(setting(1).rounded()) << 4 | (setting(4) >= 0.5 ? 256 : 0) | (n.isPatched ? 512 : 0)
         result.append(.init(code: [22, r, sources, options], data: SIMD4(axis, 1 / setting(0))))
         result.append(.init(
           code: [pictures[picture.id] ?? 0, UInt32(role), 0, 0],
@@ -433,6 +443,7 @@ private struct MaterialCompiler {
       case .corners: result.append(.init(code: [15, r, 0, 0], data: [setting(0), 0, 0, 0]))
       case .edges: result.append(.init(code: [16, r, 0, 0], data: [setting(0), 0, 0, 0]))
       case .facing: result.append(.init(code: [17, r, 0, 0], data: SIMD4(axis, 0)))
+      case .varied: result.append(.init(code: [24, r, 0, 0], data: [setting(0).rounded(), 0, 0, 0]))
       default: throw StudioError.invalid("A surface cannot feed another node.")
       }
       return r
@@ -480,6 +491,7 @@ extension MaterialGraph {
     case .noise, .cells, .brushed: v = SIMD3(repeating: 0.5)
     case .image: v = n.image.map { $0.role == .normal ? .zero : $0.average } ?? SIMD3(repeating: 0.5)
     case .facing: v = SIMD3(repeating: 0.25)
+    case .varied: v = SIMD3(repeating: 0.5)
     case .bands: v = SIMD3(repeating: n.settings?["fill"] ?? 0.5)
     case .knurl: v = SIMD3(repeating: 0.4)
     case .weave: v = SIMD3(repeating: 0.6)
@@ -570,7 +582,7 @@ extension MaterialGraph {
     guard memo.count + 2 == nodes.count, m.isValid else { throw invalid }
     if patterned {
       _ = try SurfaceKey(m)?.program()
-      if feedsLayers || m.hasLayers { _ = try SurfaceKey(m, layers: true)?.program() }
+      if feedsLayers || m.hasLayers || isVaried { _ = try SurfaceKey(m, layers: true)?.program() }
     }
     return m
   }

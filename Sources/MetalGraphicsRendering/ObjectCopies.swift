@@ -40,6 +40,7 @@ extension SceneObject {
     object.mesh = mesh
     object.seen = prototype.seen
     object.kin = [prototype.id, self.id]
+    object.family = Variation.salt(prototype.id, self.id)
     return object
   }
 
@@ -75,7 +76,14 @@ extension RenderScene {
   /// Returns the ids of the new objects.
   @discardableResult public mutating func bakeOperations(of id: UUID) -> [UUID] {
     let made = layOutCopies(of: id)
-    for i in objects.indices where !objects[i].kin.isEmpty && made.contains(objects[i].id) { objects[i].kin = [] }
+    for i in objects.indices where made.contains(objects[i].id) {
+      // Their copies keep their looks, by names that go with the new ids.
+      if objects[i].material.isVaried, let family = objects[i].family, let mesh = objects[i].mesh, case .placed(let places) = mesh.copies {
+        objects[i].mesh = SceneMesh(mesh, copies: .placed(places.renamed(by: family ^ Variation.salt(objects[i].id))))
+      }
+      objects[i].family = nil
+      objects[i].kin = []
+    }
     return made
   }
   /// The same for a picture: each of the new objects says what it is a copy of, and what it stands on (`SceneObject.kin`).

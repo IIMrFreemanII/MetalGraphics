@@ -61,11 +61,14 @@ private func turning(_ a: SIMD3<Float>, to b: SIMD3<Float>) -> simd_quatf {
 private struct CopyStand {
   static let up = SIMD3<Float>(0, 1, 0)
   let seed: UInt64
+  /// Another for every step, so that two that copy the same thing give other names.
+  let salt: UInt32
   let home: simd_quatf, up: SIMD3<Float>
   let align, sink, tilt, turn, angle, smallest, largest: Float
 
   init(_ x: OperationInput) {
     seed = PolyID.spread(UInt64(max(0, x.int("seed"))))
+    salt = UInt32(truncatingIfNeeded: x.operation)
     home = x.frame.turn.inverse
     up = home.act(Self.up)
     (align, sink, tilt, turn) = (x.float("align"), x.float("sink"), x.radians("tilt"), x.radians("turn"))
@@ -90,7 +93,7 @@ private struct CopyStand {
     stand = stand * simd_quatf(angle: leans, axis: [cos(toward), 0, sin(toward)]) * simd_quatf(angle: turns, axis: CopyStand.up)
     let size = smallest + (largest - smallest) * Float(random(seed, k, 7))
     let rise = (-kind.foot - sink * kind.height) * size
-    places.add(point + stand.act(CopyStand.up) * rise, simd_normalize(stand * kind.turn), size: size)
+    places.add(point + stand.act(CopyStand.up) * rise, simd_normalize(stand * kind.turn), size: size, name: UInt32(truncatingIfNeeded: k) ^ salt)
   }
 }
 

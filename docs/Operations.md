@@ -220,6 +220,8 @@ let made = scene.bakeOperations(of: hill.id)                 // each kind an obj
   the graphics card needs to find it. Shape and material are the copied object's as it is now, so a new colour works nothing out again.
 - Copies belong to the object they stand on: a click on one selects it, and it is hidden, moved and outlined with them.
 - Every copy takes its chances from its own number and the Seed. A larger **Number** only adds some; the first stay where they are.
+- Every copy has a name (`CopyPlaces.name`), from Scatter's try or from the point, edge or face of Copy, and it keeps it when others are added or go. The `varied` node of a material goes by it
+  ([Surfaces.md](Surfaces.md) ▸ Another look for each copy).
 - **Distance**, the least there may be, is measured from place to place, straight. When there is no room for all, `StepReport.note` says how many there are.
 - They stand upright as the object itself does, with its lowest point on the surface: **Align** leans them with the ground, **Sink** puts part of
   their height in it. The scale of the object they stand on moves them apart but does not stretch them.

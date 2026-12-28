@@ -7,22 +7,34 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
   public private(set) var positions: [SIMD3<Float>]
   /// A quaternion as long as the root of the size: x, y, z, then the real part.
   public private(set) var turns: [SIMD4<Float>]
+  /// What each copy is called, which stays with it when others are added or go. Empty when they are called 0, 1, 2 … by their order. It does not count when two are compared:
+  /// where nothing asks for the names, a file leaves them out.
+  public private(set) var names: [UInt32]
 
-  public init(positions: [SIMD3<Float>] = [], turns: [SIMD4<Float>] = []) {
+  public init(positions: [SIMD3<Float>] = [], turns: [SIMD4<Float>] = [], names: [UInt32] = []) {
     precondition(positions.count == turns.count)
+    precondition(names.isEmpty || names.count == positions.count)
     self.positions = positions
     self.turns = turns
+    self.names = names
   }
 
+  public static func == (a: Self, b: Self) -> Bool { a.positions == b.positions && a.turns == b.turns }
   public var count: Int { positions.count }
   public var isEmpty: Bool { positions.isEmpty }
   public var isFinite: Bool { positions.allSatisfy { $0 * 0 == .zero } && turns.allSatisfy { $0 * 0 == .zero && length_squared($0) > 0 } }
 
-  public mutating func add(_ position: SIMD3<Float>, _ turn: simd_quatf, size: Float) {
+  /// Either every copy is added with a name or none is.
+  public mutating func add(_ position: SIMD3<Float>, _ turn: simd_quatf, size: Float, name: UInt32? = nil) {
+    precondition(name == nil ? names.isEmpty : names.count == count)
+    if let name { names.append(name) }
     positions.append(position)
     turns.append(turn.vector * size.squareRoot())
   }
 
+  public func name(_ i: Int) -> UInt32 { names.isEmpty ? UInt32(i) : names[i] }
+  /// Every name changed by `salt`, and written out: twice gives the names from before.
+  public func renamed(by salt: UInt32) -> CopyPlaces { CopyPlaces(positions: positions, turns: turns, names: (0..<count).map { name($0) ^ salt }) }
   public func size(_ i: Int) -> Float { length_squared(turns[i]) }
   public func turn(_ i: Int) -> simd_quatf { simd_quatf(vector: normalize(turns[i])) }
   public func matrix(_ i: Int) -> simd_float4x4 { Self.matrix(positions[i], turns[i]) }
@@ -78,7 +90,9 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
 
   // MARK: Files
 
-  private enum Key: String, CodingKey { case count, data }
+  /// In a coder's `userInfo`, leaves the names out of what is written, for what does not ask for them.
+  public static let leavesNamesOut = CodingUserInfoKey(rawValue: "MetalGraphics.leavesNamesOut")!
+  private enum Key: String, CodingKey { case count, data, names }
 
   /// Seven numbers for each copy, little-endian: written out they would take five times the room.
   public init(from decoder: any Decoder) throws {
@@ -87,7 +101,11 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
     guard count >= 0, count <= data.count, data.count == 28 * count else {
       throw DecodingError.dataCorruptedError(forKey: .data, in: c, debugDescription: "The places of the copies are damaged.")
     }
-    (positions, turns) = ([], [])
+    (positions, turns, names) = ([], [], [])
+    if let called = try c.decodeIfPresent(Data.self, forKey: .names) {
+      guard called.count == 4 * count else { throw DecodingError.dataCorruptedError(forKey: .names, in: c, debugDescription: "The places of the copies are damaged.") }
+      called.withUnsafeBytes { raw in names = (0..<count).map { UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4 * $0, as: UInt32.self)) } }
+    }
     positions.reserveCapacity(count)
     turns.reserveCapacity(count)
     data.withUnsafeBytes { raw in
@@ -110,6 +128,7 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
     var c = encoder.container(keyedBy: Key.self)
     try c.encode(count, forKey: .count)
     try c.encode(words.withUnsafeBytes { Data($0) }, forKey: .data)
+    if !names.isEmpty, encoder.userInfo[Self.leavesNamesOut] == nil { try c.encode(names.map(\.littleEndian).withUnsafeBytes { Data($0) }, forKey: .names) }
   }
 }
 

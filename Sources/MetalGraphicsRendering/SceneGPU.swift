@@ -492,7 +492,7 @@ public final class SceneGPU {
     for i in changed {
       let asset = cache.relief[i], object = scene.objects[asset.object]
       let relief = object.material.relief!, scale = simd_abs(object.transform.scale), kept = asset.key.relief!.scale
-      let program = try relief.program(object.material.graph?.driven(by: object.driven), pictures)
+      let program = try relief.program(object.material.graph?.withoutLayers.driven(by: object.driven), pictures)
       jobs.append(ReliefJob(
         base: [UInt32(cut.vertices), UInt32(cut.rests), UInt32(cut.indices), UInt32(cut.remap)],
         more: [UInt32(cut.local), UInt32(cut.batches), UInt32(asset.patches.lowerBound), UInt32(steps.count)],

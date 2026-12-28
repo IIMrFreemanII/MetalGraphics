@@ -216,7 +216,7 @@ final class FilledAndHoledTests: XCTestCase {
 
 /// The ready materials that have them.
 final class LayeredPresetTests: XCTestCase {
-  static let layered: [SurfacePreset] = [.skin, .carPaint, .candyPaint, .chameleon, .varnishedWood, .oilFilm, .anodized, .clay, .lacquer]
+  static let layered: [SurfacePreset] = [.skin, .carPaint, .candyPaint, .chameleon, .varnishedWood, .oilFilm, .anodized, .clay, .lacquer, .pebbles, .bricks]
 
   func testEachHasAProgramWithAndWithoutThem() throws {
     for preset in SurfacePreset.allCases {

@@ -157,7 +157,7 @@ extension SceneObject {
   public func copies(in result: GeometryResult) -> [ObjectCopies] {
     result.copies.compactMap { made in
       guard let of = UUID(uuidString: made.of) else { return nil }
-      return copies.first { $0.of == of && $0.places == made.places } ?? ObjectCopies(of: of, places: made.places)
+      return copies.first { $0.of == of && $0.places == made.places && $0.places.names == made.places.names } ?? ObjectCopies(of: of, places: made.places)
     }
   }
 
@@ -241,7 +241,8 @@ extension SceneObject {
       do {
         if kind.copies {
           let other = try model(name, objects, path)
-          return "\(other.standing(objects, path + [other.id])) \(other.transform.scale) \(other.transform.rotation) on \(transform.scale) \(transform.rotation)"
+          // One that looks another way on each copy asks what they are called, which a file may not have said.
+          return "\(other.standing(objects, path + [other.id])) \(other.transform.scale) \(other.transform.rotation) on \(transform.scale) \(transform.rotation)" + (other.material.isVaried ? " by name" : "")
         }
         let other = try other(name, objects, path)
         return "\(other.standing(objects, path + [other.id])) \(try placement(of: other))"
