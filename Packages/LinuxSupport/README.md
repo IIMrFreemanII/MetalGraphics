@@ -8,7 +8,7 @@ What the library needs on Linux, where there is no Metal and none of Apple's mod
   - `compression_*_buffer`: reads all of LZFSE and LZ4; writes them as small as Apple does, to within a few percent, at 80 to 500 MB a second and core.
     zlib and xz come from the system's `libz.so.1` and `liblzma.so.5`; xz is read only.
   - The FFTs and vector sums of the sound code, packed and scaled as Apple's.
-- `PictureFiles`: JPEG and PNG files as numbers, PNG files written, and raised letters drawn from a TrueType file.
+- `PictureFiles`: JPEG and PNG files as numbers, PNG files written, and raised letters drawn from a TrueType file. OpenEXR files with named layers written and read, and Cryptomatte's masks made for them.
 
 The library without Metal also has its own files in folders named `Headless`.
 

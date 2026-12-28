@@ -23,11 +23,34 @@ The first version for apps in repositories of their own.
 
 Scenes, assemblies, motion, physics, sound and an app's commands build on Linux, without Metal and without windows, and on a Mac with `MG_HEADLESS=1`
 ([Headless.md](docs/Headless.md)). `Tools/headless.py` builds and tests that. `Packages/LinuxSupport` has what it needs of Apple's `simd`, `os`, `CryptoKit`,
-`Compression` and `Accelerate`. An app without windows serves its commands over MCP with `SessionServer`. For apps with windows nothing changes.
+`Compression` and `Accelerate`; its `PictureFiles` also writes and reads OpenEXR files with named layers, and makes Cryptomatte's masks for them. An app without windows serves its commands over MCP with `SessionServer`. For apps with windows nothing changes.
 Smoke, fire and hair are worked out there too, by the same code: `MetalStandIn` has the names of Metal that they use, and an app sets `standInDevice` to what is behind them.
 
 New for all: `StudioSettings.quality` says what a path traced picture is for. `SceneGPU` draws the same for both that it has, `reference` and `final`. `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
-on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers.
+on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers. `SceneBody.root` says which object the assembly of a part is.
+
+### Skies by the hour, studios and lamps with a size
+
+A sky can be worked out from a few numbers and is kept in the scene as these: `StudioWorld.make(_:)` with `.studio(StudioSky)`, a list of soft boxes and dark cards in a dim room, or `.day(DaySky)`
+(`MetalGraphicsEffects`), the sky by the height of the sun with the light of that sun. `SceneLight.angle` and `radius` give suns, bulbs and spots a size, and `StudioWorld.backdrop` is what only a camera
+sees. `StudioWorld.mist` is haze, mist or fog over the whole scene. Metal draws none of the three yet. A scene that has any of these is saved with version 12. `docs/Skies.md`.
+
+### A camera's settings
+
+`StudioPhoto` (`StudioSettings.photo`) has what a camera adds to a path traced picture: f-stop, focus (`LensFocus`), blades, cat's eye, a light meter, white balance, glare and contrast; `StudioSettings.seen(by:viewportSize:in:focus:)` and `OrbitCamera.lensRadius(fStop:viewportSize:)` work out its lens for any renderer. Only the path tracer on NVIDIA GPUs shows all of it. `StudioSettings.noise` ends a still when no pixel is further off than that, in steps of 256 of a display; Metal draws all the samples.
+
+**Breaking:** `ToneCurve` has a new case `agx`, which a `switch` over it has to name; Metal draws it as `filmic`.
+
+### Surfaces with layers
+
+`SurfaceLayers` gives a material a varnish with a colour, flakes, thin films, a second shine and clay, each with a socket of its name (`SceneMaterial.layers`, `SurfaceFinish.layers`,
+`MaterialGraph.Node.Kind.layerSockets`). Only the path tracer on NVIDIA GPUs draws them: Metal leaves them out. New presets: car, candy and chameleon paint, varnished wood, oil film,
+anodized titanium, velvet, clay, piano lacquer and smudged glass; `skin` now has a second shine. `SurfaceWriter.smudged` says how rough something polished is with smudges on it.
+It also says what is in glass (`transmissionDepth`, `dispersion`, `thin`, `rank`) and where a surface has holes (`opacity`, `opacityCut`, `SceneMaterial.opacityMap`, pictures with the role
+`SceneImage.Role.opacity`; `SceneImage.isClear` tells whether a file has any). A scene that has any of these is saved with version 12. `docs/Surfaces.md`.
+
+**Breaking:** `SurfacePreset` has ten new cases and `SceneImage.Role` has `opacity`, which a `switch` over them has to name. An app that compiles assemblies from their Swift
+(`Geometry.declarationsURL`) has to give the compiler `SurfaceLayers.swift` beside `MaterialRecipe.swift`.
 
 ### Rain, and water on fire
 
@@ -54,7 +77,7 @@ and has room for rain, so that a scene is laid out as it will be drawn. `docs/Ef
 What a machine does to the air around it is a `MachineStir`: `MachineRun.stir(at:bodies:)`, in a scene `AssemblyPose.stir(at:_:bodies:)`. The nodes **Wheels**, **Exhaust** and **Dust**, the
 ready graphs `EffectGraph.tyreSmoke(of:)`, `exhaust(of:)` and `dust`, and `EffectRecipe.movers` and `rests`. A box of air can go along with what moves (`AirBox.moves`, `AirInput.follows`,
 `AirSolver.follow(_:)`), dust sinks (`AirWeather.settling`, **Settling** of the node **Air**), and air in which nothing is left takes no steps (`AirInput.rests`). `EffectTrack` has a `pace`
-and `isLean` for air that needs fewer steps and fewer cells, and `AirSolver.thinning` lets smoke fade out where it is too thin to be seen. `SceneAirMark.dusty` marks ground that dust comes up from. `docs/Effects.md` ▸ What moves.
+and `isLean` for air that needs fewer steps and fewer cells, and `AirSolver.thinning` lets smoke fade out where it is too thin to be seen. `SceneAirMark.dusty` marks ground that dust comes up from. `SmokeLook.onwards` (**Onwards** of the node **Smoke Look**) says how much light goes on through smoke the way that it came; only the path tracer on NVIDIA GPUs draws it. `docs/Effects.md` ▸ What moves.
 
 **Breaking:** the soft balls that stood for the smoke of tyres and for the fire at an exhaust are gone, with `TyreSmoke`, `SmokePuff`, `MachineRun.smoke(at:into:)`, `MachineRun.flames(at:into:)`,
 `AfterBurn.flame`, `MachineState.Vehicle.smoke`, and `smoke` and `seconds` of `RoadTraces`. A scene shows that smoke only where an app works out the air for it. `RoadTraces.trail` is always there.

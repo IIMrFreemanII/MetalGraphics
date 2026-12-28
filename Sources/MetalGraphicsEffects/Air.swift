@@ -288,10 +288,14 @@ public struct SmokeLook: Codable, Equatable, Sendable {
   public var color: SIMD3<Float>
   /// 1 for soot, which takes away 8.7 m² of light for each gram.
   public var density: Float
+  /// How much of the light goes on the way that it came: 0 for as much to all sides, which is what Metal draws, 0.5 to 0.7 for real smoke, at most 0.95. The path tracer on NVIDIA GPUs
+  /// draws it with physical surfaces.
+  public var onwards: Float
 
-  public init(color: SIMD3<Float> = .init(repeating: 0.8), density: Float = 1) {
+  public init(color: SIMD3<Float> = .init(repeating: 0.8), density: Float = 1, onwards: Float = 0.5) {
     self.color = color
     self.density = density
+    self.onwards = onwards
   }
 }
 

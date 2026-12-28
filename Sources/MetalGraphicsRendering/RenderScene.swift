@@ -84,6 +84,8 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   /// What light of each colour loses in a metre of what lets it through, as it does in water or tinted glass: after that far e⁻ˣ of it is left. Nil loses none.
   public var absorption: SIMD3<Float>?
   public static let skinReach: SIMD3<Float> = [0.0037, 0.0014, 0.0007]
+  /// Coloured varnish, flakes, thin films and more, which only the path tracer on NVIDIA GPUs draws.
+  public var layers: SurfaceLayers?
   public var graph: MaterialGraph?
   /// Turns the graph's height into real relief. Nil keeps it to bumps, which only tilt the light.
   public var relief: MaterialRelief?
@@ -91,6 +93,8 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   public var baseMap: SceneImage?
   public var metalRoughMap: SceneImage?
   public var normalMap: SceneImage?
+  /// A picture that says how much of the surface is there (`SceneImage.Role.opacity`), over `SurfaceLayers.opacity`. Only the path tracer on NVIDIA GPUs draws holes.
+  public var opacityMap: SceneImage?
 
   public init(baseColor: SIMD3<Float> = [0.48, 0.56, 0.65], roughness: Float = 0.6, metallic: Float = 0,
               emission: SIMD3<Float> = .zero, emissionStrength: Float = 0) {
@@ -104,12 +108,12 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   var isValid: Bool {
     (0...1).contains(transmission ?? 0) && (1...3).contains(ior ?? 1.5)
       && [transmissionRoughness, coat, coatRoughness, anisotropy, sheen, sheenRoughness, subsurface].allSatisfy { (0...1).contains($0 ?? 0) }
-      && relief?.isValid != false
+      && relief?.isValid != false && layers?.isValid != false
       && sheenColor.map { $0.isFiniteVector && $0.min() >= 0 && $0.max() <= 1 } != false
       && absorption.map { $0.isFiniteVector && $0.min() >= 0 && $0.max() <= 100_000 } != false
       && subsurfaceRadius.map { $0.isFiniteVector && $0.min() >= 0.000001 && $0.max() <= 1 } != false
       && grain.map { $0.isFiniteVector && simd_length($0) > 1e-6 } != false
-      && [baseMap, metalRoughMap, normalMap, emissionMap].allSatisfy { $0?.valid != false }
+      && [baseMap, metalRoughMap, normalMap, emissionMap, opacityMap].allSatisfy { $0?.valid != false }
       && baseColor.isFiniteVector && baseColor.min() >= 0 && baseColor.max() <= 1
       && emission.isFiniteVector && emission.min() >= 0 && emission.max() <= 1
       && (0...1).contains(roughness) && (0...1).contains(metallic) && (0...100).contains(emissionStrength)
@@ -138,13 +142,15 @@ extension SceneMaterial {
     subsurface = finish.subsurface
     subsurfaceRadius = finish.subsurfaceRadius
     relief = finish.relief
+    layers = finish.layers
     if let graph = finish.graph { self = try graph.resolve(self) }
     guard isValid else { throw StudioError.invalid("Invalid surface finish.") }
   }
 }
 
 public struct SceneBody: Hashable, Sendable {
-  let root: UUID
+  /// The object that is the assembly.
+  public let root: UUID
   let link: Int
 }
 
@@ -312,6 +318,22 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
   public var spotAngle: Float
   public var castsShadows: Bool
   public var size: SIMD2<Float>?
+  /// Degrees, how wide a sun is in the sky, 0...90. Nil is a point, whose shadows have a sharp edge.
+  public var angle: Float?
+  /// Metres, how large a bulb or a spot is, 0...100. Nil is a point.
+  public var radius: Float?
+
+  /// The size of a real sun and a real bulb.
+  public static let sunAngle: Float = 0.53, bulbRadius: Float = 0.03
+
+  /// Gives a new lamp the size of a real one.
+  public mutating func giveSize() {
+    switch kind {
+    case .directional: angle = Self.sunAngle
+    case .point, .spot: radius = Self.bulbRadius
+    case .area: break
+    }
+  }
 
   public static func defaultName(_ kind: SceneLightKind) -> String {
     switch kind {
@@ -339,6 +361,8 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
 
   var isValid: Bool {
     if let size, !(size.min() > 0 && size.max() <= 10000 && size.x.isFinite && size.y.isFinite) { return false }
+    if let angle, !(0...90).contains(angle) { return false }
+    if let radius, !(0...100).contains(radius) { return false }
     guard direction.isFiniteVector, position.isFiniteVector, color.isFiniteVector,
           color.min() >= 0, color.max() <= 1,
           (0...10000).contains(intensity), (0.01...10000).contains(range), (1...89).contains(spotAngle) else { return false }
@@ -475,7 +499,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...11).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...12).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -501,6 +525,16 @@ public struct RenderScene: Equatable, Sendable {
     return scene
   }
 
+  /// Whether the scene holds what an app from before version 12 would lose or fail to read: a sky worked out from a few numbers, what only a camera sees, mist, the layers of surfaces, and holes.
+  private var isLayered: Bool {
+    world?.made != nil || world?.backdrop != nil || world?.mist != nil || hasMaterial { $0.layers != nil || $0.graph?.feedsLayers == true || $0.opacityMap != nil }
+  }
+  /// Whether any material of the scene is so, also one that a part of an assembly has.
+  private func hasMaterial(_ isSo: (SceneMaterial) -> Bool) -> Bool {
+    objects.contains { object in
+      isSo(object.material) || object.assembly.map { ($0.materials ?? [:]).values.contains(where: isSo) || $0.definition.materials.values.contains(where: isSo) } == true
+    }
+  }
   /// Whether the scene holds what an app from before version 11 cannot read: hair that moves, what stops it, and clips that bend many points.
   private var movesHair: Bool { objects.contains { $0.stopsHair || $0.clip?.isPacked == true || $0.groom?.graph.nodes.contains { $0.kind == .simulate } == true } }
   /// Whether the scene holds what an app from before version 5 would lose or fail to read: relief, the
@@ -522,19 +556,14 @@ public struct RenderScene: Equatable, Sendable {
 
   /// Whether a material has nodes that an app from before version 8 does not know.
   private var isDriven: Bool {
-    func driven(_ material: SceneMaterial) -> Bool { material.graph?.nodes.contains { $0.kind == .driven || $0.kind == .dot } == true }
-    return objects.contains { object in
-      driven(object.material) || object.assembly.map { assembly in
-        (assembly.materials ?? [:]).values.contains(where: driven) || assembly.definition.materials.values.contains(where: driven)
-      } == true
-    }
+    hasMaterial { $0.graph?.nodes.contains { $0.kind == .driven || $0.kind == .dot } == true }
   }
 
   public func save(to url: URL) throws {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }
@@ -546,6 +575,9 @@ public struct RenderScene: Equatable, Sendable {
     try timing.validate()
     try validateGrasps()
     if let world, !world.strength.isFinite || world.strength < 0 || !world.rotation.isFinite || world.image?.valid == false { throw FileError(message: "Invalid environment.") }
+    try world?.made?.validate()
+    if let backdrop = world?.backdrop, !backdrop.isValid { throw FileError(message: "Invalid backdrop.") }
+    if let problem = world?.mist?.problem { throw FileError(message: "Invalid mist: \(problem)") }
     guard lights.count <= Self.maxLights else {
       throw FileError(message: "A scene holds at most \(Self.maxLights) lights.")
     }
@@ -612,7 +644,7 @@ public struct RenderScene: Equatable, Sendable {
         }
       }
       let material = object.material
-      let pictures = [material.baseMap, material.metalRoughMap, material.normalMap, material.emissionMap] + (material.graph?.nodes.map(\.image) ?? [])
+      let pictures = [material.baseMap, material.metalRoughMap, material.normalMap, material.emissionMap, material.opacityMap] + (material.graph?.nodes.map(\.image) ?? [])
       for case let image? in pictures {
         guard image.valid else { throw FileError(message: "Invalid image.") }
         if let cached = images.updateValue(image, forKey: image.id), cached != image || cached.pixels != image.pixels || cached.file != image.file {

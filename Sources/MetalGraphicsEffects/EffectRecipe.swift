@@ -166,7 +166,7 @@ extension EffectGraph {
       embers: embers?.number("amount") ?? 0,
       sparks: sparks.map { .init(amount: $0.number("amount"), speed: $0.number("speed"), size: $0.number("size"), spread: $0.number("spread"), way: $0.vector("way")) },
       weather: weather, meets: meets, fuel: fuel,
-      look: smoke.map { SmokeLook(color: $0.vector("color"), density: $0.number("density")) } ?? SmokeLook(density: 0),
+      look: smoke.map { SmokeLook(color: $0.vector("color"), density: $0.number("density"), onwards: $0.number("onwards")) } ?? SmokeLook(density: 0),
       fire: fire.map { FireLook(brightness: $0.number("brightness"), blue: $0.number("blue"), shimmer: $0.number("shimmer"), sheets: $0.number("sheets")) })
   }
 }

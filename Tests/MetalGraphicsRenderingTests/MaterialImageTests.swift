@@ -14,12 +14,12 @@ import simd
 final class MaterialImageTests: XCTestCase {
   static let lights = ReliefTests.lights
 
-  /// An image file drawn by `draw`, whose y runs up.
-  static func file(_ width: Int, _ height: Int, _ type: UTType = .png, bits: Int = 8, grey: Bool = false, _ draw: (CGContext) -> Void) throws -> Data {
+  /// An image file drawn by `draw`, whose y runs up. A `clear` one is see-through where nothing is drawn.
+  static func file(_ width: Int, _ height: Int, _ type: UTType = .png, bits: Int = 8, grey: Bool = false, clear: Bool = false, _ draw: (CGContext) -> Void) throws -> Data {
     let space = grey ? CGColorSpace(name: CGColorSpace.linearGray)! : CGColorSpace(name: CGColorSpace.sRGB)!
     let context = try XCTUnwrap(CGContext(
       data: nil, width: width, height: height, bitsPerComponent: bits, bytesPerRow: 0, space: space,
-      bitmapInfo: grey ? CGImageAlphaInfo.none.rawValue | (bits == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0) : CGImageAlphaInfo.noneSkipLast.rawValue))
+      bitmapInfo: grey ? CGImageAlphaInfo.none.rawValue | (bits == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0) : (clear ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue))
     draw(context)
     let data = NSMutableData()
     let target = try XCTUnwrap(CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil))

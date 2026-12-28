@@ -218,6 +218,9 @@ extension StudioQuality {
   /// Those that `SceneGPU` draws. `reference` and `final` are the same to it.
   public static let offered: Set<Self> = [.reference, .final]
 }
+extension StudioSurfaces {
+  public static let offered: Set<Self> = [.plain]
+}
 
 /// Metal 4 rasterization and hardware ray-traced directional shadows. Drive one instance
 /// from a single rendering thread. Returned frames remain valid across subsequent submissions.
@@ -1934,7 +1937,10 @@ public final class SceneGPU {
       config.look = [s.tone == .classic ? 0 : 1, pixel.y, pixel.x, 0]
       config.world.w = UInt32(cache.jobCount)
       config.turned.x = cache.hasTurned ? UInt32(cache.turnedStart) : .max
-      if tracing { config.optical.w = softestGlint * pow(max(1, Float(sampleCount + 1) / 16), -1 / 6) }
+      if tracing {
+        config.optical.w = softestGlint * pow(max(1, Float(sampleCount + 1) / 16), -1 / 6)
+        if case .distance(let sharp) = s.photo.focus { config.optical.z = sharp }
+      }
       let remembers = layered && !tracing && cache.programmed
       if !remembers { mirrorTurns = 4 }
       if remembers {

@@ -173,6 +173,14 @@ final class EffectGraphTests: XCTestCase {
     assertThrows("Nothing leads to \"Output\".") { _ = try graph.recipe() }
   }
 
+  func testSmokeThrowsLightOnwards() throws {
+    var graph = EffectGraph.smoke
+    XCTAssertEqual(try graph.recipe().look.onwards, 0.5)
+    try graph.set("smokeLook", "onwards", .number(0.8))
+    XCTAssertEqual(try graph.recipe().look, SmokeLook(onwards: 0.8))
+    assertThrows("\"Onwards\" takes 0 to 0.95.") { try graph.set("smokeLook", "onwards", .number(1)) }
+  }
+
   func testAddingFireDoesNotChangeTheSmokeThatIsWritten() throws {
     let written = try json(.smoke)
     XCTAssertEqual(written, #"{"nodes":[{"id":"point","kind":"point"},{"id":"wind","kind":"wind","position":[0,120]},"#

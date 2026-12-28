@@ -15,6 +15,9 @@ extension SceneImage {
       // Grey with or without something that says how clear it is.
       let isSingle = role == .data && size.channels <= 2
       (picture, layout) = isSingle ? (try PictureFile.numbers(file), .single) : (try PictureFile.colors(file), role == .color ? .color : .plain)
+    case .opacity:
+      guard exr == nil else { throw unreadable }
+      (picture, layout) = (try PictureFile.cover(file), .single)
     case .height:
       if let exr {
         guard let grey = exr.grey else { throw unreadable }
@@ -32,6 +35,9 @@ extension SceneImage {
     }
     return PicturePixels(width: picture.width, height: picture.height, layout: layout, bytes: picture.bytes)
   }
+
+  /// Whether some of a JPEG or PNG file is not solid.
+  public static func isClear(_ file: Data) -> Bool { (try? PictureFile.isClear(file)) == true }
 
   /// Stretches heights from their lowest to their highest over 16 bits.
   private static func heights(_ values: [Float], _ w: Int, _ h: Int) throws -> PicturePixels {

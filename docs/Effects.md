@@ -88,7 +88,7 @@ app can build its controls from it. A node takes part when wires lead from it to
 | Forces | **Wind**, **Turbulence**, **Objects** (what the smoke flows around) |
 | Solvers | **Air** (cell size, box, floor, cooling, fading, settling) |
 | Particles | **Embers** (how many fly from what glows), **Sparks** (how many each source throws, how fast, how large, which way) |
-| Look | **Smoke Look** (colour, density), **Fire Look** (brightness, blue, shimmer, sheets), **Output** |
+| Look | **Smoke Look** (colour, density, onwards: how much light goes on through it the way that it came, drawn on NVIDIA GPUs only), **Fire Look** (brightness, blue, shimmer, sheets), **Output** |
 
 `EffectGraph.smoke`, `EffectGraph.fire`, `EffectGraph.campfire(wood:lighting:)`, `EffectGraph.explosion`, `EffectGraph.sparks`, `EffectGraph.tyreSmoke(of:)`,
 `EffectGraph.exhaust(of:)` and `EffectGraph.dust` are ready to use.

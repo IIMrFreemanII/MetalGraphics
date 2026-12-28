@@ -10,15 +10,23 @@ typealias SkinInput = MetalGraphicsMeshlets.SkinInput
 
 public enum StudioMode: String, CaseIterable, Sendable { case classic, realtime, pathTraced, auto }
 /// How linear light becomes display colour. `classic` compresses each channel on its own; `filmic`
-/// leaves colours as they are up to a bright white and keeps their hue in highlights.
-public enum ToneCurve: String, CaseIterable, Sendable { case classic, filmic }
+/// leaves colours as they are up to a bright white and keeps their hue in highlights. `agx` has room for far more light, and strong colours go towards white as they get bright, as on
+/// film: only path traced pictures of an NVIDIA GPU have it, Metal draws `filmic` instead.
+public enum ToneCurve: String, CaseIterable, Sendable { case classic, filmic, agx }
 /// What a path traced picture is for. `reference` is drawn as plainly as can be, for others to be measured against, and `final` is for keeping; here both are the same.
 /// `draft` and `live` are quick and less exact, for a look and for one frame after another. A renderer says in `offered` which of them it has.
 public enum StudioQuality: String, CaseIterable, Sendable { case reference, final, draft, live }
+/// How surfaces throw light in a path traced picture. `plain` is how the viewport shows them, and all that Metal draws. A `physical` one loses none of the light that should come back from
+/// it, however rough it is, and shines at a flat angle only as much as a real one. A renderer says in `offered` which of them it has.
+public enum StudioSurfaces: String, CaseIterable, Sendable { case plain, physical }
 public struct StudioSettings: Equatable, Sendable {
   public var mode: StudioMode = .classic
   public var quality: StudioQuality = .final
+  /// Nil is what the renderer usually has for that quality.
+  public var surfaces: StudioSurfaces?
   public var samples = 32
+  /// A still is done before it has all its samples when none of its pixels is further off than that, in steps of 256 as a display shows them. Metal draws all of them.
+  public var noise: Float?
   public var bounces = 5
   public var exposure: Float = 0
   public var tone: ToneCurve = .classic
@@ -29,6 +37,7 @@ public struct StudioSettings: Equatable, Sendable {
   public var denoise = false
   public var aperture: Float = 0
   public var seed: UInt32 = 42
+  public var photo = StudioPhoto()
   public init() {}
 }
 
