@@ -9,7 +9,8 @@ struct ControlCurve: Equatable, Sendable {
   private let slopes: [Float]
 
   /// `joins`: the last key runs on into the first, when it lies at the end of the six seconds and has its value.
-  init(_ keys: [RigKey], joins: Bool = true) {
+  /// `soft`: the curve is level at the first and the last key, so that what it moves starts and stops softly.
+  init(_ keys: [RigKey], joins: Bool = true, soft: Bool = false) {
     self.keys = keys
     let runs = zip(keys, keys.dropFirst()).map { a, b in
       (width: b.time - a.time, slope: (b.value - a.value) / (b.time - a.time))
@@ -30,6 +31,10 @@ struct ControlCurve: Equatable, Sendable {
     {
       all[0] = joined(last, first)
       all[all.count - 1] = all[0]
+    }
+    if soft {
+      all[0] = 0
+      all[all.count - 1] = 0
     }
     slopes = all
   }

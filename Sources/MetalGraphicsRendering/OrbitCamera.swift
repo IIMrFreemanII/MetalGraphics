@@ -14,32 +14,113 @@ public struct OrbitCamera: Equatable, Sendable {
   public private(set) var yaw: Float
   public private(set) var pitch: Float
   public var projection: CameraProjection
-  static let fov: Float = .pi / 4
-  private var fov: Float { Self.fov }
+  /// The angle from the lower to the upper edge of a picture, in radians, whatever the picture's shape.
+  public private(set) var fieldOfView: Float
+  /// How far the camera leans to its right, in radians. What stands upright leans to the left in its picture then.
+  public private(set) var roll: Float
+  /// How far the lens is moved to the right and up, in half heights of the picture. The picture shows more of that side, and the camera does
+  /// not turn: what is parallel to it stays so.
+  public private(set) var shift: SIMD2<Float>
+
+  public static let usualFieldOfView: Float = .pi / 4
   private static let pitchLimit: Float = .pi / 2
 
   public init(target: SIMD3<Float> = [0, 0.6, 0], distance: Float = 7.5, yaw: Float = 0.44, pitch: Float = 0.40,
-              projection: CameraProjection = .perspective) {
+              projection: CameraProjection = .perspective, fieldOfView: Float = Self.usualFieldOfView, roll: Float = 0, shift: SIMD2<Float> = .zero) {
     self.projection = projection
     self.target = target
-    self.distance = min(max(distance, 0.05), 10000)
+    self.distance = Self.limited(distance: distance)
     self.yaw = yaw
-    self.pitch = min(max(pitch, -Self.pitchLimit), Self.pitchLimit)
+    self.pitch = Self.limited(pitch: pitch)
+    (self.fieldOfView, self.roll, self.shift) = (Self.usualFieldOfView, 0, .zero)
+    setFieldOfView(fieldOfView)
+    setRoll(roll)
+    setShift(shift)
   }
 
+  private static func limited(distance: Float) -> Float { min(max(distance, 0.05), 10000) }
+  private static func limited(pitch: Float) -> Float { min(max(pitch, -pitchLimit), pitchLimit) }
+
   private var backward: SIMD3<Float> { [cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw)] }
-  private var right: SIMD3<Float> { [cos(yaw), 0, -sin(yaw)] }
-  private var up: SIMD3<Float> { simd_cross(backward, right) }
+  /// To the right and up as of a camera that does not lean.
+  private var levelRight: SIMD3<Float> { [cos(yaw), 0, -sin(yaw)] }
+  private var levelUp: SIMD3<Float> { simd_cross(backward, levelRight) }
+  /// To the right and up in the picture.
+  private var right: SIMD3<Float> { roll == 0 ? levelRight : levelRight * cos(roll) - levelUp * sin(roll) }
+  private var up: SIMD3<Float> { roll == 0 ? levelUp : levelUp * cos(roll) + levelRight * sin(roll) }
   public var position: SIMD3<Float> { target + distance * backward }
+
+  /// Moves the camera and leaves its lens, its lean and its projection. What is nil stays as it is.
+  public mutating func place(target: SIMD3<Float>? = nil, distance: Float? = nil, yaw: Float? = nil, pitch: Float? = nil) {
+    if let target, target.x.isFinite, target.y.isFinite, target.z.isFinite { self.target = target }
+    if let distance, distance.isFinite { self.distance = Self.limited(distance: distance) }
+    if let yaw, yaw.isFinite { self.yaw = yaw }
+    if let pitch, pitch.isFinite { self.pitch = Self.limited(pitch: pitch) }
+  }
+
+  /// Another lens. With `keepingSize` the camera goes back or comes closer, so that what it circles stays as large in the picture.
+  public mutating func setFieldOfView(_ angle: Float, keepingSize: Bool = false) {
+    guard angle.isFinite else { return }
+    let next = min(max(angle, 0.01), 2.6)
+    if keepingSize, next != fieldOfView { distance = Self.limited(distance: distance * tan(fieldOfView / 2) / tan(next / 2)) }
+    fieldOfView = next
+  }
+
+  public mutating func setRoll(_ angle: Float) {
+    guard angle.isFinite else { return }
+    roll = abs(angle) <= .pi ? angle : atan2(sin(angle), cos(angle))
+  }
+
+  public mutating func setShift(_ shift: SIMD2<Float>) {
+    guard shift.x.isFinite, shift.y.isFinite else { return }
+    self.shift = simd_min(simd_max(shift, SIMD2(repeating: -100)), SIMD2(repeating: 100))
+  }
+
+  /// Turns the camera level and moves its lens instead, so that the middle of the picture shows what it did and walls stay upright. The camera stays where it is.
+  /// False, and nothing is changed, where it looks up or down too steeply for that, or has no perspective.
+  @discardableResult public mutating func setLevel() -> Bool {
+    guard projection == .perspective, abs(pitch) <= 80 * .pi / 180 else { return false }
+    guard pitch != 0 else { return true }
+    let eye = position, slope = tan(fieldOfView / 2)
+    // What the middle of the picture shows, on the plane through the target that faces the camera.
+    let seen = target + (right * shift.x + up * shift.y) * (distance * slope)
+    var level = self
+    level.pitch = 0
+    let back = level.backward, depth = simd_dot(eye - seen, back)
+    guard depth > 0.05, depth <= 10000 else { return false }
+    level.distance = depth
+    level.target = eye - depth * back
+    let aside = seen - level.target
+    let moved = SIMD2(simd_dot(aside, level.right), simd_dot(aside, level.up)) / (depth * slope)
+    guard simd_abs(moved).max() <= 100 else { return false }
+    level.shift = moved
+    self = level
+    return true
+  }
 
   /// How far ahead of the camera a point is, along the way it looks.
   public func depth(of point: SIMD3<Float>) -> Float { simd_dot(position - point, backward) }
 
   /// The radius in metres of a lens for 35 mm film that sees as much as this camera and is opened to `fStop`. Of the film's 36 x 24 mm a picture of another shape has what fits.
   public func lensRadius(fStop: Float, viewportSize: SIMD2<Float>) -> Float {
-    let aspect = viewportSize.x / viewportSize.y, long = min(36, 24 * max(aspect, 1 / aspect)), height = aspect > 1 ? long / aspect : long
-    let focal = height / 2 / tan(fov / 2)
+    let focal = focalLength(aspect: viewportSize.x / viewportSize.y)
     return focal / fStop / 2 / 1000
+  }
+
+  /// How much of the 36 x 24 mm of a full-frame camera's film a picture of this shape has, from bottom to top, in millimetres.
+  public static func filmHeight(aspect: Float) -> Float {
+    let long = min(36, 24 * max(aspect, 1 / aspect))
+    return aspect > 1 ? long / aspect : long
+  }
+
+  /// What a lens of so many millimetres sees from bottom to top in a picture of this shape.
+  public static func fieldOfView(focalLength: Float, aspect: Float = 16 / 9) -> Float {
+    2 * atan(filmHeight(aspect: aspect) / 2 / focalLength)
+  }
+
+  /// The focal length in millimetres that a full-frame camera needs to see as much from bottom to top in a picture of this shape.
+  public func focalLength(aspect: Float = 16 / 9) -> Float {
+    Self.filmHeight(aspect: aspect) / 2 / tan(fieldOfView / 2)
   }
 
   public mutating func toggleProjection() {
@@ -61,7 +142,7 @@ public struct OrbitCamera: Equatable, Sendable {
   public mutating func setAngles(yaw: Float, pitch: Float) {
     guard yaw.isFinite, pitch.isFinite else { return }
     self.yaw = yaw.truncatingRemainder(dividingBy: 2 * .pi)
-    self.pitch = min(max(pitch, -Self.pitchLimit), Self.pitchLimit)
+    self.pitch = Self.limited(pitch: pitch)
   }
 
   public mutating func orbit(delta: SIMD2<Float>) {
@@ -82,7 +163,7 @@ public struct OrbitCamera: Equatable, Sendable {
     guard deltaTime.isFinite, deltaTime > 0, speed.isFinite, speed > 0,
           local.x.isFinite, local.y.isFinite, local.z.isFinite else { return }
     let direction = local / max(1, simd_abs(local).max())
-    let world = self.right * direction.x + SIMD3(0, direction.y, 0) - self.backward * direction.z
+    let world = self.levelRight * direction.x + SIMD3(0, direction.y, 0) - self.backward * direction.z
     let length = simd_length(world)
     guard length > 0 else { return }
     let throttle = min(1, simd_length(direction))
@@ -91,7 +172,7 @@ public struct OrbitCamera: Equatable, Sendable {
 
   public mutating func pan(delta: SIMD2<Float>, viewportHeight: Float) {
     guard viewportHeight > 0 else { return }
-    let unitsPerPoint = 2 * distance * tan(fov * 0.5) / viewportHeight
+    let unitsPerPoint = 2 * distance * tan(fieldOfView * 0.5) / viewportHeight
     target += (up * delta.y - right * delta.x) * unitsPerPoint
   }
 
@@ -114,19 +195,29 @@ public struct OrbitCamera: Equatable, Sendable {
   public mutating func focus(on point: SIMD3<Float>) {
     guard point.x.isFinite, point.y.isFinite, point.z.isFinite else { return }
     if projection == .perspective {
-      distance = min(max(simd_dot(position - point, backward), 0.05), 10000)
+      distance = Self.limited(distance: simd_dot(position - point, backward))
     }
-    target = point
+    centre(on: point)
   }
 
-  /// Turns to the nearest straight view: front, side, top and the ones between, every 45°.
+  /// Puts a point in the middle of the picture, `distance` ahead: with a shifted lens that is beside the target.
+  private mutating func centre(on point: SIMD3<Float>) {
+    guard shift != .zero else {
+      target = point
+      return
+    }
+    target = point - (right * shift.x + up * shift.y) * (distance * tan(fieldOfView * 0.5))
+  }
+
+  /// Turns to the nearest straight view: front, side, top and the ones between, every 45°. A straight view does not lean.
   public mutating func snapAngles() {
     let step: Float = .pi / 4
+    roll = 0
     setAngles(yaw: (yaw / step).rounded() * step, pitch: (pitch / step).rounded() * step)
   }
 
   /// The camera `t` (0...1) of the way to `end`: by the shorter way round, and by ratio in
-  /// distance, so an approach looks even.
+  /// distance, so an approach looks even; a lens by ratio in the tangent of half what it sees, for the same reason.
   public func interpolated(to end: OrbitCamera, _ t: Float) -> OrbitCamera {
     guard t < 1 else { return end }
     let turn = atan2(sin(end.yaw - yaw), cos(end.yaw - yaw))
@@ -134,6 +225,13 @@ public struct OrbitCamera: Equatable, Sendable {
     camera.target = target + (end.target - target) * t
     camera.distance = distance * pow(end.distance / distance, t)
     camera.setAngles(yaw: yaw + turn * t, pitch: pitch + (end.pitch - pitch) * t)
+    // What both ends share is left as `end` has it, to the bit.
+    if fieldOfView != end.fieldOfView {
+      let from = tan(fieldOfView / 2)
+      camera.setFieldOfView(2 * atan(from * pow(tan(end.fieldOfView / 2) / from, t)))
+    }
+    if roll != end.roll { camera.setRoll(roll + atan2(sin(end.roll - roll), cos(end.roll - roll)) * t) }
+    if shift != end.shift { camera.setShift(shift + (end.shift - shift) * t) }
     return camera
   }
 
@@ -148,8 +246,8 @@ public struct OrbitCamera: Equatable, Sendable {
       high = simd_max(high, center + half)
     }
     guard low.x <= high.x else { return }
-    target = (low + high) * 0.5
     fit(radius: simd_length(high - low) * 0.5, aspect: aspect)
+    centre(on: (low + high) * 0.5)
   }
 
   /// The middle and half extents of an object's box along the world's axes.
@@ -171,16 +269,16 @@ public struct OrbitCamera: Equatable, Sendable {
 
   /// Backs away until a ball of `radius` round the target fits the narrower way, with a margin.
   private mutating func fit(radius: Float, aspect: Float) {
-    let angle = atan(tan(fov / 2) * min(max(aspect, 0.001), 1))
-    distance = min(max(radius * 1.15 / sin(angle), 0.05), 10000)
+    let angle = atan(tan(fieldOfView / 2) * min(max(aspect, 0.001), 1))
+    distance = Self.limited(distance: radius * 1.15 / sin(angle))
   }
 
   public mutating func frame(_ object: SceneObject, aspect: Float = 1) {
     if let bounds = Self.localBounds(object) {
       let mid = (bounds.min + bounds.max) * 0.5
       let center = object.transform.matrix * SIMD4(mid, 1)
-      target = [center.x,center.y,center.z]
       fit(radius: length((bounds.max - bounds.min) * object.transform.scale) * 0.5, aspect: aspect)
+      centre(on: [center.x, center.y, center.z])
       return
     }
     let extents = simd_abs(object.transform.scale) * 0.5
@@ -190,8 +288,8 @@ public struct OrbitCamera: Equatable, Sendable {
     case .mesh, .cube: radius = simd_length(extents)
     case .plane: radius = simd_length(SIMD2(extents.x, extents.z))
     }
-    target = object.transform.position
     fit(radius: radius, aspect: aspect)
+    centre(on: object.transform.position)
   }
 
   public func viewProjection(aspect: Float) -> simd_float4x4 {
@@ -201,20 +299,21 @@ public struct OrbitCamera: Equatable, Sendable {
       [-simd_dot(p, x), -simd_dot(p, y), -simd_dot(p, z), 1]
     ))
     if projection == .orthographic {
-      let halfHeight = distance * tan(fov * 0.5)
+      let halfHeight = distance * tan(fieldOfView * 0.5)
       let far = max(distance * 100, 1000), near = -far
+      // Taken from zero, so that a lens that is not shifted has no -0 here.
       let ortho = simd_float4x4(columns: (
         [1 / (halfHeight * max(aspect, 0.001)), 0, 0, 0], [0, 1 / halfHeight, 0, 0],
-        [0, 0, -1 / (far - near), 0], [0, 0, -near / (far - near), 1]
+        [0, 0, -1 / (far - near), 0], [0 - shift.x / max(aspect, 0.001), 0 - shift.y, -near / (far - near), 1]
       ))
       return ortho * view
     }
-    let sy = 1 / tan(fov * 0.5)
+    let sy = 1 / tan(fieldOfView * 0.5)
     let near = max(distance * 0.001, 0.001)
     let far = max(distance * 100, 1000)
     let depth = far / (near - far)
     let projection = simd_float4x4(columns: (
-      [sy / max(aspect, 0.001), 0, 0, 0], [0, sy, 0, 0], [0, 0, depth, -1], [0, 0, depth * near, 0]
+      [sy / max(aspect, 0.001), 0, 0, 0], [0, sy, 0, 0], [shift.x / max(aspect, 0.001), shift.y, depth, -1], [0, 0, depth * near, 0]
     ))
     return projection * view
   }
@@ -238,18 +337,24 @@ public struct OrbitCamera: Equatable, Sendable {
   public func focalPoint(at point: SIMD2<Float>, viewportSize: SIMD2<Float>) -> SIMD3<Float> {
     guard viewportSize.min() > 0 else { return target }
     let ndc = 2 * point / viewportSize - 1
-    let half = distance * tan(fov * 0.5)
-    return target + right * (ndc.x * half * viewportSize.x / viewportSize.y) - up * (ndc.y * half)
+    let half = distance * tan(fieldOfView * 0.5)
+    var found = target + right * (ndc.x * half * viewportSize.x / viewportSize.y) - up * (ndc.y * half)
+    if shift != .zero { found += (right * shift.x + up * shift.y) * half }
+    return found
   }
 
   /// From where, and which way, one looks at a point of the viewport, counted from its top left.
   public func ray(at point: SIMD2<Float>, viewportSize: SIMD2<Float>) -> (origin: SIMD3<Float>, direction: SIMD3<Float>) {
-    let ndc = 2 * point / viewportSize - 1, slope = tan(fov * 0.5), aspect = viewportSize.x / viewportSize.y
+    let ndc = 2 * point / viewportSize - 1, slope = tan(fieldOfView * 0.5), aspect = viewportSize.x / viewportSize.y
     if projection == .orthographic {
       let halfHeight = distance * slope
-      return (position + right * (ndc.x * halfHeight * aspect) - up * (ndc.y * halfHeight), -backward)
+      var origin = position + right * (ndc.x * halfHeight * aspect) - up * (ndc.y * halfHeight)
+      if shift != .zero { origin += (right * shift.x + up * shift.y) * halfHeight }
+      return (origin, -backward)
     }
-    return (position, simd_normalize(-backward + right * (ndc.x * slope * aspect) - up * ndc.y * slope))
+    var way = -backward + right * (ndc.x * slope * aspect) - up * ndc.y * slope
+    if shift != .zero { way += (right * shift.x + up * shift.y) * slope }
+    return (position, simd_normalize(way))
   }
 
   /// The nearest primitive under a point in the viewport's top-left coordinate system, and the
