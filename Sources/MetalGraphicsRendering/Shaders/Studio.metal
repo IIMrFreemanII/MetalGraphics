@@ -76,18 +76,21 @@ struct Charred { float4 scale,from; uint4 count; texture3d<uint> cubes; device c
 // often a ray goes to the brightest part of each ring and those inside of it, for each piece of the sky of size 1. That is more, the smaller a sun is.
 constant uint RINGS=256, PARTS=32;
 struct Aim { float4 to; float rings[RINGS]; float parts[RINGS][PARTS]; float most[RINGS]; };
+// What rain leaves (`SceneWetness`). `area` is the corner of its map in x and z, how many cells there are to a metre and how wide one is. `falls` is how many millimetres of water lie on
+// what is out in the rain but not on top, the seconds that its rings go by, and millimetres an hour. A cell has the height of the highest thing there and the millimetres of water on it.
+struct Rained { float4 area,falls; uint4 size; device const float2* cells; };
 // `inverseVP` is seen from the camera, without its place: see `sightline`.
 struct Config {
  float4x4 inverseVP; uint4 sampleInfo; float4 optical; uint4 world; float4 sky; float4 look; uint4 memory; float4 screen;
- // x how many trails of marks there are at `trails`.
- uint4 traces; device const Trail* trails;
+ // x how many trails of marks there are at `trails`, y whether there is something at `rained`.
+ uint4 traces; device const Trail* trails; device const Rained* rained;
  device const HairSet* hair;
  // Smoke that the air carries: `clouds.x` boxes of it, and the first pixel and how many of the picture that could show some. `sides` is
  // the light of the sky from each of the eight corners of a cube, and `x`, `y` and `z` of a corner are up for bits 0, 1 and 2.
  device const Volume* volumes; device float4* sides; uint4 clouds,fog;
  // For the viewport, what stands for the light of its flames: `lit.x` balls, one for each fire, for what need not be exact, then `lit.y` smaller ones.
  device Torch* torches; uint4 lit;
- // The things that burn: bits 2 and up of `flags.w` of an object have the number of its own, from 1.
+ // The things that burn: bits 3 and up of `flags.w` of an object have the number of its own, from 1.
  device const Charred* charred;
  // x where the places of the copies with a turn of their own begin.
  uint4 turned;
@@ -177,7 +180,7 @@ static bool survivesFrustum(uint id, uint2 job, constant Frame& f, device const 
   }
   b.xyz += copy.xyz;
   float4x4 m = transpose(f.vp * objects[uint(copy.w)].model);
-  // `flags.w` marks an object the viewport hides: bit 0. Bit 1 is a road, on which tyres leave marks.
+  // `flags.w` marks an object the viewport hides: bit 0. Bit 1 is a road, on which tyres leave marks. Bit 2 is fine drops.
   bool visible = id < c.world.w && (objects[uint(copy.w)].flags.w & 1) == 0;
   if (c.sky.w > 0) {
     float4 planes[] = {m[3]+m[0], m[3]-m[0], m[3]+m[1], m[3]-m[1], m[2], m[3]-m[2]};
@@ -555,10 +558,10 @@ static void meet(thread Hit& hit,Landing at,float3 d,float wide,
 }
 static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,thread Landing& at,
  device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
- device const Rest* rests,device const float4* copies,float near=0.00015f,float cone=0.001f) {
+ device const Rest* rests,device const float4* copies,float near=0.00015f,float cone=0.001f,uint of=SOLID) {
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle);
- auto h=q.intersect(ray(o,d,near,INFINITY),scene,SOLID);
+ auto h=q.intersect(ray(o,d,near,INFINITY),scene,of);
  if(h.type==intersection_type::none) return false;
  // Parts that move together are one instance with a geometry each.
  uint part=parts[h.user_instance_id+h.geometry_id];
@@ -569,9 +572,9 @@ static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread
 }
 static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,
  device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
- device const Rest* rests,device const float4* copies,float near=0.00015f,float cone=0.001f) {
+ device const Rest* rests,device const float4* copies,float near=0.00015f,float cone=0.001f,uint of=SOLID) {
  Landing at;
- return trace(scene,o,d,hit,at,v,objects,indices,maps,pixels,parts,rests,copies,near,cone);
+ return trace(scene,o,d,hit,at,v,objects,indices,maps,pixels,parts,rests,copies,near,cone,of);
 }
 // Glass touches what it stands on, or what lies on it: both have a side in the same place, and it is chance which one a ray meets first, or whether one that starts
 // beyond the first starts beyond the other too. So a ray that has been there looks once more, `far` enough from `o` for both sides: one that left the glass `own`
@@ -579,6 +582,13 @@ static bool trace(instance_acceleration_structure scene,float3 o,float3 d,thread
 enum Place: uint { ELSEWHERE, WITHIN, LEAVING, UNDER };
 struct Edge { float3 o; float far; uint own; Place place; };
 static uint number(Hit h) { return TURNED ? h.which : h.id; }
+// What is left of light that went `far` through what the object lets it through: `emission.w` has what a metre takes of each colour, see `packed` in SceneGPU.swift.
+static float3 absorbed(device const Instance& o,float far) {
+ uint k=as_type<uint>(o.emission.w);
+ if(!k) return 1;
+ uint3 nine=uint3(k&511,(k>>9)&511,(k>>18)&511);
+ return exp(-far*select(exp2(float3(nine-1)*(18.f/510)-11),float3(0),nine==0));
+}
 static Edge edge(Hit h,float3 d,uint own,Place place) {
  float lift=DEEP ? h.lift : 0.0002f;
  return {dot(h.n,d)<0 ? h.p+(DEEP ? h.up : 0)+h.n*lift : h.p-h.n*lift,2*lift/max(0.05f,abs(dot(h.n,d))),own,place};
@@ -622,7 +632,7 @@ static void pinpoint(thread Hit& h,float3 d,instance_acceleration_structure scen
 static bool traceHair(instance_acceleration_structure scene,float3 o,float3 d,thread Hit& hit,thread Strand& s,thread bool& tuft,
  device const Vertex* v,device const Instance* objects,device const uint* indices,device const Maps* maps,device const Images& pixels,device const uint* parts,
  device const Rest* rests,device const float4* copies,device const HairSet* sets,float near) {
- auto h=hairRay().intersect(ray(o,d,near,INFINITY),scene,0xFF);
+ auto h=hairRay().intersect(ray(o,d,near,INFINITY),scene,FIRM);
  tuft=false;
  if(h.type==intersection_type::none) return false;
  uint part=parts[h.user_instance_id+h.geometry_id];
@@ -1352,7 +1362,7 @@ static void burnt(thread Mat& m,float3 p,float width,device const Instance& o,de
 }
 // What a machine's state lays over a material: the marks of tyres, a colour, water, and light; and fire. It comes last, for it changes while the material stays.
 static void stain(thread Mat& m,float3 p,float width,float own,device const Instance& o,constant Config& c) {
- if(BURNING && o.flags.w>>2) burnt(m,p,own,o,c.charred[(o.flags.w>>2)-1]);
+ if(BURNING && o.flags.w>>3) burnt(m,p,own,o,c.charred[(o.flags.w>>3)-1]);
  float4 tint=o.tint, state=o.state;
  if((o.flags.w&2) && c.traces.x) {
   float black=(1-exp(-rubber(p,width,c)/3000))/(1-exp(-BLACK/3000));
@@ -1370,6 +1380,68 @@ static void stain(thread Mat& m,float3 p,float width,float own,device const Inst
   else m.rough=mix(m.rough,mix(0.35f,0.08f,film),wet);
  }
  m.emission+=state.rgb;
+}
+static uint strewn(int x,int y,int z) {
+ uint h=uint(x)*0x9E3779B1u^uint(y)*0x85EBCA77u^uint(z)*0xC2B2AE3Du;
+ h^=h>>15; h*=0x2C1B3C6Du; h^=h>>12; h*=0x297A2D39u;
+ return h^(h>>15);
+}
+// How the rings that drops make tilt still water. Each square of 7 cm has those of two drops at a time, for 0.4 seconds each, which run at 23 cm a second.
+static float2 rings(float2 p,float seconds,float rate) {
+ float2 q=p/0.07f, tilt=0, cell=floor(q);
+ float often=min(rate/20,1.f);
+ for(int k=0;k<18;k++) {
+  int x=int(cell.x)+k%3-1, z=int(cell.y)+k/3%3-1, which=k/9;
+  float run=seconds/0.4f+float(strewn(x,z,which)&0xffff)/65536, turn=floor(run), age=run-turn;
+  uint h=strewn(x,z,2+which+2*int(turn));
+  if(float(h>>24)/256>=often) continue;
+  float2 off=(q-float2(x,z)-float2(h&0xfff,(h>>12)&0xfff)/4096)*0.07f;
+  float far=length(off), at=(far-0.092f*age)/0.006f;
+  if(abs(at)>3) continue;
+  tilt+=off/max(far,1e-4f)*(cos(2.2f*at)*exp(-0.5f*at*at)*(1-age)*(1-age)*(0.1f+0.3f*float(h>>28)/16));
+ }
+ return tilt;
+}
+// Rain on whatever is under the open sky. Water fills the grain of what it lies on, which gets darker and shines, and where it is deep it is a mirror with rings. `width` is what a pixel
+// covers, `film` how many millimetres of water are taken care of already, and `d` where the look at it goes.
+static void rained(thread Mat& m,thread Hit& h,float3 d,float width,float film,constant Config& c) {
+ if(m.trans>0.5f || h.n.y<-0.3f) return;
+ device const Rained& r=*c.rained;
+ // A wall gets wet if there is no roof over the place just before it.
+ float2 at=(h.p.xz-r.area.xy)*r.area.z+h.n.xz-0.5f, low=floor(at), t=at-low;
+ float open=0, deep=0, lies=0;
+ for(int k=0;k<4;k++) {
+  int2 cell=int2(low)+int2(k&1,k>>1);
+  float part=((k&1) ? t.x : 1-t.x)*((k>>1) ? t.y : 1-t.y);
+  if(any(cell<0) || any(cell>=int2(r.size.xy))) { open+=part; continue; }
+  float2 is=r.cells[cell.x+int(r.size.x)*cell.y];
+  if(h.p.y<is.x-0.03f) continue;
+  open+=part;
+  if(h.n.y>0.7f && h.p.y<is.x+0.05f) { deep+=part*is.y; lies+=part; }
+ }
+ if(open<=0) return;
+ deep=lies>0 ? deep/lies : r.falls.x*mix(0.3f,1.f,saturate(h.n.y));
+ deep*=smoothstep(0.1f,0.9f,open);
+ float wet=1-exp(-deep/0.2f), full=smoothstep(0.4f,1.6f,deep), rough=mix(min(m.rough,0.45f),0.03f,full);
+ // What has a smooth skin takes no water in, so that it gets no darker.
+ float drinks=smoothstep(0.25f,0.6f,m.rough)*(1-m.metal);
+ if(LAYERED) drinks*=1-m.coat;
+ m.albedo*=1-0.55f*max(wet-(1-exp(-film/0.42f)),0.f)*drinks;
+ // The rings that are too small to be seen make it duller.
+ float waves=smoothstep(0.8f,2.5f,deep)*step(0.7f,h.n.y), seen=saturate(1.5f-width/0.008f);
+ if(waves>0) {
+  if(seen>0) {
+   // Seen from the side, the far slope of a wave hides behind the near one.
+   float2 tilt=waves*seen*saturate(2*abs(dot(h.n,d)))*rings(h.p.xz,r.falls.y,r.falls.z);
+   h.n=normalize(h.n-float3(tilt.x,0,tilt.y));
+  }
+  rough=sqrt(sqrt(rough*rough*rough*rough+0.004f*waves*(1-seen)*min(r.falls.z/20,1.f)));
+ }
+ if(LAYERED) {
+  m.coatRough=m.coat>0 ? min(m.coatRough,mix(1.f,rough,wet)) : rough;
+  m.coat=max(m.coat,wet);
+  m.rough=mix(m.rough,m.rough*0.7f,wet);
+ } else m.rough=min(m.rough,mix(m.rough,rough,wet));
 }
 static float3 F0(Mat m) { float r=(m.ior-1)/(m.ior+1); return mix(float3(r*r),m.albedo,m.metal); }
 static float3 fresnel(float3 f,float cosA) { return f+(1-f)*pow(1-saturate(cosA),5.f); }
@@ -1747,6 +1819,7 @@ static float3 clears(float3 o,float3 d,float near,Edge side,constant Config& c,W
   inside(scene,side,way,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
   Mat m=material(objects[h.id],maps[h.id],h,0,pixels);
   if(m.trans<=0) return 0;
+  if(!h.front) left*=absorbed(objects[h.id],distance(o,h.p));
   if(LAYERED) cover(m,h,maps,steps);
   float eta=h.front ? 1/m.ior : m.ior;
   float3 r=refract(way,h.n,eta);
@@ -1895,6 +1968,7 @@ static float3 admitted(instance_acceleration_structure scene,float3 o,float3 d,f
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle);
  float3 left=1, bent=0;
+ float last=0;
  uint sides=0;
  for(;sides<GLASS_SIDES;sides++) {
   auto h=q.intersect(ray(o,d,near,far),scene,SOLID);
@@ -1910,6 +1984,8 @@ static float3 admitted(instance_acceleration_structure scene,float3 o,float3 d,f
   n=normalize((thing.normal*float4(n,0)).xyz);
   Mat pane={linearRGB(thing.color.rgb),float3(0),0.035f,0,thing.params.z,thing.params.w};
   left*=pane.trans*pane.albedo*sqrt(1-returned(pane,abs(dot(n,d))));
+  if(dot(n,d)>0) left*=absorbed(thing,h.distance-last);
+  last=h.distance;
   bent+=n;
   near=h.distance+0.0002f;
  }
@@ -2208,6 +2284,7 @@ static Mirrored mirrored(Hit hit,Mat m,float3 view,float width,float worth,bool 
    return s;
   }
   if(!side) s.far=distance(hit.p,h.p);
+  if(GLASSY && !h.front) left*=absorbed(objects[h.id],distance(r.o,h.p));
   b=material(objects[h.id],maps[h.id],h,width+c.look.y*s.far,pixels);
   if(!GLASSY || !first || b.trans<0.5f || side==GLASS_SIDES) break;
   if(LAYERED) cover(b,h,maps,steps);
@@ -2223,6 +2300,7 @@ static Mirrored mirrored(Hit hit,Mat m,float3 view,float width,float worth,bool 
  if(LAYERED && first && c.memory.w && mirrors(m,n,view)) glance(b,h,-d,wide,blurred(m,wide,s.far),MIRRORED,c,objects,maps,steps,memory);
  else if(LAYERED && cover(b,h,maps,steps)) lay(b,h,objects[h.id],maps,steps+maps[h.id].span.y,axes(h,objects[h.id],maps));
  stain(b,h.p,wide*0.5f,wide*0.5f,objects[h.id],c);
+ if(c.traces.y) rained(b,h,d,wide*0.5f,objects[h.id].state.w,c);
  // And its shine is as wide as that reflection is dull: a matt road shows no glints of the rims above it.
  float dull=LAYERED && m.coat>0 ? m.coatRough : mirror;
  dull*=dull*dull*dull;
@@ -2234,6 +2312,16 @@ static Mirrored mirrored(Hit hit,Mat m,float3 view,float width,float worth,bool 
  shows(s,lit,m,frosty);
  return s;
 }
+// What is left of the light of the sky once it gets to something in tinted glass or water, and of light that the thing sends out and the near side mirrors back to it.
+// Beyond a side that it goes in by, light keeps to a cone, where its mean way is 1.2 times as long as the straight one. What the side mirrors goes flatter: 3 times.
+static void deep(instance_acceleration_structure scene,Hit h,device const Instance& glass,thread float3& kept,thread float3& again) {
+ if(!as_type<uint>(glass.emission.w)) return;
+ intersector<triangle_data,instancing> q;
+ q.assume_geometry_type(geometry_type::triangle);
+ auto up=q.intersect(ray(h.p+h.n*0.0002f,h.n.y>-0.2f ? float3(0,1,0) : h.n,0.0002f,NOTHING),scene,SOLID);
+ float far=up.type==intersection_type::none ? 0 : up.distance;
+ kept=absorbed(glass,1.2f*far); again=absorbed(glass,6*far);
+}
 // What the viewport shows of a point: `fine` is how much of the floor's grid a pixel covers. The last number is less than 1 where the pixel shows only some of the
 // ways that light takes through frost: 0.5 where it needs the mean of those around it in full.
 static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE_PARAMS) {
@@ -2243,6 +2331,7 @@ static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE
  Mat m=material(objects[id],maps[id],hit,width/max(0.15f,abs(dot(hit.n,view))),pixels);
  if(LAYERED) glance(m,hit,view,width,0,0,c,objects,maps,steps,memory);
  stain(m,hit.p,width,width,objects[id],c);
+ if(c.traces.y) { rained(m,hit,view,width,objects[id].state.w,c); n=hit.n; }
  uint4 flags=objects[id].flags;
  if(f.counts.z==2) return float4((LAYERED ? m.n : n)*0.5f+0.5f,1);
  if(f.counts.z==4) { m={float3(0.6f),float3(0),0.6f,0,0,1.5f}; m.n=n; m.t=tangent(n); }
@@ -2294,7 +2383,7 @@ static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE
    float blur=spread(m.frost), past=0, wide=0;
    bool leaving=false, split=false, filled=true;
    frosty=blur>0;
-   float3 seen=0, sky=0, dim=1, leaves=0;
+   float3 seen=0, sky=0, dim=1, leaves=0, tint=1;
    Refracted r, out;
    r.d=-view;
    pass(r,hit,m.ior);
@@ -2312,7 +2401,13 @@ static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE
     bool ends=false;
     for(uint side=0;side<GLASS_SIDES;side++) {
      Landing at;
+     bool within=r.edge.place==WITHIN;
      bool found=next(r,LAYERED && leaving,b,at,WORLD);
+     if(within && found) {
+      float3 kept=absorbed(objects[TURNED ? owner(r.edge.own,copies) : r.edge.own],distance(r.o,b.p));
+      left*=kept;
+      if(!side && !way) tint=kept;
+     }
      if(LAYERED && leaving) {
       if(!found) { split=true; break; }
       // What the glass stands on is as sharp behind it as it is, by one way.
@@ -2331,6 +2426,7 @@ static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE
       if(LAYERED && ends && c.memory.w) glance(k,b,-r.d,2*broad,0,MIRRORED,c,objects,maps,steps,memory);
       else if(LAYERED && cover(k,b,maps,steps)) lay(k,b,objects[b.id],maps,steps+maps[b.id].span.y,axes(b,objects[b.id],maps));
       stain(k,b.p,width,width,objects[b.id],c);
+      if(c.traces.y) rained(k,b,r.d,width,objects[b.id].state.w,c);
      }
      if(ends) break;
      onward(r,b,k,shown,left,c,pixels);
@@ -2354,15 +2450,17 @@ static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE
     if(ends) {
      k.trans=0;
      // Much of what a rough thing sends out within the glass is mirrored by the near side, and scattered again.
-     float out=0.91f/(m.ior*m.ior);
-     if(filled) k.albedo*=mix(out/(1-(1-out)*k.albedo),float3(1),k.metal);
+     float out=(0.91f+0.14f*(1.5f-m.ior))/(m.ior*m.ior);
+     float3 kept=1, again=1;
+     if(filled && r.edge.place==WITHIN) deep(scene,b,objects[TURNED ? owner(r.edge.own,copies) : r.edge.own],kept,again);
+     if(filled) k.albedo*=mix(out/(1-(1-out)*again*k.albedo),float3(1),k.metal);
      Portions s=portions(k,b.n,-r.d);
      if(filled) s.shine*=mix(1.f,out,softness(k.rough)*(1-k.metal));
      // Chrome in there mirrors what stands around it too. A floor shows so little of that that it goes without.
-     float3 kept=s.shine*(1-k.rough*k.rough)+s.coat;
-     Mirrored within=mirrored(b,k,-r.d,width+c.look.y*away,split ? 0 : 0.5f*max3(kept.x,kept.y,kept.z),false,false,square,things,SHADE);
+     float3 mirrors=s.shine*(1-k.rough*k.rough)+s.coat;
+     Mirrored within=mirrored(b,k,-r.d,width+c.look.y*away,split ? 0 : 0.5f*max3(mirrors.x,mirrors.y,mirrors.z),false,false,square,things,SHADE);
      things.looks=split ? 1 : 9; things.first=split ? 4*(way-1)+square.x : 0;
-     shown+=left*(k.emission+direct(scene,f,b,k,-r.d,c,seed,true,false,false,0,things)+scattered(k,LAYERED ? k.n : b.n,c,pixels)*s.dull+within.blurred*s.shine+within.sharp*s.coat);
+     shown+=left*(k.emission+direct(scene,f,b,k,-r.d,c,seed,true,false,false,0,things)+kept*scattered(k,LAYERED ? k.n : b.n,c,pixels)*s.dull+within.blurred*s.shine+within.sharp*s.coat);
      left=0;
     }
     float across=blur*(ends ? away-past : NOTHING);
@@ -2377,6 +2475,8 @@ static float4 light(Hit hit,float3 view,float2 fine,uint2 square,uint open,SHADE
     col+=there.blurred*(less.shine-shows.shine)*(clear*under);
     shows.through=less.through;
    }
+   // What the far side mirrors has gone through the glass twice.
+   else if(any(tint<1)) col+=there.blurred*(portions(m,n,view,true).shine-shows.shine)*((1-tint*tint)*clear*under);
    col+=seen*shows.through;
   }
  }
@@ -2398,6 +2498,49 @@ kernel void studioBlend(constant Config& c [[buffer(9)]],texture2d<float,access:
  }
  float3 mean=mix(undisplay(own.xyz,c.optical.x,c.look.x),sum.xyz/sum.w,2*(1-own.w));
  picture.write(float4(display(mean,c.optical.x,c.look.x),1),at);
+}
+
+// How a ball bends light: on its way out as much as on its way in.
+static float3 bent(float3 d,float3 n,float ior) {
+ float3 in=refract(d,n,1/ior);
+ return normalize(2*dot(in,d)*in-d);
+}
+// The next falling drop on a way, or false. `near` is how far that has been followed. A drop is met where light goes in.
+static bool droplet(instance_acceleration_structure scene,float3 o,float3 d,float far,thread float& near,thread Hit& h,device const Vertex* v,device const Instance* objects,device const uint* indices,
+ device const Maps* maps,device const Images& pixels,device const uint* parts,device const Rest* rests,device const float4* copies) {
+ for(uint i=0;i<16;i++) {
+  if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies,near,0.001f,FINE)) return false;
+  float at=distance(o,h.p);
+  if(at>=far) return false;
+  near=at+0.0001f;
+  if(h.front) return true;
+ }
+ return false;
+}
+constant uint DROPS=4;
+// Puts the drops before what a pixel of the viewport shows. Each lets through what does not go by it: that is followed to the first thing behind.
+static float3 falling(float3 shown,float3 o,float3 d,float far,uint2 square,SHADE_PARAMS) {
+ float near=0.0002f, left=1;
+ float3 sum=0;
+ for(uint i=0;i<DROPS;i++) {
+  Hit h;
+  if(!droplet(scene,o,d,far,near,h,v,objects,indices,maps,pixels,parts,rests,copies)) break;
+  float width=c.look.y*near+c.look.z;
+  Mat m=material(objects[h.id],maps[h.id],h,width,pixels);
+  float3 on=bent(d,h.n,m.ior);
+  float back=fresnel(F0(m),-dot(d,h.n)).x;
+  Things things={v,objects,indices,maps,parts,copies,3,3};
+  m.n=h.n; m.t=tangent(h.n);
+  Mirrored before=mirrored(h,m,-d,width,1,true,false,square,things,SHADE);
+  float3 col=back*(before.far<NOTHING ? before.blurred : env(reflect(d,h.n),c,pixels));
+  // As a mirror would have to stand for light to go there.
+  h.n=normalize(on-d+0.0001f*tangent(d)); m.n=h.n; m.t=tangent(h.n);
+  Mirrored behind=mirrored(h,m,-d,width,1,true,false,square,things,SHADE);
+  col+=(1-back)*((behind.far<NOTHING ? behind.blurred : env(on,c,pixels))+intersectLights(f,h.p,on,behind.far,-1,2*NOTHING));
+  sum+=left*saturate(h.uv.x)*col;
+  left*=1-saturate(h.uv.x);
+ }
+ return sum+left*shown;
 }
 
 // MARK: Relief. A surface with relief is cut into triangles of an even size and each point moves by
@@ -2652,19 +2795,34 @@ fragment float4 studioMeshShade(ShadedSurface s [[stage_in]], STUDIO_ARGS, devic
 struct Sight { float4 color [[color(0)]]; float depth [[depth(any)]]; };
 struct Whole { float4 position [[position]]; };
 vertex Whole studioWhole(uint id [[vertex_id]]) { return {float4(id==1 ? 3 : -1,id==2 ? 3 : -1,0,1)}; }
+constant float3 BACKDROP=float3(0.115f,0.14f,0.18f);
+static float4 veiled(float4 shown,float3 o,float3 d,float far,uint2 square,SHADE_PARAMS) {
+ return !GLASSY || !c.traces.z ? shown : float4(display(falling(undisplay(shown.xyz,c.optical.x,c.look.x),o,d,far,square,SHADE),c.optical.x,c.look.x),shown.w);
+}
 fragment Sight studioSight(Whole at [[stage_in]],STUDIO_ARGS,device const uint4* memory [[buffer(12)]]) {
  float3 o,d;
  sightline(at.position.xy/c.screen.xy,f,c,o,d);
  Hit h;
- if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies)) { discard_fragment(); return {float4(0),1}; }
+ uint2 square=studio::square(uint2(at.position.xy));
+ if(!trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies)) {
+  if(!c.traces.z) discard_fragment();
+  return {veiled(float4(BACKDROP,1),o,d,NOTHING,square,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory),1};
+ }
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
  float4 clip=f.vp*float4(h.p,1);
- return {light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),square(uint2(at.position.xy)),0,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory),saturate(clip.z/clip.w)};
+ float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),square,0,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory);
+ return {veiled(shown,o,d,distance(o,h.p),square,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory),saturate(clip.z/clip.w)};
 }
 
 // The viewport of a scene with relief. Its triangles are about as small as a pixel, and drawing them
 // would shade every pixel several times. A ray finds the one point that shows.
+// Puts the triangles of water among those of the scene. from: the number of its first point there, and of its first corner.
+kernel void pourPoints(device Vertex* v [[buffer(0)]],constant uint4& from [[buffer(1)]],device const Vertex* points [[buffer(2)]],uint i [[thread_position_in_grid]]) { v[from.x+i]=points[i]; }
+kernel void pourFaces(constant uint4& from [[buffer(1)]],device const uint* corners [[buffer(3)]],device uint* indices [[buffer(4)]],uint i [[thread_position_in_grid]]) {
+ indices[from.y+i]=from.x+corners[i];
+}
+
 kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],texture2d<float,access::write> output [[texture(0)]],uint2 xy [[thread_position_in_grid]]) {
  float3 o,d;
  sightline((float2(xy)+0.5f)/float2(output.get_width(),output.get_height()),f,c,o,d);
@@ -2680,7 +2838,7 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
   }
  }
  if(!found) {
-  float3 none=float3(0.115f,0.14f,0.18f);
+  float3 none=veiled(float4(BACKDROP,1),o,d,NOTHING,square(xy),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory).xyz;
   if(AIRY) none=behind(crosses(c.volumes,c.clouds.x,o,d,NOTHING,c.look.z,c.look.y),none,c);
   output.write(float4(none,1),xy);
   return;
@@ -2689,6 +2847,7 @@ kernel void studioView(STUDIO_ARGS,device const uint4* memory [[buffer(12)]],tex
  float3 view=normalize(f.camera.xyz-h.p);
  float width=c.look.y*distance(f.camera.xyz,h.p)+c.look.z;
  float4 shown=light(h,view,max(width/max(0.05f,abs(dot(h.n,view))),0.0001f),square(xy),0,v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory);
+ shown=veiled(shown,o,d,distance(o,h.p),square(xy),v,f,objects,scene,indices,c,maps,pixels,steps,parts,rests,copies,memory);
  if(AIRY) shown.xyz=behind(crosses(c.volumes,c.clouds.x,o,d,distance(o,h.p),c.look.z,c.look.y),shown.xyz,c);
  output.write(shown,xy);
 }
@@ -3398,6 +3557,18 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
  float blur=0;
  bool glint=false;
  Pass pass={0,-1,0,true};
+ // A falling drop is met as often as it is there while the shutter is open.
+ if(GLASSY && c.traces.z) {
+  Hit first, h;
+  float near=0.0002f, far=trace(scene,o,d,first,v,objects,indices,maps,pixels,parts,rests,copies) ? distance(o,first.p) : NOTHING;
+  while(droplet(scene,o,d,far,near,h,v,objects,indices,maps,pixels,parts,rests,copies)) {
+   if(random(seed)>=h.uv.x) continue;
+   Mat m=material(objects[h.id],maps[h.id],h,width,pixels);
+   d=random(seed)<fresnel(F0(m),-dot(d,h.n)).x ? reflect(d,h.n) : bent(d,h.n,m.ior);
+   o=h.p; panes=1;
+   break;
+  }
+ }
  for(uint bounce=0;bounce<c.sampleInfo.y;bounce++) {
    Hit h;
    Strand s;
@@ -3407,7 +3578,11 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
    float near=GLASSY && side.place==WITHIN ? 0 : DEEP || HAIRY ? least : 0.00015f;
    bool found=touching || (HAIRY ? traceHair(scene,o,d,h,s,tuft,v,objects,indices,maps,pixels,parts,rests,copies,c.hair,near)
                                  : trace(scene,o,d,h,v,objects,indices,maps,pixels,parts,rests,copies,near));
-   if(GLASSY && found && !tuft) inside(scene,side,d,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
+   if(GLASSY && found && !tuft) {
+     inside(scene,side,d,h,at,v,objects,indices,maps,pixels,parts,rests,copies);
+     // Either it started in there, or it comes from something in there to the side that it leaves by.
+     if(side.place==WITHIN || !h.front) weight*=absorbed(objects[side.place!=WITHIN ? h.id : TURNED ? owner(side.own,copies) : side.own],distance(o,h.p));
+   }
    // What the light meets here lies on the glass that it has left, or is that glass again.
    Place before=touching ? side.place : ELSEWHERE;
    side.place=ELSEWHERE;
@@ -3489,7 +3664,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
      bounce--;
      continue;
    }
-   if(LAYERED || PICTURED || BURNING || c.traces.x) width+=spread*distance(o,h.p);
+   if(LAYERED || PICTURED || BURNING || any(c.traces.xy!=0)) width+=spread*distance(o,h.p);
    Mat m=material(objects[h.id],maps[h.id],h,width,pixels);
    float3 n=h.n, view=-d;
    bool dived=false, glass=false, through=false;
@@ -3499,6 +3674,7 @@ kernel void studioPath(STUDIO_ARGS,device float4* mean [[buffer(12)]],constant u
      if(SOFT && (bounce>2 || !h.front)) m.sub=0;
    }
    stain(m,h.p,max(width,0.012f),width,objects[h.id],c);
+   if(c.traces.y) { rained(m,h,d,width,objects[h.id].state.w,c); n=h.n; }
    // Something that touches the glass above it starts below that.
    Edge under=side;
    if(before==LEAVING) under.place=UNDER;
@@ -3684,12 +3860,13 @@ kernel void studioGuides(STUDIO_ARGS, device const float4* mean [[buffer(12)]],
      n=s.side; albedo=tint*exp(-2.5f*sqrt(absorbs(c.hair[s.set],s.hair))); gloss=tint*0.05f; rough=0.45f;
      break;
    }
-   if(LAYERED || PICTURED || BURNING || c.traces.x) width+=c.look.y*distance(o,hit.p);
+   if(LAYERED || PICTURED || BURNING || any(c.traces.xy!=0)) width+=c.look.y*distance(o,hit.p);
    Mat m=material(objects[hit.id],maps[hit.id],hit,width,pixels);
    if(LAYERED) {
      dress(m,hit,-d,width,2,false,seed,v,objects,scene,indices,maps,pixels,steps,parts,rests,copies);
    }
    stain(m,hit.p,max(width,0.012f),width,objects[hit.id],c);
+   if(c.traces.y) rained(m,hit,d,width,objects[hit.id].state.w,c);
    if(!through) { float4 p=f.vp*float4(hit.p,1); z=saturate(p.z/p.w); }
    n=LAYERED ? m.n : hit.n; albedo=tint*m.albedo*(1-m.metal); gloss=tint*F0(m); rough=m.rough;
    if(SOFT && m.fuzz>0) {

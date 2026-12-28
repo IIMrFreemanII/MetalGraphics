@@ -31,6 +31,16 @@ private func file(_ base64: String) -> Data { Data(base64Encoded: base64)! }
   #expect(try PictureFile.colors(rgba).bytes == [200, 100, 50, 255, 1, 2, 3, 255])
 }
 
+@Test func howMuchIsThere() throws {
+  // How solid each point is, and of a picture that is solid all over how bright, as in a mask.
+  #expect(try PictureFile.cover(rgba).bytes == [128, 0])
+  #expect(try PictureFile.isClear(rgba))
+  #expect(try PictureFile.cover(grey).bytes == PictureFile.numbers(grey).bytes)
+  #expect(try PictureFile.cover(rgb).bytes == [255, 0, 0, 10, 40, 200])
+  #expect(try PictureFile.isClear(rgb) == false)
+  #expect(try PictureFile.isClear(jpeg) == false)
+}
+
 @Test func aGreyFile() throws {
   let colors = try PictureFile.colors(grey), numbers = try PictureFile.numbers(grey)
   #expect(colors.bytes == [0, 64, 128, 192, 255, 7].flatMap { [$0, $0, $0, 255] })

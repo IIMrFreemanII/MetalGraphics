@@ -11,7 +11,7 @@ public struct MaterialStep: Hashable, Sendable {
 extension SceneMaterial {
   /// The look as the shader runs it, for a path tracer elsewhere: two rows for the whole surface, then what works out its look, then what works out
   /// its height. Each of these two begins with its constants, and `surface` and `height` hold how many there are, and how many rows of steps shifted by 16.
-  /// Nil for a plain one, whose numbers say it all.
+  /// Nil for a plain one, whose numbers say it all. With `SurfaceLayers` five more rows follow, and the flag 16 of the first one says so.
   ///
   /// `driven` holds what controls have set, as `SceneObject.driven` does. `pictures` says what number each picture has there, by its `id` and counted from 1. One
   /// that has none is as even as its average.
@@ -23,7 +23,7 @@ extension SceneMaterial {
         return .init(node.id, .vector, value: image.role == .normal ? .zero : image.average)
       })
     }
-    return try SurfaceKey(even, driven)?.program(pictures)
+    return try SurfaceKey(even, driven, layers: true)?.program(pictures)
   }
 }
 
@@ -37,13 +37,16 @@ struct SurfaceKey: Hashable {
   let sheen, sheenRoughness, subsurface: Float
   let sheenColor, reach: SIMD3<Float>
   let relief: MaterialRelief?
+  /// Nil for Metal, and for what has none.
+  let layers: SurfaceLayers?
 
-  /// `driven` holds what controls have set of the graph's `driven` nodes.
-  init?(_ m: SceneMaterial, _ driven: [String: Float]? = nil) {
+  /// `driven` holds what controls have set of the graph's `driven` nodes. Without `layers` it is what Metal draws of it.
+  init?(_ m: SceneMaterial, _ driven: [String: Float]? = nil, layers layered: Bool = false) {
     let patterned = m.graph?.isPatterned == true
-    guard patterned || m.relief != nil || (m.coat ?? 0) > 0 || (m.anisotropy ?? 0) > 0 || (m.transmissionRoughness ?? 0) > 0
+    layers = layered && m.hasLayers ? m.layers ?? SurfaceLayers() : nil
+    guard patterned || layers != nil || m.relief != nil || (m.coat ?? 0) > 0 || (m.anisotropy ?? 0) > 0 || (m.transmissionRoughness ?? 0) > 0
       || (m.sheen ?? 0) > 0 || (m.subsurface ?? 0) > 0 else { return nil }
-    graph = patterned ? m.graph?.driven(by: driven) : nil
+    graph = patterned ? (layered ? m.graph : m.graph?.withoutLayers)?.driven(by: driven) : nil
     coat = m.coat ?? 0
     coatRoughness = m.coatRoughness ?? 0.03
     anisotropy = m.anisotropy ?? 0
@@ -89,9 +92,11 @@ struct SurfaceKey: Hashable {
     if sheen > 0 || subsurface > 0 { steps[0].code.y = 2 }
     if transmissionRoughness > 0 { steps[0].code.y |= 8 }
     if let relief { steps[1].data.w = try relief.reach(graph).gain }
-    guard let graph else { return (steps, 0, 0) }
+    let last = layers?.rows ?? []
+    if layers != nil { steps[0].code.y |= 16 }
+    guard let graph else { return (steps + last, 0, 0) }
     let compiler = try MaterialCompiler(graph, pictures)
-    let surface = try compiler.surface(), height = try compiler.height()
+    let surface = try compiler.surface(), height = try compiler.height(), opacity = try compiler.opacity()
     // Bit 0: what varies does not fit one remembered point. Bit 1: it is cloth or skin. Bit 2: how much light it lets through varies.
     // Bit 3: it may be frosted.
     let fuzzy = compiler.drives(["sheen", "sheenRoughness", "subsurface"])
@@ -101,8 +106,12 @@ struct SurfaceKey: Hashable {
     if compiler.drives(["transmissionRoughness"]) { steps[0].code.y |= 8 }
     // Its z is the number of the table that says what its bumps lose with distance (`BumpFades`).
     steps[0].code.w = compiler.drives(["normal"]) ? 1 : 0
-    steps += surface.constants + surface.steps + height.constants + height.steps
+    steps += surface.constants + surface.steps + height.constants + height.steps + last
     func counts(_ p: MaterialCompiler.Part) -> UInt32 { UInt32(p.constants.count) | UInt32(p.steps.count) << 16 }
+    if !opacity.steps.isEmpty {
+      steps[0].code.y |= 32
+      steps += [MaterialStep(code: [counts(opacity), 0, 0, 0], data: .zero)] + opacity.constants + opacity.steps
+    }
     return (steps, counts(surface), counts(height))
   }
 }
@@ -232,7 +241,7 @@ private struct MaterialCompiler {
     self.moved = moved
   }
 
-  /// The order of `Socket` in the shader.
+  /// The order of `Socket` in the shader. The height follows, and then those of `SurfaceLayers`.
   private static let order = [
     "baseColor", "roughness", "metallic", "emission", "strength", "transmission", "ior", "coat", "coatRoughness",
     "anisotropy", "transmissionRoughness", "normal", "sheen", "sheenRoughness", "subsurface",
@@ -245,14 +254,19 @@ private struct MaterialCompiler {
   }
   func surface() throws -> Part {
     var varied = [String: Bool]()
-    let links = Self.order.enumerated().compactMap { i, name in
-      surfaceNode.inputs[name].flatMap { moved.contains($0) || varies($0, &varied) ? (i, $0) : nil }
+    let sockets = Self.order.enumerated().map { ($0.element, $0.offset) } + SurfaceLayers.sockets.filter(\.isInRows).map { ($0.name, $0.number) }
+    let links = sockets.compactMap { name, number in
+      surfaceNode.inputs[name].flatMap { moved.contains($0) || varies($0, &varied) ? (number, $0) : nil }
     }
     return try steps(links, masks: true)
   }
-  func height() throws -> Part {
+  func height() throws -> Part { try alone("height") }
+  /// How much of the surface is there. What controls move of it counts too.
+  func opacity() throws -> Part { try alone("opacity", orDriven: true) }
+  /// A part that works out one number.
+  private func alone(_ socket: String, orDriven: Bool = false) throws -> Part {
     var varied = [String: Bool]()
-    guard let id = surfaceNode.inputs["height"], varies(id, &varied) else { return ([], []) }
+    guard let id = surfaceNode.inputs[socket], varies(id, &varied) || orDriven && moved.contains(id) else { return ([], []) }
     return try steps([(Self.order.count, id)], masks: false)
   }
 
@@ -529,7 +543,10 @@ extension MaterialGraph {
     let patterned = isPatterned
     for (socket, input) in bsdf.inputs {
       var v = try Self.typical(input, table, &memo)
-      if patterned && !["strength", "ior", "height", "normal"].contains(socket) { v = simd_clamp(v, .zero, .one) }
+      let layer = SurfaceLayers.named[socket]
+      if patterned && !["strength", "ior", "height", "normal"].contains(socket) {
+        v = layer.map { simd_clamp(v, SIMD3(repeating: $0.range.lowerBound), SIMD3(repeating: $0.range.upperBound)) } ?? simd_clamp(v, .zero, .one)
+      }
       switch socket {
       case "baseColor": m.baseColor = v
       case "roughness": m.roughness = v.x
@@ -546,11 +563,15 @@ extension MaterialGraph {
       case "sheenRoughness": m.sheenRoughness = v.x
       case "subsurface": m.subsurface = v.x
       case "height", "normal": break
+      case _ where layer != nil: m.layers = m.layers ?? SurfaceLayers(); m.layers![socket] = v
       default: throw invalid
       }
     }
     guard memo.count + 2 == nodes.count, m.isValid else { throw invalid }
-    if patterned { _ = try SurfaceKey(m)?.program() }
+    if patterned {
+      _ = try SurfaceKey(m)?.program()
+      if feedsLayers || m.hasLayers { _ = try SurfaceKey(m, layers: true)?.program() }
+    }
     return m
   }
 }

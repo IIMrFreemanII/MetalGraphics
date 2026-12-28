@@ -10,8 +10,8 @@ using namespace metal::raytracing;
 namespace studio {
 // Set for a scene with hair, in the path tracer.
 constant bool HAIRY [[function_constant(4)]];
-// What a ray for solid things meets.
-constant uint SOLID = HAIRY ? 1u : 0xFFu;
+// What rays meet: things, hair and falling drops, or things and hair.
+constant uint SOLID = 1, FINE = 4, FIRM = 3;
 constant uint HAIR_BOUNCES = 32;
 
 // Hair `i` has `stride` points from `i*stride` on: one before its root, those it goes through, one after its tip.
@@ -89,12 +89,12 @@ static uint between(instance_acceleration_structure scene,float3 o,float3 d,floa
  if(HAIRY) {
   HairRay q=hairRay();
   q.accept_any_intersection(true);
-  auto h=q.intersect(ray(o,d,near,far),scene,0xFF);
+  auto h=q.intersect(ray(o,d,near,far),scene,FIRM);
   return h.type==intersection_type::none ? ~0u : h.user_instance_id+h.geometry_id;
  }
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle); q.accept_any_intersection(true);
- auto h=q.intersect(ray(o,d,near,far),scene,0xFF);
+ auto h=q.intersect(ray(o,d,near,far),scene,FIRM);
  return h.type==intersection_type::none ? ~0u : h.user_instance_id+h.geometry_id;
 }
 // Whether anything stands between a point and a light.
@@ -102,10 +102,10 @@ static bool shadowed(instance_acceleration_structure scene,float3 o,float3 d,flo
  if(HAIRY) {
   HairRay q=hairRay();
   q.accept_any_intersection(true);
-  return q.intersect(ray(o,d,near,far),scene,0xFF).type!=intersection_type::none;
+  return q.intersect(ray(o,d,near,far),scene,FIRM).type!=intersection_type::none;
  }
  intersector<triangle_data,instancing> q;
  q.assume_geometry_type(geometry_type::triangle); q.accept_any_intersection(true);
- return q.intersect(ray(o,d,near,far),scene,0xFF).type!=intersection_type::none;
+ return q.intersect(ray(o,d,near,far),scene,FIRM).type!=intersection_type::none;
 }
 }

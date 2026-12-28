@@ -108,6 +108,15 @@ An assembly may hold a `Machine { … }`: gears, cranks, springs, clutches and c
 
 `MetalGraphicsHair` holds hair as data and makes it from a graph of nodes (`GroomGraph`, `GroomCook`, `Shaders/Groom.metal`; the graph itself is `MetalGraphicsNodes`), moves it along a timeline (`HairMotion`, `Shaders/HairSolver.metal`, in Swift too: `HairKernel`), and draws nothing; `MetalGraphicsRendering` traces it (`Shaders/HairFibre.h`, `Shaders/Hair.h`, `SceneHair`) and grows it on objects (`SceneGroom`, `GroomRoom`). A scene without hair must keep its pictures bit for bit, and the same groom must give the same bits. Guide, measurements: `docs/Hair.md`. A change to it runs `python3 Tools/test.py MetalGraphicsHairTests MetalGraphicsRenderingTests.HairTracingTests MetalGraphicsRenderingTests.SceneGroomTests`, and to `Studio.metal` or `SceneGPU` also `MetalGraphicsRenderingTests`.
 
+## Skies and lamps
+
+`StudioWorld` lights a scene from all sides: a picture, or one that is worked out from a few numbers (`MadeSky`: `StudioSky`, soft boxes; `DaySky` in `MetalGraphicsEffects`, the sky by the hour with the light of its sun). `SceneLight.angle` and `radius` give a lamp a size, `StudioWorld.backdrop` is what only a camera sees, `StudioWorld.mist` haze, mist or fog over the whole scene; Metal draws none of them yet and names them. Scenes without them are saved as before. Guide, checks, limits: `docs/Skies.md`. A change to it runs `python3 Tools/test.py MetalGraphicsEffectsTests.DaySkyTests MetalGraphicsRenderingTests.MadeSkyTests MetalGraphicsRenderingTests.SceneTests`.
+
+## Surfaces with layers
+
+`SurfaceLayers` adds coloured varnish, flakes, thin films, a second shine, clay, what is in glass (its depth, thin sheets, parted colours) and holes to a material, most with a socket of its name; only the path tracer on NVIDIA GPUs draws them, Metal leaves them out and its pictures stay bit for bit.
+Guide, ranges, files: `docs/Surfaces.md`. A change to it runs `python3 Tools/test.py MetalGraphicsRenderingTests.SurfaceLayersTests MetalGraphicsRenderingTests.FilledAndHoledTests MetalGraphicsRenderingTests.LayeredPresetTests MetalGraphicsRenderingTests.MaterialSurfaceTests MetalGraphicsRenderingTests.ClothAndSkinTests`.
+
 ## Varnish, water and glass
 
 The viewport (`light()` in `Studio.metal`) shows coats and glass within about 10% of a still (`studioPath`), judged by the light of large surfaces from above and at a flat angle. A scene without coats, glass and patterns must keep its pictures bit for bit. How, measurements, costs, limits: `docs/CoatsAndGlass.md`. A change to either runs `python3 Tools/test.py MetalGraphicsRenderingTests`.

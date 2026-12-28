@@ -223,12 +223,111 @@ extension SceneImage {
 }
 
 public struct StudioWorld: Codable, Equatable, Sendable {
-  public var image: SceneImage?
+  /// The picture behind the camera. Setting it takes a made sky away.
+  public var image: SceneImage? { didSet { made = nil } }
   public var strength: Float
   public var rotation: Float
+  /// What `image` is worked out from when it is from no file.
+  public private(set) var made: MadeSky?
+  /// What only the camera sees behind the scene, in the sky's place.
+  public var backdrop: Backdrop?
+  /// Haze, mist or fog that lies over the whole scene. Drawn by the path tracer on NVIDIA GPUs only.
+  public var mist: Mist?
+
+  public struct Backdrop: Codable, Equatable, Sendable {
+    /// Display sRGB 0...1 at the lower and the upper edge of the picture.
+    public var bottom, top: SIMD3<Float>
+    /// 0...10000.
+    public var strength: Float
+    public init(bottom: SIMD3<Float>, top: SIMD3<Float>, strength: Float = 1) { (self.bottom, self.top, self.strength) = (bottom, top, strength) }
+
+    private enum CodingKeys: String, CodingKey { case bottom, top, strength }
+    public init(from decoder: any Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      self.init(
+        bottom: try c.decode(SIMD3<Float>.self, forKey: .bottom), top: try c.decode(SIMD3<Float>.self, forKey: .top),
+        strength: try c.decodeIfPresent(Float.self, forKey: .strength) ?? 1)
+    }
+    var isValid: Bool {
+      [bottom, top].allSatisfy { $0.isFiniteVector && $0.min() >= 0 && $0.max() <= 1 } && (0...10000).contains(strength)
+    }
+  }
+
+  /// Drops of water in the air, or dust: thickest at the ground, thinner further up.
+  public struct Mist: Codable, Equatable, Sendable {
+    /// How far one can see where it is thickest, in metres: from so far away a twentieth of a thing's light still gets here. 0.1...1000000.
+    public var distance: Float
+    /// Up to this height it is equally thick.
+    public var base: Float
+    /// So many metres further up a bit more than a third of it is left. Nil: 0.15 of the distance. 0.01...1000000.
+    public var height: Float?
+    /// Display sRGB 0...1: what a drop throws on of the light that falls on it. Water takes hardly any away, dust some of the blue.
+    public var color: SIMD3<Float>
+    /// How wide its drops are, in thousandths of a millimetre: 1 or 2 for haze, 10 for fog. The larger, the more light goes on almost as it came. 0.1...50.
+    public var drops: Float
+
+    public init(distance: Float = 100, base: Float = 0, height: Float? = nil, color: SIMD3<Float> = .one, drops: Float = 2) {
+      (self.distance, self.base, self.height, self.color, self.drops) = (distance, base, height, color, drops)
+    }
+    /// How much of the light a metre takes away where it is thickest: from e of it, one is left after 1 / density metres.
+    public var density: Float { 3 / distance }
+    /// `height`, or what is usual for the distance.
+    public var fade: Float { height ?? max(0.15 * distance, 0.01) }
+
+    private enum CodingKeys: String, CodingKey { case distance, base, height, color, drops }
+    public init(from decoder: any Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self), usual = Self()
+      self.init(
+        distance: try c.decode(Float.self, forKey: .distance), base: try c.decodeIfPresent(Float.self, forKey: .base) ?? usual.base, height: try c.decodeIfPresent(Float.self, forKey: .height),
+        color: try c.decodeIfPresent(SIMD3<Float>.self, forKey: .color) ?? usual.color, drops: try c.decodeIfPresent(Float.self, forKey: .drops) ?? usual.drops)
+    }
+    /// What is wrong with its numbers, or nil.
+    public var problem: String? {
+      if !(0.1...1_000_000).contains(distance) { return "distance must be in 0.1...1000000 metres." }
+      if !(-1_000_000...1_000_000).contains(base) { return "base must be in -1000000...1000000 metres." }
+      if let height, !(0.01...1_000_000).contains(height) { return "height must be in 0.01...1000000 metres." }
+      if !color.isFiniteVector || color.min() < 0 || color.max() > 1 { return "color must have components in 0...1." }
+      return (0.1...50).contains(drops) ? nil : "drops must be in 0.1...50 thousandths of a millimetre."
+    }
+  }
+
   public init(image: SceneImage? = nil, strength: Float = 1, rotation: Float = 0) {
     self.image = image
     self.strength = strength
     self.rotation = rotation
+  }
+
+  /// Works out the sky's picture. Strength, rotation, backdrop and mist stay.
+  public mutating func make(_ sky: MadeSky) throws {
+    image = try sky.picture()
+    made = sky
+  }
+  /// The picture of a file, in place of a made sky.
+  public mutating func show(_ image: SceneImage?) { self.image = image }
+
+  /// A made picture is the same when what it is made from is.
+  public static func == (a: Self, b: Self) -> Bool {
+    a.strength == b.strength && a.rotation == b.rotation && a.made == b.made && a.backdrop == b.backdrop && a.mist == b.mist && (a.made != nil || a.image == b.image)
+  }
+
+  private enum CodingKeys: String, CodingKey { case image, strength, rotation, made, backdrop, mist }
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let made = try c.decodeIfPresent(MadeSky.self, forKey: .made)
+    self.init(
+      image: made == nil ? try c.decodeIfPresent(SceneImage.self, forKey: .image) : nil,
+      strength: try c.decode(Float.self, forKey: .strength), rotation: try c.decode(Float.self, forKey: .rotation))
+    if let made { try make(made) }
+    backdrop = try c.decodeIfPresent(Backdrop.self, forKey: .backdrop)
+    mist = try c.decodeIfPresent(Mist.self, forKey: .mist)
+  }
+  public func encode(to encoder: any Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    if made == nil { try c.encodeIfPresent(image, forKey: .image) }
+    try c.encode(strength, forKey: .strength)
+    try c.encode(rotation, forKey: .rotation)
+    try c.encodeIfPresent(made, forKey: .made)
+    try c.encodeIfPresent(backdrop, forKey: .backdrop)
+    try c.encodeIfPresent(mist, forKey: .mist)
   }
 }

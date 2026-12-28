@@ -135,6 +135,8 @@ private final class FrameSlot: @unchecked Sendable {
   var config: (any MTLBuffer)?
   /// The trails of marks that the scene shows.
   var trails: (any MTLBuffer)?
+  /// What rain leaves: `WetUniform`, then its cells.
+  var wet: (any MTLBuffer)?
   /// How many surface points the frame works out.
   var newCounts: (any MTLBuffer)?
   /// The selection outline's per-pixel classes, its uniforms and its per-object classes.
@@ -215,6 +217,9 @@ private struct TimingState {
 extension StudioQuality {
   /// Those that `SceneGPU` draws. `reference` and `final` are the same to it.
   public static let offered: Set<Self> = [.reference, .final]
+}
+extension StudioSurfaces {
+  public static let offered: Set<Self> = [.plain]
 }
 
 /// Metal 4 rasterization and hardware ray-traced directional shadows. Drive one instance
@@ -321,7 +326,7 @@ public final class SceneGPU {
                             from: SIMD2<Float>, to: SIMD2<Float>, hiding hidden: Set<UUID> = []) throws -> [UUID] {
     guard !scene.objects.isEmpty, size.min() > 0 else { return [] }
     var hidden = hidden.union(scene.hiddenByOperations)
-    let (scene, owners) = scene.withCopies()
+    let (scene, owners) = whole(scene)
     for (id, owner) in owners where hidden.contains(owner) { hidden.insert(id) }
     let low = simd_max(.zero, simd_min(from, to))
     let high = simd_min(size, simd_max(from, to))
@@ -551,6 +556,45 @@ public final class SceneGPU {
     return Set(changed.map { cache.relief[$0].key })
   }
 
+  private var fluidPipelines = [any MTLComputePipelineState]()
+  /// Puts the triangles of water that has changed among those of the scene, and returns whose they are.
+  private func pour(_ scene: RenderScene, _ cache: StudioResources, _ slot: FrameSlot) throws -> Set<AssetKey> {
+    let changed = cache.fluids.filter { cache.poured[$0.key] !== scene.objects[$0.object].fluid?.mesh }
+    guard !changed.isEmpty else { return [] }
+    if fluidPipelines.isEmpty {
+      let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
+      fluidPipelines = try ["studio::pourPoints", "studio::pourFaces"].map { name in
+        let function = MTL4LibraryFunctionDescriptor()
+        (function.library, function.name) = (defaultLibrary, name)
+        let descriptor = MTL4ComputePipelineDescriptor()
+        descriptor.computeFunctionDescriptor = function
+        return try compiler.makeComputePipelineState(descriptor: descriptor)
+      }
+    }
+    let places = try sharedBuffer(changed.map { SIMD4(UInt32(cache.fluidStart + $0.points.lowerBound), UInt32(cache.spans[$0.key]!.lowerBound), 0, 0) }, device: device)
+    cache.bindGeometry(slot)
+    slot.use(places)
+    guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Water encoding failed.") }
+    defer { encoder.endEncoding() }
+    // An earlier frame may still trace the triangles that are about to go.
+    encoder.barrier(afterQueueStages: [.dispatch, .vertex, .object, .mesh, .fragment, .accelerationStructure], beforeStages: .dispatch)
+    for (i, fluid) in changed.enumerated() {
+      let mesh = scene.objects[fluid.object].fluid!.mesh
+      for (index, buffer) in [(1, places), (2, mesh.vertices), (3, mesh.indices)] {
+        slot.use(buffer)
+        slot.table.setAddress(buffer.gpuAddress + (index == 1 ? UInt64(16 * i) : 0), index: index)
+      }
+      for (pipeline, count) in zip(fluidPipelines, [mesh.vertexCount, 3 * mesh.triangleCount]) {
+        encoder.setComputePipelineState(pipeline)
+        encoder.setArgumentTable(slot.table)
+        encoder.dispatchThreads(threadsPerGrid: MTLSize(width: count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
+      }
+      cache.poured[fluid.key] = mesh
+      cache.fluidFaces[fluid.key] = mesh.triangleCount
+    }
+    return Set(changed.map(\.key))
+  }
+
   /// The points and triangles of a surface with relief as the last frame placed them, in the object's
   /// own space. Only for after the frame event signals.
   func cutSurface(_ object: UUID) -> (points: [SIMD3<Float>], normals: [SIMD3<Float>], uv: [SIMD2<Float>], indices: [UInt32])? {
@@ -702,8 +746,13 @@ public final class SceneGPU {
 
   /// Call on the render thread before drawing a changed scene. While this returns
   /// false the existing frame remains valid. Synchronous consumers can skip it.
-  public func prepareGeometry(scene: RenderScene) -> Bool {
-    let scene = scene.withCopies().scene
+  /// `hidden` as it will be drawn: water that is hidden has no triangles.
+  public func prepareGeometry(scene: RenderScene, hidden: Set<UUID> = []) -> Bool {
+    // Drops are made when a picture is drawn. Here only how much room they have counts.
+    var scene = scene
+    scene.water += scene.rain.compactMap { rains.last(of: $0, on: device) }
+    scene.rain = []
+    scene = whole(scene, but: hidden.union(scene.hiddenByOperations)).scene
     if refinement != nil && !matchesGeometry(scene) {
       refinement = nil
       // An undo may restore this cache before the replacement finishes.
@@ -783,6 +832,31 @@ public final class SceneGPU {
     guard case .success(let streams) = result else { return false }
     resources.streams = streams
     return true
+  }
+
+  /// The drops of the rain in the last pictures.
+  private var rains = RainStore()
+  /// How much room the triangles of each water have.
+  private var rooms = [UUID: FluidRoom.Size]()
+  /// The scene with its copies and its water as objects of their own.
+  private func whole(_ scene: RenderScene, but hidden: Set<UUID> = []) -> (scene: RenderScene, owners: [UUID: UUID]) {
+    guard !scene.water.isEmpty else {
+      rooms = [:]
+      return scene.withCopies()
+    }
+    var (whole, owners) = scene.withCopies(), known = [UUID: FluidRoom.Size]()
+    for water in scene.water where !hidden.contains(water.id) {
+      for (object, mesh) in water.objects() where mesh.triangleCount > 0 {
+        var object = object
+        let size = FluidRoom.Size.fitting(mesh, rooms[object.id], isFine: water.isFine)
+        object.fluid = FluidRoom(size: size, mesh: mesh)
+        known[object.id] = size
+        owners[object.id] = water.id
+        whole.objects.append(object)
+      }
+    }
+    rooms = known
+    return (whole, owners)
   }
 
   private func matchesGeometry(_ scene: RenderScene) -> Bool {
@@ -875,22 +949,26 @@ public final class SceneGPU {
     refreshPipeline()
     airs = options.shading == .lit && !scene.smoke.isEmpty ? Array(scene.smoke.lazy.filter { !options.hidden.contains($0.id) }.prefix(Self.mostAirs)) : []
     var options = options, scene = scene
-    if scene.objects.isEmpty, !airs.isEmpty {
+    if scene.objects.isEmpty, !airs.isEmpty || !scene.water.isEmpty || !scene.rain.isEmpty {
       scene.objects = [Self.nothing]
       options.hidden.insert(Self.nothing.id)
     }
     // Hair is hidden with what it grows on.
     var bald = options.hidden
     for object in scene.objects { if let groom = object.groom, options.hidden.contains(groom.on) { bald.insert(object.id) } }
+    // So is water with its effect, and copies with what they stand on: with what was hidden, not with what only stands for something else.
+    let concealed = options.hidden.union(scene.hiddenByOperations)
     // An effect shows what it makes and hair itself, not the shape that stands for them.
     for object in scene.objects where object.isStandIn { options.hidden.insert(object.id) }
     options.hidden.formUnion(scene.hiddenByOperations)
-    // Copies are hidden, selected and pointed at with the object they stand on.
+    // Copies are selected and pointed at with the object they stand on too.
     let owners: [UUID: UUID]
-    (scene, owners) = scene.withCopies()
+    scene.water = try rains.water(scene, camera, aspect: Float(pixelSize.x) / Float(pixelSize.y), live: options.studio.mode != .pathTraced, on: device)
+    scene.rain = []
+    (scene, owners) = whole(scene, but: concealed)
     var (selectedIDs, primaryIDs, hoveredIDs) = (selectedIDs, primaryIDs, hovered.map { [$0] as Set } ?? [])
     for (id, owner) in owners {
-      if options.hidden.contains(owner) { options.hidden.insert(id) }
+      if concealed.contains(owner) { options.hidden.insert(id) }
       if selectedIDs.contains(owner) || owner == selected { selectedIDs.insert(id) }
       if primaryIDs.contains(owner) || owner == selected { primaryIDs.insert(id) }
       if owner == hovered { hoveredIDs.insert(id) }
@@ -959,6 +1037,7 @@ public final class SceneGPU {
     // New batches need current skin bounds, even when the pose itself is unchanged.
     if posed || (refined && deformedVertices > 0), let cache { try deform(scene, cache, slot) }
     let recut = active ? try cache.map { cache in try timed("relief") { try cutRelief(scene, cache, slot) } } ?? [] : []
+    let poured = active ? try cache.map { cache in try pour(scene, cache, slot) } ?? [] : []
     var settings = options.studio
     settings.exposure = 0
     settings.tone = .classic
@@ -991,6 +1070,10 @@ public final class SceneGPU {
     if !recut.isEmpty {
       meshes = meshes.filter { !recut.contains($0.key) }
       batches.removeAll { $0.shapes.contains(where: recut.contains) }
+      top = nil
+    }
+    if !poured.isEmpty {
+      meshes = meshes.filter { !poured.contains($0.key) }
       top = nil
     }
     if posed && options.shading.inspection { meshes=meshes.filter{$0.key.moving == nil} }
@@ -1028,7 +1111,7 @@ public final class SceneGPU {
         }
         encoder.barrier(afterEncoderStages: .accelerationStructure, beforeEncoderStages: .accelerationStructure)
         top = try buildInstances(keys, objects: scene.objects, rigid:scene.rigidPose, meshes: meshes, batches: batches, batched: batched, hair: hairs,
-                                 hidden: options.hidden, present: present, source: sameTopology && !posed && !batchesChanged && !hiddenChanged && !hairMoved ? sceneAS : nil,
+                                 hidden: options.hidden, present: present, source: sameTopology && !posed && poured.isEmpty && !batchesChanged && !hiddenChanged && !hairMoved ? sceneAS : nil,
                                  encoder: encoder, slot: slot)
       }
     }
@@ -1110,7 +1193,7 @@ public final class SceneGPU {
       geometry.vertexStride = MemoryLayout<StudioVertex>.stride
       geometry.indexType = .uint32
       geometry.indexBuffer = bufferRange(cache.indices, offset: span.lowerBound * 4)
-      geometry.triangleCount = span.count / 3
+      geometry.triangleCount = cache.fluidFaces[shape] ?? span.count / 3
     } else { throw StudioError.invalid("Missing triangle buffers.") }
     geometry.vertexFormat = .float3
     geometry.opaque = true
@@ -1121,6 +1204,8 @@ public final class SceneGPU {
     -> any MTLAccelerationStructure {
     let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
     descriptor.geometryDescriptors = [try triangles(shape, slot: slot)]
+    // Another picture has another one.
+    if shape.fluid != nil { descriptor.usage = .preferFastBuild }
     return try encodeStructure(descriptor, source: nil, encoder: encoder, slot: slot)
   }
 
@@ -1273,7 +1358,7 @@ public final class SceneGPU {
     }
     var instances = [MTLIndirectAccelerationStructureInstanceDescriptor]()
     instances.reserveCapacity(objects.reduce(0) { $0 + ($1.mesh?.copies?.count ?? 1) })
-    func add(_ c: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>), _ user: Int, _ structure: any MTLAccelerationStructure, mask: UInt32 = 0xFF) {
+    func add(_ c: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>), _ user: Int, _ structure: any MTLAccelerationStructure, mask: UInt32 = 0x01) {
       instances.append(MTLIndirectAccelerationStructureInstanceDescriptor(
         transformationMatrix: MTLPackedFloat4x3(columns: (pack(c.0), pack(c.1), pack(c.2), pack(c.3))),
         options: .opaque, mask: mask, intersectionFunctionTableOffset: 0, userID: UInt32(user),
@@ -1297,10 +1382,10 @@ public final class SceneGPU {
       if out && !present { continue }
       let model = key.transform.matrix
       let c = model.columns
-      let copies = objects[index].mesh?.copies
+      let copies = objects[index].mesh?.copies, mask: UInt32 = out ? 0 : key.shape.fluid?.isFine == true ? 0x04 : 0x01
       if case .placed(let places) = copies {
         let first = instances.count
-        add(c, 0, meshes[key.shape]!, mask: out ? 0 : 0xFF)
+        add(c, 0, meshes[key.shape]!, mask: mask)
         instances += Array(repeating: instances[first], count: places.count - 1)
         instances.withUnsafeMutableBufferPointer {
           places.write(model, to: UnsafeMutableRawBufferPointer(rebasing: UnsafeMutableRawBufferPointer($0)[(first * Self.rayStride)...]), stride: Self.rayStride,
@@ -1310,7 +1395,7 @@ public final class SceneGPU {
       }
       for i in 0..<(copies?.count ?? 1) {
         let origin = copies.map { model * SIMD4($0[i],1) } ?? c.3
-        add((c.0, c.1, c.2, origin), index, meshes[key.shape]!, mask: out ? 0 : 0xFF)
+        add((c.0, c.1, c.2, origin), index, meshes[key.shape]!, mask: mask)
       }
     }
     // Hair is met by its own rays only, and says that it is hair.
@@ -1456,6 +1541,19 @@ public final class SceneGPU {
     }
   }
 
+  private func showWetness(_ scene: RenderScene, _ config: inout StudioConfig, _ slot: FrameSlot) throws {
+    guard let wet = scene.wetness else { return }
+    let head = MemoryLayout<WetUniform>.stride, need = head + 8 * wet.tops.heights.count
+    if (slot.wet?.length ?? 0) < need { slot.wet = device.makeBuffer(length: need, options: .storageModeShared) }
+    guard let buffer = slot.wet else { throw RenderFailure("Could not allocate the wet ground.") }
+    let (area, falls) = wet.numbers
+    let uniform = WetUniform(area: area, falls: falls, size: [UInt32(wet.tops.count.x), UInt32(wet.tops.count.y), 0, 0], cells: buffer.gpuAddress + UInt64(head))
+    buffer.contents().storeBytes(of: uniform, as: WetUniform.self)
+    wet.tops.pack(wet.depths, into: (buffer.contents() + head).assumingMemoryBound(to: SIMD2<Float>.self))
+    slot.use(buffer)
+    (config.traces.y, config.rained) = (1, buffer.gpuAddress)
+  }
+
   /// Puts what the picture of the sky gives where the shaders find it.
   private func showSkylight(_ scene: RenderScene, _ config: inout StudioConfig, _ slot: FrameSlot) throws {
     guard let image = scene.world?.image else { skylight = nil; return }
@@ -1519,7 +1617,7 @@ public final class SceneGPU {
   }
 
   private static let mostAirs = 8
-  /// Stands hidden in a scene of smoke alone, so that rays have something to miss.
+  /// Stands hidden in a scene of smoke or water alone, so that rays have something to miss.
   private static let nothing = SceneObject(shape: .plane)
   /// Puts how the skin of what burns is where the shaders find it, and says which number each of these objects has there, from 1.
   private func showCharred(_ scene: RenderScene, _ slot: FrameSlot) throws -> (which: [UUID: UInt32], at: UInt64) {
@@ -1783,9 +1881,9 @@ public final class SceneGPU {
       return Instance(model: model, normalMatrix: model.inverse.transpose,
                       color: SIMD4(material.baseColor, material.roughness),
                       params: [material.metallic, material.emissionStrength, material.transmission ?? 0, material.ior ?? 1.5],
-                      emission: SIMD4(material.emission, 0),
+                      emission: SIMD4(material.emission, Self.packed(material.absorption)),
                       flags: [object.id == selected || selectedIDs.contains(object.id) ? 1 : 0,
-                              object.shape == .plane ? 1 : 0, hovered.contains(object.id) ? 1 : 0, (options.hidden.contains(object.id) ? 1 : 0) | (object.state?.road == true ? 2 : 0) | (charred.which[object.id] ?? 0) << 2],
+                              object.shape == .plane ? 1 : 0, hovered.contains(object.id) ? 1 : 0, (options.hidden.contains(object.id) ? 1 : 0) | (object.state?.road == true ? 2 : 0) | (object.fluid?.size.isFine == true ? 4 : 0) | (charred.which[object.id] ?? 0) << 3],
                       tint: object.state?.tint ?? .zero, state: object.state.map { SIMD4($0.glow, $0.water) } ?? .zero)
     }
     let instances = try slot.uploadInstances(transforms, device: device)
@@ -1812,6 +1910,7 @@ public final class SceneGPU {
         // Known only now that the materials are.
         variant = cache.variant
         variant.turned = cache.hasTurned
+        variant.flowing = !cache.fluids.isEmpty
         variant.skylit = cache.world.y != 0
         variant.airy = !airs.isEmpty
         variant.burning = airs.contains { $0.volume.fire != nil } || !charred.which.isEmpty
@@ -1838,7 +1937,10 @@ public final class SceneGPU {
       config.look = [s.tone == .classic ? 0 : 1, pixel.y, pixel.x, 0]
       config.world.w = UInt32(cache.jobCount)
       config.turned.x = cache.hasTurned ? UInt32(cache.turnedStart) : .max
-      if tracing { config.optical.w = softestGlint * pow(max(1, Float(sampleCount + 1) / 16), -1 / 6) }
+      if tracing {
+        config.optical.w = softestGlint * pow(max(1, Float(sampleCount + 1) / 16), -1 / 6)
+        if case .distance(let sharp) = s.photo.focus { config.optical.z = sharp }
+      }
       let remembers = layered && !tracing && cache.programmed
       if !remembers { mirrorTurns = 4 }
       if remembers {
@@ -1853,6 +1955,8 @@ public final class SceneGPU {
       } else if !layered { surfacePoints = nil; newPoints = nil }
       if !options.shading.inspection {
         try showTraces(scene, &config, slot)
+        try showWetness(scene, &config, slot)
+        config.traces.z = scene.objects.contains { $0.fluid?.size.isFine == true } ? 1 : 0
         try showSkylight(scene, &config, slot)
       }
       if tracing { try showHair(&config, slot) }
@@ -1995,7 +2099,7 @@ public final class SceneGPU {
     guard let encoder = slot.command.makeRenderCommandEncoder(descriptor: pass) else {
       throw RenderFailure("Metal could not encode the scene render pass.")
     }
-    if cache?.hasGrids == true || deformedVertices>0 || scene.rigidPose != nil || cache?.cut != nil || (cache?.layered == true && cache?.programmed == true) || variant.airy { encoder.barrier(afterQueueStages: .dispatch, beforeStages: [.vertex, .object, .mesh, .fragment]) }
+    if cache?.hasGrids == true || deformedVertices>0 || scene.rigidPose != nil || cache?.cut != nil || variant.flowing || (cache?.layered == true && cache?.programmed == true) || variant.airy { encoder.barrier(afterQueueStages: .dispatch, beforeStages: [.vertex, .object, .mesh, .fragment]) }
     if inspection == nil { encoder.barrier(afterQueueStages: .accelerationStructure, beforeStages: .fragment) }
     encoder.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(color.width), height: Double(color.height),
                                     znear: 0, zfar: 1))
@@ -2007,7 +2111,7 @@ public final class SceneGPU {
         encoder.endEncoding()
         throw RenderFailure(inspection?.failure ?? "Mesh shaders unavailable.")
       }
-      if inspection == nil, cache.hasTurned, cache.turnedJobs >= crowd, let sight = studio.sight {
+      if inspection == nil, variant.flowing || (cache.hasTurned && cache.turnedJobs >= crowd), let sight = studio.sight {
         backend = "traced"
         encoder.setRenderPipelineState(sight)
         encoder.setArgumentTable(slot.table, stages: [.vertex, .fragment])
@@ -2064,6 +2168,14 @@ public final class SceneGPU {
     }
   }
 
+  /// What a metre takes of each colour as nine bits each, from 1/2048 to 128 in steps of a fortieth: `absorbed` in Studio.metal reads it. A bit above them keeps it a number that
+  /// no step on the way takes for 0.
+  private static func packed(_ absorption: SIMD3<Float>?) -> Float {
+    guard let absorption, absorption.max() > 0 else { return 0 }
+    func nine(_ x: Float) -> UInt32 { x < 1 / 2048 ? 0 : UInt32(1 + simd_clamp((log2(x) + 11) / 18 * 510, 0, 510).rounded()) }
+    return Float(bitPattern: 1 << 29 | nine(absorption.x) | nine(absorption.y) << 9 | nine(absorption.z) << 18)
+  }
+
   private static func shadingIndex(_ shading: SceneShading) -> Int {
     switch shading {
     case .lit: 0
@@ -2117,9 +2229,11 @@ private struct StudioConfig {
   var memory: SIMD4<UInt32>
   /// The size of the picture in pixels.
   var screen: SIMD4<Float>
-  /// x how many trails of marks there are at `trails`.
+  /// x how many trails of marks there are at `trails`, y whether rain leaves things wet.
   var traces = SIMD4<UInt32>.zero
   var trails: UInt64 = 0
+  /// Where `WetUniform` is, if `traces.y` is not 0.
+  var rained: UInt64 = 0
   /// The sets of hairs that the path tracer meets.
   var hair: UInt64 = 0
   /// Smoke that the air carries, how many boxes of it, and where the picture shows some. See `Volume.h`.
@@ -2197,7 +2311,7 @@ private final class InspectionPipelines {
 extension RenderScene {
   /// Shows something the plain viewport cannot draw.
   fileprivate var needsStudio: Bool {
-    objects.contains { $0.mesh != nil || $0.state != nil } || !traces.isEmpty || !smoke.isEmpty || world != nil || lights.contains { $0.kind == .area }
+    objects.contains { $0.mesh != nil || $0.state != nil || $0.fluid != nil } || !traces.isEmpty || wetness != nil || !smoke.isEmpty || world != nil || lights.contains { $0.kind == .area }
       || !hair.isEmpty || objects.contains { $0.material.isLayered || $0.material.graph?.isPatterned == true }
   }
 }
@@ -2229,6 +2343,8 @@ struct StudioVariant: Hashable, Sendable {
   var skylit = false
   /// Something that lets light through: the viewport looks behind it, and the path tracer aims at the sun through it.
   var glassy = false
+  /// Water, whose triangles only rays find.
+  var flowing = false
   init(_ kind: Kind = .plain, pictured: Bool = false, soft: Bool = false, skylit: Bool = false) {
     self.kind = kind
     self.pictured = pictured
@@ -2321,8 +2437,8 @@ private final class StudioPipelines: @unchecked Sendable {
       classic.vertexFunctionDescriptor = fn("studioVertex")
       classic.fragmentFunctionDescriptor = fn("studioShade")
       classic.colorAttachments[0].pixelFormat = .rgba8Unorm
-      indexed = try compiler.makeRenderPipelineState(descriptor: classic)
-      if variant.turned {
+      indexed = variant.flowing ? nil : try compiler.makeRenderPipelineState(descriptor: classic)
+      if variant.turned || variant.flowing {
         classic.vertexFunctionDescriptor = fn("studioWhole")
         classic.fragmentFunctionDescriptor = fn("studioSight")
         sight = try compiler.makeRenderPipelineState(descriptor: classic)
@@ -2332,7 +2448,7 @@ private final class StudioPipelines: @unchecked Sendable {
       descriptor.meshFunctionDescriptor = fn("studioMesh")
       descriptor.fragmentFunctionDescriptor = fn("studioMeshShade")
       descriptor.colorAttachments[0].pixelFormat = .rgba8Unorm
-      do { mesh = try compiler.makeRenderPipelineState(descriptor: descriptor) }
+      do { mesh = variant.flowing ? nil : try compiler.makeRenderPipelineState(descriptor: descriptor) }
       catch { failure = error.localizedDescription; mesh = nil }
     }
     compute.computeFunctionDescriptor = fn("studioPath")
@@ -2453,6 +2569,9 @@ private final class StudioResources {
   let walkerVertices:Int
   let paletteCount:Int
   let vertices, indices: any MTLBuffer
+  /// Water: where its points begin, and what was put there last.
+  let fluids: [FluidAsset], fluidStart: Int
+  var poured = [AssetKey: WaterMesh](), fluidFaces = [AssetKey: Int]()
 
   // Read the actual uploaded groups outside timed frames. Connectivity is measured
   // by shared vertex indices, so duplicated seam vertices count as separate islands.
@@ -2587,8 +2706,9 @@ private final class StudioResources {
     cut = try ReliefBuffers(data, device)
     rests = data.rests.isEmpty && cut == nil ? nil : try sharedBuffer(data.rests, room: data.cuts.points + data.stills, device: device)
     restOffsets = data.restOffsets
-    vertices = try sharedBuffer(data.vertices, room: data.cuts.points, device: device)
-    indices = try sharedBuffer(data.indices, room: 3 * data.cuts.faces, device: device)
+    vertices = try sharedBuffer(data.vertices, room: data.cuts.points + data.fluidPoints, device: device)
+    indices = try sharedBuffer(data.indices, room: 3 * (data.cuts.faces + data.fluidFaces), device: device)
+    (fluids, fluidStart) = (data.fluids, data.vertices.count + data.cuts.points)
     placements = try sharedBuffer(data.placements,device:device)
     (turnedStart, firstCopies) = (data.turnedStart, data.firstCopies)
     turnedJobs = data.turnedJobs

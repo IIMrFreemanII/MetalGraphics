@@ -1,0 +1,90 @@
+# Surfaces with layers
+
+What a surface can have besides colour, shine, varnish and cloth, after [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/): varnish with a colour, flakes, thin films,
+a second shine, clay, what is in its glass, and holes. `SurfaceLayers` in `MetalGraphicsRendering` holds them. **Only the path tracer on NVIDIA GPUs draws them so far: Metal leaves them out.**
+
+```swift
+var finish = SurfaceFinish(color: [0.4, 0.05, 0.04], roughness: 0.4)
+finish.coat = 1
+var layers = SurfaceLayers()
+layers.coatDarkening = 1
+layers.flakes = 0.3
+layers.flakeColor = [1, 0.8, 0.4]
+finish.layers = layers
+let material = SceneMaterial(finish)                    // material.hasLayers
+```
+
+## What there is
+
+Each is as good as not there where it is nil. Each has a socket of its name, so a number, a pattern or a picture can feed it. Colours are display sRGB.
+
+| Name | What it does | Range | Default | In OpenPBR |
+|---|---|---|---|---|
+| `diffuseRoughness` | How rough what is matt is by itself: clay, plaster and dust look flat for it, with bright edges | 0...1 | 0 | `base_diffuse_roughness` |
+| `edgeColor` | What a metal mirrors at its edge; gold and copper have a colour of their own there | colour | white | `specular_color` of a metal |
+| `haze` | How much of the shine is a second one: skin, and polish that is not quite even | 0...1 | 0 | none |
+| `hazeRoughness` | How rough that second shine is | 0...1 | 0.5 | none |
+| `coatColor` | The varnish's colour | colour | white | `coat_color` |
+| `coatIor` | How much the varnish bends light | 1...3 | 1.5 | `coat_ior` |
+| `coatDarkening` | How much darker and deeper what lies below looks for the light that the varnish sends back down | 0...1 | 0 | `coat_darkening` |
+| `film` | How much of the surface has a film below the varnish, so thin that it has colours | 0...1 | 0 | `thin_film_weight` |
+| `filmThickness` | How thick the film is, in nanometres | 0...3000 | 500 | `thin_film_thickness`, in µm there |
+| `filmIor` | How much the film bends light | 1...3 | 1.4 | `thin_film_ior` |
+| `flakes` | How much of the paint flakes of metal cover | 0...1 | 0 | none |
+| `flakeSize` | How large one flake is, in metres | 0.000005...0.02 | 0.0002 | none |
+| `flakeRoughness` | How far the flakes lean | 0...1 | 0.3 | none |
+| `flakeColor` | The colour of the flakes | colour | 0.9, 0.9, 0.92 | none |
+
+The varnish is the material's `coat`, so `coatColor`, `coatIor` and `coatDarkening` show only with one. What lies below it counts its `ior` against the varnish's: where both are the same, as with paint
+and varnish of 1.5, nothing is mirrored between them, so the paint has no shine of its own any more. Metal's picture still has it, as a broad glow around the varnish's highlight.
+
+`SurfaceLayers.sockets` lists them in the order in which the path tracer knows them, after those of `MaterialCompiler`, each with its default and range.
+`layers[name]` reads and writes one by its name, `value(of:)` gives the default where nothing is set.
+
+A material `hasLayers` when it has one that changes how it looks: a `diffuseRoughness`, `haze`, `coatDarkening`, `film` or `flakes` above 0, an `edgeColor`, `coatColor` or `coatIor`
+other than the default, or a node that feeds any of them. The others, such as `filmThickness` alone, change nothing.
+
+## What is in glass
+
+These say more about a material with `transmission`. They are the same all over a surface, so no node can feed them. None of them is a layer: `hasLayers` stays false, and `fillsGlass` says
+that there is one.
+
+| Name | What it does | Range | Default | In OpenPBR |
+|---|---|---|---|---|
+| `transmissionDepth` | How far light has to go in there to get the base colour, in metres. With 0 it gets that at each side it goes through, however thick the glass is | 0...100 | 0 | `transmission_depth` |
+| `dispersion` | How far it parts colours: 20 divided by its Abbe number. Window glass has 0.3, heavy crystal 0.6 | 0...1 | 0 | `transmission_dispersion_scale` |
+| `thin` | From 0.5 on it is a sheet without a thickness: a window, a bulb, a bubble. It bends nothing, and nothing can be in it | 0...1 | 0 | `geometry_thin_walled` |
+| `rank` | Which of two counts where they overlap: the higher one, and of two that are the same the one into which light comes last | 0...100 | 0 | none |
+
+Water in a glass: let its outline lie exactly on the inside of the glass, or reach a little into it, and give the glass the higher `rank` if it reaches in. A gap between them would be a layer of
+air, which shines like silver. Light remembers four things that it is in at once. An object made of closed shells that overlap counts once.
+
+## Holes
+
+| Name | What it does | Range | Default | In OpenPBR |
+|---|---|---|---|---|
+| `opacity` | How much of the surface is there. It has a socket, so a pattern or a picture can feed it | 0...1 | 1 | `geometry_opacity` |
+| `opacityCut` | Where less than this is there it is a hole, and everything else is all there. With 0 it can be there in part, as gauze is | 0...1 | 0 | none |
+
+A picture for it has the role `SceneImage.Role.opacity`: how clear the picture is counts, and where all of it is solid how bright it is, as in a mask. `SceneMaterial.opacityMap` is one that lies as the
+mesh's texture coordinates say, as an imported model has it. All of these are multiplied. `hasHoles` says whether a material has any.
+
+## Files and programs
+
+A scene with a material that has `layers`, an `opacityMap`, or a graph that feeds one, is saved with version 12. Other scenes are saved as before.
+
+A material's program ends with five rows for its layers, colours in linear light there, and the flag 16 of its first row says so. `SceneMaterial.program()` writes them.
+An `opacity` that nodes feed is a part of its own after them: a row that says how many constants and steps it has, and the flag 32. What is in glass and an even opacity need no program.
+What Metal draws is the same material without the rows and without the patterns that feed the layers and the opacity (`SurfaceKey`).
+
+## Presets
+
+Of `SurfacePreset`, these have layers: `skin`, `carPaint`, `candyPaint`, `chameleon`, `varnishedWood`, `oilFilm`, `anodized`, `clay` and `lacquer`. Without them each still has its colour
+and shine. `velvet` and `smudgedGlass` came with the same set and have none. Where a preset wears, flakes come off with the varnish.
+
+What is polished gets smudges from `SurfaceWriter.smudged(clean, most, much:)`: a roughness of `clean`, and up to `most` more in patches and wiped streaks, as much as the node `much`
+says. Car paint, candy paint, chameleon paint, varnished wood and piano lacquer have them in their varnish, smudged glass in the glass itself.
+
+## Tests
+
+`python3 Tools/test.py MetalGraphicsRenderingTests.SurfaceLayersTests MetalGraphicsRenderingTests.FilledAndHoledTests MetalGraphicsRenderingTests.LayeredPresetTests MetalGraphicsRenderingTests.MaterialSurfaceTests MetalGraphicsRenderingTests.ClothAndSkinTests`

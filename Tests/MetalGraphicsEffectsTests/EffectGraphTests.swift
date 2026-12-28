@@ -173,6 +173,14 @@ final class EffectGraphTests: XCTestCase {
     assertThrows("Nothing leads to \"Output\".") { _ = try graph.recipe() }
   }
 
+  func testSmokeThrowsLightOnwards() throws {
+    var graph = EffectGraph.smoke
+    XCTAssertEqual(try graph.recipe().look.onwards, 0.5)
+    try graph.set("smokeLook", "onwards", .number(0.8))
+    XCTAssertEqual(try graph.recipe().look, SmokeLook(onwards: 0.8))
+    assertThrows("\"Onwards\" takes 0 to 0.95.") { try graph.set("smokeLook", "onwards", .number(1)) }
+  }
+
   func testAddingFireDoesNotChangeTheSmokeThatIsWritten() throws {
     let written = try json(.smoke)
     XCTAssertEqual(written, #"{"nodes":[{"id":"point","kind":"point"},{"id":"wind","kind":"wind","position":[0,120]},"#
@@ -222,7 +230,7 @@ final class EffectGraphTests: XCTestCase {
     XCTAssertFalse(graph.wires.contains { $0.from.node == "wind" })
     assertThrows("There is no node \"wind\".") { try graph.remove("wind") }
     assertThrows("There is no node \"wind\".") { try graph.move("wind", to: .zero) }
-    assertThrows("An effect has one Air node.") { try graph.add(.air) }
+    assertThrows("An effect has one Air, Water or Rain node.") { try graph.add(.air) }
     assertThrows("An effect has one Output node.") { try graph.add(.output) }
     while graph.nodes.count < 64 { try graph.add(.point) }
     assertThrows("An effect has at most 64 nodes.") { try graph.add(.point) }
@@ -263,10 +271,11 @@ final class EffectGraphTests: XCTestCase {
     check("\"Gusts\" takes 0 to 1.", [EffectNode(id: "w", kind: .wind, settings: ["gusts": .number(2)])])
     check("\"Wind\" already leads to \"Forces\" of \"Air\".", [], [smoke.wires[1]])
     check("There is no node \"wnd\".", [], [WiredLink(.init("wnd", "out"), .init("air", "forces"))])
-    check("An effect has one Air node.", [EffectNode(id: "air2", kind: .air)])
+    check("An effect has one Air, Water or Rain node.", [EffectNode(id: "air2", kind: .air)])
     check("An effect has one Output node.", [EffectNode(id: "output2", kind: .output)])
     check("An effect has at most 64 nodes.", (0..<58).map { EffectNode(id: "p\($0)", kind: .point) })
-    assertThrows("An effect has one Air node.") { try EffectGraph(nodes: [EffectNode(id: "w", kind: .wind)]).validate() }
+    assertThrows("An effect has one Output node.") { try EffectGraph(nodes: [EffectNode(id: "w", kind: .wind)]).validate() }
+    assertThrows("An effect has one Air, Water or Rain node.") { try EffectGraph(nodes: [EffectNode(id: "o", kind: .output)]).validate() }
     XCTAssertNoThrow(try EffectGraph().validate())
   }
 
@@ -440,7 +449,7 @@ final class EffectGraphTests: XCTestCase {
     XCTAssertEqual(recipe.size, [40, 5, 40])
     XCTAssertTrue(recipe.floor)
     XCTAssertEqual(recipe.sources, [])
-    XCTAssertEqual(recipe.movers, [.init(kind: .wheels, object: car, amount: 1, heat: 1, uneven: 0.6)])
+    XCTAssertEqual(recipe.movers, [.init(kind: .wheels, object: car, amount: 1, heat: 1, uneven: 0.6, mist: 1)])
     XCTAssertEqual(recipe.weather, AirWeather(wind: [0.4, 0, 0.2], gusts: 0.4, turbulence: 0.8, turbulenceSize: 0.9, swirl: 2, cooling: 0.4, fading: 0.25))
     XCTAssertNil(recipe.fuel)
     XCTAssertEqual(recipe.rests, 2400, "20 s after the last of it nothing is left")

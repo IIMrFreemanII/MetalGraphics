@@ -27,6 +27,12 @@ public struct MachineStir: Equatable, Sendable {
     /// Of fuel and air together, in the tick. For a moment after a bang it is 0, and gas alone comes out.
     public var grams: Float
   }
+  public struct Water: Equatable, Sendable {
+    /// Millimetres.
+    public var depth: Float
+    /// Metres of each tyre's width that push it out of the way.
+    public var width: Float
+  }
   /// The frame of a vehicle and its wheels. None of a machine that stands.
   public var bodies = [Body]()
   /// By corner.
@@ -34,6 +40,8 @@ public struct MachineStir: Equatable, Sendable {
   /// Metres a second of its frame.
   public var speed = SIMD3<Float>.zero
   public var jet: Jet?
+  /// The water that stands on all of its road. Nil for what drives on none that could be wet.
+  public var water: Water?
 
   /// The same in another space, whose axes may be of another length, but all alike.
   public func placed(by m: simd_float4x4) -> MachineStir {
@@ -56,6 +64,7 @@ public struct MachineStir: Equatable, Sendable {
       func flat(_ v: SIMD2<Float>) -> SIMD2<Float> { let w = turn.act([v.x, 0, v.y]); return [w.x, w.z] }
       next.scuffs[i] = Scuff(at: at(scuffs[i].at), burns: scuffs[i].burns, ahead: flat(scuffs[i].ahead), slides: scale * flat(scuffs[i].slides))
     }
+    next.water?.width *= scale
     if let j = jet { next.jet = Jet(place: at(j.place), speed: axes * j.speed, way: turn.act(j.way), radius: scale * j.radius, grams: j.grams) }
     return next
   }

@@ -10,15 +10,23 @@ typealias SkinInput = MetalGraphicsMeshlets.SkinInput
 
 public enum StudioMode: String, CaseIterable, Sendable { case classic, realtime, pathTraced, auto }
 /// How linear light becomes display colour. `classic` compresses each channel on its own; `filmic`
-/// leaves colours as they are up to a bright white and keeps their hue in highlights.
-public enum ToneCurve: String, CaseIterable, Sendable { case classic, filmic }
+/// leaves colours as they are up to a bright white and keeps their hue in highlights. `agx` has room for far more light, and strong colours go towards white as they get bright, as on
+/// film: only path traced pictures of an NVIDIA GPU have it, Metal draws `filmic` instead.
+public enum ToneCurve: String, CaseIterable, Sendable { case classic, filmic, agx }
 /// What a path traced picture is for. `reference` is drawn as plainly as can be, for others to be measured against, and `final` is for keeping; here both are the same.
 /// `draft` and `live` are quick and less exact, for a look and for one frame after another. A renderer says in `offered` which of them it has.
 public enum StudioQuality: String, CaseIterable, Sendable { case reference, final, draft, live }
+/// How surfaces throw light in a path traced picture. `plain` is how the viewport shows them, and all that Metal draws. A `physical` one loses none of the light that should come back from
+/// it, however rough it is, and shines at a flat angle only as much as a real one. A renderer says in `offered` which of them it has.
+public enum StudioSurfaces: String, CaseIterable, Sendable { case plain, physical }
 public struct StudioSettings: Equatable, Sendable {
   public var mode: StudioMode = .classic
   public var quality: StudioQuality = .final
+  /// Nil is what the renderer usually has for that quality.
+  public var surfaces: StudioSurfaces?
   public var samples = 32
+  /// A still is done before it has all its samples when none of its pixels is further off than that, in steps of 256 as a display shows them. Metal draws all of them.
+  public var noise: Float?
   public var bounces = 5
   public var exposure: Float = 0
   public var tone: ToneCurve = .classic
@@ -29,6 +37,7 @@ public struct StudioSettings: Equatable, Sendable {
   public var denoise = false
   public var aperture: Float = 0
   public var seed: UInt32 = 42
+  public var photo = StudioPhoto()
   public init() {}
 }
 
@@ -40,13 +49,16 @@ struct AssetKey: Hashable {
   let paintID:UUID?
   /// Set for a surface whose relief is cut into triangles of its own.
   let relief: ReliefCut?
+  /// Set for triangles that the GPU gives for each picture: how much room they have.
+  let fluid: FluidRoom.Size?
   init(_ object: SceneObject, _ policy: ReliefPolicy = ReliefPolicy(), _ view: ReliefView? = nil) {
     relief = object.material.relief == nil ? nil : ReliefCut(object, policy, view)
+    fluid = object.fluid?.size
     walkers=object.deformation?.walkers ?? 1
     shape = object.shape
     id = object.mesh?.id
     paintID = object.deformation?.paintID
-    moving = object.deformation == nil ? nil : object.id
+    moving = object.deformation == nil && object.fluid == nil ? nil : object.id
   }
   /// Whether `other` is the same surface with the same relief, only somewhere else or seen from somewhere else.
   func isMoved(to other: AssetKey) -> Bool {
@@ -90,7 +102,13 @@ struct ReliefAsset {
   var bends = false, joint = 0, still = 0
 }
 
+/// Triangles that the GPU gives: which object's, and where they and their points go. `points` counts from the first point after all others.
+struct FluidAsset { let key: AssetKey, object: Int, points: Range<Int> }
+
 struct StudioGeometry {
+  /// They come last of all.
+  private(set) var fluids = [FluidAsset]()
+  private(set) var fluidPoints = 0, fluidFaces = 0
   /// The triangles of every surface with relief, after all the meshes that stay as they are.
   var relief = [ReliefAsset]()
   var cuts = ReliefPlan.Streams()
@@ -144,7 +162,9 @@ struct StudioGeometry {
     for (i, object) in objects.enumerated() {
       if cancelled?() == true { throw CancellationError() }
       let key = keys[i]
-      if let cut = key.relief {
+      if key.fluid != nil {
+        fluids.append(FluidAsset(key: key, object: i, points: 0..<0))
+      } else if let cut = key.relief {
         relief.append(ReliefAsset(key: key, object: i, patches: 0..<0, bends: object.deformation != nil, joint: paletteCount))
         paletteCount += object.deformation?.matrices.count ?? 0
         if let mesh = object.mesh {
@@ -242,6 +262,14 @@ struct StudioGeometry {
     if refined, allShaped, objects.contains(where: { $0.mesh != nil }) { self.builder = .shape }
     store.keep(only: Set(keys), used)
     try place(plans, policy.limit, cancelled)
+    for (k, fluid) in fluids.enumerated() {
+      let first = indices.count + 3 * (cuts.faces + fluidFaces), size = fluid.key.fluid!
+      // Meshlets know nothing of it: rays find it.
+      (spans[fluid.key], groups[fluid.key]) = (first..<(first + 3 * size.triangles), 0..<0)
+      fluids[k] = FluidAsset(key: fluid.key, object: fluid.object, points: fluidPoints..<(fluidPoints + size.vertices))
+      fluidPoints += size.vertices
+      fluidFaces += size.triangles
+    }
     gridSpecs = Array(repeating: .zero, count: objects.count)
     firstCopies = Array(repeating: 0, count: objects.count)
     for (i, object) in objects.enumerated() {

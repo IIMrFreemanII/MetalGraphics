@@ -3,18 +3,28 @@ import MetalGraphicsNodes
 import simd
 
 /// What a wire of an effect carries.
-public enum EffectSocketType: String, Codable, Sendable { case source, force, gas, look }
+public enum EffectSocketType: String, Codable, Sendable { case source, force, gas, look, stream, water }
 public enum EffectNodeGroup: String, CaseIterable, Sendable { case sources, forces, solvers, particles, look }
 
 /// Every kind of node of an effect. The raw values are in files: never change one.
 public enum EffectNodeKind: String, Codable, WiredKind {
   public typealias Cargo = EffectSocketType
   public typealias Group = EffectNodeGroup
-  case point, shape, burner, burning, wind, turbulence, objects, air, smokeLook, fireLook, embers, output, burst, sparks, wheels, exhaust, dust
+  case point, shape, burner, burning, wind, turbulence, objects, air, smokeLook, fireLook, embers, output, burst, sparks, wheels, exhaust, dust, tap, filled, water, spray, waterLook, rain
 
   public static let whole = "An effect"
   public static let mostNodes = 64
-  public static let single: Set<Self> = [.air, .output]
+  public static let single: Set<Self> = [.output]
+  public static let oneOf: Set<Self> = [.air, .water, .rain]
+  /// Those that an effect always keeps: it is made with them.
+  public static let kept = single.union(oneOf)
+  /// Whether it does something in an effect of air, in one of water, or in one of rain.
+  public func fits(_ solver: Self) -> Bool {
+    if self == .rain || solver == .rain { return solver == .rain && [.wind, .output, .rain].contains(self) }
+    let d = definition, cargo = Set((d.inputs + d.outputs).map(\.cargo))
+    if self == .turbulence || self == .output { return self == .output || solver == .air }
+    return solver == .water ? cargo.isDisjoint(with: [.source, .gas]) : cargo.isDisjoint(with: [.stream, .water])
+  }
   static func isForce(_ kind: Self) -> Bool { kind.definition.group == .forces }
   /// A node takes part when wires lead from it to Output: that is its switch.
   public static let canSwitchOff = false
@@ -31,6 +41,7 @@ public enum EffectNodeKind: String, Codable, WiredKind {
       WiredSetting(name, label, .vector(range, unit: unit), .vector(standard), main: main, help)
     }
     let out = WiredSocket<Cargo>("out", "Out", [.point, .shape, .burner, .burning, .burst, .wheels, .exhaust, .dust].contains(self) ? .source : .force)
+    let stream = WiredSocket<Cargo>("out", "Out", .stream)
     let emission = [
       number("smoke", "Smoke", 0...1000, "g/s", 0.15, main: true, "More of it makes thicker smoke."),
       number("heat", "Heat", 0...10000, "kW", 2, main: true, "More heat makes the smoke rise faster."),
@@ -82,6 +93,7 @@ public enum EffectNodeKind: String, Codable, WiredKind {
       return .init("Wheels", .sources, outputs: [out], settings: [
         .init("object", "Car", .object, .text(""), "The car whose tyres smoke. With none it is the first one of the scene."),
         number("smoke", "Smoke", 0...20, "", 1, main: true, "How much smoke comes from tyres that slide. 1 is a street tyre."),
+        number("mist", "Mist", 0...20, "", 1, main: true, "How much of the water that tyres throw up from a wet road floats as mist."),
         number("heat", "Heat", 0...20, "", 1, "More heat makes the smoke rise faster."),
         number("uneven", "Uneven", 0...1, "", 0.6, "Turns a steady stream into puffs."),
       ])
@@ -97,7 +109,7 @@ public enum EffectNodeKind: String, Codable, WiredKind {
       ])
     case .wind:
       return .init("Wind", .forces, outputs: [out], settings: [
-        vector("wind", "Wind", -50...50, "m/s", [0.6, 0, 0], main: true, "The smoke drifts this way, faster with larger numbers."),
+        vector("wind", "Wind", -50...50, "m/s", [0.6, 0, 0], main: true, "Smoke drifts this way, and spray of water, faster with larger numbers."),
         number("gusts", "Gusts", 0...1, "", 0.3, "More gusts make the drift come and go."),
       ])
     case .turbulence:
@@ -108,7 +120,7 @@ public enum EffectNodeKind: String, Codable, WiredKind {
       ])
     case .objects:
       return .init("Objects", .forces, outputs: [out], settings: [
-        .init("meets", "Meets", .choice(["all", "marked"]), .text("all"), "Which objects the smoke flows around."),
+        .init("meets", "Meets", .choice(["all", "marked"]), .text("all"), "Which objects the smoke or water flows around."),
       ])
     case .air:
       return .init("Air", .solvers, inputs: [.init("sources", "Sources", .source, many: true), .init("forces", "Forces", .force, many: true)],
@@ -125,6 +137,7 @@ public enum EffectNodeKind: String, Codable, WiredKind {
       return .init("Smoke Look", .look, inputs: [.init("gas", "Gas", .gas)], outputs: [.init("look", "Look", .look)], settings: [
         .init("color", "Colour", .color, .vector([0.8, 0.8, 0.8]), main: true, "The colour of the smoke in the light."),
         number("density", "Density", 0...20, "", 1, main: true, "Higher density makes the smoke harder to see through."),
+        number("onwards", "Onwards", 0...0.95, "", 0.5, "More of it lets light go through the smoke more straight: bright rims against the light. Only on NVIDIA GPUs."),
       ])
     case .fireLook:
       return .init("Fire Look", .look, inputs: [.init("gas", "Gas", .gas)], outputs: [.init("look", "Look", .look)], settings: [
@@ -144,6 +157,58 @@ public enum EffectNodeKind: String, Codable, WiredKind {
         number("size", "Size", 0.1...5, "mm", 0.6, "Larger sparks fly farther and glow longer."),
         vector("way", "Way", -1...1, "", .zero, "Where they fly to. Zero throws them to all sides."),
         number("spread", "Spread", 0...2, "", 0.3, "How far they spread around that way."),
+      ])
+    case .tap:
+      return .init("Tap", .sources, outputs: [stream], settings: [
+        number("flow", "Flow", 0...500, "l/s", 0.2, main: true, "How much water comes out. A kitchen tap gives 0.2 litres a second, a fire hose 10."),
+        number("radius", "Radius", 0.001...5, "m", 0.01, main: true, "The same flow through a narrower mouth is faster."),
+        vector("way", "Way", -1...1, "", [0, -1, 0], "Where the water flows to."),
+        .init("object", "Object", .object, .text(""), "The tap moves and turns with this object."),
+        vector("offset", "Offset", -100...100, "m", .zero, "Moves the place where the water comes out."),
+        number("starts", "Opens", 0...3600, "s", 0, "When the water begins to flow on the timeline."),
+        number("lasts", "Lasts", 0...3600, "s", 0, "The tap closes after so long. 0 leaves it open."),
+      ])
+    case .filled:
+      return .init("Filled With Water", .sources, outputs: [stream], settings: [
+        number("level", "Level", 0...1, "", 0.5, main: true, "How full it is: 1 is up to the brim."),
+        .init("object", "Object", .object, .text(""), "The vessel that is full of water at the start, such as a glass or a bucket."),
+        .init("shape", "Shape", .choice(["tank", "box", "cylinder", "sphere"]), .text("tank"), "Without a vessel, the tank is the whole Box of the Water node, and the others are bodies of water that fall."),
+        vector("size", "Size", 0.01...100, "m", [0.5, 0.5, 0.5], "How large the box, cylinder or sphere is."),
+        vector("offset", "Offset", -100...100, "m", .zero, "Moves the box, cylinder or sphere."),
+      ])
+    case .water:
+      return .init("Water", .solvers, inputs: [.init("sources", "Sources", .stream, many: true), .init("forces", "Forces", .force, many: true)],
+                  outputs: [.init("water", "Water", .water)], settings: [
+        number("cell", "Cell", 0.001...1, "m", 0.04, main: true, "Smaller cells show finer waves and take longer."),
+        number("fine", "Fine Cell", 0.001...1, "m", 0.02, "The cells of renders. Smaller ones show sharper splashes."),
+        vector("size", "Box", 0.02...200, "m", [2, 1, 2], "The room that the water can be in."),
+        .init("walls", "Walls", .flag, .flag(true), "With walls the water stays in the box, and without them it runs off at its sides."),
+        .init("floor", "Floor", .flag, .flag(true), "With a floor, the water cannot fall below the ground."),
+        .init("floats", "Floats", .flag, .flag(true), "Loose objects swim or sink, and the water carries them along."),
+        number("splash", "Splash", 0...1, "", 0.9, "More of it keeps small waves and splashes alive for longer."),
+      ])
+    case .spray:
+      return .init("Spray and Foam", .particles, inputs: [.init("water", "Water", .water)], outputs: [.init("look", "Look", .look)], settings: [
+        number("spray", "Spray", 0...20, "", 1, main: true, "How many fine drops fly off where the water is torn."),
+        number("foam", "Foam", 0...20, "", 1, main: true, "How many bubbles there are where water and air are stirred."),
+        number("lasts", "Lasts", 0.1...60, "s", 3, "How long foam lies on the water. Soapy or salty water keeps it longer."),
+      ])
+    case .waterLook:
+      return .init("Water Look", .look, inputs: [.init("water", "Water", .water)], outputs: [.init("look", "Look", .look)], settings: [
+        .init("color", "Colour", .color, .vector([0.86, 0.976, 0.996]), main: true, "The colour that white light has once it has gone through the water."),
+        number("depth", "Depth", 0.001...1000, "m", 1, main: true, "How far the light goes until it has that colour. A smaller depth makes the colour stronger."),
+      ])
+    case .rain:
+      return .init("Rain", .solvers, inputs: [.init("forces", "Forces", .force, many: true)], outputs: [.init("look", "Look", .look)], settings: [
+        number("rate", "Rain", 0.1...200, "mm/h", 25, main: true, "How much falls. Drizzle is 1, a shower 10 to 30, a cloudburst 100."),
+        number("strength", "Strength", 0...20, "", 1, main: true, "How plainly the drops show, 1 as they do. Films make them plainer."),
+        number("streak", "Streak", 0.0005...0.05, "s", 0.004, "How long a camera looks at each drop where no shutter says so. In longer streaks each drop is fainter."),
+        number("pace", "Pace", 1...1000, "", 1, "How many times faster than in truth water gathers and runs together."),
+        number("before", "Rained Before", 0...600, "min", 5, main: true, "How long it has rained when the timeline starts."),
+        number("uneven", "Hollows", 0...50, "mm", 20, main: true, "How deep the ground's hollows are, where puddles stand. A good road has 5, a worn yard 20."),
+        number("soaks", "Soaks", 0...200, "mm/h", 0, "How much of it goes into the ground."),
+        number("size", "Area", 1...400, "m", 24, "How wide the ground is on which puddles are worked out. Beyond it everything is evenly wet."),
+        number("cell", "Cell", 0.01...1, "m", 0.06, "Smaller cells show finer edges of puddles."),
       ])
     case .output:
       return .init("Output", .look, inputs: [.init("looks", "Looks", .look, many: true)])

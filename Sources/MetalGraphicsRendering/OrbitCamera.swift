@@ -14,7 +14,8 @@ public struct OrbitCamera: Equatable, Sendable {
   public private(set) var yaw: Float
   public private(set) var pitch: Float
   public var projection: CameraProjection
-  private let fov: Float = .pi / 4
+  static let fov: Float = .pi / 4
+  private var fov: Float { Self.fov }
   private static let pitchLimit: Float = .pi / 2
 
   public init(target: SIMD3<Float> = [0, 0.6, 0], distance: Float = 7.5, yaw: Float = 0.44, pitch: Float = 0.40,
@@ -30,6 +31,16 @@ public struct OrbitCamera: Equatable, Sendable {
   private var right: SIMD3<Float> { [cos(yaw), 0, -sin(yaw)] }
   private var up: SIMD3<Float> { simd_cross(backward, right) }
   public var position: SIMD3<Float> { target + distance * backward }
+
+  /// How far ahead of the camera a point is, along the way it looks.
+  public func depth(of point: SIMD3<Float>) -> Float { simd_dot(position - point, backward) }
+
+  /// The radius in metres of a lens for 35 mm film that sees as much as this camera and is opened to `fStop`. Of the film's 36 x 24 mm a picture of another shape has what fits.
+  public func lensRadius(fStop: Float, viewportSize: SIMD2<Float>) -> Float {
+    let aspect = viewportSize.x / viewportSize.y, long = min(36, 24 * max(aspect, 1 / aspect)), height = aspect > 1 ? long / aspect : long
+    let focal = height / 2 / tan(fov / 2)
+    return focal / fStop / 2 / 1000
+  }
 
   public mutating func toggleProjection() {
     projection = projection == .perspective ? .orthographic : .perspective
@@ -142,6 +153,7 @@ public struct OrbitCamera: Equatable, Sendable {
   }
 
   /// The middle and half extents of an object's box along the world's axes.
+  static func middle(_ object: SceneObject) -> SIMD3<Float> { box(object).center }
   private static func box(_ object: SceneObject) -> (center: SIMD3<Float>, half: SIMD3<Float>) {
     let local = localBounds(object)
       ?? (min: [-0.5, object.shape == .plane ? 0 : -0.5, -0.5], max: [0.5, object.shape == .plane ? 0 : 0.5, 0.5])
@@ -247,6 +259,11 @@ public struct OrbitCamera: Equatable, Sendable {
     guard viewportSize.min() > 0, point.min() >= 0,
           point.x < viewportSize.x, point.y < viewportSize.y else { return nil }
     let (origin, ray) = self.ray(at: point, viewportSize: viewportSize)
+    return hit(from: origin, along: ray, scene: scene, hiding: hidden)
+  }
+
+  /// The same along any ray, whose direction is 1 long.
+  func hit(from origin: SIMD3<Float>, along ray: SIMD3<Float>, scene: RenderScene, hiding hidden: Set<UUID>) -> (id: UUID, point: SIMD3<Float>)? {
     var nearest: Float = .infinity
     var picked: UUID?
     var hidden = hidden.union(scene.hiddenByOperations)

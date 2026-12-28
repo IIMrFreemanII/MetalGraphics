@@ -133,9 +133,10 @@ extension MaterialGraph.Node.Kind {
     case .range, .ramp: (["value"], [])
     case .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave, .image: ([], ["position"])
     case .output: (["surface"], [])
-    case .principled, .glass, .emission: ([], Self.surfaceSockets)
+    case .principled, .glass, .emission: ([], Self.surfaceSockets + Self.layerSockets)
     }
   }
+  /// What every renderer knows. `layerSockets` are the others.
   public static let surfaceSockets = [
     "baseColor", "roughness", "metallic", "coat", "coatRoughness", "anisotropy", "sheen", "sheenRoughness",
     "subsurface", "transmission", "transmissionRoughness", "ior", "emission", "strength", "normal", "height",
@@ -157,6 +158,8 @@ public struct SceneImage: Hashable, Sendable {
     case height
     /// The light of a sky, as bright as it is.
     case light
+    /// How much of a surface is there: how clear the picture is, or where all of it is solid how bright, as in a mask.
+    case opacity
   }
   public let id: UUID
   public let width, height: Int
@@ -299,6 +302,8 @@ public struct SurfaceFinish: Codable, Hashable, Sendable {
   public var transmission, transmissionRoughness, ior: Float?
   public var emission: SIMD3<Float>?
   public var strength: Float?
+  /// Coloured varnish, flakes, thin films and more, which only the path tracer on NVIDIA GPUs draws.
+  public var layers: SurfaceLayers?
   public var graph: MaterialGraph?
   /// Makes the graph's height real relief.
   public var relief: MaterialRelief?
@@ -339,6 +344,8 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
   case grainedLeather, ribbedRubber, sandCast, knurled
   /// Cloth, and what light goes into.
   case denim, wool, skin, wax
+  /// With `SurfaceLayers`, which only the path tracer on NVIDIA GPUs draws; without them each still has its colour and shine. Then smudges on what is polished.
+  case carPaint, candyPaint, chameleon, varnishedWood, oilFilm, anodized, velvet, clay, lacquer, smudgedGlass
 
   public var title: String {
     switch self {
@@ -358,6 +365,16 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .wool: "Wool"
     case .skin: "Skin"
     case .wax: "Wax"
+    case .carPaint: "Car Paint"
+    case .candyPaint: "Candy Paint"
+    case .chameleon: "Chameleon Paint"
+    case .varnishedWood: "Varnished Wood"
+    case .oilFilm: "Oil Film"
+    case .anodized: "Anodized Titanium"
+    case .velvet: "Velvet"
+    case .clay: "Clay"
+    case .lacquer: "Piano Lacquer"
+    case .smudgedGlass: "Smudged Glass"
     }
   }
   /// What the preset's own slider is called, and where it starts.
@@ -379,6 +396,15 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .wool: ("Fuzz", 0.7)
     case .skin: ("Pores", 0.5)
     case .wax: ("Glow", 0.9)
+    case .carPaint: ("Flakes", 0.4)
+    case .candyPaint: ("Flakes", 0.5)
+    case .chameleon: ("Shift", 0.5)
+    case .varnishedWood: ("Grain", 0.6)
+    case .oilFilm: ("Thickness", 0.5)
+    case .anodized: ("Thickness", 0.35)
+    case .velvet: ("Nap", 0.8)
+    case .clay: ("Powder", 1)
+    case .lacquer, .smudgedGlass: ("Smudges", 0.4)
     }
   }
   /// What it is made of weighs, kg/m³. Nil is steel.
@@ -391,7 +417,13 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .denim, .wool: 400
     case .skin: 1050
     case .wax: 950
-    case .clearCoat, .brushed, .chrome, .blued, .knurled: nil
+    case .varnishedWood, .lacquer: 700
+    case .oilFilm: 1000
+    case .anodized: 4500
+    case .velvet: 400
+    case .clay: 1800
+    case .smudgedGlass: 2500
+    case .clearCoat, .brushed, .chrome, .blued, .knurled, .carPaint, .candyPaint, .chameleon: nil
     }
   }
   public var color: SIMD3<Float> {
@@ -412,6 +444,16 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .wool: [0.46, 0.14, 0.13]
     case .skin: [0.8, 0.59, 0.49]
     case .wax: [0.93, 0.85, 0.66]
+    case .carPaint: [0.05, 0.13, 0.36]
+    case .candyPaint: [0.86, 0.1, 0.08]
+    case .chameleon: [0.42, 0.42, 0.46]
+    case .varnishedWood: [0.72, 0.5, 0.31]
+    case .oilFilm: [0.07, 0.075, 0.08]
+    case .anodized: [0.76, 0.74, 0.72]
+    case .velvet: [0.42, 0.05, 0.11]
+    case .clay: [0.76, 0.47, 0.35]
+    case .lacquer: [0.05, 0.05, 0.055]
+    case .smudgedGlass: [0.95, 0.98, 0.98]
     }
   }
 
@@ -586,6 +628,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
       look["height"] = g.times(g.times(g.plus(g.times(pores, g.number(0.4)), g.times(lines, g.number(0.8))), own), g.number(0.00014))
       out.ior = 1.4
       out.subsurface = 1
+      // A sharp shine of its oil beside the soft one.
+      out.layers = SurfaceLayers()
+      out.layers?.haze = 0.25
+      out.layers?.hazeRoughness = 0.3
     case .wax:
       let broad = g.noise(scale: 28, detail: 3)
       look["baseColor"] = g.clamped(g.times(paint, g.plus(g.number(0.92), g.times(broad, g.number(0.14)))))
@@ -596,6 +642,122 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
       out.ior = 1.44
       out.subsurface = amount ?? control.value
       out.subsurfaceRadius = [0.012, 0.008, 0.004]
+    case .carPaint:
+      // Flakes of aluminium in paint, below a varnish that makes it deeper.
+      look["baseColor"] = paint
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.5)
+      look["flakes"] = g.times(own, g.number(0.8))
+      look["coat"] = g.number(1)
+      look["coatRoughness"] = g.smudged(0.025, 0.3, much: worn)
+      out.layers = SurfaceLayers()
+      out.layers?.flakeSize = 0.00022
+      out.layers?.flakeRoughness = 0.36
+      out.layers?.flakeColor = simd_min(tint * 0.75 + 0.3, .one)
+      out.layers?.coatDarkening = 1
+    case .candyPaint:
+      // Silver that is seen through coloured varnish. It has some of the colour itself, for what does not draw that.
+      look["baseColor"] = g.mixed(g.color([0.9, 0.9, 0.91]), paint, g.number(0.4))
+      look["metallic"] = g.number(1)
+      look["roughness"] = g.number(0.38)
+      look["flakes"] = g.times(own, g.number(0.9))
+      look["coat"] = g.number(1)
+      look["coatRoughness"] = g.smudged(0.02, 0.3, much: worn)
+      look["coatColor"] = paint
+      out.layers = SurfaceLayers()
+      out.layers?.flakeSize = 0.0003
+      out.layers?.flakeRoughness = 0.34
+      out.layers?.flakeColor = [0.92, 0.92, 0.93]
+    case .chameleon:
+      // Metal below a film, whose colour goes from one to another with the angle.
+      look["baseColor"] = paint
+      look["metallic"] = g.number(1)
+      look["roughness"] = g.number(0.34)
+      look["film"] = g.number(1)
+      look["filmThickness"] = g.plus(g.number(260), g.times(own, g.number(320)))
+      look["coat"] = g.number(1)
+      look["coatRoughness"] = g.smudged(0.025, 0.3, much: worn)
+      out.layers = SurfaceLayers()
+      out.layers?.filmIor = 2.2
+    case .varnishedWood:
+      // The rings of a trunk that is cut along its grain, and pores that run the same way.
+      let along = simd_length(grain) > 0 ? simd_normalize(simd_abs(grain)) : [1, 0, 0]
+      let drawn = g.times(g.position(), g.vector(SIMD3(repeating: 1) - along * 0.94))
+      let bent = g.times(g.minus(g.noise(scale: 14, detail: 2, at: drawn), g.number(0.5)), g.number(0.05))
+      let rings = g.bands(scale: 95, fill: 0.5, softness: 1, axis: along, at: g.plus(drawn, bent))
+      let pores = g.shaped(g.noise(scale: 900, detail: 2, at: drawn), from: 0.52, to: 0.75)
+      let dark = g.sum(g.times(rings, g.number(0.5)), g.times(pores, g.number(0.35)), g.times(g.noise(scale: 24, detail: 3, at: drawn), g.number(0.3)))
+      look["baseColor"] = g.clamped(g.times(paint, g.minus(g.number(1.3), g.times(dark, own))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.6)
+      look["height"] = g.times(g.times(pores, own), g.number(-0.00003))
+      look["coat"] = g.number(1)
+      look["coatRoughness"] = g.smudged(0.05, 0.35, much: worn)
+      out.layers = SurfaceLayers()
+      out.layers?.coatColor = [0.99, 0.95, 0.86]
+      out.layers?.coatDarkening = 0.8
+      bare = (simd_min(tint * 1.15 + 0.06, .one), 0.75, 0)
+    case .oilFilm:
+      // Oil that spreads on something dark and wet, thinner here and thicker there.
+      let spread = g.noise(scale: 7, detail: 4, roughness: 0.55)
+      look["baseColor"] = paint
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.06)
+      look["film"] = g.shaped(spread, from: 0.24, to: 0.36)
+      look["filmThickness"] = g.times(g.times(g.plus(spread, g.number(0.15)), own), g.number(1500))
+      out.ior = 1.33
+      out.layers = SurfaceLayers()
+      out.layers?.filmIor = 1.48
+    case .anodized:
+      // Oxide on titanium: how thick it has grown says which colour it has.
+      let lines = g.brushed(scale: 1800, axis: grain, turned: turned)
+      look["baseColor"] = paint
+      look["metallic"] = g.number(1)
+      look["roughness"] = g.clamped(g.plus(g.number(0.24), g.times(lines, g.number(0.1))))
+      look["film"] = g.number(1)
+      look["filmThickness"] = g.plus(g.number(20), g.times(own, g.plus(g.number(330), g.times(g.noise(scale: 8, detail: 3), g.number(60)))))
+      out.anisotropy = 0.4
+      out.grain = grain
+      out.turned = turned
+      out.layers = SurfaceLayers()
+      out.layers?.filmIor = 2.4
+      bare = ([0.62, 0.61, 0.6], 0.35, 1)
+    case .velvet:
+      // Threads that stand up, and lie this way in one place and that way in the next.
+      let laid = g.noise(scale: 16, detail: 3)
+      look["baseColor"] = g.clamped(g.times(paint, g.plus(g.number(0.65), g.times(laid, g.number(0.6)))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.92)
+      look["sheen"] = own
+      out.sheen = amount ?? control.value
+      out.sheenColor = simd_min(tint * 0.95 + 0.4, .one)
+      out.sheenRoughness = 0.42
+    case .clay:
+      let grit = g.noise(scale: 520, detail: 3, roughness: 0.6)
+      let broad = g.noise(scale: 20, detail: 3)
+      look["baseColor"] = g.clamped(g.times(paint, g.sum(g.number(0.84), g.times(grit, g.number(0.12)), g.times(broad, g.number(0.18)))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.92)
+      look["diffuseRoughness"] = own
+      look["height"] = g.times(g.plus(grit, g.times(broad, g.number(4))), g.number(0.00012))
+    case .lacquer:
+      look["baseColor"] = paint
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.5)
+      look["coat"] = g.number(1)
+      look["coatRoughness"] = g.smudged(0.02, 0.5, much: own)
+      out.layers = SurfaceLayers()
+      out.layers?.coatDarkening = 1
+    case .smudgedGlass:
+      let marks = g.smudged(0.02, 0.5, much: own)
+      look["baseColor"] = paint
+      look["metallic"] = g.number(0)
+      look["roughness"] = marks
+      look["transmission"] = g.number(1)
+      look["transmissionRoughness"] = g.times(marks, g.number(0.5))
+      out.transmission = 1
+      out.transmissionRoughness = 0.02
+      out.ior = 1.5
     }
     g.age(&look, worn: worn, dusty: dusty, bare: bare)
     out.graph = g.graph(look)
@@ -655,8 +817,15 @@ public struct SurfaceWriter {
   public mutating func ramp(_ v: String, _ stops: [MaterialGraph.Stop]) -> String {
     put(.ramp, .zero, ["value": v], nil, stops)
   }
-  public mutating func noise(scale: Float, detail: Float, roughness: Float = 0.5) -> String {
-    put(.noise, .zero, [:], ["scale": scale, "detail": detail, "roughness": roughness])
+  public mutating func noise(scale: Float, detail: Float, roughness: Float = 0.5, at: String? = nil) -> String {
+    put(.noise, .zero, at.map { ["position": $0] } ?? [:], ["scale": scale, "detail": detail, "roughness": roughness])
+  }
+  /// How rough something polished is with what hands and cloths leave on it: `clean`, and up to `most` more in patches and wiped streaks. `much` is the node that says how much, 0...1.
+  public mutating func smudged(_ clean: Float, _ most: Float, much: String) -> String {
+    let patches = shaped(noise(scale: 17, detail: 4, roughness: 0.6), from: 0.45, to: 0.75)
+    let wiped = shaped(noise(scale: 70, detail: 2, at: times(position(), vector([1, 0.1, 0.6]))), from: 0.42, to: 0.8)
+    let marks = plus(times(patches, number(0.65)), times(wiped, number(0.35)))
+    return clamped(plus(number(clean), times(times(marks, much), number(most))))
   }
   public mutating func cells(scale: Float, style: Float) -> String {
     put(.cells, .zero, [:], ["scale": scale, "style": style])
@@ -730,7 +899,7 @@ public struct SurfaceWriter {
       look["baseColor"] = g.mixed(look["baseColor"]!, color, mask)
       look["roughness"] = g.mixed(look["roughness"]!, g.number(roughness), mask)
       look["metallic"] = g.mixed(look["metallic"]!, g.number(metallic), mask)
-      for key in ["coat", "transmission"] where strips && look[key] != nil {
+      for key in ["coat", "transmission", "film", "flakes"] where strips && look[key] != nil {
         look[key] = g.mixed(look[key]!, g.number(0), mask)
       }
     }
@@ -748,7 +917,7 @@ public struct SurfaceWriter {
     cover(&self, settled, color([0.6, 0.56, 0.5]), 0.92, 0, strips: true)
   }
 
-  /// Ends the graph. `look` names the node of each of `Kind.surfaceSockets` that has one.
+  /// Ends the graph. `look` names the node of each of `Kind.surfaceSockets` and `Kind.layerSockets` that has one.
   public mutating func graph(_ look: [String: String]) -> MaterialGraph {
     var all = nodes
     all.append(.init("surface", .principled, inputs: look))

@@ -12,6 +12,17 @@ public struct PictureFile: Sendable, Equatable {
     try unsafe read(file, channels: 4) { numbers, points in unsafe copy(numbers, count: points * 4) }
   }
 
+  /// One number of 8 bits: how solid each point is. Where all of the picture is, it is its first number, as in a mask.
+  public static func cover(_ file: Data) throws(Failure) -> PictureFile {
+    let solid = try solid(file)
+    return solid.bytes.contains { $0 < 255 } ? solid : try numbers(file)
+  }
+  /// Whether some of it is not solid.
+  public static func isClear(_ file: Data) throws(Failure) -> Bool { try solid(file).bytes.contains { $0 < 255 } }
+  private static func solid(_ file: Data) throws(Failure) -> PictureFile {
+    try unsafe read(file, channels: 0) { numbers, points in unsafe copy(numbers, count: points) }
+  }
+
   /// One number of 8 bits: the first of each point.
   public static func numbers(_ file: Data) throws(Failure) -> PictureFile {
     try unsafe read(file, channels: 1) { numbers, points in unsafe copy(numbers, count: points) }

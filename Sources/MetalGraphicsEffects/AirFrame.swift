@@ -24,6 +24,10 @@ final class AirFrame: @unchecked Sendable {
   var value: UInt64 = 0
   /// The blocks it worked out, and how far the box had moved by then.
   var used: [Int]?, moves = SIMD3<Int>.zero
+  /// How long its step is, in seconds.
+  var seconds: Float = 0
+  /// What has to stay as long as the GPU is at it.
+  var needs = [AnyObject]()
   /// For a step that burns, how much of the time that was asked for it takes, and whether it is the last of it.
   var share: Double?, ends = true
   /// Square metres of skin that can burn.
@@ -31,20 +35,26 @@ final class AirFrame: @unchecked Sendable {
   /// The generation of blocks that its neighbours are written for.
   var generation = -1
 
+  /// The parts of its own steps, between the times that are taken.
+  let parts: [String]
+  /// Whether these times are exact. The GPU then stops for each of them, and the air came out wrong with that where its cells are in tiles.
+  private let isExact: Bool
+
   /// Gives frames a place for the times of their passes. The system has few of them for everyone, so there may be none: then `times` are empty.
   static func time(_ frames: [AirFrame], _ device: any MTLDevice) {
-    let descriptor = MTL4CounterHeapDescriptor()
-    (descriptor.type, descriptor.count) = (.timestamp, frames.count * (parts.count + 1))
+    let each = (frames.first?.parts.count ?? 0) + 1, descriptor = MTL4CounterHeapDescriptor()
+    (descriptor.type, descriptor.count) = (.timestamp, frames.count * each)
     guard let heap = try? device.makeCounterHeap(descriptor: descriptor) else { return }
-    for (i, frame) in frames.enumerated() { frame.clock = (heap, i * (parts.count + 1)) }
+    for (i, frame) in frames.enumerated() { frame.clock = (heap, i * each) }
   }
 
-  init(_ device: any MTLDevice) throws {
+  init(_ device: any MTLDevice, parts: [String] = AirFrame.parts, exact: Bool = false) throws {
+    (self.parts, isExact) = (parts, exact)
     guard let allocator = device.makeCommandAllocator(), let command = device.makeCommandBuffer() else { throw EffectError("The GPU takes no more work.") }
     self.allocator = allocator
     self.command = command
     let layout = MTL4ArgumentTableDescriptor()
-    (layout.maxBufferBindCount, layout.maxTextureBindCount, layout.initializeBindings) = (12, 6, true)
+    (layout.maxBufferBindCount, layout.maxTextureBindCount, layout.initializeBindings) = (16, 6, true)
     table = try device.makeArgumentTable(descriptor: layout)
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
     frequency = device.queryTimestampFrequency()
@@ -71,16 +81,19 @@ final class AirFrame: @unchecked Sendable {
   }
   func contents<T>(_ name: String, of type: T.Type) -> UnsafeMutablePointer<T>? { buffers[name]?.contents().assumingMemoryBound(to: type) }
   func address(_ name: String) -> UInt64 { buffers[name]!.gpuAddress }
+  func buffer(_ name: String) -> any MTLBuffer { buffers[name]! }
 
   func stamp(_ index: Int, _ encoder: any MTL4ComputeCommandEncoder) {
-    if let clock { encoder.writeTimestamp(granularity: .relaxed, counterHeap: clock.heap, index: clock.first + index) }
+    guard let clock else { return }
+    encoder.writeTimestamp(granularity: isExact ? .precise : .relaxed, counterHeap: clock.heap, index: clock.first + index)
+    if isExact { encoder.barrier(afterQueueStages: .dispatch, beforeStages: .dispatch, visibilityOptions: .device) }
   }
   /// Milliseconds of each part, once the GPU is done. Empty without a clock.
   func times() -> [String: Double] {
-    guard let clock, let data = try? clock.heap.resolveCounterRange(clock.first..<clock.first + Self.parts.count + 1) else { return [:] }
+    guard let clock, let data = try? clock.heap.resolveCounterRange(clock.first..<clock.first + parts.count + 1) else { return [:] }
     let stamps = data.withUnsafeBytes { Array($0.bindMemory(to: MTL4TimestampHeapEntry.self)).map(\.timestamp) }
-    guard stamps.count > Self.parts.count, frequency > 0 else { return [:] }
-    return Dictionary(uniqueKeysWithValues: Self.parts.enumerated().map { ($1, stamps[$0 + 1] > stamps[$0] ? Double(stamps[$0 + 1] - stamps[$0]) * 1000 / Double(frequency) : 0) })
+    guard stamps.count > parts.count, frequency > 0 else { return [:] }
+    return Dictionary(uniqueKeysWithValues: parts.enumerated().map { ($1, stamps[$0 + 1] > stamps[$0] ? Double(stamps[$0 + 1] - stamps[$0]) * 1000 / Double(frequency) : 0) })
   }
 }
 
@@ -106,6 +119,19 @@ struct AirPass {
     encoder.setArgumentTable(table)
     encoder.dispatchThreads(threadsPerGrid: MTLSize(width: size.x, height: size.y, depth: size.z),
                             threadsPerThreadgroup: MTLSize(width: x, height: y, depth: min(size.z, x * y >= 64 ? 8 : 512 / (x * y))))
+  }
+  /// So many threads in a row.
+  func row(_ name: String, _ count: Int) {
+    encoder.setComputePipelineState(pipelines[name])
+    encoder.setArgumentTable(table)
+    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: count, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: min(count, 256), height: 1, depth: 1))
+  }
+  /// Threads in groups of 64 that put their sums together in memory of the group.
+  func sums(_ name: String, blocks: Int) {
+    encoder.setThreadgroupMemoryLength(2048, index: 0)
+    encoder.setComputePipelineState(pipelines[name])
+    encoder.setArgumentTable(table)
+    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: 1, height: 8, depth: 8 * blocks), threadsPerThreadgroup: MTLSize(width: 1, height: 8, depth: 8))
   }
   /// One group of threads that does it all.
   func single(_ name: String, threads: Int) {

@@ -192,13 +192,22 @@ kernel void feed(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],dev
 }
 // The same with fire: fuel comes in too, and burns where it is hot enough and there is oxygen left. It burns as fast as eddies smaller than a cell mix
 // it with the air. What burns gives heat, and what gets hotter swells. Gas gives heat off as light too, the more by far the hotter it is.
+
+// The warmth of air at 373 kelvins, and the grams of steam that a cubic metre gets for each kelvin of warmth that it loses to water: 2595 kilojoules make a kilogram of it out of cold water.
+constant float BOILING=63.5f, STEAMS=0.4647f;
+// How much soot takes as much light away as a gram of steam once it is fog, with drops of 10 thousandths of a millimetre.
+constant float MISTS=0.035f;
+// Where it is told how much there came, among the numbers of `Sparks`, in thousandths.
+constant uint MISTED=15;
 kernel void burn(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],Out props [[texture(2)]],In eddies [[texture(3)]],device const Solid* solids [[buffer(2)]],
-  device const Source* sources [[buffer(3)]],device int4* skins [[buffer(4)]],EVERY) {
+  device const Source* sources [[buffer(3)]],device int4* skins [[buffer(4)]],device atomic_uint* told [[buffer(6)]],constant Wet& w [[buffer(7)]],device const int* water [[buffer(8)]],EVERY) {
   Block b=blocks[g.z/BLOCK];
   int3 at=cellOf(blocks,g);
   float3 p=placeOf(at,0.5f,u);
   float4 x=max(s.read(uint3(at)),0.f), in=0;
-  float warms=0, tar=0;
+  float warms=0, tar=0, wet=0, steam=0;
+  int drops=wetCell(at,w);
+  if(drops>=0) { wet=water[drops]/DROPS; steam=water[drops+1]*1e-4f; }
   if(b.of.w>0) {
     // What the skin beside this cell gave in this step. It is taken once.
     uint i=uint(b.of.w-1)*BLOCK*BLOCK*BLOCK+g.x+BLOCK*(g.y+BLOCK*(g.z%BLOCK));
@@ -218,7 +227,7 @@ kernel void burn(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],Out
     float k=part(f,p,noise,u);
     if(k>0) in+=k*float4(f.gives.yx,f.burns.x,0);
     // It keeps alight what is within two cells.
-    lit=lit || (f.burns.y>0 && outside(f.shape,p)<2*u.box.w);
+    lit=lit || (f.burns.y>0 && wet<0.02f && outside(f.shape,p)<2*u.box.w);
   }
   // What a thing covers has no temperature: that tells it from air.
   if(b.of.y && meet(solids,b.of.y,p,u).away<0) { s.write(float4(0),uint3(at)); props.write(half4(0),uint3(at)); return; }
@@ -236,6 +245,19 @@ kernel void burn(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],Out
   x.y+=in.y+burnt*u.fuel.z+tar;
   x.z+=in.z-burnt;
   x.w+=burnt;
+  // Drops of 4 mm that hot gas goes by at 5 m/s take 150 watts from it for each square metre of theirs and each kelvin. It gets no colder by that than water that boils.
+  float over=wet>0 ? x.x-BOILING/thin : 0;
+  if(over>0) {
+    over*=1-exp(-186*wet*thin*u.wind.w);
+    x.x-=over;
+    steam+=STEAMS*over;
+  }
+  if(steam>0) {
+    // Where steam is there is no air: that leaves less oxygen, as so much more burnt fuel would.
+    x.w+=0.29f*steam;
+    x.y+=MISTS*steam;
+    atomic_fetch_add_explicit(&told[MISTED],uint(MISTS*steam*1000+0.5f),memory_order_relaxed);
+  }
   // As hot as the same gas gets when nothing holds it in.
   float full=x.x*thin, now=AROUND+2*full/(1+sqrt(1+4*MORE*full)), swells=now/was-1;
   // Nothing is hotter than the flame. What a cell has beyond that is gas too much, and goes out.
@@ -244,6 +266,8 @@ kernel void burn(Both s [[texture(0)]],texture3d<float> noise [[texture(1)]],Out
     swells=max(swells,0.f)+min(x.x*u.fire.w/(AROUND*top*(1+MORE*top))-1,0.4f);
     now=u.fire.w;
   }
+  // A kilogram of steam that has just boiled takes 1.7 cubic metres.
+  swells+=min(steam*now/(373*600.0f),0.4f);
   props.write(half4(float4(swells+in.z/AIR,burnt*u.fuel.w,1-AROUND/now,now)),uint3(at));
   s.write(float4(kept(x,at,5,u)),uint3(at));
 }

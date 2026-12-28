@@ -54,7 +54,7 @@ extension SceneObject {
 
 extension RenderScene {
   /// The scene with the copies that operations make as objects after all others, and which object each of these belongs to.
-  func withCopies() -> (scene: RenderScene, owners: [UUID: UUID]) {
+  public func withCopies() -> (scene: RenderScene, owners: [UUID: UUID]) {
     let some = objects.withUnsafeBufferPointer { objects in objects.indices.contains { !objects[$0].copies.isEmpty } }
     guard some else { return (self, [:]) }
     var scene = self, owners = [UUID: UUID]()

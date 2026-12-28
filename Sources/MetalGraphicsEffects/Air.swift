@@ -160,6 +160,14 @@ public struct AirObstacle: Equatable, Sendable {
     self.velocity = velocity
     self.spin = spin
   }
+  /// Where it is some seconds later, when it just goes on.
+  public func after(_ seconds: Float) -> AirObstacle {
+    var next = self
+    next.position += seconds * velocity
+    let fast = simd_length(spin)
+    if fast * abs(seconds) > 1e-7 { next.rotation = (simd_quatf(angle: fast * seconds, axis: spin / fast) * rotation).normalized }
+    return next
+  }
 }
 
 /// All that a step of the air is told.
@@ -170,17 +178,21 @@ public struct AirInput: Equatable, Sendable {
   public var fuel: Fuel?
   /// Things that can catch fire. They need not be among the obstacles too.
   public var burning: [AirBurning]
+  /// Water that puts out what it gets to. It does nothing where nothing can burn.
+  public var water: [AirWater]
   /// A place that the room goes along with, by whole blocks (`AirSolver.follow`). Nil leaves it where it is.
   public var follows: SIMD3<Float>?
   /// Nothing smokes or burns, and what did is gone: the air is as it was at the very start, and there is nothing to work out. The rest does not count then.
   public var rests = false
 
-  public init(weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [], fuel: Fuel? = nil, burning: [AirBurning] = []) {
+  public init(weather: AirWeather = AirWeather(), sources: [AirSource] = [], obstacles: [AirObstacle] = [], fuel: Fuel? = nil, burning: [AirBurning] = [],
+              water: [AirWater] = []) {
     self.weather = weather
     self.sources = sources
     self.obstacles = obstacles
     self.fuel = fuel
     self.burning = burning
+    self.water = water
   }
 }
 
@@ -276,10 +288,14 @@ public struct SmokeLook: Codable, Equatable, Sendable {
   public var color: SIMD3<Float>
   /// 1 for soot, which takes away 8.7 m² of light for each gram.
   public var density: Float
+  /// How much of the light goes on the way that it came: 0 for as much to all sides, which is what Metal draws, 0.5 to 0.7 for real smoke, at most 0.95. The path tracer on NVIDIA GPUs
+  /// draws it with physical surfaces.
+  public var onwards: Float
 
-  public init(color: SIMD3<Float> = .init(repeating: 0.8), density: Float = 1) {
+  public init(color: SIMD3<Float> = .init(repeating: 0.8), density: Float = 1, onwards: Float = 0.5) {
     self.color = color
     self.density = density
+    self.onwards = onwards
   }
 }
 

@@ -19,8 +19,8 @@ void *pictureRead(const unsigned char *file, size_t count, int channels, int fin
     *why = "The file is too large";
     return NULL;
   }
-  // For one number the file's first is wanted, not stb's grey mix: all that the file has is read, and the rest dropped.
-  int first = fine || channels == 1, found = 0;
+  // For one number the file's first is wanted, not stb's grey mix: all that the file has is read, and the rest dropped. Without any it is the last: how much of a point is there.
+  int cover = channels == 0, first = fine || cover || channels == 1, found = 0;
   void *numbers = fine ? (void *)stbi_load_16_from_memory(file, (int)count, width, height, &found, 0)
                        : (void *)stbi_load_from_memory(file, (int)count, width, height, &found, first ? 0 : channels);
   if (!numbers) {
@@ -28,7 +28,10 @@ void *pictureRead(const unsigned char *file, size_t count, int channels, int fin
     return NULL;
   }
   size_t points = (size_t)*width * (size_t)*height;
-  if (fine) {
+  if (cover) {
+    stbi_uc *values = numbers;
+    for (size_t i = 0; i < points; i++) values[i] = found == 2 || found == 4 ? values[i * found + found - 1] : 255;
+  } else if (fine) {
     stbi_us *values = numbers;
     for (size_t i = 0; found > 1 && i < points; i++) values[i] = values[i * found];
   } else if (first) {
@@ -49,6 +52,10 @@ float *pictureLight(const unsigned char *file, size_t count, int *width, int *he
 }
 
 void pictureFree(void *numbers) { stbi_image_free(numbers); }
+
+int pictureUnpack(unsigned char *out, int size, const unsigned char *packed, int count) {
+  return stbi_zlib_decode_buffer((char *)out, size, (const char *)packed, count);
+}
 
 int pictureSize(const unsigned char *file, size_t count, int *width, int *height, int *channels) {
   return count <= INT_MAX && stbi_info_from_memory(file, (int)count, width, height, channels);

@@ -49,6 +49,8 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   public var heads: (any MTLTexture)? { memory.heads }
   /// The wind that goes with `speeds`, in m/s.
   public let wind: SIMD3<Float>
+  /// The part of what is seen of its smoke that is steam: `SmokeLook.with(steam:)`.
+  public let steam: Float
   /// How many bricks there are.
   public let count: Int
   /// How many of flames.
@@ -130,9 +132,9 @@ public final class AirVolume: Equatable, @unchecked Sendable {
     static let streak: Float = 0.01
   }
 
-  init(origin: SIMD3<Float>, cell: Float, cells: SIMD3<Int>, _ memory: Memory, count: Int, fires: Int, points: Int = 0, wind: SIMD3<Float> = .zero, source: AirVolume? = nil,
+  init(origin: SIMD3<Float>, cell: Float, cells: SIMD3<Int>, _ memory: Memory, count: Int, fires: Int, points: Int = 0, wind: SIMD3<Float> = .zero, steam: Float = 0, source: AirVolume? = nil,
        made: (by: AirWork, piece: UInt64)? = nil, release: (@Sendable (Memory) -> Void)? = nil) {
-    (self.origin, self.cell, self.cells, self.wind) = (origin, cell, cells, wind)
+    (self.origin, self.cell, self.cells, self.wind, self.steam) = (origin, cell, cells, wind, steam)
     self.memory = memory
     (self.count, self.fires, self.points, self.source) = (count, fires, points, source)
     self.made = made
@@ -144,8 +146,8 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   /// `skins` is what `skins` will hold, and an ember is a place, its thousands of kelvins and its speed.
   public init(_ box: AirBox, on device: any MTLDevice, density: (SIMD3<Float>) -> Float, fire: ((SIMD3<Float>) -> SIMD3<Float>)? = nil, rich: ((SIMD3<Float>) -> Float)? = nil,
               speed: ((SIMD3<Float>) -> SIMD3<Float>)? = nil, heat: ((SIMD3<Float>) -> Float)? = nil, skins: [SIMD4<Float>] = [],
-              embers: [(at: SIMD3<Float>, heat: Float, speed: SIMD3<Float>)]? = nil) throws {
-    (origin, cell, cells, wind) = (box.origin, box.cell, box.cells, .zero)
+              embers: [(at: SIMD3<Float>, heat: Float, speed: SIMD3<Float>)]? = nil, steam: Float = 0) throws {
+    (origin, cell, cells, wind, self.steam) = (box.origin, box.cell, box.cells, .zero, steam)
     (made, release, source, points) = (nil, nil, nil, skins.count)
     let n = box.cells, blocks = n / 32, count = blocks.x * blocks.y * blocks.z
     func values<T>(_ value: (SIMD3<Float>) -> T) -> [T] {

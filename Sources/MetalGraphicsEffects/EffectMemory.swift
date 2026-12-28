@@ -54,11 +54,7 @@ public struct AirName: Hashable, Sendable {
         b.add(k.way)
       }
     }
-    for o in input.obstacles {
-      b.add(o.shape, o.position, o.rotation)
-      b.add(o.velocity)
-      b.add(o.spin)
-    }
+    for o in input.obstacles { b.add(o) }
     if let f = input.fuel { for x in [f.heat, f.radiated, f.soot, f.glow, f.ignition] { b.add(x) } }
     if !input.burning.isEmpty {
       b.add(input.burning.count)
@@ -70,6 +66,48 @@ public struct AirName: Hashable, Sendable {
         for x in [t.moisture, t.pace, t.strength, t.embers, t.crackle, t.warmed] { b.add(x) }
       }
     }
+    if input.fuel != nil || !input.burning.isEmpty { for w in input.water { for part in [w.name.high, w.name.low] { b.add(Int(bitPattern: UInt(part))) } } }
+    return AirName(b.all)
+  }
+
+  /// Water before its first step. `floats` tells what it carries from anything else.
+  init(_ box: WaterBox, _ fills: [WaterFill], _ obstacles: [AirObstacle], floats: [UInt8], splash: Float, spray: WaterSpray?, on device: any MTLDevice) {
+    var b = Bytes()
+    b.all += Array("water".utf8)
+    b.add(WaterSolver.version)
+    b.all += AirPipelines.mark
+    b.all += Array("\(device.name) \(ProcessInfo.processInfo.operatingSystemVersionString)".utf8)
+    b.add(box.origin)
+    b.add(box.cell)
+    for n in [box.cells.x, box.cells.y, box.cells.z, Int(box.closed.rawValue), fills.count, floats.count] { b.add(n) }
+    b.add(splash)
+    if let s = spray {
+      for x in [s.spray, s.foam, s.lasts] { b.add(x) }
+      b.add(s.most)
+    }
+    for f in fills {
+      b.add(f.shape, f.position, f.rotation)
+      b.add(f.velocity)
+      b.add(f.top)
+    }
+    for o in obstacles { b.add(o) }
+    b.all += floats
+    self.init(b.all)
+  }
+  /// The water after one more step. What floats is not looked at: it goes by what the start and the steps were told.
+  func after(_ input: WaterInput) -> AirName {
+    var b = Bytes()
+    b.add(Int(bitPattern: UInt(high)))
+    b.add(Int(bitPattern: UInt(low)))
+    b.add(input.gravity)
+    b.add(input.wind)
+    b.add(input.jets.count)
+    for j in input.jets {
+      b.add(j.position)
+      b.add(j.velocity)
+      b.add(j.radius)
+    }
+    for o in input.obstacles { b.add(o) }
     return AirName(b.all)
   }
   /// For a file.
@@ -82,6 +120,11 @@ public struct AirName: Hashable, Sendable {
     mutating func add(_ x: Float) { withUnsafeBytes(of: (x + 0).bitPattern) { all.append(contentsOf: $0) } }
     mutating func add(_ v: SIMD3<Float>) { for i in 0..<3 { add(v[i]) } }
     mutating func add(_ mark: SIMD2<UInt64>) { withUnsafeBytes(of: mark) { all.append(contentsOf: $0) } }
+    mutating func add(_ o: AirObstacle) {
+      add(o.shape, o.position, o.rotation)
+      add(o.velocity)
+      add(o.spin)
+    }
     mutating func add(_ shape: AirShape, _ position: SIMD3<Float>, _ turn: simd_quatf) {
       switch shape {
       case .sphere(let r): add([0, r, 0])

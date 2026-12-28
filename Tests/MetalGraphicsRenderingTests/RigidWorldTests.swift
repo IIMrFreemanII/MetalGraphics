@@ -39,6 +39,32 @@ final class RigidWorldTests: XCTestCase {
     XCTAssertEqual(RigidWorld.ticks(for: 1000), 4193)
     XCTAssertNoThrow(try RigidWorld((0..<1000).map { RigidBody(shape: .sphere(0.1), position: [Float($0), 1, 0]) }, duration: RigidWorld.ticks(for: 1000)))
   }
+  /// What is worked out beside the world, tick by tick, turns and moves bodies as it says, and is there again after going back.
+  func testItIsPushedInStep() throws {
+    var box = RigidBody(shape: .box(half: [0.1, 0.2, 0.3]), position: [0, 5, 0], rotation: simd_quatf(angle: 0.7, axis: normalize([1, 2, 3])), settings: .init(mass: 3))
+    // One that comes later stays where it is.
+    box.settings.impulses = [.init(tick: 50, impulse: [0, 0, 6])]
+    let world = try RigidWorld([box, floorBody], gravity: .zero, duration: 200)
+    let weight = try XCTUnwrap(world.weight(of: 0))
+    XCTAssertEqual(weight.mass, 3, accuracy: 1e-5)
+    XCTAssertEqual(weight.inertia.x, 3 * (0.04 + 0.09) / 3, accuracy: 1e-5)
+    XCTAssertNil(world.weight(of: 1))
+    var point: RigidCheckpoint?
+    for tick in 0..<40 {
+      if tick == 20 { point = world.checkpoint() }
+      _ = try world.poseBuffer(at: tick)
+      try world.push(at: tick, [(0, [0.01, 0, 0], [0, 0.02, 0.01]), (1, [1, 0, 0], .zero)])
+    }
+    XCTAssertEqual(world.pushed, 39)
+    XCTAssertThrowsError(try world.push(at: 39, []), "every tick once")
+    let end = try world.evaluate(at: 60).bodies[0], early = try world.evaluate(at: 1).bodies[0]
+    XCTAssertLessThan(distance(early.velocity, [0.01, 0, 0]), 1e-5)
+    XCTAssertLessThan(distance(early.angular, [0, 0.02, 0.01]), 1e-5)
+    XCTAssertLessThan(distance(end.velocity, [0.4, 0, 2]), 1e-3)
+    try world.restore(XCTUnwrap(point))
+    XCTAssertEqual(try world.evaluate(at: 60).bodies[0].position, end.position)
+    XCTAssertEqual(try world.evaluate(at: 60).bodies[0].angular, end.angular)
+  }
   func testStackAndSlide() throws {
     let box = RigidShape.box(half: [0.25, 0.25, 0.25])
     let stack = (0..<5).map { RigidBody(shape: box, position: [0, Float($0) * 0.5 + 0.26, 0]) }
