@@ -34,10 +34,11 @@ public final class GroomMotion {
     let away = simd_float4x4([1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 1e4, 0, 1])
     return HairPose(skin: skin(motion.hair.led, of: object), place: place, obstacles: own + others.map { $0?.transform.matrix ?? away })
   }
-  /// All hair at the tick that `motion` is at, on the object as it is then. One that stands or moves as a whole takes it along.
-  public func strands(_ object: SceneObject, beside others: [SceneObject?]) throws -> HairStrands {
+  /// All hair at the tick that `motion` is at, on the object as it is then. One that stands or moves as a whole takes it along. `band` is one of `Groomed.bands`, for that
+  /// instead of the hair.
+  public func strands(_ object: SceneObject, beside others: [SceneObject?], of band: Groomed.Band? = nil) throws -> HairStrands {
     let bends = object.deformation != nil || object.mesh.map { $0.id != order.form.id } ?? false
-    return try motion.strands(pose(object, beside: others), skin: bends ? skin(motion.hair.watched, of: object) : [])
+    return try motion.strands(pose(object, beside: others), skin: bends ? skin(motion.hair.watched, of: object) : [], of: band)
   }
 
   /// How it does at the tick that `motion` is at: `strands` of the same moment.

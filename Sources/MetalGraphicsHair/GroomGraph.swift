@@ -6,11 +6,12 @@ import simd
 public enum GroomCargo: String, Codable, Sendable { case guides, hairs, curves, mask }
 
 public enum GroomNodeGroup: String, CaseIterable, Sendable {
-  case source, guides, fill, hairs, masks, output
+  case source, guides, gather, fill, hairs, masks, output
   public var title: String {
     switch self {
     case .source: "Source"
     case .guides: "Guides"
+    case .gather: "Gather"
     case .fill: "Fill In"
     case .hairs: "Hairs"
     case .masks: "Masks"
@@ -26,6 +27,7 @@ public enum GroomNodeKind: String, Codable, WiredKind {
   public typealias Group = GroomNodeGroup
   case scalp, curves, guides, guideCurves
   case length, part, direction, lift, bend, smooth
+  case tie, braid
   case simulate
   case hair
   case clump, wave, frizz, strays, trim, thickness
@@ -61,6 +63,20 @@ public enum GroomNodeKind: String, Codable, WiredKind {
     func styling(_ title: String, _ settings: [WiredSetting], _ second: WiredSocket<Cargo>? = nil) -> WiredDefinition<Self> {
       .init(title, .guides, inputs: [guides, second ?? mask], outputs: [guides], settings: settings)
     }
+    /// A node that takes guides together where a curve begins.
+    func gathering(_ title: String, _ settings: [WiredSetting], _ bend: String) -> WiredDefinition<Self> {
+      .init(title, .gather, inputs: [guides, .init("line", "Curve", .curves), .init("shape", "Shape", .guides), mask], outputs: [guides], settings: settings + [
+        number("coat", "Coat", 0...10, "cm", 0.5, "A larger coat makes the hair lie thicker on the head where it comes together."),
+        number("lift", "Lift", 0...10, "cm", 1, main: true, "More lift lets the hair stand further off the head on its way there."),
+        number("sweep", "Sweep", 0...50, "cm", 0, "A larger number lets the hair go on as it was styled for longer before it turns to where it is held."),
+        number("bend", "Bend", 0.5...50, "cm", 5, bend),
+        whole("loops", "Loops", 0...12, 3, "More loops make the band around the hair wider; 0 leaves it out."),
+        number("band", "Band", 0.2...10, "mm", 3.2, "A larger number makes each loop of the band thicker."),
+        .init("color", "Band Color", .color, .vector([0.05, 0.04, 0.04]), "The colour of the band around the hair."),
+        flag("fixed", "Fixed", false, "Turning it on keeps the form of what is tied against the head when the rest moves, as a bun needs."),
+        seed,
+      ])
+    }
     /// A node that takes hairs and gives them changed.
     func finishing(_ title: String, _ settings: [WiredSetting]) -> WiredDefinition<Self> {
       .init(title, .hairs, inputs: [hairs, mask], outputs: [hairs], settings: settings)
@@ -86,13 +102,13 @@ public enum GroomNodeKind: String, Codable, WiredKind {
     case .guides:
       return .init("Guides", .source, inputs: [.init("skin", "Skin", .mask)], outputs: [guides], settings: [
         whole("count", "Guides", 3...20000, 1500, main: true, "More guides hold finer detail of the style and take longer."),
-        whole("points", "Points", 4...64, 16, "More points let each guide bend more finely."),
+        whole("points", "Points", 4...GroomKernel.most, 16, "More points let each guide bend more finely."),
         seed,
       ])
     case .guideCurves:
       return .init("Guide Curves", .source, inputs: [.init("skin", "Skin", .mask), .init("line", "Parting", .curves)], outputs: [guides], settings: [
         .init("set", "Set", .text, .text(""), "The set of ready curves, by name, that become the guides."),
-        whole("points", "Points", 4...64, 32, "More points let each guide follow its curve more finely."),
+        whole("points", "Points", 4...GroomKernel.most, 32, "More points let each guide follow its curve more finely."),
       ])
     case .length:
       return styling("Length", [
@@ -132,6 +148,23 @@ public enum GroomNodeKind: String, Codable, WiredKind {
         whole("rounds", "Rounds", 1...50, 4, "More rounds make the hair smoother still."),
         number("around", "Around", 0...1, "", 0, "More of it makes each guide go along with those around it."),
       ])
+    case .tie:
+      return gathering("Tie", [
+        number("width", "Width", 0.3...15, "cm", 2.4, main: true, "A larger number leaves the hair thicker where it is tied."),
+        number("tail", "Tail", 0...300, "cm", 0, main: true, "A larger number makes the hair longer from the tie on; 0 keeps each hair as long as it was."),
+        number("uneven", "Uneven", 0...1, "", 0, "More of it lets hair that comes from further away end higher; at 1 all hair is of one length."),
+        number("full", "Fullness", 0.3...40, "cm", 7, main: true, "A larger number makes the tail wider at its middle."),
+        number("flat", "Flatness", 0...0.9, "", 0, "More of it makes the tail less deep than it is wide, as it lies on a back; 0 leaves it round."),
+        number("taper", "Taper", 0...1, "", 0.6, "More of it makes the tail thinner towards its end."),
+      ], "A larger number makes the tail stand out further before it falls.")
+    case .braid:
+      return gathering("Braid", [
+        number("length", "Length", 1...300, "cm", 30, main: true, "A larger number makes the braid longer."),
+        number("width", "Width", 0.3...30, "cm", 6, main: true, "A larger number makes the braid wider."),
+        number("tight", "Tightness", 0...1, "", 0.5, main: true, "More of it weaves the strands in shorter turns."),
+        number("taper", "Taper", 0...1, "", 0.5, "More of it makes the braid thinner towards its end."),
+        number("tuft", "Tuft", 0.5...100, "cm", 7, main: true, "A larger number leaves more loose hair under the end of the braid."),
+      ], "A larger number makes the braid stand out further before it falls.")
     case .simulate:
       return .init("Simulate", .guides, inputs: [guides], outputs: [guides], settings: [
         number("stiffness", "Stiffness", 0...100, "×", 1, main: true, "A larger number bends the hair less easily; 1 is a human hair."),
@@ -148,7 +181,7 @@ public enum GroomNodeKind: String, Codable, WiredKind {
     case .hair:
       return .init("Hair", .fill, inputs: [guides, mask], outputs: [hairs], settings: [
         whole("count", "Hairs", 100...1_000_000, 100_000, main: true, "More hairs make a fuller head and take longer."),
-        whole("points", "Points", 4...64, 32, "More points make each hair curve more smoothly."),
+        whole("points", "Points", 4...GroomKernel.most, 32, "More points make each hair curve more smoothly."),
         whole("share", "Guides per Hair", 1...3, 3, "More guides per hair blend their shapes more softly."),
         number("gather", "Gather", 0...1, "", 0, "More of it brings each hair closer to its guides on its way from its root."),
         number("within", "Within", 0.1...100, "cm", 8, "A larger number takes the hair longer to get closer to its guides."),
@@ -163,6 +196,7 @@ public enum GroomNodeKind: String, Codable, WiredKind {
         whole("repeats", "Repeats", 1...4, 2, main: true, "More repeats split the clumps again into smaller clumps."),
         number("shrink", "Shrink", 0.1...0.9, "", 0.4, "A larger number keeps each smaller clump closer in size to the one before."),
         number("strays", "Strays", 0...1, "", 0.05, "More of it leaves more hairs out of the clumps."),
+        number("head", "On the Head", 0...1, "", 0, "More of it draws tied hair together on its way over the head too, in strands as a comb leaves them."),
         flag("guides", "Follow Guides", false, "The hairs of each guide gather around it, or those of a lock of guides around its middle, whatever the size."),
         seed,
       ])

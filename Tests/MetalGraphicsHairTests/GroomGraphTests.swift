@@ -25,7 +25,7 @@ final class GroomGraphTests: XCTestCase {
 
   func testRawValuesAreThoseInFiles() {
     XCTAssertEqual(GroomNodeKind.allCases.map(\.rawValue), [
-      "scalp", "curves", "guides", "guideCurves", "length", "part", "direction", "lift", "bend", "smooth", "simulate", "hair",
+      "scalp", "curves", "guides", "guideCurves", "length", "part", "direction", "lift", "bend", "smooth", "tie", "braid", "simulate", "hair",
       "clump", "wave", "frizz", "strays", "trim", "thickness", "noise", "random", "along", "picture", "output",
     ])
   }

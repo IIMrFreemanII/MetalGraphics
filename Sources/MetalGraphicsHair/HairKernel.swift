@@ -210,8 +210,8 @@ enum HairKernel {
       for k in 2..<n {
         if let near = skin(guides, foot + x[k], into, was, h), near.distance < beads[first + k].more.y { x[k] += (beads[first + k].more.y - near.distance) * near.out }
         for j in guides.bones..<guides.obstacles.count {
-          let near = beside(guides, j, foot + x[k], into[j], was[j], h)
-          if near.distance < guides.settings.gap { x[k] += (guides.settings.gap - near.distance) * near.out }
+          let near = beside(guides, j, foot + x[k], into[j], was[j], h), gap = max(guides.settings.gap, beads[first + k].more.y)
+          if near.distance < gap { x[k] += (gap - near.distance) * near.out }
         }
       }
       for k in 0..<n { v[k] = (x[k] - old[k]) / h }
@@ -270,7 +270,7 @@ enum HairKernel {
         A += outer(hit.out, stiff - rub / h) + even(rub / h)
       }
       if let hit = skin(guides, foot + x[k], into, was, h) { touch(hit, tip.more.y) }
-      for j in guides.bones..<guides.obstacles.count { touch(beside(guides, j, foot + x[k], into[j], was[j], h), guides.settings.gap) }
+      for j in guides.bones..<guides.obstacles.count { touch(beside(guides, j, foot + x[k], into[j], was[j], h), max(guides.settings.gap, tip.more.y)) }
       // Its length, its hold and its bend.
       let keep = bead.more.w, loose = keep * max(1 - l / long, 0), c = bead.hold.w * (1 + slow), b = bead.way.w * (1 + slow)
       let own = keep * (long - l) * way + (c * (e - root.way(at(bead.hold))) - bead.hold.w * slow * held[i]) / l
@@ -329,30 +329,42 @@ enum HairKernel {
       let from = Shared(UnsafeMutableBufferPointer(mutating: all))
       return filled(hair.count * n, .zero, by: 256 * n) { range, to in
         for h in range.lowerBound / n..<range.upperBound / n {
-          let seat = follow.seats[h], lead = Int(seat.guides.x) * each
+          let seat = follow.seats[h], isRod = seat.guides.w > 0, chain = follow.chain(seat), lead = chain * each, tie = seat.normal.w
+          func held(_ q: SIMD3<Float>) -> SIMD3<Float> {
+            let hold = follow.holds[h], a = skin[Int(hold.a)]
+            return a + hold.u * (skin[Int(hold.b)] - a) + hold.v * (skin[Int(hold.c)] - a) - q
+          }
           var j = 0, f: Float = 0, off = SIMD3<Float>.zero, x: Float = 0, last = SIMD3<Float>.zero
           for k in 0..<n {
             let old = from.all[h * stride + 1 + k], p = into.place(at(old))
-            // How far along its guide it is: never back.
-            while true {
-              let a = at(guides.beads[lead + j].place), d = at(guides.beads[lead + j + 1].place) - a, now = simd_dot(p - a, d) / max(simd_dot(d, d), 1e-12)
-              if now > 1, j + 2 < each { j += 1; f = 0; continue }
-              f = min(max(max(now, f), 0), 1)
-              break
-            }
             var q = SIMD3<Float>.zero
-            for e in 0..<3 where seat.weights[e] > 0 {
-              let i = Int(seat.guides[e]) * each + j
-              q += seat.weights[e] * HairTurn.between(turns[i], turns[i + 1], f).place(p)
-            }
-            if k == 0 {
-              if !skin.isEmpty {
-                let hold = follow.holds[h], a = skin[Int(hold.a)]
-                off = a + hold.u * (skin[Int(hold.b)] - a) + hold.v * (skin[Int(hold.c)] - a) - q
-              }
-            } else { x += simd_distance(p, last) }
+            if k > 0 { x += simd_distance(p, last) }
             last = p
-            q += off
+            if tie > 0, x < tie {
+              // From the skin over to where it is tied.
+              for e in 0..<3 where seat.weights[e] > 0 { q += seat.weights[e] * now.roots[follow.first + Int(seat.guides[e])].place(p) }
+              if k == 0, !skin.isEmpty { off = held(q) }
+              q += off
+              q += smooth(x / tie) * (now.roots[chain].place(p) - q)
+            } else {
+              // How far along its guide it is: never back.
+              while true {
+                let a = at(guides.beads[lead + j].place), d = at(guides.beads[lead + j + 1].place) - a, now = simd_dot(p - a, d) / max(simd_dot(d, d), 1e-12)
+                if now > 1, j + 2 < each { j += 1; f = 0; continue }
+                f = min(max(max(now, f), 0), 1)
+                break
+              }
+              if isRod { q = HairTurn.between(turns[lead + j], turns[lead + j + 1], f).place(p) } else {
+                for e in 0..<3 where seat.weights[e] > 0 {
+                  let i = Int(seat.guides[e]) * each + j
+                  q += seat.weights[e] * HairTurn.between(turns[i], turns[i + 1], f).place(p)
+                }
+              }
+              if tie == 0 {
+                if k == 0, !skin.isEmpty { off = held(q) }
+                q += off
+              }
+            }
             if k > 0 {
               let want = min(0.0005, 0.1 * x)
               if let near = Self.skin(guides, q, now.into, now.out, 1), near.distance < want { q += (want - near.distance) * near.out }

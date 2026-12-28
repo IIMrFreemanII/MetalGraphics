@@ -83,18 +83,26 @@ final class HairGuides: Sendable {
   /// The most that a bend is made stronger, and that a hold is turned: the sine of the angle.
   static let most: Float = 0.35
 
-  /// `gravity` as the style has it, in m/s².
-  init(_ places: [SIMD3<Float>], points: Int, settings: HairSettings, gravity: SIMD3<Float>, obstacles: [HairObstacle] = [], bones: Int = 0) {
+  /// What is not like a single hair about a guide: half of how thick it is, for one that stands for a whole braid, and whether it keeps its form.
+  struct Kind: Sendable, Equatable { var radius: Float = 0, isFixed = false }
+  /// How much stiffer than a hair a braid bends, for its weight.
+  private static let rod: Float = 40
+
+  /// `gravity` as the style has it, in m/s². `kinds` has one for each guide, or none when all are hairs.
+  init(_ places: [SIMD3<Float>], points: Int, settings: HairSettings, gravity: SIMD3<Float>, obstacles: [HairObstacle] = [], bones: Int = 0, kinds: [Kind] = []) {
     precondition(points >= 4 && places.count % points == 0 && bones <= obstacles.count)
     (self.points, self.settings, self.obstacles, self.bones) = (points, settings, obstacles, bones)
     let body = obstacles.first?.body
     var beads = filled(places.count, HairBead(place: .zero), by: 32 * points) { range, out in
       for g in range.lowerBound / points..<range.upperBound / points {
-        let p = Array(places[g * points..<(g + 1) * points])
-        for (k, bead) in Self.settled(p, settings, gravity).enumerated() {
+        let p = Array(places[g * points..<(g + 1) * points]), kind = kinds.isEmpty ? Kind() : kinds[g]
+        var own = settings
+        if kind.radius > 0 { own.stiffness *= Self.rod }
+        for (k, bead) in Self.settled(p, own, gravity).enumerated() {
           var bead = bead
           // What the style has closer to the body stays there.
-          if bones > 0, let body { bead.more.y = min(settings.gap, body.sample(p[k]).distance) }
+          if bones > 0, let body { bead.more.y = min(max(settings.gap, kind.radius), body.sample(p[k]).distance) } else { bead.more.y = kind.radius }
+          if kind.isFixed { bead.hold = SIMD4(k + 1 < points ? unit(p[k + 1] - p[k], or: [0, -1, 0]) : [0, -1, 0], 100) }
           out[g * points + k] = bead
         }
       }
@@ -105,6 +113,8 @@ final class HairGuides: Sendable {
     // How dense the hair is where the style has it.
     let grid = HairKernel.gather(beads.map(\.place), Array(repeating: .zero, count: beads.count), beads, cell)
     for i in beads.indices { beads[i].more.z = HairKernel.feel(grid, places[i], cell).dense }
+    // Nothing presses a braid apart.
+    for (g, kind) in kinds.enumerated() where kind.radius > 0 { for k in 0..<points { beads[g * points + k].more.z = 1e9 } }
     self.beads = beads
   }
 
