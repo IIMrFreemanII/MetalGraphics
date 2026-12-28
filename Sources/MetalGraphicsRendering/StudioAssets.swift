@@ -233,6 +233,9 @@ public struct StudioWorld: Codable, Equatable, Sendable {
   public var backdrop: Backdrop?
   /// Haze, mist or fog that lies over the whole scene. Drawn by the path tracer on NVIDIA GPUs only.
   public var mist: Mist?
+  /// A photograph that only the camera sees, in the place of all that is behind the scene: as high as the picture, and in its middle. What stands in for its things (`SceneObject.standsIn`) looks
+  /// like it too. Drawn by the path tracer on NVIDIA GPUs only.
+  public var photo: ScenePhoto?
 
   public struct Backdrop: Codable, Equatable, Sendable {
     /// Display sRGB 0...1 at the lower and the upper edge of the picture.
@@ -297,7 +300,7 @@ public struct StudioWorld: Codable, Equatable, Sendable {
     self.rotation = rotation
   }
 
-  /// Works out the sky's picture. Strength, rotation, backdrop and mist stay.
+  /// Works out the sky's picture. Strength, rotation, backdrop, mist and photograph stay.
   public mutating func make(_ sky: MadeSky) throws {
     image = try sky.picture()
     made = sky
@@ -307,10 +310,10 @@ public struct StudioWorld: Codable, Equatable, Sendable {
 
   /// A made picture is the same when what it is made from is.
   public static func == (a: Self, b: Self) -> Bool {
-    a.strength == b.strength && a.rotation == b.rotation && a.made == b.made && a.backdrop == b.backdrop && a.mist == b.mist && (a.made != nil || a.image == b.image)
+    a.strength == b.strength && a.rotation == b.rotation && a.made == b.made && a.backdrop == b.backdrop && a.mist == b.mist && a.photo == b.photo && (a.made != nil || a.image == b.image)
   }
 
-  private enum CodingKeys: String, CodingKey { case image, strength, rotation, made, backdrop, mist }
+  private enum CodingKeys: String, CodingKey { case image, strength, rotation, made, backdrop, mist, photo }
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let made = try c.decodeIfPresent(MadeSky.self, forKey: .made)
@@ -320,6 +323,7 @@ public struct StudioWorld: Codable, Equatable, Sendable {
     if let made { try make(made) }
     backdrop = try c.decodeIfPresent(Backdrop.self, forKey: .backdrop)
     mist = try c.decodeIfPresent(Mist.self, forKey: .mist)
+    photo = try c.decodeIfPresent(ScenePhoto.self, forKey: .photo)
   }
   public func encode(to encoder: any Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
@@ -329,5 +333,6 @@ public struct StudioWorld: Codable, Equatable, Sendable {
     try c.encodeIfPresent(made, forKey: .made)
     try c.encodeIfPresent(backdrop, forKey: .backdrop)
     try c.encodeIfPresent(mist, forKey: .mist)
+    try c.encodeIfPresent(photo, forKey: .photo)
   }
 }

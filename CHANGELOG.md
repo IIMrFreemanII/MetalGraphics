@@ -51,6 +51,14 @@ is saved with version 15. [docs/Surfaces.md](docs/Surfaces.md).
 
 **Breaking:** `MaterialGraph.Node.Kind` has the new case `varied` and `SurfacePreset` four new ones, which a `switch` over them has to name.
 
+### A photograph that things are laid over
+
+`StudioWorld.photo` (`ScenePhoto`) is a photograph or a film that a camera sees behind everything, with what is known of how it was taken: the focal length, which way the camera looked and where the sun stood. Its `marks` are
+edges, lengths and a horizon in it that an app can find its camera from. An object with `SceneObject.standsIn` is there for a thing that the photograph shows. Only the path tracer on NVIDIA GPUs draws both: Metal shows the sky, and what stands in as a thing like all others. A scene that has either is saved with
+version 16. `ToneCurve` can be coded. [docs/Skies.md](docs/Skies.md).
+
+Without Apple's frameworks a colour picture with a profile, such as Display P3 from a phone or Adobe RGB, now looks as it does on a Mac (`PictureFile.shown` in `Packages/LinuxSupport`). Before, its numbers were taken as sRGB.
+
 ### A camera's lens
 
 `OrbitCamera` has a field of view (`setFieldOfView`, `focalLength(aspect:)` for a full-frame camera), a lean (`roll`) and a shifted lens (`shift`), and `setLevel` turns it level with walls upright.

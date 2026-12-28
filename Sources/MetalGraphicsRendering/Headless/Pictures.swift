@@ -14,7 +14,7 @@ extension SceneImage {
       guard exr == nil else { throw unreadable }
       // Grey with or without something that says how clear it is.
       let isSingle = role == .data && size.channels <= 2
-      (picture, layout) = isSingle ? (try PictureFile.numbers(file), .single) : (try PictureFile.colors(file), role == .color ? .color : .plain)
+      (picture, layout) = isSingle ? (try PictureFile.numbers(file), .single) : role == .color ? (try PictureFile.shown(file), .color) : (try PictureFile.colors(file), .plain)
     case .opacity:
       guard exr == nil else { throw unreadable }
       (picture, layout) = (try PictureFile.cover(file), .single)

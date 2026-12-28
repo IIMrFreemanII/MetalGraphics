@@ -12,7 +12,7 @@ public enum StudioMode: String, CaseIterable, Sendable { case classic, realtime,
 /// How linear light becomes display colour. `classic` compresses each channel on its own; `filmic`
 /// leaves colours as they are up to a bright white and keeps their hue in highlights. `agx` has room for far more light, and strong colours go towards white as they get bright, as on
 /// film: only path traced pictures of an NVIDIA GPU have it, Metal draws `filmic` instead.
-public enum ToneCurve: String, CaseIterable, Sendable { case classic, filmic, agx }
+public enum ToneCurve: String, CaseIterable, Codable, Sendable { case classic, filmic, agx }
 /// What a path traced picture is for. `reference` is drawn as plainly as can be, for others to be measured against, and `final` is for keeping; here both are the same.
 /// `draft` and `live` are quick and less exact, for a look and for one frame after another. A renderer says in `offered` which of them it has.
 public enum StudioQuality: String, CaseIterable, Sendable { case reference, final, draft, live }

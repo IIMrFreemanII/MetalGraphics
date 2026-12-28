@@ -25,6 +25,19 @@ world.mist = .init(distance: 100, drops: 2)
 
 A scene without a made sky, a backdrop and mist is saved as before. With one its file has version 12.
 
+## A photograph
+
+`StudioWorld.photo` is a photograph that things are laid over. The camera sees it behind everything, as high as the picture and in its middle. `ScenePhoto` also says how it was taken, as far as that is known: the focal length for
+35 mm film, which way the camera looked and where the sun stood, but not when or where. For a film it names the file, and `Film.picture(at:)` says which of its pictures there is when.
+
+`ScenePhoto.marks` is what somebody marked in it to find where its camera stood: edges that run side by side in reality, along the ground (`x`, `z`) or upright (`up`), a `horizon`, a `length` in metres and the place
+that is the scene's `origin`. The library keeps the marks. Finding the camera is the app's work.
+
+An object with `standsIn` is there for a thing that the photograph shows, such as a road, a wall or a parked car. The camera sees the photograph in its place, with the shadows, the reflections and the light of all else on it. Mirrors
+see it look like the photograph too. Parts and copies stand in with what they belong to. How dark shadows on it are depends on its material, so that should be like the real thing's.
+
+Metal does not draw this yet: it shows the sky, and what stands in as a thing like all others. A scene that has a photograph or something that stands in has version 16.
+
 ## The day sky
 
 `DaySky` has three numbers: how high the sun is (0 to 90 degrees), where, and how hazy it is (1 for air alone, 2 to 3 on a clear day, up to 10). `points(rows:)` is the sky, `sunlight` the
