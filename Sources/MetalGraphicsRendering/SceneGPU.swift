@@ -1042,7 +1042,7 @@ public final class SceneGPU {
     settings.exposure = 0
     settings.tone = .classic
     let blends = blending && !topologyChanged && !posed && lastScene != nil
-    if options.shading != .lit || !active || settings != lastSettings || (!blends && (lastScene != scene || lastCamera != camera || hairMoved)) || hiddenChanged || lastSize != pixelSize {
+    if options.shading != .lit || !active || settings != lastSettings || (!blends && (lastScene?.looksSame(as: scene) != true || lastCamera != camera || hairMoved)) || hiddenChanged || lastSize != pixelSize {
       sampleCount = 0
       mirrorRested = !changing
       mirrorTurns = 0

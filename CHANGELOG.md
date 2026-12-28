@@ -35,9 +35,19 @@ A sky can be worked out from a few numbers and is kept in the scene as these: `S
 (`MetalGraphicsEffects`), the sky by the height of the sun with the light of that sun. `SceneLight.angle` and `radius` give suns, bulbs and spots a size, and `StudioWorld.backdrop` is what only a camera
 sees. `StudioWorld.mist` is haze, mist or fog over the whole scene. Metal draws none of the three yet. A scene that has any of these is saved with version 12. `docs/Skies.md`.
 
+### A camera's lens
+
+`OrbitCamera` has a field of view (`setFieldOfView`, `focalLength(aspect:)` for a full-frame camera), a lean (`roll`) and a shifted lens (`shift`), and `setLevel` turns it level with walls upright.
+`place` moves it and leaves its lens. Matrices, clicks, panning, framing and rain follow; `SceneRain.drops` takes `allAround` for a lens that sees everywhere. With the usual values scenes draw as before.
+
+### Cameras that a scene keeps
+
+`RenderScene.cameras` keeps cameras under names (`SceneCamera`, at most 64): where each stands with which lens, how its pictures are taken (`CameraSettings`, `StudioSettings.camera`), and how it goes
+along the timeline (`CameraKey`, `view(at:)`, `focus(at:away:)`, `goRound`). `RenderScene.looksSame(as:)` passes over them. A scene that has any is saved with version 13; others stay as they are.
+
 ### A camera's settings
 
-`StudioPhoto` (`StudioSettings.photo`) has what a camera adds to a path traced picture: f-stop, focus (`LensFocus`), blades, cat's eye, a light meter, white balance, glare and contrast; `StudioSettings.seen(by:viewportSize:in:focus:)` and `OrbitCamera.lensRadius(fStop:viewportSize:)` work out its lens for any renderer. Only the path tracer on NVIDIA GPUs shows all of it. `StudioSettings.noise` ends a still when no pixel is further off than that, in steps of 256 of a display; Metal draws all the samples.
+`StudioPhoto` (`StudioSettings.photo`) has what a camera adds to a path traced picture: f-stop, focus (`LensFocus`), blades, cat's eye, a light meter, white balance, glare and contrast; `StudioSettings.seen(by:viewportSize:in:focus:)` and `OrbitCamera.lensRadius(fStop:viewportSize:)` work out its lens for any renderer. `StudioPhoto` also has a kind of lens (`StudioLens`: straight, fisheye, panorama), distortion, tilt, squeeze, rolling shutter (`readout`), darker corners (`vignette`), colour fringes and grain, `worn` is `usual` with a little of these, `problem` says what is out of range, and it can be saved. Only the path tracer on NVIDIA GPUs shows all of it. `StudioSettings.noise` ends a still when no pixel is further off than that, in steps of 256 of a display; Metal draws all the samples.
 
 **Breaking:** `ToneCurve` has a new case `agx`, which a `switch` over it has to name; Metal draws it as `filmic`.
 

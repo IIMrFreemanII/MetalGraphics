@@ -397,6 +397,9 @@ public struct RenderScene: Equatable, Sendable {
   /// At most `maxLights`.
   public var lights: [SceneLight]
   public var shadowsEnabled: Bool
+  /// Cameras that are kept under names, at most `mostCameras`. No picture shows them.
+  public var cameras = [SceneCamera]()
+  public static let mostCameras = 64
 
   /// Compatibility: the first directional light's direction (from the scene toward the light).
   /// Setting it appends a default Sun when the scene has no directional light.
@@ -445,9 +448,10 @@ public struct RenderScene: Equatable, Sendable {
     var lights: [SceneLight]?
     var lightDirection: SIMD3<Float>?
     var shadowsEnabled: Bool
+    var cameras: [SceneCamera]?
 
-    private enum CodingKeys: String, CodingKey { case timing, world, mix, version, objects, lights, lightDirection, shadowsEnabled, images }
-    init(timing: ShotTiming?, world: StudioWorld?, mix: SoundMix?, version: Int, objects: [SceneObject], lights: [SceneLight]?, shadowsEnabled: Bool) {
+    private enum CodingKeys: String, CodingKey { case timing, world, mix, version, objects, lights, lightDirection, shadowsEnabled, cameras, images }
+    init(timing: ShotTiming?, world: StudioWorld?, mix: SoundMix?, version: Int, objects: [SceneObject], lights: [SceneLight]?, shadowsEnabled: Bool, cameras: [SceneCamera]?) {
       self.timing = timing
       self.world = world
       self.mix = mix
@@ -455,6 +459,7 @@ public struct RenderScene: Equatable, Sendable {
       self.objects = objects
       self.lights = lights
       self.shadowsEnabled = shadowsEnabled
+      self.cameras = cameras
     }
     /// The pictures come first when reading and last when writing: the materials between name them.
     init(from decoder: any Decoder) throws {
@@ -471,6 +476,7 @@ public struct RenderScene: Equatable, Sendable {
       lights = try c.decodeIfPresent([SceneLight].self, forKey: .lights)
       lightDirection = try c.decodeIfPresent(SIMD3<Float>.self, forKey: .lightDirection)
       shadowsEnabled = try c.decode(Bool.self, forKey: .shadowsEnabled)
+      cameras = try c.decodeIfPresent([SceneCamera].self, forKey: .cameras)
     }
     func encode(to encoder: any Encoder) throws {
       var c = encoder.container(keyedBy: CodingKeys.self)
@@ -482,6 +488,7 @@ public struct RenderScene: Equatable, Sendable {
       try c.encodeIfPresent(lights, forKey: .lights)
       try c.encodeIfPresent(lightDirection, forKey: .lightDirection)
       try c.encode(shadowsEnabled, forKey: .shadowsEnabled)
+      try c.encodeIfPresent(cameras, forKey: .cameras)
       if let known = encoder.userInfo[SceneImages.key] as? SceneImages, !known.all.isEmpty {
         let images = known.all.values.sorted { $0.id.uuidString < $1.id.uuidString }
         try c.encode(images.map(SceneImages.Whole.init), forKey: .images)
@@ -499,7 +506,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...12).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...13).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -513,6 +520,7 @@ public struct RenderScene: Equatable, Sendable {
     scene.timing = file.timing ?? ShotTiming()
     scene.world = file.world
     scene.mix = file.mix ?? SoundMix()
+    scene.cameras = file.cameras ?? []
     try scene.validate()
     var shared=[UUID:AssemblyDefinition]()
     for i in scene.objects.indices {
@@ -563,7 +571,7 @@ public struct RenderScene: Equatable, Sendable {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }
@@ -585,6 +593,13 @@ public struct RenderScene: Equatable, Sendable {
     for light in lights {
       guard lightIDs.insert(light.id).inserted else { throw FileError(message: "Two lights have the same ID.") }
       guard light.isValid else { throw FileError(message: "Invalid light \(light.name).") }
+    }
+    guard cameras.count <= Self.mostCameras else { throw FileError(message: "A scene keeps at most \(Self.mostCameras) cameras.") }
+    var cameraIDs = Set<UUID>(), cameraNames = Set<String>()
+    for camera in cameras {
+      guard cameraIDs.insert(camera.id).inserted else { throw FileError(message: "Two cameras have the same ID, one of them \(camera.name).") }
+      guard cameraNames.insert(camera.name.lowercased()).inserted else { throw FileError(message: "Two cameras are called \(camera.name).") }
+      if let problem = camera.problem { throw FileError(message: "Invalid camera \"\(camera.name)\". \(problem)") }
     }
     var ids = Set<UUID>()
     var generators = [UUID: GeneratorDefinition]()

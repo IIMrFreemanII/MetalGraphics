@@ -34,16 +34,20 @@ public struct SceneRain: Equatable, Sendable {
   }
 
   /// What of it a camera sees. In a viewport, which has to be on time, there are fewer drops, each of which stands for more.
-  func view(_ camera: OrbitCamera, aspect: Float, live: Bool) -> (eye: SIMD3<Float>, view: RainFall.View) {
+  /// `allAround` for a lens that sees everywhere, a fisheye or a panorama.
+  func view(_ camera: OrbitCamera, aspect: Float, live: Bool, allAround: Bool = false) -> (eye: SIMD3<Float>, view: RainFall.View) {
     let most = live ? 12_000 : 40_000, near: Float = live ? 1 : 3
+    if allAround { return (camera.position, .init(forward: [0, 0, -1], cosine: -1, most: most, near: near)) }
     // Without a perspective there is no place that one looks from.
     guard camera.projection == .perspective else { return (camera.target, .init(forward: [0, 0, -1], cosine: -1, most: most, near: near)) }
-    let eye = camera.position, high = tan(OrbitCamera.fov / 2), corner = high * (1 + aspect * aspect).squareRoot()
+    // A shifted lens has one corner further from its axis than the others.
+    let eye = camera.position, high = tan(camera.fieldOfView / 2), x = aspect + abs(camera.shift.x), y = 1 + abs(camera.shift.y)
+    let corner = high * (y * y + x * x).squareRoot()
     return (eye, .init(forward: simd_normalize(camera.target - eye), cosine: 1 / (1 + 1.1 * corner * corner).squareRoot(), most: most, near: near))
   }
   /// The drops that a camera sees, and the splashes, for `WaterMesh.rain`. `live` for a viewport.
-  public func drops(seen camera: OrbitCamera, aspect: Float, live: Bool) -> (drops: [RainFall.Drop], splashes: [SIMD4<Float>]) {
-    let (eye, view) = view(camera, aspect: aspect, live: live), found = fall.drops(near: eye, at: seconds, view: view, tops: tops)
+  public func drops(seen camera: OrbitCamera, aspect: Float, live: Bool, allAround: Bool = false) -> (drops: [RainFall.Drop], splashes: [SIMD4<Float>]) {
+    let (eye, view) = view(camera, aspect: aspect, live: live, allAround: allAround), found = fall.drops(near: eye, at: seconds, view: view, tops: tops)
     // Spray is a cloud of drops, of which one cannot see that every other one is missing.
     let thin = live && spray.count > view.most ? (spray.count + view.most - 1) / view.most : 1
     return (found.drops + (thin > 1 ? stride(from: 0, to: spray.count, by: thin).map {
