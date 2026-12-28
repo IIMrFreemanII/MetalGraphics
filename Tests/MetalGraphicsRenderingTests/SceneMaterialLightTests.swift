@@ -75,8 +75,8 @@ final class SceneMaterialLightTests: XCTestCase {
     XCTAssertThrowsError(try rough.save(to: file))
 
     var many = RenderScene.starter
-    many.lights = (0..<9).map { _ in SceneLight(kind: .point) }
-    XCTAssertThrowsError(try many.save(to: file)) { XCTAssertTrue($0.localizedDescription.contains("8")) }
+    many.lights = (0...RenderScene.maxLights).map { _ in SceneLight(kind: .point) }
+    XCTAssertThrowsError(try many.save(to: file)) { XCTAssertTrue($0.localizedDescription.contains("256")) }
 
     var spot = RenderScene.starter
     spot.lights.append(SceneLight(kind: .spot, direction: .zero))

@@ -35,6 +35,14 @@ A sky can be worked out from a few numbers and is kept in the scene as these: `S
 (`MetalGraphicsEffects`), the sky by the height of the sun with the light of that sun. `SceneLight.angle` and `radius` give suns, bulbs and spots a size, and `StudioWorld.backdrop` is what only a camera
 sees. `StudioWorld.mist` is haze, mist or fog over the whole scene. Metal draws none of the three yet. A scene that has any of these is saved with version 12. `docs/Skies.md`.
 
+### Lamps of all kinds
+
+`SceneLight` has discs and tubes, a colour `temperature`, measured beams (`profile`, `LampBeam`, also from IES files), a slide or `picture`, `BarnDoors`, `spread` and `roll`. A lamp can sit on an object or a part (`LampMount`;
+`RenderScene.lampPlaces()`, `seated(_:on:)`), shine on some things only (`lights`, `shadows`, `ObjectSet`) and have a `layer`. `SceneObject.seen` (`ObjectSeen`) says who sees an object, and `layOutCopies(of:)` says in `kin` what each
+copy is of. Metal draws eight lamps (`drawnLights(around:)`) and leaves most of the rest out. A scene that uses any of it is saved with version 14. [docs/Skies.md](docs/Skies.md).
+
+**Breaking:** `SceneLightKind` has the new cases `disc` and `tube`, which a `switch` over it has to name. `RenderScene.maxLights` is 256: Metal draws `mostDrawnLights` of them, eight as before.
+
 ### A camera's lens
 
 `OrbitCamera` has a field of view (`setFieldOfView`, `focalLength(aspect:)` for a full-frame camera), a lean (`roll`) and a shifted lens (`shift`), and `setLevel` turns it level with walls upright.
