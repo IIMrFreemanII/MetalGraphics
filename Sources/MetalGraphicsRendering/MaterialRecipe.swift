@@ -31,6 +31,8 @@ public struct MaterialGraph: Codable, Sendable, Hashable {
       /// A number that the controls of an assembly set (`RigOperator.look`), under its label or else its id. Its own value
       /// is what it has where nothing sets it.
       case driven
+      /// A number 0...1 that is another one for each copy, object or part. Another `seed` gives another number. Only the path tracer on NVIDIA GPUs draws it; elsewhere it is 0.5.
+      case varied
     }
     public var id: String
     public var kind: Kind
@@ -110,12 +112,14 @@ extension MaterialGraph.Node.Kind {
     // How wide the picture is, in metres, and how it lies (`PatternLay`). `around` is how many fit the
     // whole way around the axis or, by texture coordinates, across the mesh's square. Once shows it a
     // single time and nothing beside it; start is where its lower edge lies along the axis or, on a
-    // disc, away from it.
+    // disc, away from it. Patches takes each bit of a large surface from another place of the picture,
+    // turned another way, so that nothing repeats: for gravel, concrete, grass, what has no direction.
     case .image:
       [.init("size", 0.5, 0.0005...100), .init("lay", 0, 0...Float(PatternLay.mapped.rawValue)), .init("around", 1, 1...1000),
-       .init("angle", 0, -180...180), .init("once", 0, 0...1), .init("start", 0, -100...100)]
+       .init("angle", 0, -180...180), .init("once", 0, 0...1), .init("start", 0, -100...100), .init("patches", 0, 0...1)]
     // What a range maps to 0 and 1, and the limits of what is driven: they say how deep its relief can get.
     case .range, .driven: [.init("from", 0, -100...100), .init("to", 1, -100...100)]
+    case .varied: [.init("seed", 0, 0...9999)]
     default: []
     }
   }
@@ -126,7 +130,7 @@ extension MaterialGraph.Node.Kind {
   /// The links this kind of node must have, then those it may have.
   public var sockets: (needed: [String], optional: [String]) {
     switch self {
-    case .color, .value, .vector, .position, .corners, .edges, .facing, .driven: ([], [])
+    case .color, .value, .vector, .position, .corners, .edges, .facing, .driven, .varied: ([], [])
     case .multiply, .add, .subtract, .minimum, .maximum, .dot: (["a", "b"], [])
     case .mix: (["a", "b", "factor"], [])
     case .power: (["value", "exponent"], [])
@@ -346,6 +350,8 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
   case denim, wool, skin, wax
   /// With `SurfaceLayers`, which only the path tracer on NVIDIA GPUs draws; without them each still has its colour and shine. Then smudges on what is polished.
   case carPaint, candyPaint, chameleon, varnishedWood, oilFilm, anodized, velvet, clay, lacquer, smudgedGlass
+  /// Another look on each copy (`varied`), which only the path tracer on NVIDIA GPUs draws.
+  case pebbles, autumnLeaves, bricks, planks
 
   public var title: String {
     switch self {
@@ -375,6 +381,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .clay: "Clay"
     case .lacquer: "Piano Lacquer"
     case .smudgedGlass: "Smudged Glass"
+    case .pebbles: "Pebbles"
+    case .autumnLeaves: "Autumn Leaves"
+    case .bricks: "Bricks"
+    case .planks: "Planks"
     }
   }
   /// What the preset's own slider is called, and where it starts.
@@ -405,6 +415,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .velvet: ("Nap", 0.8)
     case .clay: ("Powder", 1)
     case .lacquer, .smudgedGlass: ("Smudges", 0.4)
+    case .pebbles: ("Wet", 0)
+    case .autumnLeaves: ("Season", 0.5)
+    case .bricks: ("Pits", 0.5)
+    case .planks: ("Grain", 0.6)
     }
   }
   /// What it is made of weighs, kg/m³. Nil is steel.
@@ -423,6 +437,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .velvet: 400
     case .clay: 1800
     case .smudgedGlass: 2500
+    case .pebbles: 2600
+    case .autumnLeaves: 400
+    case .bricks: 1900
+    case .planks: 600
     case .clearCoat, .brushed, .chrome, .blued, .knurled, .carPaint, .candyPaint, .chameleon: nil
     }
   }
@@ -454,6 +472,10 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .clay: [0.76, 0.47, 0.35]
     case .lacquer: [0.05, 0.05, 0.055]
     case .smudgedGlass: [0.95, 0.98, 0.98]
+    case .pebbles: [0.55, 0.52, 0.47]
+    case .autumnLeaves: [0.8, 0.5, 0.14]
+    case .bricks: [0.58, 0.36, 0.28]
+    case .planks: [0.58, 0.45, 0.33]
     }
   }
 
@@ -471,6 +493,8 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     var look = [String: String]()
     // What an edge shows once its surface has rubbed off: bare metal, or only a paler self.
     var bare: (color: SIMD3<Float>, roughness: Float, metallic: Float)?
+    // Where the patterns lie, for what has another look on each copy.
+    var place: String?
     switch self {
     case .clearCoat:
       // Metallic flakes under the lacquer: each cell a little lighter or darker, and tilted.
@@ -758,8 +782,95 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
       out.transmission = 1
       out.transmissionRoughness = 0.02
       out.ior = 1.5
+    case .pebbles:
+      // Each stone has a colour of its own, and some have speckles or a vein. Water makes them dark and shiny.
+      let which = g.varied(), at = g.moved(which)
+      place = at
+      let stone = g.ramp(which, [
+        .init(0, [0.5, 0.51, 0.54]), .init(0.16, [0.82, 0.84, 0.88]), .init(0.34, [1.12, 1.14, 1.16]), .init(0.52, [1.14, 1.06, 0.95]),
+        .init(0.7, [0.95, 0.79, 0.66]), .init(0.82, [0.84, 0.63, 0.57]), .init(0.92, [0.66, 0.73, 0.8]), .init(1, [1.55, 1.58, 1.62]),
+      ])
+      let light = g.plus(g.number(0.8), g.times(g.varied(seed: 1), g.number(0.4)))
+      let broad = g.noise(scale: 90, detail: 4, roughness: 0.6, at: at), spots = g.noise(scale: 800, detail: 2, at: at)
+      let speckles = g.times(g.shaped(spots, from: 0.52, to: 0.6), g.shaped(g.varied(seed: 3), from: 0.55, to: 0.9))
+      let mottled = g.minus(g.sum(g.number(0.55), g.times(broad, g.number(0.5)), g.times(spots, g.number(0.4))), g.times(speckles, g.number(0.35)))
+      // A vein is a sheet that goes through the stone, a little bent.
+      let bent = g.times(g.minus(g.noise(scale: 55, detail: 3, at: at), g.number(0.5)), g.number(0.007))
+      let there = g.times(g.minus(g.varied(seed: 1), g.number(0.5)), g.number(0.024))
+      let off = g.sum(g.along(g.position(), g.vector([0.8, 0.36, 0.48])), bent, there)
+      let vein = g.minus(g.number(1), g.shaped(g.most(off, g.times(off, g.number(-1))), from: 0.0004, to: 0.0014))
+      let veined = g.times(vein, g.shaped(g.varied(seed: 2), from: 0.74, to: 0.95))
+      let dry = g.mixed(g.times(g.times(paint, stone), g.times(light, mottled)), g.color([0.8, 0.78, 0.74]), veined)
+      look["baseColor"] = g.clamped(g.times(dry, g.minus(g.number(1), g.times(own, g.number(0.25)))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.clamped(g.plus(g.number(0.5), g.times(spots, g.number(0.3))))
+      look["height"] = g.times(g.plus(broad, g.times(spots, g.number(0.15))), g.number(0.0002))
+      look["coat"] = own
+      look["coatRoughness"] = g.number(0.04)
+      out.layers = SurfaceLayers()
+      out.layers?.coatIor = 1.33
+      out.layers?.coatDarkening = 1
+    case .autumnLeaves:
+      // How far each leaf has turned, not quite the same all over it, with spots, and a rib along the grain that has veins to both sides.
+      let along: SIMD3<Float> = simd_length(grain) > 0 ? simd_normalize(simd_abs(grain)) : [1, 0, 0]
+      let side: SIMD3<Float> = along.z > max(along.x, along.y) ? [1, 0, 0] : [0, 0, 1]
+      let which = g.varied(), at = g.moved(which)
+      place = at
+      let uneven = g.noise(scale: 28, detail: 3, at: at)
+      let turned = g.clamped(g.sum(g.times(which, g.number(0.75)), g.times(own, g.number(0.5)), g.times(uneven, g.number(0.3)), g.number(-0.275)))
+      let leaf = g.ramp(turned, [
+        .init(0, [0.5, 0.92, 0.9]), .init(0.2, [0.86, 1.18, 0.86]), .init(0.38, [1.1, 1.3, 0.8]), .init(0.54, [1.08, 0.92, 0.6]),
+        .init(0.7, [0.88, 0.42, 0.5]), .init(0.82, [0.58, 0.26, 0.5]), .init(1, [0.44, 0.44, 0.8]),
+      ])
+      let sick = g.times(g.minus(g.varied(seed: 1), g.number(0.8)), g.number(0.2))
+      let spots = g.shaped(g.plus(g.noise(scale: 190, detail: 3, roughness: 0.6, at: at), sick), from: 0.58, to: 0.68)
+      let across = g.along(g.position(), g.vector(side)), off = g.most(across, g.times(across, g.number(-1)))
+      let rib = g.minus(g.number(1), g.shaped(off, from: 0.0003, to: 0.001))
+      let run = g.minus(g.along(g.position(), g.vector(along)), g.times(off, g.number(0.9)))
+      let veins = g.bands(scale: 130, fill: 0.12, softness: 0.7, lay: .flat, axis: simd_cross(along, side), at: g.times(g.vector(along + side), run))
+      let drawn = g.most(rib, g.times(veins, g.number(0.55)))
+      let spotted = g.mixed(g.times(paint, leaf), g.color([0.2, 0.12, 0.07]), g.times(spots, g.number(0.8)))
+      look["baseColor"] = g.clamped(g.mixed(spotted, g.color([0.78, 0.62, 0.34]), g.times(drawn, g.number(0.35))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.clamped(g.plus(g.number(0.45), g.times(uneven, g.number(0.3))))
+      look["height"] = g.times(drawn, g.number(0.0003))
+    case .bricks:
+      // Clay from the middle of the kiln is pale, and from beside the fire nearly black.
+      let which = g.varied(), at = g.moved(which)
+      place = at
+      let fired = g.ramp(which, [
+        .init(0, [0.46, 0.56, 0.68]), .init(0.07, [0.7, 0.7, 0.78]), .init(0.26, [0.88, 0.84, 0.86]), .init(0.6, .one), .init(0.85, [1.09, 1.14, 1.13]), .init(1, [1.16, 1.32, 1.34]),
+      ])
+      let light = g.plus(g.number(0.88), g.times(g.varied(seed: 1), g.number(0.24)))
+      let broad = g.noise(scale: 22, detail: 4, roughness: 0.6, at: at), grit = g.noise(scale: 700, detail: 3, roughness: 0.65, at: at)
+      let sand = g.shaped(g.noise(scale: 420, detail: 2, at: at), from: 0.62, to: 0.72)
+      let pits = g.mixed(g.number(1), g.shaped(g.cells(scale: 240, style: 0, at: at), from: 0.06, to: 0.3), own)
+      let clay = g.times(g.times(paint, fired), g.times(light, g.sum(g.number(0.62), g.times(broad, g.number(0.46)), g.times(grit, g.number(0.3)))))
+      look["baseColor"] = g.clamped(g.times(g.mixed(clay, g.color([0.78, 0.66, 0.55]), g.times(sand, g.number(0.35))), g.plus(g.number(0.55), g.times(pits, g.number(0.45)))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.92)
+      look["height"] = g.times(g.times(g.plus(g.times(broad, g.number(0.6)), g.times(grit, g.number(0.4))), pits), g.number(0.0012))
+      out.layers = SurfaceLayers()
+      out.layers?.diffuseRoughness = 0.7
+      bare = (simd_min(tint * 1.25 + 0.1, .one), 0.95, 0)
+    case .planks:
+      // Boards from many trunks: each has rings, pores and a tone of its own.
+      let along: SIMD3<Float> = simd_length(grain) > 0 ? simd_normalize(simd_abs(grain)) : [1, 0, 0]
+      let which = g.varied(), drawn = g.times(g.moved(which), g.vector(SIMD3(repeating: 1) - along * 0.96))
+      place = g.moved(which)
+      let tone = g.ramp(g.varied(seed: 1), [.init(0, [0.66, 0.62, 0.6]), .init(0.3, [0.88, 0.84, 0.8]), .init(0.6, [1.02, 1, 0.96]), .init(1, [1.2, 1.2, 1.16])])
+      let bent = g.times(g.minus(g.noise(scale: 9, detail: 1, at: drawn), g.number(0.5)), g.number(0.08))
+      // Summer's wood is dark and thin beside spring's.
+      let rings = g.shaped(g.bands(scale: 130, fill: 0.5, softness: 1, axis: along, at: g.plus(drawn, bent)), from: 0.3, to: 1)
+      let pores = g.shaped(g.noise(scale: 900, detail: 2, at: drawn), from: 0.5, to: 0.72)
+      let dark = g.sum(g.times(rings, g.number(0.42)), g.times(pores, g.number(0.4)), g.times(g.noise(scale: 20, detail: 3, at: drawn), g.number(0.3)))
+      look["baseColor"] = g.clamped(g.times(g.times(paint, tone), g.minus(g.number(1.3), g.times(dark, own))))
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.clamped(g.plus(g.number(0.55), g.times(pores, g.number(0.25))))
+      look["height"] = g.times(g.times(g.plus(g.times(pores, g.number(-0.5)), g.times(rings, g.number(0.25))), own), g.number(0.0003))
+      bare = (simd_min(tint * 1.15 + 0.06, .one), 0.75, 0)
     }
-    g.age(&look, worn: worn, dusty: dusty, bare: bare)
+    g.age(&look, worn: worn, dusty: dusty, bare: bare, at: place)
     out.graph = g.graph(look)
     return out
   }
@@ -770,6 +881,7 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
 public struct SurfaceWriter {
   private var nodes = [MaterialGraph.Node]()
   private var numbers = [Float: String]()
+  private var seeds = [Int: String]()
   public init() {}
 
   private mutating func put(
@@ -794,6 +906,13 @@ public struct SurfaceWriter {
     return id
   }
   public mutating func color(_ v: SIMD3<Float>) -> String { put(.color, v) }
+  /// A number 0...1 that is another one for each copy, object or part. The same seed gives the same node.
+  public mutating func varied(seed: Int = 0) -> String {
+    if let old = seeds[seed] { return old }
+    let id = put(.varied, .zero, [:], ["seed": Float(seed)])
+    seeds[seed] = id
+    return id
+  }
   public mutating func plus(_ a: String, _ b: String) -> String { put(.add, .zero, ["a": a, "b": b]) }
   public mutating func minus(_ a: String, _ b: String) -> String { put(.subtract, .zero, ["a": a, "b": b]) }
   public mutating func times(_ a: String, _ b: String) -> String { put(.multiply, .zero, ["a": a, "b": b]) }
@@ -827,8 +946,8 @@ public struct SurfaceWriter {
     let marks = plus(times(patches, number(0.65)), times(wiped, number(0.35)))
     return clamped(plus(number(clean), times(times(marks, much), number(most))))
   }
-  public mutating func cells(scale: Float, style: Float) -> String {
-    put(.cells, .zero, [:], ["scale": scale, "style": style])
+  public mutating func cells(scale: Float, style: Float, at: String? = nil) -> String {
+    put(.cells, .zero, at.map { ["position": $0] } ?? [:], ["scale": scale, "style": style])
   }
   public mutating func scratches(scale: Float, density: Float) -> String {
     put(.scratches, .zero, [:], ["scale": scale, "density": density])
@@ -840,6 +959,8 @@ public struct SurfaceWriter {
   /// Where a point lies on its part, in metres, and a place or direction to add to it or stretch it by.
   public mutating func position() -> String { put(.position) }
   public mutating func vector(_ v: SIMD3<Float>) -> String { put(.vector, v) }
+  /// Where a point lies on its part, moved along by a number that each copy has of its own: a pattern there is another one on each.
+  public mutating func moved(_ number: String, by far: SIMD3<Float> = [5, 3, 4]) -> String { plus(position(), times(vector(far), number)) }
   public mutating func least(_ a: String, _ b: String) -> String { put(.minimum, .zero, ["a": a, "b": b]) }
   public mutating func most(_ a: String, _ b: String) -> String { put(.maximum, .zero, ["a": a, "b": b]) }
   /// How far `a` goes along `b`: with [1, 0, 0] the red of a picture or the x of a position.
@@ -872,11 +993,12 @@ public struct SurfaceWriter {
   /// A picture `size` metres wide. See `Kind.settings` for the rest.
   public mutating func image(
     _ image: SceneImage, size: Float = 0.5, lay: PatternLay = .sides, axis: SIMD3<Float> = [0, 1, 0], around: Float = 1,
-    angle: Float = 0, once: Bool = false, start: Float = 0, at: String? = nil
+    angle: Float = 0, once: Bool = false, start: Float = 0, patches: Bool = false, at: String? = nil
   ) -> String {
-    let id = put(.image, axis, at.map { ["position": $0] } ?? [:], [
-      "size": size, "lay": Float(lay.rawValue), "around": around, "angle": angle, "once": once ? 1 : 0, "start": start,
-    ])
+    var settings: [String: Float] = ["size": size, "lay": Float(lay.rawValue), "around": around, "angle": angle, "once": once ? 1 : 0, "start": start]
+    // Only where asked for: a file with the setting says so by its version.
+    if patches { settings["patches"] = 1 }
+    let id = put(.image, axis, at.map { ["position": $0] } ?? [:], settings)
     nodes[nodes.count - 1].image = image
     return id
   }
@@ -891,9 +1013,9 @@ public struct SurfaceWriter {
   /// Rubbed edges, then dirt where the surface is closed in, then dust on what faces up.
   public mutating func age(
     _ look: inout [String: String], worn: String, dusty: String,
-    bare: (color: SIMD3<Float>, roughness: Float, metallic: Float)?
+    bare: (color: SIMD3<Float>, roughness: Float, metallic: Float)?, at: String? = nil
   ) {
-    let uneven = noise(scale: 55, detail: 4, roughness: 0.6)
+    let uneven = noise(scale: 55, detail: 4, roughness: 0.6, at: at)
     let ragged = times(minus(uneven, number(0.5)), number(0.9))
     func cover(_ g: inout Self, _ mask: String, _ color: String, _ roughness: Float, _ metallic: Float, strips: Bool) {
       look["baseColor"] = g.mixed(look["baseColor"]!, color, mask)

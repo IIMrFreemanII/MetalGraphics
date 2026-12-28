@@ -43,6 +43,14 @@ copy is of. Metal draws eight lamps (`drawnLights(around:)`) and leaves most of 
 
 **Breaking:** `SceneLightKind` has the new cases `disc` and `tube`, which a `switch` over it has to name. `RenderScene.maxLights` is 256: Metal draws `mostDrawnLights` of them, eight as before.
 
+### Another look for each copy
+
+A material node `varied` gives a number that is another one for each copy, object or part, and stays with its copy (`SceneObject.variedNumbers`, `CopyPlaces.names`). Pictures have a setting `patches`, so that they do not repeat over a large
+surface. New presets: pebbles, autumn leaves, bricks and planks; `SurfaceWriter` has `varied` and `moved`. Only the path tracer on NVIDIA GPUs draws the node and the patches: Metal draws 0.5 and the pictures as before. A scene that has either
+is saved with version 15. [docs/Surfaces.md](docs/Surfaces.md).
+
+**Breaking:** `MaterialGraph.Node.Kind` has the new case `varied` and `SurfacePreset` four new ones, which a `switch` over them has to name.
+
 ### A camera's lens
 
 `OrbitCamera` has a field of view (`setFieldOfView`, `focalLength(aspect:)` for a full-frame camera), a lean (`roll`) and a shifted lens (`shift`), and `setLevel` turns it level with walls upright.

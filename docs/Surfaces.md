@@ -69,17 +69,42 @@ air, which shines like silver. Light remembers four things that it is in at once
 A picture for it has the role `SceneImage.Role.opacity`: how clear the picture is counts, and where all of it is solid how bright it is, as in a mask. `SceneMaterial.opacityMap` is one that lies as the
 mesh's texture coordinates say, as an imported model has it. All of these are multiplied. `hasHoles` says whether a material has any.
 
+## Another look for each copy
+
+A node `varied` (`MaterialGraph.Node.Kind.varied`) is a number 0...1 that is another one for each copy, object or part, so that no two of a hundred thousand pebbles look alike. `SceneObject.variedNumbers` says which numbers an object has,
+one for each of its copies or one for itself. A number stays with its copy: more copies, a larger distance, undo, saving and opening, or baking the copies leave those of the others as they are. That is because a copy is called by what
+made it, not by its order: by the try of **Scatter**, or by the point, edge or face of **Copy** (`CopyPlaces.names`). An `array` step makes one mesh, so it has one number; build a wall of bricks with **Copy** on points.
+
+For a colour, send the number through a `ramp`. Add it, times a length, to `position` and feed that to the patterns, so that no two planks have the same grain. `SurfaceWriter.varied(seed:)` is the node and `moved(_:by:)` is that sum.
+Another `seed` gives another number that has nothing to do with the first, for a second thing that differs.
+
+Four presets use it:
+
+| Preset | Control | What differs from copy to copy |
+|---|---|---|
+| `pebbles` | Wet, 0 | The colour, spots and perhaps a vein of each stone |
+| `autumnLeaves` | Season, 0.5 | How far each leaf has turned, and its spots |
+| `bricks` | Pits, 0.5 | How hard each brick was fired, and its grit and pits |
+| `planks` | Grain, 0.6 | The rings, pores and tone of each board |
+
+Pictures have a setting `patches` (`SurfaceWriter.image(…, patches: true)`): each bit of a large surface is taken from another place of the picture, turned another way, so that nothing repeats. It is for gravel, concrete or grass, not for
+what has a direction, as wood or bricks in a picture, or for letters. It works for pictures that lie `sides`, `flat` or `mapped`, and not for one that shows once.
+
+Only the path tracer on NVIDIA GPUs draws both. Metal draws a `varied` node as 0.5, and pictures as they were. A scene with either is saved with version 15. A scene without a `varied` node keeps no names in
+its file, and its copies are called by their order. When the material of what is copied becomes varied, `SceneObject.links(among:)` changes: an app works the operations out again, and the copies have their names.
+
 ## Files and programs
 
 A scene with a material that has `layers`, an `opacityMap`, or a graph that feeds one, is saved with version 12. Other scenes are saved as before.
 
 A material's program ends with five rows for its layers, colours in linear light there, and the flag 16 of its first row says so. `SceneMaterial.program()` writes them.
 An `opacity` that nodes feed is a part of its own after them: a row that says how many constants and steps it has, and the flag 32. What is in glass and an even opacity need no program.
-What Metal draws is the same material without the rows and without the patterns that feed the layers and the opacity (`SurfaceKey`).
+What Metal draws is the same material without the rows and without the patterns that feed the layers and the opacity, with 0.5 for `varied` and without patches (`SurfaceKey`).
+A `varied` node is step 24 with its seed in `data.x`, and a picture in patches has the option 512 in `code.w` of its step.
 
 ## Presets
 
-Of `SurfacePreset`, these have layers: `skin`, `carPaint`, `candyPaint`, `chameleon`, `varnishedWood`, `oilFilm`, `anodized`, `clay` and `lacquer`. Without them each still has its colour
+Of `SurfacePreset`, these have layers: `skin`, `carPaint`, `candyPaint`, `chameleon`, `varnishedWood`, `oilFilm`, `anodized`, `clay`, `lacquer`, `pebbles` and `bricks`. Without them each still has its colour
 and shine. `velvet` and `smudgedGlass` came with the same set and have none. Where a preset wears, flakes come off with the varnish.
 
 What is polished gets smudges from `SurfaceWriter.smudged(clean, most, much:)`: a roughness of `clean`, and up to `most` more in patches and wiped streaks, as much as the node `much`
@@ -87,4 +112,4 @@ says. Car paint, candy paint, chameleon paint, varnished wood and piano lacquer 
 
 ## Tests
 
-`python3 Tools/test.py MetalGraphicsRenderingTests.SurfaceLayersTests MetalGraphicsRenderingTests.FilledAndHoledTests MetalGraphicsRenderingTests.LayeredPresetTests MetalGraphicsRenderingTests.MaterialSurfaceTests MetalGraphicsRenderingTests.ClothAndSkinTests`
+`python3 Tools/test.py MetalGraphicsRenderingTests.SurfaceLayersTests MetalGraphicsRenderingTests.FilledAndHoledTests MetalGraphicsRenderingTests.LayeredPresetTests MetalGraphicsRenderingTests.MaterialSurfaceTests MetalGraphicsRenderingTests.ClothAndSkinTests MetalGraphicsRenderingTests.VariedCopiesTests`

@@ -37,17 +37,26 @@ extension MaterialGraph {
   /// Whether a node feeds the opacity.
   public var feedsOpacity: Bool { feeds { $0.name == "opacity" } }
   private func feeds(_ isOne: (SurfaceLayers.Socket) -> Bool) -> Bool { nodes.contains { $0.kind.isSurface && $0.inputs.keys.contains { SurfaceLayers.named[$0].map(isOne) == true } } }
-  /// The same graph for what does not draw them.
+  /// The same graph for Metal, which draws neither them, nor a look of its own on each copy, nor patches: there a `varied` node is 0.5.
   var withoutLayers: MaterialGraph {
-    guard feedsLayers else { return self }
+    guard feedsLayers || nodes.contains(where: { $0.kind == .varied || $0.settings?["patches"] != nil }) else { return self }
     var next = self
-    for i in next.nodes.indices where next.nodes[i].kind.isSurface { next.nodes[i].inputs = next.nodes[i].inputs.filter { SurfaceLayers.named[$0.key] == nil } }
+    for i in next.nodes.indices {
+      let node = next.nodes[i]
+      if node.kind == .varied { next.nodes[i] = .init(node.id, .value, value: [0.5, 0, 0], label: node.label) }
+      if node.kind.isSurface { next.nodes[i].inputs = node.inputs.filter { SurfaceLayers.named[$0.key] == nil } }
+      next.nodes[i].settings?["patches"] = nil
+    }
     return next
   }
 }
 extension SceneMaterial {
   /// Whether it has layers that Metal does not draw.
   public var hasLayers: Bool { layers?.shows == true || graph?.feedsRows == true }
+  /// Whether it looks another way on each copy, object or part.
+  public var isVaried: Bool { graph?.isVaried == true }
+  /// Whether a picture of it lies in patches.
+  public var isPatched: Bool { graph?.isPatched == true }
   /// Whether its glass has a depth, a rank or no thickness, or parts colours.
   public var fillsGlass: Bool { ((transmission ?? 0) > 0 || graph?.nodes.contains { $0.kind == .glass || $0.kind.isSurface && $0.inputs["transmission"] != nil } == true) && layers?.fillsGlass == true }
   /// Whether some of it is not there.

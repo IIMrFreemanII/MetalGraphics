@@ -1,6 +1,7 @@
 import Foundation
 import simd
 import MetalGraphicsEffects
+import MetalGraphicsGeometry
 import MetalGraphicsMachines
 import MetalGraphicsPhysics
 
@@ -195,6 +196,8 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public var seen: ObjectSeen?
   /// Only in a posed scene, where lamps ask for it that shine on some things only: the object that it is a part of, and for a copy that of which it is one and that on which it stands. Never saved.
   public var kin: [UUID] = []
+  /// For the copies that an operation made: what stands for them in place of their id, which is another one in every picture. Never saved.
+  var family: UInt32?
   /// What is done to its mesh, step by step. `setOperations` and `workOut` change it.
   public internal(set) var operations: ObjectOperations?
   /// What the operations have put on it: other objects, many times.
@@ -544,7 +547,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...14).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...15).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -571,6 +574,8 @@ public struct RenderScene: Equatable, Sendable {
     return scene
   }
 
+  /// Whether the scene holds what an app from before version 15 would lose or fail to read: another look for each copy, and pictures in patches.
+  private var varies: Bool { hasMaterial { $0.graph?.nodes.contains { $0.kind == .varied || $0.settings?["patches"] != nil } == true } }
   /// Whether the scene holds what an app from before version 14 would lose or fail to read: more than eight lamps, what these are and do besides shining on everything, and who sees an object.
   private var hasLamps: Bool { lights.count > 8 || lights.contains(where: \.isRich) || objects.contains { $0.seen != nil } }
   /// Whether the scene holds what an app from before version 12 would lose or fail to read: a sky worked out from a few numbers, what only a camera sees, mist, the layers of surfaces, and holes.
@@ -611,10 +616,12 @@ public struct RenderScene: Equatable, Sendable {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }
+    // Only a `varied` node asks what a copy is called.
+    if !hasMaterial(\.isVaried) { encoder.userInfo[CopyPlaces.leavesNamesOut] = true }
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(file).write(to: url, options: .atomic)
   }
